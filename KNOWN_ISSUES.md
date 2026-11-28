@@ -1057,3 +1057,32 @@ has left the file, or that lived only on a merged branch, stays taken.
   passes 286/286 and `test/lowrank/parity.jl` 936/936.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
+
+### K149 · A step of `ProjectorSplitting` takes the field workspace of another factor space of the same size, and mixes the mass matrices of `Y.space` with the tables of the field.
+
+- **location:** `src/lowrank/projector_splitting.jl:115`
+- **evidence:** a rank-4 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
+  clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same x basis with
+  the v cells on [−6, 6]: `size` of the two spaces is equal, and
+  `lowrank_step!(Y, ProjectorSplitting(:lie), w2, 0, 1e-4)` returns without an error and with
+  finite factors, in Float64 and Float32, on Julia 1.13.4. The step orthonormalises in
+  `Y.space` and reads the field only through the `_lowrank_*` methods, which do not receive `Y`,
+  so no line compares the space of the field with `Y.space`. A check `field.space === Y.space`
+  for a field that holds a space gives an `ArgumentError` before any substep.
+- **kind:** found late
+- **found:** 2026-11-28; the critic of the spline factor space part, which leaves
+  `src/lowrank/projector_splitting.jl` unchanged
+
+### K150 · The factorisation `LowRankDistribution(space::SplineFactorSpace, F, r)` of a finite `F` whose L² norm overflows keeps no singular vector of `F`, so its reconstruction misses `F`.
+
+- **location:** `src/lowrank/spline_space.jl:237`
+- **evidence:** on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
+  v-cells of [−25, 25], with `F = T.((randn(Xoshiro(3), nx, nv) ./ 3) .* (floatmax(T) / 2))`,
+  every entry of `F` is finite and `norm((Ux * F) * Uv')` is `Inf`, so the rank threshold
+  `max(nx, nv) eps(T) ‖Ux F Uvᵀ‖_F` is `Inf`, `q = 0`, and `V` is only the deterministic
+  completion. At `r = nx` the reconstruction `X S Vᵀ` differs from `F` by `4.5e15` (Float64) and
+  `8.4e6` (Float32) times `eps(T) max |F|`, on Julia 1.13.4. A threshold taken from `F` scaled
+  by `maximum(abs, F)` keeps the vectors.
+- **kind:** found late
+- **found:** 2026-11-28; the clause "Factorisation of a coefficient matrix with fixed modes",
+  whose threshold this is
