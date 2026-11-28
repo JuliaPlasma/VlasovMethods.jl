@@ -235,10 +235,11 @@ function LowRankDistribution(space::SplineFactorSpace{T}, F::AbstractMatrix, r::
     end
     Vm, _ = orthonormalize_v(space, Φ)
 
-    # f / s with s the power of two of the largest entry of f, so that no L² norm and no QR of a
-    # finite f near floatmax(T) overflows; a power of two scales exactly, and s scales S back
-    fmax = maximum(abs, f)
-    s = iszero(fmax) ? one(T) : ldexp(one(T), exponent(fmax))
+    # f / s with s = 1 while the L² norm of f is finite, and else the power of two of the largest
+    # entry of f, so that no later L² norm and no QR of a finite f near floatmax(T) overflows; a
+    # power of two scales exactly unless f / s underflows, s scales S back, and s = 1 keeps
+    # entries far below the largest
+    s = isfinite(norm((Ux * f) * Uv')) ? one(T) : ldexp(one(T), exponent(maximum(abs, f)))
     f̂ = f ./ s
 
     # the leading right singular vectors of the part of f outside the fixed modes, in L²

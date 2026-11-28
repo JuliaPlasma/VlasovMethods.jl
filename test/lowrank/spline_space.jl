@@ -360,6 +360,31 @@ end
     @test maximum(abs, d.X * d.S * d.V' - F) ≤ 150 * eps(T) * maximum(abs, F)
 end
 
+@testset "factorisation: a fixed mode far below the largest entry, $T" for T in (Float64, Float32)
+    # F[:, 1] = 2^lo and F[1, end] = 2^hi, so F / 2^hi flushes the column of the fixed mode e₁
+    # to zero, while the L² norm of F is finite
+    P = problem(T, 16, 97)
+    (; space, t, nx, nv) = P
+    lo, hi = T === Float32 ? (-80, 100) : (-1000, 1000)
+    F = zeros(T, nx, nv)
+    F[:, 1] .= T(2)^lo
+    F[1, end] = T(2)^hi
+    @test iszero(F[:, 1] ./ T(2)^hi)
+    @test isfinite(norm(t.Cx.U * F * t.Cv.U'))
+    e₁ = Matrix{T}(I, nv, 1)
+    d = LowRankDistribution(space, F, 1; fixed = e₁)
+    # the projection p = F Mv w on the normalised fixed mode w and its L² norm, in BigFloat
+    Mx, Mv = big.(t.Mx), big.(t.Mv)
+    w = big.(e₁) / sqrt(Mv[1, 1])
+    p = big.(F) * Mv * w
+    Sₚ = sqrt(only(p' * Mx * p))
+    # S misses Sₚ by 0.3 (Float64) and 0.2 (Float32) units of eps(T) Sₚ, and the projection of
+    # X S Vᵀ on w, which rounds in three more products in T, misses p by 3.5 and 6 units of
+    # eps(T) max |p|; a lost projection gives S = 0, an error of 1
+    @test abs(abs(only(d.S)) - Sₚ) ≤ 10 * eps(T) * Sₚ
+    @test maximum(abs, big.(d.X * d.S * d.V') * Mv * w - p) ≤ 30 * eps(T) * maximum(abs, p)
+end
+
 @testset "the dense references, $T" for T in (Float64, Float32)
     # the test's dense T̄ equals the model's averaged form, and its field the model's field
     P = problem(T, 16, 97)
