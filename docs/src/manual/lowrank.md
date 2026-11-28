@@ -132,11 +132,10 @@ take a grid state only.
 The averaged form is totally antisymmetric, so the projected field keeps the energy when ``1``
 and ``v^2`` lie in the span of `V`. The mass is not kept: with ``1`` in the span of `V` the
 projected field moves it at the mass rate of the full-order model, one third of the boundary
-flux. On a uniform velocity mesh
-of a symmetric interval the clamped basis is symmetric under ``v \mapsto -v``, and
-`VlasovMethods.reflect_v(space, A)` reverses the velocity coefficients; on a `V` whose columns
-are all even, or all odd, the K- and S-fields vanish and the L-field has the other parity, to
-round-off.
+flux. On a uniform velocity mesh of a symmetric interval the clamped basis is symmetric under
+``v \mapsto -v``, and `VlasovMethods.reflect_v(space, A)` reverses the velocity coefficients; on
+a `V` whose columns are all even, or all odd, the K- and S-fields vanish and the L-field has the
+other parity, to round-off.
 
 ## The BUG integrators
 
