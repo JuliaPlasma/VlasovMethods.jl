@@ -12,6 +12,7 @@ const TESTS = [
         "Projector Splitting" => "lowrank/projector_splitting.jl",
         "Projector Splitting, Implicit Midpoint" => "lowrank/projector_splitting_midpoint.jl",
         "Low-Rank Spline Space" => "lowrank/spline_space.jl",
+        "Low-Rank BUG on Splines" => "lowrank/spline_bug.jl",
         "Particle Distribution" => "distributions/particle_distribution.jl",
         "Projections" => "projections/projections.jl",
         "Reduced Tensors" => "gridbased/reduced_tensors.jl",

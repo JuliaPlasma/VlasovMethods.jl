@@ -82,14 +82,19 @@ function _check_basis_rows(A, n, axis)
     return nothing
 end
 
-# Q = U⁻¹ Q̃ and R from the thin Householder QR U A = Q̃ R, so A = Q R and QᵀM Q = I for M = UᵀU
+# Q = U⁻¹ Q̃ and R from the thin Householder QR U A = Q̃ R, so A = Q R and QᵀM Q = I for M = UᵀU.
+# Q has min(n, k) columns: a matrix of k > n columns gets the full basis of its direction.
 function _cholesky_qr(A, U, n, axis)
     _check_basis_rows(A, n, axis)
+    F = qr(convert(Matrix, U * A))
+    return UpperTriangular(U) \ Matrix(F.Q), F.R
+end
+
+function _check_basis_columns(A, n, axis)
     k = size(A, 2)
     k ≤ n || throw(ArgumentError(
         "cannot orthonormalise $k columns on the $axis basis of $n functions"))
-    F = qr(convert(Matrix, U * A))
-    return UpperTriangular(U) \ Matrix(F.Q), F.R
+    return nothing
 end
 
 """
@@ -128,7 +133,9 @@ and a `DimensionMismatch` for another number of rows than `nx`. The entries of `
 checked: a non-finite entry propagates into `Q` and `R`.
 """
 function orthonormalize_x(space::SplineFactorSpace, A::AbstractMatrix)
-    _cholesky_qr(A, space.Ux, size(space)[1], "x")
+    nx = size(space)[1]
+    _check_basis_columns(A, nx, "x")
+    _cholesky_qr(A, space.Ux, nx, "x")
 end
 
 """
@@ -141,7 +148,9 @@ and a `DimensionMismatch` for another number of rows than `nv`. The entries of `
 checked: a non-finite entry propagates into `Q` and `R`.
 """
 function orthonormalize_v(space::SplineFactorSpace, A::AbstractMatrix)
-    _cholesky_qr(A, space.Uv, size(space)[2], "v")
+    nv = size(space)[2]
+    _check_basis_columns(A, nv, "v")
+    _cholesky_qr(A, space.Uv, nv, "v")
 end
 
 @doc raw"""

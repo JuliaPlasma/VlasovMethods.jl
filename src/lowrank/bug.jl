@@ -3,14 +3,18 @@
 
 The fixed-rank basis-update & Galerkin integrator of Ceruti & Lubich 2022
 (doi 10.1007/s10543-021-00873-0), a reference method of dynamical low rank. One step of length
-`τ` from `X₀ S₀ V₀ᵀ`, with ``F`` the right-hand side of [`_grid_1d1v_rhs!`](@ref) and the
-weights ``h_x``, ``h_v`` of the grid:
+`τ` from `X₀ S₀ V₀ᵀ`, with ``F`` the full-order field, the right-hand side of
+[`_grid_1d1v_rhs!`](@ref) on a grid and of [`_spline_1d1v_rhs!`](@ref) on a spline space, and
+``M_x``, ``M_v`` the matrices of the inner products of the factor space, ``h_x I`` and
+``h_v I`` on a [`GridFactorSpace`](@ref) and the mass matrices on a
+[`SplineFactorSpace`](@ref):
 
- 1. the K-step ``\\dot{K} = h_v F(K V_0^\\mathsf{T}) V_0`` from `X₀ S₀` and the L-step
-    ``\\dot{L} = h_x F(X_0 L^\\mathsf{T})^\\mathsf{T} X_0`` from `V₀ S₀ᵀ`, both over `τ`;
- 2. `X₁` and `V₁`, the weighted orthonormal bases of `K(τ)` and `L(τ)`;
- 3. the S-step ``\\dot{S} = h_x h_v X_1^\\mathsf{T} F(X_1 S V_1^\\mathsf{T}) V_1`` over `τ` from
-    `M S₀ Nᵀ`, with `M = h_x X₁ᵀX₀` and `N = h_v V₁ᵀV₀`.
+ 1. the K-step ``\\dot{K} = F(K V_0^\\mathsf{T}) M_v V_0`` from `X₀ S₀` and the L-step
+    ``\\dot{L} = F(X_0 L^\\mathsf{T})^\\mathsf{T} M_x X_0`` from `V₀ S₀ᵀ`, both over `τ`;
+ 2. `X₁` and `V₁`, the orthonormal bases of `K(τ)` and `L(τ)` in the inner products of the
+    space;
+ 3. the S-step ``\\dot{S} = X_1^\\mathsf{T} M_x F(X_1 S V_1^\\mathsf{T}) M_v V_1`` over `τ` from
+    `M S₀ Nᵀ`, with `M = X₁ᵀ Mx X₀` and `N = V₁ᵀ Mv V₀`.
 
 The rank stays that of the input. [`lowrank_step!`](@ref) takes the step.
 """
@@ -24,18 +28,20 @@ The augmented basis-update & Galerkin integrator of Ceruti, Kusch & Lubich 2022
 (doi 10.1007/s10543-021-00907-7), a reference method of dynamical low rank. One step of length
 `τ` from `X₀ S₀ V₀ᵀ` takes the K- and L-steps of [`BUG`](@ref), then
 
- 1. `X̂` and `V̂`, the weighted orthonormal bases of `[K(τ) X₀]` and `[L(τ) V₀]`, of
-    `min(2r, nx)` and `min(2r, nv)` columns;
- 2. the S-step on `X̂` and `V̂` over `τ` from `(h_x X̂ᵀX₀) S₀ (h_v V₀ᵀV̂)`;
+ 1. `X̂` and `V̂`, the orthonormal bases of `[K(τ) X₀]` and `[L(τ) V₀]` in the inner products
+    of the space, of `min(2r, nx)` and `min(2r, nv)` columns;
+ 2. the S-step on `X̂` and `V̂` over `τ` from `(X̂ᵀ Mx X₀) S₀ (V₀ᵀ Mv V̂)`;
  3. the SVD `Ŝ(τ) = P Σ Qᵀ` and the truncation `X₁ = X̂ P₁`, `S₁ = Diagonal(σ₁, …, σ_{r₁})`,
     `V₁ = V̂ Q₁` to the first `r₁` singular vectors, so `S₁` is diagonal and non-increasing.
 
 `AugmentedBUG()` truncates to the rank `r` of the step's input. `AugmentedBUG(tol; rmin, rmax)`
 truncates to `r₁ = clamp(r*, rmin, min(rmax, k))`, with `k` the number of singular values of
 `Ŝ(τ)` and `r*` the least `r` with ``(\\sum_{j > r} \\sigma_j^2)^{1/2} \\le`` `tol`: `tol` is an
-absolute tolerance in the weighted Frobenius norm, which is the Frobenius norm of `S` for
-orthonormal bases. A step of this method throws an `ArgumentError` before any write when the
-rank of its input lies outside `rmin:rmax`.
+absolute tolerance in the norm ``\\operatorname{tr}(A^\\mathsf{T} M_x A M_v)^{1/2}`` of the
+inner products of the space, with ``M_x`` and ``M_v`` as in [`BUG`](@ref): the weighted
+Frobenius norm on a grid and the ``L^2`` norm of the spline on a spline space, which is the
+Frobenius norm of `S` for orthonormal bases. A step of this method throws an `ArgumentError`
+before any write when the rank of its input lies outside `rmin:rmax`.
 
 Throws an `ArgumentError` unless `tol` is a finite real `≥ 0` and `rmin` and `rmax` are integers
 with `1 ≤ rmin ≤ rmax`.
@@ -67,10 +73,10 @@ from `Y₀ = X₀ S₀ V₀ᵀ`:
 
  1. the step of [`AugmentedBUG`](@ref) over `τ/2`, without its truncation, gives `Û`, `Ŝ½`,
     `V̂` and `Ŷ½ = Û Ŝ½ V̂ᵀ`;
- 2. `Ū` and `V̄`, the weighted orthonormal bases of `[Û, τ h_v F(Ŷ½) V̂]` and
-    `[V̂, τ h_x F(Ŷ½)ᵀ Û]`, of up to `4r` columns, and the Galerkin step
-    ``\\dot{S} = h_x h_v \\bar{U}^\\mathsf{T} F(\\bar{U} S \\bar{V}^\\mathsf{T}) \\bar{V}`` over `τ`
-    from `(h_x ŪᵀX₀) S₀ (h_v V₀ᵀV̄)`;
+ 2. `Ū` and `V̄`, the orthonormal bases of `[Û, τ F(Ŷ½) Mv V̂]` and `[V̂, τ F(Ŷ½)ᵀ Mx Û]` in
+    the inner products of the space, of up to `4r` columns, and the Galerkin step
+    ``\\dot{S} = \\bar{U}^\\mathsf{T} M_x F(\\bar{U} S \\bar{V}^\\mathsf{T}) M_v \\bar{V}`` over
+    `τ` from `(Ūᵀ Mx X₀) S₀ (V₀ᵀ Mv V̄)`, with ``F``, ``M_x`` and ``M_v`` as in [`BUG`](@ref);
  3. the SVD of `S̄(τ)` and the truncation to `r`, as in [`AugmentedBUG`](@ref).
 
 [`lowrank_step!`](@ref) takes the step.
@@ -79,11 +85,30 @@ struct MidpointBUG end
 
 const BUGMethod = Union{BUG, AugmentedBUG, MidpointBUG}
 
-_weights(space::GridFactorSpace) = (step(space.x), step(space.v))
-
 # Q / √h of the Householder QR of √h A: h QᵀQ = I with min(size(A)...) columns. A matrix of more
 # columns than rows gets the full Q of its grid direction, which `orthonormalize_x` refuses.
 _basis(A, h) = Matrix(qr(sqrt(h) .* A).Q) ./ sqrt(h)
+
+# The orthonormal basis of the columns of A in the x or the v inner product of the space, with
+# min(size(A)...) columns: a matrix of more columns than rows gets the full basis of its
+# direction, which `orthonormalize_x` and `orthonormalize_v` refuse. The entries are not checked.
+function _basis_x(space::GridFactorSpace, A)
+    _check_rows(A, size(space)[1], "x")
+    return _basis(A, step(space.x))
+end
+
+function _basis_v(space::GridFactorSpace, A)
+    _check_rows(A, size(space)[2], "v")
+    return _basis(A, step(space.v))
+end
+
+function _basis_x(space::SplineFactorSpace, A)
+    first(_cholesky_qr(A, space.Ux, size(space)[1], "x"))
+end
+
+function _basis_v(space::SplineFactorSpace, A)
+    first(_cholesky_qr(A, space.Uv, size(space)[2], "v"))
+end
 
 _pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
 
@@ -108,10 +133,10 @@ function _klsteps(X, S, V, w, t, τ)
 end
 
 # the augmented BUG step, untruncated
-function _augmented(X, S, V, w, hx, hv, t, τ)
+function _augmented(X, S, V, w, space, t, τ)
     K, L = _klsteps(X, S, V, w, t, τ)
-    X̂, V̂ = _basis(hcat(K, X), hx), _basis(hcat(L, V), hv)
-    Ŝ₀ = (hx .* (X̂' * X)) * S * (hv .* (V' * V̂))
+    X̂, V̂ = _basis_x(space, hcat(K, X)), _basis_v(space, hcat(L, V))
+    Ŝ₀ = inner_x(space, X̂, X) * S * inner_v(space, V, V̂)
     return X̂, _sstep(X̂, Ŝ₀, V̂, w, t, τ), V̂
 end
 
@@ -137,24 +162,24 @@ function _truncate(method, X̂, Ŝ, V̂, r)
     return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁]
 end
 
-function _bug_step(::BUG, X, S, V, w, hx, hv, t, τ)
+function _bug_step(::BUG, X, S, V, w, space, t, τ)
     K, L = _klsteps(X, S, V, w, t, τ)
-    X₁, V₁ = _basis(K, hx), _basis(L, hv)
-    S₀ = (hx .* (X₁' * X)) * S * (hv .* (V' * V₁))
+    X₁, V₁ = _basis_x(space, K), _basis_v(space, L)
+    S₀ = inner_x(space, X₁, X) * S * inner_v(space, V, V₁)
     return X₁, _sstep(X₁, S₀, V₁, w, t, τ), V₁
 end
 
-function _bug_step(method::AugmentedBUG, X, S, V, w, hx, hv, t, τ)
-    return _truncate(method, _augmented(X, S, V, w, hx, hv, t, τ)..., size(S, 1))
+function _bug_step(method::AugmentedBUG, X, S, V, w, space, t, τ)
+    return _truncate(method, _augmented(X, S, V, w, space, t, τ)..., size(S, 1))
 end
 
-function _bug_step(method::MidpointBUG, X, S, V, w, hx, hv, t, τ)
-    Û, Ŝ½, V̂ = _augmented(X, S, V, w, hx, hv, t, τ / 2)
+function _bug_step(method::MidpointBUG, X, S, V, w, space, t, τ)
+    Û, Ŝ½, V̂ = _augmented(X, S, V, w, space, t, τ / 2)
     K½, L½ = Û * Ŝ½, V̂ * Ŝ½'
-    FV = _kfield!(similar(K½), K½, V̂, w)       # h_v F(Ŷ½) V̂
-    FU = _lfield!(similar(L½), Û, L½, w)       # h_x F(Ŷ½)ᵀ Û
-    Ū, V̄ = _basis(hcat(Û, τ .* FV), hx), _basis(hcat(V̂, τ .* FU), hv)
-    S̄₀ = (hx .* (Ū' * X)) * S * (hv .* (V' * V̄))
+    FV = _kfield!(similar(K½), K½, V̂, w)       # F(Ŷ½) Mv V̂
+    FU = _lfield!(similar(L½), Û, L½, w)       # F(Ŷ½)ᵀ Mx Û
+    Ū, V̄ = _basis_x(space, hcat(Û, τ .* FV)), _basis_v(space, hcat(V̂, τ .* FU))
+    S̄₀ = inner_x(space, Ū, X) * S * inner_v(space, V, V̄)
     return _truncate(method, Ū, _sstep(Ū, S̄₀, V̄, w, t, τ), V̄, size(S, 1))
 end
 
@@ -168,15 +193,18 @@ end
     lowrank_step!(Y, method::Union{BUG, AugmentedBUG, MidpointBUG}, field, t, τ)
 
 The step of [`BUG`](@ref), [`AugmentedBUG`](@ref) or [`MidpointBUG`](@ref) on the
-[`LowRankDistribution`](@ref) `Y` on a [`GridFactorSpace`](@ref). `field` is the workspace
-[`VlasovMethods.LowRankFields1D1V`](@ref) of the same element type `T`, whose K-, L- and S-fields
-evaluate the full-order field on the factors, without the `nx × nv` array. The fields are
-autonomous, so `t` is not read. Each K-, L-, S- and Galerkin substep is one step of the classical
-RK4 tableau over its interval. The contract of every step, the conversion of `t` and `τ` and the
+[`LowRankDistribution`](@ref) `Y` of element type `T`. On a [`GridFactorSpace`](@ref), `field`
+is the workspace [`VlasovMethods.LowRankFields1D1V`](@ref) of the same `T`; on a
+[`SplineFactorSpace`](@ref), it is the workspace [`VlasovMethods.SplineLowRankFields1D1V`](@ref)
+of the same `T`. Its K-, L- and S-fields evaluate the full-order field on the factors, without
+the `nx × nv` array, and the bases and the inner products of the step are those of `Y.space`. The
+step does not check that `field` belongs to `Y.space`: a workspace of another space of the same
+size and element type is taken. The fields are autonomous, so `t` is not read. Each K-, L-, S-
+and Galerkin substep is one step of the classical RK4 tableau over its interval. The contract of every step, the conversion of `t` and `τ` and the
 refusal of a non-finite `τ`, is that of the generic [`lowrank_step!`](@ref).
 
 `τ = 0` keeps `X S Vᵀ` to round-off, except for `AugmentedBUG(tol; rmin, rmax)`, whose truncation
-still applies and changes `X S Vᵀ` by up to `tol` in the weighted Frobenius norm. The step counts
+still applies and changes `X S Vᵀ` by up to `tol` in the norm of the space. The step counts
 every column of `V` in the rank, the fixed modes of `Y` included, and sets `nfixed = 0`, because
 no reference method keeps the fixed modes in the span of `V`.
 
@@ -187,10 +215,18 @@ with `r` the rank of the input. The status that a caller tests is `all(isfinite,
 """
 function lowrank_step!(Y::LowRankDistribution{T, <:GridFactorSpace}, method::BUGMethod,
         field::LowRankFields1D1V{T}, t, τ::Real) where {T}
+    return _lowrank_bug_step!(Y, method, field, t, τ)
+end
+
+function lowrank_step!(Y::LowRankDistribution{T, <:SplineFactorSpace}, method::BUGMethod,
+        field::SplineLowRankFields1D1V{T}, t, τ::Real) where {T}
+    return _lowrank_bug_step!(Y, method, field, t, τ)
+end
+
+function _lowrank_bug_step!(Y::LowRankDistribution{T}, method, field, t, τ) where {T}
     h = _finite_step(τ, T)
     _check_rank_bounds(method, size(Y.S, 1))
-    hx, hv = _weights(Y.space)
-    Y.X, Y.S, Y.V = _bug_step(method, Y.X, Y.S, Y.V, field, hx, hv, T(t), h)
+    Y.X, Y.S, Y.V = _bug_step(method, Y.X, Y.S, Y.V, field, Y.space, T(t), h)
     Y.nfixed = 0
     return Y
 end

@@ -145,7 +145,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
   the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
   methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  BUG, the implicit-midpoint substeps and the low-rank parity splitting still take the grid only.
+  the implicit-midpoint substeps and the low-rank parity splitting still take the grid only.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
   `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
@@ -154,6 +154,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   `(Constraint(0,0,0,1), Free())` of degree 3 reproduces `v²` and passes the constructor, but its
   reversed coefficients do not represent `f(-v)`. The fields on factors of one parity have the
   grading of the parity splitting.
+- **`BUG`, `AugmentedBUG` and `MidpointBUG`** step a low-rank spline state,
+  `lowrank_step!(Y, method, w, t, τ)` with `Y` on a `SplineFactorSpace` and the workspace
+  `w = SplineLowRankFields1D1V(space)` of the same element type. The algorithm is that of the
+  grid with the weights of the grid replaced by the inner products of the space: the bases are
+  orthonormal in the mass matrices, the S-steps start from `(X̂ᵀ Mx X) S (Vᵀ Mv V̂)`, and the
+  tolerance of `AugmentedBUG(tol; rmin, rmax)` bounds the L² norm of the discarded part. The
+  contract of the grid step holds, its non-finite τ, its rank bounds and its non-finite cores
+  included, and `LowRankIntegrator` and `run!` run a spline state. The grid steps keep their
+  arithmetic. The unexported `_cholesky_qr` of the spline space returns the full basis of a
+  direction for a matrix of more columns than functions, which the augmented bases need for
+  `2r > nx`; `orthonormalize_x` and `orthonormalize_v` still refuse such a matrix with the same
+  `ArgumentError`.
 
 ### Scripts
 

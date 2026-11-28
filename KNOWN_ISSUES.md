@@ -1075,7 +1075,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K150 · The factorisation `LowRankDistribution(space::SplineFactorSpace, F, r)` of a finite `F` whose L² norm overflows keeps no singular vector of `F`, so its reconstruction misses `F`.
 
-- **location:** `src/lowrank/spline_space.jl:237`
+- **location:** `src/lowrank/spline_space.jl:250`
 - **evidence:** on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
   v-cells of [−25, 25], with `F = T.((randn(Xoshiro(3), nx, nv) ./ 3) .* (floatmax(T) / 2))`,
   every entry of `F` is finite and `norm((Ux * F) * Uv')` is `Inf`, so the rank threshold
@@ -1086,3 +1086,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-28; the clause "Factorisation of a coefficient matrix with fixed modes",
   whose threshold this is
+
+### K151 · A step of `BUG`, `AugmentedBUG` or `MidpointBUG` takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
+
+- **location:** `src/lowrank/bug.jl:221`
+- **evidence:** a rank-2 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
+  clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same v basis with
+  the x cells on [0, 2π): `size` of the two spaces is equal, and
+  `lowrank_step!(Y, BUG(), w2, 0, 1e-4)` returns `Y` with finite factors of the sizes
+  `(16, 2)`, `(2, 2)` and `(100, 2)`, in Float64 and Float32, on Julia 1.13.4; the testset "the
+  refused and the unchecked fields" of `test/lowrank/spline_bug.jl` asserts it. The step takes
+  its bases and inner products from `Y.space` and reads the field only through `_kfield!`,
+  `_lfield!` and `_sfield!`, which do not receive `Y`, so no line compares `field.space` with
+  `Y.space`. The grid workspace `LowRankFields1D1V` holds no space to compare.
+- **kind:** found late
+- **found:** 2026-11-28; the requirement "The decided edges of the spline step" of the BUG on a
+  spline state, which leaves the guard to a later part with K149

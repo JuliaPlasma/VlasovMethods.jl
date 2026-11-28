@@ -125,9 +125,9 @@ and ``\dot{S} = X^\mathsf{T} M_x \dot{F}(X S V^\mathsf{T}) M_v V``, with the ful
 products the form is a difference of two products of one-dimensional integrals, ``h`` has rank 2
 and ``f`` rank `r`, so each field is a sum of products of quadratures of the factors, at a cost of
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector
-splitting steps a spline state with this workspace, `lowrank_step!(Y, ProjectorSplitting(c), w,
-t, τ)`; the BUG integrators, the implicit-midpoint substeps and the low-rank parity splitting
-take a grid state only.
+splitting and the BUG integrators step a spline state with this workspace,
+`lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` and `lowrank_step!(Y, BUG(), w, t, τ)`; the
+implicit-midpoint substeps and the low-rank parity splitting take a grid state only.
 
 The averaged form is totally antisymmetric, so the projected field keeps the energy when ``1``
 and ``v^2`` lie in the span of `V`. The mass is not kept: with ``1`` in the span of `V` the
@@ -172,6 +172,18 @@ field = VlasovMethods.LowRankFields1D1V(Y, model.work)
 lowrank_step!(Y, AugmentedBUG(), field, 0.0, 0.05)
 (rank = size(Y.S, 1), nfixed = Y.nfixed, status = all(isfinite, Y.S))
 ```
+
+The three methods step a state on a [`SplineFactorSpace`](@ref) too, with the workspace
+`VlasovMethods.SplineLowRankFields1D1V(space)`. Their algorithm is that of the grid, with the
+weights of the grid replaced by the inner products of the space: the new bases are
+``U^{-1} \tilde{Q}`` of the Householder QR of ``U A``, orthonormal in the mass matrix, and the
+S-step starts from ``(\hat{X}^\mathsf{T} M_x X) S (V^\mathsf{T} M_v \hat{V})``. The singular
+values of the core are then those of the spline, so the tolerance of
+`AugmentedBUG(tol; rmin, rmax)` bounds the ``L^2`` norm of the discarded part. The spline field
+needs a small step: on the cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the
+spectral radius of the linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the
+Maxwellian ``M``, is about ``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below
+about ``4.7 \cdot 10^{-4}``.
 
 [`LowRankIntegrator`](@ref)`(Y, method, field, tspan, tstep)` holds a run of a method whose
 `lowrank_step!` keeps the rank, or of `AugmentedBUG(tol; rmin, rmax)`, whose rank stays within
