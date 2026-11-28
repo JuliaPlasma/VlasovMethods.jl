@@ -154,12 +154,16 @@ so the reversal of the coefficients is the reflection of the spline, and it comm
 both up to the rounding of the breakpoints.
 A coefficient vector `a` is even when `reflect_v(space, a) == a` and odd when it is `-a`.
 
-Throws an `ArgumentError` unless the v basis lies on a `UniformMesh` whose domain has the ends
-``-a`` and ``a``, compared exactly, and a `DimensionMismatch` for another number of rows than
-`nv`.
+Throws an `ArgumentError` unless the v basis is a `BSplineBasis`, the clamped `Free()` basis,
+on a `UniformMesh` whose domain has the ends ``-a`` and ``a``, compared exactly: a
+`RecombinedBSplineBasis` can constrain one end only, and its reversed coefficients then do not
+represent ``f(-v)``. Throws a `DimensionMismatch` for another number of rows than `nv`.
 """
 function reflect_v(space::SplineFactorSpace, A::AbstractVecOrMat)
     vbasis = space.vbasis
+    vbasis isa BSplineBasis || throw(ArgumentError(
+        "the reflection of the velocity coefficients needs the clamped Free() velocity basis, " *
+        "a BSplineBasis; got a $(nameof(typeof(vbasis)))"))
     a, b = leftendpoint(domain(vbasis)), rightendpoint(domain(vbasis))
     SimpleSplines.mesh(vbasis) isa UniformMesh && a == -b || throw(ArgumentError(
         "the reflection of the velocity coefficients needs a uniform velocity mesh on a " *

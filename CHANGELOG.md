@@ -148,9 +148,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   BUG, the implicit-midpoint substeps and the low-rank parity splitting still take the grid only.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
-  `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on a uniform
-  velocity mesh of a symmetric interval, and the fields on factors of one parity have the grading
-  of the parity splitting.
+  `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
+  `Free()` velocity basis of a uniform mesh of a symmetric interval. It throws an `ArgumentError`
+  for any other basis, a `RecombinedBSplineBasis` included: a one-sided basis such as
+  `(Constraint(0,0,0,1), Free())` of degree 3 reproduces `v²` and passes the constructor, but its
+  reversed coefficients do not represent `f(-v)`. The fields on factors of one parity have the
+  grading of the parity splitting.
 
 ### Scripts
 

@@ -1,7 +1,8 @@
 using LinearAlgebra: I, Symmetric, cholesky, dot, istriu, norm, opnorm, qr, svdvals
 using PoissonSolvers: Potential
 using Random: Xoshiro
-using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, Dirichlet, (..),
+using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, Dirichlet,
+                     Constraint, (..),
                      SplineQuadrature, mass_matrix, GeneralMesh, domain, leftendpoint,
                      rightendpoint
 using Test
@@ -221,6 +222,13 @@ end
     xb, vb = bases(T, 16, 97; v = (-6, 5.9))
     space = SplineFactorSpace(xb, vb)
     @test_throws r"^ArgumentError: .*symmetric" reflect_v(space, zeros(T, 100, 2))
+
+    # a basis that constrains its left end only, on a uniform mesh of [-6, 6]: it reproduces v²,
+    # and its reversed coefficients are not the reflection, so the basis type is refused
+    vb = BSplineBasis(UniformMesh(24, T(-6) .. T(6)), 3, (Constraint(0, 0, 0, 1), Free()))
+    space = SplineFactorSpace(xb, vb)
+    @test_throws r"^ArgumentError: .*Free\(\) velocity basis" reflect_v(
+        space, zeros(T, size(space)[2], 2))
 
     # a mesh of [-25, 25] that is symmetric but not uniform: its ends pass the comparison, and the
     # mesh type is refused

@@ -1,9 +1,10 @@
 # The interface through which a step reads its field: the K-, S- and L-right-hand sides of a
 # factored state at the time t, and for the Strang composition the potential of a factored state
 # and the L-right-hand side at a given, frozen potential. The S-right-hand side carries the plus
-# sign of `_sfield!`, `Ṡ = hx hv Xᵀ F(X S Vᵀ, t) V`; the step integrates it backward. A field of
-# another kind joins the step by methods of these functions. The fields of `LowRankFields1D1V`
-# are autonomous, so their methods ignore t.
+# sign of `_sfield!`, `Ṡ = Xᵀ Wx F(X S Vᵀ, t) Wv V` with the weights of the inner products of the
+# space, `Wx = hx I` and `Wv = hv I` on a grid and the mass matrices `Mx` and `Mv` on a spline
+# space; the step integrates it backward. A field of another kind joins the step by methods of
+# these functions. The fields of `LowRankFields1D1V` are autonomous, so their methods ignore t.
 
 _lowrank_kfield!(K̇, K, V, w::LowRankFields1D1V, t) = _kfield!(K̇, K, V, w)
 _lowrank_sfield!(Ṡ, X, S, V, w::LowRankFields1D1V, t) = _sfield!(Ṡ, X, S, V, w)
@@ -53,7 +54,7 @@ struct ProjectorSplitting{C, B}
 end
 
 # The substeps of the projector splitting, each one RK4 step over [t, t + τ]; the backward
-# S-substep integrates Ṡ = −hx hv Xᵀ F(X S Vᵀ, s) V.
+# S-substep integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
 function _backward_sstep(X, S, V, field, t, τ)
     _rk4((Ṡ, S, s) -> (_lowrank_sfield!(Ṡ, X, S, V, field, s); Ṡ .= .-Ṡ), S, t, τ)
 end
@@ -76,17 +77,19 @@ end
 
 Advance the low-rank state `Y` by one step of length `τ` from the time `t`, in place, and return
 `Y`. `field` is the right-hand side, such as the [`LowRankFields1D1V`](@ref) of the state's grid.
-With ``F`` the full-order right-hand side, the substeps are those of Lubich and Oseledets 2014:
+With ``F`` the full-order right-hand side and ``W_x`` and ``W_v`` the weights of the inner
+products of `Y.space`, ``h_x I`` and ``h_v I`` on a grid and the mass matrices ``M_x`` and
+``M_v`` on a [`SplineFactorSpace`](@ref), the substeps are those of Lubich and Oseledets 2014:
 
 ```math
-\dot{K} = h_v F(K V^\mathsf{T}) V , \qquad
-\dot{S} = -h_x h_v X^\mathsf{T} F(X S V^\mathsf{T}) V , \qquad
-\dot{L} = h_x F(X L^\mathsf{T})^\mathsf{T} X ,
+\dot{K} = F(K V^\mathsf{T}) W_v V , \qquad
+\dot{S} = -X^\mathsf{T} W_x F(X S V^\mathsf{T}) W_v V , \qquad
+\dot{L} = F(X L^\mathsf{T})^\mathsf{T} W_x X ,
 ```
 
 each one RK4 step. After a K-substep, `X, S = orthonormalize_x(Y.space, K)`; after an L-substep,
 `V, R = orthonormalize_v(Y.space, L)` and `S = Rᵀ`, so `X` and `V` are orthonormal in the
-weighted products of the space, ``h_x X^\mathsf{T} X = I`` and ``h_v V^\mathsf{T} V = I``.
+weighted products of the space, ``X^\mathsf{T} W_x X = I`` and ``V^\mathsf{T} W_v V = I``.
 
   - `:lie` runs the K-substep over ``[t, t + τ]`` from ``K = X S``, the backward S-substep over
     ``[t, t + τ]``, and the L-substep over ``[t, t + τ]`` from ``L = V S^\mathsf{T}``.
@@ -107,7 +110,7 @@ change. A non-finite entry of `Y` propagates. The contract of every step, the co
 and `τ` and the refusal of a non-finite `τ`, is that of the generic [`lowrank_step!`](@ref).
 
 A field of another kind joins the step through the methods `_lowrank_kfield!(K̇, K, V, field, t)`,
-`_lowrank_sfield!(Ṡ, X, S, V, field, t)` (with the plus sign, ``h_x h_v X^\mathsf{T} F V``) and
+`_lowrank_sfield!(Ṡ, X, S, V, field, t)` (with the plus sign, ``X^\mathsf{T} W_x F W_v V``) and
 `_lowrank_lfield!(L̇, X, L, field, t)`, and for `:strang` also
 `_lowrank_potential(X, S, V, field, t)`, `_lowrank_potential(X, L, field, t)` and
 `_lowrank_lfield!(L̇, X, L, field, t, ϕ)`.
