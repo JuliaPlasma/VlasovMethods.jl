@@ -190,6 +190,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   `NaN` or negative (K143).** `_least_rank` throws
   `ArgumentError: the tolerance of the truncation is a real ≥ 0; got …` where it threw
   `collection must be non-empty`. Neither method passes such a tolerance to it.
+- **`LowRankDistribution(space::SplineFactorSpace, F, r; fixed)` factorises a finite `F` whose
+  L² norm overflows (K150).** The rank threshold `max(nx, nv) eps(T) ‖Ux F Uvᵀ‖_F` was `Inf` for
+  such an `F`, for example entries near `floatmax(T) / 2`, so no singular vector of `F` was kept
+  and `V` was only the deterministic completion. The factorisation now works on `F / s`, with `s`
+  the power of two of `maximum(abs, F)`, and scales `S` back by `s`; a zero `F` takes `s = 1`. At
+  full rank on 16 × 100 cubic splines, such an `F` is reconstructed to `7 eps(T) max |F|`
+  (`Float64`) and `15 eps(T) max |F|` (`Float32`), where it missed by `4.5e15` and `8.4e6` of
+  those units, on Julia 1.13.4. A power of two scales exactly, so for `F` of scale `1e-3` to
+  `1e3`, at the ranks 4 and 16, with and without fixed modes, the factors were bitwise those of
+  the base in all 72 cases measured.
 - **The `Float32` energy bound of the 400-step testset of `LowRankParitySplitting` scales with
   its own steps.** The bound of "an odd number of velocity nodes and the least ranks" in
   `test/lowrank/parity.jl` was `8 · 3 · 10⁴ eps(Float32) = 2.9e-2`, the bound of the 10⁴-step

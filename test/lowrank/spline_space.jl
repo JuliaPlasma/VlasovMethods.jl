@@ -1,4 +1,5 @@
-using LinearAlgebra: I, Symmetric, cholesky, dot, istriu, norm, opnorm, qr, svdvals
+using LinearAlgebra: I, Symmetric, UpperTriangular, cholesky, dot, istriu, norm, opnorm, qr,
+                     svdvals
 using PoissonSolvers: Potential
 using Random: Xoshiro
 using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, Dirichlet,
@@ -339,6 +340,24 @@ end
         space, F, 4; fixed = c[1:(nv - 1), :])
     @test_throws r"^DimensionMismatch: a coefficient matrix of size" LowRankDistribution(
         space, F[:, 1:(nv - 1)], 4)
+end
+
+@testset "factorisation: a finite F whose L² norm overflows, $T" for T in (Float64, Float32)
+    P = problem(T, 16, 97)
+    (; space, t, nx, nv) = P
+    F = T.((randn(Xoshiro(3), nx, nv) ./ 3) .* (floatmax(T) / 2))
+    @test all(isfinite, F)
+    @test !isfinite(norm(t.Cx.U * F * t.Cv.U'))
+    d = LowRankDistribution(space, F, nx)
+    @test eltype(d.X) === eltype(d.S) === eltype(d.V) === T
+    @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
+    @test morth(t.Mv, d.V) ≤ 50 * eps(T)
+    # the deterministic completion alone, which a rank threshold of Inf leaves
+    V₀ = UpperTriangular(space.Uv) \ Matrix{T}(I, nv, nx)
+    @test norm(d.V - V₀) ≥ norm(V₀) / 2
+    # a full-rank factorisation misses F by 7 (Float64) and 15 (Float32) units of
+    # eps(T) max |F|, and the completion alone by more than 10⁶ units
+    @test maximum(abs, d.X * d.S * d.V' - F) ≤ 150 * eps(T) * maximum(abs, F)
 end
 
 @testset "the dense references, $T" for T in (Float64, Float32)
