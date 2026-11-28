@@ -15,16 +15,17 @@ include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
 const VM = VlasovMethods
 
 # Every expected value comes from the test's own dense tables (`spline_tables` of the helper,
-# with dense, symmetrised mass matrices and their Cholesky factors), from S1a's full-order field
-# `_spline_1d1v_rhs!` applied to the coefficient matrix that the test forms from the factors, or
-# from the test's own dense quadrature of the cyclically averaged form, which the test checks
-# against S1a's `_averaged_form`. Seeded draws are standard normal in Float64, rounded to T.
+# with dense, symmetrised mass matrices and their Cholesky factors), from the full-order field
+# `_spline_1d1v_rhs!` of the spline Galerkin model applied to the coefficient matrix that the test
+# forms from the factors, or from the test's own dense quadrature of the cyclically averaged form,
+# which the test checks against the model's `_averaged_form`. Seeded draws are standard normal in
+# Float64, rounded to T.
 
 draw(rng, T, dims...) = T.(randn(rng, dims...))
 rel(a, b) = norm(a .- b) / norm(b)
 
 # a draw of its own seed: the factors of seed s are X of s, V of s + 10, K of s + 20, L of s + 30,
-# S of s + 40 and a frozen ϕ of s + 50, the draws of the measurements of the spec
+# S of s + 40 and a frozen ϕ of s + 50
 sdraw(T, dims...; seed) = draw(Xoshiro(seed), T, dims...)
 
 # the periodic cubic x-basis of [0, 4π) with nxc cells, and the clamped v-basis of degree p of
@@ -35,7 +36,7 @@ function bases(T, nxc, nvc; v = (-25, 25), p = 3)
     return xb, vb
 end
 
-# the space, the workspace, the dense tables and S1a's model of the cubic bases
+# the space, the workspace, the dense tables and the spline Galerkin model of the cubic bases
 function make_problem(T, nxc, nvc)
     xb, vb = bases(T, nxc, nvc)
     space = SplineFactorSpace(xb, vb)
@@ -47,7 +48,7 @@ end
 const PROBLEMS = Dict{Any, Any}()
 problem(T, nxc, nvc) = get!(() -> make_problem(T, nxc, nvc), PROBLEMS, (T, nxc, nvc))
 
-# S1a's full-order field and potential of the coefficient matrix F
+# the model's full-order field and potential of the coefficient matrix F
 fdot(P, F) = _spline_1d1v_rhs!(similar(F), P.model, F)
 phi(P, F) = VM._spline_potential(P.model, F)
 
@@ -85,7 +86,7 @@ function factors(P, T, r, seed)
         K = sdraw(T, P.nx, r; seed = seed + 20), L = sdraw(T, P.nv, r; seed = seed + 30))
 end
 
-# the projections of the full-order field of S1a and of the test's dense T̄
+# the projections of the model's full-order field and of the test's dense T̄
 kref(P, K, V, Fd) = Fd(K * V') * P.t.Mv * V
 lref(P, X, L, Fd) = Fd(X * L')' * P.t.Mx * X
 sref(P, X, S, V, Fd) = X' * P.t.Mx * Fd(X * S * V') * P.t.Mv * V
@@ -323,7 +324,7 @@ end
 end
 
 @testset "the dense references, $T" for T in (Float64, Float32)
-    # the test's dense T̄ equals S1a's averaged form, and its field S1a's field
+    # the test's dense T̄ equals the model's averaged form, and its field the model's field
     P = problem(T, 16, 97)
     (; t, nx, nv, model) = P
     rng = Xoshiro(21)
@@ -423,8 +424,9 @@ end
 end
 
 @testset "the potential and the K-field on a nonuniform x-mesh, $T" for T in (Float64, Float32)
-    # the 16 cells of [0, 4π) of S1a's test, of widths between 0.52 and 1.48 times the mean, where
-    # the mean shifts of the load and of ϕ change the solve by more than round-off
+    # the 16 cells of [0, 4π) of the model's nonuniform test, of widths between 0.52 and 1.48
+    # times the mean, where the mean shifts of the load and of ϕ change the solve by more than
+    # round-off
     L = T(4π)
     bp = collect(range(zero(T), L; length = 17))
     bp[2:16] .+= (L / 16) .* T(1.25) .* sin.(T(2π) .* (1:15) ./ 16)
