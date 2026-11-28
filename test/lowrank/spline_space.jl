@@ -317,6 +317,16 @@ end
         @test_throws r"^ArgumentError: the fixed modes hold a non-finite" LowRankDistribution(
             space, F, 4; fixed = e)
     end
+    # an entry that is finite in a wider type and overflows T is not finite in T
+    W, huge = T == Float32 ? (Float64, 1e39) : (BigFloat, big"1e400")
+    G = W.(F)
+    G[3, 7] = huge
+    @test_throws r"^ArgumentError: the coefficient matrix holds a non-finite" LowRankDistribution(
+        space, G, 4)
+    e = W.(c)
+    e[5, 2] = huge
+    @test_throws r"^ArgumentError: the fixed modes hold a non-finite" LowRankDistribution(
+        space, F, 4; fixed = e)
     @test_throws r"^DimensionMismatch: fixed modes of" LowRankDistribution(
         space, F, 4; fixed = c[1:(nv - 1), :])
     @test_throws r"^DimensionMismatch: a coefficient matrix of size" LowRankDistribution(
@@ -582,6 +592,12 @@ end
     @test kept(o)
     o = out(nv, r)
     @test_throws dm("_lfield!") _lfield!(o, X, L, w, draw(Xoshiro(1), T, nx + 1))
+    @test kept(o)
+    o = out(nx, r)
+    @test_throws dm("_kfield!") _kfield!(o, K, V, w, draw(Xoshiro(1), T, nx + 1))
+    @test kept(o)
+    o = out(r, r)
+    @test_throws dm("_sfield!") _sfield!(o, X, S, V, w, draw(Xoshiro(1), T, nx + 1))
     @test kept(o)
     o = out(nx - 1)
     @test_throws dm("_potential!") _potential!(o, K, V, w)

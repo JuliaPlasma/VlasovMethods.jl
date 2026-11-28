@@ -203,8 +203,9 @@ The second form is the first on [`SplineFactorSpace`](@ref)`(dist)` and the coef
 `dist`.
 
 Throws an `ArgumentError` for `r` outside `1:min(nx, nv)`, for `m > r`, for linearly dependent
-fixed modes, and for a non-finite entry of `F` or of `fixed`; and a `DimensionMismatch` for `F`
-of another size than `(nx, nv)` and for `fixed` of another number of rows than `nv`.
+fixed modes, and for an entry of `F` or of `fixed` that is not finite in `T`; and a
+`DimensionMismatch` for `F` of another size than `(nx, nv)` and for `fixed` of another number of
+rows than `nv`.
 """
 function LowRankDistribution(space::SplineFactorSpace{T}, F::AbstractMatrix, r::Integer;
         fixed::AbstractMatrix = zeros(T, size(space)[2], 0)) where {T}
@@ -216,15 +217,15 @@ function LowRankDistribution(space::SplineFactorSpace{T}, F::AbstractMatrix, r::
         "fixed modes of $(size(fixed, 1)) rows on a velocity basis of $nv functions"))
     m = size(fixed, 2)
     m ≤ r || throw(ArgumentError("$m fixed modes exceed the rank $r"))
-    all(isfinite, F) ||
-        throw(ArgumentError("the coefficient matrix holds a non-finite entry"))
-    all(isfinite, fixed) || throw(ArgumentError("the fixed modes hold a non-finite entry"))
-
-    (; Mv, Ux, Uv) = space
     f = convert(Matrix{T}, F)
     Φ = convert(Matrix{T}, fixed)
+    all(isfinite, f) ||
+        throw(ArgumentError("the coefficient matrix holds a non-finite entry"))
+    all(isfinite, Φ) || throw(ArgumentError("the fixed modes hold a non-finite entry"))
+
+    (; Mv, Ux, Uv) = space
     if m > 0
-        σ = svdvals(convert(Matrix, Uv * Φ))
+        σ = svdvals(Uv * Φ)
         last(σ) > nv * eps(T) * first(σ) ||
             throw(ArgumentError("the fixed modes are linearly dependent"))
     end
@@ -232,12 +233,12 @@ function LowRankDistribution(space::SplineFactorSpace{T}, F::AbstractMatrix, r::
 
     # the leading right singular vectors of the part of f outside the fixed modes, in L²
     g = f - (f * (Mv * Vm)) * Vm'
-    G = svd!(convert(Matrix, (Ux * g) * Uv'))
+    G = svd!((Ux * g) * Uv')
     q = min(r - m, count(>(max(nx, nv) * eps(T) * norm((Ux * f) * Uv')), G.S))
 
     # the first r columns of the full orthogonal factor: orthonormal to working precision, and
     # a deterministic completion below the rank
-    B = qr(hcat(convert(Matrix, Uv * Vm), G.V[:, 1:q]))
+    B = qr(hcat(Uv * Vm, G.V[:, 1:q]))
     V = UpperTriangular(Uv) \ lmul!(B.Q, Matrix{T}(I, nv, r))
 
     X, S = orthonormalize_x(space, f * (Mv * V))

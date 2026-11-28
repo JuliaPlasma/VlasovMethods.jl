@@ -1058,7 +1058,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K150 · The factorisation `LowRankDistribution(space::SplineFactorSpace, F, r)` of a finite `F` whose L² norm overflows keeps no singular vector of `F`, so its reconstruction misses `F`.
 
-- **location:** `src/lowrank/spline_space.jl:236`
+- **location:** `src/lowrank/spline_space.jl:237`
 - **evidence:** on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
   v-cells of [−25, 25], with `F = T.((randn(Xoshiro(3), nx, nv) ./ 3) .* (floatmax(T) / 2))`,
   every entry of `F` is finite and `norm((Ux * F) * Uv')` is `Inf`, so the rank threshold
