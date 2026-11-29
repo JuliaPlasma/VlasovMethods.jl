@@ -254,7 +254,9 @@ end
             first(drifts(P, F₀, Y₀, midpoint(T, :lie), 200, 0.05))
         end
         @test dH ≥ 1e-3
-        @test dH ≥ 100 * projected
+        # the Float32 energy bound 8·3·200·32 eps(Float32) = 1.83e-2 lies above the control's
+        # drift, so the projected drift is compared in Float64 only
+        T === Float64 && @test dH ≥ 100 * projected
         @test eltypes_are(Y, T)
     end
 end
@@ -440,16 +442,17 @@ end
         e = caught(() -> lowrank_step!(Z, method, ws, 0.0, 0.05))
         @test startswith(shown(e), PAIRING)
         @test unchanged(Z, G)
+
+        # tol = 1e-14 on a Float32 state, below eps(Float32)
+        if T === Float32
+            m = ProjectorSplitting(c; substeps = ImplicitMidpointSubsteps(; tol = 1e-14))
+            e = caught(() -> lowrank_step!(Y, m, P.w, 0.0, 0.05))
+            @test e isa ArgumentError
+            @test startswith(message(e),
+                "ImplicitMidpointSubsteps takes a tol in [eps(Float32), 1)")
+            @test unchanged(Y, F)
+        end
     end
-    # tol = 1e-14 on a Float32 state, below eps(Float32)
-    P = cached_problem(Float32)
-    _, Y = initial_state(P, 4)
-    F = factors(Y)
-    m = ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = 1e-14))
-    e = caught(() -> lowrank_step!(Y, m, P.w, 0.0, 0.05))
-    @test e isa ArgumentError
-    @test startswith(message(e), "ImplicitMidpointSubsteps takes a tol in [eps(Float32), 1)")
-    @test unchanged(Y, F)
 end
 
 # the least of three readings of one call, after one warm-up call, through a function barrier

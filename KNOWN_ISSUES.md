@@ -768,7 +768,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
-- **location:** `test/runtests.jl:63`
+- **location:** `test/runtests.jl:69`
 - **evidence:** `split = true` gives the `verification` group a job of its own, but the group
   alone holds about 104 minutes of test time on two workers. In CI run 45340940249 (westus, a
   head without "Projector Splitting Rates") the job took 56 minutes: 14 minutes of setup and
@@ -889,7 +889,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K134 · The macOS CI jobs of the test group `galerkin` take about 120 minutes, the timeout of the job, so the job "Julia 1 - macOS-latest - default - galerkin" is red on the weekly run, a tag and a run by hand.
 
-- **location:** `test/runtests.jl:73`
+- **location:** `test/runtests.jl:79`
 - **evidence:** in the full-matrix CI run 45789228548 (`workflow_dispatch`), "Julia 1 -
   macOS-latest - default - galerkin" was cancelled at its timeout of 120 minutes, and "Julia min -
   macOS-latest - default - galerkin" passed in 119 min 51 s; the Windows jobs of the group took
@@ -916,9 +916,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** PR #160
 
-### K137 · A step of `ProjectorSplitting` with a `LowRankFields1D1V{Float32}` field on a `Float64` state throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
+### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:349`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:371`
 - **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
   `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
   With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
@@ -928,11 +928,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   `MethodError: no method matching _kfield!(::Matrix{Float64}, ::Matrix{Float64}, ::Matrix{Float64}, ::LowRankFields1D1V{Float32, Matrix{Float32}, PeriodicVelocityClosure})`
   from `src/lowrank/projector_splitting.jl:8`. In all four cases `X`, `S` and `V` stay equal to
   their values before the step, because each step writes the state only after its last substep.
-  `_check_midpoint` checks the type of the field but not its element type against that of the
-  state; a check `w isa LowRankFields1D1V{eltype(Y)}` there, and the same before the RK4
+  On a spline state, a rank-4 state on the space of 8 periodic cubic x-splines of [0, 4π) and 29
+  clamped cubic v-cells of [−10, 10] and the `SplineLowRankFields1D1V` of that space in the other
+  precision, one Lie step of `ImplicitMidpointSubsteps()` with `τ = 0.05` throws
+  `MethodError: no method matching _potential!(::Vector{Float64}, ::Matrix{Float32}, ::Matrix{Float32}, ::VlasovMethods.SplineLowRankFields1D1V{Float64, …})`
+  for a Float32 state, and the same with the two types swapped for a Float64 state; `X`, `S` and
+  `V` stay equal to their values before the step. `_check_midpoint` checks the kind of the field
+  against the state's factor space but not its element type against that of the state; a check
+  of `eltype(Y)` against the element type of the field there, and the same before the RK4
   substeps, gives an `ArgumentError` before any substep.
 - **kind:** defect
-- **found:** 2026-11-26
+- **found:** 2026-11-26; 2026-11-29 for `ImplicitMidpointSubsteps` on a spline state, by the
+  critic of the part that runs it there
 
 ### K138 · `evaluate` on a `TensorSplineDistribution` raises an `InexactError` from SimpleSplines at a non-finite coordinate, and returns 0 at a velocity outside the domain of its velocity basis.
 
@@ -1159,3 +1166,24 @@ has left the file, or that lived only on a merged branch, stays taken.
   takes the column of 2^-80 to 2^-207, below the least subnormal Float32 2^-149.
 - **kind:** defect
 - **found:** PR #166, its review
+
+### K156 · A Lie step of `ImplicitMidpointSubsteps` on a spline state with `S` scaled by `1e8` returns without an error in Float64, and moves the L² norm of the state by a factor of about 5e12.
+
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:329`
+- **evidence:** the state of the step tests of `test/lowrank/spline_midpoint.jl` at `r = 4` on
+  the space of 8 periodic cubic x-splines of [0, 4π) and 29 clamped cubic v-cells of [−10, 10],
+  `S` scaled by `1e8`, one step of
+  `ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = 1e-14))` with
+  `τ = 0.05` and the `SplineLowRankFields1D1V` of the space, on Julia 1.13.4: no exception, and
+  `|‖f₁‖² − ‖f₀‖²| / ‖f₀‖² = 4.96e12` in the mass norm. The grid workspace, with the same state
+  on 8 × 16 nodes of [0, 4π) × [−6, 6] at the scales `1e4`, `1e6`, `1e8` and `3e8`, either keeps
+  the norm (`4.7e-13` at `1e4`) or throws the solve's `MAXITERS` error. Every substep solve that does
+  not return `SUCCESS` throws, so each substep solve returns `SUCCESS` here; since a solve of
+  the midpoint equation to `f_abstol = tol ‖y₀‖₂` keeps the L² norm, at least one of them stops
+  far from that tolerance. `_midpoint_solve` also passes `f_reltol = tol`, a stop relative
+  to a reference residual, which can end the solve before `f_abstol` holds; this cause is not
+  measured. As `test/lowrank/spline_midpoint.jl` asserts, the step at the scale `3e8` throws
+  the solve's error, and the steps at `3e-8` keep `H` and the L² norm.
+- **kind:** found late
+- **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
+  spline state
