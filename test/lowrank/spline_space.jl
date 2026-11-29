@@ -358,6 +358,20 @@ end
     # a full-rank factorisation misses F by 7 (Float64) and 15 (Float32) units of
     # eps(T) max |F|, and the completion alone by more than 10⁶ units
     @test maximum(abs, d.X * d.S * d.V' - F) ≤ 150 * eps(T) * maximum(abs, F)
+
+    # a power of two k scales every rounding exactly where nothing underflows, so with and
+    # without fixed modes, below and at full rank, the factors are those of F / k, whose L² norm
+    # is finite, with S scaled by k; the norm of S itself can overflow, so S / k is compared
+    k = ldexp(one(T), exponent(floatmax(T)))
+    c = [vcoef(t, v -> one(v)) vcoef(t, v -> v) vcoef(t, v -> v^2)]
+    for (fixed, r) in Iterators.product((zeros(T, nv, 0), c), (4, nx))
+        d = LowRankDistribution(space, F, r; fixed)
+        d₀ = LowRankDistribution(space, F ./ k, r; fixed)
+        @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
+        @test norm(d.X - d₀.X) ≤ 8 * eps(T) * norm(d₀.X)
+        @test norm(d.V - d₀.V) ≤ 8 * eps(T) * norm(d₀.V)
+        @test norm(d.S ./ k - d₀.S) ≤ 8 * eps(T) * norm(d₀.S)
+    end
 end
 
 @testset "factorisation: a fixed mode far below the largest entry, $T" for T in (Float64, Float32)
