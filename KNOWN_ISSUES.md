@@ -1102,10 +1102,12 @@ has left the file, or that lived only on a merged branch, stays taken.
   case, and its column norms are not; the NaN comes from the Householder QR of that matrix. A
   draw `A` of the same largest entry gives a finite basis where those column norms are finite
   and a NaN basis where they are not (the v-axis of the spline space). The bases check no
-  entries, and no guard compares a column norm with `floatmax(T)`. The factorisation shows the
+  entries. The factorisation shows the
   same QR: `LowRankDistribution(space, fill(floatmax(T) / 32, nx, nv), 1)` on the spline space
   returns a finite `S` and an `X` that holds non-finite entries, in Float64 and Float32, while
-  the matrix `Ux F Mv V` whose QR `orthonormalize_x` takes in `_cholesky_qr` is finite.
+  the matrix `Ux F Mv V` whose QR `orthonormalize_x` takes in `_cholesky_qr` is finite (case 2).
+  Its one column norm is finite too: at `r = 1` it is `S`, the `R` of that QR, 1.40817e308
+  (Float64) and 2.6655e38 (Float32), so a finite column norm does not keep the QR finite.
 - **kind:** defect
 - **found:** PR #167, its critic round
 

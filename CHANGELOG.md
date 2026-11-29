@@ -171,7 +171,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64
-  and Float32: the NaN bases of the grid and the spline space (K152), the non-finite core of the
+  and Float32, the last in Float32 only: the NaN bases of the grid and the spline space (K152), the non-finite core of the
   spline factorisation (K153), the overflowing rank threshold of the grid factorisation (K154),
   and the fixed-mode projection that the scaling of the spline factorisation loses (K155). It
   runs with `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`.
