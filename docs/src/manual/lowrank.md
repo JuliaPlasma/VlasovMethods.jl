@@ -286,15 +286,15 @@ SF₀ = [exp(-8 * u^2) * (1 + 0.3 * cos(2π * i / snx) + 0.2 * u * sin(2π * i /
        for i in 1:snx, u in sv]
 sw = VlasovMethods.SplineLowRankFields1D1V(sspace)
 SY = LowRankDistribution(sspace, SF₀, 3)
-S₀ = SY.X * SY.S * SY.V'
+sf₀ = SY.X * SY.S * SY.V'
 for n in 0:9
     lowrank_step!(SY, ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps()), sw,
         0.05n, 0.05)
 end
-SF = SY.X * SY.S * SY.V'
+sf = SY.X * SY.S * SY.V'
 l2norm(F) = sum(F .* (sspace.Mx * F * sspace.Mv))
-(moved = sqrt(l2norm(SF - S₀) / l2norm(S₀)),
- l2 = abs(l2norm(SF) - l2norm(S₀)) / l2norm(S₀))
+(moved = sqrt(l2norm(sf - sf₀) / l2norm(sf₀)),
+ l2 = abs(l2norm(sf) - l2norm(sf₀)) / l2norm(sf₀))
 ```
 
 ## The low-rank parity splitting

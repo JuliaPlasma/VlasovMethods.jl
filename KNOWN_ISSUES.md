@@ -1178,12 +1178,12 @@ has left the file, or that lived only on a merged branch, stays taken.
   `|‖f₁‖² − ‖f₀‖²| / ‖f₀‖² = 4.96e12` in the mass norm. The grid workspace, with the same state
   on 8 × 16 nodes of [0, 4π) × [−6, 6] at the scales `1e4`, `1e6`, `1e8` and `3e8`, either keeps
   the norm (`4.7e-13` at `1e4`) or throws the solve's `MAXITERS` error. Every substep solve that does
-  not return `SUCCESS` throws, so each substep solve returns `SUCCESS` here; since a solve of
-  the midpoint equation to `f_abstol = tol ‖y₀‖₂` keeps the L² norm, at least one of them stops
-  far from that tolerance. `_midpoint_solve` also passes `f_reltol = tol`, a stop relative
-  to a reference residual, which can end the solve before `f_abstol` holds; this cause is not
-  measured. As `test/lowrank/spline_midpoint.jl` asserts, the step at the scale `3e8` throws
-  the solve's error, and the steps at `3e-8` keep `H` and the L² norm.
+  not return `SUCCESS` throws, so each substep solve returns `SUCCESS` here, and each stops far
+  from `f_abstol = tol ‖y₀‖₂`: the K-, S- and L-solve return at `‖R‖₂/‖y₀‖₂ = 19.5`, `7605` and
+  `415`. They stop through `f_reltol = tol`, which `_midpoint_solve` also passes, a stop relative
+  to the residual of the Euler predictor, here `5.3e17`, `1.4e19` and `6.5e16` times `‖y₀‖₂`.
+  As `test/lowrank/spline_midpoint.jl` asserts, the step at the scale `3e8` throws the solve's
+  error, and the steps at `3e-8` keep `H` and the L² norm.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
