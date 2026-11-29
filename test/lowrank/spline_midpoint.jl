@@ -380,7 +380,7 @@ const KIND = "ArgumentError: ImplicitMidpointSubsteps takes a field of type LowR
 const PAIRING = "ArgumentError: ImplicitMidpointSubsteps takes a field of the state's factor " *
                 "space; got "
 
-# the grid workspace of 8 × 32 nodes of [0, 4π) × [−10, 10], the size of the step space
+# the grid workspace of nx × nv nodes of [0, 4π) × vd in the element type T
 function grid_workspace(T, nx, nv, vd)
     xd = (zero(T), T(4π))
     dist = GridDistribution(zeros(T, nx, nv), xd, vd)

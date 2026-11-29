@@ -236,7 +236,7 @@ function _potential_weights(X, L, w, projected)
 end
 
 @doc raw"""
-    _midpoint_kfield!(K̇, K, V, w, projected, c = _kcache(V, w, projected))
+    _midpoint_kfield!(K̇, K, V, w::LowRankFields1D1V, projected, c = _kcache(V, w, projected))
 
 The fields ``F`` of the K-, S- and L-substep of [`ImplicitMidpointSubsteps`](@ref), at the
 gradient ``Q h`` of the state of the substep, and their products ``dF(y) W``, written into the
