@@ -1058,9 +1058,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
 
-### K149 · A step of `ProjectorSplitting` takes the field workspace of another factor space of the same size, and mixes the mass matrices of `Y.space` with the tables of the field.
+### K149 · A step of `ProjectorSplitting`, with the RK4 substeps or with `ImplicitMidpointSubsteps` on a spline state, takes the field workspace of another factor space of the same size, and mixes the mass matrices of `Y.space` with the tables of the field.
 
-- **location:** `src/lowrank/projector_splitting.jl:115`
+- **location:** `src/lowrank/projector_splitting.jl:118`
 - **evidence:** a rank-4 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
   clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same x basis with
   the v cells on [−6, 6]: `size` of the two spaces is equal, and
@@ -1068,10 +1068,17 @@ has left the file, or that lived only on a merged branch, stays taken.
   finite factors, in Float64 and Float32, on Julia 1.13.4. The step orthonormalises in
   `Y.space` and reads the field only through the `_lowrank_*` methods, which do not receive `Y`,
   so no line compares the space of the field with `Y.space`. A check `field.space === Y.space`
-  for a field that holds a space gives an `ArgumentError` before any substep.
+  for a field that holds a space gives an `ArgumentError` before any substep. The same holds for
+  `ImplicitMidpointSubsteps`: a rank-4 state on the space of 8 periodic cubic x-splines of
+  [0, 4π) and 29 clamped cubic v-cells of [−10, 10], and the `SplineLowRankFields1D1V` of the same
+  x basis with the v cells on [−6, 6]: `lowrank_step!(Y, ProjectorSplitting(:lie; substeps =
+  ImplicitMidpointSubsteps()), w2, 0, 0.05)` returns without an error and with finite factors, in
+  Float64 (at `tol = 1e-14`) and Float32, on Julia 1.13.4. Its check `_check_midpoint` refuses a
+  workspace of the other kind of factor space and does not compare `field.space` with `Y.space`.
 - **kind:** found late
 - **found:** 2026-11-28; the critic of the spline factor space part, which leaves
-  `src/lowrank/projector_splitting.jl` unchanged
+  `src/lowrank/projector_splitting.jl` unchanged; 2026-11-29 for `ImplicitMidpointSubsteps` on a
+  spline state, whose spec leaves the guard to the part that guards every step family
 
 ### K151 · A step of `BUG`, `AugmentedBUG` or `MidpointBUG` takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
 

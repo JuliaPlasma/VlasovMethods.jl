@@ -537,8 +537,8 @@ end
         e = caught(() -> lowrank_step!(Y, midpoint(T, c), WrappedField(P.w), 0.0, 0.05))
         @test e isa ArgumentError
         @test startswith(message(e),
-            "ImplicitMidpointSubsteps takes a field of type LowRankFields1D1V; got a field of " *
-            "type $(WrappedField{typeof(P.w)})")
+            "ImplicitMidpointSubsteps takes a field of type LowRankFields1D1V or " *
+            "SplineLowRankFields1D1V; got a field of type $(WrappedField{typeof(P.w)})")
         @test unchanged(Y, F)
     end
     # tol = 1e-14 on a Float32 state, below eps(Float32)
