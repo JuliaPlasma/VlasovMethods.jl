@@ -14,7 +14,7 @@ The fixed-rank basis-update & Galerkin integrator of Ceruti & Lubich 2022
  2. `X₁` and `V₁`, the orthonormal bases of `K(τ)` and `L(τ)` in the inner products of the
     space;
  3. the S-step ``\\dot{S} = X_1^\\mathsf{T} M_x F(X_1 S V_1^\\mathsf{T}) M_v V_1`` over `τ` from
-    `M S₀ Nᵀ`, with `M = X₁ᵀ Mx X₀` and `N = V₁ᵀ Mv V₀`.
+    `(X₁ᵀ Mx X₀) S₀ (V₀ᵀ Mv V₁)`.
 
 The rank stays that of the input. [`lowrank_step!`](@ref) takes the step.
 """
