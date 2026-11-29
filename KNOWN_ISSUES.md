@@ -1089,7 +1089,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K151 · A step of `BUG`, `AugmentedBUG` or `MidpointBUG` takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
 
-- **location:** `src/lowrank/bug.jl:221`
+- **location:** `src/lowrank/bug.jl:222`
 - **evidence:** a rank-2 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
   clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same v basis with
   the x cells on [0, 2π): `size` of the two spaces is equal, and

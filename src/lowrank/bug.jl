@@ -200,8 +200,9 @@ of the same `T`. Its K-, L- and S-fields evaluate the full-order field on the fa
 the `nx × nv` array, and the bases and the inner products of the step are those of `Y.space`. The
 step does not check that `field` belongs to `Y.space`: a workspace of another space of the same
 size and element type is taken. The fields are autonomous, so `t` is not read. Each K-, L-, S-
-and Galerkin substep is one step of the classical RK4 tableau over its interval. The contract of every step, the conversion of `t` and `τ` and the
-refusal of a non-finite `τ`, is that of the generic [`lowrank_step!`](@ref).
+and Galerkin substep is one step of the classical RK4 tableau over its interval. The contract
+of every step, the conversion of `t` and `τ` and the refusal of a non-finite `τ`, is that of the
+generic [`lowrank_step!`](@ref).
 
 `τ = 0` keeps `X S Vᵀ` to round-off, except for `AugmentedBUG(tol; rmin, rmax)`, whose truncation
 still applies and changes `X S Vᵀ` by up to `tol` in the norm of the space. The step counts
