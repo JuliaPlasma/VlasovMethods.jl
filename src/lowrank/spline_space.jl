@@ -235,18 +235,24 @@ function LowRankDistribution(space::SplineFactorSpace{T}, F::AbstractMatrix, r::
     end
     Vm, _ = orthonormalize_v(space, Φ)
 
+    # the factorisation of f / s, with S scaled back by s: s = 1 while the L² norm of f is finite,
+    # so that no entry far below the largest underflows, and else the power of two of the largest
+    # entry, which scales exactly unless f / s underflows and keeps every later norm and QR finite
+    s = isfinite(norm((Ux * f) * Uv')) ? one(T) : ldexp(one(T), exponent(maximum(abs, f)))
+    f̂ = f ./ s
+
     # the leading right singular vectors of the part of f outside the fixed modes, in L²
-    g = f - (f * (Mv * Vm)) * Vm'
+    g = f̂ - (f̂ * (Mv * Vm)) * Vm'
     G = svd!((Ux * g) * Uv')
-    q = min(r - m, count(>(max(nx, nv) * eps(T) * norm((Ux * f) * Uv')), G.S))
+    q = min(r - m, count(>(max(nx, nv) * eps(T) * norm((Ux * f̂) * Uv')), G.S))
 
     # the first r columns of the full orthogonal factor: orthonormal to working precision, and
     # a deterministic completion below the rank
     B = qr(hcat(Uv * Vm, G.V[:, 1:q]))
     V = UpperTriangular(Uv) \ lmul!(B.Q, Matrix{T}(I, nv, r))
 
-    X, S = orthonormalize_x(space, f * (Mv * V))
-    return LowRankDistribution(space, X, S, V; nfixed = m)
+    X, S = orthonormalize_x(space, f̂ * (Mv * V))
+    return LowRankDistribution(space, X, rmul!(S, s), V; nfixed = m)
 end
 
 function LowRankDistribution(dist::TensorSplineDistribution{T}, r::Integer;
