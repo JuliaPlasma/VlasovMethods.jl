@@ -9,7 +9,7 @@
 #   3 B̄ = P (q − r)ᵀ + Q (r − p)ᵀ + R (p − q)ᵀ,
 # with P = ∫ t h' f, Q = ∫ t h f', R = ∫ t' h f in x and p, q, r in v. `_x_integrals`,
 # `_v_integrals` and `_averaged_terms` of `spline_fields.jl` evaluate the same form at the one
-# gradient ϕ ⊗ 1 + 1 ⊗ v²/2, whose constant parts leave five products; neither part of a general
+# gradient ϕ ⊗ 1 + 1 ⊗ k₀, whose constant parts leave five products; neither part of a general
 # h is constant, so each term here has all six.
 
 # the integrals P = ∫ t a' f, Q = ∫ t a f' and R = ∫ t' a f of one axis, by the quadrature of
@@ -101,7 +101,8 @@ end
 
 # The gradient Ĥ = ϕ ⊗ 1 + 1 ⊗ c_k of each substep in coefficients, projected or plain, with
 # P_V b = V Vᵀ Mv b and P_X a = X Xᵀ Mx a: 1 is the vector of ones in either basis, a partition of
-# unity, and c_k the L² projection of v²/2, exact on a clamped basis of degree ≥ 2
+# unity, and c_k the L² projection of the kinetic energy k₀ = (v² − s)/2 of the gauge of w,
+# exact on a clamped basis of degree ≥ 2
 function _project_v(V, b, w::SplineLowRankFields1D1V, projected)
     return projected ? V * (V' * (w.space.Mv * b)) : b
 end
@@ -143,15 +144,17 @@ contract of the methods for the grid workspace: `_midpoint_kfield!`, `_midpoint_
 `_midpoint_sfield!`, `_midpoint_sproduct!`, `_midpoint_lfield!` and `_midpoint_lproduct!`,
 which this docstring documents too. The fields are those of [`_separable_kfield!`](@ref) and its
 S- and L-twins for the workspace at the gradient ``Q \hat H`` of the state of the substep, in
-coefficients: the energy ``H`` of the spline model has the gradient ``M_x \hat H M_v`` with
+coefficients: the energy ``H_s`` of the spline model in the gauge of `w` has the gradient
+``M_x \hat H M_v`` with
 
 ```math
 \hat H = \phi \otimes 1 + 1 \otimes c_k , \qquad
-c_k = M_v^{-1} \Big( \int \psi_j \frac{v^2}{2} \, dv \Big)_j ,
+c_k = M_v^{-1} \Big( \int \psi_j \frac{v^2 - s}{2} \, dv \Big)_j ,
 ```
 
 ``\phi`` the potential of `K Vᵀ`, `X S Vᵀ` or `X Lᵀ` from [`_potential!`](@ref), ``1`` the
-coefficient vector of ones of either basis and ``c_k`` the ``L^2`` projection of ``v^2/2``.
+coefficient vector of ones of either basis and ``c_k`` the ``L^2`` projection of the kinetic
+energy ``k_0 = (v^2 - s)/2`` of the gauge of [`SplineLowRankFields1D1V`](@ref).
 ``Q`` is ``P_V``, ``P_X P_V`` and ``P_X`` for the K-, S- and L-substep with `projected = true`,
 with the projections ``P_V b = V V^\mathsf{T} M_v b`` and ``P_X a = X X^\mathsf{T} M_x a`` in
 the mass matrices of the space, and the identity with `projected = false`. ``F`` is quadratic in

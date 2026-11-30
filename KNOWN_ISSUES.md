@@ -918,7 +918,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:371`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:372`
 - **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
   `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
   With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
@@ -1169,7 +1169,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K156 · A Lie step of `ImplicitMidpointSubsteps` on a spline state with `S` scaled by `1e8` returns without an error in Float64, and moves the L² norm of the state by a factor of about 5e12.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:329`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:330`
 - **evidence:** the state of the step tests of `test/lowrank/spline_midpoint.jl` at `r = 4` on
   the space of 8 periodic cubic x-splines of [0, 4π) and 29 clamped cubic v-cells of [−10, 10],
   `S` scaled by `1e8`, one step of
@@ -1187,20 +1187,3 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
-
-### K157 · On an extreme symmetric velocity domain `[-V, V]` with `V ≥ √floatmax(T)`, `ShiftedKineticEnergy()` overflows `_kinetic_shift` to `Inf` and produces `NaN` in `SplineLowRankFields1D1V.k0`, `_hamiltonian_values` and `_spline_energy`, and `_hamiltonian_values(..., false, shift)` turns `0 * Inf` into `NaN` for non-finite `v²` or `shift`.
-
-- **location:** `src/models/vlasov_poisson.jl:49`
-- **evidence:** `_kinetic_shift(vbasis, ::ShiftedKineticEnergy)` returns `b^2` without checking
-  for overflow, so for `V ≥ √floatmax(T)` (about `1.34e154` in `Float64` and `1.84e19` in
-  `Float32`) `shift` is `Inf`. Then `(v .^ 2 .- shift) ./ 2` evaluates `Inf - Inf = NaN` at
-  velocity quadrature nodes where `v^2` also overflows (`src/lowrank/spline_fields.jl:61`,
-  `src/splinebased/vlasov_poisson_1d1v.jl:145`, `:214`), leaving `NaN` in `w.k0`,
-  `_hamiltonian_values` and `_spline_energy`. In `_hamiltonian_values(dist, φ̂, false, shift)`
-  (`src/splinebased/vlasov_poisson_1d1v.jl:145`), `k .* (v .^ 2 .- shift) ./ 2` multiplies
-  `zero(T)` by `±Inf` or `NaN` and produces `NaN` even when `kinetic == false` (the unshifted
-  expression `k .* v .^ 2 ./ 2` already did so for `v^2 = Inf`). Neither constructor checks whether
-  `b^2` or `v^2` overflows `T`; the spec of the shifted kinetic-energy gauge decides only the exact
-  endpoint-symmetry check `a == -b` and the type guard `_check_energy_gauge`.
-- **kind:** found late
-- **found:** 2026-11-30, by the critics of the shifted kinetic-energy gauge part
