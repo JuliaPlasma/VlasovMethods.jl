@@ -78,13 +78,13 @@ function LowRankParityDistribution(
 end
 
 # the ranks (r⁺, r⁻) of the two parts, at most the dimensions of the x-space and of the even and
-# the odd subspace of the v-grid
+# the odd subspace of the velocity space
 function _check_parity_ranks(rank, nx, nv)
     r⁺max, r⁻max = min(nx, cld(nv, 2)), min(nx, fld(nv, 2))
     2 ≤ rank[1] ≤ r⁺max || throw(ArgumentError(
-        "the rank $(rank[1]) of f⁺ is not in 2:$r⁺max on a grid of $nx × $nv nodes"))
+        "the rank $(rank[1]) of f⁺ is not in 2:$r⁺max for nx = $nx and nv = $nv"))
     1 ≤ rank[2] ≤ r⁻max || throw(ArgumentError(
-        "the rank $(rank[2]) of f⁻ is not in 1:$r⁻max on a grid of $nx × $nv nodes"))
+        "the rank $(rank[2]) of f⁻ is not in 1:$r⁻max for nx = $nx and nv = $nv"))
     return nothing
 end
 
