@@ -16,7 +16,7 @@ Pages = ["methods/splitting.jl", "methods/geometric_integrator.jl"]
 ```@autodocs
 Modules = [VlasovMethods]
 Pages = ["models/vlasov_poisson.jl", "gridbased/vlasov_poisson_1d1v.jl", "gridbased/parity.jl",
-    "splinebased/vlasov_poisson_1d1v.jl"]
+    "splinebased/vlasov_poisson_1d1v.jl", "splinebased/parity.jl"]
 ```
 
 ## External electromagnetic fields

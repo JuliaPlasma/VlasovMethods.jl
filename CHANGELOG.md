@@ -105,6 +105,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   (`leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))`) on any uniform or nonuniform
   symmetric velocity mesh, throwing an `ArgumentError` otherwise; invalid `energy_gauge` values
   throw a `TypeError`.
+- **`ParitySplitting` on `TensorSplineDistribution`** extends the full-order parity Strang
+  splitting to the spline 1D1V Vlasov–Poisson model on a clamped `Free()` `BSplineBasis` over a
+  symmetric `UniformMesh` `[-V, V]`, supporting both `UnshiftedKineticEnergy` and
+  `ShiftedKineticEnergy` gauges. It accepts a default `x`-mean background, a velocity vector
+  `f0(v)`, or an `x`-dependent `R_v`-even `nx × nv` matrix background `f0(x, v)` (via new matrix
+  overloads of `parity_split` and `parity_merge`), and selects the Stage 2 midpoint linear solver
+  through `stage2_solver` (`:fixedpoint` by default with `tol = 4096 * eps(T)`, or `:gmres` using
+  GeometricSolvers' `Newton` + `GMRES` with the exact affine JVP and `tol = 64 * eps(T)`).
+  `run!(method, h5file)` writes the HDF5 `z` and `t` datasets in `T`, closes the file on any
+  error, and leaves `model.distribution.coefficients` untouched when Stage 2 fails to converge.
 - **`ParitySplitting`** is the parity Strang splitting of the grid 1D1V Vlasov–Poisson model, at
   full rank on the grid. On a velocity grid symmetric about 0 it writes the state as
   `f = 1 ⊗ f0 + f⁺ + f⁻`, with an even background `f0` over `v`, and takes a step as a half step

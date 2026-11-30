@@ -32,6 +32,7 @@ const TESTS = [
         "Parity Splitting" => "gridbased/parity.jl",
         "Low-Rank Parity Splitting" => "lowrank/parity.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
+        "Spline Parity Splitting" => "splinebased/parity.jl",
         "Snapshots" => "particles/snapshots.jl",
         "Electric Field" => "electric_field.jl",
         "Reduced Electric Field" => "particles/electric_field.jl",

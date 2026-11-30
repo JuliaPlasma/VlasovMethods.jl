@@ -781,9 +781,16 @@ has left the file, or that lived only on a merged branch, stays taken.
   0, `run!` throws `MAXITERS, with ‖F‖ = 2.204519e-9 after 10 iterations`; from
   `(1 + 0.2 cos(x/2)) e^{-v²/2} (v + 1e-6)` it throws with `‖F‖ = 4.6566284e-10`. The bound is the
   one that the spec of the method decides; a bound with a term in `‖f⁻‖` or in `τ ‖P(f⁻, h)‖`
-  would reach these states. No test runs an odd-dominated state.
+  would reach these states. No test runs an odd-dominated state. The same holds for spline
+  `ParitySplitting` with `stage2_solver = :gmres` (`src/splinebased/parity.jl:285`), which sets
+  `f_abstol = m.tol * norm(F0 .+ fp)`: on (16, 29) cubic splines of [0, 4π) × [−7.5, 7.5] with
+  `τ = 0.1`, `background = zeros(T, 32)` and antisymmetrised `(1 + 0.2 cos(x/2)) e^{-v²/2} v`
+  (`F0 + f⁺ == 0`), `:gmres` throws `MAXITERS, with ‖F‖ = 7.596872e-8 after 10 iterations`
+  (Float32) and `MAXITERS, with ‖F‖ = 3.9251357382248403e-16 after 10 iterations` (Float64), while
+  `stage2_solver = :fixedpoint` converges.
 - **kind:** found late
-- **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the bound
+- **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the bound;
+  extended 2026-11-30 for spline `ParitySplitting` (`stage2_solver = :gmres`)
 
 ### K129 · The `f⁺` solve of `ParitySplitting` stalls above its residual bound on a state scaled by 10² or more, and in Float32 on 64 × 128 nodes at τ = 0.2; the cause is not located.
 
