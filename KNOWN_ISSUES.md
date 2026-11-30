@@ -840,7 +840,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K130 · The `GalerkinMidpoint` constructor accepts a time span that no time grid can hold, and `run!` then raises an `InexactError` from `TimeSeries` instead of an `ArgumentError` of a guard.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:265`
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:278`
 - **evidence:** the constructor checks `tstep`, not `tspan`. With the Landau state on 16 × 100
   splines, `GalerkinMidpoint(model, (0.0, Inf), 0.05)`, `(0.0, NaN)` and `(NaN, 1.0)` construct,
   and `run!` raises `InexactError: Int64(Inf)` or `Int64(NaN)` from
@@ -854,7 +854,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K131 · `GalerkinMidpoint` accepts `tol = Inf`, and `run!` then returns with the state unmoved and no error.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:276`
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:289`
 - **evidence:** the guard refuses a negative and a `NaN` tolerance, as the spec of the method
   decides, so `tol = Inf` passes; the target `tol ‖A‖₂` is `Inf`, the start of every solve meets
   it, and one step of `τ = 0.05` from the Landau state returns `A` unchanged without an error. A
@@ -875,9 +875,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K133 · The element-type assertions of the run, step and stopping testsets of the spline Galerkin model cannot fail, and the step testset asserts none.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:438`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:442`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:361-362`), and
+  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:376-377`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
   type a step computes. A step that promoted would raise no error there: it would be rounded on
@@ -956,7 +956,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K139 · No test runs `GalerkinMidpoint` on a nonuniform x-mesh; the nonuniform testset checks the energy rate of the field by a central difference only.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:255`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:259`
 - **evidence:** the testset "nonuniform x-mesh" checks the potential, the energy and the rate
   `H(A + εȦ) − H(A − εȦ)` on 16 cells of [0, 4π) of widths between 0.52 and 1.48 times the mean,
   and calls no `run!`. A probe of 40 implicit midpoint steps of `τ = 0.05` from the Landau state
@@ -1187,3 +1187,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
+
+### K157 · On an extreme symmetric velocity domain `[-V, V]` with `V ≥ √floatmax(T)`, `ShiftedKineticEnergy()` overflows `_kinetic_shift` to `Inf` and produces `NaN` in `SplineLowRankFields1D1V.k0`, `_hamiltonian_values` and `_spline_energy`, and `_hamiltonian_values(..., false, shift)` turns `0 * Inf` into `NaN` for non-finite `v²` or `shift`.
+
+- **location:** `src/models/vlasov_poisson.jl:49`
+- **evidence:** `_kinetic_shift(vbasis, ::ShiftedKineticEnergy)` returns `b^2` without checking
+  for overflow, so for `V ≥ √floatmax(T)` (about `1.34e154` in `Float64` and `1.84e19` in
+  `Float32`) `shift` is `Inf`. Then `(v .^ 2 .- shift) ./ 2` evaluates `Inf - Inf = NaN` at
+  velocity quadrature nodes where `v^2` also overflows (`src/lowrank/spline_fields.jl:61`,
+  `src/splinebased/vlasov_poisson_1d1v.jl:145`, `:214`), leaving `NaN` in `w.k0`,
+  `_hamiltonian_values` and `_spline_energy`. In `_hamiltonian_values(dist, φ̂, false, shift)`
+  (`src/splinebased/vlasov_poisson_1d1v.jl:145`), `k .* (v .^ 2 .- shift) ./ 2` multiplies
+  `zero(T)` by `±Inf` or `NaN` and produces `NaN` even when `kinetic == false` (the unshifted
+  expression `k .* v .^ 2 ./ 2` already did so for `v^2 = Inf`). Neither constructor checks whether
+  `b^2` or `v^2` overflows `T`; the spec of the shifted kinetic-energy gauge decides only the exact
+  endpoint-symmetry check `a == -b` and the type guard `_check_energy_gauge`.
+- **kind:** found late
+- **found:** 2026-11-30, by the critics of the shifted kinetic-energy gauge part
