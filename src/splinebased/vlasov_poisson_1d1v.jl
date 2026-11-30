@@ -1,5 +1,6 @@
 @doc raw"""
-    VlasovPoisson(dist::TensorSplineDistribution, potential::Potential)
+    VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
+                  energy_gauge = UnshiftedKineticEnergy())
 
 The spline Galerkin model of 1D1V Vlasov–Poisson on the tensor spline space of `dist`,
 ``f = \sum_{ij} A_{ij} \Phi_{ij}`` with ``\Phi_{ij}(x, v) = B_i(x) C_j(v)``. Its field is the
@@ -7,24 +8,30 @@ Galerkin field of the cyclically averaged form [`_averaged_form`](@ref),
 
 ```math
 \mathbb{M}_x \dot{A} \, \mathbb{M}_v = r , \qquad r_{ij} = \bar{T}(\Phi_{ij}, h, f) , \qquad
-h = \phi(x) + \frac{v^2}{2} ,
+h = \phi(x) + \frac{v^2 - s}{2} ,
 ```
 
-with ``\phi = \sum_k \hat\phi_k B_k(x)``, ``\hat\phi`` the solve of `potential.solver` for the
+with ``s = 0`` for the default [`UnshiftedKineticEnergy`](@ref) and ``s = V^2`` for
+[`ShiftedKineticEnergy`](@ref) on a symmetric velocity domain ``[-V, V]``, and with
+``\phi = \sum_k \hat\phi_k B_k(x)``, ``\hat\phi`` the solve of `potential.solver` for the
 load vector ``\mathbb{M}_x \hat\rho - \bar\rho \, \iota_x`` of the density
 ``\hat\rho = A \iota_v``, ``(\iota_v)_j = \int C_j \, dv``, ``(\iota_x)_k = \int B_k \, dx``:
 the solution of ``-\phi'' = \rho - \bar\rho`` with ``\int \phi \, dx = 0``, for
 ``\rho = \int f \, dv`` and its mean ``\bar\rho = \int \rho \, dx / L`` on the x-domain of length
 ``L``, on a uniform or a nonuniform x-mesh. The averaged form is totally antisymmetric, so the
-field keeps the quadratic energy [`_spline_energy`](@ref). The mass [`_spline_mass`](@ref) is not
-kept: its rate is the boundary flux ``\frac{1}{3} \int \phi'(x) (f(x, V) - f(x, -V)) \, dx`` on
-the velocity domain ``[-V, V]``, which vanishes where ``f`` does. [`GalerkinMidpoint`](@ref)
+field keeps the quadratic energy [`_spline_energy`](@ref) (``H`` unshifted, or
+``\tilde{H} = H - (V^2 / 2) M`` shifted). The mass [`_spline_mass`](@ref) is not kept: its rate is
+the boundary flux ``\frac{1}{3} \int \phi'(x) (f(x, V) - f(x, -V)) \, dx`` on the velocity domain
+``[-V, V]`` under either gauge, which vanishes where ``f`` does. [`GalerkinMidpoint`](@ref)
 steps the model.
 
 The model's `work` is the matrix of the weights of the tensor quadrature of the two bases. The
-constructor throws an `ArgumentError` unless `potential.solver` is a `PoissonSolverSpline`, and
-an `ArgumentError` unless the potential's basis is the x-basis of `dist`: a `PeriodicBSplineBasis`
-of the same element type, number of functions, degree and breakpoints.
+constructor throws a `TypeError` for an `energy_gauge` other than [`UnshiftedKineticEnergy`](@ref)
+and [`ShiftedKineticEnergy`](@ref), an `ArgumentError` if `ShiftedKineticEnergy()` is passed on an
+asymmetric velocity domain, an `ArgumentError` unless `potential.solver` is a
+`PoissonSolverSpline`, and an `ArgumentError` unless the potential's basis is the x-basis of
+`dist`: a `PeriodicBSplineBasis` of the same element type, number of functions, degree and
+breakpoints.
 """
 VlasovPoisson(dist::TensorSplineDistribution, potential::Potential)
 
@@ -127,14 +134,15 @@ function _load_potential(model, b)
     return φ̂ .- dot(ι, φ̂) / L
 end
 
-# h = φ + v²/2, or φ alone, at the nodes of the tensor quadrature, with its two derivatives:
-# h is a matrix, ∂ₓh a column and ∂ᵥh a row, which the products of the bracket broadcast
-function _hamiltonian_values(dist, φ̂, kinetic::Bool)
+# h = φ + (v² - shift)/2, or φ alone, at the nodes of the tensor quadrature, with its two
+# derivatives: h is a matrix, ∂ₓh a column and ∂ᵥh a row, which the products of the bracket
+# broadcast
+function _hamiltonian_values(dist, φ̂, kinetic::Bool, shift = zero(eltype(φ̂)))
     T = eltype(φ̂)
     X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
     v = permutedims(quadrature_nodes(dist.vquadrature))
     k = kinetic ? one(T) : zero(T)
-    return (transpose(X0) * φ̂ .+ k .* v .^ 2 ./ 2, transpose(X1) * φ̂, k .* v)
+    return (transpose(X0) * φ̂ .+ k .* (v .^ 2 .- shift) ./ 2, transpose(X1) * φ̂, k .* v)
 end
 
 # r[i, j] = T̄(Φᵢⱼ, h, f) for the h of `_hamiltonian_values` and the f of A, the sum of
@@ -159,11 +167,12 @@ Write the field of the spline Galerkin model at the coefficients `A` into `Ȧ`, 
 
 ```math
 \dot{A} = \mathbb{M}_x^{-1} r \, \mathbb{M}_v^{-1} , \qquad
-r_{ij} = \bar{T}(\Phi_{ij}, h, f) , \qquad h = \phi(f) + \frac{v^2}{2} ,
+r_{ij} = \bar{T}(\Phi_{ij}, h, f) , \qquad h = \phi(f) + \frac{v^2 - s}{2} ,
 ```
 
-with ``f`` the spline of `A` and ``\bar{T}`` the form [`_averaged_form`](@ref). The field is in
-the element type of `A`, the element type of the model. Throws a `DimensionMismatch` unless `Ȧ`
+with ``f`` the spline of `A`, ``\bar{T}`` the form [`_averaged_form`](@ref), and ``s = 0`` for
+[`UnshiftedKineticEnergy`](@ref) or ``s = V^2`` for [`ShiftedKineticEnergy`](@ref). The field is
+in the element type of `A`, the element type of the model. Throws a `DimensionMismatch` unless `Ȧ`
 and `A` have the size of the coefficients of the model's distribution.
 """
 function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
@@ -172,7 +181,8 @@ function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
     dist = model.distribution
     _check_coefficients(dist, Ȧ)
     _check_coefficients(dist, A)
-    hg = _hamiltonian_values(dist, _spline_potential(model, A), true)
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    hg = _hamiltonian_values(dist, _spline_potential(model, A), true, shift)
     r = _averaged_bracket(dist, model.work, hg, A)
     Ȧ .= _tensor_mass_solve(dist.xquadrature, dist.vquadrature, r)
     return Ȧ
@@ -184,21 +194,24 @@ end
 The energy of the spline Galerkin model at the coefficients `A`,
 
 ```math
-H = \sum_{ij} \Big( \int B_i \, dx \Big) A_{ij} \Big( \int C_j \frac{v^2}{2} \, dv \Big)
+H_s = \sum_{ij} \Big( \int B_i \, dx \Big) A_{ij} \Big( \int C_j \frac{v^2 - s}{2} \, dv \Big)
 + \frac{1}{2} \hat\phi^\mathsf{T} (\mathbb{M}_x \hat\rho) ,
 ```
 
-the kinetic energy and the field energy ``\frac{1}{2} \int (\phi')^2 \, dx``. It is quadratic in
-`A`, with the gradient ``\nabla H = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the coefficients
-``\hat{h}`` of ``h = \phi + v^2/2``, so ``\nabla H \cdot \dot{A} = \bar{T}(h, h, f) = 0``.
+with ``s = 0`` for [`UnshiftedKineticEnergy`](@ref) (the physical energy ``H``) and ``s = V^2``
+for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). It is
+quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the
+coefficients ``\hat{h}`` of ``h = \phi + (v^2 - s)/2``, so
+``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``.
 """
 function _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}
     dist = model.distribution
     _check_coefficients(dist, A)
     qv = dist.vquadrature
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     kinetic = basis_values(qv, 0) *
-              (quadrature_weights(qv) .* quadrature_nodes(qv) .^ 2 ./ 2)
+              (quadrature_weights(qv) .* (quadrature_nodes(qv) .^ 2 .- shift) ./ 2)
     load = _spline_load(model, A)
     φ̂ = _load_potential(model, load)
     return dot(basis_integrals(dist.xquadrature), A * kinetic) + dot(φ̂, load) / 2
@@ -230,9 +243,9 @@ F(Y) = Y - A - \tau \, \mathbb{M}_x^{-1} r(\bar{f}) \, \mathbb{M}_v^{-1} = 0 ,
 ```
 
 with ``\bar{f}`` the spline of ``(A + Y)/2`` and ``r`` the matrix of [`_spline_1d1v_rhs!`](@ref)
-with ``h = \phi(\bar{f}) + v^2/2``. The field is the gradient of the quadratic energy
-[`_spline_energy`](@ref) under a totally antisymmetric form, so the step keeps the energy to the
-tolerance of the solve.
+with ``h = \phi(\bar{f}) + (v^2 - s)/2`` for the gauge of `model`. The field is the gradient of
+the quadratic energy [`_spline_energy`](@ref) under a totally antisymmetric form, so the step
+keeps that energy to the tolerance of the solve.
 
 The solve is GeometricSolvers' Newton method on the vector `vec(Y)`, from `vec(A)`, with GMRES
 of one unrestarted Krylov cycle of dimension 100 and the constant forcing ``10^{-3}``, and the
@@ -287,8 +300,9 @@ end
 # coefficients A, a = vec(A), at the iterate y = vec(Y), with f̄ the spline of (A + Y)/2.
 function _midpoint_residual!(r, model, A, τ, y)
     dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     f̄ = (A .+ reshape(y, size(A))) ./ 2
-    h̄ = _hamiltonian_values(dist, _spline_potential(model, f̄), true)
+    h̄ = _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
     ṙ = _averaged_bracket(dist, model.work, h̄, f̄)
     r .= y .- vec(A) .- τ .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))
     return r
@@ -298,10 +312,11 @@ end
 # (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact.
 function _midpoint_jvp!(Jv, model, A, τ, y, w)
     dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     f̄ = (A .+ reshape(y, size(A))) ./ 2
     W = reshape(w, size(A))
     hW = _hamiltonian_values(dist, _spline_potential(model, W), false)
-    hf = _hamiltonian_values(dist, _spline_potential(model, f̄), true)
+    hf = _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
     ṙ = _averaged_bracket(dist, model.work, hW, f̄) .+
         _averaged_bracket(dist, model.work, hf, W)
     Jv .= w .- (τ / 2) .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))

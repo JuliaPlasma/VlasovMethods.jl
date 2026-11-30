@@ -82,9 +82,29 @@ their own, except for what they removed and narrowed, which is listed in full be
   that compares the type with `===` or `==`, keys a collection on it, or dispatches on the exact
   `Type{ProjectorSplitting{:lie}}` now needs `ProjectorSplitting{:lie, Nothing}`, or `<:` to
   cover every `B`.
+- **`VlasovPoisson{XD, VD, DT, PT, WT}` is no longer a concrete type.** `VlasovPoisson` gains a
+  sixth type parameter `GT <: KineticEnergyGauge` and field `energy_gauge::GT`, defaulting to
+  `UnshiftedKineticEnergy()`. All existing 2-argument constructors keep `energy_gauge =
+  UnshiftedKineticEnergy()`, and methods dispatching on up to five type parameters still match.
+  Code that names all five previous type parameters as a concrete type now needs the sixth
+  parameter `UnshiftedKineticEnergy` (or `<:`).
 
 ### New Features
 
+- **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
+  UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
+  `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on
+  any velocity domain.
+- **`ShiftedKineticEnergy`** is the opt-in shifted kinetic-energy gauge (`energy_gauge =
+  ShiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
+  `SplineLowRankFields1D1V` on a symmetric velocity domain `[-V, V]`. It uses
+  `h̃ = ϕ(x) + (v² - V²)/2`, eliminating the `O(V² / (h_x h_v))` boundary-streaming stiffness of the
+  cyclically averaged spline bracket while conserving the shifted quadratic energy
+  `H̃ = H - (V²/2) M` and the `L²` norm and preserving the boundary mass flux; it propagates to
+  `GalerkinMidpoint` and `ImplicitMidpointSubsteps` automatically. Requires exact endpoint symmetry
+  (`leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))`) on any uniform or nonuniform
+  symmetric velocity mesh, throwing an `ArgumentError` otherwise; invalid `energy_gauge` values
+  throw a `TypeError`.
 - **`ParitySplitting`** is the parity Strang splitting of the grid 1D1V Vlasov–Poisson model, at
   full rank on the grid. On a velocity grid symmetric about 0 it writes the state as
   `f = 1 ⊗ f0 + f⁺ + f⁻`, with an even background `f0` over `v`, and takes a step as a half step

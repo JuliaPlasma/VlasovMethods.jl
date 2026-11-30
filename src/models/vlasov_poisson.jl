@@ -1,5 +1,58 @@
 @doc raw"""
+    KineticEnergyGauge
+
+The kinetic-energy gauge of the spline 1D1V Vlasov–Poisson model [`VlasovPoisson`](@ref) and of
+the low-rank workspace [`VlasovMethods.SplineLowRankFields1D1V`](@ref). The two gauges are
+[`UnshiftedKineticEnergy`](@ref) (the default) and [`ShiftedKineticEnergy`](@ref).
+"""
+abstract type KineticEnergyGauge end
+
+@doc raw"""
+    UnshiftedKineticEnergy()
+
+The default kinetic-energy gauge of the spline 1D1V Vlasov–Poisson model and of
+[`VlasovMethods.SplineLowRankFields1D1V`](@ref): the Hamiltonian is ``h = \phi(x) + v^2 / 2`` on
+any velocity domain, and the conserved quadratic energy is
+``H = \int\!\!\int (v^2 / 2) f \, dx \, dv + \frac{1}{2} \int (\phi')^2 \, dx``.
+"""
+struct UnshiftedKineticEnergy <: KineticEnergyGauge end
+
+@doc raw"""
+    ShiftedKineticEnergy()
+
+The shifted kinetic-energy gauge of the spline 1D1V Vlasov–Poisson model and of
+[`VlasovMethods.SplineLowRankFields1D1V`](@ref) on a symmetric velocity domain ``[-V, V]``: the
+Hamiltonian is ``\tilde{h} = \phi(x) + (v^2 - V^2) / 2``, whose kinetic-energy term vanishes at
+the velocity walls ``v = \pm V``, removing the ``O(V^2 / (h_x h_v))`` boundary-streaming
+stiffness of the cyclically averaged spline bracket. The conserved quadratic energy is
+``\tilde{H} = H - (V^2 / 2) M``, where ``M`` is the mass, while the ``L^2`` conservation and the
+boundary mass flux are unchanged. Requires exact endpoint symmetry
+`leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any symmetric velocity mesh;
+an asymmetric velocity domain throws an `ArgumentError`.
+"""
+struct ShiftedKineticEnergy <: KineticEnergyGauge end
+
+# The guard of the `energy_gauge` keyword of `fname`: a `TypeError` for any value other than the
+# two gauges above, including a user subtype of `KineticEnergyGauge`.
+function _check_energy_gauge(fname, gauge)
+    gauges = Union{UnshiftedKineticEnergy, ShiftedKineticEnergy}
+    gauge isa gauges || throw(TypeError(fname, "keyword energy_gauge", gauges, gauge))
+    return nothing
+end
+
+# The kinetic-energy shift `s` in `(v^2 - s) / 2` for `vbasis`, in `eltype(vbasis)`.
+_kinetic_shift(vbasis, ::UnshiftedKineticEnergy) = zero(eltype(vbasis))
+function _kinetic_shift(vbasis, ::ShiftedKineticEnergy)
+    a, b = leftendpoint(domain(vbasis)), rightendpoint(domain(vbasis))
+    a == -b || throw(ArgumentError(
+        "ShiftedKineticEnergy requires a symmetric velocity domain [-V, V]; got [$a, $b]"))
+    return b^2
+end
+
+@doc raw"""
     VlasovPoisson(dist::DistributionFunction, potential::Potential)
+    VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
+                  energy_gauge = UnshiftedKineticEnergy())
 
 The Vlasov–Poisson model of one species with the distribution `dist`, whose field is the solution
 of `potential`.
@@ -22,9 +75,14 @@ With the default [`PeriodicVelocityClosure`](@ref), the grid scheme is **periodi
 valid only while `f` vanishes to `eps(T)·maximum(f)` at both ends of the velocity range. The
 keyword `closure = BoundedVelocityClosure()` of `GeometricIntegrator` bounds the velocity range
 instead (see [`BoundedVelocityClosure`](@ref)).
+
+For a 1D1V [`TensorSplineDistribution`](@ref), the keyword `energy_gauge` selects the
+kinetic-energy gauge: [`UnshiftedKineticEnergy`](@ref) (the default) or
+[`ShiftedKineticEnergy`](@ref) on a symmetric velocity domain ``[-V, V]``. Other distributions keep
+the two-argument constructor with `energy_gauge = UnshiftedKineticEnergy()`.
 """
 struct VlasovPoisson{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, PT <: Potential,
-    WT <: AbstractArray} <: VlasovModel
+    WT <: AbstractArray, GT <: KineticEnergyGauge} <: VlasovModel
     distribution::DT
     potential::PT
 
@@ -33,11 +91,23 @@ struct VlasovPoisson{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, PT <: Po
     # matrix of the field solve, which `src/gridbased/vlasov_poisson_1d1v.jl` assembles and its
     # right-hand side applies.
     work::WT
+    energy_gauge::GT
 
     function VlasovPoisson(dist::DistributionFunction{<:Any, XD, VD}, potential) where {
             XD, VD}
         work = _work(dist, potential)
-        new{XD, VD, typeof(dist), typeof(potential), typeof(work)}(dist, potential, work)
+        gauge = UnshiftedKineticEnergy()
+        new{XD, VD, typeof(dist), typeof(potential), typeof(work), typeof(gauge)}(
+            dist, potential, work, gauge)
+    end
+
+    function VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
+            energy_gauge = UnshiftedKineticEnergy())
+        _check_energy_gauge(:VlasovPoisson, energy_gauge)
+        _kinetic_shift(dist.vbasis, energy_gauge)
+        work = _work(dist, potential)
+        new{1, 1, typeof(dist), typeof(potential), typeof(work), typeof(energy_gauge)}(
+            dist, potential, work, energy_gauge)
     end
 end
 
