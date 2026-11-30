@@ -1,7 +1,6 @@
 using Test
-import GeometricIntegrators
 import HDF5
-using HDF5: h5open, h5read
+using HDF5: h5read
 using LinearAlgebra: norm
 using OffsetArrays: OffsetArray
 using PoissonSolvers: Potential
