@@ -285,10 +285,11 @@ about ``10^{-11}``" is the same floor in the relative increment
 and `max_iters` at least 1, or an `ArgumentError` that names the argument is thrown before any
 evaluation: a `Float64` `Δt` that is zero or `Inf` in `Float32` is refused. So is a particle
 weight that is not positive and finite, with an `ArgumentError` that names the particle.
-`max_iters` sets the solver-step budget (`max_iters - 1` outer iterations after the initial
-evaluation, split across members of a `Fallback` when `max_iters ≥ 2 * length(members)`; plain
-`Picard` takes at most `max_iters` vector-field evaluations, while `Anderson` performs up to two
-evaluations per outer step). When no iterate meets `abstol` within this budget, an `ErrorException`
+`max_iters` is the step budget: the solve evaluates the residual at ``v^n`` and takes
+`max_iters - 1` outer iterations, so plain `Picard` makes at most `max_iters` evaluations of
+``f``, and `Anderson` up to two per outer iteration. A `Fallback` of `m` members runs each member
+from ``v^n`` with `fld(max_iters - 1, m)` iterations, so a larger `max_iters` never gives a
+member fewer. When no iterate meets `abstol` within this budget, an `ErrorException`
 is thrown that names the number of evaluations and the last residual. A residual that is not
 finite never meets `abstol`. The exceptions of the vector field pass through: a `DomainError` for
 two equal velocities and, for ``\gamma < -2``, for two velocities too close, and the projection's
@@ -336,8 +337,7 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
         discrete_gradient!(∇̄S, vn, vn, model, gradient)
     end
 
-    active_method, max_steps = _budget_method(method, Int(max_iters))
-    options = _landau_options(T, abstol, max_steps)
+    options = _landau_options(T, abstol, _member_iterations(method, max_iters))
     evals = Ref(0)
     last_res = Ref(zero(T))
     solve_params = (
@@ -356,7 +356,7 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
     x0 = copy(vec(vn))
     prob = _dg_problem()
     xsol, status = GeometricSolvers.solve(
-        prob, x0, active_method, solve_params; options = options)
+        prob, x0, method, solve_params; options = options)
 
     if status.code === GeometricSolvers.SUCCESS
         if xsol != cache.last_x

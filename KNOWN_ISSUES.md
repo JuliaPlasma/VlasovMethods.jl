@@ -158,10 +158,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:502`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:497`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:502-521`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  from inside the solve (`:497-501`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
   the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
   decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
   never returns in silence.
@@ -170,7 +170,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:542`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:522`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -1151,3 +1151,75 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
+
+### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
+
+- **location:** `src/methods/method.jl:26`
+- **evidence:** `_run_solve!` (`:26`) reads `solver.state`, `solver.prob` and `solver.method` of a
+  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
+  `landau.solver.x` (`src/methods/Landau_solver.jl:203`). `_needs_jacobian` reads
+  `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl:10-12`), and
+  `_member_count` reads `Fallback.members` (`:21`). `relax_frozen` of
+  `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
+  `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
+  docstring (`src/nonlinear/solver.jl:412-414`) documents only `x` and `p`. The bound
+  `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read because `solve!`
+  takes no options for one call, and each step sets its own tolerance and budget.
+  JuliaGNI/GeometricSolvers.jl#161 ("Per-call options for solve! and a public needs_jacobian",
+  open) is the upstream change that would let these steps drop the field reads.
+- **kind:** upstream
+- **found:** #171
+
+### K159 · `discrete_gradient_step!` builds a new GeometricSolvers solver on every step and does not reuse the solver of its model.
+
+- **location:** `src/methods/discrete_gradient.jl:358`
+- **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
+  state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
+  default method, the element type and the length of the velocities
+  (`src/models/landau.jl:139`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  covers the discrete gradient step, and its docstring states that a step allocates its solver
+  state.
+- **kind:** defect
+- **found:** #171
+
+### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
+
+- **location:** `src/methods/Landau_solver.jl:183`
+- **evidence:** `Picard_iterate_Landau_nls!` (`:183`) and `discrete_gradient_step!`
+  (`src/methods/discrete_gradient.jl:336`) evaluate the vector field on an empty particle list
+  only so that the model throws its `DomainError` before a solver of length 0 is built.
+  `_landau_solver` returns `nothing` for zero particles, so a vector field that did not throw
+  would let the Landau step go on to `nothing.state`. The "refused arguments" testset of
+  `test/integration/landau_solver.jl` asserts the `DomainError` of the model.
+- **kind:** defect
+- **found:** #171
+
+### K161 · The messages of the Landau and metriplectic Lenard–Bernstein steps name a Picard solve, where the default method is an Anderson fallback.
+
+- **location:** `src/methods/Landau_solver.jl:221`
+- **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
+  converge" (`:221`) and sends each residual as the `@debug` message "Landau Picard residual";
+  `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:504`). The default
+  method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
+  these texts, and the functions keep "Picard" in their names.
+- **kind:** docs
+- **found:** #171
+
+### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
+
+- **location:** `scripts/lenard_bernstein_metriplectic.jl:237`
+- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:237`),
+  `VlasovMethods._mlb_no_jacobian!` (`:238`) and `VlasovMethods._run_solve!` (`:256`). It builds
+  its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
+  each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
+  With the shared budget, `fld(999, 2) = 499` iterations for each member,
+  `scripts/lenard_bernstein_metriplectic_rate_stalls.jl` finds that `relax_frozen` stalls on 1 of
+  1250 steps under the Jeyakumar form (residual `2.09e-5`) and on none under the Dougherty form.
+  With 1000 for each member it stalls on none (Julia 1.13.4, GeometricSolvers 0.1.0). Over the
+  paper runs of the shifted normal at the seeds 1 to 20, with 1000 for each member, one step of
+  the rate check does not return `SUCCESS` in three of the 40 runs: seed 14 under the Dougherty
+  form (residual `6.29e-6`), and seeds 4 and 16 under the Jeyakumar form (`3.32e-8` and
+  `7.37e-6`). Each run still marches to its final time and exits 0.
+- **kind:** defect
+- **found:** #171

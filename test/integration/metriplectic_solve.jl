@@ -212,12 +212,12 @@ end
         @test norm(step_residual(vb, v0, mlb, Float64)) ≤ abstol
     end
 
-    # `maxiters = 2` so the reported count is not the `1` the NaN test also reports: a message
-    # that hard-codes `1` passes the NaN test but fails this one.
+    # `maxiters = 3`, two iterations, so the reported count is not the `0` the NaN test reports:
+    # a message that hard-codes `0` passes the NaN test but fails this one.
     @testset "a non-converging solve throws the residual and the iteration count" begin
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
-        caught = solve_outcome(step_args(v0, mlb, abstol, Float64)...; maxiters = 2)
+        caught = solve_outcome(step_args(v0, mlb, abstol, Float64)...; maxiters = 3)
         @test caught isa ErrorException
         message = caught === nothing ? "" : sprint(showerror, caught)
         captured = match(r"residual = ([0-9.eE+-]+), iterations = ([0-9]+)", message)
@@ -313,30 +313,57 @@ end
     end
 
     # A call with a tighter `maxiters` enforces the new limit without affecting subsequent calls
-    # at the default `maxiters`.
+    # at the default `maxiters`. `maxiters = 5` gives each of the two members of the default
+    # method two iterations.
     @testset "a change of maxiters takes effect in the in-place step" begin
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
         v_default = step!(similar(v0), v0, mlb, abstol, Float64)
         caught = step_outcome(
             similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol, 1.0e-50,
-            mlb; maxiters = 2)
+            mlb; maxiters = 5)
+        @test caught isa ErrorException
+        message = caught === nothing ? "" : sprint(showerror, caught)
+        @test occursin("did not converge", message)
+        @test occursin("iterations = 4", message)
+        @test step!(similar(v0), v0, mlb, abstol, Float64) == v_default
+    end
+
+    # A call with `abstol = reltol = 0` and `maxiters = 3` runs one iteration of each of the two
+    # members of the default method and throws.
+    @testset "a new model holds a solver of its particle count" begin
+        mlb, v0 = metriplectic_setup(Float64)
+        caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 0.0, 0.0, mlb;
+            maxiters = 3)
         @test caught isa ErrorException
         message = caught === nothing ? "" : sprint(showerror, caught)
         @test occursin("did not converge", message)
         @test occursin("iterations = 2", message)
-        @test step!(similar(v0), v0, mlb, abstol, Float64) == v_default
     end
 
-    # A call with `abstol = reltol = 0` and `maxiters = 1` runs one iteration and throws.
-    @testset "a new model holds a solver of its particle count" begin
+    # A caller's `Fallback` of two members gives each `fld(maxiters - 1, 2)` iterations, each from
+    # the guess. A slow first member fails, and the second converges exactly when its share
+    # reaches the budget it needs alone, with the result it gives alone.
+    @testset "a caller's Fallback shares maxiters equally between its members" begin
         mlb, v0 = metriplectic_setup(Float64)
-        caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 0.0, 0.0, mlb;
-            maxiters = 1)
+        abstol = abstol_float64()
+        slow = GeometricSolvers.Picard(; damping = 1.0e-3)
+        fast = GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 3)
+        outcome(method, maxiters) = step_outcome(
+            similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol, 1.0e-50, mlb;
+            maxiters, method)
+        # the smallest budget at which `fast` alone converges
+        k = findfirst(n -> outcome(fast, n) === nothing, 1:100)
+        @test k !== nothing && k ≥ 3
+        @test outcome(slow, k) isa ErrorException
+        fallback = GeometricSolvers.Fallback(slow, fast)
+        @test step!(similar(v0), v0, mlb, abstol, Float64;
+            maxiters = 2 * (k - 1) + 1, method = fallback) ==
+              step!(similar(v0), v0, mlb, abstol, Float64; maxiters = k, method = fast)
+        caught = outcome(fallback, 2 * (k - 1))
         @test caught isa ErrorException
         message = caught === nothing ? "" : sprint(showerror, caught)
-        @test occursin("did not converge", message)
-        @test occursin("iterations = 1", message)
+        @test occursin("iterations = $(2 * (k - 2))", message)
     end
 
     @testset "a change of abstol or reltol takes effect in the in-place step" begin
@@ -563,7 +590,7 @@ end
         @test norm(step_residual(v, v0, mlb, Float64)) ≤ abstol
         @test maximum(abs, v .- REFERENCE_V) ≤ abstol
 
-        # A `Fallback` of two members gives each `fld(maxiters, 2)` iterations.
+        # A `Fallback` of two members gives each `fld(maxiters - 1, 2)` iterations.
         fallback = GeometricSolvers.Fallback(
             GeometricSolvers.Picard(), GeometricSolvers.Anderson(4))
         v = step!(similar(v0), v0, mlb, abstol, Float64; ti = 4, method = fallback)

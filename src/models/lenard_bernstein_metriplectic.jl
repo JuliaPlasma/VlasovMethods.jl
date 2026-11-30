@@ -423,13 +423,6 @@ function _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
     extrapolate!(t - Δt, vn, t, v, problemGNI, MidpointExtrapolation(5))
 end
 
-function _mlb_run_solve!(solver, v, params, options)
-    xsol, status, state = GeometricSolvers.solve!!(
-        solver.state, solver.prob, v, solver.method, params, options)
-    solver.state === state || (solver.state = state)
-    return xsol, status
-end
-
 """
     Picard_iterate_over_particles!(v, vn, vn_minus_one, dv_history, ti, t, Δt, abstol, reltol,
         mlb::MetriplecticLenardBernstein; maxiters = 1000, method = _MLB_DEFAULT_METHOD)
@@ -443,10 +436,11 @@ columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess
 midpoint extrapolation of the vector field instead. After the solve, column 2 of `dv_history`
 takes column 1, and column 1 the vector field at `v`. `abstol` and `reltol` are the `f_abstol`
 and `f_reltol` of the `GeometricSolvers.Options` stopping test (with `x_abstol = x_reltol = 0`,
-`rate_test = false` and `roundoff = false`). `maxiters` is its `max_iterations` for a method that
-is not a `Fallback`. A `Fallback` of `m` members gives each member `fld(maxiters, m)` iterations
-when `maxiters ≥ 2m`, and runs only its first member, with `maxiters` iterations, when
-`maxiters < 2m`; the default `method` has two members.
+`rate_test = false` and `roundoff = false`). `maxiters` is the step budget: the solve evaluates
+the residual at the guess and takes `maxiters - 1` outer iterations, its `max_iterations`. A
+`Fallback` of `m` members runs each member from the guess with `fld(maxiters - 1, m)`
+iterations, so a larger `maxiters` never gives a member fewer; the default `method` has two
+members, so the default `maxiters` gives each 499.
 
 `method` is any `GeometricSolvers` nonlinear method. The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
@@ -499,25 +493,11 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
         _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
     end
 
-    xsol, status = if method === _MLB_DEFAULT_METHOD &&
-                      maxiters ≥ 2 * length(_MLB_DEFAULT_METHOD.members) &&
-                      mlb.picard isa MLBPicard{ST}
-        options = _mlb_options(ST, abstol, reltol,
-            fld(maxiters, length(_MLB_DEFAULT_METHOD.members)))
-        _mlb_run_solve!(mlb.picard.solver, v, params, options)
-    elseif method isa GeometricSolvers.Fallback
-        nm = length(method.members)
-        if maxiters < 2 * nm
-            first_method = first(method.members)
-            options = _mlb_options(ST, abstol, reltol, maxiters)
-            _mlb_run_solve!(_mlb_solver(zeros(ST, N), first_method, options), v, params, options)
-        else
-            options = _mlb_options(ST, abstol, reltol, fld(maxiters, nm))
-            _mlb_run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
-        end
+    options = _mlb_options(ST, abstol, reltol, _member_iterations(method, maxiters))
+    xsol, status = if method === _MLB_DEFAULT_METHOD && mlb.picard isa MLBPicard{ST}
+        _run_solve!(mlb.picard.solver, v, params, options)
     else
-        options = _mlb_options(ST, abstol, reltol, maxiters)
-        _mlb_run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
+        _run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
     end
 
     status.code === GeometricSolvers.SUCCESS || error(

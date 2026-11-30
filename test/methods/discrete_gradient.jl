@@ -193,14 +193,17 @@ end
     @test model.landau.dist.particles.v == before
 
     # a residual equal to abstol is accepted: the last residual of the thrown step, printed
-    # in full, as abstol of the same step
+    # in full, as abstol of the same step. Plain Picard, because the two members of the default
+    # method take no iteration at `max_iters = 2`, and both evaluations are at vⁿ.
+    picard = GeometricSolvers.Picard()
     err = try
-        discrete_gradient_step!(model, 2e-3; abstol = 1e-12, max_iters = 2)
+        discrete_gradient_step!(model, 2e-3; abstol = 1e-12, max_iters = 2, method = picard)
     catch e
         e
     end
     r2 = parse(Float64, match(r"the last residual is (\S+),", err.msg).captures[1])
-    @test discrete_gradient_step!(model, 2e-3; abstol = r2, max_iters = 2) ==
+    @test discrete_gradient_step!(
+        model, 2e-3; abstol = r2, max_iters = 2, method = picard) ==
           (iterations = 2, residual = r2)
 
     # a residual that is not finite never meets abstol: ν = NaN makes f_0 and r_0 NaN (a
@@ -208,7 +211,8 @@ end
     v, w = fixture_particles(Float64)
     nan_model = build(v, w; ν = NaN)
     @test throws_with(
-        () -> discrete_gradient_step!(nan_model, 2e-3; abstol = 1e-12, max_iters = 1),
+        () -> discrete_gradient_step!(
+            nan_model, 2e-3; abstol = 1e-12, max_iters = 1, method = picard),
         ErrorException, "did not converge in 1 evaluations")
     @test nan_model.landau.dist.particles.v == v
 end

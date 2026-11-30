@@ -95,7 +95,7 @@ const RATE_TEMPERATURE = 2.0
 const SOLVER_SCALE = 8
 
 # The fixed-point solve of a step of the rate check: the residual relative to `vⁿ` at
-# which it stops, and the most iterations it takes.
+# which it stops, and the most iterations of each member of the fallback.
 const RATE_SOLVER_TOLERANCE = 1e-12
 const RATE_SOLVER_ITERATIONS = 1000
 
@@ -198,10 +198,11 @@ for the steps of `options`.
 
 Each step solves `x - (vⁿ + h v̇((x + vⁿ) / 2)) = 0` with `GeometricSolvers` (using the default
 Anderson-accelerated fallback method of `MetriplecticLenardBernstein`) until
-`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`, with `RATE_SOLVER_ITERATIONS` iterations for each member.
-Where a solve returns another code than `SUCCESS` (`MAXITERS`, `STALLED` or `NONFINITE`), the
-step takes the iterate that the solve returns, and the run counts the step and keeps the largest
-residual of such a step.
+`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`, with up to `RATE_SOLVER_ITERATIONS` iterations for each
+member of the fallback; this is not the `maxiters` budget of `Picard_iterate_over_particles!`,
+which the members share. Where a solve returns another code than `SUCCESS` (`MAXITERS`,
+`STALLED` or `NONFINITE`), the step takes the iterate that the solve returns, and the run counts
+the step and keeps the largest residual of such a step.
 
 Returns the times `t`, the temperature `T` at each time, the density `n₀` of `initial`, the
 temperature `T₀`, the count `stalled` of the steps whose solve did not return `SUCCESS` and the
@@ -235,7 +236,7 @@ function relax_frozen(initial, bracket, options)
 
     method = VlasovMethods._MLB_DEFAULT_METHOD
     prob = GS.NonlinearProblem(frozen_residual!, VlasovMethods._mlb_no_jacobian!)
-    opts0 = GS.Options(Float64;
+    rate_options(v) = GS.Options(Float64;
         f_abstol = RATE_SOLVER_TOLERANCE * norm(v),
         f_reltol = 0.0,
         x_abstol = 0.0,
@@ -244,7 +245,7 @@ function relax_frozen(initial, bracket, options)
         max_stalls = 10,
         rate_test = false,
         roundoff = false)
-    solver = GS.init(prob, copy(v), method, nothing; options = opts0)
+    solver = GS.init(prob, copy(v), method, nothing; options = rate_options(v))
 
     stalled = 0
     residual = 0.0
@@ -252,18 +253,7 @@ function relax_frozen(initial, bracket, options)
     for _ in 1:n
         copyto!(x, v)
         p = (model = model, v = v, v_mid = v_mid, v̇ = v̇, h = h, n₀ = n₀, u₀ = u₀, ε₀ = ε₀)
-        opts = GS.Options(Float64;
-            f_abstol = RATE_SOLVER_TOLERANCE * norm(v),
-            f_reltol = 0.0,
-            x_abstol = 0.0,
-            x_reltol = 0.0,
-            max_iterations = RATE_SOLVER_ITERATIONS,
-            max_stalls = 10,
-            rate_test = false,
-            roundoff = false)
-        xsol, status, state = GS.solve!!(
-            solver.state, solver.prob, x, solver.method, p, opts)
-        solver.state === state || (solver.state = state)
+        xsol, status = VlasovMethods._run_solve!(solver, x, p, rate_options(v))
         if status.code !== GS.SUCCESS
             stalled += 1
             residual = max(residual, status.fnorm)

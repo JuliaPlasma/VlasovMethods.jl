@@ -63,22 +63,6 @@ function _landau_solver(::Type{T}, n::Int, method = _LANDAU_DEFAULT_METHOD) wher
         _landau_problem(), zeros(T, n), method, nothing; options = options)
 end
 
-# Select the active method and per-member `max_iterations` for a step budget `max_iters`:
-# a single method takes `max_iters - 1` outer solver iterations after evaluating `F(x₀)` (matching
-# `Picard` 1-for-1 in vector-field evaluations, and taking up to two evaluations per outer step
-# under `Anderson`). A `Fallback` of `m` members splits the budget equally across members when
-# `max_iters ≥ 2m`, and runs only its first member when `max_iters < 2m`.
-function _budget_method(method, max_iters::Int)
-    if method isa GeometricSolvers.Fallback
-        n = length(method.members)
-        if max_iters < 2 * n
-            return first(method.members), max_iters - 1
-        end
-        return method, fld(max_iters, n) - 1
-    end
-    return method, max_iters - 1
-end
-
 # The guess of the first three steps: a midpoint extrapolation of the vector field from
 # `(t - Δt, vn)` to `t`, written into `v`. It allocates. The `EquationProblem` constructor of
 # `GeometricEquations` sets the first type parameter of the problem with `eval`, so the
@@ -125,10 +109,11 @@ The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
 `abstol` must be finite and positive and `max_iters` at least 1, or an `ArgumentError` is thrown
-before any vector field is evaluated. `max_iters` sets the solver-step budget (`max_iters - 1`
-outer iterations after the initial evaluation, split across members of a `Fallback` when
-`max_iters ≥ 2 * length(members)`; plain `Picard` takes at most `max_iters` vector-field
-evaluations, while `Anderson` performs up to two evaluations per outer step). When no iterate
+before any vector field is evaluated. `max_iters` is the step budget: the solve evaluates the
+residual at the guess and takes `max_iters - 1` outer iterations, so plain `Picard` makes at
+most `max_iters` vector-field evaluations, and `Anderson` up to two per outer iteration. A
+`Fallback` of `m` members runs each member from the guess with `fld(max_iters - 1, m)`
+iterations, so a larger `max_iters` never gives a member fewer. When no iterate
 meets `abstol` within this budget, an `ErrorException` is thrown that names the number of
 vector-field evaluations and the last residual, and neither the particles nor `rhs_prev` are
 written. A residual that is not finite never meets `abstol`, and an `abstol` below the rounding
@@ -199,8 +184,7 @@ function Picard_iterate_Landau_nls!(
         collisional_vectorfield!(cache.v̇, v_guess, vf_params, landau)
     end
 
-    active_method, max_steps = _budget_method(method, Int(max_iters))
-    options = _landau_options(T, abstol, max_steps)
+    options = _landau_options(T, abstol, _member_iterations(method, max_iters))
     evals = Ref(0)
     last_res = Ref(zero(T))
     solve_params = (
@@ -215,16 +199,11 @@ function Picard_iterate_Landau_nls!(
         last_x = cache.last_x)
 
     x_vec = vec(v_guess)
-    if active_method === _LANDAU_DEFAULT_METHOD && landau.solver !== nothing &&
-       landau.solver.x isa Vector{T}
-        solver = landau.solver
-        xsol, status, state = GeometricSolvers.solve!!(
-            solver.state, solver.prob, x_vec, solver.method, solve_params, options)
-        solver.state === state || (solver.state = state)
+    xsol, status = if method === _LANDAU_DEFAULT_METHOD && landau.solver !== nothing &&
+                      landau.solver.x isa Vector{T}
+        _run_solve!(landau.solver, x_vec, solve_params, options)
     else
-        solver = _landau_solver(T, length(x_vec), active_method)
-        xsol, status, _ = GeometricSolvers.solve!!(
-            solver.state, solver.prob, x_vec, solver.method, solve_params, options)
+        _run_solve!(_landau_solver(T, length(x_vec), method), x_vec, solve_params, options)
     end
 
     if status.code === GeometricSolvers.SUCCESS

@@ -36,13 +36,19 @@ their own, except for what they removed and narrowed, which is listed in full be
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
     An optional `method` keyword overrides the nonlinear solver, and the wrapper
     `Picard_iterate_over_particles` forwards its `m` and `β` arguments into `Anderson` or `Picard`
-    when `method === nothing` (updating K42). `maxiters` no longer always bounds every solver: with
-    a `Fallback`, the default included, it is split, so each of the `m` members gets
-    `fld(maxiters, m)` iterations when `maxiters ≥ 2m`, and only the first member runs, with
-    `maxiters` iterations, when `maxiters < 2m`. For a method that is not a `Fallback`, `maxiters`
-    is that method's `max_iterations`. All six manuscript runs of
+    when `method === nothing` (updating K42). `maxiters` changes meaning: it is a step budget,
+    where it was the `max_iterations` of the solve. The solve evaluates the residual at the guess
+    and takes `maxiters - 1` outer iterations, so a plain `Picard` makes at most `maxiters`
+    vector-field evaluations. A `Fallback` of `m` members runs every member, each from the guess,
+    with `fld(maxiters - 1, m)` iterations, so no member's share falls as `maxiters` grows, and a
+    small budget gives each member few or no iterations. The default `maxiters = 1000` gives each
+    of the two members of the default method 499 iterations, and a single method `maxiters - 1`.
+    All six manuscript runs of
     `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
-    `relax_frozen` now converge (closing K95 and updating K106).
+    `relax_frozen` now converge (closing K95 and updating K106). `relax_frozen` gives each member
+    of the fallback the whole `RATE_SOLVER_ITERATIONS = 1000`, not a share of it, and over the
+    seeds 1 to 20 one step of the rate check still does not return `SUCCESS` in three of the 40
+    runs, which each still march to their final time and exit 0 (K162).
   - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
     loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an optional `method`
     keyword defaulting to
@@ -50,10 +56,12 @@ their own, except for what they removed and narrowed, which is listed in full be
     and a final fixed-point update on acceptance so momentum conservation stays at round-off.
     The `max_iters` keyword of both changes meaning: it is a solver-step budget, where it was the
     number of vector-field evaluations. A step runs `max_iters - 1` outer solver iterations after
-    the first evaluation; a `Fallback` splits them equally across its members when
-    `max_iters ≥ 2 * length(members)` and runs only its first member otherwise, so a small
-    `max_iters` never reaches the second member of the default. The `iterations` of the returned
-    named tuple is still the number of vector-field evaluations. Both steps refuse, with an
+    the first evaluation, so a plain `Picard` makes at most `max_iters` vector-field evaluations. A
+    `Fallback` of `m` members runs every member, each from the guess, with
+    `fld(max_iters - 1, m)` iterations, so no member's share falls as `max_iters` grows, and a
+    small `max_iters` gives each member few or no iterations. The default `max_iters = 100` gives
+    each member of the default 49 iterations. The `iterations` of the returned named tuple is still
+    the number of vector-field evaluations. Both steps refuse, with an
     `ArgumentError` before any evaluation, a `method` that needs a Jacobian or a Jacobian–vector
     product, such as a `Newton` (matrix-free with `GMRES` or not) or a `Fallback` with a `Newton`
     member, because the steps evaluate no Jacobian.
@@ -289,6 +297,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   weak dependency IrrationalConstants at `0.2.6 - 0.2`, so SpecialFunctions 2.0 and 2.1 cannot be
   resolved together with them. An environment that holds `SpecialFunctions` at `2.0` or `2.1` does
   not resolve this version. No API and no result of this package changes.
+- **The test project's `ForwardDiff` and `JET` floors rise (test-only).** `test/Project.toml`
+  raises `ForwardDiff` from `"1"` to `"1.4"`, because GeometricSolvers 0.1.0 requires
+  ForwardDiff 1.4, and `JET` from `"0.10.1, 0.11, 0.12, 0.13"` to `"0.12, 0.13"`, because JET
+  0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
+  job could not resolve the old floors. Both are test-only dependencies: no
+  environment that installs the package changes, and no API and no result does.
 
 ## [0.5.1] — 2026-11-25
 
