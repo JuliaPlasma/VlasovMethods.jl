@@ -22,9 +22,9 @@ struct UnshiftedKineticEnergy <: KineticEnergyGauge end
 
 The shifted kinetic-energy gauge of the spline 1D1V Vlasov–Poisson model and of
 [`VlasovMethods.SplineLowRankFields1D1V`](@ref) on a symmetric velocity domain ``[-V, V]``: the
-Hamiltonian is ``\tilde{h} = \phi(x) + (v^2 - V^2) / 2``, which vanishes at the velocity walls
-``v = \pm V`` and removes the ``O(V^2 / (h_x h_v))`` boundary-streaming stiffness of the
-cyclically averaged spline bracket. The conserved quadratic energy is
+Hamiltonian is ``\tilde{h} = \phi(x) + (v^2 - V^2) / 2``, whose kinetic-energy term vanishes at
+the velocity walls ``v = \pm V``, removing the ``O(V^2 / (h_x h_v))`` boundary-streaming
+stiffness of the cyclically averaged spline bracket. The conserved quadratic energy is
 ``\tilde{H} = H - (V^2 / 2) M``, where ``M`` is the mass, while the ``L^2`` conservation and the
 boundary mass flux are unchanged. Requires exact endpoint symmetry
 `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any symmetric velocity mesh;

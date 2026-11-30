@@ -308,9 +308,9 @@ ends of the velocity domain, which vanishes while ``f`` vanishes there.
 On a symmetric velocity domain ``[-V, V]``, the unshifted Hamiltonian ``h = \phi + v^2 / 2`` leaves
 an ``O(V^2 / (h_x h_v))`` boundary-streaming contribution in ``\bar{T}`` at ``v = \pm V``. Passing
 `energy_gauge = ShiftedKineticEnergy()` to [`VlasovPoisson`](@ref)`(dist, potential; energy_gauge)`
-replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, which vanishes
-at ``v = \pm V`` and removes that wall stiffness while keeping total antisymmetry, ``L^2``
-conservation, the same boundary mass flux, and the shifted quadratic energy
+replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, whose
+kinetic-energy term vanishes at ``v = \pm V`` and removes that wall stiffness while keeping total
+antisymmetry, ``L^2`` conservation, the same boundary mass flux, and the shifted quadratic energy
 
 ```math
 \tilde{H} = H - \frac{V^2}{2} M = \int\!\!\int \frac{v^2 - V^2}{2} f \, dx \, dv +
