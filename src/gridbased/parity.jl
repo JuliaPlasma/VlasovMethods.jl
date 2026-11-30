@@ -251,7 +251,7 @@ function _parity_step(m::ParitySplitting, kinetic, F0, fp, fm, τ)
 end
 
 """
-    run!(method::ParitySplitting, h5file)
+    run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistribution}}, h5file)
 
 Advance the parity splitting `method` over its time span from the copy of the initial values
 that it stores, write every state into the HDF5 file `h5file`, copy the final state into the

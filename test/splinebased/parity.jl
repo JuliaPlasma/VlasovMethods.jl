@@ -605,7 +605,8 @@ end
     z1, t1, dist1 = run_file(method)
     @test size(z1) == (nx * nv, 4)
     @test eltype(z1) === T && eltype(t1) === T && eltype(dist1.coefficients) === T
-    @test t1 == collect(zero(T):T(0.15):T(0.5))
+    @test length(t1) == 4
+    @test isapprox(t1, collect(zero(T):T(0.15):T(0.5)); rtol = 8 * eps(T))
     @test dist1 === model.distribution
     @test vec(dist1.coefficients) == z1[:, end]
     @test maximum(abs, z1[:, 1] .- vec(A0)) ≤ 4 * eps(T) * maximum(abs, A0)

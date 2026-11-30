@@ -238,9 +238,10 @@ include("lowrank/parity.jl")
 
 export LowRankParityDistribution, LowRankParitySplitting
 
-# The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution` and its implicit midpoint
-# step name `VlasovPoisson` and `VlasovMethod` in their signatures, so they are included after
-# the models and the methods.
+# The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
+# step and its parity splitting name `VlasovPoisson` and `VlasovMethod` in their signatures, so
+# they are included after the models and the methods; the parity splitting adds methods to the
+# `ParitySplitting` of `gridbased/parity.jl`.
 include("splinebased/vlasov_poisson_1d1v.jl")
 include("splinebased/parity.jl")
 
