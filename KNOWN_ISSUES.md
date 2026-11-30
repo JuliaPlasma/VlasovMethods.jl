@@ -158,32 +158,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:488`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:497`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve. The catch at `:488` rethrows it, so the caller sees that `DomainError`
-  and not the residual-and-count `ErrorException` the author decided for a solve that does not
-  converge or meets a `NaN`. The error is loud, so the solve never returns in silence.
+  from inside the solve (`:497-501`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
+  decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
+  never returns in silence.
 - **kind:** found late
 - **found:** 2026-10-04
 
-### K41 · `Picard_iterate_over_particles!` calls two `SimpleSolvers` names that are not public.
+### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:489`
-- **evidence:** `SimpleSolvers.status` (`:489`) and `SimpleSolvers.isconverged` (`:492`) are neither
-  exported nor declared `public`; `SimpleSolvers` 0.14.1 keeps them unexported at
-  `src/SimpleSolvers.jl:138`. `ExplicitImports.check_all_qualified_accesses_are_public` flags
-  exactly these two. The fix is a `public` declaration in `SimpleSolvers`.
-- **kind:** upstream
-- **found:** 2026-10-04
-
-### K42 · `Picard_iterate_over_particles` takes `dv`, `m` and `β` and ignores them.
-
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:509`
-- **evidence:** The wrapper does not read `dv`, `m` or `β` after its signature (`:509-512`); it
-  passes the other arguments to `Picard_iterate_over_particles!`, which takes none of the three.
-  They stay so that the call sites do not change, and the CHANGELOG says so. Removing them is an
-  API change.
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:522`
+- **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
+  to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
+  `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
+  change. Removing it is an API change.
 - **kind:** dead code
 - **found:** 2026-10-04
 
@@ -202,7 +193,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
 
 - **location:** `test/integration/collision_operators.jl:95`
-- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:394`, and its
+- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:401`, and its
   last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)` at
   `:95-97` either returns that method, and the `@test` at `:98` passes, or throws a
   `MethodError`. The value pin at `:91` already runs `f!` through the Picard step. Whether to
@@ -445,27 +436,29 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #112
 
-### K91 · The anisotropy rate of the 1600-particle bi-Maxwellian does not converge under mesh refinement, and the discrete gradient step does not converge at 12 × 12, 24 × 24 and 32 × 32 cells.
+### K91 · The anisotropy rate of the 1600-particle bi-Maxwellian does not converge monotonically under mesh refinement.
 
 - **location:** `test/examples/reference_cases.jl`, testset "the rate at 16 × 16 cells, and the
   8 × 8 control"
-- **evidence:** the rate of `fitted_rate` (30 steps, `abstol = 1e-7`, the default `max_iters`) on
-  the sample `rate_sample(1600)` with `reference_model(v, w; ncell, L = 3.0)` at `Δt = 1e-5`,
-  Julia 1.13.3:
+- **evidence:** the rate of `fitted_rate` (30 steps, `abstol = 1e-7`, the default `max_iters` and
+  default `GeometricSolvers` Anderson fallback) on the sample `rate_sample(1600)` with
+  `reference_model(v, w; ncell, L = 3.0)` at `Δt = 1e-5`, Julia 1.13.4:
 
   | cells | fitted rate |
   |--:|:--|
   | 8 × 8 | 10.246 |
-  | 12 × 12 | the step throws "did not converge in 100 evaluations", last residual 9.6e-6 |
+  | 12 × 12 | 8.0305 |
   | 16 × 16 | 8.1073 |
   | 20 × 20 | 7.4254 |
-  | 24 × 24 | the step throws, last residual 3.3e-5 |
-  | 32 × 32 | the step throws, last residual 2.0e-6 |
+  | 24 × 24 | 8.2625 |
+  | 32 × 32 | 7.7140 |
 
-  The closed rate is `8`. The 16 × 16 mesh is within the testset's 5 % clamp, and 20 × 20 is not,
-  so the agreement at 16 × 16 is not shown to be a converged one. The control of the testset is
-  the 8 × 8 row, and it shows only that the rate depends on the mesh. On `[-4, 4]²` at 8 × 8
-  cells the rate is 1.859 at `Δt = 1e-4` and 1.9574 at `Δt = 1e-5`.
+  The closed rate is `8`. Every mesh converges under the default Anderson fallback (plain Picard
+  fails at 12 × 12, 24 × 24 and 32 × 32 cells). The 12 × 12, 16 × 16, 24 × 24 and 32 × 32 meshes
+  lie within 5 % of 8, while 20 × 20 lies outside it (`7.4254`), so the agreement at 16 × 16 is
+  not shown to be a monotonically converged one on a single 1600-particle sample. The control of
+  the testset is the 8 × 8 row, and it shows only that the rate depends on the mesh. On
+  `[-4, 4]²` at 8 × 8 cells the rate is 1.859 at `Δt = 1e-4` and 1.9574 at `Δt = 1e-5`.
 - **kind:** defect
 - **found:** #119
 
@@ -487,7 +480,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2 completes both.
   `julia --project=scripts scripts/pd_lb_fig7_8.jl` stops in the step 1768 to `t = 1.4144`, where
   the projection is `−1.58e-7` at `v = −6.42`; it writes `pd_lb_fig7_8.hdf5` with
-  `stopped_at = 1.4144`, writes no figure and exits non-zero.
+  `stopped_at = 1.4144`, writes no figure and exits non-zero. These stops on figures 3 to 8 occur
+  at the converged implicit-midpoint state (K8), independent of the nonlinear solver.
   `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
   and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
@@ -495,43 +489,16 @@ has left the file, or that lived only on a merged branch, stays taken.
   `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234` stops at step 7 (`t = 0.035`) with
   `DomainError with -10.0 .. 10.0: 1 of 1000 particles left the velocity domain`, while the seeds
   1, 2 and 3 complete the 200 steps, and the same run with the package's own `RK438` integrator
-  and the seed 1234 completes them.
-- **kind:** defect
-- **found:** 2026-11-07
-
-### K95 · The Picard solve of `MetriplecticLenardBernstein` does not converge at the parameters of the three tests of the metriplectic Lenard–Bernstein manuscript, so five of the six runs of `scripts/lenard_bernstein_metriplectic.jl` at the default seed 1 stop before their final time.
-
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:492`
-- **evidence:** at the default `--seed 1`, with Julia 1.13.4 on 2026-11-20,
-  `julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case <case>
-  --bracket <bracket>` stops with `the Picard solve of the metriplectic Lenard–Bernstein step did
-  not converge` (`:492`), writes its record with `stopped_at`, writes no figure and exits
-  non-zero: the shifted normal with the Jeyakumar form at `t = 0.0016` of 1, after 4 iterations at
-  the residual `1.6e-3`; the double Maxwellian at `t = 0.1248` and `t = 0.2968` of 5, after 4
-  iterations at `4.2e-4` and `1.6e-4`; and the uniform case at `t = 0.0399` and `t = 0.8046` of 1,
-  after the 1000 iterations at `1.07e-10` and after 5 at `2.4e-5`. The shifted normal with the
-  Dougherty form completes. Which runs stop depends on the sample: over the seeds 1 to 20 the
-  shifted normal stops at 11 seeds with the Dougherty form and at 13 with the Jeyakumar form,
-  between `t = 0.0008` and `t = 0.41`. A smaller step does not remove them: with
-  `--quick --case double-maxwellian --bracket dougherty --npart 200`, the run completes at
-  `h = 8e-4` and stops at `t = 0.0036` with `--tstep 4e-4`, and with `--bracket jeyakumar` and 200
-  particles it stops at `t = 0.016`. The damped fixed-point solve of the driver's rate check,
-  which freezes the bracket's moments, stalls on 2 of its 1250 steps under the Dougherty form and
-  on 4 under the Jeyakumar form at the shifted normal's parameters and seed 1, with the largest
-  residuals `2.36e-3` and `1.45e-3`. `julia --startup-file=no --project=scripts
-  scripts/lenard_bernstein_metriplectic_rate_stalls.jl` probes each stalled step, steps 94 and 98
-  (Dougherty) and steps 174, 196, 412 and 1068 (Jeyakumar), and finds its largest residual at a
-  particle in the lower tail, `v = −1.17` and `−1.30`, and `−1.23`, `−1.30`, `−1.64` and `−2.12`,
-  against the mean `2.00` and standard deviations from `1.06` to `1.25` of the last iterate, with
-  2 to 7 particles within `±0.5`. Where a particle in a sparse tail sits where `f_s` is small, the
-  score of `log|f_s|` changes fast across it, and the fixed-point map of the implicit midpoint
-  step is not a contraction.
+  and the seed 1234 completes them. Solving the implicit midpoint step of `pd_lb_fig11.jl --seed
+  1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
+  M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
+  `GeometricIntegrators` until its `GeometricSolvers` extension lands.
 - **kind:** defect
 - **found:** 2026-11-07
 
 ### K96 · `collisional_vectorfield!` of `Landau` returns `v̇_c = ν (K_c \ LJ)`, a pivoted-QR solve for each velocity component `c` alone, with the opposite sign of the appendix's `v̇ = −K⁺LJ` for the stacked matrix `K`, and at `γ = −3` its runs drift the energy by `1.7e-8` to `2.1e-7`, where the runs of `PairwiseLandau` keep it below `2e-15`.
 
-- **location:** `src/models/landau.jl:613-617`
+- **location:** `src/models/landau.jl:620-624`
 - **evidence:** `eq:particle_ode_final` and `eq:particle_ode_midpoint` of the manuscript's
   appendix give `v̇ = −K⁺ L J`; the code solves `v̇[c, :] = K_c \ LJ` for each component `c` with
   `qr!(…, ColumnNorm())` and scales by `ν`, with no minus sign. On the weighted lattice of
@@ -544,7 +511,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   has the rank `323 = M − 1` that `dN ≥ M − 1` gives; each `K_c K_c⁺` projects onto the range of
   `K_c` alone, so `‖K₁ v̇₁ + K₂ v̇₂ − LJ‖ / ‖LJ‖ = 0.73` where `K K⁺ = I` of the appendix would make
   it zero. The pivoted-QR solve of the rank-deficient `K_c` is not `pinv(K_c) LJ`, as the comment
-  at `:599-601` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
+  at `:606-608` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
   `‖pinv(K₁) LJ‖`; for `K₂` the two are `3.03` and `0.889`. The sign is the code's either way: each
   `K_c \ LJ` lies nearer `+pinv(K_c) LJ` than `−pinv(K_c) LJ`. `scripts/landau_cases.jl` therefore
   refuses `--rate-check` with `--method spline`.
@@ -590,7 +557,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K101 · On Julia 1.14.0-alpha2, Pkg refuses the multi-range `[compat]` entries of `test/Project.toml` under `force_latest_compatible_version`, so the jobs "Julia pre" and "Julia nightly" fail on every Dependabot pull request.
 
-- **location:** `test/Project.toml:52`, `JET = "0.10.1, 0.11, 0.12, 0.13"`, and `:57`,
+- **location:** `test/Project.toml:54`, `JET = "0.10.1, 0.11, 0.12, 0.13"`, and `:59`,
   `StableRNGs = "0.1, 1"`
 - **evidence:** julia-runtest sets `force_latest_compatible_version = true` on a Dependabot pull
   request, and on Julia 1.14.0-alpha2 `Pkg.test(; force_latest_compatible_version = true)` stops
@@ -617,7 +584,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:141`
+- **location:** `src/models/landau.jl:148`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -648,26 +615,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-11-09
 
-### K106 · `scripts/gate.jl` requires the quick runs of the shifted normal to reach their final time, which they do at the default seeds but not at every seed, so a change that only changes the sample can fail the gate.
+### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:507`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:507`) and
-  `lenard_bernstein_metriplectic.jl --quick --case shifted-normal` with both brackets (`:521`), and
-  checks that each exits 0. The quick runs take 200 particles to `t = 0.05`, and where the
-  projection is not positive at a particle (K94) or a Picard solve does not converge (K95), a run
-  stops and exits non-zero. Over the seeds 1 to 20, a run of 200 particles of `pd_lb_fig3_6.jl`
-  stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its default seed 2, and the quick
-  metriplectic runs reach `t = 0.05` with both brackets at 9 seeds (1, 4, 6, 7, 12, 13, 14, 17,
-  19), the default seed 1 among them. A gate that reads a stop with a consistent record as a
-  pass, as it reads the sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
+- **location:** `scripts/gate.jl:506`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:506`) and checks that it exits 0. The
+  quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
+  particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
+  particles of `pd_lb_fig3_6.jl` stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its
+  default seed 2. A gate that reads a stop with a consistent record as a pass, as it reads the
+  sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
 - **kind:** defect
 - **found:** 2026-11-20
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:317`
+- **location:** `scripts/gate.jl:316`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:870`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:871`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
@@ -1187,3 +1151,75 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
+
+### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
+
+- **location:** `src/methods/method.jl:26`
+- **evidence:** `_run_solve!` (`:26`) reads `solver.state`, `solver.prob` and `solver.method` of a
+  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
+  `landau.solver.x` (`src/methods/Landau_solver.jl:203`). `_needs_jacobian` reads
+  `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl:10-12`), and
+  `_member_count` reads `Fallback.members` (`:21`). `relax_frozen` of
+  `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
+  `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
+  docstring (`src/nonlinear/solver.jl:412-414`) documents only `x` and `p`. The bound
+  `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read because `solve!`
+  takes no options for one call, and each step sets its own tolerance and budget.
+  JuliaGNI/GeometricSolvers.jl#161 ("Per-call options for solve! and a public needs_jacobian",
+  open) is the upstream change that would let these steps drop the field reads.
+- **kind:** upstream
+- **found:** #171
+
+### K159 · `discrete_gradient_step!` builds a new GeometricSolvers solver on every step and does not reuse the solver of its model.
+
+- **location:** `src/methods/discrete_gradient.jl:358`
+- **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
+  state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
+  default method, the element type and the length of the velocities
+  (`src/models/landau.jl:139`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  covers the discrete gradient step, and its docstring states that a step allocates its solver
+  state.
+- **kind:** defect
+- **found:** #171
+
+### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
+
+- **location:** `src/methods/Landau_solver.jl:183`
+- **evidence:** `Picard_iterate_Landau_nls!` (`:183`) and `discrete_gradient_step!`
+  (`src/methods/discrete_gradient.jl:336`) evaluate the vector field on an empty particle list
+  only so that the model throws its `DomainError` before a solver of length 0 is built.
+  `_landau_solver` returns `nothing` for zero particles, so a vector field that did not throw
+  would let the Landau step go on to `nothing.state`. The "refused arguments" testset of
+  `test/integration/landau_solver.jl` asserts the `DomainError` of the model.
+- **kind:** defect
+- **found:** #171
+
+### K161 · The messages of the Landau and metriplectic Lenard–Bernstein steps name a Picard solve, where the default method is an Anderson fallback.
+
+- **location:** `src/methods/Landau_solver.jl:221`
+- **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
+  converge" (`:221`) and sends each residual as the `@debug` message "Landau Picard residual";
+  `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:504`). The default
+  method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
+  these texts, and the functions keep "Picard" in their names.
+- **kind:** docs
+- **found:** #171
+
+### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
+
+- **location:** `scripts/lenard_bernstein_metriplectic.jl:237`
+- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:237`),
+  `VlasovMethods._mlb_no_jacobian!` (`:238`) and `VlasovMethods._run_solve!` (`:256`). It builds
+  its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
+  each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
+  With the shared budget, `fld(999, 2) = 499` iterations for each member,
+  `scripts/lenard_bernstein_metriplectic_rate_stalls.jl` finds that `relax_frozen` stalls on 1 of
+  1250 steps under the Jeyakumar form (residual `2.09e-5`) and on none under the Dougherty form.
+  With 1000 for each member it stalls on none (Julia 1.13.4, GeometricSolvers 0.1.0). Over the
+  paper runs of the shifted normal at the seeds 1 to 20, with 1000 for each member, one step of
+  the rate check does not return `SUCCESS` in three of the 40 runs: seed 14 under the Dougherty
+  form (residual `6.29e-6`), and seeds 4 and 16 under the Jeyakumar form (`3.32e-8` and
+  `7.37e-6`). Each run still marches to its final time and exits 0.
+- **kind:** defect
+- **found:** #171

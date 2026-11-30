@@ -36,10 +36,6 @@ import ReducedComplexityModeling: h5save, h5load
 
 import GeometricEquations
 
-# `import` and not `using`: `SimpleSolvers` exports generic names (`Options`, `Newton`,
-# `Picard`, `solve`), and every use here is qualified as `SimpleSolvers.…`.
-import SimpleSolvers
-
 # `import` and not `using`: `GeometricSolvers` exports generic names (`Newton`, `solve`), and
 # every use here is qualified as `GeometricSolvers.…`.
 import GeometricSolvers

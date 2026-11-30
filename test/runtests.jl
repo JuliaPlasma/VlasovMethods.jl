@@ -63,6 +63,7 @@ const TESTS = [
         "Landau Buffers" => "models/landau.jl",
         "Pairwise Landau" => "models/landau_pairwise.jl",
         "Discrete Gradient" => "methods/discrete_gradient.jl",
+        "Collision Solver Budget" => "methods/method.jl",
         "Reference Cases" => "examples/reference_cases.jl",
         "Collisions" => "gridbased/collisions.jl"
     ],

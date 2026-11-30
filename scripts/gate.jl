@@ -73,10 +73,10 @@
 #   names the flag and the value, and creates neither `--runs-dir` nor `--results-dir`;
 # - `--case uniform` with `--tolerance`, an option of the shifted normal alone: it exits non-zero
 #   with the `ArgumentError` that names `--tolerance`, and creates neither directory;
-# - the shifted normal with the Jeyakumar bracket and 1000 particles, where a Picard solve does not
-#   converge in a step before the final time: it exits non-zero, writes no figure, and writes its
-#   record with `commit`, `command`, the steps reached in `t` and `z`, `stopped_at` the time of the
-#   step after the last of them, and the 64 samples of its rate check in `rate_t` and
+# - the shifted normal with the Jeyakumar bracket, 1000 particles and `--maxiters 1`, where the
+#   fixed-point solve stops at the iteration limit: it exits non-zero, writes no figure, and writes
+#   its record with `commit`, `command`, the steps reached in `t` and `z`, `stopped_at` the time of
+#   the step after the last of them, and the 64 samples of its rate check in `rate_t` and
 #   `rate_temperature`;
 # - the shifted normal with `--tolerance 1e-3`, below the relative difference of the quick fit to
 #   its closed form, which one quick run measures at `2.5e-2`, and with `--tolerance 1.5`, above
@@ -106,10 +106,9 @@
 # than `2 %` from `4`, and that its record carries the measured rate. Two more runs check its
 # edges:
 #
-# - `--method pairwise --tstep 1e-3 --ncell 8`, where a step before the final time does not
-#   converge: it exits non-zero, writes no figure, and writes its record with `commit`, `command`,
-#   `ncell = 8`, the steps reached, and `stopped_at` the time of the step after the last of them.
-#   On the 4 cells of `--quick` the same steps converge;
+# - `--method pairwise --tstep 1e-3 --ncell 8 --maxiters 1`, where the step stops at the iteration
+#   limit: it exits non-zero, writes no figure, and writes its record with `commit`, `command`,
+#   `ncell = 8`, the steps reached, and `stopped_at` the time of the step after the last of them;
 # - the rate check with `--tolerance 1e-4`, below the relative difference `1.2e-3` of the rate: it
 #   writes its files, says that the rate check fails and exits non-zero.
 #
@@ -524,14 +523,16 @@ mplb = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--bracket", bracket])
 unknown_case = start(MPLB_SCRIPT, ["--quick", "--case", "maxwellian"])
 unknown_bracket = start(MPLB_SCRIPT, ["--quick", "--bracket", "landau"])
 untolerant = start(MPLB_SCRIPT, ["--quick", "--case", "uniform", "--tolerance", "0.05"])
-unsolved = start(MPLB_SCRIPT, ["--quick", "--bracket", "jeyakumar", "--npart", "1000"])
+unsolved = start(MPLB_SCRIPT,
+    ["--quick", "--bracket", "jeyakumar", "--npart", "1000", "--maxiters", "1"])
 tight = start(MPLB_SCRIPT, ["--quick", "--tolerance", "1e-3"])
 loose = start(MPLB_SCRIPT, ["--quick", "--tolerance", "1.5"])
 landau = [start(LANDAU_SCRIPT, ["--quick", "--method", method, "--case", case])
           for (method, case) in LANDAU_RUNS]
 landau_rate = start(LANDAU_SCRIPT,
     ["--quick", "--method", "pairwise", "--gamma", "0", "--rate-check"])
-landau_stop = start(LANDAU_SCRIPT, split("--quick --method pairwise --tstep 1e-3 --ncell 8"))
+landau_stop = start(LANDAU_SCRIPT,
+    split("--quick --method pairwise --tstep 1e-3 --ncell 8 --maxiters 1"))
 landau_tight = start(LANDAU_SCRIPT,
     split("--quick --method pairwise --gamma 0 --rate-check --tolerance 1e-4"))
 compare = start(COMPARE_SCRIPT, ["--quick"])
