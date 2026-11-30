@@ -23,6 +23,26 @@ gradient ``h`` in every substep, which does not keep ``H``: the control of the p
 gradient. At rank one the projected gradients share the factors of the state, so with
 `projected = true` the field of each substep vanishes and a rank-one state does not move.
 
+On a state of a [`SplineFactorSpace`](@ref), with the workspace
+[`SplineLowRankFields1D1V`](@ref), the substeps take the field of the spline Galerkin model in
+place of ``J``, ``\dot F_h(F) = M_x^{-1} \bar B_h(F) M_v^{-1}`` with the cyclic average
+``\bar B_h`` at the gradient ``h``,
+
+```math
+\dot{K} = \dot F_{P_V \hat H}(K V^\mathsf{T}) M_v V , \qquad
+\dot{S} = -X^\mathsf{T} M_x \dot F_{P_X P_V \hat H}(X S V^\mathsf{T}) M_v V , \qquad
+\dot{L} = \dot F_{P_X \hat H}(X L^\mathsf{T})^\mathsf{T} M_x X ,
+```
+
+with the gradient ``\hat H = \phi \otimes 1 + 1 \otimes c_k`` in coefficients, ``c_k`` the
+``L^2`` projection of ``v^2/2``, and the projections ``P_V b = V V^\mathsf{T} M_v b`` and
+``P_X a = X X^\mathsf{T} M_x a`` in the mass matrices ``M_x``, ``M_v`` of the space. The
+averaged form is totally antisymmetric, so each substep keeps the energy of the spline model
+[`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref), whose gradient is
+``M_x \hat H M_v``, and the L² norm ``\mathrm{tr}(F^\mathsf{T} M_x F M_v)`` of
+``F = X S V^\mathsf{T}`` up to the tolerance of its solve; `projected = false` and a rank-one
+state behave as on the grid.
+
 Each substep solves ``y_1 = y_0 + τ F((y_0 + y_1)/2)`` with `GeometricSolvers.Newton` and
 `GeometricSolvers.GMRES` under `EisenstatWalkerChoice2(T)`, through the analytic product
 ``dF(y) w = B(w, Q h(y)) + B(y, Q h_\mathrm{lin}(w))`` of the bilinear field ``B`` and the
@@ -216,7 +236,7 @@ function _potential_weights(X, L, w, projected)
 end
 
 @doc raw"""
-    _midpoint_kfield!(K̇, K, V, w, projected, c = _kcache(V, w, projected))
+    _midpoint_kfield!(K̇, K, V, w::LowRankFields1D1V, projected, c = _kcache(V, w, projected))
 
 The fields ``F`` of the K-, S- and L-substep of [`ImplicitMidpointSubsteps`](@ref), at the
 gradient ``Q h`` of the state of the substep, and their products ``dF(y) W``, written into the
@@ -344,12 +364,19 @@ function _midpoint_lstep(space, X, S, V, w, τ, tol, sub)
 end
 
 # τ and the solve tolerance in the element type T of Y, after the checks that run before any
-# solve: a field of type LowRankFields1D1V, τ finite and nonzero, tol in [eps(T), 1), finite
-# factors, and the periodic closure
+# solve: a field of type LowRankFields1D1V or SplineLowRankFields1D1V, the workspace of the kind
+# of the state's factor space, τ finite and nonzero, tol in [eps(T), 1), finite factors, and the
+# periodic closure of the grid workspace. No check compares the space of the workspace with
+# Y.space.
 function _check_midpoint(Y, sub, w, τ)
-    w isa LowRankFields1D1V || throw(ArgumentError(
-        "ImplicitMidpointSubsteps takes a field of type LowRankFields1D1V; got a field of type " *
-        "$(typeof(w))"))
+    w isa Union{LowRankFields1D1V, SplineLowRankFields1D1V} || throw(ArgumentError(
+        "ImplicitMidpointSubsteps takes a field of type LowRankFields1D1V or " *
+        "SplineLowRankFields1D1V; got a field of type $(typeof(w))"))
+    (w isa LowRankFields1D1V ? Y.space isa GridFactorSpace :
+     Y.space isa SplineFactorSpace) ||
+        throw(ArgumentError(
+            "ImplicitMidpointSubsteps takes a field of the state's factor space; got a " *
+            "$(nameof(typeof(w))) on a state of a $(nameof(typeof(Y.space)))"))
     T = eltype(Y)
     τT = _finite_step(τ, T)
     iszero(τT) && throw(ArgumentError(
@@ -365,9 +392,10 @@ function _check_midpoint(Y, sub, w, τ)
             "ImplicitMidpointSubsteps takes a state with finite entries; the factor $name has " *
             "a non-finite entry"))
     end
-    _bounded(w) && throw(ArgumentError(
-        "ImplicitMidpointSubsteps takes a field of the PeriodicVelocityClosure; got the " *
-        "BoundedVelocityClosure"))
+    w isa LowRankFields1D1V && _bounded(w) &&
+        throw(ArgumentError(
+            "ImplicitMidpointSubsteps takes a field of the PeriodicVelocityClosure; got the " *
+            "BoundedVelocityClosure"))
     return τT, tol
 end
 
@@ -389,8 +417,12 @@ one implicit-midpoint step of its self-consistent field at its own state; after 
     step of `τ` returns the state up to the tolerance of the solves.
 
 The field is autonomous, so `t` is not read. `τ` is converted to the element type `T` of `Y`
-and may be negative. `field` is a [`LowRankFields1D1V`](@ref). Before any solve, the step
-throws an `ArgumentError` for a `field` of another type, which the message names, the
+and may be negative. `field` is a [`LowRankFields1D1V`](@ref) on a state of a
+[`GridFactorSpace`](@ref) and a [`SplineLowRankFields1D1V`](@ref) on a state of a
+[`SplineFactorSpace`](@ref), whose substeps keep the energy and the L² norm of the spline model.
+The step does not check that `field` belongs to `Y.space`: a workspace of another space of the
+same kind and size is taken. Before any solve, the step throws an `ArgumentError` for a `field`
+of another type, which the message names, for a workspace of the other kind of factor space, the
 `ArgumentError` of the generic [`lowrank_step!`](@ref) for a `τ` that is not
 finite in `T`, and an `ArgumentError` for a `τ` that is zero in `T`, for a non-finite entry of
 `X`, `S` or `V`, which the message names, for a `tol` outside `[eps(T), 1)`, and for a `field`

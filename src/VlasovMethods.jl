@@ -107,6 +107,7 @@ include("lowrank/integrator.jl")
 include("lowrank/bug.jl")
 include("lowrank/projector_splitting.jl")
 include("lowrank/projector_splitting_midpoint.jl")
+include("lowrank/spline_midpoint.jl")
 
 export ParticleDistribution
 export SplineDistribution

@@ -53,6 +53,13 @@ Modules = [VlasovMethods]
 Pages = ["lowrank/projector_splitting_midpoint.jl"]
 ```
 
+## The implicit-midpoint substeps on a spline state
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["lowrank/spline_midpoint.jl"]
+```
+
 ## The low-rank parity splitting
 
 ```@autodocs

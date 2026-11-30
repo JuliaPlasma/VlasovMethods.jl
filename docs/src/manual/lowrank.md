@@ -126,8 +126,8 @@ products the form is a difference of two products of one-dimensional integrals, 
 and ``f`` rank `r`, so each field is a sum of products of quadratures of the factors, at a cost of
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector
 splitting and the BUG integrators step a spline state with this workspace,
-`lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` and `lowrank_step!(Y, BUG(), w, t, τ)`; the
-implicit-midpoint substeps and the low-rank parity splitting take a grid state only.
+`lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` and `lowrank_step!(Y, BUG(), w, t, τ)`, and
+so do the implicit-midpoint substeps; the low-rank parity splitting takes a grid state only.
 
 The averaged form is totally antisymmetric, so the projected field keeps the energy when ``1``
 and ``v^2`` lie in the span of `V`. The mass is not kept: with ``1`` in the span of `V` the
@@ -234,8 +234,8 @@ formulation that keeps the energy by construction. `projected = false` takes the
 K(τ/2) S(τ/2) L(τ) S(τ/2) K(τ/2), each field self-consistent at its own state. Each substep solves
 its implicit-midpoint equation with the Newton method and GMRES of GeometricSolvers, through the
 analytic product of the quadratic field. A solve that does not converge throws, and the state
-stays as it was. The substeps take a `LowRankFields1D1V` of the periodic velocity closure, and a
-step refuses a field of another kind:
+stays as it was. On a grid state the substeps take a `LowRankFields1D1V` of the periodic velocity
+closure, and a step refuses a field of another kind:
 
 ```@example lowrank
 function hamiltonian(f)
@@ -252,6 +252,49 @@ end
 f = Y.X * Y.S * Y.V'
 (energy = abs(hamiltonian(f) - hamiltonian(f₀)) / abs(hamiltonian(f₀)),
  l2 = abs(sum(abs2, f) - sum(abs2, f₀)) / sum(abs2, f₀))
+```
+
+## Implicit-midpoint substeps on a spline state
+
+On a state of a [`SplineFactorSpace`](@ref), the substeps take the workspace
+`VlasovMethods.SplineLowRankFields1D1V(space)`, and the step code, the solves and the
+compositions are those of the grid. The bracket of each substep is the cyclically averaged form
+of the spline Galerkin model at a separable gradient, evaluated on the factors with all six
+products of one-dimensional quadratures per term of the gradient, without ``f``. The gradient of
+the energy of the spline model is ``M_x \hat H M_v`` with ``\hat H = \phi \otimes 1 + 1 \otimes
+c_k`` in coefficients, ``1`` the coefficient vector of ones of either basis and ``c_k`` the
+``L^2`` projection of ``v^2/2``; the projections take the mass matrices,
+``P_V b = V V^\mathsf{T} M_v b`` and ``P_X a = X X^\mathsf{T} M_x a``. The averaged form is
+totally antisymmetric, so each substep keeps the energy of the spline model and the ``L^2`` norm
+``\mathrm{tr}(F^\mathsf{T} M_x F M_v)`` up to the tolerance of its solve, and `projected = false`
+is again the control.
+
+The solve error of a substep enters the energy weighted by the gradient, whose kinetic part
+reaches ``v_\mathrm{max}^2 / 2``, so the drift grows with the tolerance and with the velocity
+domain, and not with ``1/\tau``. A step refuses the workspace of the other kind of factor space,
+a grid workspace on a spline state and a spline workspace on a grid state; it does not check that
+the workspace belongs to `Y.space`:
+
+```@example lowrank
+using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, (..)
+
+sspace = SplineFactorSpace(PeriodicBSplineBasis(UniformMesh(8, 0.0 .. 4π), 3),
+    BSplineBasis(UniformMesh(29, -10.0 .. 10.0), 3, Free()))
+snx, snv = size(sspace)
+sv = range(-1, 1; length = snv)
+SF₀ = [exp(-8 * u^2) * (1 + 0.3 * cos(2π * i / snx) + 0.2 * u * sin(2π * i / snx))
+       for i in 1:snx, u in sv]
+sw = VlasovMethods.SplineLowRankFields1D1V(sspace)
+SY = LowRankDistribution(sspace, SF₀, 3)
+sf₀ = SY.X * SY.S * SY.V'
+for n in 0:9
+    lowrank_step!(SY, ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps()), sw,
+        0.05n, 0.05)
+end
+sf = SY.X * SY.S * SY.V'
+l2norm(F) = sum(F .* (sspace.Mx * F * sspace.Mv))
+(moved = sqrt(l2norm(sf - sf₀) / l2norm(sf₀)),
+ l2 = abs(l2norm(sf) - l2norm(sf₀)) / l2norm(sf₀))
 ```
 
 ## The low-rank parity splitting

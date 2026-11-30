@@ -97,7 +97,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   state as it was. A step refuses, with an `ArgumentError` and before any solve, a non-finite `τ`
   and a `τ` that is zero in the element type of the state (`1e-50` in `Float32`), a non-finite
   entry of `X`, `S` or `V`, a `tol` outside `[eps(T), 1)`, a field of another type than
-  `LowRankFields1D1V`, and a field of the `BoundedVelocityClosure`. The
+  `LowRankFields1D1V` and `SplineLowRankFields1D1V`, the workspace of the other kind of factor
+  space, and a field of the `BoundedVelocityClosure`. The
   fields are evaluated on the factors for a separable gradient of rank 2, without the `nx × nv`
   array; each substep computes the terms of the factor that it keeps fixed once for its solve.
   Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
@@ -145,7 +146,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
   the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
   methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  the implicit-midpoint substeps and the low-rank parity splitting still take the grid only.
+  the low-rank parity splitting still takes the grid only.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
   `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
@@ -166,6 +167,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   direction for a matrix of more columns than functions, which the augmented bases need for
   `2r > nx`; `orthonormalize_x` and `orthonormalize_v` still refuse such a matrix with the same
   `ArgumentError`.
+- **`ImplicitMidpointSubsteps` steps a low-rank spline state**:
+  `lowrank_step!(Y, ProjectorSplitting(c; substeps = ImplicitMidpointSubsteps()), w, t, τ)` with
+  `Y` on a `SplineFactorSpace` and `w = SplineLowRankFields1D1V(space)`. The step code, the
+  solves and the compositions are those of the grid; new methods of the internal substep fields,
+  products and caches for the spline workspace evaluate the cyclically averaged spline bracket at
+  a separable gradient on the factors, without the `nx × nv` array, at the projected gradient
+  `Q Ĥ`, `Ĥ = ϕ ⊗ 1 + 1 ⊗ c_k` in coefficients, with the projections `P_V b = V Vᵀ Mv b` and
+  `P_X a = X Xᵀ Mx a` in the mass matrices. Each substep keeps the energy of the spline model and
+  the L² norm `tr(Fᵀ Mx F Mv)` up to the tolerance of its solve; a test bounds the drift over
+  200 steps by `8 · s · N · tol`, with `s` substeps per step. A step refuses a grid workspace on
+  a spline state and a spline workspace on a grid state with an `ArgumentError` that starts
+  "ImplicitMidpointSubsteps takes a field of the state's factor space", and a field of another
+  type with one that names both workspace types. The step does not check that the workspace
+  belongs to `Y.space` (K149).
 
 ### Scripts
 
