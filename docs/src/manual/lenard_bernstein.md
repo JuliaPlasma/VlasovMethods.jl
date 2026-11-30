@@ -189,7 +189,7 @@ end
 ```
 
 The step reads the particle weights from the model, and it does not write the particles: the
-caller keeps the velocities. A Picard solve that does not converge throws an error that names the
-residual. At the parameters of the manuscript, every run stops at a step whose solve does not
-converge; K95 of `KNOWN_ISSUES.md` and the section
-[Metriplectic particle methods for the Lenard–Bernstein operator](@ref) record where.
+caller keeps the velocities. A solve that does not converge throws an error that names the return
+code, the residual and the iteration count. The section
+[Metriplectic particle methods for the Lenard–Bernstein operator](@ref) runs the three tests of
+the manuscript for both brackets.
