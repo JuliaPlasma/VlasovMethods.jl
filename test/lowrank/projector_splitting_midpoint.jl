@@ -472,17 +472,21 @@ end
         @test occursin(K_REFUSED, message(e))
         @test unchanged(Y, F)
     end
-    # a state scaled by 1e4 in Float64 is in reach: each of the three substeps stops at
-    # ‖R‖₂ ≤ tol ‖y₀‖₂, which keeps L² and H each to about tol, so to 3 tol over the step
-    P = cached_problem(Float64)
-    Y = initial_state(P, 4)
-    Y.S = Y.S .* 1e4
-    f₀ = dense(Y)
-    lowrank_step!(Y, midpoint(Float64, :lie), P.w, 0.0, 0.05)
-    f₁ = dense(Y)
-    @test abs(l2(P, f₁) - l2(P, f₀)) / l2(P, f₀) ≤ 3 * testtol(Float64)
-    @test abs(energy(P, f₁) - energy(P, f₀)) / abs(energy(P, f₀)) ≤ 3 * testtol(Float64)
-    @test eltypes_are(Y, Float64)
+    # a state scaled by 3e2 is in reach, with the round-off floor of each solve 9× or more below
+    # tol: each of the three substeps stops at ‖R‖₂ ≤ tol ‖y₀‖₂, which keeps L² and H each to
+    # about tol, so to 3 tol over the step
+    for T in PRECISIONS
+        P = cached_problem(T)
+        Y = initial_state(P, 4)
+        Y.S = Y.S .* T(3e2)
+        tol = T(something(testtol(T), 32 * eps(T)))
+        f₀ = dense(Y)
+        lowrank_step!(Y, midpoint(T, :lie), P.w, 0.0, 0.05)
+        f₁ = dense(Y)
+        @test abs(l2(P, f₁) - l2(P, f₀)) / l2(P, f₀) ≤ 3 * tol
+        @test abs(energy(P, f₁) - energy(P, f₀)) / abs(energy(P, f₀)) ≤ 3 * tol
+        @test eltypes_are(Y, T)
+    end
 end
 
 @testset "the smallest tolerance" begin

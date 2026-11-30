@@ -1166,3 +1166,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   takes the column of 2^-80 to 2^-207, below the least subnormal Float32 2^-149.
 - **kind:** defect
 - **found:** PR #166, its review
+
+### K157 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
+
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:331`
+- **evidence:** the grid state of `test/lowrank/projector_splitting_midpoint.jl` at `r = 4` on
+  8 × 16 nodes of [0, 4π) × [−6, 6], in Float64, `S` scaled by `c`, one Lie step of `τ = 0.05`.
+  With the stops of `_midpoint_solve` set to `f_abstol = f_reltol = 0`, the K-solve ends
+  `STALLED` at `‖R‖₂/‖y₀‖₂` of `3.7e-17`, `2.0e-16`, `7.7e-16`, `1.8e-15` and `3.2e-14` for
+  `c = 1`, `1e2`, `3e2`, `1e3` and `1e4`, after 5, 6, 9, 11 and 32 Newton iterations (Julia
+  1.13.4, aarch64 macOS). Each solve stops only at `‖R‖₂ ≤ tol ‖y₀‖₂`, so a `tol` below the
+  floor throws: at `c = 3e2` with `tol = 5e-16`, the step throws the K-substep's `STALLED` at
+  `7.65e-16` and keeps `Y`. At `c = 1e4` the floor lies above `tol = 1e-14`: the step returned
+  on macOS and threw the K-substep's `STALLED` at `3.2e-14` on the CI job `Julia min -
+  ubuntu-latest - default - core`. The remedy is a larger `tol`. A change of the stop, such as
+  a relative stop or an acceptance of `STALLED`, lets a solve return above `tol ‖y₀‖₂`, the
+  silent case of K156 that `f_reltol = 0` removes.
+- **kind:** found late
+- **found:** 2026-11-30, CI run 46420134527 of the branch that fixes K156; a limit of its stop at
+  `f_abstol` alone

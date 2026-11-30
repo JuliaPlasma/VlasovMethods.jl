@@ -27,14 +27,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   factor of about 5e12 in Float64, and a step of the grid state with `S` scaled by `1e6` moved it
   by a factor of about 3e12 in Float32. Each solve now passes `f_reltol = 0`, so a substep
   returns only at `‖R‖₂ ≤ tol ‖y₀‖₂`, and otherwise throws the solve's error and leaves the state
-  as it was. A step that returned before at a residual above `tol ‖y₀‖₂` now throws. On each
-  scaled state that the tests refuse, the first solve, the K-substep, throws: the step of the grid
-  state in Float32 with `S` scaled by `3e8` throws there, where it threw `NONFINITE` at a later
-  substep. New testsets of
+  as it was. A step that returned before at a residual above `tol ‖y₀‖₂` now throws, and so does
+  a step whose `tol` lies below the round-off floor of a solve, which grows with the scale of
+  the state (K157). On each scaled state that the tests refuse, the first solve, the K-substep,
+  throws: the step of the grid state in Float32 with `S` scaled by `3e8` throws there, where it
+  threw `NONFINITE` at a later substep. New testsets of
   `test/lowrank/projector_splitting_midpoint.jl` and `test/lowrank/spline_midpoint.jl` take a
-  step of the states scaled by `1e8` on both workspaces, by `1e6` on the grid and by `1e4` on the
-  grid in Float64, which keeps the L² norm and the energy to `3 tol`, and five steps at
-  `tol = eps(T)` on both workspaces.
+  step of the states scaled by `1e8` on both workspaces, by `1e6` on the grid and by `3e2` on the
+  grid in Float64 and Float32, which keeps the L² norm and the energy to `3 tol`, and five steps
+  at `tol = eps(T)` on both workspaces.
 
 ### Breaking Changes
 
