@@ -46,7 +46,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   skew-gradient for it, so the splitting keeps the energy to the tolerance of the `f⁺` solve; it
   is of second order and keeps the mass. The `f⁺` solve is GeometricSolvers' `Newton` with the
   matrix-free `GMRES` and a Jacobian–vector product, to the residual test
-  `‖F‖₂ ≤ tol ‖1 ⊗ f0 + f⁺‖₂` with `tol = 4eps(T)` by default; a solve that does not converge
+  `‖F‖₂ ≤ tol ‖1 ⊗ f0 + f⁺ + f⁻‖₂` with `tol = 4eps(T)` by default; a solve that does not converge
   throws an `ErrorException`. `ParitySplitting(model, tspan, tstep; background, tol,
   max_iterations)` refuses a velocity grid that is not symmetric, a background that is not even,
   depends on `x`, or is not a vector of `nv` values, non-finite input, a step that is not finite
@@ -214,6 +214,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   values as not finite. Each value is now divided by `2nx` before the sum, and both constructors
   accept such values, in `Float32` and `Float64`. On such values the Hamiltonian and the bracket
   term that `run!` evaluates are still not finite.
+- **The `f⁺` solve of `ParitySplitting` converges on a state whose even part is zero or small
+  against its odd part (K128).** Its residual bound was `tol ‖1 ⊗ f0 + f⁺‖₂`, which scales with the
+  even part alone, while the residual also holds the bracket term of `f⁻`. On such a state the
+  bound was below the round-off of the residual, so the solve ended `MAXITERS` and `run!` threw on
+  the first step, as from `(1 + 0.2 cos(x/2)) e^{-v²/2} v` on 16 × 32 nodes at `τ = 0.1` in
+  `Float32` and `Float64`. The bound is now `tol ‖1 ⊗ f0 + f⁺ + f⁻‖₂`, the norm of the state. On
+  that state at τ from 0.01 to 0.5 the residual floor measured 0 to `0.11` times
+  `eps(T) ‖f⁻‖₂`, against 0 to `2.8` times `eps(T) τ ‖P(f⁻, h)‖₂`, the other term considered, so
+  the default `tol = 4eps(T)` meets the bound with the wider margin; Julia 1.13.4,
+  `scripts/parity_residual_floor.jl`.
 - **The two parity constructors share their checks (K140).** One helper beside
   `_parity_background` checks the symmetry of the velocity grid, the finiteness of the values
   and of the background and the evenness of the background, and symmetrises the background, for

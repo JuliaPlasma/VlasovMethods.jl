@@ -807,23 +807,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-24
 
-### K128 · The `f⁺` solve of `ParitySplitting` cannot meet its residual test on a state whose even part is zero or small against its odd part, so `run!` throws on the first step.
-
-- **location:** `src/gridbased/parity.jl:234`
-- **evidence:** the solve stops at `‖F‖₂ ≤ tol ‖F0 + f⁺‖₂`, a bound that scales with the even part
-  of the state alone, while the residual `y - f⁺ - τ P(f⁻, h)` also holds the odd part `f⁻`.
-  In Float32 on 16 × 32 nodes of [0, 4π) × [−7.5, 7.5], with `τ = 0.1` and the default `tol` and
-  `max_iterations`: from `(1 + 0.2 cos(x/2)) e^{-v²/2} v`, whose even part is zero, so the bound is
-  0, `run!` throws `MAXITERS, with ‖F‖ = 2.204519e-9 after 10 iterations`; from
-  `(1 + 0.2 cos(x/2)) e^{-v²/2} (v + 1e-6)` it throws with `‖F‖ = 4.6566284e-10`. The bound is the
-  one that the spec of the method decides; a bound with a term in `‖f⁻‖` or in `τ ‖P(f⁻, h)‖`
-  would reach these states. No test runs an odd-dominated state.
-- **kind:** found late
-- **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the bound
-
 ### K129 · The `f⁺` solve of `ParitySplitting` stalls above its residual bound on a state scaled by 10² or more, and in Float32 on 64 × 128 nodes at τ = 0.2; the cause is not located.
 
-- **location:** `src/gridbased/parity.jl:231`
+- **location:** `src/gridbased/parity.jl:232`
 - **evidence:** 40 steps of `τ = 0.05` from `s (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] with the default `tol` and `max_iterations` keep the energy to `3.4e-7`
   (Float32) and `1.0e-15` (Float64) at `s = 10`, and throw `MAXITERS` at `s = 10²`, with
@@ -904,7 +890,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K136 · No test of `ParitySplitting` passes a background with negative values, so a mutant of the evenness bound that drops the absolute value survives the tests of `ParitySplitting`.
 
-- **location:** `src/gridbased/parity.jl:160`
+- **location:** `src/gridbased/parity.jl:161`
 - **evidence:** `_parity_checks` tests the evenness of `f0` against `10 eps(T) maximum(abs, f0)`,
   for `ParitySplitting` and `LowRankParityDistribution`. The mutant `maximum(abs, f0)` →
   `maximum(f0)` passes all 286 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
@@ -1022,7 +1008,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K146 · The messages of `_parity_background` name "the parity splitting" also when `LowRankParityDistribution` calls it.
 
-- **location:** `src/gridbased/parity.jl:176`
+- **location:** `src/gridbased/parity.jl:177`
 - **evidence:** `_parity_checks` puts the subject phrase of each constructor into its own three
   messages, but `_parity_background`, which it calls, takes no subject. Its `DimensionMismatch`
   for a background of another length (`:176`) and its `ArgumentError` for a matrix background
