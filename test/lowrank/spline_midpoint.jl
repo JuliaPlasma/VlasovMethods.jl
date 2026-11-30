@@ -312,6 +312,9 @@ caught(f) =
 message(e) = e isa Exception && hasfield(typeof(e), :msg) ? e.msg : ""
 shown(e) = e isa Exception ? sprint(showerror, e) : ""
 
+# the message of a step refused at its first substep, the K-substep, with any code but SUCCESS
+const K_REFUSED = r"^the K-substep solve of ImplicitMidpointSubsteps returned (?!SUCCESS)[A-Z_]+, with ‖R‖₂/‖y₀‖₂ = "
+
 @testset "a spline solve that does not converge, and a large spline state" begin
     for T in PRECISIONS
         P = cached_problem(T)
@@ -325,15 +328,44 @@ shown(e) = e isa Exception ? sprint(showerror, e) : ""
             @test occursin("MAXITERS", message(e))
             @test unchanged(Y, F)
         end
-        # the code differs between the precisions: MAXITERS in Float64, NONFINITE in Float32
+        # the first solve, the K-substep, cannot reach tol ‖y₀‖₂ and throws, with a code that
+        # differs between the precisions
         _, Y = initial_state(P, 4)
         Y.S = Y.S .* T(3e8)
         F = factors(Y)
         e = caught(() -> lowrank_step!(Y, midpoint(T, :lie), P.w, 0.0, 0.05))
         @test e isa ErrorException
-        @test occursin(r"^the [KSL]-substep solve of ImplicitMidpointSubsteps returned ",
-            message(e))
+        @test occursin(K_REFUSED, message(e))
         @test unchanged(Y, F)
+    end
+end
+
+@testset "a spline state scaled by 1e8" begin
+    # the solve stops only at ‖R‖₂ ≤ tol ‖y₀‖₂: a state scaled by 1e8 puts the K-substep out of
+    # its reach, and a Lie step in each precision and a Strang step throw at their first K-substep
+    # and keep Y; both compositions call the one solve, so one Strang case suffices
+    for (T, c) in ((Float64, :lie), (Float32, :lie), (Float64, :strang))
+        P = cached_problem(T)
+        _, Y = initial_state(P, 4)
+        Y.S = Y.S .* T(1e8)
+        F = factors(Y)
+        e = caught(() -> lowrank_step!(Y, midpoint(T, c), P.w, 0.0, 0.05))
+        @test e isa ErrorException
+        @test occursin(K_REFUSED, message(e))
+        @test unchanged(Y, F)
+    end
+end
+
+@testset "the smallest tolerance on a spline state" begin
+    # tol = eps(T), the smallest tol the step takes, solves 5 Lie steps of the unscaled state
+    for T in PRECISIONS
+        P = cached_problem(T)
+        _, Y = initial_state(P, 4)
+        m = ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = eps(T)))
+        @test caught(() -> for s in 1:5
+            lowrank_step!(Y, m, P.w, (s - 1) * 0.05, 0.05)
+        end) === nothing
+        @test eltypes_are(Y, T)
     end
 end
 
