@@ -83,7 +83,9 @@ projection. The splitting is of second order and time-reversible.
 
 `background` is `nothing` (the x-mean of the even part of the initial coefficients), a velocity
 vector of length `nv`, or an `nx × nv` ``R_v``-even matrix, converted to `T` and symmetrised on
-store. The method holds a copy of the initial coefficients, from which every [`run!`](@ref) starts.
+store. Every stage uses the background only in the sum ``F_0 + f^+``, which is the even part of
+the coefficients for any ``F_0``, so the result does not depend on `background` beyond rounding.
+The method holds a copy of the initial coefficients, from which every [`run!`](@ref) starts.
 
 The constructor throws
 
@@ -141,9 +143,17 @@ function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T
         "got a $(nameof(typeof(SimpleSplines.mesh(vbasis)))) on $a .. $b"))
 
     f0 = _spline_parity_background(A, background)
+    solver = stage2_solver === :fixedpoint ? _SplineParityFixedPoint() :
+             _SplineParityGMRES()
     return ParitySplitting(
-        model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T, Int(max_iterations), stage2_solver)
+        model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T, Int(max_iterations), solver)
 end
+
+# The Stage 2 solvers of spline `ParitySplitting`, held in its `work` field and selected by
+# `stage2_solver`: iterated midpoint fixed-point iteration (`:fixedpoint`) and Newton–GMRES
+# (`:gmres`).
+struct _SplineParityFixedPoint end
+struct _SplineParityGMRES end
 
 # Validate finiteness of the initial coefficients `A` and of the converted `background` (`nothing`,
 # a velocity vector of length `nv`, or an `nx × nv` v-even matrix), check v-evenness, and return
@@ -231,66 +241,69 @@ function _spline_parity_fplus_jvp!(Jv, w, m::ParitySplitting, fm, τ)
     return Jv
 end
 
-# Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by iterated fixed-point (`:fixedpoint`)
-# or Newton–GMRES (`:gmres`).
-function _spline_parity_fplus_step(m::ParitySplitting{T}, F0, fp, fm, τ) where {T}
-    if m.work === :fixedpoint
-        model = m.model
-        dist = model.distribution
-        shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
-        R(y) = _spline_parity_field(model,
-            _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
-        abs_floor = 4 * eps(T) * norm(F0 .+ fp)
-        if m.max_iterations == 0
-            r0 = abs(τ) * norm(R(fp))
-            isfinite(r0) && r0 ≤ abs_floor && return copy(fp)
-            error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 0 " *
-                  "iterations: ‖r‖/‖y − f⁺‖ = Inf")
-        end
-        y1 = fp .+ τ .* R(fp)
-        yk = fp .+ τ .* R((fp .+ y1) ./ 2)
-        if m.max_iterations == 1
-            r1 = norm(yk .- y1)
-            inc1 = norm(y1 .- fp)
-            isfinite(r1) && r1 ≤ m.tol * inc1 + abs_floor && return y1
-            error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 1 " *
-                  "iterations: ‖r‖/‖y − f⁺‖ = $(r1 / inc1)")
-        end
-        converged = false
-        r_last, inc_last = zero(T), one(T)
-        for _ in 2:m.max_iterations
-            y_check = fp .+ τ .* R((fp .+ yk) ./ 2)
-            rk = norm(y_check .- yk)
-            inc = norm(yk .- fp)
-            r_last, inc_last = rk, inc
-            if !isfinite(rk)
-                break
-            elseif rk ≤ m.tol * inc + abs_floor
-                converged = true
-                break
-            end
-            yk = y_check
-        end
-        converged || error(
-            "the f⁺ midpoint solve of spline ParitySplitting did not converge in " *
-            "$(m.max_iterations) iterations: ‖r‖/‖y − f⁺‖ = $(r_last / inc_last)")
-        return yk
-    else
-        residual!(r, y, p) = _spline_parity_fplus_residual!(r, y, m, F0, fp, fm, τ)
-        jvp!(Jv, y, w, p) = _spline_parity_fplus_jvp!(Jv, w, m, fm, τ)
-        method = GeometricSolvers.Newton(;
-            linsolve = GeometricSolvers.GMRES(;
-                maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
-            jacobian = GeometricSolvers.JVPFunction(jvp!))
-        options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp),
-            f_reltol = 0, x_reltol = 0, max_iterations = m.max_iterations)
-        y, status = GeometricSolvers.solve(
-            GeometricSolvers.NonlinearProblem(residual!), copy(vec(fp)), method; options)
-        status.code === GeometricSolvers.SUCCESS || error(
-            "the f⁺ solve of the spline parity splitting returned $(status.code), with " *
-            "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
-        return reshape(y, size(fp))
+# Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by iterated fixed-point.
+function _spline_parity_fplus_step(
+        m::ParitySplitting{T, <:Any, <:Any, _SplineParityFixedPoint},
+        F0, fp, fm, τ) where {T}
+    model = m.model
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    R(y) = _spline_parity_field(model,
+        _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
+    abs_floor = 4 * eps(T) * norm(F0 .+ fp)
+    if m.max_iterations == 0
+        r0 = abs(τ) * norm(R(fp))
+        isfinite(r0) && r0 ≤ abs_floor && return copy(fp)
+        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 0 " *
+              "iterations: ‖r‖/‖y − f⁺‖ = Inf")
     end
+    y1 = fp .+ τ .* R(fp)
+    yk = fp .+ τ .* R((fp .+ y1) ./ 2)
+    if m.max_iterations == 1
+        r1 = norm(yk .- y1)
+        inc1 = norm(y1 .- fp)
+        isfinite(r1) && r1 ≤ m.tol * inc1 + abs_floor && return y1
+        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 1 " *
+              "iterations: ‖r‖/‖y − f⁺‖ = $(r1 / inc1)")
+    end
+    converged = false
+    r_last, inc_last = zero(T), one(T)
+    for _ in 2:m.max_iterations
+        y_check = fp .+ τ .* R((fp .+ yk) ./ 2)
+        rk = norm(y_check .- yk)
+        inc = norm(yk .- fp)
+        r_last, inc_last = rk, inc
+        if !isfinite(rk)
+            break
+        elseif rk ≤ m.tol * inc + abs_floor
+            converged = true
+            break
+        end
+        yk = y_check
+    end
+    converged || error(
+        "the f⁺ midpoint solve of spline ParitySplitting did not converge in " *
+        "$(m.max_iterations) iterations: ‖r‖/‖y − f⁺‖ = $(r_last / inc_last)")
+    return yk
+end
+
+# Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by Newton–GMRES.
+function _spline_parity_fplus_step(
+        m::ParitySplitting{T, <:Any, <:Any, _SplineParityGMRES}, F0, fp, fm, τ) where {T}
+    residual!(r, y, p) = _spline_parity_fplus_residual!(r, y, m, F0, fp, fm, τ)
+    jvp!(Jv, y, w, p) = _spline_parity_fplus_jvp!(Jv, w, m, fm, τ)
+    method = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp),
+        f_reltol = 0, x_reltol = 0, max_iterations = m.max_iterations)
+    y, status = GeometricSolvers.solve(
+        GeometricSolvers.NonlinearProblem(residual!), copy(vec(fp)), method; options)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "the f⁺ solve of the spline parity splitting returned $(status.code), with " *
+        "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
+    return reshape(y, size(fp))
 end
 
 # One Strang step of τ: half step of f⁻, implicit midpoint step of f⁺, half step of f⁻.

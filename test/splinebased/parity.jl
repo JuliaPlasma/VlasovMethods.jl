@@ -172,11 +172,11 @@ end
     @test m_def isa VlasovMethods.VlasovMethod
     @test m_def.tstep === T(0.1) && m_def.tspan === (T(0), T(1))
     @test m_def.tol === 4096 * eps(T)
-    @test m_def.work === :fixedpoint
+    @test m_def.work isa VlasovMethods._SplineParityFixedPoint
     @test m_def.background isa Vector{T} && m_def.background == reverse(m_def.background)
 
     m_gmres = ParitySplitting(model, (0, 1), 0.1; stage2_solver = :gmres)
-    @test m_gmres.tol === 64 * eps(T) && m_gmres.work === :gmres
+    @test m_gmres.tol === 64 * eps(T) && m_gmres.work isa VlasovMethods._SplineParityGMRES
 
     m_vec = ParitySplitting(model, (0, 1), 0.1; background = f0_vec)
     @test m_vec.background isa Vector{T} && m_vec.background == reverse(m_vec.background)

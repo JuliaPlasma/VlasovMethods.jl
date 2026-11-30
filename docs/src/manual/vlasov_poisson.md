@@ -352,13 +352,15 @@ construction.
 
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
-``n_x \times n_v`` matrix (for example, a stationary BGK equilibrium), handled by the matrix
-overloads of [`parity_split`](@ref) and [`parity_merge`](@ref). The keyword `stage2_solver`
-selects the Stage 2 linear solver: `:fixedpoint` (the default, iterated midpoint fixed-point
-iteration with `tol = 4096 * eps(T)`) or `:gmres` (GeometricSolvers' `Newton` with matrix-free
-`GMRES` and the exact affine Jacobian–vector product, `tol = 64 * eps(T)`), for stiff cases with
-nonzero boundary values ``f^-(\pm V)``. Both solvers throw an `ErrorException` on non-convergence
-while closing the HDF5 file and leaving `model.distribution.coefficients` unchanged.
+``n_x \times n_v`` matrix, handled by the matrix overloads of [`parity_split`](@ref) and
+[`parity_merge`](@ref). Every stage uses the background only in the sum ``F_0 + f^+``, which is
+the even part of the coefficients for any ``F_0``, so the result does not depend on `background`
+beyond rounding. The keyword `stage2_solver` selects the Stage 2 linear solver: `:fixedpoint`
+(the default, iterated midpoint fixed-point iteration with `tol = 4096 * eps(T)`) or `:gmres`
+(GeometricSolvers' `Newton` with matrix-free `GMRES` and the exact affine Jacobian–vector
+product, `tol = 64 * eps(T)`), for stiff cases with nonzero boundary values ``f^-(\pm V)``. Both
+solvers throw an `ErrorException` on non-convergence while closing the HDF5 file and leaving
+`model.distribution.coefficients` unchanged.
 
 ```julia
 using PoissonSolvers: Potential

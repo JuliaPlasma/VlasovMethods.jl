@@ -78,10 +78,12 @@ steps; the relative residual and step tests are off. A solve that does not retur
 `background` is ``f_0``, a vector over the `nv` velocity nodes; `nothing` takes the x-mean of the
 even part of the initial values,
 ``f_{0,j} = \frac{1}{n_x} \sum_i (f_{ij} + f_{i, n_v + 1 - j}) / 2``. ``f_0`` is replaced by
-``(f_0 + \mathrm{reverse}(f_0)) / 2``. An x-dependent background is not stationary, so a matrix
-is refused. The method stores a copy of the initial values, from which every run starts, and
-`tspan`, `tstep` and `tol` converted to `T`. It runs on the periodic velocity closure of the
-model's bracket term, in `Float32` and `Float64`, and an odd `nv` is accepted.
+``(f_0 + \mathrm{reverse}(f_0)) / 2``. The grid model refuses a matrix. Every step uses ``f_0``
+only in the sum ``F_0 + f^+``, which is the even part of the state for any ``f_0``, so the result
+does not depend on `background` beyond rounding. The method stores a copy of the initial values,
+from which every run starts, and `tspan`, `tstep` and `tol` converted to `T`. It runs on the
+periodic velocity closure of the model's bracket term, in `Float32` and `Float64`, and an odd
+`nv` is accepted.
 
 The constructor throws
 
