@@ -548,6 +548,40 @@ end
     end
 end
 
+# A spline field whose f⁺ rates of the K- and L-substeps are scaled by k and l, so that a later
+# substep is the first midpoint that can refuse: with k = 0 the K-midpoint returns its start, and
+# with l = 0 the L-midpoint too. The f⁻ rate, the S-field, the potential, the velocity range and
+# the closed space are those of the spline field.
+struct ScaledRates{W, T}
+    w::W
+    k::T
+    l::T
+end
+VM._velocity_range(f::ScaledRates, V) = VM._velocity_range(f.w, V)
+VM._kfield!(K̇, K, V, f::ScaledRates) = VM._kfield!(K̇, K, V, f.w)
+VM._kfield!(K̇, K, V, f::ScaledRates, ϕ) = f.k .* VM._kfield!(K̇, K, V, f.w, ϕ)
+VM._lfield!(L̇, X, L, f::ScaledRates, ϕ) = f.l .* VM._lfield!(L̇, X, L, f.w, ϕ)
+VM._sfield!(Ṡ, X, S, V, f::ScaledRates, ϕ) = VM._sfield!(Ṡ, X, S, V, f.w, ϕ)
+VM._parity_potential(f::ScaledRates, f0, K, V) = VM._parity_potential(f.w, f0, K, V)
+function VM._closed_space(space::SplineFactorSpace, X̂, f::ScaledRates)
+    VM._closed_space(space, X̂, f.w)
+end
+
+@testset "the L- and the S-substep refuse under their own names and leave Y as it was" begin
+    for T in PRECISIONS, (k, l, name) in ((0, 1, "L"), (0, 0, "S"))
+
+        message = Regex("^the $name-substep midpoint of LowRankParitySplitting did not " *
+                        "converge in 10 iterations: ")
+        P = fixture_A3(T)
+        Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
+        before = snapshot(Y)
+        field = ScaledRates(P.w, T(k), T(l))
+        e = thrown(() -> VM._parity_step!(Y, LowRankParitySplitting((6, 6)), field, T(100)))
+        @test e isa ErrorException && occursin(message, e.msg)
+        @test snapshot(Y) == before
+    end
+end
+
 # the bytes of one step through a function barrier, after a warm step
 function step_bytes(Y::LT, method::MT, w::WT) where {LT, MT, WT}
     lowrank_step!(copy_state(Y), method, w, 0, 1e-3)
