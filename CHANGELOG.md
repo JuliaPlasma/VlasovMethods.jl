@@ -36,7 +36,11 @@ their own, except for what they removed and narrowed, which is listed in full be
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
     An optional `method` keyword overrides the nonlinear solver, and the wrapper
     `Picard_iterate_over_particles` forwards its `m` and `β` arguments into `Anderson` or `Picard`
-    when `method === nothing` (updating K42). All six manuscript runs of
+    when `method === nothing` (updating K42). `maxiters` no longer always bounds every solver: with
+    a `Fallback`, the default included, it is split, so each of the `m` members gets
+    `fld(maxiters, m)` iterations when `maxiters ≥ 2m`, and only the first member runs, with
+    `maxiters` iterations, when `maxiters < 2m`. For a method that is not a `Fallback`, `maxiters`
+    is that method's `max_iterations`. All six manuscript runs of
     `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
     `relax_frozen` now converge (closing K95 and updating K106).
   - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
@@ -44,9 +48,24 @@ their own, except for what they removed and narrowed, which is listed in full be
     keyword defaulting to
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`,
     and a final fixed-point update on acceptance so momentum conservation stays at round-off.
+    The `max_iters` keyword of both changes meaning: it is a solver-step budget, where it was the
+    number of vector-field evaluations. A step runs `max_iters - 1` outer solver iterations after
+    the first evaluation; a `Fallback` splits them equally across its members when
+    `max_iters ≥ 2 * length(members)` and runs only its first member otherwise, so a small
+    `max_iters` never reaches the second member of the default. The `iterations` of the returned
+    named tuple is still the number of vector-field evaluations. Both steps refuse, with an
+    `ArgumentError` before any evaluation, a `method` that needs a Jacobian or a Jacobian–vector
+    product, such as a `Newton` (matrix-free with `GMRES` or not) or a `Fallback` with a `Newton`
+    member, because the steps evaluate no Jacobian.
     `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
     K91. `scripts/lenard_bernstein_metriplectic.jl` and `scripts/landau_cases.jl` add a
     `--maxiters` flag.
+- **`Landau` has a new last type parameter `LST` and a field `solver`.** The type is
+  `Landau{D, G, XD, VD, DT, ET, CT, LST}`, so code that writes `Landau{…}` with all seven
+  positional parameters needs an eighth; the earlier parameters keep their places. `solver` is the
+  GeometricSolvers workspace of `Picard_iterate_Landau_nls!`, which the inner constructor builds
+  once, from the element type and the number of the velocities, so a step reuses it instead of
+  allocating it. The constructor `Landau(dist, ent; γ, ν)` is unchanged.
 - **`ProjectorSplitting{C}` is no longer a concrete type.** `ProjectorSplitting` gains a second
   type parameter and a field, the `substeps` of New Features below. So
   `typeof(ProjectorSplitting(:lie))` is `ProjectorSplitting{:lie, Nothing}`, where it was

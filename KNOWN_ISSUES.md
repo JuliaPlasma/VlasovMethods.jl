@@ -158,10 +158,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:499`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:502`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:499-518`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  from inside the solve (`:502-521`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
   the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
   decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
   never returns in silence.
@@ -170,7 +170,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:539`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:542`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not

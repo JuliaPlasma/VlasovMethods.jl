@@ -262,6 +262,18 @@ end
     @test_throws r"^ArgumentError: the fixed-point solve of the Landau step evaluates no Jacobian" VM.Picard_iterate_Landau_nls!(
         landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
         abstol = 1e-12, method = GeometricSolvers.Newton())
+    # a matrix-free Newton differentiates the residual and never calls the Jacobian stub, and
+    # a `Fallback` is refused when any member needs a Jacobian
+    matrix_free = GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())
+    with_newton = GeometricSolvers.Fallback(
+        GeometricSolvers.Anderson(4), GeometricSolvers.Newton())
+    for (method, name) in ((matrix_free, "Newton"), (with_newton, "Fallback"))
+        @test_throws Regex("^ArgumentError: the fixed-point solve of the Landau step " *
+                           "evaluates no Jacobian, and $name needs one") VM.Picard_iterate_Landau_nls!(
+            landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
+            abstol = 1e-12, method)
+    end
+    @test landau.dist.particles.v == v_prev
     vars0 = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist0 = ParticleDistribution(1, 2, ParticleList(zeros(4, 0); variables = vars0))
     landau0 = Landau(pdist0, landau.entropy)

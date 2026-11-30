@@ -441,9 +441,12 @@ Solve one implicit-midpoint step of the metriplectic Lenard–Bernstein model fr
 guess is the Hermite extrapolation from `vn_minus_one` and `vn` with the derivatives in the
 columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess from a
 midpoint extrapolation of the vector field instead. After the solve, column 2 of `dv_history`
-takes column 1, and column 1 the vector field at `v`. `abstol`, `reltol` and `maxiters` are the
-`f_abstol`, `f_reltol` and `max_iterations` of the `GeometricSolvers.Options` stopping test
-(with `x_abstol = x_reltol = 0`, `rate_test = false` and `roundoff = false`).
+takes column 1, and column 1 the vector field at `v`. `abstol` and `reltol` are the `f_abstol`
+and `f_reltol` of the `GeometricSolvers.Options` stopping test (with `x_abstol = x_reltol = 0`,
+`rate_test = false` and `roundoff = false`). `maxiters` is its `max_iterations` for a method that
+is not a `Fallback`. A `Fallback` of `m` members gives each member `fld(maxiters, m)` iterations
+when `maxiters ≥ 2m`, and runs only its first member, with `maxiters` iterations, when
+`maxiters < 2m`; the default `method` has two members.
 
 `method` is any `GeometricSolvers` nonlinear method. The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.

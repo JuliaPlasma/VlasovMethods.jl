@@ -235,7 +235,8 @@ The first evaluation, at ``v_0 = v^n``, takes ``\bar{\nabla} S_h(v^n, v^n) = \na
 the explicit Euler step.
 
 `method` is any Jacobian-free `GeometricSolvers` nonlinear method (such as `Picard`, `Anderson`,
-`Broyden`, or a `Fallback` of them); methods that evaluate a Jacobian throw an `ArgumentError`.
+`Broyden`, or a `Fallback` of them). A method that evaluates a Jacobian or a Jacobian–vector
+product, such as `Newton`, is refused with an `ArgumentError` before any evaluation.
 The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
@@ -318,6 +319,9 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
     isfinite(abstol) && abstol > 0 ||
         throw(ArgumentError("abstol must be finite and positive, got $abstol"))
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
+    _needs_jacobian(method) && throw(ArgumentError(
+        "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
+        "$(nameof(typeof(method))) needs one"))
     _check_weights(view(model.landau.dist.particles.w, 1, :))
 
     ν = T(model.landau.ν)

@@ -158,6 +158,16 @@ end
         () -> discrete_gradient_step!(
             model, 2e-3; abstol = 1e-12, method = GeometricSolvers.Newton()),
         ArgumentError, "evaluates no Jacobian")
+    # a matrix-free Newton differentiates the residual and never calls the Jacobian stub, and
+    # a `Fallback` is refused when any member needs a Jacobian
+    matrix_free = GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())
+    with_newton = GeometricSolvers.Fallback(
+        GeometricSolvers.Anderson(4), GeometricSolvers.Newton())
+    for (method, name) in ((matrix_free, "Newton"), (with_newton, "Fallback"))
+        @test throws_with(
+            () -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12, method),
+            ArgumentError, "evaluates no Jacobian, and $name needs one")
+    end
     @test model.landau.dist.particles.v == before
 
     # Δt is checked in the element type of the velocities: a Float64 Δt that is positive and

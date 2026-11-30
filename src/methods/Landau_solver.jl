@@ -118,7 +118,9 @@ round-off. `iterations` is the number of vector-field evaluations inside the sol
 those evaluations are not counted.
 
 `method` is any Jacobian-free `GeometricSolvers` nonlinear method (such as `Picard`, `Anderson`,
-`Broyden`, or a `Fallback` of them); methods that evaluate a Jacobian throw an `ArgumentError`.
+`Broyden`, or a `Fallback` of them). A method that evaluates a Jacobian or a Jacobian–vector
+product, such as `Newton`, is refused with an `ArgumentError` before any vector field is
+evaluated.
 The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
@@ -161,6 +163,8 @@ function Picard_iterate_Landau_nls!(
     isfinite(abstol) && abstol > 0 ||
         throw(ArgumentError("abstol must be finite and positive, got $abstol"))
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
+    _needs_jacobian(method) && throw(ArgumentError(
+        "the fixed-point solve of the Landau step evaluates no Jacobian, and $(nameof(typeof(method))) needs one"))
 
     # ti is the time index at which v_new is being computed, i.e. for t = ti * Δt
     # v_prev is v at the previous timestep

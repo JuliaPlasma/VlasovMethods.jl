@@ -508,8 +508,8 @@ end
         @test caught isa DomainError
     end
 
-    # Multi-seed convergence regression guard for K95: shifted-normal particles with both
-    # brackets converge across seeds where unaccelerated Picard fails.
+    # Multi-seed convergence regression guard: shifted-normal particles with both brackets
+    # converge across seeds where unaccelerated Picard fails.
     @testset "shifted-normal multi-seed convergence and custom methods" begin
         for bracket in (DoughertyBracket(), JeyakumarBracket())
             for seed in 1:5
