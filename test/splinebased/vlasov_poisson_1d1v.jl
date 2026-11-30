@@ -1,13 +1,17 @@
 using Test
 import HDF5
 using HDF5: h5open, h5read
+using LinearAlgebra: eigvals
 using Random: Xoshiro
-using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Dirichlet, (..)
-using SimpleSplines: GeneralMesh
-using PoissonSolvers: FFTWBasis, Potential
+using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, GradedMesh,
+                     GeneralMesh,
+                     Free, Dirichlet, (..)
+using PoissonSolvers: FFTWBasis, PeriodicBasisSpline, Potential
 using VlasovMethods
 using VlasovMethods: _galerkin_form, _averaged_form, _spline_1d1v_rhs!, _spline_energy,
                      _spline_mass
+
+struct _S1dBadGauge <: VlasovMethods.KineticEnergyGauge end
 
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
 
@@ -447,4 +451,196 @@ end
     _, z₂, _ = run_states(method)
     @test size(z₁, 2) == 6
     @test z₁ == z₂
+end
+
+# 50-step Arnoldi estimate of the largest eigenvalue magnitude of a linearised field operator
+function arnoldi_rho(apply!, n; m = 50, seed = 7)
+    rng = Xoshiro(seed)
+    Q = zeros(Float64, n, m + 1)
+    H = zeros(Float64, m + 1, m)
+    q = randn(rng, n)
+    Q[:, 1] .= q ./ norm(q)
+    w = zeros(Float64, n)
+    for k in 1:m
+        apply!(w, view(Q, :, k))
+        for _ in 1:2
+            for j in 1:k
+                qj = view(Q, :, j)
+                h = dot(qj, w)
+                H[j, k] += h
+                w .-= h .* qj
+            end
+        end
+        H[k + 1, k] = norm(w)
+        H[k + 1, k] == 0 && return maximum(abs, eigvals(H[1:k, 1:k]))
+        Q[:, k + 1] .= w ./ H[k + 1, k]
+    end
+    return maximum(abs, eigvals(H[1:m, 1:m]))
+end
+
+function s1d_FA(T)
+    (x, v) -> (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) *
+              (one(T) + T(0.3) * v)
+end
+function s1d_pedestal(T)
+    (x, v) -> (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) +
+              T(0.05) * (one(T) + T(0.3) * sin(x / 2) * v / T(7.5))
+end
+
+@testset "kinetic-energy gauge construction ($T)" for T in (Float64, Float32)
+    V = T(7.5)
+    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+    bp_sym = T[-7.5, -5.0, -2.0, 0.0, 2.0, 5.0, 7.5]
+
+    for vb in (BSplineBasis(UniformMesh(29, -V .. V), 3, Free()),
+        BSplineBasis(GradedMesh(29, -V .. V), 3, Free()),
+        BSplineBasis(GeneralMesh(bp_sym), 3, Free()))
+        dist = TensorSplineDistribution(xb, vb, s1d_FA(T))
+        mu = VlasovPoisson(dist, Potential(xb))
+        @test mu.energy_gauge === UnshiftedKineticEnergy()
+        @test VlasovMethods._kinetic_shift(vb, UnshiftedKineticEnergy()) === zero(T)
+
+        mu_exp = VlasovPoisson(dist, Potential(xb); energy_gauge = UnshiftedKineticEnergy())
+        @test mu_exp.energy_gauge === UnshiftedKineticEnergy()
+
+        ms = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+        @test ms.energy_gauge === ShiftedKineticEnergy()
+        @test VlasovMethods._kinetic_shift(vb, ShiftedKineticEnergy()) === V^2
+    end
+
+    # UnshiftedKineticEnergy accepts asymmetric domains; ShiftedKineticEnergy refuses them
+    asym_msg = r"^ArgumentError: ShiftedKineticEnergy requires a symmetric velocity domain \[-V, V\]; got "
+    for (va, vb_end) in ((T(-6), T(5.9)), (zero(T), T(10)),
+        (-V, V * (one(T) + 100eps(T))), (-V, nextfloat(V)))
+        vb_asym = BSplineBasis(UniformMesh(12, va .. vb_end), 3, Free())
+        dist_asym = TensorSplineDistribution(xb, vb_asym, zeros(T, 16, nbasis(vb_asym)))
+        @test VlasovPoisson(dist_asym, Potential(xb)).energy_gauge ===
+              UnshiftedKineticEnergy()
+        @test VlasovPoisson(
+            dist_asym, Potential(xb); energy_gauge = UnshiftedKineticEnergy()).energy_gauge ===
+              UnshiftedKineticEnergy()
+        @test_throws asym_msg VlasovPoisson(
+            dist_asym, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+    end
+
+    # invalid gauges throw TypeError naming VlasovPoisson and keyword energy_gauge
+    vb = BSplineBasis(UniformMesh(29, -V .. V), 3, Free())
+    dist = TensorSplineDistribution(xb, vb, zeros(T, 16, nbasis(vb)))
+    tmsg = r"^TypeError: in VlasovPoisson, in keyword energy_gauge,"
+    for bad in (_S1dBadGauge(), :shifted, nothing)
+        @test_throws tmsg VlasovPoisson(dist, Potential(xb); energy_gauge = bad)
+    end
+
+    # GridDistribution and ParticleDistribution keep the 2-arg constructor only
+    gd = GridDistribution(zeros(T, 16, 16), (zero(T), T(4π)), (-V, V))
+    gpot = Potential(FFTWBasis((zero(T), T(4π)), 16))
+    gmodel = VlasovPoisson(gd, gpot)
+    @test gmodel.energy_gauge === UnshiftedKineticEnergy()
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws MethodError VlasovPoisson(gd, gpot; energy_gauge = ShiftedKineticEnergy())
+
+    if T === Float64
+        pd = ParticleDistribution(1, 1, 10)
+        ppot = Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16))
+        pmodel = VlasovPoisson(pd, ppot)
+        @test pmodel.energy_gauge === UnshiftedKineticEnergy()
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError VlasovPoisson(pd, ppot; energy_gauge = ShiftedKineticEnergy())
+    end
+end
+
+@testset "shifted kinetic-energy gauge ($T)" for T in (Float64, Float32)
+    V = T(7.5)
+    s = V^2
+    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(29, -V .. V), 3, Free())
+    t = spline_tables(xb, vb)
+
+    # pedestal state has nonzero f(±V) on purpose to exercise the boundary flux and gauge split
+    dist = TensorSplineDistribution(xb, vb, s1d_pedestal(T))
+    model_u = VlasovPoisson(dist, Potential(xb))
+    model_s = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+    A = copy(dist.coefficients)
+
+    H = _spline_energy(model_u, A)
+    M = _spline_mass(model_u, A)
+    H̃ = _spline_energy(model_s, A)
+    @test H isa T && M isa T && H̃ isa T
+    @test abs(H̃ - (H - (s / 2) * M)) ≤ 64eps(T) * abs(H)
+
+    Ȧu = field(model_u, A)
+    Ȧs = field(model_s, A)
+    @test eltype(Ȧu) === T && eltype(Ȧs) === T
+    @test norm(Ȧs .- Ȧu) / norm(Ȧu) ≥ T(0.5)
+
+    # shifted energy rate and L² rate vanish
+    ε = norm(A) / norm(Ȧs)
+    H̃p = _spline_energy(model_s, A .+ ε .* Ȧs)
+    H̃m = _spline_energy(model_s, A .- ε .* Ȧs)
+    @test abs(H̃p - H̃m) ≤ 64eps(T) * (abs(H̃p) + abs(H̃m))
+    @test abs(dot(A, t.Mx * Ȧs * t.Mv)) ≤ 64eps(T) * norm(A) * norm(t.Mx * Ȧs * t.Mv)
+
+    # mass rate matches the boundary flux of the unshifted model
+    flux = spline_flux(t, A)
+    @test abs(flux) ≥ T(1e-2)
+    @test abs(dot(t.ix, Ȧs * t.iv) - flux) ≤ 256eps(T) * abs(flux)
+    @test abs(dot(t.ix, Ȧs * t.iv) - dot(t.ix, Ȧu * t.iv)) ≤ 256eps(T) * abs(flux)
+
+    # on F_A (vanishing at ±7.5), shifted and unshifted fields agree closely
+    distF = TensorSplineDistribution(xb, vb, s1d_FA(T))
+    muF = VlasovPoisson(distF, Potential(xb))
+    msF = VlasovPoisson(distF, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+    AF = distF.coefficients
+    ȦuF, ȦsF = field(muF, AF), field(msF, AF)
+    @test eltype(ȦsF) === T
+    @test norm(ȦsF .- ȦuF) / norm(ȦuF) ≤ (T === Float64 ? 1e-8 : 1e-3)
+
+    # shifted _midpoint_residual! and exact _midpoint_jvp! (hW retains kinetic = false)
+    τ = T(0.05)
+    y = vec(A .+ T(0.1) .* randn(Xoshiro(14), T, size(A)...) .* A)
+    w = vec(randn(Xoshiro(15), T, size(A)...) .* A)
+    Fs(z) = VlasovMethods._midpoint_residual!(similar(z), model_s, A, τ, z)
+    f̄ = (A .+ reshape(y, size(A))) ./ 2
+    ref_res = y .- vec(A) .- τ .* vec(field(model_s, f̄))
+    @test eltype(Fs(y)) === T
+    @test norm(Fs(y) .- ref_res) ≤ 64eps(T) * norm(y)
+    Jw = VlasovMethods._midpoint_jvp!(similar(w), model_s, A, τ, y, w)
+    @test eltype(Jw) === T
+    diff_jvp = (Fs(y .+ w) .- Fs(y .- w)) ./ 2
+    @test norm(Jw .- diff_jvp) ≤ 64eps(T) * (norm(Fs(y .+ w)) + norm(Fs(y .- w)))
+    @test norm(Jw .- w) ≥ T(1e-4) * norm(w)
+
+    # 40 GalerkinMidpoint steps keep H̃ to solve tolerance while unshifted H drifts on pedestal
+    method_s = GalerkinMidpoint(model_s, (0, 40τ), τ; tol = 64eps(T))
+    _, zs, times_s = run_states(method_s)
+    @test size(zs, 2) == 41 && length(times_s) == 41
+    @test eltype(zs) === T && eltype(times_s) === T
+    states_s = [reshape(zs[:, n], size(A)) for n in axes(zs, 2)]
+    @test states_s[1] == A && states_s[2] != A
+    bound = T === Float64 ? 1e-12 : 1e-4
+    @test maximum(abs(_spline_energy(model_s, S) - H̃) / abs(H̃) for S in states_s) ≤ bound
+    @test maximum(abs(_spline_energy(model_u, S) - H) / abs(H) for S in states_s) ≥ T(1e-3)
+end
+
+@testset "shifted spectral-radius reduction" begin
+    for (V, ncv, min_ratio) in ((7.5, 29, 15.0), (25.0, 97, 70.0))
+        xb = PeriodicBSplineBasis(UniformMesh(16, 0.0 .. 4π), 3)
+        vb = BSplineBasis(UniformMesh(ncv, -V .. V), 3, Free())
+        dist = TensorSplineDistribution(xb, vb, s1d_FA(Float64))
+        model_u = VlasovPoisson(dist, Potential(xb))
+        model_s = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+        A = dist.coefficients
+        nx, nv = size(A)
+        ε = 1e-6
+        rho_of(m) = arnoldi_rho(nx * nv) do out, v
+            W = reshape(v, nx, nv)
+            fp = field(m, A .+ ε .* W)
+            fm = field(m, A .- ε .* W)
+            out .= vec((fp .- fm) ./ (2ε))
+            return out
+        end
+        ρu, ρs = rho_of(model_u), rho_of(model_s)
+        @test ρu isa Float64 && ρs isa Float64
+        @test ρu / ρs ≥ min_ratio
+    end
 end

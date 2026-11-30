@@ -1,28 +1,37 @@
 @doc raw"""
-    SplineLowRankFields1D1V(space::SplineFactorSpace)
-    SplineLowRankFields1D1V(d::LowRankDistribution)
+    SplineLowRankFields1D1V(space::SplineFactorSpace; energy_gauge = UnshiftedKineticEnergy())
+    SplineLowRankFields1D1V(d::LowRankDistribution; energy_gauge = UnshiftedKineticEnergy())
 
 The workspace of the K-, L- and S-fields of 1D1V Vlasov–Poisson on the
 [`SplineFactorSpace`](@ref) `space`, in its element type `T`: the space, the
 `PoissonSolverSpline` of its x basis, the values and the first derivatives of the two bases at
-the nodes of their quadratures, the weights of the quadratures, the kinetic energy ``v^2/2`` and
-its derivative ``v`` at the velocity nodes, and the integrals ``\iota_x = (\int \varphi_k dx)_k``
-and ``\iota_v = (\int \psi_j dv)_j`` of the basis functions. The second form is the first on the
-space of `d`.
+the nodes of their quadratures, the weights of the quadratures, the kinetic energy
+``k_0(v) = (v^2 - s) / 2`` and its derivative ``k_1(v) = v`` at the velocity nodes, the integrals
+``\iota_x = (\int \varphi_k dx)_k`` and ``\iota_v = (\int \psi_j dv)_j`` of the basis functions,
+and the kinetic-energy gauge `energy_gauge`. The second form is the first on the space of `d`,
+forwarding `energy_gauge`.
+
+With the default [`UnshiftedKineticEnergy`](@ref), ``s = 0`` and ``k_0(v) = v^2 / 2``. With
+[`ShiftedKineticEnergy`](@ref) on a symmetric velocity domain ``[-V, V]``, ``s = V^2`` and
+``k_0(v) = (v^2 - V^2) / 2``, matching the shifted [`VlasovPoisson`](@ref) model and propagating
+automatically to [`ImplicitMidpointSubsteps`](@ref) via `w.k0`.
 
 The fields are the projections of the field of the spline Galerkin model
 [`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref),
 ``\dot F = M_x^{-1} B(F) M_v^{-1}`` with ``B(F)_{ij} = \bar T(\varphi_i \psi_j, h, f)``, the
-cyclic average [`_averaged_form`](@ref) and ``h = \phi \otimes 1 + 1 \otimes v^2/2``. The
+cyclic average [`_averaged_form`](@ref) and ``h = \phi \otimes 1 + 1 \otimes k_0``. The
 methods of [`_kfield!`](@ref), [`_lfield!`](@ref), [`_sfield!`](@ref) and
 [`_potential!`](@ref) take the workspace, and the projector splitting steps a state of the space
 with it, through `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)`.
 
-The constructor lets the `ArgumentError` of `PoissonSolverSpline` propagate, where PoissonSolvers
-refuses the basis: a fine periodic grid in `Float32`, such as 768 cells of ``[0, 4\pi)``.
+The constructor throws a `TypeError` for an `energy_gauge` other than
+[`UnshiftedKineticEnergy`](@ref) and [`ShiftedKineticEnergy`](@ref), an `ArgumentError` if
+`ShiftedKineticEnergy()` is passed on an asymmetric velocity domain, and lets the `ArgumentError`
+of `PoissonSolverSpline` propagate where PoissonSolvers refuses the basis: a fine periodic grid
+in `Float32`, such as 768 cells of ``[0, 4\pi)``.
 """
 struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolverSpline{T},
-    BT <: AbstractMatrix{T}}
+    BT <: AbstractMatrix{T}, GT}
     space::ST
     solver::PT
     Φ0::BT
@@ -35,21 +44,28 @@ struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolve
     k1::Vector{T}
     ιx::Vector{T}
     ιv::Vector{T}
+    energy_gauge::GT
 
-    function SplineLowRankFields1D1V(space::SplineFactorSpace{T}) where {T}
+    function SplineLowRankFields1D1V(space::SplineFactorSpace{T};
+            energy_gauge = UnshiftedKineticEnergy()) where {T}
+        _check_energy_gauge(:SplineLowRankFields1D1V, energy_gauge)
+        shift = _kinetic_shift(space.vbasis, energy_gauge)
         solver = PoissonSolverSpline(space.xbasis)
         xq, vq = space.xquadrature, space.vquadrature
         v = Vector{T}(quadrature_nodes(vq))
         tables = map(((q, d),) -> permutedims(basis_values(q, d)),
             ((xq, 0), (xq, 1), (vq, 0), (vq, 1)))
-        new{T, typeof(space), typeof(solver), eltype(tables)}(space, solver, tables...,
+        new{T, typeof(space), typeof(solver), eltype(tables), typeof(energy_gauge)}(
+            space, solver, tables...,
             Vector{T}(quadrature_weights(xq)), Vector{T}(quadrature_weights(vq)),
-            v .^ 2 ./ 2, v, Vector{T}(basis_integrals(xq)), Vector{T}(basis_integrals(vq)))
+            (v .^ 2 .- shift) ./ 2, v, Vector{T}(basis_integrals(xq)),
+            Vector{T}(basis_integrals(vq)), energy_gauge)
     end
 end
 
-function SplineLowRankFields1D1V(d::LowRankDistribution{T, <:SplineFactorSpace}) where {T}
-    SplineLowRankFields1D1V(d.space)
+function SplineLowRankFields1D1V(d::LowRankDistribution{T, <:SplineFactorSpace};
+        energy_gauge = UnshiftedKineticEnergy()) where {T}
+    SplineLowRankFields1D1V(d.space; energy_gauge)
 end
 
 # The factored form of the cyclic average. For a test family a = a_x ⊗ a_v, a factor
@@ -59,9 +75,9 @@ end
 # I(d_a, d_h, d_f) the integral of the derivatives of orders d_a, d_h, d_f, and P = I(0, 1, 0),
 # Q = I(0, 0, 1), R = I(1, 0, 0) in x and p, q, r in v, the average of one term of h is
 #   3 B = P (q − r)ᵀ + Q (r − p)ᵀ + R (p − q)ᵀ.
-# The term ϕ ⊗ 1 of h has p = 0, the term 1 ⊗ v²/2 has P = 0, which leaves five products.
+# The term ϕ ⊗ 1 of h has p = 0, the term 1 ⊗ k₀ has P = 0, which leaves five products.
 
-# the x integrals P, Q, R of the term ϕ ⊗ 1 and Q, R of the term 1 ⊗ v²/2, for the test family
+# the x integrals P, Q, R of the term ϕ ⊗ 1 and Q, R of the term 1 ⊗ k₀, for the test family
 # of values a0 and derivatives a1 at the x nodes and the x factors of values f0 and derivatives
 # f1, each a matrix of one column per test function and per factor
 function _x_integrals(w, a0, a1, f0, f1, ϕ)
@@ -75,7 +91,7 @@ function _x_integrals(w, a0, a1, f0, f1, ϕ)
     return (P1, Q1, R1, Q2, R2)
 end
 
-# the v integrals q, r of the term ϕ ⊗ 1 and p, q, r of the term 1 ⊗ v²/2
+# the v integrals q, r of the term ϕ ⊗ 1 and p, q, r of the term 1 ⊗ k₀
 function _v_integrals(w, a0, a1, f0, f1)
     wv = w.wv
     wk0, wk1 = wv .* w.k0, wv .* w.k1
@@ -157,7 +173,7 @@ Write the K-field of the spline Galerkin model into `K̇` and return it:
 with ``\dot F`` the field of [`SplineLowRankFields1D1V`](@ref), `K` and `K̇` of size `nx × r` and
 `V` of size `nv × r`. Without `ϕ` the potential is that of ``f = K V^\mathsf{T}``, from
 [`_potential!`](@ref); with `ϕ`, the coefficient `Vector` of length `nx` of a potential in the x
-basis, ``h = \phi \otimes 1 + 1 \otimes v^2/2`` takes the given `ϕ`, frozen. The factors are
+basis, ``h = \phi \otimes 1 + 1 \otimes k_0`` takes the given `ϕ`, frozen. The factors are
 `Matrix`es of the element type `T` of `w`; `V` need not be orthonormal.
 
 ``h`` has rank 2 and ``f`` rank `r`, so the form is a sum of products of one-dimensional

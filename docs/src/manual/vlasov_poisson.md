@@ -305,9 +305,26 @@ is quadratic in ``A`` with the gradient ``\mathbb{M}_x \hat{h} \, \mathbb{M}_v``
 ``\bar{T}(1, h, f) = \frac{1}{3} \int \phi'(x) \, (f(x, V) - f(x, -V)) \, dx`` is a flux through the
 ends of the velocity domain, which vanishes while ``f`` vanishes there.
 
+On a symmetric velocity domain ``[-V, V]``, the unshifted Hamiltonian ``h = \phi + v^2 / 2`` leaves
+an ``O(V^2 / (h_x h_v))`` boundary-streaming contribution in ``\bar{T}`` at ``v = \pm V``. Passing
+`energy_gauge = ShiftedKineticEnergy()` to [`VlasovPoisson`](@ref)`(dist, potential; energy_gauge)`
+replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, which vanishes
+at ``v = \pm V`` and removes that wall stiffness while keeping total antisymmetry, ``L^2``
+conservation, the same boundary mass flux, and the shifted quadratic energy
+
+```math
+\tilde{H} = H - \frac{V^2}{2} M = \int\!\!\int \frac{v^2 - V^2}{2} f \, dx \, dv +
+\frac{1}{2} \int (\phi')^2 \, dx .
+```
+
+The default is [`UnshiftedKineticEnergy`](@ref); [`ShiftedKineticEnergy`](@ref) requires exact
+endpoint symmetry `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any uniform
+or nonuniform symmetric velocity mesh and throws an `ArgumentError` otherwise.
+
 [`GalerkinMidpoint`](@ref)`(model, tspan, tstep)` steps the model by the implicit midpoint rule,
-which keeps the quadratic energy to the tolerance of its Newton–GMRES solve, and
-[`run!`](@ref) writes the coefficient matrix of every state as a column of the dataset `z`:
+which keeps the model's quadratic energy (``H`` or ``\tilde{H}``) to the tolerance of its
+Newton–GMRES solve, and [`run!`](@ref) writes the coefficient matrix of every state as a column of
+the dataset `z`:
 
 ```julia
 using PoissonSolvers: Potential
