@@ -282,6 +282,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   testset, against at most `6.7e-6` measured on Julia 1.13.4; the `Float64` bound stays `1e-12`.
   The explicit control of `test/verification/lowrank_parity.jl` asserts a drift above this pass
   bound, where it asserted `≥ 1e-4`; it drifts by `5.6e-3` in both precisions.
+- **The `SpecialFunctions` compat floor rises from `2` to `2.2` (compat only).** SpecialFunctions
+  2.2 is the first release that admits IrrationalConstants 0.2. GeometricSolvers 0.1.0 bounds its
+  weak dependency IntervalArithmetic at `1.0.14 - 1`, which Makie brings in through
+  DelaunayTriangulation and ExactPredicates, and IntervalArithmetic 1.0.5 and later bound their
+  weak dependency IrrationalConstants at `0.2.6 - 0.2`, so SpecialFunctions 2.0 and 2.1 cannot be
+  resolved together with them. An environment that holds `SpecialFunctions` at `2.0` or `2.1` does
+  not resolve this version. No API and no result of this package changes.
 
 ## [0.5.1] — 2026-11-25
 

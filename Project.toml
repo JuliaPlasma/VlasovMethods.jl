@@ -87,8 +87,9 @@ ReducedComplexityModeling = "0.6"
 SimpleSplines = "0.4, 0.5"
 Sobol = "1.5"
 SparseArrays = "1"
-# 2.2 is the floor ForwardDiff 1.4 needs (via GeometricSolvers 0.1); the Downgrade job cannot
-# resolve 2.0 against it.
+# 2.2 is the first SpecialFunctions that admits IrrationalConstants 0.2. GeometricSolvers 0.1
+# bounds its weak dependency IntervalArithmetic at 1.0.14, which Makie brings in, and that
+# IntervalArithmetic bounds its weak dependency IrrationalConstants at 0.2.6.
 SpecialFunctions = "2.2"
 StaticArrays = "1.9.13"
 TerminalLoggers = "0.1"

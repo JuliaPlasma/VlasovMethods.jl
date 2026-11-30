@@ -552,4 +552,36 @@ end
             @test maximum(abs, v .- REFERENCE_V) ≤ abstol
         end
     end
+
+    @testset "a Jacobian method, a caller's Fallback and the wrapper's method choice" begin
+        mlb, v0 = metriplectic_setup(Float64)
+        abstol = abstol_float64()
+
+        # `Newton` evaluates the Jacobian of the residual through ForwardDiff.
+        v = step!(similar(v0), v0, mlb, abstol, Float64; ti = 1,
+            method = GeometricSolvers.Newton())
+        @test norm(step_residual(v, v0, mlb, Float64)) ≤ abstol
+        @test maximum(abs, v .- REFERENCE_V) ≤ abstol
+
+        # A `Fallback` of two members gives each `fld(maxiters, 2)` iterations.
+        fallback = GeometricSolvers.Fallback(
+            GeometricSolvers.Picard(), GeometricSolvers.Anderson(4))
+        v = step!(similar(v0), v0, mlb, abstol, Float64; ti = 4, method = fallback)
+        @test maximum(abs, v .- REFERENCE_V) ≤ abstol
+        caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 0.0, 0.0, mlb;
+            maxiters = 7, method = fallback)
+        @test caught isa ErrorException
+        message = caught === nothing ? "" : sprint(showerror, caught)
+        @test occursin("iterations = 6", message)
+
+        # The wrapper takes a given `method`, and `Picard(; damping = β)` for `m == 0`.
+        picard = GeometricSolvers.Picard(; damping = 0.5)
+        for ti in (1, 4)
+            v = step!(similar(v0), v0, mlb, abstol, Float64; ti = ti, method = picard)
+            @test Picard_iterate_over_particles(zeros(N), v0, v0, zeros(N, 2), ti, 0.0, ΔT,
+                3, 0.5, abstol, 1.0e-50, mlb; method = picard) == v
+            @test Picard_iterate_over_particles(zeros(N), v0, v0, zeros(N, 2), ti, 0.0, ΔT,
+                0, 0.5, abstol, 1.0e-50, mlb) == v
+        end
+    end
 end

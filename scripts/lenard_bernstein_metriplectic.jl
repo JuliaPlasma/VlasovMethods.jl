@@ -47,7 +47,7 @@
 # temperature `T₀ / 2`, takes the steps of the run with the implicit midpoint rule, fits `λ` to
 # `ln(T₀ − T(t))` by least squares, and prints the fitted value, the closed form and their
 # relative difference, the control, the other form's rate, and its relative difference to the
-# fit, and the count of the steps whose fixed-point solve stops at its iteration cap
+# fit, and the count of the steps whose fixed-point solve does not return `SUCCESS`
 # (`relax_frozen`). The script exits non-zero, after it has written its files, where the relative
 # difference exceeds `--tolerance`, `0.05` by default, or the control's does not. The table goes
 # to `<stem>_rate.md` in `--results-dir`, the values to attributes of the record, and the times
@@ -198,12 +198,13 @@ for the steps of `options`.
 
 Each step solves `x - (vⁿ + h v̇((x + vⁿ) / 2)) = 0` with `GeometricSolvers` (using the default
 Anderson-accelerated fallback method of `MetriplecticLenardBernstein`) until
-`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`. Where a step does not return `SUCCESS` within
-`RATE_SOLVER_ITERATIONS`, the step takes the best iterate returned, and the run counts the step
-and keeps the largest residual of such a step.
+`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`, with `RATE_SOLVER_ITERATIONS` iterations for each member.
+Where a solve returns another code than `SUCCESS` (`MAXITERS`, `STALLED` or `NONFINITE`), the
+step takes the iterate that the solve returns, and the run counts the step and keeps the largest
+residual of such a step.
 
 Returns the times `t`, the temperature `T` at each time, the density `n₀` of `initial`, the
-temperature `T₀`, the count `stalled` of the steps that stopped at the iteration cap and the
+temperature `T₀`, the count `stalled` of the steps whose solve did not return `SUCCESS` and the
 largest residual `residual` of those, zero where none did.
 """
 function relax_frozen(initial, bracket, options)
@@ -329,7 +330,7 @@ function write_rate_table(name, bracket_name, rate, options)
         println(
             io, "`", COMMAND, "`, commit `", COMMIT, "`, `T₀ = ", rate.T₀, "`, tolerance ",
             options.tolerance, ". ", rate.stalled, " of ", length(rate.t) - 1,
-            " steps stop at the iteration cap, the largest residual ", rate.residual, ".")
+            " steps do not return `SUCCESS`, the largest residual ", rate.residual, ".")
         println(io)
         println(io, "| bracket | fitted λ | closed form | relative difference | control |",
             " control's relative difference |")
@@ -367,7 +368,7 @@ function main(args)
             rate.fitted, rate.closed, rate.difference)
         @printf("  control: the other form's rate %.6f, relative difference %.3e\n",
             rate.control, rate.control_difference)
-        @printf("  %d of %d steps of the rate check stop at the iteration cap, %s %.3e\n",
+        @printf("  %d of %d steps of the rate check do not return SUCCESS, %s %.3e\n",
             rate.stalled, length(rate.t) - 1, "the largest residual", rate.residual)
         write_rate_table(stem * "_rate.md", bracket_name, rate, options)
         attributes = merge(options,

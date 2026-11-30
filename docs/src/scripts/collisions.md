@@ -255,10 +255,10 @@ other bracket, by less. Only the shifted normal takes `--tolerance`. With the pa
 | Jeyakumar | 0.991417 | `ν n₀` = 1.000000 | `8.6e-3` | `2ν` = 2.000000 | `5.0e-1` |
 
 Each step of the check solves the implicit midpoint rule with the `GeometricSolvers` Anderson
-fallback used by [`Picard_iterate_over_particles!`](@ref), and prints how many steps stop at
-the iteration cap: 0 of the 1250 for both brackets. The quick run, 200 particles to `t = 0.05`,
+fallback used by [`Picard_iterate_over_particles!`](@ref), and prints how many steps do not
+return `SUCCESS`: 0 of the 1250 for both brackets. The quick run, 200 particles to `t = 0.05`,
 fits `1.949225` against `2` and `0.963661` against `1`, within `2.5 %` and `3.6 %`, with controls
-`95 %` and `52 %` away, and no step at the cap. With `--quick --npart 2000` the fits are
+`95 %` and `52 %` away, and every step returns `SUCCESS`. With `--quick --npart 2000` the fits are
 `1.984965` and `0.990136`, with controls `98.5 %` and `50.5 %` away.
 
 The quick checks depend on the sample. Over the seeds 1 to 20, the quick fits differ from their
