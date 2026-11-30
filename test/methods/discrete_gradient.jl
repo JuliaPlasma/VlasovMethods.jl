@@ -1,3 +1,4 @@
+import GeometricSolvers
 using LinearAlgebra
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
@@ -88,8 +89,16 @@ end
 
     r = discrete_gradient_step!(model, Δt; abstol)
     v1 = copy(model.landau.dist.particles.v)
-    @test r.iterations == 3
+    @test 1 ≤ r.iterations ≤ 10
+    @test r.residual ≤ abstol
     @test abs(energy(v1, w) - energy(vn, w)) ≤ energy_bound(vn, v1, Δt, abstol, w)
+
+    # plain Picard takes the exact three iterations of the written-out loop
+    mp = fixture()
+    rp = discrete_gradient_step!(mp, Δt; abstol, method = GeometricSolvers.Picard())
+    @test rp.iterations == 3
+    @test abs(energy(mp.landau.dist.particles.v, w) - energy(vn, w)) ≤
+          energy_bound(vn, mp.landau.dist.particles.v, Δt, abstol, w)
 
     # the control: the iterate v_k accepted in place of vⁿ + Δt f_k
     vc = written_step(model, vn, Δt, abstol; accept_iterate = true)
@@ -397,7 +406,7 @@ end
     Δt, abstol = 2e-3, 1e-12
     r = discrete_gradient_step!(model, Δt; abstol, gradient = AVFGradient(5))
     v1 = copy(model.landau.dist.particles.v)
-    @test r.iterations == 5
+    @test 1 ≤ r.iterations ≤ 12
     @test r.residual ≤ abstol
     @test v1 != vn
     @test all(abs.(momentum(v1, w) .- momentum(vn, w)) .≤ momentum_bound(vn, w))
@@ -600,7 +609,7 @@ end
     model = fixture()
     vn = copy(model.landau.dist.particles.v)
     r = discrete_gradient_step!(model, 2e-3; abstol = 1e-12, gradient = AVFGradient(40))
-    @test r.iterations == 5
+    @test 1 ≤ r.iterations ≤ 12
     @test r.residual ≤ 1e-12
     @test copy(model.landau.dist.particles.v) != vn
 
@@ -623,4 +632,39 @@ end
         @test occursin(word, ds)
     end
     @test :AVFGradient in names(VlasovMethods)
+end
+
+@testset "Anderson convergence on the 12 × 12 K91 cell mesh" begin
+    rng = StableRNG(20261107)
+    npart = 1600
+    v0 = zeros(2, npart)
+    v0[1, :] .= sqrt(0.5) .* randn(rng, npart)
+    v0[2, :] .= sqrt(0.3) .* randn(rng, npart)
+    w = fill(1 / npart, npart)
+    function make_k91_model()
+        vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+        pdist = ParticleDistribution(1, 2, ParticleList(zeros(4, npart); variables = vars))
+        pdist.particles.v .= v0
+        pdist.particles.w[1, :] .= w
+        axis = BSplineBasis(UniformMesh(12, -3.0 .. 3.0), 2, Free())
+        B = TensorProductBasis((axis, axis))
+        sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(size(B)...))
+        return PairwiseLandau(pdist, CollisionEntropy(sdist); γ = 0, ν = 1.0)
+    end
+
+    # The default Anderson fallback converges across the steps where plain Picard diverges.
+    m_default = make_k91_model()
+    for _ in 1:3
+        r = discrete_gradient_step!(m_default, 1e-5; abstol = 1e-7)
+        @test r.residual ≤ 1e-7
+    end
+
+    # Control: plain Picard fails to converge on the second step.
+    m_picard = make_k91_model()
+    @test_throws r"^the discrete gradient iteration did not converge in " begin
+        for _ in 1:3
+            discrete_gradient_step!(m_picard, 1e-5; abstol = 1e-7,
+                method = GeometricSolvers.Picard())
+        end
+    end
 end

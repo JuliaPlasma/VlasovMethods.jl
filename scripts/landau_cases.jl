@@ -7,7 +7,7 @@
 #   julia --project=scripts scripts/landau_cases.jl --method pairwise|spline \
 #       [--case bimaxwellian|double-maxwellian|bkw] [--gamma -3] [--rate-check] [--quick] \
 #       [--seed 20261107] [--npart 1000] [--nsteps 100] [--tstep h] [--ncell 8] \
-#       [--tolerance 0.02] [--runs-dir dir] [--results-dir dir]
+#       [--maxiters 100] [--tolerance 0.02] [--runs-dir dir] [--results-dir dir]
 #
 # `--method` has no default. `pairwise` takes `PairwiseLandau` and `discrete_gradient_step!`, with
 # the step `h = 1e-5`; `spline` takes `Landau` and `Picard_iterate_Landau_nls!`, with `h = 1e-8`.
@@ -251,16 +251,16 @@ The function `k -> …` that takes the step `k` of `model` from the velocities o
 the new velocities there: `discrete_gradient_step!` for `pairwise`, `Picard_iterate_Landau_nls!`
 for `spline`, each to the residual `ABSTOL`.
 """
-function stepper(method_name, model, dist, tstep)
+function stepper(method_name, model, dist, tstep; maxiters::Integer = 100)
     method_name == "pairwise" &&
-        return k -> discrete_gradient_step!(model, tstep; abstol = ABSTOL)
+        return k -> discrete_gradient_step!(model, tstep; abstol = ABSTOL, max_iters = maxiters)
     v = copy(dist.particles.v)
     v_prev_2 = copy(v)
     rhs = zeros(size(v)..., 2)
     return function (k)
         VlasovMethods.Picard_iterate_Landau_nls!(
             model, tstep, k, k * tstep, v, v_prev_2, rhs;
-            abstol = ABSTOL)
+            abstol = ABSTOL, max_iters = maxiters)
         v_prev_2 .= v
         v .= dist.particles.v
     end
@@ -305,7 +305,8 @@ function march(case, method_name, options; record, attributes)
     model = METHODS[method_name].model(dist,
         CollisionEntropy(landau_spline(options.ncell, halfwidth)); γ = options.gamma,
         ν = 1.0)
-    step! = stepper(method_name, model, dist, options.tstep)
+    step! = stepper(method_name, model, dist, options.tstep;
+        maxiters = get(options, :maxiters, 100))
 
     n = options.nsteps
     v = zeros(2, options.npart, n + 1)
@@ -365,7 +366,8 @@ function landau_options(args)
     quick, options = pd_lb_options(filter(!=("--rate-check"), args);
         paper = (
             method = method_name, case = "bimaxwellian", gamma = -3.0, seed = 20261107,
-            npart = 1000, nsteps = 100, tstep = method.tstep, ncell = 8, tolerance = 0.02),
+            npart = 1000, nsteps = 100, tstep = method.tstep, ncell = 8, maxiters = 100,
+            tolerance = 0.02),
         quick = (npart = 200, nsteps = 5, ncell = 4))
     return method_name, case_name, rate, quick, options
 end

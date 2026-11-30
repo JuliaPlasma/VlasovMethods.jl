@@ -56,6 +56,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
 
     Kc::Matrix{T}
     guess::Matrix{T}
+    last_x::Vector{T}
 
     function LandauCache{T}(pdist, sdist) where {T}
         M = length(sdist)
@@ -83,7 +84,8 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
             X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
-            mass_workspace(mass_operator(sdist), T), zeros(T, (M, N)), zero(v))
+            mass_workspace(mass_operator(sdist), T), zeros(T, (M, N)), zero(v),
+            Vector{T}(undef, length(v)))
     end
 end
 
@@ -119,19 +121,22 @@ least-squares solves.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
-    CT <: CacheDict} <: VlasovModel
+    CT <: CacheDict, LST} <: VlasovModel
     dist::DT    # distribution function
     entropy::ET # entropy
     ν::D        # collision frequency
     γ::G        # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
 
     cache::CT
+    solver::LST
 
     function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ)
         cache = CacheDict(LandauCache(dist, ent.dist))
-        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache)}(dist, ent, ν, γ, cache)
+        solver = _landau_solver(eltype(dist.particles.v), length(dist.particles.v))
+        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver)}(
+            dist, ent, ν, γ, cache, solver)
     end
 end
 

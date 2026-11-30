@@ -19,14 +19,34 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
-- **`[compat] julia` rises from 1.12 to 1.13, and GeometricSolvers is a new dependency.** The
-  module loads GeometricSolvers with `import GeometricSolvers`, for the nonlinear and linear
-  solves: `ParitySplitting` calls it for its `f⁺` solve, `ImplicitMidpointSubsteps` for the
-  solves of its substeps, and `GalerkinMidpoint` for its Newton–GMRES solve. GeometricSolvers
-  0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install this release.
-  GeometricSolvers is bounded by `"0.1"`. It is not registered yet, so `Project.toml` takes it
-  from its repository at a fixed commit through `[sources]`; the entry is removed before this
-  release, once GeometricSolvers is registered.
+- **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
+  SimpleSolvers is removed.** The module loads GeometricSolvers with `import GeometricSolvers`
+  for its nonlinear and linear solves: `ParitySplitting` calls it for its `f⁺` solve,
+  `ImplicitMidpointSubsteps` for the solves of its substeps, `GalerkinMidpoint` for its
+  Newton–GMRES solve, `MetriplecticLenardBernstein` for `Picard_iterate_over_particles!`,
+  `Landau` for `Picard_iterate_Landau_nls!`, and `PairwiseLandau` for `discrete_gradient_step!`.
+  GeometricSolvers 0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install
+  this release. GeometricSolvers is bounded by `"0.1"` from the General registry, with `[sources]`
+  removed. `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
+  `KNOWN_ISSUES.md`).
+- **Particle collision nonlinear solvers move to `GeometricSolvers` with Anderson acceleration.**
+  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein_metriplectic.jl`'s
+    `relax_frozen` replace `SimpleSolvers.FixedPointSolver` and damped Picard with
+    `GeometricSolvers.solve!!`, defaulting to
+    `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
+    An optional `method` keyword overrides the nonlinear solver, and the wrapper
+    `Picard_iterate_over_particles` forwards its `m` and `β` arguments into `Anderson` or `Picard`
+    when `method === nothing` (updating K42). All six manuscript runs of
+    `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
+    `relax_frozen` now converge (closing K95 and updating K106).
+  - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
+    loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an optional `method`
+    keyword defaulting to
+    `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`,
+    and a final fixed-point update on acceptance so momentum conservation stays at round-off.
+    `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
+    K91. `scripts/lenard_bernstein_metriplectic.jl` and `scripts/landau_cases.jl` add a
+    `--maxiters` flag.
 - **`ProjectorSplitting{C}` is no longer a concrete type.** `ProjectorSplitting` gains a second
   type parameter and a field, the `substeps` of New Features below. So
   `typeof(ProjectorSplitting(:lie))` is `ProjectorSplitting{:lie, Nothing}`, where it was

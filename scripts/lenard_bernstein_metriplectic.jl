@@ -7,7 +7,7 @@
 #   julia --project=scripts scripts/lenard_bernstein_metriplectic.jl [--quick] \
 #       [--case shifted-normal|double-maxwellian|uniform] [--bracket dougherty|jeyakumar] \
 #       [--npart n] [--nbasis 41] [--tstep h] [--final-time t] [--nu 1.0] [--tolerance 0.05] \
-#       [--seed 1] [--runs-dir dir] [--results-dir dir]
+#       [--maxiters 1000] [--seed 1] [--runs-dir dir] [--results-dir dir]
 #
 # `--case` picks the initial condition and its defaults, those of the PD-LB driver of the same
 # distribution: `shifted-normal` draws 1000 velocities from the normal distribution of mean 2 and
@@ -55,10 +55,9 @@
 # cases run no rate check and take no `--tolerance`: on the uniform case the fit of one bracket
 # misses its closed form by more than `5 %` (`docs/src/scripts/collisions.md`).
 #
-# `--quick` takes 200 particles and the final time 0.05 for `shifted-normal`, the final time 0.05
-# for `double-maxwellian`, and the step 1e-3 and the final time 0.05 for `uniform`. The
-# double Maxwellian keeps its 1000 particles: with 200, the Picard solve of the Jeyakumar form
-# does not converge in the step to `t = 0.016`.
+# `--quick` takes 200 particles and the final time 0.05 for `shifted-normal`, 1000 particles and
+# the final time 0.05 for `double-maxwellian`, and the step 1e-3 and the final time 0.05 for
+# `uniform`.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
@@ -94,9 +93,8 @@ const RATE_TEMPERATURE = 2.0
 # The multiple of `eps · ‖v⁰‖₂` that the residual of each Picard solve must reach.
 const SOLVER_SCALE = 8
 
-# The fixed-point solve of a step of the rate check: its damping, the residual relative to the
-# iterate at which it stops, and the most iterations it takes.
-const RATE_SOLVER_DAMPING = 0.5
+# The fixed-point solve of a step of the rate check: the residual relative to the iterate at
+# which it stops, and the most iterations it takes.
 const RATE_SOLVER_TOLERANCE = 1e-12
 const RATE_SOLVER_ITERATIONS = 1000
 
@@ -135,12 +133,13 @@ function march(case, bracket, options; record, data = (;))
     abstol = SOLVER_SCALE * eps() * norm(z[:, 1])
     history = zeros(options.npart, 2)
     v, vn, vn_minus_one = similar(z[:, 1]), z[:, 1], z[:, 1]
+    maxiters = get(options, :maxiters, 1000)
     reached = 0
     try
         for k in 1:n
             Picard_iterate_over_particles!(
                 v, vn, vn_minus_one, history, k, k * options.tstep,
-                options.tstep, abstol, 1e-50, model)
+                options.tstep, abstol, 1e-50, model; maxiters)
             z[:, k + 1] = v
             v, vn, vn_minus_one = vn_minus_one, v, vn
             reached = k
@@ -196,11 +195,10 @@ The rate check's run: the particles of `initial` scaled about their mean to the 
 `frozen_rhs!` of `bracket` with the density and the mean of `initial` and the temperature `T₀`,
 for the steps of `options`.
 
-Each step solves `x = vⁿ + h v̇((x + vⁿ) / 2)` by the fixed-point iteration damped by
-`RATE_SOLVER_DAMPING`, `x ← x + β r` with the residual `r = vⁿ + h v̇((x + vⁿ) / 2) − x`, until
-`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖x‖₂`. Where a particle in a sparse tail sits where `f_s` is small,
-the step is stiff and the iteration can stall above that tolerance: after
-`RATE_SOLVER_ITERATIONS` iterations the step takes the last iterate, and the run counts the step
+Each step solves `x - (vⁿ + h v̇((x + vⁿ) / 2)) = 0` with `GeometricSolvers` (using the default
+Anderson-accelerated fallback method of `MetriplecticLenardBernstein`) until
+`‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`. Where a step does not return `SUCCESS` within
+`RATE_SOLVER_ITERATIONS`, the step takes the best iterate returned, and the run counts the step
 and keeps the largest residual of such a step.
 
 Returns the times `t`, the temperature `T` at each time, the density `n₀` of `initial`, the
@@ -208,6 +206,7 @@ temperature `T₀`, the count `stalled` of the steps that stopped at the iterati
 largest residual `residual` of those, zero where none did.
 """
 function relax_frozen(initial, bracket, options)
+    GS = VlasovMethods.GeometricSolvers
     dist = deepcopy(initial)
     w = dist.particles.w[1, :]
     v₀ = dist.particles.v[1, :]
@@ -221,25 +220,53 @@ function relax_frozen(initial, bracket, options)
     h = options.tstep
     v = u₀ .+ (v₀ .- u₀) .* sqrt(T₀ / (2 * temperature(v₀, w)))
     T = [temperature(v, w)]
+    v_mid = similar(v)
     v̇ = similar(v)
-    r = similar(v)
+    ε₀ = T₀ + u₀^2
+
+    function frozen_residual!(y, x, p)
+        p.v_mid .= (x .+ p.v) ./ 2
+        frozen_rhs!(p.v̇, p.v_mid, p.model, p.n₀, p.u₀, p.ε₀)
+        y .= x .- (p.v .+ p.h .* p.v̇)
+        return y
+    end
+
+    method = VlasovMethods._MLB_DEFAULT_METHOD
+    prob = GS.NonlinearProblem(frozen_residual!, VlasovMethods._mlb_no_jacobian!)
+    opts0 = GS.Options(Float64;
+        f_abstol = RATE_SOLVER_TOLERANCE * norm(v),
+        f_reltol = 0.0,
+        x_abstol = 0.0,
+        x_reltol = 0.0,
+        max_iterations = RATE_SOLVER_ITERATIONS,
+        max_stalls = 10,
+        rate_test = false,
+        roundoff = false)
+    solver = GS.init(prob, copy(v), method, nothing; options = opts0)
+
     stalled = 0
     residual = 0.0
+    x = similar(v)
     for _ in 1:n
-        x = copy(v)
-        converged = false
-        for _ in 1:RATE_SOLVER_ITERATIONS
-            frozen_rhs!(v̇, (x .+ v) ./ 2, model, n₀, u₀, T₀ + u₀^2)
-            r .= v .+ h .* v̇ .- x
-            converged = norm(r) ≤ RATE_SOLVER_TOLERANCE * norm(x)
-            converged && break
-            x .+= RATE_SOLVER_DAMPING .* r
-        end
-        if !converged
+        copyto!(x, v)
+        p = (model = model, v = v, v_mid = v_mid, v̇ = v̇, h = h, n₀ = n₀, u₀ = u₀, ε₀ = ε₀)
+        opts = GS.Options(Float64;
+            f_abstol = RATE_SOLVER_TOLERANCE * norm(v),
+            f_reltol = 0.0,
+            x_abstol = 0.0,
+            x_reltol = 0.0,
+            max_iterations = RATE_SOLVER_ITERATIONS,
+            max_stalls = 10,
+            rate_test = false,
+            roundoff = false)
+        xsol, status, state = GS.solve!!(
+            solver.state, solver.prob, x, solver.method, p, opts)
+        solver.state === state || (solver.state = state)
+        if status.code !== GS.SUCCESS
             stalled += 1
-            residual = max(residual, norm(r))
+            residual = max(residual, status.fnorm)
         end
-        v = x
+        copyto!(v, xsol)
         push!(T, temperature(v, w))
     end
     return (t = collect(0:n) .* h, T, n₀, T₀, stalled, residual)
@@ -320,7 +347,8 @@ function main(args)
     bracket_name = flag_value(args, "--bracket", "dougherty")
     bracket = choose(BRACKETS, "--bracket", bracket_name)
     quick, options = pd_lb_options(args;
-        paper = (; case = "shifted-normal", bracket = "dougherty", case.paper...),
+        paper = (; case = "shifted-normal", bracket = "dougherty",
+            maxiters = 1000, case.paper...),
         quick = case.quick)
 
     @printf("%s: %s run, case %s, bracket %s, %d particles, M = %d, h = %g, t = %g, seed %d\n",

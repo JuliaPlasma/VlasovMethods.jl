@@ -20,7 +20,6 @@ ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 ReducedBasisMethods = "91da5cd7-58ae-4d67-87db-f03d1c8da121"
 ReducedComplexityModeling = "abb4722c-1d8e-48eb-a3bd-45b3116bfaba"
-SimpleSolvers = "36b790f5-6434-4fbe-b711-1f64a1e2f6a2"
 SimpleSplines = "ac480f6c-9a94-4d53-a283-9db69f109154"
 Sobol = "ed01d8cd-4d21-5b2a-85b4-cc3bdc58bad4"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
@@ -83,10 +82,6 @@ ReducedBasisMethods = "0.5"
 # ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6 is
 # the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9.
 ReducedComplexityModeling = "0.6"
-# 0.14.2 is the first SimpleSolvers that admits NeuralNetworkParameters 0.5, which
-# ReducedComplexityModeling 0.6 requires; GeometricOptimizers 0.10 requires SimpleSolvers 0.14.2
-# too.
-SimpleSolvers = "0.14.2"
 # 0.4 is the first SimpleSplines with the caller-buffer `evaluate!` and an evaluation that returns
 # the precision of the point.
 SimpleSplines = "0.4, 0.5"
@@ -96,8 +91,3 @@ SpecialFunctions = "2"
 StaticArrays = "1.9.13"
 TerminalLoggers = "0.1"
 julia = "1.13"
-
-[sources]
-# GeometricSolvers is not registered yet, so Pkg takes it from its repository at a fixed commit.
-# The next release removes this entry once GeometricSolvers is registered.
-GeometricSolvers = {url = "https://github.com/JuliaGNI/GeometricSolvers.jl", rev = "e7af5e79bc89ae85d13630c615724d59dd587ea8"}

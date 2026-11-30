@@ -1,53 +1,62 @@
-# The residual of the Picard solve of one step, `x - vn - Δt·dv((x + vn)/2)`: `f!` writes its
-# negation, so the sign flips once, and `SimpleSolvers`' fixed-point step is `x ← x - α F(x)`.
+# The default nonlinear solver of the metriplectic Lenard–Bernstein implicit midpoint step:
+# Type-II Anderson acceleration of depth 4 over undamped Picard, falling back to damped
+# Anderson acceleration of depth 8 with relaxed Pollock–Rebholz filters on stiff tail steps.
+const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(
+    GeometricSolvers.Anderson(4),
+    GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8;
+        c_s = 0.01, M_alpha = 1e4))
+
+# The residual of the fixed-point solve of one step, `x - vn - Δt·dv((x + vn)/2)`: `f!` writes its
+# negation, so the sign flips once, and `GeometricSolvers.Picard` steps `x ← x - ω F(x)`.
 # It reads the step's data from `params`, so that one solver serves every step.
 function _mlb_residual!(y, x, params)
     f!(y, x, params.vn, params, params.Δt, params.mlb)
     y .*= -1
+    return y
 end
 
-# The unaccelerated Picard step reads no Jacobian. Passing this one keeps `SimpleSolvers` from
-# building a `ForwardDiff` configuration, whose type depends on the length of the iterate.
-function _mlb_jacobian!(j, x, params)
-    throw(ArgumentError("the Picard solve of the metriplectic Lenard–Bernstein step " *
+# Pure fixed-point methods with `Static` globalization read no Jacobian or JVP; supplying this
+# stub lets `GeometricSolvers.init` skip ForwardDiff buffer preparation.
+function _mlb_no_jacobian!(j, x, params)
+    throw(ArgumentError("the fixed-point solve of the metriplectic Lenard–Bernstein step " *
                         "evaluates no Jacobian"))
 end
 
-function _mlb_picard_solver(x::Vector{T}, abstol, reltol, maxiters) where {T}
-    problem = SimpleSolvers.NonlinearProblem(_mlb_residual!, _mlb_jacobian!, x)
-    SimpleSolvers.NonlinearSolver(SimpleSolvers.Picard(), x, problem;
-        f_abstol = abstol, f_reltol = reltol, max_iterations = maxiters, verbosity = 0)
+function _mlb_options(::Type{T}, abstol, reltol, maxiters) where {T}
+    GeometricSolvers.Options(T;
+        f_abstol = abstol,
+        f_reltol = reltol,
+        x_abstol = zero(T),
+        x_reltol = zero(T),
+        max_iterations = maxiters,
+        max_stalls = 10,
+        rate_test = false,
+        roundoff = false)
 end
 
-# A Picard solver of iterates of length `n`, its state, and the options it was built for.
-mutable struct MLBPicard{T, ST, SST}
-    solver::ST
-    state::SST
-    abstol::T
-    reltol::T
-    maxiters::Int
-end
-
-function MLBPicard{T}(n, abstol, reltol, maxiters) where {T}
-    solver = _mlb_picard_solver(zeros(T, n), abstol, reltol, maxiters)
-    state = SimpleSolvers.SolverState(solver)
-    MLBPicard{T, typeof(solver), typeof(state)}(solver, state, abstol, reltol, maxiters)
-end
-
-# The solver of a step of `mlb` at the element type `T` with these options. The model keeps one
-# solver, for the element type of its particles, and builds it again for other options. Another
-# element type gets a new solver on each call.
-function _mlb_picard!(mlb, ::Type{T}, abstol, reltol, maxiters) where {T}
-    p = mlb.picard
-    n = size(mlb.dist.particles.v, 2)
-    p isa MLBPicard{T} || return MLBPicard{T}(n, abstol, reltol, maxiters)
-    if !isequal(p.abstol, T(abstol)) || !isequal(p.reltol, T(reltol)) ||
-       p.maxiters != maxiters
-        p.solver = _mlb_picard_solver(zeros(T, n), abstol, reltol, maxiters)
-        p.state = SimpleSolvers.SolverState(p.solver)
-        p.abstol, p.reltol, p.maxiters = abstol, reltol, maxiters
+function _mlb_problem(method)
+    if _needs_jacobian(method)
+        return GeometricSolvers.NonlinearProblem(_mlb_residual!)
+    else
+        return GeometricSolvers.NonlinearProblem(_mlb_residual!, _mlb_no_jacobian!)
     end
-    return p
+end
+
+function _mlb_solver(x::Vector{T}, method, options) where {T}
+    GeometricSolvers.init(_mlb_problem(method), x, method, nothing; options = options)
+end
+
+# The cached `GeometricSolvers` solver of a model for iterates of length `n` and element type `T`,
+# built once for `_MLB_DEFAULT_METHOD`. `solve!!` takes `options` directly on each step, so a
+# change of `abstol`, `reltol` or `maxiters` reuses the workspace without rebuilding it.
+mutable struct MLBPicard{T, ST}
+    solver::ST
+end
+
+function MLBPicard{T}(n) where {T}
+    options = _mlb_options(T, zero(T), zero(T), 1)
+    solver = _mlb_solver(zeros(T, n), _MLB_DEFAULT_METHOD, options)
+    MLBPicard{T, typeof(solver)}(solver)
 end
 
 struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
@@ -97,11 +106,9 @@ end
 
 @collision_cache MLBCache
 
-# The Picard solver of a new model, for the element type and the count of its particles. It is
-# built at `abstol = reltol = 0` and `maxiters = 1`, and the first step builds it again for its
-# own options.
+# The solver of a new model, for the element type and the count of its particles.
 function _mlb_picard(pdist::ParticleDistribution{T}) where {T}
-    MLBPicard{T}(size(pdist.particles.v, 2), zero(T), zero(T), 1)
+    MLBPicard{T}(size(pdist.particles.v, 2))
 end
 
 @doc raw"""
@@ -416,29 +423,39 @@ function _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
     extrapolate!(t - Δt, vn, t, v, problemGNI, MidpointExtrapolation(5))
 end
 
+function _mlb_run_solve!(solver, v, params, options)
+    xsol, status, state = GeometricSolvers.solve!!(
+        solver.state, solver.prob, v, solver.method, params, options)
+    solver.state === state || (solver.state = state)
+    return xsol, status
+end
+
 """
     Picard_iterate_over_particles!(v, vn, vn_minus_one, dv_history, ti, t, Δt, abstol, reltol,
-        mlb::MetriplecticLenardBernstein; maxiters = 1000)
+        mlb::MetriplecticLenardBernstein; maxiters = 1000, method = _MLB_DEFAULT_METHOD)
 
 Solve one implicit-midpoint step of the metriplectic Lenard–Bernstein model from the velocities
-`vn` by a Picard iteration, write the solved velocities into `v` and return `v`.
+`vn` with `GeometricSolvers`, write the solved velocities into `v` and return `v`.
 
 `ti` counts the steps from 1, and `t` is the time of the guess. From the fourth step on, the
 guess is the Hermite extrapolation from `vn_minus_one` and `vn` with the derivatives in the
 columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess from a
 midpoint extrapolation of the vector field instead. After the solve, column 2 of `dv_history`
 takes column 1, and column 1 the vector field at `v`. `abstol`, `reltol` and `maxiters` are the
-`f_abstol`, `f_reltol` and `max_iterations` of the `SimpleSolvers` solve.
+`f_abstol`, `f_reltol` and `max_iterations` of the `GeometricSolvers.Options` stopping test
+(with `x_abstol = x_reltol = 0`, `rate_test = false` and `roundoff = false`).
 
-The model `mlb` keeps the solver and its state for the element type of its particles, and the
-cache of `mlb` for the element type of `vn` keeps the work arrays of the vector field. The first
-call builds the solver, and a call with other options builds it again. A step with `ti ≥ 4`
-allocates nothing when `vn` has the element type of the particles of `mlb`; the guess of the
-first three steps allocates, and a `vn` of another element type builds a solver on each call.
+`method` is any `GeometricSolvers` nonlinear method. The default is
+`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
+The model `mlb` keeps the preallocated solver workspace for the default method and the element
+type of its particles, and the cache of `mlb` for the element type of `vn` keeps the work arrays
+of the vector field. A step with `ti ≥ 4` and the default method allocates nothing when `vn` has
+the element type of the particles of `mlb`; the guess of the first three steps allocates, and a
+custom `method` or a `vn` of another element type builds a solver on each call.
 
-A solve that does not converge throws an `ErrorException` with the residual and the iteration
-count. An exception of the model, such as the `DomainError` of a particle that leaves the
-velocity domain, reaches the caller unchanged.
+A solve that does not return `GeometricSolvers.SUCCESS` throws an `ErrorException` with the
+return code, the residual and the iteration count. An exception of the model, such as the
+`DomainError` of a particle that leaves the velocity domain, reaches the caller unchanged.
 
 Throws a `DimensionMismatch` when `v` and `vn` differ in length, when `vn` or `vn_minus_one` has
 another length than the particle count of `mlb`, or when `dv_history` does not have one row per
@@ -448,7 +465,8 @@ Each check runs before the step writes to any argument.
 """
 function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{ST},
         vn_minus_one::AbstractArray{ST}, dv_history, ti, t, Δt, abstol, reltol,
-        mlb::MetriplecticLenardBernstein; maxiters::Int = 1000) where {ST}
+        mlb::MetriplecticLenardBernstein; maxiters::Int = 1000,
+        method = _MLB_DEFAULT_METHOD) where {ST}
     length(v) == length(vn) || throw(DimensionMismatch(
         "the output `v` has $(length(v)) entries and `vn` has $(length(vn))"))
     N = size(mlb.dist.particles.v, 2)
@@ -468,7 +486,6 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
     Base.mightalias(vn_minus_one, dv_history) &&
         throw(ArgumentError("`vn_minus_one` shares memory with `dv_history`"))
 
-    picard = _mlb_picard!(mlb, ST, abstol, reltol, maxiters)
     params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = Δt, mlb = mlb)
 
     # use Hermite extrapolation to get an initial guess
@@ -479,20 +496,32 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
         _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
     end
 
-    # The state is passed in, not built by the solve: a non-finite step throws a
-    # `NonlinearSolverException` before any status exists, and the state lets the error below
-    # report that step's residual and iteration count.
-    status = try
-        SimpleSolvers.solve_with_status!(v, picard.solver, picard.state, params)
-    catch e
-        e isa SimpleSolvers.NonlinearSolverException || rethrow()
-        SimpleSolvers.status(picard.solver, picard.state)
+    xsol, status = if method === _MLB_DEFAULT_METHOD &&
+                      maxiters ≥ 2 * length(_MLB_DEFAULT_METHOD.members) &&
+                      mlb.picard isa MLBPicard{ST}
+        options = _mlb_options(ST, abstol, reltol,
+            fld(maxiters, length(_MLB_DEFAULT_METHOD.members)))
+        _mlb_run_solve!(mlb.picard.solver, v, params, options)
+    elseif method isa GeometricSolvers.Fallback
+        nm = length(method.members)
+        if maxiters < 2 * nm
+            first_method = first(method.members)
+            options = _mlb_options(ST, abstol, reltol, maxiters)
+            _mlb_run_solve!(_mlb_solver(zeros(ST, N), first_method, options), v, params, options)
+        else
+            options = _mlb_options(ST, abstol, reltol, fld(maxiters, nm))
+            _mlb_run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
+        end
+    else
+        options = _mlb_options(ST, abstol, reltol, maxiters)
+        _mlb_run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
     end
 
-    SimpleSolvers.isconverged(status) || error(
-        "the Picard solve of the metriplectic Lenard–Bernstein step did not converge: " *
-        "residual = $(status.rfₐ), iterations = $(status.iterations)")
+    status.code === GeometricSolvers.SUCCESS || error(
+        "the Picard solve of the metriplectic Lenard–Bernstein step did not converge " *
+        "($(status.code)): residual = $(status.fnorm), iterations = $(status.iterations)")
 
+    xsol === v || copyto!(v, xsol)
     @views dv_history[:, 2] .= dv_history[:, 1]
     collisional_vectorfield!(view(dv_history, :, 1), v, params, mlb)
 
@@ -501,15 +530,23 @@ end
 
 """
     Picard_iterate_over_particles(dv, vn, vn_minus_one, dv_history, ti, t, Δt, m, β, abstol,
-        reltol, mlb::MetriplecticLenardBernstein; maxiters = 1000)
+        reltol, mlb::MetriplecticLenardBernstein; maxiters = 1000, method = nothing)
 
-The step of [`Picard_iterate_over_particles!`](@ref) into a new vector, which it returns. It
-ignores `dv`, `m` and `β`.
+The step of [`Picard_iterate_over_particles!`](@ref) into a new vector, which it returns.
+When `method` is `nothing`, it uses `GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = β), m)`
+for `m ≥ 1` and `GeometricSolvers.Picard(; damping = β)` for `m == 0`. `dv` is ignored.
 """
 function Picard_iterate_over_particles(dv::AbstractArray{ST}, vn::AbstractArray{ST},
         vn_minus_one::AbstractArray{ST}, dv_history, ti, t, Δt, m, β,
         abstol, reltol, mlb::MetriplecticLenardBernstein;
-        maxiters::Int = 1000) where {ST}
+        maxiters::Int = 1000, method = nothing) where {ST}
+    chosen = if method !== nothing
+        method
+    elseif m == 0
+        GeometricSolvers.Picard(; damping = β)
+    else
+        GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = β), m)
+    end
     Picard_iterate_over_particles!(similar(vn), vn, vn_minus_one, dv_history, ti, t, Δt,
-        abstol, reltol, mlb; maxiters = maxiters)
+        abstol, reltol, mlb; maxiters = maxiters, method = chosen)
 end

@@ -1,3 +1,87 @@
+# The default nonlinear solver of the Landau implicit-midpoint and discrete-gradient steps:
+# Type-II Anderson acceleration of depth 4 over undamped Picard, falling back to damped
+# Anderson acceleration of depth 6 with relaxed Pollock–Rebholz filters on stiff steps.
+const _LANDAU_DEFAULT_METHOD = GeometricSolvers.Fallback(
+    GeometricSolvers.Anderson(4),
+    GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6;
+        c_s = 0.01, M_alpha = 1e4))
+
+function _landau_no_jacobian!(j, x, params)
+    throw(ArgumentError("the fixed-point solve of the Landau step evaluates no Jacobian"))
+end
+
+# The residual `F(x) = x - (v_prev + Δt f((x + v_prev)/2))` of one implicit-midpoint step of
+# `Landau`, on the flattened `2N` velocity vector `x`. Records each evaluation's max-norm
+# residual as a `@debug` message and saves `x` in `p.last_x` so the step can verify whether
+# `p.v̇_mid` already holds the vector field at the accepted iterate.
+function _landau_residual!(y, x, p)
+    N = size(p.v_prev, 2)
+    v_guess = reshape(x, 2, N)
+    p.v_mid .= (v_guess .+ p.v_prev) ./ 2
+    collisional_vectorfield!(p.v̇_mid, p.v_mid, p.vf_params, p.landau)
+    T = eltype(y)
+    vp_v = vec(p.v_prev)
+    v̇_v = vec(p.v̇_mid)
+    res = zero(T)
+    @inbounds for i in eachindex(y, x, vp_v, v̇_v)
+        r = x[i] - (vp_v[i] + p.Δt * v̇_v[i])
+        y[i] = r
+        a = abs(r)
+        if isnan(a) || a > res
+            res = a
+        end
+    end
+    k = p.evals[]
+    p.evals[] = k + 1
+    p.last_res[] = res
+    copyto!(p.last_x, x)
+    @debug "Landau Picard residual" iteration=k residual=res
+    return y
+end
+
+function _landau_options(::Type{T}, abstol, max_iterations) where {T}
+    GeometricSolvers.Options(T;
+        f_abstol = T(abstol),
+        f_reltol = zero(T),
+        x_abstol = zero(T),
+        x_reltol = zero(T),
+        max_iterations = max_iterations,
+        max_stalls = 10,
+        norm = GeometricSolvers.MaxNorm(),
+        rate_test = false,
+        roundoff = false)
+end
+
+function _landau_problem(method)
+    if _needs_jacobian(method)
+        return GeometricSolvers.NonlinearProblem(_landau_residual!)
+    else
+        return GeometricSolvers.NonlinearProblem(_landau_residual!, _landau_no_jacobian!)
+    end
+end
+
+function _landau_solver(::Type{T}, n::Int, method = _LANDAU_DEFAULT_METHOD) where {T}
+    n == 0 && return nothing
+    options = _landau_options(T, one(T), 1)
+    GeometricSolvers.init(
+        _landau_problem(method), zeros(T, n), method, nothing; options = options)
+end
+
+# Select the active method and per-member `max_iterations` for an evaluation cap `max_iters`:
+# a single method takes `max_iters - 1` steps (`max_iters` evaluations including `F(x₀)`). A
+# `Fallback` of `m` members splits the budget equally across members when `max_iters ≥ 2m`,
+# and runs only its first member when `max_iters < 2m`.
+function _budget_method(method, max_iters::Int)
+    if method isa GeometricSolvers.Fallback
+        n = length(method.members)
+        if max_iters < 2 * n
+            return first(method.members), max_iters - 1
+        end
+        return method, fld(max_iters, n) - 1
+    end
+    return method, max_iters - 1
+end
+
 # The guess of the first three steps: a midpoint extrapolation of the vector field from
 # `(t - Δt, vn)` to `t`, written into `v`. It allocates. The `EquationProblem` constructor of
 # `GeometricEquations` sets the first type parameter of the problem with `eval`, so the
@@ -16,11 +100,11 @@ end
 
 """
     Picard_iterate_Landau_nls!(landau, Δt, ti, t, v_prev, v_prev_2, rhs_prev; abstol,
-        max_iters = 100)
+        max_iters = 100, method = _LANDAU_DEFAULT_METHOD)
 
-Take one implicit-midpoint step of the Landau model from the velocities `v_prev` by a Picard
-iteration to the tolerance `abstol`, write the accepted velocities into the particles of
-`landau.dist`, and return `(iterations = …, residual = …)`.
+Take one implicit-midpoint step of the Landau model from the velocities `v_prev` with
+`GeometricSolvers` to the max-norm tolerance `abstol`, write the accepted velocities into the
+particles of `landau.dist`, and return `(iterations = …, residual = …)`.
 
 The implicit midpoint rule with the entropy gradient at the midpoint is the appendix's choice
 (`eq:particle_ode_midpoint`). It is not a discrete gradient, so no discrete H-theorem holds for
@@ -28,13 +112,16 @@ this step: the entropy of a step need not decrease. The discrete H-theorem of th
 for [`discrete_gradient_step!`](@ref) of [`PairwiseLandau`](@ref), within the limits of its
 iteration and its discrete gradient that its docstring states.
 
-From the guess `v₀`, iteration `k = 0, 1, …` evaluates the vector field `f_k` at the midpoint
-`(v_k + v_prev)/2` and the residual ``r_k = v_k - (v_{prev} + Δt \\, f_k)``. The first iterate
-with ``\\|r_k\\|_∞ ≤`` `abstol` is accepted: the particles take `v_prev + Δt f_k`, so that the
-accepted velocities and the stored vector field `f_k` belong together. Otherwise
-`v_{k+1} = v_prev + Δt f_k`. `iterations` is `k + 1`, the number of vector-field evaluations,
-and `residual` is ``\\|r_k\\|_∞``. The guess of the first three steps evaluates the vector field
-too; those evaluations are not counted.
+From the guess `v₀`, the solver drives the residual ``r(v) = v - (v_{prev} + Δt \\, f((v + v_{prev})/2))``
+below ``\\|r\\|_∞ ≤`` `abstol` with `GeometricSolvers.MaxNorm()`. On convergence the particles
+take the fixed-point update `v_prev + Δt f_k` at the accepted iterate `v_k`, so that the accepted
+velocities and the stored vector field `f_k` belong together and momentum is conserved to
+round-off. `iterations` is the number of vector-field evaluations inside the solve, and
+`residual` is ``\\|r_k\\|_∞``. The guess of the first three steps evaluates the vector field too;
+those evaluations are not counted.
+
+`method` is any `GeometricSolvers` nonlinear method. The default is
+`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
 `abstol` must be finite and positive and `max_iters` at least 1, or an `ArgumentError` is thrown
 before any vector field is evaluated. When no iterate meets `abstol` within `max_iters`
@@ -57,17 +144,18 @@ The residual ``\\|r_k\\|_∞`` of each iterate is sent as the `@debug` message
 
 # Allocations
 
-From the fourth step on, a call allocates at most `iterations` times the bytes of one
-vector-field evaluation, plus 1 KiB. A vector-field evaluation allocates no more than its two
-least-squares solves `K1 \\ LJ` and `K2 \\ LJ` where the number of particles is not the number of
-basis functions (Np ≠ M); for a square `K` (Np == M) it takes the pivoted QR, where `\\` takes
-LU, and that bound does not hold. The guess of the first three steps allocates at most the bytes
-of its 37 vector-field evaluations plus 200 kB, for the arrays of GeometricIntegrators'
-extrapolation and the problem it is given. `test/integration/landau_solver.jl` asserts both
-bounds.
+From the fourth step on, with the default `method`, a call reuses the model's preallocated
+solver workspace and allocates at most `iterations` times the bytes of one vector-field
+evaluation, plus 1 KiB. A vector-field evaluation allocates no more than its two least-squares
+solves `K1 \\ LJ` and `K2 \\ LJ` where the number of particles is not the number of basis
+functions (Np ≠ M); for a square `K` (Np == M) it takes the pivoted QR, where `\\` takes LU, and
+that bound does not hold. The guess of the first three steps allocates at most the bytes of its
+37 vector-field evaluations plus 200 kB, for the arrays of GeometricIntegrators' extrapolation
+and the problem it is given. `test/integration/landau_solver.jl` asserts both bounds.
 """
 function Picard_iterate_Landau_nls!(
-        landau, Δt, ti, t, v_prev, v_prev_2, rhs_prev; abstol, max_iters::Integer = 100)
+        landau, Δt, ti, t, v_prev, v_prev_2, rhs_prev; abstol, max_iters::Integer = 100,
+        method = _LANDAU_DEFAULT_METHOD)
     isfinite(abstol) && abstol > 0 ||
         throw(ArgumentError("abstol must be finite and positive, got $abstol"))
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
@@ -79,13 +167,14 @@ function Picard_iterate_Landau_nls!(
 
     dist = landau.dist
     ent = landau.entropy
+    T = eltype(dist.particles.v)
 
     # the iterate, in the cache of the particles' element type; both extrapolations below
     # overwrite it
-    cache = landau.cache[eltype(dist.particles.v)]
+    cache = landau.cache[T]
     v_guess = cache.guess
 
-    params = (dist = dist, ent = ent)
+    vf_params = (dist = dist, ent = ent)
 
     # use Hermite extrapolation to get an initial guess
     if ti ≥ 4
@@ -95,37 +184,49 @@ function Picard_iterate_Landau_nls!(
             tp - 2Δtp, v_prev_2, view(rhs_prev, :, :, 2), tp - Δtp, v_prev,
             view(rhs_prev, :, :, 1), tp, v_guess, HermiteExtrapolation())
     else
-        _landau_startup_guess!(v_guess, v_prev, t, Δt, params, landau)
+        _landau_startup_guess!(v_guess, v_prev, t, Δt, vf_params, landau)
     end
 
-    v_midpoint = cache.v
-    v̇_midpoint = cache.v̇
+    active_method, max_steps = _budget_method(method, Int(max_iters))
+    options = _landau_options(T, abstol, max_steps)
+    evals = Ref(0)
+    last_res = Ref(zero(T))
+    solve_params = (
+        v_prev = v_prev,
+        v_mid = cache.v,
+        v̇_mid = cache.v̇,
+        vf_params = vf_params,
+        landau = landau,
+        Δt = T(Δt),
+        evals = evals,
+        last_res = last_res,
+        last_x = cache.last_x)
 
-    residual = zero(eltype(v_midpoint))
-    for k in 0:(max_iters - 1)
-        v_midpoint .= (v_guess .+ v_prev) ./ 2
-        collisional_vectorfield!(v̇_midpoint, v_midpoint, params, landau)
-        # the residual, in `v_midpoint`, which the next iteration overwrites
-        v_midpoint .= v_guess .- (v_prev .+ Δt .* v̇_midpoint)
-        residual = maximum(abs, v_midpoint)
-        @debug "Landau Picard residual" iteration=k residual
+    x_vec = vec(v_guess)
+    if active_method === _LANDAU_DEFAULT_METHOD && landau.solver !== nothing &&
+       landau.solver.x isa Vector{T}
+        solver = landau.solver
+        xsol, status, state = GeometricSolvers.solve!!(
+            solver.state, solver.prob, x_vec, solver.method, solve_params, options)
+        solver.state === state || (solver.state = state)
+    else
+        solver = _landau_solver(T, length(x_vec), active_method)
+        xsol, status, _ = GeometricSolvers.solve!!(
+            solver.state, solver.prob, x_vec, solver.method, solve_params, options)
+    end
 
-        if residual ≤ abstol
-            # accept the update of the converged vector field, so that the state and the
-            # stored derivative belong together
-            dist.particles.v .= v_prev .+ Δt .* v̇_midpoint
-
-            # update rhs storage, through views: `rhs_prev[:, :, 1]` on the right would be a
-            # copy
-            view(rhs_prev, :, :, 2) .= view(rhs_prev, :, :, 1)
-            view(rhs_prev, :, :, 1) .= v̇_midpoint
-
-            return (iterations = k + 1, residual = residual)
+    if status.code === GeometricSolvers.SUCCESS
+        # Ensure `cache.v̇` holds the vector field at `xsol` (already true on `SUCCESS`), then
+        # accept the fixed-point update `v_prev + Δt f_k` so state and stored derivative match.
+        if xsol != cache.last_x
+            _landau_residual!(similar(xsol), xsol, solve_params)
         end
-
-        v_guess .= v_prev .+ Δt .* v̇_midpoint
+        dist.particles.v .= v_prev .+ T(Δt) .* cache.v̇
+        view(rhs_prev, :, :, 2) .= view(rhs_prev, :, :, 1)
+        view(rhs_prev, :, :, 1) .= cache.v̇
+        return (iterations = evals[], residual = last_res[])
     end
 
-    error("the Landau Picard iteration did not converge in $max_iters vector-field ",
-        "evaluations: the last residual is $residual, above abstol = $abstol")
+    error("the Landau Picard iteration did not converge in $(evals[]) vector-field ",
+        "evaluations ($(status.code)): the last residual is $(last_res[]), above abstol = $abstol")
 end

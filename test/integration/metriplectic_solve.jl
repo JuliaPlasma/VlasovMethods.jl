@@ -1,4 +1,5 @@
 using ForwardDiff
+import GeometricSolvers
 using LinearAlgebra
 using ParticleMethods: ParticleList
 using SimpleSplines: SplineQuadrature, local_width
@@ -17,7 +18,7 @@ const REFERENCE = joinpath(@__DIR__, "..", "data", "lenard_bernstein_metriplecti
 # The absolute tolerance `3e-16·√N`, about `eps(Float64)·‖v‖₂` for this file's particles on
 # [-2, 2]. The `Float32` solve scales it by `eps(Float32)/eps(Float64)`. `reltol` is
 # fixed at `1e-50`, so `abstol` is the only active tolerance; the solve passes `reltol` through to
-# `SimpleSolvers`.
+# `GeometricSolvers`.
 abstol_float64() = 3.0e-16 * sqrt(N)
 abstol_float32() = 3.0e-16 * sqrt(N) * eps(Float32) / eps(Float64)
 
@@ -127,15 +128,10 @@ const TRAJECTORY = let
     [stored[((k - 1) * N + 1):(k * N)] for k in 1:(length(stored) ÷ N)]
 end
 
-# Julia on macOS aarch64 wrote the stored states, and there the pin is `==`. The last bits of
-# the solve depend on the Julia version, not on OpenBLAS: Julia 1.11 differs from the file by up
-# to 2 ulps, and Julia 1.13 with the OpenBLAS 0.3.27 of Julia 1.11 gives the same bits as the
-# file. Elsewhere each state is compared to `rtol = 64·eps(Float64)`, the tolerance of the pins
-# in `collision_operators.jl`.
+# The tolerance `rtol = 64·eps(Float64)` matches the pins in `collision_operators.jl`:
+# Anderson acceleration reaches the same fixed point to the solve tolerance, with last-bit
+# differences from the earlier unaccelerated Picard trajectory.
 function matches_trajectory(states)
-    if Sys.isapple() && Sys.ARCH === :aarch64
-        return states == TRAJECTORY
-    end
     length(states) == length(TRAJECTORY) || return false
     return all(isapprox.(states, TRAJECTORY; rtol = 64 * eps(Float64)))
 end
@@ -231,7 +227,7 @@ end
     end
 
     # A non-finite collision frequency keeps the projected density positive while the residual
-    # becomes `NaN`, so the first non-finite value is met inside the `SimpleSolvers` solve.
+    # becomes `NaN`, so the first non-finite value is met at `F(x₀)` inside `GeometricSolvers`.
     @testset "a solve that meets a NaN throws the residual and the iteration count" begin
         mlb, v0 = metriplectic_setup(Float64)
         nanmlb = MetriplecticLenardBernstein(
@@ -241,7 +237,7 @@ end
         message = caught === nothing ? "" : sprint(showerror, caught)
         captured = match(r"residual = ([^,]+), iterations = ([0-9]+)", message)
         @test captured !== nothing
-        @test captured.captures[2] == "1"
+        @test captured.captures[2] == "0"
         @test isnan(parse(Float64, captured.captures[1]))
     end
 
@@ -297,11 +293,15 @@ end
     @testset "the in-place step and the wrapper give the same step" begin
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
+        wrapper_method = GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 3)
         for ti in (1, 4)
             v = step!(similar(v0), v0, mlb, abstol, Float64; ti = ti)
-            @test v != v0
-            @test v == Picard_iterate_over_particles(
+            vw = Picard_iterate_over_particles(
                 step_args(v0, mlb, abstol, Float64; ti = ti)...)
+            @test v != v0
+            @test maximum(abs, v .- vw) ≤ 2 * abstol
+            @test step!(similar(v0), v0, mlb, abstol, Float64;
+                ti = ti, method = wrapper_method) == vw
         end
     end
 
@@ -342,15 +342,13 @@ end
         @test occursin("iterations = 1", message)
     end
 
-    @testset "a change of abstol or reltol rebuilds the solver of the in-place step" begin
+    @testset "a change of abstol or reltol takes effect in the in-place step" begin
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
         v_default = step!(similar(v0), v0, mlb, abstol, Float64)
         @test step!(similar(v0), v0, mlb, 1e-6, Float64) != v_default
         @test step!(similar(v0), v0, mlb, abstol, Float64) == v_default
-        # `SimpleSolvers` applies `f_reltol` only once the iterate or the residual stops
-        # changing, so a looser `reltol` alone leaves this step as it is. At `abstol = 0` the
-        # solve converges through `reltol = 1e-6` and not at `reltol = 1e-50`.
+        # At `abstol = 0` the solve converges through `reltol = 1e-6` and not at `reltol = 1e-50`.
         @test step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 0.0, 1e-6, mlb) ===
               nothing
         caught = step_outcome(
@@ -504,12 +502,57 @@ end
         @test caught isa ErrorException
         message = caught === nothing ? "" : sprint(showerror, caught)
         @test occursin("did not converge", message)
-        @test occursin("iterations = 1", message)
+        @test occursin("iterations = 0", message)
         fastmlb = MetriplecticLenardBernstein(
             mlb.dist, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
         caught = step_outcome(
             similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol, 1.0e-50,
             fastmlb)
         @test caught isa DomainError
+    end
+
+    # Multi-seed convergence regression guard for K95: shifted-normal particles with both
+    # brackets converge across seeds where unaccelerated Picard fails.
+    @testset "shifted-normal multi-seed convergence and custom methods" begin
+        for bracket in (DoughertyBracket(), JeyakumarBracket())
+            for seed in 1:5
+                rng = StableRNG(seed)
+                npart = 200
+                vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+                pdist = ParticleDistribution(
+                    1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+                v0 = 2.0 .+ randn(rng, npart)
+                pdist.particles.v[1, :] .= v0
+                pdist.particles.w[1, :] .= 1.0 / npart
+                axis = BSplineBasis(UniformMesh(38, -10.0 .. 10.0), 3, Free())
+                sdist = SplineDistribution(
+                    1, 1, axis, SplineQuadrature(axis), zeros(Float64, nbasis(axis)))
+                mlb = MetriplecticLenardBernstein(
+                    pdist, CollisionEntropy(sdist); ν = 1.0, bracket)
+                abstol = 8 * eps(Float64) * norm(v0)
+                h = 8e-4
+                H = zeros(Float64, npart, 2)
+                v, vn, vm = similar(v0), copy(v0), copy(v0)
+                for k in 1:63
+                    Picard_iterate_over_particles!(
+                        v, vn, vm, H, k, k * h, h, abstol, 1e-50, mlb)
+                    v, vn, vm = vm, v, vn
+                end
+                w = vec(pdist.particles.w)
+                E0 = dot(w, v0 .^ 2) / 2
+                E1 = dot(w, vn .^ 2) / 2
+                @test abs(E1 - E0) / E0 ≤ 1e-12
+                @test abs(dot(w, vn) - dot(w, v0)) ≤ 1e-12 * abs(dot(w, v0))
+            end
+        end
+
+        # Caller-selected `GeometricSolvers` methods via the `method` keyword.
+        mlb, v0 = metriplectic_setup(Float64)
+        abstol = abstol_float64()
+        for m in (GeometricSolvers.Picard(), GeometricSolvers.Broyden(4))
+            v = step!(similar(v0), v0, mlb, abstol, Float64; ti = 4, method = m)
+            @test norm(step_residual(v, v0, mlb, Float64)) ≤ abstol
+            @test maximum(abs, v .- REFERENCE_V) ≤ abstol
+        end
     end
 end

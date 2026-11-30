@@ -173,9 +173,49 @@ function discrete_gradient!(∇̄S, v0::AbstractMatrix{T}, v1::AbstractMatrix{T}
     return ∇̄S
 end
 
+function _dg_no_jacobian!(j, x, p)
+    throw(ArgumentError("the fixed-point solve of the discrete gradient step evaluates no Jacobian"))
+end
+
+# The residual `F(x) = x - (vn + h * ν * G((vn + x)/2) * ∇̄S(vn, x))` of one discrete-gradient
+# step on the flattened `2N` velocity vector `x`. Saves `x` in `p.last_x` so the step can verify
+# whether `p.f` already holds the vector field at the accepted iterate.
+function _dg_residual!(y, x, p)
+    N = size(p.vn, 2)
+    vk = reshape(x, 2, N)
+    discrete_gradient!(p.∇̄S, p.vn, vk, p.model, p.gradient)
+    p.m .= (p.vn .+ vk) ./ 2
+    apply_G!(p.f, p.m, p.∇̄S, p.model)
+    p.f .*= p.ν
+    T = eltype(y)
+    vn_v = vec(p.vn)
+    f_v = vec(p.f)
+    res = zero(T)
+    @inbounds for i in eachindex(y, x, vn_v, f_v)
+        r = x[i] - (vn_v[i] + p.h * f_v[i])
+        y[i] = r
+        a = abs(r)
+        if isnan(a) || a > res
+            res = a
+        end
+    end
+    p.evals[] += 1
+    p.last_res[] = res
+    copyto!(p.last_x, x)
+    return y
+end
+
+function _dg_problem(method)
+    if _needs_jacobian(method)
+        return GeometricSolvers.NonlinearProblem(_dg_residual!)
+    else
+        return GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
+    end
+end
+
 @doc raw"""
     discrete_gradient_step!(model::PairwiseLandau, Δt; abstol, max_iters = 100,
-        gradient = GonzalezGradient())
+        gradient = GonzalezGradient(), method = _LANDAU_DEFAULT_METHOD)
 
 Take one step of the discrete gradient scheme `eq:disc_grad_update_rule` of the Landau
 manuscript,
@@ -189,14 +229,17 @@ with ``\mathbb{G}`` at the midpoint (`eq:midpoint_G`) and the discrete gradient 
 the velocities ``v^n`` of `model.landau.dist.particles.v`; write the accepted velocities into the
 particles and return `(iterations = …, residual = …)`.
 
-From ``v_0 = v^n``, iteration ``k = 0, 1, …`` evaluates
-``f_k = \nu \, \mathbb{G}(m_k) \, \bar{\nabla} S_h(v^n, v_k)`` with ``m_k = (v^n + v_k)/2``, and
-the residual ``r_k = v_k - v^n - \Delta t \, f_k``. The first iterate with
-``\|r_k\|_\infty \le`` `abstol` is accepted: the particles take ``v^n + \Delta t \, f_k``, and
-the step returns `iterations = k + 1`, the number of evaluations of ``f``, and
-`residual` ``= \|r_k\|_\infty``. Otherwise ``v_{k+1} = v^n + \Delta t \, f_k``. The first
-evaluation, at ``v_0 = v^n``, takes ``\bar{\nabla} S_h(v^n, v^n) = \nabla S_h(v^n)``, the
-explicit Euler step.
+From ``v_0 = v^n``, the `GeometricSolvers` nonlinear solver drives the residual
+``r(v) = v - (v^n + \Delta t \, f(v))`` with
+``f(v) = \nu \, \mathbb{G}((v^n + v)/2) \, \bar{\nabla} S_h(v^n, v)`` below
+``\|r\|_\infty \le`` `abstol` under `GeometricSolvers.MaxNorm()`. On convergence the particles
+take the fixed-point update ``v^n + \Delta t \, f(v_k)`` at the accepted iterate ``v_k``, and the
+step returns `iterations`, the number of evaluations of ``f``, and `residual` ``= \|r_k\|_\infty``.
+The first evaluation, at ``v_0 = v^n``, takes ``\bar{\nabla} S_h(v^n, v^n) = \nabla S_h(v^n)``,
+the explicit Euler step.
+
+`method` is any `GeometricSolvers` nonlinear method. The default is
+`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
 # Structure
 
@@ -257,12 +300,13 @@ the particles are not written.
 One evaluation of ``f`` is one [`apply_G!`](@ref) of ``O(N^2)`` and the gradient it multiplies:
 one ``\nabla S_h`` and, from the second evaluation, two ``S_h`` for the
 [`GonzalezGradient`](@ref); one ``\nabla S_h`` and, from the second evaluation, `nq` ``\nabla S_h``
-and no ``S_h`` for the [`AVFGradient`](@ref). A step allocates four `2 × N` arrays and takes one
-projection of the accepted state, for either rule, and each ``S_h`` of [`CollisionEntropy`](@ref)
-allocates: 92 kB on 8 × 8 quadratic cells.
+and no ``S_h`` for the [`AVFGradient`](@ref). A step allocates its work arrays and solver state
+and takes one projection of the accepted state, for either rule, and each ``S_h`` of
+[`CollisionEntropy`](@ref) allocates: 92 kB on 8 × 8 quadratic cells.
 """
 function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
-        max_iters::Integer = 100, gradient::DiscreteGradient = GonzalezGradient())
+        max_iters::Integer = 100, gradient::DiscreteGradient = GonzalezGradient(),
+        method = _LANDAU_DEFAULT_METHOD)
     vn = model.landau.dist.particles.v
     T = eltype(vn)
     landau = model.landau
@@ -277,36 +321,51 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
 
     ν = T(model.landau.ν)
 
-    vk = copy(vn)
-    m = similar(vk)
-    ∇̄S = similar(vk)
-    f = similar(vk)
+    m = similar(vn)
+    ∇̄S = similar(vn)
+    f = similar(vn)
 
-    residual = zero(T)
-    for k in 0:(max_iters - 1)
-        discrete_gradient!(∇̄S, vn, vk, model, gradient)
-        m .= (vn .+ vk) ./ 2
-        apply_G!(f, m, ∇̄S, model)
-        f .*= ν
-
-        residual = zero(T)
-        for i in eachindex(vk, vn, f)
-            residual = max(residual, abs(vk[i] - (vn[i] + h * f[i])))
-        end
-
-        if residual ≤ abstol
-            # The accepted state is projected before the particles take it: the `AVFGradient`'s
-            # nodes lie strictly inside the segment, and the state they accept can lie outside
-            # the domain where none of them does.
-            m .= vn .+ h .* f
-            _projection!(cache.rhs, cache.vals, cache.mwork, m, landau.dist, cache.sdist)
-            vn .= m
-            return (iterations = k + 1, residual = residual)
-        end
-
-        vk .= vn .+ h .* f
+    # An empty particle list has no spline projection: raise the model's `DomainError` before
+    # building a length-0 solver.
+    if isempty(vn)
+        discrete_gradient!(∇̄S, vn, vn, model, gradient)
     end
 
-    error("the discrete gradient iteration did not converge in $max_iters evaluations: ",
-        "the last residual is $residual, above abstol = $abstol")
+    active_method, max_steps = _budget_method(method, Int(max_iters))
+    options = _landau_options(T, abstol, max_steps)
+    evals = Ref(0)
+    last_res = Ref(zero(T))
+    solve_params = (
+        vn = vn,
+        m = m,
+        ∇̄S = ∇̄S,
+        f = f,
+        model = model,
+        gradient = gradient,
+        h = h,
+        ν = ν,
+        evals = evals,
+        last_res = last_res,
+        last_x = cache.last_x)
+
+    x0 = copy(vec(vn))
+    prob = _dg_problem(active_method)
+    xsol, status = GeometricSolvers.solve(
+        prob, x0, active_method, solve_params; options = options)
+
+    if status.code === GeometricSolvers.SUCCESS
+        if xsol != cache.last_x
+            _dg_residual!(similar(xsol), xsol, solve_params)
+        end
+        # The accepted state is projected before the particles take it: the `AVFGradient`'s
+        # nodes lie strictly inside the segment, and the state they accept can lie outside
+        # the domain where none of them does.
+        m .= vn .+ h .* f
+        _projection!(cache.rhs, cache.vals, cache.mwork, m, landau.dist, cache.sdist)
+        vn .= m
+        return (iterations = evals[], residual = last_res[])
+    end
+
+    error("the discrete gradient iteration did not converge in $(evals[]) evaluations ",
+        "($(status.code)): the last residual is $(last_res[]), above abstol = $abstol")
 end
