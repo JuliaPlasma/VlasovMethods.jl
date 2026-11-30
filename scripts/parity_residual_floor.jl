@@ -40,7 +40,7 @@ function floor_ratios(T, s, τ)
         parse(T, match(r"‖F‖ = (\S+) after", e.msg)[1])
     end
     g = F0 .+ fp
-    P = τ * norm(_parity_bracket(m.arakawa, fm, _parity_field(m, g) .+ kinetic))
+    P = τ * norm(_parity_bracket(m.work, fm, _parity_field(m, g) .+ kinetic))
     return floor ./ (eps(T) .* (norm(g), norm(fm), P))
 end
 

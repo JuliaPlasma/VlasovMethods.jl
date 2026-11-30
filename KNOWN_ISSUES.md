@@ -857,7 +857,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/gridbased/parity.jl:163`
 - **evidence:** `_parity_checks` tests the evenness of `f0` against `10 eps(T) maximum(abs, f0)`,
   for `ParitySplitting` and `LowRankParityDistribution`. The mutant `maximum(abs, f0)` →
-  `maximum(f0)` passes all 286 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
+  `maximum(f0)` passes all 302 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
   catches it with 2 errors, through its construction with `background = -M`. On 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)`, the background
   `-e^{-v²/2}/√(2π)` constructs and is stored as given, in Float32 and Float64; the mutant's
@@ -975,8 +975,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/gridbased/parity.jl:179`
 - **evidence:** `_parity_checks` puts the subject phrase of each constructor into its own three
   messages, but `_parity_background`, which it calls, takes no subject. Its `DimensionMismatch`
-  for a background of another length (`:176`) and its `ArgumentError` for a matrix background
-  (`:183`) and for a background of another type (`:190`) name "the parity splitting" for both
+  for a background of another length (`:179`) and its `ArgumentError` for a matrix background
+  (`:186`) and for a background of another type (`:193`) name "the parity splitting" for both
   constructors. On 16 × 32 nodes,
   `LowRankParityDistribution(dist, (4, 3); background = M[1:(nv - 1)])` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`;
