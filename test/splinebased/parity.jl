@@ -228,11 +228,11 @@ end
     @test ParitySplitting(model, (0, 1), 0.1; background = Float64.(f0_mat)).background isa
           Matrix{T}
 
-    # refused: stage2_solver (catches MU3)
+    # refused: stage2_solver
     @test_throws r"^ArgumentError: stage2_solver of ParitySplitting must be :fixedpoint or :gmres; got " ParitySplitting(
         model, (0, 1), 0.1; stage2_solver = :picard)
 
-    # refused: non-clamped, nonuniform, or asymmetric velocity basis (catches MU1)
+    # refused: non-clamped, nonuniform, or asymmetric velocity basis
     xb, vb = parity_bases(T, 16, 29, 7.5)
     vb_rec = RecombinedBSplineBasis(vb, Free(), Free())
     m_rec = VlasovPoisson(TensorSplineDistribution(xb, vb_rec, state_FA(T)), Potential(xb))
@@ -277,7 +277,7 @@ end
             model, (0, 1), 0.1; background = fill(1e39, nx, nv))
     end
 
-    # refused: non-even vector or matrix background (100 eps off mirror; catches MU2)
+    # refused: non-even vector or matrix background (100 eps off mirror)
     bv_odd = copy(f0_vec)
     bv_odd[jmax] *= one(T) + 100 * eps(T)
     @test_throws r"^ArgumentError: .*not even in v" ParitySplitting(
@@ -349,7 +349,7 @@ end
             axes(z_u, 2))
         @test du ≤ ebound
 
-        # ShiftedKineticEnergy, 400 steps of τ = 0.025 (catches MU4)
+        # ShiftedKineticEnergy, 400 steps of τ = 0.025
         m_s = spline_parity_model(T; ncv, energy_gauge = ShiftedKineticEnergy())
         H̃0 = _spline_energy(m_s, A0)
         z_s, t_s, _ = run_file(ParitySplitting(m_s, (zero(T), T(10.0)), T(0.025)))
@@ -398,7 +398,7 @@ end
     @test norm(z1[:, end] .- z1[:, 1]) > 1000 * eps(T) * norm(z1[:, 1])
     @test norm(z1 .- z2) ≤ 64 * eps(T) * norm(z1)
 
-    # R_v-reversibility and ±τ-reversibility, beside a Lie control (catches MU5, MU6)
+    # R_v-reversibility and ±τ-reversibility, beside a Lie control
     m_rev = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
     meth_rev = ParitySplitting(m_rev, (zero(T), T(0.025)), T(0.025))
     F0 = repeat(permutedims(meth_rev.background), nx, 1)
@@ -446,7 +446,7 @@ end
 @testset "Stage 2 JVP, fixedpoint vs gmres, refusal and convergence, $T" for T in (
     Float64, Float32)
 
-    # affine JVP exactness on A (seed 13; catches MU7)
+    # affine JVP exactness on A (seed 13)
     mA = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
     τ = T(0.025)
     methA = ParitySplitting(mA, (zero(T), τ), τ; stage2_solver = :gmres)
@@ -477,7 +477,7 @@ end
     @test inc_gm > 1000 * eps(T) * norm(A3_0)
     @test norm(z_fp[:, end] .- z_gm[:, end]) / inc_gm ≤ (T === Float64 ? 1e-10 : 1e-2)
 
-    # A3 with ped_odd at τ = 0.2: :fixedpoint refuses (catches MU8), :gmres converges (catches MU7, MU9)
+    # A3 with ped_odd at τ = 0.2: :fixedpoint refuses, :gmres converges
     m_ped_fp = spline_parity_model(
         T; V = 3.0, f = state_ped_odd(T), energy_gauge = ShiftedKineticEnergy())
     A_ped0 = copy(m_ped_fp.distribution.coefficients)
@@ -564,7 +564,7 @@ end
     # truncation errors (~1.4e-5 and ~1.1e-5).
     T = Float64
 
-    # Temporal order 2 against 200 RK4 steps of 1e-3 of shifted _spline_1d1v_rhs! (catches MU5, MU6)
+    # Temporal order 2 against 200 RK4 steps of 1e-3 of shifted _spline_1d1v_rhs!
     m_ref = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
     A0 = copy(m_ref.distribution.coefficients)
     A_ref = rk4_spline(m_ref, A0, 200, 1e-3)
@@ -611,7 +611,7 @@ end
     @test maximum(abs, z1[:, 1] .- vec(A0)) ≤ 4 * eps(T) * maximum(abs, A0)
     @test maximum(abs, z1[:, end] .- vec(A0)) > 1000 * eps(T) * maximum(abs, z1)
 
-    # repeatability from the same method instance (catches MU10)
+    # repeatability from the same method instance
     z2, t2, dist2 = run_file(method)
     @test dist2 === model.distribution
     @test t2 == t1
