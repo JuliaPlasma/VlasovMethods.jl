@@ -113,7 +113,7 @@ function _parity_basis(space::SplineFactorSpace, Vfix::AbstractMatrix{T},
     U = _upper_cholesky(E' * (space.Mv * E))
     Q = UpperTriangular(U) \ Matrix(qr(U * B).Q)[:, 1:n]
     Q[:, 1:m] .= Vfix[1:nh, :]
-    return _mirror!(E * Q, parity)
+    return E * Q
 end
 
 # the Mv-orthonormal fixed modes, from the L² projections of {1, v²} for the even part and of v

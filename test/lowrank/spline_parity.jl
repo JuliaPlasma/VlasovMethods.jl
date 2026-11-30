@@ -1,5 +1,6 @@
 using LinearAlgebra: I, norm, svd, svdvals
 using PoissonSolvers: FFTWBasis, Potential
+using Profile: Profile
 using Random: Xoshiro, randn
 using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, (..),
                      basis_values, quadrature_nodes, quadrature_weights
@@ -301,6 +302,15 @@ end
                 minrank = 2, rank = 12)[2],
             1)
         @test r(one(T)) == r(T(1e-6)) == 3
+        # a tol between the two thresholds of the tail at the kept rank 1 of K⊥, relative to
+        # ‖K‖ and to ‖Ux K‖, gives the rank of the ‖Ux K‖ rule and not that of the ‖K‖ rule
+        least(ν, tol) = 2 + findfirst(j -> norm(σ[(j + 1):end]) ≤ tol * ν, 0:length(σ)) - 1
+        νUx, νK = norm(Ux * K), norm(K)
+        tol = T(norm(σ[2:end]) / sqrt(νUx * νK))
+        @test least(νUx, tol) != least(νK, tol)
+        X, S, V′ = VM._truncate_keeping_moments(P.space, K, V, 2; tol = tol, minrank = 2,
+            rank = 12)
+        @test size(S, 1) == least(νUx, tol)
     end
 end
 
@@ -492,6 +502,9 @@ end
         # a slow one refuses after 10 iterates
         e = thrown(() -> counted(linear(0.95)))
         @test e isa ErrorException && occursin(message, e.msg)
+        # the message names the substep that its caller gives
+        e = thrown(() -> VM._midpoint(linear(0.95), y₀, τ, "S"))
+        @test e isa ErrorException && startswith(e.msg, "the S-substep midpoint ")
 
         # an increment far below y₀, whose iterates stall at the round-off of the sum y₀ + τ R:
         # the term 4 eps(T) ‖y₀‖ of the tolerance accepts them, where the term relative to the
@@ -542,17 +555,43 @@ function step_bytes(Y::LT, method::MT, w::WT) where {LT, MT, WT}
     return @allocated lowrank_step!(Z, method, w, 0, 1e-3)
 end
 
-@testset "the bytes of a step grow with nx + nv" begin
-    # an nx × nv array grows by 4 from 64 × 128 to 128 × 256 splines; `--check-bounds=yes`
-    # changes the compiled code that the measurement sees, so a run with it skips the measurement
+# every allocation of one step, recorded through a function barrier after a warm step
+function step_allocations(Y::LT, method::MT, w::WT) where {LT, MT, WT}
+    lowrank_step!(copy_state(Y), method, w, 0, 1e-3)
+    Z = copy_state(Y)
+    Profile.Allocs.clear()
+    Profile.Allocs.@profile sample_rate=1 lowrank_step!(Z, method, w, 0, 1e-3)
+    allocs = Profile.Allocs.fetch().allocs
+    Profile.Allocs.clear()
+    return allocs
+end
+
+# a space of the fixture's form with nxc × nvc cells and its workspace, without the dense oracle
+function bare_problem(T, nxc, nvc)
+    xb = PeriodicBSplineBasis(UniformMesh(nxc, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(nvc, T(-7.5) .. T(7.5)), 3, Free())
+    space = SplineFactorSpace(xb, vb)
+    nx, nv = size(space)
+    return (; T, xb, vb, space, nx, nv, w = SplineLowRankFields1D1V(space))
+end
+
+@testset "the bytes of a step grow with nx + nv, and no allocation holds nx nv / 2 elements" begin
+    # On 256 × 256 and 512 × 512 splines, one nx × nv array is 1 % to 3 % of the bytes of a step,
+    # so the ratio of the bytes cannot see it. The largest allocation of a step, from the
+    # v-integrals and the K field, holds about 170 n elements for n = nx = nv, so the limit of
+    # nx nv / 2 elements per allocation sees one such array on the square space of 512 × 512
+    # splines. `--check-bounds=yes` changes the compiled code that the measurement sees, so a run
+    # with it skips the measurement.
     if Base.JLOptions().check_bounds != 1
+        method = LowRankParitySplitting((4, 4))
         for T in PRECISIONS
-            bytes = map(((64, 125), (128, 253))) do (nxc, nvc)
-                P = problem(T, nxc, nvc)
-                Y = LowRankParityDistribution(distribution(P, landau(P)), (4, 4))
-                step_bytes(Y, LowRankParitySplitting((4, 4)), P.w)
-            end
+            P = map(c -> bare_problem(T, c...), ((256, 253), (512, 509)))
+            Y = map(p -> LowRankParityDistribution(distribution(p, landau(p)), (4, 4)), P)
+            bytes = map((p, y) -> step_bytes(y, method, p.w), P, Y)
             @test bytes[2] / bytes[1] ≤ 3
+            allocs = step_allocations(Y[2], method, P[2].w)
+            @test !isempty(allocs)
+            @test maximum(a -> a.size ÷ sizeof(T), allocs; init = 0) < P[2].nx * P[2].nv ÷ 2
         end
     end
 end

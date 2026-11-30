@@ -344,9 +344,9 @@ for bit. [`LowRankParitySplitting`](@ref) steps it with the workspace
 ``L^2`` inner products of the space in place of the weights of the grid and the factored fields
 of the spline Galerkin model in place of the bracket of the grid.
 
-Two properties of the grid do not carry over. The midpoint of each ``f^+`` substep iterates
-until its residual is round-off, and does not stop after two iterations: on the clamped basis the
-density rate depends on the potential through the values of ``f^-`` at ``\pm V``. And the mass
+Two properties of the grid do not carry over. The midpoint of each ``f^+`` substep takes more
+than two iterations where ``f^-`` is not small at ``\pm V``: on the clamped basis the density rate
+depends on the potential through the values of ``f^-`` there. And the mass
 is not kept: where ``f`` does not vanish at ``\pm V``, the averaged bracket of the spline model
 moves it by the boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at
 ``\pm V``. The
