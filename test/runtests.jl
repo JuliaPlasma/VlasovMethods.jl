@@ -32,6 +32,7 @@ const TESTS = [
         "Parity Splitting" => "gridbased/parity.jl",
         "Low-Rank Parity Splitting" => "lowrank/parity.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
+        "Spline Parity Splitting" => "splinebased/parity.jl",
         "Snapshots" => "particles/snapshots.jl",
         "Electric Field" => "electric_field.jl",
         "Reduced Electric Field" => "particles/electric_field.jl",
@@ -63,6 +64,7 @@ const TESTS = [
         "Landau Buffers" => "models/landau.jl",
         "Pairwise Landau" => "models/landau_pairwise.jl",
         "Discrete Gradient" => "methods/discrete_gradient.jl",
+        "Collision Solver Budget" => "methods/method.jl",
         "Reference Cases" => "examples/reference_cases.jl",
         "Collisions" => "gridbased/collisions.jl"
     ],

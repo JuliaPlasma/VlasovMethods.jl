@@ -218,26 +218,13 @@ julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case uniform 
 julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case uniform --bracket jeyakumar
 ```
 
-At these parameters and the default seed 1, the shifted normal with the Dougherty form reaches
-`t = 1` and exits 0. Each of the other five runs stops where the Picard solve of a step does not
-converge, writes its HDF5 file with `stopped_at`, writes no figure and exits non-zero; K95 of
-`KNOWN_ISSUES.md` records the stops. Which runs stop depends on the sample: over the seeds 1 to
-20, the shifted normal stops at 11 seeds with the Dougherty form and at 13 with the Jeyakumar
-form.
+At these parameters and the default seed 1, all six runs reach their final time and exit 0
+(1250 steps for the shifted normal, 6250 for the double Maxwellian, and 10000 for the uniform
+case). Over the seeds 1 to 20, the shifted normal completes at all 20 seeds with both brackets.
 
-| case | bracket | stops at | steps reached | measured |
-|:--|:--|--:|--:|--:|
-| shifted normal | Dougherty | completes | 1250 of 1250 | 66 s |
-| shifted normal | Jeyakumar | `t = 0.0016` | 1 of 1250 | 23 s |
-| double Maxwellian | Dougherty | `t = 0.1248` | 155 of 6250 | 21 s |
-| double Maxwellian | Jeyakumar | `t = 0.2968` | 370 of 6250 | 21 s |
-| uniform | Dougherty | `t = 0.0399` | 398 of 10000 | 21 s |
-| uniform | Jeyakumar | `t = 0.8046` | 8045 of 10000 | 22 s |
-
-`--quick` takes 200 particles and `t = 0.05` for the shifted normal, `t = 0.05` for the double
-Maxwellian, which keeps its 1000 particles because with 200 the solve of the Jeyakumar form does
-not converge in the step to `t = 0.016`, and `h = 1e-3` and `t = 0.05` for the uniform case, as
-the quick relaxation of the uniform distribution takes. Each of the six quick runs exits 0.
+`--quick` takes 200 particles and `t = 0.05` for the shifted normal, 1000 particles and
+`t = 0.05` for the double Maxwellian, and `h = 1e-3` and `t = 0.05` for the uniform case, as the
+quick relaxation of the uniform distribution takes. Each of the six quick runs exits 0.
 
 ### The rate check
 
@@ -264,23 +251,20 @@ other bracket, by less. Only the shifted normal takes `--tolerance`. With the pa
 
 | bracket | fitted `λ` | closed form | relative difference | control | control's relative difference |
 |:--|--:|--:|--:|--:|--:|
-| Dougherty | 1.986000 | `2ν` = 2.000000 | `7.0e-3` | `ν n₀` = 1.000000 | `9.9e-1` |
-| Jeyakumar | 0.991418 | `ν n₀` = 1.000000 | `8.6e-3` | `2ν` = 2.000000 | `5.0e-1` |
+| Dougherty | 1.986001 | `2ν` = 2.000000 | `7.0e-3` | `ν n₀` = 1.000000 | `9.9e-1` |
+| Jeyakumar | 0.991417 | `ν n₀` = 1.000000 | `8.6e-3` | `2ν` = 2.000000 | `5.0e-1` |
 
-Each step of the check solves the implicit midpoint rule by a fixed-point iteration damped by
-`1/2`. Where a particle in a sparse tail sits where `f_s` is small, the step is stiff and the
-iteration stalls; after 1000 iterations the step takes the last iterate, and the driver prints
-how many steps did so: 2 of the 1250 for the Dougherty form and 4 for the Jeyakumar form, at a
-largest residual of `2.4e-3` and `1.5e-3`. The quick run, 200 particles to `t = 0.05`, fits
-`1.949225` against `2` and `0.963661` against `1`, within `2.5 %` and `3.6 %`, with controls
-`95 %` and `52 %` away, and no step at the cap. With `--quick --npart 2000` the fits are
+Each step of the check solves the implicit midpoint rule with the `GeometricSolvers` Anderson
+fallback used by [`Picard_iterate_over_particles!`](@ref), and prints how many steps do not
+return `SUCCESS`: 0 of the 1250 for both brackets. The quick run, 200 particles to `t = 0.05`,
+fits `1.949225` against `2` and `0.963661` against `1`, within `2.5 %` and `3.6 %`, with controls
+`95 %` and `52 %` away, and every step returns `SUCCESS`. With `--quick --npart 2000` the fits are
 `1.984965` and `0.990136`, with controls `98.5 %` and `50.5 %` away.
 
 The quick checks depend on the sample. Over the seeds 1 to 20, the quick fits differ from their
 closed forms by up to `1.1e-1` and `1.5e-1`, and 6 seeds miss 5 % with one bracket or both (K107
 of `KNOWN_ISSUES.md`); with 1000 particles to `t = 1`, every seed meets 5 %. The quick runs of
-both brackets reach `t = 0.05` at 9 of the 20 seeds, the default seed 1 among them, and
-`scripts/gate.jl` requires that they do (K106).
+both brackets reach `t = 0.05` at all 20 seeds.
 
 The check runs on the shifted normal only, the default case, because the closed form is not met
 at the stated tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the

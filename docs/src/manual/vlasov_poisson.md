@@ -305,9 +305,26 @@ is quadratic in ``A`` with the gradient ``\mathbb{M}_x \hat{h} \, \mathbb{M}_v``
 ``\bar{T}(1, h, f) = \frac{1}{3} \int \phi'(x) \, (f(x, V) - f(x, -V)) \, dx`` is a flux through the
 ends of the velocity domain, which vanishes while ``f`` vanishes there.
 
+On a symmetric velocity domain ``[-V, V]``, the unshifted Hamiltonian ``h = \phi + v^2 / 2`` leaves
+an ``O(V^2 / (h_x h_v))`` boundary-streaming contribution in ``\bar{T}`` at ``v = \pm V``. Passing
+`energy_gauge = ShiftedKineticEnergy()` to [`VlasovPoisson`](@ref)`(dist, potential; energy_gauge)`
+replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, whose
+kinetic-energy term vanishes at ``v = \pm V`` and removes that wall stiffness while keeping total
+antisymmetry, ``L^2`` conservation, the same boundary mass flux, and the shifted quadratic energy
+
+```math
+\tilde{H} = H - \frac{V^2}{2} M = \int\!\!\int \frac{v^2 - V^2}{2} f \, dx \, dv +
+\frac{1}{2} \int (\phi')^2 \, dx .
+```
+
+The default is [`UnshiftedKineticEnergy`](@ref); [`ShiftedKineticEnergy`](@ref) requires exact
+endpoint symmetry `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any uniform
+or nonuniform symmetric velocity mesh and throws an `ArgumentError` otherwise.
+
 [`GalerkinMidpoint`](@ref)`(model, tspan, tstep)` steps the model by the implicit midpoint rule,
-which keeps the quadratic energy to the tolerance of its Newton–GMRES solve, and
-[`run!`](@ref) writes the coefficient matrix of every state as a column of the dataset `z`:
+which keeps the model's quadratic energy (``H`` or ``\tilde{H}``) to the tolerance of its
+Newton–GMRES solve, and [`run!`](@ref) writes the coefficient matrix of every state as a column of
+the dataset `z`:
 
 ```julia
 using PoissonSolvers: Potential
@@ -319,6 +336,43 @@ landau(x, v) = (1 + 0.2 * cos(x / 2)) * exp(-v^2 / 2) / sqrt(2π)
 dist = TensorSplineDistribution(xbasis, vbasis, landau)
 model = VlasovPoisson(dist, Potential(xbasis))
 run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
+```
+
+### Spline parity splitting
+
+On a clamped `Free()` velocity `BSplineBasis` over a uniform symmetric interval ``[-V, V]``,
+velocity reflection ``(R_v A)_{ij} = A_{i, n_v + 1 - j}`` grades the cyclically averaged spline
+bracket ``\bar{T}`` under either [`UnshiftedKineticEnergy`](@ref) or
+[`ShiftedKineticEnergy`](@ref). [`ParitySplitting`](@ref)`(model, tspan, tstep; background,
+stage2_solver, tol, max_iterations)` splits the coefficient matrix as ``A = F_0 + f^+ + f^-`` via
+[`parity_split`](@ref) and takes the second-order, time-reversible Strang step of ``f^-`` (exact
+explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` frozen), conserving
+the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
+construction.
+
+The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
+coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
+``n_x \times n_v`` matrix, handled by the matrix overloads of [`parity_split`](@ref) and
+[`parity_merge`](@ref). Every stage uses the background only in the sum ``F_0 + f^+``, which is
+the even part of the coefficients for any ``F_0``, so the result does not depend on `background`
+beyond rounding. The keyword `stage2_solver` selects the Stage 2 linear solver: `:fixedpoint`
+(the default, iterated midpoint fixed-point iteration with `tol = 4096 * eps(T)`) or `:gmres`
+(GeometricSolvers' `Newton` with matrix-free `GMRES` and the exact affine Jacobian–vector
+product, `tol = 64 * eps(T)`), for stiff cases with nonzero boundary values ``f^-(\pm V)``. Both
+solvers throw an `ErrorException` on non-convergence while closing the HDF5 file and leaving
+`model.distribution.coefficients` unchanged.
+
+```julia
+using PoissonSolvers: Potential
+using VlasovMethods
+
+xbasis = PeriodicBSplineBasis(UniformMesh(16, 0.0 .. 4π), 3)
+vbasis = BSplineBasis(UniformMesh(29, -7.5 .. 7.5), 3, Free())
+f0(x, v) = (1 + 0.2 * cos(x / 2)) * exp(-v^2 / 2) / sqrt(2π)
+dist = TensorSplineDistribution(xbasis, vbasis, f0)
+model = VlasovPoisson(dist, Potential(xbasis); energy_gauge = ShiftedKineticEnergy())
+method = ParitySplitting(model, (0.0, 10.0), 0.025; stage2_solver = :fixedpoint)
+run!(method, tempname(; suffix = ".hdf5"))
 ```
 
 ## Reduced tensors

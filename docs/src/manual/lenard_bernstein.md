@@ -140,9 +140,10 @@ The gradient ``\partial S_h / \partial v_\alpha`` differentiates the ``L^2`` pro
 ``f_s'/f_s``. The entropy is defined where ``f_s`` is negative, so this operator needs no
 positive projection; a node where ``f_s`` is zero throws.
 
-[`Picard_iterate_over_particles!`](@ref) takes one implicit-midpoint step, solved by a Picard
-iteration of SimpleSolvers. The caller keeps the two previous states and a history of two vector
-fields, from which the step extrapolates its initial guess:
+[`Picard_iterate_over_particles!`](@ref) takes one implicit-midpoint step, solved by
+GeometricSolvers with an Anderson-accelerated fixed-point fallback by default. The caller keeps
+the two previous states and a history of two vector fields, from which the step extrapolates its
+initial guess:
 
 ```@example mplb
 using LinearAlgebra
@@ -188,7 +189,7 @@ end
 ```
 
 The step reads the particle weights from the model, and it does not write the particles: the
-caller keeps the velocities. A Picard solve that does not converge throws an error that names the
-residual. At the parameters of the manuscript, every run stops at a step whose solve does not
-converge; K95 of `KNOWN_ISSUES.md` and the section
-[Metriplectic particle methods for the Lenard–Bernstein operator](@ref) record where.
+caller keeps the velocities. A solve that does not converge throws an error that names the return
+code, the residual and the iteration count. The section
+[Metriplectic particle methods for the Lenard–Bernstein operator](@ref) runs the three tests of
+the manuscript for both brackets.
