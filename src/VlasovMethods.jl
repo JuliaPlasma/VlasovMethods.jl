@@ -235,6 +235,7 @@ export ParitySplitting, parity_split, parity_merge
 
 # The low-rank parity splitting calls `parity_split` and `_parity_checks` of the full-rank one.
 include("lowrank/parity.jl")
+include("lowrank/spline_parity.jl")
 
 export LowRankParityDistribution, LowRankParitySplitting
 

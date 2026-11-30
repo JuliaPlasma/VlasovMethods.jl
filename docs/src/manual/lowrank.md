@@ -330,3 +330,26 @@ end
 (ranks = (size(Y.plus.S, 1), size(Y.minus.S, 1)), nfixed = (Y.plus.nfixed, Y.minus.nfixed),
  energy_drift = abs(energy(GridDistribution(Y).values) - H₀) / H₀)
 ```
+
+## The low-rank parity splitting on a spline state
+
+On the clamped B-spline basis of a uniform mesh of a symmetric velocity interval ``[-V, V]``, the
+reversal of the velocity coefficients is the reflection ``v \mapsto -v``, so the parity form
+holds for the coefficients of a [`TensorSplineDistribution`](@ref).
+`LowRankParityDistribution(dist, (r⁺, r⁻); background)` factorises them on the
+[`SplineFactorSpace`](@ref) of `dist`, with the ``L^2`` projections of ``\{1, v^2\}`` and ``v``
+as the fixed modes and bases that are orthonormal in the mass matrix ``M_v`` and even or odd bit
+for bit. [`LowRankParitySplitting`](@ref) steps it with the workspace
+`VlasovMethods.SplineLowRankFields1D1V(space)`: the substeps are those of the grid, with the
+``L^2`` inner products of the space in place of the weights of the grid and the factored fields
+of the spline Galerkin model in place of the bracket of the grid.
+
+Two properties of the grid do not carry over. The midpoint of each ``f^+`` substep iterates
+until its residual is round-off, and does not stop after two iterations: on the clamped basis the
+density rate depends on the potential through the values of ``f^-`` at ``\pm V``. And the mass
+is not kept: where ``f`` does not vanish at ``\pm V``, the averaged bracket of the spline model
+moves it by the boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at
+``\pm V``. The
+splitting adds the ``f^-`` increment explicitly, so a step is stable only while ``\tau`` times the
+spectral radius of the field stays below about 1.6; the radius grows with ``n_v`` and with the
+velocity interval.

@@ -966,13 +966,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** PR #161
 
-### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and its cores turn non-finite within a few steps.
+### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:418`
+- **location:** `src/lowrank/parity.jl:487`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
-  the status `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is false after step 3 in
-  Float32 and after step 5 in Float64. The dense transcription of the algorithm in
+  the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
+  `ErrorException` "the L-substep midpoint of LowRankParitySplitting did not converge in 10
+  iterations", and the status `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is false
+  after step 2 in Float32. The dense transcription of the algorithm in
   `test/helpers/dense_parity.jl` grows the norm of `f⁻` to 1.6e12, 1.8e22, 9.0e54 and 1.8e206
   over the first four steps in Float64, and its SVD fails at step 5. The plasma frequency grows
   with the square root of the amplitude, to about 100 here, so `ω_p τ ≈ 5`; the step has no
@@ -983,7 +985,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:260`
+- **location:** `src/lowrank/parity.jl:298`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -1000,7 +1002,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K145 · The closed space `[X̂ 1 G X̂]` of the S-step of `LowRankParitySplitting` is sufficient for the energy but not necessary; without `G X̂` the solution changes, but its error against full rank does not change systematically.
 
-- **location:** `src/lowrank/parity.jl:210`
+- **location:** `src/lowrank/parity.jl:218`
 - **evidence:** with `G X̂` left out of `_closed_space` (MU2), or the constant left out (MU3),
   the step keeps the total energy `H` to round-off on every state of a sweep of 33 states; on a
   rich state 79 % of `h` lies outside the space of MU3, and `H` drifts by 2e-15. `H` depends on
@@ -1052,7 +1054,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K148 · No test or docstring states the check order of `LowRankParityDistribution`: the checks of the background run before the checks of the ranks.
 
-- **location:** `src/lowrank/parity.jl:66`
+- **location:** `src/lowrank/parity.jl:70`
 - **evidence:** `_parity_checks` runs before `_check_parity_ranks`. On 16 × 32 nodes, in Float32
   and Float64, `LowRankParityDistribution(dist, (1, 3); background = ones(T, 31))` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`, not
@@ -1060,7 +1062,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   rank gives with the default background. The testset "construction: refused inputs and the
   default background" (`test/lowrank/parity.jl:125`) passes a bad background with a valid rank,
   or a bad rank with a valid background, never both, and the docstring
-  (`src/lowrank/parity.jl:46`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
+  (`src/lowrank/parity.jl:50`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
   passes 286/286 and `test/lowrank/parity.jl` 936/936.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
@@ -1187,3 +1189,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
   spline state
+
+### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
+
+- **location:** `src/lowrank/parity.jl:241`
+- **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
+  the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
+  Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
+  of the density rate. A magnetic or a nonlinear field, collisions or another splitting break the
+  first two in general, and the clamped spline basis breaks the third: one step of `τ = 1e-2`
+  from the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 29 cubic cells of
+  [0, 4π) × [−3, 3] at rank (6, 6) misses the dense transcription of the algorithm in
+  `test/helpers/dense_spline_parity.jl`, whose midpoints iterate to `4 eps ‖y₀‖`, by `1.1e-8` of
+  the increment of the step in Float64 when each midpoint stops at `y₂`, and by `2.9e-13` with
+  the iteration of `_midpoint` to its tolerance. Where `J² ≠ 0` the iteration takes more steps,
+  and refuses with its `ErrorException` after 10 where the map does not contract enough, as at
+  `τ = 30` on that space; a Newton solve of the substep is not implemented.
+- **kind:** defect
+- **found:** 2026-11-30; the clause "The midpoint of the f⁺ substeps iterates to a tolerance"
