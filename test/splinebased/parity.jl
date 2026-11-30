@@ -559,6 +559,33 @@ end
     @test norm(z_tight .- z_loose) > 1000 * eps(T) * norm(z_tight)
 end
 
+@testset ":gmres on an odd-dominated state, ε = $ε, $T" for T in (Float64, Float32),
+    ε in (0, 1e-6)
+    # The even part of (1 + 0.2 cos(x/2)) e^{-v²/2} (v + ε) is zero or small against its odd part.
+    # For ε = 0 the coefficients are antisymmetrised and the background is zero, so
+    # F0 + f⁺ == 0. A residual bound in ‖F0 + f⁺‖₂ alone is below the round-off of the residual
+    # and throws on step 1 (for ε = 1e-6 in Float32 it is met); the bound in the norm of the
+    # whole state is met. The energy is kept to 40 steps of the bound 64 eps(T) of the solve,
+    # against E = |H(|A₀|)|.
+    m = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy(),
+        f = (x, v) -> (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) * (v + T(ε)))
+    A = m.distribution.coefficients
+    nx, nv = size(A)
+    ε == 0 && (A .= A ./ 2 .- A[:, end:-1:1] ./ 2)
+    A0 = copy(A)
+    background = ε == 0 ? zeros(T, nv) : nothing
+    z, _, _ = run_file(ParitySplitting(
+        m, (zero(T), one(T)), T(0.025); stage2_solver = :gmres, background))
+    @test size(z) == (nx * nv, 41)
+    @test eltype(z) == T
+    E = abs(_spline_energy(m, abs.(A0)))
+    H = [_spline_energy(m, reshape(z[:, n], nx, nv)) for n in axes(z, 2)]
+    @test maximum(abs, H .- H[1]) ≤ 40 * 64 * eps(T) * E
+    # f⁺ moves: the even part of the final coefficients is a fraction of the state
+    Z = reshape(z[:, end], nx, nv)
+    @test norm(Z ./ 2 .+ Z[:, end:-1:1] ./ 2) > 0.1 * norm(A0)
+end
+
 @testset "temporal order 2 and spatial order 4 (Float64)" begin
     # Float64 only: Float32 round-off floor (~1e-6) overlaps the fine-step and fine-mesh
     # truncation errors (~1.4e-5 and ~1.1e-5).
