@@ -205,12 +205,8 @@ function _dg_residual!(y, x, p)
     return y
 end
 
-function _dg_problem(method)
-    if _needs_jacobian(method)
-        return GeometricSolvers.NonlinearProblem(_dg_residual!)
-    else
-        return GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
-    end
+function _dg_problem()
+    GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
 end
 
 @doc raw"""
@@ -238,7 +234,9 @@ step returns `iterations`, the number of evaluations of ``f``, and `residual` ``
 The first evaluation, at ``v_0 = v^n``, takes ``\bar{\nabla} S_h(v^n, v^n) = \nabla S_h(v^n)``,
 the explicit Euler step.
 
-`method` is any `GeometricSolvers` nonlinear method. The default is
+`method` is any Jacobian-free `GeometricSolvers` nonlinear method (such as `Picard`, `Anderson`,
+`Broyden`, or a `Fallback` of them); methods that evaluate a Jacobian throw an `ArgumentError`.
+The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
 # Structure
@@ -285,11 +283,14 @@ about ``10^{-11}``" is the same floor in the relative increment
 `Δt`, converted to the element type of the velocities, and `abstol` must be finite and positive
 and `max_iters` at least 1, or an `ArgumentError` that names the argument is thrown before any
 evaluation: a `Float64` `Δt` that is zero or `Inf` in `Float32` is refused. So is a particle
-weight that is not positive and finite, with an `ArgumentError` that names the particle. When
-no iterate meets `abstol` within `max_iters` evaluations, an `ErrorException` is thrown that
-names the number of evaluations and the last residual. A residual that is not finite never
-meets `abstol`. The exceptions of the vector field pass through: a `DomainError` for two equal
-velocities and, for ``\gamma < -2``, for two velocities too close, and the projection's
+weight that is not positive and finite, with an `ArgumentError` that names the particle.
+`max_iters` sets the solver-step budget (`max_iters - 1` outer iterations after the initial
+evaluation, split across members of a `Fallback` when `max_iters ≥ 2 * length(members)`; plain
+`Picard` takes at most `max_iters` vector-field evaluations, while `Anderson` performs up to two
+evaluations per outer step). When no iterate meets `abstol` within this budget, an `ErrorException`
+is thrown that names the number of evaluations and the last residual. A residual that is not
+finite never meets `abstol`. The exceptions of the vector field pass through: a `DomainError` for
+two equal velocities and, for ``\gamma < -2``, for two velocities too close, and the projection's
 `DomainError` for a velocity outside the domain of the spline basis, which the step evaluates at
 the accepted state before the particles take it. The `AVFGradient`'s nodes lie strictly inside the
 segment, so the state they accept can be outside the domain where none of them is. In each case
@@ -349,7 +350,7 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
         last_x = cache.last_x)
 
     x0 = copy(vec(vn))
-    prob = _dg_problem(active_method)
+    prob = _dg_problem()
     xsol, status = GeometricSolvers.solve(
         prob, x0, active_method, solve_params; options = options)
 

@@ -52,25 +52,22 @@ function _landau_options(::Type{T}, abstol, max_iterations) where {T}
         roundoff = false)
 end
 
-function _landau_problem(method)
-    if _needs_jacobian(method)
-        return GeometricSolvers.NonlinearProblem(_landau_residual!)
-    else
-        return GeometricSolvers.NonlinearProblem(_landau_residual!, _landau_no_jacobian!)
-    end
+function _landau_problem()
+    GeometricSolvers.NonlinearProblem(_landau_residual!, _landau_no_jacobian!)
 end
 
 function _landau_solver(::Type{T}, n::Int, method = _LANDAU_DEFAULT_METHOD) where {T}
     n == 0 && return nothing
     options = _landau_options(T, one(T), 1)
     GeometricSolvers.init(
-        _landau_problem(method), zeros(T, n), method, nothing; options = options)
+        _landau_problem(), zeros(T, n), method, nothing; options = options)
 end
 
-# Select the active method and per-member `max_iterations` for an evaluation cap `max_iters`:
-# a single method takes `max_iters - 1` steps (`max_iters` evaluations including `F(x₀)`). A
-# `Fallback` of `m` members splits the budget equally across members when `max_iters ≥ 2m`,
-# and runs only its first member when `max_iters < 2m`.
+# Select the active method and per-member `max_iterations` for a step budget `max_iters`:
+# a single method takes `max_iters - 1` outer solver iterations after evaluating `F(x₀)` (matching
+# `Picard` 1-for-1 in vector-field evaluations, and taking up to two evaluations per outer step
+# under `Anderson`). A `Fallback` of `m` members splits the budget equally across members when
+# `max_iters ≥ 2m`, and runs only its first member when `max_iters < 2m`.
 function _budget_method(method, max_iters::Int)
     if method isa GeometricSolvers.Fallback
         n = length(method.members)
@@ -120,18 +117,23 @@ round-off. `iterations` is the number of vector-field evaluations inside the sol
 `residual` is ``\\|r_k\\|_∞``. The guess of the first three steps evaluates the vector field too;
 those evaluations are not counted.
 
-`method` is any `GeometricSolvers` nonlinear method. The default is
+`method` is any Jacobian-free `GeometricSolvers` nonlinear method (such as `Picard`, `Anderson`,
+`Broyden`, or a `Fallback` of them); methods that evaluate a Jacobian throw an `ArgumentError`.
+The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
 
 `abstol` must be finite and positive and `max_iters` at least 1, or an `ArgumentError` is thrown
-before any vector field is evaluated. When no iterate meets `abstol` within `max_iters`
-evaluations, an `ErrorException` is thrown that names the number of evaluations and the last
-residual, and neither the particles nor `rhs_prev` are written. A residual that is not finite
-never meets `abstol`, and an `abstol` below the rounding error of the residual, about the
-machine epsilon of the velocities' element type times their size, may never be met. An
-exception of the vector field passes through: the projection throws a `DomainError` once an
-iterate moves particles out of the velocity domain, which can happen before `max_iters`
-evaluations.
+before any vector field is evaluated. `max_iters` sets the solver-step budget (`max_iters - 1`
+outer iterations after the initial evaluation, split across members of a `Fallback` when
+`max_iters ≥ 2 * length(members)`; plain `Picard` takes at most `max_iters` vector-field
+evaluations, while `Anderson` performs up to two evaluations per outer step). When no iterate
+meets `abstol` within this budget, an `ErrorException` is thrown that names the number of
+vector-field evaluations and the last residual, and neither the particles nor `rhs_prev` are
+written. A residual that is not finite never meets `abstol`, and an `abstol` below the rounding
+error of the residual, about the machine epsilon of the velocities' element type times their size,
+may never be met. An exception of the vector field passes through: the projection throws a
+`DomainError` once an iterate moves particles out of the velocity domain, which can happen before
+the budget is exhausted.
 
 `ti` counts the steps from 1, and `t` is the time of the new velocities. From the fourth step on,
 the guess is the Hermite extrapolation from `v_prev_2` and `v_prev` with the vector fields in
@@ -185,6 +187,12 @@ function Picard_iterate_Landau_nls!(
             view(rhs_prev, :, :, 1), tp, v_guess, HermiteExtrapolation())
     else
         _landau_startup_guess!(v_guess, v_prev, t, Δt, vf_params, landau)
+    end
+
+    # An empty particle list has no spline projection: raise the model's `DomainError` before
+    # building a length-0 solver.
+    if isempty(v_guess)
+        collisional_vectorfield!(cache.v̇, v_guess, vf_params, landau)
     end
 
     active_method, max_steps = _budget_method(method, Int(max_iters))

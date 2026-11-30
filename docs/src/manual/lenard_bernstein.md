@@ -140,9 +140,10 @@ The gradient ``\partial S_h / \partial v_\alpha`` differentiates the ``L^2`` pro
 ``f_s'/f_s``. The entropy is defined where ``f_s`` is negative, so this operator needs no
 positive projection; a node where ``f_s`` is zero throws.
 
-[`Picard_iterate_over_particles!`](@ref) takes one implicit-midpoint step, solved by a Picard
-iteration of SimpleSolvers. The caller keeps the two previous states and a history of two vector
-fields, from which the step extrapolates its initial guess:
+[`Picard_iterate_over_particles!`](@ref) takes one implicit-midpoint step, solved by
+GeometricSolvers with an Anderson-accelerated fixed-point fallback by default. The caller keeps
+the two previous states and a history of two vector fields, from which the step extrapolates its
+initial guess:
 
 ```@example mplb
 using LinearAlgebra

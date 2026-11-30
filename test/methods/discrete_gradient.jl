@@ -154,6 +154,10 @@ end
     @test throws_with(
         () -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12, max_iters = 0),
         ArgumentError, "max_iters")
+    @test throws_with(
+        () -> discrete_gradient_step!(
+            model, 2e-3; abstol = 1e-12, method = GeometricSolvers.Newton()),
+        ArgumentError, "evaluates no Jacobian")
     @test model.landau.dist.particles.v == before
 
     # Δt is checked in the element type of the velocities: a Float64 Δt that is positive and

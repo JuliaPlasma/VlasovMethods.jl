@@ -130,7 +130,7 @@ end
 
 # The tolerance `rtol = 64·eps(Float64)` matches the pins in `collision_operators.jl`:
 # Anderson acceleration reaches the same fixed point to the solve tolerance, with last-bit
-# differences from the earlier unaccelerated Picard trajectory.
+# differences from the stored unaccelerated Picard trajectory.
 function matches_trajectory(states)
     length(states) == length(TRAJECTORY) || return false
     return all(isapprox.(states, TRAJECTORY; rtol = 64 * eps(Float64)))
@@ -241,10 +241,9 @@ end
         @test isnan(parse(Float64, captured.captures[1]))
     end
 
-    # The catch in `Picard_iterate_over_particles!`, which the wrapper calls, rethrows every
-    # exception that is not a `NonlinearSolverException`. A large collision frequency drives the
-    # particles out of the velocity support, and the projection then throws its own `DomainError`
-    # from inside the solve; it must reach the caller unchanged.
+    # A large collision frequency drives the particles out of the velocity support, and the
+    # projection then throws its own `DomainError` from inside the solve; it reaches the caller
+    # unchanged.
     @testset "an exception from the model reaches the caller" begin
         mlb, v0 = metriplectic_setup(Float64)
         fastmlb = MetriplecticLenardBernstein(
@@ -254,9 +253,8 @@ end
     end
 
     # The stored states are those of the solve at commit `472dd42`, which
-    # `test/helpers/generate_metriplectic_trajectory.jl` writes. On the configuration that wrote
-    # them the pin is `==`: a change of the arithmetic order in the vector field, the projection
-    # or the solve moves the last bits (`matches_trajectory`).
+    # `test/helpers/generate_metriplectic_trajectory.jl` writes; `matches_trajectory` compares
+    # each state within `rtol = 64·eps(Float64)`.
     @testset "ten wrapper steps of a seeded state give the stored trajectory" begin
         @test length(TRAJECTORY) == 10
         mlb, v0 = seeded_setup()
@@ -314,9 +312,9 @@ end
         end
     end
 
-    # The solver of a model is built once and reused; a call with other options rebuilds it, and a
-    # call with the first options again rebuilds it back.
-    @testset "a change of maxiters rebuilds the solver of the in-place step" begin
+    # A call with a tighter `maxiters` enforces the new limit without affecting subsequent calls
+    # at the default `maxiters`.
+    @testset "a change of maxiters takes effect in the in-place step" begin
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
         v_default = step!(similar(v0), v0, mlb, abstol, Float64)
@@ -330,8 +328,7 @@ end
         @test step!(similar(v0), v0, mlb, abstol, Float64) == v_default
     end
 
-    # A new model holds a solver of its particle count, built at `abstol = reltol = 0` and
-    # `maxiters = 1`. A first call with those options solves with it.
+    # A call with `abstol = reltol = 0` and `maxiters = 1` runs one iteration and throws.
     @testset "a new model holds a solver of its particle count" begin
         mlb, v0 = metriplectic_setup(Float64)
         caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 0.0, 0.0, mlb;

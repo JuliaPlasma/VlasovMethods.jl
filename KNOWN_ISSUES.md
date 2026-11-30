@@ -158,18 +158,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:488`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:499`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve. The catch at `:488` rethrows it, so the caller sees that `DomainError`
-  and not the residual-and-count `ErrorException` the author decided for a solve that does not
-  converge or meets a `NaN`. The error is loud, so the solve never returns in silence.
+  from inside the solve (`:499-518`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
+  decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
+  never returns in silence.
 - **kind:** found late
 - **found:** 2026-10-04
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:533`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:539`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -192,7 +193,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
 
 - **location:** `test/integration/collision_operators.jl:95`
-- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:394`, and its
+- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:401`, and its
   last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)` at
   `:95-97` either returns that method, and the `@test` at `:98` passes, or throws a
   `MethodError`. The value pin at `:91` already runs `f!` through the Picard step. Whether to
@@ -497,7 +498,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K96 · `collisional_vectorfield!` of `Landau` returns `v̇_c = ν (K_c \ LJ)`, a pivoted-QR solve for each velocity component `c` alone, with the opposite sign of the appendix's `v̇ = −K⁺LJ` for the stacked matrix `K`, and at `γ = −3` its runs drift the energy by `1.7e-8` to `2.1e-7`, where the runs of `PairwiseLandau` keep it below `2e-15`.
 
-- **location:** `src/models/landau.jl:613-617`
+- **location:** `src/models/landau.jl:620-624`
 - **evidence:** `eq:particle_ode_final` and `eq:particle_ode_midpoint` of the manuscript's
   appendix give `v̇ = −K⁺ L J`; the code solves `v̇[c, :] = K_c \ LJ` for each component `c` with
   `qr!(…, ColumnNorm())` and scales by `ν`, with no minus sign. On the weighted lattice of
@@ -510,7 +511,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   has the rank `323 = M − 1` that `dN ≥ M − 1` gives; each `K_c K_c⁺` projects onto the range of
   `K_c` alone, so `‖K₁ v̇₁ + K₂ v̇₂ − LJ‖ / ‖LJ‖ = 0.73` where `K K⁺ = I` of the appendix would make
   it zero. The pivoted-QR solve of the rank-deficient `K_c` is not `pinv(K_c) LJ`, as the comment
-  at `:599-601` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
+  at `:606-608` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
   `‖pinv(K₁) LJ‖`; for `K₂` the two are `3.03` and `0.889`. The sign is the code's either way: each
   `K_c \ LJ` lies nearer `+pinv(K_c) LJ` than `−pinv(K_c) LJ`. `scripts/landau_cases.jl` therefore
   refuses `--rate-check` with `--method spline`.
@@ -556,7 +557,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K101 · On Julia 1.14.0-alpha2, Pkg refuses the multi-range `[compat]` entries of `test/Project.toml` under `force_latest_compatible_version`, so the jobs "Julia pre" and "Julia nightly" fail on every Dependabot pull request.
 
-- **location:** `test/Project.toml:52`, `JET = "0.10.1, 0.11, 0.12, 0.13"`, and `:57`,
+- **location:** `test/Project.toml:54`, `JET = "0.10.1, 0.11, 0.12, 0.13"`, and `:59`,
   `StableRNGs = "0.1, 1"`
 - **evidence:** julia-runtest sets `force_latest_compatible_version = true` on a Dependabot pull
   request, and on Julia 1.14.0-alpha2 `Pkg.test(; force_latest_compatible_version = true)` stops
@@ -583,7 +584,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:141`
+- **location:** `src/models/landau.jl:148`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -616,8 +617,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:507`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:507`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl:506`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:506`) and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
   particles of `pd_lb_fig3_6.jl` stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its
@@ -628,9 +629,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:317`
+- **location:** `scripts/gate.jl:316`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:870`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:871`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both

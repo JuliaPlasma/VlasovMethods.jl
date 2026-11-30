@@ -61,6 +61,7 @@
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
+import GeometricSolvers
 using LinearAlgebra
 
 const NAME = "lenard_bernstein_metriplectic"
@@ -93,7 +94,7 @@ const RATE_TEMPERATURE = 2.0
 # The multiple of `eps · ‖v⁰‖₂` that the residual of each Picard solve must reach.
 const SOLVER_SCALE = 8
 
-# The fixed-point solve of a step of the rate check: the residual relative to the iterate at
+# The fixed-point solve of a step of the rate check: the residual relative to `vⁿ` at
 # which it stops, and the most iterations it takes.
 const RATE_SOLVER_TOLERANCE = 1e-12
 const RATE_SOLVER_ITERATIONS = 1000
@@ -206,7 +207,7 @@ temperature `T₀`, the count `stalled` of the steps that stopped at the iterati
 largest residual `residual` of those, zero where none did.
 """
 function relax_frozen(initial, bracket, options)
-    GS = VlasovMethods.GeometricSolvers
+    GS = GeometricSolvers
     dist = deepcopy(initial)
     w = dist.particles.w[1, :]
     v₀ = dist.particles.v[1, :]

@@ -49,7 +49,7 @@ end
 # The cached `GeometricSolvers` solver of a model for iterates of length `n` and element type `T`,
 # built once for `_MLB_DEFAULT_METHOD`. `solve!!` takes `options` directly on each step, so a
 # change of `abstol`, `reltol` or `maxiters` reuses the workspace without rebuilding it.
-mutable struct MLBPicard{T, ST}
+struct MLBPicard{T, ST}
     solver::ST
 end
 

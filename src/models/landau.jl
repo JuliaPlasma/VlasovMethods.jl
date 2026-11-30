@@ -18,7 +18,9 @@ const _LANDAU_CHUNK = 256
 # - `vals`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
 # - `Kc`: the copy of `K1` or `K2` that the least-squares solve factorises in place;
-# - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`.
+# - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
+# - `last_x`: the flattened iterate of the most recent residual evaluation of
+#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`.
 struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
     pdist::PT
     sdist::ST
