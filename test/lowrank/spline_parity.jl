@@ -281,6 +281,7 @@ end
         Vm = VM._parity_fixed_modes(P.space, +1)
         V = VM._parity_basis(P.space, Vm, T.(randn(Xoshiro(2), P.nv, 10)), +1)
         @test size(V, 2) == 12
+        @test V[:, 1:2] == Vm
         K = g * (Mv * V)
         X, S, V′ = VM._truncate_keeping_moments(P.space, K, V, 2; tol = 0, minrank = 4,
             rank = 4)
@@ -432,9 +433,15 @@ end
         @test thrown(() -> lowrank_step!(copy_state(Y₀), method, grid_field, 0, 1e-3)) isa
               MethodError
         @test thrown(() -> lowrank_step!(Yg, method, P.w, 0, 1e-3)) isa MethodError
+        @test !applicable(lowrank_step!, Y₀, method, grid_field, 0, 1e-3)
+        @test !applicable(lowrank_step!, Yg, method, P.w, 0, 1e-3)
 
         for (Y, m) in ((copy_state(Y₀), LowRankParitySplitting((17, 4))),
+            (copy_state(Y₀), LowRankParitySplitting((17, 4); minrank = (2, 1))),
+            (copy_state(Y₀), LowRankParitySplitting((4, 17); minrank = (2, 1))),
             (LowRankParityDistribution(distribution(P, landau(P)), (2, 1)),
+            LowRankParitySplitting((4, 4))),
+            (LowRankParityDistribution(distribution(P, landau(P)), (2, 4)),
             LowRankParitySplitting((4, 4))),
             (LowRankParityDistribution(distribution(P, landau(P)), (4, 1)),
             LowRankParitySplitting((4, 4))))

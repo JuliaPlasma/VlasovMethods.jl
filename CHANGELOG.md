@@ -97,13 +97,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
   step of the grid with the L² inner products of the space and the factored fields of the spline
   Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
-  factor of about 2 from `nv = 128` to `256`. Over 400 steps of `τ = 1e-3` on 16 × 32 cubic
-  splines of [0, 4π) × [−7.5, 7.5] at the ranks (6, 6), (4, 4) and (2, 1), the energy of the
-  spline model drifts by at most 1.1e-14 in Float64 and 1.3e-5 in Float32. The mass is not
-  kept: the averaged bracket of the spline model moves it by the boundary flux at `±V`, where
-  `f` does not vanish. The `f⁻` substep is an explicit increment, so the step is stable only for
-  small `τ` against the spectral radius of the field, 523 on that space. A grid field beside a
-  spline state and a spline field beside a grid state have no method.
+  factor of about 2 from `nv = 128` to `256`. Over 400 steps of `τ = 1e-3` from the state
+  `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
+  the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
+  in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
+  model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
+  explicit increment, so the step is stable only for small `τ` against the spectral radius of
+  the field, 523 at that state. A grid field beside a spline state and a spline field beside a
+  grid state have no method.
 - **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
   method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
   makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian

@@ -351,5 +351,6 @@ is not kept: where ``f`` does not vanish at ``\pm V``, the averaged bracket of t
 moves it by the boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at
 ``\pm V``. The
 splitting adds the ``f^-`` increment explicitly, so a step is stable only while ``\tau`` times the
-spectral radius of the field stays below about 1.6; the radius grows with ``n_v`` and with the
-velocity interval.
+spectral radius of the field stays below about 1.6. Linearised at the state
+``(1 + 0.2 \cos(x/2)) M(v) (1 + 0.3 v)``, with ``M`` the Maxwellian, the radius is 523 on the
+cubic splines of 16 × 29 cells of ``[0, 4\pi) \times [-7.5, 7.5]``.
