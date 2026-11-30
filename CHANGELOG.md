@@ -19,14 +19,61 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
-- **`[compat] julia` rises from 1.12 to 1.13, and GeometricSolvers is a new dependency.** The
-  module loads GeometricSolvers with `import GeometricSolvers`, for the nonlinear and linear
-  solves: `ParitySplitting` calls it for its `f⁺` solve, `ImplicitMidpointSubsteps` for the
-  solves of its substeps, and `GalerkinMidpoint` for its Newton–GMRES solve. GeometricSolvers
-  0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install this release.
-  GeometricSolvers is bounded by `"0.1"`. It is not registered yet, so `Project.toml` takes it
-  from its repository at a fixed commit through `[sources]`; the entry is removed before this
-  release, once GeometricSolvers is registered.
+- **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
+  SimpleSolvers is removed.** The module loads GeometricSolvers with `import GeometricSolvers`
+  for its nonlinear and linear solves: `ParitySplitting` calls it for its `f⁺` solve,
+  `ImplicitMidpointSubsteps` for the solves of its substeps, `GalerkinMidpoint` for its
+  Newton–GMRES solve, `MetriplecticLenardBernstein` for `Picard_iterate_over_particles!`,
+  `Landau` for `Picard_iterate_Landau_nls!`, and `PairwiseLandau` for `discrete_gradient_step!`.
+  GeometricSolvers 0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install
+  this release. GeometricSolvers is bounded by `"0.1"` from the General registry, with `[sources]`
+  removed. `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
+  `KNOWN_ISSUES.md`).
+- **Particle collision nonlinear solvers move to `GeometricSolvers` with Anderson acceleration.**
+  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein_metriplectic.jl`'s
+    `relax_frozen` replace `SimpleSolvers.FixedPointSolver` and damped Picard with
+    `GeometricSolvers.solve!!`, defaulting to
+    `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
+    An optional `method` keyword overrides the nonlinear solver, and the wrapper
+    `Picard_iterate_over_particles` forwards its `m` and `β` arguments into `Anderson` or `Picard`
+    when `method === nothing` (updating K42). `maxiters` changes meaning: it is a step budget,
+    where it was the `max_iterations` of the solve. The solve evaluates the residual at the guess
+    and takes `maxiters - 1` outer iterations, so a plain `Picard` makes at most `maxiters`
+    vector-field evaluations. A `Fallback` of `m` members runs every member, each from the guess,
+    with `fld(maxiters - 1, m)` iterations, so no member's share falls as `maxiters` grows, and a
+    small budget gives each member few or no iterations. The default `maxiters = 1000` gives each
+    of the two members of the default method 499 iterations, and a single method `maxiters - 1`.
+    All six manuscript runs of
+    `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
+    `relax_frozen` now converge (closing K95 and updating K106). `relax_frozen` gives each member
+    of the fallback the whole `RATE_SOLVER_ITERATIONS = 1000`, not a share of it, and over the
+    seeds 1 to 20 one step of the rate check still does not return `SUCCESS` in three of the 40
+    runs, which each still march to their final time and exit 0 (K162).
+  - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
+    loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an optional `method`
+    keyword defaulting to
+    `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`,
+    and a final fixed-point update on acceptance so momentum conservation stays at round-off.
+    The `max_iters` keyword of both changes meaning: it is a solver-step budget, where it was the
+    number of vector-field evaluations. A step runs `max_iters - 1` outer solver iterations after
+    the first evaluation, so a plain `Picard` makes at most `max_iters` vector-field evaluations. A
+    `Fallback` of `m` members runs every member, each from the guess, with
+    `fld(max_iters - 1, m)` iterations, so no member's share falls as `max_iters` grows, and a
+    small `max_iters` gives each member few or no iterations. The default `max_iters = 100` gives
+    each member of the default 49 iterations. The `iterations` of the returned named tuple is still
+    the number of vector-field evaluations. Both steps refuse, with an
+    `ArgumentError` before any evaluation, a `method` that needs a Jacobian or a Jacobian–vector
+    product, such as a `Newton` (matrix-free with `GMRES` or not) or a `Fallback` with a `Newton`
+    member, because the steps evaluate no Jacobian.
+    `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
+    K91. `scripts/lenard_bernstein_metriplectic.jl` and `scripts/landau_cases.jl` add a
+    `--maxiters` flag.
+- **`Landau` has a new last type parameter `LST` and a field `solver`.** The type is
+  `Landau{D, G, XD, VD, DT, ET, CT, LST}`, so code that writes `Landau{…}` with all seven
+  positional parameters needs an eighth; the earlier parameters keep their places. `solver` is the
+  GeometricSolvers workspace of `Picard_iterate_Landau_nls!`, which the inner constructor builds
+  once, from the element type and the number of the velocities, so a step reuses it instead of
+  allocating it. The constructor `Landau(dist, ent; γ, ν)` is unchanged.
 - **`ProjectorSplitting{C}` is no longer a concrete type.** `ProjectorSplitting` gains a second
   type parameter and a field, the `substeps` of New Features below. So
   `typeof(ProjectorSplitting(:lie))` is `ProjectorSplitting{:lie, Nothing}`, where it was
@@ -273,6 +320,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   testset, against at most `6.7e-6` measured on Julia 1.13.4; the `Float64` bound stays `1e-12`.
   The explicit control of `test/verification/lowrank_parity.jl` asserts a drift above this pass
   bound, where it asserted `≥ 1e-4`; it drifts by `5.6e-3` in both precisions.
+- **The `SpecialFunctions` compat floor rises from `2` to `2.2` (compat only).** SpecialFunctions
+  2.2 is the first release that admits IrrationalConstants 0.2. GeometricSolvers 0.1.0 bounds its
+  weak dependency IntervalArithmetic at `1.0.14 - 1`, which Makie brings in through
+  DelaunayTriangulation and ExactPredicates, and IntervalArithmetic 1.0.5 and later bound their
+  weak dependency IrrationalConstants at `0.2.6 - 0.2`, so SpecialFunctions 2.0 and 2.1 cannot be
+  resolved together with them. An environment that holds `SpecialFunctions` at `2.0` or `2.1` does
+  not resolve this version. No API and no result of this package changes.
+- **The test project's `ForwardDiff` and `JET` floors rise (test-only).** `test/Project.toml`
+  raises `ForwardDiff` from `"1"` to `"1.4"`, because GeometricSolvers 0.1.0 requires
+  ForwardDiff 1.4, and `JET` from `"0.10.1, 0.11, 0.12, 0.13"` to `"0.12, 0.13"`, because JET
+  0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
+  job could not resolve the old floors. Both are test-only dependencies: no
+  environment that installs the package changes, and no API and no result does.
 
 ## [0.5.1] — 2026-11-25
 

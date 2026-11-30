@@ -1,14 +1,14 @@
-# The stalled steps of the rate check of `lenard_bernstein_metriplectic.jl` at the shifted
-# normal's parameters (1000 particles, M = 41, h = 8e-4, t = 1, ν = 1, seed 1), for each bracket.
+# Compares a damped fixed-point control (`β = 0.5`) against `relax_frozen` of
+# `lenard_bernstein_metriplectic.jl` at the shifted normal's parameters (1000 particles, M = 41,
+# h = 8e-4, t = 1, ν = 1, seed 1), for each bracket.
 #
 #   julia --startup-file=no --project=scripts scripts/lenard_bernstein_metriplectic_rate_stalls.jl
 #
-# It repeats the loop of `relax_frozen` step by step and, for each step whose damped fixed-point
-# solve stops at the iteration cap, prints the step, the norm of the residual, the particle with the
-# largest residual component and its velocity (last iterate x), the mean and the standard deviation
-# of x, and the count of particles of x within ±0.5 of that velocity (the particle itself included).
-# It also calls the driver's own `relax_frozen` and checks that its `stalled` and `residual` agree.
-# `KNOWN_ISSUES.md` K95 cites these figures.
+# The damped fixed-point control prints each step whose solve stops at the iteration cap (the
+# step, the residual norm, the particle with the largest residual component and its velocity, the
+# mean and standard deviation of the last iterate, and the count of particles within ±0.5 of that
+# velocity). The script then calls the driver's own `relax_frozen` and checks that it stalls on
+# zero steps.
 
 module MPLB
 include(joinpath(@__DIR__, "lenard_bernstein_metriplectic.jl"))
@@ -16,12 +16,13 @@ end
 
 using LinearAlgebra, Printf
 using .MPLB: CASES, BRACKETS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
-             RATE_SOLVER_TOLERANCE, RATE_SOLVER_DAMPING, frozen_rhs!, temperature,
+             RATE_SOLVER_TOLERANCE, frozen_rhs!, temperature,
              relax_frozen, initial_distribution, spline_distribution, nsteps,
              MetriplecticLenardBernstein, CollisionEntropy
 
 const CASE = CASES["shifted-normal"]
 const OPTIONS = CASE.paper
+const DAMPED_PICARD_BETA = 0.5
 
 function probe(initial, bracket, options)
     dist = deepcopy(initial)
@@ -46,7 +47,7 @@ function probe(initial, bracket, options)
             r .= v .+ h .* v̇ .- x
             converged = norm(r) ≤ RATE_SOLVER_TOLERANCE * norm(x)
             converged && break
-            x .+= RATE_SOLVER_DAMPING .* r
+            x .+= DAMPED_PICARD_BETA .* r
         end
         if !converged
             stalled += 1
@@ -69,10 +70,10 @@ for name in ("dougherty", "jeyakumar")
     println(name)
     p = probe(initial, bracket, OPTIONS)
     d = relax_frozen(initial, bracket, OPTIONS)
-    @printf("  probe: %d of %d steps stalled, largest residual %.4e\n", p.stalled, p.n,
-        p.residual)
-    @printf("  relax_frozen: %d stalled, largest residual %.4e, agrees: %s\n",
-        d.stalled, d.residual, d.stalled == p.stalled && d.residual == p.residual)
-    d.stalled == p.stalled && d.residual == p.residual ||
-        error("$name: the probe and relax_frozen disagree")
+    @printf("  damped Picard control: %d of %d steps stalled, largest residual %.4e\n",
+        p.stalled, p.n, p.residual)
+    @printf("  relax_frozen: %d stalled, largest residual %.4e\n", d.stalled, d.residual)
+    p.stalled > 0 || error("$name: expected the damped Picard control to stall")
+    d.stalled == 0 ||
+        error("$name: expected relax_frozen to stall on 0 steps, got $(d.stalled)")
 end

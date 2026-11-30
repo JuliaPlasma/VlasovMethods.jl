@@ -1,3 +1,4 @@
+import GeometricSolvers
 using ParticleMethods: ParticleList
 using SimpleSplines: TensorProductQuadrature
 using Test
@@ -147,8 +148,20 @@ end
     @test length(records) == sol.iterations
     @test all(r -> r.level == Base.CoreLogging.Debug, records)
     @test [r.kwargs[:iteration] for r in records] == 0:(sol.iterations - 1)
-    @test all(r -> r.kwargs[:residual] > abstol, records[1:(end - 1)])
     @test records[end].kwargs[:residual] == sol.residual
+    @test sol.residual ≤ abstol
+
+    # Under plain Picard, every earlier evaluation stays above `abstol` before termination.
+    landau_p, v_prev_p = landau_solver_setup()
+    logger_p = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
+    sol_p = Base.CoreLogging.with_logger(logger_p) do
+        VM.Picard_iterate_Landau_nls!(landau_p, Δt, 4, 0.0, v_prev_p, copy(v_prev_p),
+            zeros(2, size(v_prev_p, 2), 2); abstol, method = GeometricSolvers.Picard())
+    end
+    records_p = filter(r -> r.message == "Landau Picard residual", logger_p.logs)
+    @test length(records_p) == sol_p.iterations
+    @test all(r -> r.kwargs[:residual] > abstol, records_p[1:(end - 1)])
+    @test records_p[end].kwargs[:residual] == sol_p.residual
     # With `v_prev_2 == v_prev` and `rhs_prev == 0`, the guess is `v_prev`, so its residual is
     # the max-norm of `Δt f(v_prev)`, up to the rounding of `v_prev + Δt f` (relative
     # `eps · ‖v‖∞ / (Δt ‖f‖∞)`, about 1e-13 here).
@@ -173,14 +186,14 @@ end
 
 @testset "no convergence throws" begin
     # At Δt = 1e-2 the residuals of this fixture do not fall, and the 13th evaluation meets
-    # particles that left [−2, 2]², so `max_iters` stays below 13.
+    # particles that left [−2, 2]², so plain Picard with `max_iters = 10` stays below 13.
     landau, v_prev = landau_solver_setup()
     rhs_prev = zeros(2, size(v_prev, 2), 2)
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
     err = Base.CoreLogging.with_logger(logger) do
         try
             VM.Picard_iterate_Landau_nls!(landau, 1e-2, 4, 0.0, v_prev, copy(v_prev),
-                rhs_prev; abstol = 1e-12, max_iters = 10)
+                rhs_prev; abstol = 1e-12, max_iters = 10, method = GeometricSolvers.Picard())
             nothing
         catch e
             e
@@ -195,6 +208,28 @@ end
     @test occursin(string(logger.logs[end].kwargs[:residual]), err.msg)
     @test landau.dist.particles.v == v_prev
     @test all(iszero, rhs_prev)
+
+    # With the default Anderson fallback and a tight budget, non-convergence also throws and leaves
+    # the particle velocities and stored right-hand sides unchanged.
+    landau2, v_prev2 = landau_solver_setup()
+    rhs_prev2 = zeros(2, size(v_prev2, 2), 2)
+    logger2 = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
+    err2 = Base.CoreLogging.with_logger(logger2) do
+        try
+            VM.Picard_iterate_Landau_nls!(landau2, 1e-2, 4, 0.0, v_prev2, copy(v_prev2),
+                rhs_prev2; abstol = 1e-12, max_iters = 2)
+            nothing
+        catch e
+            e
+        end
+    end
+    nevals = count(r -> r.message == "Landau Picard residual", logger2.logs)
+    @test nevals ≥ 1
+    @test err2 isa ErrorException
+    @test occursin("did not converge", err2.msg)
+    @test occursin("in $(nevals) vector-field evaluations", err2.msg)
+    @test landau2.dist.particles.v == v_prev2
+    @test all(iszero, rhs_prev2)
 end
 
 @testset "refused arguments" begin
@@ -217,11 +252,33 @@ end
         @test !any(r -> r.message == "Landau Picard residual", logger.logs)
         @test isequal(landau.cache[Float64].K1, K1)
     end
-    # `max_iters` counts evaluations, so it is an integer
+    # `max_iters` is an integer iteration budget
     landau, v_prev = landau_solver_setup()
     @test_throws TypeError VM.Picard_iterate_Landau_nls!(landau, 1e-3, 4, 0.0, v_prev,
         copy(v_prev), zeros(2, size(v_prev, 2), 2); abstol = 1e-12, max_iters = 2.5)
     @test landau.dist.particles.v == v_prev
+    # Jacobian-requiring methods are refused with an `ArgumentError`, and an empty particle list
+    # throws `DomainError`.
+    @test_throws r"^ArgumentError: the fixed-point solve of the Landau step evaluates no Jacobian" VM.Picard_iterate_Landau_nls!(
+        landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
+        abstol = 1e-12, method = GeometricSolvers.Newton())
+    # a matrix-free Newton differentiates the residual and never calls the Jacobian stub, and
+    # a `Fallback` is refused when any member needs a Jacobian
+    matrix_free = GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())
+    with_newton = GeometricSolvers.Fallback(
+        GeometricSolvers.Anderson(4), GeometricSolvers.Newton())
+    for (method, name) in ((matrix_free, "Newton"), (with_newton, "Fallback"))
+        @test_throws Regex("^ArgumentError: the fixed-point solve of the Landau step " *
+                           "evaluates no Jacobian, and $name needs one") VM.Picard_iterate_Landau_nls!(
+            landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
+            abstol = 1e-12, method)
+    end
+    @test landau.dist.particles.v == v_prev
+    vars0 = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+    pdist0 = ParticleDistribution(1, 2, ParticleList(zeros(4, 0); variables = vars0))
+    landau0 = Landau(pdist0, landau.entropy)
+    @test_throws r"^DomainError with 0\.0:\nthe projected distribution is zero or not finite" VM.Picard_iterate_Landau_nls!(
+        landau0, 1e-6, 4, 0.0, zeros(2, 0), zeros(2, 0), zeros(2, 0, 2); abstol = 1e-12)
 end
 
 @testset "a residual equal to abstol is accepted" begin
