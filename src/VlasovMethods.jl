@@ -242,6 +242,7 @@ export LowRankParityDistribution, LowRankParitySplitting
 # step name `VlasovPoisson` and `VlasovMethod` in their signatures, so they are included after
 # the models and the methods.
 include("splinebased/vlasov_poisson_1d1v.jl")
+include("splinebased/parity.jl")
 
 export GalerkinMidpoint
 

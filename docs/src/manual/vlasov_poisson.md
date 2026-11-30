@@ -338,6 +338,41 @@ model = VlasovPoisson(dist, Potential(xbasis))
 run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
 ```
 
+### Spline parity splitting
+
+On a clamped `Free()` velocity `BSplineBasis` over a uniform symmetric interval ``[-V, V]``,
+velocity reflection ``(R_v A)_{ij} = A_{i, n_v + 1 - j}`` grades the cyclically averaged spline
+bracket ``\bar{T}`` under either [`UnshiftedKineticEnergy`](@ref) or
+[`ShiftedKineticEnergy`](@ref). [`ParitySplitting`](@ref)`(model, tspan, tstep; background,
+stage2_solver, tol, max_iterations)` splits the coefficient matrix as ``A = F_0 + f^+ + f^-`` via
+[`parity_split`](@ref) and takes the second-order, time-reversible Strang step of ``f^-`` (exact
+explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` frozen), conserving
+the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
+construction.
+
+The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
+coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
+``n_x \times n_v`` matrix (for example, a stationary BGK equilibrium), handled by the matrix
+overloads of [`parity_split`](@ref) and [`parity_merge`](@ref). The keyword `stage2_solver`
+selects the Stage 2 linear solver: `:fixedpoint` (the default, iterated midpoint fixed-point
+iteration with `tol = 4096 * eps(T)`) or `:gmres` (GeometricSolvers' `Newton` with matrix-free
+`GMRES` and the exact affine Jacobian–vector product, `tol = 64 * eps(T)`), for stiff cases with
+nonzero boundary values ``f^-(\pm V)``. Both solvers throw an `ErrorException` on non-convergence
+while closing the HDF5 file and leaving `model.distribution.coefficients` unchanged.
+
+```julia
+using PoissonSolvers: Potential
+using VlasovMethods
+
+xbasis = PeriodicBSplineBasis(UniformMesh(16, 0.0 .. 4π), 3)
+vbasis = BSplineBasis(UniformMesh(29, -7.5 .. 7.5), 3, Free())
+f0(x, v) = (1 + 0.2 * cos(x / 2)) * exp(-v^2 / 2) / sqrt(2π)
+dist = TensorSplineDistribution(xbasis, vbasis, f0)
+model = VlasovPoisson(dist, Potential(xbasis); energy_gauge = ShiftedKineticEnergy())
+method = ParitySplitting(model, (0.0, 10.0), 0.025; stage2_solver = :fixedpoint)
+run!(method, tempname(; suffix = ".hdf5"))
+```
+
 ## Reduced tensors
 
 The bracket of the grid model is a tensor of three indices on the grid. A Galerkin reduction of

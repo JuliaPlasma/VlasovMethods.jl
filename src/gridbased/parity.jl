@@ -99,15 +99,15 @@ The constructor throws
 The time grid `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` throws an `InexactError` when its
 number of steps does not fit an `Int`, as for `tspan = (0, 1)` and `tstep = floatmin(T)`.
 """
-struct ParitySplitting{T, MT <: VlasovPoisson, AT <: Arakawa{T}} <: VlasovMethod
-    model::MT
+struct ParitySplitting{T, M <: VlasovPoisson, B <: AbstractVecOrMat{T}, W} <: VlasovMethod
+    model::M
     tspan::Tuple{T, T}
     tstep::T
-    background::Vector{T}
+    background::B
     initial::Matrix{T}
     tol::T
     max_iterations::Int
-    arakawa::AT
+    work::W
 end
 
 function ParitySplitting(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan::Tuple,
@@ -197,7 +197,7 @@ _parity_bracket(a::Arakawa, g, h) = poisson_apply(a, g, h) ./ (a.hx * a.hv)
 
 # The field part `G ρ(g) ⊗ 1` of the Hamiltonian, with `ρ(g) = hv Σⱼ g`, as a vector.
 function _parity_field(m::ParitySplitting, g)
-    a = m.arakawa
+    a = m.work
     ρ = a.hv .* vec(sum(reshape(g, a.nx, a.nv); dims = 2))
     return repeat(m.model.work * ρ, a.nv)
 end
@@ -205,21 +205,21 @@ end
 # the half step of f⁻: f⁻ + τ/2 P(F0 + f⁺, h(F0 + f⁺)), with the kinetic part `kinetic` of h
 function _parity_fminus_step(m::ParitySplitting, kinetic, F0, fp, fm, τ)
     g = F0 .+ fp
-    return fm .+ (τ / 2) .* _parity_bracket(m.arakawa, g, _parity_field(m, g) .+ kinetic)
+    return fm .+ (τ / 2) .* _parity_bracket(m.work, g, _parity_field(m, g) .+ kinetic)
 end
 
 # The residual F(y) = y - f⁺ - τ P(f⁻, h(F0 + (f⁺ + y)/2)) of the implicit midpoint step of f⁺
 # with f⁻ frozen, written into `r`.
 function _parity_fplus_residual!(r, y, m::ParitySplitting, kinetic, F0, fp, fm, τ)
     g = F0 .+ (fp .+ y) ./ 2
-    r .= y .- fp .- τ .* _parity_bracket(m.arakawa, fm, _parity_field(m, g) .+ kinetic)
+    r .= y .- fp .- τ .* _parity_bracket(m.work, fm, _parity_field(m, g) .+ kinetic)
     return r
 end
 
 # The derivative w ↦ w - τ/2 P(f⁻, G ρ(w) ⊗ 1) of the residual, which is affine in y, written
 # into `Jv`.
 function _parity_fplus_jvp!(Jv, w, m::ParitySplitting, fm, τ)
-    Jv .= w .- (τ / 2) .* _parity_bracket(m.arakawa, fm, _parity_field(m, w))
+    Jv .= w .- (τ / 2) .* _parity_bracket(m.work, fm, _parity_field(m, w))
     return Jv
 end
 
@@ -265,7 +265,8 @@ both in the element type of the distribution. The file is created, or overwritte
 return, also when a step throws; the distribution is then left as it was. A progress bar is
 shown for a run of more than five seconds.
 """
-function run!(method::ParitySplitting{T}, h5file) where {T}
+function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistribution}},
+        h5file) where {T}
     (; model, tspan, tstep, background) = method
     nx, nv = size(method.initial)
     times = GeometricIntegrators.TimeSeries(tspan[1], tspan[2], tstep)
