@@ -2,15 +2,17 @@ using LinearAlgebra: I, Symmetric, UpperTriangular, cholesky, dot, istriu, norm,
                      svdvals
 using PoissonSolvers: Potential
 using Random: Xoshiro
-using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, Dirichlet,
-                     Constraint, (..),
+using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, GradedMesh, Free,
+                     Dirichlet, Constraint, (..),
                      SplineQuadrature, mass_matrix, GeneralMesh, domain, leftendpoint,
-                     rightendpoint
+                     rightendpoint, quadrature_nodes
 using Test
 using VlasovMethods
 using VlasovMethods: SplineLowRankFields1D1V, reflect_v, inner_x, inner_v, orthonormalize_x,
                      orthonormalize_v, _kfield!, _lfield!, _sfield!, _potential!,
-                     _spline_1d1v_rhs!, _averaged_form, _spline_mass
+                     _spline_1d1v_rhs!, _spline_energy, _averaged_form, _spline_mass
+
+struct _S1dBadSpaceGauge <: VlasovMethods.KineticEnergyGauge end
 
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
 
@@ -797,4 +799,134 @@ end
         @test Y₀.nfixed == 0
         @test Y₀.X == Y₇.X && Y₀.S == Y₇.S && Y₀.V == Y₇.V
     end
+end
+
+@testset "kinetic-energy gauge workspace and guards, $T" for T in (Float64, Float32)
+    V = T(7.5)
+    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+    bp_sym = T[-7.5, -5.0, -2.0, 0.0, 2.0, 5.0, 7.5]
+
+    for vb in (BSplineBasis(UniformMesh(29, -V .. V), 3, Free()),
+        BSplineBasis(GradedMesh(29, -V .. V), 3, Free()),
+        BSplineBasis(GeneralMesh(bp_sym), 3, Free()))
+        space = SplineFactorSpace(xb, vb)
+        v = Vector{T}(quadrature_nodes(space.vquadrature))
+
+        wu = SplineLowRankFields1D1V(space)
+        @test wu.energy_gauge === UnshiftedKineticEnergy()
+        @test eltype(wu.k0) === T && eltype(wu.k1) === T
+        @test all(((x, y),) -> x === y, zip(wu.k0, v .^ 2 ./ 2))
+        @test wu.k1 == v
+
+        wu_exp = SplineLowRankFields1D1V(space; energy_gauge = UnshiftedKineticEnergy())
+        @test wu_exp.energy_gauge === UnshiftedKineticEnergy()
+        @test all(((x, y),) -> x === y, zip(wu_exp.k0, wu.k0))
+
+        ws = SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy())
+        @test ws.energy_gauge === ShiftedKineticEnergy()
+        @test eltype(ws.k0) === T && eltype(ws.k1) === T
+        @test ws.k0 == (v .^ 2 .- V^2) ./ 2
+        @test ws.k1 == v
+
+        # LowRankDistribution constructor forwards energy_gauge
+        d = LowRankDistribution(space, fixture(T, size(space)...), 4)
+        wdu = SplineLowRankFields1D1V(d)
+        @test wdu.energy_gauge === UnshiftedKineticEnergy()
+        @test all(((x, y),) -> x === y, zip(wdu.k0, wu.k0))
+        wds = SplineLowRankFields1D1V(d; energy_gauge = ShiftedKineticEnergy())
+        @test wds.energy_gauge === ShiftedKineticEnergy()
+        @test wds.k0 == ws.k0
+    end
+
+    # asymmetric velocity domains: unshifted succeeds, shifted throws ArgumentError
+    asym_msg = r"^ArgumentError: ShiftedKineticEnergy requires a symmetric velocity domain \[-V, V\]; got "
+    for (va, vb_end) in ((T(-6), T(5.9)), (zero(T), T(10)),
+        (-V, V * (one(T) + 100eps(T))), (-V, nextfloat(V)))
+        vb_asym = BSplineBasis(UniformMesh(12, va .. vb_end), 3, Free())
+        space_asym = SplineFactorSpace(xb, vb_asym)
+        d_asym = LowRankDistribution(space_asym, fixture(T, size(space_asym)...), 4)
+        @test SplineLowRankFields1D1V(space_asym).energy_gauge === UnshiftedKineticEnergy()
+        @test_throws asym_msg SplineLowRankFields1D1V(
+            space_asym; energy_gauge = ShiftedKineticEnergy())
+        @test_throws asym_msg SplineLowRankFields1D1V(
+            d_asym; energy_gauge = ShiftedKineticEnergy())
+    end
+
+    # invalid gauges throw TypeError naming SplineLowRankFields1D1V and keyword energy_gauge
+    vb = BSplineBasis(UniformMesh(29, -V .. V), 3, Free())
+    space = SplineFactorSpace(xb, vb)
+    d = LowRankDistribution(space, fixture(T, size(space)...), 4)
+    tmsg = r"^TypeError: in SplineLowRankFields1D1V, in keyword energy_gauge,"
+    for bad in (_S1dBadSpaceGauge(), :shifted, nothing)
+        @test_throws tmsg SplineLowRankFields1D1V(space; energy_gauge = bad)
+        @test_throws tmsg SplineLowRankFields1D1V(d; energy_gauge = bad)
+    end
+end
+
+@testset "shifted factored fields, RK4 stability and implicit midpoint, $T" for T in (
+    Float64, Float32)
+    V = T(7.5)
+    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(29, -V .. V), 3, Free())
+    space = SplineFactorSpace(xb, vb)
+    nx, nv = size(space)
+    t = spline_tables(xb, vb)
+    wu = SplineLowRankFields1D1V(space)
+    ws = SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy())
+    model_s = VlasovPoisson(TensorSplineDistribution(xb, vb, zeros(T, nx, nv)),
+        Potential(xb); energy_gauge = ShiftedKineticEnergy())
+
+    # factored K-, L-, S-fields match dense shifted field on seeded r = 4 factors (seed 11)
+    rng = Xoshiro(11)
+    X, _ = orthonormalize_x(space, draw(rng, T, nx, 4))
+    Vmat, _ = orthonormalize_v(space, draw(rng, T, nv, 4))
+    Smat = draw(rng, T, 4, 4)
+    Kmat, Lmat = X * Smat, Vmat * Smat'
+    K̇, L̇, Ṡ = similar(Kmat), similar(Lmat), similar(Smat)
+    _kfield!(K̇, Kmat, Vmat, ws)
+    _lfield!(L̇, X, Lmat, ws)
+    _sfield!(Ṡ, X, Smat, Vmat, ws)
+    @test eltype(K̇) === T && eltype(L̇) === T && eltype(Ṡ) === T
+
+    Ḟ = _spline_1d1v_rhs!(zeros(T, nx, nv), model_s, X * Smat * Vmat')
+    @test rel(K̇, Ḟ * t.Mv * Vmat) ≤ 256 * eps(T)
+    @test rel(L̇, Ḟ' * t.Mx * X) ≤ 256 * eps(T)
+    @test rel(Ṡ, X' * t.Mx * Ḟ * t.Mv * Vmat) ≤ 256 * eps(T)
+
+    K̇u = _kfield!(similar(Kmat), Kmat, Vmat, wu)
+    @test rel(K̇, K̇u) ≥ T(0.5)
+
+    # 40 RK4 Strang steps at τ = 0.05 on F_A (r = 4): unshifted blows up, shifted stays finite
+    state_FA = (x, v) -> (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) *
+                         (one(T) + T(0.3) * v)
+    distF = TensorSplineDistribution(xb, vb, state_FA)
+    Yu = LowRankDistribution(distF, 4)
+    Ys = LowRankDistribution(distF, 4)
+    S0 = copy(Ys.S)
+    τ = T(0.05)
+    for n in 1:40
+        lowrank_step!(Yu, ProjectorSplitting(:strang), wu, T(n - 1) * τ, τ)
+        lowrank_step!(Ys, ProjectorSplitting(:strang), ws, T(n - 1) * τ, τ)
+    end
+    @test !all(isfinite, Yu.S)
+    @test all(isfinite, Ys.X) && all(isfinite, Ys.S) && all(isfinite, Ys.V)
+    @test eltype(Ys.X) === T && eltype(Ys.S) === T && eltype(Ys.V) === T
+    @test Ys.S != S0
+
+    # 40 ImplicitMidpointSubsteps (:lie) steps on F_A (r = 4) keep shifted energy H̃
+    tol_T = T === Float64 ? 1e-14 : 32 * eps(Float32)
+    Ym = LowRankDistribution(distF, 4)
+    Sm0 = copy(Ym.S)
+    H̃0 = _spline_energy(model_s, Ym.X * Ym.S * Ym.V')
+    @test H̃0 isa T
+    max_drift = zero(T)
+    method_im = ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = tol_T))
+    for n in 1:40
+        lowrank_step!(Ym, method_im, ws, T(n - 1) * τ, τ)
+        H̃n = _spline_energy(model_s, Ym.X * Ym.S * Ym.V')
+        max_drift = max(max_drift, abs(H̃n - H̃0) / abs(H̃0))
+    end
+    @test eltype(Ym.X) === T && eltype(Ym.S) === T && eltype(Ym.V) === T
+    @test Ym.S != Sm0
+    @test max_drift ≤ 8 * 3 * 40 * tol_T
 end

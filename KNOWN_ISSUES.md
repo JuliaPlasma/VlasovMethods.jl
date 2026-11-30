@@ -840,7 +840,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K130 · The `GalerkinMidpoint` constructor accepts a time span that no time grid can hold, and `run!` then raises an `InexactError` from `TimeSeries` instead of an `ArgumentError` of a guard.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:265`
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:278`
 - **evidence:** the constructor checks `tstep`, not `tspan`. With the Landau state on 16 × 100
   splines, `GalerkinMidpoint(model, (0.0, Inf), 0.05)`, `(0.0, NaN)` and `(NaN, 1.0)` construct,
   and `run!` raises `InexactError: Int64(Inf)` or `Int64(NaN)` from
@@ -854,7 +854,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K131 · `GalerkinMidpoint` accepts `tol = Inf`, and `run!` then returns with the state unmoved and no error.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:276`
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:289`
 - **evidence:** the guard refuses a negative and a `NaN` tolerance, as the spec of the method
   decides, so `tol = Inf` passes; the target `tol ‖A‖₂` is `Inf`, the start of every solve meets
   it, and one step of `τ = 0.05` from the Landau state returns `A` unchanged without an error. A
@@ -875,9 +875,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K133 · The element-type assertions of the run, step and stopping testsets of the spline Galerkin model cannot fail, and the step testset asserts none.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:438`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:442`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:361-362`), and
+  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:376-377`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
   type a step computes. A step that promoted would raise no error there: it would be rounded on
@@ -918,7 +918,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:371`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:372`
 - **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
   `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
   With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
@@ -956,7 +956,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K139 · No test runs `GalerkinMidpoint` on a nonuniform x-mesh; the nonuniform testset checks the energy rate of the field by a central difference only.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:255`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:259`
 - **evidence:** the testset "nonuniform x-mesh" checks the potential, the energy and the rate
   `H(A + εȦ) − H(A − εȦ)` on 16 cells of [0, 4π) of widths between 0.52 and 1.48 times the mean,
   and calls no `run!`. A probe of 40 implicit midpoint steps of `τ = 0.05` from the Landau state
@@ -1169,7 +1169,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K156 · A Lie step of `ImplicitMidpointSubsteps` on a spline state with `S` scaled by `1e8` returns without an error in Float64, and moves the L² norm of the state by a factor of about 5e12.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:329`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:330`
 - **evidence:** the state of the step tests of `test/lowrank/spline_midpoint.jl` at `r = 4` on
   the space of 8 periodic cubic x-splines of [0, 4π) and 29 clamped cubic v-cells of [−10, 10],
   `S` scaled by `1e8`, one step of
