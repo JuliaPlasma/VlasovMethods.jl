@@ -87,7 +87,9 @@ ReducedComplexityModeling = "0.6"
 SimpleSplines = "0.4, 0.5"
 Sobol = "1.5"
 SparseArrays = "1"
-SpecialFunctions = "2"
+# 2.2 is the floor ForwardDiff 1.4 needs (via GeometricSolvers 0.1); the Downgrade job cannot
+# resolve 2.0 against it.
+SpecialFunctions = "2.2"
 StaticArrays = "1.9.13"
 TerminalLoggers = "0.1"
 julia = "1.13"
