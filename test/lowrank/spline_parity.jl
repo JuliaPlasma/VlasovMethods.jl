@@ -533,6 +533,13 @@ end
         @test y === nothing
         y = VM._midpoint(y -> c .+ y, ynan, τ, "K")
         @test y isa Matrix{T} && any(isnan, y)
+
+        # a finite y₂ whose next iterate overflows returns that iterate, not y₂
+        n = Ref(0)
+        R = y -> (n[] += 1; n[] ≤ 2 ? c .+ y : fill(floatmax(T), size(y)) .* 2)
+        y = VM._midpoint(R, y₀, τ, "K")
+        @test n[] == 3
+        @test y isa Matrix{T} && !all(isfinite, y)
     end
 end
 

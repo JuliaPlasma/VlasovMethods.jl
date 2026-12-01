@@ -918,7 +918,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:487`
+- **location:** `src/lowrank/parity.jl:490`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -935,7 +935,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:298`
+- **location:** `src/lowrank/parity.jl:300`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -1142,7 +1142,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
-- **location:** `src/lowrank/parity.jl:241`
+- **location:** `src/lowrank/parity.jl:242`
 - **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
   the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
   Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`

@@ -227,10 +227,11 @@ end
 # The implicit midpoint step y = y₀ + τ R((y₀ + y)/2) by the fixed-point iterates
 # y_{k+1} = y₀ + τ R((y₀ + y_k)/2) from y₁ = y₀ + τ R(y₀). From k = 2 on, y_k is returned once its
 # residual r_k = ‖y_{k+1} - y_k‖, the Frobenius norm of the coefficient matrices, is at most
-# 4096 eps(T) ‖y_k - y₀‖ + 4 eps(T) ‖y₀‖, or is not finite: the first term is relative to the
-# increment of the substep, the second the round-off of the sum y₀ + τ R. A finite r_10 above it
-# throws an `ErrorException` that names the substep. A non-finite residual returns its iterate, so
-# a non-finite core reaches the truncation, which reports it through the status of the step.
+# 4096 eps(T) ‖y_k - y₀‖ + 4 eps(T) ‖y₀‖: the first term is relative to the increment of the
+# substep, the second the round-off of the sum y₀ + τ R. A finite r_10 above it throws an
+# `ErrorException` that names the substep. A non-finite r_k returns y_{k+1}, also where y_k is
+# finite, so a non-finite core reaches the truncation, which reports it through the status of the
+# step.
 #
 # Two iterations solve the step exactly where the derivative J of the map has J² = 0, and then
 # the residual of y₂ is round-off and y₂ is returned after three evaluations of R. That takes
@@ -247,7 +248,8 @@ function _midpoint(R, y₀, τ, name)
     for _ in 2:10
         ynext = y₀ .+ τ .* R((y₀ .+ y) ./ 2)
         r, increment = norm(ynext .- y), norm(y .- y₀)
-        (!isfinite(r) || r ≤ 4096 * eps(T) * increment + roundoff) && return y
+        isfinite(r) || return ynext
+        r ≤ 4096 * eps(T) * increment + roundoff && return y
         y = ynext
     end
     throw(ErrorException(
@@ -436,7 +438,8 @@ Each substep of 2 is an implicit midpoint step ``y = y_0 + \tau R((y_0 + y)/2)``
 the fixed-point iterates ``y_{k+1} = y_0 + \tau R((y_0 + y_k)/2)`` from
 ``y_1 = y_0 + \tau R(y_0)``: from ``k = 2`` on, ``y_k`` is taken once its residual
 ``r_k = \|y_{k+1} - y_k\|_F`` is at most
-``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``, or is not finite.
+``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``, and
+``y_{k+1}`` is taken once ``r_k`` is not finite.
 On the grid the right-hand side depends on the state only through the density, whose rate does
 not depend on the potential, so two iterations solve the substep exactly and the step takes
 ``y_2``. On the clamped spline basis the density rate depends on the potential through the

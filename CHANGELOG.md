@@ -248,7 +248,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
   the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
   methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  the low-rank parity splitting still takes the grid only.
+  `LowRankParitySplitting` steps one too, as its own entry says.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
   `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
