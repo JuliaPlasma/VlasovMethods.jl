@@ -403,7 +403,8 @@ the grid of `Y` with the [`PeriodicVelocityClosure`](@ref); on a state of a
 [`SplineFactorSpace`](@ref), the spline state below, it is the
 [`SplineLowRankFields1D1V`](@ref) of the space of `Y`. A mismatched built-in workspace (wrong
 kind, element type, or grid or spline space) throws an `ArgumentError` before checking `τ` or
-`iszero(τ)` and before any write; another field type has no method. With ``P(f, h)`` the bracket term of the grid model,
+`iszero(τ)` and before any write; another field type has no method. With ``P(f, h)`` the
+bracket term of the grid model,
 ``F_\phi(a) = P(a, \phi \otimes 1 + 1 \otimes v^2/2)``, ``\phi(g) = G h_v \sum_j g_{\cdot j}``,
 ``F(g) = F_{\phi(g)}(g)`` and ``F_0 = 1 \otimes f_0``, the step is
 
