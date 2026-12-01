@@ -103,6 +103,8 @@ end
     d_nl = B.problem_setup("nonlinear_landau", 16, 32).dist.coefficients
     d_ts = B.problem_setup("two_stream", 16, 32).dist.coefficients
     @test d_ll != d_nl && d_ll != d_ts && d_nl != d_ts
+    @test_throws r"^ArgumentError: problem_setup has no problem `bogus`" B.problem_setup(
+        "bogus", 16, 32)
 
     # input guards throw ArgumentError before building any solver
     @test_throws r"^ArgumentError: benchmark_record needs at least one size$" B.benchmark_record(

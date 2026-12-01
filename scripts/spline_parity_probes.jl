@@ -107,7 +107,9 @@ end
 Compute the constant Galilean shift `u0 = P / M` from spline moments on a drifted symmetric
 two-stream (`v_d = 1.5`) and an asymmetric bump-on-tail (`0.9 M(v) + 0.1 M_{0.5}(v - 4.5)`), and
 compare odd-part fraction and singular-value / rank evolution in laboratory vs centre-of-momentum
-(`w = v - u0`) frames.
+(`w = v - u0`) frames. The centre-of-momentum distribution samples the laboratory one on
+`[-V + u0, V + u0]`, so the frames compare only where both distributions are negligible at `±V`,
+as at the default `V = 10.0`.
 """
 function drifting_beam_probe(; nx = 32, ncv = 125, V = 10.0, steps = 20, τ = 0.025)
     nx ≥ 4 || throw(ArgumentError("drifting_beam_probe needs nx ≥ 4; got $nx"))
@@ -190,14 +192,13 @@ function nonuniform_derham_probe(; nx = 16, warp = 0.25)
     ι3 = basis_integrals(q3)
     ρfun(x) = 1.0 + 0.3 * cos(x / 2) + 0.15 * sin(x) + 0.08 * cos(1.5 * x - 0.4)
 
-    c_ρ3 = M3 \ (X0_3 * (wn .* ρfun.(xn)))
-    b3 = M3 * c_ρ3
+    b3 = X0_3 * (wn .* ρfun.(xn))
+    c_ρ3 = M3 \ b3
     b3 .-= (sum(b3) / L) .* ι3
     c_φ3 = solve(PoissonSolverSpline(xb3), b3)
     force_C2 = sum(wn .* (X0_3' * c_ρ3) .* (X1_3' * c_φ3))
 
-    B3_1 = evaluate_all_mat(xb3, xn, 1)
-    B3_2 = evaluate_all_mat(xb3, xn, 2)
+    B3_2 = basis_values(q3, 2)
     B1_0 = evaluate_all_mat(xb1, xn, 0)
     M1 = B1_0 * (wn .* B1_0')
     ρvals = ρfun.(xn)
@@ -212,7 +213,7 @@ function nonuniform_derham_probe(; nx = 16, warp = 0.25)
     c_φ_dr = A_aug \ rhs_aug
     ρ1_nodes = (B1_0' * c_ρ1) .+ ρbar
     strong_res = norm((B3_2' * c_φ_dr) .+ (ρ1_nodes .- ρbar)) / norm(ρ1_nodes .- ρbar)
-    force_deRham = sum(wn .* ρ1_nodes .* (B3_1' * c_φ_dr))
+    force_deRham = sum(wn .* ρ1_nodes .* (X1_3' * c_φ_dr))
 
     return Dict{String, Any}(
         "nx" => Int(nx),

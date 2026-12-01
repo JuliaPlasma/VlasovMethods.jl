@@ -8,8 +8,10 @@
 #   julia --project=scripts scripts/spline_parity_benchmark.jl [--results-dir dir] [--runs-dir dir]
 #
 # Each timed sample runs through a function barrier with `@timed`; `seconds_per_step` is the
-# minimum sample time per step and `bytes_per_step` the maximum sample allocation per step. The
-# record, with machine and package metadata, goes to `--results-dir` as
+# minimum sample time per step and `bytes_per_step` the maximum sample allocation per step.
+# `energy_drift` is relative to `initial_energy`, the energy in the entry's own gauge (`H` when
+# unshifted, `H̃` when shifted), so it does not compare across gauges. `main` pins BLAS to one
+# thread. The record, with machine and package metadata, goes to `--results-dir` as
 # `spline_parity_benchmark.toml`. Run it in a fresh process so timings measure compiled code.
 
 include(joinpath(@__DIR__, "options.jl"))
@@ -81,10 +83,13 @@ function problem_setup(problem::AbstractString, nx::Integer, nv::Integer)
     elseif problem == "nonlinear_landau"
         L = 4π
         f = (x, v) -> (1 + 0.5 * cos(0.5 * x)) * exp(-v^2 / 2) / sqrt(2π)
-    else
+    elseif problem == "two_stream"
         L = 2π / 0.3
         f = (x, v) -> (1 + 0.01 * cos(0.3 * x)) *
                       (exp(-(v - 2.0)^2 / 2) + exp(-(v + 2.0)^2 / 2)) / (2 * sqrt(2π))
+    else
+        throw(ArgumentError("problem_setup has no problem `$(problem)`; accepted problems are " *
+                            join(PROBLEMS, ", ")))
     end
     xb = PeriodicBSplineBasis(UniformMesh(nx, 0.0 .. L), 3)
     vb = BSplineBasis(UniformMesh(ncv, VDOMAIN[1] .. VDOMAIN[2]), 3, Free())
@@ -379,6 +384,7 @@ function write_record(dir, record)
 end
 
 function main(options)
+    LinearAlgebra.BLAS.set_num_threads(1)
     record = benchmark_record(SIZES, RANKS, PROBLEMS)
     path = write_record(options.results_dir, record)
     for e in record["entries"]
