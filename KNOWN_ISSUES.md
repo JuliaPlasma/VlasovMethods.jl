@@ -1266,11 +1266,46 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #176
 
+### K172 · The testset "the stored derivative is the field at the solved iterate" checks the field at the returned `v`, which the metriplectic step takes one fixed-point update past the solved iterate `v_k`.
+
+- **location:** `test/integration/metriplectic_solve.jl:197`
+- **evidence:** `Picard_iterate_over_particles!` returns `v = vn + Δt v̇((vn + v_k)/2)`
+  (`src/models/lenard_bernstein_metriplectic.jl:561`) and stores the field at that `v` in column
+  1 of `dv_history` (`:562`). The testset compares column 1 with the field at the returned `v`
+  (`test/integration/metriplectic_solve.jl:205-207`), which is right; its name and its comment
+  (`:195-197`) say "solved iterate".
+- **kind:** docs
+- **found:** #177
+
+### K173 · `scripts/lenard_bernstein_metriplectic_exit_update.jl` rebuilds the metriplectic step without the exit update from names that VlasovMethods does not export, so its "without" column can drift from the package's step.
+
+- **location:** `scripts/lenard_bernstein_metriplectic_exit_update.jl:40`
+- **evidence:** `step_without_update!` repeats the guess and the solve of
+  `Picard_iterate_over_particles!` with `VM._mlb_startup_guess!` (`:47`), `VM._mlb_options` and
+  `VM._member_iterations` (`:50`) and `VM._run_solve!` (`:51`), and keeps the accepted iterate. A
+  change of the package's guess, options or solver does not reach this copy, and nothing checks
+  that the two agree. A step that cannot drift needs a switch of the package's step.
+- **kind:** defect
+- **found:** #177
+
+### K174 · The exit update of the metriplectic Lenard–Bernstein step can leave a residual above `abstol` in a stiff step.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:561`
+- **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and returns
+  `v = vn + Δt v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
+  order `(Δt/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
+  returns `SUCCESS` and `‖r(v)‖ / abstol` is 1.83 (`DoughertyBracket`, `ν = 10`), 1.77
+  (`JeyakumarBracket`, `ν = 10`), 7.78 (`JeyakumarBracket`, `ν = 30`) and 5.32
+  (`JeyakumarBracket`, `ν = 100`). The docstring states the bound. A guard, such as a second
+  residual test after the update or no update in a stiff step, is left to its own change.
+- **kind:** defect
+- **found:** #177
+
 ### K182 · A Newton step of `MetriplecticLenardBernstein` with `Backtracking` crawls after a trial outside the velocity domain and ends `MAXITERS`.
 
 - **location:** `src/models/lenard_bernstein_metriplectic.jl:18`
 - **evidence:** The residual of the step is `NaN` at a trial point where the model throws a
-  `DomainError`, for a `method` with globalization. After a trial with a non-finite merit,
+  `DomainError`, for a `method` that reads a Jacobian. After a trial with a non-finite merit,
   `Backtracking` of GeometricSolvers 0.1.1 takes the next trial at
   `min(0.1 α, sqrt(α) sqrt(αmin))` (`src/globalization/backtracking.jl:126`), the geometric mean
   of `α` and the step floor, about `1e-8` after `α = 1`. Where the full Newton step leaves the
