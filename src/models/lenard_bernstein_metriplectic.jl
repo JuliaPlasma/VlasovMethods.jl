@@ -489,9 +489,9 @@ one exception: for a `method` that reads a Jacobian, which every globalization o
 `GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) does, the residual at a trial
 point where the model throws a `DomainError` is `NaN`, so that the globalization shortens the
 step. A solve that ends `GeometricSolvers.NONFINITE` on such a `NaN` residual, its last
-evaluation, throws that `DomainError`. The accepted state is evaluated without this, so a state outside the domain
-throws the `DomainError` of the model. The default `method` reads no Jacobian and keeps the
-`DomainError` of the first such trial.
+evaluation, throws that `DomainError`. The field at the returned `v` is evaluated without this,
+so a `v` outside the domain throws the `DomainError` of the model. The default `method` reads no
+Jacobian and keeps the `DomainError` of the first such trial.
 
 Throws a `DimensionMismatch` when `v` and `vn` differ in length, when `vn` or `vn_minus_one` has
 another length than the particle count of `mlb`, or when `dv_history` does not have one row per
