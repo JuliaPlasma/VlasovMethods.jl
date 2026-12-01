@@ -124,7 +124,7 @@ end
         e
     end
     @test err isa DomainError
-    @test err.val == 119
+    @test err.val === 119
     msg = sprint(showerror, err)
     @test occursin("numerical rank 119, below the rank M − 1 = 120", msg)
     @test occursin(

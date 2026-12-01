@@ -641,7 +641,7 @@ end
     status.code === GeometricSolvers.SUCCESS || error(
         "Landau: the minimum-norm solve of the stacked K = [K₁ K₂] returned $(status.code)")
     zero_rows = count(k -> all(iszero, view(K, k, :)), axes(K, 1))
-    throw(DomainError(status.rank,
+    throw(DomainError(Int(status.rank),
         "Landau: the stacked K = [K₁ K₂] of $M rows has the numerical rank $(status.rank), " *
         "below the rank M − 1 = $(M - 1) that v̇ = −ν K⁺ L J needs (dN ≥ M − 1 and a " *
         "particle in the support of every basis function); the number of zero rows of K, " *

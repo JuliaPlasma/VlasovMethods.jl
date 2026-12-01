@@ -28,28 +28,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   migration. None of these are regressions; each is either a numerical-methods decision or work
   the migration deliberately did not take on.
 
-### K9 · The rank hypothesis behind `K K⁺ = I` is no longer checked anywhere.
-
-- **location:** —
-- **evidence:** The step to `eq:particle_ode_final` needs `K` to have the rank `M − 1`, as the
-  constants span the null space of `Kᵀ`. The old code
-  detected the failure with two SVDs per vector-field evaluation, printed, and proceeded
-  regardless; the check is gone from the hot path and has not been given a home in a diagnostic
-  script. `collisional_vectorfield!` of `Landau` takes the minimum-norm solve of the stacked
-  `[K₁ K₂]` and proceeds at any rank. The three spline runs of `scripts/landau_cases.jl`
-  (`--method spline --case <case>`, 1000 particles, 8 quadratic cells per axis on a domain of 1.5
-  times the largest velocity component, `M = 100`) start with 53 (`double-maxwellian`), 55
-  (`bimaxwellian`) and 44 (`bkw`) basis functions whose support holds no particle, at the rank 45,
-  44 and 55 of the stacked `K`, where the appendix needs `M − 1 = 99`;
-  `‖K K⁺ LJ − LJ‖ / ‖LJ‖` is `0.027`, `0.023` and `0.025` at the first evaluation. Over 100 steps
-  of `1e-8`, each solved to `1e-10`, the runs drift the energy by `3.0e-8`, `6.1e-8` and `8.6e-9`
-  and the momentum by up to `1.6e-9`, `3.4e-9` and `2.3e-9`, where the same runs of
-  `PairwiseLandau` keep both below `2e-15`.
-- **kind:** missing test
-- **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
-  migration. None of these are regressions; each is either a numerical-methods decision or work
-  the migration deliberately did not take on.
-
 ### K18 · Revise prints EMFILE errors in the test log
 
 - **location:** `test/quality/jet.jl`
@@ -547,7 +525,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:147`
+- **location:** `src/models/landau.jl:153`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -580,8 +558,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:506`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:506`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl:513`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:513`) and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
   particles of `pd_lb_fig3_6.jl` stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its
@@ -592,9 +570,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:316`
+- **location:** `scripts/gate.jl:323`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:871`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:878`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
@@ -1145,7 +1123,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
   state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
   default method, the element type and the length of the velocities
-  (`src/models/landau.jl:138`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  (`src/models/landau.jl:144`), serves only `Picard_iterate_Landau_nls!`. No allocation test
   covers the discrete gradient step, and its docstring states that a step allocates its solver
   state.
 - **kind:** defect
@@ -1250,5 +1228,28 @@ has left the file, or that lived only on a merged branch, stays taken.
   of its `Landau` (`src/models/landau_pairwise.jl:96`, `:122`); `collisional_vectorfield!` of
   `Landau` is the only reader of `Kc`. At `N = 3600`, `M = 324` in `Float64` the buffer holds
   18.7 MB.
+- **kind:** defect
+- **found:** 2026-12-01
+
+### K170 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
+
+- **location:** `scripts/landau_cases.jl:99`
+- **evidence:** `collisional_vectorfield!` of `Landau` throws a `DomainError` where the numerical
+  rank of the stacked `K = [K₁ K₂]` is below `M − 1`, which the appendix needs for
+  `K K⁺ L J = L J`. At the seed `20261107`, the full runs (1000 particles, 8 quadratic cells per
+  axis on a domain of `DOMAIN_MARGIN = 1.5` times the largest velocity component, `M = 100`)
+  leave 55 (`bimaxwellian`), 53 (`double-maxwellian`) and 44 (`bkw`) supports empty, along the
+  edges of the square domain, at the rank 44, 45 and 55; the quick runs (200 particles, 4 cells,
+  `M = 36`) leave 10, 9 and 9 empty, at the rank 24, 25 and 25. Each run writes its record with
+  `stopped_at = h` and exits non-zero, which the gate checks for the two quick spline runs. A
+  smaller margin does not close the gap: at `DOMAIN_MARGIN = 1.0` the full runs leave 29, 26 and
+  12 supports empty and the quick runs 2, 3 and 2. Before the check, the same full runs went on at
+  these ranks, with `‖K K⁺ LJ − LJ‖ / ‖LJ‖` of `0.023` to `0.027` at the first evaluation, and
+  drifted the energy by up to `6.1e-8` and the momentum by up to `3.4e-9` over 100 steps, where
+  `PairwiseLandau` keeps both below `2e-15`. The spline rows of `N = 144` at `M = 289` and
+  `M = 324` of `scripts/landau_compare.jl` stop too, at the rank 239 and 252, with a particle in
+  every support: at `M = 289` the `12 × 12` lattice has the rank 239 with uniform weights as well.
+  The spline method needs a sample or a velocity domain that fills every support, which none of
+  the three cases gives.
 - **kind:** defect
 - **found:** 2026-12-01
