@@ -1231,7 +1231,26 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-01
 
-### K170 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
+### K170 · The default rank cutoff `√(2N) eps σ₁` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
+
+- **location:** `src/models/landau.jl:622`
+- **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
+  1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 16 quadratic
+  cells per axis, `M = 324`. The SVD solve counts the singular values above `√(2N) eps σ₁`:
+  `6.28e-15 σ₁` at `N = 400`, where four singular values sit at `5.6e-14 σ₁`, and `1.88e-14 σ₁` at
+  `N = 3600`, where the four sit at `9.1e-14 σ₁`. Both take the rank 323 = `M − 1`, and the
+  vector field does not throw. The largest `|v̇_α|` is `2.17e5` at `w_α = 2.2e-15` and `2.72e4` at
+  `w_α = 2.8e-15`, the median `36.7` and `2.74`, and the weighted mean `Σ w_α |v̇_α|` is `3.87`
+  and `0.946`. Under the pivoted-QR solve of `\` that the SVD replaced, with its cutoff
+  `min(M, 2N) eps = 7.19e-14`, the four fell below the cutoff at `N = 400`, the solve took 319,
+  and the largest `|v̇_α|` was `1.72e5`. The rank of the minimum-norm solve thus turns on a
+  tolerance that the weights do not set: at `N = 400` a cutoff above `5.6e-14 σ₁`, such as the
+  former `7.19e-14`, gives the rank 319 and makes the rank check throw. A tolerance tied to the
+  weights changes the method and is left to its own change.
+- **kind:** defect
+- **found:** #176
+
+### K171 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
 
 - **location:** `scripts/landau_cases.jl:99`
 - **evidence:** `collisional_vectorfield!` of `Landau` throws a `DomainError` where the numerical

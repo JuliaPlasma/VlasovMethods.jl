@@ -337,7 +337,7 @@ condition `K K⁺ L J = L J`. 55 (bi-Maxwellian), 53 (double Maxwellian) and 44 
 basis functions, along the edges of the square domain, have no particle in their support, so the
 stacked `K` has the rank 44, 45 and 55 where the appendix needs 99, and `collisional_vectorfield!`
 throws a `DomainError` that names the rank. The run writes its record with `stopped_at = 1e-8`,
-writes no figure and exits non-zero. K170 of `KNOWN_ISSUES.md` records the ranks, and the drift
+writes no figure and exits non-zero. K171 of `KNOWN_ISSUES.md` records the ranks, and the drift
 of the energy and the momentum of the same runs before the check. `--quick` takes 200 particles, 5
 steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
 quick spline runs stop at their first step, at the rank 24 and 25. With
@@ -379,11 +379,11 @@ lattice of the rate check with `N = n²` particles, `--lattice 12,20,40,60`, and
 its relative error against the closed form `−8`, and the smallest wall-clock time of three
 evaluations of `collisional_vectorfield!` after one that compiles. Each row states the rank
 condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which the appendix needs for
-`K K⁺ = I` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support of a
-basis function holds a particle, which it needs as well; a row where either fails is printed as
-measured. Where the numerical rank of `K` is below `M − 1`, the vector field of the spline method
-throws a `DomainError`, and its row prints `stops, rank r` in place of the rate, with no error and
-no time. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
+`K K⁺ L J = L J` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support
+of a basis function holds a particle, which it needs as well; a row where either fails is printed
+as measured. Where the numerical rank of `K` is below `M − 1`, the vector field of the spline
+method throws a `DomainError`, and its row prints `stops, rank r` in place of the rate, with no
+error and no time. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
 `landau_compare_pairwise.pdf` and `landau_compare_spline.pdf` of [`plot_cost`](@ref), one marker
 per row of the table with a measured rate.
 

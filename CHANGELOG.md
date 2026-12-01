@@ -51,7 +51,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/landau_cases.jl` stop so at their first step, the two quick spline runs of
   `scripts/gate.jl` among them, and the spline rows of `N = 144` at `M = 289` and `M = 324` of
   `scripts/landau_compare.jl` print `stops, rank r`; the gate checks both outcomes, and
-  `docs/src/scripts/collisions.md` describes them (K170). In `test/models/landau.jl`, "a stacked K
+  `docs/src/scripts/collisions.md` describes them (K171). K170 is re-measured for the SVD
+  cutoff: on the weighted lattice at `M = 324` both `N = 400` and `N = 3600` keep the rank 323,
+  where the pivoted QR took 319 at `N = 400`, and `scripts/landau_rank_cutoff.jl` compares the
+  singular values with the new cutoff. In `test/models/landau.jl`, "a stacked K
   below the rank M − 1 throws" removes the 4 particles of a corner cell, rank `M − 2`, and checks
   the error, and "Landau buffers" checks the SVD solve against the pivoted QR within `8 κ eps`.
 
@@ -337,6 +340,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
   the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
   minimum-norm solve.
+- **`scripts/landau_rank_cutoff.jl` measures the singular values of the stacked `K` against the
+  rank cutoff `√(2N) eps` of its SVD solve** on the weighted lattice of
+  `scripts/landau_compare.jl` at `N = 400` and `3600`, `M = 324`, and the size of `v̇` on the
+  particles of the smallest weights (K170). It runs with
+  `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl`.
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64
   and Float32, the last in Float32 only: the NaN bases of the grid and the spline space (K152),
