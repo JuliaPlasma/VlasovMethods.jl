@@ -45,7 +45,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `GeometricSolvers.LinearSolver` of that SVD, built once and refactorised with `refactorize!!` on
   each evaluation, so an evaluation allocates nothing, where the pivoted QR allocated 394 kB to
   1.6 MB per evaluation (base `452545f`, `Float32` and `Float64`, `N = 256` and `576`, `M = 121`);
-  the solver keeps 0.65 MB to 2.6 MB in the cache there. The error carries the rank as
+  the solver keeps 0.65 MB to 2.6 MB in the cache there. `Landau` and `PairwiseLandau` take
+  `Float32` or `Float64`: the SVD of GeometricSolvers supports no other element type, so their
+  construction in `Float16` or `BigFloat` throws a `MethodError`. The error carries the rank as
   its value and names the number of zero rows of `K`, the basis functions with no particle in their
   support. Where the rank is `M − 1`, the vector field agrees with the pivoted QR to
   `3.3 κ eps` relative, with `κ = σ₁ / σ_{M−1}` of `K` (7.4 to 8.6 on the test lattices); the
