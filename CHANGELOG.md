@@ -50,7 +50,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   construction in `Float16` or `BigFloat` throws a `MethodError`. The error carries the rank as
   its value and names the number of zero rows of `K`, the basis functions with no particle in their
   support. Where the rank is `M − 1`, the vector field agrees with the pivoted QR to
-  `3.3 κ eps` relative, with `κ = σ₁ / σ_{M−1}` of `K` (7.4 to 8.6 on the test lattices); the
+  `2.9 κ eps` relative, with `κ = σ₁ / σ_{M−1}` of `K` (7.4 to 8.6 on the test lattices); the
   rates of `scripts/landau_compare.jl` agree to the four digits of its table. A caller whose
   particles leave a support empty now gets the error at the first evaluation where it got a
   vector field that does not satisfy `K K⁺ L J = L J`. All three spline runs of

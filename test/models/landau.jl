@@ -77,7 +77,7 @@ copy_first(a, b, c, d, e, g) = copy(a)
     @test norm(K * (-x) + landau.ν * LJ) > landau.ν * norm(LJ)
     # the SVD solve against the pivoted QR of the stacked `K`: two backward-stable minimum-norm
     # solves of the consistent system differ by `O(κ eps(T))` relative, `κ = σ₁ / σ_{M−1}` the
-    # condition number of `K` on its rank `M − 1`, 7.4 to 8.6 here; measured at 2.1 to 3.3 κ eps(T)
+    # condition number of `K` on its rank `M − 1`, 7.4 to 8.6 here; measured at 2.1 to 2.9 κ eps(T)
     s = svdvals(K)
     κ = s[1] / s[M - 1]
     xqr = -landau.ν .* (qr(hcat(cache.K1, cache.K2), ColumnNorm()) \ cache.LJ)
