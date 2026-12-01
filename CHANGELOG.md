@@ -174,7 +174,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
   step of the grid with the L² inner products of the space and the factored fields of the spline
   Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
-  factor of about 2 from `nv = 128` to `256`. Over 400 steps of `τ = 1e-3` from the state
+  factor of about 2 from `nx = nv = 256` to `512`, and no single allocation holds `nx nv / 2`
+  elements or more. Over 400 steps of `τ = 1e-3` from the state
   `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
   the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
   in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline

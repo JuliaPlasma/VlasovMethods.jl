@@ -1008,7 +1008,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `_parity_checks` runs before `_check_parity_ranks`. On 16 × 32 nodes, in Float32
   and Float64, `LowRankParityDistribution(dist, (1, 3); background = ones(T, 31))` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`, not
-  the `ArgumentError: the rank 1 of f⁺ is not in 2:16 on a grid of 16 × 32 nodes` that the same
+  the `ArgumentError: the rank 1 of f⁺ is not in 2:16 for nx = 16 and nv = 32` that the same
   rank gives with the default background. The testset "construction: refused inputs and the
   default background" (`test/lowrank/parity.jl:125`) passes a bad background with a valid rank,
   or a bad rank with a valid background, never both, and the docstring

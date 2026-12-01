@@ -14,9 +14,9 @@ include("../helpers/dense_spline_parity.jl")
 
 # The low-rank parity splitting on a state of a spline factor space. The oracles are the dense
 # transcription of the algorithm in `test/helpers/dense_spline_parity.jl`, which forms the
-# coefficients and evaluates the field by S1a's averaged bracket, the dense full-order parity
-# splitting there, RK4 of S1a's field for the order, the energy of the spline model, and the mass
-# matrices of the space.
+# coefficients and evaluates the field by the spline model's averaged bracket, the dense full-order
+# parity splitting there, RK4 of the spline model's field for the order, the energy of the spline
+# model, and the mass matrices of the space.
 #
 # The spaces are cubic, with periodic x cells of [0, 4π) and clamped v cells: A has 16 × 29 cells
 # of [−7.5, 7.5] (nx = 16, nv = 32), A33 16 × 30 (nv = 33), B 32 × 125 (nx = 32, nv = 128), and
@@ -322,7 +322,7 @@ end
         @test size(Xa) == (P.nx, 17)
         @test eltype(Xa) === T
         Ux = Matrix(P.space.Ux)
-        # the potentials of the columns of X̂ as densities, by S1a's model: the coefficients
+        # the potentials of the columns of X̂ as densities, by the spline model: the coefficients
         # X̂[:, c] bᵀ with ιvᵀ b = 1 have the density X̂[:, c]
         ιv = vec(sum(P.d.Mv; dims = 1))
         b = ιv ./ sum(abs2, ιv)

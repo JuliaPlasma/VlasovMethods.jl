@@ -133,7 +133,7 @@ and ``f`` rank `r`, so each field is a sum of products of quadratures of the fac
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector
 splitting and the BUG integrators step a spline state with this workspace,
 `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` and `lowrank_step!(Y, BUG(), w, t, τ)`, and
-so do the implicit-midpoint substeps; the low-rank parity splitting takes a grid state only.
+so do the implicit-midpoint substeps and the low-rank parity splitting.
 
 The averaged form is totally antisymmetric, so the projected field keeps the energy when ``1``
 and ``v^2`` lie in the span of `V`. The mass is not kept: with ``1`` in the span of `V` the

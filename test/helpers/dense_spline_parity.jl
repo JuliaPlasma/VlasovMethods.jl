@@ -1,6 +1,6 @@
 # The low-rank parity splitting on a spline state transcribed on the formed coefficient matrices,
 # the oracle of `test/lowrank/spline_parity.jl`, and the dense full-order parity splitting. The
-# field `F_ϕ(a) = Mx⁻¹ [T̄(Φᵢⱼ, ϕ ⊗ 1 + 1 ⊗ v²/2, a)] Mv⁻¹` is S1a's averaged bracket of the spline
+# field `F_ϕ(a) = Mx⁻¹ [T̄(Φᵢⱼ, ϕ ⊗ 1 + 1 ⊗ v²/2, a)] Mv⁻¹` is the averaged bracket of the spline
 # Galerkin model at a given potential `ϕ`, and `ϕ(g)` is the model's potential of the coefficients
 # `g`; the mass matrices and their upper Cholesky factors are dense. Each implicit midpoint step
 # iterates its fixed point `y = y₀ + τ R((y₀ + y)/2)` until the change of an iterate is at most
