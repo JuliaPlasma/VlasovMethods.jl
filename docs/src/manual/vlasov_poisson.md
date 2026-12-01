@@ -254,7 +254,7 @@ formulation, with no projection. The splitting is of second order and keeps the 
 keep the ``L^2`` norm.
 
 The midpoint step is solved by GeometricSolvers' `Newton` with the matrix-free `GMRES`, to the
-residual test ``\|F\|_2 \le \mathrm{tol} \, \|F_0 + f^+\|_2``, `tol = 4eps(T)` by default. A
+residual test ``\|F\|_2 \le \mathrm{tol} \, \|F_0 + f^+ + f^-\|_2``, `tol = 4eps(T)` by default. A
 relative test cannot be met there: while ``f^-`` is small, the initial residual is small too, and
 a fraction of it falls below the round-off of ``f^+``. The default background is the x-mean of
 the even part of the initial values. [`run!`](@ref)`(method, h5file)` writes the states and the

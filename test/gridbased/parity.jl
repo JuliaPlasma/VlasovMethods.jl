@@ -411,8 +411,8 @@ end
 
 @testset "run: the residual bound scales with the state, $T" for T in (Float32, Float64)
     # On a state scaled by 10⁻⁴, an absolute bound of 4 eps(T) on the residual of the f⁺ solve is
-    # loose, and the energy can drift past its bound; the bound 4 eps(T) ‖F0 + f⁺‖₂ scales with
-    # the state.
+    # loose, and the energy can drift past its bound; the bound 4 eps(T) ‖F0 + f⁺ + f⁻‖₂ scales
+    # with the state.
     s = T(1e-4)
     model = grid_model(T; shape = (x, v) -> s * (1 + T(0.2) * cos(x / 2)) * exp(-v^2 / 2))
     nx, nv = size(model.distribution.values)
@@ -422,6 +422,29 @@ end
     H = [energy(model, reshape(z[:, n], nx, nv)) for n in axes(z, 2)]
     @test maximum(abs, z[:, end] .- z[:, 1]) > 1000 * eps(T) * maximum(abs, z)
     @test maximum(abs, H .- H[1]) / abs(H[1]) ≤ (T == Float64 ? 1e-12 : 1e-4)
+end
+
+@testset "run: an odd-dominated state, ε = $ε, $T" for T in (Float32, Float64),
+    ε in (0, 1e-6)
+    # The even part of (1 + 0.2 cos(x/2)) e^{-v²/2} (v + ε) is zero or small against its odd part,
+    # so a residual bound in ‖F0 + f⁺‖₂ alone is below the round-off of the residual; the bound
+    # in the norm of the whole state is met. At τ = 0.1 the bound in ‖F0 + f⁺‖₂ throws on step 1.
+    # The energy, which depends on the even part alone, is kept to 40 steps of the bound
+    # 4 eps(T) of the solve, against E = hx hv Σ |f| v²/2.
+    model = grid_model(T; shape = (x, v) -> (1 + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) *
+                                            (v + T(ε)))
+    dist = model.distribution
+    nx, nv = size(dist.values)
+    z, = run_file(ParitySplitting(model, (0, 4), 0.1))
+    @test size(z) == (nx * nv, 41)
+    @test eltype(z) == T
+    f = reshape(z[:, 1], nx, nv)
+    E = step(dist.x) * step(dist.v) * sum(abs.(f) .* (dist.v' .^ 2 ./ 2))
+    H = [energy(model, reshape(z[:, n], nx, nv)) for n in axes(z, 2)]
+    @test maximum(abs, H .- H[1]) ≤ 160 * eps(T) * E
+    # f⁺ moves: the even part of the final state is of the size of the state
+    fp, = parity_split(reshape(z[:, end], nx, nv), zeros(T, nv))
+    @test norm(fp) > 0.1 * norm(f)
 end
 
 @testset "run: the tolerance reaches the solve, $T" for T in (Float32, Float64)

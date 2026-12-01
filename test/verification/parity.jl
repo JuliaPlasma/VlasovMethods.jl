@@ -3,9 +3,9 @@
 # order against a Float64 RK4 reference of the full model, and an explicit control.
 #
 # `H = hx hv Σ f v²/2 + (hx/2) ρᵀ ϕ`, with `ϕ` the backend's field for `ρ = hv Σⱼ f`, is computed
-# here and not in `src`. The f⁺ step solves its residual to `‖F‖₂ ≤ 4 eps(T) ‖f0 + f⁺‖₂`, so the
-# energy drifts by the solver's round-off, not by a power of the step: the bounds are `1e-12` in
-# Float64 and `1e-4` in Float32, against 2.9e-14 and 1.1e-6 measured on Julia 1.13.4 with
+# here and not in `src`. The f⁺ step solves its residual to `‖F‖₂ ≤ 4 eps(T) ‖f0 + f⁺ + f⁻‖₂`, so
+# the energy drifts by the solver's round-off, not by a power of the step: the bounds are `1e-12`
+# in Float64 and `1e-4` in Float32, against 3.2e-14 and 1.1e-6 measured on Julia 1.13.4 with
 # GeometricSolvers 0.1.0. The mass bound is `100 eps(T)`, against at most 4 eps measured.
 
 using GeometricBrackets: Arakawa, poisson_apply

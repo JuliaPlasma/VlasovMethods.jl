@@ -77,7 +77,7 @@ projection. The splitting is of second order and time-reversible.
   - `:gmres`: GeometricSolvers' `Newton` with matrix-free `GMRES` (`maxiter = 100`,
     `FixedForcing(1e-3)`) and the exact affine `JVPFunction`
     ``w \mapsto w - \tfrac{\tau}{2} F_{\phi(w)}(f^-)`` to the absolute residual test
-    ``\|F\|_2 \le \mathrm{tol}\, \|F_0 + f^+\|_2`` (`tol = 64 * eps(T)` by default, relative
+    ``\|F\|_2 \le \mathrm{tol}\, \|F_0 + f^+ + f^-\|_2`` (`tol = 64 * eps(T)` by default, relative
     residual and step tests off), throwing an `ErrorException` naming the status code, ``\|F\|``
     and iterations unless `SUCCESS` is returned.
 
@@ -296,7 +296,7 @@ function _spline_parity_fplus_step(
         linsolve = GeometricSolvers.GMRES(;
             maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
-    options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp),
+    options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp .+ fm),
         f_reltol = 0, x_reltol = 0, max_iterations = m.max_iterations)
     y, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), copy(vec(fp)), method; options)
