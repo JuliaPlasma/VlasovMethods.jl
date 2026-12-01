@@ -436,7 +436,8 @@ columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess
 midpoint extrapolation of the vector field instead. On convergence `v` takes the fixed-point
 update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as in
 [`Picard_iterate_Landau_nls!`](@ref), so that `v` belongs to the vector field of its own step.
-After the solve, column 2 of `dv_history` takes column 1, and column 1 the vector field at `v`. `abstol` and `reltol` are the `f_abstol`
+After the solve, column 2 of `dv_history` takes column 1, and column 1 the vector field at `v`.
+`abstol` and `reltol` are the `f_abstol`
 and `f_reltol` of the `GeometricSolvers.Options` stopping test (with `x_abstol = x_reltol = 0`,
 `rate_test = false` and `roundoff = false`). `maxiters` is the step budget: the solve evaluates
 the residual at the guess and takes `maxiters - 1` outer iterations, its `max_iterations`. A
