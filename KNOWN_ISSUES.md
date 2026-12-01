@@ -771,30 +771,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-24
 
-### K128 · The `f⁺` solve of `ParitySplitting` cannot meet its residual test on a state whose even part is zero or small against its odd part, so `run!` throws on the first step.
-
-- **location:** `src/gridbased/parity.jl:234`
-- **evidence:** the solve stops at `‖F‖₂ ≤ tol ‖F0 + f⁺‖₂`, a bound that scales with the even part
-  of the state alone, while the residual `y - f⁺ - τ P(f⁻, h)` also holds the odd part `f⁻`.
-  In Float32 on 16 × 32 nodes of [0, 4π) × [−7.5, 7.5], with `τ = 0.1` and the default `tol` and
-  `max_iterations`: from `(1 + 0.2 cos(x/2)) e^{-v²/2} v`, whose even part is zero, so the bound is
-  0, `run!` throws `MAXITERS, with ‖F‖ = 2.204519e-9 after 10 iterations`; from
-  `(1 + 0.2 cos(x/2)) e^{-v²/2} (v + 1e-6)` it throws with `‖F‖ = 4.6566284e-10`. The bound is the
-  one that the spec of the method decides; a bound with a term in `‖f⁻‖` or in `τ ‖P(f⁻, h)‖`
-  would reach these states. No test runs an odd-dominated state. The same holds for spline
-  `ParitySplitting` with `stage2_solver = :gmres` (`src/splinebased/parity.jl:285`), which sets
-  `f_abstol = m.tol * norm(F0 .+ fp)`: on (16, 29) cubic splines of [0, 4π) × [−7.5, 7.5] with
-  `τ = 0.1`, `background = zeros(T, 32)` and antisymmetrised `(1 + 0.2 cos(x/2)) e^{-v²/2} v`
-  (`F0 + f⁺ == 0`), `:gmres` throws `MAXITERS, with ‖F‖ = 7.596872e-8 after 10 iterations`
-  (Float32) and `MAXITERS, with ‖F‖ = 3.9251357382248403e-16 after 10 iterations` (Float64), while
-  `stage2_solver = :fixedpoint` converges.
-- **kind:** found late
-- **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the bound;
-  extended 2026-11-30 for spline `ParitySplitting` (`stage2_solver = :gmres`)
-
 ### K129 · The `f⁺` solve of `ParitySplitting` stalls above its residual bound on a state scaled by 10² or more, and in Float32 on 64 × 128 nodes at τ = 0.2; the cause is not located.
 
-- **location:** `src/gridbased/parity.jl:231`
+- **location:** `src/gridbased/parity.jl:234`
 - **evidence:** 40 steps of `τ = 0.05` from `s (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] with the default `tol` and `max_iterations` keep the energy to `3.4e-7`
   (Float32) and `1.0e-15` (Float64) at `s = 10`, and throw `MAXITERS` at `s = 10²`, with
@@ -875,10 +854,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K136 · No test of `ParitySplitting` passes a background with negative values, so a mutant of the evenness bound that drops the absolute value survives the tests of `ParitySplitting`.
 
-- **location:** `src/gridbased/parity.jl:160`
+- **location:** `src/gridbased/parity.jl:163`
 - **evidence:** `_parity_checks` tests the evenness of `f0` against `10 eps(T) maximum(abs, f0)`,
   for `ParitySplitting` and `LowRankParityDistribution`. The mutant `maximum(abs, f0)` →
-  `maximum(f0)` passes all 286 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
+  `maximum(f0)` passes all 302 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
   catches it with 2 errors, through its construction with `background = -M`. On 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)`, the background
   `-e^{-v²/2}/√(2π)` constructs and is stored as given, in Float32 and Float64; the mutant's
@@ -993,11 +972,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K146 · The messages of `_parity_background` name "the parity splitting" also when `LowRankParityDistribution` calls it.
 
-- **location:** `src/gridbased/parity.jl:176`
+- **location:** `src/gridbased/parity.jl:179`
 - **evidence:** `_parity_checks` puts the subject phrase of each constructor into its own three
   messages, but `_parity_background`, which it calls, takes no subject. Its `DimensionMismatch`
-  for a background of another length (`:176`) and its `ArgumentError` for a matrix background
-  (`:183`) and for a background of another type (`:190`) name "the parity splitting" for both
+  for a background of another length (`:179`) and its `ArgumentError` for a matrix background
+  (`:186`) and for a background of another type (`:193`) name "the parity splitting" for both
   constructors. On 16 × 32 nodes,
   `LowRankParityDistribution(dist, (4, 3); background = M[1:(nv - 1)])` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`;

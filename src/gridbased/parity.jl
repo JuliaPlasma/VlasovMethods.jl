@@ -71,9 +71,10 @@ change it. The splitting is of second order and keeps the mass; it does not keep
 Step 2 is linear in ``y`` and is solved by GeometricSolvers' `Newton` with the matrix-free `GMRES`,
 `FixedForcing(1e-3)`, and a `JVPFunction` of the derivative
 ``w \mapsto w - \tfrac{\tau}{2} P(f^-, (G \rho(w)) \otimes 1)``, from ``y = f^+``, to the absolute
-residual test ``\|F\|_2 \le \mathrm{tol} \, \|F_0 + f^+\|_2`` in at most `max_iterations` Newton
-steps; the relative residual and step tests are off. A solve that does not return `SUCCESS` makes
-[`run!`](@ref) throw an `ErrorException` that names its status code, ``\|F\|`` and the iterations.
+residual test ``\|F\|_2 \le \mathrm{tol} \, \|F_0 + f^+ + f^-\|_2``, the norm of the state, in at
+most `max_iterations` Newton steps; the relative residual and step tests are off. A solve that
+does not return `SUCCESS` makes [`run!`](@ref) throw an `ErrorException` that names its status
+code, ``\|F\|`` and the iterations.
 
 `background` is ``f_0``, a vector over the `nv` velocity nodes; `nothing` takes the x-mean of the
 even part of the initial values,
@@ -233,7 +234,8 @@ function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ) wher
     method = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(; forcing = GeometricSolvers.FixedForcing(1e-3)),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
-    options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp), f_reltol = 0,
+    options = GeometricSolvers.Options(
+        T; f_abstol = m.tol * norm(F0 .+ fp .+ fm), f_reltol = 0,
         x_reltol = 0, max_iterations = m.max_iterations)
     y, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), copy(fp),
