@@ -461,14 +461,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   energy drift of these testsets grows linearly with the step count by about the same number of
   `eps(T)` in `Float32` and `Float64`, at most `0.31 eps(Float32)` and `0.47 eps(Float64)` per
   step, so it is round-off. Their `Float32` bound is now one `eps(Float32)` per step,
-  `400 eps(Float32) = 4.8e-5`, against at most `122 eps(Float32) = 1.5e-5` measured. The shifted testset adds no growth after step 200: it
-  measured `3.0 eps(Float32) = 3.5e-7`, and its bound is two energy evaluations of `8 eps(T)`
-  each, `16 eps(Float32) = 1.9e-6`. Scaling `f0` by `1 + 2 eps(T)` after each step drifts by 630
-  to 910 eps, and by `1 + eps(T)` by 397 eps on the shifted case, in both precisions, and the
-  `RK4` truncation drift of `ProjectorSplitting(:strang)` at rank 6 on the shifted case,
-  `6.0e-6` to `7.9e-6` in `Float32` and `1.0e-5` in `Float64`, exceeds the shifted bound. The `Float64`
-  bounds stay `1e-12`. The shifted testset moves from `test/integration/spline_parity_scripts.jl`
-  to `test/lowrank/spline_parity.jl`, beside the other tests of the splitting. The explicit
+  `400 eps(Float32) = 4.8e-5`, against at most `122 eps(Float32) = 1.5e-5` measured. The shifted
+  testset adds no growth after step 200: it measured `3.0 eps(Float32) = 3.5e-7`, and its bound is
+  two energy evaluations of `8 eps(T)` each, `16 eps(Float32) = 1.9e-6`. Scaling `f0` by
+  `1 + 2 eps(T)` after each step drifts by 630 to 910 eps, and by `1 + eps(T)` by 397 to 404 eps
+  on the shifted case, in both precisions, and the `RK4` truncation drift of
+  `ProjectorSplitting(:strang)` at rank 6 on the shifted case, `6.0e-6` to `7.9e-6` in `Float32`
+  and `1.0e-5` in `Float64`, exceeds the shifted bound. The `Float64` bounds stay `1e-12`. The
+  shifted testset moves from `test/integration/spline_parity_scripts.jl` to
+  `test/lowrank/spline_parity.jl`, beside the other tests of the splitting. The explicit
   control of `test/verification/lowrank_parity.jl` asserts a drift above the pass bound of
   `test/lowrank/parity.jl`, where it asserted `≥ 1e-4`; it drifts by `5.6e-3` in both
   precisions.
