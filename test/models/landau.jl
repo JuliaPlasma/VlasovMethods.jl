@@ -32,15 +32,9 @@ function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) wh
 end
 
 # The controls: calls of each arity that allocate.
+copy_first(a, b, c, d) = copy(a)
 copy_first(a, b, c, d, e) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
-# The minimum-norm solve of the vector field on the stacked matrix `K = [K1 K2]`, the SVD of
-# GeometricSolvers, on the four-argument barrier of the vector field.
-function solve(K, LJ, _, _)
-    solver = GeometricSolvers.init(
-        GeometricSolvers.LinearProblem(K), GeometricSolvers.SVDFactorization())
-    return GeometricSolvers.solve!(solver, LJ)
-end
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
     n1 in (16, 24), γ in (-3, 0)
@@ -54,9 +48,6 @@ end
     v̇ = similar(v)
 
     vf = _alloc4(VM.collisional_vectorfield!, v̇, v, nothing, landau)
-    # the stacked solve on the matrices that the evaluation leaves in the cache, stacked outside
-    # the barrier, as the vector field stacks them in its cache
-    ceiling = _alloc4(solve, hcat(cache.K1, cache.K2), cache.LJ, nothing, nothing)
 
     @test @inferred(VM.collisional_vectorfield!(v̇, v, nothing, landau)) === nothing
     @test @inferred(VM.compute_L!(cache.L, sdist, landau)) === cache.L
@@ -86,7 +77,7 @@ end
     @test norm(K * (-x) + landau.ν * LJ) > landau.ν * norm(LJ)
     # the SVD solve against the pivoted QR of the stacked `K`: two backward-stable minimum-norm
     # solves of the consistent system differ by `O(κ eps(T))` relative, `κ = σ₁ / σ_{M−1}` the
-    # condition number of `K` on its rank `M − 1`, 7.4 to 8.6 here; measured at 2.1 to 3.3 κ eps(T)
+    # condition number of `K` on its rank `M − 1`, 7.4 to 8.6 here; measured at 2.1 to 2.9 κ eps(T)
     s = svdvals(K)
     κ = s[1] / s[M - 1]
     xqr = -landau.ν .* (qr(hcat(cache.K1, cache.K2), ColumnNorm()) \ cache.LJ)
@@ -101,11 +92,11 @@ end
         @test _alloc6(
             VM._projection!, cache.rhs, cache.vals, cache.mwork, v, pdist, sdist) ==
               0
-        @test 0 < vf ≤ ceiling
+        @test vf == 0
     end
     # the controls: each barrier sees an allocation
     @test _alloc_efield(projection, v, pdist, sdist) > 0
-    @test ceiling > 0
+    @test _alloc4(copy_first, v, v, v, v) > 0
     @test _alloc5(copy_first, v, v, v, v, v) > 0
     @test _alloc6(copy_first, v, v, v, v, v, v) > 0
 end
