@@ -525,7 +525,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:153`
+- **location:** `src/models/landau.jl:191`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -1083,7 +1083,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/methods/method.jl:26`
 - **evidence:** `_run_solve!` (`:26`) reads `solver.state`, `solver.prob` and `solver.method` of a
   `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
-  `landau.solver.x` (`src/methods/Landau_solver.jl:203`). `_needs_jacobian` reads
+  `landau.solver.x` (`src/methods/Landau_solver.jl:202`). `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl:10-12`), and
   `_member_count` reads `Fallback.members` (`:21`). `relax_frozen` of
   `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -1102,7 +1102,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
   state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
   default method, the element type and the length of the velocities
-  (`src/models/landau.jl:144`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  (`src/models/landau.jl:182`), serves only `Picard_iterate_Landau_nls!`. No allocation test
   covers the discrete gradient step, and its docstring states that a step allocates its solver
   state.
 - **kind:** defect
@@ -1110,8 +1110,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
 
-- **location:** `src/methods/Landau_solver.jl:183`
-- **evidence:** `Picard_iterate_Landau_nls!` (`:183`) and `discrete_gradient_step!`
+- **location:** `src/methods/Landau_solver.jl:182`
+- **evidence:** `Picard_iterate_Landau_nls!` (`:182`) and `discrete_gradient_step!`
   (`src/methods/discrete_gradient.jl:336`) evaluate the vector field on an empty particle list
   only so that the model throws its `DomainError` before a solver of length 0 is built.
   `_landau_solver` returns `nothing` for zero particles, so a vector field that did not throw
@@ -1122,9 +1122,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K161 · The messages of the Landau and metriplectic Lenard–Bernstein steps name a Picard solve, where the default method is an Anderson fallback.
 
-- **location:** `src/methods/Landau_solver.jl:221`
+- **location:** `src/methods/Landau_solver.jl:220`
 - **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
-  converge" (`:221`) and sends each residual as the `@debug` message "Landau Picard residual";
+  converge" (`:220`) and sends each residual as the `@debug` message "Landau Picard residual";
   `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
   step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:509`). The default
   method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
@@ -1200,13 +1200,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #174
 
-### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` of the stacked solve, which the pairwise model never reads.
+### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` and the SVD solver of the stacked solve, which the pairwise model never reads.
 
-- **location:** `src/models/landau.jl:89`
+- **location:** `src/models/landau.jl:94`
 - **evidence:** `PairwiseLandau` takes its projection, its matrices and its kernel from the cache
   of its `Landau` (`src/models/landau_pairwise.jl:96`, `:122`); `collisional_vectorfield!` of
-  `Landau` is the only reader of `Kc`. At `N = 3600`, `M = 324` in `Float64` the buffer holds
-  18.7 MB.
+  `Landau` is the only reader of `Kc` and of `solver`. At `N = 3600`, `M = 324` in `Float64`
+  `Kc` holds 18.7 MB and `solver` 39.3 MB (`Base.summarysize`).
 - **kind:** defect
 - **found:** 2026-12-01
 
@@ -1231,7 +1231,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K170 · The default rank cutoff `√max(M, 2N) eps σ₁` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
 
-- **location:** `src/models/landau.jl:622`
+- **location:** `src/models/landau.jl:115`
 - **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
   1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 16 quadratic
   cells per axis, `M = 324`. The SVD solve counts the singular values above `√max(M, 2N) eps σ₁`:

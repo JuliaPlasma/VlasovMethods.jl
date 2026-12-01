@@ -31,12 +31,15 @@ end
 # under `eltype(p)`, so that a lookup of the parent's type finds the parent. It is defined on the
 # type, which `eltype` of an instance reads, so a cache may also define it on an instance.
 #
-# A cache with a fourth type parameter, the type of its `values` buffers, passes the word `buffers`.
+# A cache with a fourth type parameter, the type of its `values` buffers, passes the word `buffers`;
+# a cache with another fourth type parameter passes the expression of it in `AT` and `c`.
 macro collision_cache(CacheT, buffers = nothing)
     celltype = if buffers === :buffers
         :($CacheT{AT, PT, similar_type(AT, c.sdist), _buffer_type(AT, c.sdist)})
-    else
+    elseif buffers === nothing
         :($CacheT{AT, PT, similar_type(AT, c.sdist)})
+    else
+        :($CacheT{AT, PT, similar_type(AT, c.sdist), $buffers})
     end
     esc(quote
         Base.eltype(::Type{<:$CacheT{T}}) where {T} = T

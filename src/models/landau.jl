@@ -20,8 +20,12 @@ const _LANDAU_CHUNK = 256
 # - `Kc`: the stacked `[K1 K2]`, `M × 2N`, of the minimum-norm solve;
 # - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
 # - `last_x`: the flattened iterate of the most recent residual evaluation of
-#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`.
-struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
+#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`;
+# - `solver`: the `Ref` of the SVD `LinearSolver` of GeometricSolvers of an `M × 2N` matrix,
+#   built once with the cache and refactorised with `refactorize!!` on each evaluation, which
+#   writes into its buffers.
+struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
+    LS <: Ref{<:GeometricSolvers.LinearSolver{T}}} <: Cache{T}
     pdist::PT
     sdist::ST
 
@@ -59,8 +63,9 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
     Kc::Matrix{T}
     guess::Matrix{T}
     last_x::Vector{T}
+    solver::LS
 
-    function LandauCache{T}(pdist, sdist) where {T}
+    function LandauCache{T}(pdist, sdist, solver::Ref) where {T}
         M = length(sdist)
         N = size(pdist.particles.v, 2)
         q = sdist.quadrature
@@ -81,21 +86,52 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
         U = ntuple(_ -> Matrix{T}(undef, Q, nblk), 3)
         bufs = () -> _local_buffers(sdist.basis, T)
 
-        new{T, typeof(pdist), typeof(sdist)}(pdist, sdist, v, v̇, J, L, LJ, K1, K2,
-            D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
+        new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
+            K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
             X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), zero(v),
-            Vector{T}(undef, length(v)))
+            Vector{T}(undef, length(v)), solver)
     end
+end
+
+# The solver's type depends on the shape of the stacked matrix, which `init` reads at run time,
+# so the cache takes it as an argument, and a call of a union of its types is split.
+function LandauCache{T}(pdist, sdist) where {T}
+    LandauCache{T}(pdist, sdist, _stacked_solver(T, length(sdist), size(pdist.particles.v, 2)))
 end
 
 function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) where {T}
     LandauCache{T}(pdist, sdist)
 end
 
-@collision_cache LandauCache
+# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. `LinearProblem` refuses a matrix of
+# no columns: for no particles the solver has one column, and no evaluation reaches it, because
+# `compute_J!` throws first on the projection of no particles, which is zero.
+function _stacked_solver(::Type{T}, M, N) where {T}
+    A = zeros(T, (M, max(2N, 1)))
+    return Ref(GeometricSolvers.init(
+        GeometricSolvers.LinearProblem(A), GeometricSolvers.SVDFactorization()))
+end
+
+# The type of the solver of a re-typed `c` of the element type `AT`: the type of `c`'s solver with
+# `AT` for `c`'s element type `T` in every parameter, so that its buffers are those of `AT` and its
+# shape is that of `c`'s `M × 2N` matrix. Computed from the types alone, so that the lookup in
+# `CacheDict` stays inferable.
+function _solver_type(AT::Type, ::LandauCache{T, <:Any, <:Any, LS}) where {T, LS}
+    _retype(AT, T, LS)
+end
+
+function _retype_param(AT, T, p)
+    p === T && return AT
+    p isa DataType && !isempty(p.parameters) || return p
+    return p.name.wrapper{[_retype_param(AT, T, q) for q in p.parameters]...}
+end
+
+@generated _retype(::Type{AT}, ::Type{T}, ::Type{X}) where {AT, T, X} = _retype_param(AT, T, X)
+
+@collision_cache LandauCache _solver_type(AT, c)
 
 @doc raw"""
     Landau(dist, ent; γ = -3, ν = 1.0)
@@ -123,8 +159,10 @@ matrices and its kernel from it.
 
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`. The model keeps one cache of work arrays per
-element type of the velocities, so an evaluation of the vector field allocates no more than its
-minimum-norm solve.
+element type of the velocities, with the solver of the SVD, which each evaluation refactorises
+with `GeometricSolvers.refactorize!!`, so an evaluation of the vector field allocates nothing.
+The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports no other, so a
+`Landau` of `Float16` or `BigFloat` velocities throws a `MethodError` at construction.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
@@ -614,13 +652,12 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which needs the rank M − 1
     # (the constants span the null space of Kᵀ, and L J is orthogonal to them), and for it
     # `dN ≥ M − 1` and a particle in the support of every basis function; a lower rank throws.
-    # The factors, the workspace of the solve and its result allocate.
+    # The cache's solver factorises `Kc` into its own buffers, and `x` is its solution buffer.
     N = size(v, 2)
     M = length(cache.LJ)
     copyto!(view(cache.Kc, :, 1:N), cache.K1)
     copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)
-    solver = GeometricSolvers.init(GeometricSolvers.LinearProblem(cache.Kc),
-        GeometricSolvers.SVDFactorization())
+    solver = cache.solver[] = GeometricSolvers.refactorize!!(cache.solver[], cache.Kc)
     x, status = GeometricSolvers.solve!(solver, cache.LJ)
     status.code === GeometricSolvers.SUCCESS && status.rank ≥ M - 1 ||
         _throw_landau_rank(status, cache.Kc)
