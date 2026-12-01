@@ -1,4 +1,5 @@
 using LinearAlgebra
+import GeometricSolvers
 using ParticleMethods: ParticleList
 using Random
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
@@ -13,14 +14,16 @@ include("../helpers/allocation_barriers.jl")
 
 # `n1²` particles of uniform weight at the cell centres of an `n1 × n1` grid on the velocity
 # domain `[-2, 2]²`, so that the L² projection stays positive (KNOWN_ISSUES.md, K8), and a cubic
-# clamped basis of 8 × 8 cells: M = 121 basis functions, Q = 1600 quadrature points.
-function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0) where {T}
-    npart = n1^2
+# clamped basis of 8 × 8 cells: M = 121 basis functions, Q = 1600 quadrature points. Only the
+# centres `(v₁, v₂)` with `keep((v₁, v₂))` hold a particle.
+function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) where {T}
+    g = [T(-2) + (T(i) - T(1) / 2) * T(4) / n1 for i in 1:n1]
+    centres = [(a, b) for b in g for a in g if keep((a, b))]
+    npart = length(centres)
     vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, npart); variables = vars))
-    g = [T(-2) + (T(i) - T(1) / 2) * T(4) / n1 for i in 1:n1]
-    pdist.particles.v[1, :] .= repeat(g; outer = n1)
-    pdist.particles.v[2, :] .= repeat(g; inner = n1)
+    pdist.particles.v[1, :] .= first.(centres)
+    pdist.particles.v[2, :] .= last.(centres)
     pdist.particles.w[1, :] .= one(T) / npart
     axis = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 3, Free())
     B = TensorProductBasis((axis, axis))
@@ -31,9 +34,13 @@ end
 # The controls: calls of each arity that allocate.
 copy_first(a, b, c, d, e) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
-# The minimum-norm solve of the vector field on the stacked matrix `K = [K1 K2]`, on the
-# four-argument barrier of the vector field.
-solve(K, LJ, _, _) = K \ LJ
+# The minimum-norm solve of the vector field on the stacked matrix `K = [K1 K2]`, the SVD of
+# GeometricSolvers, on the four-argument barrier of the vector field.
+function solve(K, LJ, _, _)
+    solver = GeometricSolvers.init(
+        GeometricSolvers.LinearProblem(K), GeometricSolvers.SVDFactorization())
+    return GeometricSolvers.solve!(solver, LJ)
+end
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
     n1 in (16, 24), γ in (-3, 0)
@@ -63,9 +70,9 @@ solve(K, LJ, _, _) = K \ LJ
     # the vector field `v̇ = −ν K⁺ L J` of the stacked `K = [K1 K2]`, `M × 2N`: it solves
     # `K x = −ν L J` (`L J` is orthogonal to the constants, which span the null space of `Kᵀ`
     # at the rank `M − 1`), and it is the minimum-norm solution, `x` in the range of `Kᵀ`. Here
-    # `σ_{M−1} / σ₁` of `K` is 0.12 to 0.14, so the residual is the backward error of the `M`
-    # Householder reflectors of the solve, measured at up to `101 eps(T)` for `M = 121`, and
-    # the part of `x` outside the range of `Kᵀ` is rounding, measured at up to `7 eps(T)`
+    # `σ_{M−1} / σ₁` of `K` is 0.12 to 0.14, so the residual is the backward error of the SVD
+    # solve, measured at up to `101 eps(T)` for `M = 121`, and the part of `x` outside the range
+    # of `Kᵀ` is rounding, measured at up to `6 eps(T)`
     M = length(sdist)
     K = Float64.(hcat(cache.K1, cache.K2))
     LJ = Float64.(cache.LJ)
@@ -77,6 +84,13 @@ solve(K, LJ, _, _) = K \ LJ
     xc = vcat(cache.K1 \ cache.LJ, cache.K2 \ cache.LJ)
     @test norm(K * xc + landau.ν * LJ) > 1e-2 * landau.ν * norm(LJ)
     @test norm(K * (-x) + landau.ν * LJ) > landau.ν * norm(LJ)
+    # the SVD solve against the pivoted QR of the stacked `K`: two backward-stable minimum-norm
+    # solves of the consistent system differ by `O(κ eps(T))` relative, `κ = σ₁ / σ_{M−1}` the
+    # condition number of `K` on its rank `M − 1`, 7.4 to 8.6 here; measured at 2.1 to 3.3 κ eps(T)
+    s = svdvals(K)
+    κ = s[1] / s[M - 1]
+    xqr = -landau.ν .* (qr(hcat(cache.K1, cache.K2), ColumnNorm()) \ cache.LJ)
+    @test norm(x - xqr) ≤ 8 * κ * eps(T) * norm(xqr)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions
     # do not run rather than being weakened
@@ -94,6 +108,29 @@ solve(K, LJ, _, _) = K \ LJ
     @test ceiling > 0
     @test _alloc5(copy_first, v, v, v, v, v) > 0
     @test _alloc6(copy_first, v, v, v, v, v, v) > 0
+end
+
+@testset "a stacked K below the rank M − 1 throws, $T" for T in (Float32, Float64)
+    # Without the 4 particles of the corner cell [−2, −1.5]², the support of the corner basis
+    # function, its row of K is zero: the rank is M − 2 = 119, one below the appendix's M − 1.
+    # "Landau buffers" evaluates the rank M − 1 of the full lattice without a throw.
+    landau, pdist = landau_setup(T, 16; keep = p -> !(p[1] < -1.5 && p[2] < -1.5))
+    @test size(pdist.particles.v, 2) == 16^2 - 4
+    v = copy(pdist.particles.v)
+    err = try
+        VM.collisional_vectorfield!(similar(v), v, nothing, landau)
+        nothing
+    catch e
+        e
+    end
+    @test err isa DomainError
+    @test err.val == 119
+    msg = sprint(showerror, err)
+    @test occursin("numerical rank 119, below the rank M − 1 = 120", msg)
+    @test occursin(
+        "the number of zero rows of K, of the basis functions with no particle " *
+        "in their support, is 1",
+        msg)
 end
 
 @testset "the anisotropy decays at the closed rate of the Maxwell molecules" begin

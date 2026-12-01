@@ -446,7 +446,11 @@ function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
     bytes = @allocated sol = f(l, Δt, ti, t, a, b, r; abstol)
     return bytes, sol.iterations
 end
-solve(K, LJ, _, _) = K \ LJ
+function solve(K, LJ, _, _)
+    solver = GeometricSolvers.init(
+        GeometricSolvers.LinearProblem(K), GeometricSolvers.SVDFactorization())
+    return GeometricSolvers.solve!(solver, LJ)
+end
 copy_first(a, b, c, d, e, g) = copy(a)
 
 @testset "the Landau Picard solver allocates within its bounds, $T" for T in (Float32, Float64)

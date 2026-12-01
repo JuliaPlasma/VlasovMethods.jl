@@ -17,7 +17,7 @@ const _LANDAU_CHUNK = 256
 # - `rhs`: the load array of the particle projection;
 # - `vals`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
-# - `Kc`: the stacked `[K1 K2]`, `M × 2N`, that the minimum-norm solve factorises in place;
+# - `Kc`: the stacked `[K1 K2]`, `M × 2N`, of the minimum-norm solve;
 # - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
 # - `last_x`: the flattened iterate of the most recent residual evaluation of
 #   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`.
@@ -111,6 +111,12 @@ This is the method of the manuscript's appendix. Its vector field is
 stacked matrix ``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of `M` rows and `2N` columns, with
 ``\mathbb{K}_c`` of [`compute_K!`](@ref), ``\mathbb{L}`` of [`compute_L!`](@ref) and
 ``\mathbb{L}_k`` of [`compute_J!`](@ref).
+The solve is the SVD of `GeometricSolvers.LinearProblem` with
+`GeometricSolvers.SVDFactorization()`, truncated at the numerical rank of ``\mathbb{K}``, the
+number of its singular values above `√(2N) eps σ₁`. The appendix needs the rank `M − 1`, for which
+`2N ≥ M − 1` and a particle in the support of every basis function; at a lower rank
+`collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
+functions with no particle in their support.
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
 [`PairwiseLandau`](@ref) holds a `Landau` of the same arguments and takes its projection, its
 matrices and its kernel from it.
@@ -602,18 +608,22 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # solve for vector field
     mul!(cache.LJ, cache.L, cache.J)
 
-    # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`: the pivoted QR
-    # of the stacked matrix, factorised in place in the cache's `Kc`, whose solve takes LAPACK's
-    # complete-orthogonal path for a rank-deficient matrix (xGELSY). The step from eq(147) to
-    # eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which needs the rank M − 1
-    # (the constants span the null space of Kᵀ, and L J is orthogonal to them), and for it
-    # `dN ≥ M − 1` and a particle in every support; that rank is not checked here (K9 of
-    # `KNOWN_ISSUES.md`). The pivots and the reflectors of the factorisation, the workspace of
-    # the solve and its result allocate.
+    # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`, stacked in the
+    # cache's `Kc`: the SVD of `Kcᵀ`, truncated at its numerical rank, the number of singular
+    # values above the rounding-level cutoff `√(2N) eps(ST) σ₁` of `SVDFactorization()`. The
+    # step from eq(147) to eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which
+    # needs the rank M − 1 (the constants span the null space of Kᵀ, and L J is orthogonal to
+    # them), and for it `dN ≥ M − 1` and a particle in the support of every basis function; a
+    # lower rank throws. The factors, the workspace of the solve and its result allocate.
     N = size(v, 2)
+    M = length(cache.LJ)
     copyto!(view(cache.Kc, :, 1:N), cache.K1)
     copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)
-    x = qr!(cache.Kc, ColumnNorm()) \ cache.LJ
+    solver = GeometricSolvers.init(GeometricSolvers.LinearProblem(cache.Kc),
+        GeometricSolvers.SVDFactorization())
+    x, status = GeometricSolvers.solve!(solver, cache.LJ)
+    status.code === GeometricSolvers.SUCCESS && status.rank ≥ M - 1 ||
+        _throw_landau_rank(status, cache.Kc)
 
     # The sign of the appendix's `v̇ = −K⁺ L J`, and the collision frequency, as every other
     # collision model here scales by it.
@@ -621,4 +631,19 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     v̇[2, :] .= -landau.ν .* view(x, (N + 1):(2N))
 
     return nothing
+end
+
+# The refusal of the minimum-norm solve of `collisional_vectorfield!` of `Landau`: a solve that
+# did not succeed, or a stacked `K` of `M` rows below the rank `M − 1` of the appendix, with the
+# number of its zero rows, of the basis functions with no particle in their support.
+@noinline function _throw_landau_rank(status, K)
+    M = size(K, 1)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "Landau: the minimum-norm solve of the stacked K = [K₁ K₂] returned $(status.code)")
+    zero_rows = count(k -> all(iszero, view(K, k, :)), axes(K, 1))
+    throw(DomainError(status.rank,
+        "Landau: the stacked K = [K₁ K₂] of $M rows has the numerical rank $(status.rank), " *
+        "below the rank M − 1 = $(M - 1) that v̇ = −ν K⁺ L J needs (dN ≥ M − 1 and a " *
+        "particle in the support of every basis function); the number of zero rows of K, " *
+        "of the basis functions with no particle in their support, is $zero_rows"))
 end

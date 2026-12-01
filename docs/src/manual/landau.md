@@ -126,7 +126,11 @@ velocities are the minimum-norm solution
 ``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of ``M`` rows and ``dN`` columns.
 The appendix needs ``\mathbb{K} \mathbb{K}^{+} = \mathbb{I}``, which requires at least as many
 particle velocity components as basis functions less one, ``dN \ge M - 1``, and a particle in the
-support of every basis function.
+support of every basis function. The solve is the SVD of a `GeometricSolvers.LinearProblem`,
+truncated at the numerical rank of ``\mathbb{K}``, the number of its singular values above the
+rounding level `√(dN) eps σ₁`. Where that rank is below ``M - 1``, the evaluation of the vector
+field throws a `DomainError` that names the rank and the number of basis functions with no
+particle in their support.
 
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step, solved by GeometricSolvers
 with an Anderson-accelerated fixed-point fallback by default. The implicit midpoint rule is the
