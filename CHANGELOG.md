@@ -315,8 +315,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   the three spline runs of `scripts/landau_cases.jl` drift the energy by `6.1e-8`, `3.0e-8` and
   `8.6e-9` and the momentum by up to `3.4e-9`, `1.6e-9` and `2.3e-9`, because their samples leave
   44 to 55 of the `M = 100` supports empty, so the stacked `K` has rank 44 to 55, not `M − 1 = 99`
-  (recorded under K9, which stays open). The pairwise BKW row of that table is stale and is not
-  fixed here (K167). `docs/src/manual/landau.md` drops its K96 warning and states the stacked
+  (recorded under K9, which stays open). The pairwise BKW row of that table is re-measured, with
+  Julia 1.13.4 and GeometricSolvers 0.1.0: the energy drifts by `2.1e-16` and the momentum by
+  `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
+  the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
   minimum-norm solve.
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64

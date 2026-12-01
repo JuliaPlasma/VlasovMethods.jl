@@ -604,12 +604,13 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
 
     # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`: the pivoted QR
     # of the stacked matrix, factorised in place in the cache's `Kc`, whose solve takes LAPACK's
-    # complete-orthogonal path for a rank-deficient matrix (xGELSY). The step from eq(147) to
-    # eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which needs the rank M − 1
-    # (the constants span the null space of Kᵀ, and L J is orthogonal to them), and for it
-    # `dN ≥ M − 1` and a particle in every support; that rank is not checked here (K9 of
-    # `KNOWN_ISSUES.md`). The pivots and the reflectors of the factorisation, the workspace of
-    # the solve and its result allocate.
+    # complete-orthogonal path for a rank-deficient matrix (xGELSY). That solve estimates the
+    # rank from the triangular factor at the default tolerance `min(M, 2N) eps(ST)` of `\`, which
+    # no argument here changes. The step from eq(147) to eq:particle_ode_final of the appendix
+    # uses K K⁺ = I on L J, which needs the rank M − 1 (the constants span the null space of Kᵀ,
+    # and L J is orthogonal to them), and for it `dN ≥ M − 1` and a particle in every support;
+    # that rank is not checked here (K9 of `KNOWN_ISSUES.md`). The pivots and the reflectors of
+    # the factorisation, the workspace of the solve and its result allocate.
     N = size(v, 2)
     copyto!(view(cache.Kc, :, 1:N), cache.K1)
     copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)

@@ -330,15 +330,15 @@ run:
 |:--|:--|--:|--:|--:|--:|--:|
 | bi-Maxwellian | pairwise | `1.5e-15` | `6.1e-17` | −1.836479 | −1.837553 | 30 s |
 | double Maxwellian | pairwise | `1.1e-16` | `9.3e-16` | −2.544623 | −2.545089 | 44 s |
-| BKW | pairwise | `3.4e-16` | `7.3e-17` | −2.786382 | −2.786476 | 36 s |
+| BKW | pairwise | `2.1e-16` | `8.3e-17` | −2.838474 | −2.838576 | 32 s |
 | bi-Maxwellian | spline | `6.1e-8` | `3.4e-9` | −1.836479 | −1.836481 | 35 s |
 | double Maxwellian | spline | `3.0e-8` | `1.6e-9` | −2.544623 | −2.544624 | 35 s |
 | BKW | spline | `8.6e-9` | `2.3e-9` | −2.838474 | −2.838474 | 36 s |
 
 The pairwise method's `S_h` falls in each run. The spline method's falls in the runs of the
 bi-Maxwellian and the double Maxwellian, and changes by less than `1e-6` in that of the BKW
-profile. The spline runs do not meet the appendix's condition `K K⁺ = I`: 44 to 55 of the 100
-basis functions have no particle in their support, so the stacked `K` has the rank 44 to 55
+profile. The spline runs do not meet the appendix's condition `K K⁺ L J = L J`: 44 to 55 of the
+100 basis functions have no particle in their support, so the stacked `K` has the rank 44 to 55
 where the appendix needs 99, and the energy and the momentum drift. K9 of `KNOWN_ISSUES.md`
 records the ranks. `--quick` takes 200 particles, 5 steps and 4 cells per axis,
 `M = 36`; each of the four quick runs of the gate exits 0. With

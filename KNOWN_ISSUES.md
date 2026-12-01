@@ -1243,16 +1243,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #174
 
-### K167 · The pairwise row of the BKW case in the run table of the Landau section of the scripts page starts `S_h` at `−2.786382`, where the run starts at `−2.838474`.
-
-- **location:** `docs/src/scripts/collisions.md:333`
-- **evidence:** `julia --project=scripts scripts/landau_cases.jl --method pairwise --case bkw`
-  prints `relative energy drift 2.093e-16, largest momentum drift 8.327e-17, S_h from -2.838474 to
-  -2.838576` (Julia 1.13.4, GeometricSolvers 0.1.0); the table holds `3.4e-16`, `7.3e-17`,
-  `−2.786382` and `−2.786476`. The spline row of the same case starts at the same `−2.838474`.
-- **kind:** docs
-- **found:** 2026-12-01
-
 ### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` of the stacked solve, which the pairwise model never reads.
 
 - **location:** `src/models/landau.jl:89`
