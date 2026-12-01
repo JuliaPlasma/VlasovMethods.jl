@@ -2,7 +2,7 @@
 # `√max(M, 2N) eps` of the SVD solve in `collisional_vectorfield!`, and the size of v̇ on the
 # particles of the smallest weights. The particles sit on an n × n lattice of [−3.4, 3.4]², with
 # the anisotropic Gaussian weights exp(−a²/1 − b²/0.6), normalised to sum 1; the spline basis has
-# 17 cubic cells per direction on [−3.5, 3.5], and K has M = 324 rows; γ = 0, ν = 1. This is the
+# 16 quadratic cells per direction on [−3.5, 3.5], and K has M = 324 rows; γ = 0, ν = 1. This is the
 # lattice of `scripts/landau_compare.jl`.
 # Run, from the repository root:
 #   julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl
