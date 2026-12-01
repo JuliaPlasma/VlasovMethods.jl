@@ -433,14 +433,19 @@ Solve one implicit-midpoint step of the metriplectic Lenard–Bernstein model fr
 `ti` counts the steps from 1, and `t` is the time of the guess. From the fourth step on, the
 guess is the Hermite extrapolation from `vn_minus_one` and `vn` with the derivatives in the
 columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess from a
-midpoint extrapolation of the vector field instead. After the solve, column 2 of `dv_history`
-takes column 1, and column 1 the vector field at `v`. `abstol` and `reltol` are the `f_abstol`
-and `f_reltol` of the `GeometricSolvers.Options` stopping test (with `x_abstol = x_reltol = 0`,
-`rate_test = false` and `roundoff = false`). `maxiters` is the step budget: the solve evaluates
-the residual at the guess and takes `maxiters - 1` outer iterations, its `max_iterations`. A
-`Fallback` of `m` members runs each member from the guess with `fld(maxiters - 1, m)`
-iterations, so a larger `maxiters` never gives a member fewer; the default `method` has two
-members, so the default `maxiters` gives each 499.
+midpoint extrapolation of the vector field instead. On convergence `v` takes the fixed-point
+update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as in
+[`Picard_iterate_Landau_nls!`](@ref), so that `v` belongs to the vector field of its own step.
+The update is one undamped Picard step past `v_k`, so the stopping test bounds the residual at
+`v_k` and not at `v`: the residual at `v` is, to first order, `Δt/2` times the Jacobian of the
+vector field applied to the residual at `v_k`, and in a stiff step it can exceed `abstol`.
+After the solve, column 2 of `dv_history` takes column 1, and column 1 the vector field at `v`.
+`abstol` and `reltol` are the `f_abstol` and `f_reltol` of the `GeometricSolvers.Options`
+stopping test (with `x_abstol = x_reltol = 0`, `rate_test = false` and `roundoff = false`).
+`maxiters` is the step budget: the solve evaluates the residual at the guess and takes
+`maxiters - 1` outer iterations, its `max_iterations`. A `Fallback` of `m` members runs each
+member from the guess with `fld(maxiters - 1, m)` iterations, so a larger `maxiters` never gives
+a member fewer; the default `method` has two members, so the default `maxiters` gives each 499.
 
 `method` is any `GeometricSolvers` nonlinear method. The default is
 `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
@@ -504,9 +509,16 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
         "the Picard solve of the metriplectic Lenard–Bernstein step did not converge " *
         "($(status.code)): residual = $(status.fnorm), iterations = $(status.iterations)")
 
-    xsol === v || copyto!(v, xsol)
+    # Accept the fixed-point update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as
+    # the Landau solvers do; column 1 of `dv_history` holds the midpoint field until it takes the
+    # field at `v`.
+    v_midpoint = mlb.cache[ST].v
+    v_midpoint .= (vn .+ xsol) ./ 2
     @views dv_history[:, 2] .= dv_history[:, 1]
-    collisional_vectorfield!(view(dv_history, :, 1), v, params, mlb)
+    v̇_midpoint = view(dv_history, :, 1)
+    collisional_vectorfield!(v̇_midpoint, v_midpoint, params, mlb)
+    v .= vn .+ Δt .* v̇_midpoint
+    collisional_vectorfield!(v̇_midpoint, v, params, mlb)
 
     return v
 end
