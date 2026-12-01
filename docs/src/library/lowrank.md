@@ -64,5 +64,5 @@ Pages = ["lowrank/spline_midpoint.jl"]
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["lowrank/parity.jl"]
+Pages = ["lowrank/parity.jl", "lowrank/spline_parity.jl"]
 ```
