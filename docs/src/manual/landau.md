@@ -30,7 +30,7 @@ velocity dimensions, and both use the gradient of the discrete entropy
 | model | method | vector field | time integrator |
 |:--|:--|:--|:--|
 | [`PairwiseLandau`](@ref) | main text | ``\nu \, \mathbb{G}(v) \nabla S_h(v)``, summed over particle pairs | [`discrete_gradient_step!`](@ref) |
-| [`Landau`](@ref) | appendix | least-squares solve with the spline matrix ``\mathbb{L}`` | [`Picard_iterate_Landau_nls!`](@ref) |
+| [`Landau`](@ref) | appendix | minimum-norm solve with the spline matrix ``\mathbb{L}`` | [`Picard_iterate_Landau_nls!`](@ref) |
 
 ## The particle-pair method
 
@@ -121,10 +121,18 @@ the particles keep the velocities of the last accepted step. The docstring of
 of [`compute_L!`](@ref) on the tensor-product quadrature grid, at a cost of ``O(Q^2)`` kernel
 evaluations for ``Q`` quadrature points, and the matrices
 ``\mathbb{K}_{k,\alpha} = w_\alpha \nabla \varphi_k(v_\alpha)`` of [`compute_K!`](@ref). The
-velocities follow from the least-squares problem ``\mathbb{K} \dot{v} = \mathbb{L} \, \mathbb{L}_k``.
-The appendix needs ``\mathbb{K} \mathbb{K}^{+} = \mathbb{I}``, which requires at least as many
-particle velocity components as basis functions less one, ``dN \ge M - 1``, and a particle in the
-support of every basis function.
+velocities are the minimum-norm solution
+``\dot{v} = -\nu \, \mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k`` of the stacked matrix
+``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of ``M`` rows and ``dN`` columns.
+The appendix needs
+``\mathbb{K} \mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k = \mathbb{L} \, \mathbb{L}_k``, which holds
+where ``\mathbb{K}`` has the rank ``M - 1``, because the constants span the null space of
+``\mathbb{K}^T``. That requires at least as many particle velocity components as basis functions
+less one, ``dN \ge M - 1``, and a particle in the support of every basis function. The solve is
+the SVD of a `GeometricSolvers.LinearProblem`, truncated at the numerical rank of ``\mathbb{K}``,
+the number of its singular values above the rounding level `√max(M, dN) eps σ₁`. Where that rank is
+below ``M - 1``, the evaluation of the vector field throws a `DomainError` that names the rank and
+the number of basis functions with no particle in their support.
 
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step, solved by GeometricSolvers
 with an Anderson-accelerated fixed-point fallback by default. The implicit midpoint rule is the
@@ -146,14 +154,6 @@ for k in 1:nsteps
     v .= dist.particles.v
 end
 ```
-
-!!! warning "Known issue of the spline method"
-    The implementation solves the least-squares problem for each velocity component alone, and
-    its vector field has the opposite sign of the appendix's ``-\mathbb{K}^{+} \mathbb{L} \,
-    \mathbb{L}_k``. Under it, the temperature anisotropy grows at the rate at which it should
-    decay, and the energy drifts by ``10^{-8}`` to ``10^{-7}`` in the runs of
-    [Particle methods for the Landau operator](@ref). K96 of `KNOWN_ISSUES.md` records the measurements.
-    The particle-pair method has neither defect.
 
 ## The reference cases
 
