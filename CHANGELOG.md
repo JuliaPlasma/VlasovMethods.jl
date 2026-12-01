@@ -17,6 +17,45 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **`collisional_vectorfield!` of `Landau` returns `v̇ = −ν K⁺ L J` of the appendix, the
+  minimum-norm solution for the stacked matrix (K96).** It returned `v̇_c = ν (K_c \ LJ)`, a
+  pivoted-QR least-squares solve for each velocity component alone, with the opposite sign of the
+  appendix. It now solves once for the stacked matrix `K = [K₁ K₂]` (`M × 2N`), by one pivoted QR
+  factorised in place in the cache's `Kc`, which grows from `M × N` to `M × 2N`. The vector field
+  of `Landau` changes in sign and in value, so any result computed with `Landau` before changes,
+  and a caller's numbers change with it. `PairwiseLandau` is unchanged. On the weighted 60×60
+  lattice with 16×16 quadratic cells (`M = 324`) at `γ = 0`, the instantaneous rate
+  `(d gap/dt)/gap` of `gap = T₁₁ − T₂₂` is now `−8.0053` against the closed form `−8`, where it
+  was `+8.0055` (`PairwiseLandau` gives `−8.0095`). `test/data/collision_landau_reference.txt` is
+  regenerated with the fixed vector field.
+  New tests close K10. "a run conserves the momentum and the energy and dissipates the entropy"
+  in `test/integration/landau_solver.jl` takes 20 implicit-midpoint steps and checks the momentum
+  to rounding, the energy within the solver-tolerance bound, and that `S_h` falls at each step at
+  the rate `−ν Jᵀ L J` up to a second-order truncation error. In `test/models/landau.jl` the
+  vector-field checks now test the stacked residual `K x = −ν L J` and the minimum-norm property,
+  and the testset "the anisotropy decays at the closed rate of the Maxwell molecules" checks the
+  rate `−8ν` within 1 %.
+- **A substep solve of `ImplicitMidpointSubsteps` stops only at `f_abstol` (K156).** Each solve
+  passed `f_reltol = tol` beside `f_abstol = tol ‖y₀‖₂` with GeometricSolvers' default
+  `rate_test = true`, so GeometricSolvers returned `SUCCESS` at
+  `‖R‖₂ ≤ max(f_abstol, f_reltol ‖R(x₀)‖₂)` or on contraction-rate convergence. Where the scale
+  of the state inflates the residual of the explicit Euler predictor, a solve returned far above
+  `f_abstol`, and the step returned with no error: a Lie step of a spline state with `S` scaled by
+  `1e8` moved the L² norm by a factor of about 5e12 in Float64, and a step of the grid state with
+  `S` scaled by `1e6` moved it by a factor of about 3e12 in Float32. Each solve now passes
+  `f_reltol = 0, rate_test = false`, so a substep returns only at `‖R‖₂ ≤ tol ‖y₀‖₂`, and
+  otherwise throws the solve's error and leaves the state as it was. A step that returned before
+  at a residual above `tol ‖y₀‖₂` now throws, and so does a step whose `tol` lies below the
+  round-off floor of a solve, which grows with the scale of the state (K169). On each scaled state
+  that the tests refuse, the first solve, the K-substep, throws: the step of the grid state in
+  Float32 with `S` scaled by `3e8` throws there, where it threw `NONFINITE` at a later substep.
+  New testsets of `test/lowrank/projector_splitting_midpoint.jl` and
+  `test/lowrank/spline_midpoint.jl` take a step of the states scaled by `1e8` on both workspaces,
+  by `1e6` on the grid and by `3e2` on the grid in Float64 and Float32, which keeps the L² norm
+  and the energy to `3 tol`, and five steps at `tol = eps(T)` on both workspaces.
+
 ### Breaking Changes
 
 - **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
@@ -158,17 +197,42 @@ their own, except for what they removed and narrowed, which is listed in full be
   a `LowRankParityDistribution`: a half step of `f⁻` that adds the exact low-rank increment of its
   constant right-hand side, a step of `f⁺` with `f⁻` frozen that is an augmented BUG step with its
   S-step on the closed spatial space `[X̂, 1, G X̂]`, and a second half step of `f⁻`. Its substeps
-  are implicit midpoint steps, solved exactly by two fixed-point iterations, and its truncations
-  keep the moments of the fixed modes exactly and leave an upper triangular `S`, so the step keeps
-  the energy and the mass to round-off by its formulation, keeps `nfixed`, and evaluates its
+  are implicit midpoint steps, solved by fixed-point iterations until the residual of an iterate
+  is at most `4096 eps(T)` of its increment plus `4 eps(T)` of the start; on the grid two
+  iterations solve each substep exactly, and a substep stops there after one residual check. A
+  substep whose residual is above that after 10 iterations throws an `ErrorException` that names
+  the substep, and the step then leaves the state as it was. Its truncations keep the moments of
+  the fixed modes exactly and leave an upper triangular `S`, so on the grid the step keeps the
+  energy and the mass to round-off by its formulation; it keeps `nfixed`, and evaluates its
   fields on the factors without a reconstruction of `f`; its workspace depends on the augmented
   ranks. `LowRankParitySplitting(rank; tol, minrank)` takes the ranks, the
   tolerances relative to the norm of each part, and the least ranks of `f⁺` and `f⁻`; the ranks
-  stay fixed by default, and a tolerance of 1 or more keeps the least rank. The step runs on the
-  fields of the periodic velocity closure only, and refuses another closure and a state with a
-  rank below `minrank`. A step of `τ = 0` returns the state unchanged. A substep that leaves
-  a non-finite core does not throw: its part keeps the rank that it has at the start of the
-  substep, with a core of `NaN`.
+  stay fixed by default, and a tolerance of 1 or more keeps the least rank. On the grid the step
+  runs on the fields of the periodic velocity closure only, and refuses another closure. It
+  refuses a state with a rank below `minrank`. A step of `τ = 0` returns the state unchanged. A
+  substep that leaves a non-finite core does not throw: its part keeps the rank that it has at
+  the start of the substep, with a core of `NaN`.
+- **`LowRankParitySplitting` steps a spline state.** `LowRankParityDistribution(dist, (r⁺, r⁻);
+  background)` factorises the coefficients of a `TensorSplineDistribution` on its
+  `SplineFactorSpace`, with a clamped velocity basis of a uniform mesh of a symmetric interval,
+  where the reversal of the velocity coefficients is the reflection `v ↦ -v`. Its fixed modes are
+  the L² projections of `{1, v²}` and `v`, its velocity bases are orthonormal in the mass matrix
+  `Mv` and even or odd bit for bit, and it keeps the density, the momentum and the kinetic-energy
+  coefficients `F Mv c` of the coefficients `F`, for `c` those of `1`, `v` and `v²`; it refuses
+  what the grid factorisation refuses, and a velocity basis that is not symmetric.
+  `TensorSplineDistribution(Y)` forms the coefficients. `lowrank_step!(Y,
+  LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
+  step of the grid with the L² inner products of the space and the factored fields of the spline
+  Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
+  factor of about 2 from `nx = nv = 256` to `512`, and no single allocation holds `nx nv / 2`
+  elements or more. Over 400 steps of `τ = 1e-3` from the state
+  `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
+  the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
+  in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
+  model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
+  explicit increment, so the step is stable only for small `τ` against the spectral radius of
+  the field, 523 at that state. A grid field beside a spline state and a spline field beside a
+  grid state have no method.
 - **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
   method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
   makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
@@ -179,16 +243,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   substeps. `projected = false` takes the plain gradient, which does not keep the energy: the
   control. Each substep solves with GeometricSolvers' `Newton` and `GMRES` under
   `EisenstatWalkerChoice2`, through the analytic product of the quadratic field, from the explicit
-  Euler predictor, with the residual test `max(tol ‖y₀‖₂, tol ‖R(y_pred)‖₂)`; `tol` is
-  `32 eps(T)` by default, and `max_iterations` 50. A solve that does not return `SUCCESS` throws
-  an `ErrorException` that names the substep, the return code and `‖R‖₂/‖y₀‖₂`, and leaves the
-  state as it was. A step refuses, with an `ArgumentError` and before any solve, a non-finite `τ`
-  and a `τ` that is zero in the element type of the state (`1e-50` in `Float32`), a non-finite
-  entry of `X`, `S` or `V`, a `tol` outside `[eps(T), 1)`, a field of another type than
-  `LowRankFields1D1V` and `SplineLowRankFields1D1V`, the workspace of the other kind of factor
-  space, and a field of the `BoundedVelocityClosure`. The
-  fields are evaluated on the factors for a separable gradient of rank 2, without the `nx × nv`
-  array; each substep computes the terms of the factor that it keeps fixed once for its solve.
+  Euler predictor, with the residual test `‖R‖₂ ≤ tol ‖y₀‖₂`
+  (`f_reltol = 0, rate_test = false`); `tol` is `32 eps(T)` by default, and `max_iterations` 50.
+  A solve that does not return `SUCCESS` throws an `ErrorException` that names the substep, the
+  return code and `‖R‖₂/‖y₀‖₂`, and leaves the state as it was. A step refuses, with an
+  `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
+  type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
+  outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
+  `SplineLowRankFields1D1V`, the workspace of the other kind of factor space, and a field of the
+  `BoundedVelocityClosure`. The fields are evaluated on the factors for a separable gradient of
+  rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
+  fixed once for its solve.
   Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
   at rank 4, the largest relative drift of the energy and of the L² norm stays below
   `8 · (substeps per step) · (steps) · eps(T)`, in `Float64` at `tol = 1e-14` and in `Float32` at
@@ -234,7 +299,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
   the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
   methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  the low-rank parity splitting still takes the grid only.
+  `LowRankParitySplitting` steps one too, as its own entry says.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
   `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
@@ -272,6 +337,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **The Landau scripts and the collisions page follow the stacked solve of K96.**
+  `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
+  that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.
+  `scripts/gate.jl` checks that at `N = 400`, `M = 324` the rate of each method is negative, where
+  it checked the spline rate positive. `docs/src/scripts/collisions.md` has the new spline rows:
+  the three spline runs of `scripts/landau_cases.jl` drift the energy by `6.1e-8`, `3.0e-8` and
+  `8.6e-9` and the momentum by up to `3.4e-9`, `1.6e-9` and `2.3e-9`, because their samples leave
+  44 to 55 of the `M = 100` supports empty, so the stacked `K` has rank 44 to 55, not `M − 1 = 99`
+  (recorded under K9, which stays open). The pairwise BKW row of that table is re-measured, with
+  Julia 1.13.4 and GeometricSolvers 0.1.0: the energy drifts by `2.1e-16` and the momentum by
+  `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
+  the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
+  minimum-norm solve.
+- **`scripts/landau_rank_cutoff.jl` measures the singular values of the stacked `K` against the
+  rank cutoff `min(M, 2N) eps` of its solve** on the weighted lattice of
+  `scripts/landau_compare.jl` at `N = 400` and `3600`, `M = 324`, and the size of `v̇` on the
+  particles of the smallest weights (K170). It runs with
+  `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl`.
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64
   and Float32, the last in Float32 only: the NaN bases of the grid and the spline space (K152),

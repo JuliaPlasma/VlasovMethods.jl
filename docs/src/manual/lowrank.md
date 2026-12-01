@@ -133,7 +133,7 @@ and ``f`` rank `r`, so each field is a sum of products of quadratures of the fac
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector
 splitting and the BUG integrators step a spline state with this workspace,
 `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` and `lowrank_step!(Y, BUG(), w, t, τ)`, and
-so do the implicit-midpoint substeps; the low-rank parity splitting takes a grid state only.
+so do the implicit-midpoint substeps and the low-rank parity splitting.
 
 The averaged form is totally antisymmetric, so the projected field keeps the energy when ``1``
 and ``v^2`` lie in the span of `V`. The mass is not kept: with ``1`` in the span of `V` the
@@ -336,3 +336,26 @@ end
 (ranks = (size(Y.plus.S, 1), size(Y.minus.S, 1)), nfixed = (Y.plus.nfixed, Y.minus.nfixed),
  energy_drift = abs(energy(GridDistribution(Y).values) - H₀) / H₀)
 ```
+
+## The low-rank parity splitting on a spline state
+
+On the clamped B-spline basis of a uniform mesh of a symmetric velocity interval ``[-V, V]``, the
+reversal of the velocity coefficients is the reflection ``v \mapsto -v``, so the parity form
+holds for the coefficients of a [`TensorSplineDistribution`](@ref).
+`LowRankParityDistribution(dist, (r⁺, r⁻); background)` factorises them on the
+[`SplineFactorSpace`](@ref) of `dist`, with the ``L^2`` projections of ``\{1, v^2\}`` and ``v``
+as the fixed modes and bases that are orthonormal in the mass matrix ``M_v`` and even or odd bit
+for bit. [`LowRankParitySplitting`](@ref) steps it with the workspace
+`VlasovMethods.SplineLowRankFields1D1V(space)`: the substeps are those of the grid, with the
+``L^2`` inner products of the space in place of the weights of the grid and the factored fields
+of the spline Galerkin model in place of the bracket of the grid.
+
+Two properties of the grid do not carry over. The midpoint of each ``f^+`` substep takes more
+than two iterations where ``f^-`` is not small at ``\pm V``: on the clamped basis the density rate
+depends on the potential through the values of ``f^-`` there. And the mass is not kept: where
+``f`` does not vanish at ``\pm V``, the averaged bracket of the spline model moves it by the
+boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at ``\pm V``. The
+splitting adds the ``f^-`` increment explicitly, so a step is stable only while ``\tau`` times the
+spectral radius of the field stays below about 1.6. Linearised at the state
+``(1 + 0.2 \cos(x/2)) M(v) (1 + 0.3 v)``, with ``M`` the Maxwellian, the radius is 523 on the
+cubic splines of 16 × 29 cells of ``[0, 4\pi) \times [-7.5, 7.5]``.

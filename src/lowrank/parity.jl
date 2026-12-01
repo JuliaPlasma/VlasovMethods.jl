@@ -17,7 +17,11 @@ a `DistributionFunction{T, 1, 1}`, the state of [`LowRankParitySplitting`](@ref)
     odd, and its first column, `nfixed = 1`, is ``\pm v / \|v\|``.
 
 The parity of a column holds bit for bit: `V[j, :] == V[nv + 1 - j, :]` in `plus` and
-`V[j, :] == -V[nv + 1 - j, :]` in `minus`. `size(Y)` is `(nx, nv)` and `eltype(Y)` is `T`.
+`V[j, :] == -V[nv + 1 - j, :]` in `minus`. `size(Y)` is `(nx, nv)` and `eltype(Y)` is `T`. On a
+[`SplineFactorSpace`](@ref), the state of the factorisation of a
+[`TensorSplineDistribution`](@ref), `f0` and the columns of `V` are coefficient vectors of the
+`nv` velocity splines, and the fixed modes span the ``L^2`` projections of ``\{1, v^2\}`` and
+``v``.
 
     LowRankParityDistribution(dist::GridDistribution, rank::Tuple{Integer, Integer};
                               background = nothing)
@@ -74,13 +78,13 @@ function LowRankParityDistribution(
 end
 
 # the ranks (r⁺, r⁻) of the two parts, at most the dimensions of the x-space and of the even and
-# the odd subspace of the v-grid
+# the odd subspace of the velocity space
 function _check_parity_ranks(rank, nx, nv)
     r⁺max, r⁻max = min(nx, cld(nv, 2)), min(nx, fld(nv, 2))
     2 ≤ rank[1] ≤ r⁺max || throw(ArgumentError(
-        "the rank $(rank[1]) of f⁺ is not in 2:$r⁺max on a grid of $nx × $nv nodes"))
+        "the rank $(rank[1]) of f⁺ is not in 2:$r⁺max for nx = $nx and nv = $nv"))
     1 ≤ rank[2] ≤ r⁻max || throw(ArgumentError(
-        "the rank $(rank[2]) of f⁻ is not in 1:$r⁻max on a grid of $nx × $nv nodes"))
+        "the rank $(rank[2]) of f⁻ is not in 1:$r⁻max for nx = $nx and nv = $nv"))
     return nothing
 end
 
@@ -201,22 +205,56 @@ end
 
 """
     _closed_space(space, X̂, G)
+    _closed_space(space, X̂, field)
 
 The x-basis, orthonormal in the weighted product of `space`, of the span of `[X̂ 1 G X̂]`, with
 `1` the constant: the spatial trial space of the S-step of [`LowRankParitySplitting`](@ref). It
 has `size(X̂, 2) + 1 + size(X̂, 2)` columns, or `nx`, the whole x-space, when that number is `nx`
-or more.
+or more. The second form takes `G` from the field: the Green's matrix of a
+[`LowRankFields1D1V`](@ref) on a [`GridFactorSpace`](@ref); on a [`SplineFactorSpace`](@ref),
+`G X̂` holds the potentials of the columns of `X̂` as densities, from the
+[`SplineLowRankFields1D1V`](@ref), and the basis is orthonormal in ``M_x``.
 """
 function _closed_space(space::GridFactorSpace{T}, X̂, G) where {T}
     return _basis(hcat(X̂, ones(T, length(space.x)), G * X̂), step(space.x))
 end
 
-# the implicit midpoint step y₁ = y₀ + τ R((y₀ + y₁)/2) by two fixed-point iterations from
-# y₁ = y₀. R depends on y only through the density of y, and the density rate does not depend on
-# the potential, so the derivative J of the map has J² = 0 and two iterations solve it exactly.
-function _midpoint(R, y₀, τ)
-    y₁ = y₀ .+ τ .* R(y₀)
-    return y₀ .+ τ .* R((y₀ .+ y₁) ./ 2)
+# the closed space of the grid field, with its Green's matrix
+function _closed_space(space::GridFactorSpace, X̂, field::LowRankFields1D1V)
+    return _closed_space(space, X̂, field.G)
+end
+
+# The implicit midpoint step y = y₀ + τ R((y₀ + y)/2) by the fixed-point iterates
+# y_{k+1} = y₀ + τ R((y₀ + y_k)/2) from y₁ = y₀ + τ R(y₀). From k = 2 on, y_k is returned once its
+# residual r_k = ‖y_{k+1} - y_k‖, the Frobenius norm of the coefficient matrices, is at most
+# 4096 eps(T) ‖y_k - y₀‖ + 4 eps(T) ‖y₀‖: the first term is relative to the increment of the
+# substep, the second the round-off of the sum y₀ + τ R. A finite r_10 above it throws an
+# `ErrorException` that names the substep. A non-finite r_k returns y_{k+1}, also where y_k is
+# finite, so a non-finite core reaches the truncation, which reports it through the status of the
+# step.
+#
+# Two iterations solve the step exactly where the derivative J of the map has J² = 0, and then
+# the residual of y₂ is round-off and y₂ is returned after three evaluations of R. That takes
+# three conditions: a field linear in the density alone (electrostatic Vlasov–Poisson), f⁻ frozen
+# in the f⁺ substep, and a vanishing boundary term [f⁻] at ±V of the density rate (a periodic v,
+# f⁻(±V) = 0, or a v-sum that telescopes, as on the grid). On the clamped spline basis the density
+# rate depends on the potential through f⁻(±V), so the iteration takes more steps there.
+function _midpoint(R, y₀, τ, name)
+    T = eltype(y₀)
+    roundoff = 4 * eps(T) * norm(y₀)
+    y = y₀ .+ τ .* R(y₀)
+    y = y₀ .+ τ .* R((y₀ .+ y) ./ 2)
+    r, increment = T(NaN), T(NaN)
+    for _ in 2:10
+        ynext = y₀ .+ τ .* R((y₀ .+ y) ./ 2)
+        r, increment = norm(ynext .- y), norm(y .- y₀)
+        isfinite(r) || return ynext
+        r ≤ 4096 * eps(T) * increment + roundoff && return y
+        y = ynext
+    end
+    throw(ErrorException(
+        "the $name-substep midpoint of LowRankParitySplitting did not converge in 10 " *
+        "iterations: ‖r‖/‖y − y₀‖ = $(r / increment)"))
 end
 
 # the periodic shifts S_t V and (S_q k) ∘ (S_t V), q, t ∈ {-1, 0, 1}: the columns whose span holds
@@ -227,6 +265,9 @@ function _velocity_range(kinetic, V)
          for t in -1:1 for q in -1:2])
 end
 
+# the velocity range of the grid field, with its kinetic energy at the nodes
+_velocity_range(field::LowRankFields1D1V, V) = _velocity_range(field.kinetic, V)
+
 # the potential of 1 ⊗ f0 + K Vᵀ
 function _parity_potential(field::LowRankFields1D1V{T}, f0, K, V) where {T}
     nx = size(K, 1)
@@ -234,26 +275,25 @@ function _parity_potential(field::LowRankFields1D1V{T}, f0, K, V) where {T}
 end
 
 # The f⁻ substep of length τ: f⁻ + τ F(g), g = 1 ⊗ f0 + f⁺, on V, the odd orthonormal basis of
-# [V⁻ R] with R the velocity range of [f0 V⁺], the fixed mode first, then the truncation that
-# keeps the fixed mode. The rows of F(g) are odd and lie in span R, so F(g) = K_inc Vᵀ with
-# K_inc = F(g) hv V, and the sum is exact on V. When the norm of the truncated K is not finite,
-# the truncation returns nothing and the substep leaves a NaN core.
+# [V⁻ R] with R the velocity range of [f0 V⁺] in `field`, the fixed mode first, then the
+# truncation that keeps the fixed mode. The rows of F(g) are odd and lie in span R, so
+# F(g) = K_inc Vᵀ with K_inc = F(g) M V, M the velocity inner product of the space, and the sum is
+# exact on V. When the norm of the truncated K is not finite, the truncation returns nothing and
+# the substep leaves a NaN core.
 function _parity_fminus_substep!(Y::LowRankParityDistribution{T}, method, field, τ) where {T}
     plus, minus = Y.plus, Y.minus
     space = minus.space
-    nx = length(space.x)
-    hv = step(space.v)
+    nx = size(space)[1]
     r⁺ = size(plus.S, 1)
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
     Vg = hcat(Y.f0, plus.V)
-    V = _parity_basis(space, V⁻[:, 1:1],
-        hcat(V⁻[:, 2:end], _velocity_range(field.kinetic, Vg)), -1)
-    # the last columns of the K-field on [Kg 0] and [Vg V] are K_inc = F(g) hv V
+    V = _parity_basis(space, V⁻[:, 1:1], hcat(V⁻[:, 2:end], _velocity_range(field, Vg)), -1)
+    # the last columns of the K-field on [Kg 0] and [Vg V] are K_inc = F(g) M V
     Kg = hcat(ones(T, nx), plus.X * plus.S, zeros(T, nx, size(V, 2)))
     K̇ = _kfield!(similar(Kg), Kg, hcat(Vg, V), field)
     Kinc = K̇[:, (r⁺ + 2):end]
 
-    K = X⁻ * (S⁻ * (hv .* (V⁻' * V))) .+ τ .* Kinc
+    K = X⁻ * (S⁻ * inner_v(space, V⁻, V)) .+ τ .* Kinc
     t = _truncate_keeping_moments(space, K, V, 1;
         tol = T(method.tol[2]), minrank = method.minrank[2], rank = method.rank[2])
     if t === nothing
@@ -269,12 +309,12 @@ end
 # of 1 ⊗ f0 + f⁺, with the S-step on the closed space and every substep an implicit midpoint step,
 # then the truncation that keeps the fixed modes. The cross terms of f⁻ and the bases of f⁺ are
 # the blocks of the fields on stacked factors. When the norm of the truncated Xa S₁ is not finite,
-# the truncation returns nothing and the step leaves a NaN core.
+# the truncation returns nothing and the step leaves a NaN core. A midpoint that does not
+# converge throws before any write.
 function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ) where {T}
     plus, minus = Y.plus, Y.minus
     space = plus.space
     nx, nv = size(space)
-    hx, hv = step(space.x), step(space.v)
     f0 = Y.f0
     X₀, S₀, V₀ = plus.X, plus.S, plus.V
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
@@ -285,17 +325,17 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
     K̇ = similar(Kc)
     kstep(K) = _kfield!(K̇, Kc, Vc, field, _parity_potential(field, f0, K, V₀))[:, tail(r₀)]
-    K₁ = _midpoint(kstep, X₀ * S₀, τ)
+    K₁ = _midpoint(kstep, X₀ * S₀, τ, "K")
 
     # the L-step from V₀ S₀ᵀ: the last r₀ columns of the L-field on [X⁻ X₀] and [V⁻S⁻ᵀ 0]
     Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
     L̇ = similar(Lc)
     lstep(L) = _lfield!(L̇, Xc, Lc, field, _parity_potential(field, f0, X₀, L))[:, tail(r₀)]
-    L₁ = _midpoint(lstep, V₀ * S₀', τ)
+    L₁ = _midpoint(lstep, V₀ * S₀', τ, "L")
 
-    X̂ = _basis(hcat(K₁, X₀), hx)
+    X̂ = _basis_x(space, hcat(K₁, X₀))
     V̂ = _parity_basis(space, V₀[:, 1:2], hcat(V₀[:, 3:end], L₁), +1)
-    Xa = _closed_space(space, X̂, field.G)
+    Xa = _closed_space(space, X̂, field)
 
     # the S-step on Xa and V̂: a block of the S-field on [X⁻ Xa 0], blockdiag(S⁻, 0) and
     # [V⁻ V̂ 0], padded with zero columns to one rank
@@ -309,8 +349,8 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
         ϕ = _parity_potential(field, f0, Xa * S, V̂)
         return _sfield!(Ṡ, Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)]
     end
-    Ŝ₀ = (hx .* (Xa' * X₀)) * S₀ * (hv .* (V₀' * V̂))
-    S₁ = _midpoint(sstep, Ŝ₀, τ)
+    Ŝ₀ = inner_x(space, Xa, X₀) * S₀ * inner_v(space, V₀, V̂)
+    S₁ = _midpoint(sstep, Ŝ₀, τ, "S")
     t = _truncate_keeping_moments(space, Xa * S₁, V̂, 2;
         tol = T(method.tol[1]), minrank = method.minrank[1], rank = method.rank[1])
     if t === nothing
@@ -353,12 +393,17 @@ struct LowRankParitySplitting{TT <: Real}
 end
 
 @doc raw"""
-    lowrank_step!(Y::LowRankParityDistribution, method::LowRankParitySplitting,
-                  field::LowRankFields1D1V, t, τ)
+    lowrank_step!(Y::LowRankParityDistribution{T, <:GridFactorSpace},
+                  method::LowRankParitySplitting, field::LowRankFields1D1V{T}, t, τ)
+    lowrank_step!(Y::LowRankParityDistribution{T, <:SplineFactorSpace},
+                  method::LowRankParitySplitting, field::SplineLowRankFields1D1V{T}, t, τ)
 
 Advance `Y` by one step of length `τ` of the low-rank parity splitting, in place, and return
-`Y`. `field` is the [`LowRankFields1D1V`](@ref) of the grid of `Y` with the
-[`PeriodicVelocityClosure`](@ref). With ``P(f, h)`` the bracket term of the grid model,
+`Y`. On a state of a [`GridFactorSpace`](@ref), `field` is the [`LowRankFields1D1V`](@ref) of
+the grid of `Y` with the [`PeriodicVelocityClosure`](@ref); on a state of a
+[`SplineFactorSpace`](@ref), the spline state below, it is the
+[`SplineLowRankFields1D1V`](@ref) of the space of `Y`. Another pair of a state and a field has no
+method. With ``P(f, h)`` the bracket term of the grid model,
 ``F_\phi(a) = P(a, \phi \otimes 1 + 1 \otimes v^2/2)``, ``\phi(g) = G h_v \sum_j g_{\cdot j}``,
 ``F(g) = F_{\phi(g)}(g)`` and ``F_0 = 1 \otimes f_0``, the step is
 
@@ -379,9 +424,30 @@ Advance `Y` by one step of length `τ` of the low-rank parity splitting, in plac
     truncation that keeps the fixed modes, with `tol[1]`, `minrank[1]` and `rank[1]`;
  3. the ``f^-`` substep of ``\tau/2`` again.
 
-Each substep of 2 is the implicit midpoint step, solved exactly by two fixed-point iterations:
-its right-hand side depends on the state only through the density, whose rate does not depend on
-the potential. The truncation is [`_truncate_keeping_moments`](@ref): it keeps the projection of
+On a spline state the factors are coefficient vectors, and the step is the same with the
+``L^2`` inner products of the space in place of the weights: ``M_v`` in place of ``h_v`` and
+``M_x`` in place of ``h_x``. ``F_\phi(a) = M_x^{-1} [\bar T(\Phi_{ij}, \phi \otimes 1 +
+1 \otimes v^2/2, a)] M_v^{-1}`` is the field of the spline Galerkin model at the potential
+``\phi``, of [`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref), on the factors;
+the parity bases are those of the factorisation of a [`TensorSplineDistribution`](@ref); the
+velocity range of step 1 is ``M_v^{-1}`` times the v-integrals of the two terms of
+``\phi \otimes 1 + 1 \otimes v^2/2`` against the test functions ``\psi_j`` and the factor
+``V_g``, five families; and `G X̂` holds the potentials of the columns of `X̂` as densities.
+
+Each substep of 2 is an implicit midpoint step ``y = y_0 + \tau R((y_0 + y)/2)``, solved by
+the fixed-point iterates ``y_{k+1} = y_0 + \tau R((y_0 + y_k)/2)`` from
+``y_1 = y_0 + \tau R(y_0)``: from ``k = 2`` on, ``y_k`` is taken once its residual
+``r_k = \|y_{k+1} - y_k\|_F`` is at most
+``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``, and
+``y_{k+1}`` is taken once ``r_k`` is not finite.
+On the grid the right-hand side depends on the state only through the density, whose rate does
+not depend on the potential, so two iterations solve the substep exactly and the step takes
+``y_2``. On the clamped spline basis the density rate depends on the potential through the
+values of ``f^-`` at ``\pm V``, and the iteration takes more steps where they are not small. A
+substep whose residual is finite and above the tolerance at ``k = 10`` throws an
+`ErrorException` whose message names the substep, `K`, `L` or `S`, and
+``r_{10} / \|y_{10} - y_0\|_F``; the throw leaves `Y` as it was. The truncation is
+[`_truncate_keeping_moments`](@ref): it keeps the projection of
 ``f^+`` onto ``L^2_x \otimes \mathrm{span}\{1, v^2\}`` and of ``f^-`` onto
 ``L^2_x \otimes \mathrm{span}\{v\}``, so it keeps the density, the kinetic energy and the
 momentum at every x node, and its `S` is upper triangular. The step keeps `nfixed`, 2 and 1, and
@@ -395,23 +461,29 @@ the span of `X̂` holds ``X_0`` and that of `V̂` holds ``V_0``. ``H`` is quadra
 the fixed modes, so the midpoint S-step loses
 ``\tau h_x ((G \rho)^\mathsf{T} (I - \Pi_x) \dot{\rho} + 1^\mathsf{T} (I - \Pi_x) \dot{\kappa})``,
 with ``\rho``, ``\dot{\rho}`` and ``\dot{\kappa}`` at its midpoint and ``\Pi_x`` the orthogonal
-projection onto the span of `Xa`. ``\dot{\rho}`` does not depend on the state, and the column
-of ``K(\tau)`` on the fixed mode 1 puts it in the span of `X̂`. The midpoint of the S-step has
-the density of the midpoint of the K-step, so it has its potential, and the column of
+projection onto the span of `Xa`. On the grid ``\dot{\rho}`` does not depend on the state, and
+the column of ``K(\tau)`` on the fixed mode 1 puts it in the span of `X̂`. The midpoint of the
+S-step has the density of the midpoint of the K-step, so it has its potential, and the column of
 ``K(\tau)`` on ``v^2`` puts ``\dot{\kappa}`` at that midpoint in the span of `X̂`, which in
 general does not hold it at the ends of the step. So both terms vanish, and the truncation
 keeps ``\rho`` and ``\kappa``. The closed space `Xa` makes both terms vanish with the column on
 the fixed mode 1 alone, a second, sufficient argument: the constant clears the second term, and
 that column keeps ``\rho`` in the span of `X̂` and the constant, so `G X̂` and the constant hold
-``G \rho`` and clear the first. So the step keeps ``H`` to round-off, with no projection or
-correction, and it keeps the mass. It evaluates the fields on the factors and does not
+``G \rho`` and clear the first. So the step keeps ``H`` to round-off on the grid, with no
+projection or correction, and it keeps the mass. On a spline state ``H`` is the energy of the
+spline model, which depends on ``f^+`` alone through ``\rho`` and ``\kappa`` too, and the step
+projects and corrects nothing either; but on the clamped basis ``\dot{\rho}`` depends on the
+state, so the argument above is the grid's. The step does not keep the mass of a spline state:
+as in the spline model, the averaged bracket moves it by the boundary flux at ``\pm V`` where
+``f`` does not vanish there, and the fixed mode ``v`` of ``f^-`` does not vanish at ``\pm V``.
+It evaluates the fields on the factors and does not
 reconstruct ``f``; the sizes of its temporaries depend on the augmented ranks, and at the ranks
 `(cld(nv, 2), fld(nv, 2))` some of them are ``n_x \times n_v``.
 
 `τ` is converted to the element type `T` of `Y`, and a `τ` that is not finite in `T` throws the
 `ArgumentError` of the generic [`lowrank_step!`](@ref) before any write; `τ = 0` returns `Y`
-unchanged, with no truncation, and `τ < 0` steps back. A `field` with another closure than the
-periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
+unchanged, with no truncation, and `τ < 0` steps back. A grid `field` with another closure than
+the periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
 `min(nx, fld(nv, 2))` for ``f^-``, and a state whose rank of ``f^+`` or ``f^-`` is below
 `minrank[1]` or `minrank[2]` throw an `ArgumentError` before any write. A step of `τ ≠ 0`
 truncates a state above `rank` down. A substep whose core is not finite does not throw: it
@@ -421,12 +493,20 @@ is the matrix that the truncation reads, and a core whose norm is not finite tak
 path: one with a `NaN` or `Inf` entry, and one whose entries are finite and whose norm
 overflows.
 """
-function lowrank_step!(Y::LowRankParityDistribution{T}, method::LowRankParitySplitting,
-        field::LowRankFields1D1V{T}, t, τ) where {T}
+function lowrank_step!(Y::LowRankParityDistribution{T, <:GridFactorSpace},
+        method::LowRankParitySplitting, field::LowRankFields1D1V{T}, t, τ) where {T}
     τ = _finite_step(τ, T)
     field.closure isa PeriodicVelocityClosure || throw(ArgumentError(
         "LowRankParitySplitting runs on the periodic velocity closure; got a field with " *
         "$(typeof(field.closure))"))
+    return _parity_step!(Y, method, field, τ)
+end
+
+# The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
+# ranks before any write, then the three substeps. The first f⁻ substep assigns new factors to
+# Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus moved: the step keeps the old
+# factors and puts them back before it rethrows, and so leaves Y as it was.
+function _parity_step!(Y::LowRankParityDistribution, method::LowRankParitySplitting, field, τ)
     nx, nv = size(Y)
     _check_parity_ranks(method.rank, nx, nv)
     r⁺, r⁻ = size(Y.plus.S, 1), size(Y.minus.S, 1)
@@ -435,8 +515,15 @@ function lowrank_step!(Y::LowRankParityDistribution{T}, method::LowRankParitySpl
     r⁻ ≥ method.minrank[2] || throw(ArgumentError(
         "the rank $r⁻ of f⁻ is below minrank[2] = $(method.minrank[2]) of the method"))
     iszero(τ) && return Y
+    minus = Y.minus
+    before = (minus.X, minus.S, minus.V, minus.nfixed)
     _parity_fminus_substep!(Y, method, field, τ / 2)
-    _parity_fplus_step!(Y, method, field, τ)
+    try
+        _parity_fplus_step!(Y, method, field, τ)
+    catch
+        minus.X, minus.S, minus.V, minus.nfixed = before
+        rethrow()
+    end
     _parity_fminus_substep!(Y, method, field, τ / 2)
     return Y
 end

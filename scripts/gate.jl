@@ -126,7 +126,7 @@
 # computes from `N` and `M` itself — `N = 144`, `M = 289` holds at the bound and `N = 144`,
 # `M = 324` fails —, a particle in every support, the closed form `−8` and the relative error of
 # the measured value against it. The measured value carries its sign: at `N = 400`, `M = 324` the
-# pairwise method's is negative and the spline method's positive (K96). No word of the output of
+# rate of each method is negative, as the closed form's. No word of the output of
 # `landau_cases.jl` and `landau_compare.jl`, of their tables, of the Landau section of
 # `docs/src/scripts/collisions.md` or of the CHANGELOG entries that name them ranks one method
 # above the other: the gate fails on `faster`, `better`, `slower`, `cheaper`, `outperforms` and
@@ -1056,9 +1056,8 @@ let compare_output = finish(compare), table = joinpath(compare.results, "landau_
             "N = 144 holds at M = 289, where dN = M − 1, and fails at M = 324")
         signs = Dict(row[1] => parse(Float64, row[7])
         for row in rows if (row[2], row[3]) == ("400", "324"))
-        check(get(signs, "pairwise", 0.0) < 0 && get(signs, "spline", 0.0) > 0,
-            "at N = 400, M = 324 the pairwise rate is negative and the spline rate positive: " *
-            "$(signs)")
+        check(get(signs, "pairwise", 0.0) < 0 && get(signs, "spline", 0.0) < 0,
+            "at N = 400, M = 324 the rate of each method is negative: $(signs)")
     end
 end
 

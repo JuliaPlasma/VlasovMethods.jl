@@ -28,31 +28,23 @@ has left the file, or that lived only on a merged branch, stays taken.
   migration. None of these are regressions; each is either a numerical-methods decision or work
   the migration deliberately did not take on.
 
-### K9 · The rank hypothesis behind `K K⁺ = I` is no longer checked anywhere.
+### K9 · The rank hypothesis behind `K K⁺ L J = L J` is no longer checked anywhere.
 
 - **location:** —
-- **evidence:** The step to `eq:particle_ode_final` needs `K` to have full row rank. The old code
+- **evidence:** The step to `eq:particle_ode_final` needs `K` to have the rank `M − 1`, as the
+  constants span the null space of `Kᵀ`. The old code
   detected the failure with two SVDs per vector-field evaluation, printed, and proceeded
   regardless; the check is gone from the hot path and has not been given a home in a diagnostic
-  script.
-- **kind:** missing test
-- **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
-  migration. None of these are regressions; each is either a numerical-methods decision or work
-  the migration deliberately did not take on.
-
-### K10 · No test covers a structure-preservation claim for Landau over a run.
-
-- **location:** `scripts/verify_conservation.jl`
-- **evidence:** `git grep -in 'landau' scripts/verify_conservation.jl` returns nothing, so the
-  script exercises the conservative Lenard-Bernstein operator only. The `Landau` testsets under
-  `test/` assert assembly, allocations, refusals, type parameters, a reference value and the Picard
-  step. Two of them test a structure property: "𝕃 is positive semi-definite on a sign-changing
-  projection" of `test/distributions/spline_distribution.jl` checks that `𝕃` is symmetric,
-  positive semi-definite and annihilates the constants, and "the step converges and conserves" of
-  `test/integration/landau_solver.jl` checks the momentum and the energy of one step on a
-  lattice. No test checks an invariant or the entropy over a run. This entry is about the appendix
-  model `Landau`: for the main-text model `PairwiseLandau`, "S_h decreases over 20 steps" of
-  `test/methods/discrete_gradient.jl` checks the entropy, the momentum and the energy over a run.
+  script. `collisional_vectorfield!` of `Landau` takes the minimum-norm solve of the stacked
+  `[K₁ K₂]` and proceeds at any rank. The three spline runs of `scripts/landau_cases.jl`
+  (`--method spline --case <case>`, 1000 particles, 8 quadratic cells per axis on a domain of 1.5
+  times the largest velocity component, `M = 100`) start with 53 (`double-maxwellian`), 55
+  (`bimaxwellian`) and 44 (`bkw`) basis functions whose support holds no particle, at the rank 45,
+  44 and 55 of the stacked `K`, where the appendix needs `M − 1 = 99`;
+  `‖K K⁺ LJ − LJ‖ / ‖LJ‖` is `0.027`, `0.023` and `0.025` at the first evaluation. Over 100 steps
+  of `1e-8`, each solved to `1e-10`, the runs drift the energy by `3.0e-8`, `6.1e-8` and `8.6e-9`
+  and the momentum by up to `1.6e-9`, `3.4e-9` and `2.3e-9`, where the same runs of
+  `PairwiseLandau` keep both below `2e-15`.
 - **kind:** missing test
 - **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
   migration. None of these are regressions; each is either a numerical-methods decision or work
@@ -496,35 +488,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-11-07
 
-### K96 · `collisional_vectorfield!` of `Landau` returns `v̇_c = ν (K_c \ LJ)`, a pivoted-QR solve for each velocity component `c` alone, with the opposite sign of the appendix's `v̇ = −K⁺LJ` for the stacked matrix `K`, and at `γ = −3` its runs drift the energy by `1.7e-8` to `2.1e-7`, where the runs of `PairwiseLandau` keep it below `2e-15`.
-
-- **location:** `src/models/landau.jl:620-624`
-- **evidence:** `eq:particle_ode_final` and `eq:particle_ode_midpoint` of the manuscript's
-  appendix give `v̇ = −K⁺ L J`; the code solves `v̇[c, :] = K_c \ LJ` for each component `c` with
-  `qr!(…, ColumnNorm())` and scales by `ν`, with no minus sign. On the weighted lattice of
-  `N = 60²` particles on `[−3.4, 3.4]²` with `16 × 16` quadratic cells on `[−3.5, 3.5]²`
-  (`M = 324`), at `γ = 0`, `julia --project=scripts scripts/landau_compare.jl` measures the
-  instantaneous `(d gap/dt) / gap` of `gap = T₁₁ − T₂₂` at `+8.0055` for `Landau` and at `−8.0095`
-  for `PairwiseLandau`, against the closed form `−8` of `scripts/reference_forms.jl`: under
-  `Landau` the anisotropy grows at the rate at which it should decay. On the same particles, after
-  one evaluation, `rank(K₁) = 302` and `rank(K₂) = 306` of `M = 324`, while the stacked `[K₁ K₂]`
-  has the rank `323 = M − 1` that `dN ≥ M − 1` gives; each `K_c K_c⁺` projects onto the range of
-  `K_c` alone, so `‖K₁ v̇₁ + K₂ v̇₂ − LJ‖ / ‖LJ‖ = 0.73` where `K K⁺ = I` of the appendix would make
-  it zero. The pivoted-QR solve of the rank-deficient `K_c` is not `pinv(K_c) LJ`, as the comment
-  at `:606-608` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
-  `‖pinv(K₁) LJ‖`; for `K₂` the two are `3.03` and `0.889`. The sign is the code's either way: each
-  `K_c \ LJ` lies nearer `+pinv(K_c) LJ` than `−pinv(K_c) LJ`. `scripts/landau_cases.jl` therefore
-  refuses `--rate-check` with `--method spline`.
-
-  The energy `Σ w |v|² / 2` drifts under `Landau` at `γ = −3`: the runs
-  `julia --project=scripts scripts/landau_cases.jl --method spline --case <case>`, 1000 particles,
-  100 steps of `1e-8` on 8 cells per axis, each solved to the absolute residual `1e-10`, end at
-  the relative energy drift `2.1e-7` for `bimaxwellian`, `5.1e-8` for `double-maxwellian` and
-  `1.7e-8` for `bkw`, where the same runs with `--method pairwise` end at `1.5e-15`, `1.1e-16`
-  and `3.4e-16`.
-- **kind:** defect
-- **found:** 2026-11-07
-
 ### K100 · Inference does not give a concrete type for `GeometricIntegrator(model, tspan, tstep[, method])` of `LenardBernstein`, `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, because the `ODEProblem` constructor of GeometricEquations and the Newton solver of SimpleSolvers infer free type parameters.
 
 - **location:** `src/models/lenard_bernstein_conservative.jl:257`
@@ -584,7 +547,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:148`
+- **location:** `src/models/landau.jl:147`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -868,7 +831,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:372`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:376`
 - **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
   `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
   With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
@@ -916,13 +879,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** PR #161
 
-### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and its cores turn non-finite within a few steps.
+### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:418`
+- **location:** `src/lowrank/parity.jl:490`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
-  the status `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is false after step 3 in
-  Float32 and after step 5 in Float64. The dense transcription of the algorithm in
+  the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
+  `ErrorException` "the L-substep midpoint of LowRankParitySplitting did not converge in 10
+  iterations", and the status `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is false
+  after step 2 in Float32. The dense transcription of the algorithm in
   `test/helpers/dense_parity.jl` grows the norm of `f⁻` to 1.6e12, 1.8e22, 9.0e54 and 1.8e206
   over the first four steps in Float64, and its SVD fails at step 5. The plasma frequency grows
   with the square root of the amplitude, to about 100 here, so `ω_p τ ≈ 5`; the step has no
@@ -933,7 +898,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:260`
+- **location:** `src/lowrank/parity.jl:300`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -950,7 +915,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K145 · The closed space `[X̂ 1 G X̂]` of the S-step of `LowRankParitySplitting` is sufficient for the energy but not necessary; without `G X̂` the solution changes, but its error against full rank does not change systematically.
 
-- **location:** `src/lowrank/parity.jl:210`
+- **location:** `src/lowrank/parity.jl:218`
 - **evidence:** with `G X̂` left out of `_closed_space` (MU2), or the constant left out (MU3),
   the step keeps the total energy `H` to round-off on every state of a sweep of 33 states; on a
   rich state 79 % of `h` lies outside the space of MU3, and `H` drifts by 2e-15. `H` depends on
@@ -1002,15 +967,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K148 · No test or docstring states the check order of `LowRankParityDistribution`: the checks of the background run before the checks of the ranks.
 
-- **location:** `src/lowrank/parity.jl:66`
+- **location:** `src/lowrank/parity.jl:70`
 - **evidence:** `_parity_checks` runs before `_check_parity_ranks`. On 16 × 32 nodes, in Float32
   and Float64, `LowRankParityDistribution(dist, (1, 3); background = ones(T, 31))` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`, not
-  the `ArgumentError: the rank 1 of f⁺ is not in 2:16 on a grid of 16 × 32 nodes` that the same
+  the `ArgumentError: the rank 1 of f⁺ is not in 2:16 for nx = 16 and nv = 32` that the same
   rank gives with the default background. The testset "construction: refused inputs and the
   default background" (`test/lowrank/parity.jl:125`) passes a bad background with a valid rank,
   or a bad rank with a valid background, never both, and the docstring
-  (`src/lowrank/parity.jl:46`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
+  (`src/lowrank/parity.jl:50`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
   passes 286/286 and `test/lowrank/parity.jl` 936/936.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
@@ -1117,26 +1082,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #166, its review
 
-### K156 · A Lie step of `ImplicitMidpointSubsteps` on a spline state with `S` scaled by `1e8` returns without an error in Float64, and moves the L² norm of the state by a factor of about 5e12.
+### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:330`
-- **evidence:** the state of the step tests of `test/lowrank/spline_midpoint.jl` at `r = 4` on
-  the space of 8 periodic cubic x-splines of [0, 4π) and 29 clamped cubic v-cells of [−10, 10],
-  `S` scaled by `1e8`, one step of
-  `ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = 1e-14))` with
-  `τ = 0.05` and the `SplineLowRankFields1D1V` of the space, on Julia 1.13.4: no exception, and
-  `|‖f₁‖² − ‖f₀‖²| / ‖f₀‖² = 4.96e12` in the mass norm. The grid workspace, with the same state
-  on 8 × 16 nodes of [0, 4π) × [−6, 6] at the scales `1e4`, `1e6`, `1e8` and `3e8`, either keeps
-  the norm (`4.7e-13` at `1e4`) or throws the solve's `MAXITERS` error. Every substep solve that does
-  not return `SUCCESS` throws, so each substep solve returns `SUCCESS` here, and each stops far
-  from `f_abstol = tol ‖y₀‖₂`: the K-, S- and L-solve return at `‖R‖₂/‖y₀‖₂ = 19.5`, `7605` and
-  `415`. They stop through `f_reltol = tol`, which `_midpoint_solve` also passes, a stop relative
-  to the residual of the Euler predictor, here `5.3e17`, `1.4e19` and `6.5e16` times `‖y₀‖₂`.
-  As `test/lowrank/spline_midpoint.jl` asserts, the step at the scale `3e8` throws the solve's
-  error, and the steps at `3e-8` keep `H` and the L² norm.
-- **kind:** found late
-- **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
-  spline state
+- **location:** `src/lowrank/parity.jl:242`
+- **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
+  the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
+  Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
+  of the density rate. A magnetic or a nonlinear field, collisions or another splitting break the
+  first two in general, and the clamped spline basis breaks the third: one step of `τ = 1e-2`
+  from the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 29 cubic cells of
+  [0, 4π) × [−3, 3] at rank (6, 6) misses the dense transcription of the algorithm in
+  `test/helpers/dense_spline_parity.jl`, whose midpoints iterate to `4 eps ‖y₀‖`, by `1.1e-8` of
+  the increment of the step in Float64 when each midpoint stops at `y₂`, and by `2.9e-13` with
+  the iteration of `_midpoint` to its tolerance. Where `J² ≠ 0` the iteration takes more steps,
+  and refuses with its `ErrorException` after 10 where the map does not contract enough, as at
+  `τ = 30` on that space; a Newton solve of the substep is not implemented.
+- **kind:** defect
+- **found:** 2026-11-30; the clause "The midpoint of the f⁺ substeps iterates to a tolerance"
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 
@@ -1162,7 +1124,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
   state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
   default method, the element type and the length of the velocities
-  (`src/models/landau.jl:139`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  (`src/models/landau.jl:138`), serves only `Picard_iterate_Landau_nls!`. No allocation test
   covers the discrete gradient step, and its docstring states that a step allocates its solver
   state.
 - **kind:** defect
@@ -1209,3 +1171,97 @@ has left the file, or that lived only on a merged branch, stays taken.
   `7.37e-6`). Each run still marches to its final time and exits 0.
 - **kind:** defect
 - **found:** #171
+
+### K163 · The low-rank and the full-order spline parity splittings each have their own iterated implicit midpoint, with one tolerance and opposite policies for a non-finite residual.
+
+- **location:** `src/lowrank/parity.jl:251`
+- **evidence:** `_midpoint` (`src/lowrank/parity.jl:242-258`) and `_spline_parity_fplus_step`
+  (`src/splinebased/parity.jl:245-288`) both stop at the residual `4096 eps(T) ‖y − y₀‖ +
+  4 eps(T) ‖y₀‖`. On a non-finite residual, `_midpoint` returns the next iterate
+  (`isfinite(r) || return ynext`, `:251`), so the truncation reports the non-finite core through
+  the status of the step. `_spline_parity_fplus_step` breaks out of its loop (`:276-277`) and
+  throws its `ErrorException` (`:284`). The decided fix is one shared helper that returns on a
+  non-finite residual, as `_midpoint` does.
+- **kind:** defect
+- **found:** #174
+
+### K164 · A step of `LowRankParitySplitting` on a spline state takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
+
+- **location:** `src/lowrank/spline_parity.jl:193`
+- **evidence:** the review of #174: a state on 16 × 29 cubic cells of [−7.5, 7.5] and a
+  `SplineLowRankFields1D1V` on 16 × 29 cubic cells of [−3, 3]:
+  `lowrank_step!(Y, LowRankParitySplitting((6, 6)), field, 0, 1e-3)` returns, and the status is
+  `true`. The method dispatches on the element type alone, and no line compares the field's space
+  with `Y.space`. The docstring requires the field "of the space of `Y`"
+  (`src/lowrank/parity.jl:405`). A check compares the bases, not `===` of the spaces, because
+  `LowRankParityDistribution(dist, …)` builds its own `SplineFactorSpace`. The decided fix guards
+  every spline low-rank step together.
+- **kind:** defect
+- **found:** #174; one fix closes K149, K151 and this entry
+
+### K165 · No test runs the spline step of `LowRankParitySplitting` under the `ShiftedKineticEnergy` gauge, and its docstring writes the field with `1 ⊗ v²/2` only.
+
+- **location:** `src/lowrank/parity.jl:407`
+- **evidence:** the review of #174: `grep ShiftedKineticEnergy\|energy_gauge` over
+  `test/lowrank/spline_parity.jl`, `test/helpers/dense_spline_parity.jl`,
+  `src/lowrank/parity.jl` and `src/lowrank/spline_parity.jl` finds nothing. Its probe of 200
+  steps of `τ = 1e-3` on 16 × 29 cubic cells at rank (6, 6), Float64, gives the largest relative
+  drift of the gauge's own `_spline_energy`: 2.0e-14 on [−3, 3] and 2.9e-15 on [−7.5, 7.5]
+  unshifted, and 2.4e-15 and 4.9e-16 shifted. The step works under the shifted gauge; the test
+  and the sentence of the docstring are missing.
+- **kind:** missing test
+- **found:** #174
+
+### K166 · `_midpoint` returns a finite iterate that has not converged where two finite iterates differ by more than `floatmax(T)`.
+
+- **location:** `src/lowrank/parity.jl:250`
+- **evidence:** `r = norm(ynext .- y)` is `Inf` where `ynext` and `y` are finite and their
+  difference overflows, and `:251` then returns the finite `ynext`. The truncation sees a finite
+  core, so the status of the step is `true` for a substep that diverged. The review of #174 names
+  this case; no test or probe reproduces it.
+- **kind:** defect
+- **found:** #174
+
+### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` of the stacked solve, which the pairwise model never reads.
+
+- **location:** `src/models/landau.jl:89`
+- **evidence:** `PairwiseLandau` takes its projection, its matrices and its kernel from the cache
+  of its `Landau` (`src/models/landau_pairwise.jl:96`, `:122`); `collisional_vectorfield!` of
+  `Landau` is the only reader of `Kc`. At `N = 3600`, `M = 324` in `Float64` the buffer holds
+  18.7 MB.
+- **kind:** defect
+- **found:** 2026-12-01
+
+### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
+
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:334`
+- **evidence:** the grid state of `test/lowrank/projector_splitting_midpoint.jl` at `r = 4` on
+  8 × 16 nodes of [0, 4π) × [−6, 6], in Float64, `S` scaled by `c`, one Lie step of `τ = 0.05`.
+  With the stops of `_midpoint_solve` set to `f_abstol = f_reltol = 0, rate_test = false`, the
+  K-solve ends `STALLED` at `‖R‖₂/‖y₀‖₂` of `3.7e-17`, `2.0e-16`, `7.7e-16`, `1.8e-15` and
+  `3.2e-14` for `c = 1`, `1e2`, `3e2`, `1e3` and `1e4`, after 5, 6, 9, 11 and 32 Newton
+  iterations (Julia 1.13.4, aarch64 macOS). Each solve stops only at `‖R‖₂ ≤ tol ‖y₀‖₂`, so a
+  `tol` below the floor throws: at `c = 3e2` with `tol = 5e-16`, the step throws the K-substep's
+  `STALLED` at `7.65e-16` and keeps `Y`. At `c = 1e4` the floor lies above `tol = 1e-14`: the
+  step returned on macOS and threw the K-substep's `STALLED` at `3.2e-14` on the CI job
+  `Julia min - ubuntu-latest - default - core`. The remedy is a larger `tol`. A change of the
+  stop, such as a relative stop or an acceptance of `STALLED`, lets a solve return above
+  `tol ‖y₀‖₂`, the silent case of K156 that `f_reltol = 0, rate_test = false` removes.
+- **kind:** found late
+- **found:** 2026-11-30, CI run 46420134527 of the branch that fixes K156; a limit of its stop at
+  `f_abstol` alone
+
+### K170 · The default rank cutoff `min(M, 2N) eps` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
+
+- **location:** `src/models/landau.jl:617`
+- **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
+  1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 17 cubic
+  cells per axis, `M = 324`, cutoff `7.19e-14`: at `N = 400` four singular values sit at
+  `5.6e-14 σ₁`, below the cutoff, and the solve takes 319 of 324; the largest `|v̇_α|` is
+  `1.72e5` at `w_α = 2.2e-14`, the median `36.7`. At `N = 3600` the four sit at `9.1e-14 σ₁`,
+  above the cutoff, and the solve takes 323; the largest `|v̇_α|` is `2.72e4` at
+  `w_α = 2.8e-15`, the median `2.94`. The weighted mean `Σ w_α |v̇_α|` is `8.85` and `2.91`.
+  The rank of the minimum-norm solve thus turns on a tolerance that the weights do not set. A
+  tolerance tied to the weights changes the method and is left to its own change.
+- **kind:** defect
+- **found:** #176
