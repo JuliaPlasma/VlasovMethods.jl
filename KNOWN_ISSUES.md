@@ -1200,3 +1200,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-11-30, CI run 46420134527 of the branch that fixes K156; a limit of its stop at
   `f_abstol` alone
+
+### K170 · `_check_field_workspace` cannot distinguish opposite-sign mirrored 3-node velocity grids under `BoundedVelocityClosure`.
+
+- **location:** `src/lowrank/integrator.jl:77`
+- **evidence:** at `nv = 3` with `BoundedVelocityClosure()`, opposite-sign mirrored velocity grids
+  such as `range(-5.0, 7.0; length = 3)` (`v = [-5, 1, 7]`) and `range(-7.0, 5.0; length = 3)`
+  (`v = [-7, -1, 5]`) share `nx`, `nv = 3`, `hx`, `hv = 6.0`, and `field.kinetic = [0.0, 0.5, 0.0]`
+  (`v[2] = ±1`, with both endpoints zeroed). Because `LowRankFields1D1V` stores only
+  `(:arakawa, :G, :kinetic, :closure)` and neither `v` nor `v_range`, `_check_field_workspace`
+  (`src/lowrank/integrator.jl:77-82`) accepts either workspace on the other space in both `Float64`
+  and `Float32`. For any `nv ≥ 4` (or `PeriodicVelocityClosure`), at least two distinct nodes with
+  fixed spacing `hv > 0` determine `v` uniquely from `v.^2`, so only `nv = 3` under
+  `BoundedVelocityClosure()` is affected; distinguishing it requires storing `v` or `v_range` on
+  `LowRankFields1D1V`.
+- **kind:** found late
+- **found:** 2026-12-01; a limit of keeping `LowRankFields1D1V` fields `(:arakawa, :G, :kinetic, :closure)` unchanged

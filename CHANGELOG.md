@@ -227,8 +227,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
   model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
   explicit increment, so the step is stable only for small `τ` against the spectral radius of
-  the field, 523 at that state. A grid field beside a spline state and a spline field beside a
-  grid state have no method.
+  the field, 523 at that state. A mismatched built-in workspace (wrong kind, element type, or
+  grid/spline space) throws an `ArgumentError` before any substep.
 - **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
   method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
   makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
@@ -246,8 +246,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
   type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
   outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
-  `SplineLowRankFields1D1V`, the workspace of the other kind of factor space, and a field of the
-  `BoundedVelocityClosure`. The fields are evaluated on the factors for a separable gradient of
+  `SplineLowRankFields1D1V`, a workspace whose kind, element type, or grid/spline space does not
+  match the state's factor space, and a field of the `BoundedVelocityClosure`. The fields are
+  evaluated on the factors for a separable gradient of
   rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
   fixed once for its solve.
   Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
