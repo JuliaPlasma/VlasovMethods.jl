@@ -1248,7 +1248,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #176
 
-### K171 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
+### K176 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
 
 - **location:** `scripts/landau_cases.jl:99`
 - **evidence:** `collisional_vectorfield!` of `Landau` throws a `DomainError` where the numerical

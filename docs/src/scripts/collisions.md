@@ -337,7 +337,7 @@ condition `K K⁺ L J = L J`. 55 (bi-Maxwellian), 53 (double Maxwellian) and 44 
 basis functions, along the edges of the square domain, have no particle in their support, so the
 stacked `K` has the rank 44, 45 and 55 where the appendix needs 99, and `collisional_vectorfield!`
 throws a `DomainError` that names the rank. The run writes its record with `stopped_at = 1e-8`,
-writes no figure and exits non-zero. K171 of `KNOWN_ISSUES.md` records the ranks, and the drift
+writes no figure and exits non-zero. K176 of `KNOWN_ISSUES.md` records the ranks, and the drift
 of the energy and the momentum of the same runs without the check. `--quick` takes 200 particles,
 5 steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
 quick spline runs stop at their first step, at the rank 24 and 25. With

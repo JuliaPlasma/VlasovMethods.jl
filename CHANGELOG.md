@@ -51,7 +51,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/landau_cases.jl` stop so at their first step, the two quick spline runs of
   `scripts/gate.jl` among them, and the spline rows of `N = 144` at `M = 289` and `M = 324` of
   `scripts/landau_compare.jl` print `stops, rank r`; the gate checks both outcomes, and
-  `docs/src/scripts/collisions.md` describes them (K171). K170 is re-measured for the SVD
+  `docs/src/scripts/collisions.md` describes them (K176). K170 is re-measured for the SVD
   cutoff: on the weighted lattice at `M = 324` both `N = 400` and `N = 3600` keep the rank 323,
   where the pivoted QR took 319 at `N = 400`, and `scripts/landau_rank_cutoff.jl` compares the
   singular values with the new cutoff. In `test/models/landau.jl`, "a stacked K
@@ -365,7 +365,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   the three spline runs of `scripts/landau_cases.jl` drift the energy by `6.1e-8`, `3.0e-8` and
   `8.6e-9` and the momentum by up to `3.4e-9`, `1.6e-9` and `2.3e-9`, because their samples leave
   44 to 55 of the `M = 100` supports empty, so the stacked `K` has rank 44 to 55, not `M − 1 = 99`
-  (recorded under K9). The pairwise BKW row of that table is re-measured, with
+  (recorded under K176). The pairwise BKW row of that table is re-measured, with
   Julia 1.13.4 and GeometricSolvers 0.1.0: the energy drifts by `2.1e-16` and the momentum by
   `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
   the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
