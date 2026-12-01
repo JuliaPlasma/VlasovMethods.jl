@@ -2,10 +2,10 @@
 # step of the metriplectic Lenard–Bernstein model under the `NonlinearSolve` NLsolve/Anderson
 # solve that commit `8419ed7` carries.
 #
-# This runs only against that source; the guard below stops a run against the `SimpleSolvers`
-# solve that replaces it. Run it against a checkout of `8419ed7`, in a scratch environment that
-# has `VlasovMethods` (developed at the checkout), `NLsolve` and `LineSearches`, with both loaded
-# so that the `NonlinearSolve` extension is active:
+# This runs only against that source; the guard below stops a run against any other source,
+# whose solve does not use `NonlinearSolve`. Run it against a checkout of `8419ed7`, in a scratch
+# environment that has `VlasovMethods` (developed at the checkout), `NLsolve` and `LineSearches`,
+# with both loaded so that the `NonlinearSolve` extension is active:
 #
 #     julia --startup-file=no --project=<scratch-env> test/helpers/generate_metriplectic_reference.jl
 #

@@ -35,10 +35,11 @@ place of ``J``, ``\dot F_h(F) = M_x^{-1} \bar B_h(F) M_v^{-1}`` with the cyclic 
 ```
 
 with the gradient ``\hat H = \phi \otimes 1 + 1 \otimes c_k`` in coefficients, ``c_k`` the
-``L^2`` projection of ``v^2/2``, and the projections ``P_V b = V V^\mathsf{T} M_v b`` and
-``P_X a = X X^\mathsf{T} M_x a`` in the mass matrices ``M_x``, ``M_v`` of the space. The
-averaged form is totally antisymmetric, so each substep keeps the energy of the spline model
-[`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref), whose gradient is
+``L^2`` projection of the kinetic energy ``k_0`` of the gauge of the workspace, and the
+projections ``P_V b = V V^\mathsf{T} M_v b`` and ``P_X a = X X^\mathsf{T} M_x a`` in the mass
+matrices ``M_x``, ``M_v`` of the space. The averaged form is totally antisymmetric, so each
+substep keeps the energy of the spline model [`VlasovPoisson`](@ref) on a
+[`TensorSplineDistribution`](@ref) in the same gauge, whose gradient is
 ``M_x \hat H M_v``, and the L² norm ``\mathrm{tr}(F^\mathsf{T} M_x F M_v)`` of
 ``F = X S V^\mathsf{T}`` up to the tolerance of its solve; `projected = false` and a rank-one
 state behave as on the grid.
