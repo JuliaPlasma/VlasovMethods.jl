@@ -168,17 +168,42 @@ their own, except for what they removed and narrowed, which is listed in full be
   a `LowRankParityDistribution`: a half step of `f⁻` that adds the exact low-rank increment of its
   constant right-hand side, a step of `f⁺` with `f⁻` frozen that is an augmented BUG step with its
   S-step on the closed spatial space `[X̂, 1, G X̂]`, and a second half step of `f⁻`. Its substeps
-  are implicit midpoint steps, solved exactly by two fixed-point iterations, and its truncations
-  keep the moments of the fixed modes exactly and leave an upper triangular `S`, so the step keeps
-  the energy and the mass to round-off by its formulation, keeps `nfixed`, and evaluates its
+  are implicit midpoint steps, solved by fixed-point iterations until the residual of an iterate
+  is at most `4096 eps(T)` of its increment plus `4 eps(T)` of the start; on the grid two
+  iterations solve each substep exactly, and a substep stops there after one residual check. A
+  substep whose residual is above that after 10 iterations throws an `ErrorException` that names
+  the substep, and the step then leaves the state as it was. Its truncations keep the moments of
+  the fixed modes exactly and leave an upper triangular `S`, so on the grid the step keeps the
+  energy and the mass to round-off by its formulation; it keeps `nfixed`, and evaluates its
   fields on the factors without a reconstruction of `f`; its workspace depends on the augmented
   ranks. `LowRankParitySplitting(rank; tol, minrank)` takes the ranks, the
   tolerances relative to the norm of each part, and the least ranks of `f⁺` and `f⁻`; the ranks
-  stay fixed by default, and a tolerance of 1 or more keeps the least rank. The step runs on the
-  fields of the periodic velocity closure only, and refuses another closure and a state with a
-  rank below `minrank`. A step of `τ = 0` returns the state unchanged. A substep that leaves
-  a non-finite core does not throw: its part keeps the rank that it has at the start of the
-  substep, with a core of `NaN`.
+  stay fixed by default, and a tolerance of 1 or more keeps the least rank. On the grid the step
+  runs on the fields of the periodic velocity closure only, and refuses another closure. It
+  refuses a state with a rank below `minrank`. A step of `τ = 0` returns the state unchanged. A
+  substep that leaves a non-finite core does not throw: its part keeps the rank that it has at
+  the start of the substep, with a core of `NaN`.
+- **`LowRankParitySplitting` steps a spline state.** `LowRankParityDistribution(dist, (r⁺, r⁻);
+  background)` factorises the coefficients of a `TensorSplineDistribution` on its
+  `SplineFactorSpace`, with a clamped velocity basis of a uniform mesh of a symmetric interval,
+  where the reversal of the velocity coefficients is the reflection `v ↦ -v`. Its fixed modes are
+  the L² projections of `{1, v²}` and `v`, its velocity bases are orthonormal in the mass matrix
+  `Mv` and even or odd bit for bit, and it keeps the density, the momentum and the kinetic-energy
+  coefficients `F Mv c` of the coefficients `F`, for `c` those of `1`, `v` and `v²`; it refuses
+  what the grid factorisation refuses, and a velocity basis that is not symmetric.
+  `TensorSplineDistribution(Y)` forms the coefficients. `lowrank_step!(Y,
+  LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
+  step of the grid with the L² inner products of the space and the factored fields of the spline
+  Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
+  factor of about 2 from `nx = nv = 256` to `512`, and no single allocation holds `nx nv / 2`
+  elements or more. Over 400 steps of `τ = 1e-3` from the state
+  `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
+  the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
+  in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
+  model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
+  explicit increment, so the step is stable only for small `τ` against the spectral radius of
+  the field, 523 at that state. A grid field beside a spline state and a spline field beside a
+  grid state have no method.
 - **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
   method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
   makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
@@ -245,7 +270,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
   the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
   methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  the low-rank parity splitting still takes the grid only.
+  `LowRankParitySplitting` steps one too, as its own entry says.
   The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
   mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
   `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
