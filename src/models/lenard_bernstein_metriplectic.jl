@@ -488,8 +488,8 @@ return code, the residual and the iteration count. An exception of the model, su
 one exception: for a `method` that reads a Jacobian, which every globalization of
 `GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) does, the residual at a trial
 point where the model throws a `DomainError` is `NaN`, so that the globalization shortens the
-step. A solve that ends `GeometricSolvers.NONFINITE` on such a `NaN` residual, its last
-evaluation, throws that `DomainError`. The field at the returned `v` is evaluated without this,
+step. A solve that ends `GeometricSolvers.NONFINITE` because its last residual evaluation threw
+a `DomainError` throws that error. The field at the returned `v` is evaluated without this,
 so a `v` outside the domain throws the `DomainError` of the model. The default `method` reads no
 Jacobian and keeps the `DomainError` of the first such trial.
 

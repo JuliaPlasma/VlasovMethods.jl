@@ -1303,7 +1303,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K182 · A Newton step of `MetriplecticLenardBernstein` with `Backtracking` crawls after a trial outside the velocity domain and ends `MAXITERS`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:18`
+- **location:** `GeometricSolvers` v0.1.1, `src/globalization/backtracking.jl:126`
 - **evidence:** The residual of the step is `NaN` at a trial point where the model throws a
   `DomainError`, for a `method` that reads a Jacobian. After a trial with a non-finite merit,
   `Backtracking` of GeometricSolvers 0.1.1 takes the next trial at

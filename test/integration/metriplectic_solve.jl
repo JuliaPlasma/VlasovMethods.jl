@@ -679,6 +679,29 @@ end
             @test domain_error[] === nothing
         end
 
+        # A trial of another length makes the broadcast of the midpoint throw a
+        # `DimensionMismatch`, which is no `DomainError`: the residual rethrows the error of `f!`.
+        @testset "the residual rethrows an exception other than a DomainError" begin
+            mlb, v0 = metriplectic_setup(Float64)
+            domain_error = VlasovMethods._mlb_domain_error(newton)
+            params = (dist = mlb.dist, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
+                domain_error = domain_error)
+            x = v0[1:(end - 1)]
+            model_error = try
+                VlasovMethods.f!(similar(x), x, v0, params, ΔT, mlb)
+            catch e
+                e
+            end
+            caught = try
+                VlasovMethods._mlb_residual!(similar(x), x, params)
+            catch e
+                e
+            end
+            @test model_error isa DimensionMismatch
+            @test caught isa DimensionMismatch && caught.msg == model_error.msg
+            @test domain_error[] === nothing
+        end
+
         # Each case is the domain `[-d, d]`, the collision frequency `ν` and the Hermite guess
         # `5 vm − 4 v0` of `ti = 4` from `vm = (1 − s) v0`. At each, the first trial of a
         # globalized Newton solve, the full Newton step from the guess, puts the midpoint of some
