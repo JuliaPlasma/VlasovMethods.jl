@@ -49,10 +49,10 @@ Each substep solves ``y_1 = y_0 + τ F((y_0 + y_1)/2)`` with `GeometricSolvers.N
 ``dF(y) w = B(w, Q h(y)) + B(y, Q h_\mathrm{lin}(w))`` of the bilinear field ``B`` and the
 projection ``Q`` of the affine gradient, with ``h_\mathrm{lin}(w) = G \rho(w) \otimes 1``, from the
 explicit Euler predictor ``y_0 + τ F(y_0)``, with
-`Options(T; f_abstol = tol * norm(y₀), f_reltol = 0, max_iterations)`, so a solve stops only at
-``\|R\|_2 \le \mathrm{tol} \, \|y_0\|_2`` and the step throws where it cannot reach it.
-`tol = nothing` is `32 * eps(T)` in the element type `T` of the state; a step throws an
-`ArgumentError` for a `tol` outside `[eps(T), 1)` or not finite in `T`.
+`Options(T; f_abstol = tol * norm(y₀), f_reltol = 0, rate_test = false, max_iterations)`, so a
+solve stops only at ``\|R\|_2 \le \mathrm{tol} \, \|y_0\|_2`` and the step throws where it
+cannot reach it. `tol = nothing` is `32 * eps(T)` in the element type `T` of the state; a step
+throws an `ArgumentError` for a `tol` outside `[eps(T), 1)` or not finite in `T`.
 
 Throws an `ArgumentError` for `max_iterations < 1`.
 """
@@ -317,9 +317,11 @@ function _midpoint_residual(F!, dF!, y₀, τ)
 end
 
 # One implicit-midpoint step y₁ = y₀ + τ F((y₀ + y₁)/2) of the substep `name`, with `F!(ẏ, y)`
-# and `dF!(ẏw, y, w)`, solved by Newton–GMRES from the explicit Euler predictor. The solve has no
-# relative stop, so it returns SUCCESS only at ‖R‖₂ ≤ tol ‖y₀‖₂, whatever the residual of the
-# predictor. A solve that does not return SUCCESS throws, before the state of the step is written.
+# and `dF!(ẏw, y, w)`, solved by Newton–GMRES from the explicit Euler predictor. Setting
+# `f_reltol = 0` and `rate_test = false` (keeping `x_reltol` at its default) disables the relative
+# and contraction-rate stops, so the solve returns SUCCESS only at ‖R‖₂ ≤ tol ‖y₀‖₂ and returns
+# STALLED below the round-off floor. A solve that does not return SUCCESS throws, before the state
+# of the step is written.
 function _midpoint_solve(F!, dF!, y₀::Matrix{T}, τ::T, tol::T, max_iterations,
         name) where {T}
     residual!, jvp! = _midpoint_residual(F!, dF!, y₀, τ)
@@ -329,7 +331,7 @@ function _midpoint_solve(F!, dF!, y₀::Matrix{T}, τ::T, tol::T, max_iterations
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     y₀norm = norm(y₀)
     options = GeometricSolvers.Options(
-        T; f_abstol = tol * y₀norm, f_reltol = 0, max_iterations)
+        T; f_abstol = tol * y₀norm, f_reltol = 0, rate_test = false, max_iterations)
     predictor = vec(y₀ .+ τ .* F!(similar(y₀), y₀))
     x, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), predictor, method, nothing; options)
