@@ -41,7 +41,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   the rank `M − 1` that the appendix needs (K9).** The minimum-norm solve of `v̇ = −ν K⁺ L J` is
   now the SVD of a `GeometricSolvers.LinearProblem` with `SVDFactorization()`, truncated at the
   numerical rank of `K`, the number of its singular values above `√max(M, 2N) eps σ₁`, in place of the
-  pivoted QR of `\`, and the vector field went on at any rank before. The error carries the rank as
+  pivoted QR of `\`, and the vector field went on at any rank before. The model's cache holds the
+  `GeometricSolvers.LinearSolver` of that SVD, built once and refactorised with `refactorize!!` on
+  each evaluation, so an evaluation allocates nothing, where the pivoted QR allocated 394 kB to
+  1.6 MB per evaluation (base `452545f`, `Float32` and `Float64`, `N = 256` and `576`, `M = 121`);
+  the solver keeps 0.65 MB to 2.6 MB in the cache there. The error carries the rank as
   its value and names the number of zero rows of `K`, the basis functions with no particle in their
   support. Where the rank is `M − 1`, the vector field agrees with the pivoted QR to
   `3.3 κ eps` relative, with `κ = σ₁ / σ_{M−1}` of `K` (7.4 to 8.6 on the test lattices); the
@@ -56,7 +60,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   where the pivoted QR took 319 at `N = 400`, and `scripts/landau_rank_cutoff.jl` compares the
   singular values with the new cutoff. In `test/models/landau.jl`, "a stacked K
   below the rank M − 1 throws" removes the 4 particles of a corner cell, rank `M − 2`, and checks
-  the error, and "Landau buffers" checks the SVD solve against the pivoted QR within `8 κ eps`.
+  the error, and "Landau buffers" checks the SVD solve against the pivoted QR within `8 κ eps` and
+  that an evaluation allocates nothing.
 - **A substep solve of `ImplicitMidpointSubsteps` stops only at `f_abstol` (K156).** Each solve
   passed `f_reltol = tol` beside `f_abstol = tol ‖y₀‖₂` with GeometricSolvers' default
   `rate_test = true`, so GeometricSolvers returned `SUCCESS` at

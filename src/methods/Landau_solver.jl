@@ -135,12 +135,11 @@ The residual ``\\|r_k\\|_∞`` of each iterate is sent as the `@debug` message
 # Allocations
 
 From the fourth step on, with the default `method`, a call reuses the model's preallocated
-solver workspace and allocates at most `iterations` times the bytes of one vector-field
-evaluation, plus 1 KiB. A vector-field evaluation allocates no more than its minimum-norm solve,
-`init` and `solve!` of the `GeometricSolvers.LinearProblem` of the stacked matrix `[K1 K2]` with
-`GeometricSolvers.SVDFactorization()`. The guess of the first three steps allocates at most the
-bytes of its 37 vector-field evaluations plus 200 kB, for the arrays of GeometricIntegrators'
-extrapolation and the problem it is given. `test/integration/landau_solver.jl` asserts both bounds.
+solver workspace and allocates at most 1 KiB. A vector-field evaluation allocates nothing: its
+minimum-norm solve refactorises the stacked matrix `[K1 K2]` with `GeometricSolvers.refactorize!!`
+into the buffers of the SVD `GeometricSolvers.LinearSolver` of the model's cache. The guess of the
+first three steps allocates at most 200 kB, for the arrays of GeometricIntegrators' extrapolation
+and the problem it is given. `test/integration/landau_solver.jl` asserts the three bounds.
 """
 function Picard_iterate_Landau_nls!(
         landau, Δt, ti, t, v_prev, v_prev_2, rhs_prev; abstol, max_iters::Integer = 100,
