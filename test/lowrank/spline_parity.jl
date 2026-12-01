@@ -282,8 +282,7 @@ end
     end
 end
 
-@testset "400-step shifted LowRankParitySplitting energy conservation, $T" for T in (
-    Float64, Float32)
+@testset "400-step shifted LowRankParitySplitting energy conservation, $T" for T in PRECISIONS
     xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
     vb = BSplineBasis(UniformMesh(29, T(-7.5) .. T(7.5)), 3, Free())
     space = SplineFactorSpace(xb, vb)
@@ -295,7 +294,7 @@ end
     Y = LowRankParityDistribution(dist, (6, 6))
     method = LowRankParitySplitting((6, 6))
 
-    A0 = copy(TensorSplineDistribution(Y).coefficients)
+    A0 = copy(coefficients(Y))
     H0 = VM._spline_energy(model, A0)
     @test H0 isa T && H0 < zero(T)
 
@@ -303,14 +302,12 @@ end
     kept = true
     for _ in 1:400
         lowrank_step!(Y, method, w, zero(T), T(0.025))
-        A = TensorSplineDistribution(Y).coefficients
-        H = VM._spline_energy(model, A)
+        H = VM._spline_energy(model, coefficients(Y))
         drift = max(drift, abs(H - H0) / abs(H0))
-        kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 &&
-                Y.plus.V == Y.plus.V[end:-1:1, :] && Y.minus.V == -Y.minus.V[end:-1:1, :]
+        kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 && parity_bits(Y)
     end
 
-    A1 = TensorSplineDistribution(Y).coefficients
+    A1 = coefficients(Y)
     # The drift is the difference of two evaluations of the energy, each within 8 eps(T), and here
     # the steps add no growth: 3.0 eps(Float32) = 3.5e-7 from step 200 to step 400 on Julia 1.13.4,
     # with and without --check-bounds=yes, and one evaluation rounds by 0.4 eps(Float32). The
@@ -321,10 +318,8 @@ end
     bound = T === Float64 ? 1e-12 : 16 * eps(Float32)
     @test kept
     @test drift ≤ bound
-    @test eltype(Y.f0) === T
-    @test eltype(Y.plus.X) === T && eltype(Y.plus.S) === T && eltype(Y.plus.V) === T
-    @test eltype(Y.minus.X) === T && eltype(Y.minus.S) === T && eltype(Y.minus.V) === T
-    @test norm(A1 .- A0) / norm(A0) > T(1e-2)
+    @test eltypes_are(Y, T)
+    @test rel(A1, A0) > T(1e-2)
 end
 
 @testset "the truncation keeps the moments of the fixed modes" begin
