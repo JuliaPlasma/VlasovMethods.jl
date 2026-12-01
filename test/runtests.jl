@@ -31,6 +31,7 @@ const TESTS = [
         "Grid 1D1V Vlasov–Poisson" => "gridbased/vlasov_poisson_1d1v.jl",
         "Parity Splitting" => "gridbased/parity.jl",
         "Low-Rank Parity Splitting" => "lowrank/parity.jl",
+        "Low-Rank Parity Splitting on Splines" => "lowrank/spline_parity.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
         "Spline Parity Splitting" => "splinebased/parity.jl",
         "Snapshots" => "particles/snapshots.jl",
