@@ -301,3 +301,85 @@ function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistributio
     model.distribution.values .= reshape(state(fp, fm), nx, nv)
     return model.distribution
 end
+
+# Round-off floor `4 * eps(T) * norm(A)`, scaling by a power of two when `A` is finite and
+# `norm(A)` overflows so that the floor stays finite.
+function _parity_roundoff_floor(::Type{T}, A) where {T}
+    n = norm(A)
+    isfinite(n) && return 4 * eps(T) * n
+    all(isfinite, A) || return n
+    s = ldexp(one(T), exponent(maximum(abs, A)))
+    return (4 * eps(T) * s) * norm(A ./ s)
+end
+
+# Residual check for a finite candidate iterate `y` and its finite successor `ynext` from `y₀`.
+# Returns `(r, ratio, converged)`. When `norm(ynext .- y)` overflows on finite iterates, reports
+# `converged = false` so the caller throws. When `norm(y .- y₀)` overflows while `r` is finite,
+# scales both by a power of two so `tol * Inf` never accepts an unconverged iterate.
+function _parity_midpoint_check(y, ynext, y₀, tol, abs_floor)
+    T = real(eltype(y₀))
+    r = norm(ynext .- y)
+    isfinite(r) || return r, T(Inf), false
+    increment = norm(y .- y₀)
+    if isfinite(increment)
+        return r, r / increment, r ≤ tol * increment + abs_floor
+    end
+    s = ldexp(one(T), exponent(max(maximum(abs, y), maximum(abs, y₀))))
+    inc_s = norm(y ./ s .- y₀ ./ s)
+    r_s = r / s
+    return r, r_s / inc_s, r_s ≤ tol * inc_s + abs_floor / s
+end
+
+# Shared implicit-midpoint fixed-point iteration `y = y₀ + τ R((y₀ + y)/2)` for full-order spline
+# `ParitySplitting` and `LowRankParitySplitting`. Iterates `y_{k+1} = y₀ + τ R((y₀ + y_k)/2)` from
+# `y₁ = y₀ + τ R(y₀)` up to `max_iterations` updates.
+#
+# Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately without throwing so
+# low-rank truncation reports `status = false` and callers observe the non-finite state. When all
+# iterates are finite and the residual norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), or
+# `max_iterations` updates do not meet `r ≤ tol * ‖y - y₀‖ + abs_floor`, an `ErrorException` is
+# thrown naming `subject`, `max_iterations`, and `‖r‖/‖y − origin_label‖`.
+#
+# Two iterations solve the step exactly where the derivative `J` of the map has `J² = 0` (a field
+# linear in the density alone, `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term
+# `[f⁻]` at `±V` of the density rate), so on the grid `y₂` is returned after three evaluations of
+# `R`. On the clamped spline basis the density rate depends on the potential through `f⁻(±V)`, so
+# the iteration takes more steps where `f⁻(±V)` is not small.
+function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
+        origin_label = "y₀")
+    T = real(eltype(y₀))
+    τ_T = oftype(zero(T), τ)
+    tol_T = oftype(zero(T), tol)
+    floor_T = oftype(zero(T), abs_floor)
+    if max_iterations == 0
+        step0 = τ_T .* R(y₀)
+        y1 = y₀ .+ step0
+        all(isfinite, y1) || return y1
+        r0 = norm(step0)
+        isfinite(r0) && r0 ≤ floor_T && return copy(y₀)
+        throw(ErrorException(
+            "$subject did not converge in 0 iterations: ‖r‖/‖y − $(origin_label)‖ = Inf"))
+    end
+    y1 = y₀ .+ τ_T .* R(y₀)
+    all(isfinite, y1) || return y1
+    y = y₀ .+ τ_T .* R(y₀ ./ 2 .+ y1 ./ 2)
+    all(isfinite, y) || return y
+    if max_iterations == 1
+        _, ratio, converged = _parity_midpoint_check(y1, y, y₀, tol_T, floor_T)
+        converged && return y1
+        throw(ErrorException(
+            "$subject did not converge in 1 iterations: ‖r‖/‖y − $(origin_label)‖ = $ratio"))
+    end
+    ratio = T(NaN)
+    for _ in 2:max_iterations
+        ynext = y₀ .+ τ_T .* R(y₀ ./ 2 .+ y ./ 2)
+        all(isfinite, ynext) || return ynext
+        r, ratio, converged = _parity_midpoint_check(y, ynext, y₀, tol_T, floor_T)
+        converged && return y
+        isfinite(r) || break
+        y = ynext
+    end
+    throw(ErrorException(
+        "$subject did not converge in $max_iterations iterations: " *
+        "‖r‖/‖y − $(origin_label)‖ = $ratio"))
+end

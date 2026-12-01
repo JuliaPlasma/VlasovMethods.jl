@@ -19,6 +19,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
+  coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
+  `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper
+  `_parity_midpoint`. Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately
+  without throwing so low-rank truncation reports a false step status and full-order callers
+  observe the non-finite state (closing K163). When all iterates are finite and the difference
+  norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), `_parity_midpoint` now throws an
+  `ErrorException` instead of returning a diverged finite iterate (closing K166); when
+  `norm(y .- y₀)` or `norm(y₀)` overflows on finite iterates, both the increment and round-off
+  floor are scaled by a power of two so `tol * Inf` never accepts an unconverged iterate.
+  The spline `lowrank_step!` docstring of `LowRankParitySplitting` now documents
+  `ShiftedKineticEnergy` (`(v² - V²)/2`) beside `UnshiftedKineticEnergy` (`v²/2`), and
+  `test/lowrank/spline_parity.jl` covers 40 shifted-gauge steps in `Float64` and `Float32`
+  (closing K165).
 - **Unified workspace guard across all low-rank step families and `LowRankIntegrator` (K137, K149,
   K151, K164).** Every `lowrank_step!` of `BUG`/`AugmentedBUG`/`MidpointBUG`, `ProjectorSplitting`
   (RK4 and `ImplicitMidpointSubsteps`, `:lie` and `:strang`), and `LowRankParitySplitting`, as

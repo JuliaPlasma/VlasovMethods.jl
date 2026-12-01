@@ -893,7 +893,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:490`
+- **location:** `src/lowrank/parity.jl:473`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -910,7 +910,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:300`
+- **location:** `src/lowrank/parity.jl:278`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -1058,7 +1058,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
-- **location:** `src/lowrank/parity.jl:242`
+- **location:** `src/lowrank/parity.jl:230`
 - **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
   the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
   Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
@@ -1145,42 +1145,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `7.37e-6`). Each run still marches to its final time and exits 0.
 - **kind:** defect
 - **found:** #171
-
-### K163 · The low-rank and the full-order spline parity splittings each have their own iterated implicit midpoint, with one tolerance and opposite policies for a non-finite residual.
-
-- **location:** `src/lowrank/parity.jl:251`
-- **evidence:** `_midpoint` (`src/lowrank/parity.jl:242-258`) and `_spline_parity_fplus_step`
-  (`src/splinebased/parity.jl:245-288`) both stop at the residual `4096 eps(T) ‖y − y₀‖ +
-  4 eps(T) ‖y₀‖`. On a non-finite residual, `_midpoint` returns the next iterate
-  (`isfinite(r) || return ynext`, `:251`), so the truncation reports the non-finite core through
-  the status of the step. `_spline_parity_fplus_step` breaks out of its loop (`:276-277`) and
-  throws its `ErrorException` (`:284`). The decided fix is one shared helper that returns on a
-  non-finite residual, as `_midpoint` does.
-- **kind:** defect
-- **found:** #174
-
-### K165 · No test runs the spline step of `LowRankParitySplitting` under the `ShiftedKineticEnergy` gauge, and its docstring writes the field with `1 ⊗ v²/2` only.
-
-- **location:** `src/lowrank/parity.jl:407`
-- **evidence:** the review of #174: `grep ShiftedKineticEnergy\|energy_gauge` over
-  `test/lowrank/spline_parity.jl`, `test/helpers/dense_spline_parity.jl`,
-  `src/lowrank/parity.jl` and `src/lowrank/spline_parity.jl` finds nothing. Its probe of 200
-  steps of `τ = 1e-3` on 16 × 29 cubic cells at rank (6, 6), Float64, gives the largest relative
-  drift of the gauge's own `_spline_energy`: 2.0e-14 on [−3, 3] and 2.9e-15 on [−7.5, 7.5]
-  unshifted, and 2.4e-15 and 4.9e-16 shifted. The step works under the shifted gauge; the test
-  and the sentence of the docstring are missing.
-- **kind:** missing test
-- **found:** #174
-
-### K166 · `_midpoint` returns a finite iterate that has not converged where two finite iterates differ by more than `floatmax(T)`.
-
-- **location:** `src/lowrank/parity.jl:250`
-- **evidence:** `r = norm(ynext .- y)` is `Inf` where `ynext` and `y` are finite and their
-  difference overflows, and `:251` then returns the finite `ynext`. The truncation sees a finite
-  core, so the status of the step is `true` for a substep that diverged. The review of #174 names
-  this case; no test or probe reproduces it.
-- **kind:** defect
-- **found:** #174
 
 ### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
 

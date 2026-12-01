@@ -224,37 +224,15 @@ function _closed_space(space::GridFactorSpace, X̂, field::LowRankFields1D1V)
     return _closed_space(space, X̂, field.G)
 end
 
-# The implicit midpoint step y = y₀ + τ R((y₀ + y)/2) by the fixed-point iterates
-# y_{k+1} = y₀ + τ R((y₀ + y_k)/2) from y₁ = y₀ + τ R(y₀). From k = 2 on, y_k is returned once its
-# residual r_k = ‖y_{k+1} - y_k‖, the Frobenius norm of the coefficient matrices, is at most
-# 4096 eps(T) ‖y_k - y₀‖ + 4 eps(T) ‖y₀‖: the first term is relative to the increment of the
-# substep, the second the round-off of the sum y₀ + τ R. A finite r_10 above it throws an
-# `ErrorException` that names the substep. A non-finite r_k returns y_{k+1}, also where y_k is
-# finite, so a non-finite core reaches the truncation, which reports it through the status of the
-# step.
-#
-# Two iterations solve the step exactly where the derivative J of the map has J² = 0, and then
-# the residual of y₂ is round-off and y₂ is returned after three evaluations of R. That takes
-# three conditions: a field linear in the density alone (electrostatic Vlasov–Poisson), f⁻ frozen
-# in the f⁺ substep, and a vanishing boundary term [f⁻] at ±V of the density rate (a periodic v,
-# f⁻(±V) = 0, or a v-sum that telescopes, as on the grid). On the clamped spline basis the density
-# rate depends on the potential through f⁻(±V), so the iteration takes more steps there.
+# Implicit midpoint substep `y = y₀ + τ R((y₀ + y)/2)` for `LowRankParitySplitting`, delegating
+# to `_parity_midpoint` with `tol = 4096 * eps(T)`, `max_iterations = 10`, and
+# `abs_floor = 4 * eps(T) * norm(y₀)` (scaled when `norm(y₀)` overflows on finite `y₀`).
 function _midpoint(R, y₀, τ, name)
     T = eltype(y₀)
-    roundoff = 4 * eps(T) * norm(y₀)
-    y = y₀ .+ τ .* R(y₀)
-    y = y₀ .+ τ .* R((y₀ .+ y) ./ 2)
-    r, increment = T(NaN), T(NaN)
-    for _ in 2:10
-        ynext = y₀ .+ τ .* R((y₀ .+ y) ./ 2)
-        r, increment = norm(ynext .- y), norm(y .- y₀)
-        isfinite(r) || return ynext
-        r ≤ 4096 * eps(T) * increment + roundoff && return y
-        y = ynext
-    end
-    throw(ErrorException(
-        "the $name-substep midpoint of LowRankParitySplitting did not converge in 10 " *
-        "iterations: ‖r‖/‖y − y₀‖ = $(r / increment)"))
+    return _parity_midpoint(R, y₀, τ;
+        tol = 4096 * eps(T), max_iterations = 10,
+        abs_floor = _parity_roundoff_floor(T, y₀),
+        subject = "the $name-substep midpoint of LowRankParitySplitting")
 end
 
 # the periodic shifts S_t V and (S_q k) ∘ (S_t V), q, t ∈ {-1, 0, 1}: the columns whose span holds
@@ -427,26 +405,29 @@ kind, element type, or grid or spline space) throws an `ArgumentError` before ch
 On a spline state the factors are coefficient vectors, and the step is the same with the
 ``L^2`` inner products of the space in place of the weights: ``M_v`` in place of ``h_v`` and
 ``M_x`` in place of ``h_x``. ``F_\phi(a) = M_x^{-1} [\bar T(\Phi_{ij}, \phi \otimes 1 +
-1 \otimes v^2/2, a)] M_v^{-1}`` is the field of the spline Galerkin model at the potential
-``\phi``, of [`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref), on the factors;
-the parity bases are those of the factorisation of a [`TensorSplineDistribution`](@ref); the
-velocity range of step 1 is ``M_v^{-1}`` times the v-integrals of the two terms of
-``\phi \otimes 1 + 1 \otimes v^2/2`` against the test functions ``\psi_j`` and the factor
-``V_g``, five families; and `G X̂` holds the potentials of the columns of `X̂` as densities.
+1 \otimes k_0, a)] M_v^{-1}`` is the field of the spline Galerkin model at the potential
+``\phi``, of [`VlasovPoisson`](@ref) on a [`TensorSplineDistribution`](@ref), on the factors,
+where ``k_0(v) = v^2/2`` under [`UnshiftedKineticEnergy`](@ref) or ``k_0(v) = (v^2 - V^2)/2``
+under [`ShiftedKineticEnergy`](@ref) on ``[-V, V]``; the parity bases are those of the
+factorisation of a [`TensorSplineDistribution`](@ref); the velocity range of step 1 is
+``M_v^{-1}`` times the v-integrals of the two terms of ``\phi \otimes 1 + 1 \otimes k_0``
+against the test functions ``\psi_j`` and the factor ``V_g``, five families; and `G X̂` holds
+the potentials of the columns of `X̂` as densities.
 
 Each substep of 2 is an implicit midpoint step ``y = y_0 + \tau R((y_0 + y)/2)``, solved by
 the fixed-point iterates ``y_{k+1} = y_0 + \tau R((y_0 + y_k)/2)`` from
 ``y_1 = y_0 + \tau R(y_0)``: from ``k = 2`` on, ``y_k`` is taken once its residual
 ``r_k = \|y_{k+1} - y_k\|_F`` is at most
-``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``, and
-``y_{k+1}`` is taken once ``r_k`` is not finite.
-On the grid the right-hand side depends on the state only through the density, whose rate does
-not depend on the potential, so two iterations solve the substep exactly and the step takes
-``y_2``. On the clamped spline basis the density rate depends on the potential through the
-values of ``f^-`` at ``\pm V``, and the iteration takes more steps where they are not small. A
-substep whose residual is finite and above the tolerance at ``k = 10`` throws an
-`ErrorException` whose message names the substep, `K`, `L` or `S`, and
-``r_{10} / \|y_{10} - y_0\|_F``; the throw leaves `Y` as it was. The truncation is
+``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``. Any iterate
+holding a non-finite entry is returned immediately without throwing so truncation reports it
+through the step status. On the grid the right-hand side depends on the state only through the
+density, whose rate does not depend on the potential, so two iterations solve the substep
+exactly and the step takes ``y_2``. On the clamped spline basis the density rate depends on the
+potential through the values of ``f^-`` at ``\pm V``, and the iteration takes more steps where
+they are not small. A substep whose finite iterates either fail to meet the tolerance by
+``k = 10`` or overflow ``r_k = \|y_{k+1} - y_k\|_F`` throws an `ErrorException` whose message
+names the substep, `K`, `L` or `S`, and ``r / \|y - y_0\|_F`` (`Inf` on difference overflow);
+the throw leaves `Y` as it was. The truncation is
 [`_truncate_keeping_moments`](@ref): it keeps the projection of
 ``f^+`` onto ``L^2_x \otimes \mathrm{span}\{1, v^2\}`` and of ``f^-`` onto
 ``L^2_x \otimes \mathrm{span}\{v\}``, so it keeps the density, the kinetic energy and the
@@ -470,10 +451,12 @@ keeps ``\rho`` and ``\kappa``. The closed space `Xa` makes both terms vanish wit
 the fixed mode 1 alone, a second, sufficient argument: the constant clears the second term, and
 that column keeps ``\rho`` in the span of `X̂` and the constant, so `G X̂` and the constant hold
 ``G \rho`` and clear the first. So the step keeps ``H`` to round-off on the grid, with no
-projection or correction, and it keeps the mass. On a spline state ``H`` is the energy of the
-spline model, which depends on ``f^+`` alone through ``\rho`` and ``\kappa`` too, and the step
-projects and corrects nothing either; but on the clamped basis ``\dot{\rho}`` depends on the
-state, so the argument above is the grid's. The step does not keep the mass of a spline state:
+projection or correction, and it keeps the mass. On a spline state the energy is that of the
+spline model in the workspace's gauge (``H`` under [`UnshiftedKineticEnergy`](@ref) or
+``\tilde{H} = H - (V^2/2) M`` under [`ShiftedKineticEnergy`](@ref)), which depends on ``f^+``
+alone through ``\rho`` and ``\kappa`` too, and the step projects and corrects nothing either;
+but on the clamped basis ``\dot{\rho}`` depends on the state, so the argument above is the
+grid's. The step does not keep the mass of a spline state:
 as in the spline model, the averaged bracket moves it by the boundary flux at ``\pm V`` where
 ``f`` does not vanish there, and the fixed mode ``v`` of ``f^-`` does not vanish at ``\pm V``.
 It evaluates the fields on the factors and does not

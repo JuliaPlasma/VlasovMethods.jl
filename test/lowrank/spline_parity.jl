@@ -273,6 +273,34 @@ end
     end
 end
 
+@testset "40 steps under ShiftedKineticEnergy keep H̃, parity and fixed modes" begin
+    nsteps = 40
+    for T in PRECISIONS
+        bound = T == Float64 ? 1e-12 : 8 * 3 * nsteps * eps(Float32)
+        P = fixture_A(T)
+        m_s = VlasovPoisson(TensorSplineDistribution(P.xb, P.vb, zeros(T, P.nx, P.nv)),
+            Potential(P.xb); energy_gauge = ShiftedKineticEnergy())
+        w_s = SplineLowRankFields1D1V(P.space; energy_gauge = ShiftedKineticEnergy())
+        Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
+        A₀ = copy(coefficients(Y))
+        method = LowRankParitySplitting((6, 6))
+        H̃₀ = VM._spline_energy(m_s, A₀)
+        @test H̃₀ < zero(T)
+        drift, kept, fixed = zero(T), true, zero(T)
+        for n in 1:nsteps
+            lowrank_step!(Y, method, w_s, 0, T(0.025))
+            drift = max(drift, abs(VM._spline_energy(m_s, coefficients(Y)) - H̃₀) / abs(H̃₀))
+            kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 && parity_bits(Y)
+            fixed = max(fixed, fixed_mode_error(Y, P))
+        end
+        @test kept
+        @test fixed ≤ 200 * eps(T)
+        @test drift ≤ bound
+        @test rel(coefficients(Y), A₀) > 1000 * eps(T)
+        @test eltypes_are(Y, T)
+    end
+end
+
 @testset "the truncation keeps the moments of the fixed modes" begin
     for T in PRECISIONS
         P = fixture_A(T)

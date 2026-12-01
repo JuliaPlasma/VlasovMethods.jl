@@ -601,6 +601,119 @@ end
     end
 end
 
+@testset "shared _parity_midpoint: non-finite iterates return without throwing, $T" for T in (
+    Float32, Float64)
+    y₀ = T[1 -2; 3 -4]
+    τ = T(0.5)
+    tol = 4096 * eps(T)
+    abs_floor = 4 * eps(T) * norm(y₀)
+    subject = "the K-substep midpoint of LowRankParitySplitting"
+
+    for bad in (T(NaN), T(Inf), -T(Inf))
+        # non-finite start y₀
+        y_bad = copy(y₀)
+        y_bad[1, 1] = bad
+        y = VlasovMethods._parity_midpoint(
+            z -> z, y_bad, τ; tol, max_iterations = 10, abs_floor, subject)
+        @test y isa Matrix{T} && !all(isfinite, y)
+        y_wrap = VlasovMethods._midpoint(z -> z, y_bad, τ, "K")
+        @test y_wrap isa Matrix{T} && !all(isfinite, y_wrap)
+
+        # non-finite iterate produced on evaluation 1, 2, or 3
+        for fail_at in (1, 2, 3)
+            n = Ref(0)
+            R = z -> (n[] += 1; n[] == fail_at ? fill(bad, size(z)) : ones(T, size(z)))
+            y_out = VlasovMethods._parity_midpoint(
+                R, y₀, τ; tol, max_iterations = 10, abs_floor, subject)
+            @test n[] == fail_at
+            @test y_out isa Matrix{T} && !all(isfinite, y_out)
+        end
+
+        # non-finite iterate when max_iterations == 0 or 1
+        y0_out = VlasovMethods._parity_midpoint(
+            z -> fill(bad, size(z)), y₀, τ; tol, max_iterations = 0, abs_floor, subject)
+        @test y0_out isa Matrix{T} && !all(isfinite, y0_out)
+        n1 = Ref(0)
+        y1_out = VlasovMethods._parity_midpoint(
+            z -> (n1[] += 1; n1[] == 2 ? fill(bad, size(z)) : ones(T, size(z))),
+            y₀, τ; tol, max_iterations = 1, abs_floor, subject)
+        @test n1[] == 2 && y1_out isa Matrix{T} && !all(isfinite, y1_out)
+    end
+end
+
+@testset "shared _parity_midpoint: finite difference overflow throws ErrorException, $T" for T in (
+    Float32, Float64)
+    τ = one(T)
+    tol = 4096 * eps(T)
+    subject = "the K-substep midpoint of LowRankParitySplitting"
+    y₀ = zeros(T, 4, 2)
+    bigval = floatmax(T) / 2
+
+    # alternating finite iterates ±floatmax(T) / 2: ynext is finite, norm(ynext .- y) == Inf
+    function alternating_R()
+        n = Ref(0)
+        return z -> begin
+            n[] += 1
+            return isodd(n[]) ? fill(bigval, size(z)) : fill(-bigval, size(z))
+        end
+    end
+
+    function assert_error(f, pattern)
+        e = try
+            f()
+            nothing
+        catch err
+            err
+        end
+        @test e isa ErrorException
+        @test e isa ErrorException && occursin(pattern, e.msg)
+    end
+
+    assert_error(() -> VlasovMethods._midpoint(alternating_R(), y₀, τ, "K"),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+    assert_error(
+        () -> VlasovMethods._parity_midpoint(
+            alternating_R(), y₀, τ; tol, max_iterations = 10, abs_floor = zero(T), subject),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+    assert_error(
+        () -> VlasovMethods._parity_midpoint(
+            alternating_R(), y₀, τ; tol, max_iterations = 1, abs_floor = zero(T), subject),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 1 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+    assert_error(
+        () -> VlasovMethods._parity_midpoint(
+            z -> fill(bigval, size(z)), y₀, τ; tol, max_iterations = 0,
+            abs_floor = zero(T), subject),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 0 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+
+    # norm(y .- y₀) == Inf (and norm(y₀) == Inf) with finite r: unconverged finite iterates must
+    # still throw rather than pass via tol * Inf or abs_floor == Inf, while an exact fixed point
+    # (r == 0) converges
+    y_hi = fill(T(0.4) * floatmax(T), 4, 2)
+    n_osc = Ref(0)
+    R_osc = z -> begin
+        n_osc[] += 1
+        step = -T(0.8) * floatmax(T)
+        δ = isodd(n_osc[]) ? T(0.01) * floatmax(T) : zero(T)
+        return fill(step + δ, size(z))
+    end
+    assert_error(() -> VlasovMethods._midpoint(R_osc, y_hi, τ, "K"),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
+
+    R_const = z -> fill(-T(0.8) * floatmax(T), size(z))
+    y_fp = VlasovMethods._midpoint(R_const, y_hi, τ, "K")
+    @test y_fp isa Matrix{T} && all(isfinite, y_fp)
+    @test y_fp == y_hi .+ R_const(y_hi)
+    # exact-equality boundary (r == 0 with tol == 0 and abs_floor == 0) on both the scaled and
+    # unscaled residual checks
+    y_fp_exact = VlasovMethods._parity_midpoint(
+        R_const, y_hi, τ; tol = zero(T), max_iterations = 10, abs_floor = zero(T), subject)
+    @test y_fp_exact isa Matrix{T} && y_fp_exact == y_hi .+ R_const(y_hi)
+    y_zero_exact = VlasovMethods._parity_midpoint(
+        z -> zeros(T, size(z)), y₀, τ; tol = zero(T), max_iterations = 10,
+        abs_floor = zero(T), subject)
+    @test y_zero_exact isa Matrix{T} && y_zero_exact == y₀
+end
+
 # one warm step, then the bytes of the next, through a function barrier
 function step_allocations(Y, method, field, τ)
     lowrank_step!(Y, method, field, 0, τ)
