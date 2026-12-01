@@ -352,10 +352,9 @@ of the spline Galerkin model in place of the bracket of the grid.
 
 Two properties of the grid do not carry over. The midpoint of each ``f^+`` substep takes more
 than two iterations where ``f^-`` is not small at ``\pm V``: on the clamped basis the density rate
-depends on the potential through the values of ``f^-`` there. And the mass
-is not kept: where ``f`` does not vanish at ``\pm V``, the averaged bracket of the spline model
-moves it by the boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at
-``\pm V``. The
+depends on the potential through the values of ``f^-`` there. And the mass is not kept: where
+``f`` does not vanish at ``\pm V``, the averaged bracket of the spline model moves it by the
+boundary flux there, and the fixed mode ``v`` of ``f^-`` does not vanish at ``\pm V``. The
 splitting adds the ``f^-`` increment explicitly, so a step is stable only while ``\tau`` times the
 spectral radius of the field stays below about 1.6. Linearised at the state
 ``(1 + 0.2 \cos(x/2)) M(v) (1 + 0.3 v)``, with ``M`` the Maxwellian, the radius is 523 on the

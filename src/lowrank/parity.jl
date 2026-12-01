@@ -462,8 +462,8 @@ the fixed modes, so the midpoint S-step loses
 ``\tau h_x ((G \rho)^\mathsf{T} (I - \Pi_x) \dot{\rho} + 1^\mathsf{T} (I - \Pi_x) \dot{\kappa})``,
 with ``\rho``, ``\dot{\rho}`` and ``\dot{\kappa}`` at its midpoint and ``\Pi_x`` the orthogonal
 projection onto the span of `Xa`. On the grid ``\dot{\rho}`` does not depend on the state, and
-the column of ``K(\tau)`` on the fixed mode 1 puts it in the span of `X̂`. The midpoint of the S-step has
-the density of the midpoint of the K-step, so it has its potential, and the column of
+the column of ``K(\tau)`` on the fixed mode 1 puts it in the span of `X̂`. The midpoint of the
+S-step has the density of the midpoint of the K-step, so it has its potential, and the column of
 ``K(\tau)`` on ``v^2`` puts ``\dot{\kappa}`` at that midpoint in the span of `X̂`, which in
 general does not hold it at the ends of the step. So both terms vanish, and the truncation
 keeps ``\rho`` and ``\kappa``. The closed space `Xa` makes both terms vanish with the column on
