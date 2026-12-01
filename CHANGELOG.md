@@ -91,6 +91,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Spline parity benchmark and structural probe scripts (`scripts/spline_parity_benchmark.jl`,
+  `scripts/spline_parity_probes.jl`).** `scripts/spline_parity_benchmark.jl` measures wall-clock
+  time per step, allocations per step, energy drift and L² drift for `GalerkinMidpoint`, full-order
+  spline `ParitySplitting`, `LowRankParitySplitting` (under both `UnshiftedKineticEnergy` and
+  `ShiftedKineticEnergy`), and `ProjectorSplitting(:strang)` (RK4 and `ImplicitMidpointSubsteps`)
+  on linear Landau, nonlinear Landau (`α = 0.5`) and two-stream fixtures over `[-10, 10]`, writing
+  `spline_parity_benchmark.toml` to `--results-dir`. `scripts/spline_parity_probes.jl` measures
+  the constant Galilean shift `u0 = P / M` on drifted two-stream and bump-on-tail distributions
+  and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
+  the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`
+  to `--results-dir`. `scripts/Project.toml` adds `SimpleSplines` to `[deps]`.
 - **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
   UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
   `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on
