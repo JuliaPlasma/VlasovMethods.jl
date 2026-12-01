@@ -403,7 +403,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   and `ImplicitMidpointSubsteps`) on linear Landau, nonlinear Landau (`α = 0.5`) and two-stream
   fixtures over `[-10, 10]`, writing `spline_parity_benchmark.toml` to `--results-dir`. The energy
   drift of an entry is relative to its own initial energy in its own gauge (`H` unshifted, `H̃`
-  shifted), so it does not compare across gauges. `scripts/spline_parity_probes.jl` measures
+  shifted), so it does not compare across gauges; each entry also records the absolute drift as
+  `energy_drift_abs`. `scripts/spline_parity_probes.jl` measures
   the constant Galilean shift `u0 = P / M` on drifted two-stream and bump-on-tail distributions
   and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
   the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`

@@ -170,6 +170,10 @@ end
             @test isfinite(e["seconds_per_step"]) && e["seconds_per_step"] > 0
             @test isfinite(e["bytes_per_step"]) && e["bytes_per_step"] ≥ 0
             @test isfinite(e["energy_drift"]) && e["energy_drift"] ≥ 0
+            @test isfinite(e["energy_drift_abs"]) && e["energy_drift_abs"] ≥ 0
+            @test isapprox(
+                e["energy_drift_abs"], e["energy_drift"] * abs(e["initial_energy"]);
+                rtol = 8 * eps(Float64))
             @test isfinite(e["l2_drift"]) && e["l2_drift"] ≥ 0
             @test isfinite(e["state_change"]) && e["state_change"] > 0
         end

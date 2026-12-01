@@ -1271,3 +1271,30 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-01, a limit of the decided form: `collisional_vectorfield!` throws where the
   numerical rank of `K` is below `M − 1`, and the scripts report the throw rather than hide it
+
+### K180 · The four `measure_*` functions of `scripts/spline_parity_benchmark.jl` hold four copies of one sample loop, which differ only in the stepper and in how the coefficient matrix is formed.
+
+- **location:** `scripts/spline_parity_benchmark.jl:124`
+- **evidence:** `measure_galerkin` (lines 124–165), `measure_parity` (168–213),
+  `measure_lowrank_parity` (216–260) and `measure_projector_splitting` (263–307) each repeat the
+  initial energy drift and L² drift after the warm-up (lines 137, 183, 230, 277), the
+  `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and the running maxima of
+  both drifts (lines 140, 186, 233, 280), and the record `Dict` of the same keys (ending at lines
+  165, 213, 260, 307). A change of a drift or a key has to be made four times, and a copy that is
+  missed records a different quantity under the same key with no error.
+- **kind:** defect
+- **found:** #179
+
+### K181 · `package_versions` and `write_record` exist in three copies in `scripts/`, and the record that they write does not identify the commit of VlasovMethods that made it.
+
+- **location:** `scripts/spline_parity_benchmark.jl:311`
+- **evidence:** `package_versions` is at `scripts/spline_parity_benchmark.jl:311`,
+  `scripts/spline_parity_probes.jl:227` and `scripts/geometric_integrators_scaling.jl:220`, with
+  the same body; `write_record` is at `scripts/spline_parity_benchmark.jl:383`,
+  `scripts/spline_parity_probes.jl:257` and `scripts/geometric_integrators_scaling.jl:130`, with
+  the same body. `scripts/options.jl`, which all three include, holds neither. The metadata of
+  each record is the Julia version, the threads, the load average and `pkgversion` of each
+  package; `grep -n "commit\|git"` over the three scripts finds nothing, so a record of an
+  unreleased branch carries the same `VlasovMethods` version as one of `main`.
+- **kind:** defect
+- **found:** #179
