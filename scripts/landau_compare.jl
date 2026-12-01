@@ -17,12 +17,12 @@
 # measured rate is printed with its sign.
 #
 # Every row states the rank condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which
-# the appendix needs for `K K⁺ = I` of the stacked matrix `K` of `M` rows and `dN` columns, and
-# whether every support of a basis function holds a particle, which the appendix needs as well. A
-# row where either fails is printed and drawn as it is measured. `collisional_vectorfield!` of
-# `Landau` throws a `DomainError` where the numerical rank of `K` is below `M − 1`; such a row of
-# the spline method prints `stops, rank r` in place of the rate, with no error and no time, and is
-# not drawn.
+# the appendix needs for `K K⁺ L J = L J` of the stacked matrix `K` of `M` rows and `dN` columns,
+# and whether every support of a basis function holds a particle, which the appendix needs as
+# well. A row where either fails is printed and drawn as it is measured. `collisional_vectorfield!`
+# of `Landau` throws a `DomainError` where the numerical rank of `K` is below `M − 1`; such a row
+# of the spline method prints `stops, rank r` in place of the rate, with no error and no time, and
+# is not drawn.
 #
 # The script writes `landau_compare.md`, the table with its conditions, into `--results-dir`, the
 # figures `landau_compare_pairwise.pdf` and `landau_compare_spline.pdf` there, the error of each
