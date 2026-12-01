@@ -644,14 +644,14 @@ end
         end
     end
 
-    # The residual of a method with globalization is `NaN` at a trial point where the model
-    # throws a `DomainError`; the methods without one keep the `DomainError`.
+    # The residual of a method that reads a Jacobian is `NaN` at a trial point where the model
+    # throws a `DomainError`; the methods that read none keep the `DomainError`.
     @testset "a trial outside the velocity domain" begin
         newton = GeometricSolvers.Newton()
         backtracking = GeometricSolvers.Newton(;
             globalization = GeometricSolvers.Backtracking())
 
-        @testset "only a method with globalization takes NaN trials" begin
+        @testset "only a method that reads a Jacobian takes NaN trials" begin
             for m in (VlasovMethods._MLB_DEFAULT_METHOD, GeometricSolvers.Picard(),
                 GeometricSolvers.Anderson(4), GeometricSolvers.Broyden(4))
                 @test VlasovMethods._mlb_domain_error(m) === nothing
@@ -662,6 +662,21 @@ end
                 globalization = GeometricSolvers.LevenbergMarquardt()))
                 @test VlasovMethods._mlb_domain_error(m) isa Base.RefValue
             end
+        end
+
+        # At `1.5 v0` the midpoint `1.25 v0` leaves the domain [-2, 2]; at `v0` it does not.
+        @testset "the residual keeps the DomainError of its last evaluation only" begin
+            mlb, v0 = metriplectic_setup(Float64)
+            domain_error = VlasovMethods._mlb_domain_error(newton)
+            params = (dist = mlb.dist, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
+                domain_error = domain_error)
+            y = similar(v0)
+            VlasovMethods._mlb_residual!(y, 1.5 .* v0, params)
+            @test all(isnan, y)
+            @test domain_error[] isa DomainError
+            VlasovMethods._mlb_residual!(y, v0, params)
+            @test y == .-step_residual(v0, v0, mlb, Float64)
+            @test domain_error[] === nothing
         end
 
         # Each case is the domain `[-d, d]`, the collision frequency `ν` and the Hermite guess

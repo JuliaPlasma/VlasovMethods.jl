@@ -12,13 +12,16 @@ const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(
 # `params.domain_error` is a `Ref`, a trial point at which the vector field throws a `DomainError`
 # (a particle outside the velocity domain, an invalid value of the projected distribution) gets a
 # `NaN` residual, which a line search or a trust region of `GeometricSolvers` rejects as a failed
-# step, and the `Ref` keeps that error. Where it is `nothing`, the `DomainError` propagates.
+# step. The `Ref` holds that error until an evaluation without one clears it, so it is not
+# `nothing` exactly when the last evaluation threw. Where it is `nothing`, the `DomainError`
+# propagates.
 function _mlb_residual!(y, x, params)
     if params.domain_error === nothing
         f!(y, x, params.vn, params, params.Δt, params.mlb)
     else
         try
             f!(y, x, params.vn, params, params.Δt, params.mlb)
+            params.domain_error[] = nothing
         catch e
             e isa DomainError || rethrow()
             params.domain_error[] = e
@@ -30,11 +33,11 @@ function _mlb_residual!(y, x, params)
     return y
 end
 
-# The `domain_error` of the residual's `params` for `method`: a `Ref` for a method with
-# globalization, `nothing` otherwise. Every globalization of `GeometricSolvers` (a line search,
-# the dogleg, Levenberg–Marquardt) reads a Jacobian or a Jacobian–vector product, so the test is
-# `_needs_jacobian`. A method that reads none, such as `Anderson` and the default `Fallback`, has no
-# globalization, and a `NaN` would spread through its history.
+# The `domain_error` of the residual's `params` for `method`: a `Ref` for a method that reads a
+# Jacobian (`_needs_jacobian`), `nothing` otherwise. Every globalization of `GeometricSolvers` (a
+# line search, the dogleg, Levenberg–Marquardt) reads a Jacobian or a Jacobian–vector product, so
+# each globalized method gets a `Ref`. A method that reads none, such as `Anderson` and the default
+# `Fallback`, has no globalization, and a `NaN` would spread through its history.
 function _mlb_domain_error(method)
     _needs_jacobian(method) ? Ref{Union{Nothing, DomainError}}(nothing) : nothing
 end
@@ -485,8 +488,8 @@ return code, the residual and the iteration count. An exception of the model, su
 one exception: for a `method` that reads a Jacobian, which every globalization of
 `GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) does, the residual at a trial
 point where the model throws a `DomainError` is `NaN`, so that the globalization shortens the
-step. A solve that then ends on a `NaN` residual (`GeometricSolvers.NONFINITE`) throws the last
-such `DomainError`. The accepted state is evaluated without this, so a state outside the domain
+step. A solve that ends `GeometricSolvers.NONFINITE` on such a `NaN` residual, its last
+evaluation, throws that `DomainError`. The accepted state is evaluated without this, so a state outside the domain
 throws the `DomainError` of the model. The default `method` reads no Jacobian and keeps the
 `DomainError` of the first such trial.
 
@@ -538,7 +541,7 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
         _run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
     end
 
-    # A solve that ends on a `NaN` residual where the model threw raises that `DomainError`.
+    # A `NONFINITE` solve whose last residual evaluation threw raises that `DomainError`.
     if domain_error !== nothing && status.code === GeometricSolvers.NONFINITE &&
        domain_error[] !== nothing
         throw(domain_error[])

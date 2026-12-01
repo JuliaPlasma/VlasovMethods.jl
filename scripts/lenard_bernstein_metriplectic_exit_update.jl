@@ -38,7 +38,8 @@ end
 # The step that keeps the accepted iterate: the guess and the solve of the package's step, then
 # `v = v_k` and the field at `v` in column 1 of the history.
 function step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
-    params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb)
+    params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb,
+        domain_error = nothing)
     if ti ≥ 4
         VM.extrapolate!(t - 2ΔT, vm, view(H, :, 2), t - ΔT, vn, view(H, :, 1), t, v,
             VM.HermiteExtrapolation())
