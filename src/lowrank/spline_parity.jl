@@ -189,8 +189,3 @@ function _parity_potential(field::SplineLowRankFields1D1V{T}, f0, K, V) where {T
     nx = size(K, 1)
     return _potential!(Vector{T}(undef, nx), hcat(ones(T, nx), K), hcat(f0, V), field)
 end
-
-function lowrank_step!(Y::LowRankParityDistribution{T, <:SplineFactorSpace},
-        method::LowRankParitySplitting, field::SplineLowRankFields1D1V{T}, t, τ) where {T}
-    return _parity_step!(Y, method, field, _finite_step(τ, T))
-end

@@ -8,7 +8,12 @@ method. The methods are [`BUG`](@ref), [`AugmentedBUG`](@ref) and [`MidpointBUG`
 that it takes. The step of [`LowRankParitySplitting`](@ref) advances a
 [`LowRankParityDistribution`](@ref) in place of a `LowRankDistribution`.
 
-`t` and `τ` are converted to the element type `T` of `Y` before their first use. A `τ` that is not
+`t` and `τ` are converted to the element type `T` of `Y` before their first use. For a built-in
+field workspace ([`VlasovMethods.LowRankFields1D1V`](@ref) or
+[`VlasovMethods.SplineLowRankFields1D1V`](@ref)), the step checks that `field` matches the state's
+factor space (workspace kind, element type, and grid or spline space) before checking `τ` and
+before any write, throwing an `ArgumentError` on mismatch; custom fields that join
+[`ProjectorSplitting`](@ref) through `_lowrank_*` pass untouched. A `τ` that is not
 finite in `T` throws an `ArgumentError` before any write, whose message prints `τ` as it was
 given: on a `Float32` state, the finite `τ = 1e300` reads `got τ = 1.0e300`. The step assigns new
 factors to `Y`, possibly of another rank, and sets `nfixed = 0`; the step of
@@ -25,6 +30,57 @@ function _finite_step(τ, ::Type{T}) where {T}
     isfinite(τT) || throw(ArgumentError(
         "the step τ is not finite in the element type $T of the state; got τ = $τ"))
     return τT
+end
+
+# Validate a built-in low-rank field workspace against the state's factor space before any
+# substep or write. Custom user fields that join `ProjectorSplitting` via `_lowrank_*` pass
+# untouched through the no-op fallback.
+_check_field_workspace(::AbstractFactorSpace, field, context = "lowrank_step!") = nothing
+
+function _check_field_workspace(space::AbstractFactorSpace{TS},
+        field::SplineLowRankFields1D1V{TF}, context = "lowrank_step!") where {TS, TF}
+    space isa SplineFactorSpace || throw(ArgumentError(
+        "$context takes a field of the state's factor space; got a " *
+        "SplineLowRankFields1D1V on a state of a $(nameof(typeof(space)))"))
+    TS === TF || throw(ArgumentError(
+        "$context takes a field of the element type $TS of the state; got $TF"))
+    if field.space !== space
+        field.space.xbasis == space.xbasis || throw(ArgumentError(
+            "$context takes a SplineLowRankFields1D1V built on the state's spline space; " *
+            "the field's x basis does not match the state's"))
+        field.space.vbasis == space.vbasis || throw(ArgumentError(
+            "$context takes a SplineLowRankFields1D1V built on the state's spline space; " *
+            "the field's v basis does not match the state's"))
+    end
+    return nothing
+end
+
+function _check_field_workspace(space::AbstractFactorSpace{TS},
+        field::LowRankFields1D1V{TF}, context = "lowrank_step!") where {TS, TF}
+    space isa GridFactorSpace || throw(ArgumentError(
+        "$context takes a field of the state's factor space; got a " *
+        "LowRankFields1D1V on a state of a $(nameof(typeof(space)))"))
+    TS === TF || throw(ArgumentError(
+        "$context takes a field of the element type $TS of the state; got $TF"))
+    nx, nv = size(space)
+    a = field.arakawa
+    (a.nx, a.nv) == (nx, nv) || throw(ArgumentError(
+        "$context takes a LowRankFields1D1V of grid size ($nx, $nv); " *
+        "got ($(a.nx), $(a.nv))"))
+    hx, hv = step(space.x), step(space.v)
+    (a.hx == hx && a.hv == hv) || throw(ArgumentError(
+        "$context takes a LowRankFields1D1V with grid spacings ($hx, $hv); " *
+        "got ($(a.hx), $(a.hv))"))
+    bounded = _bounded(field)
+    v = space.v
+    kinetic = field.kinetic
+    for j in 1:nv
+        expected = (bounded && (j == 1 || j == nv)) ? zero(TS) : TS(v[j]^2 / 2)
+        kinetic[j] == expected || throw(ArgumentError(
+            "$context takes a LowRankFields1D1V matching the velocity grid of the state; " *
+            "field.kinetic[$j] = $(kinetic[j]) differs from expected $expected"))
+    end
+    return nothing
 end
 
 # One step of the classical RK4 tableau, b = (1, 2, 2, 1)/6, of ẏ = rhs(y, s) over [t, t + τ],
@@ -47,9 +103,10 @@ stays within `rmax`; [`run!`](@ref) refuses a step that grows the rank beyond. T
 `method`, `field`, `tspan` and `tstep` hold them, the times promoted to one type. [`run!`](@ref)
 advances `Y`.
 
-Throws an `ArgumentError` for a step that is not finite and positive, for a span that is not
-finite or has `t₁ < t₀`, for a span of `typemax(Int)` steps or more, and for a span whose grid
-`t₀:tstep:t₁` does not increase strictly in the element type of `Y`, in which every step reads
+Throws an `ArgumentError` for a built-in workspace `field` that does not match `Y.space` (kind,
+element type, or grid/spline space), for a step that is not finite and positive, for a span that
+is not finite or has `t₁ < t₀`, for a span of `typemax(Int)` steps or more, and for a span whose
+grid `t₀:tstep:t₁` does not increase strictly in the element type of `Y`, in which every step reads
 its time: on a `Float32` state, the grid `16777216.0:1.0:16777218.0` repeats its first time.
 """
 struct LowRankIntegrator{YT <: LowRankDistribution, MT, FT, TT <: Real} <: VlasovMethod
@@ -61,6 +118,7 @@ struct LowRankIntegrator{YT <: LowRankDistribution, MT, FT, TT <: Real} <: Vlaso
 
     function LowRankIntegrator(Y::YT, method::MT, field::FT, tspan::Tuple{Real, Real},
             tstep::Real) where {YT <: LowRankDistribution, MT, FT}
+        _check_field_workspace(Y.space, field, "LowRankIntegrator")
         t₀, t₁, Δt = promote(tspan..., tstep)
         isfinite(Δt) && Δt > 0 || throw(ArgumentError(
             "LowRankIntegrator takes a finite and positive step; got $tstep"))

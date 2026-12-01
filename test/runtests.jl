@@ -14,6 +14,7 @@ const TESTS = [
         "Low-Rank Spline Space" => "lowrank/spline_space.jl",
         "Low-Rank BUG on Splines" => "lowrank/spline_bug.jl",
         "Implicit Midpoint on Splines" => "lowrank/spline_midpoint.jl",
+        "Low-Rank Workspace Guard" => "lowrank/workspace_guard.jl",
         "Particle Distribution" => "distributions/particle_distribution.jl",
         "Projections" => "projections/projections.jl",
         "Reduced Tensors" => "gridbased/reduced_tensors.jl",

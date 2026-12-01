@@ -106,8 +106,12 @@ forms no ``n_x \times n_v`` array, writes only `Y`, assigns new factors to it, a
 `Y.nfixed = 0`: the splitting does not keep fixed velocity modes in the leading columns of `V`.
 
 `τ` is a signed step; `τ = 0` leaves `X S Vᵀ` unchanged up to round-off, while the factors can
-change. A non-finite entry of `Y` propagates. The contract of every step, the conversion of `t`
-and `τ` and the refusal of a non-finite `τ`, is that of the generic [`lowrank_step!`](@ref).
+change. A non-finite entry of `Y` propagates. For a built-in workspace
+([`LowRankFields1D1V`](@ref) or [`SplineLowRankFields1D1V`](@ref)), the step checks that `field`
+matches `Y.space` in workspace kind, element type, and grid or spline space before checking `τ`
+and before any write, throwing an `ArgumentError` on mismatch. The contract of every step, the
+conversion of `t` and `τ` and the refusal of a non-finite `τ`, is that of the generic
+[`lowrank_step!`](@ref).
 
 A field of another kind joins the step through the methods `_lowrank_kfield!(K̇, K, V, field, t)`,
 `_lowrank_sfield!(Ṡ, X, S, V, field, t)` (with the plus sign, ``X^\mathsf{T} W_x F W_v V``) and
@@ -117,6 +121,7 @@ A field of another kind joins the step through the methods `_lowrank_kfield!(K̇
 """
 function lowrank_step!(
         Y::LowRankDistribution, method::ProjectorSplitting{:lie}, field, t, τ)
+    _check_field_workspace(Y.space, field, "ProjectorSplitting")
     T = eltype(Y)
     τ = _finite_step(τ, T)
     t = T(t)
@@ -131,6 +136,7 @@ end
 
 function lowrank_step!(
         Y::LowRankDistribution, method::ProjectorSplitting{:strang}, field, t, τ)
+    _check_field_workspace(Y.space, field, "ProjectorSplitting")
     T = eltype(Y)
     τ = _finite_step(τ, T)
     t = T(t)

@@ -432,7 +432,7 @@ end
             @test ranks(Y) == (6, 6)
         end
 
-        # a grid state and its field of the same size: no method for a mixed pair
+        # a grid state and its field of the same size: refused with ArgumentError before any write
         xd = (zero(T), T(4π))
         dist = GridDistribution(zeros(T, P.nx, P.nv), xd, (T(-7.5), T(7.5)))
         dist.values .= [(1 + T(0.2) * cos(x / 2)) * maxwellian(v)
@@ -440,11 +440,21 @@ end
         model = VlasovPoisson(dist, Potential(FFTWBasis(xd, P.nx)))
         Yg = LowRankParityDistribution(dist, (6, 6))
         grid_field = LowRankFields1D1V(Yg.plus.space, model.work)
-        @test thrown(() -> lowrank_step!(copy_state(Y₀), method, grid_field, 0, 1e-3)) isa
-              MethodError
-        @test thrown(() -> lowrank_step!(Yg, method, P.w, 0, 1e-3)) isa MethodError
-        @test !applicable(lowrank_step!, Y₀, method, grid_field, 0, 1e-3)
-        @test !applicable(lowrank_step!, Yg, method, P.w, 0, 1e-3)
+        Ys = copy_state(Y₀)
+        before_s = snapshot(Ys)
+        es = thrown(() -> lowrank_step!(Ys, method, grid_field, 0, 1e-3))
+        @test es isa ArgumentError
+        @test occursin(
+            r"^ArgumentError: LowRankParitySplitting takes a field of the state's factor space; got a LowRankFields1D1V on a state of a SplineFactorSpace$",
+            sprint(showerror, es))
+        @test snapshot(Ys) == before_s
+        before_g = snapshot(Yg)
+        eg = thrown(() -> lowrank_step!(Yg, method, P.w, 0, 1e-3))
+        @test eg isa ArgumentError
+        @test occursin(
+            r"^ArgumentError: LowRankParitySplitting takes a field of the state's factor space; got a SplineLowRankFields1D1V on a state of a GridFactorSpace$",
+            sprint(showerror, eg))
+        @test snapshot(Yg) == before_g
 
         for (Y, m) in ((copy_state(Y₀), LowRankParitySplitting((17, 4))),
             (copy_state(Y₀), LowRankParitySplitting((17, 4); minrank = (2, 1))),

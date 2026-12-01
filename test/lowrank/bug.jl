@@ -547,13 +547,13 @@ for T in (Float64, Float32)
         xd, vd = (Float16(0), Float16(4π)), (Float16(-10), Float16(10))
         half = GridFactorSpace(GridDistribution(zeros(Float16, nx, nv), xd, vd))
         Yhalf = LowRankDistribution(half, Float16.(fx.Y.X), Float16.(fx.Y.S), Float16.(fx.Y.V))
-        for (Y, method, tspan, tstep, name) in (
-            (copy_state(fx.Y), BUG(), (Int128(0), Int128(2)), Int128(1), "Int128"),
-            (copy_state(fx.Y), BUG(), (big"0.0", big"0.2"), big"0.1", "BigFloat"),
-            (Yhalf, DoublingMethod(Ref(0)), (0, 0.2), 0.1, "Float16"))
+        for (Y, method, field, tspan, tstep, name) in (
+            (copy_state(fx.Y), BUG(), fx.w, (Int128(0), Int128(2)), Int128(1), "Int128"),
+            (copy_state(fx.Y), BUG(), fx.w, (big"0.0", big"0.2"), big"0.1", "BigFloat"),
+            (Yhalf, DoublingMethod(Ref(0)), nothing, (0, 0.2), 0.1, "Float16"))
             before = factors(Y)
             err = try
-                run!(LowRankIntegrator(Y, method, fx.w, tspan, tstep), file)
+                run!(LowRankIntegrator(Y, method, field, tspan, tstep), file)
             catch e
                 e
             end

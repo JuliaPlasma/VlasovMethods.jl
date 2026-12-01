@@ -19,6 +19,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **Unified workspace guard across all low-rank step families and `LowRankIntegrator` (K137, K149,
+  K151, K164).** Every `lowrank_step!` of `BUG`/`AugmentedBUG`/`MidpointBUG`, `ProjectorSplitting`
+  (RK4 and `ImplicitMidpointSubsteps`, `:lie` and `:strang`), and `LowRankParitySplitting`, as
+  well as the `LowRankIntegrator` constructor, now checks a built-in workspace (`LowRankFields1D1V`
+  or `SplineLowRankFields1D1V`) against the state's factor space before checking `τ`, `iszero(τ)`,
+  or rank bounds and before any substep or write, throwing an `ArgumentError` on mismatch while
+  leaving the state unchanged. `SplineLowRankFields1D1V` is matched by factor-space kind, element
+  type, and basis value equality (`field.space === space || (field.space.xbasis == space.xbasis &&
+  field.space.vbasis == space.vbasis)`), so independently constructed equal spline spaces (such as
+  `LowRankParityDistribution(dist, ...)` paired with `SplineLowRankFields1D1V(SplineFactorSpace(dist))`)
+  pass while differing x/v domains, degrees, or warped meshes of the same size are refused.
+  `LowRankFields1D1V` keeps its existing struct fields `(:arakawa, :G, :kinetic, :closure)` and is
+  matched with zero heap allocations by factor-space kind, element type, grid size `(nx, nv)`,
+  grid spacings `(hx, hv)`, and elementwise equality of `field.kinetic` against `space.v` and
+  `field.closure`. Custom fields that join `ProjectorSplitting` RK4 through `_lowrank_*` pass
+  untouched.
 - **A substep solve of `ImplicitMidpointSubsteps` stops only at `f_abstol` (K156).** Each solve
   passed `f_reltol = tol` beside `f_abstol = tol ‖y₀‖₂` with GeometricSolvers' default
   `rate_test = true`, so GeometricSolvers returned `SUCCESS` at
@@ -40,6 +56,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
+  silent acceptance (K137, K149, K151, K164).** `lowrank_step!` for `BUG`/`AugmentedBUG`/
+  `MidpointBUG` and `LowRankParitySplitting` now accepts `Union{LowRankFields1D1V,
+  SplineLowRankFields1D1V}` of any element type and validates it through the shared workspace
+  guard; a wrong workspace kind, wrong element type, or wrong grid/spline space raises an
+  `ArgumentError` naming the mismatch before any substep or write (where `BUG`,
+  `LowRankParitySplitting`, and `ProjectorSplitting` previously raised `MethodError` for
+  cross-precision or cross-kind pairs, or silently accepted a workspace of another space of the
+  same size). `LowRankIntegrator` enforces the same guard at construction.
 - **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
   SimpleSolvers is removed.** The module loads GeometricSolvers with `import GeometricSolvers`
   for its nonlinear and linear solves: `ParitySplitting` calls it for its `f⁺` solve,
@@ -303,8 +328,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   200 steps by `8 · s · N · tol`, with `s` substeps per step. A step refuses a grid workspace on
   a spline state and a spline workspace on a grid state with an `ArgumentError` that starts
   "ImplicitMidpointSubsteps takes a field of the state's factor space", and a field of another
-  type with one that names both workspace types. The step does not check that the workspace
-  belongs to `Y.space` (K149).
+  type with one that names both workspace types.
 
 ### Scripts
 
