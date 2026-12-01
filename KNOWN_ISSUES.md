@@ -868,7 +868,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
 
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:372`
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:376`
 - **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
   `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
   With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
@@ -1119,27 +1119,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #166, its review
 
-### K156 · A Lie step of `ImplicitMidpointSubsteps` on a spline state with `S` scaled by `1e8` returns without an error in Float64, and moves the L² norm of the state by a factor of about 5e12.
-
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:330`
-- **evidence:** the state of the step tests of `test/lowrank/spline_midpoint.jl` at `r = 4` on
-  the space of 8 periodic cubic x-splines of [0, 4π) and 29 clamped cubic v-cells of [−10, 10],
-  `S` scaled by `1e8`, one step of
-  `ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = 1e-14))` with
-  `τ = 0.05` and the `SplineLowRankFields1D1V` of the space, on Julia 1.13.4: no exception, and
-  `|‖f₁‖² − ‖f₀‖²| / ‖f₀‖² = 4.96e12` in the mass norm. The grid workspace, with the same state
-  on 8 × 16 nodes of [0, 4π) × [−6, 6] at the scales `1e4`, `1e6`, `1e8` and `3e8`, either keeps
-  the norm (`4.7e-13` at `1e4`) or throws the solve's `MAXITERS` error. Every substep solve that does
-  not return `SUCCESS` throws, so each substep solve returns `SUCCESS` here, and each stops far
-  from `f_abstol = tol ‖y₀‖₂`: the K-, S- and L-solve return at `‖R‖₂/‖y₀‖₂ = 19.5`, `7605` and
-  `415`. They stop through `f_reltol = tol`, which `_midpoint_solve` also passes, a stop relative
-  to the residual of the Euler predictor, here `5.3e17`, `1.4e19` and `6.5e16` times `‖y₀‖₂`.
-  As `test/lowrank/spline_midpoint.jl` asserts, the step at the scale `3e8` throws the solve's
-  error, and the steps at `3e-8` keep `H` and the L² norm.
-- **kind:** found late
-- **found:** 2026-11-29, by the critic of the part that runs `ImplicitMidpointSubsteps` on a
-  spline state
-
 ### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
 - **location:** `src/lowrank/parity.jl:242`
@@ -1279,3 +1258,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   this case; no test or probe reproduces it.
 - **kind:** defect
 - **found:** #174
+
+### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
+
+- **location:** `src/lowrank/projector_splitting_midpoint.jl:334`
+- **evidence:** the grid state of `test/lowrank/projector_splitting_midpoint.jl` at `r = 4` on
+  8 × 16 nodes of [0, 4π) × [−6, 6], in Float64, `S` scaled by `c`, one Lie step of `τ = 0.05`.
+  With the stops of `_midpoint_solve` set to `f_abstol = f_reltol = 0, rate_test = false`, the
+  K-solve ends `STALLED` at `‖R‖₂/‖y₀‖₂` of `3.7e-17`, `2.0e-16`, `7.7e-16`, `1.8e-15` and
+  `3.2e-14` for `c = 1`, `1e2`, `3e2`, `1e3` and `1e4`, after 5, 6, 9, 11 and 32 Newton
+  iterations (Julia 1.13.4, aarch64 macOS). Each solve stops only at `‖R‖₂ ≤ tol ‖y₀‖₂`, so a
+  `tol` below the floor throws: at `c = 3e2` with `tol = 5e-16`, the step throws the K-substep's
+  `STALLED` at `7.65e-16` and keeps `Y`. At `c = 1e4` the floor lies above `tol = 1e-14`: the
+  step returned on macOS and threw the K-substep's `STALLED` at `3.2e-14` on the CI job
+  `Julia min - ubuntu-latest - default - core`. The remedy is a larger `tol`. A change of the
+  stop, such as a relative stop or an acceptance of `STALLED`, lets a solve return above
+  `tol ‖y₀‖₂`, the silent case of K156 that `f_reltol = 0, rate_test = false` removes.
+- **kind:** found late
+- **found:** 2026-11-30, CI run 46420134527 of the branch that fixes K156; a limit of its stop at
+  `f_abstol` alone

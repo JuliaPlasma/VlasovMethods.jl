@@ -426,6 +426,9 @@ caught(f) =
 # the message of an exception, and "" for no exception, so that a missing throw fails a test
 message(e) = e isa Exception && hasfield(typeof(e), :msg) ? e.msg : ""
 
+# the message of a step refused at its first substep, the K-substep, with any code but SUCCESS
+const K_REFUSED = r"^the K-substep solve of ImplicitMidpointSubsteps returned (?!SUCCESS)[A-Z_]+, with ‖R‖₂/‖y₀‖₂ = "
+
 @testset "a solve that does not converge" begin
     # one Newton iteration ends the first solve of Lie, the K-substep over τ, with MAXITERS; the
     # first K-substep of Strang, over τ/2, can converge in it, and a later substep ends
@@ -443,17 +446,61 @@ message(e) = e isa Exception && hasfield(typeof(e), :msg) ? e.msg : ""
         @test occursin(pattern, message(e))
         @test unchanged(Y, F)
     end
-    # a state far outside the step size of the solve: in Float32 the first solve ends NONFINITE
+    # a state far outside the step size of the solve: in Float32 the first solve, the K-substep,
+    # cannot reach tol ‖y₀‖₂ and throws
     P = cached_problem(Float32)
     Y = initial_state(P, 4)
     Y.S = Y.S .* 3.0f8
     F = factors(Y)
     e = caught(() -> lowrank_step!(Y, midpoint(Float32, :lie), P.w, 0.0, 0.05))
     @test e isa ErrorException
-    @test occursin(
-        r"^the [KSL]-substep solve of ImplicitMidpointSubsteps returned NONFINITE",
-        message(e))
+    @test occursin(K_REFUSED, message(e))
     @test unchanged(Y, F)
+end
+
+@testset "a scaled state" begin
+    # the solve stops only at ‖R‖₂ ≤ tol ‖y₀‖₂: a state scaled by 1e8 or 1e6 puts the K-substep
+    # out of its reach, and the step throws at K and keeps Y
+    for T in PRECISIONS, scale in (1e8, 1e6)
+
+        P = cached_problem(T)
+        Y = initial_state(P, 4)
+        Y.S = Y.S .* T(scale)
+        F = factors(Y)
+        e = caught(() -> lowrank_step!(Y, midpoint(T, :lie), P.w, 0.0, 0.05))
+        @test e isa ErrorException
+        @test occursin(K_REFUSED, message(e))
+        @test unchanged(Y, F)
+    end
+    # a state scaled by 3e2 is in reach, with the round-off floor of each solve 9× or more below
+    # tol: each of the three substeps stops at ‖R‖₂ ≤ tol ‖y₀‖₂, which moves L² and H each by up
+    # to 2 tol to first order; the bound 3 tol is not that sum, but the measured drift over the
+    # step is at most 0.13 tol in Float64 and Float32, far below it
+    for T in PRECISIONS
+        P = cached_problem(T)
+        Y = initial_state(P, 4)
+        Y.S = Y.S .* T(3e2)
+        tol = T(something(testtol(T), 32 * eps(T)))
+        f₀ = dense(Y)
+        lowrank_step!(Y, midpoint(T, :lie), P.w, 0.0, 0.05)
+        f₁ = dense(Y)
+        @test abs(l2(P, f₁) - l2(P, f₀)) / l2(P, f₀) ≤ 3 * tol
+        @test abs(energy(P, f₁) - energy(P, f₀)) / abs(energy(P, f₀)) ≤ 3 * tol
+        @test eltypes_are(Y, T)
+    end
+end
+
+@testset "the smallest tolerance" begin
+    # tol = eps(T), the smallest tol the step takes, solves 5 Lie steps of the unscaled state
+    for T in PRECISIONS
+        P = cached_problem(T)
+        Y = initial_state(P, 4)
+        m = ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps(; tol = eps(T)))
+        @test caught(() -> for s in 1:5
+            lowrank_step!(Y, m, P.w, (s - 1) * 0.05, 0.05)
+        end) === nothing
+        @test eltypes_are(Y, T)
+    end
 end
 
 @testset "a small state" begin
