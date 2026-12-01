@@ -1,16 +1,12 @@
-# Integration tests for `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`,
-# plus the 400-step shifted `LowRankParitySplitting` energy-conservation check in `Float64` and
-# `Float32`. Both scripts are included in fresh modules, which runs no benchmark or probe. No
-# assertion here bounds a wall-clock time.
+# Integration tests for `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`.
+# Both scripts are included in fresh modules, which runs no benchmark or probe. No assertion here
+# bounds a wall-clock time.
 
-using LinearAlgebra: BLAS, norm
-using PoissonSolvers: Potential
-using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, (..), nbasis,
-                     ncells
+using LinearAlgebra: BLAS
+using SimpleSplines: nbasis, ncells
 using TOML
 using Test
 using VlasovMethods
-using VlasovMethods: SplineLowRankFields1D1V, _spline_energy
 
 const REPOSITORY = joinpath(@__DIR__, "..", "..")
 const SCRIPTS = joinpath(REPOSITORY, "scripts")
@@ -205,44 +201,6 @@ end
             @test by_method[name]["initial_energy"] < 0
         end
     end
-end
-
-@testset "400-step shifted LowRankParitySplitting energy conservation, $T" for T in (
-    Float64, Float32)
-    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
-    vb = BSplineBasis(UniformMesh(29, T(-7.5) .. T(7.5)), 3, Free())
-    space = SplineFactorSpace(xb, vb)
-    f0(x, v) = (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) *
-               (one(T) + T(0.3) * v)
-    dist = TensorSplineDistribution(xb, vb, f0)
-    model = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
-    w = SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy())
-    Y = LowRankParityDistribution(dist, (6, 6))
-    method = LowRankParitySplitting((6, 6))
-
-    A0 = copy(TensorSplineDistribution(Y).coefficients)
-    H0 = _spline_energy(model, A0)
-    @test H0 isa T && H0 < zero(T)
-
-    drift = zero(T)
-    kept = true
-    for _ in 1:400
-        lowrank_step!(Y, method, w, zero(T), T(0.025))
-        A = TensorSplineDistribution(Y).coefficients
-        H = _spline_energy(model, A)
-        drift = max(drift, abs(H - H0) / abs(H0))
-        kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 &&
-                Y.plus.V == Y.plus.V[end:-1:1, :] && Y.minus.V == -Y.minus.V[end:-1:1, :]
-    end
-
-    A1 = TensorSplineDistribution(Y).coefficients
-    bound = T === Float64 ? 1e-12 : 8 * 3 * 400 * eps(Float32)
-    @test kept
-    @test drift ≤ bound
-    @test eltype(Y.f0) === T
-    @test eltype(Y.plus.X) === T && eltype(Y.plus.S) === T && eltype(Y.plus.V) === T
-    @test eltype(Y.minus.X) === T && eltype(Y.minus.S) === T && eltype(Y.minus.V) === T
-    @test norm(A1 .- A0) / norm(A0) > T(1e-2)
 end
 
 @testset "probe guards, drifting-beam Galilean shift and 1D de Rham" begin

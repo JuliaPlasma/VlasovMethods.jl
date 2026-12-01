@@ -231,9 +231,17 @@ end
     end
 end
 
+# The splitting conserves the energy up to round-off. The drift grows linearly with the step count
+# by about the same number of eps(T) in Float32 and Float64, at most 0.31 eps(Float32) and 0.45
+# eps(Float64) per step on Julia 1.13.4, with and without --check-bounds=yes, and an energy drift
+# of the truncation error would not scale with eps(T). The Float32 bound takes one eps(Float32) per step, 400 eps(Float32) = 4.8e-5, against at most
+# 122 eps(Float32) = 1.5e-5 measured in the two testsets below; scaling f0 by 1 + 2 eps(T) after
+# each step drifts by 720 to 910 eps in both precisions.
+const DRIFT_BOUND_32 = 400 * eps(Float32)
+
 @testset "400 steps keep the fixed modes, the parity and the energy" begin
     for T in PRECISIONS
-        bound = T == Float64 ? 1e-12 : 8 * 3 * 400 * eps(Float32)
+        bound = T == Float64 ? 1e-12 : DRIFT_BOUND_32
         A, A33 = fixture_A(T), fixture_A33(T)
         for (P, rank) in ((A, (6, 6)), (A, (4, 4)), (A, (2, 1)), (A33, (6, 6)))
             Y = LowRankParityDistribution(distribution(P, landau(P)), rank)
@@ -256,7 +264,7 @@ end
 
 @testset "400 steps on [−3, 3], where the midpoint iterates" begin
     for T in PRECISIONS
-        bound = T == Float64 ? 1e-12 : 8 * 3 * 400 * eps(Float32)
+        bound = T == Float64 ? 1e-12 : DRIFT_BOUND_32
         P = fixture_A3(T)
         Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
         method = LowRankParitySplitting((6, 6))
@@ -271,6 +279,51 @@ end
         @test drift ≤ bound
         @test eltypes_are(Y, T)
     end
+end
+
+@testset "400-step shifted LowRankParitySplitting energy conservation, $T" for T in (
+    Float64, Float32)
+    xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(29, T(-7.5) .. T(7.5)), 3, Free())
+    space = SplineFactorSpace(xb, vb)
+    f0(x, v) = (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) *
+               (one(T) + T(0.3) * v)
+    dist = TensorSplineDistribution(xb, vb, f0)
+    model = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+    w = SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy())
+    Y = LowRankParityDistribution(dist, (6, 6))
+    method = LowRankParitySplitting((6, 6))
+
+    A0 = copy(TensorSplineDistribution(Y).coefficients)
+    H0 = VM._spline_energy(model, A0)
+    @test H0 isa T && H0 < zero(T)
+
+    drift = zero(T)
+    kept = true
+    for _ in 1:400
+        lowrank_step!(Y, method, w, zero(T), T(0.025))
+        A = TensorSplineDistribution(Y).coefficients
+        H = VM._spline_energy(model, A)
+        drift = max(drift, abs(H - H0) / abs(H0))
+        kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 &&
+                Y.plus.V == Y.plus.V[end:-1:1, :] && Y.minus.V == -Y.minus.V[end:-1:1, :]
+    end
+
+    A1 = TensorSplineDistribution(Y).coefficients
+    # The drift is the difference of two evaluations of the energy, each within 8 eps(T), and here
+    # the steps add no growth: 3.0 eps(Float32) = 3.5e-7 from step 200 to step 400 on Julia 1.13.4,
+    # with and without --check-bounds=yes, and one evaluation rounds by 0.4 eps(Float32). The
+    # Float32 bound is 2 · 8 eps(Float32) = 1.9e-6. Scaling f0 by 1 + eps(T) after each step drifts
+    # by 397 eps, and the energy drift of the truncation error of ProjectorSplitting(:strang) with
+    # RK4 at rank 6 on this case, 6.0e-6 to 7.9e-6 in Float32 and 1.0e-5 in Float64, does not
+    # scale with eps(T) and exceeds this bound.
+    bound = T === Float64 ? 1e-12 : 16 * eps(Float32)
+    @test kept
+    @test drift ≤ bound
+    @test eltype(Y.f0) === T
+    @test eltype(Y.plus.X) === T && eltype(Y.plus.S) === T && eltype(Y.plus.V) === T
+    @test eltype(Y.minus.X) === T && eltype(Y.minus.S) === T && eltype(Y.minus.V) === T
+    @test norm(A1 .- A0) / norm(A0) > T(1e-2)
 end
 
 @testset "the truncation keeps the moments of the fixed modes" begin
