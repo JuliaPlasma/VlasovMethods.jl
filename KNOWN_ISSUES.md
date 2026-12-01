@@ -158,10 +158,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:497`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:500`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:497-501`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  from inside the solve (`:500-504`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
   the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
   decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
   never returns in silence.
@@ -170,7 +170,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:522`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:532`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -1186,7 +1186,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
   converge" (`:221`) and sends each residual as the `@debug` message "Landau Picard residual";
   `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
-  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:504`). The default
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:507`). The default
   method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
   these texts, and the functions keep "Picard" in their names.
 - **kind:** docs
@@ -1194,9 +1194,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
 
-- **location:** `scripts/lenard_bernstein_metriplectic.jl:237`
-- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:237`),
-  `VlasovMethods._mlb_no_jacobian!` (`:238`) and `VlasovMethods._run_solve!` (`:256`). It builds
+- **location:** `scripts/lenard_bernstein_metriplectic.jl:238`
+- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:238`),
+  `VlasovMethods._mlb_no_jacobian!` (`:239`) and `VlasovMethods._run_solve!` (`:257`). It builds
   its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
   each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
   With the shared budget, `fld(999, 2) = 499` iterations for each member,

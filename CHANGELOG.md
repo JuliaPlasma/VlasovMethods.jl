@@ -54,9 +54,10 @@ their own, except for what they removed and narrowed, which is listed in full be
     their own step. On a 1D two-Maxwellian sample (1000 particles, 41 knots, 50 steps of `1e-2`,
     one seed; `scripts/lenard_bernstein_metriplectic_exit_update.jl`) the update lowers the error
     of the final state against a run at `abstol = 1e-13` 2.0- to 3.6-fold at
-    `abstol = 1e-6`–`1e-8`, for both brackets. The relative energy drift falls for `JeyakumarBracket` at each tolerance (`2.8e-11` to
-    `7.1e-12` at `1e-6`); for `DoughertyBracket` it stays at the same order (`3.3e-11` without,
-    `5.2e-11` with, at `1e-6`). Momentum holds to `8e-16` with and without. The update costs one
+    `abstol = 1e-6`–`1e-8`, for both brackets. The relative energy drift falls for
+    `JeyakumarBracket` at each tolerance (`2.8e-11` to `7.1e-12` at `1e-6`); for
+    `DoughertyBracket` it stays at the same order (`3.3e-11` without, `5.2e-11` with, at
+    `1e-6`). Momentum holds to `8e-16` with and without. The update costs one
     vector-field evaluation per step, and a step with `ti ≥ 4` and the default method still
     allocates nothing. The rate check of `relax_frozen` gives the same fitted rates to six digits.
   - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
