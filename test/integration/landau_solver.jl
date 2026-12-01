@@ -157,7 +157,7 @@ function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0)
     rhs_prev = zeros(2, size(v0, 2), 2)
     vs = [copy(v0)]
     sols = map(1:nsteps) do n
-        sol = VM.Picard_iterate_Landau_nls!(landau, Δt, n, (n - 1) * Δt, vs[end],
+        sol = VM.Picard_iterate_Landau_nls!(landau, Δt, n, n * Δt, vs[end],
             vs[max(1, end - 1)], rhs_prev; abstol)
         push!(vs, copy(landau.dist.particles.v))
         sol

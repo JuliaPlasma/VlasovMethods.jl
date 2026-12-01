@@ -135,10 +135,10 @@ The residual ``\\|r_k\\|_∞`` of each iterate is sent as the `@debug` message
 
 From the fourth step on, with the default `method`, a call reuses the model's preallocated
 solver workspace and allocates at most `iterations` times the bytes of one vector-field
-evaluation, plus 1 KiB. A vector-field evaluation allocates no more than its two least-squares
-solves `K1 \\ LJ` and `K2 \\ LJ` where the number of particles is not the number of basis
-functions (Np ≠ M); for a square `K` (Np == M) it takes the pivoted QR, where `\\` takes LU, and
-that bound does not hold. The guess of the first three steps allocates at most the bytes of its
+evaluation, plus 1 KiB. A vector-field evaluation allocates no more than its minimum-norm solve
+`[K1 K2] \\ LJ` of the stacked matrix where its `2Np` columns are not the number of basis
+functions (2Np ≠ M); for a square stacked `K` (2Np == M) it takes the pivoted QR, where `\\`
+takes LU, and that bound does not hold. The guess of the first three steps allocates at most the bytes of its
 37 vector-field evaluations plus 200 kB, for the arrays of GeometricIntegrators' extrapolation
 and the problem it is given. `test/integration/landau_solver.jl` asserts both bounds.
 """

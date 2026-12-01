@@ -31,7 +31,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K9 · The rank hypothesis behind `K K⁺ = I` is no longer checked anywhere.
 
 - **location:** —
-- **evidence:** The step to `eq:particle_ode_final` needs `K` to have full row rank. The old code
+- **evidence:** The step to `eq:particle_ode_final` needs `K` to have the rank `M − 1`, as the
+  constants span the null space of `Kᵀ`. The old code
   detected the failure with two SVDs per vector-field evaluation, printed, and proceeded
   regardless; the check is gone from the hot path and has not been given a home in a diagnostic
   script. `collisional_vectorfield!` of `Landau` takes the minimum-norm solve of the stacked
@@ -43,7 +44,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `‖K K⁺ LJ − LJ‖ / ‖LJ‖` is `0.027`, `0.023` and `0.025` at the first evaluation. Over 100 steps
   of `1e-8`, each solved to `1e-10`, the runs drift the energy by `3.0e-8`, `6.1e-8` and `8.6e-9`
   and the momentum by up to `1.6e-9`, `3.4e-9` and `2.3e-9`, where the same runs of
-  `PairwiseLandau` keep both below `1e-15`.
+  `PairwiseLandau` keep both below `2e-15`.
 - **kind:** missing test
 - **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
   migration. None of these are regressions; each is either a numerical-methods decision or work
@@ -546,7 +547,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:148`
+- **location:** `src/models/landau.jl:147`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -1124,7 +1125,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
   state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
   default method, the element type and the length of the velocities
-  (`src/models/landau.jl:139`), serves only `Picard_iterate_Landau_nls!`. No allocation test
+  (`src/models/landau.jl:138`), serves only `Picard_iterate_Landau_nls!`. No allocation test
   covers the discrete gradient step, and its docstring states that a step allocates its solver
   state.
 - **kind:** defect
@@ -1180,4 +1181,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   -2.838576` (Julia 1.13.4, GeometricSolvers 0.1.0); the table holds `3.4e-16`, `7.3e-17`,
   `−2.786382` and `−2.786476`. The spline row of the same case starts at the same `−2.838474`.
 - **kind:** docs
+- **found:** 2026-12-01
+
+### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` of the stacked solve, which the pairwise model never reads.
+
+- **location:** `src/models/landau.jl:89`
+- **evidence:** `PairwiseLandau` takes its projection, its matrices and its kernel from the cache
+  of its `Landau` (`src/models/landau_pairwise.jl:96`, `:122`); `collisional_vectorfield!` of
+  `Landau` is the only reader of `Kc`. At `N = 3600`, `M = 324` in `Float64` the buffer holds
+  18.7 MB.
+- **kind:** defect
 - **found:** 2026-12-01

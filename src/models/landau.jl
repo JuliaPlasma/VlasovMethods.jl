@@ -118,7 +118,7 @@ matrices and its kernel from it.
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`. The model keeps one cache of work arrays per
 element type of the velocities, so an evaluation of the vector field allocates no more than its
-least-squares solves.
+minimum-norm solve.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
@@ -605,10 +605,10 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`: the pivoted QR
     # of the stacked matrix, factorised in place in the cache's `Kc`, whose solve takes LAPACK's
     # complete-orthogonal path for a rank-deficient matrix (xGELSY). The step from eq(147) to
-    # eq:particle_ode_final of the appendix uses K K⁺ = I, which needs the rank M − 1 that
-    # `dN ≥ M − 1` gives (the constants span the null space of Kᵀ); that rank is not checked
-    # here (K9 of `KNOWN_ISSUES.md`). The pivots and the reflectors of the factorisation, the
-    # workspace of the solve and its result allocate.
+    # eq:particle_ode_final of the appendix uses K K⁺ = I, which needs the rank M − 1 (the
+    # constants span the null space of Kᵀ), and for it `dN ≥ M − 1` and a particle in every
+    # support; that rank is not checked here (K9 of `KNOWN_ISSUES.md`). The pivots and the
+    # reflectors of the factorisation, the workspace of the solve and its result allocate.
     N = size(v, 2)
     copyto!(view(cache.Kc, :, 1:N), cache.K1)
     copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)
