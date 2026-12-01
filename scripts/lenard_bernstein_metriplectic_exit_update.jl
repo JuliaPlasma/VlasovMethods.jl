@@ -1,0 +1,110 @@
+# The exit fixed-point update of `Picard_iterate_over_particles!`: the step with the update (the
+# package's step) against the step that keeps the accepted iterate `v_k` of the solve, on a 1D
+# two-Maxwellian sample of 1000 particles with unequal weights, 41 knots on [−6, 6], 50 steps of
+# `1e-2`, for each bracket and `abstol` in `1e-6`, `1e-7`, `1e-8`.
+#
+#   julia --startup-file=no --project=scripts scripts/lenard_bernstein_metriplectic_exit_update.jl
+#
+# For each run it prints the largest relative energy drift `|E(t) − E(0)| / E(0)`, the largest
+# momentum drift `|P(t) − P(0)|`, and the error `‖v − v_ref‖_∞` of the final state against the
+# package's step at `abstol = 1e-13`. The step without the update repeats the guess and the solve
+# of `Picard_iterate_over_particles!` with its internal solver and options and keeps `v_k`. The
+# script exits non-zero where one step of the two differs by zero or by more than twice the
+# tolerance, so a removed update fails it.
+
+using VlasovMethods, LinearAlgebra, Printf, Random
+const VM = VlasovMethods
+
+const N = 1000
+const NKNOT = 41
+const L = 6.0
+const NSTEPS = 50
+const ΔT = 1e-2
+const TOLERANCES = (1e-6, 1e-7, 1e-8)
+const REFERENCE_TOLERANCE = 1e-13
+
+function setup(bracket)
+    rng = Xoshiro(7)
+    v0 = [isodd(i) ? -1.5 + 0.6randn(rng) : 1.0 + 0.9randn(rng) for i in 1:N]
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    pd = ParticleDistribution(1, 1, VM.ParticleList(zeros(3, N); variables = vars))
+    pd.particles.v[1, :] .= v0
+    pd.particles.w[1, :] .= (1 .+ 0.3 .* sin.(1:N)) ./ N
+    axis = BSplineBasis(UniformMesh(NKNOT - 1, -L .. L), 3, Free())
+    sd = SplineDistribution(1, 1, axis, VM.SplineQuadrature(axis), zeros(nbasis(axis)))
+    return MetriplecticLenardBernstein(pd, CollisionEntropy(sd); bracket), v0
+end
+
+# The step that keeps the accepted iterate: the guess and the solve of the package's step, then
+# `v = v_k` and the field at `v` in column 1 of the history.
+function step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
+    params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb)
+    if ti ≥ 4
+        VM.extrapolate!(t - 2ΔT, vm, view(H, :, 2), t - ΔT, vn, view(H, :, 1), t, v,
+            VM.HermiteExtrapolation())
+    else
+        VM._mlb_startup_guess!(v, vn, t, ΔT, params, mlb)
+    end
+    method = VM._MLB_DEFAULT_METHOD
+    options = VM._mlb_options(Float64, abstol, 0.0, VM._member_iterations(method, 1000))
+    xsol, status = VM._run_solve!(mlb.picard.solver, v, params, options)
+    status.code === VM.GeometricSolvers.SUCCESS || error("the solve did not converge")
+    xsol === v || copyto!(v, xsol)
+    H[:, 2] .= H[:, 1]
+    VM.collisional_vectorfield!(view(H, :, 1), v, params, mlb)
+    return v
+end
+
+function run(bracket, abstol; update::Bool)
+    mlb, v0 = setup(bracket)
+    w = vec(mlb.dist.particles.w)
+    vn, vm, H, v = copy(v0), copy(v0), zeros(N, 2), similar(v0)
+    E0, P0 = dot(w, v0 .^ 2) / 2, dot(w, v0)
+    dE, dP = 0.0, 0.0
+    for ti in 1:NSTEPS
+        t = (ti - 1) * ΔT
+        if update
+            Picard_iterate_over_particles!(v, vn, vm, H, ti, t, ΔT, abstol, 0.0, mlb)
+        else
+            step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
+        end
+        dE = max(dE, abs(dot(w, v .^ 2) / 2 - E0) / E0)
+        dP = max(dP, abs(dot(w, v) - P0))
+        vm .= vn
+        vn .= v
+    end
+    return (; v = vn, dE, dP)
+end
+
+# The control: one step from the same state with both steps at `abstol = 1e-6`. The update moves
+# `v_k` by `−r(v_k)` plus a term of order `Δt` times that, so the two differ by more than zero (a
+# removed update gives zero) and by at most twice the tolerance of the residual's norm.
+function control(bracket)
+    abstol = 1e-6
+    mlb, v0 = setup(bracket)
+    va = Picard_iterate_over_particles!(
+        similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol,
+        0.0, mlb)
+    mlb, v0 = setup(bracket)
+    vb = step_without_update!(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, abstol, mlb)
+    gap = maximum(abs, va .- vb)
+    0 < gap ≤ 2abstol ||
+        error("$(nameof(typeof(bracket))): the step with the update differs " *
+              "from the accepted iterate by $gap, expected in (0, $(2abstol)]")
+    return gap
+end
+
+for bracket in (DoughertyBracket(), JeyakumarBracket())
+    name = nameof(typeof(bracket))
+    gap = control(bracket)
+    @printf("%s: one step, max |v − v_k| = %.2e\n", name, gap)
+    ref = run(bracket, REFERENCE_TOLERANCE; update = true).v
+    @printf("  %-7s  %-21s  %-21s  %-21s\n", "abstol", "energy drift with/without",
+        "momentum drift", "final error")
+    for abstol in TOLERANCES
+        a = run(bracket, abstol; update = true)
+        b = run(bracket, abstol; update = false)
+        @printf("  %.0e    %.1e / %.1e      %.1e / %.1e      %.1e / %.1e\n", abstol,
+            a.dE, b.dE, a.dP, b.dP, maximum(abs, a.v .- ref), maximum(abs, b.v .- ref))
+    end
+end

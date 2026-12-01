@@ -199,6 +199,26 @@ end
         @test dv_history[:, 2] == previous
     end
 
+    # The exit fixed-point update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`. With
+    # `vn_minus_one = vn` and a zero history, the `ti ≥ 4` Hermite guess is `vn`, and `abstol = 1`
+    # accepts it, so `v_k = vn` and the step returns `vn + Δt v̇(vn)`; without the update it
+    # returns `vn`, about 0.05 away.
+    @testset "the step takes the fixed-point update at the accepted iterate" begin
+        @testset "$(nameof(typeof(bracket)))" for bracket in (
+            DoughertyBracket(), JeyakumarBracket())
+            mlb, v0 = metriplectic_setup(Float64)
+            mlb = MetriplecticLenardBernstein(mlb.dist, mlb.entropy; bracket)
+            v = similar(v0)
+            Picard_iterate_over_particles!(
+                v, v0, v0, zeros(N, 2), 4, 0.0, ΔT, 1.0, 1.0e-50, mlb)
+            f = similar(v0)
+            VlasovMethods.collisional_vectorfield!(
+                f, v0, (dist = mlb.dist, ent = mlb.entropy), mlb)
+            @test maximum(abs, v .- v0) > 1.0e-2
+            @test isapprox(v, v0 .+ ΔT .* f; rtol = 8 * eps(Float64))
+        end
+    end
+
     # The `ti ≥ 4` Hermite guess reads `vn_minus_one`, but the step's residual depends on `vn`
     # alone: a perturbed `vn_minus_one` changes the starting guess and not the fixed point.
     @testset "the ti ≥ 4 solve uses vn, not vn_minus_one, in the residual" begin
