@@ -14,9 +14,7 @@
 # `gap = T₁₁ − T₂₂`, as `gap_rate` of `landau_cases.jl` does, its relative error against the closed
 # form `−8` that `closed_gap_rate` reads from `rate_checks` of `scripts/reference_forms.jl`, and the
 # smallest wall-clock time of `--repeats` evaluations after one evaluation that compiles. Each
-# measured rate is printed with its sign: the spline method's vector field has the opposite sign of
-# the appendix's (K96 of `KNOWN_ISSUES.md`), so its rate lies near `+8` where `N ≥ 400` and
-# `M ≥ 289`, and elsewhere differs from `−8` by an amount that the table states.
+# measured rate is printed with its sign.
 #
 # Every row states the rank condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which
 # the appendix needs for `K K⁺ = I` of the stacked matrix `K` of `M` rows and `dN` columns, and
@@ -122,9 +120,8 @@ function write_table(name, rows, quick, options)
         println(
             io, "The rank condition of the appendix method is `dN ≥ M − 1`, `d = 2`, for ",
             "the stacked matrix `K` of `M` rows and `dN` columns; the appendix also needs a ",
-            "particle in every support of a basis function. `Landau` solves each velocity ",
-            "component alone (K96 of `KNOWN_ISSUES.md`). A row where either condition fails is ",
-            "printed as it is measured.")
+            "particle in every support of a basis function. A row where either condition ",
+            "fails is printed as it is measured.")
         println(io)
         println(io, TABLE_HEADER)
         println(io, "|:--|--:|--:|--:|:--|:--|--:|--:|--:|--:|")

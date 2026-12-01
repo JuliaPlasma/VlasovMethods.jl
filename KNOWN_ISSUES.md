@@ -34,25 +34,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** The step to `eq:particle_ode_final` needs `K` to have full row rank. The old code
   detected the failure with two SVDs per vector-field evaluation, printed, and proceeded
   regardless; the check is gone from the hot path and has not been given a home in a diagnostic
-  script.
-- **kind:** missing test
-- **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
-  migration. None of these are regressions; each is either a numerical-methods decision or work
-  the migration deliberately did not take on.
-
-### K10 · No test covers a structure-preservation claim for Landau over a run.
-
-- **location:** `scripts/verify_conservation.jl`
-- **evidence:** `git grep -in 'landau' scripts/verify_conservation.jl` returns nothing, so the
-  script exercises the conservative Lenard-Bernstein operator only. The `Landau` testsets under
-  `test/` assert assembly, allocations, refusals, type parameters, a reference value and the Picard
-  step. Two of them test a structure property: "𝕃 is positive semi-definite on a sign-changing
-  projection" of `test/distributions/spline_distribution.jl` checks that `𝕃` is symmetric,
-  positive semi-definite and annihilates the constants, and "the step converges and conserves" of
-  `test/integration/landau_solver.jl` checks the momentum and the energy of one step on a
-  lattice. No test checks an invariant or the entropy over a run. This entry is about the appendix
-  model `Landau`: for the main-text model `PairwiseLandau`, "S_h decreases over 20 steps" of
-  `test/methods/discrete_gradient.jl` checks the entropy, the momentum and the energy over a run.
+  script. `collisional_vectorfield!` of `Landau` takes the minimum-norm solve of the stacked
+  `[K₁ K₂]` and proceeds at any rank. The three spline runs of `scripts/landau_cases.jl`
+  (`--method spline --case <case>`, 1000 particles, 8 quadratic cells per axis on a domain of 1.5
+  times the largest velocity component, `M = 100`) start with 53 (`double-maxwellian`), 55
+  (`bimaxwellian`) and 44 (`bkw`) basis functions whose support holds no particle, at the rank 45,
+  44 and 55 of the stacked `K`, where the appendix needs `M − 1 = 99`;
+  `‖K K⁺ LJ − LJ‖ / ‖LJ‖` is `0.027`, `0.023` and `0.025` at the first evaluation. Over 100 steps
+  of `1e-8`, each solved to `1e-10`, the runs drift the energy by `3.0e-8`, `6.1e-8` and `8.6e-9`
+  and the momentum by up to `1.6e-9`, `3.4e-9` and `2.3e-9`, where the same runs of
+  `PairwiseLandau` keep both below `1e-15`.
 - **kind:** missing test
 - **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
   migration. None of these are regressions; each is either a numerical-methods decision or work
@@ -493,35 +484,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
   M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
   `GeometricIntegrators` until its `GeometricSolvers` extension lands.
-- **kind:** defect
-- **found:** 2026-11-07
-
-### K96 · `collisional_vectorfield!` of `Landau` returns `v̇_c = ν (K_c \ LJ)`, a pivoted-QR solve for each velocity component `c` alone, with the opposite sign of the appendix's `v̇ = −K⁺LJ` for the stacked matrix `K`, and at `γ = −3` its runs drift the energy by `1.7e-8` to `2.1e-7`, where the runs of `PairwiseLandau` keep it below `2e-15`.
-
-- **location:** `src/models/landau.jl:620-624`
-- **evidence:** `eq:particle_ode_final` and `eq:particle_ode_midpoint` of the manuscript's
-  appendix give `v̇ = −K⁺ L J`; the code solves `v̇[c, :] = K_c \ LJ` for each component `c` with
-  `qr!(…, ColumnNorm())` and scales by `ν`, with no minus sign. On the weighted lattice of
-  `N = 60²` particles on `[−3.4, 3.4]²` with `16 × 16` quadratic cells on `[−3.5, 3.5]²`
-  (`M = 324`), at `γ = 0`, `julia --project=scripts scripts/landau_compare.jl` measures the
-  instantaneous `(d gap/dt) / gap` of `gap = T₁₁ − T₂₂` at `+8.0055` for `Landau` and at `−8.0095`
-  for `PairwiseLandau`, against the closed form `−8` of `scripts/reference_forms.jl`: under
-  `Landau` the anisotropy grows at the rate at which it should decay. On the same particles, after
-  one evaluation, `rank(K₁) = 302` and `rank(K₂) = 306` of `M = 324`, while the stacked `[K₁ K₂]`
-  has the rank `323 = M − 1` that `dN ≥ M − 1` gives; each `K_c K_c⁺` projects onto the range of
-  `K_c` alone, so `‖K₁ v̇₁ + K₂ v̇₂ − LJ‖ / ‖LJ‖ = 0.73` where `K K⁺ = I` of the appendix would make
-  it zero. The pivoted-QR solve of the rank-deficient `K_c` is not `pinv(K_c) LJ`, as the comment
-  at `:606-608` says it is: `‖K₁ \ LJ − pinv(K₁) LJ‖ / ‖K₁ \ LJ‖ = 0.588`, and `0.431` against
-  `‖pinv(K₁) LJ‖`; for `K₂` the two are `3.03` and `0.889`. The sign is the code's either way: each
-  `K_c \ LJ` lies nearer `+pinv(K_c) LJ` than `−pinv(K_c) LJ`. `scripts/landau_cases.jl` therefore
-  refuses `--rate-check` with `--method spline`.
-
-  The energy `Σ w |v|² / 2` drifts under `Landau` at `γ = −3`: the runs
-  `julia --project=scripts scripts/landau_cases.jl --method spline --case <case>`, 1000 particles,
-  100 steps of `1e-8` on 8 cells per axis, each solved to the absolute residual `1e-10`, end at
-  the relative energy drift `2.1e-7` for `bimaxwellian`, `5.1e-8` for `double-maxwellian` and
-  `1.7e-8` for `bkw`, where the same runs with `--method pairwise` end at `1.5e-15`, `1.1e-16`
-  and `3.4e-16`.
 - **kind:** defect
 - **found:** 2026-11-07
 
@@ -1209,3 +1171,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `7.37e-6`). Each run still marches to its final time and exits 0.
 - **kind:** defect
 - **found:** #171
+
+### K167 · The pairwise row of the BKW case in the run table of the Landau section of the scripts page starts `S_h` at `−2.786382`, where the run starts at `−2.838474`.
+
+- **location:** `docs/src/scripts/collisions.md:333`
+- **evidence:** `julia --project=scripts scripts/landau_cases.jl --method pairwise --case bkw`
+  prints `relative energy drift 2.093e-16, largest momentum drift 8.327e-17, S_h from -2.838474 to
+  -2.838576` (Julia 1.13.4, GeometricSolvers 0.1.0); the table holds `3.4e-16`, `7.3e-17`,
+  `−2.786382` and `−2.786476`. The spline row of the same case starts at the same `−2.838474`.
+- **kind:** docs
+- **found:** 2026-12-01

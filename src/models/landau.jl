@@ -17,7 +17,7 @@ const _LANDAU_CHUNK = 256
 # - `rhs`: the load array of the particle projection;
 # - `vals`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
-# - `Kc`: the copy of `K1` or `K2` that the least-squares solve factorises in place;
+# - `Kc`: the stacked `[K1 K2]`, `M × 2N`, that the minimum-norm solve factorises in place;
 # - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
 # - `last_x`: the flattened iterate of the most recent residual evaluation of
 #   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`.
@@ -86,7 +86,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
             X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
-            mass_workspace(mass_operator(sdist), T), zeros(T, (M, N)), zero(v),
+            mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), zero(v),
             Vector{T}(undef, length(v)))
     end
 end
@@ -105,13 +105,12 @@ The Landau collision operator of the MP-L manuscript on the particles of `dist`,
 [`CollisionEntropy`](@ref) of a `SplineDistribution` of two velocity dimensions, the exponent `γ`
 of the [`kernel`](@ref) and the collision frequency `ν`.
 
-This is the method of the manuscript's appendix. For each velocity component ``c``, its vector
-field ``\dot{v}_c`` is `ν` times the pivoted-QR least-squares solution of
-``\mathbb{K}_c \dot{v}_c = \mathbb{L} \, \mathbb{L}_k``, with ``\mathbb{K}_c`` of
-[`compute_K!`](@ref), ``\mathbb{L}`` of [`compute_L!`](@ref) and ``\mathbb{L}_k`` of
-[`compute_J!`](@ref). The appendix states ``\dot{v} = -\mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k``
-for the stacked matrix ``\mathbb{K}``; K96 of `KNOWN_ISSUES.md` records the difference in the
-sign and in the solve of each component alone.
+This is the method of the manuscript's appendix. Its vector field is
+``\dot{v} = -\nu \, \mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k``, the minimum-norm solution of
+``\mathbb{K}_1 \dot{v}_1 + \mathbb{K}_2 \dot{v}_2 = -\nu \, \mathbb{L} \, \mathbb{L}_k`` for the
+stacked matrix ``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of `M` rows and `2N` columns, with
+``\mathbb{K}_c`` of [`compute_K!`](@ref), ``\mathbb{L}`` of [`compute_L!`](@ref) and
+``\mathbb{L}_k`` of [`compute_J!`](@ref).
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
 [`PairwiseLandau`](@ref) holds a `Landau` of the same arguments and takes its projection, its
 matrices and its kernel from it.
@@ -603,25 +602,22 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # solve for vector field
     mul!(cache.LJ, cache.L, cache.J)
 
-    # `\` on a rank-deficient least-squares problem is the minimum-norm solution — Julia
-    # routes it through `qr(A, ColumnNorm())` and LAPACK's complete-orthogonal path, which is
-    # xGELSY — so this is `pinv(K) * LJ` without forming the pseudo-inverse.
-    #
-    # The step from eq(147) to eq:particle_ode_final in the appendix uses K K⁺ = I, which needs
-    # K to have full row rank. That hypothesis is not checked here: a rank check costs two SVDs
-    # of an M×N matrix per vector-field evaluation, and there is nothing this function could do
-    # with the answer other than proceed anyway. It belongs in a diagnostic script.
-    #
-    # `K \ LJ` factorises a copy of `K`; here that copy is the cache's `Kc`, factorised in
-    # place by `qr!`. For Np ≠ M this is the factorisation and the solve that `\` takes. For a
-    # square `K` (Np == M), `\` takes an LU factorisation instead, and this takes the pivoted
-    # QR. The pivots and the reflectors of the factorisation, the workspace of the solve and
-    # its result still allocate.
-    v̇[1, :] .= qr!(copyto!(cache.Kc, cache.K1), ColumnNorm()) \ cache.LJ
-    v̇[2, :] .= qr!(copyto!(cache.Kc, cache.K2), ColumnNorm()) \ cache.LJ
+    # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`: the pivoted QR
+    # of the stacked matrix, factorised in place in the cache's `Kc`, whose solve takes LAPACK's
+    # complete-orthogonal path for a rank-deficient matrix (xGELSY). The step from eq(147) to
+    # eq:particle_ode_final of the appendix uses K K⁺ = I, which needs the rank M − 1 that
+    # `dN ≥ M − 1` gives (the constants span the null space of Kᵀ); that rank is not checked
+    # here (K9 of `KNOWN_ISSUES.md`). The pivots and the reflectors of the factorisation, the
+    # workspace of the solve and its result allocate.
+    N = size(v, 2)
+    copyto!(view(cache.Kc, :, 1:N), cache.K1)
+    copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)
+    x = qr!(cache.Kc, ColumnNorm()) \ cache.LJ
 
-    # Scale by the collision frequency, as every other collision model here does.
-    v̇ .*= landau.ν
+    # The sign of the appendix's `v̇ = −K⁺ L J`, and the collision frequency, as every other
+    # collision model here scales by it.
+    v̇[1, :] .= -landau.ν .* view(x, 1:N)
+    v̇[2, :] .= -landau.ν .* view(x, (N + 1):(2N))
 
     return nothing
 end

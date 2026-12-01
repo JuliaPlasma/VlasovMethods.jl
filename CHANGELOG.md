@@ -17,6 +17,27 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **`collisional_vectorfield!` of `Landau` returns `v̇ = −ν K⁺ L J` of the appendix, the
+  minimum-norm solution for the stacked matrix (K96).** It returned `v̇_c = ν (K_c \ LJ)`, a
+  pivoted-QR least-squares solve for each velocity component alone, with the opposite sign of the
+  appendix. It now solves once for the stacked matrix `K = [K₁ K₂]` (`M × 2N`), by one pivoted QR
+  factorised in place in the cache's `Kc`, which grows from `M × N` to `M × 2N`. The vector field
+  of `Landau` changes in sign and in value, so any result computed with `Landau` before changes,
+  and a caller's numbers change with it. `PairwiseLandau` is unchanged. On the weighted 60×60
+  lattice with 16×16 quadratic cells (`M = 324`) at `γ = 0`, the instantaneous rate
+  `(d gap/dt)/gap` of `gap = T₁₁ − T₂₂` is now `−8.0053` against the closed form `−8`, where it
+  was `+8.0055` (`PairwiseLandau` gives `−8.0095`). `test/data/collision_landau_reference.txt` is
+  regenerated with the fixed vector field.
+  New tests close K10. "a run conserves the momentum and the energy and dissipates the entropy"
+  in `test/integration/landau_solver.jl` takes 20 implicit-midpoint steps and checks the momentum
+  to rounding, the energy within the solver-tolerance bound, and that `S_h` falls at each step at
+  the rate `−ν Jᵀ L J` up to a second-order truncation error. In `test/models/landau.jl` the
+  vector-field checks now test the stacked residual `K x = −ν L J` and the minimum-norm property,
+  and the testset "the anisotropy decays at the closed rate of the Maxwell molecules" checks the
+  rate `−8ν` within 1 %.
+
 ### Breaking Changes
 
 - **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
@@ -261,6 +282,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **The Landau scripts and the collisions page follow the stacked solve of K96.**
+  `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
+  that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.
+  `scripts/gate.jl` checks that at `N = 400`, `M = 324` the rate of each method is negative, where
+  it checked the spline rate positive. `docs/src/scripts/collisions.md` has the new spline rows:
+  the three spline runs of `scripts/landau_cases.jl` drift the energy by `6.1e-8`, `3.0e-8` and
+  `8.6e-9` and the momentum by up to `3.4e-9`, `1.6e-9` and `2.3e-9`, because their samples leave
+  44 to 55 of the `M = 100` supports empty, so the stacked `K` has rank 44 to 55, not `M − 1 = 99`
+  (recorded under K9, which stays open). The pairwise BKW row of that table is stale and is not
+  fixed here (K167). `docs/src/manual/landau.md` drops its K96 warning and states the stacked
+  minimum-norm solve.
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64
   and Float32, the last in Float32 only: the NaN bases of the grid and the spline space (K152),

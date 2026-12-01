@@ -14,7 +14,7 @@ include("../helpers/allocation_barriers.jl")
 # `n1²` particles of uniform weight at the cell centres of an `n1 × n1` grid on the velocity
 # domain `[-2, 2]²`, so that the L² projection stays positive (KNOWN_ISSUES.md, K8), and a cubic
 # clamped basis of 8 × 8 cells: M = 121 basis functions, Q = 1600 quadrature points.
-function landau_setup(::Type{T}, n1; γ = -3) where {T}
+function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0) where {T}
     npart = n1^2
     vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, npart); variables = vars))
@@ -25,18 +25,19 @@ function landau_setup(::Type{T}, n1; γ = -3) where {T}
     axis = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 3, Free())
     B = TensorProductBasis((axis, axis))
     sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
-    return Landau(pdist, CollisionEntropy(sdist); γ), pdist
+    return Landau(pdist, CollisionEntropy(sdist); γ, ν), pdist
 end
 
 # The controls: calls of each arity that allocate.
 copy_first(a, b, c, d, e) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
-# A least-squares solve of the vector field, on the four-argument barrier of the vector field.
-solve(K, LJ, _, _) = K \ LJ
+# The minimum-norm solve of the vector field on the stacked matrix `[K1 K2]`, on the
+# four-argument barrier of the vector field.
+solve(K1, K2, LJ, _) = hcat(K1, K2) \ LJ
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
     n1 in (16, 24), γ in (-3, 0)
-    landau, pdist = landau_setup(T, n1; γ)
+    landau, pdist = landau_setup(T, n1; γ, ν = 0.7)
     @test landau.γ == γ
     cache = landau.cache[T]
     sdist = cache.sdist
@@ -46,9 +47,8 @@ solve(K, LJ, _, _) = K \ LJ
     v̇ = similar(v)
 
     vf = _alloc4(VM.collisional_vectorfield!, v̇, v, nothing, landau)
-    # the two solves on the matrices that the evaluation leaves in the cache
-    ceiling = _alloc4(solve, cache.K1, cache.LJ, nothing, nothing) +
-              _alloc4(solve, cache.K2, cache.LJ, nothing, nothing)
+    # the stacked solve on the matrices that the evaluation leaves in the cache
+    ceiling = _alloc4(solve, cache.K1, cache.K2, cache.LJ, nothing)
 
     @test @inferred(VM.collisional_vectorfield!(v̇, v, nothing, landau)) === nothing
     @test @inferred(VM.compute_L!(cache.L, sdist, landau)) === cache.L
@@ -59,9 +59,23 @@ solve(K, LJ, _, _) = K \ LJ
         cache.rhs, cache.vals, cache.mwork, v, pdist, sdist)) ===
           sdist.spline
 
-    # the vector field is the minimum-norm solution of the two least-squares problems
-    @test isapprox(v̇[1, :], (cache.K1 \ cache.LJ) .* landau.ν; rtol = 8 * eps(T))
-    @test isapprox(v̇[2, :], (cache.K2 \ cache.LJ) .* landau.ν; rtol = 8 * eps(T))
+    # the vector field `v̇ = −ν K⁺ L J` of the stacked `K = [K1 K2]`, `M × 2N`: it solves
+    # `K x = −ν L J` (`L J` is orthogonal to the constants, which span the null space of `Kᵀ`
+    # at the rank `M − 1`), and it is the minimum-norm solution, `x` in the range of `Kᵀ`. Here
+    # `σ_{M−1} / σ₁` of `K` is 0.12 to 0.14, so the residual is the backward error of the `M`
+    # Householder reflectors of the solve, measured at up to `101 eps(T)` for `M = 121`, and
+    # the part of `x` outside the range of `Kᵀ` is rounding, measured at up to `7 eps(T)`
+    M = length(sdist)
+    K = Float64.(hcat(cache.K1, cache.K2))
+    LJ = Float64.(cache.LJ)
+    x = Float64.(vcat(v̇[1, :], v̇[2, :]))
+    @test rank(K; rtol = sqrt(eps(T))) == M - 1
+    @test norm(K * x + landau.ν * LJ) ≤ 4 * M * eps(T) * landau.ν * norm(LJ)
+    @test norm(x - transpose(K) * (transpose(K) \ x)) ≤ 64 * eps(T) * norm(x)
+    # the controls: the per-component solves `K_c \ LJ` and the opposite sign each fail
+    xc = vcat(cache.K1 \ cache.LJ, cache.K2 \ cache.LJ)
+    @test norm(K * xc + landau.ν * LJ) > 1e-2 * landau.ν * norm(LJ)
+    @test norm(K * (-x) + landau.ν * LJ) > landau.ν * norm(LJ)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions
     # do not run rather than being weakened
@@ -79,6 +93,37 @@ solve(K, LJ, _, _) = K \ LJ
     @test ceiling > 0
     @test _alloc5(copy_first, v, v, v, v, v) > 0
     @test _alloc6(copy_first, v, v, v, v, v, v) > 0
+end
+
+@testset "the anisotropy decays at the closed rate of the Maxwell molecules" begin
+    # The weighted lattice of `scripts/landau_compare.jl`: 60 × 60 velocities on [−3.4, 3.4]²,
+    # weighted by the bi-Maxwellian of the variances 0.5 and 0.3 and normalised to the density
+    # one, and the quadratic spline on 16 × 16 cells of [−3.5, 3.5]², M = 324, so that
+    # `dN ≥ M − 1` holds with d = 2 and N = 3600. At
+    # γ = 0 the gap `T₁₁ − T₂₂` of the second moments decays at `−8ν (T₁₁ − T₂₂)`, the closed
+    # form of `rate_checks` of `scripts/reference_forms.jl`. The spline discretisation gives
+    # `−8.0053` at ν = 1, a relative error of 6.6e-4; the opposite sign gives `+8.005`, a
+    # relative error of 2. The rate does not tell the stacked solve from the per-component
+    # solves of each `K_c`; the residual and the minimum-norm checks of "Landau buffers" do.
+    n, ν = 60, 0.7
+    pdist = ParticleDistribution(1, 2, n^2)
+    axis = range(-3.4, 3.4; length = n)
+    for (k, (a, b)) in enumerate(Iterators.product(axis, axis))
+        pdist.particles.v[:, k] .= (a, b)
+        pdist.particles.w[1, k] = exp(-a^2 / (2 * 0.5) - b^2 / (2 * 0.3))
+    end
+    pdist.particles.w ./= sum(pdist.particles.w)
+    sdist = SplineDistribution(1, 2, 17, 3, (-3.5, 3.5))
+    landau = Landau(pdist, CollisionEntropy(sdist); γ = 0, ν)
+    v = copy(pdist.particles.v)
+    v̇ = similar(v)
+    VM.collisional_vectorfield!(v̇, v, nothing, landau)
+
+    w = vec(pdist.particles.w)
+    c = v .- (v * w)
+    gap = sum(w .* c[1, :] .^ 2) - sum(w .* c[2, :] .^ 2)
+    rate = 2 * sum(w .* (c[1, :] .* v̇[1, :] .- c[2, :] .* v̇[2, :])) / gap
+    @test abs(rate / (-8ν) - 1) ≤ 1e-2
 end
 
 @testset "the in-place 2D projection is the allocating one" begin
