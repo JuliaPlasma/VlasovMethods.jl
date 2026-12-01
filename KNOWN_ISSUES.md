@@ -28,7 +28,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   migration. None of these are regressions; each is either a numerical-methods decision or work
   the migration deliberately did not take on.
 
-### K9 · The rank hypothesis behind `K K⁺ = I` is no longer checked anywhere.
+### K9 · The rank hypothesis behind `K K⁺ L J = L J` is no longer checked anywhere.
 
 - **location:** —
 - **evidence:** The step to `eq:particle_ode_final` needs `K` to have the rank `M − 1`, as the
@@ -1252,3 +1252,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   18.7 MB.
 - **kind:** defect
 - **found:** 2026-12-01
+
+### K170 · The default rank cutoff `min(M, 2N) eps` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
+
+- **location:** `src/models/landau.jl:617`
+- **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
+  1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 17 cubic
+  cells per axis, `M = 324`, cutoff `7.19e-14`: at `N = 400` four singular values sit at
+  `5.6e-14 σ₁`, below the cutoff, and the solve takes 319 of 324; the largest `|v̇_α|` is
+  `1.72e5` at `w_α = 2.2e-14`, the median `36.7`. At `N = 3600` the four sit at `9.1e-14 σ₁`,
+  above the cutoff, and the solve takes 323; the largest `|v̇_α|` is `2.72e4` at
+  `w_α = 2.8e-15`, the median `2.94`. The weighted mean `Σ w_α |v̇_α|` is `8.85` and `2.91`.
+  The rank of the minimum-norm solve thus turns on a tolerance that the weights do not set. A
+  tolerance tied to the weights changes the method and is left to its own change.
+- **kind:** defect
+- **found:** #176

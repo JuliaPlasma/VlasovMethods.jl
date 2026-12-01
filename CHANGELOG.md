@@ -320,6 +320,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
   the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
   minimum-norm solve.
+- **`scripts/landau_rank_cutoff.jl` measures the singular values of the stacked `K` against the
+  rank cutoff `min(M, 2N) eps` of its solve** on the weighted lattice of
+  `scripts/landau_compare.jl` at `N = 400` and `3600`, `M = 324`, and the size of `v̇` on the
+  particles of the smallest weights (K170). It runs with
+  `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl`.
 - **`scripts/lowrank_overflow.jl` measures four inputs of the low-rank factorisations whose
   entries are finite in `T` but whose products, norms or singular values overflow**, in Float64
   and Float32, the last in Float32 only: the NaN bases of the grid and the spline space (K152),

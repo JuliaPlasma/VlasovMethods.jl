@@ -380,9 +380,9 @@ lattice of the rate check with `N = n²` particles, `--lattice 12,20,40,60`, and
 its relative error against the closed form `−8`, and the smallest wall-clock time of three
 evaluations of `collisional_vectorfield!` after one that compiles. Each row states the rank
 condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which the appendix needs for
-`K K⁺ = I` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support of a
-basis function holds a particle, which it needs as well; a row where either fails is printed as
-measured. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
+`K K⁺ L J = L J` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support
+of a basis function holds a particle, which it needs as well; a row where either fails is printed
+as measured. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
 `landau_compare_pairwise.pdf` and `landau_compare_spline.pdf` of [`plot_cost`](@ref), one marker
 per row of the table, every row drawn.
 
