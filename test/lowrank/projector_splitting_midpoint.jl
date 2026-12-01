@@ -473,8 +473,9 @@ end
         @test unchanged(Y, F)
     end
     # a state scaled by 3e2 is in reach, with the round-off floor of each solve 9× or more below
-    # tol: each of the three substeps stops at ‖R‖₂ ≤ tol ‖y₀‖₂, which keeps L² and H each to
-    # about tol, so to 3 tol over the step
+    # tol: each of the three substeps stops at ‖R‖₂ ≤ tol ‖y₀‖₂, which moves L² and H each by up
+    # to 2 tol to first order; the bound 3 tol is not that sum, but the measured drift over the
+    # step is at most 0.13 tol in Float64 and Float32, far below it
     for T in PRECISIONS
         P = cached_problem(T)
         Y = initial_state(P, 4)

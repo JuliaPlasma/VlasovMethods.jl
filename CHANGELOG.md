@@ -30,7 +30,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `f_reltol = 0, rate_test = false`, so a substep returns only at `‖R‖₂ ≤ tol ‖y₀‖₂`, and
   otherwise throws the solve's error and leaves the state as it was. A step that returned before
   at a residual above `tol ‖y₀‖₂` now throws, and so does a step whose `tol` lies below the
-  round-off floor of a solve, which grows with the scale of the state (K167). On each scaled state
+  round-off floor of a solve, which grows with the scale of the state (K169). On each scaled state
   that the tests refuse, the first solve, the K-substep, throws: the step of the grid state in
   Float32 with `S` scaled by `3e8` throws there, where it threw `NONFINITE` at a later substep.
   New testsets of `test/lowrank/projector_splitting_midpoint.jl` and

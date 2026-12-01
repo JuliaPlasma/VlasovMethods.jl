@@ -1259,7 +1259,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #174
 
-### K167 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
+### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
 
 - **location:** `src/lowrank/projector_splitting_midpoint.jl:334`
 - **evidence:** the grid state of `test/lowrank/projector_splitting_midpoint.jl` at `r = 4` on
