@@ -141,6 +141,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **A globalized Newton step of `Picard_iterate_over_particles!` backs off from a trial outside
+  the velocity domain.** For a `method` that reads a Jacobian, the residual of the solve is `NaN`
+  at a trial point where the model throws a `DomainError` (a particle outside the velocity
+  domain, an invalid value of the projected distribution), so a line search or a trust region of
+  GeometricSolvers shortens the step, where the solve stopped on the first such trial before.
+  Every globalization of GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) reads
+  a Jacobian or a Jacobian–vector product, so this covers each of them. A solve that ends on such
+  a `NaN` residual throws the `DomainError` of the model, and so does an accepted state outside
+  the domain. The default `method` and the other methods that read no Jacobian (`Picard`,
+  `Anderson`, `Broyden` and a `Fallback` of them) have no globalization, a `NaN` would spread
+  through their history, and they throw the same `DomainError` as before (K36).
+  `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` refuse every method that reads a
+  Jacobian, so they do not change. `Backtracking` ends `MAXITERS` after such a trial (K182); on
+  the fixtures of `test/integration/metriplectic_solve.jl`, `LevenbergMarquardt` and
+  `StrongWolfe` converge inside the domain. This does not address the positivity failures K8 and
+  K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity domain"
+  checks each case.
 - **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
   UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
   `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on

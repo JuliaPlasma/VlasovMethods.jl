@@ -150,10 +150,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:502`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:535`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:502-506`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
+  from inside the solve (`:535-539`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
   the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
   decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
   never returns in silence.
@@ -162,7 +162,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:534`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:572`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -185,7 +185,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
 
 - **location:** `test/integration/collision_operators.jl:95`
-- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:401`, and its
+- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:425`, and its
   last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)` at
   `:95-97` either returns that method, and the `@test` at `:98` passes, or throws a
   `MethodError`. The value pin at `:91` already runs `f!` through the Picard step. Whether to
@@ -1148,7 +1148,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
   converge" (`:221`) and sends each residual as the `@debug` message "Landau Picard residual";
   `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
-  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:509`). The default
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:547`). The default
   method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
   these texts, and the functions keep "Picard" in their names.
 - **kind:** docs
@@ -1265,3 +1265,21 @@ has left the file, or that lived only on a merged branch, stays taken.
   tolerance tied to the weights changes the method and is left to its own change.
 - **kind:** defect
 - **found:** #176
+
+### K182 · A Newton step of `MetriplecticLenardBernstein` with `Backtracking` crawls after a trial outside the velocity domain and ends `MAXITERS`.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:16`
+- **evidence:** The residual of the step is `NaN` at a trial point where the model throws a
+  `DomainError`, for a `method` with globalization. After a trial with a non-finite merit,
+  `Backtracking` of GeometricSolvers 0.1.1 takes the next trial at
+  `min(0.1 α, sqrt(α) sqrt(αmin))` (`src/globalization/backtracking.jl:126`), the geometric mean
+  of `α` and the step floor, about `1e-8` after `α = 1`. Where the full Newton step leaves the
+  domain by a little, every iteration then moves about `1e-8` of its Newton step. On the
+  fixture of `test/integration/metriplectic_solve.jl` (64 particles on `[-2, 2]`, 16 quadratic
+  cells, `Δt = 1e-3`) at the domain `[-2.1, 2.1]`, `ν = 5` and the guess from
+  `vn_minus_one = 0.98 vn`, `Newton(; globalization = Backtracking())` catches 999
+  `DomainError`s in 999 iterations and ends `MAXITERS`, also with `p = 0.9`, while
+  `LevenbergMarquardt()` and `StrongWolfe()` converge inside the domain. The same holds at six
+  other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
+- **kind:** upstream
+- **found:** 2026-12-01

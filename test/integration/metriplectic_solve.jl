@@ -23,21 +23,30 @@ abstol_float64() = 3.0e-16 * sqrt(N)
 abstol_float32() = 3.0e-16 * sqrt(N) * eps(Float32) / eps(Float64)
 
 # The velocity domain is the support of the uniform particle cloud, so the projected
-# distribution stays positive and the entropy derivative is defined everywhere.
-function metriplectic_setup(::Type{T}, n::Int = N) where {T}
+# distribution stays positive and the entropy derivative is defined everywhere. `domain` widens
+# it to `[-domain, domain]`, and `ν` is the collision frequency.
+function metriplectic_setup(::Type{T}, n::Int = N; ν = 1.0, domain = 2) where {T}
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
     pdist = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, n); variables = vars))
     v0 = collect(range(T(-2), T(2); length = n))
     pdist.particles.v[1, :] .= v0
     pdist.particles.w[1, :] .= T(1) / n
 
-    axis = BSplineBasis(UniformMesh(NKNOT - 1, T(-2) .. T(2)), 3, Free())
+    axis = BSplineBasis(UniformMesh(NKNOT - 1, -T(domain) .. T(domain)), 3, Free())
     sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
 
     mlb = MetriplecticLenardBernstein(
-        pdist, CollisionEntropy(sdist); bracket = JeyakumarBracket())
+        pdist, CollisionEntropy(sdist); ν = ν, bracket = JeyakumarBracket())
     return mlb, v0
 end
+
+# The message of the projection's `DomainError` when the default step of the model with
+# `ν = 1e6` moves particles out of the domain [-2, 2].
+const DEFAULT_DOMAIN_MESSAGE = "64 of 64 particles left the velocity domain. Their weight " *
+                               "would be dropped from the spline projection while they keep " *
+                               "moving, and f_s would then be zero at their position, making " *
+                               "f_s'/f_s a division by zero. Enlarge the domain, or give the " *
+                               "mesh oversized end cells with `length_big_cell`."
 
 function step_args(v0, mlb, abstol, ::Type{T};
         ti::Int = 1, vn_minus_one = v0, dv_history = zeros(T, N, 2)) where {T}
@@ -632,6 +641,101 @@ end
                 3, 0.5, abstol, 1.0e-50, mlb; method = picard) == v
             @test Picard_iterate_over_particles(zeros(N), v0, v0, zeros(N, 2), ti, 0.0, ΔT,
                 0, 0.5, abstol, 1.0e-50, mlb) == v
+        end
+    end
+
+    # The residual of a method with globalization is `NaN` at a trial point where the model
+    # throws a `DomainError`; the methods without one keep the `DomainError`.
+    @testset "a trial outside the velocity domain" begin
+        newton = GeometricSolvers.Newton()
+        backtracking = GeometricSolvers.Newton(;
+            globalization = GeometricSolvers.Backtracking())
+
+        @testset "only a method with globalization takes NaN trials" begin
+            for m in (VlasovMethods._MLB_DEFAULT_METHOD, GeometricSolvers.Picard(),
+                GeometricSolvers.Anderson(4), GeometricSolvers.Broyden(4))
+                @test VlasovMethods._mlb_domain_error(m) === nothing
+            end
+            for m in (newton, backtracking,
+                GeometricSolvers.Newton(; globalization = GeometricSolvers.DogLeg()),
+                GeometricSolvers.Newton(;
+                globalization = GeometricSolvers.LevenbergMarquardt()))
+                @test VlasovMethods._mlb_domain_error(m) isa Base.RefValue
+            end
+        end
+
+        # Each case is the domain `[-d, d]`, the collision frequency `ν` and the Hermite guess
+        # `5 vm − 4 v0` of `ti = 4` from `vm = (1 − s) v0`. At each, the first trial of a
+        # globalized Newton solve, the full Newton step from the guess, puts the midpoint of some
+        # particles outside the domain, so the residual there is `NaN` and the solve must back
+        # off. A method succeeds at a case when the step returns a state inside the domain whose
+        # residual meets the tolerance; each method must succeed at no fewer than 4 of the 5.
+        @testset "a globalized Newton step backs off where the full step leaves the domain" begin
+            abstol = 1.0e-12
+            cases = ((2.5, 2.0, -0.01), (2.1, 5.0, 0.02), (4.0, 100.0, -0.15),
+                (4.0, 100.0, 0.1), (4.0, 100.0, 0.15))
+            globalizations = (
+                GeometricSolvers.LevenbergMarquardt(), GeometricSolvers.StrongWolfe())
+            outside = 0
+            backed = zeros(Int, length(globalizations))
+            for (d, ν, s) in cases
+                mlb, v0 = metriplectic_setup(Float64, N; ν = ν, domain = d)
+                vm = (1 - s) .* v0
+                guess = 5 .* vm .- 4 .* v0
+                J = ForwardDiff.jacobian(x -> step_residual(x, v0, mlb, Float64), guess)
+                trial = guess .- J \ step_residual(guess, v0, mlb, Float64)
+                outside += maximum(abs, (trial .+ v0) ./ 2) > d
+                for (k, g) in enumerate(globalizations)
+                    v = similar(v0)
+                    caught = step_outcome(v, v0, vm, zeros(N, 2), 4, 0.0, ΔT, abstol,
+                        1.0e-50, mlb; method = GeometricSolvers.Newton(; globalization = g))
+                    backed[k] += caught === nothing && maximum(abs, v) < d &&
+                                 maximum(abs, v .- v0) > 100 * abstol &&
+                                 norm(step_residual(v, v0, mlb, Float64)) ≤ 1.0e-10
+                end
+            end
+            @test outside == length(cases)
+            @test all(≥(4), backed)
+        end
+
+        # A guess outside the domain leaves no valid iterate: the solve ends on its `NaN`
+        # residual, and the step throws the projection's `DomainError`, as the default does.
+        @testset "a solve without a valid iterate throws the model's DomainError" begin
+            mlb, v0 = metriplectic_setup(Float64, N; ν = 20.0, domain = 2.1)
+            vm = 1.04 .* v0          # the guess 5 vm − 4 v0 = 1.2 v0 reaches ±2.4
+            for method in (newton, backtracking, VlasovMethods._MLB_DEFAULT_METHOD)
+                caught = step_outcome(similar(v0), v0, vm, zeros(N, 2), 4, 0.0, ΔT,
+                    1.0e-12, 1.0e-50, mlb; method = method)
+                @test caught isa DomainError
+                @test caught !== nothing &&
+                      startswith(caught.msg, "4 of 64 particles left the velocity domain.")
+            end
+        end
+
+        # `abstol = 1e10` accepts the guess `v0`, whose midpoint is inside the domain; the
+        # update `v0 + Δt v̇(v0)` at `ν = 1e4` is not, and the field at it throws.
+        @testset "an accepted state outside the domain throws DomainError" begin
+            mlb, v0 = metriplectic_setup(Float64, N; ν = 1.0e4, domain = 2.1)
+            for method in (backtracking, VlasovMethods._MLB_DEFAULT_METHOD)
+                caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, 1.0e10,
+                    1.0e-50, mlb; method = method)
+                @test caught isa DomainError
+                @test caught !== nothing &&
+                      occursin("particles left the velocity domain", caught.msg)
+            end
+        end
+
+        # The default method takes no `NaN` trial: the error of the model reaches the caller as
+        # it is.
+        @testset "the default method keeps the error of the model" begin
+            mlb, v0 = metriplectic_setup(Float64)
+            fastmlb = MetriplecticLenardBernstein(
+                mlb.dist, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
+            caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT,
+                abstol_float64(), 1.0e-50, fastmlb)
+            @test caught isa DomainError
+            @test caught !== nothing && caught.val == (-2.0 .. 2.0) &&
+                  caught.msg == DEFAULT_DOMAIN_MESSAGE
         end
     end
 end
