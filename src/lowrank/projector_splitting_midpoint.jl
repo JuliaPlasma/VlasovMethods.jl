@@ -320,8 +320,8 @@ end
 # and `dF!(ẏw, y, w)`, solved by Newton–GMRES from the explicit Euler predictor. Setting
 # `f_reltol = 0` and `rate_test = false` (keeping `x_reltol` at its default) disables the relative
 # and contraction-rate stops, so the solve returns SUCCESS only at ‖R‖₂ ≤ tol ‖y₀‖₂ and returns
-# STALLED below the round-off floor. A solve that does not return SUCCESS throws, before the state
-# of the step is written.
+# STALLED where tol ‖y₀‖₂ lies below the round-off floor of ‖R‖₂. A solve that does not return
+# SUCCESS throws, before the state of the step is written.
 function _midpoint_solve(F!, dF!, y₀::Matrix{T}, τ::T, tol::T, max_iterations,
         name) where {T}
     residual!, jvp! = _midpoint_residual(F!, dF!, y₀, τ)
