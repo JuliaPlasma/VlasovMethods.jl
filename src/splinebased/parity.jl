@@ -1,0 +1,360 @@
+@doc raw"""
+    parity_split(f::AbstractMatrix, f0::AbstractMatrix)
+
+The parity parts `(f⁺, f⁻)` of the `nx × nv` matrix `f` about the `nx × nv` background `f0` by
+the velocity reflection ``(R_v f)_{ij} = f_{i, n_v + 1 - j}``:
+
+```math
+f^- = \tfrac{1}{2} (f - R_v f) , \qquad f^+ = \tfrac{1}{2} (f + R_v f) - f_0 .
+```
+
+For a floating-point `f`, both parts have `eltype(f)`, and the halving precedes the sum so pairs
+up to `floatmax(T)` do not overflow. [`parity_merge`](@ref) inverts the split. Throws a
+`DimensionMismatch` unless `size(f0) == size(f)`.
+"""
+function parity_split(f::AbstractMatrix, f0::AbstractMatrix)
+    Base.require_one_based_indexing(f, f0)
+    size(f0) == size(f) || throw(DimensionMismatch(
+        "parity_split takes a matrix background of size(f) = $(size(f)); got $(size(f0))"))
+    T = eltype(f)
+    Rf = f[:, end:-1:1]
+    # halved before the sum, so that the sum of two values up to floatmax(T) does not overflow
+    fm = f ./ 2 .- Rf ./ 2
+    fp = f ./ 2 .+ Rf ./ 2 .- T.(f0)
+    return fp, fm
+end
+
+"""
+    parity_merge(f0::AbstractMatrix, fp::AbstractMatrix, fm::AbstractMatrix)
+
+The merged matrix `f0 + fp + fm` of the matrix background `f0` and the parity parts `fp` and `fm`
+of [`parity_split`](@ref), which this inverts. Throws a `DimensionMismatch` unless `f0`, `fp` and
+`fm` have one size.
+"""
+function parity_merge(f0::AbstractMatrix, fp::AbstractMatrix, fm::AbstractMatrix)
+    Base.require_one_based_indexing(f0, fp, fm)
+    size(fp) == size(fm) == size(f0) || throw(DimensionMismatch(
+        "parity_merge takes a matrix background and two parts of one size; " *
+        "got background of size $(size(f0)) and parts of size $(size(fp)) and $(size(fm))"))
+    return f0 .+ fp .+ fm
+end
+
+@doc raw"""
+    ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}}, tspan::Tuple,
+                    tstep::Real; background = nothing, stage2_solver::Symbol = :fixedpoint,
+                    tol::Real = stage2_solver === :fixedpoint ? 4096 * eps(T) : 64 * eps(T),
+                    max_iterations::Integer = 10)
+
+The full-order parity Strang splitting of the spline 1D1V Vlasov–Poisson model `model` over
+`tspan` with the step `tstep`, with `T` the element type of `model.distribution`;
+[`run!`](@ref) advances it. On a clamped `Free()` `BSplineBasis` over a uniform symmetric velocity
+mesh ``[-V, V]``, velocity reflection ``R_v`` reverses the velocity coefficient index,
+``(R_v A)_{ij} = A_{i, n_v + 1 - j}``, and grades the cyclically averaged spline bracket ``\bar{T}``:
+``F_h(\text{even})`` is odd and ``F_h(\text{odd})`` is even whenever ``h = \phi(x) + (v^2 - s)/2``
+is even, under either [`UnshiftedKineticEnergy`](@ref) (``s = 0``) or
+[`ShiftedKineticEnergy`](@ref) (``s = V^2``).
+
+Splitting the coefficient matrix as ``A = F_0 + f^+ + f^-`` with an ``R_v``-even background
+``F_0`` (either ``1 \otimes f_0(v)`` or an ``x``-dependent ``R_v``-even matrix ``f_0(x, v)``),
+even ``f^+`` and odd ``f^-`` ([`parity_split`](@ref)), one step of ``\tau`` is
+
+1. ``f^- \leftarrow f^- + \tfrac{\tau}{2} F_{h(F_0 + f^+)}(F_0 + f^+)``, exact with ``f^+`` frozen;
+2. ``f^+ \leftarrow y``, the implicit midpoint step of ``f^+`` with ``f^-`` frozen, solving
+   ``y - f^+ - \tau F_{h(F_0 + (f^+ + y) / 2)}(f^-) = 0``;
+3. the half step of 1 again at the updated ``f^+``.
+
+Stage 2 is linear in ``y`` and skew-gradient for the quadratic energy [`_spline_energy`](@ref)
+(``H`` unshifted, ``\tilde{H}`` shifted), which depends on ``F_0 + f^+`` alone, so each step
+conserves the model's quadratic energy to the Stage 2 solve tolerance by construction, with no
+projection. The splitting is of second order and time-reversible.
+
+`stage2_solver` selects the Stage 2 linear solver:
+
+  - `:fixedpoint` (the default): iterated midpoint fixed-point iteration with at most
+    `max_iterations` updates to ``\|y_{k+1} - y_k\|_2 \le \mathrm{tol}\, \|y_k - f^+\|_2 +
+    4\,\mathrm{eps}(T)\, \|F_0 + f^+\|_2`` (`tol = 4096 * eps(T)` by default), throwing an
+    `ErrorException` on non-convergence;
+  - `:gmres`: GeometricSolvers' `Newton` with matrix-free `GMRES` (`maxiter = 100`,
+    `FixedForcing(1e-3)`) and the exact affine `JVPFunction`
+    ``w \mapsto w - \tfrac{\tau}{2} F_{\phi(w)}(f^-)`` to the absolute residual test
+    ``\|F\|_2 \le \mathrm{tol}\, \|F_0 + f^+ + f^-\|_2`` (`tol = 64 * eps(T)` by default, relative
+    residual and step tests off), throwing an `ErrorException` naming the status code, ``\|F\|``
+    and iterations unless `SUCCESS` is returned.
+
+`background` is `nothing` (the x-mean of the even part of the initial coefficients), a velocity
+vector of length `nv`, or an `nx × nv` ``R_v``-even matrix, converted to `T` and symmetrised on
+store. Every stage uses the background only in the sum ``F_0 + f^+``, which is the even part of
+the coefficients for any ``F_0``, so the result does not depend on `background` beyond rounding.
+The method holds a copy of the initial coefficients, from which every [`run!`](@ref) starts.
+
+The constructor throws
+
+  - an `ArgumentError` unless `stage2_solver` is `:fixedpoint` or `:gmres`;
+  - an `ArgumentError` unless the velocity basis is a clamped `Free()` `BSplineBasis` on a
+    `UniformMesh` over a symmetric interval ``[-V, V]``;
+  - an `ArgumentError` when the initial coefficients or the converted `background` hold a non-finite
+    entry, or when `background` is not even in `v` within ``10\,\mathrm{eps}(T)\max|f_0|``;
+  - a `DimensionMismatch` when a vector `background` does not have length `nv` or a matrix
+    `background` does not have size `(nx, nv)`;
+  - an `ArgumentError` when `background` is neither `nothing`, a vector nor a matrix;
+  - an `ArgumentError` when `tstep` is not finite and positive in `T`, when `tspan` is not two
+    finite times in `T` or runs backward, when `tol` is not finite and non-negative in `T`, or
+    when `max_iterations` is outside `0:typemax(Int32)`;
+  - an `InexactError` when `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` overflows `Int`.
+"""
+function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
+        tspan::Tuple, tstep::Real; background = nothing, stage2_solver::Symbol = :fixedpoint,
+        tol::Real = stage2_solver === :fixedpoint ? 4096 * eps(T) : 64 * eps(T),
+        max_iterations::Integer = 10) where {T}
+    stage2_solver === :fixedpoint || stage2_solver === :gmres ||
+        throw(ArgumentError(
+            "stage2_solver of ParitySplitting must be :fixedpoint or :gmres; got " *
+            "$(repr(stage2_solver))"))
+
+    dist = model.distribution
+    A = dist.coefficients
+
+    τ = T(tstep)
+    isfinite(τ) && τ > zero(T) || throw(ArgumentError(
+        "the step tstep is not finite and positive in the element type $T of the distribution; " *
+        "got tstep = $tstep"))
+    length(tspan) == 2 && all(t -> t isa Real && isfinite(T(t)), tspan) ||
+        throw(ArgumentError(
+            "the time span tspan is not two finite times in the element type $T; got $tspan"))
+    t₀, t₁ = T(tspan[1]), T(tspan[2])
+    t₁ ≥ t₀ || throw(ArgumentError(
+        "the time span tspan does not point forward; got tspan = $tspan"))
+    # build the time grid at construction so a step count that overflows Int throws here
+    GeometricIntegrators.TimeSeries(t₀, t₁, τ)
+
+    tol_T = T(tol)
+    isfinite(tol_T) && tol_T ≥ zero(T) || throw(ArgumentError(
+        "the tolerance tol is not finite and non-negative in the element type $T; got tol = $tol"))
+    0 ≤ max_iterations ≤ typemax(Int32) || throw(ArgumentError(
+        "max_iterations is not between 0 and typemax(Int32); got $max_iterations"))
+
+    vbasis = dist.vbasis
+    vbasis isa BSplineBasis || throw(ArgumentError(
+        "spline ParitySplitting needs the clamped Free() velocity basis, a BSplineBasis; " *
+        "got a $(nameof(typeof(vbasis)))"))
+    a, b = leftendpoint(domain(vbasis)), rightendpoint(domain(vbasis))
+    SimpleSplines.mesh(vbasis) isa UniformMesh && a == -b || throw(ArgumentError(
+        "spline ParitySplitting needs a uniform velocity mesh on a symmetric interval [-V, V]; " *
+        "got a $(nameof(typeof(SimpleSplines.mesh(vbasis)))) on $a .. $b"))
+
+    f0 = _spline_parity_background(A, background)
+    solver = stage2_solver === :fixedpoint ? _SplineParityFixedPoint() :
+             _SplineParityGMRES()
+    return ParitySplitting(
+        model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T, Int(max_iterations), solver)
+end
+
+# The Stage 2 solvers of spline `ParitySplitting`, held in its `work` field and selected by
+# `stage2_solver`: iterated midpoint fixed-point iteration (`:fixedpoint`) and Newton–GMRES
+# (`:gmres`).
+struct _SplineParityFixedPoint end
+struct _SplineParityGMRES end
+
+# Validate finiteness of the initial coefficients `A` and of the converted `background` (`nothing`,
+# a velocity vector of length `nv`, or an `nx × nv` v-even matrix), check v-evenness, and return
+# the symmetrised background in `T`.
+function _spline_parity_background(A::AbstractMatrix{T}, ::Nothing) where {T}
+    all(isfinite, A) || throw(ArgumentError(
+        "the initial coefficients and the background of spline ParitySplitting must be finite"))
+    f0 = _parity_background(A, nothing)
+    return f0 ./ 2 .+ reverse(f0) ./ 2
+end
+
+function _spline_parity_background(A::AbstractMatrix{T}, background::AbstractVector) where {T}
+    Base.require_one_based_indexing(background)
+    nv = size(A, 2)
+    length(background) == nv || throw(DimensionMismatch(
+        "the background of spline ParitySplitting takes nv = $nv values; " *
+        "got $(length(background))"))
+    f0 = collect(T, background)
+    all(isfinite, A) && all(isfinite, f0) || throw(ArgumentError(
+        "the initial coefficients and the background of spline ParitySplitting must be finite"))
+    f0bound = 10 * eps(T) * maximum(abs, f0)
+    all(j -> abs(f0[j] - f0[nv + 1 - j]) ≤ f0bound, 1:nv) ||
+        throw(ArgumentError("the background f0 of spline ParitySplitting is not even in v"))
+    return f0 ./ 2 .+ reverse(f0) ./ 2
+end
+
+function _spline_parity_background(A::AbstractMatrix{T}, background::AbstractMatrix) where {T}
+    Base.require_one_based_indexing(background)
+    nx, nv = size(A)
+    size(background) == (nx, nv) || throw(DimensionMismatch(
+        "the matrix background of spline ParitySplitting takes size $(size(A)); " *
+        "got $(size(background))"))
+    f0 = Matrix{T}(background)
+    all(isfinite, A) && all(isfinite, f0) || throw(ArgumentError(
+        "the initial coefficients and the background of spline ParitySplitting must be finite"))
+    f0bound = 10 * eps(T) * maximum(abs, f0)
+    all(j -> all(i -> abs(f0[i, j] - f0[i, nv + 1 - j]) ≤ f0bound, 1:nx), 1:nv) ||
+        throw(ArgumentError("the background f0 of spline ParitySplitting is not even in v"))
+    return f0 ./ 2 .+ f0[:, end:-1:1] ./ 2
+end
+
+function _spline_parity_background(A, background)
+    throw(ArgumentError(
+        "the background of spline ParitySplitting must be nothing, a vector of nv values, " *
+        "or an nx × nv matrix; got $(typeof(background))"))
+end
+
+# The bracket field Mx⁻¹ T̄(Φ, h, A) Mv⁻¹ of the spline model for Hamiltonian values `hg`.
+function _spline_parity_field(model, hg, A)
+    dist = model.distribution
+    r = _averaged_bracket(dist, model.work, hg, A)
+    return _tensor_mass_solve(dist.xquadrature, dist.vquadrature, r)
+end
+
+# Stage 1 / Stage 3 explicit half step of f⁻: f⁻ + (τ/2) F_{h(F0 + f⁺)}(F0 + f⁺).
+function _spline_parity_fminus_step(m::ParitySplitting, F0, fp, fm, τ)
+    model = m.model
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    g = F0 .+ fp
+    hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
+    return fm .+ (τ / 2) .* _spline_parity_field(model, hg, g)
+end
+
+# Stage 2 midpoint residual F(y) = y - f⁺ - τ F_{h(F0 + (f⁺ + y)/2)}(f⁻), written into `r`.
+function _spline_parity_fplus_residual!(r, y, m::ParitySplitting, F0, fp, fm, τ)
+    model = m.model
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    ym = reshape(y, size(fp))
+    gmid = F0 .+ (fp .+ ym) ./ 2
+    hgmid = _hamiltonian_values(dist, _spline_potential(model, gmid), true, shift)
+    r .= y .- vec(fp) .- τ .* vec(_spline_parity_field(model, hgmid, fm))
+    return r
+end
+
+# Exact affine JVP w ↦ w - (τ/2) F_{φ(w)}(f⁻) of `_spline_parity_fplus_residual!`, written into `Jv`.
+# `kinetic = false` drops the y-independent kinetic-energy term (v² - shift)/2.
+function _spline_parity_fplus_jvp!(Jv, w, m::ParitySplitting, fm, τ)
+    model = m.model
+    dist = model.distribution
+    W = reshape(w, size(fm))
+    hW = _hamiltonian_values(dist, _spline_potential(model, W), false)
+    Jv .= w .- (τ / 2) .* vec(_spline_parity_field(model, hW, fm))
+    return Jv
+end
+
+# Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by iterated fixed-point.
+function _spline_parity_fplus_step(
+        m::ParitySplitting{T, <:Any, <:Any, _SplineParityFixedPoint},
+        F0, fp, fm, τ) where {T}
+    model = m.model
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    R(y) = _spline_parity_field(model,
+        _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
+    abs_floor = 4 * eps(T) * norm(F0 .+ fp)
+    if m.max_iterations == 0
+        r0 = abs(τ) * norm(R(fp))
+        isfinite(r0) && r0 ≤ abs_floor && return copy(fp)
+        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 0 " *
+              "iterations: ‖r‖/‖y − f⁺‖ = Inf")
+    end
+    y1 = fp .+ τ .* R(fp)
+    yk = fp .+ τ .* R((fp .+ y1) ./ 2)
+    if m.max_iterations == 1
+        r1 = norm(yk .- y1)
+        inc1 = norm(y1 .- fp)
+        isfinite(r1) && r1 ≤ m.tol * inc1 + abs_floor && return y1
+        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 1 " *
+              "iterations: ‖r‖/‖y − f⁺‖ = $(r1 / inc1)")
+    end
+    converged = false
+    r_last, inc_last = zero(T), one(T)
+    for _ in 2:m.max_iterations
+        y_check = fp .+ τ .* R((fp .+ yk) ./ 2)
+        rk = norm(y_check .- yk)
+        inc = norm(yk .- fp)
+        r_last, inc_last = rk, inc
+        if !isfinite(rk)
+            break
+        elseif rk ≤ m.tol * inc + abs_floor
+            converged = true
+            break
+        end
+        yk = y_check
+    end
+    converged || error(
+        "the f⁺ midpoint solve of spline ParitySplitting did not converge in " *
+        "$(m.max_iterations) iterations: ‖r‖/‖y − f⁺‖ = $(r_last / inc_last)")
+    return yk
+end
+
+# Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by Newton–GMRES.
+function _spline_parity_fplus_step(
+        m::ParitySplitting{T, <:Any, <:Any, _SplineParityGMRES}, F0, fp, fm, τ) where {T}
+    residual!(r, y, p) = _spline_parity_fplus_residual!(r, y, m, F0, fp, fm, τ)
+    jvp!(Jv, y, w, p) = _spline_parity_fplus_jvp!(Jv, w, m, fm, τ)
+    method = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp .+ fm),
+        f_reltol = 0, x_reltol = 0, max_iterations = m.max_iterations)
+    y, status = GeometricSolvers.solve(
+        GeometricSolvers.NonlinearProblem(residual!), copy(vec(fp)), method; options)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "the f⁺ solve of the spline parity splitting returned $(status.code), with " *
+        "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
+    return reshape(y, size(fp))
+end
+
+# One Strang step of τ: half step of f⁻, implicit midpoint step of f⁺, half step of f⁻.
+function _spline_parity_step(m::ParitySplitting, F0, fp, fm, τ)
+    fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
+    fp = _spline_parity_fplus_step(m, F0, fp, fm, τ)
+    fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
+    return fp, fm
+end
+
+"""
+    run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:TensorSplineDistribution}}, h5file)
+
+Advance the spline parity splitting `method` over its time span from the copy of the initial
+coefficients that it stores, write every state into the HDF5 file `h5file`, update
+`model.distribution.coefficients` with the final state, and return `model.distribution`.
+
+The time grid is `GeometricIntegrators.TimeSeries(t₀, t₁, τ)`. The file holds the dataset `z` of
+size `(nx * nv, length(times))`, one column `vec(parity_merge(background, f⁺, f⁻))` per state,
+and the dataset `t` of length `length(times)`, both in the element type `T` of the distribution.
+The file is created or overwritten and closed on return, also when a step throws; on failure,
+`model.distribution.coefficients` is left unchanged. A progress bar is shown for runs longer than
+five seconds.
+"""
+function run!(
+        method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:TensorSplineDistribution}},
+        h5file) where {T}
+    (; model, tspan, tstep, background) = method
+    nx, nv = size(method.initial)
+    times = GeometricIntegrators.TimeSeries(tspan[1], tspan[2], tstep)
+    F0 = background isa AbstractVector ? repeat(permutedims(background), nx, 1) : background
+    fp, fm = parity_split(method.initial, background)
+    state(fp, fm) = vec(parity_merge(background, fp, fm))
+
+    h5 = h5open(h5file, "w")
+    try
+        h5z = create_dataset(
+            h5, "z", T, ((nx * nv, length(times)), (nx * nv, -1)), chunk = (nx * nv, 1))
+        h5t = create_dataset(h5, "t", T, ((length(times),), (-1,)), chunk = (1,))
+        h5z[:, 1] = state(fp, fm)
+        h5t[1] = tspan[1]
+
+        @showprogress 5 for n in 1:(length(times) - 1)
+            fp, fm = _spline_parity_step(method, F0, fp, fm, tstep)
+            h5z[:, n + 1] = state(fp, fm)
+            h5t[n + 1] = times[n]
+        end
+    finally
+        close(h5)
+    end
+
+    model.distribution.coefficients .= parity_merge(background, fp, fm)
+    return model.distribution
+end

@@ -36,10 +36,6 @@ import ReducedComplexityModeling: h5save, h5load
 
 import GeometricEquations
 
-# `import` and not `using`: `SimpleSolvers` exports generic names (`Options`, `Newton`,
-# `Picard`, `solve`), and every use here is qualified as `SimpleSolvers.…`.
-import SimpleSolvers
-
 # `import` and not `using`: `GeometricSolvers` exports generic names (`Newton`, `solve`), and
 # every use here is qualified as `GeometricSolvers.…`.
 import GeometricSolvers
@@ -175,7 +171,7 @@ include("methods/discrete_gradient.jl")
 # and loads when both packages are loaded. The field interface is defined by the included model.
 include("models/vlasov_with_external_fields.jl")
 
-export VlasovPoisson
+export VlasovPoisson, UnshiftedKineticEnergy, ShiftedKineticEnergy
 export VlasovWithExternalFields, UniformField, electric_field, magnetic_field
 export sodeensemble
 export LenardBernstein
@@ -239,10 +235,12 @@ include("lowrank/spline_parity.jl")
 
 export LowRankParityDistribution, LowRankParitySplitting
 
-# The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution` and its implicit midpoint
-# step name `VlasovPoisson` and `VlasovMethod` in their signatures, so they are included after
-# the models and the methods.
+# The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
+# step and its parity splitting name `VlasovPoisson` and `VlasovMethod` in their signatures, so
+# they are included after the models and the methods; the parity splitting adds methods to the
+# `ParitySplitting` of `gridbased/parity.jl`.
 include("splinebased/vlasov_poisson_1d1v.jl")
+include("splinebased/parity.jl")
 
 export GalerkinMidpoint
 

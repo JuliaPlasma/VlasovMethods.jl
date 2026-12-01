@@ -117,11 +117,17 @@ matrix ``F`` as the grid factorisation does, in the ``L^2`` norm; with `fixed` t
 of ``1``, ``v`` and ``v^2``, it keeps the density, the momentum and the kinetic energy of ``F``.
 `TensorSplineDistribution(d)` forms the coefficients `X S Vᵀ`, for tests and diagnostics.
 
-The workspace `VlasovMethods.SplineLowRankFields1D1V(space)` gives the K-, L- and S-fields of the
-spline Galerkin model of [`VlasovPoisson`](@ref) on the factors:
-``\dot{K} = \dot{F}(K V^\mathsf{T}) M_v V``, ``\dot{L} = \dot{F}(X L^\mathsf{T})^\mathsf{T} M_x X``
-and ``\dot{S} = X^\mathsf{T} M_x \dot{F}(X S V^\mathsf{T}) M_v V``, with the full-order field
-``\dot F = M_x^{-1} B(F) M_v^{-1}`` of the cyclically averaged Galerkin form. On three tensor
+The workspace `VlasovMethods.SplineLowRankFields1D1V(space; energy_gauge = UnshiftedKineticEnergy())`
+gives the K-, L- and S-fields of the spline Galerkin model of [`VlasovPoisson`](@ref) on the
+factors: ``\dot{K} = \dot{F}(K V^\mathsf{T}) M_v V``,
+``\dot{L} = \dot{F}(X L^\mathsf{T})^\mathsf{T} M_x X`` and
+``\dot{S} = X^\mathsf{T} M_x \dot{F}(X S V^\mathsf{T}) M_v V``, with the full-order field
+``\dot F = M_x^{-1} B(F) M_v^{-1}`` of the cyclically averaged Galerkin form. On a symmetric
+velocity domain ``[-V, V]``, `energy_gauge = ShiftedKineticEnergy()` sets the workspace kinetic
+energy to ``k_0(v) = (v^2 - V^2) / 2`` (removing the ``O(V^2 / (h_x h_v))`` boundary-streaming
+stiffness of the unshifted [`UnshiftedKineticEnergy`](@ref) default while keeping the shifted
+energy ``\tilde{H} = H - (V^2 / 2) M`` and the ``L^2`` norm); `ImplicitMidpointSubsteps` reads
+`w.k0` directly and inherits the shifted gauge automatically. On three tensor
 products the form is a difference of two products of one-dimensional integrals, ``h`` has rank 2
 and ``f`` rank `r`, so each field is a sum of products of quadratures of the factors, at a cost of
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector

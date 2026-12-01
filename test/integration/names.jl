@@ -139,8 +139,10 @@ const NEW_EXPORTS = Symbol[
     :ParitySplitting,
     :PeriodicVelocityClosure,
     :ProjectorSplitting,
+    :ShiftedKineticEnergy,
     :SplineFactorSpace,
     :TensorSplineDistribution,
+    :UnshiftedKineticEnergy,
     :build_grid_parity_factors,
     :build_spline_parity_factors,
     :dual_parity_modes,
@@ -165,6 +167,9 @@ const NEW_EXPORTS = Symbol[
     # `ReducedTensor` belongs to `ReducedBasisMethods`, which this module imports it from by name,
     # so it is not an export here and a caller has to reach it at its own package
     @test !(:ReducedTensor in names(VlasovMethods))
+
+    # `KineticEnergyGauge` is the unexported abstract trait of the kinetic-energy gauges
+    @test !(:KineticEnergyGauge in names(VlasovMethods))
 
     changelog = read(joinpath(pkgdir(VlasovMethods), "CHANGELOG.md"), String)
     for name in REMOVED_EXPORTS
