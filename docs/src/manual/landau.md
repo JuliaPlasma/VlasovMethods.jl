@@ -130,7 +130,7 @@ where ``\mathbb{K}`` has the rank ``M - 1``, because the constants span the null
 ``\mathbb{K}^T``. That requires at least as many particle velocity components as basis functions
 less one, ``dN \ge M - 1``, and a particle in the support of every basis function. The solve is
 the SVD of a `GeometricSolvers.LinearProblem`, truncated at the numerical rank of ``\mathbb{K}``,
-the number of its singular values above the rounding level `√(dN) eps σ₁`. Where that rank is
+the number of its singular values above the rounding level `√max(M, dN) eps σ₁`. Where that rank is
 below ``M - 1``, the evaluation of the vector field throws a `DomainError` that names the rank and
 the number of basis functions with no particle in their support.
 

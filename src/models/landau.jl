@@ -113,8 +113,8 @@ stacked matrix ``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of `M` rows and `
 ``\mathbb{L}_k`` of [`compute_J!`](@ref).
 The solve is the SVD of `GeometricSolvers.LinearProblem` with
 `GeometricSolvers.SVDFactorization()`, truncated at the numerical rank of ``\mathbb{K}``, the
-number of its singular values above `√(2N) eps σ₁`. The appendix needs the rank `M − 1`, for which
-`2N ≥ M − 1` and a particle in the support of every basis function; at a lower rank
+number of its singular values above `√max(M, 2N) eps σ₁`. The appendix needs the rank `M − 1`,
+for which `2N ≥ M − 1` and a particle in the support of every basis function; at a lower rank
 `collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
 functions with no particle in their support.
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
@@ -609,12 +609,12 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     mul!(cache.LJ, cache.L, cache.J)
 
     # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`, stacked in the
-    # cache's `Kc`: the SVD of `Kcᵀ`, truncated at its numerical rank, the number of singular
-    # values above the rounding-level cutoff `√(2N) eps(ST) σ₁` of `SVDFactorization()`. The
-    # step from eq(147) to eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which
-    # needs the rank M − 1 (the constants span the null space of Kᵀ, and L J is orthogonal to
-    # them), and for it `dN ≥ M − 1` and a particle in the support of every basis function; a
-    # lower rank throws. The factors, the workspace of the solve and its result allocate.
+    # cache's `Kc`: the SVD of `Kcᵀ`, of `Kc` where `2N ≤ M`, truncated at its numerical rank,
+    # the number of singular values above `√max(M, 2N) eps(ST) σ₁`. The step from eq(147) to
+    # eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which needs the rank M − 1
+    # (the constants span the null space of Kᵀ, and L J is orthogonal to them), and for it
+    # `dN ≥ M − 1` and a particle in the support of every basis function; a lower rank throws.
+    # The factors, the workspace of the solve and its result allocate.
     N = size(v, 2)
     M = length(cache.LJ)
     copyto!(view(cache.Kc, :, 1:N), cache.K1)

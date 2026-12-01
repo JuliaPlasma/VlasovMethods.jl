@@ -40,7 +40,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`collisional_vectorfield!` of `Landau` throws a `DomainError` where the stacked `K` is below
   the rank `M − 1` that the appendix needs (K9).** The minimum-norm solve of `v̇ = −ν K⁺ L J` is
   now the SVD of a `GeometricSolvers.LinearProblem` with `SVDFactorization()`, truncated at the
-  numerical rank of `K`, the number of its singular values above `√(2N) eps σ₁`, in place of the
+  numerical rank of `K`, the number of its singular values above `√max(M, 2N) eps σ₁`, in place of the
   pivoted QR of `\`, and the vector field went on at any rank before. The error carries the rank as
   its value and names the number of zero rows of `K`, the basis functions with no particle in their
   support. Where the rank is `M − 1`, the vector field agrees with the pivoted QR to
@@ -341,7 +341,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
   minimum-norm solve.
 - **`scripts/landau_rank_cutoff.jl` measures the singular values of the stacked `K` against the
-  rank cutoff `√(2N) eps` of its SVD solve** on the weighted lattice of
+  rank cutoff `√max(M, 2N) eps` of its SVD solve** on the weighted lattice of
   `scripts/landau_compare.jl` at `N = 400` and `3600`, `M = 324`, and the size of `v̇` on the
   particles of the smallest weights (K170). It runs with
   `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl`.

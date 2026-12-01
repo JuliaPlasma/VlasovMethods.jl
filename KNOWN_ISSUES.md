@@ -1231,22 +1231,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-01
 
-### K170 · The default rank cutoff `√(2N) eps σ₁` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
+### K170 · The default rank cutoff `√max(M, 2N) eps σ₁` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
 
 - **location:** `src/models/landau.jl:622`
 - **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
   1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 16 quadratic
-  cells per axis, `M = 324`. The SVD solve counts the singular values above `√(2N) eps σ₁`:
+  cells per axis, `M = 324`. The SVD solve counts the singular values above `√max(M, 2N) eps σ₁`:
   `6.28e-15 σ₁` at `N = 400`, where four singular values sit at `5.6e-14 σ₁`, and `1.88e-14 σ₁` at
   `N = 3600`, where the four sit at `9.1e-14 σ₁`. Both take the rank 323 = `M − 1`, and the
   vector field does not throw. The largest `|v̇_α|` is `2.17e5` at `w_α = 2.2e-15` and `2.72e4` at
   `w_α = 2.8e-15`, the median `36.7` and `2.74`, and the weighted mean `Σ w_α |v̇_α|` is `3.87`
-  and `0.946`. Under the pivoted-QR solve of `\` that the SVD replaced, with its cutoff
-  `min(M, 2N) eps = 7.19e-14`, the four fell below the cutoff at `N = 400`, the solve took 319,
-  and the largest `|v̇_α|` was `1.72e5`. The rank of the minimum-norm solve thus turns on a
-  tolerance that the weights do not set: at `N = 400` a cutoff above `5.6e-14 σ₁`, such as the
-  former `7.19e-14`, gives the rank 319 and makes the rank check throw. A tolerance tied to the
-  weights changes the method and is left to its own change.
+  and `0.946`. The pivoted-QR solve of `\`, with its cutoff `min(M, 2N) eps = 7.19e-14`, puts the
+  four below the cutoff at `N = 400`, takes the rank 319, and gives the largest `|v̇_α|` as
+  `1.72e5`. The rank of the minimum-norm solve thus turns on a tolerance that the weights do not
+  set: at `N = 400` a cutoff above `5.6e-14 σ₁`, such as the `7.19e-14` of the pivoted QR, gives
+  the rank 319 and makes the rank check throw. A tolerance tied to the weights changes the method
+  and is left to its own change.
 - **kind:** defect
 - **found:** #176
 
@@ -1262,13 +1262,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   `M = 36`) leave 10, 9 and 9 empty, at the rank 24, 25 and 25. Each run writes its record with
   `stopped_at = h` and exits non-zero, which the gate checks for the two quick spline runs. A
   smaller margin does not close the gap: at `DOMAIN_MARGIN = 1.0` the full runs leave 29, 26 and
-  12 supports empty and the quick runs 2, 3 and 2. Before the check, the same full runs went on at
+  12 supports empty and the quick runs 2, 3 and 2. Without the check, the same full runs go on at
   these ranks, with `‖K K⁺ LJ − LJ‖ / ‖LJ‖` of `0.023` to `0.027` at the first evaluation, and
-  drifted the energy by up to `6.1e-8` and the momentum by up to `3.4e-9` over 100 steps, where
+  drift the energy by up to `6.1e-8` and the momentum by up to `3.4e-9` over 100 steps, where
   `PairwiseLandau` keeps both below `2e-15`. The spline rows of `N = 144` at `M = 289` and
   `M = 324` of `scripts/landau_compare.jl` stop too, at the rank 239 and 252, with a particle in
   every support: at `M = 289` the `12 × 12` lattice has the rank 239 with uniform weights as well.
   The spline method needs a sample or a velocity domain that fills every support, which none of
   the three cases gives.
 - **kind:** defect
-- **found:** 2026-12-01
+- **found:** 2026-12-01, a limit of the decided form: `collisional_vectorfield!` throws where the
+  numerical rank of `K` is below `M − 1`, and the scripts report the throw rather than hide it

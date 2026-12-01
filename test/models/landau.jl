@@ -131,6 +131,10 @@ end
         "the number of zero rows of K, of the basis functions with no particle " *
         "in their support, is 1",
         msg)
+    # a solve that does not succeed throws with its return code, whatever the rank
+    status = GeometricSolvers.LinearStatus(GeometricSolvers.SINGULAR, Int32(-1))
+    failed = r"^Landau: the minimum-norm solve of the stacked K = \[K₁ K₂\] returned SINGULAR"
+    @test_throws failed VM._throw_landau_rank(status, landau.cache[T].Kc)
 end
 
 @testset "the anisotropy decays at the closed rate of the Maxwell molecules" begin

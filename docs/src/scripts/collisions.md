@@ -338,8 +338,8 @@ basis functions, along the edges of the square domain, have no particle in their
 stacked `K` has the rank 44, 45 and 55 where the appendix needs 99, and `collisional_vectorfield!`
 throws a `DomainError` that names the rank. The run writes its record with `stopped_at = 1e-8`,
 writes no figure and exits non-zero. K171 of `KNOWN_ISSUES.md` records the ranks, and the drift
-of the energy and the momentum of the same runs before the check. `--quick` takes 200 particles, 5
-steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
+of the energy and the momentum of the same runs without the check. `--quick` takes 200 particles,
+5 steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
 quick spline runs stop at their first step, at the rank 24 and 25. With
 `--quick --method pairwise --tstep 1e-3 --ncell 8` the third step does not converge and the run
 stops at `t = 0.003`; on 4 cells the same run reaches `t = 0.005`.
