@@ -188,7 +188,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   substeps. `projected = false` takes the plain gradient, which does not keep the energy: the
   control. Each substep solves with GeometricSolvers' `Newton` and `GMRES` under
   `EisenstatWalkerChoice2`, through the analytic product of the quadratic field, from the explicit
-  Euler predictor, with the residual test `max(tol ‖y₀‖₂, tol ‖R(y_pred)‖₂)`; `tol` is
+  Euler predictor, with the residual test `‖R‖₂ ≤ tol ‖y₀‖₂` (`f_reltol = 0`); `tol` is
   `32 eps(T)` by default, and `max_iterations` 50. A solve that does not return `SUCCESS` throws
   an `ErrorException` that names the substep, the return code and `‖R‖₂/‖y₀‖₂`, and leaves the
   state as it was. A step refuses, with an `ArgumentError` and before any solve, a non-finite `τ`
