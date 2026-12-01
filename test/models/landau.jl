@@ -31,9 +31,9 @@ end
 # The controls: calls of each arity that allocate.
 copy_first(a, b, c, d, e) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
-# The minimum-norm solve of the vector field on the stacked matrix `[K1 K2]`, on the
+# The minimum-norm solve of the vector field on the stacked matrix `K = [K1 K2]`, on the
 # four-argument barrier of the vector field.
-solve(K1, K2, LJ, _) = hcat(K1, K2) \ LJ
+solve(K, LJ, _, _) = K \ LJ
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
     n1 in (16, 24), γ in (-3, 0)
@@ -47,8 +47,9 @@ solve(K1, K2, LJ, _) = hcat(K1, K2) \ LJ
     v̇ = similar(v)
 
     vf = _alloc4(VM.collisional_vectorfield!, v̇, v, nothing, landau)
-    # the stacked solve on the matrices that the evaluation leaves in the cache
-    ceiling = _alloc4(solve, cache.K1, cache.K2, cache.LJ, nothing)
+    # the stacked solve on the matrices that the evaluation leaves in the cache, stacked outside
+    # the barrier, as the vector field stacks them in its cache
+    ceiling = _alloc4(solve, hcat(cache.K1, cache.K2), cache.LJ, nothing, nothing)
 
     @test @inferred(VM.collisional_vectorfield!(v̇, v, nothing, landau)) === nothing
     @test @inferred(VM.compute_L!(cache.L, sdist, landau)) === cache.L

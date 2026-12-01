@@ -438,7 +438,7 @@ end
 
 # The bytes of one step of the solver after a warm step, and its number of vector-field
 # evaluations, through a barrier whose arguments have concrete types. The guess of its first
-# three steps and a least-squares solve of the vector field go through `_alloc6` and `_alloc4`.
+# three steps and the minimum-norm solve of the vector field go through `_alloc6` and `_alloc4`.
 function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
         abstol::Float64) where {F, L, DT, TT, A, B, R}
     f(l, Δt, ti, t, a, b, r; abstol)
@@ -446,7 +446,7 @@ function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
     bytes = @allocated sol = f(l, Δt, ti, t, a, b, r; abstol)
     return bytes, sol.iterations
 end
-solve(K1, K2, LJ, _) = hcat(K1, K2) \ LJ
+solve(K, LJ, _, _) = K \ LJ
 copy_first(a, b, c, d, e, g) = copy(a)
 
 @testset "the Landau Picard solver allocates within its bounds, $T" for T in (Float32, Float64)
@@ -464,8 +464,9 @@ copy_first(a, b, c, d, e, g) = copy(a)
     guess = _alloc6(
         VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, params, landau)
     # the ceiling of one vector-field evaluation: its stacked solve, on the matrices that the
-    # last evaluation leaves in the cache
-    vf = _alloc4(solve, cache.K1, cache.K2, cache.LJ, nothing)
+    # last evaluation leaves in the cache, stacked outside the barrier, as the vector field
+    # stacks them in its cache
+    vf = _alloc4(solve, hcat(cache.K1, cache.K2), cache.LJ, nothing, nothing)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions do
     # not run rather than being weakened
