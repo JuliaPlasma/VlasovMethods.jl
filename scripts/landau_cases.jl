@@ -55,10 +55,9 @@
 # The rate check runs only with `--method pairwise`, `--gamma 0` and `--case bimaxwellian`; any
 # other combination with `--rate-check` throws an `ArgumentError` that names the flag and the
 # value, before any directory is created. With `γ ≠ 0` there is no closed rate, and a run reports
-# conservation and the entropy only. The spline method's vector field has the opposite sign of the
-# appendix's `v̇ = −K⁺LJ`, so where `N ≥ 400` and `M ≥ 289` its instantaneous `λ` lies near `−8`
-# where the closed one is `8` (K96 of `KNOWN_ISSUES.md`); `scripts/landau_compare.jl` reports it as
-# measured.
+# conservation and the entropy only. `scripts/landau_compare.jl` measures the rate of the spline
+# method, and "the anisotropy decays at the closed rate of the Maxwell molecules" of
+# `test/models/landau.jl` checks it.
 #
 # `--quick` takes 200 particles, 5 steps and 4 cells per axis, `M = 36`. The rate check keeps its
 # own lattice and cells.
@@ -352,8 +351,8 @@ function landau_options(args)
     rate = n == 1
     if rate
         method_name == "pairwise" || throw(ArgumentError(
-            "`--rate-check` is the pairwise method's, and `--method` is `$(method_name)`: the " *
-            "spline method's vector field has the opposite sign of the appendix's (K96)"))
+            "`--rate-check` is the pairwise method's, and `--method` is `$(method_name)`: " *
+            "`scripts/landau_compare.jl` measures the rate of the spline method"))
         gamma = tryparse(Float64, flag_value(args, "--gamma", "-3"))
         gamma == 0 || throw(ArgumentError(
             "`--rate-check` needs the closed rate of the Maxwell molecules, `--gamma 0`, and " *

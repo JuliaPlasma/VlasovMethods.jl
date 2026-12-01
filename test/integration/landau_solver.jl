@@ -1,4 +1,5 @@
 import GeometricSolvers
+using LinearAlgebra: dot
 using ParticleMethods: ParticleList
 using SimpleSplines: TensorProductQuadrature
 using Test
@@ -133,6 +134,74 @@ end
         VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, params, landau)
     end
     @test abs(landau_energy(v, w) - E) > bound
+end
+
+# The entropy `S_h = ∫ f_s log |f_s|` of the projection of `v`, and its rate `−ν Jᵀ L J` under the
+# vector field at `v`, from the `J` and the `L` that one evaluation leaves in the cache.
+function landau_entropy(v, landau)
+    cache = landau.cache[eltype(v)]
+    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, landau.dist, cache.sdist)
+    return CollisionEntropy(cache.sdist)()
+end
+function landau_entropy_rate(v, landau)
+    VM.collisional_vectorfield!(similar(v), v, nothing, landau)
+    cache = landau.cache[eltype(v)]
+    return -landau.ν * dot(cache.J, cache.L * cache.J)
+end
+
+# `nsteps` steps of `Δt` from the fixture, each solved to `abstol`: the velocities before each
+# step and after the last, and the solver's results.
+function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0)
+    landau, v0 = landau_solver_setup()
+    landau = Landau(landau.dist, landau.entropy; ν)
+    rhs_prev = zeros(2, size(v0, 2), 2)
+    vs = [copy(v0)]
+    sols = map(1:nsteps) do n
+        sol = VM.Picard_iterate_Landau_nls!(landau, Δt, n, n * Δt, vs[end],
+            vs[max(1, end - 1)], rhs_prev; abstol)
+        push!(vs, copy(landau.dist.particles.v))
+        sol
+    end
+    return landau, vs, sols
+end
+
+@testset "a run conserves the momentum and the energy and dissipates the entropy" begin
+    Δt, abstol, ν = 1e-3, 1e-12, 0.7
+    landau, vs, sols = landau_run(20, Δt; abstol, ν)
+    w = vec(landau.dist.particles.w)
+    v0 = vs[1]
+    @test all(sol -> sol.residual ≤ abstol, sols)
+    @test vs[end] != v0
+
+    # the mass is the sum of the weights, which no step changes
+    @test landau.dist.particles.w == fill(1 / length(w), 1, length(w))
+    momentum_bound = 64 * eps() * sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
+    Ebound = 64 * eps() * landau_energy(v0, w)
+    for n in 1:20
+        vn, v1 = vs[n], vs[n + 1]
+        # each step: the momentum to rounding, and the energy to the bound of
+        # "the step converges and conserves", `(Δt/2) abstol Σ w ‖f‖₁` for `f = (v1 − vn)/Δt`
+        @test all(abs.(landau_momentum(v1, w) .- landau_momentum(vn, w)) .≤ momentum_bound)
+        Ebound += Δt / 2 * abstol * sum(w .* vec(sum(abs, (v1 .- vn) ./ Δt; dims = 1)))
+
+        # the entropy falls at each step, at the rate `−ν Jᵀ L J ≤ 0` of the vector field at the
+        # midpoint up to the truncation error of the midpoint rule, `O(Δt²)` relative: measured
+        # at 6.0e-6 to 6.2e-6 for Δt = 1e-3 and 1.5e-6 for Δt = 5e-4
+        ΔS = landau_entropy(v1, landau) - landau_entropy(vn, landau)
+        @test ΔS < 0
+        @test abs(ΔS / (Δt * landau_entropy_rate((vn .+ v1) ./ 2, landau)) - 1) ≤ 1e-4
+    end
+    @test all(abs.(landau_momentum(vs[end], w) .- landau_momentum(v0, w)) .≤
+              20 * momentum_bound)
+    @test abs(landau_energy(vs[end], w) - landau_energy(v0, w)) ≤ Ebound
+
+    # the truncation error of the entropy is second order: half the step, a quarter the error
+    errs = map((1e-3, 5e-4)) do h
+        model, (vn, v1), _ = landau_run(1, h; abstol, ν)
+        ΔS = landau_entropy(v1, model) - landau_entropy(vn, model)
+        abs(ΔS / (h * landau_entropy_rate((vn .+ v1) ./ 2, model)) - 1)
+    end
+    @test 3.5 ≤ errs[1] / errs[2] ≤ 4.5
 end
 
 @testset "the residuals are debug messages" begin
@@ -369,7 +438,7 @@ end
 
 # The bytes of one step of the solver after a warm step, and its number of vector-field
 # evaluations, through a barrier whose arguments have concrete types. The guess of its first
-# three steps and a least-squares solve of the vector field go through `_alloc6` and `_alloc4`.
+# three steps and the minimum-norm solve of the vector field go through `_alloc6` and `_alloc4`.
 function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
         abstol::Float64) where {F, L, DT, TT, A, B, R}
     f(l, Δt, ti, t, a, b, r; abstol)
@@ -394,10 +463,10 @@ copy_first(a, b, c, d, e, g) = copy(a)
         copy(v_prev), rhs_prev, abstol)
     guess = _alloc6(
         VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, params, landau)
-    # the ceiling of one vector-field evaluation: its two solves, on the matrices that the
-    # last evaluation leaves in the cache
-    vf = _alloc4(solve, cache.K1, cache.LJ, nothing, nothing) +
-         _alloc4(solve, cache.K2, cache.LJ, nothing, nothing)
+    # the ceiling of one vector-field evaluation: its stacked solve, on the matrices that the
+    # last evaluation leaves in the cache, stacked outside the barrier, as the vector field
+    # stacks them in its cache
+    vf = _alloc4(solve, hcat(cache.K1, cache.K2), cache.LJ, nothing, nothing)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions do
     # not run rather than being weakened
