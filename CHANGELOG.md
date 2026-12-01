@@ -57,6 +57,24 @@ their own, except for what they removed and narrowed, which is listed in full be
   singular values with the new cutoff. In `test/models/landau.jl`, "a stacked K
   below the rank M − 1 throws" removes the 4 particles of a corner cell, rank `M − 2`, and checks
   the error, and "Landau buffers" checks the SVD solve against the pivoted QR within `8 κ eps`.
+- **A substep solve of `ImplicitMidpointSubsteps` stops only at `f_abstol` (K156).** Each solve
+  passed `f_reltol = tol` beside `f_abstol = tol ‖y₀‖₂` with GeometricSolvers' default
+  `rate_test = true`, so GeometricSolvers returned `SUCCESS` at
+  `‖R‖₂ ≤ max(f_abstol, f_reltol ‖R(x₀)‖₂)` or on contraction-rate convergence. Where the scale
+  of the state inflates the residual of the explicit Euler predictor, a solve returned far above
+  `f_abstol`, and the step returned with no error: a Lie step of a spline state with `S` scaled by
+  `1e8` moved the L² norm by a factor of about 5e12 in Float64, and a step of the grid state with
+  `S` scaled by `1e6` moved it by a factor of about 3e12 in Float32. Each solve now passes
+  `f_reltol = 0, rate_test = false`, so a substep returns only at `‖R‖₂ ≤ tol ‖y₀‖₂`, and
+  otherwise throws the solve's error and leaves the state as it was. A step that returned before
+  at a residual above `tol ‖y₀‖₂` now throws, and so does a step whose `tol` lies below the
+  round-off floor of a solve, which grows with the scale of the state (K169). On each scaled state
+  that the tests refuse, the first solve, the K-substep, throws: the step of the grid state in
+  Float32 with `S` scaled by `3e8` throws there, where it threw `NONFINITE` at a later substep.
+  New testsets of `test/lowrank/projector_splitting_midpoint.jl` and
+  `test/lowrank/spline_midpoint.jl` take a step of the states scaled by `1e8` on both workspaces,
+  by `1e6` on the grid and by `3e2` on the grid in Float64 and Float32, which keeps the L² norm
+  and the energy to `3 tol`, and five steps at `tol = eps(T)` on both workspaces.
 
 ### Breaking Changes
 
@@ -90,6 +108,17 @@ their own, except for what they removed and narrowed, which is listed in full be
     of the fallback the whole `RATE_SOLVER_ITERATIONS = 1000`, not a share of it, and over the
     seeds 1 to 20 one step of the rate check still does not return `SUCCESS` in three of the 40
     runs, which each still march to their final time and exit 0 (K162).
+    Both take, on acceptance, the fixed-point update `vⁿ + Δt v̇((vⁿ + v_k)/2)` at the accepted
+    iterate `v_k`, as the Landau steps below do, so the velocities belong to the vector field of
+    their own step. On a 1D two-Maxwellian sample (1000 particles, 41 knots, 50 steps of `1e-2`,
+    one seed; `scripts/lenard_bernstein_metriplectic_exit_update.jl`) the update lowers the error
+    of the final state against a run at `abstol = 1e-13` 2.0- to 3.6-fold at
+    `abstol = 1e-6`–`1e-8`, for both brackets. The relative energy drift falls for
+    `JeyakumarBracket` at each tolerance (`2.8e-11` to `7.1e-12` at `1e-6`); for
+    `DoughertyBracket` it stays at the same order (`3.3e-11` without, `5.2e-11` with, at
+    `1e-6`). Momentum holds to `8e-16` with and without. The update costs one
+    vector-field evaluation per step, and a step with `ti ≥ 4` and the default method still
+    allocates nothing. The rate check of `relax_frozen` gives the same fitted rates to six digits.
   - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
     loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an optional `method`
     keyword defaulting to
@@ -234,16 +263,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   substeps. `projected = false` takes the plain gradient, which does not keep the energy: the
   control. Each substep solves with GeometricSolvers' `Newton` and `GMRES` under
   `EisenstatWalkerChoice2`, through the analytic product of the quadratic field, from the explicit
-  Euler predictor, with the residual test `max(tol ‖y₀‖₂, tol ‖R(y_pred)‖₂)`; `tol` is
-  `32 eps(T)` by default, and `max_iterations` 50. A solve that does not return `SUCCESS` throws
-  an `ErrorException` that names the substep, the return code and `‖R‖₂/‖y₀‖₂`, and leaves the
-  state as it was. A step refuses, with an `ArgumentError` and before any solve, a non-finite `τ`
-  and a `τ` that is zero in the element type of the state (`1e-50` in `Float32`), a non-finite
-  entry of `X`, `S` or `V`, a `tol` outside `[eps(T), 1)`, a field of another type than
-  `LowRankFields1D1V` and `SplineLowRankFields1D1V`, the workspace of the other kind of factor
-  space, and a field of the `BoundedVelocityClosure`. The
-  fields are evaluated on the factors for a separable gradient of rank 2, without the `nx × nv`
-  array; each substep computes the terms of the factor that it keeps fixed once for its solve.
+  Euler predictor, with the residual test `‖R‖₂ ≤ tol ‖y₀‖₂`
+  (`f_reltol = 0, rate_test = false`); `tol` is `32 eps(T)` by default, and `max_iterations` 50.
+  A solve that does not return `SUCCESS` throws an `ErrorException` that names the substep, the
+  return code and `‖R‖₂/‖y₀‖₂`, and leaves the state as it was. A step refuses, with an
+  `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
+  type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
+  outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
+  `SplineLowRankFields1D1V`, the workspace of the other kind of factor space, and a field of the
+  `BoundedVelocityClosure`. The fields are evaluated on the factors for a separable gradient of
+  rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
+  fixed once for its solve.
   Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
   at rank 4, the largest relative drift of the energy and of the L² norm stays below
   `8 · (substeps per step) · (steps) · eps(T)`, in `Float64` at `tol = 1e-14` and in `Float32` at
