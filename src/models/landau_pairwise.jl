@@ -42,7 +42,10 @@ and ``\sum_\gamma w_\gamma v_\gamma \cdot \mathbb{G}_{\gamma\sigma} = 0`` the en
 on one line the kernel of ``\mathbb{G}`` has the dimension ``d + 1 = 3``. Only two velocity
 dimensions are supported.
 
-The model holds a `Landau` of the same arguments in its field `landau`, and takes from it
+The model holds a `Landau` of the same arguments and `stacked = false` in its field `landau`,
+without the stacked matrix and the SVD solver that it never reads, so its element type is not
+limited to the `Float32` and `Float64` of that SVD: `Float16` and `BigFloat` evaluate too. It
+takes from the `Landau`
 the particle distribution, the projection onto the spline distribution of `ent`, the matrices
 ``\mathbb{K}`` of [`compute_K!`](@ref) and ``\mathbb{L}_k`` of [`compute_J!`](@ref), the
 [`kernel`](@ref) of the exponent `γ`, its check of `γ` and the buffers of its cache. The weights
@@ -73,7 +76,7 @@ struct PairwiseLandau{LT <: Landau} <: VlasovModel
 
     function PairwiseLandau(dist::DistributionFunction, ent::Entropy; ν = 1.0, γ = -3)
         _check_weights(view(dist.particles.w, 1, :))
-        landau = Landau(dist, ent; γ, ν)
+        landau = Landau(dist, ent; γ, ν, stacked = false)
         new{typeof(landau)}(landau)
     end
 end

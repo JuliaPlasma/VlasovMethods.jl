@@ -1,3 +1,4 @@
+import GeometricSolvers
 using LinearAlgebra
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
@@ -22,6 +23,52 @@ copy_first(a, b, c, d) = copy(a)
     @test PairwiseLandau(model.landau.dist, model.landau.entropy).landau.dist ===
           model.landau.dist
     @test_throws ArgumentError build(v, w; γ = -6)
+end
+
+@testset "the Landau of the model holds no stacked solve" begin
+    model = fixture()
+    landau = model.landau
+    M = length(landau.entropy.dist)
+    N = size(landau.dist.particles.v, 2)
+    @test landau.cache[Float64].stacked === nothing
+    @test (@inferred landau.cache[Float32]).stacked === nothing
+
+    # the stacked Landau of the same arguments holds the `M × 2N` matrix and the SVD solver,
+    # which the model saves
+    stacked = Landau(landau.dist, landau.entropy; γ = landau.γ, ν = landau.ν)
+    s = stacked.cache[Float64].stacked
+    @test size(s.Kc) == (M, 2N)
+    @test s.solver[] isa GeometricSolvers.LinearSolver{Float64}
+    @test (@inferred stacked.cache[Float32]).stacked.Kc isa Matrix{Float32}
+    @test Base.summarysize(stacked) - Base.summarysize(model) ≥
+          Base.summarysize(s.Kc) + Base.summarysize(s.solver)
+
+    # a `Landau` without the stacked solve has no vector field of its own
+    unstacked = Landau(landau.dist, landau.entropy; stacked = false)
+    v = copy(landau.dist.particles.v)
+    @test_throws r"^ArgumentError: Landau: the model holds no stacked solve" VM.collisional_vectorfield!(
+        similar(v), v, nothing, unstacked)
+end
+
+# The SVD of GeometricSolvers takes `Float32` and `Float64` only, and the pairwise model holds
+# none: it evaluates in `Float16` and `BigFloat`, where the stacked `Landau` does not build.
+@testset "element types without the SVD, $T" for T in (Float16, BigFloat)
+    model = fixture(T)
+    v = copy(model.landau.dist.particles.v)
+    v̇ = similar(v)
+    VM.collisional_vectorfield!(v̇, v, nothing, model)
+    @test eltype(v̇) == T
+    @test all(isfinite, v̇)
+    m64 = fixture()
+    v̇64 = similar(m64.landau.dist.particles.v)
+    VM.collisional_vectorfield!(v̇64, Float64.(v), nothing, m64)
+    # the two agree to the rounding of the lower precision, `eps(Float16)` or `eps(Float64)`:
+    # measured at 26 eps(Float16) and 39 eps(Float64) of the largest entry
+    tol = 256 * eps(T == BigFloat ? Float64 : Float16)
+    @test maximum(abs, Float64.(v̇) .- v̇64) ≤ tol * maximum(abs, v̇64)
+    # the stacked `Landau` refuses either type in the SVD of GeometricSolvers
+    @test_throws r"^MethodError: no method matching factorize!!\(::GeometricSolvers\.DenseSVD" Landau(
+        model.landau.dist, model.landau.entropy)
 end
 
 @testset "the vector field is eq:eom_line3, γ = $γ" for γ in (-3, 0)

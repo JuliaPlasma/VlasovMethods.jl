@@ -19,6 +19,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The `Landau` of a `PairwiseLandau` holds no stacked solve (K168).** `Landau` takes the keyword
+  `stacked = true`; with `stacked = false` its caches hold neither the `M × 2N` buffer `Kc` nor
+  the SVD `LinearSolver` of GeometricSolvers, and its `collisional_vectorfield!` throws an
+  `ArgumentError`. `PairwiseLandau` builds its `Landau` with `stacked = false`, so the pairwise
+  model no longer holds the state of a solve it never runs: on the 144 particles of 8 × 8
+  quadratic cells in `Float64` the model shrinks from 6.29 MB to 5.37 MB (`Base.summarysize`).
+  The two fields of `LandauCache` become the one field `stacked`, `(Kc, solver)` or `nothing`.
+  Without the SVD, which supports only `Float32` and `Float64`, the pairwise model builds and
+  evaluates its vector field in `Float16` and `BigFloat` too; `Landau` still throws a `MethodError` at construction for either. Measured on
+  the fixture of `test/helpers/pairwise_landau.jl`, the vector field agrees with the `Float64`
+  one to 26 `eps(Float16)` in `Float16` and to 39 `eps(Float64)` in `BigFloat`.
 - **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
   coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
   `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper
