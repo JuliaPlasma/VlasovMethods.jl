@@ -1063,7 +1063,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #166, its review
 
-### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
+### K185 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
 - **location:** `src/lowrank/parity.jl:230`
 - **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
@@ -1079,7 +1079,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   and refuses with its `ErrorException` after 10 where the map does not contract enough, as at
   `τ = 30` on that space; a Newton solve of the substep is not implemented.
 - **kind:** defect
-- **found:** 2026-11-30; the clause "The midpoint of the f⁺ substeps iterates to a tolerance"
+- **found:** 2026-11-30; the clause "The midpoint of the f⁺ substeps iterates to a tolerance";
+  filed as K157, an ID that the branch of #170 had already taken
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 

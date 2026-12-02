@@ -510,6 +510,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The known issue of the two fixed-point iterations of `LowRankParitySplitting` on the grid is
+  K185.** It was filed as K157, an ID that the branch of #170 had already taken for an entry that
+  it removed before its merge. `KNOWN_ISSUES.md` never reuses an ID, so the entry takes the next
+  free one.
 - **The default background of `ParitySplitting` and `LowRankParityDistribution` divides before it
   sums (K135, K141).** The x-mean of the even part divided by `nx` after the sum over x, so finite
   values whose even part sums past `floatmax(T)` in a column, such as `floatmax(T)` in two rows of
