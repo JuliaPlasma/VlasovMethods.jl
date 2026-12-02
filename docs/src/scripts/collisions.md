@@ -322,25 +322,25 @@ julia --project=scripts scripts/landau_cases.jl --method spline --case double-ma
 julia --project=scripts scripts/landau_cases.jl --method spline --case bkw
 ```
 
-Each of the six runs reaches `t = 100 h`, which is `t = 1e-3` for the pairwise method and
-`t = 1e-6` for the spline method, and exits 0. The column `measured` is the wall-clock time of one
-run:
+Each of the three pairwise runs reaches `t = 100 h = 1e-3` and exits 0. The column `measured` is
+the wall-clock time of one run:
 
 | case | method | relative energy drift | largest momentum drift | `S_h` from | to | measured |
 |:--|:--|--:|--:|--:|--:|--:|
 | bi-Maxwellian | pairwise | `1.5e-15` | `6.1e-17` | −1.836479 | −1.837553 | 30 s |
 | double Maxwellian | pairwise | `1.1e-16` | `9.3e-16` | −2.544623 | −2.545089 | 44 s |
-| BKW | pairwise | `3.4e-16` | `7.3e-17` | −2.786382 | −2.786476 | 36 s |
-| bi-Maxwellian | spline | `2.1e-7` | `7.8e-8` | −1.836479 | −1.836476 | 74 s |
-| double Maxwellian | spline | `5.1e-8` | `7.9e-8` | −2.544623 | −2.544623 | 50 s |
-| BKW | spline | `1.7e-8` | `4.9e-9` | −2.786382 | −2.786381 | 33 s |
+| BKW | pairwise | `2.1e-16` | `8.3e-17` | −2.838474 | −2.838576 | 32 s |
 
-The pairwise method's `S_h` falls in each run. The spline method's rises in the runs of the
-bi-Maxwellian and the BKW profile, and changes by less than `1e-6` in that of the double
-Maxwellian. K96 of `KNOWN_ISSUES.md` records that the vector field of the spline method has the
-opposite sign of the appendix's `−K⁺LJ`, that the method solves each velocity component alone,
-and the energy drifts of the table. `--quick` takes 200 particles, 5 steps and 4 cells per axis,
-`M = 36`; each of the four quick runs of the gate exits 0. With
+The pairwise method's `S_h` falls in each run. Each of the three spline runs stops at its first
+step, `t = h = 1e-8`, which is the expected outcome: the samples do not meet the appendix's
+condition `K K⁺ L J = L J`. 55 (bi-Maxwellian), 53 (double Maxwellian) and 44 (BKW) of the 100
+basis functions, along the edges of the square domain, have no particle in their support, so the
+stacked `K` has the rank 44, 45 and 55 where the appendix needs 99, and `collisional_vectorfield!`
+throws a `DomainError` that names the rank. The run writes its record with `stopped_at = 1e-8`,
+writes no figure and exits non-zero. K176 of `KNOWN_ISSUES.md` records the ranks, and the drift
+of the energy and the momentum of the same runs without the check. `--quick` takes 200 particles,
+5 steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
+quick spline runs stop at their first step, at the rank 24 and 25. With
 `--quick --method pairwise --tstep 1e-3 --ncell 8` the third step does not converge and the run
 stops at `t = 0.003`; on 4 cells the same run reaches `t = 0.005`.
 
@@ -369,7 +369,7 @@ Measured: 32 s, the run of case (a) at `γ = 0` included. The check runs only wi
 `--method pairwise`, `--gamma 0` and `--case bimaxwellian`; any other value with `--rate-check`
 stops the script with an `ArgumentError` that names the flag and the value. At `γ ≠ 0` no closed
 rate exists, and a run reports conservation and the entropy only. On the same particles the
-spline method's `(d gap/dt) / gap` is `+8.0055`, where the closed form is `−8` (K96).
+spline method's `(d gap/dt) / gap` is `−8.0053`, which `scripts/landau_compare.jl` measures.
 
 ### The comparison
 
@@ -379,54 +379,59 @@ lattice of the rate check with `N = n²` particles, `--lattice 12,20,40,60`, and
 its relative error against the closed form `−8`, and the smallest wall-clock time of three
 evaluations of `collisional_vectorfield!` after one that compiles. Each row states the rank
 condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which the appendix needs for
-`K K⁺ = I` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support of a
-basis function holds a particle, which it needs as well; a row where either fails is printed as
-measured. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
+`K K⁺ L J = L J` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support
+of a basis function holds a particle, which it needs as well; a row where either fails is printed
+as measured. Where the numerical rank of `K` is below `M − 1`, the vector field of the spline
+method throws a `DomainError`, and its row prints `stops, rank r` in place of the rate, with no
+error and no time. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
 `landau_compare_pairwise.pdf` and `landau_compare_spline.pdf` of [`plot_cost`](@ref), one marker
-per row of the table, every row drawn.
+per row of the table with a measured rate.
 
 ```
 julia --project=scripts scripts/landau_compare.jl
 ```
 
-Measured: 36 s.
+Measured: 64 s.
 
 | method | N | M | dN | dN ≥ M − 1 | particles in every support | (d gap/dt)/gap | closed form | relative error | wall-clock time [s] |
 |:--|--:|--:|--:|:--|:--|--:|--:|--:|--:|
-| pairwise | 144 | 36 | 288 | holds | yes | -2.6794 | -8.0000 | 6.651e-01 | 2.048e-04 |
-| pairwise | 144 | 100 | 288 | holds | yes | -10.4041 | -8.0000 | 3.005e-01 | 2.668e-04 |
-| pairwise | 144 | 289 | 288 | holds | yes | +3.8729 | -8.0000 | 1.484e+00 | 2.984e-04 |
-| pairwise | 144 | 324 | 288 | fails | yes | -9.7582 | -8.0000 | 2.198e-01 | 3.153e-04 |
-| pairwise | 400 | 36 | 800 | holds | yes | -2.6792 | -8.0000 | 6.651e-01 | 1.413e-03 |
-| pairwise | 400 | 100 | 800 | holds | yes | -12.4646 | -8.0000 | 5.581e-01 | 1.439e-03 |
-| pairwise | 400 | 289 | 800 | holds | yes | -7.9938 | -8.0000 | 7.785e-04 | 1.550e-03 |
-| pairwise | 400 | 324 | 800 | holds | yes | -7.9385 | -8.0000 | 7.687e-03 | 1.545e-03 |
-| pairwise | 1600 | 36 | 3200 | holds | yes | -2.6743 | -8.0000 | 6.657e-01 | 2.199e-02 |
-| pairwise | 1600 | 100 | 3200 | holds | yes | -12.1357 | -8.0000 | 5.170e-01 | 2.245e-02 |
-| pairwise | 1600 | 289 | 3200 | holds | yes | -7.9639 | -8.0000 | 4.506e-03 | 2.203e-02 |
-| pairwise | 1600 | 324 | 3200 | holds | yes | -7.9559 | -8.0000 | 5.518e-03 | 2.508e-02 |
-| pairwise | 3600 | 36 | 7200 | holds | yes | -2.6730 | -8.0000 | 6.659e-01 | 1.113e-01 |
-| pairwise | 3600 | 100 | 7200 | holds | yes | -12.2609 | -8.0000 | 5.326e-01 | 1.114e-01 |
-| pairwise | 3600 | 289 | 7200 | holds | yes | -8.0118 | -8.0000 | 1.470e-03 | 1.290e-01 |
-| pairwise | 3600 | 324 | 7200 | holds | yes | -8.0095 | -8.0000 | 1.187e-03 | 1.180e-01 |
-| spline | 144 | 36 | 288 | holds | yes | -67.4044 | -8.0000 | 7.426e+00 | 7.795e-04 |
-| spline | 144 | 100 | 288 | holds | yes | +2.0755 | -8.0000 | 1.259e+00 | 8.633e-03 |
-| spline | 144 | 289 | 288 | holds | yes | +42.0124 | -8.0000 | 6.252e+00 | 1.352e-01 |
-| spline | 144 | 324 | 288 | fails | yes | -8.7821 | -8.0000 | 9.776e-02 | 1.795e-01 |
-| spline | 400 | 36 | 800 | holds | yes | -67.5690 | -8.0000 | 7.446e+00 | 1.233e-03 |
-| spline | 400 | 100 | 800 | holds | yes | +5.7847 | -8.0000 | 1.723e+00 | 1.052e-02 |
-| spline | 400 | 289 | 800 | holds | yes | +8.1434 | -8.0000 | 2.018e+00 | 1.378e-01 |
-| spline | 400 | 324 | 800 | holds | yes | +7.9566 | -8.0000 | 1.995e+00 | 1.916e-01 |
-| spline | 1600 | 36 | 3200 | holds | yes | -67.5971 | -8.0000 | 7.450e+00 | 4.568e-03 |
-| spline | 1600 | 100 | 3200 | holds | yes | +6.0590 | -8.0000 | 1.757e+00 | 2.434e-02 |
-| spline | 1600 | 289 | 3200 | holds | yes | +8.0410 | -8.0000 | 2.005e+00 | 2.425e-01 |
-| spline | 1600 | 324 | 3200 | holds | yes | +8.0093 | -8.0000 | 2.001e+00 | 2.677e-01 |
-| spline | 3600 | 36 | 7200 | holds | yes | -67.5988 | -8.0000 | 7.450e+00 | 6.936e-03 |
-| spline | 3600 | 100 | 7200 | holds | yes | +6.0634 | -8.0000 | 1.758e+00 | 4.192e-02 |
-| spline | 3600 | 289 | 7200 | holds | yes | +8.0137 | -8.0000 | 2.002e+00 | 2.997e-01 |
-| spline | 3600 | 324 | 7200 | holds | yes | +8.0055 | -8.0000 | 2.001e+00 | 3.481e-01 |
+| pairwise | 144 | 36 | 288 | holds | yes | -2.6794 | -8.0000 | 6.651e-01 | 1.978e-04 |
+| pairwise | 144 | 100 | 288 | holds | yes | -10.4041 | -8.0000 | 3.005e-01 | 2.198e-04 |
+| pairwise | 144 | 289 | 288 | holds | yes | +3.8729 | -8.0000 | 1.484e+00 | 2.880e-04 |
+| pairwise | 144 | 324 | 288 | fails | yes | -9.7582 | -8.0000 | 2.198e-01 | 3.094e-04 |
+| pairwise | 400 | 36 | 800 | holds | yes | -2.6792 | -8.0000 | 6.651e-01 | 1.364e-03 |
+| pairwise | 400 | 100 | 800 | holds | yes | -12.4646 | -8.0000 | 5.581e-01 | 1.388e-03 |
+| pairwise | 400 | 289 | 800 | holds | yes | -7.9938 | -8.0000 | 7.785e-04 | 1.475e-03 |
+| pairwise | 400 | 324 | 800 | holds | yes | -7.9385 | -8.0000 | 7.687e-03 | 1.493e-03 |
+| pairwise | 1600 | 36 | 3200 | holds | yes | -2.6743 | -8.0000 | 6.657e-01 | 2.118e-02 |
+| pairwise | 1600 | 100 | 3200 | holds | yes | -12.1357 | -8.0000 | 5.170e-01 | 2.106e-02 |
+| pairwise | 1600 | 289 | 3200 | holds | yes | -7.9639 | -8.0000 | 4.506e-03 | 2.175e-02 |
+| pairwise | 1600 | 324 | 3200 | holds | yes | -7.9559 | -8.0000 | 5.518e-03 | 2.167e-02 |
+| pairwise | 3600 | 36 | 7200 | holds | yes | -2.6730 | -8.0000 | 6.659e-01 | 1.069e-01 |
+| pairwise | 3600 | 100 | 7200 | holds | yes | -12.2609 | -8.0000 | 5.326e-01 | 1.069e-01 |
+| pairwise | 3600 | 289 | 7200 | holds | yes | -8.0118 | -8.0000 | 1.470e-03 | 1.091e-01 |
+| pairwise | 3600 | 324 | 7200 | holds | yes | -8.0095 | -8.0000 | 1.187e-03 | 1.083e-01 |
+| spline | 144 | 36 | 288 | holds | yes | +67.4044 | -8.0000 | 9.426e+00 | 7.338e-04 |
+| spline | 144 | 100 | 288 | holds | yes | -2.0755 | -8.0000 | 7.406e-01 | 9.126e-03 |
+| spline | 144 | 289 | 288 | holds | yes | stops, rank 239 | -8.0000 | — | — |
+| spline | 144 | 324 | 288 | fails | yes | stops, rank 252 | -8.0000 | — | — |
+| spline | 400 | 36 | 800 | holds | yes | +67.5690 | -8.0000 | 9.446e+00 | 1.037e-03 |
+| spline | 400 | 100 | 800 | holds | yes | -5.7847 | -8.0000 | 2.769e-01 | 1.047e-02 |
+| spline | 400 | 289 | 800 | holds | yes | -8.1443 | -8.0000 | 1.804e-02 | 1.401e-01 |
+| spline | 400 | 324 | 800 | holds | yes | -7.9582 | -8.0000 | 5.222e-03 | 1.799e-01 |
+| spline | 1600 | 36 | 3200 | holds | yes | +67.5971 | -8.0000 | 9.450e+00 | 2.301e-03 |
+| spline | 1600 | 100 | 3200 | holds | yes | -6.0590 | -8.0000 | 2.426e-01 | 1.591e-02 |
+| spline | 1600 | 289 | 3200 | holds | yes | -8.0410 | -8.0000 | 5.120e-03 | 1.642e-01 |
+| spline | 1600 | 324 | 3200 | holds | yes | -8.0093 | -8.0000 | 1.160e-03 | 2.063e-01 |
+| spline | 3600 | 36 | 7200 | holds | yes | +67.5988 | -8.0000 | 9.450e+00 | 4.144e-03 |
+| spline | 3600 | 100 | 7200 | holds | yes | -6.0634 | -8.0000 | 2.421e-01 | 2.499e-02 |
+| spline | 3600 | 289 | 7200 | holds | yes | -8.0137 | -8.0000 | 1.718e-03 | 2.029e-01 |
+| spline | 3600 | 324 | 7200 | holds | yes | -8.0053 | -8.0000 | 6.602e-04 | 2.530e-01 |
 
 The row `N = 144`, `M = 289` has `dN = M − 1` and meets the condition at its bound; `N = 144`,
-`M = 324` fails it. Every lattice holds a particle in every support. `--quick` takes the lattices
-`12` and `20` and the cells `8`, `15` and `16`, and the gate checks the verdict of every row of
-it against `dN ≥ M − 1`.
+`M = 324` fails it. Every lattice holds a particle in every support. The spline method stops on
+both rows of `N = 144` at the higher `M`: at `M = 289` the numerical rank of `K` is 239 with these
+weights and with uniform weights alike, so `dN ≥ M − 1` and a particle in every support do not
+suffice there. `--quick` takes the lattices `12` and `20` and the cells `8`, `15` and `16`, and
+the gate checks the verdict of every row of it against `dN ≥ M − 1`, and that the spline method
+stops on the two rows of `N = 144` at `M = 289` and `324` and on no other row.

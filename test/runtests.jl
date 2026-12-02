@@ -41,7 +41,8 @@ const TESTS = [
         "Reduced March" => "particles/time_marching.jl",
         "Diagnostics" => "particles/diagnostics.jl",
         "Reduced Equations" => "particles/reduced_equations.jl",
-        "Bump-on-tail Scripts" => "integration/bump_on_tail_scripts.jl"
+        "Bump-on-tail Scripts" => "integration/bump_on_tail_scripts.jl",
+        "Spline Parity Scripts" => "integration/spline_parity_scripts.jl"
     ],
     "quality" => [
         "Aqua" => "quality/aqua.jl",

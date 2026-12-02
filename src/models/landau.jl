@@ -17,11 +17,15 @@ const _LANDAU_CHUNK = 256
 # - `rhs`: the load array of the particle projection;
 # - `vals`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
-# - `Kc`: the copy of `K1` or `K2` that the least-squares solve factorises in place;
+# - `Kc`: the stacked `[K1 K2]`, `M × 2N`, of the minimum-norm solve;
 # - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
 # - `last_x`: the flattened iterate of the most recent residual evaluation of
-#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`.
-struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
+#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`;
+# - `solver`: the `Ref` of the SVD `LinearSolver` of GeometricSolvers of an `M × 2N` matrix,
+#   built once with the cache and refactorised with `refactorize!!` on each evaluation, which
+#   writes into its buffers.
+struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
+    LS <: Ref{<:GeometricSolvers.LinearSolver{T}}} <: Cache{T}
     pdist::PT
     sdist::ST
 
@@ -59,8 +63,9 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
     Kc::Matrix{T}
     guess::Matrix{T}
     last_x::Vector{T}
+    solver::LS
 
-    function LandauCache{T}(pdist, sdist) where {T}
+    function LandauCache{T}(pdist, sdist, solver::Ref) where {T}
         M = length(sdist)
         N = size(pdist.particles.v, 2)
         q = sdist.quadrature
@@ -81,21 +86,52 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <
         U = ntuple(_ -> Matrix{T}(undef, Q, nblk), 3)
         bufs = () -> _local_buffers(sdist.basis, T)
 
-        new{T, typeof(pdist), typeof(sdist)}(pdist, sdist, v, v̇, J, L, LJ, K1, K2,
-            D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
+        new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
+            K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
             X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
-            mass_workspace(mass_operator(sdist), T), zeros(T, (M, N)), zero(v),
-            Vector{T}(undef, length(v)))
+            mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), zero(v),
+            Vector{T}(undef, length(v)), solver)
     end
+end
+
+# The solver's type depends on the shape of the stacked matrix, which `init` reads at run time,
+# so the cache takes it as an argument, and a call of a union of its types is split.
+function LandauCache{T}(pdist, sdist) where {T}
+    LandauCache{T}(pdist, sdist, _stacked_solver(T, length(sdist), size(pdist.particles.v, 2)))
 end
 
 function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) where {T}
     LandauCache{T}(pdist, sdist)
 end
 
-@collision_cache LandauCache
+# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. `LinearProblem` refuses a matrix of
+# no columns: for no particles the solver has one column, and no evaluation reaches it, because
+# `compute_J!` throws first on the projection of no particles, which is zero.
+function _stacked_solver(::Type{T}, M, N) where {T}
+    A = zeros(T, (M, max(2N, 1)))
+    return Ref(GeometricSolvers.init(
+        GeometricSolvers.LinearProblem(A), GeometricSolvers.SVDFactorization()))
+end
+
+# The type of the solver of a re-typed `c` of the element type `AT`: the type of `c`'s solver with
+# `AT` for `c`'s element type `T` in every parameter, so that its buffers are those of `AT` and its
+# shape is that of `c`'s `M × 2N` matrix. Computed from the types alone, so that the lookup in
+# `CacheDict` stays inferable.
+function _solver_type(AT::Type, ::LandauCache{T, <:Any, <:Any, LS}) where {T, LS}
+    _retype(AT, T, LS)
+end
+
+function _retype_param(AT, T, p)
+    p === T && return AT
+    p isa DataType && !isempty(p.parameters) || return p
+    return p.name.wrapper{[_retype_param(AT, T, q) for q in p.parameters]...}
+end
+
+@generated _retype(::Type{AT}, ::Type{T}, ::Type{X}) where {AT, T, X} = _retype_param(AT, T, X)
+
+@collision_cache LandauCache _solver_type(AT, c)
 
 @doc raw"""
     Landau(dist, ent; γ = -3, ν = 1.0)
@@ -105,21 +141,28 @@ The Landau collision operator of the MP-L manuscript on the particles of `dist`,
 [`CollisionEntropy`](@ref) of a `SplineDistribution` of two velocity dimensions, the exponent `γ`
 of the [`kernel`](@ref) and the collision frequency `ν`.
 
-This is the method of the manuscript's appendix. For each velocity component ``c``, its vector
-field ``\dot{v}_c`` is `ν` times the pivoted-QR least-squares solution of
-``\mathbb{K}_c \dot{v}_c = \mathbb{L} \, \mathbb{L}_k``, with ``\mathbb{K}_c`` of
-[`compute_K!`](@ref), ``\mathbb{L}`` of [`compute_L!`](@ref) and ``\mathbb{L}_k`` of
-[`compute_J!`](@ref). The appendix states ``\dot{v} = -\mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k``
-for the stacked matrix ``\mathbb{K}``; K96 of `KNOWN_ISSUES.md` records the difference in the
-sign and in the solve of each component alone.
+This is the method of the manuscript's appendix. Its vector field is
+``\dot{v} = -\nu \, \mathbb{K}^{+} \mathbb{L} \, \mathbb{L}_k``, the minimum-norm solution of
+``\mathbb{K}_1 \dot{v}_1 + \mathbb{K}_2 \dot{v}_2 = -\nu \, \mathbb{L} \, \mathbb{L}_k`` for the
+stacked matrix ``\mathbb{K} = [\mathbb{K}_1 \; \mathbb{K}_2]`` of `M` rows and `2N` columns, with
+``\mathbb{K}_c`` of [`compute_K!`](@ref), ``\mathbb{L}`` of [`compute_L!`](@ref) and
+``\mathbb{L}_k`` of [`compute_J!`](@ref).
+The solve is the SVD of `GeometricSolvers.LinearProblem` with
+`GeometricSolvers.SVDFactorization()`, truncated at the numerical rank of ``\mathbb{K}``, the
+number of its singular values above `√max(M, 2N) eps σ₁`. The appendix needs the rank `M − 1`,
+for which `2N ≥ M − 1` and a particle in the support of every basis function; at a lower rank
+`collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
+functions with no particle in their support.
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
 [`PairwiseLandau`](@ref) holds a `Landau` of the same arguments and takes its projection, its
 matrices and its kernel from it.
 
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`. The model keeps one cache of work arrays per
-element type of the velocities, so an evaluation of the vector field allocates no more than its
-least-squares solves.
+element type of the velocities, with the solver of the SVD, which each evaluation refactorises
+with `GeometricSolvers.refactorize!!`, so an evaluation of the vector field allocates nothing.
+The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports no other, so a
+`Landau` of `Float16` or `BigFloat` velocities throws a `MethodError` at construction.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
@@ -603,25 +646,41 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # solve for vector field
     mul!(cache.LJ, cache.L, cache.J)
 
-    # `\` on a rank-deficient least-squares problem is the minimum-norm solution — Julia
-    # routes it through `qr(A, ColumnNorm())` and LAPACK's complete-orthogonal path, which is
-    # xGELSY — so this is `pinv(K) * LJ` without forming the pseudo-inverse.
-    #
-    # The step from eq(147) to eq:particle_ode_final in the appendix uses K K⁺ = I, which needs
-    # K to have full row rank. That hypothesis is not checked here: a rank check costs two SVDs
-    # of an M×N matrix per vector-field evaluation, and there is nothing this function could do
-    # with the answer other than proceed anyway. It belongs in a diagnostic script.
-    #
-    # `K \ LJ` factorises a copy of `K`; here that copy is the cache's `Kc`, factorised in
-    # place by `qr!`. For Np ≠ M this is the factorisation and the solve that `\` takes. For a
-    # square `K` (Np == M), `\` takes an LU factorisation instead, and this takes the pivoted
-    # QR. The pivots and the reflectors of the factorisation, the workspace of the solve and
-    # its result still allocate.
-    v̇[1, :] .= qr!(copyto!(cache.Kc, cache.K1), ColumnNorm()) \ cache.LJ
-    v̇[2, :] .= qr!(copyto!(cache.Kc, cache.K2), ColumnNorm()) \ cache.LJ
+    # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`, stacked in the
+    # cache's `Kc`: the SVD of `Kcᵀ`, of `Kc` where `2N ≤ M`, truncated at its numerical rank,
+    # the number of singular values above `√max(M, 2N) eps(ST) σ₁`. The step from eq(147) to
+    # eq:particle_ode_final of the appendix uses K K⁺ = I on L J, which needs the rank M − 1
+    # (the constants span the null space of Kᵀ, and L J is orthogonal to them), and for it
+    # `dN ≥ M − 1` and a particle in the support of every basis function; a lower rank throws.
+    # The cache's solver factorises `Kc` into its own buffers, and `x` is its solution buffer.
+    N = size(v, 2)
+    M = length(cache.LJ)
+    copyto!(view(cache.Kc, :, 1:N), cache.K1)
+    copyto!(view(cache.Kc, :, (N + 1):(2N)), cache.K2)
+    solver = cache.solver[] = GeometricSolvers.refactorize!!(cache.solver[], cache.Kc)
+    x, status = GeometricSolvers.solve!(solver, cache.LJ)
+    status.code === GeometricSolvers.SUCCESS && status.rank ≥ M - 1 ||
+        _throw_landau_rank(status, cache.Kc)
 
-    # Scale by the collision frequency, as every other collision model here does.
-    v̇ .*= landau.ν
+    # The sign of the appendix's `v̇ = −K⁺ L J`, and the collision frequency, as every other
+    # collision model here scales by it.
+    v̇[1, :] .= -landau.ν .* view(x, 1:N)
+    v̇[2, :] .= -landau.ν .* view(x, (N + 1):(2N))
 
     return nothing
+end
+
+# The refusal of the minimum-norm solve of `collisional_vectorfield!` of `Landau`: a solve that
+# did not succeed, or a stacked `K` of `M` rows below the rank `M − 1` of the appendix, with the
+# number of its zero rows, of the basis functions with no particle in their support.
+@noinline function _throw_landau_rank(status, K)
+    M = size(K, 1)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "Landau: the minimum-norm solve of the stacked K = [K₁ K₂] returned $(status.code)")
+    zero_rows = count(k -> all(iszero, view(K, k, :)), axes(K, 1))
+    throw(DomainError(Int(status.rank),
+        "Landau: the stacked K = [K₁ K₂] of $M rows has the numerical rank $(status.rank), " *
+        "below the rank M − 1 = $(M - 1) that v̇ = −ν K⁺ L J needs (dN ≥ M − 1 and a " *
+        "particle in the support of every basis function); the number of zero rows of K, " *
+        "of the basis functions with no particle in their support, is $zero_rows"))
 end

@@ -201,8 +201,9 @@ Anderson-accelerated fallback method of `MetriplecticLenardBernstein`) until
 `‖r‖₂ ≤ RATE_SOLVER_TOLERANCE ‖vⁿ‖₂`, with up to `RATE_SOLVER_ITERATIONS` iterations for each
 member of the fallback; this is not the `maxiters` budget of `Picard_iterate_over_particles!`,
 which the members share. Where a solve returns another code than `SUCCESS` (`MAXITERS`,
-`STALLED` or `NONFINITE`), the step takes the iterate that the solve returns, and the run counts
-the step and keeps the largest residual of such a step.
+`STALLED` or `NONFINITE`), the run counts the step and keeps the largest residual of such a
+step. Every step then takes the fixed-point update `vⁿ + h v̇((x + vⁿ) / 2)` at the iterate `x`
+that the solve returns.
 
 Returns the times `t`, the temperature `T` at each time, the density `n₀` of `initial`, the
 temperature `T₀`, the count `stalled` of the steps whose solve did not return `SUCCESS` and the
@@ -258,7 +259,10 @@ function relax_frozen(initial, bracket, options)
             stalled += 1
             residual = max(residual, status.fnorm)
         end
-        copyto!(v, xsol)
+        # the fixed-point update at the iterate of the solve, as in `Picard_iterate_over_particles!`
+        p.v_mid .= (xsol .+ v) ./ 2
+        frozen_rhs!(p.v̇, p.v_mid, model, n₀, u₀, ε₀)
+        v .+= h .* p.v̇
         push!(T, temperature(v, w))
     end
     return (t = collect(0:n) .* h, T, n₀, T₀, stalled, residual)

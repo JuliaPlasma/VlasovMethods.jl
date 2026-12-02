@@ -98,9 +98,12 @@
 #
 # `landau_cases.jl` runs with `--quick` four times at its default `γ = −3`, without a rate check:
 # case (a), the bi-Maxwellian, under both methods, the double Maxwellian under `pairwise` and the
-# BKW profile under `spline`. Each run must exit 0, print its wall-clock time, write its two
-# figures and its record with the quick parameters, its method, its case, `gamma = −3` and
-# `rate_check = 0`, and print no rate check. The rate check runs with `--method pairwise --gamma 0
+# BKW profile under `spline`. Each run must write its record with the quick parameters, its
+# method, its case, `gamma = −3` and `rate_check = 0`, and print no rate check. Each `pairwise`
+# run must exit 0, print its wall-clock time and write its two figures. Each `spline` run must
+# stop at its first step, the expected outcome: exit non-zero with the `DomainError` of a stacked
+# `K` of 36 rows below the rank `M − 1 = 35`, write no figure, and record `stopped_at = h` and no
+# step reached. The rate check runs with `--method pairwise --gamma 0
 # --rate-check`: the gate checks that it prints the closed form `8` and the control `4`, that the
 # instantaneous rate lies within `2 %` of `8`, where the quick run measures `8.009493`, and more
 # than `2 %` from `4`, and that its record carries the measured rate. Two more runs check its
@@ -125,8 +128,10 @@
 # method, lattice and cell count, each with `dN = 2N` and the verdict of `dN ≥ M − 1` that the gate
 # computes from `N` and `M` itself — `N = 144`, `M = 289` holds at the bound and `N = 144`,
 # `M = 324` fails —, a particle in every support, the closed form `−8` and the relative error of
-# the measured value against it. The measured value carries its sign: at `N = 400`, `M = 324` the
-# pairwise method's is negative and the spline method's positive (K96). No word of the output of
+# the measured value against it. The spline rows of `N = 144` at `M = 289` and `M = 324`, and no
+# other row, stop: they print `stops, rank r` with `r < M − 1` and no error and no time. The
+# measured value carries its sign: at `N = 400`, `M = 324` the
+# rate of each method is negative, as the closed form's. No word of the output of
 # `landau_cases.jl` and `landau_compare.jl`, of their tables, of the Landau section of
 # `docs/src/scripts/collisions.md` or of the CHANGELOG entries that name them ranks one method
 # above the other: the gate fails on `faster`, `better`, `slower`, `cheaper`, `outperforms` and
@@ -176,6 +181,8 @@ const LANDAU_QUICK = (npart = 200, nsteps = 5, ncell = 4)
 const LANDAU_RUNS = (("pairwise", "bimaxwellian"), ("spline", "bimaxwellian"),
     ("pairwise", "double-maxwellian"), ("spline", "bkw"))
 const LANDAU_FIGURES = ("conservation", "entropy")
+# The message of the stop of a quick spline run, `M = 36`.
+const LANDAU_RANK_STOP = r"DomainError with \d+:\s*Landau: the stacked K = \[K₁ K₂\] of 36 rows has the numerical rank \d+, below the rank M − 1 = 35"
 const LANDAU_RATE = 8.0
 const LANDAU_CONTROL = 4.0
 const LANDAU_RATE_TOLERANCE = 0.02
@@ -194,7 +201,7 @@ const LANDAU_REFUSED = [
     "--quick" => "`--method` is required"]
 const COMPARE_SCRIPT = "landau_compare.jl"
 const COMPARE_QUICK = (lattice = [12, 20], ncell = [8, 15, 16], repeats = 3)
-const COMPARE_ROW = r"^\| (pairwise|spline) \| (\d+) \| (\d+) \| (\d+) \| (holds|fails) \| ([^|]+) \| (\S+) \| (\S+) \| (\S+) \| (\S+) \|$"
+const COMPARE_ROW = r"^\| (pairwise|spline) \| (\d+) \| (\d+) \| (\d+) \| (holds|fails) \| ([^|]+) \| (\S+|stops, rank \d+) \| (\S+) \| (\S+) \| (\S+) \|$"
 const RANKING = r"\b(faster|better|slower|cheaper|outperforms|wins)\b"i
 const LANDAU_DOCS_HEADING = "## Particle methods for the Landau operator"
 
@@ -939,17 +946,31 @@ ranked_texts = Pair{String, String}[]
 
 for (job, (method, case)) in zip(landau, LANDAU_RUNS)
     println("$(LANDAU_SCRIPT) --method $(method) --case $(case)")
-    run_output = finish(job)
+    stops = method == "spline"
+    run_output = finish(job; fails = stops, timed = !stops)
     push!(ranked_texts, "the output of $(LANDAU_SCRIPT) --method $(method)" => run_output)
     stem = "landau_$(case)_$(method)_gamma-3"
-    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")), LANDAU_FIGURES)
     record = joinpath(job.runs, stem * ".hdf5")
     check_record(record, job.args,
         (; LANDAU_QUICK..., method, case, gamma = -3.0, rate_check = 0))
     check(!occursin("rate check", run_output), "it prints no rate check at γ = −3")
-    isfile(record) &&
-        check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), record, "r"),
-            "$(stem).hdf5 records no stopped_at")
+    if stops
+        check(occursin(LANDAU_RANK_STOP, run_output),
+            "it stops with the DomainError of the rank of K below M − 1 = 35")
+        foreach(
+            name -> check(!isfile(joinpath(job.results, "$(stem)_$(name).pdf")),
+                "$(stem)_$(name).pdf is not written"),
+            LANDAU_FIGURES)
+        tstep = LandauCases.METHODS[method].tstep
+        n = check_stopped_steps(record, tstep, LANDAU_QUICK.nsteps * tstep)
+        check(n == 1, "it stops at the first step: $(n - 1) steps reached")
+    else
+        foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
+            LANDAU_FIGURES)
+        isfile(record) &&
+            check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), record, "r"),
+                "$(stem).hdf5 records no stopped_at")
+    end
 end
 
 println("$(LANDAU_SCRIPT) --method pairwise --gamma 0 --rate-check")
@@ -1034,21 +1055,35 @@ let compare_output = finish(compare), table = joinpath(compare.results, "landau_
         check(length(rows) == length(expected) && sizes == expected,
             "the table holds one row per method, lattice and cell count: $(length(rows)) rows")
         wrong = String[]
+        stopped = Set{Tuple{Int, Int}}()
         for row in rows
             N, M, dN = parse.(Int, row.captures[2:4])
-            measured, closed, err = parse.(Float64, row.captures[7:9])
+            closed = parse(Float64, row[8])
             verdict = 2N ≥ M - 1 ? "holds" : "fails"
             dN == 2N && row[5] == verdict || push!(wrong, "$(row.match): rank")
             isapprox(closed, -LANDAU_RATE; atol = 1e-4) ||
                 push!(wrong, "$(row.match): closed")
+            row[6] == "yes" || push!(wrong, "$(row.match): support")
+            stop = match(r"^stops, rank (\d+)$", row[7])
+            if stop !== nothing
+                push!(stopped, (N, M))
+                row[1] == "spline" && parse(Int, stop[1]) < M - 1 &&
+                row[9] == row[10] == "—" ||
+                    push!(wrong, "$(row.match): stop")
+                continue
+            end
+            measured, err = parse.(Float64, (row[7], row[9]))
             isapprox(err, abs(measured + LANDAU_RATE) / LANDAU_RATE; rtol = 5e-3, atol = 2e-5) ||
                 push!(wrong, "$(row.match): error")
             occursin(r"^[+-]", row[7]) || push!(wrong, "$(row.match): sign")
-            row[6] == "yes" || push!(wrong, "$(row.match): support")
         end
         check(isempty(wrong),
             "every row has dN = 2N, the gate's verdict of dN ≥ M − 1, a particle in every " *
-            "support, the closed form −8 and its relative error: $(wrong)")
+            "support, the closed form −8, and its relative error or, for a spline row that " *
+            "stops, a rank below M − 1: $(wrong)")
+        check(stopped == Set([(144, 289), (144, 324)]),
+            "the spline method stops at N = 144 on M = 289 and M = 324, and nowhere else: " *
+            "$(stopped)")
         verdicts = Dict((parse(Int, row[2]), parse(Int, row[3])) => row[5] for row in rows)
         check(
             get(verdicts, (144, 289), "") == "holds" &&
@@ -1056,9 +1091,8 @@ let compare_output = finish(compare), table = joinpath(compare.results, "landau_
             "N = 144 holds at M = 289, where dN = M − 1, and fails at M = 324")
         signs = Dict(row[1] => parse(Float64, row[7])
         for row in rows if (row[2], row[3]) == ("400", "324"))
-        check(get(signs, "pairwise", 0.0) < 0 && get(signs, "spline", 0.0) > 0,
-            "at N = 400, M = 324 the pairwise rate is negative and the spline rate positive: " *
-            "$(signs)")
+        check(get(signs, "pairwise", 0.0) < 0 && get(signs, "spline", 0.0) < 0,
+            "at N = 400, M = 324 the rate of each method is negative: $(signs)")
     end
 end
 
