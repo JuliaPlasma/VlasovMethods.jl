@@ -389,20 +389,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
-- **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the drivers' uniform knots and
-  on knots at the quantiles of the initial sample** (K8, K94): figure 1 of
-  `scripts/pd_lb_fig1_2.jl` at `M = 25`, the runs of `scripts/pd_lb_fig3_6.jl` and
-  `scripts/pd_lb_fig7_8.jl` at seed 1, and seed sweeps over figures 1 and 2 and over both runs of
-  `scripts/pd_lb_fig3_6.jl`. The quantile basis is built in the script from `GeneralMesh`,
-  `BSplineBasis`, `SplineQuadrature` and the five-argument `SplineDistribution` constructor;
-  `src/` and the drivers are unchanged. For the runs of `scripts/pd_lb_fig3_6.jl` and
+- **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the drivers' uniform knots, on
+  knots at the quantiles of the initial sample and on two knot vectors that are coarser in the
+  tails (`tails2`, `tails8`), and examines the state at which the runs on the uniform knots stop**
+  (K8, K94): figure 1 of `scripts/pd_lb_fig1_2.jl` at `M = 25`, the runs of
+  `scripts/pd_lb_fig3_6.jl` and `scripts/pd_lb_fig7_8.jl` at seed 1, and seed sweeps over figures
+  1 and 2 and over both runs of `scripts/pd_lb_fig3_6.jl`. The bases are built in the script from
+  `GeneralMesh`, `BSplineBasis`, `SplineQuadrature` and the five-argument `SplineDistribution`
+  constructor; `src/` and the drivers are unchanged. For the runs of `scripts/pd_lb_fig3_6.jl` and
   `scripts/pd_lb_fig7_8.jl` at seed 1 it records, per knot vector, the stop, the minimum of `f_s`
   at the particles, the drift of mass, momentum and energy, the final entropy, the condition
-  number of the mass matrix, the wall-clock time and the quadrature error of the moments
-  `k = 0…4`; for figure 1 at seed 1 the stop, the minimum of `f_s`, the condition number and the
-  moment errors; for the sweeps the stops at each seed. It throws where the moments `0, 1, 2` of
-  a projection miss `1e-12`. The measured numbers
-  are in K94. It runs with `julia --startup-file=no --project=scripts scripts/velocity_knots.jl`.
+  number of the mass matrix, the cell widths, the wall-clock time and the quadrature error of the
+  moments `k = 0…4`; for figure 1 at seed 1 the stop, the minimum of `f_s`, the condition number,
+  the cell widths and the moment errors; for the sweeps the stops at each seed. It throws where
+  the moments `0, 1, 2` of a projection miss `1e-12`. The case `stop_state` logs the evaluations
+  of the right-hand side in the stopping step of the 1000-particle run of
+  `scripts/pd_lb_fig3_6.jl` and of `scripts/pd_lb_fig7_8.jl`, and solves that step again with a
+  copy of the right-hand side without the check `f_s > 0`. The measured numbers are in K94. It
+  runs with `julia --startup-file=no --project=scripts scripts/velocity_knots.jl`.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
   `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
   that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.
