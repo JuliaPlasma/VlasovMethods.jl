@@ -25,8 +25,8 @@
 #
 # Figure 2: for each `N` of `--sweep-npart`, `N` normal velocities, drawn after seeding the random
 # number generator with `--seed` again, so that each `N` has its own sample, are projected onto
-# `--sweep-nbasis` basis functions on the knots `--knots`, built from that sample where they
-# depend on the sample (`eq:projection_f`), and `eq:velocity_ode` is evaluated at them. The
+# `--sweep-nbasis` basis functions (`eq:projection_f`) on the knots `--knots`, built from that
+# sample where they depend on the sample, and `eq:velocity_ode` is evaluated at them. The
 # figure is the sample variance `Σ v̇² / N` against `1 / N`, with the fitted exponent; the
 # manuscript's reference curve is `1 / N`.
 #

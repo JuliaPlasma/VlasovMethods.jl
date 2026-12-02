@@ -4,7 +4,7 @@
 # this file first. It holds the command line with `--quick`, the spline basis of `M` basis
 # functions, the time stepping, the HDF5 record and the saving of a figure.
 #
-# The knots of the basis are the option `--knots` of the Lenard–Bernstein drivers (`DRIVER_KNOTS`).
+# The knots of the basis are the option `--knots` of the five figure drivers (`DRIVER_KNOTS`).
 # The default of `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`,
 # `tails8`, differs from the setup that the manuscript states, 41 uniform cubic splines on
 # [−10, 10]: it takes the knots from the initial sample of each run, equal cells on the core

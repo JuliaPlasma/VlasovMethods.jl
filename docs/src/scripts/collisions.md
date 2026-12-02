@@ -212,7 +212,7 @@ the PD-LB figures of the same distribution, since MP-LB states none: 41 cubic ba
 
 - `--case shifted-normal`, the default: 1000 velocities from the normal distribution of mean 2
   and variance 1, `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a
-  shifted normal distribution, which is seeded with 2;
+  shifted normal distribution;
 - `--case double-maxwellian`: 1000 velocities, half from the normal distribution of mean 2 and
   half from that of mean `−2`, `h = 8e-4`, to `t = 5`, seeded with `--seed 1`, as in the relaxation of a bi-Maxwellian;
 - `--case uniform`: 200 velocities from the uniform distribution on `[−2, 2]`, `h = 1e-4`, to

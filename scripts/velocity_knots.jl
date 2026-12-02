@@ -1,5 +1,5 @@
 # Where and whether the runs of the Lenard–Bernstein figure drivers stop (K8, K94), on the uniform
-# knots of the drivers, on knots at the quantiles of the initial sample and on knots that are
+# knots of the manuscript, on knots at the quantiles of the initial sample and on knots that are
 # coarser in the tails; and at which state of the solve the runs on the uniform knots stop.
 #
 #   julia --startup-file=no --project=scripts scripts/velocity_knots.jl \

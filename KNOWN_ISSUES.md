@@ -477,7 +477,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
   `GeometricIntegrators` until its `GeometricSolvers` extension lands.
   `julia --startup-file=no --project=scripts scripts/velocity_knots.jl` runs these cases on the
-  drivers' uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
+  manuscript's uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
   ends `±10`, the breakpoints between them at the levels `k / (M − 3)`, fixed for the run). One
   run, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines 0.5.0, GeometricIntegrators 0.19.1
   and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 39 to 40, gives on the uniform

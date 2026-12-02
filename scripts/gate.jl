@@ -12,7 +12,7 @@
 #   `Base.shell_escape` quotes them,
 # - the values of `--quick` in its option attributes, so that a driver that ignores `--quick`
 #   fails here even where its full run fits the budget,
-# - for the Lenard–Bernstein drivers, the attribute `knots` of the driver's default knots:
+# - for the PD-LB figure drivers, the attribute `knots` of the driver's default knots:
 #   `uniform` for `pd_lb_fig1_2.jl` and `tails8` for the others.
 #
 # Every driver that runs to its end must print its wall-clock time. `pd_lb_fig11.jl` must also
@@ -37,7 +37,7 @@
 # them: over these seeds the default run fits `3.34` to `3.50` and `0.21` to `1.19`, stops at
 # `M = 25` at every seed and computes 5 to 12 of the 13 `N`; at the seed 1 of `--seed`, `3.36`
 # and `0.76`, and 11 of the 13. With `--knots tails8` the exponent of figure 1 at the seed 1 is
-# `0.071` (K184), outside `FIG1_EXPONENT`, so the gate runs no sweep of figure 1 on those knots.
+# `0.071` (K184), outside `FIG1_EXPONENT`, so the gate checks no exponent on those knots.
 #
 # Five more runs check the edges of the drivers:
 #
