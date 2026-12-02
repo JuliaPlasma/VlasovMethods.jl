@@ -37,9 +37,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `m = max|v|`, so the tolerance stays finite where `max(v²)` overflows, and a field whose
   kinetic energy holds an `Inf` is refused there. The same grid in another form, such as a
   `LinRange` for the state's `range` given to the three-argument constructor, differs by
-  round-off: at most `1.2 eps(T)` relative in a spacing and `4.1 eps(T) max(v²)/2` in the kinetic
-  energy over 20000 random grids in each precision, on Julia 1.13.4
-  (`scripts/workspace_guard_roundoff.jl`). An exact comparison refused
+  round-off: at most `1.0 eps(T)` relative in a spacing and `4.01 eps(T) max(v²)/2` in the kinetic
+  energy between the two workspaces over 20000 random grids in each precision, on Julia 1.13.4
+  (`scripts/workspace_guard_roundoff.jl`, which builds both with the constructors). An exact
+  comparison refused
   such a field, for example on the `Float64` grid of 8 × 16 nodes on `[0, 4π) × [−6, 6]`, whose
   kinetic energy differs by `24 eps(Float64)` at a node. Custom fields
   that join `ProjectorSplitting` RK4 through `_lowrank_*` pass untouched. K183 is removed: it

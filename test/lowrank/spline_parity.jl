@@ -246,7 +246,7 @@ end
             Y = LowRankParityDistribution(distribution(P, landau(P)), rank)
             method = LowRankParitySplitting(rank)
             H₀ = energy(P, Y)
-            drift, kept, fixed = 0.0, true, 0.0
+            drift, kept, fixed = zero(T), true, zero(T)
             for n in 1:400
                 lowrank_step!(Y, method, P.w, 0, 1e-3)
                 drift = max(drift, abs(energy(P, Y) - H₀) / abs(H₀))
@@ -268,7 +268,7 @@ end
         Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
         method = LowRankParitySplitting((6, 6))
         H₀ = energy(P, Y)
-        drift, kept = 0.0, true
+        drift, kept = zero(T), true
         for n in 1:400
             lowrank_step!(Y, method, P.w, 0, 1e-3)
             drift = max(drift, abs(energy(P, Y) - H₀) / abs(H₀))
