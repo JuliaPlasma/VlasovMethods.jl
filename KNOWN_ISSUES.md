@@ -442,9 +442,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K94 · The figure drivers of the Lenard–Bernstein manuscript stop where the projection is not positive at a particle: figures 1, 2, 7 and 8 at the manuscript's parameters, figures 3 to 6 at some seeds, and figure 11 with the seed 1234, where the right-hand side of `LenardBernstein` divides by `f_s` without checking its sign.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:172`
+- **location:** `src/models/lenard_bernstein_conservative.jl:173`
 - **evidence:** `compute_coefficients` of `ConservativeLenardBernstein` throws a `DomainError`
-  where `f_s ≤ 0` at a particle (`:172`), and the manuscripts' parameters reach it:
+  where `f_s ≤ 0` at a particle (`:173`), and the manuscripts' parameters reach it:
   one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl` at its default `--seed 1`, with
   Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the projected
   distribution is non-positive at v = 3.9517739700081314`, and the same for `npart =   3162` at
