@@ -194,12 +194,13 @@ end
 
 The step of [`BUG`](@ref), [`AugmentedBUG`](@ref) or [`MidpointBUG`](@ref) on the
 [`LowRankDistribution`](@ref) `Y` of element type `T`. On a [`GridFactorSpace`](@ref), `field`
-is the workspace [`VlasovMethods.LowRankFields1D1V`](@ref) of the same `T`; on a
+is the workspace [`VlasovMethods.LowRankFields1D1V`](@ref) of the grid of `Y`; on a
 [`SplineFactorSpace`](@ref), it is the workspace [`VlasovMethods.SplineLowRankFields1D1V`](@ref)
-of the same `T`. Its K-, L- and S-fields evaluate the full-order field on the factors, without
-the `nx × nv` array, and the bases and the inner products of the step are those of `Y.space`. The
-step does not check that `field` belongs to `Y.space`: a workspace of another space of the same
-size and element type is taken. The fields are autonomous, so `t` is not read. Each K-, L-, S-
+of the spline space of `Y`. Its K-, L- and S-fields evaluate the full-order field on the factors,
+without the `nx × nv` array, and the bases and the inner products of the step are those of
+`Y.space`. Before checking `τ` or the rank bounds and before any write, the step throws an
+`ArgumentError` if `field` does not match `Y.space` in workspace kind, element type, or grid or
+spline space. The fields are autonomous, so `t` is not read. Each K-, L-, S-
 and Galerkin substep is one step of the classical RK4 tableau over its interval. The contract
 of every step, the conversion of `t` and `τ` and the refusal of a non-finite `τ`, is that of the
 generic [`lowrank_step!`](@ref).
@@ -214,17 +215,9 @@ factors of rank `r`, non-finite as they come; the augmented and the midpoint BUG
 truncation and install the first `r` columns of the augmented bases and an `r × r` core of `NaN`,
 with `r` the rank of the input. The status that a caller tests is `all(isfinite, Y.S)`.
 """
-function lowrank_step!(Y::LowRankDistribution{T, <:GridFactorSpace}, method::BUGMethod,
-        field::LowRankFields1D1V{T}, t, τ::Real) where {T}
-    return _lowrank_bug_step!(Y, method, field, t, τ)
-end
-
-function lowrank_step!(Y::LowRankDistribution{T, <:SplineFactorSpace}, method::BUGMethod,
-        field::SplineLowRankFields1D1V{T}, t, τ::Real) where {T}
-    return _lowrank_bug_step!(Y, method, field, t, τ)
-end
-
-function _lowrank_bug_step!(Y::LowRankDistribution{T}, method, field, t, τ) where {T}
+function lowrank_step!(Y::LowRankDistribution{T}, method::BUGMethod,
+        field::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, t, τ::Real) where {T}
+    _check_field_workspace(Y.space, field, "BUG")
     h = _finite_step(τ, T)
     _check_rank_bounds(method, size(Y.S, 1))
     Y.X, Y.S, Y.V = _bug_step(method, Y.X, Y.S, Y.V, field, Y.space, T(t), h)

@@ -673,7 +673,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
-- **location:** `test/runtests.jl:69`
+- **location:** `test/runtests.jl:73`
 - **evidence:** `split = true` gives the `verification` group a job of its own, but the group
   alone holds about 104 minutes of test time on two workers. In CI run 45340940249 (westus, a
   head without "Projector Splitting Rates") the job took 56 minutes: 14 minutes of setup and
@@ -780,7 +780,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K134 · The macOS CI jobs of the test group `galerkin` take about 120 minutes, the timeout of the job, so the job "Julia 1 - macOS-latest - default - galerkin" is red on the weekly run, a tag and a run by hand.
 
-- **location:** `test/runtests.jl:79`
+- **location:** `test/runtests.jl:83`
 - **evidence:** in the full-matrix CI run 45789228548 (`workflow_dispatch`), "Julia 1 -
   macOS-latest - default - galerkin" was cancelled at its timeout of 120 minutes, and "Julia min -
   macOS-latest - default - galerkin" passed in 119 min 51 s; the Windows jobs of the group took
@@ -806,31 +806,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   background. A test that constructs with `background = -M` catches the mutant.
 - **kind:** missing test
 - **found:** PR #160
-
-### K137 · A step of `ProjectorSplitting` with a field of another element type than the state, a `LowRankFields1D1V{Float32}` field on a `Float64` state or, with `ImplicitMidpointSubsteps`, a `SplineLowRankFields1D1V` of either precision on a spline state of the other, throws a `MethodError` from inside a substep, not an `ArgumentError` that names the element types.
-
-- **location:** `src/lowrank/projector_splitting_midpoint.jl:376`
-- **evidence:** a rank-2 `Float64` state on 8 × 16 nodes of `[0, 4π) × [−6, 6]` and the field
-  `LowRankFields1D1V` of the same grid in `Float32`, one step of `τ = 0.05` on Julia 1.13.4.
-  With `ImplicitMidpointSubsteps()`, `:lie` and `:strang` both throw
-  `MethodError: no method matching _potential!(::Vector{Float32}, ::Matrix{Float64}, ::Matrix{Float64}, ::LowRankFields1D1V{Float32, Matrix{Float32}, PeriodicVelocityClosure})`.
-  The RK4 substeps of the same `ProjectorSplitting(:lie)` and `ProjectorSplitting(:strang)`
-  behave the same way, with
-  `MethodError: no method matching _kfield!(::Matrix{Float64}, ::Matrix{Float64}, ::Matrix{Float64}, ::LowRankFields1D1V{Float32, Matrix{Float32}, PeriodicVelocityClosure})`
-  from `src/lowrank/projector_splitting.jl:8`. In all four cases `X`, `S` and `V` stay equal to
-  their values before the step, because each step writes the state only after its last substep.
-  On a spline state, a rank-4 state on the space of 8 periodic cubic x-splines of [0, 4π) and 29
-  clamped cubic v-cells of [−10, 10] and the `SplineLowRankFields1D1V` of that space in the other
-  precision, one Lie step of `ImplicitMidpointSubsteps()` with `τ = 0.05` throws
-  `MethodError: no method matching _potential!(::Vector{Float64}, ::Matrix{Float32}, ::Matrix{Float32}, ::VlasovMethods.SplineLowRankFields1D1V{Float64, …})`
-  for a Float32 state, and the same with the two types swapped for a Float64 state; `X`, `S` and
-  `V` stay equal to their values before the step. `_check_midpoint` checks the kind of the field
-  against the state's factor space but not its element type against that of the state; a check
-  of `eltype(Y)` against the element type of the field there, and the same before the RK4
-  substeps, gives an `ArgumentError` before any substep.
-- **kind:** defect
-- **found:** 2026-11-26; 2026-11-29 for `ImplicitMidpointSubsteps` on a spline state, by the
-  critic of the part that runs it there
 
 ### K138 · `evaluate` on a `TensorSplineDistribution` raises an `InexactError` from SimpleSplines at a non-finite coordinate, and returns 0 at a velocity outside the domain of its velocity basis.
 
@@ -957,44 +932,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   passes 286/286 and `test/lowrank/parity.jl` 936/936.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
-
-### K149 · A step of `ProjectorSplitting`, with the RK4 substeps or with `ImplicitMidpointSubsteps` on a spline state, takes the field workspace of another factor space of the same size, and mixes the mass matrices of `Y.space` with the tables of the field.
-
-- **location:** `src/lowrank/projector_splitting.jl:118`
-- **evidence:** a rank-4 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
-  clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same x basis with
-  the v cells on [−6, 6]: `size` of the two spaces is equal, and
-  `lowrank_step!(Y, ProjectorSplitting(:lie), w2, 0, 1e-4)` returns without an error and with
-  finite factors, in Float64 and Float32, on Julia 1.13.4. The step orthonormalises in
-  `Y.space` and reads the field only through the `_lowrank_*` methods, which do not receive `Y`,
-  so no line compares the space of the field with `Y.space`. A check `field.space === Y.space`
-  for a field that holds a space gives an `ArgumentError` before any substep. The same holds for
-  `ImplicitMidpointSubsteps`: a rank-4 state on the space of 8 periodic cubic x-splines of
-  [0, 4π) and 29 clamped cubic v-cells of [−10, 10], and the `SplineLowRankFields1D1V` of the same
-  x basis with the v cells on [−6, 6]: `lowrank_step!(Y, ProjectorSplitting(:lie; substeps =
-  ImplicitMidpointSubsteps()), w2, 0, 0.05)` returns without an error and with finite factors, in
-  Float64 (at `tol = 1e-14`) and Float32, on Julia 1.13.4. Its check `_check_midpoint` refuses a
-  workspace of the other kind of factor space and does not compare `field.space` with `Y.space`.
-- **kind:** found late
-- **found:** 2026-11-28; the critic of the spline factor space part, which leaves
-  `src/lowrank/projector_splitting.jl` unchanged; 2026-11-29 for `ImplicitMidpointSubsteps` on a
-  spline state, whose spec leaves the guard to the part that guards every step family
-
-### K151 · A step of `BUG`, `AugmentedBUG` or `MidpointBUG` takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
-
-- **location:** `src/lowrank/bug.jl:222`
-- **evidence:** a rank-2 state on the space of 16 periodic cubic x-splines of [0, 4π) and 97
-  clamped cubic v-cells of [−25, 25], and the `SplineLowRankFields1D1V` of the same v basis with
-  the x cells on [0, 2π): `size` of the two spaces is equal, and
-  `lowrank_step!(Y, BUG(), w2, 0, 1e-4)` returns `Y` with finite factors of the sizes
-  `(16, 2)`, `(2, 2)` and `(100, 2)`, in Float64 and Float32, on Julia 1.13.4; the testset "the
-  refused and the unchecked fields" of `test/lowrank/spline_bug.jl` asserts it. The step takes
-  its bases and inner products from `Y.space` and reads the field only through `_kfield!`,
-  `_lfield!` and `_sfield!`, which do not receive `Y`, so no line compares `field.space` with
-  `Y.space`. The grid workspace `LowRankFields1D1V` holds no space to compare.
-- **kind:** found late
-- **found:** 2026-11-28; the requirement "The decided edges of the spline step" of the BUG on a
-  spline state, which leaves the guard to a later part with K149
 
 ### K152 · The bases `_basis_x` and `_basis_v` of a finite matrix with entries near `floatmax(T)` can be NaN, on the grid and on the spline space, in Float64 and Float32, because the Householder QR that they take overflows.
 
@@ -1162,20 +1099,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   non-finite residual, as `_midpoint` does.
 - **kind:** defect
 - **found:** #174
-
-### K164 · A step of `LowRankParitySplitting` on a spline state takes the field workspace of another spline factor space of the same size, and mixes the bases and inner products of `Y.space` with the tables of the field.
-
-- **location:** `src/lowrank/spline_parity.jl:193`
-- **evidence:** the review of #174: a state on 16 × 29 cubic cells of [−7.5, 7.5] and a
-  `SplineLowRankFields1D1V` on 16 × 29 cubic cells of [−3, 3]:
-  `lowrank_step!(Y, LowRankParitySplitting((6, 6)), field, 0, 1e-3)` returns, and the status is
-  `true`. The method dispatches on the element type alone, and no line compares the field's space
-  with `Y.space`. The docstring requires the field "of the space of `Y`"
-  (`src/lowrank/parity.jl:405`). A check compares the bases, not `===` of the spaces, because
-  `LowRankParityDistribution(dist, …)` builds its own `SplineFactorSpace`. The decided fix guards
-  every spline low-rank step together.
-- **kind:** defect
-- **found:** #174; one fix closes K149, K151 and this entry
 
 ### K165 · No test runs the spline step of `LowRankParitySplitting` under the `ShiftedKineticEnergy` gauge, and its docstring writes the field with `1 ⊗ v²/2` only.
 
@@ -1351,3 +1274,19 @@ has left the file, or that lived only on a merged branch, stays taken.
   other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
 - **kind:** upstream
 - **found:** 2026-12-01
+
+### K183 · `_check_field_workspace` cannot distinguish opposite-sign mirrored 3-node velocity grids under `BoundedVelocityClosure`.
+
+- **location:** `src/lowrank/integrator.jl:77`
+- **evidence:** at `nv = 3` with `BoundedVelocityClosure()`, opposite-sign mirrored velocity grids
+  such as `range(-5.0, 7.0; length = 3)` (`v = [-5, 1, 7]`) and `range(-7.0, 5.0; length = 3)`
+  (`v = [-7, -1, 5]`) share `nx`, `nv = 3`, `hx`, `hv = 6.0`, and `field.kinetic = [0.0, 0.5, 0.0]`
+  (`v[2] = ±1`, with both endpoints zeroed). Because `LowRankFields1D1V` stores only
+  `(:arakawa, :G, :kinetic, :closure)` and neither `v` nor `v_range`, `_check_field_workspace`
+  (`src/lowrank/integrator.jl:77-82`) accepts either workspace on the other space in both `Float64`
+  and `Float32`. For any `nv ≥ 4` (or `PeriodicVelocityClosure`), at least two distinct nodes with
+  fixed spacing `hv > 0` determine `v` uniquely from `v.^2`, so only `nv = 3` under
+  `BoundedVelocityClosure()` is affected; distinguishing it requires storing `v` or `v_range` on
+  `LowRankFields1D1V`.
+- **kind:** found late
+- **found:** 2026-12-01; a limit of keeping `LowRankFields1D1V` fields `(:arakawa, :G, :kinetic, :closure)` unchanged

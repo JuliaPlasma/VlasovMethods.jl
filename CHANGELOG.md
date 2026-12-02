@@ -19,6 +19,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **Unified workspace guard across all low-rank step families and `LowRankIntegrator` (K137, K149,
+  K151, K164).** Every `lowrank_step!` of `BUG`/`AugmentedBUG`/`MidpointBUG`, `ProjectorSplitting`
+  (RK4 and `ImplicitMidpointSubsteps`, `:lie` and `:strang`), and `LowRankParitySplitting`, as
+  well as the `LowRankIntegrator` constructor, now checks a built-in workspace (`LowRankFields1D1V`
+  or `SplineLowRankFields1D1V`) against the state's factor space before checking `τ`, `iszero(τ)`,
+  or rank bounds and before any substep or write, throwing an `ArgumentError` on mismatch while
+  leaving the state unchanged. `SplineLowRankFields1D1V` is matched by factor-space kind, element
+  type, and basis value equality (`field.space === space || (field.space.xbasis == space.xbasis &&
+  field.space.vbasis == space.vbasis)`), so independently constructed equal spline spaces (such as
+  `LowRankParityDistribution(dist, ...)` paired with `SplineLowRankFields1D1V(SplineFactorSpace(dist))`)
+  pass while differing x/v domains, degrees, or warped meshes of the same size are refused.
+  `LowRankFields1D1V` keeps its existing struct fields `(:arakawa, :G, :kinetic, :closure)` and is
+  matched with zero heap allocations by factor-space kind, element type, grid size `(nx, nv)`,
+  grid spacings `(hx, hv)`, and elementwise equality of `field.kinetic` against `space.v` and
+  `field.closure`. Custom fields that join `ProjectorSplitting` RK4 through `_lowrank_*` pass
+  untouched.
 - **`collisional_vectorfield!` of `Landau` returns `v̇ = −ν K⁺ L J` of the appendix, the
   minimum-norm solution for the stacked matrix (K96).** It returned `v̇_c = ν (K_c \ LJ)`, a
   pivoted-QR least-squares solve for each velocity component alone, with the opposite sign of the
@@ -85,6 +101,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
+  silent acceptance (K137, K149, K151, K164).** `lowrank_step!` for `BUG`/`AugmentedBUG`/
+  `MidpointBUG` and `LowRankParitySplitting` now accepts `Union{LowRankFields1D1V,
+  SplineLowRankFields1D1V}` of any element type and validates it through the shared workspace
+  guard; a wrong workspace kind, wrong element type, or wrong grid/spline space raises an
+  `ArgumentError` naming the mismatch before any substep or write (where `BUG`,
+  `LowRankParitySplitting`, and `ProjectorSplitting` previously raised `MethodError` for
+  cross-precision or cross-kind pairs, or silently accepted a workspace of another space of the
+  same size). `LowRankIntegrator` enforces the same guard at construction.
 - **`[compat] julia` rises from 1.12 to 1.13, GeometricSolvers is a new dependency, and
   SimpleSolvers is removed.** The module loads GeometricSolvers with `import GeometricSolvers`
   for its nonlinear and linear solves: `ParitySplitting` calls it for its `f⁺` solve,
@@ -275,8 +300,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
   model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
   explicit increment, so the step is stable only for small `τ` against the spectral radius of
-  the field, 523 at that state. A grid field beside a spline state and a spline field beside a
-  grid state have no method.
+  the field, 523 at that state. A mismatched built-in workspace (wrong kind, element type, or
+  grid/spline space) throws an `ArgumentError` before any substep.
 - **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
   method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
   makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
@@ -294,8 +319,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
   type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
   outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
-  `SplineLowRankFields1D1V`, the workspace of the other kind of factor space, and a field of the
-  `BoundedVelocityClosure`. The fields are evaluated on the factors for a separable gradient of
+  `SplineLowRankFields1D1V`, a workspace whose kind, element type, or grid/spline space does not
+  match the state's factor space, and a field of the `BoundedVelocityClosure`. The fields are
+  evaluated on the factors for a separable gradient of
   rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
   fixed once for its solve.
   Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
@@ -376,8 +402,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   200 steps by `8 · s · N · tol`, with `s` substeps per step. A step refuses a grid workspace on
   a spline state and a spline workspace on a grid state with an `ArgumentError` that starts
   "ImplicitMidpointSubsteps takes a field of the state's factor space", and a field of another
-  type with one that names both workspace types. The step does not check that the workspace
-  belongs to `Y.space` (K149).
+  type with one that names both workspace types.
 
 ### Scripts
 
