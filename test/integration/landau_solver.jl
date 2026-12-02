@@ -436,17 +436,15 @@ end
     @test rhs_prev == rhs_prev2
 end
 
-# The bytes of one step of the solver after a warm step, and its number of vector-field
-# evaluations, through a barrier whose arguments have concrete types. The guess of its first
-# three steps and the minimum-norm solve of the vector field go through `_alloc6` and `_alloc4`.
+# The bytes of one step of the solver after a warm step, through a barrier whose arguments have
+# concrete types. The guess of its first three steps and the vector field go through `_alloc6`
+# and `_alloc4`.
 function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
         abstol::Float64) where {F, L, DT, TT, A, B, R}
     f(l, Δt, ti, t, a, b, r; abstol)
-    local sol
-    bytes = @allocated sol = f(l, Δt, ti, t, a, b, r; abstol)
-    return bytes, sol.iterations
+    return @allocated f(l, Δt, ti, t, a, b, r; abstol)
 end
-solve(K, LJ, _, _) = K \ LJ
+copy_first(a, b, c, d) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
 
 @testset "the Landau Picard solver allocates within its bounds, $T" for T in (Float32, Float64)
@@ -454,28 +452,28 @@ copy_first(a, b, c, d, e, g) = copy(a)
     Δt, t = T(1e-6), zero(T)
     abstol = Float64(64 * eps(T))
     rhs_prev = zeros(T, 2, size(v_prev, 2), 2)
-    cache = landau.cache[T]
     params = (dist = landau.dist, ent = landau.entropy)
 
-    # the bytes of the measured call and its number of vector-field evaluations
-    picard, iterations = step_bytes(
+    # the bytes of the measured call
+    picard = step_bytes(
         VM.Picard_iterate_Landau_nls!, landau, Δt, 4, t, v_prev,
         copy(v_prev), rhs_prev, abstol)
     guess = _alloc6(
         VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, params, landau)
-    # the ceiling of one vector-field evaluation: its stacked solve, on the matrices that the
-    # last evaluation leaves in the cache, stacked outside the barrier, as the vector field
-    # stacks them in its cache
-    vf = _alloc4(solve, hcat(cache.K1, cache.K2), cache.LJ, nothing, nothing)
+    # one vector-field evaluation, which factorises the stacked `K` into the buffers of the
+    # cache's solver
+    v = copy(landau.dist.particles.v)
+    vf = _alloc4(VM.collisional_vectorfield!, similar(v), v, nothing, landau)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions do
     # not run rather than being weakened
     if Base.JLOptions().code_coverage == 0
-        @test picard ≤ iterations * vf + 1024
-        @test guess ≤ 37 * vf + 200_000
+        @test vf == 0
+        @test picard ≤ 1024
+        @test guess ≤ 200_000
     end
     # the controls: each barrier sees an allocation
-    @test vf > 0
+    @test _alloc4(copy_first, v, v, v, v) > 0
     @test _alloc6(copy_first, v_prev, v_prev, t, Δt, params, landau) > 0
     @test picard > 0
 end
