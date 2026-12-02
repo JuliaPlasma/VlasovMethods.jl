@@ -443,11 +443,10 @@ end
     # the substeps are implicit midpoint steps solved exactly, so the energy drifts by round-off: it
     # grows linearly with the step count by about the same number of eps(T) in Float32 and Float64,
     # at most 0.16 eps(Float32) and 0.47 eps(Float64) per step on Julia 1.13.4, with and without
-    # --check-bounds=yes, where a truncation error would not scale with eps(T); the Float32 bound
-    # takes one eps(Float32) per step, 400 eps(Float32) = 4.8e-5, against at most 65 eps(Float32) =
-    # 7.7e-6 measured, and scaling f0 by 1 + 2 eps(T) after each step drifts by 630 to 840 eps in
-    # both precisions; the Float64 bound is 1e-12, against at most 4.1e-14
-    bound = T == Float64 ? 1e-12 : 400 * eps(Float32)
+    # --check-bounds=yes, where a truncation error would not scale with eps(T); the bound takes one
+    # eps(T) per step, 400 eps(T), against at most 65 eps(Float32) and 187 eps(Float64) measured,
+    # and scaling f0 by 1 + 2 eps(T) after each step drifts by 630 to 840 eps in both precisions
+    bound = 400 * eps(T)
     for (nv, rank) in ((33, (6, 6)), (32, (2, 1)))
         (; dist, Y, field, G) = fixture(T; nv, β = 0, rank)
         method = LowRankParitySplitting(rank)
