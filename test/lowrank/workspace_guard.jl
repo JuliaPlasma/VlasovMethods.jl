@@ -378,6 +378,90 @@ end
         fx.space, w_per_badn, "BUG")
 end
 
+@testset "grid workspace: round-off accepted, beyond the tolerance refused, $T" for T in PRECISIONS
+    # The state's grid is a range (GridDistribution); the field takes the same grid as a
+    # LinRange through the three-argument constructor, which differs by round-off only.
+    hx_d = hv_d = k_d = false
+    for nx in (8, 12), nv in (9, 16, 17),
+        a in T.((0, -0.3, 0.1)),
+        L in T.((3.3, 2π)),
+        vd in (T.((-6, 6)), T.((-7.3, 7.3)), T.((-4.1, 8.2)), T.((-2.3, 9.1)))
+        dist = GridDistribution(zeros(T, nx, nv), (a, a + L), vd)
+        space = GridFactorSpace(dist)
+        G = VlasovPoisson(dist, Potential(FFTWBasis((a, a + L), nx))).work
+        xl, vl = LinRange(a, a + L, nx + 1), LinRange(vd..., nv)
+        for closure in (PeriodicVelocityClosure(), BoundedVelocityClosure())
+            w = LowRankFields1D1V(VM.Arakawa(nx, nv, step(xl), step(vl)), G, vl; closure)
+            hx_d |= w.arakawa.hx != step(space.x)
+            hv_d |= w.arakawa.hv != step(space.v)
+            k_d |= w.kinetic != LowRankFields1D1V(space, G; closure).kinetic
+            @test caught(() -> VM._check_field_workspace(space, w, "BUG")) === nothing
+        end
+    end
+    # the grids above exercise each tolerance: some spacing and kinetic energy differ
+    @test hx_d && hv_d && k_d
+
+    # one such field steps a state
+    fx = grid_fixture(T)
+    nx, nv = size(fx.space)
+    xl = LinRange(first(fx.space.x), first(fx.space.x) + nx * step(fx.space.x), nx + 1)
+    vl = LinRange(first(fx.space.v), last(fx.space.v), nv)
+    w = LowRankFields1D1V(VM.Arakawa(nx, nv, step(xl), step(vl)), fx.G, vl)
+    Y = copy_state(fx.Y)
+    f0 = dense(Y)
+    @test caught(() -> lowrank_step!(Y, BUG(), w, zero(T), T(1e-3))) === nothing
+    @test norm(dense(Y) - f0) > 0
+
+    # inside the tolerance is accepted, above the measured round-off: 2 eps(T) relative per
+    # spacing, 6 eps(T) max(v²)/2 per kinetic energy
+    hx, hv = step(fx.space.x), step(fx.space.v)
+    m = max(first(fx.space.v)^2, last(fx.space.v)^2) / 2
+    for w_ok in (
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx * (1 + 2eps(T)), hv), fx.G, fx.space.v),
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx, hv * (1 - 2eps(T))), fx.G, fx.space.v),
+        LowRankFields1D1V(fx.space, fx.G),
+        LowRankFields1D1V(fx.space, fx.G; closure = BoundedVelocityClosure())
+    )
+        w_ok.kinetic[3] += 6 * eps(T) * m
+        @test caught(() -> VM._check_field_workspace(fx.space, w_ok, "BUG")) === nothing
+    end
+
+    # twice the tolerance is refused: 4 eps(T) relative per spacing, 8 eps(T) max(v²)/2 per
+    # kinetic energy
+    for (phrase, w_bad) in (
+        ("with grid spacings",
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx * (1 + 8eps(T)), hv), fx.G, fx.space.v)),
+        ("with grid spacings",
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx, hv * (1 - 8eps(T))), fx.G, fx.space.v)),
+        ("matching the velocity grid", LowRankFields1D1V(fx.space, fx.G)),
+        ("matching the velocity grid",
+        LowRankFields1D1V(fx.space, fx.G; closure = BoundedVelocityClosure()))
+    )
+        if phrase == "matching the velocity grid"
+            w_bad.kinetic[3] += 16 * eps(T) * m
+        end
+        e = caught(() -> VM._check_field_workspace(fx.space, w_bad, "BUG"))
+        @test occursin(Regex("^ArgumentError: BUG takes a LowRankFields1D1V $phrase"), shown(e))
+    end
+
+    # near the overflow of v²: on v ∈ [−2s, 2s], s = 2^(e ÷ 2) with e the exponent of
+    # floatmax(T), max(v²) overflows; a bounded field of the same grid is accepted, and one of
+    # the grid shifted by s, whose kinetic energy holds an Inf, is refused
+    s = ldexp(one(T), exponent(floatmax(T)) ÷ 2)
+    @test isinf((2s)^2)
+    big = GridFactorSpace(GridDistribution(zeros(T, nx, 5), (zero(T), T(4π)), (-2s, 2s)))
+    shifted = GridFactorSpace(GridDistribution(zeros(T, nx, 5), (zero(T), T(4π)), (-s, 3s)))
+    closure = BoundedVelocityClosure()
+    w_same = LowRankFields1D1V(big, fx.G; closure)
+    w_shift = LowRankFields1D1V(shifted, fx.G; closure)
+    @test any(isinf, w_shift.kinetic)
+    @test caught(() -> VM._check_field_workspace(big, w_same, "BUG")) === nothing
+    e = caught(() -> VM._check_field_workspace(big, w_shift, "BUG"))
+    @test occursin(
+        r"^ArgumentError: BUG takes a LowRankFields1D1V matching the velocity grid",
+        shown(e))
+end
+
 @testset "cross-precision workspace refused, $T" for T in PRECISIONS
     other = T === Float64 ? Float32 : Float64
     gfx = grid_fixture(T)
