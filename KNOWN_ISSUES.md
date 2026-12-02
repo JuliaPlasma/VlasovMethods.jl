@@ -914,7 +914,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   or MU3. The testset "an odd number of velocity nodes and the least ranks: energy over 400 steps"
   passes both mutants: their largest drift is 5.0e-6 and 7.9e-6 (MU2) and 4.0e-6 and 6.8e-6 (MU3)
   in Float32, 1.3e-14 and 3.1e-14 (MU2) and 9.6e-15 and 3.1e-14 (MU3) in Float64, at the level of
-  the unchanged step, against the bounds 4.8e-5 and 1e-12. The testset "the closed space holds X̂,
+  the unchanged step, against the bounds 4.8e-5 and 8.9e-14. The testset "the closed space holds X̂,
   1 and G X̂" (`test/lowrank/parity.jl:425`) catches them through the span of `Xa`.
 - **kind:** missing test
 - **found:** PR #164, from the measurement of K145
@@ -1239,19 +1239,3 @@ has left the file, or that lived only on a merged branch, stays taken.
   other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
 - **kind:** upstream
 - **found:** 2026-12-01
-
-### K183 · `_check_field_workspace` cannot distinguish opposite-sign mirrored 3-node velocity grids under `BoundedVelocityClosure`.
-
-- **location:** `src/lowrank/integrator.jl:77`
-- **evidence:** at `nv = 3` with `BoundedVelocityClosure()`, opposite-sign mirrored velocity grids
-  such as `range(-5.0, 7.0; length = 3)` (`v = [-5, 1, 7]`) and `range(-7.0, 5.0; length = 3)`
-  (`v = [-7, -1, 5]`) share `nx`, `nv = 3`, `hx`, `hv = 6.0`, and `field.kinetic = [0.0, 0.5, 0.0]`
-  (`v[2] = ±1`, with both endpoints zeroed). Because `LowRankFields1D1V` stores only
-  `(:arakawa, :G, :kinetic, :closure)` and neither `v` nor `v_range`, `_check_field_workspace`
-  (`src/lowrank/integrator.jl:77-82`) accepts either workspace on the other space in both `Float64`
-  and `Float32`. For any `nv ≥ 4` (or `PeriodicVelocityClosure`), at least two distinct nodes with
-  fixed spacing `hv > 0` determine `v` uniquely from `v.^2`, so only `nv = 3` under
-  `BoundedVelocityClosure()` is affected; distinguishing it requires storing `v` or `v_range` on
-  `LowRankFields1D1V`.
-- **kind:** found late
-- **found:** 2026-12-01; a limit of keeping `LowRankFields1D1V` fields `(:arakawa, :G, :kinetic, :closure)` unchanged

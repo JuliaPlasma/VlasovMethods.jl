@@ -97,7 +97,7 @@ end
     @test eltype(op.S) == T
     # above the pass bound of the energy over 400 steps in test/lowrank/parity.jl; the explicit
     # substeps drift by 5.6e-3 in both precisions on Julia 1.13.4
-    @test drift > (T == Float64 ? 1e-12 : 400 * eps(Float32))
+    @test drift > 400 * eps(T)
 end
 
 # The Float64 RK4 solution of the model's right-hand side at τ = 10⁻³, at t = 2. Its own error, of
