@@ -13,11 +13,13 @@
 #     of the initial sample, and the basis stays fixed for the whole run.
 #
 # Both use the clamped `Free()` basis and the Gauß–Legendre quadrature of `SplineQuadrature`,
-# five points per cell, so `∫ vᵏ f_s dv` is exact for `k ≤ 3` on any cell. The script checks it:
-# for each case and knot vector it projects the initial sample and compares the quadrature of
-# `vᵏ f_s` with `Σ w vᵏ` for `k = 0, 1, 2` against `MOMENT_TOLERANCE` relative to `Σ w |v|ᵏ`,
-# and throws where one misses. `k = 4` is not in the span of the basis, so its error must exceed
-# the tolerance; the script throws where it does not, because the check could then not fail.
+# five points per cell, which integrates `vᵏ f_s`, of degree `k + 3` on each cell, exactly for
+# `k ≤ 6`. The L² projection of the particles keeps `Σ w vᵏ` for each `vᵏ` in the span of the
+# basis, `k ≤ 3`. The script checks it: for each case and knot vector it projects the initial
+# sample and compares the quadrature of `vᵏ f_s` with `Σ w vᵏ` for `k = 0, 1, 2` against
+# `MOMENT_TOLERANCE` relative to `Σ w |v|ᵏ`, and throws where one misses. `k = 4` is not in the
+# span of the basis, so its error must exceed the tolerance; the script throws where it does not,
+# because the check could then not fail.
 #
 # The cases, at the drivers' parameters:
 #
@@ -50,7 +52,8 @@
 # `M = 25` stops at the 20 seeds, figure 2 stops at 4 to 7 of the 13 values of `N` (109 stops, 66
 # on the uniform knots), the runs of `fig3_6` stop in their first step at 20 seeds (1000
 # particles) and 19 seeds (200 particles), and `fig7_8` stops at step 43 (`t = 0.0344`). The mass
-# matrix of the quantile knots has the condition number 196 to 732, that of the uniform knots 26.8.
+# matrix of the quantile knots has the condition number 196 to 732, that of the uniform knots 26.7
+# (`M = 25`) and 26.8 (`M = 41`).
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
