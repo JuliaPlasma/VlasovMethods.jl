@@ -72,7 +72,8 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
     # node by a few ulps of max|v|, so v²/2 by a few eps(T) max(v²)/2 (at most 1.2 eps(T)
     # relative and 4.1 eps(T) max(v²)/2 over 20000 random grids in each precision, as
     # scripts/workspace_guard_roundoff.jl measures). The tolerances are 4 eps(T) relative for a
-    # spacing and 8 eps(T) max(v²)/2 for v²/2.
+    # spacing and 8 eps(T) max(v²)/2 for v²/2. The tolerance is (8 eps(T) m)(m/2) with
+    # m = max|v|, which stays finite where m² overflows, so an Inf or NaN v²/2 fails it.
     hx, hv = step(space.x), step(space.v)
     (abs(a.hx - hx) ≤ 4 * eps(TS) * abs(hx) && abs(a.hv - hv) ≤ 4 * eps(TS) * abs(hv)) ||
         throw(ArgumentError(
@@ -81,7 +82,8 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
     bounded = _bounded(field)
     v = space.v
     kinetic = field.kinetic
-    tol = 8 * eps(TS) * TS(max(first(v)^2, last(v)^2) / 2)
+    m = TS(max(abs(first(v)), abs(last(v))))
+    tol = (8 * eps(TS) * m) * (m / 2)
     for j in 1:nv
         expected = (bounded && (j == 1 || j == nv)) ? zero(TS) : TS(v[j]^2 / 2)
         abs(kinetic[j] - expected) ≤ tol || throw(ArgumentError(

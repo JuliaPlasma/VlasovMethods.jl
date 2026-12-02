@@ -33,7 +33,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `LowRankFields1D1V` keeps its existing struct fields `(:arakawa, :G, :kinetic, :closure)` and is
   matched with zero heap allocations by factor-space kind, element type, grid size `(nx, nv)`,
   grid spacings `(hx, hv)` to `4 eps(T)` relative, and `field.kinetic` against `space.v` and
-  `field.closure` to `8 eps(T) max(v²)/2` per node. The same grid in another form, such as a
+  `field.closure` to `8 eps(T) max(v²)/2` per node, computed as `(8 eps(T) m)(m/2)` with
+  `m = max|v|`, so the tolerance stays finite where `max(v²)` overflows, and a field whose
+  kinetic energy holds an `Inf` is refused there. The same grid in another form, such as a
   `LinRange` for the state's `range` given to the three-argument constructor, differs by
   round-off: at most `1.2 eps(T)` relative in a spacing and `4.1 eps(T) max(v²)/2` in the kinetic
   energy over 20000 random grids in each precision, on Julia 1.13.4

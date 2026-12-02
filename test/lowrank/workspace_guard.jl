@@ -443,6 +443,23 @@ end
         e = caught(() -> VM._check_field_workspace(fx.space, w_bad, "BUG"))
         @test occursin(Regex("^ArgumentError: BUG takes a LowRankFields1D1V $phrase"), shown(e))
     end
+
+    # near the overflow of v²: on v ∈ [−2s, 2s], s = 2^(e ÷ 2) with e the exponent of
+    # floatmax(T), max(v²) overflows; a bounded field of the same grid is accepted, and one of
+    # the grid shifted by s, whose kinetic energy holds an Inf, is refused
+    s = ldexp(one(T), exponent(floatmax(T)) ÷ 2)
+    @test isinf((2s)^2)
+    big = GridFactorSpace(GridDistribution(zeros(T, nx, 5), (zero(T), T(4π)), (-2s, 2s)))
+    shifted = GridFactorSpace(GridDistribution(zeros(T, nx, 5), (zero(T), T(4π)), (-s, 3s)))
+    closure = BoundedVelocityClosure()
+    w_same = LowRankFields1D1V(big, fx.G; closure)
+    w_shift = LowRankFields1D1V(shifted, fx.G; closure)
+    @test any(isinf, w_shift.kinetic)
+    @test caught(() -> VM._check_field_workspace(big, w_same, "BUG")) === nothing
+    e = caught(() -> VM._check_field_workspace(big, w_shift, "BUG"))
+    @test occursin(
+        r"^ArgumentError: BUG takes a LowRankFields1D1V matching the velocity grid",
+        shown(e))
 end
 
 @testset "cross-precision workspace refused, $T" for T in PRECISIONS
