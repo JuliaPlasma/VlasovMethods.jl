@@ -361,9 +361,9 @@ end
 #
 # Two iterations solve the step exactly where the derivative `J` of the map has `J² = 0` (a field
 # linear in the density alone, `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term
-# `[f⁻]` at `±V` of the density rate), so on the grid `y₂` is returned after three evaluations of
-# `R`. On the clamped spline basis the density rate depends on the potential through `f⁻(±V)`, so
-# the iteration takes more steps where `f⁻(±V)` is not small.
+# `[f⁻]` at `±V` of the density rate), so `LowRankParitySplitting` on a grid state returns `y₂`
+# after three evaluations of `R`. On the clamped spline basis the density rate depends on the
+# potential through `f⁻(±V)`, so the iteration takes more steps where `f⁻(±V)` is not small.
 function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
         origin_label = "y₀")
     max_iterations ≥ 0 || throw(ArgumentError(
