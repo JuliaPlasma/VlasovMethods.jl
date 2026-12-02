@@ -913,7 +913,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   or MU3. The testset "an odd number of velocity nodes and the least ranks: energy over 400 steps"
   passes both mutants: their largest drift is 5.0e-6 and 7.9e-6 (MU2) and 4.0e-6 and 6.8e-6 (MU3)
   in Float32, 1.3e-14 and 3.1e-14 (MU2) and 9.6e-15 and 3.1e-14 (MU3) in Float64, at the level of
-  the unchanged step, against the bounds 4.8e-5 and 1e-12. The testset "the closed space holds X̂,
+  the unchanged step, against the bounds 4.8e-5 and 8.9e-14. The testset "the closed space holds X̂,
   1 and G X̂" (`test/lowrank/parity.jl:425`) catches them through the span of `Xa`.
 - **kind:** missing test
 - **found:** PR #164, from the measurement of K145

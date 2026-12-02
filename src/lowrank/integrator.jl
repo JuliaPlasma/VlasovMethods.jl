@@ -70,7 +70,8 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
     # The same grid in another form (a LinRange for a range, the spacings and nodes given to
     # the three-argument constructor) differs by round-off: a spacing by about one ulp, and a
     # node by a few ulps of max|v|, so v²/2 by a few eps(T) max(v²)/2 (at most 1.2 eps(T)
-    # relative and 4.1 eps(T) max(v²)/2 over 20000 random grids in each precision). The
+    # relative and 4.1 eps(T) max(v²)/2 over 20000 random grids in each precision, as
+    # scripts/workspace_guard_roundoff.jl measures). The
     # tolerances are 4 eps(T) relative for a spacing and 8 eps(T) max(v²)/2 for v²/2.
     hx, hv = step(space.x), step(space.v)
     (abs(a.hx - hx) ≤ 4 * eps(TS) * abs(hx) && abs(a.hv - hv) ≤ 4 * eps(TS) * abs(hv)) ||
