@@ -22,7 +22,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   stops. On `f_s < 0` the entropy `∫ f log|f|` is not convex, so both manuscripts note that the
   uniqueness of the discrete equilibrium is not guaranteed; the entropy derivative and the
   H-theorem do not need `f_s > 0`. The real fix — a positivity-preserving projection — is the
-  manuscripts' own open problem.
+  manuscripts' own open problem. Knots at the quantiles of the initial sample, and knots with
+  equal cells on a core of the sample and wider cells in the tails, each with the same number of
+  basis functions and the same ends, do not keep `f_s > 0` at the particles at every seed:
+  `scripts/velocity_knots.jl` measures where the runs of K94 stop on them. On those knots the
+  quadrature of `∫ vᵏ f_s dv` of the projected initial sample for `k = 0, 1, 2` agrees with
+  `Σ w vᵏ` to `3.6e-15` relative to `Σ w |v|ᵏ` (uniform knots: `7.3e-15`), and for `k = 4`, which
+  the cubic basis does not reproduce, it misses by `1.6e-7` to `1.3` (uniform knots: `3.7e-7` to
+  `1.1e-5`).
 - **kind:** defect
 - **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
   migration. None of these are regressions; each is either a numerical-methods decision or work
@@ -435,9 +442,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K94 · The figure drivers of the Lenard–Bernstein manuscript stop where the projection is not positive at a particle: figures 1, 2, 7 and 8 at the manuscript's parameters, figures 3 to 6 at some seeds, and figure 11 with the seed 1234, where the right-hand side of `LenardBernstein` divides by `f_s` without checking its sign.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:172`
+- **location:** `src/models/lenard_bernstein_conservative.jl:173`
 - **evidence:** `compute_coefficients` of `ConservativeLenardBernstein` throws a `DomainError`
-  where `f_s ≤ 0` at a particle (`:172`), and the manuscripts' parameters reach it:
+  where `f_s ≤ 0` at a particle (`:173`), and the manuscripts' parameters reach it:
   one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl` at its default `--seed 1`, with
   Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the projected
   distribution is non-positive at v = 3.9517739700081314`, and the same for `npart =   3162` at
@@ -451,8 +458,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2 completes both.
   `julia --project=scripts scripts/pd_lb_fig7_8.jl` stops in the step 1768 to `t = 1.4144`, where
   the projection is `−1.58e-7` at `v = −6.42`; it writes `pd_lb_fig7_8.hdf5` with
-  `stopped_at = 1.4144`, writes no figure and exits non-zero. These stops on figures 3 to 8 occur
-  at the converged implicit-midpoint state (K8), independent of the nonlinear solver.
+  `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop of figures 7 and 8 occurs
+  at the end state of a Newton solve that returns at the residual `1.14e-10` (K8); the stop of
+  figures 3 to 5 at the seed 1 occurs at an iterate of a Newton solve that does not converge (the
+  `stop_state` case below).
   `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
   and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
@@ -464,6 +473,62 @@ has left the file, or that lived only on a merged branch, stays taken.
   1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
   M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
   `GeometricIntegrators` until its `GeometricSolvers` extension lands.
+  `julia --startup-file=no --project=scripts scripts/velocity_knots.jl` runs these cases on the
+  drivers' uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
+  ends `±10`, the breakpoints between them at the levels `k / (M − 3)`, fixed for the run). One
+  run, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines 0.5.0, GeometricIntegrators 0.19.1
+  and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 39 to 40, gives on the uniform
+  knots the stops above: figure 1 at `M = 25` at 20 of the seeds 1 to 20, figure 2 at 1 to 8 of
+  13 `N` (66 stops), the runs of `pd_lb_fig3_6.jl` at the seeds 1, 4, 7, 8, 9, 12, 14 (1000
+  particles) and 4, 9, 11, 19 (200 particles), and `pd_lb_fig7_8.jl` at step 1768 (`t = 1.4144`),
+  `f_s = −1.585e-7` at `v = −6.4191`, after 351 s. On the quantile knots, figure 1 at `M = 25`
+  stops at 20 of 20 seeds (seed 1: `f_s = −1.53e-3` at `v = 3.88`); figure 2 stops at 4 to 7 of 13
+  `N` (109 stops; at 19 or 20 seeds for each `N ≥ 17783`); the runs of `pd_lb_fig3_6.jl` stop in
+  their first step at 20 seeds (1000 particles) and 19 seeds (200 particles; seed 8 reaches
+  `t = 1`), at `v` from 1.41 to 2.62 or from 5.54 to 6.13 (seed 1, 1000 particles:
+  `f_s = −2.37e-2` at `v = 2.48`); and `pd_lb_fig7_8.jl` stops at step 43 (`t = 0.0344`),
+  `f_s = −1.461e-4` at `v = 5.302`. The value and the position of a stop come from the evaluation
+  of the right-hand side that throws during the step. The mass matrix has the condition number
+  26.7 (`M = 25`) and 26.8 (`M = 41`) on the uniform knots, and 196 to 732 on the quantile knots.
+  On both knot vectors the largest absolute change of the particle mass, momentum and energy over
+  the steps reached is below `2e-15`.
+  The same script runs the cases on two knot vectors that are coarser in the tails: equal cells on
+  the core between the 0.5 % and 99.5 % quantiles of the initial sample, and 2 (`tails2`) or 8
+  (`tails8`) cells on each side whose widths grow geometrically to `±10`. One run on the same day,
+  at a load average of 129 to 156: figure 1 at `M = 25` stops at 5 of 20 seeds (4, 5, 11, 14, 17)
+  on `tails2` and at none on `tails8`; figure 2 stops at 0 to 5 of 13 `N` on both (32 and 38 stops
+  in all); the runs of `pd_lb_fig3_6.jl` with 1000 particles stop at 10 seeds on `tails2` (2, 3, 4,
+  9, 12, 14, 16, 17, 19, 20; steps 1 to 370, eight of them at `v` from 5.77 to 6.47) and at 3 on
+  `tails8` (2, 9, 12; each in step 1, at `v` from −0.66 to −0.42), those with 200 particles at 6
+  (2, 3, 5, 7, 12, 14) and at 5 seeds (9, 10, 12, 17, 19), one of each where particles leave the
+  domain (1 and 149 of 200) and the rest at `f_s ≤ 0`. At the seed 1 the four runs of
+  `pd_lb_fig3_6.jl` reach `t = 1`, and `pd_lb_fig7_8.jl` stops at step 347 (`t = 0.2776`) on
+  `tails2`, where 2 particles leave the domain, and reaches `t = 5` on `tails8`. The condition
+  numbers are 103 to 344 (`tails2`) and 24.9 to 147 (`tails8`); in the runs at the seed 1 the
+  largest change of mass, momentum and energy is below `5e-15`. During the sweeps SimpleSolvers
+  warns 13 times (`tails2`) and 4 times (`tails8`) that the solver stagnates at a residual of
+  `5.1e-14` to `1.7e-13`, above its `f_abstol = 4.4e-14`; the runs go on, and the sweeps on the
+  uniform and quantile knots print no such warning.
+  The case `stop_state` of the script reruns the stops of the uniform knots through a logging
+  copy of `CLB_rhs_GI!`, and solves the stopping step again with a copy that does not check
+  `f_s > 0` (on the stored state before the step, where `f_s > 0`, the two agree to `0` of the
+  largest velocity, and both runs reach that state with a difference of `0`). In
+  `pd_lb_fig7_8.jl` the Newton solve of step 1768 takes the residual from `1.20e-1` to `1.41e-10`
+  by its fifth Jacobian; over the next 13 Jacobians it stays between `1.14e-10` and `1.41e-10`,
+  and the solve returns at `1.14e-10` after 18 Jacobians. The throw is the evaluation of the
+  vector field at the end state `q_1768` after the update, which the run does not store: there
+  `f_s = −1.5847e-7` at one particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0`
+  (minimum `1.9447e-7`); the solve without the check gives the same end state. In
+  `pd_lb_fig3_6.jl --seed 1` with 1000 particles, the throw at step 2 is the first residual
+  evaluation after the third Jacobian, at an iterate with the residual `2.13e2` (first midpoint:
+  `2.11e1`); the update does not run. Without the check the solve does not converge: the residual
+  stays between `1.83e1` and `6.91e2` over seven Jacobians, until a trial iterate takes one
+  particle out of `[−10, 10]` and the projection throws its `DomainError`; at its last midpoint
+  inside the domain `f_s > 0` (minimum `2.42e-4`).
+  Figures 1 and 2 have no step solve. Not measured: the exit status of the solve of step 1768,
+  which the record does not keep; whether another nonlinear solver converges in step 2 of
+  `pd_lb_fig3_6.jl --seed 1`; and the state of the other stops of `pd_lb_fig3_6.jl` on the
+  uniform knots (the seeds 4, 7, 8, 9, 12, 14 with 1000 particles and 4, 9, 11, 19 with 200).
 - **kind:** defect
 - **found:** 2026-11-07
 
