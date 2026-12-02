@@ -22,7 +22,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   stops. On `f_s < 0` the entropy `∫ f log|f|` is not convex, so both manuscripts note that the
   uniqueness of the discrete equilibrium is not guaranteed; the entropy derivative and the
   H-theorem do not need `f_s > 0`. The real fix — a positivity-preserving projection — is the
-  manuscripts' own open problem.
+  manuscripts' own open problem. Knots at the quantiles of the initial sample, with the same
+  number of basis functions and the same ends, do not keep `f_s > 0` at the particles:
+  `scripts/velocity_knots.jl` measures where the runs of K94 stop on them. On those knots the
+  quadrature of `∫ vᵏ f_s dv` of the projected initial sample for `k = 0, 1, 2` agrees with
+  `Σ w vᵏ` to `2.9e-15` relative to `Σ w |v|ᵏ` (uniform knots: `7.3e-15`), and for `k = 4`, which
+  the cubic basis does not reproduce, it misses by `8.5e-3` to `1.3` (uniform knots: `3.7e-7` to
+  `1.1e-5`).
 - **kind:** defect
 - **found:** 2026-09-07. Carried over from the audit that accompanied the `SimpleSplines`
   migration. None of these are regressions; each is either a numerical-methods decision or work
@@ -463,6 +469,25 @@ has left the file, or that lived only on a merged branch, stays taken.
   1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
   M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
   `GeometricIntegrators` until its `GeometricSolvers` extension lands.
+  `julia --startup-file=no --project=scripts scripts/velocity_knots.jl` runs these cases on the
+  drivers' uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
+  ends `±10`, the breakpoints between them at the levels `k / (M − 3)`, fixed for the run). One
+  run, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines 0.5.0, GeometricIntegrators 0.19.1
+  and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 30 to 39, gives on the uniform
+  knots the stops above: figure 1 at `M = 25` at 20 of the seeds 1 to 20, figure 2 at 1 to 8 of
+  13 `N` (66 stops), the runs of `pd_lb_fig3_6.jl` at the seeds 1, 4, 7, 8, 9, 12, 14 (1000
+  particles) and 4, 9, 11, 19 (200 particles), and `pd_lb_fig7_8.jl` at step 1768 (`t = 1.4144`),
+  `f_s = −1.585e-7` at `v = −6.4191`, after 351 s. On the quantile knots, figure 1 at `M = 25`
+  stops at 20 of 20 seeds (seed 1: `f_s = −1.53e-3` at `v = 3.88`); figure 2 stops at 4 to 7 of 13
+  `N` (109 stops; at 19 or 20 seeds for each `N ≥ 17783`); the runs of `pd_lb_fig3_6.jl` stop in
+  their first step at 20 seeds (1000 particles) and 19 seeds (200 particles; seed 8 reaches
+  `t = 1`), at `v` from 1.41 to 2.62 or from 5.54 to 6.13 (seed 1, 1000 particles:
+  `f_s = −2.37e-2` at `v = 2.48`); and `pd_lb_fig7_8.jl` stops at step 43 (`t = 0.0344`),
+  `f_s = −1.461e-4` at `v = 5.302`. The value and the position of a stop come from the evaluation
+  of the right-hand side that throws inside the solve of the step. The mass matrix has the
+  condition number 26.7 (`M = 25`) and 26.8 (`M = 41`) on the uniform knots, and 196 to 732 on the
+  quantile knots. On both knot vectors the largest absolute change of the particle mass, momentum
+  and energy over the steps reached is below `2e-15`.
 - **kind:** defect
 - **found:** 2026-11-07
 

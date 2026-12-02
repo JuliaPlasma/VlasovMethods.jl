@@ -389,6 +389,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the drivers' uniform knots and
+  on knots at the quantiles of the initial sample** (K8, K94): figure 1 of
+  `scripts/pd_lb_fig1_2.jl` at `M = 25`, the runs of `scripts/pd_lb_fig3_6.jl` and
+  `scripts/pd_lb_fig7_8.jl` at seed 1, and seed sweeps over figures 1 and 2 and over both runs of
+  `scripts/pd_lb_fig3_6.jl`. The quantile basis is built in the script from `GeneralMesh`,
+  `BSplineBasis`, `SplineQuadrature` and the five-argument `SplineDistribution` constructor;
+  `src/` and the drivers are unchanged. For each case and knot vector it records the stop, the
+  minimum of `f_s` at the particles, the drift of mass, momentum and energy, the final entropy,
+  the condition number of the mass matrix, the wall-clock time, and the quadrature error of the
+  moments `k = 0…4`, and it throws where the moments `0, 1, 2` miss `1e-12`. The measured numbers
+  are in K94. It runs with `julia --startup-file=no --project=scripts scripts/velocity_knots.jl`.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
   `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
   that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.
