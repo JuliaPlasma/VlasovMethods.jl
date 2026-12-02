@@ -493,19 +493,20 @@ has left the file, or that lived only on a merged branch, stays taken.
   The same script runs the cases on two knot vectors that are coarser in the tails: equal cells on
   the core between the 0.5 % and 99.5 % quantiles of the initial sample, and 2 (`tails2`) or 8
   (`tails8`) cells on each side whose widths grow geometrically to `±10`. One run on the same day,
-  at a load average of 100 to 155: figure 1 at `M = 25` stops at 5 of 20 seeds (4, 5, 11, 14, 17)
+  at a load average of 129 to 156: figure 1 at `M = 25` stops at 5 of 20 seeds (4, 5, 11, 14, 17)
   on `tails2` and at none on `tails8`; figure 2 stops at 0 to 5 of 13 `N` on both (32 and 38 stops
   in all); the runs of `pd_lb_fig3_6.jl` with 1000 particles stop at 10 seeds on `tails2` (2, 3, 4,
   9, 12, 14, 16, 17, 19, 20; steps 1 to 370, eight of them at `v` from 5.77 to 6.47) and at 3 on
   `tails8` (2, 9, 12; each in step 1, at `v` from −0.66 to −0.42), those with 200 particles at 6
-  (2, 3, 5, 7, 12, 14) and at 5 seeds (9, 10, 12, 17, 19), one of each where a particle leaves
-  the domain and the rest at `f_s ≤ 0`. At the seed 1 the four runs of `pd_lb_fig3_6.jl` reach
-  `t = 1`, and `pd_lb_fig7_8.jl` stops at step 347 (`t = 0.2776`) on `tails2`, where 2 particles
-  leave the domain, and reaches `t = 5` on `tails8`. The condition numbers are 103 to 344
-  (`tails2`) and 24.9 to 147 (`tails8`); in the runs at the seed 1 the largest change of mass,
-  momentum and energy is below `5e-15`. During the sweeps SimpleSolvers warns 13 times (`tails2`) and 4 times (`tails8`) that
-  the solver stagnates at a residual of `6e-14` to `1.7e-13`, above its `f_abstol = 4.4e-14`; the
-  runs go on, and the sweeps on the uniform and quantile knots print no such warning.
+  (2, 3, 5, 7, 12, 14) and at 5 seeds (9, 10, 12, 17, 19), one of each where particles leave the
+  domain (1 and 149 of 200) and the rest at `f_s ≤ 0`. At the seed 1 the four runs of
+  `pd_lb_fig3_6.jl` reach `t = 1`, and `pd_lb_fig7_8.jl` stops at step 347 (`t = 0.2776`) on
+  `tails2`, where 2 particles leave the domain, and reaches `t = 5` on `tails8`. The condition
+  numbers are 103 to 344 (`tails2`) and 24.9 to 147 (`tails8`); in the runs at the seed 1 the
+  largest change of mass, momentum and energy is below `5e-15`. During the sweeps SimpleSolvers
+  warns 13 times (`tails2`) and 4 times (`tails8`) that the solver stagnates at a residual of
+  `5.1e-14` to `1.7e-13`, above its `f_abstol = 4.4e-14`; the runs go on, and the sweeps on the
+  uniform and quantile knots print no such warning.
   The case `stop_state` of the script reruns the stops of the uniform knots through a logging
   copy of `CLB_rhs_GI!`, and solves the stopping step again with a copy that does not check
   `f_s > 0` (on the stored state before the step, where `f_s > 0`, the two agree to `0` of the

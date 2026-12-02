@@ -46,9 +46,10 @@
 #   - `sweep_fig3_6`: both runs of `fig3_6` at each of `--seeds`;
 #   - `stop_state`: the stopping steps of the 1000-particle run of `fig3_6` and of `fig7_8` on the
 #     uniform knots, examined by `stop_state`: which evaluation of the right-hand side in the step
-#     throws, and `f_s` at the particles of the converged end state and midpoint of the same step,
-#     solved by a copy of the right-hand side without the check `f_s > 0`. Figure 1 has no step
-#     solve: its stop is the one evaluation of `compute_coefficients` at the sample.
+#     throws, and the same step solved by a copy of the right-hand side without the check
+#     `f_s > 0`: `f_s` at the particles of its end state and last midpoint where it converges, of
+#     its last midpoint inside the domain where it throws. Figure 1 has no step solve: its stop is
+#     the one evaluation of `compute_coefficients` at the sample.
 #
 # A run of `ConservativeLenardBernstein` uses its implicit midpoint rule through `integrate!` of
 # `pd_lb_common.jl`, as the drivers do. It stops at the first `DomainError`: for each run the
@@ -72,7 +73,7 @@
 # particles) and 19 seeds (200 particles), and `fig7_8` stops at step 43 (`t = 0.0344`). The mass
 # matrix of the quantile knots has the condition number 196 to 732, that of the uniform knots 26.7
 # (`M = 25`) and 26.8 (`M = 41`). One run of the `tails2` and `tails8` cases, on the same day at
-# a load average of 100 to 155: figure 1 at `M = 25` stops at 5 (`tails2`) and 0 (`tails8`) of
+# a load average of 129 to 156: figure 1 at `M = 25` stops at 5 (`tails2`) and 0 (`tails8`) of
 # the 20 seeds, figure 2 at 32 and 38 values of `N` in all, the 1000-particle runs of `fig3_6` at
 # 10 and 3 seeds, the 200-particle runs at 6 and 5 seeds; at seed 1 all four runs of `fig3_6`
 # reach `t = 1`, and `fig7_8` stops at step 347 on `tails2`, where 2 particles leave the domain,
@@ -360,7 +361,8 @@ end
 
 `compute_coefficients` of `ConservativeLenardBernstein` without its check `f_s > 0`: the same
 compensated sums in the same order, so on a state with `f_s > 0` at every particle it returns the
-same coefficients.
+same coefficients. It also leaves out the check for a singular system, whose determinant depends
+on the weights and the velocities only, not on `f_s`.
 """
 function coefficients_without_check(distribution, particle_dist, vp::AbstractArray{VT},
         values) where {VT}
@@ -434,9 +436,9 @@ end
     midpoint_integrator(model, rhs!, final_time, tstep) -> (problem, integrator, params)
 
 The `ODEProblem`, the implicit midpoint integrator and the parameters that `GeometricIntegrator`
-builds for
-`ConservativeLenardBernstein`, with the right-hand side `rhs!` in place of `CLB_rhs_GI!`: the same
-parameters, the same `ImplicitMidpoint()` and its default `Newton()` solver.
+builds for `ConservativeLenardBernstein`, with the right-hand side `rhs!` in place of
+`CLB_rhs_GI!`: the same parameters, the same `ImplicitMidpoint()` and its default `Newton()`
+solver.
 """
 function midpoint_integrator(model, rhs!, final_time, tstep)
     params = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
@@ -496,8 +498,9 @@ The step at which the run on the uniform knots stops, examined in three parts:
     `q_{n+1}` after the solve), the evaluation that throws, and the residual norm
     `‖v(Q) − x‖₂` of each midpoint `Q = q_n + h x / 2`, with `v` of `rhs_without_check!`;
   - the same run through `rhs_without_check!`, which reaches the same state `q_n` and solves the
-    same step with the same solver and the same initial guess: `f_s` at the particles of its
-    converged end state `q_{n+1}` and of its last midpoint `Q`;
+    same step with the same solver and the same initial guess: where the solve converges, `f_s`
+    at the particles of its end state `q_{n+1}` and of its last midpoint `Q`; where it throws,
+    `f_s` at its last midpoint with every particle inside the domain;
   - the control: on `q_n`, where `f_s > 0` at every particle, `rhs_without_check!` and
     `CLB_rhs_GI!` agree within `8 eps` of the largest velocity; the script throws where they do
     not, or where `f_s > 0` does not hold at `q_n`.
