@@ -96,15 +96,16 @@ end
 
 # The solver's type depends on the shape of the stacked matrix, which `init` reads at run time,
 # so the cache takes the stacked state as an argument, and a call of a union of its types is
-# split. With `stacked = false` the cache holds no stacked state.
-function LandauCache{T}(pdist, sdist; stacked::Bool = true) where {T}
-    LandauCache{T}(pdist, sdist,
-        stacked ? _stacked_solve(T, length(sdist), size(pdist.particles.v, 2)) : nothing)
+# split. The re-typing of `@collision_cache` calls the form of two arguments, which always
+# builds the stacked state: a `Nothing` beside the solver's types would widen the union past
+# what a call splits. With `stacked = false` the cache holds no stacked state.
+function LandauCache{T}(pdist, sdist) where {T}
+    LandauCache{T}(pdist, sdist, _stacked_solve(T, length(sdist), size(pdist.particles.v, 2)))
 end
 
 function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T};
         stacked::Bool = true) where {T}
-    LandauCache{T}(pdist, sdist; stacked)
+    stacked ? LandauCache{T}(pdist, sdist) : LandauCache{T}(pdist, sdist, nothing)
 end
 
 # The state of the minimum-norm solve of the stacked `M × 2N` matrix: the buffer `Kc` of the
@@ -117,8 +118,12 @@ function _stacked_solve(::Type{T}, M, N) where {T}
     A = zeros(T, (M, max(2N, 1)))
     solver = Ref(GeometricSolvers.init(
         GeometricSolvers.LinearProblem(A), GeometricSolvers.SVDFactorization()))
-    return (Kc = zeros(T, (M, 2N)), solver = solver)
+    return _stacked_state(zeros(T, (M, 2N)), solver)
 end
+
+# The call on the union of the solver's types is split, so that the state is a union of named
+# tuples of concrete types, not a named tuple of a union, which no call splits.
+_stacked_state(Kc, solver) = (; Kc, solver)
 
 # A cache without the stacked state. The bound of the spline distribution repeats that of the
 # struct: with `<:Any` in its place, the type is no subtype of `LandauCache`, and a method of it

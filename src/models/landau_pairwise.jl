@@ -45,13 +45,12 @@ dimensions are supported.
 The model holds a `Landau` of the same arguments and `stacked = false` in its field `landau`,
 without the stacked matrix and the SVD solver that it never reads, so its element type is not
 limited to the `Float32` and `Float64` of that SVD: `Float16` and `BigFloat` evaluate too. It
-takes from the `Landau`
-the particle distribution, the projection onto the spline distribution of `ent`, the matrices
-``\mathbb{K}`` of [`compute_K!`](@ref) and ``\mathbb{L}_k`` of [`compute_J!`](@ref), the
-[`kernel`](@ref) of the exponent `γ`, its check of `γ` and the buffers of its cache. The weights
-are row 1 of `dist.particles.w`. ``\mathbb{G}`` divides by them, so a weight that is not positive
-and finite throws an `ArgumentError`, in the constructor and in each [`apply_G!`](@ref), which
-reads the weights of the distribution as they are at the call.
+takes from the `Landau` the particle distribution, the projection onto the spline distribution
+of `ent`, the matrices ``\mathbb{K}`` of [`compute_K!`](@ref) and ``\mathbb{L}_k`` of
+[`compute_J!`](@ref), the [`kernel`](@ref) of the exponent `γ`, its check of `γ` and the buffers
+of its cache. The weights are row 1 of `dist.particles.w`. ``\mathbb{G}`` divides by them, so a
+weight that is not positive and finite throws an `ArgumentError`, in the constructor and in each
+[`apply_G!`](@ref), which reads the weights of the distribution as they are at the call.
 
 The particle velocities must be distinct: ``U(v, v)`` is not defined, and two particles of equal
 velocities throw a `DomainError`. For ``\gamma < -2``, where ``U`` diverges as ``|u| \to 0``, so
