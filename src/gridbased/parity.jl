@@ -353,8 +353,8 @@ end
 # `ParitySplitting` and `LowRankParitySplitting`. Iterates `y_{k+1} = y₀ + τ R((y₀ + y_k)/2)` from
 # `y₁ = y₀ + τ R(y₀)` up to `max_iterations` updates.
 #
-# Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately without throwing so
-# low-rank truncation reports `status = false` and callers observe the non-finite state. When all
+# Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately without throwing, so
+# low-rank truncation reports `status = false`; the full-order spline step throws on it. When all
 # iterates are finite and the residual norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), or
 # `max_iterations` updates do not meet `r ≤ tol * ‖y - y₀‖ + abs_floor`, an `ErrorException` is
 # thrown naming `subject`, `max_iterations`, and `‖r‖/‖y − origin_label‖`.
