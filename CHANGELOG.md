@@ -194,22 +194,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### New Features
 
 - **A globalized Newton step of `Picard_iterate_over_particles!` backs off from a trial outside
-  the velocity domain.** For a `method` that reads a Jacobian, the residual of the solve is `NaN`
-  at a trial point where the model throws a `DomainError` (a particle outside the velocity
-  domain, an invalid value of the projected distribution), so a line search or a trust region of
-  GeometricSolvers shortens the step, where the solve stopped on the first such trial before.
-  Every globalization of GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) reads
-  a Jacobian or a Jacobian–vector product, so this covers each of them. A solve that ends on such
-  a `NaN` residual throws the `DomainError` of the model, and so does an accepted state outside
-  the domain. The default `method` and the other methods that read no Jacobian (`Picard`,
-  `Anderson`, `Broyden` and a `Fallback` of them) have no globalization, a `NaN` would spread
-  through their history, and they throw the same `DomainError` as before (K36).
-  `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` refuse every method that reads a
-  Jacobian, so they do not change. `Backtracking` ends `MAXITERS` after such a trial (K182); on
-  the fixtures of `test/integration/metriplectic_solve.jl`, `LevenbergMarquardt` and
-  `StrongWolfe` converge inside the domain. This does not address the positivity failures K8 and
-  K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity domain"
-  checks each case.
+  the velocity domain, and the default method runs its second member after such a trial.** The
+  residual of the solve is `NaN` at a trial point where the model throws a `DomainError` (a
+  particle outside the velocity domain, an invalid value of the projected distribution), for
+  every `method`, where the solve stopped on the first such trial before. A globalization of
+  GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) then shortens the step.
+  `Picard`, `Anderson` and `Broyden` stop `NONFINITE` at the first `NaN` residual, and a
+  `Fallback` runs its next member, so the default `method` now tries its damped second member
+  when the first leaves the domain. A solve that does not return `SUCCESS` after such a trial
+  (`NONFINITE`, `MAXITERS`, `STALLED`) throws the last `DomainError` of the model that its trials
+  met, and an accepted state outside the domain throws the `DomainError` of the model too (K36);
+  a failed solve without such a trial throws the "did not converge" error as before. The default
+  step at `ti ≥ 4` still allocates 0 bytes. `Picard_iterate_Landau_nls!` and
+  `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change.
+  `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
+  `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
+  converge to the root of the default method. This does not address the positivity failures K8
+  and K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity
+  domain" checks each case.
 - **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
   UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
   `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on

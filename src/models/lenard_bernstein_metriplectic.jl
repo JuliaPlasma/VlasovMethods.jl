@@ -8,38 +8,23 @@ const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(
 
 # The residual of the fixed-point solve of one step, `x - vn - Δt·dv((x + vn)/2)`: `f!` writes its
 # negation, so the sign flips once, and `GeometricSolvers.Picard` steps `x ← x - ω F(x)`.
-# It reads the step's data from `params`, so that one solver serves every step. Where
-# `params.domain_error` is a `Ref`, a trial point at which the vector field throws a `DomainError`
-# (a particle outside the velocity domain, an invalid value of the projected distribution) gets a
-# `NaN` residual, which a line search or a trust region of `GeometricSolvers` rejects as a failed
-# step. The `Ref` holds that error until an evaluation without one clears it, so it is not
-# `nothing` exactly when the last evaluation threw. Where it is `nothing`, the `DomainError`
-# propagates.
+# It reads the step's data from `params`, so that one solver serves every step. A trial point at
+# which the vector field throws a `DomainError` (a particle outside the velocity domain, an invalid
+# value of the projected distribution) gets a `NaN` residual, and the `Ref` `params.domain_error`
+# keeps that error. A line search or a trust region of `GeometricSolvers` rejects such a trial as
+# a failed step; `Picard`, `Anderson` and `Broyden` stop with `GeometricSolvers.NONFINITE`, and a
+# `Fallback` then runs its next member. Every other exception propagates.
 function _mlb_residual!(y, x, params)
-    if params.domain_error === nothing
+    try
         f!(y, x, params.vn, params, params.Δt, params.mlb)
-    else
-        try
-            f!(y, x, params.vn, params, params.Δt, params.mlb)
-            params.domain_error[] = nothing
-        catch e
-            e isa DomainError || rethrow()
-            params.domain_error[] = e
-            fill!(y, NaN)
-            return y
-        end
+    catch e
+        e isa DomainError || rethrow()
+        params.domain_error[] = e
+        fill!(y, NaN)
+        return y
     end
     y .*= -1
     return y
-end
-
-# The `domain_error` of the residual's `params` for `method`: a `Ref` for a method that reads a
-# Jacobian (`_needs_jacobian`), `nothing` otherwise. Every globalization of `GeometricSolvers` (a
-# line search, the dogleg, Levenberg–Marquardt) reads a Jacobian or a Jacobian–vector product, so
-# each globalized method gets a `Ref`. A method that reads none, such as `Anderson` and the default
-# `Fallback`, has no globalization, and a `NaN` would spread through its history.
-function _mlb_domain_error(method)
-    _needs_jacobian(method) ? Ref{Union{Nothing, DomainError}}(nothing) : nothing
 end
 
 # Pure fixed-point methods with `Static` globalization read no Jacobian or JVP; supplying this
@@ -74,16 +59,18 @@ function _mlb_solver(x::Vector{T}, method, options) where {T}
 end
 
 # The cached `GeometricSolvers` solver of a model for iterates of length `n` and element type `T`,
-# built once for `_MLB_DEFAULT_METHOD`. `solve!!` takes `options` directly on each step, so a
-# change of `abstol`, `reltol` or `maxiters` reuses the workspace without rebuilding it.
+# built once for `_MLB_DEFAULT_METHOD`, and the `Ref` that its residual writes a `DomainError`
+# into. `solve!!` takes `options` directly on each step, so a change of `abstol`, `reltol` or
+# `maxiters` reuses the workspace without rebuilding it.
 struct MLBPicard{T, ST}
     solver::ST
+    domain_error::Base.RefValue{Union{Nothing, DomainError}}
 end
 
 function MLBPicard{T}(n) where {T}
     options = _mlb_options(T, zero(T), zero(T), 1)
     solver = _mlb_solver(zeros(T, n), _MLB_DEFAULT_METHOD, options)
-    MLBPicard{T, typeof(solver)}(solver)
+    MLBPicard{T, typeof(solver)}(solver, Ref{Union{Nothing, DomainError}}(nothing))
 end
 
 struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
@@ -485,13 +472,13 @@ custom `method` or a `vn` of another element type builds a solver on each call.
 A solve that does not return `GeometricSolvers.SUCCESS` throws an `ErrorException` with the
 return code, the residual and the iteration count. An exception of the model, such as the
 `DomainError` of a particle that leaves the velocity domain, reaches the caller unchanged, with
-one exception: for a `method` that reads a Jacobian, which every globalization of
-`GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) does, the residual at a trial
-point where the model throws a `DomainError` is `NaN`, so that the globalization shortens the
-step. A solve that ends `GeometricSolvers.NONFINITE` because its last residual evaluation threw
-a `DomainError` throws that error. The field at the returned `v` is evaluated without this,
-so a `v` outside the domain throws the `DomainError` of the model. The default `method` reads no
-Jacobian and keeps the `DomainError` of the first such trial.
+one exception: the residual at a trial point where the model throws a `DomainError` is `NaN`.
+A globalization of `GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) then
+shortens the step; `Picard`, `Anderson` and `Broyden` stop with `GeometricSolvers.NONFINITE`,
+and a `Fallback`, such as the default `method`, then runs its next member. A solve that does not
+return `GeometricSolvers.SUCCESS` after such a trial throws the last `DomainError` of its trials
+in place of the `ErrorException`. The field at the returned `v` is evaluated without this, so a
+`v` outside the domain throws the `DomainError` of the model.
 
 Throws a `DimensionMismatch` when `v` and `vn` differ in length, when `vn` or `vn_minus_one` has
 another length than the particle count of `mlb`, or when `dv_history` does not have one row per
@@ -522,7 +509,10 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
     Base.mightalias(vn_minus_one, dv_history) &&
         throw(ArgumentError("`vn_minus_one` shares memory with `dv_history`"))
 
-    domain_error = _mlb_domain_error(method)
+    cached = method === _MLB_DEFAULT_METHOD && mlb.picard isa MLBPicard{ST}
+    domain_error = cached ? mlb.picard.domain_error :
+                   Ref{Union{Nothing, DomainError}}(nothing)
+    domain_error[] = nothing
     params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = Δt, mlb = mlb,
         domain_error = domain_error)
 
@@ -535,20 +525,18 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
     end
 
     options = _mlb_options(ST, abstol, reltol, _member_iterations(method, maxiters))
-    xsol, status = if method === _MLB_DEFAULT_METHOD && mlb.picard isa MLBPicard{ST}
+    xsol, status = if cached
         _run_solve!(mlb.picard.solver, v, params, options)
     else
         _run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
     end
 
-    # A `NONFINITE` solve whose last residual evaluation threw raises that `DomainError`.
-    if domain_error !== nothing && status.code === GeometricSolvers.NONFINITE &&
-       domain_error[] !== nothing
-        throw(domain_error[])
+    # A failed solve that met a trial outside the domain raises the last `DomainError` it met.
+    if status.code !== GeometricSolvers.SUCCESS
+        domain_error[] === nothing || throw(domain_error[])
+        error("the Picard solve of the metriplectic Lenard–Bernstein step did not converge " *
+              "($(status.code)): residual = $(status.fnorm), iterations = $(status.iterations)")
     end
-    status.code === GeometricSolvers.SUCCESS || error(
-        "the Picard solve of the metriplectic Lenard–Bernstein step did not converge " *
-        "($(status.code)): residual = $(status.fnorm), iterations = $(status.iterations)")
 
     # Accept the fixed-point update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as
     # the Landau solvers do; column 1 of `dv_history` holds the midpoint field until it takes the
