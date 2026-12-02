@@ -1097,6 +1097,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `Kc` holds 18.7 MB and `solver` 39.3 MB (`Base.summarysize`).
 - **kind:** defect
 - **found:** 2026-12-01
+
 ### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
 
 - **location:** `src/lowrank/projector_splitting_midpoint.jl:334`
