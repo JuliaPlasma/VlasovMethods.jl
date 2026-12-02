@@ -402,6 +402,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/profile.jl --model clb` (`dt = 0.001`, `t = 0.001`); `2` is the first such seed from
   1. `scripts/lenard_bernstein.jl` prints the seed in its status line, and `scripts/profile.jl`
   writes `--seed` in its report.
+- **Spline parity benchmark and structural probe scripts (`scripts/spline_parity_benchmark.jl`,
+  `scripts/spline_parity_probes.jl`).** `scripts/spline_parity_benchmark.jl` pins BLAS to one
+  thread and measures wall-clock time per step, allocations per step, energy drift and L² drift
+  for `GalerkinMidpoint`, full-order spline `ParitySplitting`, `LowRankParitySplitting` (under
+  both `UnshiftedKineticEnergy` and `ShiftedKineticEnergy`), and `ProjectorSplitting(:strang)` (RK4
+  and `ImplicitMidpointSubsteps`) on linear Landau, nonlinear Landau (`α = 0.5`) and two-stream
+  fixtures over `[-10, 10]`, writing `spline_parity_benchmark.toml` to `--results-dir`. The energy
+  drift of an entry is relative to its own initial energy in its own gauge (`H` unshifted, `H̃`
+  shifted), so it does not compare across gauges; each entry also records the absolute drift as
+  `energy_drift_abs`. `scripts/spline_parity_probes.jl` measures
+  the constant Galilean shift `u0 = P / M` on drifted two-stream and bump-on-tail distributions
+  and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
+  the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`
+  to `--results-dir`. `scripts/Project.toml` adds `SimpleSplines` to `[deps]`.
 
 ### Internal
 
