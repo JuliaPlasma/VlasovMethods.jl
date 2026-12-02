@@ -29,7 +29,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ErrorException` instead of returning a diverged finite iterate (closing K166); when
   `norm(y .- y₀)`, `norm(y₀)`, or `F0 .+ fp` overflows on finite iterates, the increment and
   round-off floor are scaled by a power of two without dividing `r` or `abs_floor` by the scale
-  factor so neither `tol * Inf` nor underflow of `r / s` accepts an unconverged iterate.
+  factor in the convergence check so neither `tol * Inf` nor underflow of `r / s` accepts an
+  unconverged iterate.
   The spline `lowrank_step!` docstring of `LowRankParitySplitting` now documents
   `ShiftedKineticEnergy` (`(v² - V²)/2`) beside `UnshiftedKineticEnergy` (`v²/2`), completing the
   shifted-gauge coverage alongside `test/lowrank/spline_parity.jl`'s 400-step shifted-gauge test
