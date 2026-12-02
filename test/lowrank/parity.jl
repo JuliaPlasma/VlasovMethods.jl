@@ -440,11 +440,14 @@ end
 
 @testset "an odd number of velocity nodes and the least ranks: energy over 400 steps, $T" for T in (
     Float32, Float64)
-    # the substeps are implicit midpoint steps solved exactly, so the energy drifts by round-off,
-    # about 0.25 eps(T) per step, of three substeps; the Float32 bound takes 8 eps per substep over
-    # the 400 steps of this testset, 8 · 3 · 400 eps(Float32) = 1.1e-3, against at most 6.7e-6
-    # measured on Julia 1.13.4, and the Float64 bound is 1e-12, against at most 3.7e-14
-    bound = T == Float64 ? 1e-12 : 8 * 3 * 400 * eps(Float32)
+    # the substeps are implicit midpoint steps solved exactly, so the energy drifts by round-off: it
+    # grows linearly with the step count by about the same number of eps(T) in Float32 and Float64,
+    # at most 0.16 eps(Float32) and 0.47 eps(Float64) per step on Julia 1.13.4, with and without
+    # --check-bounds=yes, where a truncation error would not scale with eps(T); the Float32 bound
+    # takes one eps(Float32) per step, 400 eps(Float32) = 4.8e-5, against at most 65 eps(Float32) =
+    # 7.7e-6 measured, and scaling f0 by 1 + 2 eps(T) after each step drifts by 630 to 840 eps in
+    # both precisions; the Float64 bound is 1e-12, against at most 4.1e-14
+    bound = T == Float64 ? 1e-12 : 400 * eps(Float32)
     for (nv, rank) in ((33, (6, 6)), (32, (2, 1)))
         (; dist, Y, field, G) = fixture(T; nv, β = 0, rank)
         method = LowRankParitySplitting(rank)

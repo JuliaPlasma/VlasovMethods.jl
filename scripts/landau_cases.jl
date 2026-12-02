@@ -38,6 +38,14 @@
 # `stopped_at`, the time of that step, and the steps reached, no figure is written, and the script
 # exits non-zero.
 #
+# Every run of the spline method stops so at its first step, `stopped_at = h`, the expected
+# outcome: `collisional_vectorfield!` of `Landau` throws the `DomainError` of a stacked `K` below
+# the rank `M − 1` that the appendix needs, which names the rank. The samples of the three cases
+# leave the supports of the basis functions near the edges of the square domain empty: at the
+# seed `20261107`, 1000 particles on 8 cells per axis leave 44 to 55 of the 100 supports empty,
+# at the rank 44 to 55, and the 200 particles of `--quick` on 4 cells 9 or 10 of the 36, at the
+# rank 24 or 25 (K176 of `KNOWN_ISSUES.md`).
+#
 # `--rate-check` first runs the rate check of the pairwise method on case (a). At `γ = 0` the
 # difference `T₁₁ − T₂₂` of the second moments decays at the closed rate `8` at `ν = 1` and density
 # one, whatever the temperatures, which `scripts/reference_forms.jl` derives; the check reads that
