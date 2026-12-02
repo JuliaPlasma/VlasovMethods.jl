@@ -11,32 +11,33 @@
 # - the attribute `command`, equal to the arguments the gate passed to the driver as
 #   `Base.shell_escape` quotes them,
 # - the values of `--quick` in its option attributes, so that a driver that ignores `--quick`
-#   fails here even where its full run fits the budget.
+#   fails here even where its full run fits the budget,
+# - for the Lenard–Bernstein drivers, the attribute `knots` of the driver's default knots:
+#   `uniform` for `pd_lb_fig1_2.jl` and `tails8` for the others.
 #
 # Every driver that runs to its end must print its wall-clock time. `pd_lb_fig11.jl` must also
 # print the relative error of the fourth cumulant at each of the first three steps, each below
 # `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
-# implicit midpoint rule to a relative residual below `1e-10`, where it measures `7e-15`.
+# implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
 # `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws after
 # `Random.seed!(1)`, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
-# after `Random.seed!(2)`, its default seed.
+# after `Random.seed!(1)`, its default seed.
 #
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
 # must hold exactly the points that the driver does not print as a stop, and `stopped_at` exactly
-# where it prints one, equal to the first. The quick run, on the default `tails8` knots, has no
-# exponent check: its figure 1 does not converge in `M` on these knots (K184), and its figure 2,
-# six `N` up to 1778, is too short for its exponent to mean anything. The driver also runs once with the manuscript's parameters and
-# `--knots uniform`, the manuscript's setup, in about 20 s alone: each sweep must compute at least
-# a quarter of its points, the run must stop at least once while K94 holds, so that the gate sees a
-# point left out, and the fitted exponents must lie in `FIG1_EXPONENT` around the manuscript's
+# where it prints one, equal to the first. The quick run, on the driver's default uniform knots,
+# must fit the exponent of figure 1 within `FIG1_EXPONENT`; its figure 2, six `N` up to 1778, is
+# too short for its exponent to mean anything. The driver also runs once with its defaults, the
+# manuscript's parameters and uniform knots, in about 20 s alone: each sweep must compute at least
+# a quarter of its points, the run must stop at least once while K94 holds, so that the gate sees
+# a point left out, and the fitted exponents must lie in `FIG1_EXPONENT` around the manuscript's
 # `M⁻⁴` and in `FIG2_EXPONENT`, a variance that decreases with `N`, around its `1 / N`. The bounds
 # hold at every seed from 1 to 20, so that a change that only changes the sample does not fail
-# them: over these seeds the run on the uniform knots fits `3.34` to `3.50` and `0.21` to `1.19`,
-# stops at `M = 25` at every seed and computes 5 to 12 of the 13 `N`; at the seed 1 of `--seed`,
-# `3.36` and `0.76`, and 11 of the 13. With the defaults, on the `tails8` knots, the exponent of
-# figure 1 at the seed 1 is `0.071` (K184), outside `FIG1_EXPONENT`, so the gate runs the full
-# sweep on the uniform knots only.
+# them: over these seeds the default run fits `3.34` to `3.50` and `0.21` to `1.19`, stops at
+# `M = 25` at every seed and computes 5 to 12 of the 13 `N`; at the seed 1 of `--seed`, `3.36`
+# and `0.76`, and 11 of the 13. With `--knots tails8` the exponent of figure 1 at the seed 1 is
+# `0.071` (K184), outside `FIG1_EXPONENT`, so the gate runs no sweep of figure 1 on those knots.
 #
 # Five more runs check the edges of the drivers:
 #
@@ -45,8 +46,8 @@
 #   with `GIT_DIR` naming a path that does not exist: both directories are created and hold its
 #   files, the working directory stays empty, `commit` is `"unknown"`, and `command` quotes the
 #   paths with the space;
-# - `pd_lb_fig1_2.jl` with `M ∈ {24, 3, 41}`, where `M = 3` leaves no core cell beside the 8 tail
-#   cells on each side of the `tails8` knots and throws an `ArgumentError`, which is not the
+# - `pd_lb_fig1_2.jl` with `--knots tails8` and `M ∈ {24, 3, 41}`, where `M = 3` leaves no core
+#   cell beside the 8 tail cells on each side and throws an `ArgumentError`, which is not the
 #   model's: it exits non-zero with that error and writes no figure 1;
 # - `pd_lb_fig11.jl` with `--tolerance 1e-4`, below the relative errors of the quick run, which
 #   are above `1.5e-3`: it prints the three relative errors and exits non-zero;
@@ -289,24 +290,31 @@ const DRIVER_DEFAULTS = Dict(
 const QUICK = Dict(
     "pd_lb_fig1_2.jl" => (figures = ["pd_lb_fig1.pdf", "pd_lb_fig2.pdf"],
         records = [
-            "pd_lb_fig1.hdf5" => (npart = 2000, nbasis = [24, 41, 78], seed = 1),
+            "pd_lb_fig1.hdf5" =>
+                (npart = 2000, nbasis = [24, 41, 78], seed = 1, knots = "uniform"),
             "pd_lb_fig2.hdf5" =>
-                (sweep_npart = [100, 178, 316, 562, 1000, 1778], seed = 1)]),
+                (sweep_npart = [100, 178, 316, 562, 1000, 1778], seed = 1,
+                    knots = "uniform")]),
     "pd_lb_fig3_6.jl" => (
         figures = ["pd_lb_fig3.pdf", "pd_lb_fig4.pdf", "pd_lb_fig5.pdf", "pd_lb_fig6.pdf"],
-        records = ["pd_lb_fig3_5.hdf5" => (npart = 200, final_time = 0.05, seed = 2),
-            "pd_lb_fig6.hdf5" => (npart = 200, final_time = 0.05, seed = 2)]),
+        records = [
+            "pd_lb_fig3_5.hdf5" =>
+                (npart = 200, final_time = 0.05, seed = 1, knots = "tails8"),
+            "pd_lb_fig6.hdf5" =>
+                (npart = 200, final_time = 0.05, seed = 1, knots = "tails8")]),
     "pd_lb_fig7_8.jl" => (figures = ["pd_lb_fig7.pdf", "pd_lb_fig8.pdf"],
-        records = ["pd_lb_fig7_8.hdf5" => (npart = 200, final_time = 0.2)]),
+        records = ["pd_lb_fig7_8.hdf5" =>
+            (npart = 200, final_time = 0.2, knots = "tails8")]),
     "pd_lb_fig9_10.jl" => (figures = ["pd_lb_fig9.pdf", "pd_lb_fig10.pdf"],
-        records = ["pd_lb_fig9_10.hdf5" => (tstep = 1e-3, final_time = 0.05)]),
+        records = ["pd_lb_fig9_10.hdf5" =>
+            (tstep = 1e-3, final_time = 0.05, knots = "tails8")]),
     "pd_lb_fig11.jl" => (figures = ["pd_lb_fig11.pdf"],
         records = ["pd_lb_fig11.hdf5" =>
             (npart = 200, tstep = 1e-2, final_time = 0.1,
-                tolerance = 0.05)]))
+                tolerance = 0.05, knots = "tails8")]))
 
 # The sweeps of `pd_lb_fig1_2.jl`: the dataset of the points and that of the values of each
-# record, and the manuscript's parameters, the defaults of the driver but for `--knots`.
+# record, and the defaults of the driver, the manuscript's parameters.
 const FIG12_SWEEPS = ("pd_lb_fig1.hdf5" => ("nbasis", "norm"),
     "pd_lb_fig2.hdf5" => ("npart", "variance"))
 const FIG12_DEFAULTS = (npart = 100_000, nbasis = collect(24:78), sweep_nbasis = 41,
@@ -522,8 +530,8 @@ const WORK = mktempdir()
 const NESTED = joinpath(mktempdir(), "new dir", "deeper")
 stray = start("pd_lb_fig11.jl", ["--quick"]; out = NESTED, dir = WORK,
     env = "GIT_DIR" => joinpath(WORK, "no-such-git-dir"))
-sweeps = start("pd_lb_fig1_2.jl", ["--knots", "uniform"])
-other = start("pd_lb_fig1_2.jl", ["--quick", "--nbasis", "24,3,41"])
+sweeps = start("pd_lb_fig1_2.jl", String[])
+other = start("pd_lb_fig1_2.jl", ["--quick", "--knots", "tails8", "--nbasis", "24,3,41"])
 miss = start("pd_lb_fig11.jl", ["--quick", "--tolerance", "1e-4"])
 halt = start("pd_lb_fig7_8.jl",
     ["--quick", "--npart", "60", "--tstep", "0.03", "--seed", "4"])
@@ -743,17 +751,24 @@ for job in jobs
     elseif job.script == "pd_lb_fig3_6.jl"
         for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
             isfile(joinpath(job.runs, record)) || continue
-            Random.seed!(2)
+            Random.seed!(1)
             example = ShiftedNormalV((-5.0, 5.0), 2.0)
             drawn = initialize!(ParticleDistribution(1, 1, 200), example)
             z = h5read(joinpath(job.runs, record), "z")
             check(z[:, 1] == drawn.particles.v[1, :],
-                "$(record) starts from the velocities of the seed 2")
+                "$(record) starts from the velocities of the seed 1")
         end
     elseif job.script == "pd_lb_fig1_2.jl"
         quick = Dict(expected.records)
-        check_sweep(job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis, output)
+        M, norms = check_sweep(
+            job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis,
+            output)
         check_sweep(job.runs, "pd_lb_fig2.hdf5", quick["pd_lb_fig2.hdf5"].sweep_npart, output)
+        if length(M) ≥ 2
+            p = fitted_exponent(cell_width.(M), norms)
+            check(FIG1_EXPONENT[1] ≤ p ≤ FIG1_EXPONENT[2],
+                "the exponent of figure 1 lies in $(FIG1_EXPONENT): $(p)")
+        end
     end
 end
 
@@ -773,7 +788,7 @@ if check(isfile(joinpath(stray.runs, "pd_lb_fig11.hdf5")),
         "command quotes the paths with a space: $(command)")
 end
 
-println("pd_lb_fig1_2.jl with the manuscript's parameters and uniform knots")
+println("pd_lb_fig1_2.jl with the manuscript's parameters")
 output = finish(sweeps)
 check(occursin("the operator stops: ", output), "a point stops and is left out of its figure")
 for (name, figure, h, bounds, parameters) in (

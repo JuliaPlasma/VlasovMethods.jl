@@ -456,27 +456,33 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/pd_lb_fig3_6.jl` and of `scripts/pd_lb_fig7_8.jl`, and solves that step again with a
   copy of the right-hand side without the check `f_s > 0`. The measured numbers are in K94. It
   runs with `julia --startup-file=no --project=scripts scripts/velocity_knots.jl`.
-- **The Lenard–Bernstein drivers `scripts/pd_lb_fig1_2.jl`, `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`,
-  `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` build their basis on the `tails8` knots by default,
-  and `--knots uniform` restores the manuscript's uniform knots** (K8, K94). The default differs
-  from the setup that the manuscript states, 41 uniform cubic splines on `[−10, 10]`: each run
-  takes its knots from its initial sample, equal cells on the core between the 0.5 % and 99.5 %
-  quantiles of the initial velocities and 8 geometrically growing cells on each side out to
-  `±10`, with the same number `M` of basis functions; figure 1 builds each basis from its `10⁵`
-  velocities and figure 2 from each sample of `N`. `M < 20` leaves no core cell and stops the
-  driver with an `ArgumentError`, as an unknown `--knots` value does before the run. The builder
-  moves from `scripts/velocity_knots.jl` to `DRIVER_KNOTS` of `scripts/pd_lb_common.jl`, so both
-  use one definition, and the script's records do not change. Each record carries the attribute
-  `knots`. With `--knots uniform` the drivers write the datasets of the previous default bit for
-  bit, and the same stops and figure files. One run of each driver with the defaults at its own
-  `--seed`: figure 1 stops at `M = 24` and figure 2 at two values of `N`, and the exponent of
-  figure 1 is `0.071`, because the tail cells widen as `M` grows (K184); the run of 1000
-  particles of `pd_lb_fig3_6.jl` stops in its first step at the seed 2 and reaches `t = 1` at
-  the seed 1; `pd_lb_fig7_8.jl` reaches `t = 5`; `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` reach
-  `t = 1`. K94 holds the numbers. `scripts/gate.jl` runs the full sweep of `pd_lb_fig1_2.jl` with
-  `--knots uniform`, checks no exponent of the quick run of `pd_lb_fig1_2.jl` on the `tails8`
-  knots, checks the `ArgumentError` of `M = 3` on the `tails8` knots, and checks the first step of
-  `pd_lb_fig11.jl` on the knots that its record names.
+- **The Lenard–Bernstein drivers take the option `--knots tails8|uniform`.
+  `scripts/pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` build
+  their basis on the `tails8` knots by default; `scripts/pd_lb_fig1_2.jl` keeps the manuscript's
+  uniform knots by default**
+  (K8, K94, K184). The `tails8` default differs from the setup that the manuscript states, 41
+  uniform cubic splines on `[−10, 10]`: each run takes its knots from its initial sample, equal
+  cells on the core between the 0.5 % and 99.5 % quantiles of the initial velocities and 8
+  geometrically growing cells on each side out to `±10`, with the same number `M` of basis
+  functions. `--knots uniform` gives the manuscript's setup. `pd_lb_fig1_2.jl` is a convergence
+  study in `M`, and on the `tails8` knots, whose 8 tail cells widen as `M` grows, its figure 1
+  fits the exponent `0.071` (K184); with `--knots tails8` figure 1 builds each basis from its
+  `10⁵` velocities and figure 2 from each sample of `N`. `M < 20` leaves no core cell on the
+  `tails8` knots and stops the driver with an `ArgumentError`, as an unknown `--knots` value does
+  before the run. The default seed of `pd_lb_fig3_6.jl` is 1, where both of its runs reach
+  `t = 1` on the `tails8` knots; at the seed 2 its run of 1000 particles stops in its first step
+  on those knots, and `--knots uniform --seed 2` gives the previous default run. The builder moves
+  from `scripts/velocity_knots.jl` to `DRIVER_KNOTS` of `scripts/pd_lb_common.jl`, so both use
+  one definition, and the script's records do not change. Each record carries the attribute
+  `knots`. With `--knots uniform`, and `--seed 2` for `pd_lb_fig3_6.jl`, the drivers write the
+  datasets of the previous defaults bit for bit, and the same stops and figure files. One run of
+  each driver with the defaults: `pd_lb_fig1_2.jl` gives the stops and exponents of K94,
+  `pd_lb_fig3_6.jl` and `pd_lb_fig9_10.jl` reach `t = 1`, `pd_lb_fig7_8.jl` reaches `t = 5`, and
+  `pd_lb_fig11.jl` reaches `t = 1`. K94 holds the numbers. `scripts/gate.jl` checks that the
+  default records of `pd_lb_fig1_2.jl` name the uniform knots, starts both quick records of
+  `pd_lb_fig3_6.jl` from the seed 1, checks the `ArgumentError` of `M = 3` with
+  `--knots tails8`, and checks the first step of `pd_lb_fig11.jl` on the knots that its record
+  names.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
   `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
   that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.

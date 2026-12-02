@@ -19,12 +19,13 @@
 #     velocities at the levels `0.005` and `0.995` (`CORE_LEVEL`), and 2 or 8 cells on each side
 #     whose widths grow geometrically from the core width to `±10` (`core_breakpoints` of
 #     `pd_lb_common.jl`). `tails8` is `DRIVER_KNOTS["tails8"]`, the default basis of the
-#     drivers. The core comes from the sample, so it follows a shifted or a double distribution,
-#     and the 0.5 % and 99.5 % quantiles leave about one particle in two hundred outside it on
-#     each side, the particles in the sparse tails. At a fixed `M`, cells taken from the tails go
-#     to the core: `tails2` moves most of them (at `M = 41`, 34 core cells), `tails8` fewer (22
-#     core cells), which brackets how much of the resolution moves from the tails to the core.
-#     Where 8 cells of the core width already cover a tail, its cells are equal (`tail_widths`).
+#     drivers but `pd_lb_fig1_2.jl`. The core comes from the sample, so it follows a shifted or a
+#     double distribution, and the 0.5 % and 99.5 % quantiles leave about one particle in two
+#     hundred outside it on each side, the particles in the sparse tails. At a fixed `M`, cells
+#     taken from the tails go to the core: `tails2` moves most of them (at `M = 41`, 34 core
+#     cells), `tails8` fewer (22 core cells), which brackets how much of the resolution moves from
+#     the tails to the core. Where 8 cells of the core width already cover a tail, its cells are
+#     equal (`tail_widths`).
 #
 # All use the clamped `Free()` basis and the Gauß–Legendre quadrature of `SplineQuadrature`,
 # five points per cell, which integrates `vᵏ f_s`, of degree `k + 3` on each cell, exactly for

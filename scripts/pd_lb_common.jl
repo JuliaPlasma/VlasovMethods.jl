@@ -5,12 +5,15 @@
 # functions, the time stepping, the HDF5 record and the saving of a figure.
 #
 # The knots of the basis are the option `--knots` of the Lenard–Bernstein drivers (`DRIVER_KNOTS`).
-# The default, `tails8`, differs from the setup that the manuscript states, 41 uniform cubic
-# splines on [−10, 10]: it takes the knots from the initial sample of each run, equal cells on the
-# core between the 0.5 % and 99.5 % quantiles of the initial velocities and 8 geometrically growing
+# The default of `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`,
+# `tails8`, differs from the setup that the manuscript states, 41 uniform cubic splines on
+# [−10, 10]: it takes the knots from the initial sample of each run, equal cells on the core
+# between the 0.5 % and 99.5 % quantiles of the initial velocities and 8 geometrically growing
 # cells on each side out to ±10, with the same number `M` of basis functions, and needs `M ≥ 20`.
-# `--knots uniform` gives the manuscript's uniform knots and reproduces its setup.
-# `scripts/velocity_knots.jl` measures where the runs stop on both knot vectors (K94).
+# `--knots uniform` gives the manuscript's uniform knots and reproduces its setup; it is the
+# default of `pd_lb_fig1_2.jl`, whose figure 1 does not converge in `M` on `tails8` (K184).
+# `scripts/velocity_knots.jl` measures where the runs stop on the `uniform`, `tails8`, `quantile`
+# and `tails2` knots (K94).
 #
 # Every HDF5 file a driver writes carries the attributes `commit`, the `git rev-parse HEAD` of
 # the checkout that holds this file or `"unknown"` outside a git checkout, and `command`, the
@@ -146,11 +149,13 @@ end
 The knot vectors of `--knots`, each a function `(v, nbasis) -> SplineDistribution` of the initial
 velocities `v` and the number of cubic basis functions:
 
-  - `"tails8"`, the default of the drivers: `core_breakpoints(v, nbasis, 8)`, equal cells on the
-    core between the 0.5 % and 99.5 % quantiles of `v` and 8 geometrically growing cells on each
-    side out to `±10`. It needs `nbasis ≥ 20`, so at least one core cell; a smaller `nbasis`
-    throws the `ArgumentError` of `core_breakpoints`;
-  - `"uniform"`: `spline_distribution(nbasis)`, the manuscript's uniform knots, which ignore `v`.
+  - `"tails8"`, the default of the drivers but `pd_lb_fig1_2.jl`:
+    `core_breakpoints(v, nbasis, 8)`, equal cells on the core between the 0.5 % and 99.5 %
+    quantiles of `v` and 8 geometrically growing cells on each side out to `±10`. It needs
+    `nbasis ≥ 20`, so at least one core cell; a smaller `nbasis` throws the `ArgumentError` of
+    `core_breakpoints`;
+  - `"uniform"`: `spline_distribution(nbasis)`, the manuscript's uniform knots, which ignore `v`,
+    and the default of `pd_lb_fig1_2.jl`.
 """
 const DRIVER_KNOTS = Dict(
     "tails8" => (v, nbasis) -> knot_distribution(core_breakpoints(v, nbasis, 8)),
