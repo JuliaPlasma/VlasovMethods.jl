@@ -459,14 +459,23 @@ their own, except for what they removed and narrowed, which is listed in full be
   `15 eps(T) max |F|` (`Float32`), where it missed by `4.5e15` and `8.4e6` of those units, on
   Julia 1.13.4. For `F` of scale `1e-3` to `1e3`, at the ranks 4 and 16, with and without fixed
   modes, the factors were bitwise those of the base 97510c9 in all 72 cases measured.
-- **The `Float32` energy bound of the 400-step testset of `LowRankParitySplitting` scales with
-  its own steps.** The bound of "an odd number of velocity nodes and the least ranks" in
-  `test/lowrank/parity.jl` was `8 · 3 · 10⁴ eps(Float32) = 2.9e-2`, the bound of the 10⁴-step
-  verification file. The round-off model of the step gives about `0.25 eps(T)` per step, of three
-  substeps, so the bound is now `8 · 3 · 400 eps(Float32) = 1.1e-3` for the 400 steps of the
-  testset, against at most `6.7e-6` measured on Julia 1.13.4; the `Float64` bound stays `1e-12`.
-  The explicit control of `test/verification/lowrank_parity.jl` asserts a drift above this pass
-  bound, where it asserted `≥ 1e-4`; it drifts by `5.6e-3` in both precisions.
+- **The `Float32` energy bounds of the 400-step testsets of `LowRankParitySplitting` come from
+  the round-off of the step (test-only).** The 400-step testsets of `LowRankParitySplitting`,
+  "an odd number of velocity nodes and the least ranks" in `test/lowrank/parity.jl` and the two
+  400-step testsets of `test/lowrank/spline_parity.jl`, bound the `Float32` energy drift by one
+  `eps(Float32)` per step, `400 eps(Float32) = 4.8e-5`. On Julia 1.13.4, with and without
+  `--check-bounds=yes`, their drift grows linearly with the step count by about the same number
+  of `eps(T)` in `Float32` and `Float64`, at most `0.31 eps(Float32)` and `0.47 eps(Float64)` per
+  step, so it is round-off; at most `122 eps(Float32) = 1.5e-5` is measured. The shifted-gauge
+  testset "400-step shifted LowRankParitySplitting energy conservation" in the same file adds no
+  growth after step 200 (`3.0 eps(Float32) = 3.5e-7`), and its `Float32` bound is two energy
+  evaluations of `8 eps(T)` each, `16 eps(Float32) = 1.9e-6`. Scaling `f0` by `1 + 2 eps(T)`
+  after each step drifts by 630 to 910 eps, and by `1 + eps(T)` by 397 to 404 eps on the shifted
+  case, in both precisions; the `RK4` truncation drift of `ProjectorSplitting(:strang)` at rank 6
+  on the shifted case is `6.0e-6` to `7.9e-6` in `Float32` and `1.0e-5` in `Float64`. The
+  `Float32` bounds catch these. The `Float64` bounds are `1e-12`. The explicit control of
+  `test/verification/lowrank_parity.jl` asserts a drift above the pass bound of
+  `test/lowrank/parity.jl` for the same `T`; it drifts by `5.6e-3` in both precisions.
 - **The `SpecialFunctions` compat floor rises from `2` to `2.2` (compat only).** SpecialFunctions
   2.2 is the first release that admits IrrationalConstants 0.2. GeometricSolvers 0.1.0 bounds its
   weak dependency IntervalArithmetic at `1.0.14 - 1`, which Makie brings in through
