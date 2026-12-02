@@ -628,6 +628,17 @@ end
         r"^the f⁺ midpoint solve of spline ParitySplitting did not converge in 10 iterations: ‖r‖/‖y − f⁺‖ = Inf$",
         e_ov.msg)
 
+    # two-array _parity_roundoff_floor stays finite when finite F0 and fp overflow F0 .+ fp
+    F0_hi = fill(T(0.6) * floatmax(T), 2, 2)
+    fp_hi = fill(T(0.6) * floatmax(T), 2, 2)
+    s_hi = ldexp(one(T), exponent(T(0.6) * floatmax(T)))
+    @test !all(isfinite, F0_hi .+ fp_hi)
+    fl_hi = VlasovMethods._parity_roundoff_floor(T, F0_hi, fp_hi)
+    @test fl_hi isa T && isfinite(fl_hi) && fl_hi > zero(T)
+    @test isapprox(
+        fl_hi, (4 * eps(T) * s_hi) * norm(F0_hi ./ s_hi .+ fp_hi ./ s_hi); rtol = 8 *
+                                                                                  eps(T))
+
     # spline ParitySplitting with max_iterations = 0 and 1 succeeds on the stationary Maxwellian
     hom_f = (x, v) -> exp(-v^2 / 2) / sqrt(T(2π))
     for kw_max in (0, 1)

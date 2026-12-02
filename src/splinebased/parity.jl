@@ -253,7 +253,7 @@ function _spline_parity_fplus_step(
         _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
     return _parity_midpoint(R, fp, τ;
         tol = m.tol, max_iterations = m.max_iterations,
-        abs_floor = _parity_roundoff_floor(T, F0 .+ fp),
+        abs_floor = _parity_roundoff_floor(T, F0, fp),
         subject = "the f⁺ midpoint solve of spline ParitySplitting",
         origin_label = "f⁺")
 end

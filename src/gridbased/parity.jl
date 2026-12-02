@@ -302,20 +302,38 @@ function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistributio
     return model.distribution
 end
 
+# Largest real or imaginary component magnitude of a scalar, avoiding `hypot` overflow on
+# finite `Complex` values near `floatmax`.
+_parity_max_component(x::Real) = abs(x)
+_parity_max_component(x::Complex) = max(abs(real(x)), abs(imag(x)))
+
 # Round-off floor `4 * eps(T) * norm(A)`, scaling by a power of two when `A` is finite and
 # `norm(A)` overflows so that the floor stays finite.
 function _parity_roundoff_floor(::Type{T}, A) where {T}
     n = norm(A)
     isfinite(n) && return 4 * eps(T) * n
     all(isfinite, A) || return n
-    s = ldexp(one(T), exponent(maximum(abs, A)))
+    s = ldexp(one(T), exponent(maximum(_parity_max_component, A)))
     return (4 * eps(T) * s) * norm(A ./ s)
+end
+
+# Two-array round-off floor `4 * eps(T) * norm(A .+ B)`, scaling both arrays by a power of two
+# before adding when finite `A` and `B` overflow `A .+ B` or `norm(A .+ B)`.
+function _parity_roundoff_floor(::Type{T}, A, B) where {T}
+    S = A .+ B
+    n = norm(S)
+    isfinite(n) && return 4 * eps(T) * n
+    all(isfinite, A) && all(isfinite, B) || return n
+    m = max(maximum(_parity_max_component, A), maximum(_parity_max_component, B))
+    s = ldexp(one(T), exponent(m))
+    return (4 * eps(T) * s) * norm(A ./ s .+ B ./ s)
 end
 
 # Residual check for a finite candidate iterate `y` and its finite successor `ynext` from `y₀`.
 # Returns `(r, ratio, converged)`. When `norm(ynext .- y)` overflows on finite iterates, reports
 # `converged = false` so the caller throws. When `norm(y .- y₀)` overflows while `r` is finite,
-# scales both by a power of two so `tol * Inf` never accepts an unconverged iterate.
+# scales the increment by a power of two without dividing `r` or `abs_floor` by `s` so neither
+# `tol * Inf` nor underflow of `r / s` accepts an unconverged iterate.
 function _parity_midpoint_check(y, ynext, y₀, tol, abs_floor)
     T = real(eltype(y₀))
     r = norm(ynext .- y)
@@ -324,10 +342,11 @@ function _parity_midpoint_check(y, ynext, y₀, tol, abs_floor)
     if isfinite(increment)
         return r, r / increment, r ≤ tol * increment + abs_floor
     end
-    s = ldexp(one(T), exponent(max(maximum(abs, y), maximum(abs, y₀))))
+    m = max(maximum(_parity_max_component, y), maximum(_parity_max_component, y₀))
+    isfinite(m) || return r, r / increment, false
+    s = ldexp(one(T), exponent(m))
     inc_s = norm(y ./ s .- y₀ ./ s)
-    r_s = r / s
-    return r, r_s / inc_s, r_s ≤ tol * inc_s + abs_floor / s
+    return r, (r / s) / inc_s, (r - abs_floor) ≤ (tol * s) * inc_s
 end
 
 # Shared implicit-midpoint fixed-point iteration `y = y₀ + τ R((y₀ + y)/2)` for full-order spline
@@ -347,21 +366,21 @@ end
 # the iteration takes more steps where `f⁻(±V)` is not small.
 function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
         origin_label = "y₀")
+    max_iterations ≥ 0 || throw(ArgumentError(
+        "_parity_midpoint requires max_iterations ≥ 0, got $(max_iterations)"))
     T = real(eltype(y₀))
     τ_T = oftype(zero(T), τ)
     tol_T = oftype(zero(T), tol)
     floor_T = oftype(zero(T), abs_floor)
+    r₀ = R(y₀)
+    y1 = y₀ .+ τ_T .* r₀
+    all(isfinite, y1) || return y1
     if max_iterations == 0
-        step0 = τ_T .* R(y₀)
-        y1 = y₀ .+ step0
-        all(isfinite, y1) || return y1
-        r0 = norm(step0)
+        r0 = norm(τ_T .* r₀)
         isfinite(r0) && r0 ≤ floor_T && return copy(y₀)
         throw(ErrorException(
             "$subject did not converge in 0 iterations: ‖r‖/‖y − $(origin_label)‖ = Inf"))
     end
-    y1 = y₀ .+ τ_T .* R(y₀)
-    all(isfinite, y1) || return y1
     y = y₀ .+ τ_T .* R(y₀ ./ 2 .+ y1 ./ 2)
     all(isfinite, y) || return y
     if max_iterations == 1
