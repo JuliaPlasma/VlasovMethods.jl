@@ -445,36 +445,39 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/models/lenard_bernstein_conservative.jl:173`
 - **evidence:** `compute_coefficients` of `ConservativeLenardBernstein` throws a `DomainError`
   where `f_s ≤ 0` at a particle (`:173`), and the manuscripts' parameters reach it:
-  one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl` at its default `--seed 1`, with
-  Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the projected
-  distribution is non-positive at v = 3.9517739700081314`, and the same for `npart =   3162` at
+  one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl --knots uniform` at its default
+  `--seed 1`, with Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the
+  projected distribution is non-positive at v = 3.9517739700081314`, and the same for
+  `npart =   3162` at
   `v = -3.280449770438173` and `npart =  17783` at `v = -3.815087083306259`. The sweeps leave
   these points out of figures 1 and 2, record `stopped_at = 25` and `stopped_at = 3162`, and
   exit 0. Which points stop depends on the sample: over the seeds 1 to 20, `M = 25` stops at
   every seed, and 1 to 8 of the 13 values of `N` stop.
-  `julia --project=scripts scripts/pd_lb_fig3_6.jl --seed 1` stops in the second step of its run
-  of 1000 particles (`t = 0.0016`), where the projection is `−2.66e-4` at `v = 4.93`. Over the
-  seeds 1 to 20, the run of 1000 particles to `t = 1` stops at 7 (1, 4, 7, 8, 9, 12, 14), the run
-  of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2 completes both.
-  `julia --project=scripts scripts/pd_lb_fig7_8.jl` stops in the step 1768 to `t = 1.4144`, where
-  the projection is `−1.58e-7` at `v = −6.42`; it writes `pd_lb_fig7_8.hdf5` with
-  `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop of figures 7 and 8 occurs
-  at the end state of a Newton solve that returns at the residual `1.14e-10` (K8); the stop of
-  figures 3 to 5 at the seed 1 occurs at an iterate of a Newton solve that does not converge (the
-  `stop_state` case below).
+  `julia --project=scripts scripts/pd_lb_fig3_6.jl --seed 1 --knots uniform` stops in the second
+  step of its run of 1000 particles (`t = 0.0016`), where the projection is `−2.66e-4` at
+  `v = 4.93`. Over the seeds 1 to 20, the run of 1000 particles to `t = 1` stops at 7 (1, 4, 7,
+  8, 9, 12, 14), the run of 200 particles at 4 (4, 9, 11, 19); the seed 2 completes both
+  on the uniform knots.
+  `julia --project=scripts scripts/pd_lb_fig7_8.jl --knots uniform` stops in the step 1768 to
+  `t = 1.4144`, where the projection is `−1.58e-7` at `v = −6.42`; it writes
+  `pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop
+  of figures 7 and 8 occurs at the end state of a Newton solve that returns at the residual
+  `1.14e-10` (K8); the stop of figures 3 to 5 at the seed 1 occurs at an iterate of a Newton
+  solve that does not converge (the `stop_state` case below).
   `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
   and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
   and the projection throws its `DomainError` naming the domain rather than the sign of `f_s`.
-  `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234` stops at step 7 (`t = 0.035`) with
-  `DomainError with -10.0 .. 10.0: 1 of 1000 particles left the velocity domain`, while the seeds
+  `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234 --knots uniform` stops at step 7
+  (`t = 0.035`) with `DomainError with -10.0 .. 10.0: 1 of 1000 particles left the velocity
+  domain`, while the seeds
   1, 2 and 3 complete the 200 steps, and the same run with the package's own `RK438` integrator
   and the seed 1234 completes them. Solving the implicit midpoint step of `pd_lb_fig11.jl --seed
   1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
   M_alpha = 1e4)` completes all 200 steps; `pd_lb_fig11.jl` still routes through
   `GeometricIntegrators` until its `GeometricSolvers` extension lands.
   `julia --startup-file=no --project=scripts scripts/velocity_knots.jl` runs these cases on the
-  drivers' uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
+  manuscript's uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
   ends `±10`, the breakpoints between them at the levels `k / (M − 3)`, fixed for the run). One
   run, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines 0.5.0, GeometricIntegrators 0.19.1
   and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 39 to 40, gives on the uniform
@@ -529,6 +532,23 @@ has left the file, or that lived only on a merged branch, stays taken.
   which the record does not keep; whether another nonlinear solver converges in step 2 of
   `pd_lb_fig3_6.jl --seed 1`; and the state of the other stops of `pd_lb_fig3_6.jl` on the
   uniform knots (the seeds 4, 7, 8, 9, 12, 14 with 1000 particles and 4, 9, 11, 19 with 200).
+  `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` build their basis
+  on the `tails8` knots by default (`DRIVER_KNOTS` of `scripts/pd_lb_common.jl`), from the initial
+  sample of each run; `pd_lb_fig1_2.jl` builds it on the uniform knots by default (K184).
+  `--knots uniform` gives the uniform knots of the commands above, whose datasets and stops it
+  reproduces exactly. One run of each of the four drivers with its defaults, and of
+  `pd_lb_fig1_2.jl` with `--knots tails8`, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines
+  0.5.0, GeometricIntegrators 0.19.1 and GeometricSolvers 0.1.1 on 2026-12-02, at a load average
+  of 4.4 to 11.6: `pd_lb_fig1_2.jl --knots tails8` stops figure 1 at `M = 24` (`f_s ≤ 0` at
+  `v = −3.70`) and figure 2 at `N = 316` (`v = 2.10`) and `N = 56234` (`v = −4.52`), and exits 0
+  (exponents `0.071` and `1.11`, K184); `pd_lb_fig3_6.jl` at its default seed 1 reaches `t = 1`
+  in both of its runs, and at the seed 2 stops its run of 1000 particles in step 1
+  (`t = 0.0008`), where `f_s = −9.71e-4` at `v = −0.661`, and exits non-zero; `pd_lb_fig7_8.jl`
+  reaches `t = 5` in 1117 s; `pd_lb_fig9_10.jl` reaches `t = 1`, where SimpleSolvers warns 3 times
+  that the solver stagnates at a residual of `5.7e-14` to `6.6e-14`; and `pd_lb_fig11.jl` reaches
+  `t = 1` with the relative errors `7.0e-4`, `1.6e-3` and `2.4e-3`. The quick runs of
+  `scripts/gate.jl` on their default knots exit 0; the quick run of `pd_lb_fig1_2.jl` with
+  `--knots tails8` stops figure 2 at `N = 316`.
 - **kind:** defect
 - **found:** 2026-11-07
 
@@ -624,21 +644,24 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:513`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:513`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl:527`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:527`) and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
-  particles of `pd_lb_fig3_6.jl` stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its
-  default seed 2. A gate that reads a stop with a consistent record as a pass, as it reads the
-  sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
+  particles of `pd_lb_fig3_6.jl` on the uniform knots stops before `t = 0.05` at 4 seeds (4, 9,
+  11, 19), not at the seeds 1 and 2. The quick run of the gate is on the driver's default
+  `tails8` knots and default seed 1, where it reaches `t = 0.05`; on the `tails8` knots, with
+  Julia 1.13.4 on 2026-12-02, it stops before `t = 0.05` at 5 of the seeds 1 to 20 (9, 10, 12,
+  17, 19). A gate that reads a stop with a consistent record as a pass, as it reads the sweeps of
+  `pd_lb_fig1_2.jl`, would not depend on the sample.
 - **kind:** defect
 - **found:** 2026-11-20
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:323`
+- **location:** `scripts/gate.jl:335`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:878`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:895`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
@@ -1304,3 +1327,25 @@ has left the file, or that lived only on a merged branch, stays taken.
   other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
 - **kind:** upstream
 - **found:** 2026-12-01
+
+### K184 · On the `tails8` knots, figure 1 of `scripts/pd_lb_fig1_2.jl` does not converge in the number of basis functions `M`, because the 8 tail cells of each side widen as `M` grows; the driver's default is therefore the uniform knots.
+
+- **location:** `scripts/pd_lb_common.jl` (`DRIVER_KNOTS`, `core_breakpoints`)
+- **evidence:** `julia --startup-file=no --project=scripts scripts/pd_lb_fig1_2.jl --knots tails8`,
+  with `--seed 1`, with Julia 1.13.4, VlasovMethods 0.5.1 and SimpleSplines 0.5.0 on 2026-12-02:
+  the norm `‖v̇‖₂` of figure 1 is `12.1` at `M = 25`, `1.21` at `M = 33`, and between `1.09` and
+  `2.32` for every `M` from 33 to 78 (`2.24` at `M = 78`); the exponent that `scripts/gate.jl`
+  fits against `20 / (M − 3)` is `0.071`, outside its bounds `[3, 5]`. On the uniform knots, the
+  default of `pd_lb_fig1_2.jl` for this reason, the same run fits `3.36`; the other
+  Lenard–Bernstein drivers keep `tails8` as their default. The `tails8` knots keep 8 cells on
+  each side of the core at every `M`, so the cells taken from a larger `M` all go to the core: on
+  the sample of figure 1 the core cell narrows from `0.858` at `M = 25` to `0.087` at `M = 78`,
+  and the widest tail cell widens from `1.00` to `3.00` (uniform knots: `0.909` to `0.267`). The
+  Maxwellian projected onto these cells, and so `f_s'/f_s` at the particles in the tails, does not
+  improve with `M`. The quick run (`M ∈ {24, 41, 78}`) on the `tails8` knots fits `3.58` from three
+  points whose norms are
+  `22.7`, `0.101` and `0.206`; `scripts/gate.jl` checks the exponent of the quick run on the
+  default uniform knots. Figure 2 at `M = 41` on the `tails8` knots fits `1.11`, inside its bounds.
+- **kind:** defect
+- **found:** 2026-12-02; a limit of the `tails8` knots, which fix the number of tail cells at 8
+  for every `M`

@@ -11,9 +11,10 @@ MP-L, the metriplectic particle methods for the Landau operator. The models are 
 [Landau collisions](../manual/landau.md).
 
 Each figure on this page has one driver in `scripts/` and one command that makes it.
-A driver reads its flags through `scripts/options.jl`, defaults to the manuscript's parameters,
-writes its figures into `--results-dir` and one HDF5 file per run into `--runs-dir`, and prints
-its wall-clock time, the package loads included. Each HDF5 file carries the attribute `commit`,
+A driver reads its flags through `scripts/options.jl`, defaults to the manuscript's parameters
+but for the knots of four PD-LB drivers below, writes its figures into `--results-dir` and one
+HDF5 file per run into `--runs-dir`, and prints its wall-clock time, the package loads included.
+Each HDF5 file carries the attribute `commit`,
 the `git rev-parse HEAD` of the checkout or `"unknown"` outside one, the attribute `command`, the
 driver's arguments quoted for the shell by `Base.shell_escape`, the attribute `script`, the
 driver's file name, and one attribute per option. A directory that does not exist is created.
@@ -36,14 +37,22 @@ The drivers `scripts/pd_lb_*.jl` make the eleven figures of the Lenard–Bernste
 (PD-LB). They share `scripts/pd_lb_common.jl`. Every spline is cubic, on the velocity domain
 `[−10, 10]`, and `M`, the flag `--nbasis`, is the number of its basis functions: a cubic basis on
 `ncell` cells has `ncell + 3` of them, so the manuscript's "41 elements" are 41 basis functions on
-38 cells. Where a projection is not positive at a particle, or a particle leaves the velocity
-domain, a run stops with the model's `DomainError`: the driver writes the HDF5 file of that run
-with the attribute `stopped_at`, the time of the step that threw, and the times `t` and the
-velocities `z` of the steps reached, writes no figure for that run, and exits non-zero. The
-convergence sweeps are the exception: a point of a sweep where the operator stops is left out of
-its figure, and the driver exits 0. A run to the time `t` with the step `h` takes `t / h` steps,
-rounded up, so the quick run of the shifted normal distribution takes 63 steps of `8e-4` and ends
-at `t = 0.0504`. K94 of `KNOWN_ISSUES.md` records each stop at the manuscript's parameters.
+38 cells. The knots of the basis are the flag `--knots`. The default of the relaxation drivers
+and of the cumulant driver, `tails8`, differs from the setup that the manuscript states, 41
+uniform cubic splines on `[−10, 10]`: each run takes its knots from its initial sample, equal
+cells on the core between the 0.5 % and 99.5 % quantiles of the initial velocities and 8 cells on
+each side whose widths grow geometrically out to `±10`, with the same `M`. It needs `M ≥ 20`, and
+a smaller `M` stops the driver with an `ArgumentError`. `--knots uniform` gives the manuscript's
+uniform knots and reproduces its setup, and is the default of the convergence driver
+`pd_lb_fig1_2.jl`; the numbers of these drivers name the knots they were measured on. Where a
+projection is not positive at a particle, or a particle leaves the velocity domain, a run stops
+with the model's `DomainError`: the driver writes the HDF5 file of that run with the attribute
+`stopped_at`, the time of the step that threw, and the times `t` and the velocities `z` of the
+steps reached, writes no figure for that run, and exits non-zero. The convergence sweeps are the
+exception: a point of a sweep where the operator stops is left out of its figure, and the driver
+exits 0. A run to the time `t` with the step `h` takes `t / h` steps, rounded up, so the quick
+run of the shifted normal distribution takes 63 steps of `8e-4` and ends at `t = 0.0504`. K94 of
+`KNOWN_ISSUES.md` records each stop at the manuscript's parameters, on both knot vectors.
 
 ### Convergence in the basis size and in the particle number
 
@@ -75,12 +84,22 @@ bounds as the package develops: the scripts reproduce the manuscript's figures q
 quantitatively within bounds, not to the last digit. `scripts/gate.jl` checks the bounds: each
 sweep computes at least a quarter of its points, and the fitted exponents lie in `[3, 5]` for
 figure 1, around the manuscript's `M⁻⁴`, and in `[0.1, 2]` for figure 2, a variance that
-decreases with `N`, around its `1 / N`. One run with the defaults, with Julia 1.13.4 on 2026-11-20,
-stops figure 1 at `M = 25` and draws the other 54 values of `M`, with the exponent `3.36`; it
-stops figure 2 at `N = 3162` and `N = 17783` and draws the other 11 values of `N`, with the
-exponent `0.76`. Over the seeds 1 to 20, the exponents lie between `3.34` and `3.50` and between
-`0.21` and `1.19`, and figure 2 draws 5 to 12 of the 13 values of `N`: the exponent of figure 2
-depends on the sample far more than that of figure 1.
+decreases with `N`, around its `1 / N`, on the uniform knots. One run with the defaults, on the
+uniform knots, with Julia 1.13.4 on 2026-11-20, stops figure 1 at `M = 25` and draws the other
+54 values of `M`, with the exponent `3.36`; it stops figure 2 at `N = 3162` and `N = 17783` and
+draws the other 11 values of `N`, with the exponent `0.76`. Over the seeds 1 to 20, the exponents
+lie between `3.34` and `3.50` and between `0.21` and `1.19`, and figure 2 draws 5 to 12 of the 13
+values of `N`: the exponent of figure 2 depends on the sample far more than that of figure 1.
+
+The default knots of this driver are the uniform knots, unlike those of the other
+Lenard–Bernstein drivers, because figure 1 is a convergence study in `M`. With `--knots tails8`
+each basis takes its knots from its own sample: figure 1 from the `10⁵` velocities, figure 2 from
+each sample of `N`, and the cell width of figure 1 is the mean cell width `20 / (M − 3)`. One run
+with `--knots tails8`, with Julia 1.13.4 on 2026-12-02, stops figure 1 at `M = 24` and figure 2
+at `N = 316` and `N = 56234`, and fits the exponents `0.071` and `1.11`. Above `M = 33` the norm
+of figure 1 stays between `1.1` and `2.3`: the 8 tail cells of each side widen as the core cells
+narrow, from a widest cell of `1.00` at `M = 25` to `3.00` at `M = 78`, so the error at the
+particles in the tails does not decrease with `M` (K184 of `KNOWN_ISSUES.md`).
 
 `--quick` takes 2000 velocities, `M ∈ {24, 41, 78}` and `N` from 100 to 1778. Six values of `N`
 up to 1778 are too few for the exponent of figure 2 to mean anything.
@@ -93,7 +112,7 @@ julia --project=scripts scripts/pd_lb_fig3_6.jl
 
 The relaxation of the normal distribution of mean 2 under `ConservativeLenardBernstein` and its
 implicit midpoint rule: 1000 particles, 41 basis functions, `h = 8e-4`, `ν = 1`, to `t = 1`, the
-random number generator seeded with `--seed 2` before each of its two runs. Figure 3 is the
+random number generator seeded with `--seed 1` before each of its two runs. Figure 3 is the
 initial and the final distribution, figure 4 the relative drift of the mass, the momentum and the
 energy, figure 5 the entropy `S_h`, and figure 6 the initial and the final distribution of the
 same run with 200 particles. Files: `pd_lb_fig3.pdf` to `pd_lb_fig6.pdf`,
@@ -104,13 +123,16 @@ relative error of the momentum and the energy on a linear axis, here the absolut
 of the mass, the momentum and the energy on a logarithmic axis; and figure 5 there is
 `S_h / |S_h(0)|`, here `S_h`.
 
-With the defaults the driver exits 0. The default seed is 2, not 1 as in the other
-Lenard–Bernstein drivers, because 2 is the first seed at which both runs reach `t = 1`. Which runs
-stop depends on the sample: at the seed 1 the run of 1000 particles stops in its second step, at
-`t = 0.0016`, where the projection is `−2.66e-4` at `v = 4.93`. Over the seeds 1 to 20, the run of
-1000 particles stops at 7 seeds and the run of 200 particles at 4 (K94 of `KNOWN_ISSUES.md`). As
-with the convergence sweeps, the numbers of a run are expected to change within bounds as the
-package develops.
+With the defaults, the `tails8` knots and the seed 1, both runs reach `t = 1` and the driver
+exits 0. Which runs stop depends on the sample and the knots. Over the seeds 1 to 20 on the
+`tails8` knots, the run of 1000 particles stops at 3 seeds and the run of 200 particles at 5; at
+the seed 2 the run of 1000 particles stops in its first step, where the projection is
+`−9.71e-4` at `v = −0.661`. On the uniform knots, at the seed 1 the run of 1000 particles stops
+in its second step, at `t = 0.0016`, where the projection is `−2.66e-4` at `v = 4.93`; over the
+seeds 1 to 20 the run of 1000 particles stops at 7 seeds and the run of 200 particles at 4, and
+`--knots uniform --seed 2`, the first seed at which both runs reach `t = 1` on these knots,
+exits 0 (K94 of `KNOWN_ISSUES.md`). As with the convergence sweeps, the numbers of a run are
+expected to change within bounds as the package develops.
 
 `--quick` takes 200 particles and `t = 0.05`.
 
@@ -128,11 +150,13 @@ the PD-LB manuscript's: there, figure 7 is a histogram over `v` with the project
 here a histogram over `(x, v)` with the contour of the Maxwellian of the initial moments, and
 figure 8 there is `S_h / |S_h(0)|`, here `S_h`.
 
-The run with the manuscript's parameters, 6250 steps, stops in the step 1768 to
-`t = 1.4144`: the projection of the particles is `-1.58e-7` at `v = -6.42`, and the conservative
-operator, which requires `f_s > 0`, throws the `DomainError` of `compute_coefficients`. As the rule
-above says for a single run, the driver writes `pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144`
-and the 1767 steps reached, writes no figure and exits non-zero; K94 records the stop.
+The run with the manuscript's parameters and `--knots uniform`, 6250 steps, stops in the step
+1768 to `t = 1.4144`: the projection of the particles is `-1.58e-7` at `v = -6.42`, and the
+conservative operator, which requires `f_s > 0`, throws the `DomainError` of
+`compute_coefficients`. As the rule above says for a single run, the driver writes
+`pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144` and the 1767 steps reached, writes no figure and
+exits non-zero; K94 records the stop. One run with the defaults, on the `tails8` knots, with
+Julia 1.13.4 on 2026-12-02, reaches `t = 5` and exits 0.
 
 `--quick` takes 200 particles and `t = 0.2`.
 
@@ -150,7 +174,7 @@ histogram over `v` with the projected spline `f_s`, here a histogram over `(x, v
 contour of the Maxwellian of the initial moments, and figure 10 there is `S_h / |S_h(0)|`, here
 `S_h`.
 
-With the defaults the driver exits 0.
+With the defaults, on the `tails8` knots, the driver exits 0.
 
 `--quick` takes `h = 1e-3` and `t = 0.05`.
 
@@ -171,11 +195,12 @@ the first three steps, and exits non-zero where one exceeds `--tolerance`, 5 %. 
 error and the closed form, both relative to `κ₄(0)`. Files: `pd_lb_fig11.pdf`, `pd_lb_fig11.hdf5`.
 The figure departs from the PD-LB manuscript's, which draws `κ₄` and `κ₅`, each divided by its
 initial value, with their closed forms as dashed lines: this figure draws the error of `κ₄` and
-no `κ₅`. With `--seed 1234`, the implicit midpoint step sends a particle out of the velocity
-domain at `t = 0.035`, and the run stops (K94 of `KNOWN_ISSUES.md`).
+no `κ₅`. With `--seed 1234` and `--knots uniform`, the implicit midpoint step sends a particle
+out of the velocity domain at `t = 0.035`, and the run stops (K94 of `KNOWN_ISSUES.md`).
 
-With the defaults the driver exits 0, and the three relative errors are `8.4e-4`, `1.5e-3` and
-`1.8e-3`.
+With `--knots uniform` the driver exits 0, and the three relative errors are `8.4e-4`, `1.5e-3`
+and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
+0 with `7.0e-4`, `1.6e-3` and `2.4e-3`.
 
 `--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
 
@@ -184,11 +209,11 @@ With the defaults the driver exits 0, and the three relative errors are `8.4e-4`
 The driver `scripts/lenard_bernstein_metriplectic.jl` runs the three tests of the metriplectic
 Lenard–Bernstein manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of
 the PD-LB figures of the same distribution, since MP-LB states none: 41 cubic basis functions on
-`[−10, 10]` and `ν = 1` throughout, and
+the uniform knots of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
 
 - `--case shifted-normal`, the default: 1000 velocities from the normal distribution of mean 2
   and variance 1, `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a
-  shifted normal distribution, which is seeded with 2;
+  shifted normal distribution;
 - `--case double-maxwellian`: 1000 velocities, half from the normal distribution of mean 2 and
   half from that of mean `−2`, `h = 8e-4`, to `t = 5`, seeded with `--seed 1`, as in the relaxation of a bi-Maxwellian;
 - `--case uniform`: 200 velocities from the uniform distribution on `[−2, 2]`, `h = 1e-4`, to

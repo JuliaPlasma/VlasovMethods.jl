@@ -1,5 +1,5 @@
 # Where and whether the runs of the Lenard–Bernstein figure drivers stop (K8, K94), on the uniform
-# knots of the drivers, on knots at the quantiles of the initial sample and on knots that are
+# knots of the manuscript, on knots at the quantiles of the initial sample and on knots that are
 # coarser in the tails; and at which state of the solve the runs on the uniform knots stop.
 #
 #   julia --startup-file=no --project=scripts scripts/velocity_knots.jl \
@@ -10,19 +10,22 @@
 # The knot vectors, each of `M` cubic basis functions, so of `M − 3` cells, on [−10, 10], each
 # fixed for the whole run:
 #
-#   - `uniform`: `spline_distribution(M)` of `pd_lb_common.jl`, the basis of every driver;
+#   - `uniform`: `spline_distribution(M)` of `pd_lb_common.jl`, the basis of the drivers under
+#     `--knots uniform`, the manuscript's setup;
 #   - `quantile`: the breakpoints `−10`, the quantiles of the initial velocities at the levels
 #     `k / (M − 3)` for `k = 1, …, M − 4`, and `10`. Each interior cell then holds the same share
 #     of the initial sample;
 #   - `tails2` and `tails8`: equal cells on the core between the quantiles of the initial
 #     velocities at the levels `0.005` and `0.995` (`CORE_LEVEL`), and 2 or 8 cells on each side
-#     whose widths grow geometrically from the core width to `±10` (`core_breakpoints`). The core
-#     comes from the sample, so it follows a shifted or a double distribution, and the 0.5 % and
-#     99.5 % quantiles leave about one particle in two hundred outside it on each side, the
-#     particles in the sparse tails. At a fixed `M`, cells taken from the tails go to the core:
-#     `tails2` moves most of them (at `M = 41`, 34 core cells), `tails8` fewer (22 core cells),
-#     which brackets how much of the resolution moves from the tails to the core. Where 8 cells of
-#     the core width already cover a tail, its cells are equal (`tail_widths`).
+#     whose widths grow geometrically from the core width to `±10` (`core_breakpoints` of
+#     `pd_lb_common.jl`). `tails8` is `DRIVER_KNOTS["tails8"]`, the default basis of the
+#     drivers but `pd_lb_fig1_2.jl`. The core comes from the sample, so it follows a shifted or a
+#     double distribution, and the 0.5 % and 99.5 % quantiles leave about one particle in two
+#     hundred outside it on each side, the particles in the sparse tails. At a fixed `M`, cells
+#     taken from the tails go to the core: `tails2` moves most of them (at `M = 41`, 34 core
+#     cells), `tails8` fewer (22 core cells), which brackets how much of the resolution moves from
+#     the tails to the core. Where 8 cells of the core width already cover a tail, its cells are
+#     equal (`tail_widths`).
 #
 # All use the clamped `Free()` basis and the Gauß–Legendre quadrature of `SplineQuadrature`,
 # five points per cell, which integrates `vᵏ f_s`, of degree `k + 3` on each cell, exactly for
@@ -72,7 +75,6 @@
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
 using LinearAlgebra: cond
-using SimpleSplines: SplineQuadrature
 using Statistics: quantile
 using TOML
 
@@ -102,66 +104,10 @@ function quantile_breakpoints(v, nbasis)
             last(VELOCITY_DOMAIN)]
 end
 
-"""
-    knot_distribution(breakpoints)
-
-The `SplineDistribution` of the clamped cubic basis on `breakpoints`.
-"""
-function knot_distribution(breakpoints)
-    basis = BSplineBasis(GeneralMesh(breakpoints), ORDER - 1, Free())
-    return SplineDistribution(1, 1, basis, SplineQuadrature(basis), zeros(nbasis(basis)))
-end
-
-"""
-    tail_widths(h, L, n)
-
-The widths of `n` cells that fill a tail of length `L` from the core outward: `h rᵏ`,
-`k = 0, …, n − 1`, with the ratio `r ≥ 1` that makes them sum to `L`, found by bisection. Where
-`n` cells of the core width `h` already cover `L`, the `n` cells have the width `L / n`.
-"""
-function tail_widths(h, L, n)
-    n * h ≥ L && return fill(L / n, n)
-    total(r) = h * sum(r^k for k in 0:(n - 1))
-    lo, hi = 1.0, 2.0
-    while total(hi) < L
-        hi *= 2
-    end
-    for _ in 1:200
-        mid = (lo + hi) / 2
-        total(mid) < L ? (lo = mid) : (hi = mid)
-    end
-    w = h .* hi .^ (0:(n - 1))
-    return w .* (L / sum(w))
-end
-
-"""
-    core_breakpoints(v, nbasis, ntail)
-
-The breakpoints of a cubic basis of `nbasis` functions on `VELOCITY_DOMAIN`, so of
-`ncell = nbasis − 3` cells: `ncell − 2 ntail` equal cells on the core `[a, b]` between the
-quantiles of `v` at the levels `CORE_LEVEL` and `1 − CORE_LEVEL`, and `ntail` cells on each side
-whose widths grow geometrically from the core width to the ends of the domain (`tail_widths`).
-"""
-function core_breakpoints(v, nbasis, ntail)
-    ncore = nbasis - ORDER + 1 - 2 * ntail
-    ncore ≥ 1 ||
-        throw(ArgumentError("$(nbasis) basis functions leave no core cell beside " *
-                            "$(ntail) tail cells on each side"))
-    lo, hi = quantile(v, (CORE_LEVEL, 1 - CORE_LEVEL))
-    a, b = VELOCITY_DOMAIN
-    h = (hi - lo) / ncore
-    left = cumsum(reverse(tail_widths(h, lo - a, ntail)))
-    right = cumsum(tail_widths(h, b - hi, ntail))
-    return [a; a .+ left[1:(end - 1)]; collect(range(lo, hi; length = ncore + 1));
-            hi .+ right[1:(end - 1)]; b]
-end
-
-const CORE_LEVEL = 0.005
-
-const KNOTS = Dict("uniform" => (v, M) -> spline_distribution(M),
+const KNOTS = Dict("uniform" => DRIVER_KNOTS["uniform"],
     "quantile" => (v, M) -> knot_distribution(quantile_breakpoints(v, M)),
     "tails2" => (v, M) -> knot_distribution(core_breakpoints(v, M, 2)),
-    "tails8" => (v, M) -> knot_distribution(core_breakpoints(v, M, 8)))
+    "tails8" => DRIVER_KNOTS["tails8"])
 
 # The smallest and the largest cell of the basis of `sdist`.
 cell_widths(sdist) = extrema(diff(breakpoints(sdist.basis)))
