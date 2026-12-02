@@ -412,10 +412,22 @@ end
     @test caught(() -> lowrank_step!(Y, BUG(), w, zero(T), T(1e-3))) === nothing
     @test norm(dense(Y) - f0) > 0
 
-    # twice the tolerance is refused: 4 eps(T) relative per spacing, 8 eps(T) max(v²)/2 per
-    # kinetic energy
+    # inside the tolerance is accepted, above the measured round-off: 2 eps(T) relative per
+    # spacing, 6 eps(T) max(v²)/2 per kinetic energy
     hx, hv = step(fx.space.x), step(fx.space.v)
     m = max(first(fx.space.v)^2, last(fx.space.v)^2) / 2
+    for w_ok in (
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx * (1 + 2eps(T)), hv), fx.G, fx.space.v),
+        LowRankFields1D1V(VM.Arakawa(nx, nv, hx, hv * (1 - 2eps(T))), fx.G, fx.space.v),
+        LowRankFields1D1V(fx.space, fx.G),
+        LowRankFields1D1V(fx.space, fx.G; closure = BoundedVelocityClosure())
+    )
+        w_ok.kinetic[3] += 6 * eps(T) * m
+        @test caught(() -> VM._check_field_workspace(fx.space, w_ok, "BUG")) === nothing
+    end
+
+    # twice the tolerance is refused: 4 eps(T) relative per spacing, 8 eps(T) max(v²)/2 per
+    # kinetic energy
     for (phrase, w_bad) in (
         ("with grid spacings",
         LowRankFields1D1V(VM.Arakawa(nx, nv, hx * (1 + 8eps(T)), hv), fx.G, fx.space.v)),
