@@ -8,9 +8,8 @@
 # The velocities are drawn from the normal distribution of mean 2 and variance 1
 # (`ShiftedNormalV`) after seeding the random number generator with `--seed`, the spline has
 # `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`, and
-# `ConservativeLenardBernstein` is integrated
-# with its implicit midpoint rule (`sec:time_discretisation`) at the step `--tstep` to
-# `--final-time`.
+# `ConservativeLenardBernstein` is integrated with its implicit midpoint rule
+# (`sec:time_discretisation`) at the step `--tstep` to `--final-time`.
 #
 # Figures 3, 4 and 5 come from the run of `--npart` particles: the initial and the final
 # distribution (`fig:shifted_normal_example`), the relative drift of the mass, the momentum and

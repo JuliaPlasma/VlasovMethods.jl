@@ -474,8 +474,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   particles of `pd_lb_fig3_6.jl` stops in its first step at the seed 2 and reaches `t = 1` at
   the seed 1; `pd_lb_fig7_8.jl` reaches `t = 5`; `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` reach
   `t = 1`. K94 holds the numbers. `scripts/gate.jl` runs the full sweep of `pd_lb_fig1_2.jl` with
-  `--knots uniform`, checks the `ArgumentError` of `M = 3` on the `tails8` knots, and checks the
-  first step of `pd_lb_fig11.jl` on the knots that its record names.
+  `--knots uniform`, checks no exponent of the quick run of `pd_lb_fig1_2.jl` on the `tails8`
+  knots, checks the `ArgumentError` of `M = 3` on the `tails8` knots, and checks the first step of
+  `pd_lb_fig11.jl` on the knots that its record names.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
   `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
   that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.

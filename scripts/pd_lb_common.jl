@@ -53,11 +53,12 @@ const COMMIT = git_commit()
 """
     pd_lb_options(args; paper, quick) -> (quick::Bool, options::NamedTuple)
 
-The options of a driver: `paper` holds the defaults of the manuscript, and `quick` the defaults
-that the flag `--quick` replaces them with, for the short run of `scripts/gate.jl`. `--quick`
-takes no value. Every other flag goes to `parse_arguments`, which also creates `--runs-dir` and
-`--results-dir`. Where the options hold `knots`, a value that `DRIVER_KNOTS` does not name throws
-its `ArgumentError` here, before the driver draws a sample.
+The options of a driver: `paper` holds the defaults of the full run, the manuscript's parameters
+but for `knots` where it holds one (`DRIVER_KNOTS`), and `quick` the defaults that the flag
+`--quick` replaces them with, for the short run of `scripts/gate.jl`. `--quick` takes no value.
+Every other flag goes to `parse_arguments`, which also creates `--runs-dir` and `--results-dir`.
+Where the options hold `knots`, a value that `DRIVER_KNOTS` does not name throws its
+`ArgumentError` here, before the driver draws a sample.
 """
 function pd_lb_options(args; paper::NamedTuple, quick::NamedTuple)
     n = count(==("--quick"), args)

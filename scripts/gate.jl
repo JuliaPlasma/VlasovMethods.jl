@@ -24,19 +24,19 @@
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
 # must hold exactly the points that the driver does not print as a stop, and `stopped_at` exactly
-# where it prints one, equal to the first. The quick run, on the default `tails8` knots, must fit
-# the exponent of figure 1 within `FIG1_EXPONENT`; its figure 2, six `N` up to 1778, is too short
-# for its exponent to mean anything. The driver also runs once with the manuscript's parameters and
+# where it prints one, equal to the first. The quick run, on the default `tails8` knots, has no
+# exponent check: its figure 1 does not converge in `M` on these knots (K184), and its figure 2,
+# six `N` up to 1778, is too short for its exponent to mean anything. The driver also runs once with the manuscript's parameters and
 # `--knots uniform`, the manuscript's setup, in about 20 s alone: each sweep must compute at least
-# a quarter of its points, the run must stop at least
-# once while K94 holds, so that the gate sees a point left out, and the fitted exponents must lie
-# in `FIG1_EXPONENT` around the manuscript's `M⁻⁴` and in `FIG2_EXPONENT`, a variance that
-# decreases with `N`, around its `1 / N`. The bounds hold at every seed from 1 to 20, so that a
-# change that only changes the sample does not fail them: over these seeds the default run fits
-# `3.34` to `3.50` and `0.21` to `1.19`, stops at `M = 25` at every seed and computes 5 to 12 of
-# the 13 `N`; at the seed 1 of `--seed`, `3.36` and `0.76`, and 11 of the 13. With the defaults,
-# on the `tails8` knots, the exponent of figure 1 at the seed 1 is `0.071` (K184), outside
-# `FIG1_EXPONENT`, so the gate runs the full sweep on the uniform knots only.
+# a quarter of its points, the run must stop at least once while K94 holds, so that the gate sees a
+# point left out, and the fitted exponents must lie in `FIG1_EXPONENT` around the manuscript's
+# `M⁻⁴` and in `FIG2_EXPONENT`, a variance that decreases with `N`, around its `1 / N`. The bounds
+# hold at every seed from 1 to 20, so that a change that only changes the sample does not fail
+# them: over these seeds the run on the uniform knots fits `3.34` to `3.50` and `0.21` to `1.19`,
+# stops at `M = 25` at every seed and computes 5 to 12 of the 13 `N`; at the seed 1 of `--seed`,
+# `3.36` and `0.76`, and 11 of the 13. With the defaults, on the `tails8` knots, the exponent of
+# figure 1 at the seed 1 is `0.071` (K184), outside `FIG1_EXPONENT`, so the gate runs the full
+# sweep on the uniform knots only.
 #
 # Five more runs check the edges of the drivers:
 #
@@ -306,7 +306,7 @@ const QUICK = Dict(
                 tolerance = 0.05)]))
 
 # The sweeps of `pd_lb_fig1_2.jl`: the dataset of the points and that of the values of each
-# record, and the defaults of the driver, the manuscript's parameters.
+# record, and the manuscript's parameters, the defaults of the driver but for `--knots`.
 const FIG12_SWEEPS = ("pd_lb_fig1.hdf5" => ("nbasis", "norm"),
     "pd_lb_fig2.hdf5" => ("npart", "variance"))
 const FIG12_DEFAULTS = (npart = 100_000, nbasis = collect(24:78), sweep_nbasis = 41,
@@ -752,15 +752,8 @@ for job in jobs
         end
     elseif job.script == "pd_lb_fig1_2.jl"
         quick = Dict(expected.records)
-        M, norms = check_sweep(
-            job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis,
-            output)
+        check_sweep(job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis, output)
         check_sweep(job.runs, "pd_lb_fig2.hdf5", quick["pd_lb_fig2.hdf5"].sweep_npart, output)
-        if length(M) ≥ 2
-            p = fitted_exponent(cell_width.(M), norms)
-            check(FIG1_EXPONENT[1] ≤ p ≤ FIG1_EXPONENT[2],
-                "the exponent of figure 1 lies in $(FIG1_EXPONENT): $(p)")
-        end
     end
 end
 

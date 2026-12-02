@@ -16,18 +16,17 @@
 # Figure 1: `npart` velocities drawn from the standard normal distribution after seeding the random
 # number generator with `--seed`, which are never projected. For each number of cubic basis
 # functions `M` of `--nbasis` on [−10, 10], on knots from these velocities, the exact Maxwellian
-# is projected onto the basis
-# (`eq:numerical-example-1-coefficients`), and the right-hand side `eq:velocity_maxwellian_ode` is
-# evaluated at the particles, with `A₁` and `A₂` of `eq:discrete_A_solution`. The figure is its
-# Euclidean norm `‖v̇‖₂` against the mean cell width `20 / (M − 3)`, the cell width of the uniform
-# knots, with the fitted exponent; the manuscript's reference curve is `M⁻⁴`.
+# is projected onto the basis (`eq:numerical-example-1-coefficients`), and the right-hand side
+# `eq:velocity_maxwellian_ode` is evaluated at the particles, with `A₁` and `A₂` of
+# `eq:discrete_A_solution`. The figure is its Euclidean norm `‖v̇‖₂` against the mean cell width
+# `20 / (M − 3)`, the cell width of the uniform knots, with the fitted exponent; the manuscript's
+# reference curve is `M⁻⁴`.
 #
 # Figure 2: for each `N` of `--sweep-npart`, `N` normal velocities, drawn after seeding the random
 # number generator with `--seed` again, so that each `N` has its own sample, are projected onto
 # `--sweep-nbasis` basis functions on knots from that sample (`eq:projection_f`) and
-# `eq:velocity_ode` is evaluated at them.
-# The figure is the sample variance `Σ v̇² / N` against `1 / N`, with the fitted exponent; the
-# manuscript's reference curve is `1 / N`.
+# `eq:velocity_ode` is evaluated at them. The figure is the sample variance `Σ v̇² / N` against
+# `1 / N`, with the fitted exponent; the manuscript's reference curve is `1 / N`.
 #
 # Each figure is one sweep. A point where the projection is not positive at a particle, the
 # `DomainError` of `compute_coefficients`, is a point where the operator stops: the sweep prints
@@ -70,7 +69,8 @@ function velocity_field(sdist, dist, v)
     return -(dfs.(v) ./ fs.(v) .+ A₁ .+ A₂ .* v)
 end
 
-# cell width of a cubic basis of `M` functions on the velocity domain
+# mean cell width of a cubic basis of `M` functions on the velocity domain, the cell width of the
+# uniform knots
 cell_width(M) = (last(VELOCITY_DOMAIN) - first(VELOCITY_DOMAIN)) / (M - ORDER + 1)
 
 # The values of `f` at each of `points`: the points reached and their values. A point where `f`

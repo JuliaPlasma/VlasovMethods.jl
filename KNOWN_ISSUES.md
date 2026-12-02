@@ -455,9 +455,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   every seed, and 1 to 8 of the 13 values of `N` stop.
   `julia --project=scripts scripts/pd_lb_fig3_6.jl --seed 1 --knots uniform` stops in the second
   step of its run of 1000 particles (`t = 0.0016`), where the projection is `−2.66e-4` at
-  `v = 4.93`. Over the
-  seeds 1 to 20, the run of 1000 particles to `t = 1` stops at 7 (1, 4, 7, 8, 9, 12, 14), the run
-  of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2 completes both.
+  `v = 4.93`. Over the seeds 1 to 20, the run of 1000 particles to `t = 1` stops at 7 (1, 4, 7,
+  8, 9, 12, 14), the run of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2
+  completes both on the uniform knots.
   `julia --project=scripts scripts/pd_lb_fig7_8.jl --knots uniform` stops in the step 1768 to
   `t = 1.4144`, where the projection is `−1.58e-7` at `v = −6.42`; it writes
   `pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop
@@ -641,21 +641,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:513`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:513`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl:519`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:519`) and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
-  particles of `pd_lb_fig3_6.jl` stops before `t = 0.05` at 4 seeds (4, 9, 11, 19), not at its
-  default seed 2. A gate that reads a stop with a consistent record as a pass, as it reads the
-  sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
+  particles of `pd_lb_fig3_6.jl` on the uniform knots stops before `t = 0.05` at 4 seeds (4, 9,
+  11, 19), not at its default seed 2. A gate that reads a stop with a consistent record as a
+  pass, as it reads the sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
 - **kind:** defect
 - **found:** 2026-11-20
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:323`
+- **location:** `scripts/gate.jl:327`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:878`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:880`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
@@ -1335,8 +1335,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   cell narrows from `0.858` at `M = 25` to `0.087` at `M = 78`, and the widest tail cell widens
   from `1.00` to `3.00` (uniform knots: `0.909` to `0.267`). The Maxwellian projected onto these
   cells, and so `f_s'/f_s` at the particles in the tails, does not improve with `M`. The quick run
-  (`M ∈ {24, 41, 78}`) fits `3.58` from three points whose norms are `22.7`, `0.101` and `0.206`.
-  Figure 2 at `M = 41` fits `1.11`, inside its bounds.
+  (`M ∈ {24, 41, 78}`) fits `3.58` from three points whose norms are `22.7`, `0.101` and `0.206`;
+  `scripts/gate.jl` checks no exponent of the quick run. Figure 2 at `M = 41` fits `1.11`, inside
+  its bounds.
 - **kind:** defect
 - **found:** 2026-12-02; a limit of the `tails8` knots as the drivers' default, which fixes the
   number of tail cells at 8 for every `M`
