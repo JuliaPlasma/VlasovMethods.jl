@@ -66,8 +66,8 @@
 # to `--runs-dir` with these numbers, the versions of Julia, VlasovMethods, SimpleSplines,
 # GeometricIntegrators and GeometricSolvers, and the output of `uptime` at its start.
 #
-# One run of every case with the defaults, with Julia 1.13.4 on 2026-12-02 at a load average of 30
-# to 39, reproduces the stops of K94 on the uniform knots. On the quantile knots, figure 1 at
+# One run of every case with the defaults, with Julia 1.13.4 on 2026-12-02 at a load average of 39
+# to 40, reproduces the stops of K94 on the uniform knots. On the quantile knots, figure 1 at
 # `M = 25` stops at the 20 seeds, figure 2 stops at 4 to 7 of the 13 values of `N` (109 stops, 66
 # on the uniform knots), the runs of `fig3_6` stop in their first step at 20 seeds (1000
 # particles) and 19 seeds (200 particles), and `fig7_8` stops at step 43 (`t = 0.0344`). The mass

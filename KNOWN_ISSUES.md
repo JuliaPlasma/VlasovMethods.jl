@@ -475,7 +475,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   drivers' uniform knots and on knots at the quantiles of the initial sample (the same `M`, the
   ends `±10`, the breakpoints between them at the levels `k / (M − 3)`, fixed for the run). One
   run, with Julia 1.13.4, VlasovMethods 0.5.1, SimpleSplines 0.5.0, GeometricIntegrators 0.19.1
-  and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 30 to 39, gives on the uniform
+  and GeometricSolvers 0.1.1 on 2026-12-02, at a load average of 39 to 40, gives on the uniform
   knots the stops above: figure 1 at `M = 25` at 20 of the seeds 1 to 20, figure 2 at 1 to 8 of
   13 `N` (66 stops), the runs of `pd_lb_fig3_6.jl` at the seeds 1, 4, 7, 8, 9, 12, 14 (1000
   particles) and 4, 9, 11, 19 (200 particles), and `pd_lb_fig7_8.jl` at step 1768 (`t = 1.4144`),
@@ -517,11 +517,12 @@ has left the file, or that lived only on a merged branch, stays taken.
   particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0` (minimum `1.9447e-7`); the
   solve without the check gives the same end state. In `pd_lb_fig3_6.jl --seed 1` with 1000
   particles, the throw at step 2 is the first residual evaluation after the third Jacobian, at an
-  iterate with the residual `2.13e2` (first midpoint: `2.11e1`); the update does not run. Without the check the solve does not converge: the residual stays between `1.83e1` and
-  `6.91e2` over seven Jacobians, until a trial iterate takes one particle out of `[−10, 10]` and
-  the projection throws its `DomainError`; at its last midpoint inside the domain `f_s > 0`
-  (minimum `2.42e-4`). Figures 1 and 2 have no step solve. Whether another nonlinear solver
-  converges in step 2 of `pd_lb_fig3_6.jl --seed 1` is not measured.
+  iterate with the residual `2.13e2` (first midpoint: `2.11e1`); the update does not run. Without
+  the check the solve does not converge: the residual stays between `1.83e1` and `6.91e2` over
+  seven Jacobians, until a trial iterate takes one particle out of `[−10, 10]` and the projection
+  throws its `DomainError`; at its last midpoint inside the domain `f_s > 0` (minimum `2.42e-4`).
+  Figures 1 and 2 have no step solve. Whether another nonlinear solver converges in step 2 of
+  `pd_lb_fig3_6.jl --seed 1` is not measured.
 - **kind:** defect
 - **found:** 2026-11-07
 
