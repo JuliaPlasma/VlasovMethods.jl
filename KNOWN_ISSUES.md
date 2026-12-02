@@ -135,11 +135,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:502`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:528`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:502-506`). `GeometricSolvers.solve!!` lets it propagate unchanged, so
-  the caller sees that `DomainError` and not the residual-and-count `ErrorException` the author
+  from inside the solve (`:528-532`). The residual returns `NaN` there and keeps the error, both
+  members of the default `Fallback` stop `NONFINITE`, and the step throws that `DomainError`
+  (`:536`), so the caller sees it and not the residual-and-count `ErrorException` the author
   decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
   never returns in silence.
 - **kind:** found late
@@ -147,7 +148,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:534`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:563`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -170,7 +171,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
 
 - **location:** `test/integration/collision_operators.jl:95`
-- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:401`, and its
+- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:415`, and its
   last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)` at
   `:95-97` either returns that method, and the `@test` at `:98` passes, or throws a
   `MethodError`. The value pin at `:91` already runs `f!` through the Picard step. Whether to
@@ -441,35 +442,35 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K94 · The figure drivers of the Lenard–Bernstein manuscript stop where the projection is not positive at a particle: figures 1, 2, 7 and 8 at the manuscript's parameters, figures 3 to 6 at some seeds, and figure 11 with the seed 1234, where the right-hand side of `LenardBernstein` divides by `f_s` without checking its sign.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:172`
+- **location:** `src/models/lenard_bernstein_conservative.jl:173`
 - **evidence:** `compute_coefficients` of `ConservativeLenardBernstein` throws a `DomainError`
-  where `f_s ≤ 0` at a particle (`:172`), and the manuscripts' parameters reach it:
+  where `f_s ≤ 0` at a particle (`:173`), and the manuscripts' parameters reach it:
   one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl --knots uniform` at its default
-  `--seed 1`, with
-  Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the projected
-  distribution is non-positive at v = 3.9517739700081314`, and the same for `npart =   3162` at
+  `--seed 1`, with Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the
+  projected distribution is non-positive at v = 3.9517739700081314`, and the same for
+  `npart =   3162` at
   `v = -3.280449770438173` and `npart =  17783` at `v = -3.815087083306259`. The sweeps leave
   these points out of figures 1 and 2, record `stopped_at = 25` and `stopped_at = 3162`, and
   exit 0. Which points stop depends on the sample: over the seeds 1 to 20, `M = 25` stops at
   every seed, and 1 to 8 of the 13 values of `N` stop.
   `julia --project=scripts scripts/pd_lb_fig3_6.jl --seed 1 --knots uniform` stops in the second
-  step of its run
-  of 1000 particles (`t = 0.0016`), where the projection is `−2.66e-4` at `v = 4.93`. Over the
+  step of its run of 1000 particles (`t = 0.0016`), where the projection is `−2.66e-4` at
+  `v = 4.93`. Over the
   seeds 1 to 20, the run of 1000 particles to `t = 1` stops at 7 (1, 4, 7, 8, 9, 12, 14), the run
   of 200 particles at 4 (4, 9, 11, 19); the driver's default seed 2 completes both.
   `julia --project=scripts scripts/pd_lb_fig7_8.jl --knots uniform` stops in the step 1768 to
-  `t = 1.4144`, where
-  the projection is `−1.58e-7` at `v = −6.42`; it writes `pd_lb_fig7_8.hdf5` with
-  `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop of figures 7 and 8 occurs
-  at the converged implicit-midpoint state (K8); the stop of figures 3 to 5 at the seed 1 occurs
-  at an iterate of a Newton solve that does not converge (the `stop_state` case below).
+  `t = 1.4144`, where the projection is `−1.58e-7` at `v = −6.42`; it writes
+  `pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop
+  of figures 7 and 8 occurs at the end state of a Newton solve that returns at the residual
+  `1.14e-10` (K8); the stop of figures 3 to 5 at the seed 1 occurs at an iterate of a Newton
+  solve that does not converge (the `stop_state` case below).
   `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
   and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
   and the projection throws its `DomainError` naming the domain rather than the sign of `f_s`.
   `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234 --knots uniform` stops at step 7
-  (`t = 0.035`) with
-  `DomainError with -10.0 .. 10.0: 1 of 1000 particles left the velocity domain`, while the seeds
+  (`t = 0.035`) with `DomainError with -10.0 .. 10.0: 1 of 1000 particles left the velocity
+  domain`, while the seeds
   1, 2 and 3 complete the 200 steps, and the same run with the package's own `RK438` integrator
   and the seed 1234 completes them. Solving the implicit midpoint step of `pd_lb_fig11.jl --seed
   1234` directly with `GeometricSolvers.Anderson(Picard(; damping = 0.5), 8; c_s = 0.01,
@@ -515,18 +516,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   copy of `CLB_rhs_GI!`, and solves the stopping step again with a copy that does not check
   `f_s > 0` (on the stored state before the step, where `f_s > 0`, the two agree to `0` of the
   largest velocity, and both runs reach that state with a difference of `0`). In
-  `pd_lb_fig7_8.jl` the Newton solve of step 1768 converges, from the residual `1.20e-1` to
-  `1.14e-10` after 18 Jacobians, and the throw is the evaluation of the vector field at the end
-  state `q_1768` after the update, which the run does not store: there `f_s = −1.5847e-7` at one
-  particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0` (minimum `1.9447e-7`); the
-  solve without the check gives the same end state. In `pd_lb_fig3_6.jl --seed 1` with 1000
-  particles, the throw at step 2 is the first residual evaluation after the third Jacobian, at an
-  iterate with the residual `2.13e2` (first midpoint: `2.11e1`); the update does not run. Without
-  the check the solve does not converge: the residual stays between `1.83e1` and `6.91e2` over
-  seven Jacobians, until a trial iterate takes one particle out of `[−10, 10]` and the projection
-  throws its `DomainError`; at its last midpoint inside the domain `f_s > 0` (minimum `2.42e-4`).
-  Figures 1 and 2 have no step solve. Whether another nonlinear solver converges in step 2 of
-  `pd_lb_fig3_6.jl --seed 1` is not measured.
+  `pd_lb_fig7_8.jl` the Newton solve of step 1768 takes the residual from `1.20e-1` to `1.41e-10`
+  by its fifth Jacobian; over the next 13 Jacobians it stays between `1.14e-10` and `1.41e-10`,
+  and the solve returns at `1.14e-10` after 18 Jacobians. The throw is the evaluation of the
+  vector field at the end state `q_1768` after the update, which the run does not store: there
+  `f_s = −1.5847e-7` at one particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0`
+  (minimum `1.9447e-7`); the solve without the check gives the same end state. In
+  `pd_lb_fig3_6.jl --seed 1` with 1000 particles, the throw at step 2 is the first residual
+  evaluation after the third Jacobian, at an iterate with the residual `2.13e2` (first midpoint:
+  `2.11e1`); the update does not run. Without the check the solve does not converge: the residual
+  stays between `1.83e1` and `6.91e2` over seven Jacobians, until a trial iterate takes one
+  particle out of `[−10, 10]` and the projection throws its `DomainError`; at its last midpoint
+  inside the domain `f_s > 0` (minimum `2.42e-4`).
+  Figures 1 and 2 have no step solve. Not measured: the exit status of the solve of step 1768,
+  which the record does not keep; whether another nonlinear solver converges in step 2 of
+  `pd_lb_fig3_6.jl --seed 1`; and the state of the other stops of `pd_lb_fig3_6.jl` on the
+  uniform knots (the seeds 4, 7, 8, 9, 12, 14 with 1000 particles and 4, 9, 11, 19 with 200).
   The drivers build their basis on the `tails8` knots by default (`DRIVER_KNOTS` of
   `scripts/pd_lb_common.jl`), from the initial sample of each run; `--knots uniform` gives the
   uniform knots of the commands above, whose datasets and stops it reproduces exactly. One run of
@@ -912,7 +917,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:490`
+- **location:** `src/lowrank/parity.jl:473`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -929,7 +934,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:300`
+- **location:** `src/lowrank/parity.jl:278`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -991,7 +996,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   or MU3. The testset "an odd number of velocity nodes and the least ranks: energy over 400 steps"
   passes both mutants: their largest drift is 5.0e-6 and 7.9e-6 (MU2) and 4.0e-6 and 6.8e-6 (MU3)
   in Float32, 1.3e-14 and 3.1e-14 (MU2) and 9.6e-15 and 3.1e-14 (MU3) in Float64, at the level of
-  the unchanged step, against the bounds 4.8e-5 and 1e-12. The testset "the closed space holds X̂,
+  the unchanged step, against the bounds 4.8e-5 and 8.9e-14. The testset "the closed space holds X̂,
   1 and G X̂" (`test/lowrank/parity.jl:425`) catches them through the span of `Xa`.
 - **kind:** missing test
 - **found:** PR #164, from the measurement of K145
@@ -1077,7 +1082,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
-- **location:** `src/lowrank/parity.jl:242`
+- **location:** `src/lowrank/parity.jl:230`
 - **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
   the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
   Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
@@ -1141,7 +1146,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
   converge" (`:220`) and sends each residual as the `@debug` message "Landau Picard residual";
   `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
-  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:509`). The default
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:537`). The default
   method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
   these texts, and the functions keep "Picard" in their names.
 - **kind:** docs
@@ -1164,42 +1169,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `7.37e-6`). Each run still marches to its final time and exits 0.
 - **kind:** defect
 - **found:** #171
-
-### K163 · The low-rank and the full-order spline parity splittings each have their own iterated implicit midpoint, with one tolerance and opposite policies for a non-finite residual.
-
-- **location:** `src/lowrank/parity.jl:251`
-- **evidence:** `_midpoint` (`src/lowrank/parity.jl:242-258`) and `_spline_parity_fplus_step`
-  (`src/splinebased/parity.jl:245-288`) both stop at the residual `4096 eps(T) ‖y − y₀‖ +
-  4 eps(T) ‖y₀‖`. On a non-finite residual, `_midpoint` returns the next iterate
-  (`isfinite(r) || return ynext`, `:251`), so the truncation reports the non-finite core through
-  the status of the step. `_spline_parity_fplus_step` breaks out of its loop (`:276-277`) and
-  throws its `ErrorException` (`:284`). The decided fix is one shared helper that returns on a
-  non-finite residual, as `_midpoint` does.
-- **kind:** defect
-- **found:** #174
-
-### K165 · No test runs the spline step of `LowRankParitySplitting` under the `ShiftedKineticEnergy` gauge, and its docstring writes the field with `1 ⊗ v²/2` only.
-
-- **location:** `src/lowrank/parity.jl:407`
-- **evidence:** the review of #174: `grep ShiftedKineticEnergy\|energy_gauge` over
-  `test/lowrank/spline_parity.jl`, `test/helpers/dense_spline_parity.jl`,
-  `src/lowrank/parity.jl` and `src/lowrank/spline_parity.jl` finds nothing. Its probe of 200
-  steps of `τ = 1e-3` on 16 × 29 cubic cells at rank (6, 6), Float64, gives the largest relative
-  drift of the gauge's own `_spline_energy`: 2.0e-14 on [−3, 3] and 2.9e-15 on [−7.5, 7.5]
-  unshifted, and 2.4e-15 and 4.9e-16 shifted. The step works under the shifted gauge; the test
-  and the sentence of the docstring are missing.
-- **kind:** missing test
-- **found:** #174
-
-### K166 · `_midpoint` returns a finite iterate that has not converged where two finite iterates differ by more than `floatmax(T)`.
-
-- **location:** `src/lowrank/parity.jl:250`
-- **evidence:** `r = norm(ynext .- y)` is `Inf` where `ynext` and `y` are finite and their
-  difference overflows, and `:251` then returns the finite `ynext`. The truncation sees a finite
-  core, so the status of the step is `true` for a substep that diverged. The review of #174 names
-  this case; no test or probe reproduces it.
-- **kind:** defect
-- **found:** #174
 
 ### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` and the SVD solver of the stacked solve, which the pairwise model never reads.
 
@@ -1251,12 +1220,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K172 · The testset "the stored derivative is the field at the solved iterate" checks the field at the returned `v`, which the metriplectic step takes one fixed-point update past the solved iterate `v_k`.
 
-- **location:** `test/integration/metriplectic_solve.jl:188`
+- **location:** `test/integration/metriplectic_solve.jl:197`
 - **evidence:** `Picard_iterate_over_particles!` returns `v = vn + Δt v̇((vn + v_k)/2)`
-  (`src/models/lenard_bernstein_metriplectic.jl:520`) and stores the field at that `v` in column
-  1 of `dv_history` (`:521`). The testset compares column 1 with the field at the returned `v`
-  (`test/integration/metriplectic_solve.jl:196-198`), which is right; its name and its comment
-  (`:186-188`) say "solved iterate".
+  (`src/models/lenard_bernstein_metriplectic.jl:549`) and stores the field at that `v` in column
+  1 of `dv_history` (`:550`). The testset compares column 1 with the field at the returned `v`
+  (`test/integration/metriplectic_solve.jl:205-207`), which is right; its name and its comment
+  (`:195-197`) say "solved iterate".
 - **kind:** docs
 - **found:** #177
 
@@ -1264,8 +1233,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `scripts/lenard_bernstein_metriplectic_exit_update.jl:40`
 - **evidence:** `step_without_update!` repeats the guess and the solve of
-  `Picard_iterate_over_particles!` with `VM._mlb_startup_guess!` (`:46`), `VM._mlb_options` and
-  `VM._member_iterations` (`:49`) and `VM._run_solve!` (`:50`), and keeps the accepted iterate. A
+  `Picard_iterate_over_particles!` with `VM._mlb_startup_guess!` (`:47`), `VM._mlb_options` and
+  `VM._member_iterations` (`:50`) and `VM._run_solve!` (`:51`), and keeps the accepted iterate. A
   change of the package's guess, options or solver does not reach this copy, and nothing checks
   that the two agree. A step that cannot drift needs a switch of the package's step.
 - **kind:** defect
@@ -1273,7 +1242,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K174 · The exit update of the metriplectic Lenard–Bernstein step can leave a residual above `abstol` in a stiff step.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:520`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl:549`
 - **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and returns
   `v = vn + Δt v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
   order `(Δt/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
@@ -1335,21 +1304,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #179
 
-### K183 · `_check_field_workspace` cannot distinguish opposite-sign mirrored 3-node velocity grids under `BoundedVelocityClosure`.
+### K182 · A Newton step of `MetriplecticLenardBernstein` with `Backtracking` crawls after a trial outside the velocity domain and ends `MAXITERS`.
 
-- **location:** `src/lowrank/integrator.jl:77`
-- **evidence:** at `nv = 3` with `BoundedVelocityClosure()`, opposite-sign mirrored velocity grids
-  such as `range(-5.0, 7.0; length = 3)` (`v = [-5, 1, 7]`) and `range(-7.0, 5.0; length = 3)`
-  (`v = [-7, -1, 5]`) share `nx`, `nv = 3`, `hx`, `hv = 6.0`, and `field.kinetic = [0.0, 0.5, 0.0]`
-  (`v[2] = ±1`, with both endpoints zeroed). Because `LowRankFields1D1V` stores only
-  `(:arakawa, :G, :kinetic, :closure)` and neither `v` nor `v_range`, `_check_field_workspace`
-  (`src/lowrank/integrator.jl:77-82`) accepts either workspace on the other space in both `Float64`
-  and `Float32`. For any `nv ≥ 4` (or `PeriodicVelocityClosure`), at least two distinct nodes with
-  fixed spacing `hv > 0` determine `v` uniquely from `v.^2`, so only `nv = 3` under
-  `BoundedVelocityClosure()` is affected; distinguishing it requires storing `v` or `v_range` on
-  `LowRankFields1D1V`.
-- **kind:** found late
-- **found:** 2026-12-01; a limit of keeping `LowRankFields1D1V` fields `(:arakawa, :G, :kinetic, :closure)` unchanged
+- **location:** `GeometricSolvers` v0.1.1, `src/globalization/backtracking.jl:126`
+- **evidence:** The residual of the step is `NaN` at a trial point where the model throws a
+  `DomainError`, for every `method`. After a trial with a non-finite merit,
+  `Backtracking` of GeometricSolvers 0.1.1 takes the next trial at
+  `min(0.1 α, sqrt(α) sqrt(αmin))` (`src/globalization/backtracking.jl:126`), the geometric mean
+  of `α` and the step floor, about `1e-8` after `α = 1`. Where the full Newton step leaves the
+  domain by a little, every iteration then moves about `1e-8` of its Newton step. On the
+  fixture of `test/integration/metriplectic_solve.jl` (64 particles on `[-2, 2]`, 16 quadratic
+  cells, `Δt = 1e-3`) at the domain `[-2.1, 2.1]`, `ν = 5` and the guess from
+  `vn_minus_one = 0.98 vn`, `Newton(; globalization = Backtracking())` catches 999
+  `DomainError`s in 999 iterations and ends `MAXITERS`, also with `p = 0.9`, while
+  `LevenbergMarquardt()` and `StrongWolfe()` converge inside the domain. The same holds at six
+  other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
+- **kind:** upstream
+- **found:** 2026-12-01
 
 ### K184 · On the default `tails8` knots, figure 1 of `scripts/pd_lb_fig1_2.jl` does not converge in the number of basis functions `M`, because the 8 tail cells of each side widen as `M` grows.
 

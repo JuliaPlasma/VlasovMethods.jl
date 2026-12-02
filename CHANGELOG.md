@@ -19,6 +19,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
+  coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
+  `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper
+  `_parity_midpoint`. Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately
+  without throwing, so low-rank truncation reports a false step status (closing K163). The
+  full-order spline step has no status, so it throws an `ErrorException` on a non-finite iterate,
+  and `run!` leaves the coefficients unchanged, as before. When all iterates are finite and the
+  difference norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), `_parity_midpoint` throws an
+  `ErrorException` instead of returning a diverged finite iterate (closing K166); when
+  `norm(y .- y₀)`, `norm(y₀)`, or `F0 .+ fp` overflows on finite iterates, the increment and
+  round-off floor are scaled by a power of two without dividing `r` or `abs_floor` by the scale
+  factor in the convergence check so neither `tol * Inf` nor underflow of `r / s` accepts an
+  unconverged iterate.
+  The spline `lowrank_step!` docstring of `LowRankParitySplitting` now documents
+  `ShiftedKineticEnergy` (`(v² - V²)/2`) beside `UnshiftedKineticEnergy` (`v²/2`), completing the
+  shifted-gauge coverage alongside `test/lowrank/spline_parity.jl`'s 400-step shifted-gauge test
+  (closing K165).
 - **Unified workspace guard across all low-rank step families and `LowRankIntegrator` (K137, K149,
   K151, K164).** Every `lowrank_step!` of `BUG`/`AugmentedBUG`/`MidpointBUG`, `ProjectorSplitting`
   (RK4 and `ImplicitMidpointSubsteps`, `:lie` and `:strang`), and `LowRankParitySplitting`, as
@@ -32,9 +49,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   pass while differing x/v domains, degrees, or warped meshes of the same size are refused.
   `LowRankFields1D1V` keeps its existing struct fields `(:arakawa, :G, :kinetic, :closure)` and is
   matched with zero heap allocations by factor-space kind, element type, grid size `(nx, nv)`,
-  grid spacings `(hx, hv)`, and elementwise equality of `field.kinetic` against `space.v` and
-  `field.closure`. Custom fields that join `ProjectorSplitting` RK4 through `_lowrank_*` pass
-  untouched.
+  grid spacings `(hx, hv)` to `4 eps(T)` relative, and `field.kinetic` against `space.v` and
+  `field.closure` to `8 eps(T) max(v²)/2` per node, computed as `(8 eps(T) m)(m/2)` with
+  `m = max|v|`, so the tolerance stays finite where `max(v²)` overflows, and a field whose
+  kinetic energy holds an `Inf` is refused there. The same grid in another form, such as a
+  `LinRange` for the state's `range` given to the three-argument constructor, differs by
+  round-off: at most `1.0 eps(T)` relative in a spacing and `4.01 eps(T) max(v²)/2` in the kinetic
+  energy between the two workspaces over 20000 random grids in each precision, on Julia 1.13.4
+  (`scripts/workspace_guard_roundoff.jl`, which builds both with the constructors). An exact
+  comparison refused
+  such a field, for example on the `Float64` grid of 8 × 16 nodes on `[0, 4π) × [−6, 6]`, whose
+  kinetic energy differs by `24 eps(Float64)` at a node. Custom fields
+  that join `ProjectorSplitting` RK4 through `_lowrank_*` pass untouched. K183 is removed: it
+  records no defect, because the opposite-sign mirrored 3-node velocity grids under
+  `BoundedVelocityClosure` that the guard cannot tell apart give the same `hx`, `hv` and
+  `kinetic`, so the step gives the same result on either grid.
 - **`collisional_vectorfield!` of `Landau` returns `v̇ = −ν K⁺ L J` of the appendix, the
   minimum-norm solution for the stacked matrix (K96).** It returned `v̇_c = ν (K_c \ LJ)`, a
   pivoted-QR least-squares solve for each velocity component alone, with the opposite sign of the
@@ -193,6 +222,25 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **A globalized Newton step of `Picard_iterate_over_particles!` backs off from a trial outside
+  the velocity domain, and the default method runs its second member after such a trial.** The
+  residual of the solve is `NaN` at a trial point where the model throws a `DomainError` (a
+  particle outside the velocity domain, an invalid value of the projected distribution), for
+  every `method`, where the solve stopped on the first such trial before. A globalization of
+  GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) then shortens the step.
+  `Picard`, `Anderson` and `Broyden` stop `NONFINITE` at the first `NaN` residual, and a
+  `Fallback` runs its next member, so the default `method` now tries its damped second member
+  when the first leaves the domain. A solve that does not return `SUCCESS` after such a trial
+  (`NONFINITE`, `MAXITERS`, `STALLED`) throws the last `DomainError` of the model that its trials
+  met, and an accepted state outside the domain throws the `DomainError` of the model too (K36);
+  a failed solve without such a trial throws the "did not converge" error as before. The default
+  step at `ti ≥ 4` still allocates 0 bytes. `Picard_iterate_Landau_nls!` and
+  `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change.
+  `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
+  `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
+  converge to the root of the default method. This does not address the positivity failures K8
+  and K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity
+  domain" checks each case.
 - **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
   UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
   `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on
@@ -420,12 +468,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   moves from `scripts/velocity_knots.jl` to `DRIVER_KNOTS` of `scripts/pd_lb_common.jl`, so both
   use one definition, and the script's records do not change. Each record carries the attribute
   `knots`. With `--knots uniform` the drivers write the datasets of the previous default bit for
-  bit, and the same stops and figure files. One run of each driver with the defaults at its own `--seed`:
-  figure 1 stops at `M = 24` and figure 2 at two values of `N`, and the exponent of figure 1 is
-  `0.071`, because the tail cells widen as `M` grows (K184); the run of 1000 particles of
-  `pd_lb_fig3_6.jl` stops in its first step at the seed 2 and reaches `t = 1` at the seed 1;
-  `pd_lb_fig7_8.jl` reaches `t = 5`; `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` reach `t = 1`. K94
-  holds the numbers. `scripts/gate.jl` runs the full sweep of `pd_lb_fig1_2.jl` with
+  bit, and the same stops and figure files. One run of each driver with the defaults at its own
+  `--seed`: figure 1 stops at `M = 24` and figure 2 at two values of `N`, and the exponent of
+  figure 1 is `0.071`, because the tail cells widen as `M` grows (K184); the run of 1000
+  particles of `pd_lb_fig3_6.jl` stops in its first step at the seed 2 and reaches `t = 1` at
+  the seed 1; `pd_lb_fig7_8.jl` reaches `t = 5`; `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` reach
+  `t = 1`. K94 holds the numbers. `scripts/gate.jl` runs the full sweep of `pd_lb_fig1_2.jl` with
   `--knots uniform`, checks the `ArgumentError` of `M = 3` on the `tails8` knots, and checks the
   first step of `pd_lb_fig11.jl` on the knots that its record names.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
@@ -523,23 +571,25 @@ their own, except for what they removed and narrowed, which is listed in full be
   `15 eps(T) max |F|` (`Float32`), where it missed by `4.5e15` and `8.4e6` of those units, on
   Julia 1.13.4. For `F` of scale `1e-3` to `1e3`, at the ranks 4 and 16, with and without fixed
   modes, the factors were bitwise those of the base 97510c9 in all 72 cases measured.
-- **The `Float32` energy bounds of the 400-step testsets of `LowRankParitySplitting` come from
-  the round-off of the step (test-only).** The 400-step testsets of `LowRankParitySplitting`,
-  "an odd number of velocity nodes and the least ranks" in `test/lowrank/parity.jl` and the two
-  400-step testsets of `test/lowrank/spline_parity.jl`, bound the `Float32` energy drift by one
-  `eps(Float32)` per step, `400 eps(Float32) = 4.8e-5`. On Julia 1.13.4, with and without
+- **The energy bounds of the 400-step testsets of `LowRankParitySplitting` come from the
+  round-off of the step, in `Float32` and `Float64` (test-only).** The 400-step testsets of
+  `LowRankParitySplitting`, "an odd number of velocity nodes and the least ranks" in
+  `test/lowrank/parity.jl` and the two 400-step testsets of `test/lowrank/spline_parity.jl`, bound
+  the energy drift by one `eps(T)` per step, `400 eps(T)`. On Julia 1.13.4, with and without
   `--check-bounds=yes`, their drift grows linearly with the step count by about the same number
   of `eps(T)` in `Float32` and `Float64`, at most `0.31 eps(Float32)` and `0.47 eps(Float64)` per
-  step, so it is round-off; at most `122 eps(Float32) = 1.5e-5` is measured. The shifted-gauge
-  testset "400-step shifted LowRankParitySplitting energy conservation" in the same file adds no
-  growth after step 200 (`3.0 eps(Float32) = 3.5e-7`), and its `Float32` bound is two energy
-  evaluations of `8 eps(T)` each, `16 eps(Float32) = 1.9e-6`. Scaling `f0` by `1 + 2 eps(T)`
-  after each step drifts by 630 to 910 eps, and by `1 + eps(T)` by 397 to 404 eps on the shifted
-  case, in both precisions; the `RK4` truncation drift of `ProjectorSplitting(:strang)` at rank 6
-  on the shifted case is `6.0e-6` to `7.9e-6` in `Float32` and `1.0e-5` in `Float64`. The
-  `Float32` bounds catch these. The `Float64` bounds are `1e-12`. The explicit control of
-  `test/verification/lowrank_parity.jl` asserts a drift above the pass bound of
-  `test/lowrank/parity.jl` for the same `T`; it drifts by `5.6e-3` in both precisions.
+  step, so it is round-off; at most `122 eps(Float32)` and `187 eps(Float64)` is measured. The
+  shifted-gauge testset "400-step shifted LowRankParitySplitting energy conservation" in the same
+  file adds no growth after step 200 (`3.0 eps(Float32) = 3.5e-7`), and its bound is two energy
+  evaluations of `8 eps(T)` each, `16 eps(T)`, against at most `3.0 eps(Float32)` and
+  `7.4 eps(Float64)` measured. Scaling `f0` by `1 + 2 eps(T)` after each step drifts by 630 to
+  910 eps, and by `1 + eps(T)` by 397 to 404 eps on the shifted case, in both precisions; the
+  `RK4` truncation drift of `ProjectorSplitting(:strang)` at rank 6 on the shifted case is
+  `6.0e-6` to `7.9e-6` in `Float32` and `1.0e-5` in `Float64`. The bounds catch these in both
+  precisions, where the earlier `Float64` bound of `1e-12`, about `4500 eps(Float64)`, passed the
+  scaled `f0`. The explicit control of `test/verification/lowrank_parity.jl` asserts a drift above
+  the pass bound `400 eps(T)` of `test/lowrank/parity.jl`; it drifts by `5.6e-3` in both
+  precisions.
 - **The `SpecialFunctions` compat floor rises from `2` to `2.2` (compat only).** SpecialFunctions
   2.2 is the first release that admits IrrationalConstants 0.2. GeometricSolvers 0.1.0 bounds its
   weak dependency IntervalArithmetic at `1.0.14 - 1`, which Makie brings in through

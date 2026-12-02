@@ -549,6 +549,20 @@ end
         @test m_fp0.distribution.coefficients == A_start
     end
 
+    # :fixedpoint refusal of a non-finite Stage 2 iterate: the state scaled by 16 sqrt(floatmax)
+    # is finite, and its midpoint field overflows
+    amp = 16 * sqrt(floatmax(T))
+    m_big = spline_parity_model(T; f = (x, v) -> amp * state_FA(T)(x, v))
+    A_big = copy(m_big.distribution.coefficients)
+    @test all(isfinite, A_big)
+    meth_big = ParitySplitting(m_big, (zero(T), T(0.025)), T(0.025); stage2_solver = :fixedpoint)
+    e = mktempdir(dir -> thrown(() -> run!(meth_big, joinpath(dir, "big.h5"))))
+    @test e isa ErrorException
+    @test occursin(
+        r"^the f⁺ midpoint solve of spline ParitySplitting reached a non-finite iterate$",
+        e.msg)
+    @test m_big.distribution.coefficients == A_big
+
     # tolerance reaches the :gmres solve
     m_tight = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
     m_loose = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
@@ -557,6 +571,99 @@ end
     z_loose, _, _ = run_file(ParitySplitting(
         m_loose, (zero(T), T(0.25)), T(0.025); stage2_solver = :gmres, tol = one(T)))
     @test norm(z_tight .- z_loose) > 1000 * eps(T) * norm(z_tight)
+end
+
+@testset "shared _parity_midpoint: max_iterations = 0, 1 and non-finite / overflow policies, $T" for T in (
+    Float64, Float32)
+    y₀ = T[1 -2; 3 -4]
+    τ = T(0.5)
+    tol = 4096 * eps(T)
+    abs_floor = 4 * eps(T) * norm(y₀)
+    subject = "the f⁺ midpoint solve of spline ParitySplitting"
+    origin_label = "f⁺"
+
+    # max_iterations == 0: stationary start returns a copy (also at abs_floor == 0); non-zero
+    # residual throws; non-finite returns
+    y_zero = VlasovMethods._parity_midpoint(
+        z -> zeros(T, size(z)), y₀, τ; tol, max_iterations = 0, abs_floor = zero(T),
+        subject, origin_label)
+    @test eltype(y_zero) === T && y_zero == y₀ && y_zero !== y₀
+    e0 = thrown(() -> VlasovMethods._parity_midpoint(
+        z -> ones(T, size(z)), y₀, τ; tol, max_iterations = 0, abs_floor, subject,
+        origin_label))
+    @test e0 isa ErrorException && occursin(
+        r"^the f⁺ midpoint solve of spline ParitySplitting did not converge in 0 iterations: ‖r‖/‖y − f⁺‖ = Inf$",
+        e0.msg)
+    y_zero_nan = VlasovMethods._parity_midpoint(
+        z -> fill(T(NaN), size(z)), y₀, τ; tol, max_iterations = 0, abs_floor, subject,
+        origin_label)
+    @test eltype(y_zero_nan) === T && any(isnan, y_zero_nan)
+
+    # max_iterations == 1: constant map converges in 1 step; weak contraction converges at y₁ != y₂
+    # and returns y₁; stronger linear map throws; non-finite returns
+    c = T[2 -1; 0.5 1.5]
+    y_one = VlasovMethods._parity_midpoint(
+        z -> c, y₀, τ; tol, max_iterations = 1, abs_floor, subject, origin_label)
+    @test eltype(y_one) === T && y_one == y₀ .+ τ .* c
+    R_weak = z -> c .+ (T(100) * eps(T)) .* (z .- y₀)
+    y1_weak = y₀ .+ τ .* R_weak(y₀)
+    y2_weak = y₀ .+ τ .* R_weak((y₀ .+ y1_weak) ./ 2)
+    @test y1_weak != y2_weak
+    y_one_weak = VlasovMethods._parity_midpoint(
+        R_weak, y₀, τ; tol, max_iterations = 1, abs_floor, subject, origin_label)
+    @test eltype(y_one_weak) === T && y_one_weak == y1_weak
+    e1 = thrown(() -> VlasovMethods._parity_midpoint(
+        z -> c .+ T(0.5) .* z, y₀, τ; tol, max_iterations = 1, abs_floor, subject,
+        origin_label))
+    @test e1 isa ErrorException && occursin(
+        r"^the f⁺ midpoint solve of spline ParitySplitting did not converge in 1 iterations: ‖r‖/‖y − f⁺‖ = ",
+        e1.msg)
+    n1 = Ref(0)
+    y_one_inf = VlasovMethods._parity_midpoint(
+        z -> (n1[] += 1; n1[] == 2 ? fill(T(Inf), size(z)) : c),
+        y₀, τ; tol, max_iterations = 1, abs_floor, subject, origin_label)
+    @test n1[] == 2 && eltype(y_one_inf) === T && !all(isfinite, y_one_inf)
+
+    # max_iterations == 10 with origin_label = "f⁺": non-finite returns, finite difference overflow throws
+    n_nan = Ref(0)
+    y_nan = VlasovMethods._parity_midpoint(
+        z -> (n_nan[] += 1; n_nan[] == 3 ? fill(T(NaN), size(z)) : c .+ T(0.1) .* z),
+        y₀, τ; tol, max_iterations = 10, abs_floor, subject, origin_label)
+    @test n_nan[] == 3 && eltype(y_nan) === T && any(isnan, y_nan)
+
+    n_ov = Ref(0)
+    bigval = floatmax(T) / 2
+    R_ov = z -> (
+        n_ov[] += 1; isodd(n_ov[]) ? fill(bigval, size(z)) : fill(-bigval, size(z)))
+    e_ov = thrown(() -> VlasovMethods._parity_midpoint(
+        R_ov, zeros(T, 4, 2), one(T); tol, max_iterations = 10, abs_floor = zero(T), subject,
+        origin_label))
+    @test e_ov isa ErrorException && occursin(
+        r"^the f⁺ midpoint solve of spline ParitySplitting did not converge in 10 iterations: ‖r‖/‖y − f⁺‖ = Inf$",
+        e_ov.msg)
+
+    # two-array _parity_roundoff_floor stays finite when finite F0 and fp overflow F0 .+ fp
+    F0_hi = fill(T(0.6) * floatmax(T), 2, 2)
+    fp_hi = fill(T(0.6) * floatmax(T), 2, 2)
+    s_hi = ldexp(one(T), exponent(T(0.6) * floatmax(T)))
+    @test !all(isfinite, F0_hi .+ fp_hi)
+    fl_hi = VlasovMethods._parity_roundoff_floor(T, F0_hi, fp_hi)
+    @test fl_hi isa T && isfinite(fl_hi) && fl_hi > zero(T)
+    @test isapprox(
+        fl_hi, (4 * eps(T) * s_hi) * norm(F0_hi ./ s_hi .+ fp_hi ./ s_hi); rtol = 8 *
+                                                                                  eps(T))
+
+    # spline ParitySplitting with max_iterations = 0 and 1 succeeds on the stationary Maxwellian
+    hom_f = (x, v) -> exp(-v^2 / 2) / sqrt(T(2π))
+    for kw_max in (0, 1)
+        m_hom = spline_parity_model(T; f = hom_f, energy_gauge = ShiftedKineticEnergy())
+        A_hom = copy(m_hom.distribution.coefficients)
+        z_hom, _, _ = run_file(ParitySplitting(
+            m_hom, (zero(T), T(0.05)), T(0.025); stage2_solver = :fixedpoint,
+            max_iterations = kw_max))
+        @test eltype(z_hom) === T
+        @test norm(z_hom[:, end] .- vec(A_hom)) ≤ 64 * eps(T) * norm(A_hom)
+    end
 end
 
 @testset ":gmres on an odd-dominated state, ε = $ε, $T" for T in (Float64, Float32),

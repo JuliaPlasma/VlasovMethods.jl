@@ -20,11 +20,11 @@
 #     whose widths grow geometrically from the core width to `±10` (`core_breakpoints` of
 #     `pd_lb_common.jl`). `tails8` is `DRIVER_KNOTS["tails8"]`, the default basis of the
 #     drivers. The core comes from the sample, so it follows a shifted or a double distribution,
-#     and the 0.5 % and 99.5 % quantiles leave about one particle in a hundred outside it on each
-#     side, the particles in the sparse tails. At a fixed `M`, cells taken from the tails go to
-#     the core: `tails2` moves most of them (at `M = 41`, 34 core cells), `tails8` fewer (22 core
-#     cells), which brackets how much of the resolution moves from the tails to the core. Where 8
-#     cells of the core width already cover a tail, its cells are equal (`tail_widths`).
+#     and the 0.5 % and 99.5 % quantiles leave about one particle in two hundred outside it on
+#     each side, the particles in the sparse tails. At a fixed `M`, cells taken from the tails go
+#     to the core: `tails2` moves most of them (at `M = 41`, 34 core cells), `tails8` fewer (22
+#     core cells), which brackets how much of the resolution moves from the tails to the core.
+#     Where 8 cells of the core width already cover a tail, its cells are equal (`tail_widths`).
 #
 # All use the clamped `Free()` basis and the Gauß–Legendre quadrature of `SplineQuadrature`,
 # five points per cell, which integrates `vᵏ f_s`, of degree `k + 3` on each cell, exactly for
@@ -49,7 +49,7 @@
 #   - `stop_state`: the stopping steps of the 1000-particle run of `fig3_6` and of `fig7_8` on the
 #     uniform knots, examined by `stop_state`: which evaluation of the right-hand side in the step
 #     throws, and the same step solved by a copy of the right-hand side without the check
-#     `f_s > 0`: `f_s` at the particles of its end state and last midpoint where it converges, of
+#     `f_s > 0`: `f_s` at the particles of its end state and last midpoint where it returns, of
 #     its last midpoint inside the domain where it throws. Figure 1 has no step solve: its stop is
 #     the one evaluation of `compute_coefficients` at the sample.
 #
@@ -68,21 +68,8 @@
 # to `--runs-dir` with these numbers, the versions of Julia, VlasovMethods, SimpleSplines,
 # GeometricIntegrators and GeometricSolvers, and the output of `uptime` at its start.
 #
-# One run of every case with the defaults, with Julia 1.13.4 on 2026-12-02 at a load average of 39
-# to 40, reproduces the stops of K94 on the uniform knots. On the quantile knots, figure 1 at
-# `M = 25` stops at the 20 seeds, figure 2 stops at 4 to 7 of the 13 values of `N` (109 stops, 66
-# on the uniform knots), the runs of `fig3_6` stop in their first step at 20 seeds (1000
-# particles) and 19 seeds (200 particles), and `fig7_8` stops at step 43 (`t = 0.0344`). The mass
-# matrix of the quantile knots has the condition number 196 to 732, that of the uniform knots 26.7
-# (`M = 25`) and 26.8 (`M = 41`). One run of the `tails2` and `tails8` cases, on the same day at
-# a load average of 129 to 156: figure 1 at `M = 25` stops at 5 (`tails2`) and 0 (`tails8`) of
-# the 20 seeds, figure 2 at 32 and 38 values of `N` in all, the 1000-particle runs of `fig3_6` at
-# 10 and 3 seeds, the 200-particle runs at 6 and 5 seeds; at seed 1 all four runs of `fig3_6`
-# reach `t = 1`, and `fig7_8` stops at step 347 on `tails2`, where 2 particles leave the domain,
-# and reaches `t = 5` on `tails8`. The condition numbers are 103 to 344 and 24.9 to 147.
-# `stop_state` gives: the stop of `fig7_8` at step 1768 is the evaluation at the converged end
-# state, where `f_s = −1.585e-7` at one particle, and the stop of `fig3_6` at step 2 an iterate of
-# the solve, which does not converge without the check either.
+# The measured numbers, with the versions, the dates and the load of the runs, are in K8 and K94
+# of `KNOWN_ISSUES.md`.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
@@ -443,7 +430,7 @@ The step at which the run on the uniform knots stops, examined in three parts:
     `q_{n+1}` after the solve), the evaluation that throws, and the residual norm
     `‖v(Q) − x‖₂` of each midpoint `Q = q_n + h x / 2`, with `v` of `rhs_without_check!`;
   - the same run through `rhs_without_check!`, which reaches the same state `q_n` and solves the
-    same step with the same solver and the same initial guess: where the solve converges, `f_s`
+    same step with the same solver and the same initial guess: where the solve returns, `f_s`
     at the particles of its end state `q_{n+1}` and of its last midpoint `Q`; where it throws,
     `f_s` at its last midpoint with every particle inside the domain;
   - the control: on `q_n`, where `f_s > 0` at every particle, `rhs_without_check!` and
@@ -495,7 +482,7 @@ function stop_state(example, npart, parameters, seed)
     calls = classify(stopped.calls, qₙ, stopped.current)
     i = findfirst(c -> c.threw, calls)
 
-    # The same step without the check. Where it converges, `f_s` at its end state and at the
+    # The same step without the check. Where it returns, `f_s` at its end state and at the
     # midpoint of its last residual evaluation, that of `update!`; where it throws too, `f_s` at
     # its last midpoint with every particle inside the domain.
     dist₂, problem₂, integrator₂, _ = build(rhs_without_check!)
