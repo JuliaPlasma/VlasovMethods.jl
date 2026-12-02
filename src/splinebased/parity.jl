@@ -72,8 +72,9 @@ projection. The splitting is of second order and time-reversible.
 
   - `:fixedpoint` (the default): iterated midpoint fixed-point iteration with at most
     `max_iterations` updates to ``\|y_{k+1} - y_k\|_2 \le \mathrm{tol}\, \|y_k - f^+\|_2 +
-    4\,\mathrm{eps}(T)\, \|F_0 + f^+\|_2`` (`tol = 4096 * eps(T)` by default), throwing an
-    `ErrorException` on non-convergence;
+    4\,\mathrm{eps}(T)\, \|F_0 + f^+\|_2`` (`tol = 4096 * eps(T)` by default), returning a
+    non-finite iterate without throwing and throwing an `ErrorException` on finite
+    non-convergence or difference overflow;
   - `:gmres`: GeometricSolvers' `Newton` with matrix-free `GMRES` (`maxiter = 100`,
     `FixedForcing(1e-3)`) and the exact affine `JVPFunction`
     ``w \mapsto w - \tfrac{\tau}{2} F_{\phi(w)}(f^-)`` to the absolute residual test
@@ -250,41 +251,11 @@ function _spline_parity_fplus_step(
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     R(y) = _spline_parity_field(model,
         _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
-    abs_floor = 4 * eps(T) * norm(F0 .+ fp)
-    if m.max_iterations == 0
-        r0 = abs(τ) * norm(R(fp))
-        isfinite(r0) && r0 ≤ abs_floor && return copy(fp)
-        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 0 " *
-              "iterations: ‖r‖/‖y − f⁺‖ = Inf")
-    end
-    y1 = fp .+ τ .* R(fp)
-    yk = fp .+ τ .* R((fp .+ y1) ./ 2)
-    if m.max_iterations == 1
-        r1 = norm(yk .- y1)
-        inc1 = norm(y1 .- fp)
-        isfinite(r1) && r1 ≤ m.tol * inc1 + abs_floor && return y1
-        error("the f⁺ midpoint solve of spline ParitySplitting did not converge in 1 " *
-              "iterations: ‖r‖/‖y − f⁺‖ = $(r1 / inc1)")
-    end
-    converged = false
-    r_last, inc_last = zero(T), one(T)
-    for _ in 2:m.max_iterations
-        y_check = fp .+ τ .* R((fp .+ yk) ./ 2)
-        rk = norm(y_check .- yk)
-        inc = norm(yk .- fp)
-        r_last, inc_last = rk, inc
-        if !isfinite(rk)
-            break
-        elseif rk ≤ m.tol * inc + abs_floor
-            converged = true
-            break
-        end
-        yk = y_check
-    end
-    converged || error(
-        "the f⁺ midpoint solve of spline ParitySplitting did not converge in " *
-        "$(m.max_iterations) iterations: ‖r‖/‖y − f⁺‖ = $(r_last / inc_last)")
-    return yk
+    return _parity_midpoint(R, fp, τ;
+        tol = m.tol, max_iterations = m.max_iterations,
+        abs_floor = _parity_roundoff_floor(T, F0, fp),
+        subject = "the f⁺ midpoint solve of spline ParitySplitting",
+        origin_label = "f⁺")
 end
 
 # Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by Newton–GMRES.

@@ -234,21 +234,19 @@ end
 # The splitting conserves the energy up to round-off. The drift grows linearly with the step count
 # by about the same number of eps(T) in Float32 and Float64, at most 0.31 eps(Float32) and 0.45
 # eps(Float64) per step on Julia 1.13.4, with and without --check-bounds=yes, and an energy drift
-# of the truncation error would not scale with eps(T). The Float32 bound takes one eps(Float32) per
-# step, 400 eps(Float32) = 4.8e-5, against at most 122 eps(Float32) = 1.5e-5 measured in the two
-# testsets below; scaling f0 by 1 + 2 eps(T) after each step drifts by 720 to 910 eps in both
-# precisions.
-const DRIFT_BOUND_32 = 400 * eps(Float32)
+# of the truncation error would not scale with eps(T). The bound takes one eps(T) per step,
+# 400 eps(T), against at most 122 eps(Float32) and 179 eps(Float64) measured in the two testsets
+# below; scaling f0 by 1 + 2 eps(T) after each step drifts by 720 to 910 eps in both precisions.
 
 @testset "400 steps keep the fixed modes, the parity and the energy" begin
     for T in PRECISIONS
-        bound = T == Float64 ? 1e-12 : DRIFT_BOUND_32
+        bound = 400 * eps(T)
         A, A33 = fixture_A(T), fixture_A33(T)
         for (P, rank) in ((A, (6, 6)), (A, (4, 4)), (A, (2, 1)), (A33, (6, 6)))
             Y = LowRankParityDistribution(distribution(P, landau(P)), rank)
             method = LowRankParitySplitting(rank)
             H₀ = energy(P, Y)
-            drift, kept, fixed = 0.0, true, 0.0
+            drift, kept, fixed = zero(T), true, zero(T)
             for n in 1:400
                 lowrank_step!(Y, method, P.w, 0, 1e-3)
                 drift = max(drift, abs(energy(P, Y) - H₀) / abs(H₀))
@@ -265,12 +263,12 @@ end
 
 @testset "400 steps on [−3, 3], where the midpoint iterates" begin
     for T in PRECISIONS
-        bound = T == Float64 ? 1e-12 : DRIFT_BOUND_32
+        bound = 400 * eps(T)
         P = fixture_A3(T)
         Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
         method = LowRankParitySplitting((6, 6))
         H₀ = energy(P, Y)
-        drift, kept = 0.0, true
+        drift, kept = zero(T), true
         for n in 1:400
             lowrank_step!(Y, method, P.w, 0, 1e-3)
             drift = max(drift, abs(energy(P, Y) - H₀) / abs(H₀))
@@ -311,11 +309,12 @@ end
     # The drift is the difference of two evaluations of the energy, each within 8 eps(T), and here
     # the steps add no growth: 3.0 eps(Float32) = 3.5e-7 from step 200 to step 400 on Julia 1.13.4,
     # with and without --check-bounds=yes, and one evaluation rounds by 0.4 eps(Float32). The
-    # Float32 bound is 2 · 8 eps(Float32) = 1.9e-6. Scaling f0 by 1 + eps(T) after each step drifts
-    # by 397 to 404 eps, and the energy drift of the truncation error of
-    # ProjectorSplitting(:strang) with RK4 at rank 6 on this case, 6.0e-6 to 7.9e-6 in Float32 and
-    # 1.0e-5 in Float64, does not scale with eps(T) and exceeds this bound.
-    bound = T === Float64 ? 1e-12 : 16 * eps(Float32)
+    # bound is 2 · 8 eps(T), against at most 3.0 eps(Float32) and 7.4 eps(Float64) measured.
+    # Scaling f0 by 1 + eps(T) after each step drifts by 397 to 404 eps, and the energy drift of
+    # the truncation error of ProjectorSplitting(:strang) with RK4 at rank 6 on this case, 6.0e-6
+    # to 7.9e-6 in Float32 and 1.0e-5 in Float64, does not scale with eps(T) and exceeds this
+    # bound.
+    bound = 16 * eps(T)
     @test kept
     @test drift ≤ bound
     @test eltypes_are(Y, T)

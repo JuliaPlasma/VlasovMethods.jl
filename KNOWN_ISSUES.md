@@ -900,7 +900,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:490`
+- **location:** `src/lowrank/parity.jl:473`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -917,7 +917,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:300`
+- **location:** `src/lowrank/parity.jl:278`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -979,7 +979,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   or MU3. The testset "an odd number of velocity nodes and the least ranks: energy over 400 steps"
   passes both mutants: their largest drift is 5.0e-6 and 7.9e-6 (MU2) and 4.0e-6 and 6.8e-6 (MU3)
   in Float32, 1.3e-14 and 3.1e-14 (MU2) and 9.6e-15 and 3.1e-14 (MU3) in Float64, at the level of
-  the unchanged step, against the bounds 4.8e-5 and 1e-12. The testset "the closed space holds X̂,
+  the unchanged step, against the bounds 4.8e-5 and 8.9e-14. The testset "the closed space holds X̂,
   1 and G X̂" (`test/lowrank/parity.jl:425`) catches them through the span of `Xa`.
 - **kind:** missing test
 - **found:** PR #164, from the measurement of K145
@@ -1065,7 +1065,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K157 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
 
-- **location:** `src/lowrank/parity.jl:242`
+- **location:** `src/lowrank/parity.jl:230`
 - **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
   the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
   Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
@@ -1152,42 +1152,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `7.37e-6`). Each run still marches to its final time and exits 0.
 - **kind:** defect
 - **found:** #171
-
-### K163 · The low-rank and the full-order spline parity splittings each have their own iterated implicit midpoint, with one tolerance and opposite policies for a non-finite residual.
-
-- **location:** `src/lowrank/parity.jl:251`
-- **evidence:** `_midpoint` (`src/lowrank/parity.jl:242-258`) and `_spline_parity_fplus_step`
-  (`src/splinebased/parity.jl:245-288`) both stop at the residual `4096 eps(T) ‖y − y₀‖ +
-  4 eps(T) ‖y₀‖`. On a non-finite residual, `_midpoint` returns the next iterate
-  (`isfinite(r) || return ynext`, `:251`), so the truncation reports the non-finite core through
-  the status of the step. `_spline_parity_fplus_step` breaks out of its loop (`:276-277`) and
-  throws its `ErrorException` (`:284`). The decided fix is one shared helper that returns on a
-  non-finite residual, as `_midpoint` does.
-- **kind:** defect
-- **found:** #174
-
-### K165 · No test runs the spline step of `LowRankParitySplitting` under the `ShiftedKineticEnergy` gauge, and its docstring writes the field with `1 ⊗ v²/2` only.
-
-- **location:** `src/lowrank/parity.jl:407`
-- **evidence:** the review of #174: `grep ShiftedKineticEnergy\|energy_gauge` over
-  `test/lowrank/spline_parity.jl`, `test/helpers/dense_spline_parity.jl`,
-  `src/lowrank/parity.jl` and `src/lowrank/spline_parity.jl` finds nothing. Its probe of 200
-  steps of `τ = 1e-3` on 16 × 29 cubic cells at rank (6, 6), Float64, gives the largest relative
-  drift of the gauge's own `_spline_energy`: 2.0e-14 on [−3, 3] and 2.9e-15 on [−7.5, 7.5]
-  unshifted, and 2.4e-15 and 4.9e-16 shifted. The step works under the shifted gauge; the test
-  and the sentence of the docstring are missing.
-- **kind:** missing test
-- **found:** #174
-
-### K166 · `_midpoint` returns a finite iterate that has not converged where two finite iterates differ by more than `floatmax(T)`.
-
-- **location:** `src/lowrank/parity.jl:250`
-- **evidence:** `r = norm(ynext .- y)` is `Inf` where `ynext` and `y` are finite and their
-  difference overflows, and `:251` then returns the finite `ynext`. The truncation sees a finite
-  core, so the status of the step is `true` for a substep that diverged. The review of #174 names
-  this case; no test or probe reproduces it.
-- **kind:** defect
-- **found:** #174
 
 ### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` and the SVD solver of the stacked solve, which the pairwise model never reads.
 
@@ -1340,19 +1304,3 @@ has left the file, or that lived only on a merged branch, stays taken.
   other points of the probe (`ν` from 2 to 300, domains up to `[-4, 4]`).
 - **kind:** upstream
 - **found:** 2026-12-01
-
-### K183 · `_check_field_workspace` cannot distinguish opposite-sign mirrored 3-node velocity grids under `BoundedVelocityClosure`.
-
-- **location:** `src/lowrank/integrator.jl:77`
-- **evidence:** at `nv = 3` with `BoundedVelocityClosure()`, opposite-sign mirrored velocity grids
-  such as `range(-5.0, 7.0; length = 3)` (`v = [-5, 1, 7]`) and `range(-7.0, 5.0; length = 3)`
-  (`v = [-7, -1, 5]`) share `nx`, `nv = 3`, `hx`, `hv = 6.0`, and `field.kinetic = [0.0, 0.5, 0.0]`
-  (`v[2] = ±1`, with both endpoints zeroed). Because `LowRankFields1D1V` stores only
-  `(:arakawa, :G, :kinetic, :closure)` and neither `v` nor `v_range`, `_check_field_workspace`
-  (`src/lowrank/integrator.jl:77-82`) accepts either workspace on the other space in both `Float64`
-  and `Float32`. For any `nv ≥ 4` (or `PeriodicVelocityClosure`), at least two distinct nodes with
-  fixed spacing `hv > 0` determine `v` uniquely from `v.^2`, so only `nv = 3` under
-  `BoundedVelocityClosure()` is affected; distinguishing it requires storing `v` or `v_range` on
-  `LowRankFields1D1V`.
-- **kind:** found late
-- **found:** 2026-12-01; a limit of keeping `LowRankFields1D1V` fields `(:arakawa, :G, :kinetic, :closure)` unchanged
