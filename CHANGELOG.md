@@ -437,7 +437,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
-- **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the drivers' uniform knots, on
+- **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the manuscript's uniform knots, on
   knots at the quantiles of the initial sample and on two knot vectors that are coarser in the
   tails (`tails2`, `tails8`), and examines the state at which the runs on the uniform knots stop**
   (K8, K94): figure 1 of `scripts/pd_lb_fig1_2.jl` at `M = 25`, the runs of

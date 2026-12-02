@@ -11,9 +11,10 @@ MP-L, the metriplectic particle methods for the Landau operator. The models are 
 [Landau collisions](../manual/landau.md).
 
 Each figure on this page has one driver in `scripts/` and one command that makes it.
-A driver reads its flags through `scripts/options.jl`, defaults to the manuscript's parameters,
-writes its figures into `--results-dir` and one HDF5 file per run into `--runs-dir`, and prints
-its wall-clock time, the package loads included. Each HDF5 file carries the attribute `commit`,
+A driver reads its flags through `scripts/options.jl`, defaults to the manuscript's parameters
+but for the knots of four PD-LB drivers below, writes its figures into `--results-dir` and one
+HDF5 file per run into `--runs-dir`, and prints its wall-clock time, the package loads included.
+Each HDF5 file carries the attribute `commit`,
 the `git rev-parse HEAD` of the checkout or `"unknown"` outside one, the attribute `command`, the
 driver's arguments quoted for the shell by `Base.shell_escape`, the attribute `script`, the
 driver's file name, and one attribute per option. A directory that does not exist is created.
@@ -43,7 +44,7 @@ cells on the core between the 0.5 % and 99.5 % quantiles of the initial velociti
 each side whose widths grow geometrically out to `±10`, with the same `M`. It needs `M ≥ 20`, and
 a smaller `M` stops the driver with an `ArgumentError`. `--knots uniform` gives the manuscript's
 uniform knots and reproduces its setup, and is the default of the convergence driver
-`pd_lb_fig1_2.jl`; the numbers on this page name the knots they were measured on. Where a
+`pd_lb_fig1_2.jl`; the numbers of these drivers name the knots they were measured on. Where a
 projection is not positive at a particle, or a particle leaves the velocity domain, a run stops
 with the model's `DomainError`: the driver writes the HDF5 file of that run with the attribute
 `stopped_at`, the time of the step that threw, and the times `t` and the velocities `z` of the
@@ -208,7 +209,7 @@ and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 202
 The driver `scripts/lenard_bernstein_metriplectic.jl` runs the three tests of the metriplectic
 Lenard–Bernstein manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of
 the PD-LB figures of the same distribution, since MP-LB states none: 41 cubic basis functions on
-`[−10, 10]` and `ν = 1` throughout, and
+the uniform knots of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
 
 - `--case shifted-normal`, the default: 1000 velocities from the normal distribution of mean 2
   and variance 1, `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a

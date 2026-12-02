@@ -650,9 +650,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
   particles of `pd_lb_fig3_6.jl` on the uniform knots stops before `t = 0.05` at 4 seeds (4, 9,
   11, 19), not at the seeds 1 and 2. The quick run of the gate is on the driver's default
-  `tails8` knots and default seed 1, where it reaches `t = 0.05`; the seeds at which it stops on
-  the `tails8` knots are not measured. A gate that reads a stop with a consistent record as a
-  pass, as it reads the sweeps of `pd_lb_fig1_2.jl`, would not depend on the sample.
+  `tails8` knots and default seed 1, where it reaches `t = 0.05`; on the `tails8` knots, with
+  Julia 1.13.4 on 2026-12-02, it stops before `t = 0.05` at 5 of the seeds 1 to 20 (9, 10, 12,
+  17, 19). A gate that reads a stop with a consistent record as a pass, as it reads the sweeps of
+  `pd_lb_fig1_2.jl`, would not depend on the sample.
 - **kind:** defect
 - **found:** 2026-11-20
 
