@@ -37,6 +37,33 @@ their own, except for what they removed and narrowed, which is listed in full be
   vector-field checks now test the stacked residual `K x = −ν L J` and the minimum-norm property,
   and the testset "the anisotropy decays at the closed rate of the Maxwell molecules" checks the
   rate `−8ν` within 1 %.
+- **`collisional_vectorfield!` of `Landau` throws a `DomainError` where the stacked `K` is below
+  the rank `M − 1` that the appendix needs (K9).** The minimum-norm solve of `v̇ = −ν K⁺ L J` is
+  now the SVD of a `GeometricSolvers.LinearProblem` with `SVDFactorization()`, truncated at the
+  numerical rank of `K`, the number of its singular values above `√max(M, 2N) eps σ₁`, in place of the
+  pivoted QR of `\`, and the vector field went on at any rank before. The model's cache holds the
+  `GeometricSolvers.LinearSolver` of that SVD, built once and refactorised with `refactorize!!` on
+  each evaluation, so an evaluation allocates nothing, where the pivoted QR allocated 394 kB to
+  1.6 MB per evaluation (base `452545f`, `Float32` and `Float64`, `N = 256` and `576`, `M = 121`);
+  the solver keeps 0.65 MB to 2.6 MB in the cache there. `Landau` and `PairwiseLandau` take
+  `Float32` or `Float64`: the SVD of GeometricSolvers supports no other element type, so their
+  construction in `Float16` or `BigFloat` throws a `MethodError`. The error carries the rank as
+  its value and names the number of zero rows of `K`, the basis functions with no particle in their
+  support. Where the rank is `M − 1`, the vector field agrees with the pivoted QR to
+  `2.9 κ eps` relative, with `κ = σ₁ / σ_{M−1}` of `K` (7.4 to 8.6 on the test lattices); the
+  rates of `scripts/landau_compare.jl` agree to the four digits of its table. A caller whose
+  particles leave a support empty now gets the error at the first evaluation where it got a
+  vector field that does not satisfy `K K⁺ L J = L J`. All three spline runs of
+  `scripts/landau_cases.jl` stop so at their first step, the two quick spline runs of
+  `scripts/gate.jl` among them, and the spline rows of `N = 144` at `M = 289` and `M = 324` of
+  `scripts/landau_compare.jl` print `stops, rank r`; the gate checks both outcomes, and
+  `docs/src/scripts/collisions.md` describes them (K176). K170 is re-measured for the SVD
+  cutoff: on the weighted lattice at `M = 324` both `N = 400` and `N = 3600` keep the rank 323,
+  where the pivoted QR took 319 at `N = 400`, and `scripts/landau_rank_cutoff.jl` compares the
+  singular values with the new cutoff. In `test/models/landau.jl`, "a stacked K
+  below the rank M − 1 throws" removes the 4 particles of a corner cell, rank `M − 2`, and checks
+  the error, and "Landau buffers" checks the SVD solve against the pivoted QR within `8 κ eps` and
+  that an evaluation allocates nothing.
 - **A substep solve of `ImplicitMidpointSubsteps` stops only at `f_abstol` (K156).** Each solve
   passed `f_reltol = tol` beside `f_abstol = tol ‖y₀‖₂` with GeometricSolvers' default
   `rate_test = true`, so GeometricSolvers returned `SUCCESS` at
@@ -345,13 +372,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   the three spline runs of `scripts/landau_cases.jl` drift the energy by `6.1e-8`, `3.0e-8` and
   `8.6e-9` and the momentum by up to `3.4e-9`, `1.6e-9` and `2.3e-9`, because their samples leave
   44 to 55 of the `M = 100` supports empty, so the stacked `K` has rank 44 to 55, not `M − 1 = 99`
-  (recorded under K9, which stays open). The pairwise BKW row of that table is re-measured, with
+  (recorded under K176). The pairwise BKW row of that table is re-measured, with
   Julia 1.13.4 and GeometricSolvers 0.1.0: the energy drifts by `2.1e-16` and the momentum by
   `8.3e-17`, and `S_h` runs from `−2.838474` to `−2.838576`, so the row starts at the same `S_h` as
   the spline BKW row. `docs/src/manual/landau.md` drops its K96 warning and states the stacked
   minimum-norm solve.
 - **`scripts/landau_rank_cutoff.jl` measures the singular values of the stacked `K` against the
-  rank cutoff `min(M, 2N) eps` of its solve** on the weighted lattice of
+  rank cutoff `√max(M, 2N) eps` of its SVD solve** on the weighted lattice of
   `scripts/landau_compare.jl` at `N = 400` and `3600`, `M = 324`, and the size of `v̇` on the
   particles of the smallest weights (K170). It runs with
   `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl`.
