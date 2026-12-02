@@ -11,9 +11,9 @@ that it takes. The step of [`LowRankParitySplitting`](@ref) advances a
 `t` and `τ` are converted to the element type `T` of `Y` before their first use. For a built-in
 field workspace ([`VlasovMethods.LowRankFields1D1V`](@ref) or
 [`VlasovMethods.SplineLowRankFields1D1V`](@ref)), the step checks that `field` matches the state's
-factor space (workspace kind, element type, and grid or spline space) before checking `τ` and
-before any write, throwing an `ArgumentError` on mismatch; custom fields that join
-[`ProjectorSplitting`](@ref) through `_lowrank_*` pass untouched. A `τ` that is not
+factor space (workspace kind, element type, and grid up to round-off or spline space) before
+checking `τ` and before any write, throwing an `ArgumentError` on mismatch; custom fields that
+join [`ProjectorSplitting`](@ref) through `_lowrank_*` pass untouched. A `τ` that is not
 finite in `T` throws an `ArgumentError` before any write, whose message prints `τ` as it was
 given: on a `Float32` state, the finite `τ = 1e300` reads `got τ = 1.0e300`. The step assigns new
 factors to `Y`, possibly of another rank, and sets `nfixed = 0`; the step of
@@ -67,16 +67,23 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
     (a.nx, a.nv) == (nx, nv) || throw(ArgumentError(
         "$context takes a LowRankFields1D1V of grid size ($nx, $nv); " *
         "got ($(a.nx), $(a.nv))"))
+    # The same grid in another form (a LinRange for a range, the spacings and nodes given to
+    # the three-argument constructor) differs by round-off: a spacing by about one ulp, and a
+    # node by a few ulps of max|v|, so v²/2 by a few eps(T) max(v²)/2 (at most 1.2 eps(T)
+    # relative and 4.1 eps(T) max(v²)/2 over 20000 random grids in each precision). The
+    # tolerances are 4 eps(T) relative for a spacing and 8 eps(T) max(v²)/2 for v²/2.
     hx, hv = step(space.x), step(space.v)
-    (a.hx == hx && a.hv == hv) || throw(ArgumentError(
-        "$context takes a LowRankFields1D1V with grid spacings ($hx, $hv); " *
-        "got ($(a.hx), $(a.hv))"))
+    (abs(a.hx - hx) ≤ 4 * eps(TS) * abs(hx) && abs(a.hv - hv) ≤ 4 * eps(TS) * abs(hv)) ||
+        throw(ArgumentError(
+            "$context takes a LowRankFields1D1V with grid spacings ($hx, $hv); " *
+            "got ($(a.hx), $(a.hv))"))
     bounded = _bounded(field)
     v = space.v
     kinetic = field.kinetic
+    tol = 8 * eps(TS) * TS(max(first(v)^2, last(v)^2) / 2)
     for j in 1:nv
         expected = (bounded && (j == 1 || j == nv)) ? zero(TS) : TS(v[j]^2 / 2)
-        kinetic[j] == expected || throw(ArgumentError(
+        abs(kinetic[j] - expected) ≤ tol || throw(ArgumentError(
             "$context takes a LowRankFields1D1V matching the velocity grid of the state; " *
             "field.kinetic[$j] = $(kinetic[j]) differs from expected $expected"))
     end
