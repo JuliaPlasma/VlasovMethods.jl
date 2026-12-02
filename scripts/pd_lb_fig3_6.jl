@@ -3,11 +3,12 @@
 #
 #   julia --project=scripts scripts/pd_lb_fig3_6.jl [--quick] [--npart 1000] [--npart-fig6 200] \
 #       [--nbasis 41] [--tstep 8e-4] [--final-time 1.0] [--nu 1.0] [--seed 2] \
-#       [--runs-dir dir] [--results-dir dir]
+#       [--knots tails8] [--runs-dir dir] [--results-dir dir]
 #
 # The velocities are drawn from the normal distribution of mean 2 and variance 1
 # (`ShiftedNormalV`) after seeding the random number generator with `--seed`, the spline has
-# `--nbasis` cubic basis functions on [−10, 10], and `ConservativeLenardBernstein` is integrated
+# `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`, and
+# `ConservativeLenardBernstein` is integrated
 # with its implicit midpoint rule (`sec:time_discretisation`) at the step `--tstep` to
 # `--final-time`.
 #
@@ -19,10 +20,19 @@
 #
 # The page `docs/src/scripts/collisions.md` states how each figure departs from the manuscript's.
 #
+# The default knots, `tails8` of `pd_lb_common.jl`, differ from the setup that the manuscript
+# states, 41 uniform cubic splines on [−10, 10]: each run takes its knots from its initial
+# velocities, equal cells on the core between their 0.5 % and 99.5 % quantiles and 8
+# geometrically growing cells on each side out to ±10. `--knots uniform` gives the manuscript's
+# uniform knots and reproduces its setup.
+#
 # Where the projection is not positive at a particle, a run stops (K94), and which runs stop
-# depends on the sample. The default seed is 2, the first seed from 1 at which both runs reach
-# the final time. Over the seeds 1 to 20, the run of 1000 particles reaches it at 13, the run of
-# 200 at 16, and both at 11; at the seed 1 the run of 1000 particles stops in its second step.
+# depends on the sample and the knots. The default seed is 2, the first seed from 1 at which both
+# runs reach the final time on the uniform knots. Over the seeds 1 to 20 on the uniform knots, the
+# run of 1000 particles reaches it at 13, the run of 200 at 16, and both at 11; at the seed 1 the
+# run of 1000 particles stops in its second step. On the `tails8` knots, the run of 1000 particles
+# stops at 3 of these seeds, the seed 2 among them, in its first step, and the run of 200 at 5;
+# at the seed 1 both reach the final time.
 #
 # `--quick` takes 200 particles and the final time 0.05.
 
@@ -30,14 +40,14 @@ include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
 const QUICK, OPT = pd_lb_options(ARGS;
     paper = (npart = 1000, npart_fig6 = 200, nbasis = 41, tstep = 8e-4, final_time = 1.0,
-        nu = 1.0, seed = 2),
+        nu = 1.0, seed = 2, knots = "tails8"),
     quick = (npart = 200, final_time = 0.05))
 
 const EXAMPLE = ShiftedNormalV((-5.0, 5.0), 2.0)
 
-@printf("pd_lb_fig3_6: %s run, %d and %d particles, M = %d, h = %g, t = %g, seed %d\n",
+@printf("pd_lb_fig3_6: %s run, %d and %d particles, M = %d, h = %g, t = %g, seed %d, %s knots\n",
     QUICK ? "quick" : "paper", OPT.npart, OPT.npart_fig6, OPT.nbasis, OPT.tstep,
-    OPT.final_time, OPT.seed)
+    OPT.final_time, OPT.seed, OPT.knots)
 
 relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig3_5.hdf5", seed = OPT.seed)
 d = relaxed.diagnostics

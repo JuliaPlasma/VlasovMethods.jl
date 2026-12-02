@@ -394,9 +394,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   tails (`tails2`, `tails8`), and examines the state at which the runs on the uniform knots stop**
   (K8, K94): figure 1 of `scripts/pd_lb_fig1_2.jl` at `M = 25`, the runs of
   `scripts/pd_lb_fig3_6.jl` and `scripts/pd_lb_fig7_8.jl` at seed 1, and seed sweeps over figures
-  1 and 2 and over both runs of `scripts/pd_lb_fig3_6.jl`. The bases are built in the script from
-  `GeneralMesh`, `BSplineBasis`, `SplineQuadrature` and the five-argument `SplineDistribution`
-  constructor; `src/` and the drivers are unchanged. For the runs of `scripts/pd_lb_fig3_6.jl` and
+  1 and 2 and over both runs of `scripts/pd_lb_fig3_6.jl`. The bases are built from `GeneralMesh`,
+  `BSplineBasis`, `SplineQuadrature` and the five-argument `SplineDistribution` constructor, the
+  `uniform` and `tails8` knots by `DRIVER_KNOTS` of `scripts/pd_lb_common.jl`, which the drivers
+  share; `src/` is unchanged. For the runs of `scripts/pd_lb_fig3_6.jl` and
   `scripts/pd_lb_fig7_8.jl` at seed 1 it records, per knot vector, the stop, the minimum of `f_s`
   at the particles, the drift of mass, momentum and energy, the final entropy, the condition
   number of the mass matrix, the cell widths, the wall-clock time and the quadrature error of the
@@ -407,6 +408,26 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/pd_lb_fig3_6.jl` and of `scripts/pd_lb_fig7_8.jl`, and solves that step again with a
   copy of the right-hand side without the check `f_s > 0`. The measured numbers are in K94. It
   runs with `julia --startup-file=no --project=scripts scripts/velocity_knots.jl`.
+- **The Lenard–Bernstein drivers `scripts/pd_lb_fig1_2.jl`, `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`,
+  `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` build their basis on the `tails8` knots by default,
+  and `--knots uniform` restores the manuscript's uniform knots** (K8, K94). The default differs
+  from the setup that the manuscript states, 41 uniform cubic splines on `[−10, 10]`: each run
+  takes its knots from its initial sample, equal cells on the core between the 0.5 % and 99.5 %
+  quantiles of the initial velocities and 8 geometrically growing cells on each side out to
+  `±10`, with the same number `M` of basis functions; figure 1 builds each basis from its `10⁵`
+  velocities and figure 2 from each sample of `N`. `M < 20` leaves no core cell and stops the
+  driver with an `ArgumentError`, as an unknown `--knots` value does before the run. The builder
+  moves from `scripts/velocity_knots.jl` to `DRIVER_KNOTS` of `scripts/pd_lb_common.jl`, so both
+  use one definition, and the script's records do not change. Each record carries the attribute
+  `knots`. With `--knots uniform` the drivers write the datasets of the previous default bit for
+  bit, and the same stops and figure files. One run of each driver with the defaults at its own `--seed`:
+  figure 1 stops at `M = 24` and figure 2 at two values of `N`, and the exponent of figure 1 is
+  `0.071`, because the tail cells widen as `M` grows (K184); the run of 1000 particles of
+  `pd_lb_fig3_6.jl` stops in its first step at the seed 2 and reaches `t = 1` at the seed 1;
+  `pd_lb_fig7_8.jl` reaches `t = 5`; `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl` reach `t = 1`. K94
+  holds the numbers. `scripts/gate.jl` runs the full sweep of `pd_lb_fig1_2.jl` with
+  `--knots uniform`, checks the `ArgumentError` of `M = 3` on the `tails8` knots, and checks the
+  first step of `pd_lb_fig11.jl` on the knots that its record names.
 - **The Landau scripts and the collisions page follow the stacked solve of K96.**
   `scripts/landau_cases.jl` keeps refusing `--rate-check` with `--method spline`, with a message
   that names `scripts/landau_compare.jl`, and `scripts/landau_compare.jl` drops its K96 notes.

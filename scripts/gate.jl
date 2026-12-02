@@ -15,7 +15,7 @@
 #
 # Every driver that runs to its end must print its wall-clock time. `pd_lb_fig11.jl` must also
 # print the relative error of the fourth cumulant at each of the first three steps, each below
-# `5e-3`, where the quick run measures `4.4e-4` to `1.5e-3`, and its first step must solve the
+# `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `7e-15`.
 # `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws after
 # `Random.seed!(1)`, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
@@ -24,16 +24,19 @@
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
 # must hold exactly the points that the driver does not print as a stop, and `stopped_at` exactly
-# where it prints one, equal to the first. The quick run must fit the exponent of figure 1 within
-# `FIG1_EXPONENT`; its figure 2, six `N` up to 1778, is too short for its exponent to mean
-# anything. The driver also runs once with its defaults, the manuscript's parameters, in about
-# 20 s alone: each sweep must compute at least a quarter of its points, the run must stop at least
+# where it prints one, equal to the first. The quick run, on the default `tails8` knots, must fit
+# the exponent of figure 1 within `FIG1_EXPONENT`; its figure 2, six `N` up to 1778, is too short
+# for its exponent to mean anything. The driver also runs once with the manuscript's parameters and
+# `--knots uniform`, the manuscript's setup, in about 20 s alone: each sweep must compute at least
+# a quarter of its points, the run must stop at least
 # once while K94 holds, so that the gate sees a point left out, and the fitted exponents must lie
 # in `FIG1_EXPONENT` around the manuscript's `M⁻⁴` and in `FIG2_EXPONENT`, a variance that
 # decreases with `N`, around its `1 / N`. The bounds hold at every seed from 1 to 20, so that a
 # change that only changes the sample does not fail them: over these seeds the default run fits
 # `3.34` to `3.50` and `0.21` to `1.19`, stops at `M = 25` at every seed and computes 5 to 12 of
-# the 13 `N`; at the seed 1 of `--seed`, `3.36` and `0.76`, and 11 of the 13.
+# the 13 `N`; at the seed 1 of `--seed`, `3.36` and `0.76`, and 11 of the 13. With the defaults,
+# on the `tails8` knots, the exponent of figure 1 at the seed 1 is `0.071` (K184), outside
+# `FIG1_EXPONENT`, so the gate runs the full sweep on the uniform knots only.
 #
 # Five more runs check the edges of the drivers:
 #
@@ -42,10 +45,11 @@
 #   with `GIT_DIR` naming a path that does not exist: both directories are created and hold its
 #   files, the working directory stays empty, `commit` is `"unknown"`, and `command` quotes the
 #   paths with the space;
-# - `pd_lb_fig1_2.jl` with `M ∈ {24, 3, 41}`, where `M = 3` throws an `ArgumentError`, which is
-#   not the model's: it exits non-zero with that error and writes no figure 1;
+# - `pd_lb_fig1_2.jl` with `M ∈ {24, 3, 41}`, where `M = 3` leaves no core cell beside the 8 tail
+#   cells on each side of the `tails8` knots and throws an `ArgumentError`, which is not the
+#   model's: it exits non-zero with that error and writes no figure 1;
 # - `pd_lb_fig11.jl` with `--tolerance 1e-4`, below the relative errors of the quick run, which
-#   are above `4e-4`: it prints the three relative errors and exits non-zero;
+#   are above `1.5e-3`: it prints the three relative errors and exits non-zero;
 # - `pd_lb_fig7_8.jl` with 60 particles, the step `0.03` and `--seed 4`, where the projection is
 #   not positive at a particle in a step before the final time: it exits non-zero with the
 #   `DomainError`, writes no figure, and writes `pd_lb_fig7_8.hdf5` with `commit`, `command`, the
@@ -473,13 +477,15 @@ end
 
 # The residual of the implicit midpoint rule `z₁ = z₀ + h v̇((z₀ + z₁) / 2)` over the first step
 # of the record of `pd_lb_fig11.jl` at `path`, with `v̇` the right-hand side of `LenardBernstein`
-# for the particles of the record on 41 basis functions, relative to the largest change
-# `|z₁ − z₀|`.
+# for the particles of the record on 41 basis functions, on the knots of its attribute `knots`
+# built from its initial velocities `z₀`, relative to the largest change `|z₁ − z₀|`.
 function midpoint_residual(path, tstep)
     z = h5read(path, "z")
+    knots = h5open(file -> HDF5.attrs(file)["knots"], path, "r")
     dist = initialize!(ParticleDistribution(1, 1, size(z, 1)),
         DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
-    model = LenardBernstein(dist, CollisionEntropy(spline_distribution(41)))
+    model = LenardBernstein(dist,
+        CollisionEntropy(velocity_distribution(knots, z[:, 1], 41)))
     problem = GeometricIntegrator(model, (0.0, tstep), tstep).equation
     v̇ = similar(z[:, 1])
     problem.equation.v(v̇, 0.0, (z[:, 1] .+ z[:, 2]) ./ 2, problem.parameters)
@@ -516,7 +522,7 @@ const WORK = mktempdir()
 const NESTED = joinpath(mktempdir(), "new dir", "deeper")
 stray = start("pd_lb_fig11.jl", ["--quick"]; out = NESTED, dir = WORK,
     env = "GIT_DIR" => joinpath(WORK, "no-such-git-dir"))
-sweeps = start("pd_lb_fig1_2.jl", String[])
+sweeps = start("pd_lb_fig1_2.jl", ["--knots", "uniform"])
 other = start("pd_lb_fig1_2.jl", ["--quick", "--nbasis", "24,3,41"])
 miss = start("pd_lb_fig11.jl", ["--quick", "--tolerance", "1e-4"])
 halt = start("pd_lb_fig7_8.jl",
@@ -774,7 +780,7 @@ if check(isfile(joinpath(stray.runs, "pd_lb_fig11.hdf5")),
         "command quotes the paths with a space: $(command)")
 end
 
-println("pd_lb_fig1_2.jl with the manuscript's parameters")
+println("pd_lb_fig1_2.jl with the manuscript's parameters and uniform knots")
 output = finish(sweeps)
 check(occursin("the operator stops: ", output), "a point stops and is left out of its figure")
 for (name, figure, h, bounds, parameters) in (
@@ -786,7 +792,7 @@ for (name, figure, h, bounds, parameters) in (
     points = last(parameters)
     check_figure(joinpath(sweeps.results, figure))
     check_record(joinpath(sweeps.runs, name), sweeps.args,
-        (; parameters..., seed = FIG12_DEFAULTS.seed))
+        (; parameters..., seed = FIG12_DEFAULTS.seed, knots = "uniform"))
     reached, values = check_sweep(sweeps.runs, name, points, output)
     check(4 * length(reached) ≥ length(points),
         "$(name) computes at least a quarter of its $(length(points)) points: $(length(reached))")
@@ -797,8 +803,11 @@ end
 
 println("pd_lb_fig1_2.jl with a basis too small for the spline")
 output = finish(other; fails = true, timed = false)
-check(occursin("ArgumentError: at least two breakpoints are needed", output),
-    "it stops with the ArgumentError of the basis")
+check(
+    occursin(
+        "ArgumentError: 3 basis functions leave no core cell beside 8 tail cells on each side",
+        output),
+    "it stops with the ArgumentError of the tails8 knots")
 check(!isfile(joinpath(other.results, "pd_lb_fig1.pdf")), "pd_lb_fig1.pdf is not written")
 
 println("pd_lb_fig11.jl with a tolerance below its relative errors")

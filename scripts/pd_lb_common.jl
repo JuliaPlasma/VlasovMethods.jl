@@ -4,6 +4,14 @@
 # this file first. It holds the command line with `--quick`, the spline basis of `M` basis
 # functions, the time stepping, the HDF5 record and the saving of a figure.
 #
+# The knots of the basis are the option `--knots` of the Lenard–Bernstein drivers (`DRIVER_KNOTS`).
+# The default, `tails8`, differs from the setup that the manuscript states, 41 uniform cubic
+# splines on [−10, 10]: it takes the knots from the initial sample of each run, equal cells on the
+# core between the 0.5 % and 99.5 % quantiles of the initial velocities and 8 geometrically growing
+# cells on each side out to ±10, with the same number `M` of basis functions, and needs `M ≥ 20`.
+# `--knots uniform` gives the manuscript's uniform knots and reproduces its setup.
+# `scripts/velocity_knots.jl` measures where the runs stop on both knot vectors (K94).
+#
 # Every HDF5 file a driver writes carries the attributes `commit`, the `git rev-parse HEAD` of
 # the checkout that holds this file or `"unknown"` outside a git checkout, and `command`, the
 # driver's own arguments as `Base.shell_escape` quotes them for the shell, plus `script` and one
@@ -18,6 +26,8 @@ using Random
 
 using CairoMakie
 using HDF5
+using SimpleSplines: SplineQuadrature
+using Statistics: quantile
 using VlasovMethods
 
 import GeometricIntegrators
@@ -46,13 +56,16 @@ const COMMIT = git_commit()
 The options of a driver: `paper` holds the defaults of the manuscript, and `quick` the defaults
 that the flag `--quick` replaces them with, for the short run of `scripts/gate.jl`. `--quick`
 takes no value. Every other flag goes to `parse_arguments`, which also creates `--runs-dir` and
-`--results-dir`.
+`--results-dir`. Where the options hold `knots`, a value that `DRIVER_KNOTS` does not name throws
+its `ArgumentError` here, before the driver draws a sample.
 """
 function pd_lb_options(args; paper::NamedTuple, quick::NamedTuple)
     n = count(==("--quick"), args)
     n ≤ 1 || throw(ArgumentError("`--quick` is given twice"))
     defaults = n == 1 ? merge(paper, quick) : paper
-    return n == 1, parse_arguments(filter(!=("--quick"), args); defaults...)
+    options = parse_arguments(filter(!=("--quick"), args); defaults...)
+    hasproperty(options, :knots) && choose(DRIVER_KNOTS, "--knots", options.knots)
+    return n == 1, options
 end
 
 """
@@ -67,6 +80,89 @@ function spline_distribution(nbasis::Integer)
     @assert VlasovMethods.nbasis(sdist.basis) == nbasis
     return sdist
 end
+
+"""
+    knot_distribution(breakpoints)
+
+The `SplineDistribution` of the clamped cubic basis on `breakpoints`.
+"""
+function knot_distribution(breakpoints)
+    basis = BSplineBasis(GeneralMesh(breakpoints), ORDER - 1, Free())
+    return SplineDistribution(1, 1, basis, SplineQuadrature(basis), zeros(nbasis(basis)))
+end
+
+"""
+    tail_widths(h, L, n)
+
+The widths of `n` cells that fill a tail of length `L` from the core outward: `h rᵏ`,
+`k = 0, …, n − 1`, with the ratio `r ≥ 1` that makes them sum to `L`, found by bisection. Where
+`n` cells of the core width `h` already cover `L`, the `n` cells have the width `L / n`.
+"""
+function tail_widths(h, L, n)
+    n * h ≥ L && return fill(L / n, n)
+    total(r) = h * sum(r^k for k in 0:(n - 1))
+    lo, hi = 1.0, 2.0
+    while total(hi) < L
+        hi *= 2
+    end
+    for _ in 1:200
+        mid = (lo + hi) / 2
+        total(mid) < L ? (lo = mid) : (hi = mid)
+    end
+    w = h .* hi .^ (0:(n - 1))
+    return w .* (L / sum(w))
+end
+
+# The levels of the quantiles of the initial velocities that bound the core of `core_breakpoints`.
+const CORE_LEVEL = 0.005
+
+"""
+    core_breakpoints(v, nbasis, ntail)
+
+The breakpoints of a cubic basis of `nbasis` functions on `VELOCITY_DOMAIN`, so of
+`ncell = nbasis − 3` cells: `ncell − 2 ntail` equal cells on the core `[a, b]` between the
+quantiles of `v` at the levels `CORE_LEVEL` and `1 − CORE_LEVEL`, and `ntail` cells on each side
+whose widths grow geometrically from the core width to the ends of the domain (`tail_widths`).
+Throws an `ArgumentError` where `ncell ≤ 2 ntail`, which leaves no core cell.
+"""
+function core_breakpoints(v, nbasis, ntail)
+    ncore = nbasis - ORDER + 1 - 2 * ntail
+    ncore ≥ 1 ||
+        throw(ArgumentError("$(nbasis) basis functions leave no core cell beside " *
+                            "$(ntail) tail cells on each side"))
+    lo, hi = quantile(v, (CORE_LEVEL, 1 - CORE_LEVEL))
+    a, b = VELOCITY_DOMAIN
+    h = (hi - lo) / ncore
+    left = cumsum(reverse(tail_widths(h, lo - a, ntail)))
+    right = cumsum(tail_widths(h, b - hi, ntail))
+    return [a; a .+ left[1:(end - 1)]; collect(range(lo, hi; length = ncore + 1));
+            hi .+ right[1:(end - 1)]; b]
+end
+
+"""
+    DRIVER_KNOTS
+
+The knot vectors of `--knots`, each a function `(v, nbasis) -> SplineDistribution` of the initial
+velocities `v` and the number of cubic basis functions:
+
+  - `"tails8"`, the default of the drivers: `core_breakpoints(v, nbasis, 8)`, equal cells on the
+    core between the 0.5 % and 99.5 % quantiles of `v` and 8 geometrically growing cells on each
+    side out to `±10`. It needs `nbasis ≥ 20`, so at least one core cell; a smaller `nbasis`
+    throws the `ArgumentError` of `core_breakpoints`;
+  - `"uniform"`: `spline_distribution(nbasis)`, the manuscript's uniform knots, which ignore `v`.
+"""
+const DRIVER_KNOTS = Dict(
+    "tails8" => (v, nbasis) -> knot_distribution(core_breakpoints(v, nbasis, 8)),
+    "uniform" => (v, nbasis) -> spline_distribution(nbasis))
+
+"""
+    velocity_distribution(knots, v, nbasis)
+
+The cubic spline distribution of `nbasis` basis functions on `VELOCITY_DOMAIN` on the knot
+vector `knots` of `DRIVER_KNOTS`, built from the initial velocities `v`. An unknown `knots`
+throws the `ArgumentError` of `choose`.
+"""
+velocity_distribution(knots, v, nbasis) = choose(DRIVER_KNOTS, "--knots", knots)(v, nbasis)
 
 """
     initial_distribution(example, npart; seed = nothing)
@@ -151,7 +247,8 @@ end
         integrator = GeometricIntegrator) -> NamedTuple
 
 One run of a collision operator from `npart` particles of `example`: the cubic spline of
-`options.nbasis` functions, the collision frequency `options.nu`, and the integrator
+`options.nbasis` functions on the knots `options.knots` of `DRIVER_KNOTS`, built from the initial
+velocities and fixed for the run, the collision frequency `options.nu`, and the integrator
 `integrator(model, (0, options.final_time), options.tstep)`, by default the model's own, the
 implicit midpoint rule for `ConservativeLenardBernstein`. Returns the initial and the final
 particles, the times `t`, the velocities `z` and the `diagnostics`; the driver writes the record
@@ -166,7 +263,7 @@ function relax(example, npart::Integer, options; record, seed = nothing,
         model = ConservativeLenardBernstein, integrator = GeometricIntegrator)
     dist = initial_distribution(example, npart; seed)
     initial = deepcopy(dist)
-    sdist = spline_distribution(options.nbasis)
+    sdist = velocity_distribution(options.knots, dist.particles.v[1, :], options.nbasis)
     collisions = model(dist, CollisionEntropy(sdist); ν = options.nu)
     method = integrator(collisions, (0.0, options.final_time), options.tstep)
     t, z = integrate!(method, options.final_time, options.tstep) do t, z, time
