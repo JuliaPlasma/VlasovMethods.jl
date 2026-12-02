@@ -323,33 +323,40 @@ end
     @test Y.nfixed == 0
 end
 
-@testset "the refused and the unchecked fields" begin
+@testset "the refused fields" begin
     for T in (Float64, Float32)
         fx = fixture(T, 16, 97; r = 2)
         grid = grid_fixture(T)
         other = T === Float64 ? Float32 : Float64
         w_other = SplineLowRankFields1D1V(SplineFactorSpace(spline_bases(other, 16, 97)...))
-        # a workspace of another element type, and a workspace of the other space, have no
-        # method of the step itself: the MethodError names `lowrank_step!`, not a function that
-        # a step calls
+        w2 = SplineLowRankFields1D1V(SplineFactorSpace(spline_bases(T, 16, 97; xmax = 2π)...))
+        # a workspace of another element type, of the other space kind, or of another spline
+        # space of the same size is refused with an ArgumentError before any write
         for method in (METHODS..., AugmentedBUG(1e-8; rmin = 1, rmax = 4)),
-            (Y, w) in ((fx.Y, w_other), (fx.Y, grid.w), (grid.Y, fx.w))
+            (Y0, w, pattern) in (
+                (fx.Y, w_other,
+                Regex("^ArgumentError: BUG takes a field of the element type $T of the state; got $other\$")),
+                (fx.Y, grid.w,
+                r"^ArgumentError: BUG takes a field of the state's factor space; got a LowRankFields1D1V on a state of a SplineFactorSpace$"),
+                (grid.Y, fx.w,
+                r"^ArgumentError: BUG takes a field of the state's factor space; got a SplineLowRankFields1D1V on a state of a GridFactorSpace$"),
+                (fx.Y, w2,
+                r"^ArgumentError: BUG takes a SplineLowRankFields1D1V built on the state's spline space; the field's x basis")
+            )
 
+            Y = copy_state(Y0)
+            before = (copy(Y.X), copy(Y.S), copy(Y.V), Y.nfixed)
             err = try
-                lowrank_step!(copy_state(Y), method, w, zero(T), T(1e-4))
+                lowrank_step!(Y, method, w, zero(T), T(1e-4))
+                nothing
             catch e
                 e
             end
-            @test err isa MethodError
-            @test err.f === lowrank_step!
+            @test err isa ArgumentError
+            @test occursin(pattern, sprint(showerror, err))
+            @test isequal(Y.X, before[1]) && isequal(Y.S, before[2]) &&
+                  isequal(Y.V, before[3]) && Y.nfixed == before[4]
         end
-
-        # the workspace of the space on [0, 2π) of the same size is taken without a check
-        w2 = SplineLowRankFields1D1V(SplineFactorSpace(spline_bases(T, 16, 97; xmax = 2π)...))
-        Y = copy_state(fx.Y)
-        @test lowrank_step!(Y, BUG(), w2, zero(T), T(1e-4)) === Y
-        @test size(Y.X) == (16, 2) && size(Y.S) == (2, 2) && size(Y.V) == (100, 2)
-        @test all(isfinite, Y.X) && all(isfinite, Y.S) && all(isfinite, Y.V)
     end
 end
 

@@ -277,9 +277,9 @@ is again the control.
 
 The solve error of a substep enters the energy weighted by the gradient, whose kinetic part
 reaches ``v_\mathrm{max}^2 / 2``, so the drift grows with the tolerance and with the velocity
-domain, and not with ``1/\tau``. A step refuses the workspace of the other kind of factor space,
-a grid workspace on a spline state and a spline workspace on a grid state; it does not check that
-the workspace belongs to `Y.space`:
+domain, and not with ``1/\tau``. A step checks that a built-in workspace matches `Y.space` in
+kind, element type, and grid or spline space before any substep or write, and refuses a mismatch
+with an `ArgumentError`:
 
 ```@example lowrank
 using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, (..)

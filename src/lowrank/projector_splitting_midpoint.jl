@@ -369,19 +369,14 @@ function _midpoint_lstep(space, X, S, V, w, τ, tol, sub)
 end
 
 # τ and the solve tolerance in the element type T of Y, after the checks that run before any
-# solve: a field of type LowRankFields1D1V or SplineLowRankFields1D1V, the workspace of the kind
-# of the state's factor space, τ finite and nonzero, tol in [eps(T), 1), finite factors, and the
-# periodic closure of the grid workspace. No check compares the space of the workspace with
-# Y.space.
+# solve: a field of type LowRankFields1D1V or SplineLowRankFields1D1V, the workspace matching
+# Y.space (kind, element type, and grid or spline space), τ finite and nonzero, tol in
+# [eps(T), 1), finite factors, and the periodic closure of the grid workspace.
 function _check_midpoint(Y, sub, w, τ)
     w isa Union{LowRankFields1D1V, SplineLowRankFields1D1V} || throw(ArgumentError(
         "ImplicitMidpointSubsteps takes a field of type LowRankFields1D1V or " *
         "SplineLowRankFields1D1V; got a field of type $(typeof(w))"))
-    (w isa LowRankFields1D1V ? Y.space isa GridFactorSpace :
-     Y.space isa SplineFactorSpace) ||
-        throw(ArgumentError(
-            "ImplicitMidpointSubsteps takes a field of the state's factor space; got a " *
-            "$(nameof(typeof(w))) on a state of a $(nameof(typeof(Y.space)))"))
+    _check_field_workspace(Y.space, w, "ImplicitMidpointSubsteps")
     T = eltype(Y)
     τT = _finite_step(τ, T)
     iszero(τT) && throw(ArgumentError(
@@ -425,9 +420,9 @@ The field is autonomous, so `t` is not read. `τ` is converted to the element ty
 and may be negative. `field` is a [`LowRankFields1D1V`](@ref) on a state of a
 [`GridFactorSpace`](@ref) and a [`SplineLowRankFields1D1V`](@ref) on a state of a
 [`SplineFactorSpace`](@ref), whose substeps keep the energy and the L² norm of the spline model.
-The step does not check that `field` belongs to `Y.space`: a workspace of another space of the
-same kind and size is taken. Before any solve, the step throws an `ArgumentError` for a `field`
-of another type, which the message names, for a workspace of the other kind of factor space, the
+Before checking `τ` and before any solve, the step throws an `ArgumentError` for a `field`
+of another type, which the message names, and for a workspace that does not match `Y.space` in
+workspace kind, element type, or grid or spline space; then the
 `ArgumentError` of the generic [`lowrank_step!`](@ref) for a `τ` that is not
 finite in `T`, and an `ArgumentError` for a `τ` that is zero in `T`, for a non-finite entry of
 `X`, `S` or `V`, which the message names, for a `tol` outside `[eps(T), 1)`, and for a `field`

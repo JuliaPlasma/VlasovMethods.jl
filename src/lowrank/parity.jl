@@ -393,17 +393,18 @@ struct LowRankParitySplitting{TT <: Real}
 end
 
 @doc raw"""
-    lowrank_step!(Y::LowRankParityDistribution{T, <:GridFactorSpace},
-                  method::LowRankParitySplitting, field::LowRankFields1D1V{T}, t, τ)
-    lowrank_step!(Y::LowRankParityDistribution{T, <:SplineFactorSpace},
-                  method::LowRankParitySplitting, field::SplineLowRankFields1D1V{T}, t, τ)
+    lowrank_step!(Y::LowRankParityDistribution,
+                  method::LowRankParitySplitting,
+                  field::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, t, τ)
 
 Advance `Y` by one step of length `τ` of the low-rank parity splitting, in place, and return
 `Y`. On a state of a [`GridFactorSpace`](@ref), `field` is the [`LowRankFields1D1V`](@ref) of
 the grid of `Y` with the [`PeriodicVelocityClosure`](@ref); on a state of a
 [`SplineFactorSpace`](@ref), the spline state below, it is the
-[`SplineLowRankFields1D1V`](@ref) of the space of `Y`. Another pair of a state and a field has no
-method. With ``P(f, h)`` the bracket term of the grid model,
+[`SplineLowRankFields1D1V`](@ref) of the space of `Y`. A mismatched built-in workspace (wrong
+kind, element type, or grid or spline space) throws an `ArgumentError` before checking `τ` or
+`iszero(τ)` and before any write; another field type has no method. With ``P(f, h)`` the
+bracket term of the grid model,
 ``F_\phi(a) = P(a, \phi \otimes 1 + 1 \otimes v^2/2)``, ``\phi(g) = G h_v \sum_j g_{\cdot j}``,
 ``F(g) = F_{\phi(g)}(g)`` and ``F_0 = 1 \otimes f_0``, the step is
 
@@ -493,12 +494,16 @@ is the matrix that the truncation reads, and a core whose norm is not finite tak
 path: one with a `NaN` or `Inf` entry, and one whose entries are finite and whose norm
 overflows.
 """
-function lowrank_step!(Y::LowRankParityDistribution{T, <:GridFactorSpace},
-        method::LowRankParitySplitting, field::LowRankFields1D1V{T}, t, τ) where {T}
+function lowrank_step!(Y::LowRankParityDistribution{T},
+        method::LowRankParitySplitting,
+        field::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, t, τ) where {T}
+    _check_field_workspace(Y.plus.space, field, "LowRankParitySplitting")
     τ = _finite_step(τ, T)
-    field.closure isa PeriodicVelocityClosure || throw(ArgumentError(
-        "LowRankParitySplitting runs on the periodic velocity closure; got a field with " *
-        "$(typeof(field.closure))"))
+    if field isa LowRankFields1D1V
+        field.closure isa PeriodicVelocityClosure || throw(ArgumentError(
+            "LowRankParitySplitting runs on the periodic velocity closure; got a field with " *
+            "$(typeof(field.closure))"))
+    end
     return _parity_step!(Y, method, field, τ)
 end
 
