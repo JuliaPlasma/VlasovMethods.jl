@@ -549,6 +549,20 @@ end
         @test m_fp0.distribution.coefficients == A_start
     end
 
+    # :fixedpoint refusal of a non-finite Stage 2 iterate: the state scaled by 16 sqrt(floatmax)
+    # is finite, and its midpoint field overflows
+    amp = 16 * sqrt(floatmax(T))
+    m_big = spline_parity_model(T; f = (x, v) -> amp * state_FA(T)(x, v))
+    A_big = copy(m_big.distribution.coefficients)
+    @test all(isfinite, A_big)
+    meth_big = ParitySplitting(m_big, (zero(T), T(0.025)), T(0.025); stage2_solver = :fixedpoint)
+    e = mktempdir(dir -> thrown(() -> run!(meth_big, joinpath(dir, "big.h5"))))
+    @test e isa ErrorException
+    @test occursin(
+        r"^the f⁺ midpoint solve of spline ParitySplitting reached a non-finite iterate$",
+        e.msg)
+    @test m_big.distribution.coefficients == A_big
+
     # tolerance reaches the :gmres solve
     m_tight = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
     m_loose = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())

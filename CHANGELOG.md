@@ -23,9 +23,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
   `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper
   `_parity_midpoint`. Any non-finite iterate (`!all(isfinite, ynext)`) is returned immediately
-  without throwing so low-rank truncation reports a false step status and full-order callers
-  observe the non-finite state (closing K163). When all iterates are finite and the difference
-  norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), `_parity_midpoint` now throws an
+  without throwing, so low-rank truncation reports a false step status (closing K163). The
+  full-order spline step has no status, so it throws an `ErrorException` on a non-finite iterate,
+  and `run!` leaves the coefficients unchanged, as before. When all iterates are finite and the
+  difference norm `r = norm(ynext .- y)` overflows (`!isfinite(r)`), `_parity_midpoint` throws an
   `ErrorException` instead of returning a diverged finite iterate (closing K166); when
   `norm(y .- y₀)`, `norm(y₀)`, or `F0 .+ fp` overflows on finite iterates, the increment and
   round-off floor are scaled by a power of two without dividing `r` or `abs_floor` by the scale

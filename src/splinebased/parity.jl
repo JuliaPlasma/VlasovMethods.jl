@@ -72,9 +72,9 @@ projection. The splitting is of second order and time-reversible.
 
   - `:fixedpoint` (the default): iterated midpoint fixed-point iteration with at most
     `max_iterations` updates to ``\|y_{k+1} - y_k\|_2 \le \mathrm{tol}\, \|y_k - f^+\|_2 +
-    4\,\mathrm{eps}(T)\, \|F_0 + f^+\|_2`` (`tol = 4096 * eps(T)` by default), returning a
-    non-finite iterate without throwing and throwing an `ErrorException` on finite
-    non-convergence or difference overflow;
+    4\,\mathrm{eps}(T)\, \|F_0 + f^+\|_2`` (`tol = 4096 * eps(T)` by default), throwing an
+    `ErrorException` on a non-finite iterate, on finite non-convergence and on difference
+    overflow;
   - `:gmres`: GeometricSolvers' `Newton` with matrix-free `GMRES` (`maxiter = 100`,
     `FixedForcing(1e-3)`) and the exact affine `JVPFunction`
     ``w \mapsto w - \tfrac{\tau}{2} F_{\phi(w)}(f^-)`` to the absolute residual test
@@ -251,11 +251,16 @@ function _spline_parity_fplus_step(
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     R(y) = _spline_parity_field(model,
         _hamiltonian_values(dist, _spline_potential(model, F0 .+ y), true, shift), fm)
-    return _parity_midpoint(R, fp, τ;
+    y = _parity_midpoint(R, fp, τ;
         tol = m.tol, max_iterations = m.max_iterations,
         abs_floor = _parity_roundoff_floor(T, F0, fp),
         subject = "the f⁺ midpoint solve of spline ParitySplitting",
         origin_label = "f⁺")
+    # The full-order step has no status to report, so a non-finite iterate throws, and `run!`
+    # leaves the coefficients unchanged.
+    all(isfinite, y) || error(
+        "the f⁺ midpoint solve of spline ParitySplitting reached a non-finite iterate")
+    return y
 end
 
 # Stage 2 implicit midpoint step of f⁺ with f⁻ frozen, by Newton–GMRES.
