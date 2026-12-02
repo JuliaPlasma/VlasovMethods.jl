@@ -459,8 +459,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `julia --project=scripts scripts/pd_lb_fig7_8.jl` stops in the step 1768 to `t = 1.4144`, where
   the projection is `−1.58e-7` at `v = −6.42`; it writes `pd_lb_fig7_8.hdf5` with
   `stopped_at = 1.4144`, writes no figure and exits non-zero. The stop of figures 7 and 8 occurs
-  at the converged implicit-midpoint state (K8); the stop of figures 3 to 5 at the seed 1 occurs
-  at an iterate of a Newton solve that does not converge (the `stop_state` case below).
+  at the end state of a Newton solve that returns at the residual `1.14e-10` (K8); the stop of
+  figures 3 to 5 at the seed 1 occurs at an iterate of a Newton solve that does not converge (the
+  `stop_state` case below).
   `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
   and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
@@ -512,18 +513,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   copy of `CLB_rhs_GI!`, and solves the stopping step again with a copy that does not check
   `f_s > 0` (on the stored state before the step, where `f_s > 0`, the two agree to `0` of the
   largest velocity, and both runs reach that state with a difference of `0`). In
-  `pd_lb_fig7_8.jl` the Newton solve of step 1768 converges, from the residual `1.20e-1` to
-  `1.14e-10` after 18 Jacobians, and the throw is the evaluation of the vector field at the end
-  state `q_1768` after the update, which the run does not store: there `f_s = −1.5847e-7` at one
-  particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0` (minimum `1.9447e-7`); the
-  solve without the check gives the same end state. In `pd_lb_fig3_6.jl --seed 1` with 1000
-  particles, the throw at step 2 is the first residual evaluation after the third Jacobian, at an
-  iterate with the residual `2.13e2` (first midpoint: `2.11e1`); the update does not run. Without
-  the check the solve does not converge: the residual stays between `1.83e1` and `6.91e2` over
-  seven Jacobians, until a trial iterate takes one particle out of `[−10, 10]` and the projection
-  throws its `DomainError`; at its last midpoint inside the domain `f_s > 0` (minimum `2.42e-4`).
-  Figures 1 and 2 have no step solve. Whether another nonlinear solver converges in step 2 of
-  `pd_lb_fig3_6.jl --seed 1` is not measured.
+  `pd_lb_fig7_8.jl` the Newton solve of step 1768 takes the residual from `1.20e-1` to `1.41e-10`
+  by its fifth Jacobian; over the next 13 Jacobians it stays between `1.14e-10` and `1.41e-10`,
+  and the solve returns at `1.14e-10` after 18 Jacobians. The throw is the evaluation of the
+  vector field at the end state `q_1768` after the update, which the run does not store: there
+  `f_s = −1.5847e-7` at one particle, `v = −6.4191`, and at the midpoint of the step `f_s > 0`
+  (minimum `1.9447e-7`); the solve without the check gives the same end state. In
+  `pd_lb_fig3_6.jl --seed 1` with 1000 particles, the throw at step 2 is the first residual
+  evaluation after the third Jacobian, at an iterate with the residual `2.13e2` (first midpoint:
+  `2.11e1`); the update does not run. Without the check the solve does not converge: the residual
+  stays between `1.83e1` and `6.91e2` over seven Jacobians, until a trial iterate takes one
+  particle out of `[−10, 10]` and the projection throws its `DomainError`; at its last midpoint
+  inside the domain `f_s > 0` (minimum `2.42e-4`).
+  Figures 1 and 2 have no step solve. Not measured: the exit status of the solve of step 1768,
+  which the record does not keep; whether another nonlinear solver converges in step 2 of
+  `pd_lb_fig3_6.jl --seed 1`; and the state of the other stops of `pd_lb_fig3_6.jl` on the
+  uniform knots (the seeds 4, 7, 8, 9, 12, 14 with 1000 particles and 4, 9, 11, 19 with 200).
 - **kind:** defect
 - **found:** 2026-11-07
 
