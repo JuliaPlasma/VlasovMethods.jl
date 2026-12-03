@@ -923,7 +923,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:473`
+- **location:** `src/lowrank/parity.jl:604`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -940,7 +940,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:278`
+- **location:** `src/lowrank/parity.jl:322`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -1085,24 +1085,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   takes the column of 2^-80 to 2^-207, below the least subnormal Float32 2^-149.
 - **kind:** defect
 - **found:** PR #166, its review
-
-### K185 · The two fixed-point iterations after which the midpoint of `LowRankParitySplitting` stops on the grid are exact only for this model and splitting, and not with a magnetic or a nonlinear field, collisions, or another splitting.
-
-- **location:** `src/lowrank/parity.jl:230`
-- **evidence:** `_midpoint` returns its second iterate `y₂` exactly where the derivative `J` of
-  the map of the substep has `J² = 0`: a field linear in the density alone (electrostatic
-  Vlasov–Poisson), `f⁻` frozen in the `f⁺` substep, and a vanishing boundary term `[f⁻]` at `±V`
-  of the density rate. A magnetic or a nonlinear field, collisions or another splitting break the
-  first two in general, and the clamped spline basis breaks the third: one step of `τ = 1e-2`
-  from the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 29 cubic cells of
-  [0, 4π) × [−3, 3] at rank (6, 6) misses the dense transcription of the algorithm in
-  `test/helpers/dense_spline_parity.jl`, whose midpoints iterate to `4 eps ‖y₀‖`, by `1.1e-8` of
-  the increment of the step in Float64 when each midpoint stops at `y₂`, and by `2.9e-13` with
-  the iteration of `_midpoint` to its tolerance. Where `J² ≠ 0` the iteration takes more steps,
-  and refuses with its `ErrorException` after 10 where the map does not contract enough, as at
-  `τ = 30` on that space; a Newton solve of the substep is not implemented.
-- **kind:** defect
-- **found:** 2026-11-30; the clause "The midpoint of the f⁺ substeps iterates to a tolerance"
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 

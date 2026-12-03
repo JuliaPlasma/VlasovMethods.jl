@@ -627,6 +627,16 @@ VM._kfield!(K̇, K, V, f::ScaledRates) = VM._kfield!(K̇, K, V, f.w)
 VM._kfield!(K̇, K, V, f::ScaledRates, ϕ) = f.k .* VM._kfield!(K̇, K, V, f.w, ϕ)
 VM._lfield!(L̇, X, L, f::ScaledRates, ϕ) = f.l .* VM._lfield!(L̇, X, L, f.w, ϕ)
 VM._sfield!(Ṡ, X, S, V, f::ScaledRates, ϕ) = VM._sfield!(Ṡ, X, S, V, f.w, ϕ)
+function VM._kfield_potential!(K̇, K, V, f::ScaledRates, ϕ)
+    f.k .* VM._kfield_potential!(K̇, K, V, f.w, ϕ)
+end
+function VM._lfield_potential!(L̇, X, L, f::ScaledRates, ϕ)
+    f.l .* VM._lfield_potential!(L̇, X, L, f.w, ϕ)
+end
+function VM._sfield_potential!(Ṡ, X, S, V, f::ScaledRates, ϕ)
+    VM._sfield_potential!(Ṡ, X, S, V, f.w, ϕ)
+end
+VM._potential!(ϕ, K, V, f::ScaledRates) = VM._potential!(ϕ, K, V, f.w)
 VM._parity_potential(f::ScaledRates, f0, K, V) = VM._parity_potential(f.w, f0, K, V)
 function VM._closed_space(space::SplineFactorSpace, X̂, f::ScaledRates)
     VM._closed_space(space, X̂, f.w)
@@ -691,6 +701,360 @@ end
             allocs = step_allocations(Y[2], method, P[2].w)
             @test !isempty(allocs)
             @test maximum(a -> a.size ÷ sizeof(T), allocs; init = 0) < P[2].nx * P[2].nv ÷ 2
+        end
+    end
+end
+
+# O(1) odd boundary pedestal on [-3, 3] where f⁻(±V) ≠ 0 and Stage-2 fixed-point fails to contract
+function ped_odd(P)
+    T = P.T
+    return xproject(P, x -> one(T) + T(0.2) * cos(x / 2)) *
+           vproject(P, maxwellian)' .+
+           xproject(P, x -> T(2.0) * (one(T) + T(0.5) * sin(x / 2))) *
+           vproject(P, v -> v / T(3))'
+end
+
+@testset "spline potential-only fields and exact affine JVP on K, L, S" begin
+    for T in PRECISIONS
+        P = fixture_A3(T)
+        nx, nv = P.nx, P.nv
+        w_un = P.w
+        w_sh = SplineLowRankFields1D1V(P.space; energy_gauge = ShiftedKineticEnergy())
+        Y = LowRankParityDistribution(distribution(P, ped_odd(P)), (4, 3))
+        f0 = Y.f0
+        X₀, S₀, V₀ = Y.plus.X, Y.plus.S, Y.plus.V
+        X⁻, S⁻, V⁻ = Y.minus.X, Y.minus.S, Y.minus.V
+        r₀, r⁻ = size(S₀, 1), size(S⁻, 1)
+        tail(r) = (r⁻ + 1):(r⁻ + r)
+        τ = T(0.3)
+        rng = Xoshiro(23)
+
+        # size mismatch, aliasing, and r = 0 guards
+        ϕ0 = zeros(T, nx)
+        @test_throws r"^DimensionMismatch: _kfield! on a spline space of " VM._kfield_potential!(
+            zeros(T, nx + 1, r₀), X₀, V₀, w_un, ϕ0)
+        @test_throws r"^DimensionMismatch: _lfield! on a spline space of " VM._lfield_potential!(
+            zeros(T, nv + 1, r₀), X₀, V₀, w_un, ϕ0)
+        @test_throws r"^DimensionMismatch: _sfield! on a spline space of " VM._sfield_potential!(
+            zeros(T, r₀ + 1, r₀), X₀, S₀, V₀, w_un, ϕ0)
+        @test_throws r"^ArgumentError: _kfield_potential!: the output K̇ shares memory with the input K$" VM._kfield_potential!(
+            X₀, X₀, V₀, w_un, ϕ0)
+        @test_throws r"^ArgumentError: _lfield_potential!: the output L̇ shares memory with the input L$" VM._lfield_potential!(
+            V₀, X₀, V₀, w_un, ϕ0)
+        @test_throws r"^ArgumentError: _sfield_potential!: the output Ṡ shares memory with the input S$" VM._sfield_potential!(
+            S₀, X₀, S₀, V₀, w_un, ϕ0)
+        @test size(VM._kfield_potential!(
+            zeros(T, nx, 0), zeros(T, nx, 0), zeros(T, nv, 0), w_un, ϕ0)) == (nx, 0)
+        @test size(VM._lfield_potential!(
+            zeros(T, nv, 0), zeros(T, nx, 0), zeros(T, nv, 0), w_un, ϕ0)) == (nv, 0)
+        @test size(VM._sfield_potential!(
+            zeros(T, 0, 0), zeros(T, nx, 0), zeros(T, 0, 0), zeros(T, nv, 0), w_un, ϕ0)) ==
+              (0, 0)
+
+        for w in (w_un, w_sh)
+            # K-substep JVP
+            Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
+            K̇ = similar(Kc)
+            yK0 = X₀ * S₀
+            kstep(K) = VM._kfield!(
+                K̇, Kc, Vc, w, VM._parity_potential(w, f0, K, V₀))[:, tail(r₀)]
+            FK(y) = y .- yK0 .- τ .* kstep((yK0 .+ y) ./ 2)
+            yK = yK0 .+ T(0.2) .* T.(randn(rng, size(yK0)))
+            wK = T.(randn(rng, size(yK0)))
+            ϕK = VM._potential!(Vector{T}(undef, nx), wK, V₀, w)
+            JwK = wK .- (τ / 2) .* VM._kfield_potential!(K̇, Kc, Vc, w, ϕK)[:, tail(r₀)]
+            dFK = FK(yK .+ wK) .- FK(yK)
+            @test eltype(JwK) === T
+            @test norm(JwK .- wK) > T(1e-4) * norm(wK)
+            @test norm(JwK .- dFK) ≤ 32 * eps(T) * (norm(FK(yK .+ wK)) + norm(FK(yK)))
+            JwK_full = wK .- (τ / 2) .* VM._kfield!(K̇, Kc, Vc, w, ϕK)[:, tail(r₀)]
+            @test norm(JwK_full .- dFK) > T(1e-2) * (norm(FK(yK .+ wK)) + norm(FK(yK)))
+
+            # L-substep JVP
+            Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
+            L̇ = similar(Lc)
+            yL0 = V₀ * S₀'
+            lstep(L) = VM._lfield!(
+                L̇, Xc, Lc, w, VM._parity_potential(w, f0, X₀, L))[:, tail(r₀)]
+            FL(y) = y .- yL0 .- τ .* lstep((yL0 .+ y) ./ 2)
+            yL = yL0 .+ T(0.2) .* T.(randn(rng, size(yL0)))
+            wL = T.(randn(rng, size(yL0)))
+            ϕL = VM._potential!(Vector{T}(undef, nx), X₀, wL, w)
+            JwL = wL .- (τ / 2) .* VM._lfield_potential!(L̇, Xc, Lc, w, ϕL)[:, tail(r₀)]
+            dFL = FL(yL .+ wL) .- FL(yL)
+            @test eltype(JwL) === T
+            @test norm(JwL .- wL) > T(1e-4) * norm(wL)
+            @test norm(JwL .- dFL) ≤ 32 * eps(T) * (norm(FL(yL .+ wL)) + norm(FL(yL)))
+            JwL_full = wL .- (τ / 2) .* VM._lfield!(L̇, Xc, Lc, w, ϕL)[:, tail(r₀)]
+            @test norm(JwL_full .- dFL) > T(1e-2) * (norm(FL(yL .+ wL)) + norm(FL(yL)))
+
+            # S-substep JVP with rectangular Xa (na) and V̂ (nb), na ≠ nb
+            X̂ = _basis_x(P.space, hcat(yK, X₀))
+            V̂ = VM._parity_basis(P.space, V₀[:, 1:2], hcat(V₀[:, 3:end], yL), +1)
+            Xa = VM._closed_space(P.space, X̂, w)
+            na, nb = size(Xa, 2), size(V̂, 2)
+            @test na != nb
+            n = max(na, nb)
+            Xs, Vs = hcat(X⁻, VM._pad(Xa, n)), hcat(V⁻, VM._pad(V̂, n))
+            Ss = zeros(T, r⁻ + n, r⁻ + n)
+            Ss[1:r⁻, 1:r⁻] .= S⁻
+            Ṡ = similar(Ss)
+            yS0 = VM.inner_x(P.space, Xa, X₀) * S₀ * VM.inner_v(P.space, V₀, V̂)
+            sstep(S) = VM._sfield!(
+                Ṡ, Xs, Ss, Vs, w, VM._parity_potential(w, f0, Xa * S, V̂))[
+                tail(na), tail(nb)]
+            FS(y) = y .- yS0 .- τ .* sstep((yS0 .+ y) ./ 2)
+            yS = yS0 .+ T(0.2) .* T.(randn(rng, na, nb))
+            wS = T.(randn(rng, na, nb))
+            ϕS = VM._potential!(Vector{T}(undef, nx), Xa * wS, V̂, w)
+            JwS = wS .-
+                  (τ / 2) .* VM._sfield_potential!(Ṡ, Xs, Ss, Vs, w, ϕS)[
+                tail(na), tail(nb)]
+            dFS = FS(yS .+ wS) .- FS(yS)
+            @test eltype(JwS) === T
+            @test norm(JwS .- wS) > T(1e-4) * norm(wS)
+            @test norm(JwS .- dFS) ≤ 32 * eps(T) * (norm(FS(yS .+ wS)) + norm(FS(yS)))
+            JwS_full = wS .-
+                       (τ / 2) .* VM._sfield!(Ṡ, Xs, Ss, Vs, w, ϕS)[tail(na), tail(nb)]
+            @test norm(JwS_full .- dFS) > T(1e-2) * (norm(FS(yS .+ wS)) + norm(FS(yS)))
+        end
+    end
+end
+
+@testset "spline :gmres vs :fixedpoint, y₀ == 0, and step-time solver_tol validation" begin
+    for T in PRECISIONS
+        bound = T == Float64 ? 1e-10 : 1e-3
+        for (P, τ) in ((fixture_A(T), T(1e-3)), (fixture_A3(T), T(1e-2)))
+            Y₀ = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
+            Y_fp = lowrank_step!(
+                copy_state(Y₀), LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint),
+                P.w, 0, τ)
+            Y_gm = lowrank_step!(
+                copy_state(Y₀), LowRankParitySplitting((6, 6); stage2_solver = :gmres),
+                P.w, 0, τ)
+            inc = norm(coefficients(Y_gm) .- coefficients(Y₀))
+            @test inc > 1000 * eps(T) * norm(coefficients(Y₀))
+            @test norm(coefficients(Y_gm) .- coefficients(Y_fp)) / inc ≤ bound
+            @test eltypes_are(Y_gm, T)
+            @test parity_bits(Y_gm) && Y_gm.plus.nfixed == 2 && Y_gm.minus.nfixed == 1
+        end
+
+        # y₀ == 0: homogeneous (f⁺ = f⁻ = 0) and odd-only (f⁺ = 0, f⁻ ≠ 0)
+        P = fixture_A(T)
+        m_gm = LowRankParitySplitting((6, 6); stage2_solver = :gmres)
+        H = ones(T, P.nx) * vproject(P, maxwellian)'
+        Yh = LowRankParityDistribution(distribution(P, H), (6, 6))
+        for _ in 1:10
+            lowrank_step!(Yh, m_gm, P.w, 0, 1e-3)
+        end
+        @test status(Yh) && eltypes_are(Yh, T)
+        @test maximum(abs, coefficients(Yh) - H) ≤ 64 * eps(T) * maximum(abs, H)
+
+        F_odd = xproject(P, x -> one(T) + T(0.2) * cos(x / 2)) *
+                vproject(P, v -> maxwellian(v) * v)'
+        F_odd .= (F_odd .- F_odd[:, end:-1:1]) ./ 2
+        bg0 = zeros(T, P.nv)
+        Yo_fp = LowRankParityDistribution(distribution(P, F_odd), (6, 6); background = bg0)
+        Yo_gm = copy_state(Yo_fp)
+        Yo_fp.plus.S .= zero(T)
+        Yo_gm.plus.S .= zero(T)
+        lowrank_step!(Yo_fp, LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint),
+            P.w, 0, 1e-2)
+        lowrank_step!(Yo_gm, m_gm, P.w, 0, 1e-2)
+        @test status(Yo_gm) && eltypes_are(Yo_gm, T)
+        @test norm(Yo_gm.plus.S) > 1000 * eps(T) * norm(Yo_gm.minus.S)
+        @test rel(coefficients(Yo_gm), coefficients(Yo_fp)) ≤ bound
+    end
+
+    # step-time solver_tol overflow in Float32 (including τ = 0) leaves Y unchanged
+    P32 = fixture_A(Float32)
+    Y32 = LowRankParityDistribution(distribution(P32, landau(P32)), (6, 6))
+    before = snapshot(Y32)
+    for solver in (:fixedpoint, :gmres), τ in (1e-3, 0)
+
+        m_ov = LowRankParitySplitting((6, 6); stage2_solver = solver, solver_tol = 1e39)
+        e = thrown(() -> lowrank_step!(Y32, m_ov, P32.w, 0, τ))
+        @test e isa ArgumentError && occursin("solver_tol", e.msg)
+        @test snapshot(Y32) == before
+    end
+end
+
+@testset "stiff spline step on [-3, 3] with odd boundary pedestal: :fixedpoint throws, :gmres converges" begin
+    for T in PRECISIONS, gauge in (UnshiftedKineticEnergy(), ShiftedKineticEnergy())
+
+        P = fixture_A3(T)
+        model = VlasovPoisson(distribution(P, zeros(T, P.nx, P.nv)), Potential(P.xb);
+            energy_gauge = gauge)
+        w = SplineLowRankFields1D1V(P.space; energy_gauge = gauge)
+        Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
+        A₀ = copy(coefficients(Y₀))
+        H₀ = VM._spline_energy(model, A₀)
+
+        # :fixedpoint fails to contract at both τ = 0.2 and τ = 3.0 and leaves Y unchanged;
+        # :gmres converges cleanly and conserves H / H̃ to the Stage-2 solver tolerance
+        for τ in (0.2, 3.0)
+            Y_fp = copy_state(Y₀)
+            before_fp = snapshot(Y_fp)
+            e_fp = thrown(() -> lowrank_step!(
+                Y_fp, LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint), w, 0, τ))
+            @test e_fp isa ErrorException
+            @test snapshot(Y_fp) == before_fp
+
+            Y_gm = copy_state(Y₀)
+            @test lowrank_step!(
+                Y_gm, LowRankParitySplitting((6, 6); stage2_solver = :gmres), w, 0, τ) ===
+                  Y_gm
+            @test status(Y_gm) && eltypes_are(Y_gm, T)
+            @test ranks(Y_gm) == (6, 6)
+            @test Y_gm.plus.nfixed == 2 && Y_gm.minus.nfixed == 1 && parity_bits(Y_gm)
+            A₁ = coefficients(Y_gm)
+            @test rel(A₁, A₀) > T(1e-2)
+            H₁ = VM._spline_energy(model, A₁)
+            # Energy residual scales with Stage-2 solver tolerance 64 eps(T) times the growth of
+            # the state norm (O(1) at τ = 0.2, ~10³ at τ = 3.0 where the explicit f⁻ step grows)
+            ebound = 64 * eps(T) * max(one(T), norm(A₁) / norm(A₀))
+            @test abs(H₁ - H₀) / abs(H₀) ≤ ebound
+        end
+
+        # per-substep K, L, S isolation: each substep individually fails :fixedpoint and succeeds under :gmres
+        for (k, l, name) in ((1, 1, "K"), (0, 1, "L"), (0, 0, "S"))
+            sf = ScaledRates(w, T(k), T(l))
+            Y_sfp = copy_state(Y₀)
+            before_s = snapshot(Y_sfp)
+            e_s = thrown(() -> VM._parity_step!(
+                Y_sfp, LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint), sf, T(3.0)))
+            @test e_s isa ErrorException &&
+                  startswith(e_s.msg, "the $name-substep midpoint ")
+            @test snapshot(Y_sfp) == before_s
+
+            Y_sgm = copy_state(Y₀)
+            @test VM._parity_step!(
+                Y_sgm, LowRankParitySplitting((6, 6); stage2_solver = :gmres), sf, T(3.0)) ===
+                  Y_sgm
+            @test status(Y_sgm) && eltypes_are(Y_sgm, T)
+        end
+    end
+end
+
+@testset "spline :gmres K/L/S refusal, strict stopping options, rollback, non-finite and overflow" begin
+    for T in PRECISIONS
+        P = fixture_A3(T)
+        Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
+
+        # K, L, S refusal at max_iterations = 0 and at solver_tol = 0, max_iterations = 5
+        for (k, l, name) in ((1, 1, "K"), (0, 1, "L"), (0, 0, "S"))
+            sf = ScaledRates(P.w, T(k), T(l))
+            for (stol, maxit) in ((nothing, 0), (zero(T), 5))
+                Y = copy_state(Y₀)
+                before = snapshot(Y)
+                m_fail = LowRankParitySplitting((6, 6);
+                    stage2_solver = :gmres, solver_tol = stol, max_iterations = maxit)
+                e = thrown(() -> VM._parity_step!(Y, m_fail, sf, T(0.2)))
+                @test e isa ErrorException
+                @test e isa ErrorException &&
+                      occursin(
+                    Regex("^the $name-substep Newton–GMRES solve of LowRankParitySplitting returned MAXITERS, with ‖F‖ = .* after $maxit iterations\$"),
+                    e.msg)
+                @test snapshot(Y) == before
+            end
+        end
+
+        # rate_test = false prevents early SUCCESS(contracted = true) when θ * ‖Δ‖ underflows to 0
+        # while ‖F‖ > 0 and f_abstol = f_reltol = x_reltol = 0
+        rt_scales = T === Float64 ? T[1e-100, 1e-200, 1e-305, 1e-305] :
+                    T[1.0f-15, 1.0f-30, 1.0f-42, 1.0f-42]
+        rt_k = Ref(0)
+        R_rt = z -> begin
+            rt_k[] += 1
+            idx = clamp(rt_k[] - 1, 1, 4)
+            out_z = 2 .* z
+            out_z[idx, 1] += rt_scales[idx]
+            return out_z
+        end
+        e_rt = thrown(() -> VM._midpoint_gmres(
+            R_rt, w -> zero(w), zeros(T, 4, 1), one(T), "K";
+            tol = zero(T), max_iterations = 5))
+        @test e_rt isa ErrorException &&
+              occursin(
+            r"^the K-substep Newton–GMRES solve of LowRankParitySplitting returned MAXITERS, with ‖F‖ = .* after 5 iterations$",
+            e_rt.msg)
+
+        # non-finite state under :gmres returns status = false without throwing
+        m_gm = LowRankParitySplitting((6, 6); stage2_solver = :gmres)
+        for spoil! in (Z -> (Z.plus.S[1, 1] = T(NaN)), Z -> (Z.plus.S[1, 1] = T(Inf)),
+            Z -> (Z.minus.S[1, 1] = T(NaN)), Z -> (Z.minus.S[1, 1] = T(Inf)),
+            Z -> (Z.plus.S .*= floatmax(T) / 2))
+            Y = copy_state(Y₀)
+            spoil!(Y)
+            @test thrown(() -> lowrank_step!(Y, m_gm, P.w, 0, 1e-3)) === nothing
+            @test !status(Y)
+            @test ranks(Y) == (6, 6)
+        end
+
+        # finite scale overflow throws ErrorException
+        y_ov = fill(T(0.6) * floatmax(T), 4, 2)
+        e_ov = thrown(() -> VM._midpoint_gmres(
+            z -> zeros(T, size(z)), z -> zeros(T, size(z)), y_ov, one(T), "S";
+            tol = 64 * eps(T), max_iterations = 10))
+        @test e_ov isa ErrorException && occursin("S-substep Newton–GMRES", e_ov.msg)
+    end
+end
+
+@testset "spline :gmres 400-step energy conservation (unshifted and shifted)" begin
+    for T in PRECISIONS
+        # unshifted on A and A3
+        ebound = 400 * 64 * eps(T)
+        method = LowRankParitySplitting((6, 6); stage2_solver = :gmres)
+        for P in (fixture_A(T), fixture_A3(T))
+            Y = LowRankParityDistribution(distribution(P, landau(P)), (6, 6))
+            H₀ = energy(P, Y)
+            drift, kept = zero(T), true
+            for _ in 1:400
+                lowrank_step!(Y, method, P.w, 0, 1e-3)
+                drift = max(drift, abs(energy(P, Y) - H₀) / abs(H₀))
+                kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 && parity_bits(Y)
+            end
+            @test kept
+            @test drift ≤ ebound
+            @test eltypes_are(Y, T)
+        end
+
+        # shifted gauge on [-7.5, 7.5] at τ = 0.025
+        xb = PeriodicBSplineBasis(UniformMesh(16, zero(T) .. T(4π)), 3)
+        vb = BSplineBasis(UniformMesh(29, T(-7.5) .. T(7.5)), 3, Free())
+        space = SplineFactorSpace(xb, vb)
+        f0(x, v) = (one(T) + T(0.2) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) *
+                   (one(T) + T(0.3) * v)
+        dist = TensorSplineDistribution(xb, vb, f0)
+        model = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+        w = SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy())
+        Y = LowRankParityDistribution(dist, (6, 6))
+        A0 = copy(coefficients(Y))
+        H0 = VM._spline_energy(model, A0)
+        drift, kept = zero(T), true
+        for _ in 1:400
+            lowrank_step!(Y, method, w, zero(T), T(0.025))
+            H = VM._spline_energy(model, coefficients(Y))
+            drift = max(drift, abs(H - H0) / abs(H0))
+            kept &= Y.plus.nfixed == 2 && Y.minus.nfixed == 1 && parity_bits(Y)
+        end
+        @test kept
+        @test drift ≤ ebound
+        @test eltypes_are(Y, T)
+        @test rel(coefficients(Y), A0) > T(1e-2)
+    end
+end
+
+@testset "spline :gmres 512 × 512 Profile.Allocs allocates no nx × nv / 2 object" begin
+    # skipped where a run forces --check-bounds=yes
+    if Base.JLOptions().check_bounds != 1
+        method = LowRankParitySplitting((4, 4); stage2_solver = :gmres)
+        for T in PRECISIONS
+            P = bare_problem(T, 512, 509)
+            Y = LowRankParityDistribution(distribution(P, landau(P)), (4, 4))
+            allocs = step_allocations(Y, method, P.w)
+            @test !isempty(allocs)
+            @test maximum(a -> a.size ÷ sizeof(T), allocs; init = 0) < P.nx * P.nv ÷ 2
         end
     end
 end
