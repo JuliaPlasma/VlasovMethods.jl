@@ -539,3 +539,85 @@ function _green!(ϕ, Y, u, w)
     ρ .*= w.arakawa.hv
     return mul!(ϕ, w.G, ρ)
 end
+
+# Potential-only K-, L- and S-fields for the periodic velocity closure: the `ϕ ⊗ 1` part of
+# `_kfield!`, `_lfield!` and `_sfield!` without the state-independent kinetic-energy term `1 ⊗ k`.
+# Used by the exact affine Jacobian–vector products of `LowRankParitySplitting` under `:gmres`.
+function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_kfield(K̇, K, V, w, ϕ)
+    _check_alias("_kfield_potential!", "K̇", K̇, (K = K, V = V, ϕ = ϕ))
+    _bounded(w) && throw(ArgumentError(
+        "_kfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
+    (; arakawa) = w
+    A = arakawa.A
+    nx, r = size(K)
+    ϕ̃ = similar(ϕ)
+    M0 = Matrix{T}(undef, r, r)
+
+    fill!(K̇, zero(T))
+    for ex in -1:1, ev in -1:1
+
+        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+        _shifted_gram!(M0, V, ev)
+        for b in axes(K̇, 2), a in axes(K, 2)
+
+            mab = M0[a, b]
+            for i in 1:nx
+                K̇[i, b] += K[_wrap(i + ex, nx), a] * ϕ̃[i] * mab
+            end
+        end
+    end
+    return rmul!(K̇, arakawa.factor * arakawa.hv)
+end
+
+function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_lfield(L̇, X, L, w, ϕ)
+    _check_alias("_lfield_potential!", "L̇", L̇, (X = X, L = L, ϕ = ϕ))
+    _bounded(w) && throw(ArgumentError(
+        "_lfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
+    (; arakawa) = w
+    A = arakawa.A
+    nv, r = size(L)
+    ϕ̃ = similar(ϕ)
+    Nϕ = Matrix{T}(undef, r, r)
+
+    fill!(L̇, zero(T))
+    for ex in -1:1, ev in -1:1
+
+        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+        _shifted_gram!(Nϕ, X, ex, ϕ̃)
+        for b in axes(L̇, 2), a in axes(L, 2)
+
+            nab = Nϕ[a, b]
+            for j in 1:nv
+                L̇[j, b] += L[_wrap(j + ev, nv), a] * nab
+            end
+        end
+    end
+    return rmul!(L̇, arakawa.factor * arakawa.hx)
+end
+
+function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_sfield(Ṡ, X, S, V, w, ϕ)
+    _check_alias("_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V, ϕ = ϕ))
+    _bounded(w) && throw(ArgumentError(
+        "_sfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
+    (; arakawa) = w
+    A = arakawa.A
+    ϕ̃ = similar(ϕ)
+    Nϕ, M0, B = similar(S), similar(S), similar(S)
+
+    fill!(Ṡ, zero(T))
+    for ex in -1:1, ev in -1:1
+
+        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+        _shifted_gram!(Nϕ, X, ex, ϕ̃)
+        _shifted_gram!(M0, V, ev)
+        mul!(B, S, M0)
+        mul!(Ṡ, Nϕ', B, true, true)
+    end
+    return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
+end

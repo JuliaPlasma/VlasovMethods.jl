@@ -222,6 +222,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Newton–GMRES Stage-2 solver for `LowRankParitySplitting` (K185).** `LowRankParitySplitting`
+  now accepts the keywords `stage2_solver::Symbol = :fixedpoint` (`:fixedpoint` or `:gmres`),
+  `solver_tol::Union{Nothing, Real} = nothing` (defaulting at step time to `4096 * eps(T)` for
+  `:fixedpoint` and `64 * eps(T)` for `:gmres` in the state's element type `T`), and
+  `max_iterations::Integer = 10`, keeping `:fixedpoint` as the default so existing grid and spline
+  callers keep their exact path unchanged. Under `stage2_solver = :gmres`, all three Stage-2
+  substeps (`K`, `L`, and `S`) solve the affine implicit-midpoint equation with
+  `GeometricSolvers.Newton` and matrix-free `GMRES` (`maxiter = 100`, `restart = 30`,
+  `FixedForcing(1e-3)`) using exact potential-only Jacobian–vector products (`_kfield_potential!`,
+  `_lfield_potential!`, and `_sfield_potential!`) on both `LowRankFields1D1V` (periodic closure)
+  and `SplineLowRankFields1D1V` (both `UnshiftedKineticEnergy` and `ShiftedKineticEnergy`), with
+  no `nx × nv` array allocation (`< nx * nv ÷ 2` elements per allocation at `512 × 512`, rank
+  `(4, 4)` under `Profile.Allocs`). Non-convergence on any substep throws an `ErrorException`
+  naming the substep, status code, residual norm, and iteration count while rolling back `Y.minus`
+  so `Y` stays unchanged; non-finite states or Euler predictors return without throwing so
+  truncation reports `status = false`, while finite residual-scale overflow throws an
+  `ErrorException`.
 - **A globalized Newton step of `Picard_iterate_over_particles!` backs off from a trial outside
   the velocity domain, and the default method runs its second member after such a trial.** The
   residual of the solve is `NaN` at a trial point where the model throws a `DomainError` (a

@@ -853,3 +853,306 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         @test allocations(collect, 1:4) > 0
     end
 end
+
+@testset "Stage-2 solver options: constructor and step-time validation" begin
+    m_def = LowRankParitySplitting((6, 4))
+    @test m_def.stage2_solver === :fixedpoint
+    @test m_def.solver_tol === nothing
+    @test m_def.max_iterations == 10
+
+    for (solver, stol, maxit) in (
+        (:fixedpoint, nothing, 10), (:gmres, nothing, 10),
+        (:fixedpoint, 0, 0), (:gmres, 1e-8, 25),
+        (:gmres, 1.0f-5, typemax(Int32)))
+        m = LowRankParitySplitting((6, 4);
+            stage2_solver = solver, solver_tol = stol, max_iterations = maxit)
+        @test m.stage2_solver === solver
+        @test m.solver_tol === stol
+        @test m.max_iterations == Int(maxit)
+    end
+
+    for bad_solver in (:newton, :picard, :invalid)
+        @test_throws r"^ArgumentError: stage2_solver of LowRankParitySplitting must be :fixedpoint or :gmres; got " LowRankParitySplitting(
+            (4, 4); stage2_solver = bad_solver)
+    end
+    for bad_tol in (-1e-3, -eps(), NaN, Inf, -Inf, Float32(-1e-5), Float32(NaN), Float32(Inf))
+        @test_throws r"^ArgumentError: LowRankParitySplitting takes solver_tol === nothing or finite solver_tol ≥ 0; got solver_tol = " LowRankParitySplitting(
+            (4, 4); solver_tol = bad_tol)
+    end
+    for bad_max in (-1, -10, Int64(typemax(Int32)) + 1)
+        @test_throws r"^ArgumentError: LowRankParitySplitting takes 0 ≤ max_iterations ≤ typemax\(Int32\); got max_iterations = " LowRankParitySplitting(
+            (4, 4); max_iterations = bad_max)
+    end
+
+    for T in (Float32, Float64)
+        @test VlasovMethods._stage2_tol(LowRankParitySplitting((4, 4)), T) === 4096 * eps(T)
+        @test VlasovMethods._stage2_tol(
+            LowRankParitySplitting((4, 4); stage2_solver = :gmres), T) === 64 * eps(T)
+        @test VlasovMethods._stage2_tol(
+            LowRankParitySplitting((4, 4); solver_tol = 1e-6), T) === T(1e-6)
+    end
+
+    # solver_tol finite in Float64 but overflowing in Float32: refused before iszero(τ) and write
+    (; Y, field) = fixture(Float32)
+    before = factors(Y)
+    for solver in (:fixedpoint, :gmres), τ in (0.05, 0)
+
+        m_ov = LowRankParitySplitting((6, 6); stage2_solver = solver, solver_tol = 1e39)
+        @test_throws r"^ArgumentError: the Stage-2 tolerance solver_tol of LowRankParitySplitting is not finite and non-negative in the element type Float32; got solver_tol = 1\.0e39$" lowrank_step!(
+            Y, m_ov, field, 0, τ)
+        @test factors(Y) == before
+    end
+
+    # :fixedpoint forwards max_iterations = 0 and refuses on non-stationary state without mutating Y
+    for T in (Float32, Float64)
+        (; Y, field) = fixture(T)
+        before = factors(Y)
+        m_fp0 = LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint, max_iterations = 0)
+        e = try
+            lowrank_step!(Y, m_fp0, field, 0, 0.05)
+            nothing
+        catch err
+            err
+        end
+        @test e isa ErrorException
+        @test e isa ErrorException &&
+              occursin(
+            r"^the K-substep midpoint of LowRankParitySplitting did not converge in 0 iterations:",
+            e.msg)
+        @test factors(Y) == before
+    end
+end
+
+@testset "grid potential-only fields and exact affine JVP on K, L, S, $T" for T in (
+    Float32, Float64)
+    (; Y, field, G) = fixture(T; nx = 24, nv = 32, rank = (4, 3))
+    nx, nv = size(Y)
+    f0 = Y.f0
+    X₀, S₀, V₀ = Y.plus.X, Y.plus.S, Y.plus.V
+    X⁻, S⁻, V⁻ = Y.minus.X, Y.minus.S, Y.minus.V
+    r₀, r⁻ = size(S₀, 1), size(S⁻, 1)
+    tail(r) = (r⁻ + 1):(r⁻ + r)
+    τ = T(0.3)
+    rng = Xoshiro(17)
+
+    # BoundedVelocityClosure, size mismatch, aliasing, and r = 0 guards
+    bounded = LowRankFields1D1V(Y.plus.space, G; closure = BoundedVelocityClosure())
+    ϕ0 = zeros(T, nx)
+    Ktmp = zeros(T, nx, r₀)
+    Ltmp = zeros(T, nv, r₀)
+    Stmp = zeros(T, r₀, r₀)
+    @test_throws r"^ArgumentError: _kfield_potential! requires PeriodicVelocityClosure" VlasovMethods._kfield_potential!(
+        Ktmp, X₀, V₀, bounded, ϕ0)
+    @test_throws r"^ArgumentError: _lfield_potential! requires PeriodicVelocityClosure" VlasovMethods._lfield_potential!(
+        Ltmp, X₀, V₀, bounded, ϕ0)
+    @test_throws r"^ArgumentError: _sfield_potential! requires PeriodicVelocityClosure" VlasovMethods._sfield_potential!(
+        Stmp, X₀, S₀, V₀, bounded, ϕ0)
+    @test_throws r"^DimensionMismatch: _kfield! on a " VlasovMethods._kfield_potential!(
+        zeros(T, nx + 1, r₀), X₀, V₀, field, ϕ0)
+    @test_throws r"^DimensionMismatch: _lfield! on a " VlasovMethods._lfield_potential!(
+        zeros(T, nv + 1, r₀), X₀, V₀, field, ϕ0)
+    @test_throws r"^DimensionMismatch: _sfield! on a " VlasovMethods._sfield_potential!(
+        zeros(T, r₀ + 1, r₀), X₀, S₀, V₀, field, ϕ0)
+    @test_throws r"^ArgumentError: _kfield_potential!: the output K̇ shares memory with the input K$" VlasovMethods._kfield_potential!(
+        X₀, X₀, V₀, field, ϕ0)
+    @test_throws r"^ArgumentError: _lfield_potential!: the output L̇ shares memory with the input L$" VlasovMethods._lfield_potential!(
+        V₀, X₀, V₀, field, ϕ0)
+    @test_throws r"^ArgumentError: _sfield_potential!: the output Ṡ shares memory with the input S$" VlasovMethods._sfield_potential!(
+        S₀, X₀, S₀, V₀, field, ϕ0)
+    @test size(VlasovMethods._kfield_potential!(
+        zeros(T, nx, 0), zeros(T, nx, 0), zeros(T, nv, 0), field, ϕ0)) == (nx, 0)
+    @test size(VlasovMethods._lfield_potential!(
+        zeros(T, nv, 0), zeros(T, nx, 0), zeros(T, nv, 0), field, ϕ0)) == (nv, 0)
+    @test size(VlasovMethods._sfield_potential!(
+        zeros(T, 0, 0), zeros(T, nx, 0), zeros(T, 0, 0), zeros(T, nv, 0), field, ϕ0)) ==
+          (0, 0)
+
+    # K-substep affine JVP
+    Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
+    K̇ = similar(Kc)
+    yK0 = X₀ * S₀
+    kstep(K) = VlasovMethods._kfield!(
+        K̇, Kc, Vc, field, VlasovMethods._parity_potential(field, f0, K, V₀))[:, tail(r₀)]
+    FK(y) = y .- yK0 .- τ .* kstep((yK0 .+ y) ./ 2)
+    yK = yK0 .+ T(0.2) .* T.(randn(rng, size(yK0)))
+    wK = T.(randn(rng, size(yK0)))
+    ϕK = VlasovMethods._potential!(Vector{T}(undef, nx), wK, V₀, field)
+    JwK = wK .-
+          (τ / 2) .* VlasovMethods._kfield_potential!(K̇, Kc, Vc, field, ϕK)[:, tail(r₀)]
+    dFK = FK(yK .+ wK) .- FK(yK)
+    @test eltype(JwK) === T
+    @test norm(JwK .- wK) > T(1e-4) * norm(wK)
+    @test norm(JwK .- dFK) ≤ 32 * eps(T) * (norm(FK(yK .+ wK)) + norm(FK(yK)))
+    # control: full _kfield! (with kinetic energy) fails the JVP identity
+    JwK_full = wK .- (τ / 2) .* VlasovMethods._kfield!(K̇, Kc, Vc, field, ϕK)[:, tail(r₀)]
+    @test norm(JwK_full .- dFK) > 32 * eps(T) * (norm(FK(yK .+ wK)) + norm(FK(yK)))
+
+    # L-substep affine JVP
+    Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
+    L̇ = similar(Lc)
+    yL0 = V₀ * S₀'
+    lstep(L) = VlasovMethods._lfield!(
+        L̇, Xc, Lc, field, VlasovMethods._parity_potential(field, f0, X₀, L))[:, tail(r₀)]
+    FL(y) = y .- yL0 .- τ .* lstep((yL0 .+ y) ./ 2)
+    yL = yL0 .+ T(0.2) .* T.(randn(rng, size(yL0)))
+    wL = T.(randn(rng, size(yL0)))
+    ϕL = VlasovMethods._potential!(Vector{T}(undef, nx), X₀, wL, field)
+    JwL = wL .-
+          (τ / 2) .* VlasovMethods._lfield_potential!(L̇, Xc, Lc, field, ϕL)[:, tail(r₀)]
+    dFL = FL(yL .+ wL) .- FL(yL)
+    @test eltype(JwL) === T
+    @test norm(JwL .- wL) > T(1e-4) * norm(wL)
+    @test norm(JwL .- dFL) ≤ 32 * eps(T) * (norm(FL(yL .+ wL)) + norm(FL(yL)))
+    JwL_full = wL .- (τ / 2) .* VlasovMethods._lfield!(L̇, Xc, Lc, field, ϕL)[:, tail(r₀)]
+    @test norm(JwL_full .- dFL) > 32 * eps(T) * (norm(FL(yL .+ wL)) + norm(FL(yL)))
+
+    # S-substep affine JVP with rectangular Xa (na) and V̂ (nb), na ≠ nb
+    X̂ = VlasovMethods._basis_x(Y.plus.space, hcat(yK, X₀))
+    V̂ = VlasovMethods._parity_basis(Y.plus.space, V₀[:, 1:2], hcat(V₀[:, 3:end], yL), +1)
+    Xa = VlasovMethods._closed_space(Y.plus.space, X̂, field)
+    na, nb = size(Xa, 2), size(V̂, 2)
+    @test na != nb
+    n = max(na, nb)
+    Xs = hcat(X⁻, VlasovMethods._pad(Xa, n))
+    Vs = hcat(V⁻, VlasovMethods._pad(V̂, n))
+    Ss = zeros(T, r⁻ + n, r⁻ + n)
+    Ss[1:r⁻, 1:r⁻] .= S⁻
+    Ṡ = similar(Ss)
+    yS0 = VlasovMethods.inner_x(Y.plus.space, Xa, X₀) * S₀ *
+          VlasovMethods.inner_v(Y.plus.space, V₀, V̂)
+    sstep(S) = VlasovMethods._sfield!(
+        Ṡ, Xs, Ss, Vs, field, VlasovMethods._parity_potential(field, f0, Xa * S, V̂))[
+        tail(na), tail(nb)]
+    FS(y) = y .- yS0 .- τ .* sstep((yS0 .+ y) ./ 2)
+    yS = yS0 .+ T(0.2) .* T.(randn(rng, na, nb))
+    wS = T.(randn(rng, na, nb))
+    ϕS = VlasovMethods._potential!(Vector{T}(undef, nx), Xa * wS, V̂, field)
+    JwS = wS .-
+          (τ / 2) .* VlasovMethods._sfield_potential!(Ṡ, Xs, Ss, Vs, field, ϕS)[
+        tail(na), tail(nb)]
+    dFS = FS(yS .+ wS) .- FS(yS)
+    @test eltype(JwS) === T
+    @test norm(JwS .- wS) > T(1e-4) * norm(wS)
+    @test norm(JwS .- dFS) ≤ 32 * eps(T) * (norm(FS(yS .+ wS)) + norm(FS(yS)))
+    JwS_full = wS .-
+               (τ / 2) .* VlasovMethods._sfield!(Ṡ, Xs, Ss, Vs, field, ϕS)[
+        tail(na), tail(nb)]
+    @test norm(JwS_full .- dFS) > 32 * eps(T) * (norm(FS(yS .+ wS)) + norm(FS(yS)))
+end
+
+@testset "grid :gmres vs :fixedpoint, y₀ == 0, 400-step energy, refusal, non-finite and overflow, $T" for T in (
+    Float32, Float64)
+    # agreement with :fixedpoint on fixed-rank and adaptive steps
+    bound = T == Float64 ? 1e-11 : 1e-4
+    for (rank, tol, minrank) in (
+        ((6, 6), (0, 0), (6, 6)),
+        ((8, 8), (1e-6, 1e-6), (2, 1)))
+        a = fixture(T; rank = (6, 6))
+        b = fixture(T; rank = (6, 6))
+        f₀ = values_of(a.Y)
+        m_fp = LowRankParitySplitting(rank; tol, minrank, stage2_solver = :fixedpoint)
+        m_gm = LowRankParitySplitting(rank; tol, minrank, stage2_solver = :gmres)
+        lowrank_step!(a.Y, m_fp, a.field, 0, 0.05)
+        @test lowrank_step!(b.Y, m_gm, b.field, 0, 0.05) === b.Y
+        @test rel(values_of(b.Y), values_of(a.Y)) ≤ bound
+        @test maximum(abs, values_of(b.Y) - f₀) > 1000 * eps(T) * maximum(abs, f₀)
+        @test ranks(b.Y) == ranks(a.Y)
+        @test (b.Y.plus.nfixed, b.Y.minus.nfixed) == (2, 1)
+        @test even_bits(b.Y.plus.V) && odd_bits(b.Y.minus.V)
+        @test eltype(b.Y.plus.S) == eltype(b.Y.minus.S) == T
+    end
+
+    # y₀ == 0: homogeneous (f⁺ = f⁻ = 0) and odd-only (f⁺ = 0, f⁻ ≠ 0)
+    h = fixture(T; f₀ = (x, v) -> maxwellian(v))
+    M = maximum(maxwellian.(collect(h.dist.v)))
+    m_gm = LowRankParitySplitting((6, 6); stage2_solver = :gmres)
+    for n in 1:10
+        lowrank_step!(h.Y, m_gm, h.field, 0.1 * (n - 1), 0.1)
+    end
+    @test status(h.Y) && eltype(h.Y.plus.S) == T
+    @test maximum(abs, values_of(h.Y) - h.dist.values) ≤ 64 * eps(T) * M
+
+    vgrid = collect(h.dist.v)
+    bg_M = maxwellian.(vgrid)
+    odd_fn = (x, v) -> maxwellian(v) * (one(T) + T(0.3) * sin(x / 2) * v)
+    odd_fp = fixture(T; background = bg_M, f₀ = odd_fn)
+    odd_gm = fixture(T; background = bg_M, f₀ = odd_fn)
+    @test norm(odd_gm.Y.plus.S) ≤ 64 * eps(T) * norm(odd_gm.Y.minus.S)
+    odd_fp.Y.plus.S .= zero(T)
+    odd_gm.Y.plus.S .= zero(T)
+    H_odd0 = energy(odd_gm.dist, odd_gm.G, values_of(odd_gm.Y))
+    lowrank_step!(odd_fp.Y, LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint),
+        odd_fp.field, 0, 0.05)
+    lowrank_step!(odd_gm.Y, m_gm, odd_gm.field, 0, 0.05)
+    @test status(odd_gm.Y) && eltype(odd_gm.Y.plus.S) == T
+    @test norm(odd_gm.Y.plus.S) > 1000 * eps(T) * norm(odd_gm.Y.minus.S)
+    @test rel(values_of(odd_gm.Y), values_of(odd_fp.Y)) ≤ bound
+    @test abs(energy(odd_gm.dist, odd_gm.G, values_of(odd_gm.Y)) - H_odd0) / abs(H_odd0) ≤
+          256 * eps(T)
+
+    # 400-step energy conservation with :gmres (odd nv and least ranks)
+    ebound = 400 * 64 * eps(T)
+    for (nv, rank) in ((33, (6, 6)), (32, (2, 1)))
+        (; dist, Y, field, G) = fixture(T; nv, β = 0, rank)
+        method = LowRankParitySplitting(rank; stage2_solver = :gmres)
+        H₀ = energy(dist, G, values_of(Y))
+        drift = zero(T)
+        for n in 1:400
+            lowrank_step!(Y, method, field, 0.05 * (n - 1), 0.05)
+            drift = max(drift, abs(energy(dist, G, values_of(Y)) - H₀) / abs(H₀))
+        end
+        @test eltype(Y.plus.S) == T
+        @test ranks(Y) == rank
+        @test (Y.plus.nfixed, Y.minus.nfixed) == (2, 1)
+        @test even_bits(Y.plus.V) && odd_bits(Y.minus.V)
+        @test drift ≤ ebound
+        @test maximum(abs, values_of(Y) - dist.values) > 1e-6 * maximum(abs, dist.values)
+    end
+
+    # refusal with max_iterations = 0 leaves Y unchanged (rollback of Y.minus)
+    (; Y, field) = fixture(T)
+    before = factors(Y)
+    m_fail = LowRankParitySplitting((6, 6); stage2_solver = :gmres, max_iterations = 0)
+    e = try
+        lowrank_step!(Y, m_fail, field, 0, 0.05)
+        nothing
+    catch err
+        err
+    end
+    @test e isa ErrorException
+    @test e isa ErrorException &&
+          occursin(
+        r"^the K-substep Newton–GMRES solve of LowRankParitySplitting returned MAXITERS, with ‖F‖ = .* after 0 iterations$",
+        e.msg)
+    @test factors(Y) == before
+
+    # non-finite state under :gmres returns without throwing and sets status = false
+    for bad in (T(NaN), T(Inf))
+        for spoil! in (Z -> (Z.plus.S[1, 1] = bad), Z -> (Z.minus.S[1, 1] = bad))
+            (; Y, field) = fixture(T)
+            spoil!(Y)
+            r = ranks(Y)
+            @test lowrank_step!(Y, m_gm, field, 0, 0.05) === Y
+            @test !status(Y)
+            @test ranks(Y) == r
+        end
+    end
+
+    # _midpoint_gmres non-finite predictor returns without throwing; finite-scale overflow throws
+    y₀ = T[1 -2; 3 -4]
+    for bad in (T(NaN), T(Inf), -T(Inf))
+        y_nf = VlasovMethods._midpoint_gmres(
+            z -> fill(bad, size(z)), z -> zero(z), y₀, T(0.5), "K";
+            tol = 64 * eps(T), max_iterations = 10)
+        @test y_nf isa Matrix{T} && !all(isfinite, y_nf)
+    end
+    y_ov = fill(T(0.6) * floatmax(T), 4, 2)
+    @test all(isfinite, y_ov) && !isfinite(norm(y_ov))
+    @test_throws r"^the K-substep Newton–GMRES solve of LowRankParitySplitting has non-finite residual scale" VlasovMethods._midpoint_gmres(
+        z -> zeros(T, size(z)), z -> zeros(T, size(z)), y_ov, one(T), "K";
+        tol = 64 * eps(T), max_iterations = 10)
+    # finite y₀ == 0 and finite τ * r₀ whose norm overflows
+    @test_throws r"^the L-substep Newton–GMRES solve of LowRankParitySplitting has non-finite residual scale" VlasovMethods._midpoint_gmres(
+        z -> fill(T(0.6) * floatmax(T), size(z)), z -> zeros(T, size(z)),
+        zeros(T, 4, 2), one(T), "L"; tol = 64 * eps(T), max_iterations = 10)
+end

@@ -350,3 +350,60 @@ end
 function _lowrank_potential(X, L, w::SplineLowRankFields1D1V{T}, t) where {T}
     _potential!(Vector{T}(undef, size(w.space)[1]), X, L, w)
 end
+
+# Potential-only spline integrals and K-, L- and S-fields: the three `ϕ ⊗ 1` averaged-form
+# products without the kinetic-energy term `1 ⊗ k₀`, exact under both `UnshiftedKineticEnergy`
+# and `ShiftedKineticEnergy`. Used by the exact affine JVPs of `LowRankParitySplitting` under
+# `:gmres`.
+function _x_integrals_potential(w, a0, a1, f0, f1, ϕ)
+    wx = w.wx
+    wϕ0, wϕ1 = wx .* (w.Φ0 * ϕ), wx .* (w.Φ1 * ϕ)
+    P1 = a0' * (wϕ1 .* f0)
+    Q1 = a0' * (wϕ0 .* f1)
+    R1 = a1' * (wϕ0 .* f0)
+    return (P1, Q1, R1)
+end
+
+function _v_integrals_potential(w, a0, a1, f0, f1)
+    wv = w.wv
+    q1 = a0' * (wv .* f1)
+    r1 = a1' * (wv .* f0)
+    return (q1, r1)
+end
+
+function _averaged_terms_potential((P1, Q1, R1), (q1, r1))
+    return ((P1, q1 .- r1), (Q1, r1), (R1, .-q1))
+end
+
+function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
+        w::SplineLowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_spline_kfield(K̇, K, V, w, ϕ)
+    _check_alias("_kfield_potential!", "K̇", K̇, (K = K, V = V, ϕ = ϕ))
+    V0, V1 = w.Ψ0 * V, w.Ψ1 * V
+    x = _x_integrals_potential(w, w.Φ0, w.Φ1, w.Φ0 * K, w.Φ1 * K, ϕ)
+    v = _v_integrals_potential(w, V0, V1, V0, V1)
+    _sum_products!(K̇, _averaged_terms_potential(x, v))
+    return _mass_solve!(w.space.Ux, K̇)
+end
+
+function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
+        w::SplineLowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_spline_lfield(L̇, X, L, w, ϕ)
+    _check_alias("_lfield_potential!", "L̇", L̇, (X = X, L = L, ϕ = ϕ))
+    X0, X1 = w.Φ0 * X, w.Φ1 * X
+    x = _x_integrals_potential(w, X0, X1, X0, X1, ϕ)
+    v = _v_integrals_potential(w, w.Ψ0, w.Ψ1, w.Ψ0 * L, w.Ψ1 * L)
+    _sum_products!(L̇, map(reverse, _averaged_terms_potential(x, v)))
+    return _mass_solve!(w.space.Uv, L̇)
+end
+
+function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
+        w::SplineLowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
+    _check_spline_sfield(Ṡ, X, S, V, w, ϕ)
+    _check_alias("_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V, ϕ = ϕ))
+    X0, X1 = w.Φ0 * X, w.Φ1 * X
+    V0, V1 = w.Ψ0 * V, w.Ψ1 * V
+    x = _x_integrals_potential(w, X0, X1, X0 * S, X1 * S, ϕ)
+    v = _v_integrals_potential(w, V0, V1, V0, V1)
+    return _sum_products!(Ṡ, _averaged_terms_potential(x, v))
+end

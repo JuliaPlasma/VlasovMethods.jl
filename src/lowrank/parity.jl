@@ -225,14 +225,58 @@ function _closed_space(space::GridFactorSpace, X̂, field::LowRankFields1D1V)
 end
 
 # Implicit midpoint substep `y = y₀ + τ R((y₀ + y)/2)` for `LowRankParitySplitting`, delegating
-# to `_parity_midpoint` with `tol = 4096 * eps(T)`, `max_iterations = 10`, and
-# `abs_floor = 4 * eps(T) * norm(y₀)` (scaled when `norm(y₀)` overflows on finite `y₀`).
-function _midpoint(R, y₀, τ, name)
+# to `_parity_midpoint` with `abs_floor = 4 * eps(T) * norm(y₀)` (scaled when `norm(y₀)`
+# overflows on finite `y₀`).
+function _midpoint(R, y₀, τ, name; tol = 4096 * eps(eltype(y₀)), max_iterations = 10)
     T = eltype(y₀)
     return _parity_midpoint(R, y₀, τ;
-        tol = 4096 * eps(T), max_iterations = 10,
+        tol, max_iterations,
         abs_floor = _parity_roundoff_floor(T, y₀),
         subject = "the $name-substep midpoint of LowRankParitySplitting")
+end
+
+# Implicit midpoint substep `y = y₀ + τ R((y₀ + y)/2)` solved by matrix-free Newton–GMRES with
+# the exact affine Jacobian–vector product `w ↦ w - (τ / 2) R_lin(w)`. Non-finite inputs or
+# Euler predictors return without throwing so truncation sets `status = false`; finite inputs
+# whose residual scale `max(norm(y₀), norm(τ * R(y₀)))` or `tol * scale` overflows throw an
+# `ErrorException`, as does any solve that does not return `GeometricSolvers.SUCCESS`.
+function _midpoint_gmres(R, R_lin, y₀, τ, name; tol, max_iterations)
+    all(isfinite, y₀) || return copy(y₀)
+    T = eltype(y₀)
+    τ_T = T(τ)
+    tol_T = T(tol)
+    r₀ = R(y₀)
+    pred = y₀ .+ τ_T .* r₀
+    all(isfinite, pred) || return pred
+    scale = max(norm(y₀), norm(τ_T .* r₀))
+    f_abstol = tol_T * scale
+    isfinite(scale) && isfinite(f_abstol) || error(
+        "the $name-substep Newton–GMRES solve of LowRankParitySplitting has non-finite residual " *
+        "scale (scale = $scale, f_abstol = $f_abstol)")
+    sz = size(y₀)
+    x₀ = vec(y₀)
+    function residual!(r, x, p)
+        ym = reshape(x, sz)
+        r .= x .- x₀ .- τ_T .* vec(R(y₀ ./ 2 .+ ym ./ 2))
+        return r
+    end
+    function jvp!(Jv, x, w, p)
+        W = reshape(w, sz)
+        Jv .= w .- (τ_T / 2) .* vec(R_lin(W))
+        return Jv
+    end
+    solver = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(1e-3)),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    options = GeometricSolvers.Options(T;
+        f_abstol, f_reltol = 0, x_reltol = 0, rate_test = false, max_iterations)
+    x, status = GeometricSolvers.solve(
+        GeometricSolvers.NonlinearProblem(residual!), copy(x₀), solver; options)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "the $name-substep Newton–GMRES solve of LowRankParitySplitting returned " *
+        "$(status.code), with ‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
+    return reshape(x, sz)
 end
 
 # the periodic shifts S_t V and (S_q k) ∘ (S_t V), q, t ∈ {-1, 0, 1}: the columns whose span holds
@@ -298,18 +342,37 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
     r₀, r⁻ = size(S₀, 1), size(S⁻, 1)
     tail(r) = (r⁻ + 1):(r⁻ + r)
+    stol = _stage2_tol(method, T)
+    max_iterations = method.max_iterations
+    gmres = method.stage2_solver === :gmres
+    ϕ_lin = gmres ? Vector{T}(undef, nx) : Vector{T}()
+
+    function solve_midpoint(R, R_lin, y₀, name)
+        if gmres
+            return _midpoint_gmres(R, R_lin, y₀, τ, name; tol = stol, max_iterations)
+        end
+        return _midpoint(R, y₀, τ, name; tol = stol, max_iterations)
+    end
 
     # the K-step from X₀ S₀: the last r₀ columns of the K-field on [X⁻S⁻ 0] and [V⁻ V₀]
     Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
     K̇ = similar(Kc)
     kstep(K) = _kfield!(K̇, Kc, Vc, field, _parity_potential(field, f0, K, V₀))[:, tail(r₀)]
-    K₁ = _midpoint(kstep, X₀ * S₀, τ, "K")
+    function kstep_lin(W)
+        _potential!(ϕ_lin, W, V₀, field)
+        return _kfield_potential!(K̇, Kc, Vc, field, ϕ_lin)[:, tail(r₀)]
+    end
+    K₁ = solve_midpoint(kstep, kstep_lin, X₀ * S₀, "K")
 
     # the L-step from V₀ S₀ᵀ: the last r₀ columns of the L-field on [X⁻ X₀] and [V⁻S⁻ᵀ 0]
     Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
     L̇ = similar(Lc)
     lstep(L) = _lfield!(L̇, Xc, Lc, field, _parity_potential(field, f0, X₀, L))[:, tail(r₀)]
-    L₁ = _midpoint(lstep, V₀ * S₀', τ, "L")
+    function lstep_lin(W)
+        _potential!(ϕ_lin, X₀, W, field)
+        return _lfield_potential!(L̇, Xc, Lc, field, ϕ_lin)[:, tail(r₀)]
+    end
+    L₁ = solve_midpoint(lstep, lstep_lin, V₀ * S₀', "L")
 
     X̂ = _basis_x(space, hcat(K₁, X₀))
     V̂ = _parity_basis(space, V₀[:, 1:2], hcat(V₀[:, 3:end], L₁), +1)
@@ -327,8 +390,12 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
         ϕ = _parity_potential(field, f0, Xa * S, V̂)
         return _sfield!(Ṡ, Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)]
     end
+    function sstep_lin(W)
+        _potential!(ϕ_lin, Xa * W, V̂, field)
+        return _sfield_potential!(Ṡ, Xs, Ss, Vs, field, ϕ_lin)[tail(na), tail(nb)]
+    end
     Ŝ₀ = inner_x(space, Xa, X₀) * S₀ * inner_v(space, V₀, V̂)
-    S₁ = _midpoint(sstep, Ŝ₀, τ, "S")
+    S₁ = solve_midpoint(sstep, sstep_lin, Ŝ₀, "S")
     t = _truncate_keeping_moments(space, Xa * S₁, V̂, 2;
         tol = T(method.tol[1]), minrank = method.minrank[1], rank = method.rank[1])
     if t === nothing
@@ -341,23 +408,46 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
 end
 
 @doc raw"""
-    LowRankParitySplitting(rank::Tuple{Integer, Integer}; tol = (0, 0), minrank = rank)
+    LowRankParitySplitting(rank::Tuple{Integer, Integer};
+                           tol = (0, 0), minrank = rank,
+                           stage2_solver::Symbol = :fixedpoint,
+                           solver_tol::Union{Nothing, Real} = nothing,
+                           max_iterations::Integer = 10)
 
 The low-rank parity splitting of 1D1V Vlasov–Poisson, a method for [`lowrank_step!`](@ref) on a
 [`LowRankParityDistribution`](@ref) ``f = 1 \otimes f_0 + f^+ + f^-``. `rank`, `minrank` and
 `tol` hold the largest ranks, the least ranks and the relative truncation tolerances of
 ``f^+`` (first) and ``f^-`` (second). With the default `minrank = rank` the ranks stay fixed.
 
+`stage2_solver` selects the implicit-midpoint solver for the three Stage-2 (`K`, `L` and `S`)
+substeps of ``f^+``:
+
+  - `:fixedpoint` (the default): iterated fixed-point midpoint iteration with at most
+    `max_iterations` updates and relative tolerance `solver_tol` (default `4096 * eps(T)` in the
+    state's element type `T`);
+  - `:gmres`: GeometricSolvers' `Newton` with matrix-free `GMRES` (`maxiter = 100`,
+    `restart = 30`, `FixedForcing(1e-3)`) and exact affine potential-only `JVPFunction`s, with at
+    most `max_iterations` Newton iterations and tolerance `solver_tol` (default `64 * eps(T)` in
+    `T`).
+
 Throws an `ArgumentError` unless `rank[1] ≥ 2`, `rank[2] ≥ 1`, `2 ≤ minrank[1] ≤ rank[1]`,
-`1 ≤ minrank[2] ≤ rank[2]`, and each `tol` is finite and `≥ 0`.
+`1 ≤ minrank[2] ≤ rank[2]`, each `tol` is finite and `≥ 0`, `stage2_solver` is `:fixedpoint` or
+`:gmres`, `solver_tol` is `nothing` or finite and `≥ 0`, and
+`0 ≤ max_iterations ≤ typemax(Int32)`.
 """
-struct LowRankParitySplitting{TT <: Real}
+struct LowRankParitySplitting{TT <: Real, ST <: Union{Nothing, Real}}
     rank::NTuple{2, Int}
     minrank::NTuple{2, Int}
     tol::NTuple{2, TT}
+    stage2_solver::Symbol
+    solver_tol::ST
+    max_iterations::Int
 
     function LowRankParitySplitting(rank::Tuple{Integer, Integer};
-            tol::Tuple{Real, Real} = (0, 0), minrank::Tuple{Integer, Integer} = rank)
+            tol::Tuple{Real, Real} = (0, 0), minrank::Tuple{Integer, Integer} = rank,
+            stage2_solver::Symbol = :fixedpoint,
+            solver_tol::Union{Nothing, Real} = nothing,
+            max_iterations::Integer = 10)
         rank[1] ≥ 2 && rank[2] ≥ 1 || throw(ArgumentError(
             "LowRankParitySplitting takes a rank ≥ 2 of f⁺ and ≥ 1 of f⁻; got rank = $rank"))
         2 ≤ minrank[1] ≤ rank[1] && 1 ≤ minrank[2] ≤ rank[2] || throw(ArgumentError(
@@ -365,9 +455,34 @@ struct LowRankParitySplitting{TT <: Real}
             "rank[2]; got minrank = $minrank for rank = $rank"))
         all(t -> isfinite(t) && t ≥ 0, tol) || throw(ArgumentError(
             "LowRankParitySplitting takes finite tolerances tol ≥ 0; got tol = $tol"))
+        stage2_solver === :fixedpoint || stage2_solver === :gmres ||
+            throw(ArgumentError(
+                "stage2_solver of LowRankParitySplitting must be :fixedpoint or :gmres; got " *
+                "$(repr(stage2_solver))"))
+        solver_tol === nothing || (isfinite(solver_tol) && solver_tol ≥ 0) ||
+            throw(ArgumentError(
+                "LowRankParitySplitting takes solver_tol === nothing or finite solver_tol ≥ 0; " *
+                "got solver_tol = $solver_tol"))
+        0 ≤ max_iterations ≤ typemax(Int32) || throw(ArgumentError(
+            "LowRankParitySplitting takes 0 ≤ max_iterations ≤ typemax(Int32); " *
+            "got max_iterations = $max_iterations"))
         tt = promote(tol...)
-        new{typeof(tt[1])}(Int.(rank), Int.(minrank), tt)
+        new{typeof(tt[1]), typeof(solver_tol)}(
+            Int.(rank), Int.(minrank), tt, stage2_solver, solver_tol, Int(max_iterations))
     end
+end
+
+# Resolve the Stage-2 midpoint solver tolerance in the state's element type `T`, refusing
+# non-finite or negative converted values (such as a Float64 tolerance overflowing Float32).
+function _stage2_tol(method::LowRankParitySplitting, ::Type{T}) where {T}
+    if method.solver_tol === nothing
+        return method.stage2_solver === :fixedpoint ? 4096 * eps(T) : 64 * eps(T)
+    end
+    stol = T(method.solver_tol)
+    isfinite(stol) && stol ≥ zero(T) || throw(ArgumentError(
+        "the Stage-2 tolerance solver_tol of LowRankParitySplitting is not finite and " *
+        "non-negative in the element type $T; got solver_tol = $(method.solver_tol)"))
+    return stol
 end
 
 @doc raw"""
@@ -415,20 +530,35 @@ factorisation of a [`TensorSplineDistribution`](@ref); the velocity range of ste
 against the test functions ``\psi_j`` and the factor ``V_g``, five families; and `G X̂` holds
 the potentials of the columns of `X̂` as densities.
 
-Each substep of 2 is an implicit midpoint step ``y = y_0 + \tau R((y_0 + y)/2)``, solved by
-the fixed-point iterates ``y_{k+1} = y_0 + \tau R((y_0 + y_k)/2)`` from
-``y_1 = y_0 + \tau R(y_0)``: from ``k = 2`` on, ``y_k`` is taken once its residual
-``r_k = \|y_{k+1} - y_k\|_F`` is at most
-``4096 \, \mathrm{eps}(T) \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``. Any iterate
-holding a non-finite entry is returned immediately without throwing so truncation reports it
-through the step status. On the grid the right-hand side depends on the state only through the
-density, whose rate does not depend on the potential, so two iterations solve the substep
-exactly and the step takes ``y_2``. On the clamped spline basis the density rate depends on the
-potential through the values of ``f^-`` at ``\pm V``, and the iteration takes more steps where
-they are not small. A substep whose finite iterates either fail to meet the tolerance by
-``k = 10`` or overflow ``r_k = \|y_{k+1} - y_k\|_F`` throws an `ErrorException` whose message
-names the substep, `K`, `L` or `S`, and ``r / \|y - y_0\|_F`` (`Inf` on difference overflow);
-the throw leaves `Y` as it was. The truncation is
+Each substep of 2 is an implicit midpoint step ``y = y_0 + \tau R((y_0 + y)/2)``, solved
+according to `method.stage2_solver` with tolerance `stol` (`method.solver_tol` in `T`, defaulting
+to `4096 * eps(T)` for `:fixedpoint` and `64 * eps(T)` for `:gmres`) and iteration limit
+`method.max_iterations`:
+
+  - `:fixedpoint` (the default): fixed-point iterates ``y_{k+1} = y_0 + \tau R((y_0 + y_k)/2)``
+    from ``y_1 = y_0 + \tau R(y_0)``: from ``k = 2`` on, ``y_k`` is taken once its residual
+    ``r_k = \|y_{k+1} - y_k\|_F`` is at most
+    ``\mathrm{stol} \, \|y_k - y_0\|_F + 4 \, \mathrm{eps}(T) \|y_0\|_F``. Any iterate holding a
+    non-finite entry is returned immediately without throwing so truncation reports it through the
+    step status. On the grid the right-hand side depends on the state only through the density,
+    whose rate does not depend on the potential, so two iterations solve the substep exactly and
+    the step takes ``y_2``. On the clamped spline basis the density rate depends on the potential
+    through the values of ``f^-`` at ``\pm V``, and the iteration takes more steps where they are
+    not small. A substep whose finite iterates either fail to meet the tolerance by
+    `max_iterations` or overflow ``r_k = \|y_{k+1} - y_k\|_F`` throws an `ErrorException` whose
+    message names the substep, `K`, `L` or `S`, and ``r / \|y - y_0\|_F`` (`Inf` on difference
+    overflow); the throw leaves `Y` as it was.
+  - `:gmres`: `GeometricSolvers.Newton` with matrix-free `GMRES` (`maxiter = 100`, `restart = 30`,
+    `FixedForcing(1e-3)`) and the exact affine potential-only `JVPFunction`
+    ``w \mapsto w - (\tau/2) R_\mathrm{lin}(w)``, stopping only on the absolute residual test
+    ``\|F\|_2 \le \mathrm{stol} \cdot \max(\|y_0\|_F, \|\tau R(y_0)\|_F)`` (`f_reltol = 0`,
+    `x_reltol = 0`, `rate_test = false`). A non-finite ``y_0`` or Euler predictor
+    ``y_0 + \tau R(y_0)`` returns without throwing so truncation reports it through the step
+    status; a finite state whose scale or tolerance product overflows, or any solve that does not
+    return `GeometricSolvers.SUCCESS`, throws an `ErrorException` naming the substep (`K`, `L` or
+    `S`), status code, residual norm and iteration count, and leaves `Y` as it was.
+
+The truncation is
 [`_truncate_keeping_moments`](@ref): it keeps the projection of
 ``f^+`` onto ``L^2_x \otimes \mathrm{span}\{1, v^2\}`` and of ``f^-`` onto
 ``L^2_x \otimes \mathrm{span}\{v\}``, so it keeps the density, the kinetic energy and the
@@ -468,8 +598,9 @@ reconstruct ``f``; the sizes of its temporaries depend on the augmented ranks, a
 `ArgumentError` of the generic [`lowrank_step!`](@ref) before any write; `τ = 0` returns `Y`
 unchanged, with no truncation, and `τ < 0` steps back. A grid `field` with another closure than
 the periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
-`min(nx, fld(nv, 2))` for ``f^-``, and a state whose rank of ``f^+`` or ``f^-`` is below
-`minrank[1]` or `minrank[2]` throw an `ArgumentError` before any write. A step of `τ ≠ 0`
+`min(nx, fld(nv, 2))` for ``f^-``, a state whose rank of ``f^+`` or ``f^-`` is below
+`minrank[1]` or `minrank[2]`, and a `solver_tol` that is not finite and non-negative in `T`
+throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
 truncates a state above `rank` down. A substep whose core is not finite does not throw: it
 skips its truncation and writes a core of `NaN` at the input rank of its part, with the input
 `X` and `V`, so `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is the status. The core
@@ -491,10 +622,11 @@ function lowrank_step!(Y::LowRankParityDistribution{T},
 end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
-# ranks before any write, then the three substeps. The first f⁻ substep assigns new factors to
-# Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus moved: the step keeps the old
-# factors and puts them back before it rethrows, and so leaves Y as it was.
-function _parity_step!(Y::LowRankParityDistribution, method::LowRankParitySplitting, field, τ)
+# ranks and Stage-2 tolerance before any write, then the three substeps. The first f⁻ substep
+# assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus moved:
+# the step keeps the old factors and puts them back before it rethrows, and so leaves Y as it was.
+function _parity_step!(
+        Y::LowRankParityDistribution{T}, method::LowRankParitySplitting, field, τ) where {T}
     nx, nv = size(Y)
     _check_parity_ranks(method.rank, nx, nv)
     r⁺, r⁻ = size(Y.plus.S, 1), size(Y.minus.S, 1)
@@ -502,6 +634,7 @@ function _parity_step!(Y::LowRankParityDistribution, method::LowRankParitySplitt
         "the rank $r⁺ of f⁺ is below minrank[1] = $(method.minrank[1]) of the method"))
     r⁻ ≥ method.minrank[2] || throw(ArgumentError(
         "the rank $r⁻ of f⁻ is below minrank[2] = $(method.minrank[2]) of the method"))
+    _stage2_tol(method, T)
     iszero(τ) && return Y
     minus = Y.minus
     before = (minus.X, minus.S, minus.V, minus.nfixed)
