@@ -419,7 +419,7 @@ hbar = coadjoint_hbar(4π, 6.0, 16)
 basis = CoadjointFourierBasis((0.0, 4π), 64; hbar)
 f0(x, v) = (1 + 0.1 * cos(0.5 * x)) * exp(-v^2 / 2) / sqrt(2π)
 d = CoadjointOrbitDistribution(basis, f0)
-inv = coadjoint_invariants(d)
+invs = coadjoint_invariants(d)
 W = wigner_distribution(d, basis.x, basis.v)
 H = husimi_distribution(d, basis.x, basis.v)
 ```
