@@ -1331,3 +1331,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-02; a limit of the `tails8` knots, which fix the number of tail cells at 8
   for every `M`
+
+### K186 · `wigner_distribution` and `husimi_distribution` return `NaN` for subnormal `hbar < inv(floatmax(T))`.
+
+- **location:** `src/coadjoint/readout.jl:35`
+- **evidence:** `_wigner_vel_matrix` (`src/coadjoint/readout.jl:35`) forms `inv_hbar = inv(hbar)`
+  and `_husimi_core!` (`:357-358`) forms `scale = inv(T(2) * T(π) * hbar)` and
+  `inv_hbar = inv(hbar)`. When `hbar < inv(floatmax(T))` (`≈ 2.94f-39` in `Float32`,
+  `≈ 5.56e-309` in `Float64`, e.g. `hbar = nextfloat(0.0f0)` on a valid `Float32` basis whose
+  `hv` and `coadjoint_invariants` stay finite), `inv_hbar` overflows to `Inf`, so
+  `-vj * (T(s) * hx) * inv_hbar` (`:40`) and `D_wrap[l] * inv_hbar` / `-v_e[j] * dl` (`:373-375`)
+  produce `0 * Inf = NaN` even at `v = 0` or zero displacement, and `scale` also overflows to
+  `Inf` whenever `2π * hbar < inv(floatmax(T))`. Nominal semiclassical `hbar` values are
+  unaffected.
+- **kind:** found late
+- **found:** 2026-12-04
