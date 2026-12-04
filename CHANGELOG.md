@@ -19,6 +19,32 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
+  1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on any finite
+  periodic domain `(a, b)`, storing spatial nodes, FFTW-ordered wavenumbers and momentum-lattice
+  velocities, periodic Poisson Green multipliers, and kinetic eigenvalues. `FFTW` (`1.3.1` compat,
+  already resolved via `PoissonSolvers`) joins `[deps]` as a direct dependency.
+- **`CoadjointSplineBasis`** wraps a uniform `PeriodicBSplineBasis` with precomputed
+  `SplineQuadrature`, sparse evaluation and Galerkin matrices (`B0`, `M`, `K`, `D`), and
+  circulant eigenvalues (`M_eig`, `K_eig`, `K_pinv_eig`, `T_eig`) for the 1D1V coadjoint-orbit
+  representation.
+- **`coadjoint_hbar`** computes the decoupled semiclassical parameter `ħ(r) = L * V_eff / (π * r)`
+  for a given spatial period `L`, effective velocity half-width `V_eff`, and target rank `r`.
+- **`CoadjointOrbitDistribution`** represents a positive rank-`r` 1D1V phase-space density
+  operator `ρ = U Λ U†` (`DistributionFunction{T, 1, 1}`) with both direct `(basis, U, Λ)`
+  construction and positive square-root factorisation `(basis, f0; rmax, rtol, rescale_mass)`
+  yielding Euclidean-orthonormal Fourier orbitals or `M`-orthonormal B-spline orbitals, mass
+  rescaling on truncation, and clean zero-distribution handling.
+- **`coadjoint_invariants`** evaluates the exact operator mass, momentum, kinetic energy,
+  electrostatic potential energy, total energy, and purity Casimir `Tr(ρ²) / (4π ħ)` on both
+  `CoadjointFourierBasis` and `CoadjointSplineBasis`.
+- **`wigner_distribution`** evaluates the discrete Wigner phase-space distribution on arbitrary
+  `(x_eval, v_eval)` grids using exact `2N` split-Nyquist zero-padded FFT upsampling (or
+  shifted trigonometric evaluation off-grid) on Fourier bases and exact periodic B-spline
+  evaluation on spline bases, and backs `evaluate(d, x, v)` / `d(x, v)`.
+- **`husimi_distribution`** evaluates the non-negative unwrapped periodic Gabor coherent-state
+  Husimi readout using shortest periodic displacements in both the periodised Gaussian envelope
+  and plane-wave phase, avoiding off-lattice boundary phase jumps on arbitrary velocity grids.
 - **`ParityMidpoint` full-order Schur-reduced coupled implicit-midpoint parity integrator (grid
   and spline).** `ParityMidpoint(model, tspan, tstep; background, tol, max_iterations)` advances
   1D1V `GridDistribution` and `TensorSplineDistribution` Vlasov–Poisson models by eliminating

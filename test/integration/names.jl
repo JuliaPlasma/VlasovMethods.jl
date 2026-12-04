@@ -128,6 +128,9 @@ const NEW_EXPORTS = Symbol[
     :BKWDistribution,
     :BUG,
     :BoundedVelocityClosure,
+    :CoadjointFourierBasis,
+    :CoadjointOrbitDistribution,
+    :CoadjointSplineBasis,
     :DoubleMaxwellian2D,
     :GalerkinMidpoint,
     :GridFactorSpace,
@@ -147,14 +150,18 @@ const NEW_EXPORTS = Symbol[
     :UnshiftedKineticEnergy,
     :build_grid_parity_factors,
     :build_spline_parity_factors,
+    :coadjoint_hbar,
+    :coadjoint_invariants,
     :dual_parity_modes,
+    :husimi_distribution,
     :klimontovich_bridge_loss,
     :klimontovich_deposition,
     :kruskal_oberman_free_energy,
     :lowrank_step!,
     :parity_merge,
     :parity_split,
-    :tie_continuum_frontends!
+    :tie_continuum_frontends!,
+    :wigner_distribution
 ]
 
 @testset "Exported names" begin
