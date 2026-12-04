@@ -15,10 +15,11 @@ module, as `VlasovMethods.compute_coefficients`.
 | [Landau collisions](landau.md) | both Landau methods and their time integrators |
 | [Reduction](reduction.md) | grid reduced tensors, reduced-order models, autoencoder frontends |
 | [Dynamical low rank](lowrank.md) | low-rank distributions, the grid factor space, the factored fields, the projector splitting |
+| [Coadjoint-orbit low rank](coadjoint.md) | coadjoint-orbit bases, distributions, invariants, phase-space readouts, split-step integrators |
 | [Plotting](plotting.md) | the plotting functions |
 
 ## Index
 
 ```@index
-Pages = ["distributions.md", "models.md", "landau.md", "reduction.md", "lowrank.md", "plotting.md"]
+Pages = ["distributions.md", "models.md", "landau.md", "reduction.md", "lowrank.md", "coadjoint.md", "plotting.md"]
 ```

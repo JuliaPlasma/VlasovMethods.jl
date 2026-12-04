@@ -63,6 +63,7 @@ struct _FourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     ρ_hat::Vector{Complex{T}}
     ϕ_hat::Vector{Complex{T}}
     ϕ_c::Vector{Complex{T}}
+    U_backup::Matrix{Complex{T}}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_1d::PF1
@@ -174,13 +175,15 @@ function _build_workspace_data(basis::CoadjointFourierBasis{T}, r::Int) where {T
     ρ_hat = zeros(Complex{T}, N)
     ϕ_hat = zeros(Complex{T}, N)
     ϕ_c = zeros(Complex{T}, N)
+    U_backup = Matrix{Complex{T}}(undef, N, r)
     U_plan = zeros(Complex{T}, N, r)
     plan_fft_U = plan_fft!(U_plan, 1)
     plan_ifft_U = plan_ifft!(U_plan, 1)
     plan_fft_1d = plan_fft(ρ_c)
     plan_ifft_1d = plan_ifft(ϕ_hat)
     return _FourierWorkspaceData(
-        ρ, ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c, plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
+        ρ, ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c, U_backup,
+        plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
 end
 
 function _build_workspace_data(basis::CoadjointSplineBasis{T}, r::Int) where {T}
@@ -348,6 +351,10 @@ function _fourier_density_potential!(data::_FourierWorkspaceData{T},
     return ϕ
 end
 
+@noinline function _throw_phase_overflow(kind::AbstractString, ::Type{T}) where {T}
+    throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
+end
+
 function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
         hbar::T, τ_kick::T) where {T}
     N, r = size(U)
@@ -357,6 +364,7 @@ function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
         ϕj = ϕ[j]
         iszero(ϕj) && continue
         θ = finite_scale ? -(scale * ϕj) : -((τ_kick * ϕj) / hbar)
+        isfinite(θ) || _throw_phase_overflow("Fourier potential kick", T)
         p = cis(θ)
         for a in 1:r
             U[j, a] *= p
@@ -381,6 +389,7 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         tm = T_kin[m]
         iszero(tm) && continue
         θ = -(τ_sub * (tm / hbar))
+        isfinite(θ) || _throw_phase_overflow("Fourier kinetic", T)
         p = cis(θ)
         for a in 1:r
             U[m, a] *= p
@@ -536,7 +545,10 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
             ϕ_prev[i] -= ϕ_bar[i]
         end
         res = norm(ϕ_prev)
-        scale = max(norm(ϕ_bar), eps(T))
+        mass = sum(data.b_load)
+        k1_inv = basis.L / (T(2) * T(π))
+        phi_floor = max(abs(mass) * (k1_inv * k1_inv), eps(T))
+        scale = max(norm(ϕ_bar), phi_floor)
         last_res = res
         if isfinite(res) && isfinite(scale) && res <= tol_T * scale
             copyto!(C, C_next)
@@ -559,7 +571,9 @@ function _spline_kinetic_exp!(C::Matrix{Complex{T}}, basis::CoadjointSplineBasis
     @inbounds for m in 1:N
         tm = T_eig[m]
         iszero(tm) && continue
-        p = cis(-(τ_sub * tm))
+        θ = -(τ_sub * tm)
+        isfinite(θ) || _throw_phase_overflow("spline kinetic", T)
+        p = cis(θ)
         for a in 1:r
             C[m, a] *= p
         end
@@ -594,13 +608,20 @@ function _coadjoint_step_impl!(
     Λ = d.Λ
     basis = d.basis
     data = workspace.data
-    if method.order == 2
-        _fourier_strang_substep!(U, Λ, basis, data, τ_T)
-    else
-        w1, w0 = _yoshida_weights(T)
-        _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        _fourier_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-        _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+    # Save pre-step orbitals once so any substep failure (Strang or Yoshida) rolls back cleanly.
+    copyto!(data.U_backup, U)
+    try
+        if method.order == 2
+            _fourier_strang_substep!(U, Λ, basis, data, τ_T)
+        else
+            w1, w0 = _yoshida_weights(T)
+            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _fourier_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+        end
+    catch
+        copyto!(U, data.U_backup)
+        rethrow()
     end
     return d
 end
@@ -647,9 +668,10 @@ value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts to
 non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite, throwing `ArgumentError`
 otherwise. A zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
 
-On [`CoadjointSplineBasis`](@ref), if the midpoint potential Picard iteration fails to converge
-within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact
-pre-step state and throws `ErrorException`.
+If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref) or
+[`CoadjointSplineBasis`](@ref)) or the midpoint potential Picard iteration on
+[`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on any Strang or
+Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorException`.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}

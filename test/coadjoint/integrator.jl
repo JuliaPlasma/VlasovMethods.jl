@@ -4,7 +4,7 @@ using Random
 using SparseArrays
 using Test
 using VlasovMethods
-using VlasovMethods: AbstractCoadjointBasis, VlasovMethod
+using VlasovMethods: VlasovMethod
 
 const COADJOINT_INTEGRATOR_EXPORTS = (
     :CoadjointSplitting,
@@ -426,7 +426,7 @@ end
     N = 16
     r = 8
     V_eff = T(4.0)
-    hbar = coadjoint_hbar(L, V_eff, r) # 2π * 4 / (8π) = 1.0 -> use r = 12 for hbar = 2/3
+    # Use r_hbar = 12 so hbar = 2π * 4 / (12π) = 2/3, giving 2 * hbar ≈ 1.333 < τ_big = 1.5
     hbar = coadjoint_hbar(L, V_eff, 12)
     # hx = 2π / 16 ≈ 0.393, hx / V_eff ≈ 0.098, 2 * hbar ≈ 1.333 -> τ = 1.5 exceeds both
     τ_big = T(1.5)
@@ -555,6 +555,172 @@ end
     @test isapprox(V_unit, nonzeros(sb.M); rtol = 32 * eps(T))
 end
 
+@testset "Spline Picard scale on uniform, small-amplitude, zero, and tiny-scale states, $T" for T in (Float64,
+    Float32)
+    L = T(4π)
+    N = 12
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    tol_struct = T(512) * eps(T) * sqrt(T(N))
+
+    # Exact uniform Maxwellian (alpha = 0) and small-amplitude perturbation (alpha = 1e-3)
+    N_uni = 32
+    r_uni = 6
+    hbar_uni = coadjoint_hbar(L, T(4.0), r_uni)
+    sb_uni = CoadjointSplineBasis((zero(T), L), N_uni, 3; hbar = hbar_uni)
+    tol_uni = T(512) * eps(T) * sqrt(T(N_uni))
+    for alpha in (zero(T), T(1e-3))
+        f_small = (x, v) -> (one(T) + alpha * cos(T(0.5) * T(x))) *
+                            exp(-T(0.5) * T(v)^2) / sqrt(T(2π))
+        ds_init = CoadjointOrbitDistribution(sb_uni, f_small; rmax = r_uni)
+        ws_s = CoadjointWorkspace(ds_init)
+        inv0 = coadjoint_invariants(ds_init)
+        for ord in (2, 4)
+            d = CoadjointOrbitDistribution(sb_uni, copy(ds_init.U), copy(ds_init.Λ))
+            coadjoint_step!(d, CoadjointSplitting(ord), ws_s, T(0.1))
+            @test eltype(d) === T
+            @test all(isfinite, d.U)
+            @test _orthonormality_error(d) <= tol_uni
+            inv1 = coadjoint_invariants(d)
+            @test abs(inv1.mass - inv0.mass) / inv0.mass <= tol_uni
+        end
+    end
+
+    # Zero-weight state (Λ == 0) converges cleanly on both bases and both orders
+    d_base_s = CoadjointOrbitDistribution(sb, _modulated_maxwellian(T, L); rmax = r)
+    d_base_f = CoadjointOrbitDistribution(fb, _modulated_maxwellian(T, L); rmax = r)
+    for (basis, d_base) in ((sb, d_base_s), (fb, d_base_f))
+        ws_z = CoadjointWorkspace(d_base)
+        for ord in (2, 4)
+            dz = CoadjointOrbitDistribution(basis, copy(d_base.U), zeros(T, size(d_base.U, 2)))
+            coadjoint_step!(dz, CoadjointSplitting(ord), ws_z, T(0.1))
+            @test eltype(dz) === T
+            @test all(isfinite, dz.U)
+            @test _orthonormality_error(dz) <= tol_struct
+        end
+    end
+
+    # Tiny-scale perturbation (Λ * 1e-8): scale must shrink linearly with Λ (not floor at 1)
+    d_mod = CoadjointOrbitDistribution(sb, _modulated_maxwellian(T, L; alpha = T(0.4)); rmax = r)
+    Λ_tiny = d_mod.Λ .* T(1e-8)
+    ws_tiny = CoadjointWorkspace(d_mod)
+    τ_tiny = T(1e9)
+    # With default max_iterations, tiny-scale step converges cleanly
+    d_tiny_ok = CoadjointOrbitDistribution(sb, copy(d_mod.U), copy(Λ_tiny))
+    coadjoint_step!(d_tiny_ok, CoadjointSplitting(2), ws_tiny, τ_tiny)
+    @test all(isfinite, d_tiny_ok.U)
+    @test _orthonormality_error(d_tiny_ok) <= tol_struct
+
+    # With tol = 1e-6 and max_iterations = 1, mass-scaled phi_floor ≈ 5e-7 rejects iteration 1
+    # (residual ≈ 2e-11 > 1e-6 * 5e-7), whereas a floor of one(T) would falsely accept it.
+    d_tiny_strict = CoadjointOrbitDistribution(sb, copy(d_mod.U), copy(Λ_tiny))
+    U_tiny_before = copy(d_tiny_strict.U)
+    @test_throws r"^coadjoint_step!: spline Picard iteration failed to converge" coadjoint_step!(
+        d_tiny_strict, CoadjointSplitting(2; tol = T(1e-6), max_iterations = 1), ws_tiny, τ_tiny)
+    @test d_tiny_strict.U == U_tiny_before
+end
+
+@testset "Phase overflow guards and Fourier rollback, $T" for T in (Float64, Float32)
+    L = T(4π)
+    N = 12
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    df0 = CoadjointOrbitDistribution(fb, f0; rmax = r)
+    ws_f = CoadjointWorkspace(df0)
+
+    # Extreme finite τ throws ErrorException (never DomainError) and leaves d.U bit-exact
+    for ord in (2, 4), τ in (floatmax(T) / T(2), floatmax(T))
+
+        d = CoadjointOrbitDistribution(fb, copy(df0.U), copy(df0.Λ))
+        U_before = copy(d.U)
+        @test_throws r"^coadjoint_step!: Fourier (potential kick|kinetic) phase overflowed" coadjoint_step!(
+            d, CoadjointSplitting(ord), ws_f, τ)
+        @test d.U == U_before
+    end
+
+    # Extreme Λ overflows Fourier potential kick phase specifically and rolls back d.U
+    for ord in (2, 4)
+        d_bigL = CoadjointOrbitDistribution(
+            fb, copy(df0.U), fill(floatmax(T) / T(2), size(df0.U, 2)))
+        U_before = copy(d_bigL.U)
+        @test_throws r"^coadjoint_step!: Fourier potential kick phase overflowed" coadjoint_step!(
+            d_bigL, CoadjointSplitting(ord), ws_f, T(0.1))
+        @test d_bigL.U == U_before
+    end
+
+    # Zero-weight state skips potential kick and hits Fourier kinetic phase overflow guard
+    d_zeroL = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
+    U_before_z = copy(d_zeroL.U)
+    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed" coadjoint_step!(
+        d_zeroL, CoadjointSplitting(2), ws_f, floatmax(T) / T(2))
+    @test d_zeroL.U == U_before_z
+
+    # Yoshida substep 1 mutates d.U, substep 2 (|w_0| > w_1) overflows kinetic phase -> full rollback
+    w1 = inv(T(2) - cbrt(T(2)))
+    τ_yosh_ovf = floatmax(T) / (T(1.5) * maximum(fb.T_kin) / fb.hbar)
+    d_sub1 = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
+    coadjoint_step!(d_sub1, CoadjointSplitting(2), ws_f, w1 * τ_yosh_ovf)
+    @test d_sub1.U != df0.U
+
+    d_yosh = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
+    U_before_y = copy(d_yosh.U)
+    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed" coadjoint_step!(
+        d_yosh, CoadjointSplitting(4), ws_f, τ_yosh_ovf)
+    @test d_yosh.U == U_before_y
+
+    # Spline kinetic exponential phase overflow (s_T = half_τ / hbar finite, τ_sub * T_eig overflows)
+    sb_kin = CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(10.0))
+    ds_kin0 = CoadjointOrbitDistribution(sb_kin, f0; rmax = r)
+    ds_kin = CoadjointOrbitDistribution(
+        sb_kin, copy(ds_kin0.U), zeros(T, size(ds_kin0.U, 2)))
+    ws_kin = CoadjointWorkspace(ds_kin)
+    U_before_sk = copy(ds_kin.U)
+    @test_throws r"^coadjoint_step!: spline kinetic phase overflowed" coadjoint_step!(
+        ds_kin, CoadjointSplitting(2), ws_kin, floatmax(T) / T(2))
+    @test ds_kin.U == U_before_sk
+end
+
+@testset "Non-cubic spline degrees (p = 1, 2), $T" for T in (Float64, Float32)
+    L = T(4π)
+    N = 16
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    tol_struct = T(512) * eps(T) * sqrt(T(N))
+    τ = T(0.12)
+
+    for p in (1, 2)
+        sb = CoadjointSplineBasis((zero(T), L), N, p; hbar)
+        d0 = CoadjointOrbitDistribution(sb, f0; rmax = r)
+        ws = CoadjointWorkspace(d0)
+        inv0 = coadjoint_invariants(d0)
+        for ord in (2, 4)
+            method = CoadjointSplitting(ord)
+            d = CoadjointOrbitDistribution(sb, copy(d0.U), copy(d0.Λ))
+            for _ in 1:4
+                coadjoint_step!(d, method, ws, τ)
+            end
+            @test eltype(d) === T
+            @test norm(d.U - d0.U) > T(1e-3)
+            @test _orthonormality_error(d) <= tol_struct
+            inv1 = coadjoint_invariants(d)
+            @test abs(inv1.mass - inv0.mass) / inv0.mass <= tol_struct
+            @test abs(inv1.purity_casimir - inv0.purity_casimir) /
+                  inv0.purity_casimir <= tol_struct
+
+            # Exact time-reversibility on non-cubic spline degree
+            for _ in 1:4
+                coadjoint_step!(d, method, ws, -τ)
+            end
+            @test norm(d.U - d0.U) / norm(d0.U) <= tol_struct
+        end
+    end
+end
+
 @testset "CoadjointIntegrator and HDF5 run!, $T" for T in (Float64, Float32)
     L = T(4π)
     N = 12
@@ -660,6 +826,37 @@ end
                 @test size(Ui) == (N, size(d_run.U, 2), nt)
                 @test complex.(Ur[:, :, 1], Ui[:, :, 1]) == U0
                 @test complex.(Ur[:, :, nt], Ui[:, :, nt]) == d_run.U
+            end
+        end
+
+        # Valid 5-argument CoadjointIntegrator(d, method, workspace, tspan, tstep) round-trip
+        for (tag, d_init, method) in (("fourier5", df, m2), ("spline5", ds, m4))
+            d_run5 = CoadjointOrbitDistribution(d_init.basis, copy(d_init.U), copy(d_init.Λ))
+            d_man5 = CoadjointOrbitDistribution(d_init.basis, copy(d_init.U), copy(d_init.Λ))
+            ws_explicit = CoadjointWorkspace(d_run5)
+            dt = T(0.1)
+            tspan = (zero(T), T(0.2))
+            times = tspan[1]:dt:tspan[2]
+            nt = length(times)
+            h5path5 = joinpath(dir, "$(tag)_$(T).h5")
+
+            int5 = CoadjointIntegrator(d_run5, method, ws_explicit, tspan, dt)
+            @test int5.workspace === ws_explicit
+            ret5 = run!(int5, h5path5)
+            @test ret5 === d_run5
+
+            ws_man5 = CoadjointWorkspace(d_man5)
+            for _ in 1:(nt - 1)
+                coadjoint_step!(d_man5, method, ws_man5, dt)
+            end
+            @test d_run5.U == d_man5.U
+            h5open(h5path5, "r") do h5
+                @test attrs(h5)["status"] == "ok"
+                @test attrs(h5)["hbar"] == d_run5.basis.hbar
+                @test read(h5, "t") == collect(times)
+                @test read(h5, "Lambda") == d_run5.Λ
+                @test complex.(read(h5, "U_real")[:, :, nt],
+                    read(h5, "U_imag")[:, :, nt]) == d_run5.U
             end
         end
 

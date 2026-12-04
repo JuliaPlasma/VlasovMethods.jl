@@ -32,7 +32,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `CoadjointWorkspace` or a convenience three-argument form), validating workspace compatibility,
   step and tolerance finiteness, and state finiteness before any write, conserving orbit rank,
   orthonormality, mass, spectral Casimirs, and exact time-reversibility, and rolling back `d.U`
-  on spline Picard non-convergence across both Strang and Yoshida substeps.
+  on phase overflow or spline Picard non-convergence across both Strang and Yoshida substeps.
 - **`CoadjointIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
