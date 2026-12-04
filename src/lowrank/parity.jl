@@ -8,13 +8,20 @@ f = 1 \otimes f_0 + f^+ + f^- , \qquad
 f^+ = X^+ S^+ (V^+)^\mathsf{T} , \qquad f^- = X^- S^- (V^-)^\mathsf{T} ,
 ```
 
-a `DistributionFunction{T, 1, 1}`, the state of [`LowRankParitySplitting`](@ref). Its fields:
+a `DistributionFunction{T, 1, 1}`, the state of [`LowRankParitySplitting`](@ref) and
+[`LowRankParityMidpoint`](@ref). Its fields:
 
   - `f0`, the even background, a `Vector{T}` over the `nv` velocity nodes;
   - `plus`, the [`LowRankDistribution`](@ref) of the even part ``f^+``: every column of `V` is
-    even, and its first two columns, `nfixed = 2`, span ``\{1, v^2\}``;
+    even; on construction and after a `truncation = :unweighted` step, `nfixed = 2` and the
+    first two columns of `V` span ``\{1, v^2\}``, whereas a `truncation = :weighted` step
+    stores `nfixed = 0` (the leading columns hold the orthonormalised Gaussian-weighted macro
+    modes rather than ``\{1, v^2\}``);
   - `minus`, the [`LowRankDistribution`](@ref) of the odd part ``f^-``: every column of `V` is
-    odd, and its first column, `nfixed = 1`, is ``\pm v / \|v\|``.
+    odd; on construction and after a `truncation = :unweighted` step, `nfixed = 1` and the
+    first column of `V` is ``\pm v / \|v\|``, whereas a `truncation = :weighted` step stores
+    `nfixed = 0` (the leading column holds the orthonormalised Gaussian-weighted macro mode
+    rather than ``v``).
 
 The parity of a column holds bit for bit: `V[j, :] == V[nv + 1 - j, :]` in `plus` and
 `V[j, :] == -V[nv + 1 - j, :]` in `minus`. `size(Y)` is `(nx, nv)` and `eltype(Y)` is `T`. On a
@@ -203,6 +210,81 @@ function _truncate_keeping_moments(space::GridFactorSpace, K::AbstractMatrix{T},
     return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁)
 end
 
+# Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted
+# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) with `w(v) = exp(-v² / (2 σ²))`.
+function _weighted_moment_bases(space::GridFactorSpace{T}, parity, σ::T) where {T}
+    v = collect(T, space.v)
+    w = exp.(-(v .^ 2) ./ (2 * σ^2))
+    if parity > 0
+        M = hcat(ones(T, length(v)), v .^ 2)
+        Ψ = hcat(w, (v .^ 2) .* w)
+    else
+        M = reshape(v, :, 1)
+        Ψ = reshape(v .* w, :, 1)
+    end
+    return M, Ψ
+end
+
+# Weighted macro-micro truncation of `f = K Vᵀ` (with `V` orthonormal in the velocity inner
+# product of `space` and of the given `parity`) to at most `rank` columns, preserving the
+# velocity moments `f M_v M` (`{1, v²}` for even, `{v}` for odd) identically via the oblique
+# projection `f_mac = (f M_v M) (Mᵀ M_v Ψ)⁻¹ Ψᵀ` onto the Gaussian-weighted macro basis `Ψ`.
+# The micro remainder `f_mic = f - f_mac` has vanishing `{1, v²}` or `{v}` moments identically,
+# so truncating `f_mic` by its unweighted L² SVD preserves those moments without leaving
+# uncancelled polynomial residuals at the velocity walls. Returns `(X, S, V′)` or `nothing`
+# when the norm is not finite.
+function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
+        V::AbstractMatrix{T}, parity; tol, minrank, rank, sigma::T) where {T}
+    ν = space isa GridFactorSpace ? sqrt(step(space.x)) * norm(K) : norm(space.Ux * K)
+    isfinite(ν) || return nothing
+    M, Ψ = _weighted_moment_bases(space, parity, sigma)
+    m = size(M, 2)
+
+    W_mac = _parity_basis(space, zeros(T, size(V, 1), 0), Ψ, parity)
+    W = _parity_basis(space, W_mac, V, parity)
+    K_W = K * inner_v(space, V, W)
+
+    WtM = inner_v(space, W, M)
+    G = inner_v(space, Ψ, M)
+    F_G = lu(G; check = false)
+    issuccess(F_G) || return nothing
+    C_Ψ = inner_v(space, W, Ψ)
+    K_mac_W = ((K_W * WtM) / F_G) * transpose(C_Ψ)
+    all(isfinite, K_mac_W) || return nothing
+    K_mic_W = K_W .- K_mac_W
+
+    F = space isa GridFactorSpace ? svd(sqrt(step(space.x)) .* K_mic_W) :
+        svd(space.Ux * K_mic_W)
+    n = length(F.S)
+    lo, hi = min(minrank - m, n), min(rank - m, n)
+    r_mic = tol ≥ 1 ? lo : clamp(_least_rank(F.S, tol * ν), lo, hi)
+    Q_mic = F.V[:, 1:r_mic]
+    K_trunc_W = K_mac_W .+ (K_mic_W * Q_mic) * transpose(Q_mic)
+
+    V_new = _parity_basis(space, W_mac, W * Q_mic, parity)
+    K_new = K_trunc_W * inner_v(space, W, V_new)
+    X, S = orthonormalize_x(space, K_new)
+    return X, S, _mirror!(V_new, parity)
+end
+
+# Dispatch truncation of a parity part according to `method.truncation` (`:unweighted` or
+# `:weighted`), returning `(X, S, V′, nfixed)` or `nothing` when the norm is not finite.
+function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
+        V::AbstractMatrix{T}, parity::Int, method; tol, minrank, rank) where {T}
+    m = parity > 0 ? 2 : 1
+    if method.truncation === :weighted
+        σ = _weight_sigma(method, T)
+        t = _truncate_weighted_moments(space, K, V, parity; tol, minrank, rank, sigma = σ)
+        t === nothing && return nothing
+        X, S, V′ = t
+        return X, S, V′, 0
+    end
+    t = _truncate_keeping_moments(space, K, V, m; tol, minrank, rank)
+    t === nothing && return nothing
+    X, S, V′ = t
+    return X, S, _mirror!(V′, parity), m
+end
+
 """
     _closed_space(space, X̂, G)
     _closed_space(space, X̂, field)
@@ -309,21 +391,26 @@ function _parity_fminus_substep!(Y::LowRankParityDistribution{T}, method, field,
     r⁺ = size(plus.S, 1)
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
     Vg = hcat(Y.f0, plus.V)
-    V = _parity_basis(space, V⁻[:, 1:1], hcat(V⁻[:, 2:end], _velocity_range(field, Vg)), -1)
+    V = if method.truncation === :weighted
+        _parity_basis(space, _parity_fixed_modes(space, -1),
+            hcat(V⁻, _velocity_range(field, Vg)), -1)
+    else
+        _parity_basis(space, V⁻[:, 1:1], hcat(V⁻[:, 2:end], _velocity_range(field, Vg)), -1)
+    end
     # the last columns of the K-field on [Kg 0] and [Vg V] are K_inc = F(g) M V
     Kg = hcat(ones(T, nx), plus.X * plus.S, zeros(T, nx, size(V, 2)))
     K̇ = _kfield!(similar(Kg), Kg, hcat(Vg, V), field)
     Kinc = K̇[:, (r⁺ + 2):end]
 
     K = X⁻ * (S⁻ * inner_v(space, V⁻, V)) .+ τ .* Kinc
-    t = _truncate_keeping_moments(space, K, V, 1;
+    t = _truncate_parity_part(space, K, V, -1, method;
         tol = T(method.tol[2]), minrank = method.minrank[2], rank = method.rank[2])
     if t === nothing
         minus.S = fill(T(NaN), size(S⁻))
         return Y
     end
-    X, S, V′ = t
-    minus.X, minus.S, minus.V, minus.nfixed = X, S, _mirror!(V′, -1), 1
+    X, S, V′, nfixed = t
+    minus.X, minus.S, minus.V, minus.nfixed = X, S, V′, nfixed
     return Y
 end
 
@@ -375,7 +462,11 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     L₁ = solve_midpoint(lstep, lstep_lin, V₀ * S₀', "L")
 
     X̂ = _basis_x(space, hcat(K₁, X₀))
-    V̂ = _parity_basis(space, V₀[:, 1:2], hcat(V₀[:, 3:end], L₁), +1)
+    V̂ = if method.truncation === :weighted
+        _parity_basis(space, _parity_fixed_modes(space, +1), hcat(V₀, L₁), +1)
+    else
+        _parity_basis(space, V₀[:, 1:2], hcat(V₀[:, 3:end], L₁), +1)
+    end
     Xa = _closed_space(space, X̂, field)
 
     # the S-step on Xa and V̂: a block of the S-field on [X⁻ Xa 0], blockdiag(S⁻, 0) and
@@ -396,20 +487,22 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     end
     Ŝ₀ = inner_x(space, Xa, X₀) * S₀ * inner_v(space, V₀, V̂)
     S₁ = solve_midpoint(sstep, sstep_lin, Ŝ₀, "S")
-    t = _truncate_keeping_moments(space, Xa * S₁, V̂, 2;
+    t = _truncate_parity_part(space, Xa * S₁, V̂, +1, method;
         tol = T(method.tol[1]), minrank = method.minrank[1], rank = method.rank[1])
     if t === nothing
         plus.S = fill(T(NaN), size(S₀))
         return Y
     end
-    X, S, V′ = t
-    plus.X, plus.S, plus.V, plus.nfixed = X, S, _mirror!(V′, +1), 2
+    X, S, V′, nfixed = t
+    plus.X, plus.S, plus.V, plus.nfixed = X, S, V′, nfixed
     return Y
 end
 
 @doc raw"""
     LowRankParitySplitting(rank::Tuple{Integer, Integer};
                            tol = (0, 0), minrank = rank,
+                           truncation::Symbol = :unweighted,
+                           weight_sigma::Real = 2,
                            stage2_solver::Symbol = :fixedpoint,
                            solver_tol::Union{Nothing, Real} = nothing,
                            max_iterations::Integer = 10)
@@ -418,6 +511,15 @@ The low-rank parity splitting of 1D1V Vlasov–Poisson, a method for [`lowrank_s
 [`LowRankParityDistribution`](@ref) ``f = 1 \otimes f_0 + f^+ + f^-``. `rank`, `minrank` and
 `tol` hold the largest ranks, the least ranks and the relative truncation tolerances of
 ``f^+`` (first) and ``f^-`` (second). With the default `minrank = rank` the ranks stay fixed.
+
+`truncation` selects how velocity moments are kept through truncation:
+
+  - `:unweighted` (the default): orthogonal projection onto the unweighted polynomials
+    ``\{1, v^2\}`` (even) and ``\{v\}`` (odd), keeping `nfixed = 2` and `1`;
+  - `:weighted`: macro-micro oblique projection onto the Gaussian-weighted modes
+    ``w(v)\{1, v^2\}`` (even) and ``w(v)\{v\}`` (odd) with ``w(v) = \exp(-v^2 / (2\sigma^2))``
+    and ``\sigma`` = `weight_sigma`, keeping exact density, kinetic energy and momentum without
+    leaving uncancelled polynomial residuals near the velocity boundaries (`nfixed = 0`).
 
 `stage2_solver` selects the implicit-midpoint solver for the three Stage-2 (`K`, `L` and `S`)
 substeps of ``f^+``:
@@ -431,20 +533,24 @@ substeps of ``f^+``:
     `T`).
 
 Throws an `ArgumentError` unless `rank[1] ≥ 2`, `rank[2] ≥ 1`, `2 ≤ minrank[1] ≤ rank[1]`,
-`1 ≤ minrank[2] ≤ rank[2]`, each `tol` is finite and `≥ 0`, `stage2_solver` is `:fixedpoint` or
-`:gmres`, `solver_tol` is `nothing` or finite and `≥ 0`, and
-`0 ≤ max_iterations ≤ typemax(Int32)`.
+`1 ≤ minrank[2] ≤ rank[2]`, each `tol` is finite and `≥ 0`, `truncation` is `:unweighted` or
+`:weighted`, `weight_sigma` is finite and `> 0`, `stage2_solver` is `:fixedpoint` or `:gmres`,
+`solver_tol` is `nothing` or finite and `≥ 0`, and `0 ≤ max_iterations ≤ typemax(Int32)`.
 """
-struct LowRankParitySplitting{TT <: Real, ST <: Union{Nothing, Real}}
+struct LowRankParitySplitting{TT <: Real, ST <: Union{Nothing, Real}, WT <: Real}
     rank::NTuple{2, Int}
     minrank::NTuple{2, Int}
     tol::NTuple{2, TT}
+    truncation::Symbol
+    weight_sigma::WT
     stage2_solver::Symbol
     solver_tol::ST
     max_iterations::Int
 
     function LowRankParitySplitting(rank::Tuple{Integer, Integer};
             tol::Tuple{Real, Real} = (0, 0), minrank::Tuple{Integer, Integer} = rank,
+            truncation::Symbol = :unweighted,
+            weight_sigma::Real = 2,
             stage2_solver::Symbol = :fixedpoint,
             solver_tol::Union{Nothing, Real} = nothing,
             max_iterations::Integer = 10)
@@ -455,6 +561,13 @@ struct LowRankParitySplitting{TT <: Real, ST <: Union{Nothing, Real}}
             "rank[2]; got minrank = $minrank for rank = $rank"))
         all(t -> isfinite(t) && t ≥ 0, tol) || throw(ArgumentError(
             "LowRankParitySplitting takes finite tolerances tol ≥ 0; got tol = $tol"))
+        truncation === :unweighted || truncation === :weighted ||
+            throw(ArgumentError(
+                "truncation of LowRankParitySplitting must be :unweighted or :weighted; got " *
+                "$(repr(truncation))"))
+        isfinite(weight_sigma) && weight_sigma > 0 || throw(ArgumentError(
+            "LowRankParitySplitting takes finite weight_sigma > 0; got weight_sigma = " *
+            "$weight_sigma"))
         stage2_solver === :fixedpoint || stage2_solver === :gmres ||
             throw(ArgumentError(
                 "stage2_solver of LowRankParitySplitting must be :fixedpoint or :gmres; got " *
@@ -467,9 +580,20 @@ struct LowRankParitySplitting{TT <: Real, ST <: Union{Nothing, Real}}
             "LowRankParitySplitting takes 0 ≤ max_iterations ≤ typemax(Int32); " *
             "got max_iterations = $max_iterations"))
         tt = promote(tol...)
-        new{typeof(tt[1]), typeof(solver_tol)}(
-            Int.(rank), Int.(minrank), tt, stage2_solver, solver_tol, Int(max_iterations))
+        new{typeof(tt[1]), typeof(solver_tol), typeof(weight_sigma)}(
+            Int.(rank), Int.(minrank), tt, truncation, weight_sigma,
+            stage2_solver, solver_tol, Int(max_iterations))
     end
+end
+
+# Resolve `weight_sigma` in the state's element type `T`, refusing non-finite or non-positive
+# converted values (such as a Float64 value overflowing or underflowing Float32).
+function _weight_sigma(method, ::Type{T}) where {T}
+    σ = T(method.weight_sigma)
+    isfinite(σ) && σ > zero(T) || throw(ArgumentError(
+        "weight_sigma of $(nameof(typeof(method))) is not finite and positive in the element " *
+        "type $T; got weight_sigma = $(method.weight_sigma)"))
+    return σ
 end
 
 # Resolve the Stage-2 midpoint solver tolerance in the state's element type `T`, refusing
@@ -558,12 +682,15 @@ to `4096 * eps(T)` for `:fixedpoint` and `64 * eps(T)` for `:gmres`) and iterati
     return `GeometricSolvers.SUCCESS`, throws an `ErrorException` naming the substep (`K`, `L` or
     `S`), status code, residual norm and iteration count, and leaves `Y` as it was.
 
-The truncation is
+Under `truncation = :unweighted` (the default), the truncation is
 [`_truncate_keeping_moments`](@ref): it keeps the projection of
 ``f^+`` onto ``L^2_x \otimes \mathrm{span}\{1, v^2\}`` and of ``f^-`` onto
-``L^2_x \otimes \mathrm{span}\{v\}``, so it keeps the density, the kinetic energy and the
-momentum at every x node, and its `S` is upper triangular. The step keeps `nfixed`, 2 and 1, and
-the parity of every column of `V` bit for bit.
+``L^2_x \otimes \mathrm{span}\{v\}``, keeping `nfixed` at 2 and 1. Under
+`truncation = :weighted`, truncation splits off the oblique projection onto the Gaussian-weighted
+modes ``w(v)\{1, v^2\}`` and ``w(v)\{v\}`` with ``w(v) = \exp(-v^2 / (2\sigma^2))`` and
+``\sigma`` = `weight_sigma`, keeping `nfixed = 0`. Both modes keep the density, the kinetic
+energy and the momentum at every x node, an upper triangular `S`, and the parity of every column
+of `V` bit for bit.
 
 The energy ``H = h_x h_v \sum f v^2/2 + (h_x/2) \rho^\mathsf{T} G \rho`` depends on ``f^+``
 alone, and on it only through its moments on the fixed modes ``\{1, v^2\}``: the density
@@ -599,8 +726,10 @@ reconstruct ``f``; the sizes of its temporaries depend on the augmented ranks, a
 unchanged, with no truncation, and `τ < 0` steps back. A grid `field` with another closure than
 the periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
 `min(nx, fld(nv, 2))` for ``f^-``, a state whose rank of ``f^+`` or ``f^-`` is below
-`minrank[1]` or `minrank[2]`, and a `solver_tol` that is not finite and non-negative in `T`
-throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
+`minrank[1]` or `minrank[2]`, a `solver_tol` that is not finite and non-negative in `T`, a
+`weight_sigma` that is not finite and positive in `T`, and, under `truncation = :unweighted`, a
+state whose `(Y.plus.nfixed, Y.minus.nfixed)` is not `(2, 1)` (such as one left by a
+`truncation = :weighted` step) throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
 truncates a state above `rank` down. A substep whose core is not finite does not throw: it
 skips its truncation and writes a core of `NaN` at the input rank of its part, with the input
 `X` and `V`, so `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is the status. The core
@@ -622,9 +751,11 @@ function lowrank_step!(Y::LowRankParityDistribution{T},
 end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
-# ranks and Stage-2 tolerance before any write, then the three substeps. The first f⁻ substep
-# assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus moved:
-# the step keeps the old factors and puts them back before it rethrows, and so leaves Y as it was.
+# ranks, Stage-2 tolerance, `weight_sigma` and (for `:unweighted`) `nfixed` before any write, then
+# the three substeps. The first
+# f⁻ substep assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus
+# moved: the step keeps the old factors and puts them back before it rethrows, and so leaves Y as
+# it was.
 function _parity_step!(
         Y::LowRankParityDistribution{T}, method::LowRankParitySplitting, field, τ) where {T}
     nx, nv = size(Y)
@@ -635,6 +766,14 @@ function _parity_step!(
     r⁻ ≥ method.minrank[2] || throw(ArgumentError(
         "the rank $r⁻ of f⁻ is below minrank[2] = $(method.minrank[2]) of the method"))
     _stage2_tol(method, T)
+    _weight_sigma(method, T)
+    if method.truncation === :unweighted &&
+       (Y.plus.nfixed != 2 || Y.minus.nfixed != 1)
+        throw(ArgumentError(
+            "truncation = :unweighted of LowRankParitySplitting needs a state with " *
+            "nfixed = (2, 1); got ($(Y.plus.nfixed), $(Y.minus.nfixed)). " *
+            "Step it with truncation = :weighted or LowRankParityMidpoint."))
+    end
     iszero(τ) && return Y
     minus = Y.minus
     before = (minus.X, minus.S, minus.V, minus.nfixed)

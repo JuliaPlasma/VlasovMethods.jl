@@ -224,23 +224,27 @@ include("gridbased/vlasov_poisson_1d1v.jl")
 
 export PeriodicVelocityClosure, BoundedVelocityClosure
 
-# The parity Strang splitting steps the grid 1D1V model with its bracket term and Green's matrix.
+# The parity Strang splitting and Schur-reduced parity midpoint integrator step the grid 1D1V
+# model with its bracket term and Green's matrix.
 include("gridbased/parity.jl")
+include("gridbased/parity_midpoint.jl")
 
-export ParitySplitting, parity_split, parity_merge
+export ParitySplitting, ParityMidpoint, parity_split, parity_merge
 
-# The low-rank parity splitting calls `parity_split` and `_parity_checks` of the full-rank one.
+# The low-rank parity integrators call `parity_split` and `_parity_checks` of the full-rank one.
 include("lowrank/parity.jl")
 include("lowrank/spline_parity.jl")
+include("lowrank/parity_midpoint.jl")
 
-export LowRankParityDistribution, LowRankParitySplitting
+export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
-# step and its parity splitting name `VlasovPoisson` and `VlasovMethod` in their signatures, so
-# they are included after the models and the methods; the parity splitting adds methods to the
-# `ParitySplitting` of `gridbased/parity.jl`.
+# step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so
+# they are included after the models and the methods; the parity methods add methods to
+# `ParitySplitting` and `ParityMidpoint` of `gridbased/`.
 include("splinebased/vlasov_poisson_1d1v.jl")
 include("splinebased/parity.jl")
+include("splinebased/parity_midpoint.jl")
 
 export GalerkinMidpoint
 

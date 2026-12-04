@@ -313,8 +313,10 @@ Every column of the two velocity bases has its parity bit for bit. The energy
 ``H = h_x h_v \sum f v^2/2 + (h_x/2) \rho^\mathsf{T} G \rho`` depends on ``f^+`` alone, and the
 momentum on ``f^-`` alone.
 
-[`LowRankParitySplitting`](@ref)`(rank; tol, minrank, stage2_solver, solver_tol, max_iterations)`
+[`LowRankParitySplitting`](@ref)`(rank; tol, minrank, truncation, weight_sigma, stage2_solver, solver_tol, max_iterations)`
 is its method, with the ranks, the relative tolerances and the least ranks of ``f^+`` and ``f^-``,
+the truncation mode `truncation` (`:unweighted` by default, or `:weighted` with Gaussian weight
+width `weight_sigma = 2` for weighted macro-micro truncation),
 plus the Stage-2 midpoint solver options `stage2_solver` (`:fixedpoint` by default, or `:gmres`),
 `solver_tol` (default `nothing`, resolving to `4096 * eps(T)` for `:fixedpoint` and `64 * eps(T)`
 for `:gmres` in the state's element type `T`), and `max_iterations` (default `10`). A step of
@@ -366,3 +368,20 @@ splitting adds the ``f^-`` increment explicitly, so a step is stable only while 
 spectral radius of the field stays below about 1.6. Linearised at the state
 ``(1 + 0.2 \cos(x/2)) M(v) (1 + 0.3 v)``, with ``M`` the Maxwellian, the radius is 523 on the
 cubic splines of 16 × 29 cells of ``[0, 4\pi) \times [-7.5, 7.5]``.
+
+## Coupled implicit-midpoint low-rank parity method
+
+[`LowRankParityMidpoint`](@ref)`(rank; tol, minrank, truncation, weight_sigma, solver_tol, kl_solver_tol, max_iterations)`
+replaces the Strang splitting between ``f^+`` and ``f^-`` with a coupled implicit-midpoint
+augmented-BUG step on both [`LowRankFields1D1V`](@ref) (`PeriodicVelocityClosure`) and
+`SplineLowRankFields1D1V` (`UnshiftedKineticEnergy` and `ShiftedKineticEnergy`). It eliminates
+the explicit ``f^-`` CFL limit, solves the coupled K-, L- and S-substeps by Schur elimination of
+the odd part with cached-linearization Newton–GMRES, and defaults to `truncation = :weighted`
+(`weight_sigma = 2`) so truncated velocity modes decay toward the velocity boundary while keeping
+the exact moments ``\rho``, ``\kappa``, ``J`` and exact quadratic energy (``H`` or ``\tilde{H}``)
+together with the ``L^2`` norm on the S-step.
+
+```julia
+method = LowRankParityMidpoint((12, 12); truncation = :weighted, weight_sigma = 2.0)
+lowrank_step!(Y, method, field, 0.0, 0.05)
+```

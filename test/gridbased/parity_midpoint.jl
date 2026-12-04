@@ -1,0 +1,178 @@
+using HDF5: h5open
+using LinearAlgebra: dot, norm
+using PoissonSolvers: FFTWBasis, Potential
+using Test
+using VlasovMethods
+
+function make_grid_model(::Type{T}; nx = 12, nv = 24, vmax = T(6)) where {T}
+    L = T(4π)
+    basis = FFTWBasis((zero(T), L), nx)
+    x = basis.xgrid[1:nx]
+    v = collect(range(-vmax, vmax; length = nv))
+    vals = [(one(T) + T(0.15) * cos(T(0.5) * xi)) *
+            (vj^2 * exp(-vj^2 / 2) / sqrt(T(2π))) *
+            (one(T) + T(0.1) * vj * sin(T(0.5) * xi))
+            for xi in x, vj in v]
+    dist = GridDistribution(vals, (zero(T), L), (-vmax, vmax))
+    model = VlasovPoisson(dist, Potential(basis))
+    return dist, model
+end
+
+function grid_invariants(model, F)
+    dist = model.distribution
+    hx, hv = step(dist.x), step(dist.v)
+    v = collect(dist.v)
+    nx, nv = size(F)
+    ρ = hv .* vec(sum(F; dims = 2))
+    ϕ = model.work * ρ
+    M = hx * sum(ρ)
+    P = hx * hv * sum(F[i, j] * v[j] for i in 1:nx, j in 1:nv)
+    H = (hx * hv / 2) * sum(F[i, j] * v[j]^2 for i in 1:nx, j in 1:nv) +
+        (hx / 2) * dot(ρ, ϕ)
+    C2 = (hx * hv / 2) * sum(abs2, F)
+    return (; M, P, H, C2)
+end
+
+@testset "Grid ParityMidpoint constructor validation" begin
+    dist, model = make_grid_model(Float64)
+    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
+        model, (0.0, 1.0), 0.0)
+    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
+        model, (0.0, 1.0), -0.1)
+    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
+        model, (0.0, 1.0), NaN)
+    @test_throws r"^ArgumentError: the time span tspan does not point forward" ParityMidpoint(
+        model, (1.0, 0.0), 0.1)
+    @test_throws r"^ArgumentError: the time span tspan is not two finite times" ParityMidpoint(
+        model, (0.0, Inf), 0.1)
+    @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; tol = -1e-6)
+    @test_throws r"^ArgumentError: max_iterations is not between" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; max_iterations = -1)
+
+    asym = GridDistribution(copy(dist.values), (0.0, 4π), (-5.0, 6.0))
+    @test_throws r"^ArgumentError: the parity midpoint integrator needs a velocity grid symmetric" ParityMidpoint(
+        VlasovPoisson(asym, Potential(FFTWBasis((0.0, 4π), 12))), (0.0, 1.0), 0.1)
+
+    bad_bg = collect(range(-1.0, 1.0; length = 24))
+    @test_throws r"^ArgumentError: the background f0 of the parity midpoint integrator is not even" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; background = bad_bg)
+end
+
+@testset "Grid ParityMidpoint conservation, reversibility, order, and run! ($T)" for T in (
+    Float64, Float32)
+    dist, model = make_grid_model(T; nx = 12, nv = 24)
+    F0 = copy(dist.values)
+    inv0 = grid_invariants(model, F0)
+    τ = T(0.1)
+
+    pm = ParityMidpoint(model, (zero(T), 6 * τ), τ; tol = 32 * eps(T), max_iterations = 20)
+    nx, nv = size(F0)
+    kinetic = repeat(collect(T, dist.v) .^ 2 ./ 2; inner = nx)
+    F0_mat = repeat(permutedims(pm.background), nx, 1)
+    fp, fm = parity_split(F0, pm.background)
+    for _ in 1:6
+        fp, fm = VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0_mat, fp, fm, τ)
+    end
+    F1 = parity_merge(pm.background, fp, fm)
+    @test norm(F1 .- F0) > T(1e-3) * norm(F0)
+    @test fp == fp[:, end:-1:1]
+    @test fm == -fm[:, end:-1:1]
+
+    inv1 = grid_invariants(model, F1)
+    rtol_cons = T === Float64 ? 1e-11 : T(2e-4)
+    @test isapprox(inv1.H, inv0.H; rtol = rtol_cons)
+    @test isapprox(inv1.C2, inv0.C2; rtol = rtol_cons)
+    @test isapprox(inv1.M, inv0.M; rtol = rtol_cons)
+    @test abs(inv1.P - inv0.P) ≤ rtol_cons * max(abs(inv0.P), one(T))
+
+    # R-time-reversibility: negate fm, step 6 times, negate fm -> back to F0
+    fp_r, fm_r = copy(fp), -fm
+    for _ in 1:6
+        fp_r, fm_r = VlasovMethods._grid_parity_midpoint_step(
+            pm, kinetic, F0_mat, fp_r, fm_r, τ)
+    end
+    F_back = parity_merge(pm.background, fp_r, -fm_r)
+    @test norm(F_back .- F0) / norm(F0) ≤ rtol_cons
+
+    # run! HDF5 round-trip and failure invariance
+    h5path = tempname() * ".h5"
+    try
+        out = run!(pm, h5path)
+        @test out === model.distribution
+        @test isapprox(out.values, F1; rtol = 8 * eps(T))
+        h5open(h5path, "r") do f
+            z = read(f["z"])
+            t = read(f["t"])
+            @test size(z) == (nx * nv, 7)
+            @test length(t) == 7
+            @test eltype(z) === T
+            @test isapprox(reshape(z[:, 1], nx, nv), F0; rtol = 8 * eps(T))
+            @test isapprox(reshape(z[:, end], nx, nv), F1; rtol = 8 * eps(T))
+        end
+    finally
+        isfile(h5path) && rm(h5path)
+    end
+
+    # Second-order convergence check against fine step in Float64
+    if T === Float64
+        _, mref = make_grid_model(Float64; nx = 8, nv = 16)
+        pm_ref = ParityMidpoint(mref, (0.0, 0.2), 0.01; tol = 1e-13)
+        kin_r = repeat(collect(mref.distribution.v) .^ 2 ./ 2; inner = 8)
+        F0_r = repeat(permutedims(pm_ref.background), 8, 1)
+        run_steps(dt) = begin
+            pm_d = ParityMidpoint(mref, (0.0, 0.2), dt; tol = 1e-13)
+            fp_d, fm_d = parity_split(mref.distribution.values, pm_d.background)
+            for _ in 1:round(Int, 0.2 / dt)
+                fp_d, fm_d = VlasovMethods._grid_parity_midpoint_step(
+                    pm_d, kin_r, F0_r, fp_d, fm_d, dt)
+            end
+            parity_merge(pm_d.background, fp_d, fm_d)
+        end
+        F_fine = run_steps(0.01)
+        e1 = norm(run_steps(0.1) .- F_fine) / norm(F_fine)
+        e2 = norm(run_steps(0.05) .- F_fine) / norm(F_fine)
+        @test log2(e1 / e2) > 1.85
+    end
+
+    # Unconverged solve throws and leaves distribution unchanged
+    before = copy(model.distribution.values)
+    pm_fail = ParityMidpoint(model, (zero(T), τ), τ; tol = zero(T), max_iterations = 0)
+    h5fail = tempname() * ".h5"
+    try
+        @test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned" run!(
+            pm_fail, h5fail)
+        @test model.distribution.values == before
+    finally
+        isfile(h5fail) && rm(h5fail)
+    end
+end
+
+@testset "Grid ParityMidpoint residual scaling on small-amplitude and zero states" begin
+    for (T, amp) in ((Float32, 1.0f-4), (Float64, 1e-13))
+        dist0, _ = make_grid_model(T; nx = 10, nv = 18)
+        vals = amp .* dist0.values
+        dist = GridDistribution(vals, (zero(T), T(4π)), (-T(6), T(6)))
+        model = VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), 10)))
+        pm = ParityMidpoint(model, (zero(T), T(0.1)), T(0.1))
+        kin = repeat(collect(T, dist.v) .^ 2 ./ 2; inner = 10)
+        F0 = repeat(permutedims(pm.background), 10, 1)
+        fp, fm = parity_split(vals, pm.background)
+        fp1, fm1 = VlasovMethods._grid_parity_midpoint_step(pm, kin, F0, fp, fm, T(0.1))
+        @test norm(fp1 .- fp) > T(1e-2) * norm(fp)
+        inv0 = grid_invariants(model, vals)
+        inv1 = grid_invariants(model, parity_merge(pm.background, fp1, fm1))
+        rtol = T === Float64 ? 1e-11 : T(2e-4)
+        @test isapprox(inv1.H, inv0.H; rtol)
+        @test isapprox(inv1.C2, inv0.C2; rtol)
+    end
+
+    # Exact zero state succeeds in 0 iterations
+    dist_z = GridDistribution(zeros(Float32, 8, 16), (0.0f0, Float32(4π)), (-6.0f0, 6.0f0))
+    model_z = VlasovPoisson(dist_z, Potential(FFTWBasis((0.0f0, Float32(4π)), 8)))
+    pm_z = ParityMidpoint(model_z, (0.0f0, 0.1f0), 0.1f0)
+    kin_z = repeat(collect(Float32, dist_z.v) .^ 2 ./ 2; inner = 8)
+    fp_z, fm_z = VlasovMethods._grid_parity_midpoint_step(
+        pm_z, kin_z, zeros(Float32, 8, 16), zeros(Float32, 8, 16), zeros(Float32, 8, 16), 0.1f0)
+    @test iszero(fp_z) && iszero(fm_z)
+end
