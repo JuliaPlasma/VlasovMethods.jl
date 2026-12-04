@@ -147,3 +147,32 @@ end
         isfile(h5fail) && rm(h5fail)
     end
 end
+
+@testset "Grid ParityMidpoint residual scaling on small-amplitude and zero states" begin
+    for (T, amp) in ((Float32, 1.0f-4), (Float64, 1e-13))
+        dist0, _ = make_grid_model(T; nx = 10, nv = 18)
+        vals = amp .* dist0.values
+        dist = GridDistribution(vals, (zero(T), T(4π)), (-T(6), T(6)))
+        model = VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), 10)))
+        pm = ParityMidpoint(model, (zero(T), T(0.1)), T(0.1))
+        kin = repeat(collect(T, dist.v) .^ 2 ./ 2; inner = 10)
+        F0 = repeat(permutedims(pm.background), 10, 1)
+        fp, fm = parity_split(vals, pm.background)
+        fp1, fm1 = VlasovMethods._grid_parity_midpoint_step(pm, kin, F0, fp, fm, T(0.1))
+        @test norm(fp1 .- fp) > T(1e-2) * norm(fp)
+        inv0 = grid_invariants(model, vals)
+        inv1 = grid_invariants(model, parity_merge(pm.background, fp1, fm1))
+        rtol = T === Float64 ? 1e-11 : T(2e-4)
+        @test isapprox(inv1.H, inv0.H; rtol)
+        @test isapprox(inv1.C2, inv0.C2; rtol)
+    end
+
+    # Exact zero state succeeds in 0 iterations
+    dist_z = GridDistribution(zeros(Float32, 8, 16), (0.0f0, Float32(4π)), (-6.0f0, 6.0f0))
+    model_z = VlasovPoisson(dist_z, Potential(FFTWBasis((0.0f0, Float32(4π)), 8)))
+    pm_z = ParityMidpoint(model_z, (0.0f0, 0.1f0), 0.1f0)
+    kin_z = repeat(collect(Float32, dist_z.v) .^ 2 ./ 2; inner = 8)
+    fp_z, fm_z = VlasovMethods._grid_parity_midpoint_step(
+        pm_z, kin_z, zeros(Float32, 8, 16), zeros(Float32, 8, 16), zeros(Float32, 8, 16), 0.1f0)
+    @test iszero(fp_z) && iszero(fm_z)
+end

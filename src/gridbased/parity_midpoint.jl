@@ -109,7 +109,7 @@ end
 function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, τ) where {T}
     nx, nv = size(fp)
     nh = cld(nv, 2)
-    scale = max(norm(F0 .+ fp .+ fm), one(T))
+    scale = norm(F0 .+ fp .+ fm)
 
     x_cache = fill(T(NaN), nx * nh)
     y_buf = similar(fp)

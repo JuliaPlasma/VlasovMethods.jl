@@ -40,10 +40,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   `LowRankParitySplitting` and `LowRankParityMidpoint`.** Both low-rank parity methods now
   accept `truncation = :unweighted | :weighted` and `weight_sigma > 0` (defaulting to
   `:unweighted` in `LowRankParitySplitting` for backward compatibility and `:weighted` in
-  `LowRankParityMidpoint`). Under `:weighted`, truncation splits off the Gaussian-weighted macro
-  projection onto `exp(-v² / (2σ²)){1, v²}` (even) and `exp(-v² / (2σ²)){v}` (odd) via oblique
-  projection against `{1, v²}` and `{v}`, keeping density, kinetic energy and momentum exact
-  without leaving uncancelled polynomial residuals at the velocity boundaries.
+  `LowRankParityMidpoint`); `LowRankParitySplitting{TT, ST, WT}` stores `weight_sigma::WT` as its
+  third type parameter (`WT <: Real`). Under `:weighted`, truncation splits off the
+  Gaussian-weighted macro projection onto `exp(-v² / (2σ²)){1, v²}` (even) and
+  `exp(-v² / (2σ²)){v}` (odd) via oblique projection against `{1, v²}` and `{v}`, keeping
+  density, kinetic energy and momentum exact without leaving uncancelled polynomial residuals at
+  the velocity boundaries and storing `nfixed = 0` on both `Y.plus` and `Y.minus`. Under
+  `truncation = :unweighted`, `lowrank_step!` of `LowRankParitySplitting` throws an `ArgumentError`
+  before `iszero(τ)` and before any write when `(Y.plus.nfixed, Y.minus.nfixed) != (2, 1)` (such
+  as a state left by a `:weighted` step), whereas `LowRankParitySplitting` with
+  `truncation = :weighted` and `LowRankParityMidpoint` accept either `(2, 1)` or `(0, 0)`.
 
 ### Bug Fixes
 

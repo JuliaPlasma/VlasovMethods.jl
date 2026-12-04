@@ -313,15 +313,16 @@ end
 # ---------------------------------------------------------------------------------------------
 
 function _coupled_schur_solve(residual!, jvp!, x₀::Vector{T}, scale::T, name::String;
-        tol::T, max_iterations::Int) where {T}
+        tol::T, max_iterations::Int, abs_floor::T = zero(T)) where {T}
     all(isfinite, x₀) || return copy(x₀), false
-    f_abstol = tol * max(scale, one(T))
-    isfinite(scale) && isfinite(f_abstol) || error(
-        "the $name-substep Newton–GMRES solve of LowRankParityMidpoint has non-finite " *
-        "residual scale (scale = $scale, f_abstol = $f_abstol)")
     r₀ = similar(x₀)
     residual!(r₀, x₀, nothing)
     all(isfinite, r₀) || return fill(T(NaN), length(x₀)), false
+    eff_scale = max(scale, norm(r₀))
+    f_abstol = iszero(tol) ? zero(T) : tol * eff_scale + abs_floor
+    isfinite(eff_scale) && isfinite(f_abstol) || error(
+        "the $name-substep Newton–GMRES solve of LowRankParityMidpoint has non-finite " *
+        "residual scale (scale = $eff_scale, f_abstol = $f_abstol)")
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
             maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(1e-3)),
@@ -536,7 +537,9 @@ function _parity_midpoint_step!(
     K0p = X0p * S0p
     K0m = X0m * S0m
     ϕ_lin = Vector{T}(undef, nx)
-    scale_K = max(norm(K0p), norm(K0m), one(T))
+    scale_K = max(norm(K0p), norm(K0m))
+    f0_col = reshape(f0, nv, 1)
+    bg_K = sqrt(T(nx) * max(inner_v(space, f0_col, f0_col)[1], zero(T)))
 
     xk_cache = fill(T(NaN), nx * r⁺)
     Kp_cache = similar(K0p)
@@ -572,7 +575,7 @@ function _parity_midpoint_step!(
     end
 
     xk, ok_k = _coupled_schur_solve(k_res!, k_jvp!, vec(K0p), scale_K, "K";
-        tol = ktol, max_iterations)
+        tol = ktol, max_iterations, abs_floor = 4 * eps(T) * bg_K)
     if !ok_k
         plus.S = fill(T(NaN), size(S0p))
         minus.S = fill(T(NaN), size(S0m))
@@ -586,7 +589,9 @@ function _parity_midpoint_step!(
     # --- 2. Coupled L-step (Schur-eliminated on half-velocity even L̄⁺) ---
     L0p = V0p * transpose(S0p)
     L0m = V0m * transpose(S0m)
-    scale_L = max(norm(L0p), norm(L0m), one(T))
+    scale_L = max(norm(L0p), norm(L0m))
+    ones_x = ones(T, nx, 1)
+    bg_L = norm(f0) * sqrt(max(inner_x(space, ones_x, ones_x)[1], zero(T)))
 
     xl_cache = fill(T(NaN), nh * r⁺)
     Lp_cache = similar(L0p)
@@ -623,7 +628,7 @@ function _parity_midpoint_step!(
 
     xl, ok_l = _coupled_schur_solve(
         l_res!, l_jvp!, vec(_pack_even_cols(L0p)), scale_L, "L";
-        tol = ktol, max_iterations)
+        tol = ktol, max_iterations, abs_floor = 4 * eps(T) * bg_L)
     if !ok_l
         plus.S = fill(T(NaN), size(S0p))
         minus.S = fill(T(NaN), size(S0m))
@@ -648,8 +653,9 @@ function _parity_midpoint_step!(
     pp, qp = size(Xap, 2), size(V̂p, 2)
     S0p_hat = inner_x(space, Xap, X0p) * S0p * inner_v(space, V0p, V̂p)
     S0m_hat = inner_x(space, X̂m, X0m) * S0m * inner_v(space, V0m, V̂m)
-    S_f0 = inner_x(space, Xap, ones(T, nx, 1)) * inner_v(space, reshape(f0, nv, 1), V̂p)
-    scale_S = max(norm(S0p_hat .+ S_f0), norm(S0m_hat), one(T))
+    S_f0 = inner_x(space, Xap, ones_x) * inner_v(space, f0_col, V̂p)
+    scale_S = max(norm(S0p_hat), norm(S0m_hat))
+    bg_S = norm(S_f0)
 
     blk_e2o = _parity_sblock(Xap, V̂p, X̂m, V̂m, field)
     blk_o2e = _parity_sblock(X̂m, V̂m, Xap, V̂p, field)
@@ -696,7 +702,7 @@ function _parity_midpoint_step!(
     end
 
     xs, ok_s = _coupled_schur_solve(s_res!, s_jvp!, vec(S0p_hat), scale_S, "S";
-        tol = stol, max_iterations)
+        tol = stol, max_iterations, abs_floor = 4 * eps(T) * bg_S)
     if !ok_s
         plus.S = fill(T(NaN), size(S0p))
         minus.S = fill(T(NaN), size(S0m))

@@ -134,3 +134,41 @@ end
         isfile(h5fail) && rm(h5fail)
     end
 end
+
+@testset "Spline ParityMidpoint small-amplitude scaling, odd nv, and matrix background" begin
+    # Small-amplitude Float32 state advances f⁺ and matches GalerkinMidpoint
+    dist0, _, _ = make_spline_model(Float32; nx = 8, nv = 14)
+    dist_s = TensorSplineDistribution(
+        dist0.xbasis, dist0.vbasis, 1.0f-4 .* dist0.coefficients)
+    model_s = VlasovPoisson(dist_s, Potential(dist0.xbasis))
+    pm_s = ParityMidpoint(model_s, (0.0f0, 0.1f0), 0.1f0)
+    F0_s = repeat(permutedims(pm_s.background), 8, 1)
+    fp_s, fm_s = parity_split(dist_s.coefficients, pm_s.background)
+    fp1_s, fm1_s = VlasovMethods._spline_parity_midpoint_step(pm_s, F0_s, fp_s, fm_s, 0.1f0)
+    @test norm(fp1_s .- fp_s) > 1.0f-2 * norm(fp_s)
+    gm_s = GalerkinMidpoint(model_s, (0.0f0, 0.1f0), 0.1f0)
+    A_gm = VlasovMethods._midpoint_step(gm_s, copy(dist_s.coefficients), 1)
+    @test norm(parity_merge(pm_s.background, fp1_s, fm1_s) .- A_gm) / norm(A_gm) ≤ 5.0f-4
+
+    # Odd nv with explicit matrix background matches GalerkinMidpoint and conserves H̃ and C₂
+    dist_o, space_o, model_o = make_spline_model(Float64; nx = 8, nv = 15)
+    A0_o = copy(dist_o.coefficients)
+    bg_mat = (A0_o .+ A0_o[:, end:-1:1]) ./ 2
+    pm_o = ParityMidpoint(
+        model_o, (0.0, 0.1), 0.1; background = bg_mat, tol = 32 * eps(Float64))
+    @test pm_o.background isa Matrix{Float64}
+    h5path = tempname() * ".h5"
+    try
+        run!(pm_o, h5path)
+    finally
+        isfile(h5path) && rm(h5path)
+    end
+    A1_o = model_o.distribution.coefficients
+    gm_o = GalerkinMidpoint(model_o, (0.0, 0.1), 0.1; tol = 32 * eps(Float64))
+    A_gm_o = VlasovMethods._midpoint_step(gm_o, copy(A0_o), 1)
+    @test norm(A1_o .- A_gm_o) / norm(A_gm_o) ≤ 1e-11
+    inv0_o = spline_invariants(model_o, space_o, A0_o)
+    inv1_o = spline_invariants(model_o, space_o, A1_o)
+    @test isapprox(inv1_o.H, inv0_o.H; rtol = 1e-11)
+    @test isapprox(inv1_o.C2, inv0_o.C2; rtol = 1e-11)
+end

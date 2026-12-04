@@ -8,13 +8,20 @@ f = 1 \otimes f_0 + f^+ + f^- , \qquad
 f^+ = X^+ S^+ (V^+)^\mathsf{T} , \qquad f^- = X^- S^- (V^-)^\mathsf{T} ,
 ```
 
-a `DistributionFunction{T, 1, 1}`, the state of [`LowRankParitySplitting`](@ref). Its fields:
+a `DistributionFunction{T, 1, 1}`, the state of [`LowRankParitySplitting`](@ref) and
+[`LowRankParityMidpoint`](@ref). Its fields:
 
   - `f0`, the even background, a `Vector{T}` over the `nv` velocity nodes;
   - `plus`, the [`LowRankDistribution`](@ref) of the even part ``f^+``: every column of `V` is
-    even, and its first two columns, `nfixed = 2`, span ``\{1, v^2\}``;
+    even; on construction and after a `truncation = :unweighted` step, `nfixed = 2` and the
+    first two columns of `V` span ``\{1, v^2\}``, whereas a `truncation = :weighted` step
+    stores `nfixed = 0` (the leading columns hold the orthonormalised Gaussian-weighted macro
+    modes rather than ``\{1, v^2\}``);
   - `minus`, the [`LowRankDistribution`](@ref) of the odd part ``f^-``: every column of `V` is
-    odd, and its first column, `nfixed = 1`, is ``\pm v / \|v\|``.
+    odd; on construction and after a `truncation = :unweighted` step, `nfixed = 1` and the
+    first column of `V` is ``\pm v / \|v\|``, whereas a `truncation = :weighted` step stores
+    `nfixed = 0` (the leading column holds the orthonormalised Gaussian-weighted macro mode
+    rather than ``v``).
 
 The parity of a column holds bit for bit: `V[j, :] == V[nv + 1 - j, :]` in `plus` and
 `V[j, :] == -V[nv + 1 - j, :]` in `minus`. `size(Y)` is `(nx, nv)` and `eltype(Y)` is `T`. On a
@@ -719,9 +726,10 @@ reconstruct ``f``; the sizes of its temporaries depend on the augmented ranks, a
 unchanged, with no truncation, and `τ < 0` steps back. A grid `field` with another closure than
 the periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
 `min(nx, fld(nv, 2))` for ``f^-``, a state whose rank of ``f^+`` or ``f^-`` is below
-`minrank[1]` or `minrank[2]`, a `solver_tol` that is not finite and non-negative in `T`, and a
-`weight_sigma` that is not finite and positive in `T`
-throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
+`minrank[1]` or `minrank[2]`, a `solver_tol` that is not finite and non-negative in `T`, a
+`weight_sigma` that is not finite and positive in `T`, and, under `truncation = :unweighted`, a
+state whose `(Y.plus.nfixed, Y.minus.nfixed)` is not `(2, 1)` (such as one left by a
+`truncation = :weighted` step) throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
 truncates a state above `rank` down. A substep whose core is not finite does not throw: it
 skips its truncation and writes a core of `NaN` at the input rank of its part, with the input
 `X` and `V`, so `all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)` is the status. The core
@@ -743,7 +751,8 @@ function lowrank_step!(Y::LowRankParityDistribution{T},
 end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
-# ranks, Stage-2 tolerance and `weight_sigma` before any write, then the three substeps. The first
+# ranks, Stage-2 tolerance, `weight_sigma` and (for `:unweighted`) `nfixed` before any write, then
+# the three substeps. The first
 # f⁻ substep assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus
 # moved: the step keeps the old factors and puts them back before it rethrows, and so leaves Y as
 # it was.
@@ -758,6 +767,13 @@ function _parity_step!(
         "the rank $r⁻ of f⁻ is below minrank[2] = $(method.minrank[2]) of the method"))
     _stage2_tol(method, T)
     _weight_sigma(method, T)
+    if method.truncation === :unweighted &&
+       (Y.plus.nfixed != 2 || Y.minus.nfixed != 1)
+        throw(ArgumentError(
+            "truncation = :unweighted of LowRankParitySplitting needs a state with " *
+            "nfixed = (2, 1); got ($(Y.plus.nfixed), $(Y.minus.nfixed)). " *
+            "Step it with truncation = :weighted or LowRankParityMidpoint."))
+    end
     iszero(τ) && return Y
     minus = Y.minus
     before = (minus.X, minus.S, minus.V, minus.nfixed)

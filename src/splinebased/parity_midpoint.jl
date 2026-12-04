@@ -68,7 +68,7 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     nx, nv = size(fp)
     nh = cld(nv, 2)
-    scale = max(norm(F0 .+ fp .+ fm), one(T))
+    scale = norm(F0 .+ fp .+ fm)
 
     x_cache = fill(T(NaN), nx * nh)
     y_buf = similar(fp)

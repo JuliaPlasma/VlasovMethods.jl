@@ -141,29 +141,34 @@ end
     @test isapprox(got_o2e, ref_o2e; rtol)
     @test isapprox(got_e2o_pot, ref_e2o_pot; rtol)
 
-    # Spline rectangular S-block vs padded _sfield!
-    _, _, _, Ys, fs = make_spline_lr(T; nx = 8, nv = 14, rank = (3, 3))
-    nxs, nvs = size(Ys)
-    Xps = randn(rng, T, nxs, pp)
-    Vps = randn(rng, T, nvs, qp)
-    Xms = randn(rng, T, nxs, pm)
-    Vms = randn(rng, T, nvs, qm)
-    ϕs = randn(rng, T, nxs)
-    Xss = VM._pad(hcat(Xps, Xms), n)
-    Vss = VM._pad(hcat(Vps, Vms), n)
-    ref_se2o = VM._sfield!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
-        (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
-    ref_so2e = VM._sfield!(similar(Ss_m), Xss, Ss_m, Vss, fs, ϕs)[1:pp, 1:qp]
-    ref_se2o_pot = VM._sfield_potential!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
-        (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
+    # Spline rectangular S-block vs padded _sfield! (both energy gauges)
+    for gauge in (ShiftedKineticEnergy(), UnshiftedKineticEnergy())
+        _, _, _, Ys, fs = make_spline_lr(T; nx = 8, nv = 14, rank = (3, 3),
+            energy_gauge = gauge)
+        nxs, nvs = size(Ys)
+        Xps = randn(rng, T, nxs, pp)
+        Vps = randn(rng, T, nvs, qp)
+        Xms = randn(rng, T, nxs, pm)
+        Vms = randn(rng, T, nvs, qm)
+        ϕs = randn(rng, T, nxs)
+        Xss = VM._pad(hcat(Xps, Xms), n)
+        Vss = VM._pad(hcat(Vps, Vms), n)
+        ref_se2o = VM._sfield!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
+            (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
+        ref_so2e = VM._sfield!(similar(Ss_m), Xss, Ss_m, Vss, fs, ϕs)[1:pp, 1:qp]
+        ref_se2o_pot = VM._sfield_potential!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
+            (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
 
-    sblk_e2o = VM._parity_sblock(Xps, Vps, Xms, Vms, fs)
-    sblk_o2e = VM._parity_sblock(Xms, Vms, Xps, Vps, fs)
-    @test isapprox(VM._sblock_apply(sblk_e2o, Sp, VM._sblock_pot(sblk_e2o, ϕs)), ref_se2o; rtol)
-    @test isapprox(VM._sblock_apply(sblk_o2e, Sm, VM._sblock_pot(sblk_o2e, ϕs)), ref_so2e; rtol)
-    @test isapprox(
-        VM._sblock_apply(sblk_e2o, Sp, VM._sblock_pot(sblk_e2o, ϕs); include_kinetic = false),
-        ref_se2o_pot; rtol)
+        sblk_e2o = VM._parity_sblock(Xps, Vps, Xms, Vms, fs)
+        sblk_o2e = VM._parity_sblock(Xms, Vms, Xps, Vps, fs)
+        @test isapprox(
+            VM._sblock_apply(sblk_e2o, Sp, VM._sblock_pot(sblk_e2o, ϕs)), ref_se2o; rtol)
+        @test isapprox(
+            VM._sblock_apply(sblk_o2e, Sm, VM._sblock_pot(sblk_o2e, ϕs)), ref_so2e; rtol)
+        @test isapprox(
+            VM._sblock_apply(sblk_e2o, Sp, VM._sblock_pot(sblk_e2o, ϕs); include_kinetic = false),
+            ref_se2o_pot; rtol)
+    end
 end
 
 @testset "LowRankParityMidpoint Grid conservation, parity, and full-rank match ($T, $trunc)" for T in (
@@ -233,11 +238,15 @@ end
     F_ref = parity_merge(pm_g.background, fp_g, fm_g)
 
     meth_g = LowRankParityMidpoint((8, 8); solver_tol = 1e-13, kl_solver_tol = 1e-10)
+    inv0_g = grid_inv(model_g, copy(GridDistribution(Y_g).values))
     lowrank_step!(Y_g, meth_g, field_g, 0.0, 0.1)
-    @test norm(GridDistribution(Y_g).values .- F_ref) / norm(F_ref) ≤ 1e-11
+    F1_g = GridDistribution(Y_g).values
+    @test norm(F1_g .- F_ref) / norm(F_ref) ≤ 1e-11
+    inv1_g = grid_inv(model_g, F1_g)
+    @test isapprox(inv1_g.C2, inv0_g.C2; rtol = 1e-11)
 
     # Spline full rank (8, 8) on 8x16
-    dist_s, _, model_s, Y_s, field_s = make_spline_lr(Float64; nx = 8, nv = 16, rank = (
+    dist_s, space_s, model_s, Y_s, field_s = make_spline_lr(Float64; nx = 8, nv = 16, rank = (
         8, 8))
     pm_s = ParityMidpoint(model_s, (0.0, 0.2), 0.1; tol = 1e-13)
     F0_s = repeat(permutedims(pm_s.background), 8, 1)
@@ -246,8 +255,12 @@ end
     A_ref = parity_merge(pm_s.background, fp_s, fm_s)
 
     meth_s = LowRankParityMidpoint((8, 8); solver_tol = 1e-13, kl_solver_tol = 1e-10)
+    inv0_s = spline_inv(model_s, space_s, copy(TensorSplineDistribution(Y_s).coefficients))
     lowrank_step!(Y_s, meth_s, field_s, 0.0, 0.1)
-    @test norm(TensorSplineDistribution(Y_s).coefficients .- A_ref) / norm(A_ref) ≤ 1e-11
+    A1_s = TensorSplineDistribution(Y_s).coefficients
+    @test norm(A1_s .- A_ref) / norm(A_ref) ≤ 1e-11
+    inv1_s = spline_inv(model_s, space_s, A1_s)
+    @test isapprox(inv1_s.C2, inv0_s.C2; rtol = 1e-11)
 end
 
 @testset "Weighted truncation on LowRankParitySplitting preserves exact energy and reduces wall leakage" begin
@@ -330,4 +343,113 @@ end
     lowrank_step!(
         Y_deg, LowRankParityMidpoint((4, 4); weight_sigma = 1e-3), f_deg, 0.0, 0.05)
     @test !all(isfinite, Y_deg.plus.S) && !all(isfinite, Y_deg.minus.S)
+
+    # Newton–GMRES non-convergence throws and leaves Y unchanged
+    _, _, Y_nc, f_nc = make_grid_lr(Float64; nx = 10, nv = 16, rank = (4, 4))
+    snap = (copy(Y_nc.plus.X), copy(Y_nc.plus.S), copy(Y_nc.plus.V), Y_nc.plus.nfixed,
+        copy(Y_nc.minus.X), copy(Y_nc.minus.S), copy(Y_nc.minus.V), Y_nc.minus.nfixed)
+    @test_throws r"^the K-substep Newton–GMRES solve of LowRankParityMidpoint returned" lowrank_step!(
+        Y_nc, LowRankParityMidpoint((4, 4); max_iterations = 0), f_nc, 0.0, 0.1)
+    @test (Y_nc.plus.X, Y_nc.plus.S, Y_nc.plus.V, Y_nc.plus.nfixed,
+        Y_nc.minus.X, Y_nc.minus.S, Y_nc.minus.V, Y_nc.minus.nfixed) == snap
+end
+
+@testset "LowRankParitySplitting unweighted guard after weighted step" begin
+    _, model, Y, field = make_grid_lr(Float64; nx = 10, nv = 16, rank = (4, 4))
+    lowrank_step!(Y, LowRankParityMidpoint((4, 4)), field, 0.0, 0.05)
+    @test Y.plus.nfixed == 0 && Y.minus.nfixed == 0
+    snap = (copy(Y.plus.X), copy(Y.plus.S), copy(Y.plus.V), Y.plus.nfixed,
+        copy(Y.minus.X), copy(Y.minus.S), copy(Y.minus.V), Y.minus.nfixed)
+
+    # Unweighted LowRankParitySplitting throws before τ = 0 and before any write
+    for τ in (0.0, 0.05)
+        @test_throws r"^ArgumentError: truncation = :unweighted of LowRankParitySplitting needs a state with nfixed = \(2, 1\)" lowrank_step!(
+            Y, LowRankParitySplitting((4, 4)), field, 0.05, τ)
+        @test (Y.plus.X, Y.plus.S, Y.plus.V, Y.plus.nfixed,
+            Y.minus.X, Y.minus.S, Y.minus.V, Y.minus.nfixed) == snap
+    end
+
+    # Weighted LowRankParitySplitting and unweighted LowRankParityMidpoint both accept it
+    H_before = grid_inv(model, GridDistribution(Y).values).H
+    lowrank_step!(
+        Y, LowRankParitySplitting((4, 4); truncation = :weighted), field, 0.05, 0.02)
+    @test Y.plus.nfixed == 0 && Y.minus.nfixed == 0
+    @test isapprox(grid_inv(model, GridDistribution(Y).values).H, H_before; rtol = 1e-12)
+
+    lowrank_step!(
+        Y, LowRankParityMidpoint((4, 4); truncation = :unweighted), field, 0.07, 0.05)
+    @test Y.plus.nfixed == 2 && Y.minus.nfixed == 1
+    @test isapprox(grid_inv(model, GridDistribution(Y).values).H, H_before; rtol = 1e-12)
+end
+
+@testset "LowRankParityMidpoint small perturbation scaling, edge ranks, τ < 0, and odd nv" begin
+    # Linear Landau damping small perturbation in Float64 (ε = 1e-8) and Float32 (ε = 1e-3)
+    for (T, eps_amp, tol_ref) in ((Float64, 1e-8, 1e-14), (Float32, 1.0f-3, 1.0f-7))
+        nx, nv = 10, 18
+        vmax = T(6)
+        L = T(4π)
+        basis = FFTWBasis((zero(T), L), nx)
+        x = basis.xgrid[1:nx]
+        v = collect(range(-vmax, vmax; length = nv))
+        vals = [(one(T) + eps_amp * cos(T(0.5) * xi)) * (exp(-vj^2 / 2) / sqrt(T(2π)))
+                for xi in x, vj in v]
+        dist = GridDistribution(vals, (zero(T), L), (-vmax, vmax))
+        model = VlasovPoisson(dist, Potential(basis))
+        Y = LowRankParityDistribution(dist, (4, 4))
+        Y_ref = LowRankParityDistribution(dist, (4, 4))
+        field = LowRankFields1D1V(Y.plus.space, model.work; closure = PeriodicVelocityClosure())
+        fp0, _ = parity_split(GridDistribution(Y).values, Y.f0)
+
+        lowrank_step!(Y, LowRankParityMidpoint((4, 4)), field, zero(T), T(0.1))
+        lowrank_step!(Y_ref,
+            LowRankParityMidpoint((4, 4); solver_tol = tol_ref, kl_solver_tol = tol_ref),
+            field, zero(T), T(0.1))
+        dfp = parity_split(GridDistribution(Y).values, Y.f0)[1] .- fp0
+        dfp_ref = parity_split(GridDistribution(Y_ref).values, Y_ref.f0)[1] .- fp0
+        @test norm(dfp_ref) > zero(T)
+        @test norm(dfp .- dfp_ref) / norm(dfp_ref) ≤ T(1e-3)
+    end
+
+    # Stationary equilibrium (ε = 0, τ = 1) and exact zero state succeed in Float32
+    for amp in (1.0f0, 0.0f0)
+        nx, nv = 8, 16
+        L = Float32(4π)
+        basis = FFTWBasis((0.0f0, L), nx)
+        v = collect(range(-6.0f0, 6.0f0; length = nv))
+        vals = [amp * exp(-vj^2 / 2) / sqrt(Float32(2π)) for _ in 1:nx, vj in v]
+        dist = GridDistribution(vals, (0.0f0, L), (-6.0f0, 6.0f0))
+        model = VlasovPoisson(dist, Potential(basis))
+        Y = LowRankParityDistribution(dist, (3, 3))
+        field = LowRankFields1D1V(Y.plus.space, model.work; closure = PeriodicVelocityClosure())
+        lowrank_step!(Y, LowRankParityMidpoint((3, 3)), field, 0.0f0, 1.0f0)
+        @test all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)
+    end
+
+    # Minimum rank (2, 1), adaptive rank (minrank < rank, tol > 0), odd nv, and τ < 0
+    _, model_m, Y_m, field_m = make_grid_lr(Float64; nx = 8, nv = 15, rank = (2, 1))
+    H0_m = grid_inv(model_m, GridDistribution(Y_m).values).H
+    lowrank_step!(Y_m, LowRankParityMidpoint((2, 1)), field_m, 0.0, 0.1)
+    @test size(Y_m.plus.S) == (2, 2) && size(Y_m.minus.S) == (1, 1)
+    @test Y_m.plus.V == Y_m.plus.V[end:-1:1, :]
+    @test Y_m.minus.V == -Y_m.minus.V[end:-1:1, :]
+    @test isapprox(grid_inv(model_m, GridDistribution(Y_m).values).H, H0_m; rtol = 1e-11)
+
+    _, model_a, Y_a, field_a = make_grid_lr(Float64; nx = 8, nv = 15, rank = (4, 4))
+    H0_a = grid_inv(model_a, GridDistribution(Y_a).values).H
+    lowrank_step!(Y_a,
+        LowRankParityMidpoint((6, 6); minrank = (2, 1), tol = (1e-6, 1e-6)),
+        field_a, 0.0, 0.1)
+    @test 2 ≤ size(Y_a.plus.S, 1) ≤ 6 && 1 ≤ size(Y_a.minus.S, 1) ≤ 6
+    @test isapprox(grid_inv(model_a, GridDistribution(Y_a).values).H, H0_a; rtol = 1e-11)
+
+    # Full-rank odd nv: +τ followed by -τ recovers initial state and preserves C₂
+    _, model_r, Y_r, field_r = make_grid_lr(Float64; nx = 8, nv = 15, rank = (8, 7))
+    F0_r = copy(GridDistribution(Y_r).values)
+    inv0_r = grid_inv(model_r, F0_r)
+    meth_r = LowRankParityMidpoint((8, 7); solver_tol = 1e-13, kl_solver_tol = 1e-10)
+    lowrank_step!(Y_r, meth_r, field_r, 0.0, 0.1)
+    inv1_r = grid_inv(model_r, GridDistribution(Y_r).values)
+    @test isapprox(inv1_r.C2, inv0_r.C2; rtol = 1e-11)
+    lowrank_step!(Y_r, meth_r, field_r, 0.1, -0.1)
+    @test norm(GridDistribution(Y_r).values .- F0_r) / norm(F0_r) ≤ 1e-11
 end
