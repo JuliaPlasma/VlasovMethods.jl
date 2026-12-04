@@ -238,9 +238,11 @@ function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMa
     K_W = K * inner_v(space, V, W)
 
     WtM = inner_v(space, W, M)
-    G = inner_v(space, M, Ψ)
+    G = inner_v(space, Ψ, M)
+    F_G = lu(G; check = false)
+    issuccess(F_G) || return nothing
     C_Ψ = inner_v(space, W, Ψ)
-    K_mac_W = ((K_W * WtM) / G) * transpose(C_Ψ)
+    K_mac_W = ((K_W * WtM) / F_G) * transpose(C_Ψ)
     all(isfinite, K_mac_W) || return nothing
     K_mic_W = K_W .- K_mac_W
 
@@ -673,12 +675,15 @@ to `4096 * eps(T)` for `:fixedpoint` and `64 * eps(T)` for `:gmres`) and iterati
     return `GeometricSolvers.SUCCESS`, throws an `ErrorException` naming the substep (`K`, `L` or
     `S`), status code, residual norm and iteration count, and leaves `Y` as it was.
 
-The truncation is
+Under `truncation = :unweighted` (the default), the truncation is
 [`_truncate_keeping_moments`](@ref): it keeps the projection of
 ``f^+`` onto ``L^2_x \otimes \mathrm{span}\{1, v^2\}`` and of ``f^-`` onto
-``L^2_x \otimes \mathrm{span}\{v\}``, so it keeps the density, the kinetic energy and the
-momentum at every x node, and its `S` is upper triangular. The step keeps `nfixed`, 2 and 1, and
-the parity of every column of `V` bit for bit.
+``L^2_x \otimes \mathrm{span}\{v\}``, keeping `nfixed` at 2 and 1. Under
+`truncation = :weighted`, truncation splits off the oblique projection onto the Gaussian-weighted
+modes ``w(v)\{1, v^2\}`` and ``w(v)\{v\}`` with ``w(v) = \exp(-v^2 / (2\sigma^2))`` and
+``\sigma`` = `weight_sigma`, keeping `nfixed = 0`. Both modes keep the density, the kinetic
+energy and the momentum at every x node, an upper triangular `S`, and the parity of every column
+of `V` bit for bit.
 
 The energy ``H = h_x h_v \sum f v^2/2 + (h_x/2) \rho^\mathsf{T} G \rho`` depends on ``f^+``
 alone, and on it only through its moments on the fixed modes ``\{1, v^2\}``: the density
@@ -714,7 +719,8 @@ reconstruct ``f``; the sizes of its temporaries depend on the augmented ranks, a
 unchanged, with no truncation, and `τ < 0` steps back. A grid `field` with another closure than
 the periodic one, a rank of `method` above `min(nx, cld(nv, 2))` for ``f^+`` or
 `min(nx, fld(nv, 2))` for ``f^-``, a state whose rank of ``f^+`` or ``f^-`` is below
-`minrank[1]` or `minrank[2]`, and a `solver_tol` that is not finite and non-negative in `T`
+`minrank[1]` or `minrank[2]`, a `solver_tol` that is not finite and non-negative in `T`, and a
+`weight_sigma` that is not finite and positive in `T`
 throw an `ArgumentError` before `iszero(τ)` and before any write. A step of `τ ≠ 0`
 truncates a state above `rank` down. A substep whose core is not finite does not throw: it
 skips its truncation and writes a core of `NaN` at the input rank of its part, with the input
@@ -737,9 +743,10 @@ function lowrank_step!(Y::LowRankParityDistribution{T},
 end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
-# ranks and Stage-2 tolerance before any write, then the three substeps. The first f⁻ substep
-# assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus moved:
-# the step keeps the old factors and puts them back before it rethrows, and so leaves Y as it was.
+# ranks, Stage-2 tolerance and `weight_sigma` before any write, then the three substeps. The first
+# f⁻ substep assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus
+# moved: the step keeps the old factors and puts them back before it rethrows, and so leaves Y as
+# it was.
 function _parity_step!(
         Y::LowRankParityDistribution{T}, method::LowRankParitySplitting, field, τ) where {T}
     nx, nv = size(Y)

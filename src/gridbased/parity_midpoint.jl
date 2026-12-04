@@ -112,17 +112,19 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
     scale = max(norm(F0 .+ fp .+ fm), one(T))
 
     x_cache = fill(T(NaN), nx * nh)
+    y_buf = similar(fp)
+    W_buf = similar(fp)
     g_cache = similar(fp)
     h_cache = Vector{T}(undef, nx * nv)
     m_cache = similar(fm)
 
     function residual!(r, x, p)
-        y = _unpack_even_mat(reshape(x, nx, nh), nv)
-        g = F0 .+ y
+        _unpack_even_mat!(y_buf, reshape(x, nx, nh))
+        g = F0 .+ y_buf
         h = _grid_parity_midpoint_phi(m, g) .+ kinetic
         q = _grid_parity_midpoint_field(m, g, h)
         mm = fm .+ (τ / 2) .* q
-        R = 2 .* (y .- fp) .- τ .* _grid_parity_midpoint_field(m, mm, h)
+        R = 2 .* (y_buf .- fp) .- τ .* _grid_parity_midpoint_field(m, mm, h)
         r .= vec(view(R, :, 1:nh))
         return r
     end
@@ -130,18 +132,18 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
     function jvp!(Jv, x, w, p)
         if x != x_cache
             x_cache .= x
-            y = _unpack_even_mat(reshape(x, nx, nh), nv)
-            g_cache .= F0 .+ y
+            _unpack_even_mat!(y_buf, reshape(x, nx, nh))
+            g_cache .= F0 .+ y_buf
             h_cache .= _grid_parity_midpoint_phi(m, g_cache) .+ kinetic
             q = _grid_parity_midpoint_field(m, g_cache, h_cache)
             m_cache .= fm .+ (τ / 2) .* q
         end
-        W = _unpack_even_mat(reshape(w, nx, nh), nv)
-        δϕ = _grid_parity_midpoint_phi(m, W)
-        δq = _grid_parity_midpoint_field(m, W, h_cache) .+
+        _unpack_even_mat!(W_buf, reshape(w, nx, nh))
+        δϕ = _grid_parity_midpoint_phi(m, W_buf)
+        δq = _grid_parity_midpoint_field(m, W_buf, h_cache) .+
              _grid_parity_midpoint_field(m, g_cache, δϕ)
         δm = (τ / 2) .* δq
-        JR = 2 .* W .-
+        JR = 2 .* W_buf .-
              τ .* (_grid_parity_midpoint_field(m, m_cache, δϕ) .+
               _grid_parity_midpoint_field(m, δm, h_cache))
         Jv .= vec(view(JR, :, 1:nh))
@@ -161,11 +163,11 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
         "the Schur midpoint solve of grid ParityMidpoint returned $(status.code), with " *
         "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
 
-    y = _unpack_even_mat(reshape(x, nx, nh), nv)
-    g = F0 .+ y
-    h = _grid_parity_midpoint_phi(m, g) .+ kinetic
-    fp_new = 2 .* y .- fp
-    fm_new = fm .+ τ .* _grid_parity_midpoint_field(m, g, h)
+    y_sol = _unpack_even_mat(reshape(x, nx, nh), nv)
+    g_sol = F0 .+ y_sol
+    h_sol = _grid_parity_midpoint_phi(m, g_sol) .+ kinetic
+    fp_new = 2 .* y_sol .- fp
+    fm_new = fm .+ τ .* _grid_parity_midpoint_field(m, g_sol, h_sol)
     fp_new .= (fp_new .+ fp_new[:, end:-1:1]) ./ 2
     fm_new .= (fm_new .- fm_new[:, end:-1:1]) ./ 2
     return fp_new, fm_new

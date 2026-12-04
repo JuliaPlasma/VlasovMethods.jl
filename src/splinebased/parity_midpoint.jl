@@ -71,17 +71,19 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
     scale = max(norm(F0 .+ fp .+ fm), one(T))
 
     x_cache = fill(T(NaN), nx * nh)
+    y_buf = similar(fp)
+    W_buf = similar(fp)
     g_cache = similar(fp)
     hg_cache = Ref(_hamiltonian_values(dist, zeros(T, nx), true, shift))
     m_cache = similar(fm)
 
     function residual!(r, x, p)
-        y = _unpack_even_mat(reshape(x, nx, nh), nv)
-        g = F0 .+ y
+        _unpack_even_mat!(y_buf, reshape(x, nx, nh))
+        g = F0 .+ y_buf
         hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
         q = _spline_parity_field(model, hg, g)
         mm = fm .+ (τ / 2) .* q
-        R = 2 .* (y .- fp) .- τ .* _spline_parity_field(model, hg, mm)
+        R = 2 .* (y_buf .- fp) .- τ .* _spline_parity_field(model, hg, mm)
         r .= vec(view(R, :, 1:nh))
         return r
     end
@@ -89,18 +91,19 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
     function jvp!(Jv, x, w, p)
         if x != x_cache
             x_cache .= x
-            y = _unpack_even_mat(reshape(x, nx, nh), nv)
-            g_cache .= F0 .+ y
+            _unpack_even_mat!(y_buf, reshape(x, nx, nh))
+            g_cache .= F0 .+ y_buf
             hg_cache[] = _hamiltonian_values(dist, _spline_potential(model, g_cache), true, shift)
             q = _spline_parity_field(model, hg_cache[], g_cache)
             m_cache .= fm .+ (τ / 2) .* q
         end
         hg = hg_cache[]
-        W = _unpack_even_mat(reshape(w, nx, nh), nv)
-        hW = _hamiltonian_values(dist, _spline_potential(model, W), false)
-        δq = _spline_parity_field(model, hg, W) .+ _spline_parity_field(model, hW, g_cache)
+        _unpack_even_mat!(W_buf, reshape(w, nx, nh))
+        hW = _hamiltonian_values(dist, _spline_potential(model, W_buf), false)
+        δq = _spline_parity_field(model, hg, W_buf) .+
+             _spline_parity_field(model, hW, g_cache)
         δm = (τ / 2) .* δq
-        JR = 2 .* W .-
+        JR = 2 .* W_buf .-
              τ .* (_spline_parity_field(model, hW, m_cache) .+
               _spline_parity_field(model, hg, δm))
         Jv .= vec(view(JR, :, 1:nh))
@@ -120,11 +123,11 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
         "the Schur midpoint solve of spline ParityMidpoint returned $(status.code), with " *
         "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
 
-    y = _unpack_even_mat(reshape(x, nx, nh), nv)
-    g = F0 .+ y
-    hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
-    fp_new = 2 .* y .- fp
-    fm_new = fm .+ τ .* _spline_parity_field(model, hg, g)
+    y_sol = _unpack_even_mat(reshape(x, nx, nh), nv)
+    g_sol = F0 .+ y_sol
+    hg_sol = _hamiltonian_values(dist, _spline_potential(model, g_sol), true, shift)
+    fp_new = 2 .* y_sol .- fp
+    fm_new = fm .+ τ .* _spline_parity_field(model, hg_sol, g_sol)
     fp_new .= (fp_new .+ fp_new[:, end:-1:1]) ./ 2
     fm_new .= (fm_new .- fm_new[:, end:-1:1]) ./ 2
     return fp_new, fm_new

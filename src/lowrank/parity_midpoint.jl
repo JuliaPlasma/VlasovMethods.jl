@@ -717,9 +717,7 @@ function _parity_midpoint_step!(
         minus.S = fill(T(NaN), size(S0m))
         return Y
     end
-    Xp, Sp, Vp, nfp = tp
-    Xm, Sm, Vm, nfm = tm
-    plus.X, plus.S, plus.V, plus.nfixed = Xp, Sp, Vp, nfp
-    minus.X, minus.S, minus.V, minus.nfixed = Xm, Sm, Vm, nfm
+    plus.X, plus.S, plus.V, plus.nfixed = tp
+    minus.X, minus.S, minus.V, minus.nfixed = tm
     return Y
 end

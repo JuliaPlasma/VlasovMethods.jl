@@ -325,4 +325,9 @@ end
     Y.plus.S[1, 1] = NaN
     lowrank_step!(Y, meth, field, 0.0, 0.05)
     @test !all(isfinite, Y.plus.S) && !all(isfinite, Y.minus.S)
+    # Degenerate weight_sigma whose weighted moment Gram matrix is singular sets NaN cores cleanly
+    _, _, Y_deg, f_deg = make_grid_lr(Float64; nx = 10, nv = 16, rank = (4, 4))
+    lowrank_step!(
+        Y_deg, LowRankParityMidpoint((4, 4); weight_sigma = 1e-3), f_deg, 0.0, 0.05)
+    @test !all(isfinite, Y_deg.plus.S) && !all(isfinite, Y_deg.minus.S)
 end
