@@ -1,0 +1,136 @@
+using HDF5: h5open
+using LinearAlgebra: dot, norm
+using PoissonSolvers: Potential
+using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, basis_integrals,
+                     basis_values, quadrature_nodes, quadrature_weights, (..)
+using Test
+using VlasovMethods
+
+function make_spline_model(::Type{T}; nx = 10, nv = 16, vmax = T(6),
+        energy_gauge = ShiftedKineticEnergy()) where {T}
+    L = T(4π)
+    xb = PeriodicBSplineBasis(UniformMesh(nx, zero(T) .. L), 3)
+    vb = BSplineBasis(UniformMesh(nv - 3, (-vmax) .. vmax), 3, Free())
+    f0(x, v) = (one(T) + T(0.1) * cos(T(0.5) * x)) * (v^2 * exp(-v^2 / 2) / sqrt(T(2π))) *
+               (one(T) + T(0.08) * v * sin(T(0.5) * x))
+    dist = TensorSplineDistribution(xb, vb, f0)
+    space = SplineFactorSpace(xb, vb)
+    model = VlasovPoisson(dist, Potential(xb); energy_gauge)
+    return dist, space, model
+end
+
+function spline_invariants(model, space, A)
+    dist = model.distribution
+    load = VlasovMethods._spline_load(model, A)
+    phi = VlasovMethods._load_potential(model, load)
+    xq, vq = dist.xquadrature, dist.vquadrature
+    ix = collect(basis_integrals(xq))
+    iv = collect(basis_integrals(vq))
+    vn = quadrature_nodes(vq)
+    vw = quadrature_weights(vq)
+    V0 = basis_values(vq, 0)
+    iv_v = collect(V0 * (vw .* vn))
+    iv_v2 = collect(V0 * (vw .* (vn .^ 2 ./ 2)))
+    M = dot(ix, A * iv)
+    P = dot(ix, A * iv_v)
+    shift = VlasovMethods._kinetic_shift(dist.vbasis, model.energy_gauge)
+    H = dot(ix, A * iv_v2) + dot(phi, load) / 2 - (shift / 2) * M
+    C2 = abs2(norm(space.Ux * A * transpose(space.Uv))) / 2
+    return (; M, P, H, C2)
+end
+
+@testset "Spline ParityMidpoint constructor validation" begin
+    dist, _, model = make_spline_model(Float64)
+    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
+        model, (0.0, 1.0), 0.0)
+    @test_throws r"^ArgumentError: the time span tspan does not point forward" ParityMidpoint(
+        model, (1.0, 0.0), 0.1)
+    @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; tol = -1e-6)
+    @test_throws r"^ArgumentError: max_iterations is not between" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; max_iterations = -1)
+
+    xb = PeriodicBSplineBasis(UniformMesh(8, 0.0 .. 4π), 3)
+    vb_asym = BSplineBasis(UniformMesh(10, -5.0 .. 6.0), 3, Free())
+    d_asym = TensorSplineDistribution(xb, vb_asym, (x, v) -> exp(-v^2 / 2))
+    @test_throws r"^ArgumentError: spline ParityMidpoint needs a uniform velocity mesh on a symmetric" ParityMidpoint(
+        VlasovPoisson(d_asym, Potential(xb)), (0.0, 1.0), 0.1)
+
+    bad_bg = collect(range(-1.0, 1.0; length = size(dist.coefficients, 2)))
+    @test_throws r"^ArgumentError: the background f0 of spline ParitySplitting is not even" ParityMidpoint(
+        model, (0.0, 1.0), 0.1; background = bad_bg)
+end
+
+@testset "Spline ParityMidpoint matches GalerkinMidpoint, conserves H/H̃ and C₂, and runs ($T, $gauge)" for T in (
+        Float64, Float32),
+    gauge in (UnshiftedKineticEnergy(), ShiftedKineticEnergy())
+
+    dist, space, model = make_spline_model(T; nx = 10, nv = 16, energy_gauge = gauge)
+    A0 = copy(dist.coefficients)
+    inv0 = spline_invariants(model, space, A0)
+    τ = T(0.1)
+
+    pm = ParityMidpoint(model, (zero(T), 4 * τ), τ; tol = 32 * eps(T), max_iterations = 20)
+    nx, nv = size(A0)
+    F0 = repeat(permutedims(pm.background), nx, 1)
+    fp, fm = parity_split(A0, pm.background)
+    for _ in 1:4
+        fp, fm = VlasovMethods._spline_parity_midpoint_step(pm, F0, fp, fm, τ)
+    end
+    A1 = parity_merge(pm.background, fp, fm)
+    @test norm(A1 .- A0) > T(1e-3) * norm(A0)
+    @test fp == fp[:, end:-1:1]
+    @test fm == -fm[:, end:-1:1]
+
+    # Exact equivalence to monolithic GalerkinMidpoint at the same step size
+    gm = GalerkinMidpoint(
+        model, (zero(T), 4 * τ), τ; tol = 32 * eps(T), max_iterations = 20)
+    A_gm = copy(A0)
+    for k in 1:4
+        A_gm = VlasovMethods._midpoint_step(gm, A_gm, k)
+    end
+    rtol_eq = T === Float64 ? 1e-11 : T(5e-4)
+    @test norm(A1 .- A_gm) / norm(A_gm) ≤ rtol_eq
+
+    # Exact H (or H̃) and C₂ conservation plus R-reversibility
+    inv1 = spline_invariants(model, space, A1)
+    @test isapprox(inv1.H, inv0.H; rtol = rtol_eq)
+    @test isapprox(inv1.C2, inv0.C2; rtol = rtol_eq)
+
+    fp_r, fm_r = copy(fp), -fm
+    for _ in 1:4
+        fp_r, fm_r = VlasovMethods._spline_parity_midpoint_step(pm, F0, fp_r, fm_r, τ)
+    end
+    A_back = parity_merge(pm.background, fp_r, -fm_r)
+    @test norm(A_back .- A0) / norm(A0) ≤ rtol_eq
+
+    # run! round-trip
+    h5path = tempname() * ".h5"
+    try
+        out = run!(pm, h5path)
+        @test out === model.distribution
+        @test isapprox(out.coefficients, A1; rtol = 8 * eps(T))
+        h5open(h5path, "r") do f
+            z = read(f["z"])
+            t = read(f["t"])
+            @test size(z) == (nx * nv, 5)
+            @test length(t) == 5
+            @test eltype(z) === T
+            @test isapprox(reshape(z[:, end], nx, nv), A1; rtol = 8 * eps(T))
+        end
+    finally
+        isfile(h5path) && rm(h5path)
+    end
+
+    # Unconverged solve throws and leaves coefficients unchanged
+    before = copy(model.distribution.coefficients)
+    pm_fail = ParityMidpoint(model, (zero(T), τ), τ; tol = zero(T), max_iterations = 0)
+    h5fail = tempname() * ".h5"
+    try
+        @test_throws r"^the Schur midpoint solve of spline ParityMidpoint returned" run!(
+            pm_fail, h5fail)
+        @test model.distribution.coefficients == before
+    finally
+        isfile(h5fail) && rm(h5fail)
+    end
+end

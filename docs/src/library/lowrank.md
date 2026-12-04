@@ -60,9 +60,9 @@ Modules = [VlasovMethods]
 Pages = ["lowrank/spline_midpoint.jl"]
 ```
 
-## The low-rank parity splitting
+## The low-rank parity integrators
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["lowrank/parity.jl", "lowrank/spline_parity.jl"]
+Pages = ["lowrank/parity.jl", "lowrank/spline_parity.jl", "lowrank/parity_midpoint.jl"]
 ```

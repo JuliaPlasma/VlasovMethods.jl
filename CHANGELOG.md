@@ -17,6 +17,34 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ## [Unreleased]
 
+### New Features
+
+- **`ParityMidpoint` full-order Schur-reduced coupled implicit-midpoint parity integrator (grid
+  and spline).** `ParityMidpoint(model, tspan, tstep; background, tol, max_iterations)` advances
+  1D1V `GridDistribution` and `TensorSplineDistribution` Vlasov–Poisson models by eliminating
+  the odd midpoint state algebraically onto the half-velocity even midpoint and solving the
+  reduced nonlinear system by matrix-free Newton–GMRES with the exact analytic Schur JVP. The
+  step removes the parity-splitting CFL restriction while preserving quadratic energy
+  (`H` or `H̃`), the `L²` Casimir `C₂`, total mass and momentum (up to spline boundary flux),
+  and `R`-reversibility to `tol`. On splines it coincides with monolithic `GalerkinMidpoint`.
+- **`LowRankParityMidpoint` CFL-free coupled implicit-midpoint dynamical low-rank parity
+  integrator (grid and spline).** `LowRankParityMidpoint(rank; tol, minrank, truncation,
+  weight_sigma, solver_tol, kl_solver_tol, max_iterations)` advances a
+  `LowRankParityDistribution` via `lowrank_step!` on both `LowRankFields1D1V`
+  (`PeriodicVelocityClosure`) and `SplineLowRankFields1D1V` (`UnshiftedKineticEnergy` and
+  `ShiftedKineticEnergy`). All three substeps (`K`, `L`, `S`) couple `f⁺` and `f⁻` implicitly
+  at the midpoint via Schur elimination; the S-step uses precomputed rectangular block
+  operators without square zero-padding and caches potential contractions across GMRES inner
+  iterations, preserving both quadratic energy and `C₂` on the augmented S-step.
+- **Weighted macro-micro moment-preserving truncation (`truncation = :weighted`) for
+  `LowRankParitySplitting` and `LowRankParityMidpoint`.** Both low-rank parity methods now
+  accept `truncation = :unweighted | :weighted` and `weight_sigma > 0` (defaulting to
+  `:unweighted` in `LowRankParitySplitting` for backward compatibility and `:weighted` in
+  `LowRankParityMidpoint`). Under `:weighted`, truncation splits off the Gaussian-weighted macro
+  projection onto `exp(-v² / (2σ²)){1, v²}` (even) and `exp(-v² / (2σ²)){v}` (odd) via oblique
+  projection against `{1, v²}` and `{v}`, keeping density, kinetic energy and momentum exact
+  without leaving uncancelled polynomial residuals at the velocity boundaries.
+
 ### Bug Fixes
 
 - **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity

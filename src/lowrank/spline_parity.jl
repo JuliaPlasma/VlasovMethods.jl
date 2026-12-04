@@ -161,6 +161,28 @@ function _truncate_keeping_moments(space::SplineFactorSpace, K::AbstractMatrix{T
     return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁)
 end
 
+# Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted
+# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) in the spline coefficient basis.
+function _weighted_moment_bases(space::SplineFactorSpace{T}, parity, σ::T) where {T}
+    q = space.vquadrature
+    v = Vector{T}(quadrature_nodes(q))
+    wv = Vector{T}(quadrature_weights(q))
+    B0 = basis_values(q, 0)
+    w = exp.(-(v .^ 2) ./ (2 * σ^2))
+    if parity > 0
+        G_M = hcat(one.(v), v .^ 2)
+        G_Ψ = hcat(w, (v .^ 2) .* w)
+    else
+        G_M = reshape(v, :, 1)
+        G_Ψ = reshape(v .* w, :, 1)
+    end
+    M = _mass_solve!(space.Uv, Matrix{T}(B0 * (wv .* G_M)))
+    Ψ = _mass_solve!(space.Uv, Matrix{T}(B0 * (wv .* G_Ψ)))
+    M .= (M .+ parity .* M[end:-1:1, :]) ./ 2
+    Ψ .= (Ψ .+ parity .* Ψ[end:-1:1, :]) ./ 2
+    return M, Ψ
+end
+
 # The closed space of a spline state: the Mx-orthonormal basis of [X̂ 1 G X̂], with 1 the
 # coefficients of the constant (the periodic basis is a partition of unity) and G X̂ the potentials
 # of the columns of X̂ as densities, in the convention of the spline model.
