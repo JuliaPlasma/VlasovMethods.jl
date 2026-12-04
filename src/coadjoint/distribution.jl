@@ -39,7 +39,15 @@ function coadjoint_hbar(L::Real, V_eff::Real, rank::Integer)
         throw(ArgumentError("coadjoint_hbar: V_eff must be finite and positive in $T, got $V_eff"))
     rank >= 1 ||
         throw(ArgumentError("coadjoint_hbar: rank must be ≥ 1, got $rank"))
-    hbar = (L_T * V_T) / (T(π) * T(rank))
+    r_T = convert(T, rank)
+    hbar = if isfinite(r_T)
+        mL, eL = frexp(L_T)
+        mV, eV = frexp(V_T)
+        mR, eR = frexp(r_T)
+        ldexp((mL * mV) / (T(π) * mR), eL + eV - eR)
+    else
+        zero(T)
+    end
     isfinite(hbar) && hbar > zero(T) ||
         throw(ArgumentError(
             "coadjoint_hbar: resulting hbar = $hbar is not finite and positive in $T"))
@@ -83,8 +91,9 @@ velocities `v = hbar .* k`, zero-mean periodic Poisson Green multipliers `G_hat`
 When `T` is not given explicitly, it is promoted from the endpoints of `domain` (or `L`), and
 `hbar` is converted to `T` before validation.
 
-Throws an `ArgumentError` for odd `N`, `N < 4`, non-finite or non-increasing `domain`, or
-non-finite / non-positive `hbar` in `T`.
+Throws an `ArgumentError` for odd `N`, `N < 4`, non-finite or non-increasing `domain`,
+non-finite / non-positive `hbar` in `T`, or extreme `(L, hbar)` scales that overflow the spectral
+operators in `T`.
 """
 struct CoadjointFourierBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
     domain::Tuple{T, T}
@@ -106,10 +115,15 @@ struct CoadjointFourierBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
         x = T[a + T(j - 1) * hx for j in 1:N_int]
         half_N = N_int ÷ 2
         k_scale = (T(2) * T(π)) / L
-        k = T[k_scale * T(j <= half_N ? j - 1 : j - 1 - N_int) for j in 1:N_int]
+        k = T[j == 1 ? zero(T) : k_scale * T(j <= half_N ? j - 1 : j - 1 - N_int)
+              for j in 1:N_int]
         v = hbar_T .* k
         G_hat = T[iszero(km) ? zero(T) : inv(km^2) for km in k]
         T_kin = (v .^ 2) ./ T(2)
+        all(isfinite, k) && all(isfinite, v) && all(isfinite, G_hat) &&
+        all(isfinite, T_kin) ||
+            throw(ArgumentError(
+                "CoadjointFourierBasis spectral operators overflowed in $T for L = $L, hbar = $hbar_T"))
         return new{T}((a, b), N_int, L, hx, hv, hbar_T, x, k, v, G_hat, T_kin)
     end
 end
@@ -124,6 +138,15 @@ function CoadjointFourierBasis(L::Real, N::Integer; hbar::Real)
     return CoadjointFourierBasis{T}((zero(T), convert(T, L)), N; hbar)
 end
 
+function _validate_spline_dims(N::Integer, p::Integer)
+    p >= 1 ||
+        throw(ArgumentError("CoadjointSplineBasis requires degree ≥ 1, got degree = $p"))
+    N > p ||
+        throw(ArgumentError(
+            "CoadjointSplineBasis requires N > degree, got N = $N, degree = $p"))
+    return nothing
+end
+
 function _validate_spline_xbasis(
         xbasis::PeriodicBSplineBasis{T}, hbar::Real) where {T <: AbstractFloat}
     xbasis.mesh isa UniformMesh ||
@@ -132,17 +155,45 @@ function _validate_spline_xbasis(
             "got $(nameof(typeof(xbasis.mesh)))"))
     N = nbasis(xbasis)
     p = degree(xbasis)
-    p >= 1 ||
-        throw(ArgumentError("CoadjointSplineBasis requires degree ≥ 1, got degree = $p"))
-    N > p ||
-        throw(ArgumentError(
-            "CoadjointSplineBasis requires N > degree, got N = $N, degree = $p"))
+    _validate_spline_dims(N, p)
     dom = domain(xbasis)
     a_raw = leftendpoint(dom)
     b_raw = rightendpoint(dom)
     a, b, L, N_int, hbar_T, hx, hv = _check_coadjoint_grid(
         T, (a_raw, b_raw), N, hbar, "CoadjointSplineBasis")
     return a, b, L, N_int, p, hbar_T, hx, hv
+end
+
+function _build_spline_operators(xbasis::PeriodicBSplineBasis{T}, L::T,
+        N_int::Int, p::Int, hbar_T::T) where {T <: AbstractFloat}
+    quad = SplineQuadrature(xbasis; nq = max(5, quadrature_order(p)))
+    B0 = basis_values(quad, 0)
+    B0T = SparseMatrixCSC(transpose(B0))
+    wq = collect(T, quadrature_weights(quad))
+    xq = collect(T, quadrature_nodes(quad))
+    m_int = collect(T, basis_integrals(quad))
+    M = mass_matrix(quad)
+    K = stiffness_matrix(quad)
+    D = derivative_matrix(quad)
+
+    M_eig = real.(fft(Vector{T}(M[:, 1])))
+    K_eig = real.(fft(Vector{T}(K[:, 1])))
+    K_pinv_eig = T[m == 1 ? zero(T) : inv(K_eig[m]) for m in 1:N_int]
+    T_eig = K_eig .* (T(0.5) .* (hbar_T ./ M_eig))
+    T_eig[1] = zero(T)
+
+    half_N = N_int ÷ 2
+    k_scale = (T(2) * T(π)) / L
+    k = T[j == 1 ? zero(T) : k_scale * T(j <= half_N ? j - 1 : j - 1 - N_int)
+          for j in 1:N_int]
+    v = hbar_T .* k
+
+    all(isfinite, M_eig) && all(>(zero(T)), M_eig) &&
+    all(isfinite, K_eig) && all(isfinite, K_pinv_eig) &&
+    all(isfinite, T_eig) && all(isfinite, k) && all(isfinite, v) ||
+        throw(ArgumentError(
+            "CoadjointSplineBasis spectral operators overflowed in $T for L = $L, hbar = $hbar_T"))
+    return quad, k, v, B0, B0T, wq, xq, m_int, M, K, D, M_eig, K_eig, K_pinv_eig, T_eig
 end
 
 @doc raw"""
@@ -158,10 +209,11 @@ polynomial `degree ≥ 1` (`N > degree`), finite positive period `L = b - a`, an
 Precomputes the `SplineQuadrature` with `nq = max(5, quadrature_order(degree(xbasis)))`, sparse
 evaluation and Galerkin matrices (`B0`, `B0T`, `M`, `K`, `D`), quadrature nodes `xq`, weights `wq`,
 basis integrals `m_int`, and circulant eigenvalues `M_eig`, `K_eig`, `K_pinv_eig` (`0` at mode 1),
-and `T_eig = (hbar / 2) .* (K_eig ./ M_eig)`.
+and `T_eig = (hbar / 2) .* (K_eig ./ M_eig)` (`0` at mode 1).
 
 Throws an `ArgumentError` for non-uniform spline meshes, odd `N`, `N < 4`, `degree < 1`,
-`N ≤ degree`, non-finite or non-increasing domains, or non-finite / non-positive `hbar` in `T`.
+`N ≤ degree`, non-finite or non-increasing domains, non-finite / non-positive `hbar` in `T`, or
+extreme `(L, hbar)` scales that overflow the spectral operators in `T`.
 """
 struct CoadjointSplineBasis{
     T <: AbstractFloat, XB <: PeriodicBSplineBasis{T}, QT <: SplineQuadrature{T}} <:
@@ -193,45 +245,29 @@ struct CoadjointSplineBasis{
             xbasis::XB; hbar::Real) where {
             T <: AbstractFloat, XB <: PeriodicBSplineBasis{T}}
         a, b, L, N_int, p, hbar_T, hx, hv = _validate_spline_xbasis(xbasis, hbar)
-
-        quad = SplineQuadrature(xbasis; nq = max(5, quadrature_order(p)))
-        B0 = basis_values(quad, 0)
-        B0T = SparseMatrixCSC(transpose(B0))
-        wq = collect(T, quadrature_weights(quad))
-        xq = collect(T, quadrature_nodes(quad))
-        m_int = collect(T, basis_integrals(quad))
-        M = mass_matrix(quad)
-        K = stiffness_matrix(quad)
-        D = derivative_matrix(quad)
-
-        M_eig = real.(fft(Vector{T}(M[:, 1])))
-        K_eig = real.(fft(Vector{T}(K[:, 1])))
-        K_pinv_eig = T[m == 1 ? zero(T) : inv(K_eig[m]) for m in 1:N_int]
-        T_eig = (T(0.5) * hbar_T) .* (K_eig ./ M_eig)
-
-        half_N = N_int ÷ 2
-        k_scale = (T(2) * T(π)) / L
-        k = T[k_scale * T(j <= half_N ? j - 1 : j - 1 - N_int) for j in 1:N_int]
-        v = hbar_T .* k
-
+        quad, k, v, B0, B0T, wq, xq, m_int, M, K, D, M_eig,
+        K_eig, K_pinv_eig, T_eig = _build_spline_operators(
+            xbasis, L, N_int, p, hbar_T)
         return new{T, XB, typeof(quad)}(
             xbasis, quad, (a, b), N_int, L, hx, hv, hbar_T, k, v,
             B0, B0T, wq, xq, m_int, M, K, D, M_eig, K_eig, K_pinv_eig, T_eig)
     end
-end
 
-function CoadjointSplineBasis{T}(
-        domain::Tuple{Real, Real}, N::Integer, degree::Integer = 3;
-        hbar::Real) where {T <: AbstractFloat}
-    a, b, _, N_int, hbar_T, _, _ = _check_coadjoint_grid(
-        T, domain, N, hbar, "CoadjointSplineBasis")
-    degree >= 1 ||
-        throw(ArgumentError("CoadjointSplineBasis requires degree ≥ 1, got degree = $degree"))
-    N_int > degree ||
-        throw(ArgumentError(
-            "CoadjointSplineBasis requires N > degree, got N = $N_int, degree = $degree"))
-    xbasis = PeriodicBSplineBasis(UniformMesh(N_int, a .. b), Int(degree))
-    return CoadjointSplineBasis(xbasis; hbar = hbar_T)
+    function CoadjointSplineBasis{T}(
+            domain::Tuple{Real, Real}, N::Integer, degree::Integer = 3;
+            hbar::Real) where {T <: AbstractFloat}
+        a, b, L, N_int, hbar_T, hx, hv = _check_coadjoint_grid(
+            T, domain, N, hbar, "CoadjointSplineBasis")
+        p = Int(degree)
+        _validate_spline_dims(N_int, p)
+        xbasis = PeriodicBSplineBasis(UniformMesh(N_int, a .. b), p)
+        quad, k, v, B0, B0T, wq, xq, m_int, M, K, D, M_eig,
+        K_eig, K_pinv_eig, T_eig = _build_spline_operators(
+            xbasis, L, N_int, p, hbar_T)
+        return new{T, typeof(xbasis), typeof(quad)}(
+            xbasis, quad, (a, b), N_int, L, hx, hv, hbar_T, k, v,
+            B0, B0T, wq, xq, m_int, M, K, D, M_eig, K_eig, K_pinv_eig, T_eig)
+    end
 end
 
 function CoadjointSplineBasis(domain::Tuple{Real, Real}, N::Integer, degree::Integer = 3;
@@ -332,6 +368,7 @@ function _build_positive_factor(basis::CoadjointFourierBasis{T}, f0) where {T <:
     x = basis.x
     k = basis.k
     v = basis.v
+    sqrt_hx_hv = sqrt(hx) * sqrt(hv)
     A = zeros(Complex{T}, N, N)
     for m in 1:N
         vm = v[m]
@@ -342,7 +379,7 @@ function _build_positive_factor(basis::CoadjointFourierBasis{T}, f0) where {T <:
             isfinite(fv) || throw(ArgumentError(
                 "CoadjointOrbitDistribution: f0 returned non-finite value $f_raw at ($(x[j]), $vm)"))
             if fv > zero(T)
-                A[j, m] = sqrt(hx * hv * fv) * cis(km * (x[j] - a))
+                A[j, m] = (sqrt_hx_hv * sqrt(fv)) * cis(km * (x[j] - a))
             end
         end
     end
@@ -354,7 +391,7 @@ function _build_positive_factor(basis::CoadjointSplineBasis{T}, f0) where {T <:
     N = basis.N
     Nq = length(basis.xq)
     a = first(basis.domain)
-    hv = basis.hv
+    sqrt_hv = sqrt(basis.hv)
     xq = basis.xq
     wq = basis.wq
     k = basis.k
@@ -369,7 +406,7 @@ function _build_positive_factor(basis::CoadjointSplineBasis{T}, f0) where {T <:
             isfinite(fv) || throw(ArgumentError(
                 "CoadjointOrbitDistribution: f0 returned non-finite value $f_raw at ($(xq[q]), $vm)"))
             if fv > zero(T)
-                Phi_w[q, m] = wq[q] * sqrt(hv * fv) * cis(km * (xq[q] - a))
+                Phi_w[q, m] = ((wq[q] * sqrt_hv) * sqrt(fv)) * cis(km * (xq[q] - a))
             end
         end
     end
@@ -420,11 +457,7 @@ function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
     U_sel = _unwhiten_orbitals(basis, Matrix{Complex{T}}(F.U[:, 1:r]))
     Λ_sel = Vector{T}(Λ_all[1:r])
     if rescale_mass && r < N
-        mass_all = sum(Λ_all)
-        mass_r = sum(Λ_sel)
-        if mass_r > zero(T)
-            Λ_sel .*= mass_all / mass_r
-        end
+        Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
     return CoadjointOrbitDistribution(basis, U_sel, Λ_sel)
 end

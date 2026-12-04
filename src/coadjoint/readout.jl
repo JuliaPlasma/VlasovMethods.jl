@@ -1,6 +1,7 @@
 function _validate_eval_vectors(
         ::Type{T}, x_eval::AbstractVector{<:Real}, v_eval::AbstractVector{<:Real},
         caller::AbstractString) where {T <: AbstractFloat}
+    Base.require_one_based_indexing(x_eval, v_eval)
     all(isfinite, x_eval) ||
         throw(ArgumentError("$caller: x_eval contains non-finite entries"))
     all(isfinite, v_eval) ||
@@ -12,6 +13,17 @@ function _validate_eval_vectors(
     all(isfinite, v_e) ||
         throw(ArgumentError("$caller: v_eval contains entries that overflow in $T"))
     return x_e, v_e
+end
+
+# Two-stage periodic offset in [0, L), avoiding (x - a) overflow when a and x have opposite signs.
+@inline function _mod_offset(x::T, a::T, L::T) where {T <: AbstractFloat}
+    return mod(mod(x, L) - mod(a, L), L)
+end
+
+# Overflow-safe shortest signed periodic displacement in [-L/2, L/2).
+@inline function _wrap_signed_diff(x::T, x0::T, L::T, half_L::T) where {T <: AbstractFloat}
+    d_raw = mod(mod(x, L) - mod(x0, L), L)
+    return d_raw >= half_L ? d_raw - L : d_raw
 end
 
 function _wigner_vel_matrix(
@@ -33,18 +45,50 @@ end
 
 function _check_on_2N_grid(x_e::Vector{T}, a::T, b::T, L::T, hx::T, N::Int) where {T}
     h2 = T(0.5) * hx
+    half_L = T(0.5) * L
     N2 = 2 * N
-    tol = T(32) * eps(T) * max(L, abs(a), abs(b))
+    tol = min(T(0.25) * h2, T(32) * eps(T) * max(L, abs(a), abs(b)))
     j2_idx = Vector{Int}(undef, length(x_e))
     @inbounds for i in eachindex(x_e)
-        ξ = mod(x_e[i] - a, L)
+        ξ = _mod_offset(x_e[i], a, L)
         u = ξ / h2
         q = round(Int, u)
-        rem = abs(mod(ξ - T(q) * h2 + T(0.5) * L, L) - T(0.5) * L)
+        rem = abs(_wrap_signed_diff(ξ, T(q) * h2, L, half_L))
         rem <= tol || return nothing
         j2_idx[i] = mod(q, N2) + 1
     end
     return j2_idx
+end
+
+function _upsample_fourier_2N!(psi_out::Matrix{Complex{T}}, c2_buf::Vector{Complex{T}},
+        plan_2N_b, Uk::Matrix{Complex{T}}, inv_sqrt_hx::T,
+        phases::Union{Nothing, Vector{Complex{T}}} = nothing,
+        phase_nyq_pos::Complex{T} = one(Complex{T})) where {T <: AbstractFloat}
+    N, r = size(Uk)
+    N2 = 2 * N
+    half_N = N ÷ 2
+    phase_nyq_neg = conj(phase_nyq_pos)
+    for col in 1:r
+        fill!(c2_buf, zero(Complex{T}))
+        @inbounds begin
+            for m in 1:half_N
+                val = Uk[m, col] * inv_sqrt_hx
+                c2_buf[m] = phases === nothing ? val : val * phases[m]
+            end
+            nyq = T(0.5) * Uk[half_N + 1, col] * inv_sqrt_hx
+            c2_buf[half_N + 1] = phases === nothing ? nyq : nyq * phase_nyq_pos
+            c2_buf[N2 - half_N + 1] = phases === nothing ? nyq : nyq * phase_nyq_neg
+            for m in (half_N + 2):N
+                val = Uk[m, col] * inv_sqrt_hx
+                c2_buf[N2 - N + m] = phases === nothing ? val : val * phases[m]
+            end
+        end
+        p_a = plan_2N_b * c2_buf
+        @inbounds for j2 in 1:N2
+            psi_out[j2, col] = T(2) * p_a[j2]
+        end
+    end
+    return psi_out
 end
 
 function _wigner_from_psi2N(psi_2N::Matrix{Complex{T}}, Λ::Vector{T},
@@ -127,61 +171,30 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointFourier
     Uk = fft(d.U, 1)
     inv_sqrt_hx = inv(sqrt(basis.hx))
 
+    c2_buf = zeros(Complex{T}, N2)
+    plan_2N_b = plan_ifft(c2_buf)
+
     j2_idx = _check_on_2N_grid(x_e, a_dom, b_dom, basis.L, basis.hx, N)
     if j2_idx !== nothing
         psi_2N = Matrix{Complex{T}}(undef, N2, r)
-        c2_buf = zeros(Complex{T}, N2)
-        plan_2N_b = plan_ifft(c2_buf)
-        for col in 1:r
-            fill!(c2_buf, zero(Complex{T}))
-            @inbounds begin
-                for m in 1:half_N
-                    c2_buf[m] = Uk[m, col] * inv_sqrt_hx
-                end
-                nyq = T(0.5) * Uk[half_N + 1, col] * inv_sqrt_hx
-                c2_buf[half_N + 1] = nyq
-                c2_buf[N2 - half_N + 1] = nyq
-                for m in (half_N + 2):N
-                    c2_buf[N2 - N + m] = Uk[m, col] * inv_sqrt_hx
-                end
-            end
-            p_a = plan_2N_b * c2_buf
-            @inbounds for j2 in 1:N2
-                psi_2N[j2, col] = T(2) * p_a[j2]
-            end
-        end
+        _upsample_fourier_2N!(psi_2N, c2_buf, plan_2N_b, Uk, inv_sqrt_hx)
         return _wigner_from_psi2N(psi_2N, d.Λ, j2_idx, E_v)
     end
 
     # Arbitrary off-grid x_eval: exact shifted 2N split-Nyquist trigonometric evaluation.
     k = basis.k
     k_nyq = abs(k[half_N + 1])
-    c2_buf = zeros(Complex{T}, N2)
-    plan_2N_b = plan_ifft(c2_buf)
+    phases = Vector{Complex{T}}(undef, N)
     psi_shift = Matrix{Complex{T}}(undef, N2, r)
     Corr = Matrix{Complex{T}}(undef, nx_e, N)
     for i in 1:nx_e
-        ξ = mod(x_e[i] - a_dom, basis.L)
-        phase_nyq_pos = cis(k_nyq * ξ)
-        phase_nyq_neg = conj(phase_nyq_pos)
-        for col in 1:r
-            fill!(c2_buf, zero(Complex{T}))
-            @inbounds begin
-                for m in 1:half_N
-                    c2_buf[m] = Uk[m, col] * inv_sqrt_hx * cis(k[m] * ξ)
-                end
-                nyq = T(0.5) * Uk[half_N + 1, col] * inv_sqrt_hx
-                c2_buf[half_N + 1] = nyq * phase_nyq_pos
-                c2_buf[N2 - half_N + 1] = nyq * phase_nyq_neg
-                for m in (half_N + 2):N
-                    c2_buf[N2 - N + m] = Uk[m, col] * inv_sqrt_hx * cis(k[m] * ξ)
-                end
-            end
-            p_a = plan_2N_b * c2_buf
-            @inbounds for j2 in 1:N2
-                psi_shift[j2, col] = T(2) * p_a[j2]
-            end
+        ξ = _mod_offset(x_e[i], a_dom, basis.L)
+        @inbounds for m in 1:N
+            phases[m] = cis(k[m] * ξ)
         end
+        phase_nyq_pos = cis(k_nyq * ξ)
+        _upsample_fourier_2N!(
+            psi_shift, c2_buf, plan_2N_b, Uk, inv_sqrt_hx, phases, phase_nyq_pos)
         @inbounds for idx in 1:N
             s = idx <= half_N ? idx - 1 : idx - 1 - N
             jp = mod1(1 + s, N2)
@@ -229,7 +242,7 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointSplineB
     C = d.U
     Λ = d.Λ
     for i in 1:nx_e
-        xi = x_e[i]
+        xi = a_dom + _mod_offset(x_e[i], a_dom, basis.L)
         for idx in 1:N
             s = idx <= half_N ? idx - 1 : idx - 1 - N
             shift = T(s) * h2
@@ -262,7 +275,7 @@ function _build_husimi_window!(G_win::Vector{T}, D_wrap::Vector{T}, x_nodes::Vec
     N = length(x_nodes)
     half_L = T(0.5) * L
     @inbounds for l in 1:N
-        D_wrap[l] = mod(x_nodes[l] - x0 + half_L, L) - half_L
+        D_wrap[l] = _wrap_signed_diff(x_nodes[l], x0, L, half_L)
     end
     ratio = σ / L
     if ratio >= T(4)
@@ -331,31 +344,38 @@ function husimi_distribution(d::CoadjointOrbitDistribution{T},
     return _husimi_impl(d, x_e, v_e, σ)
 end
 
-function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
-        x_e::Vector{T}, v_e::Vector{T}, σ::T) where {T}
-    basis = d.basis
-    N, r = size(d.U)
+function _husimi_core!(H_out::Matrix{T}, x_nodes::Vector{T},
+        weights::Union{Nothing, Vector{T}}, Ψ::Matrix{Complex{T}},
+        Λ::Vector{T}, L::T, hbar::T, x_e::Vector{T}, v_e::Vector{T},
+        σ::T) where {T <: AbstractFloat}
+    M, r = size(Ψ)
     nx_e, nv_e = length(x_e), length(v_e)
-    H_out = Matrix{T}(undef, nx_e, nv_e)
-    G_win = Vector{T}(undef, N)
-    D_wrap = Vector{T}(undef, N)
-    F_i = Matrix{Complex{T}}(undef, nv_e, N)
+    G_win = Vector{T}(undef, M)
+    D_wrap = Vector{T}(undef, M)
+    F_i = Matrix{Complex{T}}(undef, nv_e, M)
     Z = Matrix{Complex{T}}(undef, nv_e, r)
-    scale = inv(T(2) * T(π) * basis.hbar)
-    inv_hbar = inv(basis.hbar)
-    Λ = d.Λ
+    scale = inv(T(2) * T(π) * hbar)
+    inv_hbar = inv(hbar)
 
     for i in 1:nx_e
-        _build_husimi_window!(G_win, D_wrap, basis.x, x_e[i], basis.L, σ)
-        inv_nrm = inv(norm(G_win))
-        @inbounds for l in 1:N
-            gl = G_win[l] * inv_nrm
+        _build_husimi_window!(G_win, D_wrap, x_nodes, x_e[i], L, σ)
+        if weights === nothing
+            inv_nrm = inv(norm(G_win))
+        else
+            nrm2 = zero(T)
+            @inbounds for l in 1:M
+                nrm2 += weights[l] * G_win[l]^2
+            end
+            inv_nrm = inv(sqrt(nrm2))
+        end
+        @inbounds for l in 1:M
+            gl = (weights === nothing ? G_win[l] : weights[l] * G_win[l]) * inv_nrm
             dl = D_wrap[l] * inv_hbar
             for j in 1:nv_e
                 F_i[j, l] = gl * cis(-v_e[j] * dl)
             end
         end
-        mul!(Z, F_i, d.U)
+        mul!(Z, F_i, Ψ)
         @inbounds for j in 1:nv_e
             s = zero(T)
             for col in 1:r
@@ -367,45 +387,17 @@ function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T
     return H_out
 end
 
+function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
+        x_e::Vector{T}, v_e::Vector{T}, σ::T) where {T}
+    H_out = Matrix{T}(undef, length(x_e), length(v_e))
+    return _husimi_core!(
+        H_out, d.basis.x, nothing, d.U, d.Λ, d.basis.L, d.basis.hbar, x_e, v_e, σ)
+end
+
 function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointSplineBasis{T}},
         x_e::Vector{T}, v_e::Vector{T}, σ::T) where {T}
-    basis = d.basis
-    Nq = length(basis.xq)
-    r = size(d.U, 2)
-    nx_e, nv_e = length(x_e), length(v_e)
-    Ψ_q = basis.B0T * d.U
-    H_out = Matrix{T}(undef, nx_e, nv_e)
-    G_win = Vector{T}(undef, Nq)
-    D_wrap = Vector{T}(undef, Nq)
-    F_i = Matrix{Complex{T}}(undef, nv_e, Nq)
-    Z = Matrix{Complex{T}}(undef, nv_e, r)
-    scale = inv(T(2) * T(π) * basis.hbar)
-    inv_hbar = inv(basis.hbar)
-    wq = basis.wq
-    Λ = d.Λ
-
-    for i in 1:nx_e
-        _build_husimi_window!(G_win, D_wrap, basis.xq, x_e[i], basis.L, σ)
-        nrm2 = zero(T)
-        @inbounds for q in 1:Nq
-            nrm2 += wq[q] * G_win[q]^2
-        end
-        inv_nrm = inv(sqrt(nrm2))
-        @inbounds for q in 1:Nq
-            gw = wq[q] * G_win[q] * inv_nrm
-            dq = D_wrap[q] * inv_hbar
-            for j in 1:nv_e
-                F_i[j, q] = gw * cis(-v_e[j] * dq)
-            end
-        end
-        mul!(Z, F_i, Ψ_q)
-        @inbounds for j in 1:nv_e
-            s = zero(T)
-            for col in 1:r
-                s += Λ[col] * abs2(Z[j, col])
-            end
-            H_out[i, j] = scale * s
-        end
-    end
-    return H_out
+    H_out = Matrix{T}(undef, length(x_e), length(v_e))
+    Ψ_q = d.basis.B0T * d.U
+    return _husimi_core!(
+        H_out, d.basis.xq, d.basis.wq, Ψ_q, d.Λ, d.basis.L, d.basis.hbar, x_e, v_e, σ)
 end

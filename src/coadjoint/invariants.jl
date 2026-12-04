@@ -16,7 +16,8 @@ function _coadjoint_density_potential!(ρ::Vector{T}, ϕ::Vector{T},
     end
     ρ_hat .= fft(ρ_c)
     @inbounds for m in 1:N
-        ϕ_hat[m] = ρ_hat[m] * basis.G_hat[m]
+        ρm = ρ_hat[m]
+        ϕ_hat[m] = iszero(ρm) ? zero(Complex{T}) : ρm * basis.G_hat[m]
     end
     ϕ_c = ifft(ϕ_hat)
     @inbounds for j in 1:N
@@ -48,13 +49,33 @@ function _coadjoint_density_potential!(Ψ_q::Matrix{Complex{T}}, w_n::Vector{T},
     end
     f_rhs = fft(buf_fft)
     @inbounds for i in 1:N
-        f_rhs[i] *= basis.K_pinv_eig[i]
+        fi = f_rhs[i]
+        f_rhs[i] = iszero(fi) ? zero(Complex{T}) : fi * basis.K_pinv_eig[i]
     end
     ϕ_c = ifft(f_rhs)
     @inbounds for i in 1:N
         ϕ_hat[i] = real(ϕ_c[i])
     end
     return b_load, rhs_pois, ϕ_hat
+end
+
+# Scaled real non-negative purity Casimir Tr((G_ov * Diagonal(Λ))^2) / (4π ħ) for Hermitian G_ov.
+function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T}
+    inv_s = inv(sqrt(T(4) * T(π)) * sqrt(hbar))
+    r = length(Λ)
+    acc = zero(T)
+    @inbounds for b in 1:r
+        lb = Λ[b] * inv_s
+        iszero(lb) && continue
+        for a in 1:r
+            la = Λ[a] * inv_s
+            iszero(la) && continue
+            g2 = abs2(G_ov[a, b])
+            iszero(g2) && continue
+            acc += (la * lb) * g2
+        end
+    end
+    return acc
 end
 
 @doc raw"""
@@ -99,8 +120,7 @@ function coadjoint_invariants(
     end
 
     G_ov = adjoint(U) * U
-    GL = G_ov * Diagonal(Λ)
-    purity_casimir = real(tr(GL * GL)) / (T(4) * T(π) * basis.hbar)
+    purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
     return (
@@ -132,21 +152,19 @@ function coadjoint_invariants(
     mass = sum(b_load)
     energy_potential = T(0.5) * dot(ϕ_hat, rhs_pois)
 
-    KC = basis.K * C
-    DC = basis.D * C
-    half_hbar2 = T(0.5) * basis.hbar^2
+    C_h = basis.hbar .* C
+    KC_h = basis.K * C_h
+    DC_h = basis.D * C_h
     energy_kinetic = zero(T)
     momentum = zero(T)
     @inbounds for a in 1:r
         la = Λ[a]
-        ca = view(C, :, a)
-        energy_kinetic += la * half_hbar2 * real(dot(ca, view(KC, :, a)))
-        momentum += la * real(-im * basis.hbar * dot(ca, view(DC, :, a)))
+        energy_kinetic += la * T(0.5) * real(dot(view(C_h, :, a), view(KC_h, :, a)))
+        momentum += la * real(-im * dot(view(C, :, a), view(DC_h, :, a)))
     end
 
     G_ov = adjoint(C) * (basis.M * C)
-    GL = G_ov * Diagonal(Λ)
-    purity_casimir = real(tr(GL * GL)) / (T(4) * T(π) * basis.hbar)
+    purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
     return (

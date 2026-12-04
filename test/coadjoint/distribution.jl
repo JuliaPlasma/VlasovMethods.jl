@@ -5,6 +5,13 @@ using Test
 using VlasovMethods
 using VlasovMethods: AbstractCoadjointBasis, DistributionFunction
 
+struct _ZeroBasedVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(v::_ZeroBasedVector) = size(v.data)
+Base.axes(v::_ZeroBasedVector) = (0:(length(v.data) - 1),)
+Base.getindex(v::_ZeroBasedVector, i::Int) = v.data[i + 1]
+
 const COADJOINT_EXPORTS = (
     :CoadjointFourierBasis,
     :CoadjointSplineBasis,
@@ -58,8 +65,21 @@ end
     @test_throws r"resulting hbar" coadjoint_hbar(floatmax(T), T(10), 1)
     if T === Float32
         @test_throws r"resulting hbar" coadjoint_hbar(1.0f-30, 1.0f-30, 10)
+        # Avoid spurious intermediate L * V_eff overflow or L / (π * rank) underflow
+        h_ovf = coadjoint_hbar(1.0f20, 1.0f20, 10_000)
+        @test h_ovf isa Float32 && isfinite(h_ovf)
+        @test isapprox(h_ovf, Float32(1.0e40 / (π * 10_000)); rtol = 8 * eps(Float32))
+        h_unf = coadjoint_hbar(1.0f-35, 1.0f35, 10)
+        @test h_unf isa Float32 && isfinite(h_unf)
+        @test isapprox(h_unf, Float32(1.0 / (10 * π)); rtol = 8 * eps(Float32))
     else
         @test_throws r"resulting hbar" coadjoint_hbar(1.0e-200, 1.0e-200, 10)
+        h_ovf = coadjoint_hbar(1.0e155, 1.0e155, 10_000)
+        @test h_ovf isa Float64 && isfinite(h_ovf)
+        @test isapprox(h_ovf, 1.0e306 / π; rtol = 8 * eps(Float64))
+        h_unf = coadjoint_hbar(1.0e-305, 1.0e305, 10)
+        @test h_unf isa Float64 && isfinite(h_unf)
+        @test isapprox(h_unf, 1.0 / (10 * π); rtol = 8 * eps(Float64))
     end
 end
 
@@ -110,16 +130,28 @@ end
                 @test eltype(sb.K_pinv_eig) === T && sb.K_pinv_eig[1] == zero(T)
                 @test all(>(zero(T)), sb.K_pinv_eig[2:end])
                 @test eltype(sb.T_eig) === T
+                @test sb.T_eig[1] == zero(T)
+                @test all(>(zero(T)), sb.T_eig[2:end])
+                @test norm(sb.T_eig) > zero(T)
+                @test norm(sb.T_eig - (T(0.5) * hbar0) .* (sb.K_eig ./ sb.M_eig)) ≤
+                      64 * e * norm(sb.T_eig)
                 @test all(f -> isconcretetype(fieldtype(typeof(sb), f)), fieldnames(typeof(sb)))
 
-                # Circulant eigenvalue agreement with sparse M and K (via DFT matrix to stay independent of FFTW)
+                # Circulant eigenvalue agreement with sparse M, K, and kinetic operator (hbar/2) M⁻¹ K
                 xvec = randn(rng, T, N)
                 F_dft = Complex{T}[cis(-T(2) * T(π) * T((m - 1) * (j - 1)) / T(N))
                                    for m in 1:N, j in 1:N]
                 M_circ = real.(F_dft' * (sb.M_eig .* (F_dft * xvec)) ./ T(N))
                 K_circ = real.(F_dft' * (sb.K_eig .* (F_dft * xvec)) ./ T(N))
+                T_circ = real.(F_dft' * (sb.T_eig .* (F_dft * xvec)) ./ T(N))
+                T_exact = (T(0.5) * hbar0) .* (Matrix(sb.M) \ (sb.K * xvec))
                 @test norm(M_circ - sb.M * xvec) ≤ 64 * e * norm(sb.M * xvec)
                 @test norm(K_circ - sb.K * xvec) ≤ 64 * e * norm(sb.K * xvec)
+                @test norm(T_circ - T_exact) ≤ 128 * e * norm(T_exact)
+                if N == 16 && p == 3
+                    # Plane-wave kinetic eigenvalue matches (hbar / 2) * k_1^2 to cubic-spline accuracy
+                    @test isapprox(sb.T_eig[2], T(0.5) * hbar0 * sb.k[2]^2; rtol = T(1e-3))
+                end
             end
         end
     end
@@ -188,6 +220,36 @@ end
             PeriodicBSplineBasis(UniformMesh(15, zero(T) .. L0), 3); hbar = hbar0)
         @test_throws r"requires an even N ≥ 4" CoadjointSplineBasis(
             PeriodicBSplineBasis(UniformMesh(2, zero(T) .. L0), 1); hbar = hbar0)
+
+        # Spectral operator overflow guards at extreme (L, hbar) scales
+        @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+            (zero(T), floatmin(T)), 4; hbar = floatmin(T))
+        if T === Float32
+            @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+                (0.0f0, 1.0f24), 16; hbar = 1.0f0)
+            @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+                (0.0f0, 1.0f0), 16; hbar = 1.0f37)
+            @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+                (0.0f0, Float32(4π)), 8; hbar = 1.0f20)
+            @test_throws r"spectral operators overflowed" CoadjointSplineBasis(
+                (0.0f0, 1.0f0), 16, 3; hbar = 1.0f37)
+            # Valid extreme small (L, hbar) scale: T_eig stays finite without K_eig/M_eig overflow
+            sb_tiny = CoadjointSplineBasis((0.0f0, 1.0f-30), 16, 3; hbar = 1.0f-30)
+            @test all(isfinite, sb_tiny.T_eig) && sb_tiny.T_eig[1] == 0.0f0
+            d_sb_tiny = CoadjointOrbitDistribution(sb_tiny, (x, v) -> exp(-v^2))
+            @test all(isfinite, values(coadjoint_invariants(d_sb_tiny)))
+        else
+            @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+                (0.0, 1.0e160), 16; hbar = 1.0)
+            @test_throws r"spectral operators overflowed" CoadjointFourierBasis(
+                (0.0, 1.0), 16; hbar = 1.0e160)
+            @test_throws r"spectral operators overflowed" CoadjointSplineBasis(
+                (0.0, 1.0), 16, 3; hbar = 1.0e307)
+            sb_tiny = CoadjointSplineBasis((0.0, 1.0e-160), 16, 3; hbar = 1.0e-160)
+            @test all(isfinite, sb_tiny.T_eig) && sb_tiny.T_eig[1] == 0.0
+            d_sb_tiny = CoadjointOrbitDistribution(sb_tiny, (x, v) -> exp(-v^2))
+            @test all(isfinite, values(coadjoint_invariants(d_sb_tiny)))
+        end
     end
 
     @testset "Non-uniform spline refusal (MU2)" begin
@@ -294,13 +356,16 @@ end
         fb = CoadjointFourierBasis(dom, N; hbar)
         sb = CoadjointSplineBasis(dom, N, 3; hbar)
 
+        d_def_by_kind = Dict{Symbol, Any}()
         for (kind, b) in ((:fourier, fb), (:spline, sb))
             d_def = CoadjointOrbitDistribution(b, f0)
+            d_def_by_kind[kind] = d_def
             @test eltype(d_def) === T
             @test d_def.U isa Matrix{Complex{T}}
             @test d_def.Λ isa Vector{T}
             @test all(>=(zero(T)), d_def.Λ)
-            @test 1 ≤ size(d_def, 2) ≤ N
+            # Smooth f0 has exponentially decaying spectrum so default rtol truncates strictly below N
+            @test 1 ≤ size(d_def, 2) < N
 
             # Orthonormality (MU3 for spline)
             if kind === :fourier
@@ -309,13 +374,37 @@ end
                 @test norm(d_def.U' * b.M * d_def.U - I) ≤ 128 * e * sqrt(T(N))
             end
 
-            # Full-rank reference (rmax = N, rtol = 0), including a rank-deficient f0 whose
-            # trailing singular values are exact zero
+            # Full-rank reference (rmax = N, rtol = 0) checked against independent quadrature mass (catches MU3a)
             d_full = CoadjointOrbitDistribution(
                 b, f0; rmax = N, rtol = zero(T), rescale_mass = false)
             @test size(d_full, 2) == N
             total_mass = sum(d_full.Λ)
             @test total_mass > zero(T)
+            if kind === :fourier
+                mass_quad = b.hx * b.hv *
+                            sum(
+                                max(zero(T), f0(xj, vm)) for xj in b.x, vm in b.v)
+                @test isapprox(total_mass, mass_quad; rtol = 64 * e)
+            else
+                mass_quad = b.hv * sum(
+                    b.wq[q] * max(zero(T), f0(b.xq[q], vm))
+                for q in eachindex(b.xq), vm in b.v)
+                @test isapprox(total_mass, mass_quad; rtol = T(1e-3))
+            end
+
+            # Explicit non-default positive rtol (catches DM1 / rtol ignored)
+            rtol_hi = T(1e-2)
+            expected_r = max(1, count(>=(rtol_hi * d_full.Λ[1]), d_full.Λ))
+            @test 1 ≤ expected_r < N
+            d_rtol_raw = CoadjointOrbitDistribution(
+                b, f0; rmax = N, rtol = rtol_hi, rescale_mass = false)
+            @test size(d_rtol_raw, 2) == expected_r
+            @test d_rtol_raw.Λ[end] ≥ rtol_hi * d_rtol_raw.Λ[1] * (one(T) - 64 * e)
+            @test d_full.Λ[expected_r + 1] < rtol_hi * d_full.Λ[1]
+            d_rtol_res = CoadjointOrbitDistribution(
+                b, f0; rmax = N, rtol = rtol_hi, rescale_mass = true)
+            @test size(d_rtol_res, 2) == expected_r
+            @test isapprox(sum(d_rtol_res.Λ), total_mass; rtol = 64 * e)
 
             f_rank1(x, v) = (x == a && v == zero(T)) ? one(T) : zero(T)
             if kind === :fourier
@@ -380,6 +469,38 @@ end
                     b, (x, v) -> 1.0e300)
             end
         end
+
+        # Cross-check spline vs Fourier positive-factorisation weights and invariants (MU3a)
+        inv_f_def = coadjoint_invariants(d_def_by_kind[:fourier])
+        inv_s_def = coadjoint_invariants(d_def_by_kind[:spline])
+        @test isapprox(inv_s_def.mass, inv_f_def.mass; rtol = T(1e-3))
+        @test isapprox(inv_s_def.momentum, inv_f_def.momentum; rtol = T(1e-2))
+        @test isapprox(inv_s_def.energy_kinetic, inv_f_def.energy_kinetic; rtol = T(1e-2))
+        @test isapprox(inv_s_def.purity_casimir, inv_f_def.purity_casimir; rtol = T(1e-2))
+        @test isapprox(d_def_by_kind[:spline].Λ[1], d_def_by_kind[:fourier].Λ[1]; rtol = T(1e-2))
+    end
+
+    # Avoid premature hv * fv overflow in _build_positive_factor (hv * 1f37 = 6.28f38 overflows Float32,
+    # while the true phase-space mass ~6f37 is finite)
+    if T === Float32
+        sb_big_hv = CoadjointSplineBasis((0.0f0, 1.0f0), 16, 3; hbar = 10.0f0)
+        d_big_fv = CoadjointOrbitDistribution(
+            sb_big_hv, (x, v) -> (abs(v) < 1.0f0 && x < 0.1f0) ? 1.0f37 : 0.0f0)
+        @test all(isfinite, d_big_fv.U) && all(isfinite, d_big_fv.Λ) &&
+              sum(d_big_fv.Λ) > 0.0f0
+
+        fb_big_hv = CoadjointFourierBasis((0.0f0, 1.0f0), 16; hbar = 10.0f0)
+        d_big_fv_f = CoadjointOrbitDistribution(
+            fb_big_hv, (x, v) -> (abs(v) < 1.0f0 && x < 0.1f0) ? 1.0f37 : 0.0f0)
+        @test all(isfinite, d_big_fv_f.U) && all(isfinite, d_big_fv_f.Λ) &&
+              sum(d_big_fv_f.Λ) > 0.0f0
+
+        # Avoid premature hx * hv underflow to 0 before sqrt in Fourier _build_positive_factor
+        fb_tiny_h = CoadjointFourierBasis((0.0f0, 1.0f-19), 16; hbar = nextfloat(0.0f0))
+        d_tiny_h = CoadjointOrbitDistribution(
+            fb_tiny_h, (x, v) -> iszero(v) ? 1.0f36 : 0.0f0)
+        @test all(isfinite, d_tiny_h.U) && all(isfinite, d_tiny_h.Λ) &&
+              sum(d_tiny_h.Λ) > 0.0f0
     end
 end
 
@@ -486,12 +607,22 @@ end
             _project_spline_orbital(sb, x -> cis(k1 * (x - a)) / sqrt(L)),
             _project_spline_orbital(sb, x -> cis(-k1 * (x - a)) / sqrt(L))
         )
-        # Re-orthonormalise Cs_m in M-metric via QR of M^{1/2} Cs_m
+        # Projected Fourier modes are mutually M-orthonormal on a uniform periodic spline basis
+        @test norm(Cs_m' * sb.M * Cs_m - I) ≤ 128 * e
         d_s_multi = CoadjointOrbitDistribution(sb, Cs_m, Λ_multi)
         invs_m = coadjoint_invariants(d_s_multi)
         @test all(v -> typeof(v) === T, values(invs_m))
         @test invs_m.energy == invs_m.energy_kinetic + invs_m.energy_potential
         @test isapprox(invs_m.mass, sum(Λ_multi); rtol = 256 * e)
+        @test isapprox(
+            invs_m.purity_casimir, sum(Λ_multi .^ 2) / (T(4) * T(π) * hbar); rtol = 256 * e)
+        @test isapprox(
+            invs_m.momentum, (Λ_multi[2] - Λ_multi[3]) * hbar * k1; rtol = T(1e-3))
+        @test isapprox(
+            invs_m.energy_kinetic,
+            T(0.5) * (Λ_multi[2] + Λ_multi[3]) * (hbar * k1)^2;
+            rtol = T(1e-3)
+        )
 
         # Zero-weight state
         for b in (fb, sb)
@@ -499,6 +630,29 @@ end
             invz = coadjoint_invariants(dz)
             @test all(v -> typeof(v) === T && iszero(v), values(invz))
         end
+    end
+
+    # Scaled purity_casimir avoids premature Λ^2 overflow and Inf - Inf = NaN
+    if T === Float32
+        fb_sc = CoadjointFourierBasis((0.0f0, Float32(4π)), 16; hbar = 1.0f16)
+        d_lam_f = CoadjointOrbitDistribution(
+            fb_sc, ones(ComplexF32, 16, 1) ./ 4.0f0, Float32[1.0f20])
+        pur_f = coadjoint_invariants(d_lam_f).purity_casimir
+        @test isfinite(pur_f) &&
+              isapprox(pur_f, Float32(1.0e40 / (4 * π * 1.0e16)); rtol = 128 * e)
+
+        sb_sc = CoadjointSplineBasis((0.0f0, Float32(4π)), 16, 3; hbar = 1.0f20)
+        c_unif = fill(ComplexF32(1 / sqrt(Float32(4π))), 16, 1)
+        d_lam_s = CoadjointOrbitDistribution(sb_sc, c_unif, Float32[1.0f20])
+        pur_s = coadjoint_invariants(d_lam_s).purity_casimir
+        @test isfinite(pur_s) &&
+              isapprox(pur_s, Float32(1.0e40 / (4 * π * 1.0e20)); rtol = 256 * e)
+
+        # Even when true purity genuinely overflows Float32, it returns +Inf32, never NaN32
+        fb_ovf = CoadjointFourierBasis((0.0f0, Float32(4π)), 16; hbar = 0.37f0)
+        d_ovf = CoadjointOrbitDistribution(fb_ovf, (x, v) -> 1.0f35 * exp(-v^2))
+        pur_ovf = coadjoint_invariants(d_ovf).purity_casimir
+        @test !isnan(pur_ovf) && pur_ovf > 0.0f0
     end
 end
 
@@ -587,11 +741,13 @@ end
             ρ_W_s = sb.hv .* vec(sum(Ws; dims = 2))
             @test argmax(ρ_W_s) == argmax(ρ_f)
 
-            # Off-grid spline Wigner matches evaluate(ds, [x], [v]) and exact B-spline density marginal
+            # Off-grid spline Wigner matches evaluate(ds, [x], [v]), exact B-spline density marginal,
+            # Fourier off-grid Wigner, and off-grid velocity moment (catches wrong shift step h2 -> hx)
             Ws_off = wigner_distribution(ds, x_off, sb.v)
             @test eltype(Ws_off) === T && size(Ws_off) == (2, N)
             @test isapprox(ds(x_off[1], sb.v[3]), Ws_off[1, 3]; rtol = 32 * e, atol = 32 *
                                                                                       e)
+            @test norm(Ws_off - Wf_off) ≤ T(1e-2) * norm(Wf_off)
             buf = zeros(T, local_width(sb.xbasis))
             for (i, xi) in enumerate(x_off)
                 j0 = evaluate_all!(buf, sb.xbasis, xi, 0)
@@ -603,6 +759,75 @@ end
                 @test isapprox(sb.hv * sum(view(Ws_off, i, :)), ρ_s_exact;
                     rtol = 128 * e, atol = 128 * e * maximum(ρ_W_s))
             end
+
+            # Off-grid spline Wigner on a nonzero-momentum plane wave recovers local momentum density
+            k_pw = sb.k[3]
+            λ_pw = T(1.5)
+            Cs_pw = _project_spline_orbital(sb, x -> cis(k_pw * (x - a)) / sqrt(L))
+            ds_pw = CoadjointOrbitDistribution(sb, Cs_pw, T[λ_pw])
+            Uf_pw = reshape(Complex{T}[cis(k_pw * (xj - a)) / sqrt(T(N)) for xj in fb.x], N, 1)
+            df_pw = CoadjointOrbitDistribution(fb, Uf_pw, T[λ_pw])
+            Ws_pw_off = wigner_distribution(ds_pw, x_off, sb.v)
+            Wf_pw_off = wigner_distribution(df_pw, x_off, fb.v)
+            @test norm(Ws_pw_off - Wf_pw_off) ≤ T(1e-2) * norm(Wf_pw_off)
+            J_exact = (λ_pw / L) * hbar * k_pw
+            for i in eachindex(x_off)
+                J_off = sb.hv * sum(sb.v[jv] * Ws_pw_off[i, jv] for jv in 1:N)
+                @test isapprox(J_off, J_exact; rtol = T(1e-2))
+            end
+        end
+
+        # Shifted Float32 domain (2000f0, 2001f0) must not falsely snap off-grid x_eval to 2N grid
+        if T === Float32
+            a_sh = 2000.0f0
+            L_sh = 1.0f0
+            N_sh = 64
+            k8 = Float32(8 * 2π / L_sh)
+            fb_sh = CoadjointFourierBasis((a_sh, a_sh + L_sh), N_sh; hbar = 0.25f0)
+            fb_0 = CoadjointFourierBasis((0.0f0, L_sh), N_sh; hbar = 0.25f0)
+            df_sh = CoadjointOrbitDistribution(
+                fb_sh, (x, v) -> (1.0f0 + 0.8f0 * cos(k8 * (x - a_sh))) * exp(-v^2))
+            df_0 = CoadjointOrbitDistribution(
+                fb_0, (x, v) -> (1.0f0 + 0.8f0 * cos(k8 * x)) * exp(-v^2))
+            x_qtr = Float32[a_sh + 0.25f0 * fb_sh.hx]
+            ρ_sh_off = fb_sh.hv * sum(wigner_distribution(df_sh, x_qtr, fb_sh.v))
+            ρ_sh_a = fb_sh.hv * sum(wigner_distribution(df_sh, Float32[a_sh], fb_sh.v))
+            ρ_0_off = fb_0.hv *
+                      sum(wigner_distribution(df_0, Float32[0.25f0 * fb_0.hx], fb_0.v))
+            @test isapprox(ρ_sh_off, ρ_0_off; rtol = 1.0f-3)
+            @test abs(ρ_sh_off - ρ_sh_a) > 0.02f0
+        end
+
+        # Overflow-safe periodic wrapping for huge domain offset and x_eval = floatmax(T)
+        let a_huge = -floatmax(T) / T(64)
+            # On CoadjointSplineBasis((-floatmax/64, 0)), all operators are finite while x_eval - a overflows T
+            sb_huge = CoadjointSplineBasis((a_huge, zero(T)), 16, 3; hbar = one(T))
+            c_unif_h = fill(Complex{T}(one(T) / sqrt(sb_huge.L)), 16, 1)
+            ds_huge = CoadjointOrbitDistribution(sb_huge, c_unif_h, T[one(T)])
+            W_huge = wigner_distribution(ds_huge, T[floatmax(T)], T[zero(T)])
+            H_huge = husimi_distribution(ds_huge, T[floatmax(T)], T[zero(T)])
+            W_zero = wigner_distribution(ds_huge, T[zero(T)], T[zero(T)])
+            H_zero = husimi_distribution(ds_huge, T[zero(T)], T[zero(T)])
+            @test all(isfinite, W_huge) &&
+                  isapprox(W_huge[1, 1], W_zero[1, 1]; rtol = 64 * e)
+            @test all(isfinite, H_huge) &&
+                  isapprox(H_huge[1, 1], H_zero[1, 1]; rtol = 64 * e)
+
+            # Fourier and Spline at x_eval = floatmax(T) on a standard domain (wrapping avoids xi ± shift overflow)
+            fb_wrap = CoadjointFourierBasis((zero(T), T(4π)), 16; hbar = one(T))
+            df_wrap = CoadjointOrbitDistribution(fb_wrap, (x, v) -> exp(-(v^2)))
+            W_f_max = wigner_distribution(df_wrap, T[floatmax(T)], T[zero(T)])
+            W_f_mod = wigner_distribution(df_wrap, T[mod(floatmax(T), T(4π))], T[zero(T)])
+            H_f_max = husimi_distribution(df_wrap, T[floatmax(T)], T[zero(T)])
+            @test all(isfinite, W_f_max) &&
+                  isapprox(W_f_max[1, 1], W_f_mod[1, 1]; rtol = 128 * e)
+            @test isapprox(W_f_max[1, 1], one(T); rtol = T(1e-3))
+            @test all(isfinite, H_f_max) && H_f_max[1, 1] > zero(T)
+
+            sb_wrap = CoadjointSplineBasis((zero(T), T(4π)), 16, 3; hbar = one(T))
+            ds_wrap = CoadjointOrbitDistribution(sb_wrap, (x, v) -> exp(-(v^2)))
+            W_s_max = wigner_distribution(ds_wrap, T[floatmax(T)], T[zero(T)])
+            @test all(isfinite, W_s_max) && isapprox(W_s_max[1, 1], one(T); rtol = T(1e-3))
         end
 
         # Active Nyquist mode on Fourier (MU9: split 0.5 factor and 2.0 scale factor)
@@ -713,6 +938,66 @@ end
             H_pk = husimi_distribution(d_pk, x_sh, fb_sh.v)
             @test argmax(vec(sum(H_pk; dims = 2))) == expected_peak_idx
         end
+
+        # Wide sigma = 0.5 * L: periodic Gaussian images are O(1) (catches DM6 / mmax = 0)
+        # Independent reference via Poisson-summation theta dual series:
+        #   ∑_{m∈Z} exp(-((d + mL)/σ)²/2) = (√(2π) σ / L) ∑_{n∈Z} exp(-2π² n² (σ/L)²) cos(2π n d / L)
+        let σ_wide = T(0.5) * L,
+            fb_w = CoadjointFourierBasis((zero(T), L), 16; hbar = T(0.5)),
+            sb_w = CoadjointSplineBasis((zero(T), L), 16, 3; hbar = T(0.5))
+
+            dual_gauss(d) = begin
+                s = one(T)
+                for n in 1:6
+                    s += T(2) * exp(-T(2) * T(π)^2 * T(n^2) * (σ_wide / L)^2) *
+                         cos(T(2) * T(π) * T(n) * d / L)
+                end
+                s
+            end
+
+            # Fourier delta at x = 0: check value at x = 0 and antipode x = L/2 against dual sum
+            U_del = zeros(Complex{T}, 16, 1)
+            U_del[1, 1] = one(Complex{T})
+            df_del = CoadjointOrbitDistribution(fb_w, U_del, T[one(T)])
+            g_dual_0 = T[dual_gauss(xj) for xj in fb_w.x]
+            H_dual_0 = inv(T(2) * T(π) * fb_w.hbar) * (g_dual_0[1]^2 / sum(abs2, g_dual_0))
+            g_dual_anti = T[dual_gauss(xj - L / T(2)) for xj in fb_w.x]
+            H_dual_anti = inv(T(2) * T(π) * fb_w.hbar) *
+                          (g_dual_anti[1]^2 / sum(abs2, g_dual_anti))
+            H_f_w = husimi_distribution(
+                df_del, T[zero(T), L / T(2), L / T(2) - T(1e-3), L / T(2) + T(1e-3)],
+                T[zero(T)]; sigma = σ_wide)
+            # Tolerance matches the 6-sigma image truncation tail (exp(-24.5) ≈ 2.3e-11) vs 22% error for mmax = 0
+            dual_tol = T === Float64 ? 1.0e-9 : 1.0f-4
+            @test isapprox(H_f_w[1, 1], H_dual_0; rtol = dual_tol)
+            @test isapprox(H_f_w[2, 1], H_dual_anti; rtol = dual_tol)
+            # Periodic antipodal symmetry around x = L/2
+            @test isapprox(H_f_w[3, 1], H_f_w[4, 1]; rtol = 128 * e)
+
+            # Spline localised orbital at x = 0 with wide sigma = 0.5 * L
+            ψ_s0(x) = exp(-(mod(x + L / T(2), L) - L / T(2))^2 / T(2))
+            ds_w = CoadjointOrbitDistribution(sb_w, _project_spline_orbital(sb_w, ψ_s0), T[one(T)])
+            Ψ_q_w = sb_w.B0T * ds_w.U
+            g_s_dual = T[dual_gauss(xq) for xq in sb_w.xq]
+            nrm_s_dual = sqrt(sum(sb_w.wq[q] * g_s_dual[q]^2 for q in eachindex(sb_w.xq)))
+            ov_s_dual = sum(sb_w.wq[q] * (g_s_dual[q] / nrm_s_dual) * Ψ_q_w[q, 1]
+            for q in eachindex(sb_w.xq))
+            H_s_dual_0 = inv(T(2) * T(π) * sb_w.hbar) * abs2(ov_s_dual)
+            H_s_w = husimi_distribution(
+                ds_w, T[zero(T), L / T(2) - T(1e-3), L / T(2) + T(1e-3)],
+                T[zero(T)]; sigma = σ_wide)
+            @test isapprox(H_s_w[1, 1], H_s_dual_0; rtol = dual_tol)
+            @test isapprox(H_s_w[2, 1], H_s_w[3, 1]; rtol = 256 * e)
+
+            # Integrated mass at wide sigma = 0.5 * L on both Fourier and Spline
+            x_w = T[T(j - 1) * fb_w.hx for j in 1:16]
+            H_f_mass = fb_w.hx * fb_w.hv *
+                       sum(husimi_distribution(df_del, x_w, fb_w.v; sigma = σ_wide))
+            H_s_mass = sb_w.hx * sb_w.hv *
+                       sum(husimi_distribution(ds_w, x_w, sb_w.v; sigma = σ_wide))
+            @test isapprox(H_f_mass, one(T); rtol = T(1e-3))
+            @test isapprox(H_s_mass, one(T); rtol = T(1e-3))
+        end
     end
 
     @testset "Readout empty inputs, extreme sigma, and validation" begin
@@ -730,6 +1015,15 @@ end
             @test H_ex isa Matrix{T} && size(H_ex) == (0, N)
             H_ev = husimi_distribution(d, T[zero(T)], T[])
             @test H_ev isa Matrix{T} && size(H_ev) == (1, 0)
+
+            # Non-1-based indexing refused by Base.require_one_based_indexing
+            x_zb = _ZeroBasedVector(T[zero(T)])
+            v_zb = _ZeroBasedVector(T[zero(T)])
+            for fn in (wigner_distribution, husimi_distribution)
+                @test_throws r"^ArgumentError: offset arrays are not supported" fn(d, x_zb, b.v)
+                @test_throws r"^ArgumentError: offset arrays are not supported" fn(
+                    d, T[zero(T)], v_zb)
+            end
 
             # Non-finite x_eval / v_eval
             for fn in (wigner_distribution, husimi_distribution)
