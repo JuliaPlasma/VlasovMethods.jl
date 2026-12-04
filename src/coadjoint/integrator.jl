@@ -355,15 +355,21 @@ end
     throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
 end
 
+@inline function _fourier_scaled_phase(
+        mτ::T, eτ::Int, val::T, mh::T, eh::Int) where {T <: AbstractFloat}
+    mv, ev = frexp(val)
+    return -ldexp((mτ * mv) / mh, eτ + ev - eh)
+end
+
 function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
         hbar::T, τ_kick::T) where {T}
     N, r = size(U)
-    scale = τ_kick / hbar
-    finite_scale = isfinite(scale)
+    mτ, eτ = frexp(τ_kick)
+    mh, eh = frexp(hbar)
     @inbounds for j in 1:N
         ϕj = ϕ[j]
         iszero(ϕj) && continue
-        θ = finite_scale ? -(scale * ϕj) : -((τ_kick * ϕj) / hbar)
+        θ = _fourier_scaled_phase(mτ, eτ, ϕj, mh, eh)
         isfinite(θ) || _throw_phase_overflow("Fourier potential kick", T)
         p = cis(θ)
         for a in 1:r
@@ -385,10 +391,12 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
 
     mul!(U, data.plan_fft_U, U)
     T_kin = basis.T_kin
+    mτ, eτ = frexp(τ_sub)
+    mh, eh = frexp(hbar)
     @inbounds for m in 1:N
         tm = T_kin[m]
         iszero(tm) && continue
-        θ = -(τ_sub * (tm / hbar))
+        θ = _fourier_scaled_phase(mτ, eτ, tm, mh, eh)
         isfinite(θ) || _throw_phase_overflow("Fourier kinetic", T)
         p = cis(θ)
         for a in 1:r
@@ -504,6 +512,12 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
 
     _spline_density_potential!(ϕ_n, data, basis, C, Λ)
     copyto!(ϕ_bar, ϕ_n)
+    mass = sum(data.b_load)
+    c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
+    mm, em = frexp(mass)
+    ml, el = frexp(basis.L)
+    mc, ec = frexp(c_floor)
+    phi_floor = min(ldexp((mm * ml) * mc, em + el + ec), floatmax(T))
 
     converged = false
     last_res = T(Inf)
@@ -545,12 +559,9 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
             ϕ_prev[i] -= ϕ_bar[i]
         end
         res = norm(ϕ_prev)
-        mass = sum(data.b_load)
-        k1_inv = basis.L / (T(2) * T(π))
-        phi_floor = max(abs(mass) * (k1_inv * k1_inv), eps(T))
         scale = max(norm(ϕ_bar), phi_floor)
         last_res = res
-        if isfinite(res) && isfinite(scale) && res <= tol_T * scale
+        if isfinite(res) && isfinite(scale) && (iszero(res) || res / scale <= tol_T)
             copyto!(C, C_next)
             converged = true
             break
