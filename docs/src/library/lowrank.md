@@ -66,10 +66,3 @@ Pages = ["lowrank/spline_midpoint.jl"]
 Modules = [VlasovMethods]
 Pages = ["lowrank/parity.jl", "lowrank/spline_parity.jl", "lowrank/parity_midpoint.jl"]
 ```
-
-## The coadjoint-orbit low-rank representation
-
-```@autodocs
-Modules = [VlasovMethods]
-Pages = ["coadjoint/distribution.jl", "coadjoint/invariants.jl", "coadjoint/readout.jl"]
-```

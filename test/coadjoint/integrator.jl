@@ -1,0 +1,692 @@
+using HDF5
+using LinearAlgebra
+using Random
+using SparseArrays
+using Test
+using VlasovMethods
+using VlasovMethods: AbstractCoadjointBasis, VlasovMethod
+
+const COADJOINT_INTEGRATOR_EXPORTS = (
+    :CoadjointSplitting,
+    :CoadjointWorkspace,
+    :coadjoint_step!,
+    :CoadjointIntegrator
+)
+
+function _modulated_maxwellian(::Type{T}, L::T; alpha::T = T(0.25),
+        v_drift::T = T(0.35), v_th::T = one(T)) where {T <: AbstractFloat}
+    k0 = T(2) * T(π) / L
+    inv_norm = inv(sqrt(T(2) * T(π)) * v_th)
+    return (x, v) -> begin
+        xT = T(x)
+        vT = T(v)
+        dv = (vT - v_drift) / v_th
+        (one(T) + alpha * cos(k0 * xT) + T(0.12) * sin(T(2) * k0 * xT)) *
+        exp(-T(0.5) * dv^2) * inv_norm
+    end
+end
+
+function _orthonormality_error(d::CoadjointOrbitDistribution{
+        T, <:CoadjointFourierBasis{T}}) where {T}
+    r = size(d.U, 2)
+    return opnorm(adjoint(d.U) * d.U - Matrix{Complex{T}}(I, r, r))
+end
+
+function _orthonormality_error(d::CoadjointOrbitDistribution{
+        T, <:CoadjointSplineBasis{T}}) where {T}
+    r = size(d.U, 2)
+    return opnorm(adjoint(d.U) * (d.basis.M * d.U) - Matrix{Complex{T}}(I, r, r))
+end
+
+function _cubic_casimir(d::CoadjointOrbitDistribution{
+        T, <:CoadjointFourierBasis{T}}) where {T}
+    A = (adjoint(d.U) * d.U) * Diagonal(d.Λ)
+    return real(tr(A * A * A))
+end
+
+function _cubic_casimir(d::CoadjointOrbitDistribution{
+        T, <:CoadjointSplineBasis{T}}) where {T}
+    A = (adjoint(d.U) * (d.basis.M * d.U)) * Diagonal(d.Λ)
+    return real(tr(A * A * A))
+end
+
+@testset "Exports and docstrings" begin
+    exported = names(VlasovMethods)
+    for sym in COADJOINT_INTEGRATOR_EXPORTS
+        @test sym in exported
+        @test Base.Docs.hasdoc(VlasovMethods, sym)
+    end
+    @test CoadjointIntegrator <: VlasovMethod
+end
+
+@testset "CoadjointSplitting and CoadjointWorkspace validation, $T" for T in (Float64, Float32)
+    m_def = CoadjointSplitting()
+    @test m_def.order == 2
+    @test m_def.tol === nothing
+    @test m_def.max_iterations == 20
+
+    m_pos = CoadjointSplitting(4)
+    @test m_pos.order == 4
+    @test m_pos.tol === nothing
+    @test m_pos.max_iterations == 20
+
+    m_kw = CoadjointSplitting(; order = Int32(4), tol = T(1e-5), max_iterations = Int32(35))
+    @test m_kw.order === 4
+    @test m_kw.tol === T(1e-5)
+    @test m_kw.max_iterations === 35
+
+    m_zero_tol = CoadjointSplitting(2; tol = zero(T), max_iterations = 1)
+    @test m_zero_tol.tol === zero(T)
+    @test m_zero_tol.max_iterations == 1
+
+    m_max_it = CoadjointSplitting(2; max_iterations = typemax(Int32))
+    @test m_max_it.max_iterations == Int(typemax(Int32))
+
+    for bad_order in (-2, 0, 1, 3, 6, true, false)
+        @test_throws r"^ArgumentError: CoadjointSplitting: order" CoadjointSplitting(bad_order)
+        @test_throws r"^ArgumentError: CoadjointSplitting: order" CoadjointSplitting(;
+            order = bad_order)
+    end
+
+    for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf))
+        @test_throws r"^ArgumentError: CoadjointSplitting: tol" CoadjointSplitting(
+            2; tol = bad_tol)
+    end
+
+    for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64))
+        @test_throws r"^ArgumentError: CoadjointSplitting: max_iterations" CoadjointSplitting(
+            2; max_iterations = bad_it)
+    end
+
+    L = T(4π)
+    N = 12
+    hbar = coadjoint_hbar(L, T(4.0), 4)
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+
+    for basis in (fb, sb)
+        ws = CoadjointWorkspace(basis, Int32(4))
+        @test ws isa CoadjointWorkspace
+        @test isconcretetype(typeof(ws))
+        @test all(f -> isconcretetype(fieldtype(typeof(ws), f)), fieldnames(typeof(ws)))
+        @test all(
+            f -> isconcretetype(fieldtype(typeof(ws.data), f)), fieldnames(typeof(ws.data)))
+        @test ws.rank == 4
+        @test ws.basis === basis
+
+        d = CoadjointOrbitDistribution(basis, _modulated_maxwellian(T, L); rmax = 4)
+        ws_d = CoadjointWorkspace(d)
+        @test ws_d.rank == size(d.U, 2)
+        @test ws_d.basis === basis
+
+        for bad_r in (-1, 0, N + 1)
+            @test_throws r"^ArgumentError: CoadjointWorkspace: rank" CoadjointWorkspace(
+                basis, bad_r)
+        end
+    end
+end
+
+@testset "Step-time validation guards and zero step, $T" for T in (Float64, Float32)
+    other_T = T === Float64 ? Float32 : Float64
+    L = T(4π)
+    N = 12
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+    df = CoadjointOrbitDistribution(fb, f0; rmax = r)
+    ds = CoadjointOrbitDistribution(sb, f0; rmax = r)
+    ws_f = CoadjointWorkspace(df)
+    ws_s = CoadjointWorkspace(ds)
+    method = CoadjointSplitting(2)
+
+    for (d, ws, is_spline) in ((df, ws_f, false), (ds, ws_s, true))
+        U_before = copy(d.U)
+        other_kind_ws = is_spline ? ws_f : ws_s
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
+            d, method, other_kind_ws, T(0.1))
+        @test d.U == U_before
+
+        # Workspace mismatch is caught even when τ == 0
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
+            d, method, other_kind_ws, zero(T))
+        @test d.U == U_before
+
+        # Wrong element type
+        b_other_T = is_spline ?
+                    CoadjointSplineBasis((zero(other_T), other_T(L)), N, 3; hbar = other_T(hbar)) :
+                    CoadjointFourierBasis((zero(other_T), other_T(L)), N; hbar = other_T(hbar))
+        ws_other_T = CoadjointWorkspace(b_other_T, size(d.U, 2))
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace element type" coadjoint_step!(
+            d, method, ws_other_T, T(0.1))
+        @test d.U == U_before
+
+        # Wrong N
+        b_other_N = is_spline ?
+                    CoadjointSplineBasis((zero(T), L), N + 2, 3; hbar) :
+                    CoadjointFourierBasis((zero(T), L), N + 2; hbar)
+        ws_other_N = CoadjointWorkspace(b_other_N, size(d.U, 2))
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace basis length" coadjoint_step!(
+            d, method, ws_other_N, T(0.1))
+        @test d.U == U_before
+
+        # Wrong domain (shifted domain with same L, and different L)
+        for bad_dom in ((-L / T(2), L / T(2)), (zero(T), T(2) * L))
+            b_other_dom = is_spline ?
+                          CoadjointSplineBasis(bad_dom, N, 3; hbar) :
+                          CoadjointFourierBasis(bad_dom, N; hbar)
+            ws_other_dom = CoadjointWorkspace(b_other_dom, size(d.U, 2))
+            @test_throws r"^ArgumentError: coadjoint_step!: workspace domain" coadjoint_step!(
+                d, method, ws_other_dom, T(0.1))
+            @test d.U == U_before
+        end
+
+        # Wrong hbar
+        b_other_h = is_spline ?
+                    CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(1.5) * hbar) :
+                    CoadjointFourierBasis((zero(T), L), N; hbar = T(1.5) * hbar)
+        ws_other_h = CoadjointWorkspace(b_other_h, size(d.U, 2))
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace hbar" coadjoint_step!(
+            d, method, ws_other_h, T(0.1))
+        @test d.U == U_before
+
+        # Wrong spline degree
+        if is_spline
+            b_deg1 = CoadjointSplineBasis((zero(T), L), N, 1; hbar)
+            ws_deg1 = CoadjointWorkspace(b_deg1, size(d.U, 2))
+            @test_throws r"^ArgumentError: coadjoint_step!: workspace spline degree" coadjoint_step!(
+                d, method, ws_deg1, T(0.1))
+            @test d.U == U_before
+        end
+
+        # Wrong rank
+        ws_other_r = CoadjointWorkspace(d.basis, size(d.U, 2) + 1)
+        @test_throws r"^ArgumentError: coadjoint_step!: workspace rank" coadjoint_step!(
+            d, method, ws_other_r, T(0.1))
+        @test d.U == U_before
+
+        # Non-finite τ (including Float64 value that overflows in Float32, printing τ as given)
+        for bad_τ in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
+                d, method, ws, bad_τ)
+            @test d.U == U_before
+        end
+        if T === Float32
+            err_τ = try
+                coadjoint_step!(d, method, ws, 1.0e300)
+                nothing
+            catch e
+                e
+            end
+            @test err_τ isa ArgumentError
+            @test occursin("1.0e300", sprint(showerror, err_τ))
+            @test d.U == U_before
+
+            # tol that is finite in Float64 but overflows in Float32
+            m_ovf_tol = CoadjointSplitting(2; tol = 1.0e39)
+            @test_throws r"^ArgumentError: coadjoint_step!: tol must convert to a finite" coadjoint_step!(
+                d, m_ovf_tol, ws, T(0.1))
+            @test d.U == U_before
+        end
+
+        # Non-finite entries in d.U and d.Λ
+        d_bad_u = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
+        d_bad_u.U[2, 1] = Complex{T}(T(NaN), zero(T))
+        @test_throws r"^ArgumentError: coadjoint_step!: d\.U contains non-finite" coadjoint_step!(
+            d_bad_u, method, ws, T(0.1))
+        @test isnan(real(d_bad_u.U[2, 1]))
+        @test d_bad_u.U[1, 1] == U_before[1, 1]
+
+        d_bad_l = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
+        d_bad_l.Λ[1] = T(Inf)
+        U_bad_l = copy(d_bad_l.U)
+        @test_throws r"^ArgumentError: coadjoint_step!: d\.Λ contains non-finite" coadjoint_step!(
+            d_bad_l, method, ws, T(0.1))
+        @test d_bad_l.U == U_bad_l
+
+        # Mutated invalid shapes on d.U and d.Λ
+        d_bad_shape_u = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
+        d_bad_shape_u.U = zeros(Complex{T}, N + 1, size(d.U, 2))
+        @test_throws r"^DimensionMismatch: coadjoint_step!: d\.U has" coadjoint_step!(
+            d_bad_shape_u, method, ws, T(0.1))
+
+        d_bad_shape_l = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
+        d_bad_shape_l.Λ = zeros(T, size(d.U, 2) + 1)
+        @test_throws r"^DimensionMismatch: coadjoint_step!: d\.Λ has length" coadjoint_step!(
+            d_bad_shape_l, method, ws, T(0.1))
+
+        # Zero step returns d unchanged for both orders
+        for ord in (2, 4)
+            m_ord = CoadjointSplitting(ord)
+            for z in (zero(T), -zero(T))
+                ret = coadjoint_step!(d, m_ord, ws, z)
+                @test ret === d
+                @test d.U == U_before
+            end
+        end
+
+        # Hostile tiny positive steps stay finite and orthonormal
+        for tiny_τ in (nextfloat(zero(T)), floatmin(T), eps(T))
+            d_tiny = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
+            coadjoint_step!(d_tiny, method, ws, tiny_τ)
+            @test all(isfinite, d_tiny.U)
+            @test _orthonormality_error(d_tiny) <= 512 * eps(T) * sqrt(T(N))
+        end
+    end
+end
+
+@testset "Structure preservation and time-reversibility, $T" for T in (Float64, Float32)
+    L = T(4π)
+    N = 32
+    r = 6
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    tol_struct = T(512) * eps(T) * sqrt(T(N))
+
+    domains = ((zero(T), L), (-L / T(2), L / T(2)))
+    for dom in domains
+        fb = CoadjointFourierBasis(dom, N; hbar)
+        sb = CoadjointSplineBasis(dom, N, 3; hbar)
+
+        for (basis, is_fourier) in ((fb, true), (sb, false))
+            for ord in (2, 4)
+                d = CoadjointOrbitDistribution(basis, f0; rmax = r)
+                ws = CoadjointWorkspace(d)
+                method = CoadjointSplitting(ord)
+                U0 = copy(d.U)
+                inv0 = coadjoint_invariants(d)
+                c3_0 = _cubic_casimir(d)
+                τ = T(0.12)
+
+                for _ in 1:8
+                    ret = coadjoint_step!(d, method, ws, τ)
+                    @test ret === d
+                end
+
+                @test eltype(d) === T
+                @test size(d.U) == size(U0)
+                @test norm(d.U - U0) > T(1e-3)
+
+                inv1 = coadjoint_invariants(d)
+                c3_1 = _cubic_casimir(d)
+                @test _orthonormality_error(d) <= tol_struct
+                @test abs(inv1.mass - inv0.mass) / inv0.mass <= tol_struct
+                @test abs(inv1.purity_casimir - inv0.purity_casimir) /
+                      inv0.purity_casimir <= tol_struct
+                @test abs(c3_1 - c3_0) / abs(c3_0) <= tol_struct
+                if is_fourier
+                    @test abs(inv1.momentum - inv0.momentum) <=
+                          tol_struct * max(abs(inv0.momentum), inv0.mass)
+                end
+
+                # Exact time-reversibility: forward +τ then backward -τ (3 steps each)
+                d_rev = CoadjointOrbitDistribution(basis, copy(U0), copy(d.Λ))
+                for _ in 1:3
+                    coadjoint_step!(d_rev, method, ws, τ)
+                end
+                @test norm(d_rev.U - U0) > T(1e-3)
+                for _ in 1:3
+                    coadjoint_step!(d_rev, method, ws, -τ)
+                end
+                @test norm(d_rev.U - U0) / norm(U0) <= tol_struct
+
+                # Convenience 3-argument coadjoint_step! matches 4-argument form
+                if dom == domains[1]
+                    d_a = CoadjointOrbitDistribution(basis, copy(U0), copy(d.Λ))
+                    d_b = CoadjointOrbitDistribution(basis, copy(U0), copy(d.Λ))
+                    coadjoint_step!(d_a, method, ws, τ)
+                    coadjoint_step!(d_b, method, τ)
+                    @test isapprox(d_a.U, d_b.U; rtol = 8 * eps(T), atol = 8 * eps(T))
+                end
+            end
+        end
+    end
+end
+
+@testset "Temporal convergence order (Float64)" begin
+    L = 4π
+    N = 16
+    r = 6
+    hbar = coadjoint_hbar(L, 4.0, r)
+    f0 = _modulated_maxwellian(Float64, L; alpha = 0.3, v_drift = 0.4)
+    T_final = 0.4
+
+    fb = CoadjointFourierBasis((0.0, L), N; hbar)
+    sb = CoadjointSplineBasis((0.0, L), N, 3; hbar)
+
+    for basis in (fb, sb)
+        d0 = CoadjointOrbitDistribution(basis, f0; rmax = r)
+        inv0 = coadjoint_invariants(d0)
+        ws = CoadjointWorkspace(d0)
+
+        # Fine reference via 4th-order splitting at 64 substeps
+        d_ref = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+        m4_ref = CoadjointSplitting(4; tol = 1e-14, max_iterations = 40)
+        for _ in 1:64
+            coadjoint_step!(d_ref, m4_ref, ws, T_final / 64)
+        end
+
+        # Cross-check fine 2nd-order reference agrees with fine 4th-order reference
+        d_ref2 = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+        m2_ref = CoadjointSplitting(2; tol = 1e-14, max_iterations = 40)
+        for _ in 1:128
+            coadjoint_step!(d_ref2, m2_ref, ws, T_final / 128)
+        end
+        @test norm(d_ref.U - d_ref2.U) / norm(d_ref.U) < 1e-5
+
+        # 2nd-order Strang convergence
+        nsteps_2 = (4, 8, 16)
+        errs_2 = Float64[]
+        edrifts_2 = Float64[]
+        m2 = CoadjointSplitting(2; tol = 1e-14, max_iterations = 40)
+        for ns in nsteps_2
+            d = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+            dt = T_final / ns
+            for _ in 1:ns
+                coadjoint_step!(d, m2, ws, dt)
+            end
+            push!(errs_2, norm(d.U - d_ref.U) / norm(d_ref.U))
+            push!(edrifts_2, abs(coadjoint_invariants(d).energy - inv0.energy) /
+                             inv0.energy)
+        end
+        orders_2 = [log2(errs_2[i] / errs_2[i + 1]) for i in 1:(length(errs_2) - 1)]
+        for p in orders_2
+            @test 1.85 <= p <= 2.2
+        end
+        @test edrifts_2[end] < 5e-4
+
+        # 4th-order Yoshida convergence
+        nsteps_4 = (2, 4, 8)
+        errs_4 = Float64[]
+        edrifts_4 = Float64[]
+        m4 = CoadjointSplitting(4; tol = 1e-14, max_iterations = 40)
+        for ns in nsteps_4
+            d = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+            dt = T_final / ns
+            for _ in 1:ns
+                coadjoint_step!(d, m4, ws, dt)
+            end
+            push!(errs_4, norm(d.U - d_ref.U) / norm(d_ref.U))
+            push!(edrifts_4, abs(coadjoint_invariants(d).energy - inv0.energy) /
+                             inv0.energy)
+        end
+        orders_4 = [log2(errs_4[i] / errs_4[i + 1]) for i in 1:(length(errs_4) - 1)]
+        for p in orders_4
+            @test 3.7 <= p <= 4.3
+        end
+        @test errs_4[end] < errs_2[end] / 50
+        @test edrifts_4[end] < 1e-5
+    end
+end
+
+@testset "CFL-free stability and Husimi positivity, $T" for T in (Float64, Float32)
+    L = T(2π)
+    N = 16
+    r = 8
+    V_eff = T(4.0)
+    hbar = coadjoint_hbar(L, V_eff, r) # 2π * 4 / (8π) = 1.0 -> use r = 12 for hbar = 2/3
+    hbar = coadjoint_hbar(L, V_eff, 12)
+    # hx = 2π / 16 ≈ 0.393, hx / V_eff ≈ 0.098, 2 * hbar ≈ 1.333 -> τ = 1.5 exceeds both
+    τ_big = T(1.5)
+    f0 = _modulated_maxwellian(T, L; alpha = T(0.15), v_drift = T(0.2))
+    x_eval = collect(range(zero(T), L - L / T(16); length = 16))
+    v_eval = collect(range(-V_eff, V_eff; length = 17))
+
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+
+    @test τ_big > fb.hx / V_eff
+    @test τ_big > T(2) * hbar
+
+    for basis in (fb, sb)
+        d = CoadjointOrbitDistribution(basis, f0; rmax = r)
+        ws = CoadjointWorkspace(d)
+        method = CoadjointSplitting(2; max_iterations = 40)
+        E0 = coadjoint_invariants(d).energy
+        max_rel_edrift = zero(T)
+
+        for step in 1:10
+            coadjoint_step!(d, method, ws, τ_big)
+            @test all(isfinite, d.U)
+            E = coadjoint_invariants(d).energy
+            max_rel_edrift = max(max_rel_edrift, abs(E - E0) / abs(E0))
+            if step in (1, 5, 10)
+                H = husimi_distribution(d, x_eval, v_eval)
+                @test eltype(H) === T
+                @test all(isfinite, H)
+                @test minimum(H) >= zero(T)
+            end
+        end
+
+        @test max_rel_edrift < T(0.2)
+        @test _orthonormality_error(d) <= T(512) * eps(T) * sqrt(T(N))
+    end
+
+    # Paired negative control: oscillatory pure state has negative Wigner values while Husimi ≥ 0
+    k1 = T(2) * T(π) / L
+    psi_cat = [Complex{T}(cos(k1 * x) + cos(T(3) * k1 * x)) for x in fb.x]
+    psi_cat ./= norm(psi_cat)
+    d_cat = CoadjointOrbitDistribution(fb, reshape(psi_cat, N, 1), T[one(T)])
+    coadjoint_step!(d_cat, CoadjointSplitting(2), T(0.25))
+    W_cat = wigner_distribution(d_cat, x_eval, v_eval)
+    H_cat = husimi_distribution(d_cat, x_eval, v_eval)
+    @test minimum(W_cat) < -T(1e-3)
+    @test minimum(H_cat) >= zero(T)
+end
+
+@testset "Spline Picard non-convergence rollback, $T" for T in (Float64, Float32)
+    L = T(4π)
+    N = 12
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+    d = CoadjointOrbitDistribution(sb, _modulated_maxwellian(T, L; alpha = T(0.4)); rmax = r)
+    ws = CoadjointWorkspace(d)
+    U0 = copy(d.U)
+
+    # Order 2 failure on substep 1
+    m2_fail = CoadjointSplitting(2; tol = zero(T), max_iterations = 1)
+    err_m2 = try
+        coadjoint_step!(d, m2_fail, ws, T(0.25))
+        nothing
+    catch e
+        e
+    end
+    @test err_m2 isa ErrorException
+    @test_throws r"^coadjoint_step!: spline Picard iteration failed to converge" coadjoint_step!(
+        d, m2_fail, ws, T(0.25))
+    @test d.U == U0
+
+    # Order 4 failure on substep 1
+    m4_fail = CoadjointSplitting(4; tol = zero(T), max_iterations = 1)
+    @test_throws r"^coadjoint_step!: spline Picard iteration failed to converge" coadjoint_step!(
+        d, m4_fail, ws, T(0.25))
+    @test d.U == U0
+
+    # Order 4 failure specifically on Yoshida substep 2 (where |w_0| > w_1):
+    # Find an iteration budget well above round-off where Strang(w_1 * τ) succeeds
+    # (mutating d.U on substep 1) while Strang(w_0 * τ) fails on substep 2.
+    w1 = inv(T(2) - cbrt(T(2)))
+    τ_mid = T(3.0)
+    tol_mid = T === Float64 ? 1.0e-10 : 1.0f-5
+    chosen_it = nothing
+    for it in 1:15
+        d_sub1 = CoadjointOrbitDistribution(sb, copy(U0), copy(d.Λ))
+        m_sub = CoadjointSplitting(2; tol = tol_mid, max_iterations = it)
+        ok1 = try
+            coadjoint_step!(d_sub1, m_sub, ws, w1 * τ_mid)
+            true
+        catch e
+            e isa ErrorException ? false : rethrow()
+        end
+        ok1 || continue
+        d_yosh = CoadjointOrbitDistribution(sb, copy(U0), copy(d.Λ))
+        m_yosh = CoadjointSplitting(4; tol = tol_mid, max_iterations = it)
+        ok4 = try
+            coadjoint_step!(d_yosh, m_yosh, ws, τ_mid)
+            true
+        catch e
+            e isa ErrorException ? false : rethrow()
+        end
+        if !ok4
+            chosen_it = it
+            break
+        end
+    end
+    @test chosen_it !== nothing
+    d_y = CoadjointOrbitDistribution(sb, copy(U0), copy(d.Λ))
+    m_y = CoadjointSplitting(4; tol = tol_mid, max_iterations = chosen_it)
+    @test_throws r"^coadjoint_step!: spline Picard iteration failed to converge" coadjoint_step!(
+        d_y, m_y, ws, τ_mid)
+    @test d_y.U == U0
+
+    # Scaled substep τ/hbar overflow throws ErrorException and rolls back d.U
+    sb_small_h = CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(0.25))
+    d_small_h = CoadjointOrbitDistribution(sb_small_h, copy(U0), copy(d.Λ))
+    ws_small_h = CoadjointWorkspace(d_small_h)
+    @test_throws r"^coadjoint_step!: scaled substep τ/hbar overflowed" coadjoint_step!(
+        d_small_h, CoadjointSplitting(2), ws_small_h, floatmax(T))
+    @test d_small_h.U == U0
+
+    # Verify spline potential assembly table reproduces mass matrix M for unit potential
+    V_unit = VlasovMethods._assemble_spline_potential!(ws.data, sb, ones(T, N))
+    @test isapprox(V_unit, nonzeros(sb.M); rtol = 32 * eps(T))
+end
+
+@testset "CoadjointIntegrator and HDF5 run!, $T" for T in (Float64, Float32)
+    L = T(4π)
+    N = 12
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+    sb = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+    df = CoadjointOrbitDistribution(fb, f0; rmax = r)
+    ds = CoadjointOrbitDistribution(sb, f0; rmax = r)
+    m2 = CoadjointSplitting(2)
+    m4 = CoadjointSplitting(4)
+
+    # Constructor guards
+    for bad_dt in (zero(T), -T(0.1), T(NaN), T(Inf))
+        @test_throws r"^ArgumentError: CoadjointIntegrator takes a finite and positive step" CoadjointIntegrator(
+            df, m2, (zero(T), one(T)), bad_dt)
+    end
+    for bad_span in ((one(T), zero(T)), (T(NaN), one(T)), (zero(T), T(Inf)))
+        @test_throws r"^ArgumentError: CoadjointIntegrator takes a finite span" CoadjointIntegrator(
+            df, m2, bad_span, T(0.1))
+    end
+    @test_throws r"^ArgumentError: CoadjointIntegrator takes a span of fewer than typemax" CoadjointIntegrator(
+        df, m2, (0.0, 1.0e20), 1.0)
+    if T === Float32
+        @test_throws r"^ArgumentError: CoadjointIntegrator takes a span whose times" CoadjointIntegrator(
+            df, m2, (16777216.0, 16777218.0), 1.0)
+    end
+    @test_throws r"^ArgumentError: CoadjointIntegrator: workspace basis kind" CoadjointIntegrator(
+        df, m2, CoadjointWorkspace(ds), (zero(T), one(T)), T(0.1))
+
+    mktempdir() do dir
+        # Invalid HDF5 time type fails BEFORE opening/creating h5file
+        h5_no_create = joinpath(dir, "should_not_exist.h5")
+        int_bad_type = CoadjointIntegrator(df, m2, (Int128(0), Int128(2)), Int128(1))
+        @test_throws r"^ArgumentError: run! writes the times and the state to HDF5" run!(
+            int_bad_type, h5_no_create)
+        @test !isfile(h5_no_create)
+
+        # Existing sentinel file is untouched on pre-open error
+        sentinel = joinpath(dir, "sentinel.h5")
+        write(sentinel, "untouched")
+        @test_throws r"^ArgumentError: run! writes the times and the state to HDF5" run!(
+            int_bad_type, sentinel)
+        @test read(sentinel, String) == "untouched"
+
+        if T === Float32
+            h5_underflow = joinpath(dir, "underflow_step.h5")
+            int_uf = CoadjointIntegrator(df, m2, (0.0, 0.0), 1.0e-50)
+            @test_throws r"^ArgumentError: the step .* is zero or not finite" run!(
+                int_uf, h5_underflow)
+            @test !isfile(h5_underflow)
+        end
+
+        # Non-finite d.U or d.Λ fails before opening h5file
+        h5_nan = joinpath(dir, "nan_state_$(T).h5")
+        d_nan_u = CoadjointOrbitDistribution(fb, copy(df.U), copy(df.Λ))
+        int_nan_u = CoadjointIntegrator(d_nan_u, m2, (zero(T), T(0.2)), T(0.1))
+        d_nan_u.U[1, 1] = Complex{T}(T(NaN), zero(T))
+        @test_throws r"^ArgumentError: run!: d\.U contains non-finite" run!(int_nan_u, h5_nan)
+        @test !isfile(h5_nan)
+
+        d_nan_l = CoadjointOrbitDistribution(fb, copy(df.U), copy(df.Λ))
+        int_nan_l = CoadjointIntegrator(d_nan_l, m2, (zero(T), T(0.2)), T(0.1))
+        d_nan_l.Λ[1] = T(Inf)
+        @test_throws r"^ArgumentError: run!: d\.Λ contains non-finite" run!(int_nan_l, h5_nan)
+        @test !isfile(h5_nan)
+
+        # Full round-trip for Fourier (order 2) and Spline (order 4)
+        for (tag, d_init, method) in (("fourier", df, m2), ("spline", ds, m4))
+            d_run = CoadjointOrbitDistribution(d_init.basis, copy(d_init.U), copy(d_init.Λ))
+            d_man = CoadjointOrbitDistribution(d_init.basis, copy(d_init.U), copy(d_init.Λ))
+            U0 = copy(d_run.U)
+            dt = T(0.1)
+            tspan = (zero(T), T(0.3))
+            times = tspan[1]:dt:tspan[2]
+            nt = length(times)
+            h5path = joinpath(dir, "$(tag)_$(T).h5")
+
+            int = CoadjointIntegrator(d_run, method, tspan, dt)
+            @test int isa VlasovMethod
+            ret = run!(int, h5path)
+            @test ret === d_run
+
+            ws_man = CoadjointWorkspace(d_man)
+            for _ in 1:(nt - 1)
+                coadjoint_step!(d_man, method, ws_man, dt)
+            end
+            @test d_run.U == d_man.U
+
+            h5open(h5path, "r") do h5
+                @test attrs(h5)["status"] == "ok"
+                @test attrs(h5)["hbar"] == d_run.basis.hbar
+                @test read(h5, "t") == collect(times)
+                Λ_read = read(h5, "Lambda")
+                @test eltype(Λ_read) === T
+                @test size(Λ_read) == (length(d_run.Λ),)
+                @test Λ_read == d_run.Λ
+                Ur = read(h5, "U_real")
+                Ui = read(h5, "U_imag")
+                @test eltype(Ur) === T && eltype(Ui) === T
+                @test size(Ur) == (N, size(d_run.U, 2), nt)
+                @test size(Ui) == (N, size(d_run.U, 2), nt)
+                @test complex.(Ur[:, :, 1], Ui[:, :, 1]) == U0
+                @test complex.(Ur[:, :, nt], Ui[:, :, nt]) == d_run.U
+            end
+        end
+
+        # Zero-step span (t0 == t1)
+        d_zero = CoadjointOrbitDistribution(fb, copy(df.U), copy(df.Λ))
+        U0_z = copy(d_zero.U)
+        h5_zero = joinpath(dir, "zero_span_$(T).h5")
+        run!(CoadjointIntegrator(d_zero, m2, (T(1.0), T(1.0)), T(0.1)), h5_zero)
+        @test d_zero.U == U0_z
+        h5open(h5_zero, "r") do h5
+            @test attrs(h5)["status"] == "ok"
+            @test length(read(h5, "t")) == 1
+            @test complex.(read(h5, "U_real")[:, :, 1], read(h5, "U_imag")[:, :, 1]) == U0_z
+        end
+
+        # Failure status attribute and clean file close on Picard throw
+        d_fail = CoadjointOrbitDistribution(sb, copy(ds.U), copy(ds.Λ))
+        U0_f = copy(d_fail.U)
+        m_fail = CoadjointSplitting(2; tol = zero(T), max_iterations = 1)
+        h5_fail = joinpath(dir, "fail_$(T).h5")
+        @test_throws r"^coadjoint_step!: spline Picard iteration failed to converge" run!(
+            CoadjointIntegrator(d_fail, m_fail, (zero(T), T(0.5)), T(0.25)), h5_fail)
+        @test d_fail.U == U0_f
+        h5open(h5_fail, "r") do h5
+            @test attrs(h5)["status"] == "failed at step 1: ErrorException"
+            @test attrs(h5)["hbar"] == d_fail.basis.hbar
+            @test complex.(read(h5, "U_real")[:, :, 1], read(h5, "U_imag")[:, :, 1]) == U0_f
+        end
+    end
+end
