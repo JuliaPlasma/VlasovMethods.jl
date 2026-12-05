@@ -4,6 +4,7 @@ using Logging: global_logger
 using TerminalLoggers: TerminalLogger
 global_logger(TerminalLogger())
 
+using FFTW
 using HDF5
 using LinearAlgebra
 using MultiIndexArrays: multiindex, linearindex, GridTensor, MultiIndexAxis,
@@ -237,6 +238,15 @@ include("lowrank/spline_parity.jl")
 include("lowrank/parity_midpoint.jl")
 
 export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
+
+# The 1D1V coadjoint-orbit low-rank representation: periodic Fourier and B-spline bases,
+# positive density-operator distribution, exact operator invariants, and Wigner/Husimi readouts.
+include("coadjoint/distribution.jl")
+include("coadjoint/invariants.jl")
+include("coadjoint/readout.jl")
+
+export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
+       coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so

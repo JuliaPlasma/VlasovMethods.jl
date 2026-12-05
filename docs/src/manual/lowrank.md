@@ -385,3 +385,41 @@ together with the ``L^2`` norm on the S-step.
 method = LowRankParityMidpoint((12, 12); truncation = :weighted, weight_sigma = 2.0)
 lowrank_step!(Y, method, field, 0.0, 0.05)
 ```
+
+## Coadjoint-orbit low-rank representation
+
+The coadjoint-orbit formulation of 1D1V Vlasov–Poisson represents a positive phase-space density
+operator on a rank-``r`` coadjoint orbit of ``\mathrm{U}(N)`` as
+
+```math
+\rho = U \Lambda U^\dagger , \qquad \Lambda = \operatorname{diag}(\Lambda_1, \dots, \Lambda_r) \ge 0 ,
+```
+
+with ``U^\dagger U = I_r`` on a [`CoadjointFourierBasis`](@ref) and ``U^\dagger M U = I_r`` on a
+uniform periodic [`CoadjointSplineBasis`](@ref). The helper [`coadjoint_hbar`](@ref)`(L, V_eff, r)`
+sets the decoupled semiclassical parameter ``\hbar(r) = L V_{\mathrm{eff}} / (\pi r)``.
+
+[`CoadjointOrbitDistribution`](@ref) constructs a state either directly from factors `(basis, U, Λ)`
+or from a phase-space function `f0(x, v)` via positive square-root factorisation with optional
+rank truncation (`rmax`, `rtol`) and mass rescaling (`rescale_mass = true`). Exact operator
+invariants—mass, momentum, kinetic energy, electrostatic potential energy, total energy, and the
+purity Casimir ``\operatorname{Tr}(\rho^2) / (4\pi\hbar)``—are evaluated by
+[`coadjoint_invariants`](@ref).
+
+Two phase-space readouts map the operator factors to arbitrary `(x_eval, v_eval)` grids:
+[`wigner_distribution`](@ref) evaluates the discrete Wigner function (also backing `d(x, v)` via
+`evaluate`) with exact ``2N`` split-Nyquist upsampling on Fourier bases and exact periodic
+B-spline evaluation on spline bases, while [`husimi_distribution`](@ref) evaluates the strictly
+non-negative unwrapped periodic Gabor coherent-state transform with shortest periodic
+displacements in both the Gaussian envelope and plane-wave phase so arbitrary off-lattice velocity
+grids incur no boundary phase jump.
+
+```julia
+hbar = coadjoint_hbar(4π, 6.0, 16)
+basis = CoadjointFourierBasis((0.0, 4π), 64; hbar)
+f0(x, v) = (1 + 0.1 * cos(0.5 * x)) * exp(-v^2 / 2) / sqrt(2π)
+d = CoadjointOrbitDistribution(basis, f0)
+invs = coadjoint_invariants(d)
+W = wigner_distribution(d, basis.x, basis.v)
+H = husimi_distribution(d, basis.x, basis.v)
+```
