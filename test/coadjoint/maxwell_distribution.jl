@@ -339,6 +339,33 @@ end
                 @test isapprox(invs.mass, L; rtol = T === Float64 ? 1.0e-6 : 1.0f-4)
             end
 
+            # Non-default A1_bar / E1_bar forwarded by kinetic constructor
+            A1_kw = T(-0.37)
+            E1_kw = T(0.29)
+            st_base_kw = CoadjointMaxwellState(
+                b, f0, (-P2, P2), 8, A2_fn, E2_fn; q = T(1.4), rmax = 4)
+            st_shift_kw = CoadjointMaxwellState(
+                b, f0, (-P2, P2), 8, A2_fn, E2_fn;
+                q = T(1.4), A1_bar = A1_kw, E1_bar = E1_kw, rmax = 4)
+            @test st_shift_kw.A1_bar === A1_kw
+            @test st_shift_kw.E1_bar === E1_kw
+            f_base_kw = coadjoint_maxwell_fields(st_base_kw)
+            f_shift_kw = coadjoint_maxwell_fields(st_shift_kw)
+            @test norm((f_shift_kw.E1 .- f_base_kw.E1) .- E1_kw, Inf) ≤
+                  128 * e * max(one(T), abs(E1_kw))
+            inv_base_kw = coadjoint_maxwell_invariants(st_base_kw)
+            inv_shift_kw = coadjoint_maxwell_invariants(st_shift_kw)
+            @test isapprox(
+                inv_shift_kw.energy_E1 - inv_base_kw.energy_E1,
+                T(0.5) * L * E1_kw^2; rtol = 256 * e)
+            # With E2 == 0, inv_base_kw.momentum_x == P_kin_x(A1_bar = 0), so:
+            # ΔE_kin_x = -(q * A1_bar) * P_kin_x(0) + 0.5 * mass * (q * A1_bar)^2
+            @test isapprox(
+                inv_shift_kw.energy_kinetic_x - inv_base_kw.energy_kinetic_x,
+                -(T(1.4) * A1_kw) * inv_base_kw.momentum_x +
+                T(0.5) * inv_base_kw.mass * (T(1.4) * A1_kw)^2;
+                rtol = 256 * e)
+
             # Vector A2_init / E2_init matches callable initialiser and does not alias
             E2_nonzero_fn(x) = T(0.25) * cos(k0 * (x - a))
             st_fn = CoadjointMaxwellState(
@@ -462,6 +489,21 @@ end
             b, (x, v1, v2) -> T(Inf), (-P2, P2), 4, g_zero, g_zero)
         @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 returned non-finite" CoadjointMaxwellState(
             b, (x, v1, v2) -> -T(Inf), (-P2, P2), 4, g_zero, g_zero)
+        # Non-vector arrays and non-callable A2_init / E2_init rejected cleanly at entry
+        @test_throws r"^DimensionMismatch: CoadjointMaxwellState: A2_init must be a 1D vector" CoadjointMaxwellState(
+            b, f_ok, (-P2, P2), 4, zeros(T, 4, 4), g_zero)
+        @test_throws r"^DimensionMismatch: CoadjointMaxwellState: E2_init must be a 1D vector" CoadjointMaxwellState(
+            b, f_ok, (-P2, P2), 4, g_zero, zeros(T, 4, 4))
+        @test_throws r"^ArgumentError: CoadjointMaxwellState: A2_init must have real entries" CoadjointMaxwellState(
+            b, f_ok, (-P2, P2), 4, zeros(Complex{T}, 16), g_zero)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState: E2_init must have real entries" CoadjointMaxwellState(
+            b, f_ok, (-P2, P2), 4, g_zero, Any[zero(T) for _ in 1:16])
+        for bad_init in (one(T), "bad", nothing)
+            @test_throws r"^ArgumentError: CoadjointMaxwellState: A2_init must be an AbstractVector\{<:Real\} or callable" CoadjointMaxwellState(
+                b, f_ok, (-P2, P2), 4, bad_init, g_zero)
+            @test_throws r"^ArgumentError: CoadjointMaxwellState: E2_init must be an AbstractVector\{<:Real\} or callable" CoadjointMaxwellState(
+                b, f_ok, (-P2, P2), 4, g_zero, bad_init)
+        end
         if T === Float32
             @test_throws r"^ArgumentError: CoadjointMaxwellState: A2_init returned non-finite" CoadjointMaxwellState(
                 b, f_ok, (-P2, P2), 4, x -> 1.0e300, g_zero)
@@ -541,11 +583,14 @@ end
                     end
                     @test fields.E2 == st.E2 && fields.E2 !== st.E2
 
-                    # Analytical fields at uniform nodes
+                    # Analytical fields at uniform nodes (Fourier) and quadrature nodes (Spline)
                     B3_ref = T[B3_exact(xj) for xj in x_nodes]
                     E1_ref = T[(q_val * n_bar * α / k1) * sin(k1 * (xj - a)) + E1_bar
                                for xj in x_nodes]
                     if kind === :fourier
+                        n_ref = T[n_bar * (one(T) + α * cos(k1 * (xj - a)))
+                                  for xj in x_nodes]
+                        @test norm(fields.n - n_ref, Inf) ≤ 128 * e * norm(n_ref, Inf)
                         @test norm(fields.B3 - B3_ref, Inf) ≤ 128 * e * norm(B3_ref, Inf)
                         @test norm(fields.E1 - E1_ref, Inf) ≤ 128 * e * norm(E1_ref, Inf)
                         ϕ_ref = T[(q_val * n_bar * α / (k1^2)) * cos(k1 * (xj - a))
@@ -559,6 +604,21 @@ end
                     else
                         @test norm(fields.B3 - B3_ref, Inf) ≤ T(1e-3) * norm(B3_ref, Inf)
                         @test norm(fields.E1 - E1_ref, Inf) ≤ T(1e-3) * norm(E1_ref, Inf)
+                        n_eval = Vector{T}(b.B0T * fields.n)
+                        ϕ_eval = Vector{T}(b.B0T * fields.ϕ)
+                        J2_eval = Vector{T}(b.B0T * fields.J2)
+                        n_ref_q = T[n_bar * (one(T) + α * cos(k1 * (xq - a)))
+                                    for xq in b.xq]
+                        ϕ_ref_q = T[(q_val * n_bar * α / (k1^2)) * cos(k1 * (xq - a))
+                                    for xq in b.xq]
+                        J2_ref_q = T[q_val *
+                                     (sum(Λ_slices[l] * (p2_nodes[l] - q_val * A2_fn(xq))
+                                     for l in 1:3) / L) *
+                                     (one(T) + α * cos(k1 * (xq - a)))
+                                     for xq in b.xq]
+                        @test norm(n_eval - n_ref_q, Inf) ≤ T(1e-3) * norm(n_ref_q, Inf)
+                        @test norm(ϕ_eval - ϕ_ref_q, Inf) ≤ T(1e-3) * norm(ϕ_ref_q, Inf)
+                        @test norm(J2_eval - J2_ref_q, Inf) ≤ T(1e-3) * norm(J2_ref_q, Inf)
                     end
 
                     invs = coadjoint_maxwell_invariants(st)
@@ -641,14 +701,32 @@ end
             end
         end
 
-        # Non-orthonormal orbital detected by max_orthonormality_error
-        for (b, U_col) in ((fb, Uf_col), (sb, Cs_col))
+        # Non-orthonormal orbital detected by max_orthonormality_error (diagonal and off-diagonal)
+        ψ_orth(x) = (γ - cis(k1 * (x - a))) / sqrt(L * (one(T) + γ^2))
+        Uf_orth = Complex{T}[(γ - cis(k1 * (xj - a))) /
+                             sqrt(T(N) * (one(T) + γ^2)) for xj in fb.x]
+        Cs_orth_raw = _project_maxwell_spline_orbital(sb, ψ_orth)[:, 1]
+        # M-orthogonalise Cs_orth_raw against Cs_col so ⟨u1, u_perp⟩ = 0 to machine precision
+        Cs_orth = Cs_orth_raw .- dot(Cs_col, sb.M * Cs_orth_raw) .* Cs_col
+        Cs_orth ./= sqrt(real(dot(Cs_orth, sb.M * Cs_orth)))
+        ov = Complex{T}(T(0.3), T(0.4))  # |ov| = 0.5
+        perp_w = sqrt(one(T) - abs2(ov))
+        for (b, u1, u_perp) in ((fb, Uf_col, Uf_orth), (sb, Cs_col, Cs_orth))
             st_nonorth = CoadjointMaxwellState(
-                b, reshape(T(1.1) .* U_col, N, 1), T[one(T)],
+                b, reshape(T(1.1) .* u1, N, 1), T[one(T)],
                 T[zero(T)], T[one(T)], UnitRange{Int}[1:1], zeros(T, N), zeros(T, N))
             @test isapprox(
                 coadjoint_maxwell_invariants(st_nonorth).max_orthonormality_error,
                 T(0.21); rtol = 256 * e)
+
+            # Rank-2 unit-norm non-orthogonal columns: diagonal Gram entries == 1, off-diagonal |ov| == 0.5
+            u2 = ov .* u1 .+ perp_w .* u_perp
+            st_offdiag = CoadjointMaxwellState(
+                b, hcat(u1, u2), T[one(T), T(0.5)],
+                T[zero(T)], T[one(T)], UnitRange{Int}[1:2], zeros(T, N), zeros(T, N))
+            @test isapprox(
+                coadjoint_maxwell_invariants(st_offdiag).max_orthonormality_error,
+                T(0.5); rtol = 256 * e)
         end
     end
 end
@@ -723,6 +801,27 @@ end
         pur_s_ref = Float32(1.0e40 / (4 * π * 1.0e20 * 1.0e20))
         @test isfinite(pur_s) && isapprox(pur_s, pur_s_ref; rtol = 256 * e)
 
+        # Small and subnormal p2_weights overflow safety on both Fourier and Spline
+        fb_sw = CoadjointFourierBasis((0.0f0, 1.0f20), 4; hbar = 5.0f37)
+        Uf_sw = fill(ComplexF32(0.5f0), 4, 1)
+        sb_sw = CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 5.0f37)
+        Cs_sw = VlasovMethods._canonical_unit_orbital(sb_sw)
+        ref_small_w = Float32((4.0e22)^2 / (4 * π * 5.0e37 * 1.0e-32))
+        ref_sub_w = Float32((1.5e16)^2 / (4 * π * 5.0e37 * Float64(nextfloat(0.0f0))))
+        for (b_sw, U_sw) in ((fb_sw, Uf_sw), (sb_sw, Cs_sw))
+            st_small_w = CoadjointMaxwellState(
+                b_sw, U_sw, Float32[4.0f22], Float32[0.0f0], Float32[1.0f-32],
+                UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4))
+            p_small_w = coadjoint_maxwell_invariants(st_small_w).purity_casimir
+            @test isfinite(p_small_w) && isapprox(p_small_w, ref_small_w; rtol = 256 * e)
+
+            st_sub_w = CoadjointMaxwellState(
+                b_sw, U_sw, Float32[1.5f16], Float32[0.0f0], Float32[nextfloat(0.0f0)],
+                UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4))
+            p_sub_w = coadjoint_maxwell_invariants(st_sub_w).purity_casimir
+            @test isfinite(p_sub_w) && isapprox(p_sub_w, ref_sub_w; rtol = 256 * e)
+        end
+
         # Genuinely overflowing purity returns +Inf32, never NaN32
         fb_ovf = CoadjointFourierBasis((0.0f0, Float32(4π)), 16; hbar = 0.37f0)
         st_ovf = CoadjointMaxwellState(
@@ -732,4 +831,82 @@ end
         pur_ovf = coadjoint_maxwell_invariants(st_ovf).purity_casimir
         @test !isnan(pur_ovf) && isinf(pur_ovf) && pur_ovf > 0.0f0
     end
+end
+
+@testset "Extreme scales, NaN propagation, and Float32 overflow/underflow safety" begin
+    e32 = eps(Float32)
+
+    # NaN in Poisson potential propagates into gauss_error instead of being dropped as 0
+    fb_nan = CoadjointFourierBasis((0.0f0, Float32(4π)), 16; hbar = 0.5f0)
+    st_nan = CoadjointMaxwellState(
+        fb_nan, fill(ComplexF32(1.0f18), 16, 2), Float32[1.0f5, 1.0f5],
+        Float32[-1.0f0, 1.0f0], Float32[1.0f0, 1.0f0], UnitRange{Int}[1:1, 2:2],
+        zeros(Float32, 16), zeros(Float32, 16))
+    @test any(isnan, coadjoint_maxwell_fields(st_nan).ϕ)
+    @test isnan(coadjoint_maxwell_invariants(st_nan).gauss_error)
+
+    # Fourier J2 avoids premature overflow/underflow in q * inv(hx)
+    fb_tiny = CoadjointFourierBasis((0.0f0, 1.0f-19), 4; hbar = 1.0f-19)
+    U_z = zeros(ComplexF32, 4, 1)
+    U_z[1, 1] = 1.0f0
+    st_j2_ovf = CoadjointMaxwellState(
+        fb_tiny, U_z, Float32[0.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4); q = 1.0f20)
+    @test coadjoint_maxwell_fields(st_j2_ovf).J2 == zeros(Float32, 4)
+
+    fb_huge = CoadjointFourierBasis((0.0f0, 1.0f18), 4; hbar = 1.0f18)
+    st_j2_unf = CoadjointMaxwellState(
+        fb_huge, fill(ComplexF32(0.5f0), 4, 1), Float32[1.0f30],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f-28)
+    j2_unf = coadjoint_maxwell_fields(st_j2_unf).J2
+    @test all(x -> isfinite(x) && isapprox(x, 1.0f-16; rtol = 64 * e32), j2_unf)
+
+    # Field and kinetic energies avoid premature Float32 overflow at extreme scales
+    fb_small = CoadjointFourierBasis((0.0f0, 0.1f0), 8; hbar = 0.01f0)
+    U_sm = zeros(ComplexF32, 8, 1)
+    U_sm[1, 1] = 1.0f0
+    e_e1 = coadjoint_maxwell_invariants(CoadjointMaxwellState(
+        fb_small, U_sm, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8); E1_bar = 2.0f19)).energy_E1
+    @test isfinite(e_e1) && isapprox(e_e1, Float32(0.5 * 0.1 * 4.0e38); rtol = 64 * e32)
+
+    e_e2 = coadjoint_maxwell_invariants(CoadjointMaxwellState(
+        fb_small, U_sm, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), fill(2.0f19, 8))).energy_E2
+    @test isfinite(e_e2) && isapprox(e_e2, Float32(0.5 * 0.1 * 4.0e38); rtol = 64 * e32)
+
+    for (N_b3, L_b3) in ((16, Float32(2π)), (32, Float32(4π)))
+        fb_b3 = CoadjointFourierBasis((0.0f0, L_b3), N_b3; hbar = 0.1f0)
+        k1_b3 = fb_b3.k[2]
+        A2_b3 = Float32[1.0f19 * sin(k1_b3 * xj) for xj in fb_b3.x]
+        e_b3 = coadjoint_maxwell_invariants(CoadjointMaxwellState(
+            fb_b3, fill(ComplexF32(inv(sqrt(Float32(N_b3)))), N_b3, 1), Float32[1.0f0],
+            Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+            A2_b3, zeros(Float32, N_b3))).energy_B3
+        e_b3_ref = Float32(Float64(L_b3) * (1.0e19)^2 * Float64(k1_b3)^2 / 4)
+        @test isfinite(e_b3) && isapprox(e_b3, e_b3_ref; rtol = 128 * e32)
+    end
+
+    sb_kx = CoadjointSplineBasis((0.0f0, Float32(4π)), 8, 3; hbar = 0.5f0)
+    C_kx = VlasovMethods._canonical_unit_orbital(sb_kx)
+    e_kx_s = coadjoint_maxwell_invariants(CoadjointMaxwellState(
+        sb_kx, C_kx, Float32[1.0f-4], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = -3.0f19)).energy_kinetic_x
+    @test isfinite(e_kx_s) &&
+          isapprox(e_kx_s, Float32(0.5 * 1.0e-4 * 9.0e38); rtol = 256 * e32)
+
+    # Spline callable L² projection avoids overflow/underflow at extreme domain lengths L
+    sb_bigL = CoadjointSplineBasis((0.0f0, 1.0f18), 16, 3; hbar = 1.0f36)
+    st_bigL = CoadjointMaxwellState(
+        sb_bigL, (x, v1, v2) -> exp(-v1^2 - v2^2), (-1.0f0, 1.0f0), 2,
+        x -> 1.0f25, x -> 0.0f0)
+    @test all(x -> isfinite(x) && isapprox(x, 1.0f25; rtol = 1.0f-4), st_bigL.A2)
+
+    sb_tinyL = CoadjointSplineBasis((0.0f0, 1.0f-20), 16, 3; hbar = 1.0f-20)
+    st_tinyL = CoadjointMaxwellState(
+        sb_tinyL, (x, v1, v2) -> exp(-v1^2 - v2^2), (-1.0f0, 1.0f0), 2,
+        x -> 1.0f-25, x -> 0.0f0)
+    @test all(x -> isfinite(x) && isapprox(x, 1.0f-25; rtol = 1.0f-4), st_tinyL.A2)
 end

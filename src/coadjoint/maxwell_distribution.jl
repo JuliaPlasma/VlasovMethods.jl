@@ -167,6 +167,60 @@ Base.eltype(::CoadjointMaxwellState{T}) where {T} = T
 Base.size(st::CoadjointMaxwellState) = size(st.U)
 Base.size(st::CoadjointMaxwellState, dim::Integer) = size(st.U, dim)
 
+_ldexp_val(x::T, e::Int) where {T <: AbstractFloat} = ldexp(x, e)
+function _ldexp_val(z::Complex{T}, e::Int) where {T <: AbstractFloat}
+    Complex{T}(ldexp(real(z), e), ldexp(imag(z), e))
+end
+
+function _scaled_abs2(c::T, x::T) where {T <: AbstractFloat}
+    if isfinite(c) && isfinite(x)
+        (iszero(c) || iszero(x)) && return zero(T)
+        mc, ec = frexp(c)
+        mx, ex = frexp(x)
+        return ldexp(mc * (mx * mx), ec + 2 * ex)
+    end
+    return c * (x * x)
+end
+
+function _scaled_sum_abs2(c::T, v::AbstractVector{<:Number}) where {T <: AbstractFloat}
+    peak = zero(T)
+    @inbounds for vi in v
+        peak = max(peak, abs(vi))
+    end
+    if isfinite(c) && isfinite(peak)
+        (iszero(c) || iszero(peak)) && return zero(T)
+        e_p = exponent(peak)
+        s = zero(T)
+        @inbounds for vi in v
+            s += abs2(_ldexp_val(vi, -e_p))
+        end
+        mc, ec = frexp(c)
+        ms, es = frexp(s)
+        return ldexp(mc * ms, ec + es + 2 * e_p)
+    end
+    return c * (peak * peak)
+end
+
+function _solve_M_circulant(basis::CoadjointSplineBasis{T},
+        b_load::Vector{T}; hx_scaled::Bool = false) where {T <: AbstractFloat}
+    b_max = zero(T)
+    @inbounds for bi in b_load
+        b_max = max(b_max, abs(bi))
+    end
+    iszero(b_max) && return zeros(T, basis.N)
+    e_hx = exponent(basis.hx)
+    M_eig_s = Complex{T}[_ldexp_val(m, -e_hx) for m in basis.M_eig]
+    if isfinite(b_max)
+        e_b = exponent(b_max)
+        b_s = Complex{T}[Complex{T}(ldexp(bi, -e_b)) for bi in b_load]
+        c_s = real.(ifft(fft(b_s) ./ M_eig_s))
+        shift = hx_scaled ? e_b : (e_b - e_hx)
+        return ldexp.(c_s, shift)
+    end
+    c = real.(ifft(fft(Complex{T}.(b_load)) ./ M_eig_s))
+    return hx_scaled ? c : ldexp.(c, -e_hx)
+end
+
 function _init_maxwell_field(basis::AbstractCoadjointBasis{T},
         vals::AbstractVector{<:Real}, name::AbstractString) where {T <: AbstractFloat}
     Base.require_one_based_indexing(vals)
@@ -180,7 +234,17 @@ function _init_maxwell_field(basis::AbstractCoadjointBasis{T},
 end
 
 function _init_maxwell_field(basis::AbstractCoadjointBasis{T},
+        vals::AbstractArray, name::AbstractString) where {T <: AbstractFloat}
+    ndims(vals) == 1 || throw(DimensionMismatch(
+        "CoadjointMaxwellState: $name must be a 1D vector of length $(length(basis)), got $(ndims(vals))D array of size $(size(vals))"))
+    throw(ArgumentError(
+        "CoadjointMaxwellState: $name must have real entries, got $(typeof(vals))"))
+end
+
+function _init_maxwell_field(basis::AbstractCoadjointBasis{T},
         g, name::AbstractString) where {T <: AbstractFloat}
+    applicable(g, first(basis.domain)) || throw(ArgumentError(
+        "CoadjointMaxwellState: $name must be an AbstractVector{<:Real} or callable g(x), got $(typeof(g))"))
     return _init_maxwell_field_callable(basis, g, name)
 end
 
@@ -211,8 +275,17 @@ function _init_maxwell_field_callable(basis::CoadjointSplineBasis{T},
             "CoadjointMaxwellState: $name returned non-finite value $raw at $xq"))
         g_q[q_idx] = v
     end
-    b_load = basis.B0 * (basis.wq .* g_q)
-    c = real.(ifft(fft(Complex{T}.(b_load)) ./ basis.M_eig))
+    g_max = zero(T)
+    @inbounds for gi in g_q
+        g_max = max(g_max, abs(gi))
+    end
+    iszero(g_max) && return zeros(T, basis.N)
+    e_hx = exponent(basis.hx)
+    e_g = exponent(g_max)
+    w_s = T[ldexp(basis.wq[i], -e_hx) * ldexp(g_q[i], -e_g) for i in 1:Nq]
+    b_load_s = basis.B0 * w_s
+    c_s = _solve_M_circulant(basis, b_load_s; hx_scaled = true)
+    c = ldexp.(c_s, e_g)
     all(isfinite, c) || throw(ArgumentError(
         "CoadjointMaxwellState: $name L² projection produced non-finite entries in $T"))
     return c
@@ -356,18 +429,62 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
 end
 
 function _max_gram_error(G_ov::Matrix{Complex{T}}) where {T <: AbstractFloat}
-    r = size(G_ov, 1)
-    err = zero(T)
+    return maximum(
+        I -> abs(G_ov[I] - (I[1] == I[2] ? one(Complex{T}) : zero(Complex{T}))),
+        CartesianIndices(G_ov))
+end
+
+# Scaled real non-negative purity Casimir Tr((G_ov * Diagonal(Λ))^2) / (4π ħ w) for Hermitian G_ov.
+function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::AbstractVector{T},
+        hbar::T, w::T) where {T <: AbstractFloat}
+    mh, eh = frexp(hbar)
+    mw, ew = frexp(w)
+    denom_m = (T(4) * T(π)) * mh * mw
+    denom_e = eh + ew
+    r = length(Λ)
+    acc = zero(T)
     @inbounds for b in 1:r
+        lb = Λ[b]
+        iszero(lb) && continue
+        mb, eb = frexp(lb)
         for a in 1:r
-            diff = a == b ? G_ov[a, b] - one(Complex{T}) : G_ov[a, b]
-            d = abs(diff)
-            if d > err
-                err = d
+            la = Λ[a]
+            iszero(la) && continue
+            gab = abs(G_ov[a, b])
+            iszero(gab) && continue
+            if isfinite(gab) && isfinite(la) && isfinite(lb)
+                ma, ea = frexp(la)
+                mg, eg = frexp(gab)
+                acc += ldexp(
+                    ((ma * mb) / denom_m) * (mg * mg), ea + eb + 2 * eg - denom_e)
+            elseif isnan(gab) || isnan(la) || isnan(lb)
+                acc += T(NaN)
+            else
+                acc += T(Inf)
             end
         end
     end
-    return err
+    return acc
+end
+
+function _slice_invariants(st::CoadjointMaxwellState{T},
+        U_right::Matrix{Complex{T}}) where {T <: AbstractFloat}
+    U = st.U
+    Λ = st.Λ
+    hbar = st.basis.hbar
+    purity_casimir = zero(T)
+    momentum_y_canonical = zero(T)
+    max_orthonormality_error = zero(T)
+    for (l, rng) in enumerate(st.slice_ranges)
+        U_l = view(U, :, rng)
+        UR_l = view(U_right, :, rng)
+        Λ_l = view(Λ, rng)
+        G_ov_l = Matrix{Complex{T}}(adjoint(U_l) * UR_l)
+        purity_casimir += _purity_casimir(G_ov_l, Λ_l, hbar, st.p2_weights[l])
+        momentum_y_canonical += st.p2_nodes[l] * sum(Λ_l)
+        max_orthonormality_error = max(max_orthonormality_error, _max_gram_error(G_ov_l))
+    end
+    return purity_casimir, momentum_y_canonical, max_orthonormality_error
 end
 
 function _coadjoint_maxwell_fourier_core(
@@ -376,7 +493,6 @@ function _coadjoint_maxwell_fourier_core(
     U = st.U
     Λ = st.Λ
     N, R_tot = size(U)
-    inv_hx = inv(basis.hx)
 
     n = Vector{T}(undef, N)
     n_c = Vector{Complex{T}}(undef, N)
@@ -385,7 +501,7 @@ function _coadjoint_maxwell_fourier_core(
         for c in 1:R_tot
             s += Λ[c] * abs2(U[j, c])
         end
-        nj = s * inv_hx
+        nj = s / basis.hx
         n[j] = nj
         n_c[j] = Complex{T}(nj)
     end
@@ -459,7 +575,10 @@ function coadjoint_maxwell_fields(
     N, R_tot = size(U)
     n, _, ϕ, E1, _, B3 = _coadjoint_maxwell_fourier_core(st)
 
-    q_inv_hx = st.q * inv(basis.hx)
+    mq, eq = frexp(st.q)
+    mh, eh = frexp(basis.hx)
+    qh_mant = mq / mh
+    e_qh = eq - eh
     J2 = Vector{T}(undef, N)
     @inbounds for j in 1:N
         qA2j = st.q * st.A2[j]
@@ -467,7 +586,14 @@ function coadjoint_maxwell_fields(
         for c in 1:R_tot
             s += Λ[c] * (p2_col[c] - qA2j) * abs2(U[j, c])
         end
-        J2[j] = q_inv_hx * s
+        if iszero(s)
+            J2[j] = zero(T)
+        elseif isfinite(s)
+            ms, es = frexp(s)
+            J2[j] = ldexp(qh_mant * ms, e_qh + es)
+        else
+            J2[j] = (st.q * s) / basis.hx
+        end
     end
     E2 = copy(st.E2)
     return (; n, ϕ, E1, E2, B3, J2)
@@ -493,8 +619,8 @@ function coadjoint_maxwell_fields(
         w_j2[q_idx] = basis.wq[q_idx] * (st.q * s)
     end
     J2_load = basis.B0 * w_j2
-    n = real.(ifft(fft(Complex{T}.(b_load)) ./ basis.M_eig))
-    J2 = real.(ifft(fft(Complex{T}.(J2_load)) ./ basis.M_eig))
+    n = _solve_M_circulant(basis, b_load)
+    J2 = _solve_M_circulant(basis, J2_load)
 
     xb = basis.xbasis
     w = local_width(xb)
@@ -553,19 +679,16 @@ function coadjoint_maxwell_invariants(
     gauss_error = zero(T)
     @inbounds for j in 1:N
         r_j = abs(neg_d2ϕ[j] - st.q * (n[j] - n_bar))
-        if r_j > gauss_error
-            gauss_error = r_j
-        end
+        gauss_error = max(gauss_error, r_j)
     end
 
     # Field energies
-    energy_E1 = T(0.5) * st.q * basis.hx * dot(n, ϕ) + T(0.5) * basis.L * st.E1_bar^2
-    energy_E2 = T(0.5) * basis.hx * dot(st.E2, st.E2)
-    eb3_sum = zero(T)
-    @inbounds for m in 1:N
-        eb3_sum += abs2(basis.k[m] * A2_hat[m])
-    end
-    energy_B3 = T(0.5) * basis.hx * invN * eb3_sum
+    energy_E1 = T(0.5) * st.q * basis.hx * dot(n, ϕ) +
+                _scaled_abs2(T(0.5) * basis.L, st.E1_bar)
+    energy_E2 = _scaled_sum_abs2(T(0.5) * basis.hx, st.E2)
+    inv_sqrt_N = inv(sqrt(T(N)))
+    kA2 = Complex{T}[basis.k[m] * (A2_hat[m] * inv_sqrt_N) for m in 1:N]
+    energy_B3 = _scaled_sum_abs2(T(0.5) * basis.hx, kA2)
 
     # Longitudinal kinetic energy and momentum with -q * A1_bar shift
     Uk = fft(U, 1)
@@ -577,7 +700,7 @@ function coadjoint_maxwell_invariants(
         for m in 1:N
             a2 = abs2(Uk[m, c])
             vm = basis.v[m] - qA1
-            energy_kinetic_x += lc * (T(0.5) * vm) * vm * a2
+            energy_kinetic_x += _scaled_abs2((T(0.5) * lc) * a2, vm)
             P_kin_x += lc * vm * a2
         end
     end
@@ -591,26 +714,12 @@ function coadjoint_maxwell_invariants(
             w_jc = Λ[c] * abs2(U[j, c])
             v2 = p2_col[c] - qA2j
             P_kin_y += w_jc * v2
-            energy_kinetic_y += w_jc * (T(0.5) * v2) * v2
+            energy_kinetic_y += _scaled_abs2(T(0.5) * w_jc, v2)
         end
     end
 
     # Slicewise purity Casimir, canonical p2 momentum, and orthonormality error
-    purity_casimir = zero(T)
-    momentum_y_canonical = zero(T)
-    max_orthonormality_error = zero(T)
-    for (l, rng) in enumerate(st.slice_ranges)
-        U_l = view(U, :, rng)
-        Λ_l = st.Λ[rng]
-        G_ov_l = Matrix{Complex{T}}(adjoint(U_l) * U_l)
-        Λ_w = Λ_l .* inv(sqrt(st.p2_weights[l]))
-        purity_casimir += _purity_casimir(G_ov_l, Λ_w, basis.hbar)
-        momentum_y_canonical += st.p2_nodes[l] * sum(Λ_l)
-        err_l = _max_gram_error(G_ov_l)
-        if err_l > max_orthonormality_error
-            max_orthonormality_error = err_l
-        end
-    end
+    purity_casimir, momentum_y_canonical, max_orthonormality_error = _slice_invariants(st, U)
 
     momentum_x = P_kin_x + basis.hx * dot(st.E2, B3)
     momentum_y_physical = P_kin_y - basis.hx * dot(E1, B3)
@@ -636,7 +745,7 @@ function coadjoint_maxwell_invariants(
     gauss_error = norm(basis.K * ϕ_hat - rhs_pois, Inf)
 
     # Field energies
-    energy_E1 = T(0.5) * dot(ϕ_hat, rhs_pois) + T(0.5) * basis.L * st.E1_bar^2
+    energy_E1 = T(0.5) * dot(ϕ_hat, rhs_pois) + _scaled_abs2(T(0.5) * basis.L, st.E1_bar)
     energy_E2 = T(0.5) * dot(st.E2, basis.M * st.E2)
     KA2 = basis.K * st.A2
     energy_B3 = T(0.5) * dot(st.A2, KA2)
@@ -655,7 +764,8 @@ function coadjoint_maxwell_invariants(
         m_c = real(dot(view(C, :, c), view(MC, :, c)))
         k_c = real(dot(view(C_h, :, c), view(KC_h, :, c)))
         P_kin_x += lc * (p_c - qA1 * m_c)
-        energy_kinetic_x += lc * (T(0.5) * k_c - qA1 * p_c + (T(0.5) * qA1) * (qA1 * m_c))
+        energy_kinetic_x += (T(0.5) * lc) * k_c - (lc * qA1) * p_c +
+                            _scaled_abs2((T(0.5) * lc) * m_c, qA1)
     end
 
     # Transverse kinetic energy and momentum with v2 = p2_col - q * A2_q
@@ -668,27 +778,12 @@ function coadjoint_maxwell_invariants(
             w_qc = wq_q * Λ[c] * abs2(Ψ_q[q_idx, c])
             v2 = p2_col[c] - qA2q
             P_kin_y += w_qc * v2
-            energy_kinetic_y += w_qc * (T(0.5) * v2) * v2
+            energy_kinetic_y += _scaled_abs2(T(0.5) * w_qc, v2)
         end
     end
 
     # Slicewise purity Casimir, canonical p2 momentum, and M-orthonormality error
-    purity_casimir = zero(T)
-    momentum_y_canonical = zero(T)
-    max_orthonormality_error = zero(T)
-    for (l, rng) in enumerate(st.slice_ranges)
-        C_l = view(C, :, rng)
-        MC_l = view(MC, :, rng)
-        Λ_l = st.Λ[rng]
-        G_ov_l = Matrix{Complex{T}}(adjoint(C_l) * MC_l)
-        Λ_w = Λ_l .* inv(sqrt(st.p2_weights[l]))
-        purity_casimir += _purity_casimir(G_ov_l, Λ_w, basis.hbar)
-        momentum_y_canonical += st.p2_nodes[l] * sum(Λ_l)
-        err_l = _max_gram_error(G_ov_l)
-        if err_l > max_orthonormality_error
-            max_orthonormality_error = err_l
-        end
-    end
+    purity_casimir, momentum_y_canonical, max_orthonormality_error = _slice_invariants(st, MC)
 
     momentum_x = P_kin_x + dot(st.E2, basis.D * st.A2)
     momentum_y_physical = P_kin_y + dot(ϕ_hat, KA2)
