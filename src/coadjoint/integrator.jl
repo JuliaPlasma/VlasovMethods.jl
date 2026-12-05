@@ -341,8 +341,7 @@ function _fourier_density_potential!(data::_FourierWorkspaceData{T},
     mul!(ρ_hat, data.plan_fft_1d, ρ_c)
     G_hat = basis.G_hat
     @inbounds for m in 1:N
-        ρm = ρ_hat[m]
-        ϕ_hat[m] = iszero(ρm) ? zero(Complex{T}) : ρm * G_hat[m]
+        ϕ_hat[m] = ρ_hat[m] * G_hat[m]
     end
     mul!(ϕ_c, data.plan_ifft_1d, ϕ_hat)
     @inbounds for j in 1:N
@@ -443,8 +442,7 @@ function _spline_density_potential!(ϕ_out::Vector{T}, data::_SplineWorkspaceDat
     mul!(f_rhs, data.plan_fft_1d, buf_fft)
     K_pinv_eig = basis.K_pinv_eig
     @inbounds for i in 1:N
-        fi = f_rhs[i]
-        f_rhs[i] = iszero(fi) ? zero(Complex{T}) : fi * K_pinv_eig[i]
+        f_rhs[i] *= K_pinv_eig[i]
     end
     mul!(ϕ_c, data.plan_ifft_1d, f_rhs)
     @inbounds for i in 1:N
@@ -514,7 +512,7 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
     copyto!(ϕ_bar, ϕ_n)
     mass = sum(data.b_load)
     c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
-    mm, em = frexp(mass)
+    mm, em = frexp(abs(mass))
     ml, el = frexp(basis.L)
     mc, ec = frexp(c_floor)
     phi_floor = min(ldexp((mm * ml) * mc, em + el + ec), floatmax(T))
@@ -676,8 +674,10 @@ temporary [`CoadjointWorkspace`](@ref).
 Before any write to `d.U`, validates that `workspace` matches `d.basis` (kind, element type,
 length, domain, `hbar`, and spline degree) and rank `size(d.U, 2)`, that `τ` converts to a finite
 value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts to a finite
-non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite, throwing `ArgumentError`
-otherwise. A zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
+non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite. Throws `DimensionMismatch`
+when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with each other, and
+`ArgumentError` for every other failed check. A zero step (`τ == 0`) returns `d` unchanged;
+negative `τ` steps backward in time.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref) or
 [`CoadjointSplineBasis`](@ref)) or the midpoint potential Picard iteration on
@@ -732,9 +732,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointOrbitDistribution`](@ref) 
 `method` over `tspan = (t₀, t₁)` with time step `tstep`. Calling [`run!`](@ref)`(int, h5file)`
 advances `d` in place and writes the trajectory snapshots to `h5file`.
 
-Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not finite and
-positive, a span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps or more,
-or a time grid `t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
+Throws a `DimensionMismatch` when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with
+each other. Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not
+finite and positive, a span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps
+or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
 """
 struct CoadjointIntegrator{
     DT <: CoadjointOrbitDistribution,

@@ -1,6 +1,5 @@
 using HDF5
 using LinearAlgebra
-using Random
 using SparseArrays
 using Test
 using VlasovMethods
