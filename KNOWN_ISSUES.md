@@ -1331,3 +1331,40 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-02; a limit of the `tails8` knots, which fix the number of tail cells at 8
   for every `M`
+
+### K186 · Unscaled spline operator products (`K * st.A2`, `M * st.E2`, `D * st.A2`) in `coadjoint_maxwell_invariants` overflow `Float32` on extreme-scale fields or domains.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl:961`
+- **evidence:** `coadjoint_maxwell_invariants(::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}})`
+  evaluates `dot(st.E2, basis.M * st.E2)` (`:961`), `KA2 = basis.K * st.A2` (`:962`, `:963`,
+  `:987`), and `dot(st.E2, basis.D * st.A2)` (`:986`) without `frexp`/`ldexp` rescaling. On
+  `CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)` with
+  `A2 = Float32[1.0f20, 0.0f0, 0.0f0, 0.0f0]`, `KA2` overflows to `±Inf32` and returns
+  `energy_B3 === NaN32` and `momentum_y_physical === NaN32`; on
+  `CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 1.0f20)` with
+  `E2 = Float32[1.0f20, 0.0f0, 0.0f0, 0.0f0]`, `M * st.E2` overflows and returns
+  `energy_E2 === NaN32`; on `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` with
+  `A2 = E2 = Float32[1.0f25, 1.0f25, 0.0f0, 0.0f0]`, `dot(st.E2, basis.D * st.A2)` overflows to
+  `momentum_x === Inf32`. Scaling in `Float32` is bounded to the explicitly scaled paths
+  (`purity_casimir`, `_spline_kinetic_x`, `_spline_quad_load_and_solve`,
+  `_coadjoint_maxwell_spline_core`, and Fourier `A2`/`energy_B3`/`J2`).
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form (extreme-scale boundary of
+  `coadjoint_maxwell_invariants`)
+
+### K187 · Unscaled orbital squares (`abs2(U)`, `abs2(Uk)`, `abs2(Ψ_q)`) before multiplying by tiny `Λ` overflow `Float32` in `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl:521`
+- **evidence:** `_coadjoint_maxwell_fourier_core` (`:521`), `_coadjoint_maxwell_spline_core`
+  (`:579`), `coadjoint_maxwell_fields` (`:671`, `:708`), and `coadjoint_maxwell_invariants`
+  (`:803`, `:816`, `:976`) evaluate `abs2(U[j, c])`, `abs2(Uk[m, c])`, and `abs2(Ψ_q[q_idx, c])`
+  before multiplying by `Λ[c]`. On `CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 1.0f0)`
+  with `U = fill(ComplexF32(2.0f19), 4, 1)`, `Λ = Float32[1.0f-38]`, and `p2_nodes = Float32[1.0f0]`,
+  `Λ[1] * |U[j, 1]|^2 = 4.0f0` is finite, yet `abs2(U)` and `abs2(Uk)` overflow to `Inf32` and give
+  `fields.n[1] === Inf32`, `invs.energy_kinetic_x === NaN32`, and
+  `invs.energy_kinetic_y === Inf32`. The same orbital and weight on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` give `fields.n[1] === NaN32`,
+  `invs.mass === Inf32`, and `invs.energy_kinetic_y === Inf32`.
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form (extreme-scale boundary of
+  `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`)
