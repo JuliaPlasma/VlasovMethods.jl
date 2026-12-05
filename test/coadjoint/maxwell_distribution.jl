@@ -909,4 +909,295 @@ end
         sb_tinyL, (x, v1, v2) -> exp(-v1^2 - v2^2), (-1.0f0, 1.0f0), 2,
         x -> 1.0f-25, x -> 0.0f0)
     @test all(x -> isfinite(x) && isapprox(x, 1.0f-25; rtol = 1.0f-4), st_tinyL.A2)
+
+    # Subnormal callable projection on huge L preserves amplitude via magnitude scaling
+    st_sub_bigL = CoadjointMaxwellState(
+        sb_bigL, (x, v1, v2) -> exp(-v1^2 - v2^2), (-1.0f0, 1.0f0), 2,
+        x -> nextfloat(0.0f0), x -> 0.0f0)
+    @test all(
+        x -> isfinite(x) && isapprox(x, nextfloat(0.0f0); rtol = 1.0f-4), st_sub_bigL.A2)
+
+    # Direct _solve_M_circulant scaling avoids FFT overflow and propagates NaN
+    sb32_16 = CoadjointSplineBasis((0.0f0, Float32(4π)), 16, 3; hbar = 0.5f0)
+    sol_big_b = VlasovMethods._solve_M_circulant(sb32_16, fill(1.0f38, 16))
+    @test all(
+        x -> isfinite(x) && isapprox(x, Float32(1.0e38 / sb32_16.hx); rtol = 128 * e32),
+        sol_big_b)
+    @test all(isnan, VlasovMethods._solve_M_circulant(sb32_16, fill(NaN32, 16)))
+
+    # Unified Spline quadrature-to-spline projection on extreme L, Λ, q (fields.n and fields.J2)
+    sb_tiny20 = CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)
+    st_tiny20 = CoadjointMaxwellState(
+        sb_tiny20, fill(ComplexF32(1.0f10), 4, 1), Float32[1.0f-20],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f-25)
+    f_tiny20 = coadjoint_maxwell_fields(st_tiny20)
+    @test all(x -> isfinite(x) && isapprox(x, 1.0f0; rtol = 128 * e32), f_tiny20.n)
+    @test all(
+        i -> isfinite(f_tiny20.J2[i]) &&
+             isapprox(f_tiny20.J2[i], 1.0f-25 * f_tiny20.n[i]; rtol = 128 * e32),
+        1:4)
+
+    st_wn_unf = CoadjointMaxwellState(
+        sb_tiny20, fill(ComplexF32(1.0f0), 4, 1), Float32[1.0f-25],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f0)
+    f_wn_unf = coadjoint_maxwell_fields(st_wn_unf)
+    @test all(x -> isfinite(x) && isapprox(x, 1.0f-25; rtol = 128 * e32), f_wn_unf.n)
+
+    sb_big20 = CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 1.0f20)
+    C_big20 = VlasovMethods._canonical_unit_orbital(sb_big20)
+    st_big20 = CoadjointMaxwellState(
+        sb_big20, C_big20, Float32[1.0f38],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f20)
+    f_big20 = coadjoint_maxwell_fields(st_big20)
+    @test all(isfinite, f_big20.J2[2:4])
+    @test isapprox(f_big20.J2[2:4], 1.0f20 .* f_big20.n[2:4]; rtol = 256 * e32)
+
+    # Public Spline J2 with large Λ and q, plus (Λ * abs2) * (p2 - qA2) associativity (Fourier & Spline)
+    sb16 = CoadjointSplineBasis((0.0f0, 16.0f0), 16, 3; hbar = 1.0f0)
+    st_sb16 = CoadjointMaxwellState(
+        sb16, fill(ComplexF32(0.25f0), 16, 1), Float32[1.0f38],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 16), zeros(Float32, 16); q = 10.0f0)
+    f_sb16 = coadjoint_maxwell_fields(st_sb16)
+    @test all(x -> isfinite(x) && isapprox(x, 6.25f37; rtol = 256 * e32), f_sb16.J2)
+
+    fb16 = CoadjointFourierBasis((0.0f0, 16.0f0), 16; hbar = 1.0f0)
+    for b_assoc in (fb16, sb16)
+        st_assoc = CoadjointMaxwellState(
+            b_assoc, fill(ComplexF32(0.25f0), 16, 1), Float32[1.0f38],
+            Float32[10.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+            zeros(Float32, 16), zeros(Float32, 16); q = 1.0f0)
+        f_assoc = coadjoint_maxwell_fields(st_assoc)
+        @test all(x -> isfinite(x) && isapprox(x, 6.25f37; rtol = 256 * e32), f_assoc.J2)
+    end
+
+    # Fourier J2 scaling avoids overflow in q * s when hx is large
+    fb_big = CoadjointFourierBasis((0.0f0, 4.0f18), 4; hbar = 1.0f18)
+    st_big_j2 = CoadjointMaxwellState(
+        fb_big, fill(ComplexF32(0.5f0), 4, 1), Float32[1.0f20],
+        Float32[1.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f20)
+    f_big_j2 = coadjoint_maxwell_fields(st_big_j2)
+    @test all(x -> isfinite(x) && isapprox(x, 2.5f21; rtol = 64 * e32), f_big_j2.J2)
+
+    # Fourier A2 differentiation and energy_B3 scaling (zero, huge constant, tiny L, huge k, NaN)
+    fb32_16 = CoadjointFourierBasis((0.0f0, Float32(4π)), 16; hbar = 0.5f0)
+    st_a2_zero = CoadjointMaxwellState(
+        fb32_16, fill(ComplexF32(0.25f0), 16, 1), Float32[1.0f0],
+        Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 16), zeros(Float32, 16))
+    @test coadjoint_maxwell_fields(st_a2_zero).B3 == zeros(Float32, 16)
+    @test coadjoint_maxwell_invariants(st_a2_zero).energy_B3 == 0.0f0
+
+    st_a2_const = CoadjointMaxwellState(
+        fb32_16, fill(ComplexF32(0.25f0), 16, 1), Float32[0.0f0],
+        Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        fill(1.0f38, 16), zeros(Float32, 16))
+    f_a2_const = coadjoint_maxwell_fields(st_a2_const)
+    inv_a2_const = coadjoint_maxwell_invariants(st_a2_const)
+    @test f_a2_const.B3 == zeros(Float32, 16)
+    @test inv_a2_const.energy_B3 == 0.0f0
+    @test isfinite(inv_a2_const.energy)
+
+    st_a2_nan = CoadjointMaxwellState(
+        fb32_16, fill(ComplexF32(0.25f0), 16, 1), Float32[1.0f0],
+        Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        ones(Float32, 16), zeros(Float32, 16))
+    st_a2_nan.A2[1] = NaN32
+    @test any(isnan, coadjoint_maxwell_fields(st_a2_nan).B3)
+    @test isnan(coadjoint_maxwell_invariants(st_a2_nan).energy_B3)
+
+    fb_tinyk = CoadjointFourierBasis((0.0f0, 1.0f-20), 16; hbar = 1.0f-20)
+    k1_tk = fb_tinyk.k[2]
+    for (amp, check_e) in ((1.0f-30, true), (1.0f-44, false))
+        A2_tk = Float32[amp * sin(k1_tk * xj) for xj in fb_tinyk.x]
+        st_tk = CoadjointMaxwellState(
+            fb_tinyk, fill(ComplexF32(0.25f0), 16, 1), Float32[1.0f0],
+            Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+            A2_tk, zeros(Float32, 16))
+        f_tk = coadjoint_maxwell_fields(st_tk)
+        inv_tk = coadjoint_maxwell_invariants(st_tk)
+        # Exact Float64 spectral derivative of the Float32 vector A2_tk (accounts for subnormal quantisation)
+        N_tk = length(A2_tk)
+        A2_hat64 = ComplexF64[sum(Float64(A2_tk[j]) * cis(-2π * (m - 1) * (j - 1) / N_tk)
+                              for j in 1:N_tk) for m in 1:N_tk]
+        B3_tk_ref = Float32[Float32(real(sum((im * Float64(fb_tinyk.k[m]) * A2_hat64[m]) *
+                                             cis(2π * (m - 1) * (j - 1) / N_tk)
+                            for m in 1:N_tk)) / N_tk)
+                            for j in 1:N_tk]
+        @test all(isfinite, f_tk.B3)
+        @test norm(f_tk.B3 - B3_tk_ref, Inf) ≤ 256 * e32 * norm(B3_tk_ref, Inf)
+        if check_e
+            e_tk_ref = Float32(Float64(fb_tinyk.L) * Float64(amp)^2 * Float64(k1_tk)^2 / 4)
+            @test isfinite(inv_tk.energy_B3)
+            @test isapprox(inv_tk.energy_B3, e_tk_ref; rtol = 1.0f-3)
+        end
+    end
+
+    # Huge k mode near floatmax(Float32) stays finite via wavenumber scaling in Fourier B3 and energy_B3
+    fb_tiny36 = CoadjointFourierBasis((0.0f0, 1.0f-36), 32; hbar = 1.0f-36)
+    k15_t36 = fb_tiny36.k[16]
+    A2_t36 = Float32[1.0f-36 * sin(k15_t36 * xj) for xj in fb_tiny36.x]
+    st_t36_f = CoadjointMaxwellState(
+        fb_tiny36, fill(ComplexF32(inv(sqrt(32.0f0))), 32, 1), Float32[1.0f0],
+        Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        A2_t36, zeros(Float32, 32))
+    f_t36_f = coadjoint_maxwell_fields(st_t36_f)
+    inv_t36_f = coadjoint_maxwell_invariants(st_t36_f)
+    B3_t36_ref = Float32[Float32(1.0e-36 * Float64(k15_t36) *
+                                 cos(Float64(k15_t36) * Float64(xj)))
+                         for xj in fb_tiny36.x]
+    e_t36_ref = Float32(1.0e-36 * (1.0e-36)^2 * Float64(k15_t36)^2 / 4)
+    @test all(isfinite, f_t36_f.B3)
+    @test norm(f_t36_f.B3 - B3_t36_ref, Inf) ≤ 256 * e32 * norm(B3_t36_ref, Inf)
+    @test isfinite(inv_t36_f.energy_B3) &&
+          isapprox(inv_t36_f.energy_B3, e_t36_ref; rtol = 256 * e32)
+
+    # _scaled_sum_abs2 uses componentwise _abs_inf (avoids complex hypot overflow) and propagates NaN
+    @test isapprox(
+        VlasovMethods._scaled_sum_abs2(1.0f-42, ComplexF32[ComplexF32(3.0f38, 3.0f38)]),
+        Float32(Float64(1.0f-42) * 2 * Float64(3.0f38)^2); rtol = 64 * e32)
+    @test isnan(VlasovMethods._scaled_sum_abs2(1.0f0, ComplexF32[ComplexF32(NaN32, 0.0f0)]))
+
+    # Spline energy_kinetic_x and P_kin_x quadrature scaling:
+    # 1. Genuinely overflowing states return +Inf32 rather than NaN32
+    C_pw = _project_maxwell_spline_orbital(sb_kx, x -> cis(sb_kx.k[2] * x))
+    for (C_ovf, lam_ovf, a1_ovf) in (
+        (C_kx, 1.0f20, 1.0f20),
+        (C_kx, 1.0f38, 10.0f0),
+        (C_pw, 1.0f20, 1.0f20)
+    )
+        st_ovf = CoadjointMaxwellState(
+            sb_kx, C_ovf, Float32[lam_ovf], Float32[0.0f0], Float32[1.0f0],
+            UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+            q = 1.0f0, A1_bar = a1_ovf)
+        ekx_ovf = coadjoint_maxwell_invariants(st_ovf).energy_kinetic_x
+        @test !isnan(ekx_ovf) && isinf(ekx_ovf) && ekx_ovf > 0.0f0
+    end
+
+    # 2. Finite extreme-scale Spline energy_kinetic_x matches Float64 quadrature reference
+    st_hugeC = CoadjointMaxwellState(
+        sb_kx, 2.0f19 .* C_kx, Float32[1.0f-42], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = 1.0f20)
+    inv_hugeC = coadjoint_maxwell_invariants(st_hugeC)
+    B1_kx = basis_values(sb_kx.quadrature, 1)
+    Ψ_huge64 = Matrix{ComplexF64}(sb_kx.B0T) * Matrix{ComplexF64}(st_hugeC.U)
+    Ψp_huge64 = transpose(Matrix{ComplexF64}(B1_kx)) * Matrix{ComplexF64}(st_hugeC.U)
+    e_hugeC_ref = Float32(0.5 * Float64(1.0f-42) *
+                          sum(Float64.(sb_kx.wq) .*
+                              abs2.(-im * 0.5 .* Ψp_huge64[:, 1] .-
+                                    Float64(1.0f20) .* Ψ_huge64[:, 1])))
+    @test isfinite(inv_hugeC.energy_kinetic_x) &&
+          isapprox(inv_hugeC.energy_kinetic_x, e_hugeC_ref; rtol = 256 * e32)
+
+    sb_ext = CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f10)
+    C_ext = _project_maxwell_spline_orbital(sb_ext, x -> cis(sb_ext.k[2] * x))
+    st_ext = CoadjointMaxwellState(
+        sb_ext, C_ext, Float32[1.0f-10], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = 0.0f0)
+    inv_ext = coadjoint_maxwell_invariants(st_ext)
+    B1_ext = basis_values(sb_ext.quadrature, 1)
+    Ψp_ext64 = transpose(Matrix{ComplexF64}(B1_ext)) * Matrix{ComplexF64}(C_ext)
+    e_ext_ref = Float32(0.5 * 1.0e-10 *
+                        sum(Float64.(sb_ext.wq) .* abs2.(1.0e10 .* Ψp_ext64[:, 1])))
+    @test isfinite(inv_ext.energy_kinetic_x) &&
+          isapprox(inv_ext.energy_kinetic_x, e_ext_ref; rtol = 256 * e32)
+
+    # 3. Non-finite entries propagate into Spline energy_kinetic_x and fields.n
+    st_nan_a1 = CoadjointMaxwellState(
+        sb_kx, C_pw, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = 1.0f0)
+    st_nan_a1.A1_bar = NaN32
+    @test isnan(coadjoint_maxwell_invariants(st_nan_a1).energy_kinetic_x)
+
+    st_nan_u = CoadjointMaxwellState(
+        sb_kx, C_pw, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = 1.0f0)
+    st_nan_u.U[1, 1] = NaN32
+    @test isnan(coadjoint_maxwell_invariants(st_nan_u).energy_kinetic_x)
+    @test any(isnan, coadjoint_maxwell_fields(st_nan_u).n)
+
+    st_nan_lam = CoadjointMaxwellState(
+        sb_kx, zeros(ComplexF32, 8, 1), Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+        q = 1.0f0, A1_bar = 0.0f0)
+    st_nan_lam.Λ[1] = NaN32
+    @test isnan(coadjoint_maxwell_invariants(st_nan_lam).energy_kinetic_x)
+
+    # Infinite derivative peak with finite orbital amplitude overflows cleanly to +Inf32
+    st_pinf = CoadjointMaxwellState(
+        sb_tiny20, reshape(ComplexF32[1.0f20, 0.0f0, 0.0f0, 0.0f0], 4, 1), Float32[1.0f0],
+        Float32[0.0f0], Float32[1.0f0], UnitRange{Int}[1:1],
+        zeros(Float32, 4), zeros(Float32, 4); q = 1.0f0, A1_bar = 0.0f0)
+    ekx_pinf = coadjoint_maxwell_invariants(st_pinf).energy_kinetic_x
+    @test !isnan(ekx_pinf) && isinf(ekx_pinf) && ekx_pinf > 0.0f0
+
+    # 4. Zero guards (p_max == 0, ψ_max == 0, A1_bar == 0)
+    for a1_z in (0.0f0, 1.0f0)
+        st_zero_c = CoadjointMaxwellState(
+            sb_kx, zeros(ComplexF32, 8, 1), Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+            UnitRange{Int}[1:1], zeros(Float32, 8), zeros(Float32, 8);
+            q = 1.0f0, A1_bar = a1_z)
+        inv_zero_c = coadjoint_maxwell_invariants(st_zero_c)
+        @test inv_zero_c.energy_kinetic_x == 0.0f0
+        @test inv_zero_c.momentum_x == 0.0f0
+    end
+
+    # Degree-1 constant spline has p_max == 0 with ψ_max > 0
+    sb_d1 = CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 0.5f0)
+    st_const_d1 = CoadjointMaxwellState(
+        sb_d1, fill(ComplexF32(0.5f0), 4, 1), Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4);
+        q = 1.0f0, A1_bar = 1.5f0)
+    inv_const_d1 = coadjoint_maxwell_invariants(st_const_d1)
+    @test isapprox(inv_const_d1.energy_kinetic_x, 0.5f0 * 1.5f0^2; rtol = 128 * e32)
+    @test isapprox(inv_const_d1.momentum_x, -1.5f0; rtol = 128 * e32)
+
+    # 5. e_hx shift on wq_s (tiny L and huge L)
+    sb_tiny36 = CoadjointSplineBasis((0.0f0, 1.0f-36), 4, 1; hbar = 1.0f-36)
+    st_tiny36 = CoadjointMaxwellState(
+        sb_tiny36, fill(ComplexF32(1.0f0), 4, 1), Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4);
+        q = 1.0f0, A1_bar = 1.0f0)
+    inv_tiny36 = coadjoint_maxwell_invariants(st_tiny36)
+    @test isfinite(inv_tiny36.energy_kinetic_x) &&
+          isapprox(inv_tiny36.energy_kinetic_x, 5.0f-37; rtol = 256 * e32)
+
+    sb_big37 = CoadjointSplineBasis((0.0f0, 5.0f37), 4, 1; hbar = 1.0f36)
+    st_big37 = CoadjointMaxwellState(
+        sb_big37, fill(ComplexF32(1.0f0), 4, 1), Float32[1.0f-20], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4);
+        q = 1.99f0, A1_bar = 1.99f0)
+    inv_big37 = coadjoint_maxwell_invariants(st_big37)
+    e_big37_ref = Float32(0.5 * 1.0e-20 * 5.0e37 * (1.99 * 1.99)^2)
+    @test isfinite(inv_big37.energy_kinetic_x) &&
+          isapprox(inv_big37.energy_kinetic_x, e_big37_ref; rtol = 256 * e32)
+
+    # Float64 extreme-scale companions
+    e64 = eps(Float64)
+    fb64_16 = CoadjointFourierBasis((0.0, 4π), 16; hbar = 0.5)
+    st64_a2_const = CoadjointMaxwellState(
+        fb64_16, fill(ComplexF64(0.25), 16, 1), Float64[1.0],
+        Float64[0.0], Float64[1.0], UnitRange{Int}[1:1],
+        fill(1.0e307, 16), zeros(Float64, 16))
+    @test coadjoint_maxwell_fields(st64_a2_const).B3 == zeros(Float64, 16)
+    @test coadjoint_maxwell_invariants(st64_a2_const).energy_B3 == 0.0
+    @test isapprox(
+        VlasovMethods._scaled_sum_abs2(1.0e-312, ComplexF64[ComplexF64(1.3e308, 1.3e308)]),
+        Float64(2 * big(1.3e308)^2 * big(1.0e-312)); rtol = 64 * e64)
+    sb64_kx = CoadjointSplineBasis((0.0, 4π), 8, 3; hbar = 0.5)
+    C64_kx = VlasovMethods._canonical_unit_orbital(sb64_kx)
+    st64_ovf = CoadjointMaxwellState(
+        sb64_kx, C64_kx, Float64[1.0e160], Float64[0.0], Float64[1.0],
+        UnitRange{Int}[1:1], zeros(Float64, 8), zeros(Float64, 8);
+        q = 1.0, A1_bar = 1.0e160)
+    ekx64_ovf = coadjoint_maxwell_invariants(st64_ovf).energy_kinetic_x
+    @test !isnan(ekx64_ovf) && isinf(ekx64_ovf) && ekx64_ovf > 0.0
 end
