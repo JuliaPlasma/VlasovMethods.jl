@@ -284,6 +284,18 @@ end
     end
 end
 
+@testset "Basis element types outside Float32 and Float64, $U" for U in (Float16, BigFloat)
+    # LAPACK factorises no such T, so every constructor route rejects it at the basis.
+    @test_throws r"^ArgumentError: CoadjointFourierBasis requires T = Float32 or Float64" CoadjointFourierBasis(
+        (zero(U), U(4π)), 16; hbar = U(0.5))
+    @test_throws r"^ArgumentError: CoadjointFourierBasis requires T = Float32 or Float64" CoadjointFourierBasis{U}(
+        (0.0, 4π), 16; hbar = 0.5)
+    @test_throws r"^ArgumentError: CoadjointSplineBasis requires T = Float32 or Float64" CoadjointSplineBasis(
+        (zero(U), U(4π)), 16, 3; hbar = U(0.5))
+    @test_throws r"^ArgumentError: CoadjointSplineBasis requires T = Float32 or Float64" CoadjointSplineBasis(
+        PeriodicBSplineBasis(UniformMesh(16, zero(U) .. U(4π)), 3); hbar = U(0.5))
+end
+
 @testset "CoadjointOrbitDistribution direct constructor and validation, $T" for T in (Float64, Float32)
     N = 16
     L = T(4π)

@@ -51,6 +51,9 @@ end
 
 function _check_coadjoint_grid(::Type{T}, domain::Tuple{Real, Real}, N::Integer,
         hbar::Real, caller::AbstractString) where {T <: AbstractFloat}
+    T <: Union{Float32, Float64} ||
+        throw(ArgumentError(
+            "$caller requires T = Float32 or Float64, which LAPACK factorises, got T = $T"))
     N >= 4 && iseven(N) ||
         throw(ArgumentError("$caller requires an even N ≥ 4, got N = $N"))
     a = convert(T, domain[1])
@@ -86,7 +89,8 @@ end
     CoadjointFourierBasis(L::Real, N::Integer; hbar::Real)
 
 Uniform periodic Fourier spectral basis on `domain = (a, b)` with period ``L = b - a``, even
-mode count `N ≥ 4`, and semiclassical parameter `hbar > 0` in floating-point precision `T`.
+mode count `N ≥ 4`, and semiclassical parameter `hbar > 0` in floating-point precision
+`T ∈ {Float32, Float64}`, the element types that LAPACK factorises.
 
 Stores the spatial nodes `x`, discrete wavenumbers `k` (in FFTW order), momentum-lattice
 velocities `v = hbar .* k`, zero-mean periodic Poisson Green multipliers `G_hat`
@@ -94,9 +98,9 @@ velocities `v = hbar .* k`, zero-mean periodic Poisson Green multipliers `G_hat`
 When `T` is not given explicitly, it is promoted from the endpoints of `domain` (or `L`), and
 `hbar` is converted to `T` before validation.
 
-Throws an `ArgumentError` for odd `N`, `N < 4`, non-finite or non-increasing `domain`,
-non-finite, non-positive or subnormal `hbar` in `T`, a subnormal `hv`, nodes that collapse in `T`,
-or extreme `(L, hbar)` scales that overflow the spectral operators in `T`.
+Throws an `ArgumentError` for any other `T`, odd `N`, `N < 4`, non-finite or non-increasing
+`domain`, non-finite, non-positive or subnormal `hbar` in `T`, a subnormal `hv`, nodes that
+collapse in `T`, or extreme `(L, hbar)` scales that overflow the spectral operators in `T`.
 """
 struct CoadjointFourierBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
     domain::Tuple{T, T}
@@ -206,8 +210,9 @@ end
     CoadjointSplineBasis(L::Real, N::Integer, degree::Integer = 3; hbar::Real)
 
 Uniform periodic B-spline Galerkin basis for the 1D1V coadjoint-orbit representation in precision
-`T`. Wraps a `PeriodicBSplineBasis{T}` on a `UniformMesh` with even `N = nbasis(xbasis) ≥ 4`,
-polynomial `degree ≥ 1` (`N > degree`), finite positive period `L = b - a`, and `hbar > 0` in `T`.
+`T ∈ {Float32, Float64}`, the element types that LAPACK factorises. Wraps a
+`PeriodicBSplineBasis{T}` on a `UniformMesh` with even `N = nbasis(xbasis) ≥ 4`, polynomial
+`degree ≥ 1` (`N > degree`), finite positive period `L = b - a`, and `hbar > 0` in `T`.
 
 Precomputes the `SplineQuadrature` with `nq = max(5, quadrature_order(degree(xbasis)))`, sparse
 evaluation and Galerkin matrices (`B0`, `B0T`, `M`, `K`, `D`), quadrature nodes `xq`, weights `wq`,
@@ -215,10 +220,10 @@ basis integrals `m_int`, and circulant eigenvalues `M_eig`, `K_eig`, `K_pinv_eig
 and `T_eig = (hbar / 2) .* (K_eig ./ M_eig)` (`0` at mode 1). `T_eig` approximates
 `T_kin ./ hbar` of a [`CoadjointFourierBasis`](@ref) with the same `(L, N, hbar)`.
 
-Throws an `ArgumentError` for non-uniform spline meshes, odd `N`, `N < 4`, `degree < 1`,
-`N ≤ degree`, non-finite or non-increasing domains, non-finite, non-positive or subnormal `hbar`
-in `T`, a subnormal `hv`, nodes that collapse in `T`, or extreme `(L, hbar)` scales that overflow
-the spectral operators in `T`.
+Throws an `ArgumentError` for any other `T`, non-uniform spline meshes, odd `N`, `N < 4`,
+`degree < 1`, `N ≤ degree`, non-finite or non-increasing domains, non-finite, non-positive or
+subnormal `hbar` in `T`, a subnormal `hv`, nodes that collapse in `T`, or extreme `(L, hbar)`
+scales that overflow the spectral operators in `T`.
 """
 struct CoadjointSplineBasis{
     T <: AbstractFloat, XB <: PeriodicBSplineBasis{T}, QT <: SplineQuadrature{T}} <:
