@@ -850,6 +850,85 @@ end
     end
 end
 
+@testset "Forward-time analytical free streaming and basis cross-check, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 32
+    k_fund = T(2) * T(π) / L
+    k1 = k_fund
+    k2 = T(2) * k_fund
+    τ_free = T(0.5)
+    tol_free = T(32) * eps(T)
+
+    # Free-streaming two-mode superposition: exact Fourier evolution and +x wavepacket drift
+    for hbar in (one(T), T(0.7))
+        fb = CoadjointFourierBasis((zero(T), L), N; hbar)
+        c1 = Complex{T}(T(0.8))
+        c2 = Complex{T}(T(0.6))
+        ψ0 = [c1 * cis(k1 * x) + c2 * cis(k2 * x) for x in fb.x]
+        nrm = norm(ψ0)
+        ψ0 ./= nrm
+        c1n = c1 / nrm
+        c2n = c2 / nrm
+        ψ_exact = [c1n * cis(k1 * x - τ_free * (hbar * k1^2 / T(2))) +
+                   c2n * cis(k2 * x - τ_free * (hbar * k2^2 / T(2))) for x in fb.x]
+        v_group = hbar * (k1 + k2) / T(2)
+        circular_center(ψ) = angle(sum(abs2(ψ[j]) * cis(k_fund * fb.x[j]) for j in 1:N)) /
+                             k_fund
+
+        @test abs(circular_center(ψ0)) <= tol_free
+
+        for ord in (2, 4)
+            d = CoadjointOrbitDistribution(fb, reshape(copy(ψ0), N, 1), T[zero(T)])
+            ws = CoadjointWorkspace(d)
+            coadjoint_step!(d, CoadjointSplitting(ord), ws, τ_free)
+            @test eltype(d) === T
+            @test all(isfinite, d.U)
+            @test norm(d.U[:, 1] - ψ_exact) / norm(ψ_exact) <= tol_free
+            xc = circular_center(d.U[:, 1])
+            @test xc > zero(T)
+            @test isapprox(xc, v_group * τ_free; rtol = tol_free)
+        end
+    end
+
+    # Smooth interacting (Λ > 0) forward-time cross-check between Fourier and cubic B-spline bases
+    r_int = 6
+    hbar_int = coadjoint_hbar(L, T(4.0), r_int)
+    f0 = _modulated_maxwellian(T, L)
+    fb_int = CoadjointFourierBasis((zero(T), L), N; hbar = hbar_int)
+    sb_int = CoadjointSplineBasis((zero(T), L), N, 3; hbar = hbar_int)
+    df0 = CoadjointOrbitDistribution(fb_int, f0; rmax = r_int)
+    ds0 = CoadjointOrbitDistribution(sb_int, f0; rmax = r_int)
+    x_eval = collect(range(zero(T), L - L / T(N); length = N))
+    v_eval = collect(range(-T(4.0), T(4.0); length = 17))
+    W0 = wigner_distribution(df0, x_eval, v_eval)
+    τ_int = T(0.4)
+    tol_cross = T === Float64 ? 1.0e-5 : 1.0f-4
+
+    for ord in (2, 4)
+        df = CoadjointOrbitDistribution(fb_int, copy(df0.U), copy(df0.Λ))
+        ds = CoadjointOrbitDistribution(sb_int, copy(ds0.U), copy(ds0.Λ))
+        coadjoint_step!(df, CoadjointSplitting(ord), τ_int)
+        coadjoint_step!(ds, CoadjointSplitting(ord), τ_int)
+
+        @test eltype(df) === T
+        @test eltype(ds) === T
+        Wf = wigner_distribution(df, x_eval, v_eval)
+        Ws = wigner_distribution(ds, x_eval, v_eval)
+        @test eltype(Wf) === T
+        @test eltype(Ws) === T
+        @test norm(Wf - W0) / norm(W0) > T(0.1)
+        @test norm(Wf - Ws) / norm(Ws) <= tol_cross
+
+        inv_f = coadjoint_invariants(df)
+        inv_s = coadjoint_invariants(ds)
+        @test abs(inv_f.energy_potential - inv_s.energy_potential) /
+              inv_s.energy_potential <= tol_cross
+        @test abs(inv_f.energy_kinetic - inv_s.energy_kinetic) /
+              inv_s.energy_kinetic <= tol_cross
+    end
+end
+
 @testset "Non-cubic spline degrees (p = 1, 2), $T" for T in (Float64, Float32)
     L = T(4π)
     N = 16
