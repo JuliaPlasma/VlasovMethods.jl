@@ -51,7 +51,8 @@ CairoMakie = "0.15"
 # 0.9.1 is the first ElectromagneticFields on GeometricBase 0.15, which `GeometricIntegrators`
 # 0.18.6 requires; 0.9.0 pins GeometricBase 0.14.
 ElectromagneticFields = "0.9.1"
-FFTW = "1.3.1"
+# 1.10 is the first FFTW whose `providers.jl` `ccall` forms precompile on Julia 1.13.
+FFTW = "1.10"
 # 0.15.1 is the first GeometricBase whose `State` keeps the vector field of an empty state
 # variable, which the vacuum run of `VlasovWithExternalFields` needs.
 GeometricBase = "0.15.1"
