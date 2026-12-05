@@ -1346,3 +1346,17 @@ has left the file, or that lived only on a merged branch, stays taken.
   unaffected.
 - **kind:** found late
 - **found:** 2026-12-04
+
+### K187 · `_spline_pade22_potential!` calls `frexp(mass)` without `abs`, so mutating `d.Λ` negative after construction yields a negative `phi_floor` and breaks Picard convergence on a uniform state.
+
+- **location:** `src/coadjoint/integrator.jl:517`
+- **evidence:** `_spline_pade22_potential!` (`src/coadjoint/integrator.jl:517`) computes
+  `mm, em = frexp(mass)` instead of `frexp(abs(mass))`, so `phi_floor` (`:520`) carries the sign of
+  `mass = sum(data.b_load)` (`:515`). `CoadjointOrbitDistribution` enforces `all(>=(zero(T)), Λ_T)`
+  at construction (`src/coadjoint/distribution.jl:308`), so `mass >= 0` for every constructed
+  distribution. If a caller directly mutates `d.Λ .= -d.Λ` after construction, `phi_floor < 0`,
+  `scale = max(norm(ϕ_bar), phi_floor)` (`:562`) falls back to round-off `norm(ϕ_bar)` on a uniform
+  state, and `coadjoint_step!` throws `ErrorException` in both `Float64` and `Float32` while rolling
+  back `d.U` to its pre-step value.
+- **kind:** found late
+- **found:** 2026-12-05
