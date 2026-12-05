@@ -19,6 +19,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellState`** represents the 1D2V Coulomb-gauge canonical-`p₂` block-diagonal
+  coadjoint-orbit Vlasov–Maxwell state on both `CoadjointFourierBasis` and `CoadjointSplineBasis`
+  in `Float32` and `Float64`, supporting direct factor/field construction (copying all mutable
+  inputs) and positive square-root factorisation from `f0(x, v1, v2)` with the exact canonical
+  shift `v2 = p2_l - q * A2(x)`, midpoint `p₂` quadrature, vector or callable `A2_init`/`E2_init`,
+  rank truncation (`rmax`, `rtol`), mass rescaling, and clean zero-slice handling.
+- **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
+  moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
+  periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
+  and computing `B3 = ∂_x A2` and transverse current `J2`.
+- **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
+  energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
+  momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
+  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
+  residual, exact canonical-`p₂` momentum relation, and overflow-safe slicewise purity Casimir
+  normalisation by `1 / (4π ħ p2_weights[l])`.
 - **`CoadjointSplitting`** configures CFL-free exact-Lie–Poisson split-step time integration of
   a `CoadjointOrbitDistribution` at 2nd order (symmetric Strang splitting) or 4th order (symmetric
   Yoshida triple-jump composition) on both `CoadjointFourierBasis` (exact unitary potential kicks
