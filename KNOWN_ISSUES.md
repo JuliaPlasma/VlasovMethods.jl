@@ -1334,10 +1334,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K186 · Unscaled spline operator products (`K * st.A2`, `M * st.E2`, `D * st.A2`) in `coadjoint_maxwell_invariants` overflow `Float32` on extreme-scale fields or domains.
 
-- **location:** `src/coadjoint/maxwell_distribution.jl:961`
+- **location:** `src/coadjoint/maxwell_distribution.jl:952`
 - **evidence:** `coadjoint_maxwell_invariants(::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}})`
-  evaluates `dot(st.E2, basis.M * st.E2)` (`:961`), `KA2 = basis.K * st.A2` (`:962`, `:963`,
-  `:987`), and `dot(st.E2, basis.D * st.A2)` (`:986`) without `frexp`/`ldexp` rescaling. On
+  evaluates `dot(st.E2, basis.M * st.E2)` (`:952`), `KA2 = basis.K * st.A2` (`:953`, `:954`,
+  `:978`), and `dot(st.E2, basis.D * st.A2)` (`:977`) without `frexp`/`ldexp` rescaling. On
   `CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)` with
   `A2 = Float32[1.0f20, 0.0f0, 0.0f0, 0.0f0]`, `KA2` overflows to `±Inf32` and returns
   `energy_B3 === NaN32` and `momentum_y_physical === NaN32`; on
@@ -1356,8 +1356,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/coadjoint/maxwell_distribution.jl:521`
 - **evidence:** `_coadjoint_maxwell_fourier_core` (`:521`), `_coadjoint_maxwell_spline_core`
-  (`:579`), `coadjoint_maxwell_fields` (`:671`, `:708`), and `coadjoint_maxwell_invariants`
-  (`:803`, `:816`, `:976`) evaluate `abs2(U[j, c])`, `abs2(Uk[m, c])`, and `abs2(Ψ_q[q_idx, c])`
+  (`:579`), `coadjoint_maxwell_fields` (`:671`, `:713`), and `coadjoint_maxwell_invariants`
+  (`:797`, `:810`, `:967`) evaluate `abs2(U[j, c])`, `abs2(Uk[m, c])`, and `abs2(Ψ_q[q_idx, c])`
   before multiplying by `Λ[c]`. On `CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 1.0f0)`
   with `U = fill(ComplexF32(2.0f19), 4, 1)`, `Λ = Float32[1.0f-38]`, and `p2_nodes = Float32[1.0f0]`,
   `Λ[1] * |U[j, 1]|^2 = 4.0f0` is finite, yet `abs2(U)` and `abs2(Uk)` overflow to `Inf32` and give

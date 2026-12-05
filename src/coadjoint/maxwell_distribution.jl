@@ -697,30 +697,24 @@ function coadjoint_maxwell_fields(
     end
     if iszero(λ_max)
         J2 = zeros(T, N)
-    elseif isfinite(λ_max)
-        e_Λ = exponent(λ_max)
-        Λ_s = T[ldexp(lc, -e_Λ) for lc in Λ]
+    else
+        if isfinite(λ_max)
+            e_Λ = exponent(λ_max)
+            Λ_eff = T[ldexp(lc, -e_Λ) for lc in Λ]
+        else
+            e_Λ = 0
+            Λ_eff = Λ
+        end
         j2_q = Vector{T}(undef, Nq)
         @inbounds for q_idx in 1:Nq
             qA2q = st.q * A2_q[q_idx]
             s = zero(T)
             for c in 1:R_tot
-                s += (Λ_s[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)
+                s += (Λ_eff[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)
             end
             j2_q[q_idx] = s
         end
         J2 = _spline_quad_load_and_solve(basis, j2_q, st.q; exp_shift = e_Λ)
-    else
-        j2_q = Vector{T}(undef, Nq)
-        @inbounds for q_idx in 1:Nq
-            qA2q = st.q * A2_q[q_idx]
-            s = zero(T)
-            for c in 1:R_tot
-                s += (Λ[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)
-            end
-            j2_q[q_idx] = s
-        end
-        J2 = _spline_quad_load_and_solve(basis, j2_q, st.q)
     end
 
     xb = basis.xbasis
@@ -862,21 +856,22 @@ function _spline_kinetic_x(basis::CoadjointSplineBasis{T},
             iszero(c_max) && continue
             ec = exponent(c_max)
             c_col = Complex{T}[_ldexp_val(C[i, c], -ec) for i in axes(C, 1)]
+            ψ_col = basis.B0T * c_col
             ψp_col = B1T_s * c_col
             p_max = zero(T)
             ψ_max = zero(T)
             for q_idx in 1:Nq
                 p_max = max(p_max, _abs_inf(ψp_col[q_idx]))
-                ψ_max = max(ψ_max, _abs_inf(Ψ_q[q_idx, c]))
+                ψ_max = max(ψ_max, _abs_inf(ψ_col[q_idx]))
             end
-            has_ψ = !iszero(ψ_max)
             has_t1 = !iszero(p_max)
-            has_t2 = !iszero(A1_bar) && has_ψ
+            has_t2 = !iszero(A1_bar)
             if !has_t1 && !has_t2
                 continue
             end
             ep = has_t1 ? exponent(p_max) : 0
-            eψ = has_ψ ? exponent(ψ_max) : 0
+            eψ_loc = exponent(ψ_max)
+            eψ = ec + eψ_loc
             e1 = eh + ec - e_hx + ep
             ea1 = has_t2 ? exponent(A1_bar) : 0
             qa1_s = has_t2 ? q_s * ldexp(A1_bar, -ea1) : zero(T)
@@ -893,7 +888,7 @@ function _spline_kinetic_x(basis::CoadjointSplineBasis{T},
             s_e = zero(T)
             s_p = zero(T)
             for q_idx in 1:Nq
-                ψ_s = has_ψ ? _ldexp_val(Ψ_q[q_idx, c], -eψ) : zero(Complex{T})
+                ψ_s = _ldexp_val(ψ_col[q_idx], -eψ_loc)
                 zq_s = zero(Complex{T})
                 if has_t1
                     p_s = _ldexp_val(ψp_col[q_idx], -ep)
@@ -904,17 +899,13 @@ function _spline_kinetic_x(basis::CoadjointSplineBasis{T},
                     zq_s -= _ldexp_val(qa1_s * ψ_s, shift2)
                 end
                 s_e += wq_s[q_idx] * abs2(zq_s)
-                if has_ψ
-                    s_p += wq_s[q_idx] * real(conj(ψ_s) * zq_s)
-                end
+                s_p += wq_s[q_idx] * real(conj(ψ_s) * zq_s)
             end
             ml, el = frexp(lc)
             me, ee = frexp(s_e)
             energy_kinetic_x += ldexp((T(0.5) * ml) * me, el + ee + e_hx + 2 * e_z)
-            if has_ψ
-                mp, ep_sum = frexp(s_p)
-                P_kin_x += ldexp(ml * mp, el + ep_sum + e_hx + eψ + e_z)
-            end
+            mp, ep_sum = frexp(s_p)
+            P_kin_x += ldexp(ml * mp, el + ep_sum + e_hx + eψ + e_z)
         else
             ψp_col = B1T * C[:, c]
             s_e = zero(T)
