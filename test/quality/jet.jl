@@ -246,6 +246,33 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             target_modules = (VlasovMethods,))))
     end
 
+    # test/coadjoint/integrator.jl: the coadjoint-orbit split-step hot path on both Fourier
+    # and periodic B-spline workspaces, in both `Float64` and `Float32`.
+    for T in (Float64, Float32)
+        cL = T(4π)
+        cN = 16
+        cr = 4
+        chbar = coadjoint_hbar(cL, T(4.0), cr)
+        function cf0(x, v)
+            (one(T) + T(0.2) * cos(T(2π) * T(x) / cL)) *
+            exp(-T(0.5) * T(v)^2) / sqrt(T(2π))
+        end
+        cfb = CoadjointFourierBasis((zero(T), cL), cN; hbar = chbar)
+        csb = CoadjointSplineBasis((zero(T), cL), cN, 3; hbar = chbar)
+        cdf = CoadjointOrbitDistribution(cfb, cf0; rmax = cr)
+        cds = CoadjointOrbitDistribution(csb, cf0; rmax = cr)
+        cwsf = CoadjointWorkspace(cdf)
+        cwss = CoadjointWorkspace(cds)
+        for cm in (CoadjointSplitting(2), CoadjointSplitting(2; tol = T(1e-6)))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(cdf), typeof(cm), typeof(cwsf), T);
+                target_modules = (VlasovMethods,))))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(cds), typeof(cm), typeof(cwss), T);
+                target_modules = (VlasovMethods,))))
+        end
+    end
+
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation
     # test. It is the one method a training run reaches a thousand times.
     let extension = Base.get_extension(VlasovMethods, :VlasovMethodsHNNExt)

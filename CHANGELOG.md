@@ -19,6 +19,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointSplitting`** configures CFL-free exact-Lie–Poisson split-step time integration of
+  a `CoadjointOrbitDistribution` at 2nd order (symmetric Strang splitting) or 4th order (symmetric
+  Yoshida triple-jump composition) on both `CoadjointFourierBasis` (exact unitary potential kicks
+  and FFT kinetic drift) and `CoadjointSplineBasis` (exact-`M`-unitary midpoint Padé-[2/2]
+  potential substeps with exact circulant FFT kinetic exponentials), resolving `tol = nothing` to
+  `64 * eps(T)` in the distribution's precision `T`.
+- **`CoadjointWorkspace`** preallocates orbital/Poisson scratch buffers, FFTW plans, and (on
+  `CoadjointSplineBasis`) the sparse potential assembly quadrature tables, Padé-[2/2] sparse
+  matrices sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisation objects.
+- **`coadjoint_step!`** advances a `CoadjointOrbitDistribution` in place (with preallocated
+  `CoadjointWorkspace` or a convenience three-argument form), validating workspace compatibility,
+  step and tolerance finiteness, and state finiteness before any write, conserving orbit rank,
+  orthonormality, mass, spectral Casimirs, and time-reversibility (up to round-off on
+  `CoadjointFourierBasis`, up to the Picard tolerance `tol` on `CoadjointSplineBasis`), and rolling
+  back `d.U` on phase overflow or spline Picard non-convergence across both Strang and Yoshida
+  substeps.
+- **`CoadjointIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step
+  coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
+  `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
+  failure status cleanly if a step throws.
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
   1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
   periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the

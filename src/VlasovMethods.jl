@@ -240,13 +240,16 @@ include("lowrank/parity_midpoint.jl")
 export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
 
 # The 1D1V coadjoint-orbit low-rank representation: periodic Fourier and B-spline bases,
-# positive density-operator distribution, exact operator invariants, and Wigner/Husimi readouts.
+# positive density-operator distribution, exact operator invariants, Wigner/Husimi readouts,
+# and CFL-free exact-Lie–Poisson split-step time integrators.
 include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
 include("coadjoint/readout.jl")
+include("coadjoint/integrator.jl")
 
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
        coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
+export CoadjointSplitting, CoadjointWorkspace, coadjoint_step!, CoadjointIntegrator
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so

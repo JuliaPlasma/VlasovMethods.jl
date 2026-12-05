@@ -38,7 +38,8 @@ makedocs(;
         ],
         "Dynamical low rank" => [
             "Low-rank distributions" => "manual/lowrank.md",
-            "Library" => "library/lowrank.md"
+            "Library" => "library/lowrank.md",
+            "Coadjoint-orbit library" => "library/coadjoint.md"
         ],
         "Plotting" => "manual/plotting.md",
         "Scripts" => [

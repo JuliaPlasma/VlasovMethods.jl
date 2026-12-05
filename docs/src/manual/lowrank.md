@@ -423,3 +423,35 @@ invs = coadjoint_invariants(d)
 W = wigner_distribution(d, basis.x, basis.v)
 H = husimi_distribution(d, basis.x, basis.v)
 ```
+
+### Coadjoint-orbit split-step time integration
+
+[`CoadjointSplitting`](@ref)`(; order = 2, tol = nothing, max_iterations = 20)` evolves a
+[`CoadjointOrbitDistribution`](@ref) without any velocity-space CFL restriction via exact
+Lie–Poisson unitary / ``M``-unitary split-step flows:
+
+  - On [`CoadjointFourierBasis`](@ref), `order = 2` applies symmetric Strang splitting
+    ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)`` with exact pointwise potential phase kicks and
+    exact FFT kinetic drift, while `order = 4` composes three Strang substeps with Yoshida weights
+    ``w_1 = (2 - 2^{1/3})^{-1}`` and ``w_0 = -2^{1/3} w_1``.
+  - On [`CoadjointSplineBasis`](@ref), `order = 2` composes an exact-``M``-unitary midpoint
+    Padé-[2/2] potential substep (Picard-iterated on the midpoint potential
+    ``\bar{\phi} = (\phi_n + \phi_{\mathrm{next}})/2``) with an exact circulant FFT kinetic
+    exponential ``T_{\exp}(\tau)``, while `order = 4` applies the symmetric Yoshida triple jump
+    to that Strang substep. When `tol === nothing`, each step resolves `tol = 64 * eps(T)` in
+    `T = eltype(d)`.
+
+Preallocate scratch buffers, FFTW plans, and spline sparse potential tables once with
+[`CoadjointWorkspace`](@ref)`(d)` and advance in place with
+[`coadjoint_step!`](@ref)`(d, method, workspace, τ)`. For multi-step trajectories written to
+HDF5 (`t`, `Lambda`, `U_real`, `U_imag`, and file attributes `hbar` and `status`), wrap the
+distribution in [`CoadjointIntegrator`](@ref)`(d, method, tspan, tstep)` and call [`run!`](@ref):
+
+```julia
+method = CoadjointSplitting(4)
+ws = CoadjointWorkspace(d)
+coadjoint_step!(d, method, ws, 0.1)
+
+int = CoadjointIntegrator(d, method, (0.0, 1.0), 0.1)
+run!(int, "coadjoint_run.h5")
+```
