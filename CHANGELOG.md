@@ -20,8 +20,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### New Features
 
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
-  1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on any finite
-  periodic domain `(a, b)`, storing spatial nodes, FFTW-ordered wavenumbers and momentum-lattice
+  1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
+  periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the
+  constructor throws an `ArgumentError` for a subnormal `ħ` or velocity spacing and for nodes
+  that collapse), storing spatial nodes, FFTW-ordered wavenumbers and momentum-lattice
   velocities, periodic Poisson Green multipliers, and kinetic eigenvalues. `FFTW` (`1.10` compat,
   already resolved via `PoissonSolvers`) joins `[deps]` as a direct dependency.
 - **`CoadjointSplineBasis`** wraps a uniform `PeriodicBSplineBasis` with precomputed

@@ -47,7 +47,7 @@ function _check_on_2N_grid(x_e::Vector{T}, a::T, b::T, L::T, hx::T, N::Int) wher
     h2 = T(0.5) * hx
     half_L = T(0.5) * L
     N2 = 2 * N
-    tol = min(T(0.25) * h2, T(32) * eps(T) * max(L, abs(a), abs(b)))
+    tol = min(T(0.25) * h2, T(2) * eps(T) * max(L, abs(a), abs(b)))
     j2_idx = Vector{Int}(undef, length(x_e))
     @inbounds for i in eachindex(x_e)
         ξ = _mod_offset(x_e[i], a, L)
@@ -284,7 +284,9 @@ function _build_husimi_window!(G_win::Vector{T}, D_wrap::Vector{T}, x_nodes::Vec
         fill!(G_win, one(T))
         return G_win
     end
-    mmax = max(2, ceil(Int, T(6) * ratio))
+    # Each image with |m| > mmax weighs below eps(T) times the nearest image, because
+    # (mmax + 1/2)² - 1/4 ≥ mmax² ≥ 2 (σ/L)² log(1/eps(T)).
+    mmax = max(2, ceil(Int, ratio * sqrt(T(2) * log(inv(eps(T))))) + 1)
     # Shift exponents by d_min² / (2σ²) using (|dm| - d_min)(|dm| + d_min) / (2σ²) so tiny σ
     # neither underflows every weight to zero nor produces Inf - Inf = NaN.
     d_min = T(Inf)

@@ -1,4 +1,4 @@
-# Internal density and electrostatic-potential solvers shared with time integrators.
+# Internal density and electrostatic-potential solvers.
 
 function _coadjoint_density_potential!(ρ::Vector{T}, ϕ::Vector{T},
         ρ_c::Vector{Complex{T}}, ρ_hat::Vector{Complex{T}}, ϕ_hat::Vector{Complex{T}},
@@ -15,10 +15,7 @@ function _coadjoint_density_potential!(ρ::Vector{T}, ϕ::Vector{T},
         ρ_c[j] = Complex{T}(ρj)
     end
     ρ_hat .= fft(ρ_c)
-    @inbounds for m in 1:N
-        ρm = ρ_hat[m]
-        ϕ_hat[m] = iszero(ρm) ? zero(Complex{T}) : ρm * basis.G_hat[m]
-    end
+    ϕ_hat .= ρ_hat .* basis.G_hat
     ϕ_c = ifft(ϕ_hat)
     @inbounds for j in 1:N
         ϕ[j] = real(ϕ_c[j])
@@ -48,10 +45,7 @@ function _coadjoint_density_potential!(Ψ_q::Matrix{Complex{T}}, w_n::Vector{T},
         buf_fft[i] = Complex{T}(ri)
     end
     f_rhs = fft(buf_fft)
-    @inbounds for i in 1:N
-        fi = f_rhs[i]
-        f_rhs[i] = iszero(fi) ? zero(Complex{T}) : fi * basis.K_pinv_eig[i]
-    end
+    f_rhs .*= basis.K_pinv_eig
     ϕ_c = ifft(f_rhs)
     @inbounds for i in 1:N
         ϕ_hat[i] = real(ϕ_c[i])
@@ -123,14 +117,7 @@ function coadjoint_invariants(
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
-    return (
-        mass = T(mass),
-        momentum = T(momentum),
-        energy_kinetic = T(energy_kinetic),
-        energy_potential = T(energy_potential),
-        energy = T(energy),
-        purity_casimir = T(purity_casimir)
-    )
+    return (; mass, momentum, energy_kinetic, energy_potential, energy, purity_casimir)
 end
 
 function coadjoint_invariants(
@@ -167,12 +154,5 @@ function coadjoint_invariants(
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
-    return (
-        mass = T(mass),
-        momentum = T(momentum),
-        energy_kinetic = T(energy_kinetic),
-        energy_potential = T(energy_potential),
-        energy = T(energy),
-        purity_casimir = T(purity_casimir)
-    )
+    return (; mass, momentum, energy_kinetic, energy_potential, energy, purity_casimir)
 end

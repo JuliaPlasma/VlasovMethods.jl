@@ -72,6 +72,9 @@ end
         h_unf = coadjoint_hbar(1.0f-35, 1.0f35, 10)
         @test h_unf isa Float32 && isfinite(h_unf)
         @test isapprox(h_unf, Float32(1.0 / (10 * π)); rtol = 8 * eps(Float32))
+        # A rank beyond floatmax(Float32) is not narrowed to Inf before the quotient
+        h_big = coadjoint_hbar(1.0f20, 1.0f20, big(10)^40)
+        @test h_big isa Float32 && isapprox(h_big, Float32(1 / π); rtol = 8 * eps(Float32))
     else
         @test_throws r"resulting hbar" coadjoint_hbar(1.0e-200, 1.0e-200, 10)
         h_ovf = coadjoint_hbar(1.0e155, 1.0e155, 10_000)
@@ -80,6 +83,8 @@ end
         h_unf = coadjoint_hbar(1.0e-305, 1.0e305, 10)
         @test h_unf isa Float64 && isfinite(h_unf)
         @test isapprox(h_unf, 1.0 / (10 * π); rtol = 8 * eps(Float64))
+        h_big = coadjoint_hbar(1.0e200, 1.0e200, big(10)^400)
+        @test h_big isa Float64 && isapprox(h_big, 1 / π; rtol = 8 * eps(Float64))
     end
 end
 
@@ -167,7 +172,7 @@ end
     sb_xb = CoadjointSplineBasis(xb_direct; hbar = hbar0)
     @test sb_xb.xbasis === xb_direct && eltype(sb_xb) === T
 
-    @testset "Basis argument validation (MU1)" begin
+    @testset "Basis argument validation" begin
         # Odd N, N < 4, reversed / zero / non-finite domain, invalid hbar
         for ctor in (
             (dom, N, h) -> CoadjointFourierBasis(dom, N; hbar = h),
@@ -196,6 +201,12 @@ end
                 @test_throws r"requires finite hbar > 0" ctor((zero(T), L0), 16, 1.0e39)
                 @test_throws r"requires finite hbar > 0" ctor((zero(T), L0), 16, 1.0e-50)
             end
+            # Subnormal hbar or hv, and nodes a + j * hx that collapse in T
+            @test_throws r"requires hbar ≥ floatmin" ctor((zero(T), L0), 16, nextfloat(zero(T)))
+            @test_throws r"require finite hx > 0 and hv ≥ floatmin" ctor(
+                (zero(T), T(100)), 16, floatmin(T))
+            @test_throws r"grid nodes a \+ j \* hx collapse" ctor(
+                (T(2) / eps(T), T(2) / eps(T) + T(2)), 4, one(T))
         end
         # L <= 0 / non-finite on single-L constructors
         @test_throws r"requires a finite domain \(a, b\) with b > a" CoadjointFourierBasis(
@@ -233,6 +244,13 @@ end
                 (0.0f0, Float32(4π)), 8; hbar = 1.0f20)
             @test_throws r"spectral operators overflowed" CoadjointSplineBasis(
                 (0.0f0, 1.0f0), 16, 3; hbar = 1.0f37)
+            # k² and v² overflow, while 1 / k² and v² / 2 are representable. G_hat[2] is
+            # subnormal, with a spacing of 2^-149 ≈ 5.5e-6 of its value.
+            fb_g = CoadjointFourierBasis((0.0f0, 1.0f-19), 4; hbar = 1.0f-19)
+            @test isapprox(fb_g.G_hat[2], Float32((Float64(1.0f-19) / 2π)^2); rtol = 1.0f-4)
+            fb_kin = CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 2.0f19)
+            @test isapprox(fb_kin.T_kin[3], Float32(Float64(fb_kin.v[3])^2 / 2);
+                rtol = 8 * eps(Float32))
             # Valid extreme small (L, hbar) scale: T_eig stays finite without K_eig/M_eig overflow
             sb_tiny = CoadjointSplineBasis((0.0f0, 1.0f-30), 16, 3; hbar = 1.0f-30)
             @test all(isfinite, sb_tiny.T_eig) && sb_tiny.T_eig[1] == 0.0f0
@@ -245,6 +263,13 @@ end
                 (0.0, 1.0), 16; hbar = 1.0e160)
             @test_throws r"spectral operators overflowed" CoadjointSplineBasis(
                 (0.0, 1.0), 16, 3; hbar = 1.0e307)
+            # G_hat[2] is subnormal, with a spacing of 2^-1074 ≈ 2e-12 of its value.
+            fb_g = CoadjointFourierBasis((0.0, 1.0e-155), 4; hbar = 1.0e-155)
+            @test isapprox(fb_g.G_hat[2], Float64((big(1.0e-155) / (2 * big(π)))^2);
+                rtol = 1.0e-10)
+            fb_kin = CoadjointFourierBasis((0.0, 4π), 4; hbar = 1.5e154)
+            @test isapprox(fb_kin.T_kin[3], Float64(big(fb_kin.v[3])^2 / 2);
+                rtol = 8 * eps(Float64))
             sb_tiny = CoadjointSplineBasis((0.0, 1.0e-160), 16, 3; hbar = 1.0e-160)
             @test all(isfinite, sb_tiny.T_eig) && sb_tiny.T_eig[1] == 0.0
             d_sb_tiny = CoadjointOrbitDistribution(sb_tiny, (x, v) -> exp(-v^2))
@@ -252,7 +277,7 @@ end
         end
     end
 
-    @testset "Non-uniform spline refusal (MU2)" begin
+    @testset "Non-uniform spline refusal" begin
         gm = GradedMesh(16, zero(T) .. L0)
         xb_graded = PeriodicBSplineBasis(gm, 3)
         @test_throws r"on a UniformMesh" CoadjointSplineBasis(xb_graded; hbar = hbar0)
@@ -309,7 +334,7 @@ end
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution: rank r = .* must lie in " CoadjointOrbitDistribution(
             b, zeros(Complex{T}, N, N + 1), ones(T, N + 1))
 
-        # Validation of converted U and Λ (MU5)
+        # Validation of converted U and Λ
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution: Λ entries must be non-negative" CoadjointOrbitDistribution(
             b, zeros(Complex{T}, N, 2), T[1.0, -1.0e-5])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution: Λ contains non-finite" CoadjointOrbitDistribution(
@@ -326,7 +351,7 @@ end
             b, U_inf, T[1.0, 0.5])
 
         if T === Float32
-            # Float64 values finite in Float64 that overflow to Inf32 in Float32 (MU5)
+            # Float64 values finite in Float64 that overflow to Inf32 in Float32
             U_ovf = zeros(ComplexF64, N, 1)
             U_ovf[1, 1] = 1.0e300 + 0.0im
             @test_throws r"^ArgumentError: CoadjointOrbitDistribution: U contains non-finite" CoadjointOrbitDistribution(
@@ -367,14 +392,14 @@ end
             # Smooth f0 has exponentially decaying spectrum so default rtol truncates strictly below N
             @test 1 ≤ size(d_def, 2) < N
 
-            # Orthonormality (MU3 for spline)
+            # Orthonormality (M-orthonormality on the spline basis)
             if kind === :fourier
                 @test norm(d_def.U' * d_def.U - I) ≤ 64 * e * sqrt(T(N))
             else
                 @test norm(d_def.U' * b.M * d_def.U - I) ≤ 128 * e * sqrt(T(N))
             end
 
-            # Full-rank reference (rmax = N, rtol = 0) checked against independent quadrature mass (catches MU3a)
+            # Full-rank reference (rmax = N, rtol = 0) checked against independent quadrature mass
             d_full = CoadjointOrbitDistribution(
                 b, f0; rmax = N, rtol = zero(T), rescale_mass = false)
             @test size(d_full, 2) == N
@@ -392,7 +417,7 @@ end
                 @test isapprox(total_mass, mass_quad; rtol = T(1e-3))
             end
 
-            # Explicit non-default positive rtol (catches DM1 / rtol ignored)
+            # Explicit non-default positive rtol (catches an ignored rtol)
             rtol_hi = T(1e-2)
             expected_r = max(1, count(>=(rtol_hi * d_full.Λ[1]), d_full.Λ))
             @test 1 ≤ expected_r < N
@@ -435,7 +460,7 @@ end
             @test all(>=(zero(T)), d_neg.Λ)
             @test sum(d_neg.Λ) > zero(T)
 
-            # Identically zero and everywhere negative f0 (MU4)
+            # Identically zero and everywhere negative f0
             for f_z in ((x, v) -> zero(T), (x, v) -> -one(T))
                 d_z = CoadjointOrbitDistribution(b, f_z)
                 @test size(d_z) == (N, 1)
@@ -470,7 +495,7 @@ end
             end
         end
 
-        # Cross-check spline vs Fourier positive-factorisation weights and invariants (MU3a)
+        # Cross-check spline vs Fourier positive-factorisation weights and invariants
         inv_f_def = coadjoint_invariants(d_def_by_kind[:fourier])
         inv_s_def = coadjoint_invariants(d_def_by_kind[:spline])
         @test isapprox(inv_s_def.mass, inv_f_def.mass; rtol = T(1e-3))
@@ -495,8 +520,8 @@ end
         @test all(isfinite, d_big_fv_f.U) && all(isfinite, d_big_fv_f.Λ) &&
               sum(d_big_fv_f.Λ) > 0.0f0
 
-        # Avoid premature hx * hv underflow to 0 before sqrt in Fourier _build_positive_factor
-        fb_tiny_h = CoadjointFourierBasis((0.0f0, 1.0f-19), 16; hbar = nextfloat(0.0f0))
+        # Avoid a subnormal hx * hv before sqrt in Fourier _build_positive_factor
+        fb_tiny_h = CoadjointFourierBasis((0.0f0, 1.0f-19), 16; hbar = floatmin(Float32))
         d_tiny_h = CoadjointOrbitDistribution(
             fb_tiny_h, (x, v) -> iszero(v) ? 1.0f36 : 0.0f0)
         @test all(isfinite, d_tiny_h.U) && all(isfinite, d_tiny_h.Λ) &&
@@ -526,7 +551,7 @@ end
         fb = CoadjointFourierBasis(dom, N; hbar)
         sb = CoadjointSplineBasis(dom, N, 3; hbar)
 
-        # (a) Single plane-wave mode k_m != 0 (both positive and negative k_m; MU6, MU7)
+        # (a) Single plane-wave mode k_m != 0 (both positive and negative k_m)
         λ = T(2.3)
         for m_idx in (3, N - 1)  # m=3 -> k = +2*(2π/L) > 0; m=N-1 -> k = -2*(2π/L) < 0
             km = fb.k[m_idx]
@@ -561,7 +586,7 @@ end
             @test abs(invs.energy_potential) ≤ T(1e-5)
         end
 
-        # (b) Two-mode superposition producing cosine density modulation (MU6)
+        # (b) Two-mode superposition producing cosine density modulation
         γ = T(0.4)
         k1 = fb.k[2]  # 2π / L
         λ_mod = T(1.9)
@@ -663,13 +688,13 @@ end
     V_eff = T(5.0)
     hbar = coadjoint_hbar(L, V_eff, 16)
 
-    @testset "Wigner moments, Nyquist split (MU9), off-grid x, and shifted domain (MU10)" begin
+    @testset "Wigner moments, Nyquist split, off-grid x, and shifted domain" begin
         for dom in ((zero(T), L), (-L / T(2), L / T(2)))
             a = dom[1]
             fb = CoadjointFourierBasis(dom, N; hbar)
             sb = CoadjointSplineBasis(dom, N, 3; hbar)
 
-            # Spatially localised orbital centred at a + L/4 (breaks L/2 shift symmetry for MU10)
+            # Spatially localised orbital centred at a + L/4 (breaks L/2 shift symmetry on the shifted domain)
             x_peak = a + L / T(4)
             w_loc = T(0.8)
             ψ_loc(x) = begin
@@ -687,7 +712,7 @@ end
             @test eltype(Wf) === T && size(Wf) == (N, N)
             @test isapprox(fb.hx * fb.hv * sum(Wf), invf.mass; rtol = 128 * e)
 
-            # Spatial density marginal matches exact ρ(x_j) (and peaks at x_peak, catching MU10)
+            # Spatial density marginal matches exact ρ(x_j) (and peaks at x_peak on the shifted domain)
             ρ_f = T[inv(fb.hx) * df.Λ[1] * abs2(df.U[j, 1]) for j in 1:N]
             ρ_W_f = fb.hv .* vec(sum(Wf; dims = 2))
             @test norm(ρ_W_f - ρ_f) ≤ 128 * e * norm(ρ_f)
@@ -737,7 +762,7 @@ end
             @test eltype(Ws) === T && size(Ws) == (N, N)
             @test isapprox(sb.hx * sb.hv * sum(Ws), invs.mass; rtol = T(1e-3))
 
-            # Peak at x_peak (catches MU10 on spline)
+            # Peak at x_peak (catches a shifted-domain error on spline)
             ρ_W_s = sb.hv .* vec(sum(Ws; dims = 2))
             @test argmax(ρ_W_s) == argmax(ρ_f)
 
@@ -830,7 +855,7 @@ end
             @test all(isfinite, W_s_max) && isapprox(W_s_max[1, 1], one(T); rtol = T(1e-3))
         end
 
-        # Active Nyquist mode on Fourier (MU9: split 0.5 factor and 2.0 scale factor)
+        # Active Nyquist mode on Fourier (split 0.5 factor and 2.0 scale factor)
         fb_nyq = CoadjointFourierBasis((zero(T), L), N; hbar)
         U_nyq = reshape(Complex{T}[T((-1)^(j - 1)) / sqrt(T(N)) for j in 1:N], N, 1)
         λ_nyq = T(1.5)
@@ -844,10 +869,24 @@ end
         @test all(j -> abs(ρ_2N[2 * j]) ≤ 128 * e * (λ_nyq / L), 1:N)
         # Total mass on the N-grid matches λ_nyq (catches missing 2 factor!)
         @test isapprox(fb_nyq.hx * sum(ρ_2N[1:2:end]), λ_nyq; rtol = 128 * e)
+
+        # A point hx / 16 off the half-grid of a domain far from 0 is not snapped to a node:
+        # alone it gives the off-grid value, and the Nyquist density there differs from x = a.
+        let fb_far = CoadjointFourierBasis((T(2000), T(2001)), 64; hbar = T(1 / 64))
+            U_far = reshape(Complex{T}[T((-1)^(j - 1)) / sqrt(T(64)) for j in 1:64], 64, 1)
+            d_far = CoadjointOrbitDistribution(fb_far, U_far, T[one(T)])
+            x_off = T(2000) + fb_far.hx / T(16)
+            W_alone = wigner_distribution(d_far, T[x_off], T[zero(T)])
+            W_offgrid = wigner_distribution(
+                d_far, T[x_off, T(2000) + T(0.3) * fb_far.hx], T[zero(T)])
+            W_a = wigner_distribution(d_far, T[T(2000)], T[zero(T)])
+            @test isapprox(W_alone[1, 1], W_offgrid[1, 1]; rtol = 8 * e)
+            @test !isapprox(W_alone[1, 1], W_a[1, 1]; rtol = T(1e-2))
+        end
     end
 
-    @testset "Husimi positivity, off-lattice v_eval mass (MU8), and zero-point kinetic shift" begin
-        # Two-peak cat state with support near the periodic boundary x = a == b (crucial for MU8)
+    @testset "Husimi positivity, off-lattice v_eval mass, and zero-point kinetic shift" begin
+        # Two-peak cat state with support near the periodic boundary x = a == b (crucial for the off-lattice mass)
         # AND strongly negative Wigner interference fringes
         for dom in ((zero(T), L), (-L / T(2), L / T(2)))
             a = dom[1]
@@ -897,7 +936,7 @@ end
                 @test minimum(H_sq) >= zero(T)
                 @test H_sq != H_def
 
-                # Off-lattice integrated mass (MU8 catches raw x_l with O(1%) boundary phase error!)
+                # Off-lattice integrated mass (catches raw x_l with O(1%) boundary phase error!)
                 mass_H = b.hx * dv_off * sum(H_def)
                 mass_tol = (kind === :fourier && T === Float64) ? 1.0e-10 : T(1e-3)
                 @test isapprox(mass_H, inv_cat.mass; rtol = mass_tol)
@@ -921,7 +960,7 @@ end
             end
         end
 
-        # Shifted-domain Husimi spatial marginal peak check (MU10)
+        # Shifted-domain Husimi spatial marginal peak check
         dom_sh = (-L / T(2), L / T(2))
         a_sh = dom_sh[1]
         x_pk = a_sh + L / T(4)
@@ -939,7 +978,7 @@ end
             @test argmax(vec(sum(H_pk; dims = 2))) == expected_peak_idx
         end
 
-        # Wide sigma = 0.5 * L: periodic Gaussian images are O(1) (catches DM6 / mmax = 0)
+        # Wide sigma = 0.5 * L: periodic Gaussian images are O(1) (catches mmax = 0)
         # Independent reference via Poisson-summation theta dual series:
         #   ∑_{m∈Z} exp(-((d + mL)/σ)²/2) = (√(2π) σ / L) ∑_{n∈Z} exp(-2π² n² (σ/L)²) cos(2π n d / L)
         let σ_wide = T(0.5) * L,
@@ -967,8 +1006,9 @@ end
             H_f_w = husimi_distribution(
                 df_del, T[zero(T), L / T(2), L / T(2) - T(1e-3), L / T(2) + T(1e-3)],
                 T[zero(T)]; sigma = σ_wide)
-            # Tolerance matches the 6-sigma image truncation tail (exp(-24.5) ≈ 2.3e-11) vs 22% error for mmax = 0
-            dual_tol = T === Float64 ? 1.0e-9 : 1.0f-4
+            # The image sum stops below eps(T), so both sides agree to rounding (≤ 4.1 ulp
+            # measured). mmax = 0 gives a 22% error, a cutoff at 6σ an error of exp(-24.5) ≈ 2.3e-11
+            dual_tol = 64 * e
             @test isapprox(H_f_w[1, 1], H_dual_0; rtol = dual_tol)
             @test isapprox(H_f_w[2, 1], H_dual_anti; rtol = dual_tol)
             # Periodic antipodal symmetry around x = L/2

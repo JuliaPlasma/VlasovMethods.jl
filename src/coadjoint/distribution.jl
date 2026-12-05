@@ -39,15 +39,10 @@ function coadjoint_hbar(L::Real, V_eff::Real, rank::Integer)
         throw(ArgumentError("coadjoint_hbar: V_eff must be finite and positive in $T, got $V_eff"))
     rank >= 1 ||
         throw(ArgumentError("coadjoint_hbar: rank must be ≥ 1, got $rank"))
-    r_T = convert(T, rank)
-    hbar = if isfinite(r_T)
-        mL, eL = frexp(L_T)
-        mV, eV = frexp(V_T)
-        mR, eR = frexp(r_T)
-        ldexp((mL * mV) / (T(π) * mR), eL + eV - eR)
-    else
-        zero(T)
-    end
+    mL, eL = frexp(L_T)
+    mV, eV = frexp(V_T)
+    mR, eR = frexp(float(rank))
+    hbar = ldexp((mL * mV) / (T(π) * T(mR)), eL + eV - eR)
     isfinite(hbar) && hbar > zero(T) ||
         throw(ArgumentError(
             "coadjoint_hbar: resulting hbar = $hbar is not finite and positive in $T"))
@@ -68,12 +63,20 @@ function _check_coadjoint_grid(::Type{T}, domain::Tuple{Real, Real}, N::Integer,
     isfinite(hbar_T) && hbar_T > zero(T) ||
         throw(ArgumentError(
             "$caller requires finite hbar > 0 in $T, got $hbar (converted to $hbar_T)"))
+    hbar_T >= floatmin(T) ||
+        throw(ArgumentError(
+            "$caller requires hbar ≥ floatmin($T) = $(floatmin(T)), got subnormal $hbar_T"))
     N_int = Int(N)
     hx = L / T(N_int)
     hv = (T(2) * T(π) * hbar_T) / L
-    isfinite(hx) && hx > zero(T) && isfinite(hv) && hv > zero(T) ||
+    isfinite(hx) && hx > zero(T) && isfinite(hv) && hv >= floatmin(T) ||
         throw(ArgumentError(
-            "$caller grid spacings (hx = $hx, hv = $hv) are not finite and positive in $T"))
+            "$caller grid spacings (hx = $hx, hv = $hv) require finite hx > 0 and hv ≥ floatmin($T)"))
+    all(j -> a + T(j) * hx > a + T(j - 1) * hx, 1:(N_int - 1)) &&
+    a + T(N_int - 1) * hx < b ||
+        throw(ArgumentError(
+            "$caller grid nodes a + j * hx collapse in $T for domain ($a, $b) and N = $N_int; " *
+            "use a higher precision or shift the domain"))
     return a, b, L, N_int, hbar_T, hx, hv
 end
 
@@ -92,8 +95,8 @@ When `T` is not given explicitly, it is promoted from the endpoints of `domain` 
 `hbar` is converted to `T` before validation.
 
 Throws an `ArgumentError` for odd `N`, `N < 4`, non-finite or non-increasing `domain`,
-non-finite / non-positive `hbar` in `T`, or extreme `(L, hbar)` scales that overflow the spectral
-operators in `T`.
+non-finite, non-positive or subnormal `hbar` in `T`, a subnormal `hv`, nodes that collapse in `T`,
+or extreme `(L, hbar)` scales that overflow the spectral operators in `T`.
 """
 struct CoadjointFourierBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
     domain::Tuple{T, T}
@@ -118,8 +121,8 @@ struct CoadjointFourierBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
         k = T[j == 1 ? zero(T) : k_scale * T(j <= half_N ? j - 1 : j - 1 - N_int)
               for j in 1:N_int]
         v = hbar_T .* k
-        G_hat = T[iszero(km) ? zero(T) : inv(km^2) for km in k]
-        T_kin = (v .^ 2) ./ T(2)
+        G_hat = T[iszero(km) ? zero(T) : inv(km)^2 for km in k]
+        T_kin = (v ./ T(2)) .* v
         all(isfinite, k) && all(isfinite, v) && all(isfinite, G_hat) &&
         all(isfinite, T_kin) ||
             throw(ArgumentError(
@@ -209,11 +212,13 @@ polynomial `degree ≥ 1` (`N > degree`), finite positive period `L = b - a`, an
 Precomputes the `SplineQuadrature` with `nq = max(5, quadrature_order(degree(xbasis)))`, sparse
 evaluation and Galerkin matrices (`B0`, `B0T`, `M`, `K`, `D`), quadrature nodes `xq`, weights `wq`,
 basis integrals `m_int`, and circulant eigenvalues `M_eig`, `K_eig`, `K_pinv_eig` (`0` at mode 1),
-and `T_eig = (hbar / 2) .* (K_eig ./ M_eig)` (`0` at mode 1).
+and `T_eig = (hbar / 2) .* (K_eig ./ M_eig)` (`0` at mode 1). `T_eig` approximates
+`T_kin ./ hbar` of a [`CoadjointFourierBasis`](@ref) with the same `(L, N, hbar)`.
 
 Throws an `ArgumentError` for non-uniform spline meshes, odd `N`, `N < 4`, `degree < 1`,
-`N ≤ degree`, non-finite or non-increasing domains, non-finite / non-positive `hbar` in `T`, or
-extreme `(L, hbar)` scales that overflow the spectral operators in `T`.
+`N ≤ degree`, non-finite or non-increasing domains, non-finite, non-positive or subnormal `hbar`
+in `T`, a subnormal `hv`, nodes that collapse in `T`, or extreme `(L, hbar)` scales that overflow
+the spectral operators in `T`.
 """
 struct CoadjointSplineBasis{
     T <: AbstractFloat, XB <: PeriodicBSplineBasis{T}, QT <: SplineQuadrature{T}} <:
@@ -334,7 +339,9 @@ Fields:
 Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a fresh `Vector{T}`.
 Throws `DimensionMismatch` if `size(U, 1) != length(basis)` or `length(Λ) != size(U, 2)`, and
 `ArgumentError` if `size(U, 2)` is outside `1:length(basis)`, if converted `U` or `Λ` contains
-any non-finite entry, or if any entry of `Λ` is negative.
+any non-finite entry, or if any entry of `Λ` is negative. It does not check or enforce the
+orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier basis or ``U^\dagger M U = I_r``
+on a spline basis when `Λ` is to hold the spectrum of ``\rho``.
 
     CoadjointOrbitDistribution(basis, f0; rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
@@ -342,8 +349,9 @@ Construct a positive rank-``r`` coadjoint-orbit distribution from a phase-space 
 `f0(x, v)` via positive square-root factorisation. Negative values of `f0` are clipped to zero;
 any non-finite value throws `ArgumentError`. When `f0` is identically zero (or non-positive
 everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
-Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``
-and rescales `Λ` to preserve total projected mass when `rescale_mass` is `true`.
+Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
+and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
+mass when `rescale_mass` is `true`.
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
