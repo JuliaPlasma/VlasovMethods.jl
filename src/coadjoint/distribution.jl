@@ -409,7 +409,10 @@ function _build_positive_factor(basis::CoadjointSplineBasis{T}, f0) where {T <:
     wq = basis.wq
     k = basis.k
     v = basis.v
-    Phi_w = zeros(Complex{T}, Nq, N)
+    # G = B0 * Phi_w, one velocity column at a time: column m of the Nq × N quadrature
+    # block Phi_w lives only in phi_w, so the block is never stored whole.
+    G = Matrix{Complex{T}}(undef, N, N)
+    phi_w = Vector{Complex{T}}(undef, Nq)
     for m in 1:N
         vm = v[m]
         km = k[m]
@@ -418,12 +421,12 @@ function _build_positive_factor(basis::CoadjointSplineBasis{T}, f0) where {T <:
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(
                 "CoadjointOrbitDistribution: f0 returned non-finite value $f_raw at ($(xq[q]), $vm)"))
-            if fv > zero(T)
-                Phi_w[q, m] = ((wq[q] * sqrt_hv) * sqrt(fv)) * cis(km * (xq[q] - a))
-            end
+            phi_w[q] = fv > zero(T) ?
+                       ((wq[q] * sqrt_hv) * sqrt(fv)) * cis(km * (xq[q] - a)) :
+                       zero(Complex{T})
         end
+        mul!(view(G, :, m), basis.B0, phi_w)
     end
-    G = basis.B0 * Phi_w
     return _apply_M_pow(basis, G, T(-0.5))
 end
 
