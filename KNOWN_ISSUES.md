@@ -1366,3 +1366,24 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 (see K186)
+
+### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/integrator.jl:363`
+- **evidence:** the Fourier potential kick (`integrator.jl:363`) and the Fourier kinetic substep
+  (`:388`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`:505`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+  (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
+  overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
+  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
+  `CoadjointSplitting(2)` throws `coadjoint_step!: Fourier kinetic phase overflowed in Float32`,
+  although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite. On
+  `CoadjointSplineBasis((0.0f0, 1.0f6), 8, 3; hbar = 1.0f34)` with a constant normalised orbital,
+  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, it throws `coadjoint_step!: spline Picard floor
+  overflowed in Float32`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws `coadjoint_hbar:
+  resulting hbar = Inf is not finite and positive in Float32`, although `hbar = 3.2e35` is finite.
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
+  `coadjoint_hbar` (see K186 and K188)

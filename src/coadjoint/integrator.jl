@@ -354,21 +354,13 @@ end
     throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
 end
 
-@inline function _fourier_scaled_phase(
-        mτ::T, eτ::Int, val::T, mh::T, eh::Int) where {T <: AbstractFloat}
-    mv, ev = frexp(val)
-    return -ldexp((mτ * mv) / mh, eτ + ev - eh)
-end
-
 function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
         hbar::T, τ_kick::T) where {T}
     N, r = size(U)
-    mτ, eτ = frexp(τ_kick)
-    mh, eh = frexp(hbar)
     @inbounds for j in 1:N
         ϕj = ϕ[j]
         iszero(ϕj) && continue
-        θ = _fourier_scaled_phase(mτ, eτ, ϕj, mh, eh)
+        θ = -(τ_kick * ϕj) / hbar
         isfinite(θ) || _throw_phase_overflow("Fourier potential kick", T)
         p = cis(θ)
         for a in 1:r
@@ -390,12 +382,10 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
 
     mul!(U, data.plan_fft_U, U)
     T_kin = basis.T_kin
-    mτ, eτ = frexp(τ_sub)
-    mh, eh = frexp(hbar)
     @inbounds for m in 1:N
         tm = T_kin[m]
         iszero(tm) && continue
-        θ = _fourier_scaled_phase(mτ, eτ, tm, mh, eh)
+        θ = -(τ_sub * tm) / hbar
         isfinite(θ) || _throw_phase_overflow("Fourier kinetic", T)
         p = cis(θ)
         for a in 1:r
@@ -512,10 +502,9 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
     copyto!(ϕ_bar, ϕ_n)
     mass = sum(data.b_load)
     c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
-    mm, em = frexp(abs(mass))
-    ml, el = frexp(basis.L)
-    mc, ec = frexp(c_floor)
-    phi_floor = min(ldexp((mm * ml) * mc, em + el + ec), floatmax(T))
+    phi_floor = (abs(mass) * basis.L) * c_floor
+    isfinite(phi_floor) || throw(ErrorException(
+        "coadjoint_step!: spline Picard floor overflowed in $T"))
 
     converged = false
     last_res = T(Inf)
@@ -680,9 +669,14 @@ when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with each other,
 negative `τ` steps backward in time.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref) or
-[`CoadjointSplineBasis`](@ref)) or the midpoint potential Picard iteration on
-[`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on any Strang or
-Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorException`.
+[`CoadjointSplineBasis`](@ref)), the Picard floor overflows, or the midpoint potential Picard
+iteration on [`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on
+any Strang or Yoshida substep, restores `d.U` to its exact pre-step state and throws
+`ErrorException`.
+
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
+or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or `floatmax(T)` can
+underflow or overflow; an overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}
