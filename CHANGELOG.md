@@ -51,13 +51,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
   moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
   periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
-  and computing `B3 = ∂_x A2` and transverse current `J2`.
+  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `U`, `Λ`, `A2` or `E2`
+  has been rebound to an array of another shape throws a `DimensionMismatch`; the Fourier Nyquist
+  mode contributes nothing to the nodal `E1` and `B3`, because its derivative vanishes at every
+  node.
 - **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
   energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
   momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
   of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
-  residual, exact canonical-`p₂` momentum relation, and overflow-safe slicewise purity Casimir
-  normalisation by `1 / (4π ħ p2_weights[l])`.
+  residual, exact canonical-`p₂` momentum relation, and slicewise purity Casimir normalisation by
+  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3`, `gauss_error` and `momentum_y_physical`
+  include the Fourier Nyquist mode with its full `k_N²` weight, the form that an exact per-mode
+  rotation at frequency `|k_m|` conserves; the Nyquist mode contributes nothing to `momentum_x`.
+  Like the fields, the function throws a `DimensionMismatch` for a state rebound to another shape.
+  Both functions evaluate in plain `T` arithmetic without rescaling, so a state whose orbitals,
+  weights or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can
+  underflow or overflow (K186, K187).
 - **`CoadjointSplitting`** configures CFL-free exact-Lie–Poisson split-step time integration of
   a `CoadjointOrbitDistribution` at 2nd order (symmetric Strang splitting) or 4th order (symmetric
   Yoshida triple-jump composition) on both `CoadjointFourierBasis` (exact unitary potential kicks

@@ -114,7 +114,9 @@ Fields:
 
 The `const` vector fields `p2_nodes`, `p2_weights`, `p2_col`, and `slice_ranges` are read-only
 structural metadata (with `p2_col` cached from `p2_nodes` and `slice_ranges`) and must not be
-mutated in place after construction.
+mutated in place after construction. `U`, `Λ`, `A2`, and `E2` may be updated in place or rebound
+to arrays of the same shape; [`coadjoint_maxwell_fields`](@ref) and
+[`coadjoint_maxwell_invariants`](@ref) throw `DimensionMismatch` for any other shape.
 
     CoadjointMaxwellState(basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T))
@@ -122,7 +124,10 @@ mutated in place after construction.
 Direct constructor converting all mutable inputs to fresh arrays in `T` / `Complex{T}` and
 deriving `p2_col` from `(p2_nodes, slice_ranges)`. Throws `DimensionMismatch` on shape
 mismatches and `ArgumentError` on non-1-based arrays, invalid `slice_ranges`, zero or
-non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry.
+non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry. It does not
+check or enforce the orthonormality of the slice blocks: supply ``U_\ell^\dagger U_\ell = I`` on a
+Fourier basis or ``U_\ell^\dagger M U_\ell = I`` on a spline basis when `Λ` is to hold the
+spectrum of each slice.
 
     CoadjointMaxwellState(basis, f0, p2_domain, Np2, A2_init, E2_init;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T),
@@ -171,87 +176,29 @@ Base.eltype(::CoadjointMaxwellState{T}) where {T} = T
 Base.size(st::CoadjointMaxwellState) = size(st.U)
 Base.size(st::CoadjointMaxwellState, dim::Integer) = size(st.U, dim)
 
-_ldexp_val(x::T, e::Int) where {T <: AbstractFloat} = ldexp(x, e)
-function _ldexp_val(z::Complex{T}, e::Int) where {T <: AbstractFloat}
-    Complex{T}(ldexp(real(z), e), ldexp(imag(z), e))
+function _check_maxwell_shape(st::CoadjointMaxwellState, context::AbstractString)
+    N = length(st.basis)
+    R_tot = length(st.p2_col)
+    size(st.U) == (N, R_tot) || throw(DimensionMismatch(
+        "$context: st.U has size $(size(st.U)), expected ($N, $R_tot)"))
+    length(st.Λ) == R_tot || throw(DimensionMismatch(
+        "$context: st.Λ has length $(length(st.Λ)), expected $R_tot"))
+    length(st.A2) == N || throw(DimensionMismatch(
+        "$context: st.A2 has length $(length(st.A2)), expected $N"))
+    length(st.E2) == N || throw(DimensionMismatch(
+        "$context: st.E2 has length $(length(st.E2)), expected $N"))
+    return nothing
 end
 
-function _scaled_abs2(c::T, x::T) where {T <: AbstractFloat}
-    if isfinite(c) && isfinite(x)
-        (iszero(c) || iszero(x)) && return zero(T)
-        mc, ec = frexp(c)
-        mx, ex = frexp(x)
-        return ldexp(mc * (mx * mx), ec + 2 * ex)
-    end
-    return c * (x * x)
+# Solve the circulant mass system M c = b of a uniform periodic B-spline basis.
+function _solve_M_circulant(basis::CoadjointSplineBasis{T}, b::Vector{T}) where {T}
+    return real.(ifft(fft(Complex{T}.(b)) ./ basis.M_eig))
 end
 
-_abs_inf(x::Real) = abs(x)
-_abs_inf(z::Complex) = max(abs(real(z)), abs(imag(z)))
-
-function _scaled_sum_abs2(c::T, v::AbstractVector{<:Number};
-        exp_shift::Int = 0) where {T <: AbstractFloat}
-    peak = zero(T)
-    @inbounds for vi in v
-        peak = max(peak, _abs_inf(vi))
-    end
-    if isfinite(c) && isfinite(peak)
-        (iszero(c) || iszero(peak)) && return zero(T)
-        e_p = exponent(peak)
-        s = zero(T)
-        @inbounds for vi in v
-            s += abs2(_ldexp_val(vi, -e_p))
-        end
-        mc, ec = frexp(c)
-        ms, es = frexp(s)
-        return ldexp(mc * ms, ec + es + 2 * e_p + exp_shift)
-    end
-    return c * (peak * peak)
-end
-
-function _solve_M_circulant(basis::CoadjointSplineBasis{T},
-        b_load::Vector{T}; hx_scaled::Bool = false) where {T <: AbstractFloat}
-    b_max = zero(T)
-    @inbounds for bi in b_load
-        b_max = max(b_max, abs(bi))
-    end
-    iszero(b_max) && return zeros(T, basis.N)
-    e_hx = exponent(basis.hx)
-    M_eig_s = Complex{T}[_ldexp_val(m, -e_hx) for m in basis.M_eig]
-    if isfinite(b_max)
-        e_b = exponent(b_max)
-        b_s = Complex{T}[Complex{T}(ldexp(bi, -e_b)) for bi in b_load]
-        c_s = real.(ifft(fft(b_s) ./ M_eig_s))
-        shift = hx_scaled ? e_b : (e_b - e_hx)
-        return ldexp.(c_s, shift)
-    end
-    c = real.(ifft(fft(Complex{T}.(b_load)) ./ M_eig_s))
-    return hx_scaled ? c : ldexp.(c, -e_hx)
-end
-
-function _spline_quad_load_and_solve(basis::CoadjointSplineBasis{T},
-        q_vals::Vector{T}, factor::T = one(T);
-        exp_shift::Int = 0) where {T <: AbstractFloat}
-    Nq = length(q_vals)
-    q_max = zero(T)
-    @inbounds for qi in q_vals
-        q_max = max(q_max, abs(qi))
-    end
-    iszero(q_max) && return zeros(T, basis.N)
-    if isfinite(q_max)
-        e_hx = exponent(basis.hx)
-        e_q = exponent(q_max)
-        mf, ef = frexp(factor)
-        w_s = Vector{T}(undef, Nq)
-        @inbounds for i in 1:Nq
-            w_s[i] = ldexp(basis.wq[i], -e_hx) * (mf * ldexp(q_vals[i], -e_q))
-        end
-        b_load_s = basis.B0 * w_s
-        c_s = _solve_M_circulant(basis, b_load_s; hx_scaled = true)
-        return ldexp.(c_s, e_q + ef + exp_shift)
-    end
-    w_raw = T[basis.wq[i] * (factor * ldexp(q_vals[i], exp_shift)) for i in 1:Nq]
-    return _solve_M_circulant(basis, basis.B0 * w_raw)
+# L² projection onto the B-splines of values `q_vals` on the quadrature nodes.
+function _spline_quad_load_and_solve(
+        basis::CoadjointSplineBasis{T}, q_vals::Vector{T}) where {T}
+    return _solve_M_circulant(basis, basis.B0 * (basis.wq .* q_vals))
 end
 
 function _init_maxwell_field(basis::AbstractCoadjointBasis{T},
@@ -457,39 +404,6 @@ function _max_gram_error(G_ov::Matrix{Complex{T}}) where {T <: AbstractFloat}
         CartesianIndices(G_ov))
 end
 
-# Scaled real non-negative purity Casimir Tr((G_ov * Diagonal(Λ))^2) / (4π ħ w) for Hermitian G_ov.
-function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::AbstractVector{T},
-        hbar::T, w::T) where {T <: AbstractFloat}
-    mh, eh = frexp(hbar)
-    mw, ew = frexp(w)
-    denom_m = (T(4) * T(π)) * mh * mw
-    denom_e = eh + ew
-    r = length(Λ)
-    acc = zero(T)
-    @inbounds for b in 1:r
-        lb = Λ[b]
-        iszero(lb) && continue
-        mb, eb = frexp(lb)
-        for a in 1:r
-            la = Λ[a]
-            iszero(la) && continue
-            gab = abs(G_ov[a, b])
-            iszero(gab) && continue
-            if isfinite(gab) && isfinite(la) && isfinite(lb)
-                ma, ea = frexp(la)
-                mg, eg = frexp(gab)
-                acc += ldexp(
-                    ((ma * mb) / denom_m) * (mg * mg), ea + eb + 2 * eg - denom_e)
-            elseif isnan(gab) || isnan(la) || isnan(lb)
-                acc += T(NaN)
-            else
-                acc += T(Inf)
-            end
-        end
-    end
-    return acc
-end
-
 function _slice_invariants(st::CoadjointMaxwellState{T},
         U_right::Matrix{Complex{T}}) where {T <: AbstractFloat}
     U = st.U
@@ -501,9 +415,10 @@ function _slice_invariants(st::CoadjointMaxwellState{T},
     for (l, rng) in enumerate(st.slice_ranges)
         U_l = view(U, :, rng)
         UR_l = view(U_right, :, rng)
-        Λ_l = view(Λ, rng)
+        Λ_l = Λ[rng]
         G_ov_l = Matrix{Complex{T}}(adjoint(U_l) * UR_l)
-        purity_casimir += _purity_casimir(G_ov_l, Λ_l, hbar, st.p2_weights[l])
+        # Tr((G_ov_l Λ_l)²) / (4π ħ w_l)
+        purity_casimir += _purity_casimir(G_ov_l, Λ_l, hbar * st.p2_weights[l])
         slice_mass = zero(T)
         @inbounds for a in eachindex(Λ_l)
             slice_mass += real(G_ov_l[a, a]) * Λ_l[a]
@@ -517,131 +432,36 @@ end
 function _coadjoint_maxwell_fourier_core(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
     basis = st.basis
-    U = st.U
-    Λ = st.Λ
-    N, R_tot = size(U)
-
+    N = basis.N
     n = Vector{T}(undef, N)
-    n_c = Vector{Complex{T}}(undef, N)
-    @inbounds for j in 1:N
-        s = zero(T)
-        for c in 1:R_tot
-            s += Λ[c] * abs2(U[j, c])
-        end
-        nj = s / basis.hx
-        n[j] = nj
-        n_c[j] = Complex{T}(nj)
-    end
-
-    n_hat = fft(n_c)
-    ϕ_hat = (st.q .* n_hat) .* basis.G_hat
-    ϕ = real.(ifft(ϕ_hat))
+    ϕ = Vector{T}(undef, N)
+    n_hat = Vector{Complex{T}}(undef, N)
+    ϕ_hat = Vector{Complex{T}}(undef, N)
+    _coadjoint_density_potential!(
+        n, ϕ, Vector{Complex{T}}(undef, N), n_hat, ϕ_hat, basis, st.U, st.Λ)
+    ϕ .*= st.q
+    ϕ_hat .*= st.q
     E1 = real.(ifft((-im .* basis.k) .* ϕ_hat)) .+ st.E1_bar
-    a_max = zero(T)
-    @inbounds for ai in st.A2
-        a_max = max(a_max, abs(ai))
-    end
-    if iszero(a_max)
-        kA2_s = zeros(Complex{T}, N)
-        B3 = zeros(T, N)
-        e_b3 = 0
-    elseif isfinite(a_max)
-        e_a = exponent(a_max)
-        k_max = zero(T)
-        @inbounds for km in basis.k
-            k_max = max(k_max, abs(km))
-        end
-        e_k = exponent(k_max)
-        A2_s = Complex{T}[Complex{T}(ldexp(ai, -e_a)) for ai in st.A2]
-        A2_hat_s = fft(A2_s)
-        kA2_s = Complex{T}[ldexp(basis.k[m], -e_k) * A2_hat_s[m] for m in 1:N]
-        B3_s = real.(ifft(im .* kA2_s))
-        e_b3 = e_a + e_k
-        B3 = ldexp.(B3_s, e_b3)
-    else
-        A2_hat = fft(Complex{T}.(st.A2))
-        kA2_s = Complex{T}[basis.k[m] * A2_hat[m] for m in 1:N]
-        B3 = real.(ifft(im .* kA2_s))
-        e_b3 = 0
-    end
-    return n, ϕ_hat, ϕ, E1, kA2_s, e_b3, B3
+    kA2 = basis.k .* fft(Complex{T}.(st.A2))
+    B3 = real.(ifft(im .* kA2))
+    return n, ϕ_hat, ϕ, E1, kA2, B3
 end
 
 function _coadjoint_maxwell_spline_core(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}}) where {T}
     basis = st.basis
-    C = st.U
-    Λ = st.Λ
-    N, R_tot = size(C)
+    N = basis.N
     Nq = length(basis.xq)
-
-    Ψ_q = Matrix{Complex{T}}(undef, Nq, R_tot)
-    mul!(Ψ_q, basis.B0T, C)
-    A2_q = Vector{T}(basis.B0T * st.A2)
-
-    n_q = Vector{T}(undef, Nq)
-    n_max = zero(T)
-    @inbounds for q_idx in 1:Nq
-        s = zero(T)
-        for c in 1:R_tot
-            s += Λ[c] * abs2(Ψ_q[q_idx, c])
-        end
-        n_q[q_idx] = s
-        n_max = max(n_max, abs(s))
-    end
-
-    if iszero(n_max)
-        return Ψ_q, A2_q, true, zeros(T, N), 0, zero(T),
-        zeros(T, N), 0, zeros(T, N), zeros(T, N)
-    elseif isfinite(n_max)
-        e_hx = exponent(basis.hx)
-        e_n = exponent(n_max)
-        w_s = Vector{T}(undef, Nq)
-        @inbounds for q_idx in 1:Nq
-            w_s[q_idx] = ldexp(basis.wq[q_idx], -e_hx) * ldexp(n_q[q_idx], -e_n)
-        end
-        b_load_s = Vector{T}(undef, N)
-        mul!(b_load_s, basis.B0, w_s)
-        mass_s = sum(b_load_s)
-        mass = ldexp(mass_s, e_hx + e_n)
-        n_bar_s = mass_s / ldexp(basis.L, -e_hx)
-        mq, eq = frexp(st.q)
-        rhs_s = Vector{T}(undef, N)
-        buf_fft = Vector{Complex{T}}(undef, N)
-        @inbounds for i in 1:N
-            ri = mq * (b_load_s[i] - n_bar_s * ldexp(basis.m_int[i], -e_hx))
-            rhs_s[i] = ri
-            buf_fft[i] = Complex{T}(ri)
-        end
-        e_rhs = eq + e_hx + e_n
-        f_rhs = fft(buf_fft)
-        @inbounds for i in 1:N
-            f_rhs[i] *= ldexp(basis.K_pinv_eig[i], -e_hx)
-        end
-        ϕ_s = real.(ifft(f_rhs))
-        ϕ_hat = ldexp.(ϕ_s, e_rhs + e_hx)
-        return Ψ_q, A2_q, true, b_load_s, e_n, mass, rhs_s, e_rhs, ϕ_s, ϕ_hat
-    end
-
-    w_n = Vector{T}(undef, Nq)
-    @inbounds for q_idx in 1:Nq
-        w_n[q_idx] = basis.wq[q_idx] * n_q[q_idx]
-    end
+    Ψ_q = Matrix{Complex{T}}(undef, Nq, size(st.U, 2))
     b_load = Vector{T}(undef, N)
-    mul!(b_load, basis.B0, w_n)
-    mass = sum(b_load)
-    n_bar = mass / basis.L
     rhs_pois = Vector{T}(undef, N)
-    buf_fft = Vector{Complex{T}}(undef, N)
-    @inbounds for i in 1:N
-        ri = st.q * (b_load[i] - n_bar * basis.m_int[i])
-        rhs_pois[i] = ri
-        buf_fft[i] = Complex{T}(ri)
-    end
-    f_rhs = fft(buf_fft)
-    f_rhs .*= basis.K_pinv_eig
-    ϕ_hat = real.(ifft(f_rhs))
-    return Ψ_q, A2_q, false, b_load, 0, mass, rhs_pois, 0, ϕ_hat, ϕ_hat
+    ϕ = Vector{T}(undef, N)
+    _coadjoint_density_potential!(Ψ_q, Vector{T}(undef, Nq), b_load, rhs_pois, ϕ,
+        Vector{Complex{T}}(undef, N), basis, st.U, st.Λ)
+    rhs_pois .*= st.q
+    ϕ .*= st.q
+    A2_q = Vector{T}(basis.B0T * st.A2)
+    return Ψ_q, A2_q, b_load, rhs_pois, ϕ
 end
 
 @doc raw"""
@@ -653,24 +473,28 @@ Evaluate the electromagnetic fields and moments of `st` in precision `T`, return
 On [`CoadjointFourierBasis`](@ref), returns nodal density `n`, zero-mean periodic Poisson
 potential `ϕ` solving ``-\partial_x^2 \phi = q(n - \bar{n})``, longitudinal electric field
 ``E_1 = -\partial_x \phi + \bar{E}_1``, copied transverse field `E2`, magnetic field
-``B_3 = \partial_x A_2``, and nodal transverse current density `J2`. On
-[`CoadjointSplineBasis`](@ref), returns ``L^2``-projected B-spline coefficients for `n` and `J2`,
-Galerkin Poisson potential coefficients `ϕ`, copied `E2`, and nodal `E1` and `B3` evaluated at
-the uniform nodes ``x_j = a + (j - 1) h_x`` via `evaluate_all!`.
+``B_3 = \partial_x A_2``, and nodal transverse current density `J2`. The derivative of the
+Fourier Nyquist mode of ``\phi`` and ``A_2`` vanishes at every node, so this mode contributes
+nothing to the nodal `E1` and `B3`; [`coadjoint_maxwell_invariants`](@ref) includes it with its
+full weight. On [`CoadjointSplineBasis`](@ref), returns ``L^2``-projected B-spline coefficients
+for `n` and `J2`, Galerkin Poisson potential coefficients `ϕ`, copied `E2`, and nodal `E1` and
+`B3` evaluated at the uniform nodes ``x_j = a + (j - 1) h_x`` via `evaluate_all!`.
+
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a state whose
+orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in
+`Float16`) can underflow or overflow.
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_fields")
     basis = st.basis
     U = st.U
     Λ = st.Λ
     p2_col = st.p2_col
     N, R_tot = size(U)
-    n, _, ϕ, E1, _, _, B3 = _coadjoint_maxwell_fourier_core(st)
+    n, _, ϕ, E1, _, B3 = _coadjoint_maxwell_fourier_core(st)
 
-    mq, eq = frexp(st.q)
-    mh, eh = frexp(basis.hx)
-    qh_mant = mq / mh
-    e_qh = eq - eh
+    q_hx = st.q / basis.hx
     J2 = Vector{T}(undef, N)
     @inbounds for j in 1:N
         qA2j = st.q * st.A2[j]
@@ -678,8 +502,7 @@ function coadjoint_maxwell_fields(
         for c in 1:R_tot
             s += (Λ[c] * abs2(U[j, c])) * (p2_col[c] - qA2j)
         end
-        ms, es = frexp(s)
-        J2[j] = ldexp(qh_mant * ms, e_qh + es)
+        J2[j] = q_hx * s
     end
     E2 = copy(st.E2)
     return (; n, ϕ, E1, E2, B3, J2)
@@ -687,43 +510,26 @@ end
 
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_fields")
     basis = st.basis
     Λ = st.Λ
     p2_col = st.p2_col
     N, R_tot = size(st.U)
     Nq = length(basis.xq)
 
-    Ψ_q, A2_q, is_scaled, b_load, e_n, _, _, _, _,
-    ϕ_hat = _coadjoint_maxwell_spline_core(st)
-    n = is_scaled ?
-        ldexp.(_solve_M_circulant(basis, b_load; hx_scaled = true), e_n) :
-        _solve_M_circulant(basis, b_load)
+    Ψ_q, A2_q, b_load, _, ϕ_hat = _coadjoint_maxwell_spline_core(st)
+    n = _solve_M_circulant(basis, b_load)
 
-    λ_max = zero(T)
-    @inbounds for lc in Λ
-        λ_max = max(λ_max, abs(lc))
-    end
-    if iszero(λ_max)
-        J2 = zeros(T, N)
-    else
-        if isfinite(λ_max)
-            e_Λ = exponent(λ_max)
-            Λ_eff = T[ldexp(lc, -e_Λ) for lc in Λ]
-        else
-            e_Λ = 0
-            Λ_eff = Λ
+    j2_q = Vector{T}(undef, Nq)
+    @inbounds for q_idx in 1:Nq
+        qA2q = st.q * A2_q[q_idx]
+        s = zero(T)
+        for c in 1:R_tot
+            s += (Λ[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)
         end
-        j2_q = Vector{T}(undef, Nq)
-        @inbounds for q_idx in 1:Nq
-            qA2q = st.q * A2_q[q_idx]
-            s = zero(T)
-            for c in 1:R_tot
-                s += (Λ_eff[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)
-            end
-            j2_q[q_idx] = s
-        end
-        J2 = _spline_quad_load_and_solve(basis, j2_q, st.q; exp_shift = e_Λ)
+        j2_q[q_idx] = st.q * s
     end
+    J2 = _spline_quad_load_and_solve(basis, j2_q)
 
     xb = basis.xbasis
     w = local_width(xb)
@@ -753,33 +559,12 @@ end
 # Exact spectral pairing (hx / N) ∑_m Re(conj(k_m ϕ̂_m) (k_m Â_{2,m})) = ⟨-∂_x² ϕ, A_2⟩,
 # which equals -∫ E1 B3 dx on non-Nyquist modes and includes the Fourier Nyquist mode.
 function _fourier_em_momentum_y(basis::CoadjointFourierBasis{T},
-        ϕ_hat::Vector{Complex{T}}, kA2_s::Vector{Complex{T}},
-        e_b3::Int) where {T <: AbstractFloat}
-    N = basis.N
-    ϕ_max = zero(T)
-    ka2_max = zero(T)
-    @inbounds for m in 1:N
-        ϕ_max = max(ϕ_max, _abs_inf(ϕ_hat[m]))
-        ka2_max = max(ka2_max, _abs_inf(kA2_s[m]))
-    end
-    if isfinite(ϕ_max) && isfinite(ka2_max)
-        iszero(ϕ_max) && return zero(T)
-        e_ϕ = exponent(ϕ_max)
-        s = zero(T)
-        @inbounds for m in 1:N
-            kϕ_m = basis.k[m] * _ldexp_val(ϕ_hat[m], -e_ϕ)
-            s += real(conj(kϕ_m) * kA2_s[m])
-        end
-        mh, eh = frexp(basis.hx)
-        mN, e_N = frexp(T(N))
-        ms, es = frexp(s)
-        return ldexp((mh / mN) * ms, eh - e_N + es + e_ϕ + e_b3)
-    end
+        ϕ_hat::Vector{Complex{T}}, kA2::Vector{Complex{T}}) where {T <: AbstractFloat}
     s = zero(T)
-    @inbounds for m in 1:N
-        s += real(conj(basis.k[m] * ϕ_hat[m]) * kA2_s[m])
+    @inbounds for m in 1:(basis.N)
+        s += real(conj(basis.k[m] * ϕ_hat[m]) * kA2[m])
     end
-    return (basis.hx / T(N)) * s
+    return (basis.hx / T(basis.N)) * s
 end
 
 @doc raw"""
@@ -791,12 +576,26 @@ fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `energy_E1`, `energy_E2`,
 `gauss_error`, and `max_orthonormality_error`, each of type `T`.
 
 Satisfies `energy == energy_kinetic_x + energy_kinetic_y + energy_E1 + energy_E2 + energy_B3`,
-exact discrete Poisson Gauss's law residual `gauss_error`, and overflow-safe
-``\sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``
-evaluation of `purity_casimir`.
+and returns the exact discrete Poisson Gauss's law residual `gauss_error` and
+`purity_casimir` ``= \sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``.
+
+On [`CoadjointFourierBasis`](@ref), each Fourier mode ``m`` of the transverse pair, the Nyquist
+mode included, contributes
+``\frac{h_x}{2N}\left(|\hat{E}_{2,m}|^2 + k_m^2 |\hat{A}_{2,m}|^2\right)`` to
+`energy_E2 + energy_B3`, with ``k_m`` from `basis.k`. This is the quadratic form that an exact
+rotation of each mode ``(\hat{A}_{2,m}, \hat{E}_{2,m})`` at frequency ``|k_m|`` conserves.
+`energy_E1`, `gauss_error`, and `momentum_y_physical` use the same `basis.k` and `basis.G_hat`, so
+they include the Nyquist mode too; it contributes nothing to `momentum_x`. The nodal `E1` and `B3`
+of [`coadjoint_maxwell_fields`](@ref) cannot represent the Nyquist mode, so `energy_B3` can exceed
+``\frac{h_x}{2}\sum_j B_{3,j}^2``.
+
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a state whose
+orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in
+`Float16`) can underflow or overflow.
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_invariants")
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -804,7 +603,7 @@ function coadjoint_maxwell_invariants(
     N, R_tot = size(U)
     invN = inv(T(N))
 
-    n, ϕ_hat, ϕ, _, kA2_s, e_b3, B3 = _coadjoint_maxwell_fourier_core(st)
+    n, ϕ_hat, ϕ, _, kA2, B3 = _coadjoint_maxwell_fourier_core(st)
 
     mass = basis.hx * sum(n)
     n_bar = mass / basis.L
@@ -818,13 +617,9 @@ function coadjoint_maxwell_invariants(
     end
 
     # Field energies
-    energy_E1 = T(0.5) * st.q * basis.hx * dot(n, ϕ) +
-                _scaled_abs2(T(0.5) * basis.L, st.E1_bar)
-    energy_E2 = _scaled_sum_abs2(T(0.5) * basis.hx, st.E2)
-    mh, eh = frexp(basis.hx)
-    mN, e_N = frexp(T(N))
-    energy_B3 = _scaled_sum_abs2(
-        (mh / mN) * T(0.5), kA2_s; exp_shift = eh - e_N + 2 * e_b3)
+    energy_E1 = T(0.5) * st.q * basis.hx * dot(n, ϕ) + T(0.5) * basis.L * st.E1_bar^2
+    energy_E2 = T(0.5) * basis.hx * sum(abs2, st.E2)
+    energy_B3 = T(0.5) * (basis.hx * invN) * sum(abs2, kA2)
 
     # Longitudinal kinetic energy and momentum with -q * A1_bar shift
     Uk = fft(U, 1)
@@ -834,10 +629,10 @@ function coadjoint_maxwell_invariants(
     @inbounds for c in 1:R_tot
         lc = Λ[c] * invN
         for m in 1:N
-            a2 = abs2(Uk[m, c])
+            w_mc = lc * abs2(Uk[m, c])
             vm = basis.v[m] - qA1
-            energy_kinetic_x += _scaled_abs2((T(0.5) * lc) * a2, vm)
-            P_kin_x += lc * vm * a2
+            energy_kinetic_x += (T(0.5) * w_mc) * (vm * vm)
+            P_kin_x += w_mc * vm
         end
     end
 
@@ -850,7 +645,7 @@ function coadjoint_maxwell_invariants(
             w_jc = Λ[c] * abs2(U[j, c])
             v2 = p2_col[c] - qA2j
             P_kin_y += w_jc * v2
-            energy_kinetic_y += _scaled_abs2(T(0.5) * w_jc, v2)
+            energy_kinetic_y += (T(0.5) * w_jc) * (v2 * v2)
         end
     end
 
@@ -858,7 +653,7 @@ function coadjoint_maxwell_invariants(
     purity_casimir, momentum_y_canonical, max_orthonormality_error = _slice_invariants(st, U)
 
     momentum_x = P_kin_x + basis.hx * dot(st.E2, B3)
-    momentum_y_physical = P_kin_y + _fourier_em_momentum_y(basis, ϕ_hat, kA2_s, e_b3)
+    momentum_y_physical = P_kin_y + _fourier_em_momentum_y(basis, ϕ_hat, kA2)
     energy = energy_kinetic_x + energy_kinetic_y + energy_E1 + energy_E2 + energy_B3
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3,
@@ -871,101 +666,32 @@ function _spline_kinetic_x(basis::CoadjointSplineBasis{T},
         Λ::Vector{T}, q::T, A1_bar::T) where {T <: AbstractFloat}
     _, R_tot = size(C)
     Nq = length(basis.xq)
-    e_hx = exponent(basis.hx)
     B1T = SparseMatrixCSC(transpose(basis_values(basis.quadrature, 1)))
-    B1T_s = SparseMatrixCSC(B1T.m, B1T.n, copy(B1T.colptr), copy(B1T.rowval),
-        ldexp.(nonzeros(B1T), e_hx))
-
-    wq_s = T[ldexp(basis.wq[q_idx], -e_hx) for q_idx in 1:Nq]
-    eh = exponent(basis.hbar)
-    hbar_s = ldexp(basis.hbar, -eh)
-    eq = exponent(q)
-    q_s = ldexp(q, -eq)
-    a1_finite = isfinite(A1_bar)
+    Ψp_q = B1T * C
     qA1 = q * A1_bar
 
+    # z = -iħ ∂_x ψ - q A1_bar ψ on the quadrature nodes
     energy_kinetic_x = zero(T)
     P_kin_x = zero(T)
     @inbounds for c in 1:R_tot
-        lc = Λ[c]
-        c_max = zero(T)
-        for i in axes(C, 1)
-            c_max = max(c_max, _abs_inf(C[i, c]))
+        s_e = zero(T)
+        s_p = zero(T)
+        for q_idx in 1:Nq
+            ψq = Ψ_q[q_idx, c]
+            pq = Ψp_q[q_idx, c]
+            zq = Complex{T}(basis.hbar * imag(pq), -basis.hbar * real(pq)) - qA1 * ψq
+            s_e += basis.wq[q_idx] * abs2(zq)
+            s_p += basis.wq[q_idx] * real(conj(ψq) * zq)
         end
-        if isfinite(c_max) && a1_finite && isfinite(lc)
-            iszero(c_max) && continue
-            ec = exponent(c_max)
-            c_col = Complex{T}[_ldexp_val(C[i, c], -ec) for i in axes(C, 1)]
-            ψ_col = basis.B0T * c_col
-            ψp_col = B1T_s * c_col
-            p_max = zero(T)
-            ψ_max = zero(T)
-            for q_idx in 1:Nq
-                p_max = max(p_max, _abs_inf(ψp_col[q_idx]))
-                ψ_max = max(ψ_max, _abs_inf(ψ_col[q_idx]))
-            end
-            has_t1 = !iszero(p_max)
-            has_t2 = !iszero(A1_bar)
-            if !has_t1 && !has_t2
-                continue
-            end
-            ep = has_t1 ? exponent(p_max) : 0
-            eψ_loc = exponent(ψ_max)
-            eψ = ec + eψ_loc
-            e1 = eh + ec - e_hx + ep
-            ea1 = has_t2 ? exponent(A1_bar) : 0
-            qa1_s = has_t2 ? q_s * ldexp(A1_bar, -ea1) : zero(T)
-            e2 = eq + ea1 + eψ
-            e_z = if has_t1 && has_t2
-                max(e1, e2)
-            elseif has_t1
-                e1
-            else
-                e2
-            end
-            shift1 = e1 - e_z
-            shift2 = e2 - e_z
-            s_e = zero(T)
-            s_p = zero(T)
-            for q_idx in 1:Nq
-                ψ_s = _ldexp_val(ψ_col[q_idx], -eψ_loc)
-                zq_s = zero(Complex{T})
-                if has_t1
-                    p_s = _ldexp_val(ψp_col[q_idx], -ep)
-                    zq_s += _ldexp_val(
-                        Complex{T}(hbar_s * imag(p_s), -hbar_s * real(p_s)), shift1)
-                end
-                if has_t2
-                    zq_s -= _ldexp_val(qa1_s * ψ_s, shift2)
-                end
-                s_e += wq_s[q_idx] * abs2(zq_s)
-                s_p += wq_s[q_idx] * real(conj(ψ_s) * zq_s)
-            end
-            ml, el = frexp(lc)
-            me, ee = frexp(s_e)
-            energy_kinetic_x += ldexp((T(0.5) * ml) * me, el + ee + e_hx + 2 * e_z)
-            mp, ep_sum = frexp(s_p)
-            P_kin_x += ldexp(ml * mp, el + ep_sum + e_hx + eψ + e_z)
-        else
-            ψp_col = B1T * C[:, c]
-            s_e = zero(T)
-            s_p = zero(T)
-            for q_idx in 1:Nq
-                ψq = Ψ_q[q_idx, c]
-                pq = ψp_col[q_idx]
-                zq = Complex{T}(basis.hbar * imag(pq), -basis.hbar * real(pq)) - qA1 * ψq
-                s_e += basis.wq[q_idx] * abs2(zq)
-                s_p += basis.wq[q_idx] * real(conj(ψq) * zq)
-            end
-            energy_kinetic_x += (T(0.5) * lc) * s_e
-            P_kin_x += lc * s_p
-        end
+        energy_kinetic_x += (T(0.5) * Λ[c]) * s_e
+        P_kin_x += Λ[c] * s_p
     end
     return energy_kinetic_x, P_kin_x
 end
 
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_invariants")
     basis = st.basis
     C = st.U
     Λ = st.Λ
@@ -973,22 +699,12 @@ function coadjoint_maxwell_invariants(
     _, R_tot = size(C)
     Nq = length(basis.xq)
 
-    Ψ_q, A2_q, is_scaled, _, _, mass, rhs_s, e_rhs,
-    ϕ_s, ϕ_hat = _coadjoint_maxwell_spline_core(st)
-
-    if is_scaled
-        e_hx = exponent(basis.hx)
-        K_s = SparseMatrixCSC(basis.K.m, basis.K.n, copy(basis.K.colptr),
-            copy(basis.K.rowval), ldexp.(nonzeros(basis.K), e_hx))
-        gauss_error = ldexp(norm(K_s * ϕ_s - rhs_s, Inf), e_rhs)
-        e1_pot = ldexp(T(0.5) * dot(ϕ_s, rhs_s), 2 * e_rhs + e_hx)
-    else
-        gauss_error = norm(basis.K * ϕ_hat - rhs_s, Inf)
-        e1_pot = T(0.5) * dot(ϕ_hat, rhs_s)
-    end
+    Ψ_q, A2_q, b_load, rhs_pois, ϕ_hat = _coadjoint_maxwell_spline_core(st)
+    mass = sum(b_load)
+    gauss_error = norm(basis.K * ϕ_hat - rhs_pois, Inf)
 
     # Field energies
-    energy_E1 = e1_pot + _scaled_abs2(T(0.5) * basis.L, st.E1_bar)
+    energy_E1 = T(0.5) * dot(ϕ_hat, rhs_pois) + T(0.5) * basis.L * st.E1_bar^2
     energy_E2 = T(0.5) * dot(st.E2, basis.M * st.E2)
     KA2 = basis.K * st.A2
     energy_B3 = T(0.5) * dot(st.A2, KA2)
@@ -1007,7 +723,7 @@ function coadjoint_maxwell_invariants(
             w_qc = wq_q * Λ[c] * abs2(Ψ_q[q_idx, c])
             v2 = p2_col[c] - qA2q
             P_kin_y += w_qc * v2
-            energy_kinetic_y += _scaled_abs2(T(0.5) * w_qc, v2)
+            energy_kinetic_y += (T(0.5) * w_qc) * (v2 * v2)
         end
     end
 
