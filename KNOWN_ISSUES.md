@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:742`
-- **evidence:** `_maxwell_spline_density_potential!` (`:603`), `_maxwell_spline_step_V!` (`:742`)
-  and `_maxwell_spline_step_T1!` (`:864`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+- **location:** `src/coadjoint/maxwell_integrator.jl:744`
+- **evidence:** `_maxwell_spline_density_potential!` (`:604`), `_maxwell_spline_step_V!` (`:744`)
+  and `_maxwell_spline_step_T1!` (`:866`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
   phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
   division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
   products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
@@ -1407,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:572`
-- **evidence:** the Strang substeps (`:572` Fourier, `:889` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:573`
+- **evidence:** the Strang substeps (`:573` Fourier, `:891` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on

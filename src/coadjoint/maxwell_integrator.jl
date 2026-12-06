@@ -365,6 +365,7 @@ function _maxwell_plasma_freq(st::CoadjointMaxwellState{T}) where {T <: Abstract
     @inbounds for lc in st.Λ
         mass_Λ += lc
     end
+    iszero(mass_Λ) && return zero(T), zero(T)
     ωp2 = ((st.q * st.q) * mass_Λ) / st.basis.L
     isfinite(ωp2) || _throw_maxwell_overflow("plasma frequency squared", T)
     return ωp2, sqrt(ωp2)
@@ -728,6 +729,7 @@ function _maxwell_spline_step_V!(
     mass = sum(data.b_load)
     c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
     phi_floor = ((abs(q) * abs(mass)) * basis.L) * c_floor
+    isfinite(phi_floor) || _throw_maxwell_overflow("spline Picard floor", T)
 
     converged = false
     last_res = T(Inf)
