@@ -1031,22 +1031,28 @@ end
         st_kin, CoadjointMaxwellSplitting(4; diamagnetic = false), ws_kin, τ_kin_ovf)
     @test _matches_snapshot(st_kin, snap_kin)
 
-    # 7. Branch-free _fourier_scaled_phase avoids premature overflow when T_kin / hbar overflows
-    #    while (τ * T_kin) / hbar is finite
-    let N_k = 32
-        L_k, hbar_k, τ_k = T === Float32 ? (1.0f-20, 1.0f-5, 1.0f-10) :
-                           (1.0e-175, 1.0e-40, 1.0e-100)
-        fb_k = CoadjointFourierBasis((zero(T), L_k), N_k; hbar = hbar_k)
-        @test !isfinite(maximum(fb_k.T_kin) / hbar_k)
-        U0_k = zeros(Complex{T}, N_k, 1)
-        U0_k[1, 1] = one(Complex{T})
-        st_k = CoadjointMaxwellState(fb_k, U0_k, T[zero(T)], T[zero(T)], T[one(T)], [1:1],
-            zeros(T, N_k), zeros(T, N_k); q = -one(T))
-        coadjoint_maxwell_step!(st_k, CoadjointMaxwellSplitting(2), τ_k)
-        @test eltype(st_k) === T
-        @test all(isfinite, st_k.U)
-        @test coadjoint_maxwell_invariants(st_k).max_orthonormality_error <=
-              (T === Float64 ? 1e-12 : 1.0f-4)
+    # 7. Spline Picard floor |q| * mass * L * c_floor beyond floatmax(T), after Φ_EM mutates
+    #    A1_bar -> overflow error, not a Picard failure, and all 5 fields restored
+    let (L_fl, Λ_fl) = T === Float64 ? (2.0^30, 1.0e301) : (1.0f6, 1.0f34),
+        sb_fl = CoadjointSplineBasis((zero(T), L_fl), 8, 3; hbar = one(T)),
+        c_fl = fill(Complex{T}(inv(sqrt(sum(sb_fl.M)))), 8, 1),
+        st_fl = CoadjointMaxwellState(sb_fl, c_fl, T[Λ_fl], T[zero(T)], T[one(T)], [1:1],
+            zeros(T, 8), zeros(T, 8); q = -one(T), A1_bar = T(0.1), E1_bar = T(-0.05)),
+        snap_fl = _snapshot(st_fl)
+
+        @test_throws r"^coadjoint_maxwell_step!: spline Picard floor overflowed" coadjoint_maxwell_step!(
+            st_fl, CoadjointMaxwellSplitting(2; diamagnetic = false), T(0.1))
+        @test _matches_snapshot(st_fl, snap_fl)
+    end
+
+    # 8. Zero-weight state with q² beyond floatmax(T): ωp = 0, and the diamagnetic step completes
+    let q_z = T === Float64 ? -1.0e160 : -1.0f20, U_z = zeros(Complex{T}, N, 1)
+        U_z[1, 1] = one(Complex{T})
+        st_z = CoadjointMaxwellState(fb, U_z, T[zero(T)], T[zero(T)], T[one(T)], [1:1],
+            zeros(T, N), zeros(T, N); q = q_z)
+        coadjoint_maxwell_step!(st_z, CoadjointMaxwellSplitting(2; diamagnetic = true), T(0.1))
+        @test all(isfinite, st_z.U)
+        @test st_z.U != U_z
     end
 end
 

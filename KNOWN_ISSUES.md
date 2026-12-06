@@ -1367,13 +1367,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 (see K186)
 
-### K188 · Unscaled spline solver intermediates in `coadjoint_maxwell_step!` overflow `Float32` on extreme-scale fields, orbitals, or domains.
+### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:760`
-- **evidence:** `_maxwell_spline_density_potential!` (`:617`), `_maxwell_spline_step_V!` (`:760`),
-  and `_maxwell_spline_step_T1!` (`:882`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
-  `frexp`/`ldexp` rescaling, throwing `ErrorException` and rolling back all five mutable state
-  fields on overflow. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
+- **location:** `src/coadjoint/maxwell_integrator.jl:744`
+- **evidence:** `_maxwell_spline_density_potential!` (`:604`), `_maxwell_spline_step_V!` (`:744`)
+  and `_maxwell_spline_step_T1!` (`:866`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+  phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
+  division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
+  products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
+  all five mutable state fields. In `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with a single orbital
+  `U[1, 1] = 1`, `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0` and
+  `τ = 20.0f0`, `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
+  `coadjoint_maxwell_step!: Fourier potential kick phase overflowed in Float32`, although the phase
+  `τ * V / hbar` is finite. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
   `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
   `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
   `coadjoint_maxwell_step!` throws `ErrorException: coadjoint_maxwell_step!: spline potential
@@ -1382,11 +1389,11 @@ has left the file, or that lived only on a merged branch, stays taken.
   and `Λ = Float32[1.0f-38]`, it throws `ErrorException: coadjoint_maxwell_step!: spline initial
   potential overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)`
   with `A1_bar = 1.0f20` and `τ = 1.0f-25`, it throws `ErrorException: coadjoint_maxwell_step!:
-  spline kinetic phase overflowed in Float32`. Scaling in `Float32` is bounded to the explicitly
-  scaled paths (`_fourier_scaled_phase`, `phi_floor`, and `_maxwell_plasma_freq`).
+  spline kinetic phase overflowed in Float32`.
 - **kind:** defect
-- **found:** 2026-12-06; a limit of the decided form (extreme-scale boundary of
-  `coadjoint_maxwell_step!`)
+- **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and extended to `coadjoint_maxwell_step!`
+  (see K186)
 
 ### K189 · `_validate_splitting` accepts `Bool` values for `tol` and `max_iterations` in `CoadjointSplitting`.
 
@@ -1400,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:586`
-- **evidence:** the Strang substeps (`:586` Fourier, `:907` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:573`
+- **evidence:** the Strang substeps (`:573` Fourier, `:891` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
