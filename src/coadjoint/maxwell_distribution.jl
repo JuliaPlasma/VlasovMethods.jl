@@ -114,7 +114,9 @@ Fields:
 
 The `const` vector fields `p2_nodes`, `p2_weights`, `p2_col`, and `slice_ranges` are read-only
 structural metadata (with `p2_col` cached from `p2_nodes` and `slice_ranges`) and must not be
-mutated in place after construction.
+mutated in place after construction. `U`, `Λ`, `A2`, and `E2` may be updated in place or rebound
+to arrays of the same shape; [`coadjoint_maxwell_fields`](@ref) and
+[`coadjoint_maxwell_invariants`](@ref) throw `DimensionMismatch` for any other shape.
 
     CoadjointMaxwellState(basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T))
@@ -122,7 +124,10 @@ mutated in place after construction.
 Direct constructor converting all mutable inputs to fresh arrays in `T` / `Complex{T}` and
 deriving `p2_col` from `(p2_nodes, slice_ranges)`. Throws `DimensionMismatch` on shape
 mismatches and `ArgumentError` on non-1-based arrays, invalid `slice_ranges`, zero or
-non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry.
+non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry. It does not
+check or enforce the orthonormality of the slice blocks: supply ``U_\ell^\dagger U_\ell = I`` on a
+Fourier basis or ``U_\ell^\dagger M U_\ell = I`` on a spline basis when `Λ` is to hold the
+spectrum of each slice.
 
     CoadjointMaxwellState(basis, f0, p2_domain, Np2, A2_init, E2_init;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T),
@@ -170,6 +175,20 @@ end
 Base.eltype(::CoadjointMaxwellState{T}) where {T} = T
 Base.size(st::CoadjointMaxwellState) = size(st.U)
 Base.size(st::CoadjointMaxwellState, dim::Integer) = size(st.U, dim)
+
+function _check_maxwell_shape(st::CoadjointMaxwellState, context::AbstractString)
+    N = length(st.basis)
+    R_tot = length(st.p2_col)
+    size(st.U) == (N, R_tot) || throw(DimensionMismatch(
+        "$context: st.U has size $(size(st.U)), expected ($N, $R_tot)"))
+    length(st.Λ) == R_tot || throw(DimensionMismatch(
+        "$context: st.Λ has length $(length(st.Λ)), expected $R_tot"))
+    length(st.A2) == N || throw(DimensionMismatch(
+        "$context: st.A2 has length $(length(st.A2)), expected $N"))
+    length(st.E2) == N || throw(DimensionMismatch(
+        "$context: st.E2 has length $(length(st.E2)), expected $N"))
+    return nothing
+end
 
 _ldexp_val(x::T, e::Int) where {T <: AbstractFloat} = ldexp(x, e)
 function _ldexp_val(z::Complex{T}, e::Int) where {T <: AbstractFloat}
@@ -653,13 +672,17 @@ Evaluate the electromagnetic fields and moments of `st` in precision `T`, return
 On [`CoadjointFourierBasis`](@ref), returns nodal density `n`, zero-mean periodic Poisson
 potential `ϕ` solving ``-\partial_x^2 \phi = q(n - \bar{n})``, longitudinal electric field
 ``E_1 = -\partial_x \phi + \bar{E}_1``, copied transverse field `E2`, magnetic field
-``B_3 = \partial_x A_2``, and nodal transverse current density `J2`. On
+``B_3 = \partial_x A_2``, and nodal transverse current density `J2`. The Fourier Nyquist mode of
+``\phi`` and ``A_2`` contributes nothing to the nodal `E1` and `B3`, while `energy_E1`,
+`energy_B3`, `gauss_error`, and `momentum_y_physical` of [`coadjoint_maxwell_invariants`](@ref)
+include it. On
 [`CoadjointSplineBasis`](@ref), returns ``L^2``-projected B-spline coefficients for `n` and `J2`,
 Galerkin Poisson potential coefficients `ϕ`, copied `E2`, and nodal `E1` and `B3` evaluated at
 the uniform nodes ``x_j = a + (j - 1) h_x`` via `evaluate_all!`.
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_fields")
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -687,6 +710,7 @@ end
 
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_fields")
     basis = st.basis
     Λ = st.Λ
     p2_col = st.p2_col
@@ -797,6 +821,7 @@ evaluation of `purity_casimir`.
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_invariants")
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -966,6 +991,7 @@ end
 
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}}) where {T}
+    _check_maxwell_shape(st, "coadjoint_maxwell_invariants")
     basis = st.basis
     C = st.U
     Λ = st.Λ

@@ -28,13 +28,16 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
   moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
   periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
-  and computing `B3 = ∂_x A2` and transverse current `J2`.
+  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `U`, `Λ`, `A2` or `E2`
+  has been rebound to an array of another shape throws a `DimensionMismatch`; the Fourier Nyquist
+  mode contributes nothing to the nodal `E1` and `B3`.
 - **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
   energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
   momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
   of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
   residual, exact canonical-`p₂` momentum relation, and overflow-safe slicewise purity Casimir
-  normalisation by `1 / (4π ħ p2_weights[l])`.
+  normalisation by `1 / (4π ħ p2_weights[l])`. The invariants include the Fourier Nyquist mode
+  and, like the fields, throw a `DimensionMismatch` for a state rebound to another shape.
 - **`CoadjointSplitting`** configures CFL-free exact-Lie–Poisson split-step time integration of
   a `CoadjointOrbitDistribution` at 2nd order (symmetric Strang splitting) or 4th order (symmetric
   Yoshida triple-jump composition) on both `CoadjointFourierBasis` (exact unitary potential kicks

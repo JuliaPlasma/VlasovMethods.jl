@@ -274,6 +274,30 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState(
             b, U_ok, Λ_ok, p2_nodes_ok, p2_weights_ok, sr_ok, A2_ok,
             _ZeroBasedMaxwellVector(E2_ok))
+
+        # Rebinding a mutable field: the same shape is accepted, any other shape throws
+        rebuild() = CoadjointMaxwellState(b, st_def.U, st_def.Λ, st_def.p2_nodes,
+            st_def.p2_weights, st_def.slice_ranges, st_def.A2, st_def.E2)
+        inv_ref = coadjoint_maxwell_invariants(st_def)
+        st_same = rebuild()
+        st_same.U = copy(st_def.U)
+        st_same.Λ = copy(st_def.Λ)
+        st_same.A2 = copy(st_def.A2)
+        st_same.E2 = copy(st_def.E2)
+        @test coadjoint_maxwell_invariants(st_same) == inv_ref
+        @test coadjoint_maxwell_fields(st_same) == coadjoint_maxwell_fields(st_def)
+        bad_rebinds = (
+            (st -> (st.U = zeros(Complex{T}, N, R_tot + 1)), "st\\.U has size"),
+            (st -> (st.U = zeros(Complex{T}, N + 1, R_tot)), "st\\.U has size"),
+            (st -> (st.Λ = ones(T, R_tot - 1)), "st\\.Λ has length"),
+            (st -> (st.A2 = zeros(T, N - 1)), "st\\.A2 has length"),
+            (st -> (st.E2 = zeros(T, N + 1)), "st\\.E2 has length"))
+        for (rebind!, phrase) in bad_rebinds
+            st_bad = rebuild()
+            rebind!(st_bad)
+            @test_throws Regex("^DimensionMismatch: coadjoint_maxwell_fields: $phrase") coadjoint_maxwell_fields(st_bad)
+            @test_throws Regex("^DimensionMismatch: coadjoint_maxwell_invariants: $phrase") coadjoint_maxwell_invariants(st_bad)
+        end
     end
 end
 
