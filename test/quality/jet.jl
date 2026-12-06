@@ -271,6 +271,33 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(cds), typeof(cm), typeof(cwss), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/maxwell_integrator.jl: the 1D2V coadjoint-orbit Vlasov–Maxwell
+        # split-step hot path on both Fourier and periodic B-spline workspaces, in both
+        # `Float64` and `Float32`, for both `diamagnetic = true` and `diamagnetic = false`.
+        function cmf0(x, v1, v2)
+            (one(T) + T(0.2) * cos(T(2π) * T(x) / cL)) *
+            exp(-T(0.5) * (T(v1)^2 + T(v2)^2)) / (T(2) * T(π))
+        end
+        cmA2(x) = T(0.1) * sin(T(2π) * T(x) / cL)
+        cmE2(x) = T(0.05) * cos(T(2π) * T(x) / cL)
+        cmstf = CoadjointMaxwellState(
+            cfb, cmf0, (T(-3.0), T(3.0)), 3, cmA2, cmE2; rmax = cr)
+        cmsts = CoadjointMaxwellState(
+            csb, cmf0, (T(-3.0), T(3.0)), 3, cmA2, cmE2; rmax = cr)
+        cmwsf = CoadjointMaxwellWorkspace(cmstf)
+        cmwss = CoadjointMaxwellWorkspace(cmsts)
+        for dia in (true, false),
+            cmm in (CoadjointMaxwellSplitting(2; diamagnetic = dia),
+                CoadjointMaxwellSplitting(4; diamagnetic = dia, tol = T(1e-6)))
+
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                (typeof(cmstf), typeof(cmm), typeof(cmwsf), T);
+                target_modules = (VlasovMethods,))))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                (typeof(cmsts), typeof(cmm), typeof(cmwss), T);
+                target_modules = (VlasovMethods,))))
+        end
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

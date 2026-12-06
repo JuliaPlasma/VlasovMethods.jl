@@ -1366,3 +1366,52 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 (see K186)
+
+### K188 · Unscaled spline solver intermediates in `coadjoint_maxwell_step!` overflow `Float32` on extreme-scale fields, orbitals, or domains.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:760`
+- **evidence:** `_maxwell_spline_density_potential!` (`:617`), `_maxwell_spline_step_V!` (`:760`),
+  and `_maxwell_spline_step_T1!` (`:882`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
+  `frexp`/`ldexp` rescaling, throwing `ErrorException` and rolling back all five mutable state
+  fields on overflow. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
+  `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
+  `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
+  `coadjoint_maxwell_step!` throws `ErrorException: coadjoint_maxwell_step!: spline potential
+  overflowed in Float32` (and leaves all five state fields bit-exact unchanged); on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with `U = fill(ComplexF32(2.0f19), 8, 1)`
+  and `Λ = Float32[1.0f-38]`, it throws `ErrorException: coadjoint_maxwell_step!: spline initial
+  potential overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)`
+  with `A1_bar = 1.0f20` and `τ = 1.0f-25`, it throws `ErrorException: coadjoint_maxwell_step!:
+  spline kinetic phase overflowed in Float32`. Scaling in `Float32` is bounded to the explicitly
+  scaled paths (`_fourier_scaled_phase`, `phi_floor`, and `_maxwell_plasma_freq`).
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form (extreme-scale boundary of
+  `coadjoint_maxwell_step!`)
+
+### K189 · `_validate_splitting` accepts `Bool` values for `tol` and `max_iterations` in `CoadjointSplitting`.
+
+- **location:** `src/coadjoint/integrator.jl:5`
+- **evidence:** Because `Bool <: Integer <: Real`, `_validate_splitting` (`src/coadjoint/integrator.jl:5-10`)
+  accepts `CoadjointSplitting(2; tol = true)` (constructing `CoadjointSplitting{Bool}(2, true, 20)`)
+  and `CoadjointSplitting(2; max_iterations = true)` (constructing `CoadjointSplitting{Nothing}(2, nothing, 1)`)
+  instead of throwing `ArgumentError`.
+- **kind:** defect
+- **found:** 2026-12-06
+
+### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:586`
+- **evidence:** the Strang substeps (`:586` Fourier, `:907` spline) integrate only the uniform
+  `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
+  split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
+  `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
+  both bases and both orders, and grows at `ωp·dt = 0.9` (Fourier, order 2: content `2e-10` to
+  `2.6e-4`; spline, order 2: to `1.7`). The growth comes in bands: on the Fourier basis, order 2
+  is bounded again at `1.0`–`1.1` and grows from `1.15` on. On `CoadjointSplineBasis` a uniform
+  state grows from its rounding-level content `1.1e-14` (to `1.5` at `0.9`). The limit depends on
+  the grid: on the Fourier basis it also grows at `0.9` with `N = 32`, and stays bounded up to
+  `1.5` with `N = 8`. The full tables are in issue #196.
+- **kind:** defect
+- **found:** PR #195; a limit of the form that the user decided on PR #195: the claim of
+  `diamagnetic = true` is narrowed to the uniform (`k = 0`) plasma oscillation on
+  `CoadjointFourierBasis`, and an exact or implicit non-uniform coupling is follow-up work

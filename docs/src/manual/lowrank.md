@@ -484,3 +484,50 @@ st = CoadjointMaxwellState(basis, f0, (-6.0, 6.0), 24, x -> 0.1 * sin(0.5 * x), 
 fields = coadjoint_maxwell_fields(st)
 invs = coadjoint_maxwell_invariants(st)
 ```
+
+### 1D2V coadjoint-orbit Vlasov–Maxwell split-step time integration
+
+[`CoadjointMaxwellSplitting`](@ref)`(; order = 2, diamagnetic = true, tol = nothing, max_iterations = 20)`
+advances a [`CoadjointMaxwellState`](@ref) via the three-piece exact Lie–Poisson Hamiltonian
+splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mathrm{dia}} +
+\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}``:
+
+  - With `diamagnetic = true` (default), the Casimir diamagnetic terms
+    ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2``
+    (``\omega_p^2 = q^2 \sum \Lambda / L``, recomputed dynamically from `st.Λ` on each step) are
+    grouped into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
+    trigonometric rotation. This removes the light-speed CFL limit and, on
+    [`CoadjointFourierBasis`](@ref), the plasma-frequency step limit of the spatially uniform
+    (``k = 0``) plasma oscillation.
+  - Non-uniform modes keep a step limit: their plasma response stays split between ``\Phi_V``
+    and ``\Phi_{T_1}``. The limit depends on the grid and comes in bands. With ``L = 4\pi``,
+    ``\omega_p = 2`` and ``N = 16`` (the fixture of the tests), a perturbation of amplitude
+    ``10^{-10}`` in ``A_2`` or in the density stays bounded over 500 steps for
+    ``\omega_p \Delta t \le 0.8`` on both bases and both orders, and grows at
+    ``\omega_p \Delta t = 0.9``. On the Fourier basis with ``N = 32`` it also grows at ``0.9``,
+    and with ``N = 8`` it stays bounded up to ``1.5``. On [`CoadjointSplineBasis`](@ref), a uniform state keeps the
+    limit too, because its rounding-level non-uniform content grows. Removing this limit is
+    [issue #196](https://github.com/JuliaPlasma/VlasovMethods.jl/issues/196).
+  - `order = 2` applies the symmetric Strang composition
+    ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``;
+    `order = 4` applies the symmetric Yoshida triple jump
+    ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``.
+  - On [`CoadjointFourierBasis`](@ref), all three substeps are explicit, exact, and zero-allocation
+    when reusing a preallocated [`CoadjointMaxwellWorkspace`](@ref)`(st)`. On
+    [`CoadjointSplineBasis`](@ref), ``\Phi_V`` uses an exact-``M``-unitary midpoint Padé-[2/2]
+    Picard iteration paired with the midpoint trapezoidal transverse current, and ``\Phi_{T_1}``
+    applies the exact circulant FFT kinetic exponential.
+
+Advance in place with [`coadjoint_maxwell_step!`](@ref)`(st, method, ws, τ)` or write full HDF5
+trajectories (`t`, `Lambda`, `p2_nodes`, `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`,
+`A2`, `E2`, and attributes `hbar`, `q`, `status`) with
+[`CoadjointMaxwellIntegrator`](@ref)`(st, method, tspan, tstep)` and [`run!`](@ref):
+
+```julia
+method = CoadjointMaxwellSplitting(4)
+ws = CoadjointMaxwellWorkspace(st)
+coadjoint_maxwell_step!(st, method, ws, 0.1)
+
+int = CoadjointMaxwellIntegrator(st, method, (0.0, 1.0), 0.1)
+run!(int, "coadjoint_maxwell_run.h5")
+```
