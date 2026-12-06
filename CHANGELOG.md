@@ -19,12 +19,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
-- **`CoadjointMaxwellSplitting`** configures CFL-free, uniform-plasma-frequency-free exact
-  Lie–Poisson three-piece split-step time integration (`order ∈ (2, 4)`, `diamagnetic = true`,
-  `tol = nothing`, `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both
-  `CoadjointFourierBasis` and `CoadjointSplineBasis`, moving the Casimir diamagnetic terms
-  `(L / 2) ω_p² A1_bar²` and `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic
-  substep when `diamagnetic = true`.
+- **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
+  time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
+  `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
+  `CoadjointSplineBasis`, moving the Casimir diamagnetic terms `(L / 2) ω_p² A1_bar²` and
+  `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
+  `diamagnetic = true`. This lifts the plasma-frequency step limit of the spatially uniform
+  (k = 0) oscillation on `CoadjointFourierBasis` only; non-uniform modes keep a grid-dependent
+  step limit, and a uniform state on `CoadjointSplineBasis` keeps it too (K190, #196).
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic

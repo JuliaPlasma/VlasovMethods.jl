@@ -35,9 +35,13 @@ Coulomb gauge, splitting the 1D2V Vlasov–Maxwell Hamiltonian into three pieces
 When `diamagnetic = true` (default), the exact Casimir diamagnetic terms
 ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2`` with
 ``\omega_p^2 = q^2 \sum \Lambda / L`` are moved into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}``
-and integrated exactly by trigonometric rotation, eliminating both the light-speed CFL limit and
-the uniform plasma-frequency stability limit. Setting `diamagnetic = false` keeps the vacuum
-electromagnetic rotation in ``\mathcal{H}_{\mathrm{EM}}``.
+and integrated exactly by trigonometric rotation. This removes the light-speed CFL limit and, on
+[`CoadjointFourierBasis`](@ref), the plasma-frequency step limit of the spatially uniform
+(``k = 0``) plasma oscillation. It does not remove the step limit of non-uniform modes: their
+plasma response stays split between ``\Phi_V`` and ``\Phi_{T_1}``, and their limit depends on the
+grid and can lie below ``\omega_p \Delta t = 1``. On [`CoadjointSplineBasis`](@ref), a uniform
+state keeps that limit too, because its rounding-level non-uniform content grows. Setting
+`diamagnetic = false` keeps the vacuum electromagnetic rotation in ``\mathcal{H}_{\mathrm{EM}}``.
 
 Supports `order = 2` (symmetric Strang splitting
 ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``)
@@ -230,18 +234,7 @@ end
 
 function _check_maxwell_state_shapes(
         st::CoadjointMaxwellState, context::AbstractString)
-    N = length(st.basis)
-    size(st.U, 1) == N || throw(DimensionMismatch(
-        "$context: st.U has $(size(st.U, 1)) rows, expected $N"))
-    R_tot = size(st.U, 2)
-    length(st.Λ) == R_tot || throw(DimensionMismatch(
-        "$context: st.Λ has length $(length(st.Λ)), expected $R_tot"))
-    length(st.A2) == N || throw(DimensionMismatch(
-        "$context: st.A2 has length $(length(st.A2)), expected $N"))
-    length(st.E2) == N || throw(DimensionMismatch(
-        "$context: st.E2 has length $(length(st.E2)), expected $N"))
-    length(st.p2_col) == R_tot || throw(DimensionMismatch(
-        "$context: st.p2_col has length $(length(st.p2_col)), expected $R_tot"))
+    _check_maxwell_shape(st, context)
     Np2 = length(st.p2_nodes)
     length(st.p2_weights) == Np2 || throw(DimensionMismatch(
         "$context: st.p2_weights has length $(length(st.p2_weights)), expected $Np2"))

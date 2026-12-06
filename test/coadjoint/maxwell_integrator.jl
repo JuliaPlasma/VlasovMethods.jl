@@ -793,7 +793,7 @@ end
     @test abs(inv_end.energy - inv0.energy) / inv0.energy < 1e-4
 end
 
-@testset "CFL-free (c*dt/hx = 10) and diamagnetic plasma-frequency-free (ωp*dt > 3) stability, $T" for T in (
+@testset "CFL-free (c*dt/hx = 10), diamagnetic uniform-mode (ωp*dt > 3) and non-uniform step-limit stability, $T" for T in (
     Float64, Float32)
     tol_inv = T === Float64 ? 1e-12 : 1.0f-4
 
@@ -824,7 +824,8 @@ end
         @test inv1.max_orthonormality_error <= tol_inv
     end
 
-    # 2. Diamagnetic ωp * dt > 3 stability (and non-diamagnetic instability control)
+    # 2. Diamagnetic ωp * dt > 3 stability of the exactly uniform (k = 0) plasma oscillation on
+    # the Fourier basis (and non-diamagnetic instability control)
     L_p = T(4π)
     N_p = 16
     hbar_p = coadjoint_hbar(L_p, T(0.8), 4)
@@ -862,6 +863,59 @@ end
     end
     @test abs(st_nodia.E1_bar) > T(100) * abs(st_dia0.E1_bar)
     @test norm(st_nodia.E2) > T(100) * norm(st_dia0.E2)
+
+    # 3. Non-uniform modes keep a step limit with diamagnetic = true (issue #196). The fixture of
+    # section 2, seeded by ε cos(2πx/L) in A2 and in the orbital. ε = 1e-4 keeps the seed in the
+    # linear regime and far above Float32 rounding. Below the limit (ωp * dt = 0.5) the
+    # non-uniform content stays within 2 times its start for 100 steps on both bases; the measured
+    # maximum is 1.1 in Float64 and Float32. Above the limit (ωp * dt = 1.25 on the Fourier basis)
+    # it passes 100 times its start, at step 179 in Float64 and 67 in Float32; this control fails
+    # once issue #196 is fixed and then goes.
+    ε_s = T(1e-4)
+    pert_s = T[cos(2 * T(π) * (j - 1) / N_p) for j in 1:N_p]
+    spread_s(v) = maximum(v) - minimum(v)
+    content_s(st) = max(spread_s(st.A2), spread_s(st.E2),
+        spread_s(coadjoint_maxwell_fields(st).n))
+    function seeded_s(basis)
+        u = Complex{T}.(one(T) .+ ε_s .* pert_s)
+        u ./= basis isa CoadjointFourierBasis ? sqrt(real(dot(u, u))) :
+              sqrt(real(dot(u, basis.M * u)))
+        return CoadjointMaxwellState(basis, reshape(u, N_p, 1), T[L_p], T[zero(T)],
+            T[one(T)], [1:1], fill(T(0.05), N_p) .+ ε_s .* pert_s, fill(T(0.03), N_p);
+            q = T(-2.0), A1_bar = T(0.05), E1_bar = T(0.03))
+    end
+    m_s = CoadjointMaxwellSplitting(2; diamagnetic = true)
+    for basis in (fb_p, CoadjointSplineBasis((zero(T), L_p), N_p, 3; hbar = hbar_p))
+        st_s0 = seeded_s(basis)
+        st_s = _copy_maxwell_state(st_s0)
+        ws_s = CoadjointMaxwellWorkspace(st_s)
+        inv0_s = coadjoint_maxwell_invariants(st_s)
+        c0_s = content_s(st_s)
+        @test c0_s > T(100) * eps(T)
+        c_max = c0_s
+        for _ in 1:100
+            coadjoint_maxwell_step!(st_s, m_s, ws_s, T(0.5) / ωp)
+            c_max = max(c_max, content_s(st_s))
+        end
+        @test st_s.U != st_s0.U && st_s.A2 != st_s0.A2
+        @test c_max <= 2 * c0_s
+        inv1_s = coadjoint_maxwell_invariants(st_s)
+        @test abs(inv1_s.mass - inv0_s.mass) / inv0_s.mass <= tol_inv
+        @test inv1_s.gauss_error <= tol_inv * max(one(T), inv0_s.mass)
+    end
+
+    st_c = seeded_s(fb_p)
+    ws_c = CoadjointMaxwellWorkspace(st_c)
+    c0_c = content_s(st_c)
+    grown = false
+    for _ in 1:300
+        coadjoint_maxwell_step!(st_c, m_s, ws_c, T(1.25) / ωp)
+        if content_s(st_c) > 100 * c0_c
+            grown = true
+            break
+        end
+    end
+    @test grown
 end
 
 @testset "Full-state rollback on overflow and spline Picard failure, $T" for T in (

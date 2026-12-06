@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · Unscaled spline solver intermediates in `coadjoint_maxwell_step!` overflow `Float32` on extreme-scale fields, orbitals, or domains.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:767`
-- **evidence:** `_maxwell_spline_density_potential!` (`:624`), `_maxwell_spline_step_V!` (`:767`),
-  and `_maxwell_spline_step_T1!` (`:889`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
+- **location:** `src/coadjoint/maxwell_integrator.jl:760`
+- **evidence:** `_maxwell_spline_density_potential!` (`:617`), `_maxwell_spline_step_V!` (`:760`),
+  and `_maxwell_spline_step_T1!` (`:882`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
   `frexp`/`ldexp` rescaling, throwing `ErrorException` and rolling back all five mutable state
   fields on overflow. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
   `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
@@ -1397,3 +1397,21 @@ has left the file, or that lived only on a merged branch, stays taken.
   instead of throwing `ArgumentError`.
 - **kind:** defect
 - **found:** 2026-12-06
+
+### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:586`
+- **evidence:** the Strang substeps (`:586` Fourier, `:907` spline) integrate only the uniform
+  `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
+  split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
+  `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
+  both bases and both orders, and grows at `ωp·dt = 0.9` (Fourier, order 2: content `2e-10` to
+  `2.6e-4`; spline, order 2: to `1.7`). The growth comes in bands: on the Fourier basis, order 2
+  is bounded again at `1.0`–`1.1` and grows from `1.15` on. On `CoadjointSplineBasis` a uniform
+  state grows from its rounding-level content `1.1e-14` (to `1.5` at `0.9`). The limit depends on
+  the grid: on the Fourier basis it also grows at `0.9` with `N = 32`, and stays bounded up to
+  `1.5` with `N = 8`. The full tables are in issue #196.
+- **kind:** defect
+- **found:** PR #195; a limit of the form that the user decided on PR #195: the claim of
+  `diamagnetic = true` is narrowed to the uniform (`k = 0`) plasma oscillation on
+  `CoadjointFourierBasis`, and an exact or implicit non-uniform coupling is follow-up work

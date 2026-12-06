@@ -496,8 +496,18 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2``
     (``\omega_p^2 = q^2 \sum \Lambda / L``, recomputed dynamically from `st.Λ` on each step) are
     grouped into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
-    trigonometric rotation, removing both the light-speed CFL limit and the uniform
-    plasma-frequency stability limit.
+    trigonometric rotation. This removes the light-speed CFL limit and, on
+    [`CoadjointFourierBasis`](@ref), the plasma-frequency step limit of the spatially uniform
+    (``k = 0``) plasma oscillation.
+  - Non-uniform modes keep a step limit: their plasma response stays split between ``\Phi_V``
+    and ``\Phi_{T_1}``. The limit depends on the grid and comes in bands. With ``L = 4\pi``,
+    ``\omega_p = 2`` and ``N = 16`` (the fixture of the tests), a perturbation of amplitude
+    ``10^{-10}`` in ``A_2`` or in the density stays bounded over 500 steps for
+    ``\omega_p \Delta t \le 0.8`` on both bases and both orders, and grows at
+    ``\omega_p \Delta t = 0.9``. On the Fourier basis with ``N = 32`` it also grows at ``0.9``,
+    and with ``N = 8`` it stays bounded up to ``1.5``. On [`CoadjointSplineBasis`](@ref), a uniform state keeps the
+    limit too, because its rounding-level non-uniform content grows. Removing this limit is
+    [issue #196](https://github.com/JuliaPlasma/VlasovMethods.jl/issues/196).
   - `order = 2` applies the symmetric Strang composition
     ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``;
     `order = 4` applies the symmetric Yoshida triple jump
