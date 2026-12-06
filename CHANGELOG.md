@@ -38,7 +38,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
   orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
   being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
-  `E2`) on overflow or spline Picard failure.
+  `E2`) on overflow or spline Picard failure. The step evaluates in plain `T` arithmetic without
+  rescaling, so a step, state or domain whose phases, plasma frequency, potentials or fields
+  approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can underflow or overflow;
+  an overflow throws and rolls back (K188).
 - **`CoadjointMaxwellIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step 1D2V
   coadjoint-orbit Vlasov–Maxwell trajectories into HDF5 files (`t`, `Lambda`, `p2_nodes`,
   `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`, `A2`, `E2`, and attributes `hbar`, `q`,

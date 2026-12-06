@@ -365,21 +365,9 @@ function _maxwell_plasma_freq(st::CoadjointMaxwellState{T}) where {T <: Abstract
     @inbounds for lc in st.Λ
         mass_Λ += lc
     end
-    iszero(mass_Λ) && return zero(T), zero(T)
-    isfinite(mass_Λ) || _throw_maxwell_overflow("plasma frequency", T)
-    mq, eq = frexp(abs(st.q))
-    mm, em = frexp(mass_Λ)
-    ml, el = frexp(st.basis.L)
-    mant = ((mq * mq) * mm) / ml
-    exp_tot = 2 * eq + em - el
-    ωp2 = ldexp(mant, exp_tot)
+    ωp2 = ((st.q * st.q) * mass_Λ) / st.basis.L
     isfinite(ωp2) || _throw_maxwell_overflow("plasma frequency squared", T)
-    if isodd(exp_tot)
-        mant *= T(2)
-        exp_tot -= 1
-    end
-    ωp = ldexp(sqrt(mant), exp_tot ÷ 2)
-    return ωp2, ωp
+    return ωp2, sqrt(ωp2)
 end
 
 # Exact electromagnetic rotation Φ_EM(τ) for (A1_bar, E1_bar) and (A2, E2) on Fourier and Spline.
@@ -510,15 +498,14 @@ function _maxwell_fourier_step_V!(
         E2[j] = e2_new
     end
 
-    mτ, eτ = frexp(τ_sub)
-    mh, eh = frexp(basis.hbar)
+    hbar = basis.hbar
     @inbounds for (l, rng) in enumerate(slice_ranges)
         p2l = p2_nodes[l]
         for j in 1:N
             v2 = p2l - q * A2[j]
             V_jl = q * ϕ[j] + (v2 * T(0.5)) * v2
             iszero(V_jl) && continue
-            θ = _fourier_scaled_phase(mτ, eτ, V_jl, mh, eh)
+            θ = -(τ_sub * V_jl) / hbar
             isfinite(θ) || _throw_maxwell_phase_overflow("Fourier potential kick", T)
             p = cis(θ)
             for c in rng
@@ -543,8 +530,7 @@ function _maxwell_fourier_step_T1!(
     mul!(U, data.plan_fft_U, U)
     v = basis.v
     qA1 = q * st.A1_bar
-    mτ, eτ = frexp(τ_sub)
-    mh, eh = frexp(basis.hbar)
+    hbar = basis.hbar
     invN = inv(T(N))
     P_kin_x = zero(T)
 
@@ -559,7 +545,7 @@ function _maxwell_fourier_step_T1!(
             end
             P_kin_x += (vm * invN) * s_m
         else
-            θ = _fourier_scaled_phase(mτ, eτ, tm, mh, eh)
+            θ = -(τ_sub * tm) / hbar
             isfinite(θ) || _throw_maxwell_phase_overflow("Fourier kinetic", T)
             p = cis(θ)
             s_m = zero(T)
@@ -741,11 +727,7 @@ function _maxwell_spline_step_V!(
 
     mass = sum(data.b_load)
     c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
-    mq, eq = frexp(abs(q))
-    mm, em = frexp(abs(mass))
-    ml, el = frexp(basis.L)
-    mc, ec = frexp(c_floor)
-    phi_floor = min(ldexp(((mq * mm) * ml) * mc, eq + em + el + ec), floatmax(T))
+    phi_floor = ((abs(q) * abs(mass)) * basis.L) * c_floor
 
     converged = false
     last_res = T(Inf)
@@ -971,6 +953,11 @@ Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on eac
 phase evaluation or field update overflows or the spline Padé-[2/2] Picard iteration fails to
 converge within `method.max_iterations`, rolls back all five mutable fields (`U`, `A1_bar`,
 `E1_bar`, `A2`, `E2`) to their exact pre-step values and throws `ErrorException`.
+
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
+or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
+`floatmax(T)` (reached easily in `Float16`) can underflow or overflow; an overflow throws and rolls
+back as above.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

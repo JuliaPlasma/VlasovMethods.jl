@@ -1030,24 +1030,6 @@ end
     @test_throws r"^coadjoint_maxwell_step!: Fourier kinetic phase overflowed" coadjoint_maxwell_step!(
         st_kin, CoadjointMaxwellSplitting(4; diamagnetic = false), ws_kin, τ_kin_ovf)
     @test _matches_snapshot(st_kin, snap_kin)
-
-    # 7. Branch-free _fourier_scaled_phase avoids premature overflow when T_kin / hbar overflows
-    #    while (τ * T_kin) / hbar is finite
-    let N_k = 32
-        L_k, hbar_k, τ_k = T === Float32 ? (1.0f-20, 1.0f-5, 1.0f-10) :
-                           (1.0e-175, 1.0e-40, 1.0e-100)
-        fb_k = CoadjointFourierBasis((zero(T), L_k), N_k; hbar = hbar_k)
-        @test !isfinite(maximum(fb_k.T_kin) / hbar_k)
-        U0_k = zeros(Complex{T}, N_k, 1)
-        U0_k[1, 1] = one(Complex{T})
-        st_k = CoadjointMaxwellState(fb_k, U0_k, T[zero(T)], T[zero(T)], T[one(T)], [1:1],
-            zeros(T, N_k), zeros(T, N_k); q = -one(T))
-        coadjoint_maxwell_step!(st_k, CoadjointMaxwellSplitting(2), τ_k)
-        @test eltype(st_k) === T
-        @test all(isfinite, st_k.U)
-        @test coadjoint_maxwell_invariants(st_k).max_orthonormality_error <=
-              (T === Float64 ? 1e-12 : 1.0f-4)
-    end
 end
 
 @testset "CoadjointMaxwellIntegrator and HDF5 run!, $T" for T in (Float64, Float32)
