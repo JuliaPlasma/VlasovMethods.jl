@@ -19,6 +19,34 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
+  time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
+  `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
+  `CoadjointSplineBasis`, moving the Casimir diamagnetic terms `(L / 2) ω_p² A1_bar²` and
+  `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
+  `diamagnetic = true`. This lifts the plasma-frequency step limit of the spatially uniform
+  (k = 0) oscillation on `CoadjointFourierBasis` only; non-uniform modes keep a grid-dependent
+  step limit, and a uniform state on `CoadjointSplineBasis` keeps it too (K190, #196).
+- **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
+  plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
+  `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
+  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and reusable
+  UMFPACK factorisations with `ComplexF64` solve buffers for `Float32` compatibility.
+- **`coadjoint_maxwell_step!`** advances a `CoadjointMaxwellState` in place (with preallocated
+  `CoadjointMaxwellWorkspace` or a three-argument convenience form) in `Float32` and `Float64`,
+  recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, allocating 0 B per warm call
+  with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
+  orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
+  being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
+  `E2`) on overflow or spline Picard failure. The step evaluates in plain `T` arithmetic without
+  rescaling, so a step, state or domain whose phases, plasma frequency, potentials or fields
+  approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can underflow or overflow;
+  an overflow throws and rolls back (K188).
+- **`CoadjointMaxwellIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step 1D2V
+  coadjoint-orbit Vlasov–Maxwell trajectories into HDF5 files (`t`, `Lambda`, `p2_nodes`,
+  `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`, `A2`, `E2`, and attributes `hbar`, `q`,
+  `status`), validating all inputs and HDF5 datatypes before opening the file and recording
+  `"failed at step <s>: <E>"` cleanly on step failure.
 - **`CoadjointMaxwellState`** represents the 1D2V Coulomb-gauge canonical-`p₂` block-diagonal
   coadjoint-orbit Vlasov–Maxwell state on both `CoadjointFourierBasis` and `CoadjointSplineBasis`
   in `Float32` and `Float64`, supporting direct factor/field construction (copying all mutable
