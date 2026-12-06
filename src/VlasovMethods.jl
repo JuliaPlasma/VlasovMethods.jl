@@ -247,9 +247,13 @@ include("coadjoint/invariants.jl")
 include("coadjoint/readout.jl")
 include("coadjoint/integrator.jl")
 
+# 1D2V Coulomb-gauge coadjoint-orbit Vlasov–Maxwell state, fields, and invariants.
+include("coadjoint/maxwell_distribution.jl")
+
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
        coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
 export CoadjointSplitting, CoadjointWorkspace, coadjoint_step!, CoadjointIntegrator
+export CoadjointMaxwellState, coadjoint_maxwell_fields, coadjoint_maxwell_invariants
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so
