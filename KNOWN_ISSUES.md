@@ -1368,3 +1368,24 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-05; a limit of the decided form (extreme-scale boundary of
   `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`)
+
+### K188 · Unscaled spline solver intermediates in `coadjoint_maxwell_step!` overflow `Float32` on extreme-scale fields, orbitals, or domains.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:726`
+- **evidence:** `_maxwell_spline_density_potential!` (`:583`), `_maxwell_spline_step_V!` (`:726`),
+  and `_maxwell_spline_step_T1!` (`:840`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
+  `frexp`/`ldexp` rescaling, throwing `ErrorException` and rolling back all five mutable state
+  fields on overflow. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
+  `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
+  `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
+  `coadjoint_maxwell_step!` throws `ErrorException: coadjoint_maxwell_step!: spline potential
+  overflowed in Float32` (and leaves all five state fields bit-exact unchanged); on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with `U = fill(ComplexF32(2.0f19), 8, 1)`
+  and `Λ = Float32[1.0f-38]`, it throws `ErrorException: coadjoint_maxwell_step!: spline initial
+  potential overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)`
+  with `A1_bar = 1.0f20` and `τ = 1.0f-25`, it throws `ErrorException: coadjoint_maxwell_step!:
+  spline kinetic phase overflowed in Float32`. Scaling in `Float32` is bounded to the explicitly
+  scaled paths (`_fourier_scaled_phase`, `phi_floor`, and `_maxwell_plasma_freq`).
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form (extreme-scale boundary of
+  `coadjoint_maxwell_step!`)
