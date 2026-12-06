@@ -310,7 +310,7 @@ end
     U_mat = reshape(d.U, Nx * Ny, size(d, 3))
     G_ov = adjoint(U_mat) * U_mat
     A_op = G_ov * Diagonal(d.Λ)
-    cubic_ref = real(tr(A_op * A_op * A_op)) / (T(24) * T(π)^4 * hbar^4)
+    cubic_ref = real(tr(A_op * A_op * A_op)) / (T(48) * T(π)^4 * hbar^4)
     @test isapprox(invs.cubic_casimir, cubic_ref; rtol = (T === Float64 ? 1e-12 : 1e-5))
 
     # rescale_mass = true vs false when truncated
@@ -365,14 +365,16 @@ end
     @test isapprox(sum(d_sep_r.Λ), invs_gen.mass; rtol = (T === Float64 ? 1e-11 : 1e-5))
     @test sum(d_sep_r_un.Λ) < sum(d_sep_r.Λ)
 
-    # Continuum 2D2V purity Casimir normalisation on 24 x 18, hbar = 1.5
+    # Continuum 2D2V purity and cubic Casimir normalisations on 24 x 18, hbar = 1.5
     b_pur = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 24, 18; hbar = T(1.5))
     alpha_p = T(0.2)
     f_pur = _oblique_maxwellian_2d(T, Lx, Ly; alpha = alpha_p)
     d_pur = CoadjointOrbitDistribution2D(b_pur, f_pur; rtol = T(1e-10))
     invs_pur = coadjoint_invariants(d_pur)
     exact_purity = Lx * Ly * (one(T) + T(0.5) * alpha_p^2) / (T(8) * T(π))
+    exact_cubic = Lx * Ly * (one(T) + T(1.5) * alpha_p^2) / (T(36) * T(π)^2)
     @test isapprox(invs_pur.purity_casimir, exact_purity; rtol = 0.01)
+    @test isapprox(invs_pur.cubic_casimir, exact_cubic; rtol = 0.03)
     @test invs_pur.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test invs_pur.max_orthonormality_error < (T === Float64 ? 1e-12 : 1e-5)
 
@@ -402,7 +404,7 @@ end
     Λ_b = big(Λ_big[1])
     h_b = big(b_sc.hbar)
     pur_ref = T(Λ_b^2 / (8 * big(π)^2 * h_b^2))
-    cub_ref = T(Λ_b^3 / (24 * big(π)^4 * h_b^4))
+    cub_ref = T(Λ_b^3 / (48 * big(π)^4 * h_b^4))
     @test isfinite(invs_big.purity_casimir)
     @test isfinite(invs_big.cubic_casimir)
     @test isapprox(invs_big.purity_casimir, pur_ref; rtol = (T === Float64 ? 1e-13 : 1e-5))

@@ -279,7 +279,7 @@ cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type 
     `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - scaled `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
-    `cubic_casimir = Tr((G_ov Λ)^3) / (24π^4 ħ^4)` avoiding premature `Λ^2` / `Λ^3` overflow;
+    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)` avoiding premature `Λ^2` / `Λ^3` overflow;
   - `gauss_error = max|-Δ ϕ - q (n - n_bar)|` and elementwise
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
@@ -520,7 +520,7 @@ function _check_distribution_2d_shape(
 end
 
 # Scaled 2D purity Casimir Tr((G_ov Λ)^2) / (8π^2 ħ^2) and cubic Casimir
-# Tr((G_ov Λ)^3) / (24π^4 ħ^4), normalised by max(Λ) and rescaled via frexp/ldexp
+# Tr((G_ov Λ)^3) / (48π^4 ħ^4), normalised by max(Λ) and rescaled via frexp/ldexp
 # so extreme Λ or hbar values never suffer premature Λ^2 / Λ^3 overflow or underflow.
 function _casimirs_2d(
         G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T <:
@@ -583,7 +583,7 @@ function _casimirs_2d(
     else
         m_t3, e_t3 = frexp(t3)
         m_h2 = m_h * m_h
-        mant3 = (m_t3 * ((m_M * m_M) * m_M)) / ((T(24) * (T(π)^2 * T(π)^2)) * (m_h2 * m_h2))
+        mant3 = (m_t3 * ((m_M * m_M) * m_M)) / ((T(48) * (T(π)^2 * T(π)^2)) * (m_h2 * m_h2))
         ldexp(mant3, e_t3 + 3 * e_M - 4 * e_h)
     end
 
