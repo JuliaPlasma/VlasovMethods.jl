@@ -568,7 +568,7 @@ end
         @test isapprox(st_dyn1.A2, st_dyn2.A2; rtol = 8 * eps(T), atol = 8 * eps(T))
         @test isapprox(st_dyn1.E2, st_dyn2.E2; rtol = 8 * eps(T), atol = 8 * eps(T))
 
-        # 0 B cold allocation on Fourier basis at two sizes (with positive control and unequal slices)
+        # 0 B warm-call allocation on Fourier basis at two sizes (with positive control and unequal slices)
         if is_fourier && basis.domain == (zero(T), L)
             @test _allocations(collect, st0.A2) > 0
             if Base.JLOptions().check_bounds != 1

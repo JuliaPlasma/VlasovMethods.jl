@@ -25,7 +25,7 @@ end
     CoadjointMaxwellSplitting(order; diamagnetic = true, tol = nothing, max_iterations = 20)
 
 CFL-free exact-Lie–Poisson split-step time integrator for [`CoadjointMaxwellState`](@ref) in
-Coulomb gauge, splitting the 1D2V Vlasov–Maxwell Hamiltonian into three exactly integrable pieces:
+Coulomb gauge, splitting the 1D2V Vlasov–Maxwell Hamiltonian into three pieces:
 
 ```math
 \mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mathrm{dia}} +
@@ -44,10 +44,10 @@ Supports `order = 2` (symmetric Strang splitting
 and `order = 4` (symmetric Yoshida triple-jump composition
 ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
 
-On [`CoadjointSplineBasis`](@ref), the midpoint Padé-[2/2] potential substep uses Picard tolerance
-`tol` (default `nothing`, resolving to `64 * eps(T)` in `T = eltype(st)`) and iteration budget
-`max_iterations`. Throws `ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite
-non-`Bool` `tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
+On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact:
+its Picard iteration uses tolerance `tol` (default `nothing`, resolving to `64 * eps(T)` in
+`T = eltype(st)`) and budget `max_iterations`. Throws `ArgumentError` unless `order ∈ (2, 4)`,
+`tol === nothing` or finite non-`Bool` `tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
 """
 struct CoadjointMaxwellSplitting{TT <: Union{Nothing, Real}}
     order::Int

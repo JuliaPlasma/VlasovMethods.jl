@@ -32,10 +32,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   UMFPACK factorisations with `ComplexF64` solve buffers for `Float32` compatibility.
 - **`coadjoint_maxwell_step!`** advances a `CoadjointMaxwellState` in place (with preallocated
   `CoadjointMaxwellWorkspace` or a three-argument convenience form) in `Float32` and `Float64`,
-  recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, achieving 0 B cold allocation on
-  `CoadjointFourierBasis`, conserving slice orthonormality, mass, purity Casimir, canonical
-  `p₂` momentum, discrete Poisson Gauss's law, and time-reversibility, and rolling back all five
-  mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) on overflow or spline Picard failure.
+  recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, allocating 0 B per warm call
+  with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
+  orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
+  being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
+  `E2`) on overflow or spline Picard failure.
 - **`CoadjointMaxwellIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step 1D2V
   coadjoint-orbit Vlasov–Maxwell trajectories into HDF5 files (`t`, `Lambda`, `p2_nodes`,
   `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`, `A2`, `E2`, and attributes `hbar`, `q`,
