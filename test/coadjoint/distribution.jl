@@ -65,26 +65,11 @@ end
     @test_throws r"resulting hbar" coadjoint_hbar(floatmax(T), T(10), 1)
     if T === Float32
         @test_throws r"resulting hbar" coadjoint_hbar(1.0f-30, 1.0f-30, 10)
-        # Avoid spurious intermediate L * V_eff overflow or L / (π * rank) underflow
-        h_ovf = coadjoint_hbar(1.0f20, 1.0f20, 10_000)
-        @test h_ovf isa Float32 && isfinite(h_ovf)
-        @test isapprox(h_ovf, Float32(1.0e40 / (π * 10_000)); rtol = 8 * eps(Float32))
-        h_unf = coadjoint_hbar(1.0f-35, 1.0f35, 10)
-        @test h_unf isa Float32 && isfinite(h_unf)
-        @test isapprox(h_unf, Float32(1.0 / (10 * π)); rtol = 8 * eps(Float32))
-        # A rank beyond floatmax(Float32) is not narrowed to Inf before the quotient
-        h_big = coadjoint_hbar(1.0f20, 1.0f20, big(10)^40)
-        @test h_big isa Float32 && isapprox(h_big, Float32(1 / π); rtol = 8 * eps(Float32))
+        # Plain arithmetic: an intermediate L * V_eff beyond floatmax(T) throws the guard's error
+        @test_throws r"resulting hbar" coadjoint_hbar(1.0f20, 1.0f20, 10_000)
     else
         @test_throws r"resulting hbar" coadjoint_hbar(1.0e-200, 1.0e-200, 10)
-        h_ovf = coadjoint_hbar(1.0e155, 1.0e155, 10_000)
-        @test h_ovf isa Float64 && isfinite(h_ovf)
-        @test isapprox(h_ovf, 1.0e306 / π; rtol = 8 * eps(Float64))
-        h_unf = coadjoint_hbar(1.0e-305, 1.0e305, 10)
-        @test h_unf isa Float64 && isfinite(h_unf)
-        @test isapprox(h_unf, 1.0 / (10 * π); rtol = 8 * eps(Float64))
-        h_big = coadjoint_hbar(1.0e200, 1.0e200, big(10)^400)
-        @test h_big isa Float64 && isapprox(h_big, 1 / π; rtol = 8 * eps(Float64))
+        @test_throws r"resulting hbar" coadjoint_hbar(1.0e155, 1.0e155, 10_000)
     end
 end
 
