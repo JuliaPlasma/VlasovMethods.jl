@@ -702,6 +702,7 @@ end
         end
 
         # Non-orthonormal orbital detected by max_orthonormality_error (diagonal and off-diagonal)
+        # and weighted by orbital norm diag(G_ov_l) in momentum_y_canonical
         ψ_orth(x) = (γ - cis(k1 * (x - a))) / sqrt(L * (one(T) + γ^2))
         Uf_orth = Complex{T}[(γ - cis(k1 * (xj - a))) /
                              sqrt(T(N) * (one(T) + γ^2)) for xj in fb.x]
@@ -711,13 +712,43 @@ end
         Cs_orth ./= sqrt(real(dot(Cs_orth, sb.M * Cs_orth)))
         ov = Complex{T}(T(0.3), T(0.4))  # |ov| = 0.5
         perp_w = sqrt(one(T) - abs2(ov))
-        for (b, u1, u_perp) in ((fb, Uf_col, Uf_orth), (sb, Cs_col, Cs_orth))
+        for (kind, b, u1, u_perp) in (
+            (:fourier, fb, Uf_col, Uf_orth), (:spline, sb, Cs_col, Cs_orth))
             st_nonorth = CoadjointMaxwellState(
                 b, reshape(T(1.1) .* u1, N, 1), T[one(T)],
                 T[zero(T)], T[one(T)], UnitRange{Int}[1:1], zeros(T, N), zeros(T, N))
             @test isapprox(
                 coadjoint_maxwell_invariants(st_nonorth).max_orthonormality_error,
                 T(0.21); rtol = 256 * e)
+
+            # Single orbital with squared norm 4, Λ = 1, p2 = 1 -> momentum_y_canonical == 4
+            st_norm4 = CoadjointMaxwellState(
+                b, reshape(T(2) .* u1, N, 1), T[one(T)],
+                T[one(T)], T[one(T)], UnitRange{Int}[1:1], zeros(T, N), zeros(T, N);
+                q = one(T))
+            inv_norm4 = @inferred coadjoint_maxwell_invariants(st_norm4)
+            @test inv_norm4.momentum_y_canonical isa T
+            @test isapprox(inv_norm4.momentum_y_canonical, T(4); rtol = 128 * e)
+            @test isapprox(inv_norm4.momentum_y_physical, T(4); rtol = 128 * e)
+            @test isapprox(inv_norm4.mass, T(4); rtol = 128 * e)
+
+            # Multi-column non-orthonormal slice (squared norms 4 and 9) with nonzero A2
+            A2_no = kind === :fourier ?
+                    T[T(0.6) * sin(k1 * (xj - a) + T(0.4)) + T(0.25) for xj in b.x] :
+                    _project_maxwell_spline_real(
+                b, x -> T(0.6) * sin(k1 * (x - a) + T(0.4)) + T(0.25))
+            st_norm2col = CoadjointMaxwellState(
+                b, hcat(T(2) .* u1, T(3) .* u_perp), T[T(1.3), T(0.7)],
+                T[T(-1.7)], T[one(T)], UnitRange{Int}[1:2], A2_no, zeros(T, N);
+                q = T(1.5))
+            inv_norm2col = @inferred coadjoint_maxwell_invariants(st_norm2col)
+            can_ref = T(-1.7) * (T(4) * T(1.3) + T(9) * T(0.7))
+            int_A2_no = kind === :fourier ? b.hx * sum(A2_no) : dot(b.m_int, A2_no)
+            @test isapprox(inv_norm2col.momentum_y_canonical, can_ref; rtol = 256 * e)
+            @test isapprox(
+                inv_norm2col.momentum_y_physical +
+                T(1.5) * (inv_norm2col.mass / L) * int_A2_no,
+                inv_norm2col.momentum_y_canonical; rtol = 256 * e, atol = 256 * e)
 
             # Rank-2 unit-norm non-orthogonal columns: diagonal Gram entries == 1, off-diagonal |ov| == 0.5
             u2 = ov .* u1 .+ perp_w .* u_perp
@@ -727,6 +758,52 @@ end
             @test isapprox(
                 coadjoint_maxwell_invariants(st_offdiag).max_orthonormality_error,
                 T(0.5); rtol = 256 * e)
+        end
+    end
+
+    # Fourier Nyquist mode in transverse field momentum (4-node grid, L = 4, A2 = [1, -1, 1, -1])
+    fb_nyq = CoadjointFourierBasis((zero(T), T(4)), 4; hbar = one(T))
+    U_nyq = reshape(Complex{T}[inv(sqrt(T(2))), zero(T), inv(sqrt(T(2))), zero(T)], 4, 1)
+    A2_nyq = T[1, -1, 1, -1]
+    st_nyq = CoadjointMaxwellState(
+        fb_nyq, U_nyq, T[one(T)], T[zero(T)], T[one(T)],
+        UnitRange{Int}[1:1], A2_nyq, zeros(T, 4); q = one(T))
+    f_nyq = coadjoint_maxwell_fields(st_nyq)
+    inv_nyq = @inferred coadjoint_maxwell_invariants(st_nyq)
+    @test f_nyq.E1 == zeros(T, 4)
+    @test f_nyq.B3 == zeros(T, 4)
+    @test inv_nyq.momentum_y_canonical === zero(T)
+    @test inv_nyq.momentum_y_physical isa T
+    @test abs(inv_nyq.momentum_y_physical) ≤ 8 * e
+    @test inv_nyq.gauss_error < (T === Float64 ? 1.0e-13 : 1.0f-5)
+
+    # Phase-shifted complex non-Nyquist modes (imag(ϕ_hat) != 0 and imag(A2_hat) != 0)
+    # plus optional Nyquist component: matches -hx * dot(E1, B3) without Nyquist and satisfies
+    # the canonical-p2 identity with Nyquist
+    fb_mix = CoadjointFourierBasis((zero(T), L), 8; hbar)
+    k1_m = fb_mix.k[2]
+    u_raw = Complex{T}[one(T) + T(0.45) * cis(k1_m * xj + T(0.6)) +
+                       T(0.3) * Complex{T}(isodd(j) ? one(T) : -one(T))
+                       for (j, xj) in enumerate(fb_mix.x)]
+    u_mix = reshape(u_raw ./ norm(u_raw), 8, 1)
+    for a_nyq in (zero(T), T(0.75))
+        A2_mix = T[T(0.8) * sin(k1_m * xj + T(0.35)) +
+                   a_nyq * (isodd(j) ? one(T) : -one(T)) + T(0.2)
+                   for (j, xj) in enumerate(fb_mix.x)]
+        st_mix = CoadjointMaxwellState(
+            fb_mix, u_mix, T[T(1.3)], T[T(0.9)], T[one(T)],
+            UnitRange{Int}[1:1], A2_mix, zeros(T, 8); q = T(1.4))
+        f_mix = coadjoint_maxwell_fields(st_mix)
+        inv_mix = coadjoint_maxwell_invariants(st_mix)
+        int_A2_mix = fb_mix.hx * sum(A2_mix)
+        @test isapprox(
+            inv_mix.momentum_y_physical + T(1.4) * (inv_mix.mass / L) * int_A2_mix,
+            inv_mix.momentum_y_canonical; rtol = 128 * e, atol = 128 * e)
+        if iszero(a_nyq)
+            p_kin_mix = sum(T(1.3) * abs2(u_mix[j, 1]) * (T(0.9) - T(1.4) * A2_mix[j])
+            for j in 1:8)
+            @test isapprox(inv_mix.momentum_y_physical,
+                p_kin_mix - fb_mix.hx * dot(f_mix.E1, f_mix.B3); rtol = 128 * e)
         end
     end
 end
@@ -1074,6 +1151,7 @@ end
     inv_a2_const = coadjoint_maxwell_invariants(st_a2_const)
     @test f_a2_const.B3 == zeros(Float32, 16)
     @test inv_a2_const.energy_B3 == 0.0f0
+    @test inv_a2_const.momentum_y_physical == 0.0f0
     @test isfinite(inv_a2_const.energy)
 
     st_a2_nan = CoadjointMaxwellState(
@@ -1082,7 +1160,39 @@ end
         ones(Float32, 16), zeros(Float32, 16))
     st_a2_nan.A2[1] = NaN32
     @test any(isnan, coadjoint_maxwell_fields(st_a2_nan).B3)
-    @test isnan(coadjoint_maxwell_invariants(st_a2_nan).energy_B3)
+    inv_a2_nan = coadjoint_maxwell_invariants(st_a2_nan)
+    @test isnan(inv_a2_nan.energy_B3)
+    @test isnan(inv_a2_nan.momentum_y_physical)
+
+    # Extreme-scale Fourier Nyquist transverse field momentum scaling (e_b3, e_phi, and NaN U)
+    U_nyq32 = reshape(ComplexF32[inv(sqrt(2.0f0)), 0.0f0, inv(sqrt(2.0f0)), 0.0f0], 4, 1)
+    fb_nyq_tinyL = CoadjointFourierBasis((0.0f0, 1.0f-15), 4; hbar = 1.0f-15)
+    st_nyq_tinyL = CoadjointMaxwellState(
+        fb_nyq_tinyL, U_nyq32, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], Float32[1.0f25, -1.0f25, 1.0f25, -1.0f25], zeros(Float32, 4);
+        q = 1.0f-20)
+    inv_nyq_tinyL = coadjoint_maxwell_invariants(st_nyq_tinyL)
+    @test inv_nyq_tinyL.momentum_y_physical isa Float32 &&
+          isfinite(inv_nyq_tinyL.momentum_y_physical) &&
+          abs(inv_nyq_tinyL.momentum_y_physical) ≤ 16 * e32 * 1.0f5
+
+    fb_nyq_bigq = CoadjointFourierBasis((0.0f0, 4.0f0), 4; hbar = 1.0f0)
+    st_nyq_bigq = CoadjointMaxwellState(
+        fb_nyq_bigq, U_nyq32, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], Float32[1.0f-38, -1.0f-38, 1.0f-38, -1.0f-38], zeros(Float32, 4);
+        q = 3.0f38)
+    inv_nyq_bigq = coadjoint_maxwell_invariants(st_nyq_bigq)
+    @test inv_nyq_bigq.momentum_y_physical isa Float32 &&
+          isfinite(inv_nyq_bigq.momentum_y_physical) &&
+          abs(inv_nyq_bigq.momentum_y_physical) ≤ 16 * e32 * 3.0f0
+
+    st_nyq_unan = CoadjointMaxwellState(
+        fb_nyq_bigq, U_nyq32, Float32[1.0f0], Float32[0.0f0], Float32[1.0f0],
+        UnitRange{Int}[1:1], zeros(Float32, 4), zeros(Float32, 4); q = 1.0f0)
+    st_nyq_unan.U[1, 1] = ComplexF32(NaN32, 0.0f0)
+    @test isnan(coadjoint_maxwell_invariants(st_nyq_unan).momentum_y_physical)
+    @test isnan(VlasovMethods._fourier_em_momentum_y(
+        fb_nyq_bigq, zeros(ComplexF32, 4), fill(ComplexF32(NaN32), 4), 0))
 
     fb_tinyk = CoadjointFourierBasis((0.0f0, 1.0f-20), 16; hbar = 1.0f-20)
     k1_tk = fb_tinyk.k[2]
@@ -1444,6 +1554,16 @@ end
         fill(1.0e307, 16), zeros(Float64, 16))
     @test coadjoint_maxwell_fields(st64_a2_const).B3 == zeros(Float64, 16)
     @test coadjoint_maxwell_invariants(st64_a2_const).energy_B3 == 0.0
+    fb64_nyq_bigq = CoadjointFourierBasis((0.0, 4.0), 4; hbar = 1.0)
+    U_nyq64 = reshape(ComplexF64[inv(sqrt(2.0)), 0.0, inv(sqrt(2.0)), 0.0], 4, 1)
+    st64_nyq_bigq = CoadjointMaxwellState(
+        fb64_nyq_bigq, U_nyq64, Float64[1.0], Float64[0.0], Float64[1.0],
+        UnitRange{Int}[1:1], Float64[1.0e-307, -1.0e-307, 1.0e-307, -1.0e-307],
+        zeros(Float64, 4); q = 3.0e307)
+    inv64_nyq_bigq = coadjoint_maxwell_invariants(st64_nyq_bigq)
+    @test inv64_nyq_bigq.momentum_y_physical isa Float64 &&
+          isfinite(inv64_nyq_bigq.momentum_y_physical) &&
+          abs(inv64_nyq_bigq.momentum_y_physical) ≤ 16 * e64 * 3.0
     @test isapprox(
         VlasovMethods._scaled_sum_abs2(1.0e-312, ComplexF64[ComplexF64(1.3e308, 1.3e308)]),
         Float64(2 * big(1.3e308)^2 * big(1.0e-312)); rtol = 64 * e64)

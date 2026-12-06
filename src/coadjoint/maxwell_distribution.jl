@@ -112,6 +112,10 @@ Fields:
   - `A2::Vector{T}`, `E2::Vector{T}`: length-``N`` transverse fields (nodal on Fourier, B-spline
     coefficients on Spline).
 
+The `const` vector fields `p2_nodes`, `p2_weights`, `p2_col`, and `slice_ranges` are read-only
+structural metadata (with `p2_col` cached from `p2_nodes` and `slice_ranges`) and must not be
+mutated in place after construction.
+
     CoadjointMaxwellState(basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T))
 
@@ -500,7 +504,11 @@ function _slice_invariants(st::CoadjointMaxwellState{T},
         Λ_l = view(Λ, rng)
         G_ov_l = Matrix{Complex{T}}(adjoint(U_l) * UR_l)
         purity_casimir += _purity_casimir(G_ov_l, Λ_l, hbar, st.p2_weights[l])
-        momentum_y_canonical += st.p2_nodes[l] * sum(Λ_l)
+        slice_mass = zero(T)
+        @inbounds for a in eachindex(Λ_l)
+            slice_mass += real(G_ov_l[a, a]) * Λ_l[a]
+        end
+        momentum_y_canonical += st.p2_nodes[l] * slice_mass
         max_orthonormality_error = max(max_orthonormality_error, _max_gram_error(G_ov_l))
     end
     return purity_casimir, momentum_y_canonical, max_orthonormality_error
@@ -742,6 +750,38 @@ function coadjoint_maxwell_fields(
     return (; n, ϕ = ϕ_hat, E1, E2, B3, J2)
 end
 
+# Exact spectral pairing (hx / N) ∑_m Re(conj(k_m ϕ̂_m) (k_m Â_{2,m})) = ⟨-∂_x² ϕ, A_2⟩,
+# which equals -∫ E1 B3 dx on non-Nyquist modes and includes the Fourier Nyquist mode.
+function _fourier_em_momentum_y(basis::CoadjointFourierBasis{T},
+        ϕ_hat::Vector{Complex{T}}, kA2_s::Vector{Complex{T}},
+        e_b3::Int) where {T <: AbstractFloat}
+    N = basis.N
+    ϕ_max = zero(T)
+    ka2_max = zero(T)
+    @inbounds for m in 1:N
+        ϕ_max = max(ϕ_max, _abs_inf(ϕ_hat[m]))
+        ka2_max = max(ka2_max, _abs_inf(kA2_s[m]))
+    end
+    if isfinite(ϕ_max) && isfinite(ka2_max)
+        iszero(ϕ_max) && return zero(T)
+        e_ϕ = exponent(ϕ_max)
+        s = zero(T)
+        @inbounds for m in 1:N
+            kϕ_m = basis.k[m] * _ldexp_val(ϕ_hat[m], -e_ϕ)
+            s += real(conj(kϕ_m) * kA2_s[m])
+        end
+        mh, eh = frexp(basis.hx)
+        mN, e_N = frexp(T(N))
+        ms, es = frexp(s)
+        return ldexp((mh / mN) * ms, eh - e_N + es + e_ϕ + e_b3)
+    end
+    s = zero(T)
+    @inbounds for m in 1:N
+        s += real(conj(basis.k[m] * ϕ_hat[m]) * kA2_s[m])
+    end
+    return (basis.hx / T(N)) * s
+end
+
 @doc raw"""
     coadjoint_maxwell_invariants(st::CoadjointMaxwellState{T})
 
@@ -764,7 +804,7 @@ function coadjoint_maxwell_invariants(
     N, R_tot = size(U)
     invN = inv(T(N))
 
-    n, ϕ_hat, ϕ, E1, kA2_s, e_b3, B3 = _coadjoint_maxwell_fourier_core(st)
+    n, ϕ_hat, ϕ, _, kA2_s, e_b3, B3 = _coadjoint_maxwell_fourier_core(st)
 
     mass = basis.hx * sum(n)
     n_bar = mass / basis.L
@@ -818,7 +858,7 @@ function coadjoint_maxwell_invariants(
     purity_casimir, momentum_y_canonical, max_orthonormality_error = _slice_invariants(st, U)
 
     momentum_x = P_kin_x + basis.hx * dot(st.E2, B3)
-    momentum_y_physical = P_kin_y - basis.hx * dot(E1, B3)
+    momentum_y_physical = P_kin_y + _fourier_em_momentum_y(basis, ϕ_hat, kA2_s, e_b3)
     energy = energy_kinetic_x + energy_kinetic_y + energy_E1 + energy_E2 + energy_B3
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3,
