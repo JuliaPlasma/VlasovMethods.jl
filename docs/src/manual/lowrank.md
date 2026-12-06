@@ -455,3 +455,32 @@ coadjoint_step!(d, method, ws, 0.1)
 int = CoadjointIntegrator(d, method, (0.0, 1.0), 0.1)
 run!(int, "coadjoint_run.h5")
 ```
+
+### 1D2V coadjoint-orbit Vlasov–Maxwell state, fields, and invariants
+
+For 1D2V Coulomb-gauge Vlasov–Maxwell, canonical transverse momentum ``p_2 = v_2 + q A_2(x, t)`` is
+an exact single-particle invariant. Discretising ``p_2`` on ``N_{p_2}`` midpoint quadrature nodes
+produces a block-diagonal density operator
+``\rho = \bigoplus_{\ell=1}^{N_{p_2}} U_\ell \Lambda_\ell U_\ell^\dagger`` coupled to the uniform
+longitudinal pair ``(\bar{A}_1, \bar{E}_1)`` and transverse fields ``(A_2, E_2)`` with
+``B_3 = \partial_x A_2`` and ``-\partial_x^2 \phi = q(n - \bar{n})``.
+
+[`CoadjointMaxwellState`](@ref) builds this state either directly from factors and fields or from a
+kinetic initial condition `f0(x, v1, v2)` by applying the exact canonical shift
+``v_2 = p_{2,\ell} - q A_2(x)`` during positive square-root factorisation on either a
+[`CoadjointFourierBasis`](@ref) or a [`CoadjointSplineBasis`](@ref). [`coadjoint_maxwell_fields`](@ref)
+evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
+operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
+energy, purity Casimir
+``\sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``,
+longitudinal and canonical/physical transverse momenta, discrete Poisson Gauss's law residual, and
+maximum slice orthonormality error.
+
+```julia
+hbar = coadjoint_hbar(4π, 5.0, 12)
+basis = CoadjointFourierBasis((0.0, 4π), 32; hbar)
+f0(x, v1, v2) = exp(-(v1^2 + v2^2) / 2) / (2π)
+st = CoadjointMaxwellState(basis, f0, (-6.0, 6.0), 24, x -> 0.1 * sin(0.5 * x), x -> 0.0)
+fields = coadjoint_maxwell_fields(st)
+invs = coadjoint_maxwell_invariants(st)
+```

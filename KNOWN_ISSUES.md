@@ -1331,3 +1331,38 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-02; a limit of the `tails8` knots, which fix the number of tail cells at 8
   for every `M`
+
+### K186 · The spline operator products `K * st.A2`, `M * st.E2` and `D * st.A2` in `coadjoint_maxwell_invariants` overflow for fields or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl:708`
+- **evidence:** the spline method of `coadjoint_maxwell_invariants` evaluates
+  `dot(st.E2, basis.M * st.E2)` (`:708`), `KA2 = basis.K * st.A2` (`:709`) and
+  `dot(st.E2, basis.D * st.A2)` (`:733`) in plain `T` arithmetic. In `Float32`, on
+  `CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)` with
+  `A2 = Float32[1.0f20, 0, 0, 0]`, it returns `energy_B3 = NaN32` and
+  `momentum_y_physical = -Inf32`; on `CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 1.0f20)`
+  with `E2 = Float32[1.0f20, 0, 0, 0]`, `energy_E2 = NaN32`; on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` with
+  `A2 = E2 = Float32[1.0f25, 1.0f25, 0, 0]`, `momentum_x = Inf32`.
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193, because values near `floatmax` or
+  `floatmin` are not expected from a physically relevant simulation in `Float32` or `Float64`
+  and are reached easily only in `Float16`
+
+### K187 · The orbital squares `abs2(U)`, `abs2(Uk)` and `abs2(Ψ_q)` overflow before the multiplication by a small `Λ` in `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`.
+
+- **location:** `src/coadjoint/invariants.jl:11`
+- **evidence:** the density helpers `_coadjoint_density_potential!` (`invariants.jl:11`, `:36`),
+  which `_coadjoint_maxwell_fourier_core` and `_coadjoint_maxwell_spline_core` call, and the loops
+  of `coadjoint_maxwell_fields` (`maxwell_distribution.jl:503`, `:528`) and
+  `coadjoint_maxwell_invariants` (`:632`, `:645`, `:723`) evaluate `abs2` of an orbital entry
+  before they multiply by `Λ[c]`. On `CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 1.0f0)`
+  with `U = fill(ComplexF32(2.0f19), 4, 1)`, `Λ = Float32[1.0f-38]` and `p2_nodes = Float32[1.0f0]`,
+  `Λ[1] * abs2(U[j, 1]) = 4.0f0` is finite, yet `fields.n[1] = Inf32`, `invs.mass = Inf32`,
+  `invs.energy_kinetic_x = NaN32` and `invs.energy_kinetic_y = Inf32`. The same orbital and
+  weight on `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` give
+  `fields.n[1] = NaN32`, `invs.mass = Inf32` and `invs.energy_kinetic_y = Inf32`.
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 (see K186)
