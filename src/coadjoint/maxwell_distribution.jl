@@ -299,7 +299,10 @@ function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0,
     k = basis.k
     v = basis.v
     sqrt_hvw = sqrt(basis.hv) * sqrt(w_l)
-    Phi_w = zeros(Complex{T}, Nq, N)
+    # G = B0 * Phi_w, one velocity column at a time: column m of the Nq × N quadrature
+    # block Phi_w lives only in phi_w, so the block is never stored whole.
+    G = Matrix{Complex{T}}(undef, N, N)
+    phi_w = Vector{Complex{T}}(undef, Nq)
     for m in 1:N
         vm = v[m]
         km = k[m]
@@ -311,13 +314,12 @@ function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0,
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(
                 "CoadjointMaxwellState: f0 returned non-finite value $f_raw at ($(xq[q_idx]), $vm, $v2)"))
-            if fv > zero(T)
-                Phi_w[q_idx, m] = ((wq[q_idx] * sqrt_hvw) * sqrt(fv)) *
-                                  cis(km * (xq[q_idx] - a))
-            end
+            phi_w[q_idx] = fv > zero(T) ?
+                           ((wq[q_idx] * sqrt_hvw) * sqrt(fv)) * cis(km * (xq[q_idx] - a)) :
+                           zero(Complex{T})
         end
+        mul!(view(G, :, m), basis.B0, phi_w)
     end
-    G = basis.B0 * Phi_w
     return _apply_M_pow(basis, G, T(-0.5))
 end
 
