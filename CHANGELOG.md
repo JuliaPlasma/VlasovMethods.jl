@@ -36,8 +36,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   back `d.U` on phase overflow, on overflow of the spline Picard floor, or on spline Picard
   non-convergence across both Strang and Yoshida substeps. The step evaluates in plain `T`
   arithmetic without rescaling, so a step, state or domain whose phases, potentials or Picard
-  floor approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can underflow or
-  overflow; an overflow throws and rolls back (K191).
+  floor approach `floatmin(T)` or `floatmax(T)` can underflow or overflow; an overflow throws and
+  rolls back (K191).
 - **`CoadjointIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording

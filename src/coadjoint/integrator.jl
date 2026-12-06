@@ -675,9 +675,8 @@ any Strang or Yoshida substep, restores `d.U` to its exact pre-step state and th
 `ErrorException`.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
-or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or `floatmax(T)`
-(reached easily in `Float16`) can underflow or overflow; an overflow throws and restores `d.U` as
-above.
+or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or `floatmax(T)` can
+underflow or overflow; an overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}
