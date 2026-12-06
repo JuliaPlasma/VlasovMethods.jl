@@ -1,3 +1,25 @@
+function _validate_maxwell_splitting(
+        order::Integer, tol::Union{Nothing, Real}, max_iterations::Integer)
+    if tol isa Bool
+        throw(ArgumentError(
+            "CoadjointMaxwellSplitting: tol must be finite and ≥ 0, got $tol"))
+    end
+    if max_iterations isa Bool
+        throw(ArgumentError(
+            "CoadjointMaxwellSplitting: max_iterations must lie in " *
+            "1:$(typemax(Int32)), got $max_iterations"))
+    end
+    try
+        return _validate_splitting(order, tol, max_iterations)
+    catch e
+        if e isa ArgumentError
+            throw(ArgumentError(replace(
+                e.msg, "CoadjointSplitting:" => "CoadjointMaxwellSplitting:"; count = 1)))
+        end
+        rethrow()
+    end
+end
+
 @doc raw"""
     CoadjointMaxwellSplitting(; order = 2, diamagnetic = true, tol = nothing, max_iterations = 20)
     CoadjointMaxwellSplitting(order; diamagnetic = true, tol = nothing, max_iterations = 20)
@@ -25,7 +47,7 @@ and `order = 4` (symmetric Yoshida triple-jump composition
 On [`CoadjointSplineBasis`](@ref), the midpoint Padé-[2/2] potential substep uses Picard tolerance
 `tol` (default `nothing`, resolving to `64 * eps(T)` in `T = eltype(st)`) and iteration budget
 `max_iterations`. Throws `ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite
-`tol ≥ 0`, and `1 ≤ max_iterations ≤ typemax(Int32)`.
+non-`Bool` `tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
 """
 struct CoadjointMaxwellSplitting{TT <: Union{Nothing, Real}}
     order::Int
@@ -35,7 +57,7 @@ struct CoadjointMaxwellSplitting{TT <: Union{Nothing, Real}}
 
     function CoadjointMaxwellSplitting(order::Integer, diamagnetic::Bool, tol::TT,
             max_iterations::Integer) where {TT <: Union{Nothing, Real}}
-        ord, max_it = _validate_splitting(order, tol, max_iterations)
+        ord, max_it = _validate_maxwell_splitting(order, tol, max_iterations)
         return new{TT}(ord, diamagnetic, tol, max_it)
     end
 end
@@ -112,6 +134,21 @@ struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL}
     plan_ifft_1d::PB1
 end
 
+function _build_maxwell_backup_and_plans(
+        ::Type{T}, N::Int, R_tot::Int,
+        buf1_c::Vector{Complex{T}}, hat1::Vector{Complex{T}}) where {T <: AbstractFloat}
+    U_backup = Matrix{Complex{T}}(undef, N, R_tot)
+    A2_backup = Vector{T}(undef, N)
+    E2_backup = Vector{T}(undef, N)
+    U_plan = zeros(Complex{T}, N, R_tot)
+    plan_fft_U = plan_fft!(U_plan, 1)
+    plan_ifft_U = plan_ifft!(U_plan, 1)
+    plan_fft_1d = plan_fft(buf1_c)
+    plan_ifft_1d = plan_ifft(hat1)
+    return U_backup, A2_backup, E2_backup,
+    plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d
+end
+
 function _build_maxwell_workspace_data(
         basis::CoadjointFourierBasis{T}, R_tot::Int, ::Int) where {T}
     N = basis.N
@@ -123,14 +160,9 @@ function _build_maxwell_workspace_data(
     buf2_c = zeros(Complex{T}, N)
     hat1 = zeros(Complex{T}, N)
     hat2 = zeros(Complex{T}, N)
-    U_backup = Matrix{Complex{T}}(undef, N, R_tot)
-    A2_backup = Vector{T}(undef, N)
-    E2_backup = Vector{T}(undef, N)
-    U_plan = zeros(Complex{T}, N, R_tot)
-    plan_fft_U = plan_fft!(U_plan, 1)
-    plan_ifft_U = plan_ifft!(U_plan, 1)
-    plan_fft_1d = plan_fft(buf1_c)
-    plan_ifft_1d = plan_ifft(hat1)
+    U_backup, A2_backup, E2_backup,
+    plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d = _build_maxwell_backup_and_plans(
+        T, N, R_tot, buf1_c, hat1)
     return _MaxwellFourierWorkspaceData(
         ω_em, n, ϕ, J2, buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup,
@@ -146,7 +178,8 @@ function _build_maxwell_workspace_data(
 
     D_imag = Vector{T}(imag.(fft(Vector{T}(basis.D[:, 1]))))
     D_imag[1] = zero(T)
-    ω_em = T[m == 1 ? zero(T) : sqrt(max(zero(T), basis.K_eig[m] / basis.M_eig[m]))
+    ω_em = T[m == 1 ? zero(T) :
+             sqrt(max(zero(T), basis.K_eig[m])) / sqrt(basis.M_eig[m])
              for m in 1:N]
 
     Ψ_q = Matrix{Complex{T}}(undef, Nq, R_tot)
@@ -167,9 +200,9 @@ function _build_maxwell_workspace_data(
     hat1 = zeros(Complex{T}, N)
     hat2 = zeros(Complex{T}, N)
 
-    U_backup = Matrix{Complex{T}}(undef, N, R_tot)
-    A2_backup = Vector{T}(undef, N)
-    E2_backup = Vector{T}(undef, N)
+    U_backup, A2_backup, E2_backup,
+    plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d = _build_maxwell_backup_and_plans(
+        T, N, R_tot, buf1_c, hat1)
     C_next = Matrix{Complex{T}}(undef, N, R_tot)
     C_tmp = Matrix{Complex{T}}(undef, N, r_max)
     RHS = Matrix{Complex{T}}(undef, N, r_max)
@@ -185,12 +218,6 @@ function _build_maxwell_workspace_data(
     B2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), zeros(Complex{T}, nnz_M))
     F1 = lu(A1)
     F2 = lu(A2)
-
-    U_plan = zeros(Complex{T}, N, R_tot)
-    plan_fft_U = plan_fft!(U_plan, 1)
-    plan_ifft_U = plan_ifft!(U_plan, 1)
-    plan_fft_1d = plan_fft(buf1_c)
-    plan_ifft_1d = plan_ifft(hat1)
 
     return _MaxwellSplineWorkspaceData(
         D_imag, ω_em, Ψ_q, A2_q, w_n, w_j2, j2_n, b_load, rhs_pois,
@@ -296,6 +323,20 @@ function _check_maxwell_workspace(st::CoadjointMaxwellState{TS},
     ws.slice_ranges == st.slice_ranges || throw(ArgumentError(
         "$context: workspace slice_ranges do not match state slice_ranges"))
     return nothing
+end
+
+function _resolve_coadjoint_tol(
+        ::Nothing, ::Type{T}, ::AbstractString) where {T <: AbstractFloat}
+    return _resolve_coadjoint_tol(nothing, T)
+end
+
+function _resolve_coadjoint_tol(
+        tol::Real, ::Type{T}, context::AbstractString) where {T <: AbstractFloat}
+    tol_T = convert(T, tol)
+    (isfinite(tol_T) && tol_T >= zero(T)) || throw(ArgumentError(
+        "$context: tol must convert to a finite non-negative $T, " *
+        "got $tol (converted to $tol_T)"))
+    return tol_T
 end
 
 function _check_maxwell_state_finite(
@@ -549,10 +590,10 @@ function _maxwell_fourier_step_T1!(
     return nothing
 end
 
-function _maxwell_fourier_strang_substep!(
+function _maxwell_strang_substep!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
         data::_MaxwellFourierWorkspaceData{T},
-        τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool) where {T <: AbstractFloat}
+        τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, ::T, ::Int) where {T <: AbstractFloat}
     half_τ = T(0.5) * τ_sub
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     _maxwell_fourier_step_V!(st, data, half_τ, ωp2, diamagnetic)
@@ -731,10 +772,18 @@ function _maxwell_spline_step_V!(
             @inbounds for k in 1:nnz_M
                 mk = Complex{T}(M_nz[k])
                 vk = V_nz[k]
-                A1_nz[k] = ComplexF64(mk + c_a1 * vk)
-                B1_nz[k] = mk + c_b1 * vk
-                A2_nz[k] = ComplexF64(mk + c_a2 * vk)
-                B2_nz[k] = mk + c_b2 * vk
+                a1 = mk + c_a1 * vk
+                b1 = mk + c_b1 * vk
+                a2 = mk + c_a2 * vk
+                b2 = mk + c_b2 * vk
+                if !(isfinite(vk) && isfinite(a1) && isfinite(b1) &&
+                     isfinite(a2) && isfinite(b2))
+                    _throw_maxwell_overflow("spline Padé matrix", T)
+                end
+                A1_nz[k] = ComplexF64(a1)
+                B1_nz[k] = b1
+                A2_nz[k] = ComplexF64(a2)
+                B2_nz[k] = b2
             end
 
             C_l = view(C, :, rng)
@@ -862,7 +911,7 @@ function _maxwell_spline_step_T1!(
     return nothing
 end
 
-function _maxwell_spline_strang_substep!(
+function _maxwell_strang_substep!(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
         data::_MaxwellSplineWorkspaceData{T},
         τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, tol_T::T,
@@ -877,42 +926,9 @@ function _maxwell_spline_strang_substep!(
 end
 
 function _coadjoint_maxwell_step_impl!(
-        st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
+        st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting,
-        ws::CoadjointMaxwellWorkspace{T, <:CoadjointFourierBasis{T}},
-        τ_T::T, ::T) where {T <: AbstractFloat}
-    data = ws.data
-    dia = method.diamagnetic
-    copyto!(data.U_backup, st.U)
-    A1_backup = st.A1_bar
-    E1_backup = st.E1_bar
-    copyto!(data.A2_backup, st.A2)
-    copyto!(data.E2_backup, st.E2)
-    try
-        ωp2, ωp = dia ? _maxwell_plasma_freq(st) : (zero(T), zero(T))
-        if method.order == 2
-            _maxwell_fourier_strang_substep!(st, data, τ_T, ωp2, ωp, dia)
-        else
-            w1, w0 = _yoshida_weights(T)
-            _maxwell_fourier_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia)
-            _maxwell_fourier_strang_substep!(st, data, w0 * τ_T, ωp2, ωp, dia)
-            _maxwell_fourier_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia)
-        end
-    catch
-        copyto!(st.U, data.U_backup)
-        st.A1_bar = A1_backup
-        st.E1_bar = E1_backup
-        copyto!(st.A2, data.A2_backup)
-        copyto!(st.E2, data.E2_backup)
-        rethrow()
-    end
-    return st
-end
-
-function _coadjoint_maxwell_step_impl!(
-        st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
-        method::CoadjointMaxwellSplitting,
-        ws::CoadjointMaxwellWorkspace{T, <:CoadjointSplineBasis{T}},
+        ws::CoadjointMaxwellWorkspace{T},
         τ_T::T, tol_T::T) where {T <: AbstractFloat}
     data = ws.data
     dia = method.diamagnetic
@@ -925,15 +941,12 @@ function _coadjoint_maxwell_step_impl!(
     try
         ωp2, ωp = dia ? _maxwell_plasma_freq(st) : (zero(T), zero(T))
         if method.order == 2
-            _maxwell_spline_strang_substep!(st, data, τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, τ_T, ωp2, ωp, dia, tol_T, max_it)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_spline_strang_substep!(
-                st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
-            _maxwell_spline_strang_substep!(
-                st, data, w0 * τ_T, ωp2, ωp, dia, tol_T, max_it)
-            _maxwell_spline_strang_substep!(
-                st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, w0 * τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
         end
     catch
         copyto!(st.U, data.U_backup)
@@ -971,7 +984,7 @@ function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         τ::Real) where {T <: AbstractFloat}
     _check_maxwell_workspace(st, ws, "coadjoint_maxwell_step!")
     τ_T = _finite_step(τ, T)
-    tol_T = _resolve_coadjoint_tol(method.tol, T)
+    tol_T = _resolve_coadjoint_tol(method.tol, T, "coadjoint_maxwell_step!")
     _check_maxwell_state_finite(st, "coadjoint_maxwell_step!")
     iszero(τ_T) && return st
     return _coadjoint_maxwell_step_impl!(st, method, ws, τ_T, tol_T)
@@ -1072,7 +1085,7 @@ function run!(int::CoadjointMaxwellIntegrator, h5file)
     DT = eltype(state)
     _check_hdf5_type(eltype(times))
     _check_hdf5_type(DT)
-    _resolve_coadjoint_tol(method.tol, DT)
+    _resolve_coadjoint_tol(method.tol, DT, "run!")
     _check_maxwell_state_finite(state, "run!")
 
     h5open(h5file, "w") do h5

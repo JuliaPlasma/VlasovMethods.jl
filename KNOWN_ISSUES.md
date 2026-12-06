@@ -1371,9 +1371,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · Unscaled spline solver intermediates in `coadjoint_maxwell_step!` overflow `Float32` on extreme-scale fields, orbitals, or domains.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:726`
-- **evidence:** `_maxwell_spline_density_potential!` (`:583`), `_maxwell_spline_step_V!` (`:726`),
-  and `_maxwell_spline_step_T1!` (`:840`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
+- **location:** `src/coadjoint/maxwell_integrator.jl:767`
+- **evidence:** `_maxwell_spline_density_potential!` (`:624`), `_maxwell_spline_step_V!` (`:767`),
+  and `_maxwell_spline_step_T1!` (`:889`) evaluate `abs2(Ψ_q)`, `v2^2`, and `λ_m` in `T` without
   `frexp`/`ldexp` rescaling, throwing `ErrorException` and rolling back all five mutable state
   fields on overflow. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
   `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
@@ -1389,3 +1389,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form (extreme-scale boundary of
   `coadjoint_maxwell_step!`)
+
+### K189 · `_validate_splitting` accepts `Bool` values for `tol` and `max_iterations` in `CoadjointSplitting`.
+
+- **location:** `src/coadjoint/integrator.jl:5`
+- **evidence:** Because `Bool <: Integer <: Real`, `_validate_splitting` (`src/coadjoint/integrator.jl:5-10`)
+  accepts `CoadjointSplitting(2; tol = true)` (constructing `CoadjointSplitting{Bool}(2, true, 20)`)
+  and `CoadjointSplitting(2; max_iterations = true)` (constructing `CoadjointSplitting{Nothing}(2, nothing, 1)`)
+  instead of throwing `ArgumentError`.
+- **kind:** defect
+- **found:** 2026-12-06

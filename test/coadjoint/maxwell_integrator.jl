@@ -107,18 +107,18 @@ end
     @test m_max_it.max_iterations == Int(typemax(Int32))
 
     for bad_order in (-2, 0, 1, 3, 6, true, false)
-        @test_throws r"^ArgumentError: .*order must be 2 or 4" CoadjointMaxwellSplitting(bad_order)
-        @test_throws r"^ArgumentError: .*order must be 2 or 4" CoadjointMaxwellSplitting(;
+        @test_throws r"^ArgumentError: CoadjointMaxwellSplitting: order must be 2 or 4" CoadjointMaxwellSplitting(bad_order)
+        @test_throws r"^ArgumentError: CoadjointMaxwellSplitting: order must be 2 or 4" CoadjointMaxwellSplitting(;
             order = bad_order)
     end
 
-    for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf))
-        @test_throws r"^ArgumentError: .*tol must be finite and ≥ 0" CoadjointMaxwellSplitting(
+    for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf), true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellSplitting: tol must be finite and ≥ 0" CoadjointMaxwellSplitting(
             2; tol = bad_tol)
     end
 
-    for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64))
-        @test_throws r"^ArgumentError: .*max_iterations must lie in" CoadjointMaxwellSplitting(
+    for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64), true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellSplitting: max_iterations must lie in" CoadjointMaxwellSplitting(
             2; max_iterations = bad_it)
     end
 
@@ -301,7 +301,7 @@ end
             @test _matches_snapshot(st, snap)
 
             m_ovf_tol = CoadjointMaxwellSplitting(2; tol = 1.0e39)
-            @test_throws r"^ArgumentError: .*tol must convert to a finite" coadjoint_maxwell_step!(
+            @test_throws r"^ArgumentError: coadjoint_maxwell_step!: tol must convert to a finite" coadjoint_maxwell_step!(
                 st, m_ovf_tol, ws, T(0.1))
             @test _matches_snapshot(st, snap)
         end
@@ -311,7 +311,11 @@ end
         st_bad_u.U[2, 1] = Complex{T}(T(NaN), zero(T))
         @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.U contains non-finite" coadjoint_maxwell_step!(
             st_bad_u, method, ws, T(0.1))
-        @test isnan(real(st_bad_u.U[2, 1])) && st_bad_u.A2 == snap.A2
+        @test isnan(real(st_bad_u.U[2, 1])) &&
+              all(idx -> idx == CartesianIndex(2, 1) || st_bad_u.U[idx] == snap.U[idx],
+                  CartesianIndices(st_bad_u.U)) &&
+              st_bad_u.A1_bar === snap.A1_bar && st_bad_u.E1_bar === snap.E1_bar &&
+              st_bad_u.A2 == snap.A2 && st_bad_u.E2 == snap.E2
 
         st_bad_l = _copy_maxwell_state(st)
         st_bad_l.Λ[1] = T(Inf)
@@ -329,25 +333,34 @@ end
         st_bad_a1.A1_bar = T(NaN)
         @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.A1_bar is not finite" coadjoint_maxwell_step!(
             st_bad_a1, method, ws, T(0.1))
-        @test st_bad_a1.U == snap.U && st_bad_a1.A2 == snap.A2
+        @test st_bad_a1.U == snap.U && isnan(st_bad_a1.A1_bar) &&
+              st_bad_a1.E1_bar === snap.E1_bar &&
+              st_bad_a1.A2 == snap.A2 && st_bad_a1.E2 == snap.E2
 
         st_bad_e1 = _copy_maxwell_state(st)
         st_bad_e1.E1_bar = -T(Inf)
         @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.E1_bar is not finite" coadjoint_maxwell_step!(
             st_bad_e1, method, ws, T(0.1))
-        @test st_bad_e1.U == snap.U && st_bad_e1.A2 == snap.A2
+        @test st_bad_e1.U == snap.U && st_bad_e1.A1_bar === snap.A1_bar &&
+              st_bad_e1.E1_bar === -T(Inf) &&
+              st_bad_e1.A2 == snap.A2 && st_bad_e1.E2 == snap.E2
 
         st_bad_a2 = _copy_maxwell_state(st)
         st_bad_a2.A2[1] = T(Inf)
         @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.A2 contains non-finite" coadjoint_maxwell_step!(
             st_bad_a2, method, ws, T(0.1))
-        @test st_bad_a2.U == snap.U && st_bad_a2.E2 == snap.E2
+        @test st_bad_a2.U == snap.U && st_bad_a2.A1_bar === snap.A1_bar &&
+              st_bad_a2.E1_bar === snap.E1_bar &&
+              st_bad_a2.A2[1] === T(Inf) && st_bad_a2.A2[2:end] == snap.A2[2:end] &&
+              st_bad_a2.E2 == snap.E2
 
         st_bad_e2 = _copy_maxwell_state(st)
         st_bad_e2.E2[1] = T(NaN)
         @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.E2 contains non-finite" coadjoint_maxwell_step!(
             st_bad_e2, method, ws, T(0.1))
-        @test st_bad_e2.U == snap.U && st_bad_e2.A2 == snap.A2
+        @test st_bad_e2.U == snap.U && st_bad_e2.A1_bar === snap.A1_bar &&
+              st_bad_e2.E1_bar === snap.E1_bar && st_bad_e2.A2 == snap.A2 &&
+              isnan(st_bad_e2.E2[1]) && st_bad_e2.E2[2:end] == snap.E2[2:end]
 
         # Mutated invalid array shapes -> DimensionMismatch
         st_sh_u = _copy_maxwell_state(st)
@@ -555,7 +568,7 @@ end
         @test isapprox(st_dyn1.A2, st_dyn2.A2; rtol = 8 * eps(T), atol = 8 * eps(T))
         @test isapprox(st_dyn1.E2, st_dyn2.E2; rtol = 8 * eps(T), atol = 8 * eps(T))
 
-        # 0 B cold allocation on Fourier basis (with positive control)
+        # 0 B cold allocation on Fourier basis at two sizes (with positive control and unequal slices)
         if is_fourier && basis.domain == (zero(T), L)
             @test _allocations(collect, st0.A2) > 0
             if Base.JLOptions().check_bounds != 1
@@ -567,8 +580,63 @@ end
                     @test _allocations(
                         coadjoint_maxwell_step!, st_alloc, m_alloc, ws, τ) == 0
                 end
+
+                fb2 = CoadjointFourierBasis((zero(T), L), 32; hbar = coadjoint_hbar(L, T(4.0), 4))
+                sr2 = UnitRange{Int}[1:2, 3:5, 6:9]
+                R2 = 9
+                U2 = zeros(Complex{T}, 32, R2)
+                for rng in sr2
+                    for (j, c) in enumerate(rng)
+                        U2[j, c] = one(Complex{T})
+                    end
+                end
+                st2 = CoadjointMaxwellState(fb2, U2, fill(T(0.1), R2),
+                    T[-T(1.2), zero(T), T(1.5)], T[T(0.5), T(0.6), T(0.4)], sr2,
+                    T[T(0.1) * sin(T(2) * T(π) * x / L) for x in fb2.x],
+                    T[T(-0.08) * cos(T(2) * T(π) * x / L) for x in fb2.x];
+                    q = T(-1.3), A1_bar = T(0.12), E1_bar = T(-0.09))
+                ws2 = CoadjointMaxwellWorkspace(st2)
+                for ord in (2, 4), dia in (true, false)
+
+                    m_alloc2 = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
+                    st_alloc2 = _copy_maxwell_state(st2)
+                    @test _allocations(
+                        coadjoint_maxwell_step!, st_alloc2, m_alloc2, ws2, τ) == 0
+                end
             end
         end
+    end
+
+    # High-mass spatially uniform spline state (ϕ ≈ 0, A2 != 0): phi_floor prevents Picard stall
+    let N_u = 12, hbar_u = coadjoint_hbar(L, T(4.0), 4),
+        sb_u = CoadjointSplineBasis((zero(T), L), N_u, 3; hbar = hbar_u),
+        k0_u = T(2) * T(π) / L, s_mass = T === Float64 ? 1.0e12 : 1.0f7,
+        dt_u = T === Float64 ? 1.0e-5 : 1.0f-6,
+        f0_u = (x, v1, v2) -> s_mass * exp(-T(0.5) * (T(v1)^2 + T(v2)^2)) / (T(2) * T(π)),
+        st_u = CoadjointMaxwellState(
+            sb_u, f0_u, (T(-3.2), T(3.6)), 4, x -> T(0.2) * sin(k0_u * T(x)), x -> zero(T);
+            q = T(-1.3), A1_bar = zero(T), E1_bar = zero(T), rmax = 4),
+        ws_u = CoadjointMaxwellWorkspace(st_u), inv0_u = coadjoint_maxwell_invariants(st_u)
+
+        coadjoint_maxwell_step!(
+            st_u, CoadjointMaxwellSplitting(2; diamagnetic = false), ws_u, dt_u)
+        @test all(isfinite, st_u.U) && all(isfinite, st_u.A2) && all(isfinite, st_u.E2)
+        inv1_u = coadjoint_maxwell_invariants(st_u)
+        @test abs(inv1_u.mass - inv0_u.mass) / inv0_u.mass <= tol_inv
+        @test inv1_u.max_orthonormality_error <= tol_inv
+    end
+
+    # Small-domain Float32 spline workspace ω_em = sqrt(K_eig) / sqrt(M_eig) avoids premature Inf32
+    if T === Float32
+        sb_sm = CoadjointSplineBasis((0.0f0, 1.0f-20), 8, 3; hbar = 1.0f-20)
+        st_sm = CoadjointMaxwellState(sb_sm,
+            fill(ComplexF32(inv(sqrt(sum(sb_sm.M)))), 8, 1),
+            Float32[1.0f0], Float32[0.0f0], Float32[1.0f0], [1:1],
+            Float32[1.0f-25 * sin(Float32(i)) for i in 1:8], zeros(Float32, 8))
+        ws_sm = CoadjointMaxwellWorkspace(st_sm)
+        @test all(isfinite, ws_sm.data.ω_em)
+        coadjoint_maxwell_step!(st_sm, CoadjointMaxwellSplitting(2), ws_sm, 1.0f-22)
+        @test all(isfinite, st_sm.U) && all(isfinite, st_sm.A2) && all(isfinite, st_sm.E2)
     end
 end
 
@@ -823,6 +891,22 @@ end
         @test _matches_snapshot(st, snap)
     end
 
+    # 1b. Spline Yoshida-4 failure AFTER substep 1 mutates st.U: all 5 fields (including U) rolled back
+    let (τ_y, tol_y, max_it_y) = T === Float64 ? (4.5, 1e-10, 9) : (6.0f0, 1.0f-6, 5),
+        w1_y = inv(T(2) - cbrt(T(2))), st_y = _copy_maxwell_state(sts0),
+        snap_y = _snapshot(st_y), st_sub1 = _copy_maxwell_state(sts0)
+
+        coadjoint_maxwell_step!(
+            st_sub1, CoadjointMaxwellSplitting(2; tol = tol_y, max_iterations = max_it_y),
+            ws_s, w1_y * τ_y)
+        @test norm(st_sub1.U - snap_y.U) > one(T)
+
+        @test_throws r"^coadjoint_maxwell_step!: spline Picard iteration failed to converge" coadjoint_maxwell_step!(
+            st_y, CoadjointMaxwellSplitting(4; tol = tol_y, max_iterations = max_it_y),
+            ws_s, τ_y)
+        @test _matches_snapshot(st_y, snap_y)
+    end
+
     # 2. Spline EM phase overflow on extreme τ restores all 5 fields
     sb_sh = CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(0.25))
     sts_sh = _make_perturbed_state(sb_sh; rmax, Np2)
@@ -831,6 +915,30 @@ end
     @test_throws r"^coadjoint_maxwell_step!: (EM (longitudinal|transverse) phase|scaled substep τ/hbar) overflowed" coadjoint_maxwell_step!(
         sts_sh, CoadjointMaxwellSplitting(2), ws_sh, floatmax(T))
     @test _matches_snapshot(sts_sh, snap_sh)
+
+    # 2b. Spline Padé-[2/2] matrix assembly overflow throws ErrorException (never SingularException)
+    #     and restores all 5 fields (both hbar >= 1 floatmax τ and finite (s_T, V_q) product overflow)
+    let sb_p1 = CoadjointSplineBasis((zero(T), T(100.0)), 8, 3; hbar = T(4.0)),
+        f0_p1 = (x, v1, v2) -> exp(-T(0.5) * (T(v1)^2 + T(v2)^2)),
+        st_p1 = CoadjointMaxwellState(sb_p1, f0_p1, (T(-10.0), T(10.0)), 2,
+            x -> zero(T), x -> zero(T); q = -one(T), rmax = 2),
+        ws_p1 = CoadjointMaxwellWorkspace(st_p1), snap_p1 = _snapshot(st_p1)
+
+        @test_throws r"^coadjoint_maxwell_step!: spline Padé matrix overflowed" coadjoint_maxwell_step!(
+            st_p1, CoadjointMaxwellSplitting(2), ws_p1, floatmax(T))
+        @test _matches_snapshot(st_p1, snap_p1)
+    end
+    let (big_p2, τ_p2) = T === Float64 ? (1.0e100, 1.0e200) : (1.0f10, 1.0f25),
+        sb_p2 = CoadjointSplineBasis((zero(T), L), 8, 3; hbar = one(T)),
+        c_uni = fill(Complex{T}(inv(sqrt(sum(sb_p2.M)))), 8, 1),
+        st_p2 = CoadjointMaxwellState(sb_p2, c_uni, T[one(T)], T[big_p2], T[one(T)], [1:1],
+            zeros(T, 8), zeros(T, 8); q = -one(T), A1_bar = T(0.1), E1_bar = T(-0.05)),
+        ws_p2 = CoadjointMaxwellWorkspace(st_p2), snap_p2 = _snapshot(st_p2)
+
+        @test_throws r"^coadjoint_maxwell_step!: spline Padé matrix overflowed" coadjoint_maxwell_step!(
+            st_p2, CoadjointMaxwellSplitting(2), ws_p2, τ_p2)
+        @test _matches_snapshot(st_p2, snap_p2)
+    end
 
     # 3. Fourier phase overflow on extreme τ (both orders) restores all 5 fields
     for ord in (2, 4)
@@ -942,15 +1050,16 @@ end
 
             int_ovf_tol = CoadjointMaxwellIntegrator(
                 stf, CoadjointMaxwellSplitting(2; tol = 1.0e39), (zero(T), T(0.2)), T(0.1))
-            @test_throws r"^ArgumentError: .*tol must convert to a finite" run!(
+            @test_throws r"^ArgumentError: run!: tol must convert to a finite" run!(
                 int_ovf_tol, sentinel)
             @test read(sentinel, String) == "untouched"
         end
 
-        # Non-finite state fields fail before opening sentinel
+        # Non-finite state fields and negative Λ fail before opening sentinel
         for mutate! in (
             s -> (s.U[1, 1] = Complex{T}(T(NaN), zero(T))),
             s -> (s.Λ[1] = T(Inf)),
+            s -> (s.Λ[1] = -T(1e-3)),
             s -> (s.A1_bar = T(NaN)),
             s -> (s.E1_bar = T(Inf)),
             s -> (s.A2[1] = T(NaN)),
@@ -1045,7 +1154,7 @@ end
                   snap_z.U
         end
 
-        # Mid-run failure status attribute and clean file close on spline Picard throw
+        # Mid-run failure status attribute and clean file close on spline Picard throw (step 1)
         st_fail = _copy_maxwell_state(sts)
         snap_fail = _snapshot(st_fail)
         m_fail = CoadjointMaxwellSplitting(2; tol = zero(T), max_iterations = 1)
@@ -1060,6 +1169,35 @@ end
             @test complex.(read(h5, "U_real")[:, :, 1], read(h5, "U_imag")[:, :, 1]) ==
                   snap_fail.U
             @test read(h5, "A2")[:, 1] == snap_fail.A2
+        end
+
+        # Mid-run failure at step 2 after snapshot 2 is written
+        let (dt_f2, tol_f2, max_it_f2) = T === Float64 ? (3.0, 1e-10, 5) :
+                                         (2.5f0, 1.0f-5, 2),
+            m_f2 = CoadjointMaxwellSplitting(
+                2; diamagnetic = false, tol = tol_f2, max_iterations = max_it_f2),
+            st_ref1 = _copy_maxwell_state(sts), st_f2 = _copy_maxwell_state(sts),
+            snap_f2_0 = _snapshot(st_f2), h5_f2 = joinpath(dir, "fail_step2_$(T).h5")
+
+            coadjoint_maxwell_step!(st_ref1, m_f2, dt_f2)
+            snap_f2_1 = _snapshot(st_ref1)
+            @test_throws r"^coadjoint_maxwell_step!: spline Picard iteration failed to converge" run!(
+                CoadjointMaxwellIntegrator(st_f2, m_f2, (zero(T), T(3) * dt_f2), dt_f2),
+                h5_f2)
+            @test _matches_snapshot(st_f2, snap_f2_1)
+            h5open(h5_f2, "r") do h5
+                @test attrs(h5)["status"] == "failed at step 2: ErrorException"
+                @test attrs(h5)["hbar"] == st_f2.basis.hbar
+                @test attrs(h5)["q"] == st_f2.q
+                Ur = read(h5, "U_real")
+                Ui = read(h5, "U_imag")
+                @test complex.(Ur[:, :, 1], Ui[:, :, 1]) == snap_f2_0.U
+                @test complex.(Ur[:, :, 2], Ui[:, :, 2]) == snap_f2_1.U
+                @test read(h5, "A1_bar")[2] === snap_f2_1.A1_bar
+                @test read(h5, "E1_bar")[2] === snap_f2_1.E1_bar
+                @test read(h5, "A2")[:, 2] == snap_f2_1.A2
+                @test read(h5, "E2")[:, 2] == snap_f2_1.E2
+            end
         end
     end
 end
