@@ -39,6 +39,7 @@ const TESTS = [
         "Coadjoint-Orbit Integrator" => "coadjoint/integrator.jl",
         "Coadjoint-Orbit Vlasov–Maxwell Distribution" => "coadjoint/maxwell_distribution.jl",
         "Coadjoint-Orbit Vlasov–Maxwell Integrator" => "coadjoint/maxwell_integrator.jl",
+        "Coadjoint-Orbit 2D2V Vlasov–Poisson" => "coadjoint/distribution_2d.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
         "Spline Parity Splitting" => "splinebased/parity.jl",
         "Spline Parity Midpoint" => "splinebased/parity_midpoint.jl",

@@ -245,17 +245,21 @@ end
 @doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
+    CoadjointWorkspace(basis::CoadjointFourierBasis2D, rank::Integer; q = -one(T))
+    CoadjointWorkspace(d::CoadjointOrbitDistribution2D)
 
 Preallocated workspace for [`coadjoint_step!`](@ref) on `basis` and coadjoint-orbit rank `rank`.
 
-Stores preallocated scratch arrays and FFTW plans for orbital and Poisson transforms. For
+Stores preallocated scratch arrays and FFTW plans for orbital and Poisson transforms, plus the
+particle charge `q` for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson). For
 [`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly quadrature table
 (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
 sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK factorisation objects.
 
-Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)`.
+Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D, `q` is finite and
+nonzero in `eltype(basis)`).
 """
-struct CoadjointWorkspace{T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}, DT}
+struct CoadjointWorkspace{T <: AbstractFloat, BT, DT}
     basis::BT
     rank::Int
     data::DT
@@ -266,6 +270,13 @@ struct CoadjointWorkspace{T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}, D
         r = _validate_workspace_rank(length(basis), rank)
         data = _build_workspace_data(basis, r)
         return new{T, BT, typeof(data)}(basis, r, data)
+    end
+
+    function CoadjointWorkspace(basis::BT, rank::Int, data::DT) where {BT, DT}
+        T = eltype(basis)
+        T <: AbstractFloat || throw(ArgumentError(
+            "CoadjointWorkspace: basis element type must be <: AbstractFloat, got $T"))
+        return new{T, BT, DT}(basis, rank, data)
     end
 end
 
@@ -290,7 +301,8 @@ function _check_coadjoint_workspace(d::CoadjointOrbitDistribution{TD},
         "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
     length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
-    if (d.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
+    if !(ws.basis isa AbstractCoadjointBasis) ||
+       (d.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind ($(nameof(typeof(d.basis))))"))
@@ -655,28 +667,36 @@ end
 @doc raw"""
     coadjoint_step!(d::CoadjointOrbitDistribution, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
     coadjoint_step!(d::CoadjointOrbitDistribution, method::CoadjointSplitting, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, τ::Real) -> d
 
-Advance the coadjoint-orbit distribution `d` in place by one step of length `τ` using `method`
-and preallocated `workspace`, and return `d`. The three-argument convenience method allocates a
+Advance the coadjoint-orbit distribution `d` (1D1V [`CoadjointOrbitDistribution`](@ref) or 2D2V
+[`CoadjointOrbitDistribution2D`](@ref)) in place by one step of length `τ` using `method` and
+preallocated `workspace`, and return `d`. The three-argument convenience methods allocate a
 temporary [`CoadjointWorkspace`](@ref).
 
 Before any write to `d.U`, validates that `workspace` matches `d.basis` (kind, element type,
-length, domain, `hbar`, and spline degree) and rank `size(d.U, 2)`, that `τ` converts to a finite
-value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts to a finite
-non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite. Throws `DimensionMismatch`
-when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with each other, and
-`ArgumentError` for every other failed check. A zero step (`τ == 0`) returns `d` unchanged;
-negative `τ` steps backward in time.
+grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` in 2D) and rank, that `τ`
+converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts
+to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and for 2D,
+that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U` and `d.Λ`
+disagree with `d.basis` and with each other, and `ArgumentError` for every other failed check. A
+zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
 
-If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref) or
-[`CoadjointSplineBasis`](@ref)), the Picard floor overflows, or the midpoint potential Picard
-iteration on [`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on
-any Strang or Yoshida substep, restores `d.U` to its exact pre-step state and throws
-`ErrorException`.
+On [`CoadjointOrbitDistribution2D`](@ref), each Strang substep applies the symmetric
+``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition with scaled phase arithmetic; `order = 4`
+applies the symmetric Yoshida triple jump.
 
-Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
-or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or `floatmax(T)` can
-underflow or overflow; an overflow throws and restores `d.U` as above.
+If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
+[`CoadjointSplineBasis`](@ref), or [`CoadjointFourierBasis2D`](@ref)), the Picard floor overflows,
+or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to converge
+within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact
+pre-step state and throws `ErrorException`.
+
+The 1D methods evaluate in plain `T` arithmetic without rescaling intermediate quantities, so a
+step, state, or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or
+`floatmax(T)` can underflow or overflow; the 2D method rescales phases but evaluates plain-`T`
+FFTs and density sums; in either case an overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}

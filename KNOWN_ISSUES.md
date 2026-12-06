@@ -1425,10 +1425,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:363`
-- **evidence:** the Fourier potential kick (`integrator.jl:363`) and the Fourier kinetic substep
-  (`:388`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:505`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+- **location:** `src/coadjoint/integrator.jl:375`
+- **evidence:** the Fourier potential kick (`integrator.jl:375`) and the Fourier kinetic substep
+  (`:400`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`:517`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
   (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
@@ -1443,3 +1443,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
   `coadjoint_hbar` (see K186 and K188)
+
+### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/distribution_2d.jl:604`
+- **evidence:** while `purity_casimir`, `cubic_casimir`, and phase ratios in `coadjoint_step!`
+  are rescaled via `frexp`/`ldexp`, the density sums (`distribution_2d.jl:604`, `:791`), 2D FFTs,
+  and positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, `Λ[1] * abs2(U[1, 1, 1]) = 4.0f0`
+  is finite, yet `coadjoint_invariants(d)` returns `mass = Inf32` and `energy_kinetic = NaN32`,
+  and `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` throws
+  `ErrorException: coadjoint_step!: 2D Fourier potential kick phase overflowed in Float32` while
+  restoring `d.U` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
+  arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)

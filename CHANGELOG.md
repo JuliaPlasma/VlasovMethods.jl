@@ -19,6 +19,21 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
+  `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
+  `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers
+  `kx_d1`/`ky_d1`, velocity lattices `vx`/`vy`, kinetic eigenvalues `Tx`/`Ty`, 2D Poisson Green
+  multipliers `G_hat`, and orthogonal 2D Leray projection matrices `Pxx`, `Pxy`, `Pyy`.
+- **`CoadjointOrbitDistribution2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
+  Vlasov–Poisson state (`Nx × Ny × R` orbitals `U`, weights `Λ ≥ 0`, nonzero charge `q` defaulting
+  to `-one(T)`) in `Float32` and `Float64`, with direct (copying), general 2D positive
+  square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
+  `coadjoint_invariants` (exact 2D Poisson solve, scaled `purity_casimir` and `cubic_casimir`,
+  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (relaxed to parameterise the
+  basis type so 2D workspaces are concrete `CoadjointWorkspace{T, CoadjointFourierBasis2D{T}}`
+  with batched 2D FFTW plans and `U_backup`), and `coadjoint_step!` (symmetric Strang
+  `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple jump with 0 B warm allocation, scaled
+  phase arithmetic, and exact rollback of `d.U` on phase overflow).
 - **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
   time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
   `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
