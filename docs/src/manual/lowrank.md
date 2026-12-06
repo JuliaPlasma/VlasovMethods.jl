@@ -471,7 +471,7 @@ kinetic initial condition `f0(x, v1, v2)` by applying the exact canonical shift
 [`CoadjointFourierBasis`](@ref) or a [`CoadjointSplineBasis`](@ref). [`coadjoint_maxwell_fields`](@ref)
 evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
-energy, overflow-safe purity Casimir
+energy, purity Casimir
 ``\sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``,
 longitudinal and canonical/physical transverse momenta, discrete Poisson Gauss's law residual, and
 maximum slice orthonormality error.
