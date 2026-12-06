@@ -69,7 +69,7 @@ function _build_fourier_operators_2d(::Type{T}, ax::T, ay::T, Lx::T, Ly::T,
             kxi = kx[i]
             k2_ij = kxi * kxi + kyj2
             k2[i, j] = k2_ij
-            G_hat[i, j] = iszero(k2_ij) ? zero(T) : inv(k2_ij)
+            G_hat[i, j] = (i == 1 && j == 1) ? zero(T) : inv(k2_ij)
 
             kxdi = kx_d1[i]
             if iszero(kxdi) && iszero(kydj)
@@ -474,6 +474,11 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
         end
     end
     sort!(pairs; by = p -> (-p[1], p[2], p[3]))
+
+    if iszero(pairs[1][1])
+        return CoadjointOrbitDistribution2D(
+            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T)
+    end
 
     thresh = rtol_T * pairs[1][1]
     R = max(1, count(p -> p[1] >= thresh, pairs))

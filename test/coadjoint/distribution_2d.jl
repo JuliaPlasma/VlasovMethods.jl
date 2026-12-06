@@ -219,10 +219,13 @@ end
     @test_throws r"^ArgumentError: CoadjointFourierBasis2D: hbar must be ≥ floatmin" CoadjointFourierBasis2D(
         dom, dom, 4, 4; hbar = nextfloat(zero(T)))
 
-    # Extreme tiny L causing spectral operator overflow
+    # Extreme tiny L causing k^2 overflow and huge L causing k^2 underflow / G_hat overflow
     tiny_L = T === Float32 ? T(1.0f-25) : T(1.0e-180)
     @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
         tiny_L, T(4.0), 4, 4; hbar = one(T))
+    huge_L = T === Float32 ? T(1.0f25) : T(1.0e180)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
+        huge_L, huge_L, 4, 4; hbar = one(T))
 end
 
 @testset "CoadjointOrbitDistribution2D construction, separable parity, invariants, and copying, $T" for T in (
@@ -362,7 +365,7 @@ end
     @test isapprox(sum(d_sep_r.Λ), invs_gen.mass; rtol = (T === Float64 ? 1e-11 : 1e-5))
     @test sum(d_sep_r_un.Λ) < sum(d_sep_r.Λ)
 
-    # Continuum 2D2V purity Casimir normalisation on 24 x 18, hbar = 1.5 (kills MU1)
+    # Continuum 2D2V purity Casimir normalisation on 24 x 18, hbar = 1.5
     b_pur = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 24, 18; hbar = T(1.5))
     alpha_p = T(0.2)
     f_pur = _oblique_maxwellian_2d(T, Lx, Ly; alpha = alpha_p)
@@ -373,7 +376,7 @@ end
     @test invs_pur.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test invs_pur.max_orthonormality_error < (T === Float64 ? 1e-12 : 1e-5)
 
-    # Post-construction mutation of direct inputs preserves stored arrays (kills MU2)
+    # Post-construction mutation of direct inputs preserves stored arrays
     U_in = copy(d.U)
     Λ_in = copy(d.Λ)
     U_snap = copy(U_in)
@@ -430,7 +433,7 @@ end
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, zeros(Complex{T}, Nx, Ny, Nx * Ny + 1), ones(T, Nx * Ny + 1))
 
-    # Invalid q (kills MU3)
+    # Invalid q
     for bad_q in (zero(T), -zero(T), T(NaN), T(Inf), -T(Inf), true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, Λ_ok; q = bad_q)
@@ -472,11 +475,16 @@ end
         @test invs_z.max_orthonormality_error === zero(T)
     end
 
-    # Separable zero factor
+    # Separable zero factor and product underflow
     dz_sep = CoadjointOrbitDistribution2D(
         basis, _ -> zero(T), _ -> one(T), _ -> one(T), _ -> one(T))
     @test size(dz_sep) == (Nx, Ny, 1)
     @test dz_sep.Λ == T[zero(T)]
+    tiny_g = T === Float32 ? T(1.0f-25) : T(1.0e-170)
+    dz_sep_uf = CoadjointOrbitDistribution2D(
+        basis, _ -> tiny_g, _ -> tiny_g, _ -> one(T), _ -> one(T); rx = 2, ry = 2)
+    @test size(dz_sep_uf) == (Nx, Ny, 1)
+    @test dz_sep_uf.Λ == T[zero(T)]
 
     # Non-finite f0 and invalid kwargs in general and separable constructors
     for bad_f in ((x, y, vx, vy) -> T(NaN), (x, y, vx, vy) -> T(Inf),
@@ -728,7 +736,7 @@ end
         @test maximum(abs, d_run.U - d0.U) < 10 * tol_rev
     end
 
-    # Temporal convergence orders in Float64: Strang 2.0 ± 0.15, Yoshida 4.0 ± 0.25 (kills MU4)
+    # Temporal convergence orders in Float64: Strang 2.0 ± 0.15, Yoshida 4.0 ± 0.25
     if T === Float64
         T_end = 0.4
         # Fine Yoshida reference
@@ -769,7 +777,7 @@ end
         @test 3.75 <= ord4_bc <= 4.25
     end
 
-    # 2D2V -> 1D1V axis-aligned Landau reduction (kills MU4)
+    # 2D2V -> 1D1V axis-aligned Landau reduction
     Lx_l = T(4π)
     Ly_l = T(2π)
     Nx_l, Ny_l = 12, 6
@@ -866,12 +874,10 @@ end
         @test all(isfinite, d_safe.U)
     end
 
-    # Overflow in potential kick AFTER first kinetic substep mutates d.U -> exact rollback (kills MU5)
+    # Overflow in potential kick after first kinetic substep mutates d.U -> exact rollback
     b_ov = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 4, 4; hbar = one(T))
-    U_ov = zeros(Complex{T}, 4, 4, 1)
-    U_ov[1, 1, 1] = one(Complex{T})
     # Pick non-uniform orbital so kinetic substep modifies U_ov and ϕ != 0
-    U_ov .= zero(Complex{T})
+    U_ov = zeros(Complex{T}, 4, 4, 1)
     U_ov[1, 1, 1] = Complex{T}(T(0.6), zero(T))
     U_ov[2, 2, 1] = Complex{T}(T(0.8), zero(T))
     q_ov = T === Float32 ? T(1.0f15) : T(1.0e120)
