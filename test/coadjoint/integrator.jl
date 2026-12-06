@@ -658,9 +658,10 @@ end
         d_zeroL, CoadjointSplitting(2), ws_f, floatmax(T) / T(2))
     @test d_zeroL.U == U_before_z
 
-    # Yoshida substep 1 mutates d.U, substep 2 (|w_0| > w_1) overflows kinetic phase -> full rollback
+    # Yoshida substep 1 mutates d.U, substep 2 (|w_0| > w_1) overflows the kinetic phase product
+    # τ_sub * T_kin -> full rollback
     w1 = inv(T(2) - cbrt(T(2)))
-    τ_yosh_ovf = floatmax(T) / (T(1.5) * maximum(fb.T_kin) / fb.hbar)
+    τ_yosh_ovf = floatmax(T) / (T(1.5) * maximum(fb.T_kin))
     d_sub1 = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
     coadjoint_step!(d_sub1, CoadjointSplitting(2), ws_f, w1 * τ_yosh_ovf)
     @test d_sub1.U != df0.U
@@ -720,19 +721,6 @@ end
         end
     end
 
-    # Huge-L with tiny-Λ avoids intermediate L^2 overflow in phi_floor
-    let L_hi = T === Float64 ? 1.0e155 : 1.5f20, N_hi = 8, r_hi = 4
-        sb_hi = CoadjointSplineBasis((zero(T), L_hi), N_hi, 3; hbar = L_hi)
-        f_hi = (x, v) -> exp(-T(0.5) * (T(v) / L_hi)^2)
-        ds_hi = CoadjointOrbitDistribution(sb_hi, f_hi; rmax = r_hi)
-        d_hi = CoadjointOrbitDistribution(sb_hi, copy(ds_hi.U), fill(T(1e-25), size(ds_hi.U, 2)))
-        ws_hi = CoadjointWorkspace(d_hi)
-        coadjoint_step!(d_hi, CoadjointSplitting(2), ws_hi, T(0.1))
-        @test eltype(d_hi) === T
-        @test all(isfinite, d_hi.U)
-        @test _orthonormality_error(d_hi) <= T(512) * eps(T) * sqrt(T(N_hi))
-    end
-
     # Concentrated spike state where norm(ϕ_bar) > phi_floor: must use max(norm(ϕ_bar), phi_floor)
     let L_sp = T(4π), N_sp = 64, r_sp = 2
         hbar_sp = coadjoint_hbar(L_sp, T(4.0), r_sp)
@@ -783,69 +771,19 @@ end
         @test norm(d_se.U - U0_se) / norm(U0_se) <= tol_se
     end
 
-    # Overflow-capped phi_floor: mass * L * c exceeds floatmax(T) while potential stays finite
-    let N_cap = 8, tol_cap = T(512) * eps(T) * sqrt(T(N_cap))
-        L_cap, Λ_cap, hbar_cap = T === Float64 ? (2.0^30, 1.0e301, 1.0e301) :
-                                 (1.0f6, 1.0f34, 1.0f34)
-        sb_cap = CoadjointSplineBasis((zero(T), L_cap), N_cap, 3; hbar = hbar_cap)
-        U_cap = fill(Complex{T}(one(T) / sqrt(sum(sb_cap.M))), N_cap, 1)
-        d_cap = CoadjointOrbitDistribution(sb_cap, U_cap, T[Λ_cap])
-        ws_cap = CoadjointWorkspace(d_cap)
-        coadjoint_step!(d_cap, CoadjointSplitting(2), ws_cap, T(0.1))
-        @test eltype(d_cap) === T
-        @test all(isfinite, d_cap.U)
-        @test _orthonormality_error(d_cap) <= tol_cap
-    end
-end
-
-@testset "Fourier three-factor phase scaling without premature overflow, $T" for T in (
-    Float64, Float32)
-    # 1. Kinetic T_kin / hbar overflows while (τ * T_kin) / hbar is finite
-    let N_k = 32, tol_k = T(512) * eps(T) * sqrt(T(N_k))
-        L_k, hbar_k, τ_k = T === Float32 ? (1.0f-20, 1.0f-5, 1.0f-10) :
-                           (1.0e-175, 1.0e-40, 1.0e-100)
-        fb_k = CoadjointFourierBasis((zero(T), L_k), N_k; hbar = hbar_k)
-        @test !isfinite(maximum(fb_k.T_kin) / hbar_k)
-        U0_k = zeros(Complex{T}, N_k, 2)
-        U0_k[1, 1] = one(Complex{T})
-        U0_k[2, 2] = one(Complex{T})
-        d_k = CoadjointOrbitDistribution(fb_k, U0_k, zeros(T, 2))
-        ws_k = CoadjointWorkspace(d_k)
-        coadjoint_step!(d_k, CoadjointSplitting(2), ws_k, τ_k)
-        @test eltype(d_k) === T
-        @test all(isfinite, d_k.U)
-        @test _orthonormality_error(d_k) <= tol_k
-    end
-
-    # 2. τ / hbar overflows while both (τ * ϕ) / hbar and (τ * T_kin) / hbar are finite
-    # 3. τ * val overflows while both (τ * ϕ) / hbar and (τ * T_kin) / hbar are finite
-    # 4. ϕ / hbar overflows while (τ * ϕ) / hbar is finite
-    let N_p = 16, tol_p = T(512) * eps(T) * sqrt(T(N_p))
-        cases = T === Float32 ?
-                (
-            (1.0f0, 1.0f-15, 1.0f30, 1.0f-20),
-            (1.0f15, 1.0f25, 1.0f25, 1.0f5),
-            (1.0f0, 1.0f-18, 1.0f-15, 1.0f26)
-        ) :
-                (
-            (1.0, 1.0e-120, 1.0e240, 1.0e-160),
-            (1.0e120, 1.0e200, 1.0e200, 1.0e40),
-            (1.0, 1.0e-150, 1.0e-100, 1.0e180)
-        )
-        U_base = zeros(Complex{T}, N_p, 2)
-        for j in 1:N_p
-            U_base[j, 1] = Complex{T}(one(T) / sqrt(T(N_p)))
-            U_base[j, 2] = Complex{T}(cos(T(2π) * T(j - 1) / T(N_p)) / sqrt(T(N_p ÷ 2)))
-        end
-        for (L_p, hbar_p, τ_p, Λ_p) in cases
-            fb_p = CoadjointFourierBasis((zero(T), L_p), N_p; hbar = hbar_p)
-            d_p = CoadjointOrbitDistribution(fb_p, copy(U_base), fill(Λ_p, 2))
-            ws_p = CoadjointWorkspace(d_p)
-            coadjoint_step!(d_p, CoadjointSplitting(2), ws_p, τ_p)
-            @test eltype(d_p) === T
-            @test all(isfinite, d_p.U)
-            @test _orthonormality_error(d_p) <= tol_p
-        end
+    # Picard floor mass * L * c beyond floatmax(T) while the potential stays finite -> overflow
+    # error, not a Picard failure, and d.U restored
+    let N_fl = 8
+        L_fl, Λ_fl, hbar_fl = T === Float64 ? (2.0^30, 1.0e301, 1.0e301) :
+                              (1.0f6, 1.0f34, 1.0f34)
+        sb_fl = CoadjointSplineBasis((zero(T), L_fl), N_fl, 3; hbar = hbar_fl)
+        U_fl = fill(Complex{T}(one(T) / sqrt(sum(sb_fl.M))), N_fl, 1)
+        d_fl = CoadjointOrbitDistribution(sb_fl, U_fl, T[Λ_fl])
+        ws_fl = CoadjointWorkspace(d_fl)
+        U_before_fl = copy(d_fl.U)
+        @test_throws r"^coadjoint_step!: spline Picard floor overflowed" coadjoint_step!(
+            d_fl, CoadjointSplitting(2), ws_fl, T(0.1))
+        @test d_fl.U == U_before_fl
     end
 end
 

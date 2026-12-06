@@ -28,6 +28,11 @@ in `T = promote_type(typeof(float(L)), typeof(float(V_eff)))`, where `L` is the 
 
 Throws an `ArgumentError` unless `L` and `V_eff` are finite and strictly positive in `T`,
 `rank ≥ 1`, and the resulting `hbar` is finite and strictly positive in `T`.
+
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so arguments
+whose product `L * V_eff`, rank `T(rank)` or quotient approach `floatmin(T)` or `floatmax(T)`
+(reached easily in `Float16`) can underflow or overflow; a result that is then not finite and
+strictly positive throws the `ArgumentError` above.
 """
 function coadjoint_hbar(L::Real, V_eff::Real, rank::Integer)
     T = promote_type(typeof(float(L)), typeof(float(V_eff)))
@@ -39,10 +44,7 @@ function coadjoint_hbar(L::Real, V_eff::Real, rank::Integer)
         throw(ArgumentError("coadjoint_hbar: V_eff must be finite and positive in $T, got $V_eff"))
     rank >= 1 ||
         throw(ArgumentError("coadjoint_hbar: rank must be ≥ 1, got $rank"))
-    mL, eL = frexp(L_T)
-    mV, eV = frexp(V_T)
-    mR, eR = frexp(float(rank))
-    hbar = ldexp((mL * mV) / (T(π) * T(mR)), eL + eV - eR)
+    hbar = (L_T * V_T) / (T(π) * T(rank))
     isfinite(hbar) && hbar > zero(T) ||
         throw(ArgumentError(
             "coadjoint_hbar: resulting hbar = $hbar is not finite and positive in $T"))
