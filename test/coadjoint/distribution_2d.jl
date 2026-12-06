@@ -34,6 +34,41 @@ function _alloc_control(a::A) where {A}
     return @allocated collect(a)
 end
 
+function _dft2d_big(A::AbstractMatrix)
+    Nx, Ny = size(A)
+    out = zeros(Complex{BigFloat}, Nx, Ny)
+    two_pi = 2 * big(π)
+    for l in 0:(Ny - 1), k in 0:(Nx - 1)
+
+        s = zero(Complex{BigFloat})
+        for j in 0:(Ny - 1), i in 0:(Nx - 1)
+
+            s += Complex{BigFloat}(A[i + 1, j + 1]) *
+                 cis(-two_pi * (BigFloat(k * i) / Nx + BigFloat(l * j) / Ny))
+        end
+        out[k + 1, l + 1] = s
+    end
+    return out
+end
+
+function _idft2d_big(A::AbstractMatrix)
+    Nx, Ny = size(A)
+    inv_N = inv(BigFloat(Nx * Ny))
+    out = zeros(Complex{BigFloat}, Nx, Ny)
+    two_pi = 2 * big(π)
+    for j in 0:(Ny - 1), i in 0:(Nx - 1)
+
+        s = zero(Complex{BigFloat})
+        for l in 0:(Ny - 1), k in 0:(Nx - 1)
+
+            s += Complex{BigFloat}(A[k + 1, l + 1]) *
+                 cis(two_pi * (BigFloat(k * i) / Nx + BigFloat(l * j) / Ny))
+        end
+        out[i + 1, j + 1] = s * inv_N
+    end
+    return out
+end
+
 @testset "Exports and docstrings" begin
     exported = names(VlasovMethods)
     for sym in COADJOINT_2D_EXPORTS
@@ -56,6 +91,10 @@ end
     @test all(f -> isconcretetype(fieldtype(typeof(b), f)), fieldnames(typeof(b)))
     @test eltype(b) === T
     @test size(b) == (Nx, Ny)
+    @test size(b, 1) == Nx
+    @test size(b, 2) == Ny
+    @test size(b, 3) == 1
+    @test_throws BoundsError((Nx, Ny), 0) size(b, 0)
     @test length(b) == Nx * Ny
     @test b.x_domain == (ax, bx)
     @test b.y_domain == (ay, by)
@@ -145,12 +184,23 @@ end
     # Smallest valid grid 2 x 2
     b2 = CoadjointFourierBasis2D(T(2.0), T(3.0), 2, 2; hbar)
     @test size(b2) == (2, 2)
+    @test size(b2, 1) == 2 && size(b2, 2) == 2 && size(b2, 3) == 1
     @test length(b2) == 4
     @test b2.kx_d1 == zeros(T, 2)
     @test b2.ky_d1 == zeros(T, 2)
     @test b2.Pxx == ones(T, 2, 2)
     @test b2.Pxy == zeros(T, 2, 2)
     @test b2.Pyy == ones(T, 2, 2)
+
+    # Extreme hbar where 2π * hbar overflows T while 2π * (hbar / L) is finite
+    L_hv = T === Float32 ? T(5.0f19) : T(4.0e154)
+    hbar_hv = T === Float32 ? T(1.0f38) : T(4.0e307)
+    @test isinf((T(2) * T(π)) * hbar_hv)
+    b_hv = CoadjointFourierBasis2D((zero(T), L_hv), (zero(T), L_hv), 4, 4; hbar = hbar_hv)
+    @test isfinite(b_hv.hvx) && isfinite(b_hv.hvy)
+    hv_ref = T((2 * big(π)) * (big(hbar_hv) / big(L_hv)))
+    @test isapprox(b_hv.hvx, hv_ref; rtol = 8 * eps(T))
+    @test isapprox(b_hv.hvy, hv_ref; rtol = 8 * eps(T))
 end
 
 @testset "CoadjointFourierBasis2D type promotion" begin
@@ -182,13 +232,30 @@ end
     @test_throws r"^TypeError: in CoadjointFourierBasis2D, in T" CoadjointFourierBasis2D{Float16}
     @test_throws r"^TypeError: in CoadjointFourierBasis2D, in T" CoadjointFourierBasis2D{BigFloat}
 
-    # Odd, < 2, and Bool Nx / Ny
-    for bad_n in (-2, 0, 1, 3, 5, true, false)
+    # Odd, < 2, > typemax(Int), and Bool Nx / Ny
+    for bad_n in (-2, 0, 1, 3, 5, true, false,
+        UInt128(typemax(Int)) + UInt128(1), BigInt(typemax(Int)) + BigInt(2))
         @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
             dom, dom, bad_n, 4; hbar)
         @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
             dom, dom, 4, bad_n; hbar)
     end
+
+    # Bool domain endpoints and Bool Lx / Ly
+    for bad_bdom in ((false, true), (zero(T), true), (false, T(4.0)))
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
+            bad_bdom, dom, 4, 4; hbar)
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
+            dom, bad_bdom, 4, 4; hbar)
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D{T}(
+            bad_bdom, dom, 4, 4; hbar)
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D{T}(
+            dom, bad_bdom, 4, 4; hbar)
+    end
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
+        true, T(4.0), 4, 4; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
+        T(4.0), true, 4, 4; hbar)
 
     # Reversed, zero-width, and non-finite domains
     for bad_dom in (
@@ -207,6 +274,12 @@ end
         collapse_dom, dom, 1024, 4; hbar)
     @test_throws r"^ArgumentError: CoadjointFourierBasis2D" CoadjointFourierBasis2D(
         dom, collapse_dom, 4, 1024; hbar)
+    # Last node rounds onto right endpoint b while all step increments remain strictly increasing
+    edge_dom = (prevfloat(one(T)), one(T))
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: x grid nodes collapse" CoadjointFourierBasis2D(
+        edge_dom, dom, 2, 4; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid nodes collapse" CoadjointFourierBasis2D(
+        dom, edge_dom, 4, 2; hbar)
 
     # Invalid hbar (non-positive, non-finite, subnormal, Bool)
     for bad_h in (zero(T), -zero(T), -one(T), T(NaN), T(Inf), -T(Inf), true, false)
@@ -409,6 +482,41 @@ end
     @test isfinite(invs_big.cubic_casimir)
     @test isapprox(invs_big.purity_casimir, pur_ref; rtol = (T === Float64 ? 1e-13 : 1e-5))
     @test isapprox(invs_big.cubic_casimir, cub_ref; rtol = (T === Float64 ? 1e-13 : 1e-5))
+
+    # Extreme domain where Lx * Ly overflows T while (mass / Lx) / Ly is finite and O(0.1)
+    L_nb = T === Float32 ? T(3.0f19) : T(2.0e154)
+    Λ_nb = T === Float32 ? T[T(1.0f38)] : T[T(1.0e308)]
+    @test isinf(L_nb * L_nb)
+    b_nb = CoadjointFourierBasis2D((zero(T), L_nb), (zero(T), L_nb), 4, 4; hbar = one(T))
+    U_nb = zeros(Complex{T}, 4, 4, 1)
+    U_nb[1, 1, 1] = T(0.6)
+    U_nb[2, 2, 1] = T(0.8)
+    d_nb = CoadjointOrbitDistribution2D(b_nb, U_nb, Λ_nb)
+    invs_nb = coadjoint_invariants(d_nb)
+    @test isfinite(invs_nb.gauss_error)
+    @test invs_nb.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
+
+    # Basis with finite Tx, Ty whose sum Tx[3] + Ty[3] overflows T: coadjoint_invariants stays exact
+    h_tt = T === Float32 ? T(6.0f18) : T(5.0e153)
+    b_tt = CoadjointFourierBasis2D((zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = h_tt)
+    @test isinf(b_tt.Tx[3] + b_tt.Ty[3])
+    d_tt0 = CoadjointOrbitDistribution2D(b_tt, U_nb, T[zero(T)])
+    invs_tt0 = coadjoint_invariants(d_tt0)
+    @test invs_tt0.energy_kinetic === zero(T)
+    @test isfinite(invs_tt0.energy)
+    Λ_tt = T[T(1e-10)]
+    d_tt1 = CoadjointOrbitDistribution2D(b_tt, U_nb, Λ_tt)
+    invs_tt1 = coadjoint_invariants(d_tt1)
+    @test isfinite(invs_tt1.energy_kinetic)
+    Uk_tt = _dft2d_big(U_nb[:, :, 1])
+    ek_ref_big = zero(BigFloat)
+    for j in 1:4, i in 1:4
+
+        ek_ref_big += (big(Λ_tt[1]) / BigFloat(16)) * abs2(Uk_tt[i, j]) *
+                      (big(b_tt.Tx[i]) + big(b_tt.Ty[j]))
+    end
+    @test isapprox(invs_tt1.energy_kinetic, T(ek_ref_big);
+        rtol = (T === Float64 ? 1e-13 : 1e-5))
 end
 
 @testset "CoadjointOrbitDistribution2D validation guards and zero distribution, $T" for T in (
@@ -441,12 +549,20 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative or non-finite Λ, non-finite U
+    # Negative or non-finite Λ, non-finite U, and Bool entries in U / Λ
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
-        T[-T(Inf), one(T)])
+        T[-T(Inf), one(T)], Bool[true, false], Real[true, one(T)])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, bad_Λ)
     end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, falses(Nx, Ny, 2), Λ_ok)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, fill(Complex(true, false), Nx, Ny, 2), Λ_ok)
+    U_any_bool = Array{Number, 3}(copy(U_ok))
+    U_any_bool[1, 1, 1] = true
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, U_any_bool, Λ_ok)
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -488,9 +604,9 @@ end
     @test size(dz_sep_uf) == (Nx, Ny, 1)
     @test dz_sep_uf.Λ == T[zero(T)]
 
-    # Non-finite f0 and invalid kwargs in general and separable constructors
+    # Non-finite or Bool f0 and invalid kwargs in general and separable constructors
     for bad_f in ((x, y, vx, vy) -> T(NaN), (x, y, vx, vy) -> T(Inf),
-        (x, y, vx, vy) -> -T(Inf))
+        (x, y, vx, vy) -> -T(Inf), (x, y, vx, vy) -> true)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, bad_f)
     end
@@ -509,14 +625,17 @@ end
     # Separable constructor guards
     ok1(z) = one(T)
     nan1(z) = T(NaN)
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, nan1, ok1, ok1, ok1)
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, ok1, nan1, ok1, ok1)
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, ok1, ok1, nan1, ok1)
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, ok1, ok1, ok1, nan1)
+    bool1(z) = true
+    for bad1 in (nan1, bool1)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+            basis, bad1, ok1, ok1, ok1)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+            basis, ok1, bad1, ok1, ok1)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+            basis, ok1, ok1, bad1, ok1)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+            basis, ok1, ok1, ok1, bad1)
+    end
     for bad_rx in (0, -1, Nx + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, ok1, ok1, ok1, ok1; rx = bad_rx)
@@ -650,6 +769,9 @@ end
     if T === Float32
         @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
             d, method, ws, 1.0e40)
+        @test d.U == U_before
+        @test_throws r"^ArgumentError: coadjoint_step!: tol must convert to a finite non-negative" coadjoint_step!(
+            d, CoadjointSplitting(2; tol = 1.0e40), ws, T(0.1))
         @test d.U == U_before
     end
 
@@ -858,23 +980,159 @@ end
 
     # Control verifies allocation helper sees allocations
     @test _alloc_control(d.Λ) > 0
+    # skipped where a run forces --check-bounds=yes
     if Base.JLOptions().check_bounds != 1
         for ord in (2, 4)
             @test _alloc_coadjoint_2d_step(d, CoadjointSplitting(ord), ws, T(0.05)) == 0
         end
     end
 
-    # Scaled phase safety: τ * energy overflows T while (τ / hbar) * energy is finite
-    if T === Float32
-        b_safe = CoadjointFourierBasis2D(
-            (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f10)
-        U_safe = zeros(ComplexF32, 4, 4, 1)
-        U_safe[1, 1, 1] = one(ComplexF32)
-        d_safe = CoadjointOrbitDistribution2D(b_safe, U_safe, Float32[0.0f0])
-        ws_safe = CoadjointWorkspace(d_safe)
-        coadjoint_step!(d_safe, CoadjointSplitting(2), ws_safe, 1.0f19)
-        @test all(isfinite, d_safe.U)
+    # Scaled kinetic phase safety (overflow of τ_kin / hbar) in both Float64 and Float32
+    hbar_ko = T === Float32 ? T(1.0f-21) : T(1.0e-160)
+    L_ko = T === Float32 ? T(0.02f0) : T(1.0e-6)
+    τ_ko = T === Float32 ? T(2.0f18) : T(2.0e149)
+    b_ko = CoadjointFourierBasis2D((zero(T), L_ko), (zero(T), L_ko), 4, 4; hbar = hbar_ko)
+    U_ko = zeros(Complex{T}, 4, 4, 1)
+    U_ko[1, 1, 1] = Complex{T}(T(0.6), zero(T))
+    U_ko[2, 3, 1] = Complex{T}(T(0.8), zero(T))
+    d_ko = CoadjointOrbitDistribution2D(b_ko, U_ko, T[zero(T)])
+    ws_ko = CoadjointWorkspace(d_ko)
+    @test isinf((T(0.5) * τ_ko) / hbar_ko)
+    coadjoint_step!(d_ko, CoadjointSplitting(2), ws_ko, τ_ko)
+    @test all(isfinite, d_ko.U)
+    @test norm(d_ko.U - U_ko) > T(0.1)
+    Uk_ko_ref = _dft2d_big(U_ko[:, :, 1])
+    for j in 1:4, i in 1:4
+
+        θ = -(big(τ_ko) * (big(b_ko.Tx[i]) + big(b_ko.Ty[j]))) / big(hbar_ko)
+        Uk_ko_ref[i, j] *= cis(θ)
     end
+    U_ko_ref = Complex{T}.(_idft2d_big(Uk_ko_ref))
+    @test norm(d_ko.U[:, :, 1] - U_ko_ref) / norm(U_ko_ref) < (T === Float64 ? 1e-11 : 1e-4)
+
+    # Scaled kinetic phase safety (subnormal and zero underflow of τ_kin / hbar) in Float64 and Float32
+    L_ku = T(2) * T(π) / T(3.9)
+    hbar_ku = T === Float32 ? T(1.0f18) : T(1.0e152)
+    τ_ku_sub = T === Float32 ? T(2.2f-27) : T(2.2e-171)
+    τ_ku_zero = T === Float32 ? T(1.0f-27) : T(4.0e-172)
+    b_ku = CoadjointFourierBasis2D((zero(T), L_ku), (zero(T), L_ku), 8, 8; hbar = hbar_ku)
+    U_ku = zeros(Complex{T}, 8, 8, 1)
+    U_ku[1, 1, 1] = Complex{T}(T(0.6), zero(T))
+    U_ku[5, 5, 1] = Complex{T}(T(0.8), zero(T))
+    s_ku_sub = (T(0.5) * τ_ku_sub) / hbar_ku
+    s_ku_zero = (T(0.5) * τ_ku_zero) / hbar_ku
+    @test zero(T) < abs(s_ku_sub) < floatmin(T)
+    @test iszero(s_ku_zero)
+    d_ku1 = CoadjointOrbitDistribution2D(b_ku, U_ku, T[zero(T)])
+    ws_ku = CoadjointWorkspace(d_ku1)
+    coadjoint_step!(d_ku1, CoadjointSplitting(2), ws_ku, τ_ku_sub)
+    Uk_ku1_ref = _dft2d_big(U_ku[:, :, 1])
+    for j in 1:8, i in 1:8
+
+        θ = -(big(τ_ku_sub) * (big(b_ku.Tx[i]) + big(b_ku.Ty[j]))) / big(hbar_ku)
+        Uk_ku1_ref[i, j] *= cis(θ)
+    end
+    im_ku1_ref = imag.(Complex{T}.(_idft2d_big(Uk_ku1_ref)))
+    @test norm(imag.(d_ku1.U[:, :, 1]) - im_ku1_ref) / norm(im_ku1_ref) <= 8 * eps(T)
+    d_ku2 = CoadjointOrbitDistribution2D(b_ku, U_ku, T[zero(T)])
+    coadjoint_step!(d_ku2, CoadjointSplitting(2), ws_ku, τ_ku_zero)
+    Uk_ku2_ref = _dft2d_big(U_ku[:, :, 1])
+    for j in 1:8, i in 1:8
+
+        θ = -(big(τ_ku_zero) * (big(b_ku.Tx[i]) + big(b_ku.Ty[j]))) / big(hbar_ku)
+        Uk_ku2_ref[i, j] *= cis(θ)
+    end
+    im_ku2_ref = imag.(Complex{T}.(_idft2d_big(Uk_ku2_ref)))
+    @test norm(imag.(d_ku2.U[:, :, 1])) > zero(T)
+    @test norm(imag.(d_ku2.U[:, :, 1]) - im_ku2_ref) / norm(im_ku2_ref) <= 8 * eps(T)
+
+    # Per-axis kinetic phase safety when Tx[3] + Ty[3] == Inf while Tx, Ty and scaled phases are finite
+    h_tt = T === Float32 ? T(6.0f18) : T(5.0e153)
+    b_tt = CoadjointFourierBasis2D((zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = h_tt)
+    @test isinf(b_tt.Tx[3] + b_tt.Ty[3])
+    d_tt = CoadjointOrbitDistribution2D(b_tt, U_ko, T[zero(T)])
+    ws_tt = CoadjointWorkspace(d_tt)
+    coadjoint_step!(d_tt, CoadjointSplitting(2), ws_tt, T(0.1))
+    @test all(isfinite, d_tt.U)
+    @test norm(d_tt.U - U_ko) > T(0.1)
+
+    # Scaled potential kick phase: subnormal τ_kick * q with normal (τ_kick * q) / hbar
+    hbar_ps = T === Float32 ? T(2.0f-38) : T(3.0e-308)
+    q_ps = T === Float32 ? T(1.0f-22) : T(1.0e-160)
+    τ_ps = T === Float32 ? T(2.0f-23) : T(2.0e-160)
+    Λ_ps = T === Float32 ? T[T(2.0f29)] : T[T(2.0e172)]
+    b_ps = CoadjointFourierBasis2D(
+        (zero(T), one(T)), (zero(T), one(T)), 4, 4; hbar = hbar_ps)
+    @test zero(T) < abs(τ_ps * q_ps) < floatmin(T)
+    @test abs((τ_ps * q_ps) / hbar_ps) >= floatmin(T)
+    U_ps = zeros(Complex{T}, 4, 4, 1)
+    U_ps[1, 1, 1] = Complex{T}(T(0.6), zero(T))
+    U_ps[2, 2, 1] = Complex{T}(T(0.8), zero(T))
+    d_ps = CoadjointOrbitDistribution2D(b_ps, U_ps, Λ_ps; q = q_ps)
+    ws_ps = CoadjointWorkspace(d_ps)
+    n_ps_big = [big(Λ_ps[1]) * abs2(big(U_ps[i, j, 1])) / (big(b_ps.hx) * big(b_ps.hy))
+                for i in 1:4, j in 1:4]
+    ϕ_ps_big = real.(_idft2d_big((big(q_ps) .* big.(b_ps.G_hat)) .* _dft2d_big(n_ps_big)))
+    θ_ps_big = -(big(τ_ps) * big(q_ps) .* ϕ_ps_big) ./ big(hbar_ps)
+    U_ps_ref = Complex{T}.(Complex{BigFloat}.(U_ps[:, :, 1]) .* cis.(θ_ps_big))
+    coadjoint_step!(d_ps, CoadjointSplitting(2), ws_ps, τ_ps)
+    @test norm(d_ps.U[:, :, 1] - U_ps_ref) / norm(U_ps_ref) <= 8 * eps(T)
+
+    # Scaled potential kick phase: overflowing τ_kick * q with finite total phases
+    L_po = T === Float32 ? T(1.0f17) : T(1.0e140)
+    hbar_po = T === Float32 ? T(1.0f34) : T(1.0e280)
+    q_po = T === Float32 ? T(1.0f3) : T(1.0e10)
+    τ_po = T === Float32 ? T(1.0f36) : T(1.0e300)
+    Λ_po = T === Float32 ? T[T(1.0f-4)] : T[T(1.0e-20)]
+    b_po = CoadjointFourierBasis2D((zero(T), L_po), (zero(T), L_po), 4, 4; hbar = hbar_po)
+    @test isinf(τ_po * q_po)
+    d_po = CoadjointOrbitDistribution2D(b_po, U_ps, Λ_po; q = q_po)
+    ws_po = CoadjointWorkspace(d_po)
+    coadjoint_step!(d_po, CoadjointSplitting(2), ws_po, τ_po)
+    @test all(isfinite, d_po.U)
+    @test norm(d_po.U - U_ps) > T(0.1)
+
+    # Scaled potential kick phase: overflowing s = (τ_kick * q) / hbar with finite τ_kick * q
+    hbar_ps2 = T === Float32 ? T(1.0f-24) : T(1.0e-170)
+    q_ps2 = T === Float32 ? T(1.0f-2) : T(1.0e-20)
+    τ_ps2 = T === Float32 ? T(1.0f17) : T(1.0e160)
+    Λ_ps2 = T === Float32 ? T[T(1.0f-36)] : T[T(1.0e-289)]
+    b_ps2 = CoadjointFourierBasis2D(
+        (zero(T), one(T)), (zero(T), one(T)), 4, 4; hbar = hbar_ps2)
+    @test isfinite(τ_ps2 * q_ps2) && isinf((τ_ps2 * q_ps2) / hbar_ps2)
+    d_ps2 = CoadjointOrbitDistribution2D(b_ps2, U_ps, Λ_ps2; q = q_ps2)
+    ws_ps2 = CoadjointWorkspace(d_ps2)
+    n_ps2_big = [big(Λ_ps2[1]) * abs2(big(U_ps[i, j, 1])) / (big(b_ps2.hx) * big(b_ps2.hy))
+                 for i in 1:4, j in 1:4]
+    ϕ_ps2_big = real.(_idft2d_big((big(q_ps2) .* big.(b_ps2.G_hat)) .*
+                                  _dft2d_big(n_ps2_big)))
+    θ_ps2_big = -(big(τ_ps2) * big(q_ps2) .* ϕ_ps2_big) ./ big(hbar_ps2)
+    U_ps2_ref = Complex{T}.(Complex{BigFloat}.(U_ps[:, :, 1]) .* cis.(θ_ps2_big))
+    coadjoint_step!(d_ps2, CoadjointSplitting(2), ws_ps2, τ_ps2)
+    @test norm(d_ps2.U[:, :, 1] - U_ps2_ref) / norm(U_ps2_ref) <= 64 * eps(T)
+
+    # Scaled potential kick phase: subnormal s = (τ_kick * q) / hbar with normal τ_kick * q
+    U_pu = zeros(Complex{T}, 4, 4, 1)
+    U_pu[1, 1, 1] = Complex{T}(T(0.6), zero(T))
+    U_pu[3, 3, 1] = Complex{T}(T(0.8), zero(T))
+    hbar_pu = T === Float32 ? T(1.0f16) : T(1.0e150)
+    q_pu = T === Float32 ? T(1.0f6) : T(1.0e100)
+    τ_pu = T === Float32 ? T(1.1f-35) : T(1.1e-273)
+    Λ_pu = T === Float32 ? T[T(1.0f31)] : T[T(1.0e206)]
+    b_pu = CoadjointFourierBasis2D(
+        (zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = hbar_pu)
+    @test abs(τ_pu * q_pu) >= floatmin(T) &&
+          zero(T) < abs((τ_pu * q_pu) / hbar_pu) < floatmin(T)
+    d_pu = CoadjointOrbitDistribution2D(b_pu, U_pu, Λ_pu; q = q_pu)
+    ws_pu = CoadjointWorkspace(d_pu)
+    n_pu_big = [big(Λ_pu[1]) * abs2(big(U_pu[i, j, 1])) / (big(b_pu.hx) * big(b_pu.hy))
+                for i in 1:4, j in 1:4]
+    ϕ_pu_big = real.(_idft2d_big((big(q_pu) .* big.(b_pu.G_hat)) .* _dft2d_big(n_pu_big)))
+    θ_pu_big = -(big(τ_pu) * big(q_pu) .* ϕ_pu_big) ./ big(hbar_pu)
+    U_pu_ref = Complex{T}.(Complex{BigFloat}.(U_pu[:, :, 1]) .* cis.(θ_pu_big))
+    coadjoint_step!(d_pu, CoadjointSplitting(2), ws_pu, τ_pu)
+    im_pu_ref = imag.(U_pu_ref)
+    @test norm(imag.(d_pu.U[:, :, 1]) - im_pu_ref) / norm(im_pu_ref) <= 8 * eps(T)
 
     # Overflow in potential kick after first kinetic substep mutates d.U -> exact rollback
     b_ov = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 4, 4; hbar = one(T))

@@ -1446,9 +1446,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:609`
+- **location:** `src/coadjoint/distribution_2d.jl:654`
 - **evidence:** while `purity_casimir`, `cubic_casimir`, and phase ratios in `coadjoint_step!`
-  are rescaled via `frexp`/`ldexp`, the density sums (`distribution_2d.jl:609`, `:796`), 2D FFTs,
+  are rescaled via `frexp`/`ldexp`, the density sums (`distribution_2d.jl:654`, `:842`), 2D FFTs,
   and positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, `Λ[1] * abs2(U[1, 1, 1]) = 4.0f0`

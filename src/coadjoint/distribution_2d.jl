@@ -1,8 +1,11 @@
 function _check_coadjoint_axis_2d(::Type{T}, domain::Tuple{Real, Real}, N::Integer,
         hbar_T::T, axis_name::AbstractString) where {T <: Union{Float32, Float64}}
-    !(N isa Bool) && N >= 2 && iseven(N) ||
+    !(N isa Bool) && N >= 2 && iseven(N) && N <= typemax(Int) ||
         throw(ArgumentError(
-            "CoadjointFourierBasis2D: $axis_name requires an even integer ≥ 2, got $N"))
+            "CoadjointFourierBasis2D: $axis_name requires an even integer in 2:$(typemax(Int)), got $N"))
+    !(domain[1] isa Bool) && !(domain[2] isa Bool) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis2D: $axis_name domain endpoints must be real numbers, not Bool"))
     a = convert(T, domain[1])
     b = convert(T, domain[2])
     L = b - a
@@ -11,7 +14,7 @@ function _check_coadjoint_axis_2d(::Type{T}, domain::Tuple{Real, Real}, N::Integ
             "CoadjointFourierBasis2D: $axis_name domain must be finite with b > a in $T, got ($a, $b)"))
     N_int = Int(N)
     h = L / T(N_int)
-    hv = (T(2) * T(π) * hbar_T) / L
+    hv = (T(2) * T(π)) * (hbar_T / L)
     isfinite(h) && h > zero(T) && isfinite(hv) && hv >= floatmin(T) ||
         throw(ArgumentError(
             "CoadjointFourierBasis2D: $axis_name grid spacings (h = $h, hv = $hv) require " *
@@ -117,10 +120,10 @@ orthogonal 2D Leray projection matrices `Pxx`, `Pxy`, `Pyy` onto
 ``k_{x,d1} v_x + k_{y,d1} v_y = 0`` (identity where ``k_{x,d1} = k_{y,d1} = 0``).
 
 When `T` is not given explicitly, it is promoted from the domain endpoints (or `Lx`, `Ly`),
-with integer inputs promoted to `Float64`. Throws `ArgumentError` for unsupported `T`, odd or
-`< 2` or `Bool` `Nx`/`Ny`, non-finite, non-increasing, or node-collapsing domains in `T`,
-non-finite, non-positive, subnormal, or `Bool` `hbar`, or extreme scales that overflow the
-spectral operators in `T`.
+with integer inputs promoted to `Float64`. Throws `ArgumentError` for unsupported `T`, odd,
+`< 2`, `> typemax(Int)`, or `Bool` `Nx`/`Ny`, non-finite, non-increasing, `Bool`, or
+node-collapsing domains in `T`, non-finite, non-positive, subnormal, or `Bool` `hbar`, or
+extreme scales that overflow the spectral operators in `T`.
 """
 struct CoadjointFourierBasis2D{T <: Union{Float32, Float64}}
     x_domain::Tuple{T, T}
@@ -170,6 +173,10 @@ end
 function CoadjointFourierBasis2D(
         x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real},
         Nx::Integer, Ny::Integer; hbar::Real)
+    !(x_domain[1] isa Bool) && !(x_domain[2] isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis2D: x domain endpoints must be real numbers, not Bool"))
+    !(y_domain[1] isa Bool) && !(y_domain[2] isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis2D: y domain endpoints must be real numbers, not Bool"))
     T = promote_type(typeof(float(x_domain[1])), typeof(float(x_domain[2])),
         typeof(float(y_domain[1])), typeof(float(y_domain[2])))
     T <: Union{Float32, Float64} || throw(ArgumentError(
@@ -179,6 +186,8 @@ end
 
 function CoadjointFourierBasis2D(
         Lx::Real, Ly::Real, Nx::Integer, Ny::Integer; hbar::Real)
+    !(Lx isa Bool) && !(Ly isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis2D: domain lengths Lx and Ly must be real numbers, not Bool"))
     T = promote_type(typeof(float(Lx)), typeof(float(Ly)))
     T <: Union{Float32, Float64} || throw(ArgumentError(
         "CoadjointFourierBasis2D: requires T = Float32 or Float64, got T = $T"))
@@ -188,6 +197,7 @@ end
 
 Base.eltype(::CoadjointFourierBasis2D{T}) where {T} = T
 Base.size(b::CoadjointFourierBasis2D) = (b.Nx, b.Ny)
+Base.size(b::CoadjointFourierBasis2D, dim::Integer) = size(b.k2, dim)
 Base.length(b::CoadjointFourierBasis2D) = b.Nx * b.Ny
 
 function _validate_charge_2d(
@@ -215,6 +225,15 @@ function _validate_orbit_factors_2d(basis::CoadjointFourierBasis2D{T},
     1 <= R <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution2D: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
+    (eltype(U) !== Bool && !(eltype(U) <: Complex{Bool}) &&
+     (isconcretetype(eltype(U)) ||
+      !any(x -> x isa Bool || x isa Complex{Bool}, U))) ||
+        throw(ArgumentError(
+            "CoadjointOrbitDistribution2D: U entries must be numeric, not Bool"))
+    (eltype(Λ) !== Bool &&
+     (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ))) ||
+        throw(ArgumentError(
+            "CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 3}(U)
     Λ_T = Vector{T}(Λ)
     all(isfinite, U_T) || throw(ArgumentError(
@@ -253,8 +272,8 @@ Fields:
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
-arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, negative or non-finite `Λ`, or
-non-finite `U`.
+arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
+`Λ`, or `Bool` or non-finite `U`.
 
     CoadjointOrbitDistribution2D(basis, f0; q = -one(T), rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
@@ -269,7 +288,10 @@ total projected mass when `rescale_mass && R < length(basis)`.
 
 Separable positive-factorisation constructor for ``f_0(x, y, v_x, v_y) = g_x(x) g_y(y) F_{v_x}(v_x) F_{v_y}(v_y)``
 that factorises the 1D `x` and `y` positive factor matrices independently in ``O(N_x^3 + N_y^3)``
-time and forms the exact Kronecker orbitals ``U_{i,j,c} = U_{x,i,a} U_{y,j,b}``.
+time and forms the exact Kronecker orbitals ``U_{i,j,c} = U_{x,i,a} U_{y,j,b}``. Negative values
+of ``g_x(x) F_{v_x}(v_x)`` and ``g_y(y) F_{v_y}(v_y)`` are clipped to zero independently per axis,
+matching the general `f0` constructor whenever ``g_x(x) F_{v_x}(v_x) \ge 0`` and
+``g_y(y) F_{v_y}(v_y) \ge 0``.
 
 [`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, purity_casimir,
@@ -355,6 +377,8 @@ function _build_positive_factor_2d(
                 row_off = (j - 1) * Nx
                 for i in 1:Nx
                     f_raw = f0(x[i], yj, vxm, vyn)
+                    !(f_raw isa Bool) || throw(ArgumentError(
+                        "CoadjointOrbitDistribution2D: f0 must return a real number, got Bool $f_raw"))
                     fv = convert(T, f_raw)
                     isfinite(fv) || throw(ArgumentError(
                         "CoadjointOrbitDistribution2D: f0 returned non-finite value $f_raw " *
@@ -406,6 +430,8 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T}, k::Vector{T},
     Fv_vals = Vector{T}(undef, N)
     for i in 1:N
         gv_raw = g(grid[i])
+        !(gv_raw isa Bool) || throw(ArgumentError(
+            "CoadjointOrbitDistribution2D: g$axis_name must return a real number, got Bool $gv_raw"))
         gv = convert(T, gv_raw)
         isfinite(gv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: g$axis_name returned non-finite value $gv_raw at $(grid[i])"))
@@ -413,6 +439,8 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T}, k::Vector{T},
     end
     for m in 1:N
         fv_raw = Fv(v[m])
+        !(fv_raw isa Bool) || throw(ArgumentError(
+            "CoadjointOrbitDistribution2D: Fv$axis_name must return a real number, got Bool $fv_raw"))
         fv = convert(T, fv_raw)
         isfinite(fv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: Fv$axis_name returned non-finite value $fv_raw at $(v[m])"))
@@ -510,7 +538,6 @@ Base.size(d::CoadjointOrbitDistribution2D, dim::Integer) = size(d.U, dim)
 
 function _check_distribution_2d_shape(
         d::CoadjointOrbitDistribution2D, context::AbstractString)
-    Base.require_one_based_indexing(d.U, d.Λ)
     Nx, Ny = d.basis.Nx, d.basis.Ny
     (size(d.U, 1) == Nx && size(d.U, 2) == Ny) || throw(DimensionMismatch(
         "$context: d.U has spatial size ($(size(d.U, 1)), $(size(d.U, 2))), expected ($Nx, $Ny)"))
@@ -590,6 +617,24 @@ function _casimirs_2d(
     return purity, cubic
 end
 
+@doc raw"""
+    coadjoint_invariants(d::CoadjointOrbitDistribution2D{T})
+
+Compute the exact 2D2V operator invariants of `d` in precision `T`, returning a `NamedTuple` with
+fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `momentum_y`,
+`purity_casimir`, `cubic_casimir`, `gauss_error`, and `max_orthonormality_error`, each of type `T`.
+
+Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
+using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
+`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, and
+`max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`. Both
+`purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`
+are rescaled via `frexp`/`ldexp` to avoid premature `Λ^2` / `Λ^3` overflow or underflow.
+
+Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Unscaled
+density sums and 2D FFTs evaluate in plain `T` arithmetic and can overflow or underflow near
+`floatmax(T)` or `floatmin(T)`.
+"""
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution2D{T}) where {T <: Union{Float32, Float64}}
     _check_distribution_2d_shape(d, "coadjoint_invariants")
@@ -626,7 +671,7 @@ function coadjoint_invariants(
     neg_lap_ϕ = real.(ifft(lap_hat))
 
     mass = (basis.hx * basis.hy) * sum(n)
-    n_bar = mass / (basis.Lx * basis.Ly)
+    n_bar = (mass / basis.Lx) / basis.Ly
     energy_potential = (T(0.5) * q) * (basis.hx * basis.hy) * dot(n, ϕ)
 
     gauss_error = zero(T)
@@ -645,13 +690,14 @@ function coadjoint_invariants(
     vx, vy = basis.vx, basis.vy
     @inbounds for a in 1:R
         la = Λ[a] * inv_N
+        iszero(la) && continue
         for j in 1:Ny
             tyj = Ty[j]
             vyj = vy[j]
             for i in 1:Nx
                 a2 = abs2(Uk[i, j, a])
                 w = la * a2
-                energy_kinetic += w * (Tx[i] + tyj)
+                energy_kinetic += w * Tx[i] + w * tyj
                 momentum_x += w * vx[i]
                 momentum_y += w * vyj
             end
@@ -826,13 +872,23 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
     mul!(U, data.plan_fft_U, U)
     @inbounds for j in 1:Ny
         tyj = Ty[j]
+        θy = if iszero(tyj)
+            zero(T)
+        else
+            t = fast_scale ? -(s * tyj) : _exact_phase_2d(τ_kin, tyj, hbar)
+            isfinite(t) ? t : _exact_phase_2d(τ_kin, tyj, hbar)
+        end
+        isfinite(θy) || _throw_phase_overflow("2D Fourier kinetic", T)
         for i in 1:Nx
-            tij = Tx[i] + tyj
-            iszero(tij) && continue
-            θ = fast_scale ? -(s * tij) : _exact_phase_2d(τ_kin, tij, hbar)
-            if !isfinite(θ)
-                θ = _exact_phase_2d(τ_kin, tij, hbar)
+            txi = Tx[i]
+            iszero(txi) && iszero(tyj) && continue
+            θx = if iszero(txi)
+                zero(T)
+            else
+                t = fast_scale ? -(s * txi) : _exact_phase_2d(τ_kin, txi, hbar)
+                isfinite(t) ? t : _exact_phase_2d(τ_kin, txi, hbar)
             end
+            θ = θx + θy
             isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
             p = cis(θ)
             for a in 1:R
@@ -851,8 +907,11 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
     hbar = basis.hbar
     q = data.q
     ϕ = _fourier_2d_density_potential!(data, basis, U, Λ)
-    s = (τ_kick * q) / hbar
-    fast_scale = isfinite(s) && (iszero(τ_kick) || abs(s) >= floatmin(T))
+    prod_tq = τ_kick * q
+    s = prod_tq / hbar
+    fast_scale = isfinite(prod_tq) && isfinite(s) &&
+                 (iszero(τ_kick) ||
+                  (abs(prod_tq) >= floatmin(T) && abs(s) >= floatmin(T)))
 
     @inbounds for j in 1:Ny, i in 1:Nx
 
