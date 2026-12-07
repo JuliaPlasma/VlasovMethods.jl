@@ -1628,3 +1628,43 @@ has left the file, or that lived only on a merged branch, stays taken.
   `CoadjointOrbitDistribution2D` builds its residual the same way.
 - **kind:** missing test
 - **found:** PR #201
+
+### K201 · The phases, the plasma frequency, the Poisson product, the Casimirs, and the contractions of the 2D2V Tucker Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/tucker_vm_2d.jl:302`
+- **evidence:** the density and current contractions (`tucker_vm_2d.jl:302`), the Poisson product
+  `q * G_hat` (`:364`), `energy_E_long` (`:555`), the Casimirs via `_casimirs_2d` (`:572`, forming
+  `Λ^2`, `Λ^3`, `hbar^2`, and `hbar^4`), the plasma frequency `ωp²` (`:589`, forming `q * q`), the
+  kinetic and core phases (`:1280`, `:936`, via `tucker_vp_2d.jl:527`, `:583`), the Yoshida weight
+  products (`:1357`), 1D/2D FFTs, SVDs, Hermitian eigendecompositions, `2m × 2m` matrix
+  exponentials, and field squares all evaluate in plain `T` arithmetic. On overflow,
+  `coadjoint_maxwell_step!` throws `ErrorException` and restores
+  `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` bit-exact. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
+  `Phi = Xi = Matrix{ComplexF32}(I, 8, 2)`, `C[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields, and
+  `τ = 1.0f19`, `coadjoint_maxwell_step!(st, CoadjointTuckerSplitting(; variant = :df), τ;
+  diamagnetic = false)` throws `coadjoint_step!: 2D Tucker kinetic phase overflowed in Float32`,
+  although the largest phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis2D((0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)` with
+  `Phi = Xi = Matrix{ComplexF32}(I, 4, 2)`, `C[1, 1, 1] = 1`, `Λ = Float32[4.0f-4]`, zero fields,
+  and `q = -1.0f20`, the step with `diamagnetic = true` and `τ = 0.25f0` throws
+  `coadjoint_maxwell_step!: 2D Tucker plasma frequency squared overflowed in Float32`, although
+  `ωp² = 4.0`. On the same basis with `C[1, 1, 1] = sqrt(0.75f0)`, `C[2, 2, 1] = sqrt(0.25f0)`,
+  `Λ = Float32[1.0f-2]`, and `q = -1.0f18`, `q * G_hat[2, 1] = -Inf32`, so all 16 entries of
+  `coadjoint_maxwell_fields(st).ϕ` are non-finite and `energy_E_long = NaN32`, where the Float64
+  run gives `maximum(abs, ϕ) = 1.39e15` and `energy_E_long = 5.70e30`. On
+  `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
+  `Phi = Xi = Matrix{ComplexF32}(I, 4, 2)`, `C[1, 1, 1] = 1`, `Λ = Float32[1.0f20]`, and zero
+  fields, `coadjoint_maxwell_invariants(st)` returns `purity_casimir = Inf32` and
+  `cubic_casimir = NaN32`, where the exact values are `1.27e18` and `2.14e16`. On
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `Phi = fill(ComplexF32(2.0f19), 4, 2)`, `Xi = Matrix{ComplexF32}(I, 4, 2)`, `C[1, 1, 1] = 1`,
+  `Λ = Float32[1.0f-38]`, and zero fields, `coadjoint_maxwell_invariants(st)` returns
+  `mass = NaN32` and `energy_kinetic = NaN32`, and
+  `coadjoint_maxwell_step!(st, CoadjointTuckerSplitting(; variant = :df), 0.1f0)` throws
+  `coadjoint_maxwell_step!: 2D Tucker density or current overflowed in Float32` while restoring
+  `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+- **kind:** defect
+- **found:** PR #202; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 2D2V Tucker Vlasov–Maxwell
+  operators on PR #202 (see K193, K197, and K198)

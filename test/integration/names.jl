@@ -141,6 +141,7 @@ const NEW_EXPORTS = Symbol[
     :CoadjointSplineBasis,
     :CoadjointSplitting,
     :CoadjointTuckerDistribution2D,
+    :CoadjointTuckerMaxwellState2D,
     :CoadjointTuckerSplitting,
     :CoadjointWorkspace,
     :DoubleMaxwellian2D,
