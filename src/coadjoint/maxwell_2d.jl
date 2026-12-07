@@ -539,8 +539,8 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
   - `Ax`, `Ay`, `Ex_perp`, `Ey_perp`: independent copies of the state's Coulomb-gauge fields.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Evaluates in plain `T` arithmetic without rescaling, so fields or orbitals near
-`floatmax(T)` or `floatmin(T)` can overflow or underflow.
+incompatible shape. Unscaled plain-`T` FFTs, density sums, and derivative products can overflow or
+underflow near `floatmax(T)` or `floatmin(T)`.
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
