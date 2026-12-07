@@ -1459,3 +1459,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
+
+### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
+
+- **location:** `src/coadjoint/distribution.jl:80`
+- **evidence:** `_check_coadjoint_grid` (`distribution.jl:80`) checks only that the nodes
+  `a + j * hx` increase, and `_build_positive_factor` (`:397`) builds the phases from
+  the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
+  has the node offsets `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the
+  Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
+  puts the fractions `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
+  modes, so 59 % is in the Nyquist mode, where a uniform grid puts all of it. On the same x
+  domain, `CoadjointFourierBasis2D` throws `ArgumentError: CoadjointFourierBasis2D: x grid is
+  materially nonuniform in Float32`.
+- **kind:** defect
+- **found:** PR #199

@@ -917,6 +917,23 @@ end
         @test maximum(abs, d_run.U - d0.U) < 10 * tol_rev
     end
 
+    # Momentum is conserved on a velocity-resolved grid (|v| up to 9 in x and 12 in y); on the
+    # 8×6 grid above, the Maxwellian tail wraps across the Brillouin zone and momentum drifts
+    b_mom = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 24, 24; hbar = T(1.5))
+    d_mom0 = CoadjointOrbitDistribution2D(b_mom, f0; q, rmax = 6)
+    invs_mom0 = coadjoint_invariants(d_mom0)
+    for ord in (2, 4)
+        d_mom = CoadjointOrbitDistribution2D(b_mom, d_mom0.U, d_mom0.Λ; q)
+        ws_mom = CoadjointWorkspace(d_mom)
+        for _ in 1:10
+            coadjoint_step!(d_mom, CoadjointSplitting(ord), ws_mom, T(0.1))
+        end
+        @test norm(d_mom.U - d_mom0.U) > T(1e-3)
+        invs_mom = coadjoint_invariants(d_mom)
+        @test abs(invs_mom.momentum_x - invs_mom0.momentum_x) <= tol_cons * invs_mom0.mass
+        @test abs(invs_mom.momentum_y - invs_mom0.momentum_y) <= tol_cons * invs_mom0.mass
+    end
+
     # Temporal convergence orders in Float64: Strang 2.0 ± 0.15, Yoshida 4.0 ± 0.25
     if T === Float64
         T_end = 0.4
