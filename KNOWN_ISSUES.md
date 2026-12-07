@@ -1462,9 +1462,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K193 · Unscaled 2D Tucker operator intermediates (plain-`T` density contractions, FFTs, SVDs, eigendecompositions, and `exp`) in `CoadjointTuckerDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for factors or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/tucker_vp_2d.jl:263`
+- **location:** `src/coadjoint/tucker_vp_2d.jl:252`
 - **evidence:** while `purity_casimir`, `cubic_casimir`, kinetic phases, and core phases are
-  rescaled via `frexp`/`ldexp`, the density contractions (`tucker_vp_2d.jl:263`), 1D/2D FFTs,
+  rescaled via `frexp`/`ldexp`, the density contractions (`tucker_vp_2d.jl:252`), 1D/2D FFTs,
   SVDs, Hermitian eigendecompositions, and `2m × 2m` matrix exponentials evaluate in plain `T`
   arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with

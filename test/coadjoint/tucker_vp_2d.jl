@@ -177,6 +177,25 @@ end
     @test isapprox(inv_red.momentum_x, inv_red_rec.momentum_x; atol = tol_abs, rtol = tol_inv)
     @test isapprox(inv_red.momentum_y, inv_red_rec.momentum_y; atol = tol_abs, rtol = tol_inv)
 
+    # Weighted HOSVD prioritises the heavy orbital over a weakly weighted orthogonal orbital
+    b_w = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(4π)), 4, 4; hbar = one(T))
+    Q4 = Matrix{Complex{T}}(qr(Complex{T}[1 1 1 0; 1 -1 0 1; 1 1 -1 0; 1 -1 0 -1]).Q)
+    U_w = zeros(Complex{T}, 4, 4, 2)
+    U_w[:, :, 1] .= sqrt(T(0.6)) .* (Q4[:, 1] * transpose(Q4[:, 1])) .+
+                    sqrt(T(0.4)) .* (Q4[:, 2] * transpose(Q4[:, 2]))
+    U_w[:, :, 2] .= Q4[:, 3] * transpose(Q4[:, 3])
+    d_w = CoadjointOrbitDistribution2D(b_w, U_w, T[one(T), T(1e-6)])
+    tk_w = CoadjointTuckerDistribution2D(d_w, 2, 2)
+    @test tk_w isa CoadjointTuckerDistribution2D{T}
+    iw_ex = coadjoint_invariants(d_w)
+    iw_tk = coadjoint_invariants(tk_w)
+    @test iw_tk.energy_kinetic isa T
+    @test abs(iw_tk.energy_kinetic - iw_ex.energy_kinetic) / abs(iw_ex.energy_kinetic) <
+          (T === Float64 ? 1e-4 : 1e-3)
+    U_w_rec = reconstruct_orbitals(tk_w)
+    @test eltype(U_w_rec) === Complex{T}
+    @test norm(U_w_rec[:, :, 1] - U_w[:, :, 1]) / norm(U_w[:, :, 1]) < tol_rec
+
     # Non-orthonormal direct state: fast invariants still match reconstructed orbitals exactly
     Phi_no = copy(tk_red.Phi)
     Phi_no[:, 1] .*= T(1.3)
@@ -693,6 +712,56 @@ end
     coadjoint_step!(tk_r0, CoadjointTuckerSplitting(; variant = :df, reg_eps = zero(T)), dt)
     coadjoint_step!(tk_r1, CoadjointTuckerSplitting(; variant = :df, reg_eps = T(1.0)), dt)
     @test norm(reconstruct_orbitals(tk_r0) - reconstruct_orbitals(tk_r1)) > T(1e-4)
+
+    # :df V-step scale invariance under (Λ, τ) -> (s * Λ, τ / s) when λmax < 1
+    b_si = CoadjointFourierBasis2D((zero(T), T(2π)), (zero(T), T(2π)), 6, 6; hbar = one(T))
+    Phi_si = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        sin.(1:18) .+ 0.2im .* cos.(1:18), 6, 3))).Q)
+    Xi_si = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        cos.(1:18) .- 0.3im .* sin.(1:18), 6, 3))).Q)
+    C_si = reshape(
+        Matrix{Complex{T}}(qr(Complex{T}.(reshape(exp.(im .* (1:18)), 9, 2))).Q), 3, 3, 2)
+    s_si = T(1e-8)
+    m_si = CoadjointTuckerSplitting(; variant = :df)
+    tk_si1 = CoadjointTuckerDistribution2D(b_si, Phi_si, Xi_si, C_si, T[T(0.6), T(0.4)])
+    tk_si2 = CoadjointTuckerDistribution2D(
+        b_si, Phi_si, Xi_si, C_si, T[T(0.6), T(0.4)] .* s_si)
+    VlasovMethods._tucker_step_V_df!(
+        tk_si1, m_si, T(0.2), convert(T, m_si.reg_eps), convert(T, m_si.svd_rtol))
+    VlasovMethods._tucker_step_V_df!(
+        tk_si2, m_si, T(0.2) / s_si, convert(T, m_si.reg_eps), convert(T, m_si.svd_rtol))
+    @test norm(reconstruct_orbitals(tk_si1) - reconstruct_orbitals(tk_si2)) /
+          norm(reconstruct_orbitals(tk_si1)) < (T === Float64 ? 1e-11 : 1e-4)
+    G_sc = Complex{T}[one(T) zero(T); zero(T) T(0.1)]
+    R_sc1 = VlasovMethods._tucker_reg_inv(G_sc, T(1e-2))
+    R_sc2 = VlasovMethods._tucker_reg_inv(s_si .* G_sc, T(1e-2))
+    @test eltype(R_sc2) === Complex{T}
+    @test isapprox(s_si .* R_sc2, R_sc1; rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    # _tucker_reg_inv throws ErrorException instead of returning NaN on subnormal positive eigenvalues with reg_eps = 0
+    v_sub = T === Float64 ? 1e-320 : 1.0f-44
+    G_sub = Complex{T}[one(T) zero(T); zero(T) v_sub]
+    @test_throws r"^coadjoint_step!: Dirac-Frenkel Gram inverse overflowed" VlasovMethods._tucker_reg_inv(
+        G_sub, zero(T))
+
+    # adapt_spf = false in :df skips SPF generator / G inversion entirely (zero Z_Phi, Z_Xi even on subnormal G)
+    b_na = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(3π)), 4, 4; hbar = one(T))
+    Phi_na = Matrix{Complex{T}}(I, 4, 2)
+    Xi_na = Matrix{Complex{T}}(I, 4, 2)
+    C_na = zeros(Complex{T}, 2, 2, 2)
+    C_na[1, 1, 1] = one(Complex{T})
+    C_na[2, 2, 2] = one(Complex{T})
+    tk_na = CoadjointTuckerDistribution2D(b_na, Phi_na, Xi_na, C_na, T[one(T), v_sub])
+    V_na = VlasovMethods._tucker_potential_2d(b_na, tk_na.q, Phi_na, Xi_na, C_na, tk_na.Λ)
+    _, _, _, Z_Phi_na, Z_Xi_na = VlasovMethods._tucker_df_generators(
+        b_na, Phi_na, Xi_na, C_na, tk_na.Λ, V_na, zero(T), convert(T, 1e-13), false)
+    @test eltype(Z_Phi_na) === Complex{T}
+    @test eltype(Z_Xi_na) === Complex{T}
+    @test iszero(Z_Phi_na) && iszero(Z_Xi_na)
+    coadjoint_step!(
+        tk_na, CoadjointTuckerSplitting(; variant = :df, reg_eps = zero(T), adapt_spf = false),
+        T(0.1))
+    @test all(isfinite, tk_na.C)
 end
 
 @testset "CoadjointTuckerSplitting :ksl rank-deficient singular-G state, rectangular rank, and zero-weight slice, $T" for T in (
@@ -815,18 +884,170 @@ end
               (T === Float64 ? 1e-12 : 1e-4)
     end
 
-    # Mixed zero and positive weights Λ = [1.0, 0.0] stay finite in :ksl and :df
+    # Reduced-rank symmetric :ksl with genuinely complex SPFs (imag(Ux_s) != 0, imag(Uy_s) != 0):
+    # checks fixed-potential time reversibility, tight parity with :df, and order-2 convergence
+    b_cx = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(3π)), 4, 4; hbar = one(T))
+    Phi_cx = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        sin.(1:8) .+ 0.7im .* cos.(1:8), 4, 2))).Q)
+    Xi_cx = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        cos.(1:8) .- 0.9im .* sin.(1:8), 4, 2))).Q)
+    C_cx = reshape(
+        Matrix{Complex{T}}(qr(Complex{T}.(reshape(exp.(im .* (1:8)), 4, 2))).Q), 2, 2, 2)
+    Λ_cx = T[T(0.6), T(0.4)]
+    tk_cx_ksl = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx)
+    tk_cx_df = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx)
+    coadjoint_step!(tk_cx_ksl, CoadjointTuckerSplitting(; variant = :ksl, order = 2), T(0.2))
+    coadjoint_step!(tk_cx_df, CoadjointTuckerSplitting(; variant = :df, order = 2), T(0.2))
+    U_cx_ksl = reconstruct_orbitals(tk_cx_ksl)
+    @test eltype(U_cx_ksl) === Complex{T}
+    @test norm(U_cx_ksl - reconstruct_orbitals(tk_cx_df)) < (T === Float64 ? 1e-7 : 1e-5)
+
+    # Symmetric (false, true) vs asymmetric (false, false) V-step parity against frozen-V :df at reduced rank
+    q_sym = -T(3.0)
+    tk_vk = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
+    tk_vd = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
+    VlasovMethods._tucker_step_V_ksl!(
+        tk_vk, CoadjointTuckerSplitting(; variant = :ksl), T(0.2), convert(T, 1e-13))
+    VlasovMethods._tucker_step_V_df!(tk_vd,
+        CoadjointTuckerSplitting(; variant = :df, self_consistent = false, n_iter = 8,
+            reg_eps = zero(T)), T(0.2), zero(T), convert(T, 1e-13))
+    @test norm(reconstruct_orbitals(tk_vk) - reconstruct_orbitals(tk_vd)) /
+          norm(reconstruct_orbitals(tk_vd)) < T(4e-6)
+    if T === Float64
+        tk_vk_s = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
+        tk_vd_s = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
+        VlasovMethods._tucker_step_V_ksl!(
+            tk_vk_s, CoadjointTuckerSplitting(; variant = :ksl), 0.05, 1e-13)
+        VlasovMethods._tucker_step_V_df!(tk_vd_s,
+            CoadjointTuckerSplitting(; variant = :df, self_consistent = false, n_iter = 8,
+                reg_eps = 0.0), 0.05, 0.0, 1e-13)
+        @test norm(reconstruct_orbitals(tk_vk_s) - reconstruct_orbitals(tk_vd_s)) /
+              norm(reconstruct_orbitals(tk_vd_s)) < 1e-7
+    end
+
+    V_cx = VlasovMethods._tucker_potential_2d(b_cx, tk_cx_ksl.q, Phi_cx, Xi_cx, C_cx, Λ_cx)
+    σ_cx, Uv_cx, Vv_cx = VlasovMethods._tucker_svd_potential(V_cx, convert(T, 1e-13))
+    W_cx0 = similar(C_cx)
+    for k in 1:2
+        W_cx0[:, :, k] .= sqrt(Λ_cx[k] / maximum(Λ_cx)) .* C_cx[:, :, k]
+    end
+    P_cx = copy(Phi_cx)
+    X_cx = copy(Xi_cx)
+    W_cx = copy(W_cx0)
+    VlasovMethods._tucker_ksl_sweep!(
+        P_cx, X_cx, W_cx, T(0.15), one(T), σ_cx, Uv_cx, Vv_cx, false)
+    VlasovMethods._tucker_ksl_sweep!(
+        P_cx, X_cx, W_cx, T(0.15), one(T), σ_cx, Uv_cx, Vv_cx, true)
+    VlasovMethods._tucker_ksl_sweep!(
+        P_cx, X_cx, W_cx, -T(0.15), one(T), σ_cx, Uv_cx, Vv_cx, false)
+    VlasovMethods._tucker_ksl_sweep!(
+        P_cx, X_cx, W_cx, -T(0.15), one(T), σ_cx, Uv_cx, Vv_cx, true)
+    U_cx_orig = [Phi_cx * W_cx0[:, :, a] * transpose(Xi_cx) for a in 1:2]
+    U_cx_back = [P_cx * W_cx[:, :, a] * transpose(X_cx) for a in 1:2]
+    @test norm(U_cx_back .- U_cx_orig) < (T === Float64 ? 1e-13 : 1e-5)
+
+    if T === Float64
+        function _rr_ksl_evolve(nst::Int)
+            tk_o = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx)
+            m_o = CoadjointTuckerSplitting(; variant = :ksl, order = 2)
+            h_o = 0.4 / nst
+            for _ in 1:nst
+                coadjoint_step!(tk_o, m_o, h_o)
+            end
+            return reconstruct_orbitals(tk_o)
+        end
+        U_rr_ref = _rr_ksl_evolve(64)
+        e_rr2 = norm(_rr_ksl_evolve(2) - U_rr_ref) / norm(U_rr_ref)
+        e_rr4 = norm(_rr_ksl_evolve(4) - U_rr_ref) / norm(U_rr_ref)
+        @test 1.85 <= log2(e_rr2 / e_rr4) <= 2.15
+    end
+
+    # Weak-potential / small-charge / small-Λ full-rank :ksl parity and core unitarity (GL4 scale invariance)
+    gl4_cases = T === Float64 ?
+                ((-1e-4, 1.0, 1.0, 2.0e7), (-1.0, 1e-12, 1e-2, 2.0e13)) :
+                ((-1.0f-2, 1.0f0, 5.0f-2, 40000.0f0), (-1.0f0, 1.0f-4, 2.0f-2, 100000.0f0))
+    b_gl4 = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(4π)), 4, 4; hbar = one(T))
+    Phi_gl4 = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        sin.(1:16) .+ 0.3im .* cos.(1:16), 4, 4))).Q)
+    Xi_gl4 = Matrix{Complex{T}}(qr(Complex{T}.(reshape(
+        cos.(1:16) .- 0.4im .* sin.(1:16), 4, 4))).Q)
+    for (q_g, s_g, ce_g, τ_g) in gl4_cases
+        U_base_g = Matrix{Complex{T}}(I, 16, 2)
+        C_gl4 = reshape(
+            Matrix{Complex{T}}(qr(U_base_g .+
+                                  Complex{T}(ce_g) .* reshape(exp.(im .* (1:32)), 16, 2)).Q),
+            4, 4, 2)
+        Λ_gl4 = T[T(0.6), T(0.4)] .* s_g
+        tk_gl4 = CoadjointTuckerDistribution2D(
+            b_gl4, Phi_gl4, Xi_gl4, C_gl4, Λ_gl4; q = q_g)
+        d_gl4 = CoadjointOrbitDistribution2D(
+            b_gl4, reconstruct_orbitals(tk_gl4), Λ_gl4; q = q_g)
+        coadjoint_step!(tk_gl4, CoadjointTuckerSplitting(; variant = :ksl, order = 2), τ_g)
+        coadjoint_step!(d_gl4, CoadjointSplitting(2), τ_g)
+        ik_g = coadjoint_invariants(tk_gl4)
+        ir_g = coadjoint_invariants(d_gl4)
+        @test ik_g.energy_potential isa T
+        @test ik_g.orth_C isa T
+        @test abs(ik_g.energy_potential - ir_g.energy_potential) /
+              max(abs(ir_g.energy_potential), eps(T)) < tol_orth
+        @test ik_g.orth_C < tol_orth
+    end
+
+    # Mixed zero/tiny and positive weights: full-rank parity on ALL orbitals and reduced-rank orth_C
+    b_zw = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(3π)), 4, 4; hbar = one(T))
+    Phi_zw = Matrix{Complex{T}}(qr(Complex{T}[cos(T(i * p)) + im * sin(T(i + p))
+                                              for i in 1:4, p in 1:4]).Q)
+    Xi_zw = Matrix{Complex{T}}(qr(Complex{T}[sin(T(j * q_i)) + im * cos(T(j - q_i))
+                                             for j in 1:4, q_i in 1:4]).Q)
+    C_zw = reshape(
+        Matrix{Complex{T}}(qr(reshape(
+            Complex{T}[(p + q_i * a) + im * (p - a) for p in 1:4, q_i in 1:4, a in 1:2],
+            16, 2)).Q),
+        4, 4, 2)
+    for l_passive in (zero(T), T(1e-20))
+        Λ_zw = T[one(T), l_passive]
+        tk_zw = CoadjointTuckerDistribution2D(b_zw, Phi_zw, Xi_zw, C_zw, Λ_zw)
+        d_zw = CoadjointOrbitDistribution2D(b_zw, reconstruct_orbitals(tk_zw), Λ_zw)
+        ws_zw = CoadjointWorkspace(d_zw)
+        coadjoint_step!(d_zw, CoadjointSplitting(2), ws_zw, T(0.2))
+        coadjoint_step!(tk_zw, CoadjointTuckerSplitting(; variant = :ksl), T(0.2))
+        U_zw = reconstruct_orbitals(tk_zw)
+        @test eltype(U_zw) === Complex{T}
+        @test norm(U_zw[:, :, 1] - d_zw.U[:, :, 1]) / norm(d_zw.U[:, :, 1]) < tol_orth
+        @test norm(U_zw[:, :, 2] - d_zw.U[:, :, 2]) / norm(d_zw.U[:, :, 2]) < tol_orth
+        @test coadjoint_invariants(tk_zw).orth_C < tol_orth
+    end
+
     Phi_z = Matrix{Complex{T}}(I, Nx, 4)
     Xi_z = Matrix{Complex{T}}(I, Ny, 4)
     C_z = zeros(Complex{T}, 4, 4, 2)
     C_z[1, 1, 1] = Complex{T}(T(0.6), zero(T))
     C_z[2, 2, 1] = Complex{T}(T(0.8), zero(T))
     C_z[3, 3, 2] = one(Complex{T})
-    for variant in (:df, :ksl)
-        tk_z = CoadjointTuckerDistribution2D(basis, Phi_z, Xi_z, C_z, T[one(T), zero(T)]; q)
+    for l_passive in (zero(T), T(1e-20)), variant in (:df, :ksl)
+
+        tk_z = CoadjointTuckerDistribution2D(
+            basis, Phi_z, Xi_z, C_z, T[one(T), l_passive]; q)
         coadjoint_step!(tk_z, CoadjointTuckerSplitting(; variant), dt)
         @test all(isfinite, tk_z.Phi) && all(isfinite, tk_z.Xi) && all(isfinite, tk_z.C)
-        @test isapprox(coadjoint_invariants(tk_z).mass, one(T); rtol = tol_orth)
+        inv_z = coadjoint_invariants(tk_z)
+        @test isapprox(inv_z.mass, one(T) + l_passive; rtol = tol_orth)
+        @test inv_z.orth_C < tol_orth
+        @test norm(tk_z.C[:, :, 2] - C_z[:, :, 2]) > T(1e-4)
+    end
+    # Reduced-rank singular-G with tiny passive weight Λ = [1, 1e-20] and [1, 0]
+    b_sw = CoadjointFourierBasis2D((zero(T), T(2π)), (zero(T), T(2π)), 4, 4; hbar = one(T))
+    Phi_sw = Matrix{Complex{T}}(I, 4, 3)
+    Xi_sw = Matrix{Complex{T}}(I, 4, 3)
+    C_sw = zeros(Complex{T}, 3, 3, 2)
+    C_sw[1, 1, 1] = one(Complex{T})
+    C_sw[2, 2, 2] = one(Complex{T})
+    for l_passive in (zero(T), T(1e-20))
+        tk_sw = CoadjointTuckerDistribution2D(
+            b_sw, Phi_sw, Xi_sw, C_sw, T[one(T), l_passive])
+        coadjoint_step!(tk_sw, CoadjointTuckerSplitting(; variant = :ksl, order = 2), T(0.1))
+        @test all(isfinite, tk_sw.C)
+        @test coadjoint_invariants(tk_sw).orth_C < tol_orth
     end
 end
 
@@ -911,6 +1132,45 @@ end
                              for k in 1:8) / 8 for i in 1:8]
     @test norm(imag.(tk_ku.Phi[:, 1]) - imag.(phi1_ku_ref)) / norm(imag.(phi1_ku_ref)) <=
           8 * eps(T)
+
+    # Scaled core phase safety in _tucker_evolve_core_exact when τ / hbar overflows or underflows with nonzero Λ
+    Λ_co = T === Float32 ? T[T(1.0f-37)] : T[T(1.0e-307)]
+    tk_co = CoadjointTuckerDistribution2D(b_ko, Phi_ko, Xi_ko, C_ko, Λ_co)
+    @test isinf(τ_ko / hbar_ko)
+    coadjoint_step!(tk_co, CoadjointTuckerSplitting(; variant = :df, adapt_spf = false), τ_ko)
+    @test eltype(tk_co.C) === Complex{T}
+    @test all(isfinite, tk_co.C)
+    @test norm(tk_co.C - C_ko) > T(0.1)
+    @test coadjoint_invariants(tk_co).orth_C < (T === Float64 ? 1e-12 : 1e-4)
+
+    hbar_cu = T === Float32 ? T(1.0f20) : T(1.0e155)
+    L_cu = T === Float32 ? T(1.0f15) : T(1.0e140)
+    τ_cu = T === Float32 ? T(1.0f-22) : T(1.0e-160)
+    Λ_cu = T === Float32 ? T[T(1.0f37)] : T[T(1.0e305)]
+    b_cu = CoadjointFourierBasis2D((zero(T), L_cu), (zero(T), L_cu), 4, 4; hbar = hbar_cu)
+    @test abs(τ_cu / hbar_cu) < floatmin(T)
+    tk_cu = CoadjointTuckerDistribution2D(b_cu, Phi_ko, Xi_ko, C_ko, Λ_cu)
+    V_cu = VlasovMethods._tucker_potential_2d(b_cu, tk_cu.q, Phi_ko, Xi_ko, C_ko, Λ_cu)
+    σ_cu, Uv_cu, Vv_cu = VlasovMethods._tucker_svd_potential(V_cu, convert(T, 1e-13))
+    Ux_cu = [T(0.5) .* (u .+ adjoint(u))
+             for u in [adjoint(Phi_ko) * (@view(Uv_cu[:, s]) .* Phi_ko)
+                       for s in eachindex(σ_cu)]]
+    Uy_cu = [T(0.5) .* (u .+ adjoint(u))
+             for u in [adjoint(Xi_ko) * (@view(Vv_cu[:, s]) .* Xi_ko)
+                       for s in eachindex(σ_cu)]]
+    C_cu_out = VlasovMethods._tucker_evolve_core_exact(
+        C_ko, τ_cu, hbar_cu, σ_cu, Ux_cu, Uy_cu)
+    H_cu = sum(σ_cu[s] .* kron(Uy_cu[s], Ux_cu[s]) for s in eachindex(σ_cu))
+    ev_cu = eigen(Hermitian(T(0.5) .* (H_cu .+ adjoint(H_cu))))
+    phases_cu_big = Complex{T}[cis(-(big(τ_cu) * big(v)) / big(hbar_cu))
+                               for v in ev_cu.values]
+    C_cu_ref = reshape(
+        ev_cu.vectors * (phases_cu_big .* (adjoint(ev_cu.vectors) * reshape(C_ko, 4, 1))),
+        2, 2, 1)
+    @test eltype(C_cu_out) === Complex{T}
+    @test all(isfinite, C_cu_out)
+    @test norm(imag.(C_cu_out)) > zero(T)
+    @test norm(imag.(C_cu_out) - imag.(C_cu_ref)) / norm(imag.(C_cu_ref)) <= 16 * eps(T)
 
     # Overflow rollback for Phi, Xi, and C:
     # Case 1: Kinetic phase overflow (τ = floatmax(T)) in both :df and :ksl

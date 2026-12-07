@@ -17,30 +17,37 @@ function _has_bool_real_entry(A::AbstractArray)
     return any(x -> x isa Bool, A)
 end
 
+function _check_tucker_dims_2d(basis::CoadjointFourierBasis2D,
+        Phi::AbstractMatrix, Xi::AbstractMatrix, C::AbstractArray{<:Any, 3},
+        Λ::AbstractVector, context::AbstractString, prefix::AbstractString)
+    Nx, Ny = basis.Nx, basis.Ny
+    size(Phi, 1) == Nx || throw(DimensionMismatch(
+        "$context: $(prefix)Phi has $(size(Phi, 1)) rows, expected Nx = $Nx"))
+    size(Xi, 1) == Ny || throw(DimensionMismatch(
+        "$context: $(prefix)Xi has $(size(Xi, 1)) rows, expected Ny = $Ny"))
+    mx = size(Phi, 2)
+    my = size(Xi, 2)
+    (size(C, 1) == mx && size(C, 2) == my) || throw(DimensionMismatch(
+        "$context: $(prefix)C has core size ($(size(C, 1)), $(size(C, 2))), " *
+        "expected ($mx, $my)"))
+    R = size(C, 3)
+    length(Λ) == R || throw(DimensionMismatch(
+        "$context: $(prefix)Λ has length $(length(Λ)), expected $R"))
+    1 <= mx <= Nx || throw(ArgumentError(
+        "$context: mx = $mx must lie in 1:$Nx"))
+    1 <= my <= Ny || throw(ArgumentError(
+        "$context: my = $my must lie in 1:$Ny"))
+    1 <= R <= mx * my || throw(ArgumentError(
+        "$context: rank R = $R must lie in 1:$(mx * my)"))
+    return nothing
+end
+
 function _validate_tucker_factors_2d(basis::CoadjointFourierBasis2D{T},
         Phi::AbstractMatrix{<:Number}, Xi::AbstractMatrix{<:Number},
         C::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real},
         q::Real) where {T <: Union{Float32, Float64}}
     Base.require_one_based_indexing(Phi, Xi, C, Λ)
-    Nx, Ny = basis.Nx, basis.Ny
-    size(Phi, 1) == Nx || throw(DimensionMismatch(
-        "CoadjointTuckerDistribution2D: Phi has $(size(Phi, 1)) rows, expected Nx = $Nx"))
-    size(Xi, 1) == Ny || throw(DimensionMismatch(
-        "CoadjointTuckerDistribution2D: Xi has $(size(Xi, 1)) rows, expected Ny = $Ny"))
-    mx = size(Phi, 2)
-    my = size(Xi, 2)
-    (size(C, 1) == mx && size(C, 2) == my) || throw(DimensionMismatch(
-        "CoadjointTuckerDistribution2D: C has core size ($(size(C, 1)), $(size(C, 2))), " *
-        "expected ($mx, $my)"))
-    R = size(C, 3)
-    length(Λ) == R || throw(DimensionMismatch(
-        "CoadjointTuckerDistribution2D: Λ has length $(length(Λ)), expected $R"))
-    1 <= mx <= Nx || throw(ArgumentError(
-        "CoadjointTuckerDistribution2D: mx = $mx must lie in 1:$Nx"))
-    1 <= my <= Ny || throw(ArgumentError(
-        "CoadjointTuckerDistribution2D: my = $my must lie in 1:$Ny"))
-    1 <= R <= mx * my || throw(ArgumentError(
-        "CoadjointTuckerDistribution2D: rank R = $R must lie in 1:$(mx * my)"))
+    _check_tucker_dims_2d(basis, Phi, Xi, C, Λ, "CoadjointTuckerDistribution2D", "")
     q_T = _validate_charge_2d(T, q, "CoadjointTuckerDistribution2D")
     !_has_bool_numeric_entry(Phi) || throw(ArgumentError(
         "CoadjointTuckerDistribution2D: Phi entries must be numeric, not Bool"))
@@ -191,25 +198,7 @@ end
 
 function _check_tucker_shape_2d(
         d::CoadjointTuckerDistribution2D, context::AbstractString)
-    Nx, Ny = d.basis.Nx, d.basis.Ny
-    size(d.Phi, 1) == Nx || throw(DimensionMismatch(
-        "$context: d.Phi has $(size(d.Phi, 1)) rows, expected Nx = $Nx"))
-    size(d.Xi, 1) == Ny || throw(DimensionMismatch(
-        "$context: d.Xi has $(size(d.Xi, 1)) rows, expected Ny = $Ny"))
-    mx = size(d.Phi, 2)
-    my = size(d.Xi, 2)
-    (size(d.C, 1) == mx && size(d.C, 2) == my) || throw(DimensionMismatch(
-        "$context: d.C has core size ($(size(d.C, 1)), $(size(d.C, 2))), expected ($mx, $my)"))
-    R = size(d.C, 3)
-    length(d.Λ) == R || throw(DimensionMismatch(
-        "$context: d.Λ has length $(length(d.Λ)), expected $R"))
-    1 <= mx <= Nx || throw(ArgumentError(
-        "$context: mx = $mx must lie in 1:$Nx"))
-    1 <= my <= Ny || throw(ArgumentError(
-        "$context: my = $my must lie in 1:$Ny"))
-    1 <= R <= mx * my || throw(ArgumentError(
-        "$context: rank R = $R must lie in 1:$(mx * my)"))
-    return nothing
+    return _check_tucker_dims_2d(d.basis, d.Phi, d.Xi, d.C, d.Λ, context, "d.")
 end
 
 @doc raw"""
@@ -511,6 +500,27 @@ function CoadjointTuckerSplitting(; variant::Symbol = :df, order::Integer = 2,
         variant, order, self_consistent, n_iter, reg_eps, svd_rtol, adapt_spf)
 end
 
+@inline function _tucker_scaled_phase(τ::T, val::T, hbar::T, s::T,
+        fast_scale::Bool, label::AbstractString) where {T <: Union{Float32, Float64}}
+    θ = fast_scale ? -(s * val) : _exact_phase_2d(τ, val, hbar)
+    if !isfinite(θ)
+        θ = _exact_phase_2d(τ, val, hbar)
+    end
+    isfinite(θ) || _throw_phase_overflow(label, T)
+    return θ
+end
+
+function _tucker_project_potential_1d(Y::Matrix{Complex{T}},
+        F::Matrix{T}) where {T <: Union{Float32, Float64}}
+    rV = size(F, 2)
+    U = Vector{Matrix{Complex{T}}}(undef, rV)
+    for s in 1:rV
+        u = adjoint(Y) * (@view(F[:, s]) .* Y)
+        U[s] = T(0.5) .* (u .+ adjoint(u))
+    end
+    return U
+end
+
 function _tucker_kinetic_axis!(Y::Matrix{Complex{T}}, T_eig::Vector{T}, hbar::T,
         τ_kin::T) where {T <: Union{Float32, Float64}}
     N, m = size(Y)
@@ -520,11 +530,7 @@ function _tucker_kinetic_axis!(Y::Matrix{Complex{T}}, T_eig::Vector{T}, hbar::T,
     @inbounds for i in 1:N
         ti = T_eig[i]
         iszero(ti) && continue
-        θ = fast_scale ? -(s * ti) : _exact_phase_2d(τ_kin, ti, hbar)
-        if !isfinite(θ)
-            θ = _exact_phase_2d(τ_kin, ti, hbar)
-        end
-        isfinite(θ) || _throw_phase_overflow("2D Tucker kinetic", T)
+        θ = _tucker_scaled_phase(τ_kin, ti, hbar, s, fast_scale, "2D Tucker kinetic")
         p = cis(θ)
         for k in 1:m
             Yk[i, k] *= p
@@ -581,11 +587,7 @@ function _tucker_evolve_core_exact(C0::Array{Complex{T}, 3}, τ::T, hbar::T,
         if iszero(vk)
             phases[k] = one(Complex{T})
         else
-            θ = fast_scale ? -(s_scale * vk) : _exact_phase_2d(τ, vk, hbar)
-            if !isfinite(θ)
-                θ = _exact_phase_2d(τ, vk, hbar)
-            end
-            isfinite(θ) || _throw_phase_overflow("2D Tucker core", T)
+            θ = _tucker_scaled_phase(τ, vk, hbar, s_scale, fast_scale, "2D Tucker core")
             phases[k] = cis(θ)
         end
     end
@@ -626,19 +628,22 @@ function _tucker_reg_inv(
     ev = eigen(Hermitian(G))
     vals = ev.values
     λmax = maximum(abs, vals; init = zero(T))
-    δ = reg_eps * max(λmax, one(T))
+    δ = reg_eps * λmax
     inv_vals = Vector{T}(undef, length(vals))
     @inbounds for k in eachindex(vals)
         v = vals[k]
-        if v <= zero(T)
-            inv_vals[k] = zero(T)
+        iv = if v <= zero(T)
+            zero(T)
         elseif v >= δ
             t = δ / v
-            inv_vals[k] = inv(v * (one(T) + t * t))
+            inv(v * (one(T) + t * t))
         else
             t = v / δ
-            inv_vals[k] = t / (δ * (one(T) + t * t))
+            t / (δ * (one(T) + t * t))
         end
+        isfinite(iv) || throw(ErrorException(
+            "coadjoint_step!: Dirac-Frenkel Gram inverse overflowed in $T"))
+        inv_vals[k] = iv
     end
     return Matrix{Complex{T}}(ev.vectors * (inv_vals .* adjoint(ev.vectors)))
 end
@@ -659,27 +664,24 @@ function _tucker_df_generators(basis::CoadjointFourierBasis2D{T},
         return σ, Matrix{Complex{T}}[], Matrix{Complex{T}}[], Z_Phi, Z_Xi
     end
 
-    Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-    Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-    for s in 1:rV
-        ux = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
-        uy = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
-        Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-        Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
-    end
+    Ux = _tucker_project_potential_1d(Phi, U_v)
+    Uy = _tucker_project_potential_1d(Xi, V_v)
 
     if !adapt_spf
         return σ, Ux, Uy, Z_Phi, Z_Xi
     end
 
+    max_Λ = maximum(Λ; init = zero(T))
+    iszero(max_Λ) && return σ, Ux, Uy, Z_Phi, Z_Xi
+
     G1 = zeros(Complex{T}, mx, mx)
     G2 = zeros(Complex{T}, my, my)
     for a in 1:R
-        la = Λ[a]
-        iszero(la) && continue
+        wa = Λ[a] / max_Λ
+        iszero(wa) && continue
         Ca = @view C[:, :, a]
-        G1 .+= la .* (Ca * adjoint(Ca))
-        G2 .+= la .* (transpose(Ca) * conj(Ca))
+        G1 .+= wa .* (Ca * adjoint(Ca))
+        G2 .+= wa .* (transpose(Ca) * conj(Ca))
     end
     G1 .= T(0.5) .* (G1 .+ adjoint(G1))
     G2 .= T(0.5) .* (G2 .+ adjoint(G2))
@@ -696,11 +698,11 @@ function _tucker_df_generators(basis::CoadjointFourierBasis2D{T},
         UyT = transpose(Uy[s])
         UxT = transpose(Ux[s])
         for a in 1:R
-            la = Λ[a]
-            iszero(la) && continue
+            wa = Λ[a] / max_Λ
+            iszero(wa) && continue
             Ca = @view C[:, :, a]
-            M1_s .+= la .* (Ca * UyT * adjoint(Ca))
-            M2_s .+= la .* (transpose(Ca) * UxT * conj(Ca))
+            M1_s .+= wa .* (Ca * UyT * adjoint(Ca))
+            M2_s .+= wa .* (transpose(Ca) * UxT * conj(Ca))
         end
         MF1 .+= σ[s] .* ((@view(U_v[:, s]) .* Phi) * M1_s)
         MF2 .+= σ[s] .* ((@view(V_v[:, s]) .* Xi) * M2_s)
@@ -810,7 +812,7 @@ function _tucker_evolve_sylvester_gl4(X0::Matrix{Complex{T}}, τ::T, hbar::T,
             k1, k2 = k1_new, k2_new
             isfinite(err) || throw(ErrorException(
                 "coadjoint_step!: KSL Sylvester GL4 iteration overflowed in $T"))
-            if err <= tol * max(norm(k1), norm(k2), one(T))
+            if iszero(err) || err <= tol * max(norm(k1), norm(k2))
                 converged = true
                 break
             end
@@ -824,175 +826,101 @@ function _tucker_evolve_sylvester_gl4(X0::Matrix{Complex{T}}, τ::T, hbar::T,
     return X
 end
 
-function _tucker_ksl_mode1_B(V1::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
-        V_v::Matrix{T}, my::Int, R::Int, r1::Int) where {T <: Union{Float32, Float64}}
-    rV = size(V_v, 2)
-    V1_3 = reshape(V1, my, R, r1)
-    B1 = Vector{Matrix{Complex{T}}}(undef, rV)
+function _tucker_ksl_mode_B(V_mat::Matrix{Complex{T}}, Y_other::Matrix{Complex{T}},
+        F_other::Matrix{T}, m_other::Int, R::Int,
+        r_mode::Int) where {T <: Union{Float32, Float64}}
+    U_other = _tucker_project_potential_1d(Y_other, F_other)
+    rV = length(U_other)
+    V_mat_2d = reshape(V_mat, m_other, R * r_mode)
+    B = Vector{Matrix{Complex{T}}}(undef, rV)
     for s in 1:rV
-        Uy_s = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
-        Q_s = reshape(transpose(Uy_s) * reshape(V1_3, my, R * r1), my * R, r1)
-        Bs = adjoint(V1) * Q_s
-        B1[s] = T(0.5) .* (Bs .+ adjoint(Bs))
+        Q_s = reshape(transpose(U_other[s]) * V_mat_2d, m_other * R, r_mode)
+        Bs = adjoint(V_mat) * Q_s
+        B[s] = T(0.5) .* (Bs .+ adjoint(Bs))
     end
-    return B1
+    return B
 end
 
-function _tucker_ksl_mode2_B(V2::Matrix{Complex{T}}, Phi::Matrix{Complex{T}},
-        U_v::Matrix{T}, mx::Int, R::Int, r2::Int) where {T <: Union{Float32, Float64}}
-    rV = size(U_v, 2)
-    V2_3 = reshape(V2, mx, R, r2)
-    B2 = Vector{Matrix{Complex{T}}}(undef, rV)
-    for s in 1:rV
-        Ux_s = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
-        Q_s = reshape(transpose(Ux_s) * reshape(V2_3, mx, R * r2), mx * R, r2)
-        Bs = adjoint(V2) * Q_s
-        B2[s] = T(0.5) .* (Bs .+ adjoint(Bs))
-    end
-    return B2
+function _tucker_ksl_mode_forward!(Y::Matrix{Complex{T}}, Y_other::Matrix{Complex{T}},
+        W_mat::Matrix{Complex{T}}, τ::T, hbar::T, σ::Vector{T},
+        F_self::Matrix{T}, F_other::Matrix{T}, norms_self::Vector{T},
+        m_self::Int, m_other::Int, R::Int) where {T <: Union{Float32, Float64}}
+    N_self = size(Y, 1)
+    F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
+    V_m = Matrix{Complex{T}}(F.Q)
+    R_m = Matrix{Complex{T}}(adjoint(F.R))
+    r_m = size(V_m, 2)
+    B_m = _tucker_ksl_mode_B(V_m, Y_other, F_other, m_other, R, r_m)
+    K_m = _tucker_evolve_sylvester_gl4(
+        Y * R_m, τ, hbar, σ, (s, X) -> @view(F_self[:, s]) .* X, norms_self, B_m, one(T))
+    F_K = qr(K_m)
+    Y .= r_m == m_self ? Matrix{Complex{T}}(F_K.Q) :
+         Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, N_self, m_self))
+    R_full = zeros(Complex{T}, m_self, r_m)
+    R_full[1:r_m, :] .= Matrix{Complex{T}}(F_K.R)
+    U_self = _tucker_project_potential_1d(Y, F_self)
+    R_tilde = _tucker_evolve_sylvester_gl4(
+        R_full, τ, hbar, σ, (s, X) -> U_self[s] * X, norms_self, B_m, -one(T))
+    return R_tilde * adjoint(V_m)
+end
+
+function _tucker_ksl_mode_adjoint!(Y::Matrix{Complex{T}}, Y_other::Matrix{Complex{T}},
+        W_mat::Matrix{Complex{T}}, τ::T, hbar::T, σ::Vector{T},
+        F_self::Matrix{T}, F_other::Matrix{T}, norms_self::Vector{T},
+        m_self::Int, m_other::Int, R::Int) where {T <: Union{Float32, Float64}}
+    N_self = size(Y, 1)
+    F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
+    V_m = Matrix{Complex{T}}(F.Q)
+    R_m = Matrix{Complex{T}}(adjoint(F.R))
+    r_m = size(V_m, 2)
+    B_m = _tucker_ksl_mode_B(V_m, Y_other, F_other, m_other, R, r_m)
+    U_self = _tucker_project_potential_1d(Y, F_self)
+    R_back = _tucker_evolve_sylvester_gl4(
+        R_m, τ, hbar, σ, (s, X) -> U_self[s] * X, norms_self, B_m, -one(T))
+    K_m = _tucker_evolve_sylvester_gl4(
+        Y * R_back, τ, hbar, σ, (s, X) -> @view(F_self[:, s]) .* X, norms_self, B_m, one(T))
+    F_K = qr(K_m)
+    Y .= r_m == m_self ? Matrix{Complex{T}}(F_K.Q) :
+         Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, N_self, m_self))
+    W_new = zeros(Complex{T}, m_self, m_other * R)
+    W_new[1:r_m, :] .= Matrix{Complex{T}}(F_K.R) * adjoint(V_m)
+    return W_new
 end
 
 function _tucker_ksl_sweep!(Phi::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
         W::Array{Complex{T}, 3}, τ::T, hbar::T, σ::Vector{T},
         U_v::Matrix{T}, V_v::Matrix{T},
         adjoint_order::Bool) where {T <: Union{Float32, Float64}}
-    Nx, mx = size(Phi)
-    Ny, my = size(Xi)
+    mx = size(Phi, 2)
+    my = size(Xi, 2)
     R = size(W, 3)
     rV = length(σ)
     rV == 0 && return nothing
     U_norms = T[maximum(abs, @view(U_v[:, s]); init = zero(T)) for s in 1:rV]
     V_norms = T[maximum(abs, @view(V_v[:, s]); init = zero(T)) for s in 1:rV]
 
-    function mode1_forward!()
-        W1 = reshape(W, mx, my * R)
-        F = qr(Matrix{Complex{T}}(adjoint(W1)))
-        V1 = Matrix{Complex{T}}(F.Q)
-        R1 = Matrix{Complex{T}}(adjoint(F.R))
-        r1 = size(V1, 2)
-        B1 = _tucker_ksl_mode1_B(V1, Xi, V_v, my, R, r1)
-        K1 = Phi * R1
-        K1 = _tucker_evolve_sylvester_gl4(
-            K1, τ, hbar, σ, (s, X) -> @view(U_v[:, s]) .* X, U_norms, B1, one(T))
-        F_K = qr(K1)
-        Phi_new = r1 == mx ? Matrix{Complex{T}}(F_K.Q) :
-                  Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Nx, mx))
-        Phi .= Phi_new
-        R1_full = zeros(Complex{T}, mx, r1)
-        R1_full[1:r1, :] .= Matrix{Complex{T}}(F_K.R)
-        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            ux = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
-            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-        end
-        R1_tilde = _tucker_evolve_sylvester_gl4(
-            R1_full, τ, hbar, σ, (s, X) -> Ux[s] * X, U_norms, B1, -one(T))
-        copyto!(W, reshape(R1_tilde * adjoint(V1), mx, my, R))
-        return nothing
-    end
-
-    function mode2_forward!()
-        W2_3 = permutedims(W, (2, 1, 3))
-        W2 = reshape(W2_3, my, mx * R)
-        F = qr(Matrix{Complex{T}}(adjoint(W2)))
-        V2 = Matrix{Complex{T}}(F.Q)
-        R2 = Matrix{Complex{T}}(adjoint(F.R))
-        r2 = size(V2, 2)
-        B2 = _tucker_ksl_mode2_B(V2, Phi, U_v, mx, R, r2)
-        K2 = Xi * R2
-        K2 = _tucker_evolve_sylvester_gl4(
-            K2, τ, hbar, σ, (s, X) -> @view(V_v[:, s]) .* X, V_norms, B2, one(T))
-        F_K = qr(K2)
-        Xi_new = r2 == my ? Matrix{Complex{T}}(F_K.Q) :
-                 Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Ny, my))
-        Xi .= Xi_new
-        R2_full = zeros(Complex{T}, my, r2)
-        R2_full[1:r2, :] .= Matrix{Complex{T}}(F_K.R)
-        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            uy = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
-            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
-        end
-        R2_tilde = _tucker_evolve_sylvester_gl4(
-            R2_full, τ, hbar, σ, (s, X) -> Uy[s] * X, V_norms, B2, -one(T))
-        copyto!(W, permutedims(reshape(R2_tilde * adjoint(V2), my, mx, R), (2, 1, 3)))
-        return nothing
-    end
-
-    function mode2_adjoint!()
-        W2_3 = permutedims(W, (2, 1, 3))
-        W2 = reshape(W2_3, my, mx * R)
-        F = qr(Matrix{Complex{T}}(adjoint(W2)))
-        V2 = Matrix{Complex{T}}(F.Q)
-        R2 = Matrix{Complex{T}}(adjoint(F.R))
-        r2 = size(V2, 2)
-        B2 = _tucker_ksl_mode2_B(V2, Phi, U_v, mx, R, r2)
-        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            uy = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
-            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
-        end
-        R2_back = _tucker_evolve_sylvester_gl4(
-            R2, τ, hbar, σ, (s, X) -> Uy[s] * X, V_norms, B2, -one(T))
-        K2 = _tucker_evolve_sylvester_gl4(
-            Xi * R2_back, τ, hbar, σ, (s, X) -> @view(V_v[:, s]) .* X, V_norms, B2, one(T))
-        F_K = qr(K2)
-        Xi_new = r2 == my ? Matrix{Complex{T}}(F_K.Q) :
-                 Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Ny, my))
-        Xi .= Xi_new
-        W2_new = zeros(Complex{T}, my, mx * R)
-        W2_new[1:r2, :] .= Matrix{Complex{T}}(F_K.R) * adjoint(V2)
-        copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
-        return nothing
-    end
-
-    function mode1_adjoint!()
-        W1 = reshape(W, mx, my * R)
-        F = qr(Matrix{Complex{T}}(adjoint(W1)))
-        V1 = Matrix{Complex{T}}(F.Q)
-        R1 = Matrix{Complex{T}}(adjoint(F.R))
-        r1 = size(V1, 2)
-        B1 = _tucker_ksl_mode1_B(V1, Xi, V_v, my, R, r1)
-        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            ux = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
-            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-        end
-        R1_back = _tucker_evolve_sylvester_gl4(
-            R1, τ, hbar, σ, (s, X) -> Ux[s] * X, U_norms, B1, -one(T))
-        K1 = _tucker_evolve_sylvester_gl4(
-            Phi * R1_back, τ, hbar, σ, (s, X) -> @view(U_v[:, s]) .* X, U_norms, B1, one(T))
-        F_K = qr(K1)
-        Phi_new = r1 == mx ? Matrix{Complex{T}}(F_K.Q) :
-                  Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Nx, mx))
-        Phi .= Phi_new
-        W1_new = zeros(Complex{T}, mx, my * R)
-        W1_new[1:r1, :] .= Matrix{Complex{T}}(F_K.R) * adjoint(V1)
-        copyto!(W, reshape(W1_new, mx, my, R))
-        return nothing
-    end
-
-    function core_step!()
-        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            ux = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
-            uy = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
-            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
-        end
-        copyto!(W, _tucker_evolve_core_exact(W, τ, hbar, σ, Ux, Uy))
-        return nothing
-    end
-
     if !adjoint_order
-        mode1_forward!()
-        mode2_forward!()
-        core_step!()
+        W1_new = _tucker_ksl_mode_forward!(
+            Phi, Xi, reshape(W, mx, my * R), τ, hbar, σ, U_v, V_v, U_norms, mx, my, R)
+        copyto!(W, reshape(W1_new, mx, my, R))
+        W2_new = _tucker_ksl_mode_forward!(Xi, Phi,
+            reshape(permutedims(W, (2, 1, 3)), my, mx * R), τ, hbar, σ,
+            V_v, U_v, V_norms, my, mx, R)
+        copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
+        Ux = _tucker_project_potential_1d(Phi, U_v)
+        Uy = _tucker_project_potential_1d(Xi, V_v)
+        copyto!(W, _tucker_evolve_core_exact(W, τ, hbar, σ, Ux, Uy))
     else
-        core_step!()
-        mode2_adjoint!()
-        mode1_adjoint!()
+        Ux = _tucker_project_potential_1d(Phi, U_v)
+        Uy = _tucker_project_potential_1d(Xi, V_v)
+        copyto!(W, _tucker_evolve_core_exact(W, τ, hbar, σ, Ux, Uy))
+        W2_new = _tucker_ksl_mode_adjoint!(Xi, Phi,
+            reshape(permutedims(W, (2, 1, 3)), my, mx * R), τ, hbar, σ,
+            V_v, U_v, V_norms, my, mx, R)
+        copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
+        W1_new = _tucker_ksl_mode_adjoint!(
+            Phi, Xi, reshape(W, mx, my * R), τ, hbar, σ, U_v, V_v, U_norms, mx, my, R)
+        copyto!(W, reshape(W1_new, mx, my, R))
     end
     return nothing
 end
@@ -1007,15 +935,8 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
     isempty(σ) && return nothing
 
     if !method.adapt_spf
-        rV = length(σ)
-        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            ux = adjoint(d.Phi) * (@view(U_v[:, s]) .* d.Phi)
-            uy = adjoint(d.Xi) * (@view(V_v[:, s]) .* d.Xi)
-            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
-        end
+        Ux = _tucker_project_potential_1d(d.Phi, U_v)
+        Uy = _tucker_project_potential_1d(d.Xi, V_v)
         copyto!(d.C, _tucker_evolve_core_exact(d.C, τ, basis.hbar, σ, Ux, Uy))
         return nothing
     end
@@ -1023,19 +944,24 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
     max_Λ = maximum(d.Λ; init = zero(T))
     iszero(max_Λ) && return nothing
 
+    weight_tol = sqrt(eps(T))
     pos_idx = Int[]
-    zero_idx = Int[]
+    passive_idx = Int[]
     sqrt_w = T[]
     for a in 1:R
         sa = sqrt(d.Λ[a] / max_Λ)
-        if sa > zero(T)
+        if sa > weight_tol
             push!(pos_idx, a)
             push!(sqrt_w, sa)
         else
-            push!(zero_idx, a)
+            push!(passive_idx, a)
         end
     end
     isempty(pos_idx) && return nothing
+
+    has_passive = !isempty(passive_idx)
+    Phi_old = has_passive ? copy(d.Phi) : d.Phi
+    Xi_old = has_passive ? copy(d.Xi) : d.Xi
 
     R_pos = length(pos_idx)
     W = Array{Complex{T}, 3}(undef, mx, my, R_pos)
@@ -1059,22 +985,34 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
         end
     end
 
-    if !isempty(zero_idx)
-        rV = length(σ)
-        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
-        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
-        for s in 1:rV
-            ux = adjoint(d.Phi) * (@view(U_v[:, s]) .* d.Phi)
-            uy = adjoint(d.Xi) * (@view(V_v[:, s]) .* d.Xi)
-            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
-            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
+    if has_passive
+        R_pass = length(passive_idx)
+        P_x = adjoint(d.Phi) * Phi_old
+        P_yT = transpose(adjoint(d.Xi) * Xi_old)
+        C_pass = Array{Complex{T}, 3}(undef, mx, my, R_pass)
+        for (k, a) in enumerate(passive_idx)
+            @views mul!(C_pass[:, :, k], P_x * d.C[:, :, a], P_yT)
         end
-        C_zero = d.C[:, :, zero_idx]
-        C_zero_new = _tucker_evolve_core_exact(C_zero, τ, basis.hbar, σ, Ux, Uy)
-        @inbounds for (k, a) in enumerate(zero_idx)
+        Ux = _tucker_project_potential_1d(d.Phi, U_v)
+        Uy = _tucker_project_potential_1d(d.Xi, V_v)
+        C_pass_new = _tucker_evolve_core_exact(C_pass, τ, basis.hbar, σ, Ux, Uy)
+
+        mxy = mx * my
+        C_pos_mat = reshape(d.C[:, :, pos_idx], mxy, R_pos)
+        F_pos = qr(C_pos_mat)
+        n_perp = mxy - R_pos
+        E_perp = zeros(Complex{T}, mxy, n_perp)
+        @inbounds for j in 1:n_perp
+            E_perp[R_pos + j, j] = one(Complex{T})
+        end
+        Q_perp = Matrix{Complex{T}}(F_pos.Q * E_perp)
+        Coords = adjoint(Q_perp) * reshape(C_pass_new, mxy, R_pass)
+        Fc = svd!(Coords)
+        C_pass_orth = reshape(Matrix{Complex{T}}(Q_perp * (Fc.U * Fc.Vt)), mx, my, R_pass)
+        @inbounds for (k, a) in enumerate(passive_idx)
             for j in 1:my, i in 1:mx
 
-                d.C[i, j, a] = C_zero_new[i, j, k]
+                d.C[i, j, a] = C_pass_orth[i, j, k]
             end
         end
     end
