@@ -204,37 +204,44 @@ end
 function _leray_project_2d(basis::CoadjointFourierBasis2D{T},
         vx::Matrix{T}, vy::Matrix{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
-    vhx = fft(Complex{T}.(vx))
-    vhy = fft(Complex{T}.(vy))
-    px_hat = Matrix{Complex{T}}(undef, Nx, Ny)
-    py_hat = Matrix{Complex{T}}(undef, Nx, Ny)
+    vhx = Matrix{Complex{T}}(vx)
+    vhy = Matrix{Complex{T}}(vy)
+    fft!(vhx)
+    fft!(vhy)
     Pxx, Pxy, Pyy = basis.Pxx, basis.Pxy, basis.Pyy
     @inbounds for j in 1:Ny, i in 1:Nx
 
         ax = vhx[i, j]
         ay = vhy[i, j]
-        px_hat[i, j] = Pxx[i, j] * ax + Pxy[i, j] * ay
-        py_hat[i, j] = Pxy[i, j] * ax + Pyy[i, j] * ay
+        vhx[i, j] = Pxx[i, j] * ax + Pxy[i, j] * ay
+        vhy[i, j] = Pxy[i, j] * ax + Pyy[i, j] * ay
     end
-    return Matrix{T}(real.(ifft(px_hat))), Matrix{T}(real.(ifft(py_hat)))
+    ifft!(vhx)
+    ifft!(vhy)
+    return real.(vhx), real.(vhy)
 end
 
 function _div_2d_max(basis::CoadjointFourierBasis2D{T},
         vx::Matrix{T}, vy::Matrix{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
-    vhx = fft(Complex{T}.(vx))
-    vhy = fft(Complex{T}.(vy))
-    d_hat = Matrix{Complex{T}}(undef, Nx, Ny)
+    vhx = Matrix{Complex{T}}(vx)
+    vhy = Matrix{Complex{T}}(vy)
+    fft!(vhx)
+    fft!(vhy)
     kx_d1, ky_d1 = basis.kx_d1, basis.ky_d1
     @inbounds for j in 1:Ny
         kyj = ky_d1[j]
         for i in 1:Nx
             s = kx_d1[i] * vhx[i, j] + kyj * vhy[i, j]
-            d_hat[i, j] = Complex{T}(-imag(s), real(s))
+            vhx[i, j] = Complex{T}(-imag(s), real(s))
         end
     end
-    d = real.(ifft(d_hat))
-    return maximum(abs, d; init = zero(T))
+    ifft!(vhx)
+    dmax = zero(T)
+    @inbounds for x in vhx
+        dmax = max(dmax, abs(real(x)))
+    end
+    return dmax
 end
 
 function _build_maxwell_positive_factor_2d(basis::CoadjointFourierBasis2D{T}, f0,
@@ -360,58 +367,62 @@ end
 function _peierls_decompose_x_2d(basis::CoadjointFourierBasis2D{T}, q::T,
         Ax::Matrix{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
-    Ax_hat_x = fft(Complex{T}.(Ax), 1)
+    Ax_hat_x = Matrix{Complex{T}}(Ax)
+    fft!(Ax_hat_x, 1)
     Ax_bar = Vector{T}(undef, Ny)
-    Λx_hat = zeros(Complex{T}, Nx, Ny)
     invNx = inv(T(Nx))
     kx_d1 = basis.kx_d1
     @inbounds for j in 1:Ny
         Ax_bar[j] = real(Ax_hat_x[1, j]) * invNx
+        Ax_hat_x[1, j] = zero(Complex{T})
         for i in 2:Nx
             ki = kx_d1[i]
-            if !iszero(ki)
+            if iszero(ki)
+                Ax_hat_x[i, j] = zero(Complex{T})
+            else
                 val = Ax_hat_x[i, j]
                 # val / (im * ki) = (imag(val) - im * real(val)) / ki
-                Λx_hat[i, j] = Complex{T}(imag(val) / ki, -real(val) / ki)
+                Ax_hat_x[i, j] = Complex{T}(imag(val) / ki, -real(val) / ki)
             end
         end
     end
-    Λx = real.(ifft(Λx_hat, 1))
-    Gx = Matrix{Complex{T}}(undef, Nx, Ny)
+    ifft!(Ax_hat_x, 1)
     hbar = basis.hbar
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        Gx[i, j] = cis(_peierls_gauge_phase_2d(q, Λx[i, j], hbar))
+        Ax_hat_x[i, j] = cis(_peierls_gauge_phase_2d(q, real(Ax_hat_x[i, j]), hbar))
     end
-    return Ax_bar, Gx
+    return Ax_bar, Ax_hat_x
 end
 
 function _peierls_decompose_y_2d(basis::CoadjointFourierBasis2D{T}, q::T,
         Ay::Matrix{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
-    Ay_hat_y = fft(Complex{T}.(Ay), 2)
+    Ay_hat_y = Matrix{Complex{T}}(Ay)
+    fft!(Ay_hat_y, 2)
     Ay_bar = Vector{T}(undef, Nx)
-    Λy_hat = zeros(Complex{T}, Nx, Ny)
     invNy = inv(T(Ny))
     ky_d1 = basis.ky_d1
     @inbounds for i in 1:Nx
         Ay_bar[i] = real(Ay_hat_y[i, 1]) * invNy
+        Ay_hat_y[i, 1] = zero(Complex{T})
         for j in 2:Ny
             kj = ky_d1[j]
-            if !iszero(kj)
+            if iszero(kj)
+                Ay_hat_y[i, j] = zero(Complex{T})
+            else
                 val = Ay_hat_y[i, j]
-                Λy_hat[i, j] = Complex{T}(imag(val) / kj, -real(val) / kj)
+                Ay_hat_y[i, j] = Complex{T}(imag(val) / kj, -real(val) / kj)
             end
         end
     end
-    Λy = real.(ifft(Λy_hat, 2))
-    Gy = Matrix{Complex{T}}(undef, Nx, Ny)
+    ifft!(Ay_hat_y, 2)
     hbar = basis.hbar
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        Gy[i, j] = cis(_peierls_gauge_phase_2d(q, Λy[i, j], hbar))
+        Ay_hat_y[i, j] = cis(_peierls_gauge_phase_2d(q, real(Ay_hat_y[i, j]), hbar))
     end
-    return Ay_bar, Gy
+    return Ay_bar, Ay_hat_y
 end
 
 function _maxwell_2d_density_poisson(st::CoadjointMaxwellState2D{T}) where {T <:
@@ -436,13 +447,16 @@ function _maxwell_2d_density_poisson(st::CoadjointMaxwellState2D{T}) where {T <:
         n[i, j] = nij
         n_c[i, j] = Complex{T}(nij)
     end
-    n_hat = fft(n_c)
+    fft!(n_c)
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ϕ_hat[i, j] = (q * basis.G_hat[i, j]) * n_hat[i, j]
+        ph = (q * basis.G_hat[i, j]) * n_c[i, j]
+        ϕ_hat[i, j] = ph
+        n_c[i, j] = ph
     end
-    ϕ = Matrix{T}(real.(ifft(ϕ_hat)))
+    ifft!(n_c)
+    ϕ = real.(n_c)
     return n, ϕ, ϕ_hat
 end
 
@@ -485,27 +499,29 @@ function coadjoint_maxwell_fields(
             Ey_l_hat[i, j] = Complex{T}(kyj * imag(ph), -kyj * real(ph))
         end
     end
-    Ex_l = real.(ifft(Ex_l_hat))
-    Ey_l = real.(ifft(Ey_l_hat))
+    ifft!(Ex_l_hat)
+    ifft!(Ey_l_hat)
     Ex = Matrix{T}(undef, Nx, Ny)
     Ey = Matrix{T}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        Ex[i, j] = Ex_l[i, j] + st.Ex_perp[i, j]
-        Ey[i, j] = Ey_l[i, j] + st.Ey_perp[i, j]
+        Ex[i, j] = real(Ex_l_hat[i, j]) + st.Ex_perp[i, j]
+        Ey[i, j] = real(Ey_l_hat[i, j]) + st.Ey_perp[i, j]
     end
 
-    Ahx = fft(Complex{T}.(st.Ax))
-    Ahy = fft(Complex{T}.(st.Ay))
-    B_hat = Matrix{Complex{T}}(undef, Nx, Ny)
+    Ahx = Matrix{Complex{T}}(st.Ax)
+    Ahy = Matrix{Complex{T}}(st.Ay)
+    fft!(Ahx)
+    fft!(Ahy)
     @inbounds for j in 1:Ny
         kyj = ky_d1[j]
         for i in 1:Nx
             s = kx_d1[i] * Ahy[i, j] - kyj * Ahx[i, j]
-            B_hat[i, j] = Complex{T}(-imag(s), real(s))
+            Ahx[i, j] = Complex{T}(-imag(s), real(s))
         end
     end
-    Bz = Matrix{T}(real.(ifft(B_hat)))
+    ifft!(Ahx)
+    Bz = real.(Ahx)
 
     return (; n, ϕ, Ex, Ey, Bz, Ax = copy(st.Ax), Ay = copy(st.Ay),
         Ex_perp = copy(st.Ex_perp), Ey_perp = copy(st.Ey_perp))
@@ -550,12 +566,11 @@ function coadjoint_maxwell_invariants(
     invN = inv(T(Nx) * T(Ny))
 
     n, ϕ, ϕ_hat = _maxwell_2d_density_poisson(st)
-    lap_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        lap_hat[i, j] = basis.k2[i, j] * ϕ_hat[i, j]
+        ϕ_hat[i, j] = basis.k2[i, j] * ϕ_hat[i, j]
     end
-    neg_lap_ϕ = real.(ifft(lap_hat))
+    ifft!(ϕ_hat)
 
     mass = hxy * sum(n)
     n_bar = (mass / basis.Lx) / basis.Ly
@@ -563,7 +578,7 @@ function coadjoint_maxwell_invariants(
     gauss_error = zero(T)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        gauss_error = max(gauss_error, abs(neg_lap_ϕ[i, j] - q * (n[i, j] - n_bar)))
+        gauss_error = max(gauss_error, abs(real(ϕ_hat[i, j]) - q * (n[i, j] - n_bar)))
     end
 
     # Exact Peierls gauge-covariant kinetic energies along x and y
@@ -575,6 +590,8 @@ function coadjoint_maxwell_invariants(
     energy_kinetic_y = zero(T)
     Ux_tilde = Matrix{Complex{T}}(undef, Nx, Ny)
     Uy_tilde = Matrix{Complex{T}}(undef, Nx, Ny)
+    plan_fx = plan_fft!(Ux_tilde, 1)
+    plan_fy = plan_fft!(Uy_tilde, 2)
     vx_grid, vy_grid = basis.vx, basis.vy
     for a in 1:R
         la = Λ[a]
@@ -585,8 +602,8 @@ function coadjoint_maxwell_invariants(
             Ux_tilde[i, j] = conj(Gx[i, j]) * u_ija
             Uy_tilde[i, j] = conj(Gy[i, j]) * u_ija
         end
-        Ux_k = fft(Ux_tilde, 1)
-        Uy_k = fft(Uy_tilde, 2)
+        mul!(Ux_tilde, plan_fx, Ux_tilde)
+        mul!(Uy_tilde, plan_fy, Uy_tilde)
         wx = (T(0.5) * la) * invNx
         wy = (T(0.5) * la) * invNy
         @inbounds for j in 1:Ny
@@ -595,8 +612,8 @@ function coadjoint_maxwell_invariants(
             for i in 1:Nx
                 vx = vx_grid[i] - qAxb
                 vy = vyj - q * Ay_bar[i]
-                energy_kinetic_x += wx * (vx * vx) * abs2(Ux_k[i, j])
-                energy_kinetic_y += wy * (vy * vy) * abs2(Uy_k[i, j])
+                energy_kinetic_x += wx * (vx * vx) * abs2(Ux_tilde[i, j])
+                energy_kinetic_y += wy * (vy * vy) * abs2(Uy_tilde[i, j])
             end
         end
     end
@@ -604,8 +621,10 @@ function coadjoint_maxwell_invariants(
     # Field energies (energy_B includes Nyquist modes via full basis.k2)
     energy_E_long = (T(0.5) * q) * hxy * dot(n, ϕ)
     energy_E_perp = T(0.5) * hxy * (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp))
-    Ahx = fft(Complex{T}.(st.Ax))
-    Ahy = fft(Complex{T}.(st.Ay))
+    Ahx = Matrix{Complex{T}}(st.Ax)
+    Ahy = Matrix{Complex{T}}(st.Ay)
+    fft!(Ahx)
+    fft!(Ahy)
     eb_sum = zero(T)
     k2 = basis.k2
     @inbounds for j in 1:Ny, i in 1:Nx
@@ -632,7 +651,6 @@ struct _MaxwellFourier2DWorkspaceData{
 }
     U_tmp::Array{Complex{T}, 3}
     n0::Matrix{T}
-    n1::Matrix{T}
     Ax_bar::Vector{T}
     Ay_bar::Vector{T}
     Jx0::Vector{T}
@@ -668,7 +686,6 @@ function _build_maxwell_2d_workspace_data(
     Nx, Ny = basis.Nx, basis.Ny
     U_tmp = zeros(Complex{T}, Nx, Ny, R)
     n0 = Matrix{T}(undef, Nx, Ny)
-    n1 = Matrix{T}(undef, Nx, Ny)
     Ax_bar = Vector{T}(undef, Ny)
     Ay_bar = Vector{T}(undef, Nx)
     Jx0 = Vector{T}(undef, Ny)
@@ -700,7 +717,7 @@ function _build_maxwell_2d_workspace_data(
     plan_by_2d = plan_ifft(hat1, 2)
 
     return _MaxwellFourier2DWorkspaceData(
-        U_tmp, n0, n1, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
+        U_tmp, n0, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
@@ -866,7 +883,6 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
     Nx, Ny, R = size(U)
     inv_hxhy = inv(basis.hx * basis.hy)
 
-    n0 = data.n0
     buf1 = data.buf1
     hat1 = data.hat1
     hat2 = data.hat2
@@ -877,9 +893,7 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
         for a in 1:R
             s += Λ[a] * abs2(U[i, j, a])
         end
-        nij = s * inv_hxhy
-        n0[i, j] = nij
-        buf1[i, j] = Complex{T}(nij)
+        buf1[i, j] = Complex{T}(s * inv_hxhy)
     end
     mul!(hat1, data.plan_f2, buf1)
     G_hat = basis.G_hat
@@ -935,7 +949,6 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
 
     U_tmp = data.U_tmp
     n0 = data.n0
-    n1 = data.n1
     Ax_bar = data.Ax_bar
     Jx0 = data.Jx0
     G_phase = data.G_phase
@@ -1037,7 +1050,6 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
         end
         n1_ij = s * inv_hxhy
         isfinite(n1_ij) || _throw_maxwell_overflow("2D Fourier post-step density x", T)
-        n1[i, j] = n1_ij
         buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
     end
 
@@ -1114,7 +1126,6 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
 
     U_tmp = data.U_tmp
     n0 = data.n0
-    n1 = data.n1
     Ay_bar = data.Ay_bar
     Jy0 = data.Jy0
     G_phase = data.G_phase
@@ -1216,7 +1227,6 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
         end
         n1_ij = s * inv_hxhy
         isfinite(n1_ij) || _throw_maxwell_overflow("2D Fourier post-step density y", T)
-        n1[i, j] = n1_ij
         buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
     end
 
