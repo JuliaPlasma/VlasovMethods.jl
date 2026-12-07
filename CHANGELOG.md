@@ -776,6 +776,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
   job could not resolve the old floors. Both are test-only dependencies: no
   environment that installs the package changes, and no API and no result does.
+- **The problem of the grid 1D1V test fixture is built with `RK4()` (test-only).**
+  `seeded_problem` in `test/gridbased/vlasov_poisson_1d1v.jl` keeps only the problem of the
+  `GeometricIntegrator` it builds, but built it with the default `ImplicitMidpoint()`, whose Newton
+  solver holds four dense `(nx nv) × (nx nv)` matrices (K202): 4 GiB in `Float32` and 8 GiB in
+  `Float64` for the 64 × 256 case of "a Dual state allocates nothing". The problem, its
+  right-hand side and its parameters are the same for either method, so every testset checks what
+  it checked before. On Julia 1.13.4 with two threads, the peak resident memory of the file falls
+  from 11.7 GiB to 1.2 GiB, and that of the `core` group with two workers from 12.5 GiB to
+  2.5 GiB.
 
 ## [0.5.1] — 2026-11-25
 

@@ -96,11 +96,14 @@ function reference_jacobian(f, a, v, G)
 end
 
 # The model and the problem of the seeded state, at `nx, nv = 16, 64` unless named: the perturbed
-# Maxwellian of the `Float32` conservation run, whose density does not vanish, so `ϕ ≠ 0`.
+# Maxwellian of the `Float32` conservation run, whose density does not vanish, so `ϕ ≠ 0`. The
+# method does not enter the problem; the explicit `RK4` builds no Newton solver, whose dense
+# Jacobians of the default `ImplicitMidpoint` take 4 GiB in `Float32` at 64 × 256 (K202).
 function seeded_problem(T; nx = 16, nv = 64)
     dist = maxwellian_grid(T, nx, nv, 7.5, 0.5)
     model = VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), nx)))
-    return model, GeometricIntegrator(model, (zero(T), one(T)), T(0.1)).equation
+    int = GeometricIntegrator(model, (zero(T), one(T)), T(0.1), GeometricIntegrators.RK4())
+    return model, int.equation
 end
 
 # The bounded velocity closure, written out on the test's side. The unknowns are the nodes
