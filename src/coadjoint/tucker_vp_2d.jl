@@ -502,9 +502,9 @@ end
 
 @inline function _tucker_scaled_phase(τ::T, val::T, hbar::T, s::T,
         fast_scale::Bool, label::AbstractString) where {T <: Union{Float32, Float64}}
-    θ = fast_scale ? -(s * val) : _exact_phase_2d(τ, val, hbar)
+    θ = fast_scale ? -(s * val) : _exact_phase_2d(one(T), τ, val, hbar)
     if !isfinite(θ)
-        θ = _exact_phase_2d(τ, val, hbar)
+        θ = _exact_phase_2d(one(T), τ, val, hbar)
     end
     isfinite(θ) || _throw_phase_overflow(label, T)
     return θ
