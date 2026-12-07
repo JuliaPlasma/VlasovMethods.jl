@@ -1459,3 +1459,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
+
+### K193 · Unscaled 2D Tucker operator intermediates (plain-`T` density contractions, FFTs, SVDs, eigendecompositions, and `exp`) in `CoadjointTuckerDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for factors or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/tucker_vp_2d.jl:263`
+- **evidence:** while `purity_casimir`, `cubic_casimir`, kinetic phases, and core phases are
+  rescaled via `frexp`/`ldexp`, the density contractions (`tucker_vp_2d.jl:263`), 1D/2D FFTs,
+  SVDs, Hermitian eigendecompositions, and `2m × 2m` matrix exponentials evaluate in plain `T`
+  arithmetic. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `Phi = fill(ComplexF32(2.0f19), 4, 2)`, `Xi = Matrix{ComplexF32}(I, 4, 2)`,
+  `C = zeros(ComplexF32, 2, 2, 1)` (`C[1, 1, 1] = 1`), and `Λ = Float32[1.0f-38]`,
+  `coadjoint_invariants(tk)` returns `mass = NaN32` and `energy_kinetic = NaN32`, and
+  `coadjoint_step!(tk, CoadjointTuckerSplitting(; variant = :df), 0.1f0)` throws
+  `ErrorException: coadjoint_step!: 2D Tucker density overflowed in Float32` while restoring
+  `(Phi, Xi, C)` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, eigen, and matrix-product
+  arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K192)

@@ -19,6 +19,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointTuckerDistribution2D`** represents a 2D2V coordinate-tensor Tucker / MCTDH
+  coadjoint-orbit Vlasov–Poisson state (`Phi`, `Xi`, `C`, `Λ ≥ 0`, nonzero charge `q` defaulting
+  to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`, with a copying direct
+  constructor and a weighted HOSVD projection constructor from `CoadjointOrbitDistribution2D`
+  with polar SVD core re-orthonormalisation. Extends `coadjoint_invariants` to evaluate density,
+  2D periodic Poisson potential, kinetic energy, momenta, scaled `purity_casimir` and
+  `cubic_casimir`, `gauss_error`, and factor/orbital orthonormality errors (`orth_Phi`,
+  `orth_Xi`, `orth_C`, `max_orthonormality_error`) directly from `(Phi, Xi, C, Λ)` without
+  reconstructing the full `Nx × Ny × R` orbital tensor (unscaled plain-`T` contractions, FFTs,
+  SVDs, and eigendecompositions can overflow or underflow near `floatmax(T)` or `floatmin(T)`,
+  K193).
+- **`reconstruct_orbitals`** contracts a `CoadjointTuckerDistribution2D` into its dense
+  `Nx × Ny × R` `Array{Complex{T}, 3}` orbital tensor, matching `CoadjointOrbitDistribution2D` to
+  machine precision at full rank (`mx = Nx`, `my = Ny`).
+- **`CoadjointTuckerSplitting`** configures 2D2V Tucker / MCTDH split-step integration (`order ∈
+  (2, 4)` Strang / Yoshida, `variant = :df` self-consistent Lie-group midpoint Dirac–Frenkel with
+  exact `2m × 2m` Stiefel geodesics and exact Hermitian-eig core propagation, or `variant = :ksl`
+  rank-robust symmetric Lubich projector-splitting without inverting `G^(1)` or `G^(2)`), and
+  extends `coadjoint_step!` with exact 1D FFT kinetic steps on `(Phi, Xi)`, scaled kinetic/core
+  phase arithmetic, and exact rollback of `(Phi, Xi, C)` on numerical failure.
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers

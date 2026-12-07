@@ -563,3 +563,38 @@ ws = CoadjointWorkspace(d)
 coadjoint_step!(d, CoadjointSplitting(4), ws, 0.1)
 invs = coadjoint_invariants(d)
 ```
+
+### 2D2V coordinate-tensor Tucker / MCTDH Vlasov–Poisson
+
+[`CoadjointTuckerDistribution2D`](@ref) factorises the 2D2V orbitals on the orthonormal
+coordinate-tensor Tucker / MCTDH submanifold
+
+```math
+U_{i, j, a} = \sum_{p=1}^{m_x} \sum_{q=1}^{m_y} C_{p, q, a} \, \Phi_{i, p} \, \Xi_{j, q} ,
+\qquad \Phi^\dagger \Phi = I_{m_x} , \quad \Xi^\dagger \Xi = I_{m_y} , \quad C_{(3)}^\dagger C_{(3)} = I_R ,
+```
+
+in `Float32` or `Float64`, built directly from `(basis, Phi, Xi, C, Λ)` or by weighted HOSVD
+projection with polar core re-orthonormalisation from a [`CoadjointOrbitDistribution2D`](@ref).
+[`reconstruct_orbitals`](@ref) forms the dense `Nx × Ny × R` tensor when needed, while
+[`coadjoint_invariants`](@ref) evaluates the 2D density, periodic Poisson potential, kinetic
+energy, momenta, scaled `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
+orthonormality errors directly from `(Phi, Xi, C, Λ)` without reconstructing `U`.
+
+[`CoadjointTuckerSplitting`](@ref) advances a `CoadjointTuckerDistribution2D` in place via
+[`coadjoint_step!`](@ref) at `order = 2` (symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)``)
+or `order = 4` (Yoshida triple jump). The kinetic step applies exact 1D FFTs to `Phi` and `Xi`
+alone (`0` 2D FFTs), paired with either:
+
+  - `variant = :df` (default): self-consistent symmetric Lie-group midpoint Dirac–Frenkel flow
+    using exact `2m × 2m` Stiefel geodesics on `(Phi, Xi)` and exact Hermitian eigendecomposition
+    propagation on `C`, preserving factor/orbital orthonormality, mass, and all spectral Casimirs;
+  - `variant = :ksl`: symmetric Lubich Tucker projector-splitting that never inverts the reduced
+    density matrices ``G^{(1)}`` or ``G^{(2)}`` and evolves rank-deficient states smoothly.
+
+```julia
+tk = CoadjointTuckerDistribution2D(d, 8, 8)
+coadjoint_step!(tk, CoadjointTuckerSplitting(; variant = :df, order = 2), 0.1)
+invs_tk = coadjoint_invariants(tk)
+U_rec = reconstruct_orbitals(tk)
+```

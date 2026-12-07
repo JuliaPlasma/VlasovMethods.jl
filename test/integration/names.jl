@@ -139,6 +139,8 @@ const NEW_EXPORTS = Symbol[
     :CoadjointOrbitDistribution2D,
     :CoadjointSplineBasis,
     :CoadjointSplitting,
+    :CoadjointTuckerDistribution2D,
+    :CoadjointTuckerSplitting,
     :CoadjointWorkspace,
     :DoubleMaxwellian2D,
     :GalerkinMidpoint,
@@ -173,6 +175,7 @@ const NEW_EXPORTS = Symbol[
     :lowrank_step!,
     :parity_merge,
     :parity_split,
+    :reconstruct_orbitals,
     :tie_continuum_frontends!,
     :wigner_distribution
 ]
