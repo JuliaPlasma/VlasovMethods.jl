@@ -37,14 +37,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CoadjointTuckerSplitting`** configures 2D2V Tucker / MCTDH split-step integration (`order ∈
   (2, 4)` Strang / Yoshida, `variant = :df` self-consistent Lie-group midpoint Dirac–Frenkel with
   exact `2m × 2m` Stiefel geodesics and exact Hermitian-eig core propagation, or `variant = :ksl`
-  rank-robust symmetric Lubich projector-splitting without inverting `G^(1)` or `G^(2)`), and
-  extends `coadjoint_step!` with exact 1D FFT kinetic steps on `(Phi, Xi)`, and with exact
-  restoration of `(Phi, Xi, C)` on any exception, which is rethrown unchanged. The step computes
-  each kinetic and core phase `θ = -(τ * value) / hbar` in plain `T` arithmetic, with the Yoshida
-  weight already multiplied into `τ`, without rescaling, so a step, state or basis near
-  `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the step throws an
-  `ErrorException` and restores `(Phi, Xi, C)` exactly (K197). Unscaled plain-`T` density
-  contractions, FFTs, SVDs, eigendecompositions and `exp` have the same limit (K193).
+  rank-robust symmetric Lubich projector-splitting without inverting `G^(1)` or `G^(2)`), with
+  `self_consistent = true` and `n_iter = 4` applying to both variants: the `:ksl` potential step
+  re-evaluates the 2D Poisson potential at the state after the forward half sweep (at the core
+  propagated by `τ/2` for `adapt_spf = false`) and iterates `n_iter` times, which gives observed
+  orders 2.0 (Strang) and 4.0 (Yoshida) at reduced rank on the test fixture, at about 2.6 times
+  the cost per step of the frozen potential; `self_consistent = false` or `n_iter = 1` freezes the
+  potential of the state at the start of the potential step, which can reduce the order in time to
+  one at reduced rank. The type extends `coadjoint_step!` with exact 1D FFT kinetic steps on
+  `(Phi, Xi)`, and with exact restoration of `(Phi, Xi, C)` on any exception, which is rethrown
+  unchanged. The step computes each kinetic and core phase `θ = -(τ * value) / hbar` in plain `T`
+  arithmetic, with the Yoshida weight already multiplied into `τ`, without rescaling, so a step,
+  state or basis near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the
+  step throws an `ErrorException` and restores `(Phi, Xi, C)` exactly (K197). Unscaled plain-`T`
+  density contractions, FFTs, SVDs, eigendecompositions and `exp` have the same limit (K193).
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers

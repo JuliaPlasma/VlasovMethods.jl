@@ -455,18 +455,24 @@ Supported variants:
     exact `2m × 2m` Stiefel geodesics on `(Phi, Xi)` and exact Hermitian eigendecomposition
     unitary propagation on the core `C`. Preserves factor/orbital orthonormality, mass, and all
     spectral Casimirs (`purity_casimir`, `cubic_casimir`).
-  - `:ksl`: symmetric Lubich Tucker projector-splitting integrator that never inverts the reduced
-    density matrices ``G^{(1)}`` or ``G^{(2)}`` and evolves rank-deficient / singular-``G``
-    states smoothly.
+  - `:ksl`: symmetric Lubich Tucker projector-splitting integrator (a forward half sweep and its
+    adjoint) with a self-consistent midpoint potential, the potential of the state after the
+    forward half sweep. It never inverts the reduced density matrices ``G^{(1)}`` or ``G^{(2)}``
+    and evolves rank-deficient / singular-``G`` states smoothly.
 
 Keywords:
 
   - `variant::Symbol = :df`: `:df` or `:ksl`;
   - `order::Integer = 2`: `2` (Strang) or `4` (Yoshida);
-  - `self_consistent::Bool = true`: refresh the midpoint 2D Poisson potential on each `:df`
-    midpoint iteration (`false` freezes the initial potential);
-  - `n_iter::Integer = 4`: number of midpoint fixed-point iterations in `:df`
-    (`1 ≤ n_iter ≤ typemax(Int32)`);
+  - `self_consistent::Bool = true`: refresh the 2D Poisson potential at the midpoint of the
+    potential step on each midpoint iteration, in both variants (`false` freezes the potential of
+    the state at the start of the potential step; at reduced rank the projected potential flow
+    changes the density, so a frozen potential can reduce the order in time to one);
+  - `n_iter::Integer = 4`: number of midpoint fixed-point iterations in both variants
+    (`1 ≤ n_iter ≤ typemax(Int32)`). The first iteration uses the potential at the start of the
+    potential step. `:df` re-evaluates its SPF and core generators at the midpoint state on each
+    iteration; `:ksl` re-evaluates only the potential, so `:ksl` with `n_iter = 1` freezes the
+    potential as `self_consistent = false` does;
   - `reg_eps::Real = 1e-10`: Tikhonov regularisation scale for ``G^{(1)}``, ``G^{(2)}`` in `:df`
     (finite and `≥ 0`, converted to the distribution's precision `T` at step time);
   - `svd_rtol::Real = 1e-13`: relative singular-value truncation threshold for the 2D potential
@@ -927,8 +933,19 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
     V = _tucker_potential_2d(basis, d.q, d.Phi, d.Xi, d.C, d.Λ)
     σ, U_v, V_v = _tucker_svd_potential(V, svd_rtol)
     isempty(σ) && return nothing
+    # Midpoint fixed-point iterations: each refreshes the potential from the state at τ / 2 of
+    # the potential step, propagated with the previous potential
+    n_mid = method.self_consistent ? method.n_iter - 1 : 0
+    half_τ = T(0.5) * τ
 
     if !method.adapt_spf
+        for _ in 1:n_mid
+            Ux = _tucker_project_potential_1d(d.Phi, U_v)
+            Uy = _tucker_project_potential_1d(d.Xi, V_v)
+            C_mid = _tucker_evolve_core_exact(d.C, half_τ, basis.hbar, σ, Ux, Uy)
+            V = _tucker_potential_2d(basis, d.q, d.Phi, d.Xi, C_mid, d.Λ)
+            σ, U_v, V_v = _tucker_svd_potential(V, svd_rtol)
+        end
         Ux = _tucker_project_potential_1d(d.Phi, U_v)
         Uy = _tucker_project_potential_1d(d.Xi, V_v)
         copyto!(d.C, _tucker_evolve_core_exact(d.C, τ, basis.hbar, σ, Ux, Uy))
@@ -967,7 +984,18 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
         end
     end
 
-    half_τ = T(0.5) * τ
+    # The midpoint state is the forward half sweep. Its density is Σ_a max_Λ |W_a|², the density
+    # of the positive slices; a passive slice adds at most a relative eps(T) per slice.
+    Λ_W = fill(max_Λ, R_pos)
+    for _ in 1:n_mid
+        Phi_mid = copy(d.Phi)
+        Xi_mid = copy(d.Xi)
+        W_mid = copy(W)
+        _tucker_ksl_sweep!(Phi_mid, Xi_mid, W_mid, half_τ, basis.hbar, σ, U_v, V_v, false)
+        V = _tucker_potential_2d(basis, d.q, Phi_mid, Xi_mid, W_mid, Λ_W)
+        σ, U_v, V_v = _tucker_svd_potential(V, svd_rtol)
+    end
+
     _tucker_ksl_sweep!(d.Phi, d.Xi, W, half_τ, basis.hbar, σ, U_v, V_v, false)
     _tucker_ksl_sweep!(d.Phi, d.Xi, W, half_τ, basis.hbar, σ, U_v, V_v, true)
 

@@ -494,9 +494,14 @@ end
     nsteps = 8
 
     tol_ep = T === Float64 ? 1e-12 : 1e-4
-    tol_rev = T === Float64 ? 1e-11 : 5e-4
 
     for ord in (2, 4)
+        # At full rank the potential step keeps the density, so a step followed by its reverse is
+        # the identity up to round-off, which accumulates linearly over the 2 * nsteps Strang
+        # substeps (3 per Yoshida step). Each substep's largest source is the eigendecomposition
+        # of the (Nx * Ny)-dimensional core Hamiltonian, with a backward error of order
+        # Nx * Ny * eps(T). Measured: 2 to 18 eps(T) per substep in Float64 and Float32.
+        tol_rev = (Nx * Ny) * (2 * nsteps * (ord == 2 ? 1 : 3)) * eps(T)
         d_ex = CoadjointOrbitDistribution2D(basis, d_ex0.U, d_ex0.Λ; q)
         ws_ex = CoadjointWorkspace(d_ex)
         m_ex = CoadjointSplitting(ord)
@@ -885,12 +890,14 @@ end
     @test eltype(U_cx_ksl) === Complex{T}
     @test norm(U_cx_ksl - reconstruct_orbitals(tk_cx_df)) < (T === Float64 ? 1e-7 : 1e-5)
 
-    # Symmetric (false, true) vs asymmetric (false, false) V-step parity against frozen-V :df at reduced rank
+    # Symmetric (false, true) vs asymmetric (false, false) V-step parity against frozen-V :df at
+    # reduced rank; both variants freeze the potential (self_consistent = false)
     q_sym = -T(3.0)
     tk_vk = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
     tk_vd = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
     VlasovMethods._tucker_step_V_ksl!(
-        tk_vk, CoadjointTuckerSplitting(; variant = :ksl), T(0.2), convert(T, 1e-13))
+        tk_vk, CoadjointTuckerSplitting(; variant = :ksl, self_consistent = false), T(0.2),
+        convert(T, 1e-13))
     VlasovMethods._tucker_step_V_df!(tk_vd,
         CoadjointTuckerSplitting(; variant = :df, self_consistent = false, n_iter = 8,
             reg_eps = zero(T)), T(0.2), zero(T), convert(T, 1e-13))
@@ -900,7 +907,8 @@ end
         tk_vk_s = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
         tk_vd_s = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = q_sym)
         VlasovMethods._tucker_step_V_ksl!(
-            tk_vk_s, CoadjointTuckerSplitting(; variant = :ksl), 0.05, 1e-13)
+            tk_vk_s, CoadjointTuckerSplitting(; variant = :ksl, self_consistent = false), 0.05,
+            1e-13)
         VlasovMethods._tucker_step_V_df!(tk_vd_s,
             CoadjointTuckerSplitting(; variant = :df, self_consistent = false, n_iter = 8,
                 reg_eps = 0.0), 0.05, 0.0, 1e-13)
@@ -929,20 +937,41 @@ end
     U_cx_back = [P_cx * W_cx[:, :, a] * transpose(X_cx) for a in 1:2]
     @test norm(U_cx_back .- U_cx_orig) < (T === Float64 ? 1e-13 : 1e-5)
 
+    # Reduced-rank :ksl orders at q = -2 up to t = 0.4, against the same method with 1024 (Strang)
+    # or 512 (Yoshida) steps. The step pairs (32, 64) and (8, 16) lie in the asymptotic range: the
+    # observed orders of the neighbouring pairs differ from 2 and 4 by at most 0.05. The
+    # reference error, (64 / 1024)^2 and (16 / 512)^4 of the errors at 64 and 16 steps, moves an
+    # observed order by less than 0.01, so the bands are ±0.1. A potential frozen at the start of
+    # the potential step (self_consistent = false) is first order here: 1.22 (Strang) and 1.02
+    # (Yoshida), and 1.05 with adapt_spf = false.
     if T === Float64
-        function _rr_ksl_evolve(nst::Int)
-            tk_o = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx)
-            m_o = CoadjointTuckerSplitting(; variant = :ksl, order = 2)
+        function _rr_ksl_evolve(ord::Int, nst::Int; kw...)
+            tk_o = CoadjointTuckerDistribution2D(b_cx, Phi_cx, Xi_cx, C_cx, Λ_cx; q = -2.0)
+            m_o = CoadjointTuckerSplitting(; variant = :ksl, order = ord, kw...)
             h_o = 0.4 / nst
             for _ in 1:nst
                 coadjoint_step!(tk_o, m_o, h_o)
             end
             return reconstruct_orbitals(tk_o)
         end
-        U_rr_ref = _rr_ksl_evolve(64)
-        e_rr2 = norm(_rr_ksl_evolve(2) - U_rr_ref) / norm(U_rr_ref)
-        e_rr4 = norm(_rr_ksl_evolve(4) - U_rr_ref) / norm(U_rr_ref)
-        @test 1.85 <= log2(e_rr2 / e_rr4) <= 2.15
+        function _rr_ksl_order(ord::Int, n_ref::Int, n::Int; kw...)
+            U_ref = _rr_ksl_evolve(ord, n_ref; kw...)
+            e_n = norm(_rr_ksl_evolve(ord, n; kw...) - U_ref)
+            e_2n = norm(_rr_ksl_evolve(ord, 2n; kw...) - U_ref)
+            return log2(e_n / e_2n)
+        end
+        @test 1.9 <= _rr_ksl_order(2, 1024, 32) <= 2.1
+        @test 3.9 <= _rr_ksl_order(4, 512, 8) <= 4.1
+        @test 1.9 <= _rr_ksl_order(2, 1024, 32; adapt_spf = false) <= 2.1
+        @test _rr_ksl_order(2, 1024, 32; self_consistent = false) < 1.5
+        @test _rr_ksl_order(2, 1024, 32; adapt_spf = false, self_consistent = false) < 1.5
+        # n_iter = 1 evaluates no midpoint potential, as self_consistent = false
+        for adapt_spf in (true, false)
+            @test isapprox(_rr_ksl_evolve(2, 4; adapt_spf, n_iter = 1),
+                _rr_ksl_evolve(2, 4; adapt_spf, self_consistent = false); rtol = 8 * eps(T))
+            @test !isapprox(_rr_ksl_evolve(2, 4; adapt_spf, n_iter = 2),
+                _rr_ksl_evolve(2, 4; adapt_spf, self_consistent = false); rtol = 1e-8)
+        end
     end
 
     # Weak-potential / small-charge / small-Λ full-rank :ksl parity and core unitarity (GL4 scale invariance)

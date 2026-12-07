@@ -589,8 +589,14 @@ alone (`0` 2D FFTs), paired with either:
   - `variant = :df` (default): self-consistent symmetric Lie-group midpoint Dirac–Frenkel flow
     using exact `2m × 2m` Stiefel geodesics on `(Phi, Xi)` and exact Hermitian eigendecomposition
     propagation on `C`, preserving factor/orbital orthonormality, mass, and all spectral Casimirs;
-  - `variant = :ksl`: symmetric Lubich Tucker projector-splitting that never inverts the reduced
-    density matrices ``G^{(1)}`` or ``G^{(2)}`` and evolves rank-deficient states smoothly.
+  - `variant = :ksl`: symmetric Lubich Tucker projector-splitting with a self-consistent midpoint
+    potential, the potential of the state after the forward half sweep, that never inverts the
+    reduced density matrices ``G^{(1)}`` or ``G^{(2)}`` and evolves rank-deficient states smoothly.
+
+Both variants iterate the potential at the midpoint of the potential step `n_iter` times
+(`self_consistent = true`, the default). A potential frozen at the start of the potential step
+(`self_consistent = false`) can reduce the order in time to one at reduced rank, because the
+projected potential flow changes the density.
 
 ```julia
 tk = CoadjointTuckerDistribution2D(d, 8, 8)
