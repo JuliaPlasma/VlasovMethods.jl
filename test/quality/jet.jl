@@ -331,6 +331,21 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(cm2st), typeof(cm2m), typeof(cm2ws), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/tucker_vm_2d.jl: the 2D2V coordinate-tensor Tucker / MCTDH
+        # Vlasov–Maxwell fields, invariants, and split-step hot paths (`:df` and `:ksl`)
+        # in both `Float64` and `Float32`.
+        ctm2st = CoadjointTuckerMaxwellState2D(cm2st, 4, 4)
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_fields,
+            (typeof(ctm2st),); target_modules = (VlasovMethods,))))
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_invariants,
+            (typeof(ctm2st),); target_modules = (VlasovMethods,))))
+        for ctm2m in (CoadjointTuckerSplitting(; variant = :df, order = 2),
+            CoadjointTuckerSplitting(; variant = :ksl, order = 2))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                (typeof(ctm2st), typeof(ctm2m), T);
+                target_modules = (VlasovMethods,))))
+        end
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

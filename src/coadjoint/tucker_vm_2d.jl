@@ -734,66 +734,36 @@ function _tucker_vm_build_sop(basis::CoadjointFourierBasis2D{T}, q::T,
     return _SOPInteraction2D{T}(σ_all, Ux_all, Vy_all, kind_all)
 end
 
-function _tucker_vm_apply_h1(basis::CoadjointFourierBasis2D{T},
+function _tucker_vm_apply_mode(::Val{dim}, basis::CoadjointFourierBasis2D{T},
         sop::_SOPInteraction2D{T}, s::Int,
-        X::Matrix{Complex{T}}) where {T <: Union{Float32, Float64}}
-    u = sop.U_x[s]
-    if sop.kind[s] == Int8(1)
+        X::Matrix{Complex{T}}) where {dim, T <: Union{Float32, Float64}}
+    f = dim == 1 ? sop.U_x[s] : sop.V_y[s]
+    if sop.kind[s] == Int8(dim)
+        v_axis = dim == 1 ? basis.vx : basis.vy
         pX = fft(X, 1)
-        pX .*= basis.vx
+        pX .*= v_axis
         ifft!(pX, 1)
-        puX = u .* X
-        fft!(puX, 1)
-        puX .*= basis.vx
-        ifft!(puX, 1)
-        puX .+= u .* pX
-        return puX
+        pfX = f .* X
+        fft!(pfX, 1)
+        pfX .*= v_axis
+        ifft!(pfX, 1)
+        pfX .+= f .* pX
+        return pfX
     else
-        return u .* X
+        return f .* X
     end
 end
 
-function _tucker_vm_apply_h2(basis::CoadjointFourierBasis2D{T},
-        sop::_SOPInteraction2D{T}, s::Int,
-        Y::Matrix{Complex{T}}) where {T <: Union{Float32, Float64}}
-    v = sop.V_y[s]
-    if sop.kind[s] == Int8(2)
-        pY = fft(Y, 1)
-        pY .*= basis.vy
-        ifft!(pY, 1)
-        pvY = v .* Y
-        fft!(pvY, 1)
-        pvY .*= basis.vy
-        ifft!(pvY, 1)
-        pvY .+= v .* pY
-        return pvY
-    else
-        return v .* Y
-    end
-end
-
-function _tucker_vm_project_h1(basis::CoadjointFourierBasis2D{T},
-        Phi::Matrix{Complex{T}},
-        sop::_SOPInteraction2D{T}) where {T <: Union{Float32, Float64}}
+function _tucker_vm_project_mode(::Val{dim}, basis::CoadjointFourierBasis2D{T},
+        Y::Matrix{Complex{T}},
+        sop::_SOPInteraction2D{T}) where {dim, T <: Union{Float32, Float64}}
     n_terms = length(sop.σ)
-    H1 = Vector{Matrix{Complex{T}}}(undef, n_terms)
+    H = Vector{Matrix{Complex{T}}}(undef, n_terms)
     for s in 1:n_terms
-        h = adjoint(Phi) * _tucker_vm_apply_h1(basis, sop, s, Phi)
-        H1[s] = T(0.5) .* (h .+ adjoint(h))
+        h = adjoint(Y) * _tucker_vm_apply_mode(Val(dim), basis, sop, s, Y)
+        H[s] = T(0.5) .* (h .+ adjoint(h))
     end
-    return H1
-end
-
-function _tucker_vm_project_h2(basis::CoadjointFourierBasis2D{T},
-        Xi::Matrix{Complex{T}},
-        sop::_SOPInteraction2D{T}) where {T <: Union{Float32, Float64}}
-    n_terms = length(sop.σ)
-    H2 = Vector{Matrix{Complex{T}}}(undef, n_terms)
-    for s in 1:n_terms
-        h = adjoint(Xi) * _tucker_vm_apply_h2(basis, sop, s, Xi)
-        H2[s] = T(0.5) .* (h .+ adjoint(h))
-    end
-    return H2
+    return H
 end
 
 function _tucker_vm_df_generators(basis::CoadjointFourierBasis2D{T},
@@ -815,8 +785,8 @@ function _tucker_vm_df_generators(basis::CoadjointFourierBasis2D{T},
     H1 = Vector{Matrix{Complex{T}}}(undef, n_terms)
     H2 = Vector{Matrix{Complex{T}}}(undef, n_terms)
     for s in 1:n_terms
-        h1p = _tucker_vm_apply_h1(basis, sop, s, Phi)
-        h2x = _tucker_vm_apply_h2(basis, sop, s, Xi)
+        h1p = _tucker_vm_apply_mode(Val(1), basis, sop, s, Phi)
+        h2x = _tucker_vm_apply_mode(Val(2), basis, sop, s, Xi)
         H1_Phi[s] = h1p
         H2_Xi[s] = h2x
         p1 = adjoint(Phi) * h1p
@@ -1011,98 +981,56 @@ function _tucker_vm_op_norms(basis::CoadjointFourierBasis2D{T},
     return norms_1, norms_2
 end
 
-function _tucker_vm_ksl_mode1_forward!(basis::CoadjointFourierBasis2D{T},
-        Phi::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
+function _tucker_vm_ksl_mode_forward!(::Val{dim}, basis::CoadjointFourierBasis2D{T},
+        Y::Matrix{Complex{T}}, Y_other::Matrix{Complex{T}},
         W_mat::Matrix{Complex{T}}, τ::T, sop::_SOPInteraction2D{T},
-        norms_1::Vector{T}, mx::Int, my::Int, R::Int) where {T <: Union{Float32, Float64}}
-    Nx = size(Phi, 1)
+        norms_self::Vector{T}, m_self::Int, m_other::Int,
+        R::Int) where {dim, T <: Union{Float32, Float64}}
+    other = dim == 1 ? Val(2) : Val(1)
+    N_self = size(Y, 1)
     F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
     V_m = Matrix{Complex{T}}(F.Q)
     R_m = Matrix{Complex{T}}(adjoint(F.R))
     r_m = size(V_m, 2)
-    H_other = _tucker_vm_project_h2(basis, Xi, sop)
-    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, my, R, r_m)
-    K_m = _tucker_evolve_sylvester_gl4(Phi * R_m, τ, basis.hbar, sop.σ,
-        (s, X) -> _tucker_vm_apply_h1(basis, sop, s, X), norms_1, B_m, one(T))
+    H_other = _tucker_vm_project_mode(other, basis, Y_other, sop)
+    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, m_other, R, r_m)
+    K_m = _tucker_evolve_sylvester_gl4(Y * R_m, τ, basis.hbar, sop.σ,
+        (s, X) -> _tucker_vm_apply_mode(Val(dim), basis, sop, s, X),
+        norms_self, B_m, one(T))
     F_K = qr(K_m)
-    Phi .= r_m == mx ? Matrix{Complex{T}}(F_K.Q) :
-           Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Nx, mx))
-    R_full = zeros(Complex{T}, mx, r_m)
+    Y .= r_m == m_self ? Matrix{Complex{T}}(F_K.Q) :
+         Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, N_self, m_self))
+    R_full = zeros(Complex{T}, m_self, r_m)
     R_full[1:r_m, :] .= Matrix{Complex{T}}(F_K.R)
-    H_self = _tucker_vm_project_h1(basis, Phi, sop)
+    H_self = _tucker_vm_project_mode(Val(dim), basis, Y, sop)
     R_tilde = _tucker_evolve_sylvester_gl4(
-        R_full, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_1, B_m, -one(T))
+        R_full, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_self, B_m, -one(T))
     return R_tilde * adjoint(V_m)
 end
 
-function _tucker_vm_ksl_mode2_forward!(basis::CoadjointFourierBasis2D{T},
-        Xi::Matrix{Complex{T}}, Phi::Matrix{Complex{T}},
+function _tucker_vm_ksl_mode_adjoint!(::Val{dim}, basis::CoadjointFourierBasis2D{T},
+        Y::Matrix{Complex{T}}, Y_other::Matrix{Complex{T}},
         W_mat::Matrix{Complex{T}}, τ::T, sop::_SOPInteraction2D{T},
-        norms_2::Vector{T}, my::Int, mx::Int, R::Int) where {T <: Union{Float32, Float64}}
-    Ny = size(Xi, 1)
+        norms_self::Vector{T}, m_self::Int, m_other::Int,
+        R::Int) where {dim, T <: Union{Float32, Float64}}
+    other = dim == 1 ? Val(2) : Val(1)
+    N_self = size(Y, 1)
     F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
     V_m = Matrix{Complex{T}}(F.Q)
     R_m = Matrix{Complex{T}}(adjoint(F.R))
     r_m = size(V_m, 2)
-    H_other = _tucker_vm_project_h1(basis, Phi, sop)
-    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, mx, R, r_m)
-    K_m = _tucker_evolve_sylvester_gl4(Xi * R_m, τ, basis.hbar, sop.σ,
-        (s, X) -> _tucker_vm_apply_h2(basis, sop, s, X), norms_2, B_m, one(T))
-    F_K = qr(K_m)
-    Xi .= r_m == my ? Matrix{Complex{T}}(F_K.Q) :
-          Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Ny, my))
-    R_full = zeros(Complex{T}, my, r_m)
-    R_full[1:r_m, :] .= Matrix{Complex{T}}(F_K.R)
-    H_self = _tucker_vm_project_h2(basis, Xi, sop)
-    R_tilde = _tucker_evolve_sylvester_gl4(
-        R_full, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_2, B_m, -one(T))
-    return R_tilde * adjoint(V_m)
-end
-
-function _tucker_vm_ksl_mode1_adjoint!(basis::CoadjointFourierBasis2D{T},
-        Phi::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
-        W_mat::Matrix{Complex{T}}, τ::T, sop::_SOPInteraction2D{T},
-        norms_1::Vector{T}, mx::Int, my::Int, R::Int) where {T <: Union{Float32, Float64}}
-    Nx = size(Phi, 1)
-    F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
-    V_m = Matrix{Complex{T}}(F.Q)
-    R_m = Matrix{Complex{T}}(adjoint(F.R))
-    r_m = size(V_m, 2)
-    H_other = _tucker_vm_project_h2(basis, Xi, sop)
-    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, my, R, r_m)
-    H_self = _tucker_vm_project_h1(basis, Phi, sop)
+    H_other = _tucker_vm_project_mode(other, basis, Y_other, sop)
+    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, m_other, R, r_m)
+    H_self = _tucker_vm_project_mode(Val(dim), basis, Y, sop)
     R_back = _tucker_evolve_sylvester_gl4(
-        R_m, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_1, B_m, -one(T))
-    K_m = _tucker_evolve_sylvester_gl4(Phi * R_back, τ, basis.hbar, sop.σ,
-        (s, X) -> _tucker_vm_apply_h1(basis, sop, s, X), norms_1, B_m, one(T))
+        R_m, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_self, B_m, -one(T))
+    K_m = _tucker_evolve_sylvester_gl4(Y * R_back, τ, basis.hbar, sop.σ,
+        (s, X) -> _tucker_vm_apply_mode(Val(dim), basis, sop, s, X),
+        norms_self, B_m, one(T))
     F_K = qr(K_m)
-    Phi .= r_m == mx ? Matrix{Complex{T}}(F_K.Q) :
-           Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Nx, mx))
-    W_new = zeros(Complex{T}, mx, my * R)
-    W_new[1:r_m, :] .= Matrix{Complex{T}}(F_K.R) * adjoint(V_m)
-    return W_new
-end
-
-function _tucker_vm_ksl_mode2_adjoint!(basis::CoadjointFourierBasis2D{T},
-        Xi::Matrix{Complex{T}}, Phi::Matrix{Complex{T}},
-        W_mat::Matrix{Complex{T}}, τ::T, sop::_SOPInteraction2D{T},
-        norms_2::Vector{T}, my::Int, mx::Int, R::Int) where {T <: Union{Float32, Float64}}
-    Ny = size(Xi, 1)
-    F = qr(Matrix{Complex{T}}(adjoint(W_mat)))
-    V_m = Matrix{Complex{T}}(F.Q)
-    R_m = Matrix{Complex{T}}(adjoint(F.R))
-    r_m = size(V_m, 2)
-    H_other = _tucker_vm_project_h1(basis, Phi, sop)
-    B_m = _tucker_vm_ksl_mode_B(V_m, H_other, mx, R, r_m)
-    H_self = _tucker_vm_project_h2(basis, Xi, sop)
-    R_back = _tucker_evolve_sylvester_gl4(
-        R_m, τ, basis.hbar, sop.σ, (s, X) -> H_self[s] * X, norms_2, B_m, -one(T))
-    K_m = _tucker_evolve_sylvester_gl4(Xi * R_back, τ, basis.hbar, sop.σ,
-        (s, X) -> _tucker_vm_apply_h2(basis, sop, s, X), norms_2, B_m, one(T))
-    F_K = qr(K_m)
-    Xi .= r_m == my ? Matrix{Complex{T}}(F_K.Q) :
-          Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Ny, my))
-    W_new = zeros(Complex{T}, my, mx * R)
+    Y .= r_m == m_self ? Matrix{Complex{T}}(F_K.Q) :
+         Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, N_self, m_self))
+    W_new = zeros(Complex{T}, m_self, m_other * R)
     W_new[1:r_m, :] .= Matrix{Complex{T}}(F_K.R) * adjoint(V_m)
     return W_new
 end
@@ -1117,24 +1045,24 @@ function _tucker_vm_ksl_sweep!(basis::CoadjointFourierBasis2D{T},
     R = size(W, 3)
     norms_1, norms_2 = _tucker_vm_op_norms(basis, sop)
     if !adjoint_order
-        W1_new = _tucker_vm_ksl_mode1_forward!(
-            basis, Phi, Xi, reshape(W, mx, my * R), τ, sop, norms_1, mx, my, R)
+        W1_new = _tucker_vm_ksl_mode_forward!(
+            Val(1), basis, Phi, Xi, reshape(W, mx, my * R), τ, sop, norms_1, mx, my, R)
         copyto!(W, reshape(W1_new, mx, my, R))
-        W2_new = _tucker_vm_ksl_mode2_forward!(basis, Xi, Phi,
+        W2_new = _tucker_vm_ksl_mode_forward!(Val(2), basis, Xi, Phi,
             reshape(permutedims(W, (2, 1, 3)), my, mx * R), τ, sop, norms_2, my, mx, R)
         copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
-        H1 = _tucker_vm_project_h1(basis, Phi, sop)
-        H2 = _tucker_vm_project_h2(basis, Xi, sop)
+        H1 = _tucker_vm_project_mode(Val(1), basis, Phi, sop)
+        H2 = _tucker_vm_project_mode(Val(2), basis, Xi, sop)
         copyto!(W, _tucker_evolve_core_exact(W, τ, basis.hbar, sop.σ, H1, H2))
     else
-        H1 = _tucker_vm_project_h1(basis, Phi, sop)
-        H2 = _tucker_vm_project_h2(basis, Xi, sop)
+        H1 = _tucker_vm_project_mode(Val(1), basis, Phi, sop)
+        H2 = _tucker_vm_project_mode(Val(2), basis, Xi, sop)
         copyto!(W, _tucker_evolve_core_exact(W, τ, basis.hbar, sop.σ, H1, H2))
-        W2_new = _tucker_vm_ksl_mode2_adjoint!(basis, Xi, Phi,
+        W2_new = _tucker_vm_ksl_mode_adjoint!(Val(2), basis, Xi, Phi,
             reshape(permutedims(W, (2, 1, 3)), my, mx * R), τ, sop, norms_2, my, mx, R)
         copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
-        W1_new = _tucker_vm_ksl_mode1_adjoint!(
-            basis, Phi, Xi, reshape(W, mx, my * R), τ, sop, norms_1, mx, my, R)
+        W1_new = _tucker_vm_ksl_mode_adjoint!(
+            Val(1), basis, Phi, Xi, reshape(W, mx, my * R), τ, sop, norms_1, mx, my, R)
         copyto!(W, reshape(W1_new, mx, my, R))
     end
     return nothing
@@ -1153,9 +1081,21 @@ function _tucker_vm_evolve_passive_slices(basis::CoadjointFourierBasis2D{T},
         @views mul!(C_proj[:, :, k], P_x * C_pass[:, :, k], P_yT)
     end
     isempty(sop.σ) && return C_proj
-    H1 = _tucker_vm_project_h1(basis, Phi_new, sop)
-    H2 = _tucker_vm_project_h2(basis, Xi_new, sop)
+    H1 = _tucker_vm_project_mode(Val(1), basis, Phi_new, sop)
+    H2 = _tucker_vm_project_mode(Val(2), basis, Xi_new, sop)
     return _tucker_evolve_core_exact(C_proj, τ, basis.hbar, sop.σ, H1, H2)
+end
+
+function _tucker_maxwell_phi_converged(
+        ϕ_new::Matrix{T}, ϕ_prev::Matrix{T}) where {T <: Union{Float32, Float64}}
+    diff_max = zero(T)
+    scale_max = zero(T)
+    @inbounds for i in eachindex(ϕ_new, ϕ_prev)
+        a = ϕ_new[i]
+        diff_max = max(diff_max, abs(a - ϕ_prev[i]))
+        scale_max = max(scale_max, abs(a))
+    end
+    return isfinite(diff_max) && diff_max <= T(16) * eps(T) * scale_max
 end
 
 function _tucker_maxwell_step_int_ksl!(st::CoadjointTuckerMaxwellState2D{T},
@@ -1168,27 +1108,39 @@ function _tucker_maxwell_step_int_ksl!(st::CoadjointTuckerMaxwellState2D{T},
     sop0 = _tucker_vm_build_sop(basis, st.q, ϕ0, st.Ax, st.Ay, svd_rtol)
 
     if !method.adapt_spf
-        Jx_mid, Jy_mid = Jx0, Jy0
-        if !isempty(sop0.σ)
-            H1 = _tucker_vm_project_h1(basis, st.Phi, sop0)
-            H2 = _tucker_vm_project_h2(basis, st.Xi, sop0)
-            C_mid = _tucker_evolve_core_exact(st.C, half_τ, basis.hbar, sop0.σ, H1, H2)
-            if method.self_consistent
-                ϕ_mid, Jx_m, Jy_m = _tucker_maxwell_eval_phi_J(st, st.Phi, st.Xi, C_mid)
-                Jx_mid, Jy_mid = Jx_m, Jy_m
-                sop_mid = _tucker_vm_build_sop(basis, st.q, ϕ_mid, st.Ax, st.Ay, svd_rtol)
-                if !isempty(sop_mid.σ)
-                    H1_m = _tucker_vm_project_h1(basis, st.Phi, sop_mid)
-                    H2_m = _tucker_vm_project_h2(basis, st.Xi, sop_mid)
-                    copyto!(st.C, _tucker_evolve_core_exact(
-                        C_mid, half_τ, basis.hbar, sop_mid.σ, H1_m, H2_m))
-                else
-                    copyto!(st.C, C_mid)
-                end
-            else
+        if !method.self_consistent
+            if !isempty(sop0.σ)
+                H1 = _tucker_vm_project_mode(Val(1), basis, st.Phi, sop0)
+                H2 = _tucker_vm_project_mode(Val(2), basis, st.Xi, sop0)
                 copyto!(st.C, _tucker_evolve_core_exact(
-                    C_mid, half_τ, basis.hbar, sop0.σ, H1, H2))
+                    st.C, τ, basis.hbar, sop0.σ, H1, H2))
             end
+            _tucker_maxwell_apply_current!(st, Jx0, Jy0, τ, ωp2, diamagnetic)
+            return nothing
+        end
+        C0 = copy(st.C)
+        ϕ_prev = ϕ0
+        sop = sop0
+        Jx_mid, Jy_mid = Jx0, Jy0
+        H1 = Matrix{Complex{T}}[]
+        H2 = Matrix{Complex{T}}[]
+        for iter in 1:(method.n_iter)
+            if !isempty(sop.σ)
+                H1 = _tucker_vm_project_mode(Val(1), basis, st.Phi, sop)
+                H2 = _tucker_vm_project_mode(Val(2), basis, st.Xi, sop)
+                C_mid = _tucker_evolve_core_exact(C0, half_τ, basis.hbar, sop.σ, H1, H2)
+            else
+                C_mid = C0
+            end
+            ϕ_new, Jx_mid, Jy_mid = _tucker_maxwell_eval_phi_J(st, st.Phi, st.Xi, C_mid)
+            if iter < method.n_iter
+                _tucker_maxwell_phi_converged(ϕ_new, ϕ_prev) && break
+                ϕ_prev = ϕ_new
+                sop = _tucker_vm_build_sop(basis, st.q, ϕ_new, st.Ax, st.Ay, svd_rtol)
+            end
+        end
+        if !isempty(sop.σ)
+            copyto!(st.C, _tucker_evolve_core_exact(C0, τ, basis.hbar, sop.σ, H1, H2))
         end
         _tucker_maxwell_apply_current!(st, Jx_mid, Jy_mid, τ, ωp2, diamagnetic)
         return nothing
@@ -1197,8 +1149,8 @@ function _tucker_maxwell_step_int_ksl!(st::CoadjointTuckerMaxwellState2D{T},
     max_Λ = maximum(st.Λ; init = zero(T))
     if iszero(max_Λ)
         if !isempty(sop0.σ)
-            H1 = _tucker_vm_project_h1(basis, st.Phi, sop0)
-            H2 = _tucker_vm_project_h2(basis, st.Xi, sop0)
+            H1 = _tucker_vm_project_mode(Val(1), basis, st.Phi, sop0)
+            H2 = _tucker_vm_project_mode(Val(2), basis, st.Xi, sop0)
             copyto!(st.C, _tucker_evolve_core_exact(st.C, τ, basis.hbar, sop0.σ, H1, H2))
         end
         _tucker_maxwell_apply_current!(st, Jx0, Jy0, τ, ωp2, diamagnetic)
@@ -1220,65 +1172,84 @@ function _tucker_maxwell_step_int_ksl!(st::CoadjointTuckerMaxwellState2D{T},
     end
 
     has_passive = !isempty(passive_idx)
-    Phi_old = has_passive ? copy(st.Phi) : st.Phi
-    Xi_old = has_passive ? copy(st.Xi) : st.Xi
-    C_pass = has_passive ? st.C[:, :, passive_idx] : Array{Complex{T}, 3}(undef, 0, 0, 0)
+    Phi0 = copy(st.Phi)
+    Xi0 = copy(st.Xi)
+    C_pass0 = has_passive ? st.C[:, :, passive_idx] : Array{Complex{T}, 3}(undef, 0, 0, 0)
 
     R_pos = length(pos_idx)
-    W = Array{Complex{T}, 3}(undef, mx, my, R_pos)
+    W0 = Array{Complex{T}, 3}(undef, mx, my, R_pos)
     @inbounds for (k, a) in enumerate(pos_idx)
         sa = sqrt_w[k]
         for j in 1:my, i in 1:mx
 
-            W[i, j, k] = sa * st.C[i, j, a]
+            W0[i, j, k] = sa * st.C[i, j, a]
         end
     end
 
-    # First symmetric half-step (forward KSL order)
-    _tucker_vm_ksl_sweep!(basis, st.Phi, st.Xi, W, half_τ, sop0, false)
-    @inbounds for (k, a) in enumerate(pos_idx)
-        inv_sa = inv(sqrt_w[k])
-        for j in 1:my, i in 1:mx
+    # Symmetric midpoint fixed-point iteration: find sop_mid at t + τ/2 and advance the
+    # forward half-step with that single sop_mid before completing the adjoint half-step.
+    Phi_mid = similar(Phi0)
+    Xi_mid = similar(Xi0)
+    W_mid = similar(W0)
+    C_mid = method.self_consistent ? similar(st.C) : st.C
+    C_pass_mid = C_pass0
+    ϕ_prev = ϕ0
+    sop = sop0
+    Jx_mid, Jy_mid = Jx0, Jy0
+    n_it = method.self_consistent ? method.n_iter : 1
 
-            st.C[i, j, a] = inv_sa * W[i, j, k]
+    for iter in 1:n_it
+        copyto!(Phi_mid, Phi0)
+        copyto!(Xi_mid, Xi0)
+        copyto!(W_mid, W0)
+        _tucker_vm_ksl_sweep!(basis, Phi_mid, Xi_mid, W_mid, half_τ, sop, false)
+        if has_passive
+            C_pass_mid = _tucker_vm_evolve_passive_slices(
+                basis, Phi_mid, Xi_mid, Phi0, Xi0, C_pass0, half_τ, sop)
         end
-    end
-    if has_passive
-        C_pass = _tucker_vm_evolve_passive_slices(
-            basis, st.Phi, st.Xi, Phi_old, Xi_old, C_pass, half_τ, sop0)
-        @inbounds for (k, a) in enumerate(passive_idx)
-            for j in 1:my, i in 1:mx
+        if method.self_consistent
+            @inbounds for (k, a) in enumerate(pos_idx)
+                inv_sa = inv(sqrt_w[k])
+                for j in 1:my, i in 1:mx
 
-                st.C[i, j, a] = C_pass[i, j, k]
+                    C_mid[i, j, a] = inv_sa * W_mid[i, j, k]
+                end
+            end
+            if has_passive
+                @inbounds for (k, a) in enumerate(passive_idx)
+                    for j in 1:my, i in 1:mx
+
+                        C_mid[i, j, a] = C_pass_mid[i, j, k]
+                    end
+                end
+            end
+            ϕ_new, Jx_mid, Jy_mid = _tucker_maxwell_eval_phi_J(st, Phi_mid, Xi_mid, C_mid)
+            if iter < n_it
+                _tucker_maxwell_phi_converged(ϕ_new, ϕ_prev) && break
+                ϕ_prev = ϕ_new
+                sop = _tucker_vm_build_sop(basis, st.q, ϕ_new, st.Ax, st.Ay, svd_rtol)
             end
         end
     end
 
-    # Midpoint field and current evaluation
-    if method.self_consistent
-        ϕ_mid, Jx_mid, Jy_mid = _tucker_maxwell_eval_phi_J(st, st.Phi, st.Xi, st.C)
-        sop_mid = _tucker_vm_build_sop(basis, st.q, ϕ_mid, st.Ax, st.Ay, svd_rtol)
-    else
-        Jx_mid, Jy_mid = Jx0, Jy0
-        sop_mid = sop0
-    end
-
-    # Second symmetric half-step (adjoint KSL order)
+    # Second symmetric half-step (adjoint KSL order) with the same midpoint sop
+    copyto!(st.Phi, Phi_mid)
+    copyto!(st.Xi, Xi_mid)
     Phi_mid_pass = has_passive ? copy(st.Phi) : st.Phi
     Xi_mid_pass = has_passive ? copy(st.Xi) : st.Xi
-    _tucker_vm_ksl_sweep!(basis, st.Phi, st.Xi, W, half_τ, sop_mid, true)
+    _tucker_vm_ksl_sweep!(basis, st.Phi, st.Xi, W_mid, half_τ, sop, true)
     @inbounds for (k, a) in enumerate(pos_idx)
         inv_sa = inv(sqrt_w[k])
         for j in 1:my, i in 1:mx
 
-            st.C[i, j, a] = inv_sa * W[i, j, k]
+            st.C[i, j, a] = inv_sa * W_mid[i, j, k]
         end
     end
 
     if has_passive
         R_pass = length(passive_idx)
         C_pass_new = _tucker_vm_evolve_passive_slices(
-            basis, st.Phi, st.Xi, Phi_mid_pass, Xi_mid_pass, C_pass, half_τ, sop_mid)
+            basis, st.Phi, st.Xi, Phi_mid_pass, Xi_mid_pass, C_pass_mid, half_τ, sop)
         mxy = mx * my
         C_pos_mat = reshape(st.C[:, :, pos_idx], mxy, R_pos)
         F_pos = qr(C_pos_mat)

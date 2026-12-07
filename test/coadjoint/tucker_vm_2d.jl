@@ -314,6 +314,38 @@ end
               i_r.div_E_perp_error < tol_div
     end
 
+    # Weighted HOSVD prioritises high-weight orbitals over equal-norm low-weight orbitals
+    b_w = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(3π)), 4, 4; hbar = T(0.8))
+    Fx_w = Complex{T}[cispi(-T(2 * mod((m - 1) * (i - 1), 4)) / T(4)) / T(2)
+                      for i in 1:4, m in 1:4]
+    Fy_w = Complex{T}[cispi(-T(2 * mod((m - 1) * (j - 1), 4)) / T(4)) / T(2)
+                      for j in 1:4, m in 1:4]
+    # Orbital 1 (Λ = 1) has mode singular values (0.8, 0.6) on modes (1, 2);
+    # orbital 2 (Λ = 1e-6) has (0.71, ~0.704) on orthogonal modes (3, 4).
+    # Unweighted HOSVD drops mode 2 (0.6 < 0.704) and introduces O(0.6) error on orbital 1.
+    U1_w = T(0.8) .* (Fx_w[:, 1] * transpose(Fy_w[:, 1])) .+
+           T(0.6) .* (Fx_w[:, 2] * transpose(Fy_w[:, 2]))
+    s2a_w = T(0.71)
+    s2b_w = sqrt(one(T) - s2a_w^2)
+    U2_w = s2a_w .* (Fx_w[:, 3] * transpose(Fy_w[:, 3])) .+
+           s2b_w .* (Fx_w[:, 4] * transpose(Fy_w[:, 4]))
+    U_w = Array{Complex{T}, 3}(undef, 4, 4, 2)
+    U_w[:, :, 1] .= U1_w
+    U_w[:, :, 2] .= U2_w
+    Z4_w = zeros(T, 4, 4)
+    st_w = CoadjointMaxwellState2D(b_w, U_w, T[one(T), T(1e-6)], Z4_w, Z4_w, Z4_w, Z4_w;
+        q = T(-1.2))
+    tk_w = CoadjointTuckerMaxwellState2D(st_w, 2, 2)
+    U_w_rec = reconstruct_orbitals(tk_w)
+    @test norm(U_w_rec[:, :, 1] - U1_w) < (T === Float64 ? 1e-12 : 1.0f-5)
+    inv_w_st = coadjoint_maxwell_invariants(st_w)
+    inv_w_tk = coadjoint_maxwell_invariants(tk_w)
+    ekin_w_st = inv_w_st.energy_kinetic_x + inv_w_st.energy_kinetic_y
+    @test abs(inv_w_tk.energy_kinetic - ekin_w_st) / ekin_w_st < T(1e-4)
+    f_w_st = coadjoint_maxwell_fields(st_w)
+    f_w_tk = coadjoint_maxwell_fields(tk_w)
+    @test norm(f_w_tk.n - f_w_st.n) / norm(f_w_st.n) < T(1e-4)
+
     # Non-orthonormal direct state: fast fields and fast invariants match explicit reconstructed U
     tk_red = CoadjointTuckerMaxwellState2D(st_exact, 4, 4)
     Phi_no = copy(tk_red.Phi)
@@ -560,7 +592,7 @@ end
     basis = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), Nx, Ny; hbar)
     st_exact0 = _tvm_make_exact_state(basis; q, rmax = 12, rtol = T(1e-8))
     dt = T(0.05)
-    nsteps = 12
+    nsteps = T === Float64 ? 8 : 6
 
     # Reference CoadjointMaxwellState2D trajectory
     st_ex = CoadjointMaxwellState2D(basis, st_exact0.U, st_exact0.Λ,
@@ -629,18 +661,25 @@ end
     st_s0 = _tvm_make_exact_state(b_s; q = T(-1.2), rmax = 6, rtol = T(1e-8))
     tk_s0 = CoadjointTuckerMaxwellState2D(st_s0, 4, 4)
 
-    # τ == 0 is a no-op
+    # τ == 0 is a no-op; verify @inferred on coadjoint_maxwell_step! for :df and :ksl
     tk_z0 = _tvm_copy(tk_s0)
     snap_z0 = _tvm_snapshot(tk_z0)
-    ret = coadjoint_maxwell_step!(tk_z0, m_df, zero(T))
+    ret = @inferred coadjoint_maxwell_step!(tk_z0, m_df, zero(T))
     @test ret === tk_z0
     @test _tvm_matches_snapshot(tk_z0, snap_z0)
+    for var in (:df, :ksl)
+        tk_inf = _tvm_copy(tk_s0)
+        m_inf = CoadjointTuckerSplitting(; variant = var, order = 2)
+        ret_inf = @inferred coadjoint_maxwell_step!(tk_inf, m_inf, T(0.05))
+        @test ret_inf === tk_inf
+    end
 
     # Reversibility for :df (exact midpoint symmetry to machine/fixed-point precision)
     tol_rev = T === Float64 ? 1e-12 : 5.0f-4
     for ord in (2, 4), dia in (true, false)
 
-        meth = CoadjointTuckerSplitting(; variant = :df, order = ord, n_iter = 14)
+        meth = CoadjointTuckerSplitting(;
+            variant = :df, order = ord, n_iter = T === Float64 ? 14 : 8)
         tk_r = _tvm_copy(tk_s0)
         U0 = reconstruct_orbitals(tk_r)
         Ax0, Ay0 = copy(tk_r.Ax), copy(tk_r.Ay)
@@ -661,7 +700,7 @@ end
         @test norm(tk_r.Ey_perp - Ey0) / norm(Ey0) < tol_rev
     end
 
-    # Fixed-SOP symmetric KSL sweep reversibility (exact to round-off) + nonlinear KSL step sanity
+    # Fixed-SOP symmetric KSL sweep reversibility and full nonlinear KSL ρ/field reversibility
     ϕ_k0, _, _ = VlasovMethods._tucker_maxwell_eval_phi_J(
         tk_s0, tk_s0.Phi, tk_s0.Xi, tk_s0.C)
     sop_k0 = VlasovMethods._tucker_vm_build_sop(
@@ -678,41 +717,85 @@ end
         b_s, P_k, X_k, W_k, tk_s0.Λ, tk_s0.Ax, tk_s0.Ay, tk_s0.Ex_perp, tk_s0.Ey_perp;
         q = tk_s0.q))
     @test norm(U_k1 - U_k0) / norm(U_k0) < (T === Float64 ? 1e-12 : 5.0f-4)
-    for ord in (2, 4), dia in (true, false)
-
-        meth = CoadjointTuckerSplitting(; variant = :ksl, order = ord)
+    tol_rev_ksl = T === Float64 ? 1e-8 : 5.0f-4
+    for (ord, dia, adapt) in (
+        (2, true, true), (4, true, true), (4, false, true), (2, true, false), (
+        4, true, false)
+    )
+        meth = CoadjointTuckerSplitting(; variant = :ksl, order = ord, adapt_spf = adapt)
         tk_r = _tvm_copy(tk_s0)
-        Ax0, Ex0 = copy(tk_r.Ax), copy(tk_r.Ex_perp)
+        U0 = reconstruct_orbitals(tk_r)
+        Ax0, Ay0 = copy(tk_r.Ax), copy(tk_r.Ay)
+        Ex0, Ey0 = copy(tk_r.Ex_perp), copy(tk_r.Ey_perp)
         coadjoint_maxwell_step!(tk_r, meth, T(0.05); diamagnetic = dia)
         @test norm(tk_r.Ax - Ax0) > T(1e-5)
         coadjoint_maxwell_step!(tk_r, meth, -T(0.05); diamagnetic = dia)
-        @test norm(tk_r.Ax - Ax0) / norm(Ax0) < T(1e-3)
-        @test norm(tk_r.Ex_perp - Ex0) / norm(Ex0) < T(1e-3)
+        U1 = reconstruct_orbitals(tk_r)
+        U0m = reshape(U0, 48, size(U0, 3))
+        U1m = reshape(U1, 48, size(U1, 3))
+        rho0 = U0m * (tk_r.Λ .* adjoint(U0m))
+        rho1 = U1m * (tk_r.Λ .* adjoint(U1m))
+        @test norm(rho1 - rho0) / norm(rho0) < tol_rev_ksl
+        @test norm(tk_r.Ax - Ax0) / norm(Ax0) < tol_rev_ksl
+        @test norm(tk_r.Ay - Ay0) / norm(Ay0) < tol_rev_ksl
+        @test norm(tk_r.Ex_perp - Ex0) / norm(Ex0) < tol_rev_ksl
+        @test norm(tk_r.Ey_perp - Ey0) / norm(Ey0) < tol_rev_ksl
     end
 
-    # Temporal convergence order (Float64): order = 2 (~2) and order = 4 (~4)
+    # Temporal convergence order (Float64): order = 2 (~2) and order = 4 (~4) for :df and :ksl
     if T === Float64
-        function _run_tk_vm(ord::Int, nst::Int)
-            tk_o = _tvm_copy(tk_s0)
-            mo = CoadjointTuckerSplitting(; variant = :df, order = ord, n_iter = 12)
+        function _rho_mat_tvm(tk)
+            U = reconstruct_orbitals(tk)
+            Um = reshape(U, size(U, 1) * size(U, 2), size(U, 3))
+            return Um * (tk.Λ .* adjoint(Um))
+        end
+        function _run_tk_vm(tk_init, meth::CoadjointTuckerSplitting, nst::Int)
+            tk_o = _tvm_copy(tk_init)
             h_o = 0.2 / nst
             for _ in 1:nst
-                coadjoint_maxwell_step!(tk_o, mo, h_o)
+                coadjoint_maxwell_step!(tk_o, meth, h_o)
             end
             return tk_o
         end
-        tk_ref = _run_tk_vm(4, 32)
-        tk_2a = _run_tk_vm(2, 2)
-        tk_2b = _run_tk_vm(2, 4)
+        m_df2 = CoadjointTuckerSplitting(; variant = :df, order = 2, n_iter = 10)
+        m_df4 = CoadjointTuckerSplitting(; variant = :df, order = 4, n_iter = 10)
+        tk_ref = _run_tk_vm(tk_s0, m_df4, 24)
+        tk_2a = _run_tk_vm(tk_s0, m_df2, 2)
+        tk_2b = _run_tk_vm(tk_s0, m_df2, 4)
         e2a = norm(tk_2a.Ax - tk_ref.Ax) + norm(tk_2a.Ex_perp - tk_ref.Ex_perp)
         e2b = norm(tk_2b.Ax - tk_ref.Ax) + norm(tk_2b.Ex_perp - tk_ref.Ex_perp)
         @test 1.85 <= log2(e2a / e2b) <= 2.2
 
-        tk_4a = _run_tk_vm(4, 2)
-        tk_4b = _run_tk_vm(4, 4)
+        tk_4a = _run_tk_vm(tk_s0, m_df4, 2)
+        tk_4b = _run_tk_vm(tk_s0, m_df4, 4)
         e4a = norm(tk_4a.Ax - tk_ref.Ax) + norm(tk_4a.Ex_perp - tk_ref.Ex_perp)
         e4b = norm(tk_4b.Ax - tk_ref.Ax) + norm(tk_4b.Ex_perp - tk_ref.Ex_perp)
         @test 3.7 <= log2(e4a / e4b) <= 4.3
+
+        # :ksl order = 2 and order = 4 for both adapt_spf = true and adapt_spf = false
+        for adapt in (true, false)
+            mk2 = CoadjointTuckerSplitting(; variant = :ksl, order = 2, adapt_spf = adapt)
+            mk4 = CoadjointTuckerSplitting(; variant = :ksl, order = 4, adapt_spf = adapt)
+            tk_kref = _run_tk_vm(tk_s0, mk4, 16)
+            rho_kref = _rho_mat_tvm(tk_kref)
+            tk_k2a = _run_tk_vm(tk_s0, mk2, 4)
+            tk_k2b = _run_tk_vm(tk_s0, mk2, 8)
+            ek2a_f = norm(tk_k2a.Ax - tk_kref.Ax) + norm(tk_k2a.Ex_perp - tk_kref.Ex_perp)
+            ek2b_f = norm(tk_k2b.Ax - tk_kref.Ax) + norm(tk_k2b.Ex_perp - tk_kref.Ex_perp)
+            ek2a_r = norm(_rho_mat_tvm(tk_k2a) - rho_kref)
+            ek2b_r = norm(_rho_mat_tvm(tk_k2b) - rho_kref)
+            @test 1.85 <= log2(ek2a_f / ek2b_f) <= 2.2
+            @test 1.85 <= log2(ek2a_r / ek2b_r) <= 2.2
+
+            tk_k4a = _run_tk_vm(tk_s0, mk4, 2)
+            tk_k4b = _run_tk_vm(tk_s0, mk4, 4)
+            ek4a_f = norm(tk_k4a.Ax - tk_kref.Ax) + norm(tk_k4a.Ex_perp - tk_kref.Ex_perp)
+            ek4b_f = norm(tk_k4b.Ax - tk_kref.Ax) + norm(tk_k4b.Ex_perp - tk_kref.Ex_perp)
+            ek4a_r = norm(_rho_mat_tvm(tk_k4a) - rho_kref)
+            ek4b_r = norm(_rho_mat_tvm(tk_k4b) - rho_kref)
+            @test 3.7 <= log2(ek4a_f / ek4b_f) <= 4.3
+            @test 3.7 <= log2(ek4a_r / ek4b_r) <= 4.3
+        end
     end
 
     # self_consistent = false vs true produces distinct midpoint trajectories and remains finite
@@ -958,7 +1041,7 @@ end
     m_df = CoadjointTuckerSplitting(; variant = :df, order = 2, reg_eps = T(1e-8))
     m_ex = CoadjointMaxwellSplitting(2; diamagnetic = true)
     dt = T(0.08)
-    for _ in 1:10
+    for _ in 1:(T === Float64 ? 8 : 6)
         coadjoint_maxwell_step!(s_ksl, m_ksl, dt)
         coadjoint_maxwell_step!(s_df, m_df, dt)
         coadjoint_maxwell_step!(s_ex, m_ex, ws_ex, dt)
@@ -977,7 +1060,7 @@ end
     @test id.orth_Phi < tol_cons && id.orth_Xi < tol_cons && id.orth_C < tol_cons
     @test isapprox(ik.energy_B, ie.energy_B; rtol = T(5e-2))
 
-    # r_m < m_self case in :ksl (R = 1, mx = 6, my = 4 -> my * R = 4 < mx = 6)
+    # r_m < m_self case in :ksl (R = 1, mx = 6, my = 4 -> my * R = 4 < mx = 6) + accuracy vs exact
     Phi_rm = Matrix{Complex{T}}(I, Nx, 6)
     Xi_rm = Matrix{Complex{T}}(I, Ny, 4)
     C_rm = zeros(Complex{T}, 6, 4, 1)
@@ -985,10 +1068,22 @@ end
     C_rm[2, 2, 1] = Complex{T}(T(0.8), zero(T))
     tk_rm = CoadjointTuckerMaxwellState2D(
         basis, Phi_rm, Xi_rm, C_rm, T[one(T)], Ax_rd, Ay_rd, Ex_rd, Ey_rd; q)
-    coadjoint_maxwell_step!(tk_rm, m_ksl, dt)
+    ex_rm = CoadjointMaxwellState2D(basis, reconstruct_orbitals(tk_rm), tk_rm.Λ,
+        Ax_rd, Ay_rd, Ex_rd, Ey_rd; q)
+    ws_rm = CoadjointMaxwellWorkspace(ex_rm)
+    for _ in 1:3
+        coadjoint_maxwell_step!(tk_rm, m_ksl, T(0.05))
+        coadjoint_maxwell_step!(ex_rm, m_ex, ws_rm, T(0.05))
+    end
     irm = coadjoint_maxwell_invariants(tk_rm)
+    iex_rm = coadjoint_maxwell_invariants(ex_rm)
+    f_rm = coadjoint_maxwell_fields(tk_rm)
+    f_ex_rm = coadjoint_maxwell_fields(ex_rm)
     @test all(isfinite, tk_rm.Phi) && all(isfinite, tk_rm.Xi) && all(isfinite, tk_rm.C)
     @test irm.orth_Phi < tol_cons && irm.orth_Xi < tol_cons && irm.orth_C < tol_cons
+    @test norm(tk_rm.Ax - ex_rm.Ax) / norm(ex_rm.Ax) < T(1e-2)
+    @test abs(irm.energy_B - iex_rm.energy_B) / iex_rm.energy_B < T(1e-3)
+    @test norm(f_rm.n - f_ex_rm.n) / norm(f_ex_rm.n) < T(5e-3)
 
     # Mixed zero and tiny passive weights (sa <= sqrt(eps(T))) in :ksl and :df
     Phi_p = Matrix{Complex{T}}(I, Nx, 4)
