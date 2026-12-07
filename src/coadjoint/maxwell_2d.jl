@@ -374,6 +374,15 @@ end
     return ldexp((ma * mb) * mc, ea + eb + ec)
 end
 
+@noinline function _exact_half_mul3(a::T, b::T, c::T) where {T <: Union{Float32, Float64}}
+    (isfinite(a) && isfinite(b) && isfinite(c)) || return T(NaN)
+    (iszero(a) || iszero(b) || iszero(c)) && return zero(T)
+    ma, ea = frexp(a)
+    mb, eb = frexp(b)
+    mc, ec = frexp(c)
+    return ldexp((ma * mb) * mc, ea + eb + ec - 1)
+end
+
 @inline function _scaled_mul_complex(
         q::T, g::T, z::Complex{T}) where {T <: Union{Float32, Float64}}
     qg = q * g
@@ -674,10 +683,10 @@ function coadjoint_maxwell_invariants(
 
     # Field energies (energy_B includes Nyquist modes via full basis.k2)
     dnϕ = dot(n, ϕ)
-    q_hxy = (T(0.5) * q) * hxy
+    q_hxy = T(0.5) * (q * hxy)
     el = (isfinite(q_hxy) && abs(q_hxy) >= floatmin(T)) ? q_hxy * dnϕ :
-         _exact_mul3(T(0.5) * q, hxy, dnϕ)
-    energy_E_long = isfinite(el) ? el : _exact_mul3(T(0.5) * q, hxy, dnϕ)
+         _exact_half_mul3(q, hxy, dnϕ)
+    energy_E_long = isfinite(el) ? el : _exact_half_mul3(q, hxy, dnϕ)
     energy_E_perp = T(0.5) * hxy * (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp))
     Ahx = Matrix{Complex{T}}(st.Ax)
     Ahy = Matrix{Complex{T}}(st.Ay)

@@ -1440,4 +1440,217 @@ end
         @test isapprox(st_j0.Ex_perp, Float32.(st_j0_64.Ex_perp); rtol = 1.0f-4)
         @test isapprox(st_j0.Ey_perp, Float32.(st_j0_64.Ey_perp); rtol = 1.0f-4)
     end
+
+    # 8. Subnormal-q energy_E_long and < floatmin(T) underflow guards in Float64 and Float32
+    # 8a. Subnormal q and subnormal q_hxy in energy_E_long (fast path without T(0.5)*q pre-mul + _exact_half_mul3)
+    U_sub = zeros(Complex{T}, 4, 4, 1)
+    U_sub[1, 1, 1] = sqrt(T(0.75))
+    U_sub[2, 1, 1] = sqrt(T(0.25))
+    L_sub_hi = T === Float32 ? 1.0f15 : 1.0e120
+    Λ_sub_hi = T === Float32 ? 1.0f38 : 1.0e300
+    q_min = nextfloat(zero(T))
+    b_sub_hi = CoadjointFourierBasis2D(
+        (zero(T), L_sub_hi), (zero(T), L_sub_hi), 4, 4; hbar = L_sub_hi)
+    st_sub_hi = CoadjointMaxwellState2D(
+        b_sub_hi, U_sub, T[Λ_sub_hi], Z4, Z4, Z4, Z4; q = q_min)
+    @test iszero(T(0.5) * q_min)
+    @test abs(T(0.5) * (q_min * (b_sub_hi.hx * b_sub_hi.hy))) >= floatmin(T)
+    flds_sub_hi = coadjoint_maxwell_fields(st_sub_hi)
+    inv_sub_hi = coadjoint_maxwell_invariants(st_sub_hi)
+    e_sub_hi_ref = T(BigFloat(0.5) * BigFloat(q_min) *
+                     BigFloat(b_sub_hi.hx * b_sub_hi.hy) *
+                     BigFloat(dot(flds_sub_hi.n, flds_sub_hi.ϕ)))
+    @test maximum(abs, flds_sub_hi.ϕ) > zero(T)
+    @test inv_sub_hi.energy_E_long isa T && isfinite(inv_sub_hi.energy_E_long)
+    @test isapprox(inv_sub_hi.energy_E_long, e_sub_hi_ref; rtol = tol_sc)
+    if T === Float32
+        b_sub_hi64 = CoadjointFourierBasis2D((0.0, Float64(L_sub_hi)),
+            (0.0, Float64(L_sub_hi)), 4, 4; hbar = Float64(L_sub_hi))
+        st_sub_hi64 = CoadjointMaxwellState2D(b_sub_hi64, ComplexF64.(U_sub),
+            [Float64(Λ_sub_hi)], zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4);
+            q = Float64(q_min))
+        inv_sub_hi64 = coadjoint_maxwell_invariants(st_sub_hi64)
+        @test isapprox(inv_sub_hi.energy_E_long, Float32(inv_sub_hi64.energy_E_long);
+            rtol = 1.0f-4)
+    end
+
+    # Odd subnormal q = 3 * nextfloat(0): pre-multiplying T(0.5) * q rounds 3 -> 2 ULPs (33% error)
+    q_sub3 = T(3) * q_min
+    st_sub3 = CoadjointMaxwellState2D(
+        b_sub_hi, U_sub, T[Λ_sub_hi], Z4, Z4, Z4, Z4; q = q_sub3)
+    flds_sub3 = coadjoint_maxwell_fields(st_sub3)
+    inv_sub3 = coadjoint_maxwell_invariants(st_sub3)
+    e_sub3_ref = T(BigFloat(0.5) * BigFloat(q_sub3) *
+                   BigFloat(b_sub_hi.hx * b_sub_hi.hy) *
+                   BigFloat(dot(flds_sub3.n, flds_sub3.ϕ)))
+    @test inv_sub3.energy_E_long isa T && isfinite(inv_sub3.energy_E_long)
+    @test isapprox(inv_sub3.energy_E_long, e_sub3_ref; rtol = tol_sc)
+
+    # Subnormal q with q_hxy == 0 (< floatmin(T)): forces _exact_half_mul3(q, hxy, dnϕ)
+    L_sub_lo = T(4.0)
+    Λ_sub_lo = T === Float32 ? 1.0f30 : 1.0e180
+    b_sub_lo = CoadjointFourierBasis2D(
+        (zero(T), L_sub_lo), (zero(T), L_sub_lo), 4, 4; hbar = L_sub_lo)
+    st_sub_lo = CoadjointMaxwellState2D(
+        b_sub_lo, U_sub, T[Λ_sub_lo], Z4, Z4, Z4, Z4; q = q_min)
+    @test iszero(T(0.5) * (q_min * (b_sub_lo.hx * b_sub_lo.hy)))
+    flds_sub_lo = coadjoint_maxwell_fields(st_sub_lo)
+    inv_sub_lo = coadjoint_maxwell_invariants(st_sub_lo)
+    e_sub_lo_ref = T(BigFloat(0.5) * BigFloat(q_min) *
+                     BigFloat(b_sub_lo.hx * b_sub_lo.hy) *
+                     BigFloat(dot(flds_sub_lo.n, flds_sub_lo.ϕ)))
+    @test inv_sub_lo.energy_E_long isa T && isfinite(inv_sub_lo.energy_E_long) &&
+          inv_sub_lo.energy_E_long > zero(T)
+    @test isapprox(inv_sub_lo.energy_E_long, e_sub_lo_ref; rtol = tol_sc)
+
+    # Strictly nonzero subnormal q_hxy (0 < abs(q_hxy) < floatmin(T)): verifies abs(q_hxy) >= floatmin(T) avoids precision loss
+    L_sub_nz = T === Float32 ? 4.0f-10 : 4.0e-100
+    q_sub_nz = T === Float32 ? -1.3f-23 : -1.3e-115
+    Λ_sub_nz = T === Float32 ? 1.0f13 : 1.0e80
+    b_sub_nz = CoadjointFourierBasis2D(
+        (zero(T), L_sub_nz), (zero(T), L_sub_nz), 4, 4; hbar = L_sub_nz)
+    q_hxy_sub_nz = T(0.5) * (q_sub_nz * (b_sub_nz.hx * b_sub_nz.hy))
+    @test !iszero(q_hxy_sub_nz) && abs(q_hxy_sub_nz) < floatmin(T)
+    st_sub_nz = CoadjointMaxwellState2D(
+        b_sub_nz, U_sub, T[Λ_sub_nz], Z4, Z4, Z4, Z4; q = q_sub_nz)
+    flds_sub_nz = coadjoint_maxwell_fields(st_sub_nz)
+    inv_sub_nz = coadjoint_maxwell_invariants(st_sub_nz)
+    e_sub_nz_ref = T(BigFloat(0.5) * BigFloat(q_sub_nz) *
+                     BigFloat(b_sub_nz.hx * b_sub_nz.hy) *
+                     BigFloat(dot(flds_sub_nz.n, flds_sub_nz.ϕ)))
+    @test inv_sub_nz.energy_E_long isa T && isfinite(inv_sub_nz.energy_E_long) &&
+          inv_sub_nz.energy_E_long > zero(T)
+    @test isapprox(inv_sub_nz.energy_E_long, e_sub_nz_ref; rtol = tol_sc)
+
+    # 8b. _scaled_mul_complex underflow guard (abs(q * G_hat) < floatmin(T)) in fields and step_phi!
+    L_u_qg = T === Float32 ? 1.0f-12 : 1.0e-100
+    hbar_u_qg = T === Float32 ? 1.5f-38 : 1.0e-305
+    Λ_u_qg = T === Float32 ? 1.0f13 : 1.0e80
+    q_u_qg = T === Float32 ? -1.0f-20 : -1.0e-120
+    dt_u_qg = T === Float32 ? 1.0f-13 : 1.0e-145
+    b_u_qg = CoadjointFourierBasis2D(
+        (zero(T), L_u_qg), (zero(T), L_u_qg), 4, 4; hbar = hbar_u_qg)
+    @test abs(q_u_qg * b_u_qg.G_hat[2, 1]) < floatmin(T)
+    st_u_qg = CoadjointMaxwellState2D(
+        b_u_qg, U_sub, T[Λ_u_qg], Z4, Z4, Z4, Z4; q = q_u_qg)
+    flds_u_qg = coadjoint_maxwell_fields(st_u_qg)
+    q_u_qg_ref = T === Float32 ? -1.0f-10 : -1.0e-40
+    st_u_qg_ref = CoadjointMaxwellState2D(
+        b_u_qg, U_sub, T[Λ_u_qg], Z4, Z4, Z4, Z4; q = q_u_qg_ref)
+    flds_u_qg_ref = coadjoint_maxwell_fields(st_u_qg_ref)
+    ϕ_u_qg_ref = T.(BigFloat.(flds_u_qg_ref.ϕ) .*
+                    (BigFloat(q_u_qg) / BigFloat(q_u_qg_ref)))
+    @test eltype(flds_u_qg.ϕ) === T && all(isfinite, flds_u_qg.ϕ) &&
+          maximum(abs, flds_u_qg.ϕ) > zero(T)
+    @test isapprox(flds_u_qg.ϕ, ϕ_u_qg_ref; rtol = tol_sc)
+    U_u_qg_before = copy(st_u_qg.U)
+    coadjoint_maxwell_step!(
+        st_u_qg, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_u_qg)
+    U_u_qg_ref = similar(U_sub)
+    for j in 1:4, i in 1:4
+
+        θ_ij = T(-(BigFloat(dt_u_qg) * BigFloat(q_u_qg) * BigFloat(ϕ_u_qg_ref[i, j])) /
+                 BigFloat(hbar_u_qg))
+        U_u_qg_ref[i, j, 1] = cis(θ_ij) * U_u_qg_before[i, j, 1]
+    end
+    @test eltype(st_u_qg.U) === Complex{T} && all(isfinite, st_u_qg.U)
+    @test norm(st_u_qg.U - U_u_qg_before) > T(1e-4)
+    @test isapprox(st_u_qg.U, U_u_qg_ref; rtol = tol_sc)
+    if T === Float32
+        b_u_qg64 = CoadjointFourierBasis2D((0.0, Float64(L_u_qg)),
+            (0.0, Float64(L_u_qg)), 4, 4; hbar = Float64(hbar_u_qg))
+        st_u_qg64 = CoadjointMaxwellState2D(b_u_qg64, ComplexF64.(U_sub),
+            [Float64(Λ_u_qg)], zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4);
+            q = Float64(q_u_qg))
+        flds_u_qg64 = coadjoint_maxwell_fields(st_u_qg64)
+        @test isapprox(flds_u_qg.ϕ, Float32.(flds_u_qg64.ϕ); rtol = 1.0f-4)
+        coadjoint_maxwell_step!(
+            st_u_qg64, CoadjointMaxwellSplitting(2; diamagnetic = false), Float64(dt_u_qg))
+        @test isapprox(st_u_qg.U, ComplexF32.(st_u_qg64.U); rtol = 1.0f-4)
+    end
+
+    # 8c. fast_J0 underflow guards (abs(q / (Lx * hy)) < floatmin(T) and abs(q / (hx * Ly)) < floatmin(T))
+    L_u_j0 = T === Float32 ? 1.0f12 : 1.0e100
+    Ly_u_j0 = T(1.5) * L_u_j0
+    Λ_u_j0 = T === Float32 ? 1.0f28 : 1.0e200
+    q_u_j0 = T === Float32 ? -1.0f-23 : -1.0e-130
+    dt_u_j0 = T === Float32 ? 1.0f18 : 1.0e130
+    b_u_j0 = CoadjointFourierBasis2D(
+        (zero(T), L_u_j0), (zero(T), Ly_u_j0), 4, 6; hbar = L_u_j0)
+    @test abs(q_u_j0 / (b_u_j0.Lx * b_u_j0.hy)) < floatmin(T)
+    @test abs(q_u_j0 / (b_u_j0.hx * b_u_j0.Ly)) < floatmin(T)
+    U_u_j0 = Array{Complex{T}, 3}(undef, 4, 6, 1)
+    inv_norm_46 = inv(sqrt(T(24)))
+    for j in 1:6, i in 1:4
+
+        U_u_j0[i, j, 1] = cis(b_u_j0.kx_d1[2] * b_u_j0.x[i] +
+                              b_u_j0.ky_d1[2] * b_u_j0.y[j]) * inv_norm_46
+    end
+    Z46 = zeros(T, 4, 6)
+    st_u_j0 = CoadjointMaxwellState2D(
+        b_u_j0, U_u_j0, T[Λ_u_j0], Z46, Z46, Z46, Z46; q = q_u_j0)
+    coadjoint_maxwell_step!(
+        st_u_j0, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_u_j0)
+    ex_u_j0_ref = T(-(BigFloat(dt_u_j0) * BigFloat(q_u_j0) * BigFloat(Λ_u_j0) *
+                      BigFloat(b_u_j0.vx[2])) / (BigFloat(b_u_j0.Lx) * BigFloat(b_u_j0.Ly)))
+    ey_u_j0_ref = T(-(BigFloat(dt_u_j0) * BigFloat(q_u_j0) * BigFloat(Λ_u_j0) *
+                      BigFloat(b_u_j0.vy[2])) / (BigFloat(b_u_j0.Lx) * BigFloat(b_u_j0.Ly)))
+    @test eltype(st_u_j0.Ex_perp) === T && eltype(st_u_j0.Ey_perp) === T
+    @test maximum(abs, st_u_j0.Ex_perp) > zero(T) &&
+          maximum(abs, st_u_j0.Ey_perp) > zero(T)
+    @test isapprox(st_u_j0.Ex_perp, fill(ex_u_j0_ref, 4, 6); rtol = tol_sc)
+    @test isapprox(st_u_j0.Ey_perp, fill(ey_u_j0_ref, 4, 6); rtol = tol_sc)
+    if T === Float32
+        b_u_j064 = CoadjointFourierBasis2D((0.0, Float64(L_u_j0)),
+            (0.0, Float64(Ly_u_j0)), 4, 6; hbar = Float64(L_u_j0))
+        st_u_j064 = CoadjointMaxwellState2D(b_u_j064, ComplexF64.(U_u_j0),
+            [Float64(Λ_u_j0)], zeros(4, 6), zeros(4, 6), zeros(4, 6), zeros(4, 6);
+            q = Float64(q_u_j0))
+        coadjoint_maxwell_step!(
+            st_u_j064, CoadjointMaxwellSplitting(2; diamagnetic = false), Float64(dt_u_j0))
+        @test isapprox(st_u_j0.Ex_perp, Float32.(st_u_j064.Ex_perp); rtol = 1.0f-4)
+        @test isapprox(st_u_j0.Ey_perp, Float32.(st_u_j064.Ey_perp); rtol = 1.0f-4)
+    end
+
+    # 8d. _scaled_im_q_div_k underflow guard (abs(q / k) < floatmin(T)) in step_x and step_y
+    L_u_qk = T === Float32 ? 1.0f-15 : 1.0e-100
+    Λ_u_qk = T === Float32 ? 1.0f4 : 1.0e60
+    q_u_qk = T === Float32 ? -1.0f-31 : -1.0e-230
+    dt_u_qk = T === Float32 ? 1.0f-16 : 1.0e-102
+    b_u_qk = CoadjointFourierBasis2D(
+        (zero(T), L_u_qk), (zero(T), L_u_qk), 4, 4; hbar = L_u_qk)
+    @test abs(q_u_qk / b_u_qk.kx_d1[2]) < floatmin(T)
+    @test abs(q_u_qk / b_u_qk.ky_d1[2]) < floatmin(T)
+    U_u_qk = zeros(Complex{T}, 4, 4, 1)
+    U_u_qk[1, 1, 1] = sqrt(T(0.75))
+    U_u_qk[2, 2, 1] = sqrt(T(0.25))
+    st_u_qk = CoadjointMaxwellState2D(
+        b_u_qk, U_u_qk, T[Λ_u_qk], Z4, Z4, Z4, Z4; q = q_u_qk)
+    coadjoint_maxwell_step!(
+        st_u_qk, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_u_qk)
+    q_u_qk_ref = T === Float32 ? -1.0f-15 : -1.0e-120
+    st_u_qk_ref = CoadjointMaxwellState2D(
+        b_u_qk, U_u_qk, T[Λ_u_qk], Z4, Z4, Z4, Z4; q = q_u_qk_ref)
+    coadjoint_maxwell_step!(
+        st_u_qk_ref, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_u_qk)
+    scale_u_qk = BigFloat(q_u_qk) / BigFloat(q_u_qk_ref)
+    ex_u_qk_ref = T.(BigFloat.(st_u_qk_ref.Ex_perp) .* scale_u_qk)
+    ey_u_qk_ref = T.(BigFloat.(st_u_qk_ref.Ey_perp) .* scale_u_qk)
+    @test eltype(st_u_qk.Ex_perp) === T && eltype(st_u_qk.Ey_perp) === T
+    @test all(isfinite, st_u_qk.Ex_perp) && all(isfinite, st_u_qk.Ey_perp)
+    @test maximum(abs, st_u_qk.Ex_perp) > zero(T) &&
+          maximum(abs, st_u_qk.Ey_perp) > zero(T)
+    @test isapprox(st_u_qk.Ex_perp, ex_u_qk_ref; rtol = tol_sc)
+    @test isapprox(st_u_qk.Ey_perp, ey_u_qk_ref; rtol = tol_sc)
+    if T === Float32
+        b_u_qk64 = CoadjointFourierBasis2D((0.0, Float64(L_u_qk)),
+            (0.0, Float64(L_u_qk)), 4, 4; hbar = Float64(L_u_qk))
+        st_u_qk64 = CoadjointMaxwellState2D(b_u_qk64, ComplexF64.(U_u_qk),
+            [Float64(Λ_u_qk)], zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4);
+            q = Float64(q_u_qk))
+        coadjoint_maxwell_step!(
+            st_u_qk64, CoadjointMaxwellSplitting(2; diamagnetic = false), Float64(dt_u_qk))
+        @test isapprox(st_u_qk.Ex_perp, Float32.(st_u_qk64.Ex_perp); rtol = 1.0f-4)
+        @test isapprox(st_u_qk.Ey_perp, Float32.(st_u_qk64.Ey_perp); rtol = 1.0f-4)
+    end
 end
