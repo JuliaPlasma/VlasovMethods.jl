@@ -1479,9 +1479,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:507`
-- **evidence:** while `purity_casimir`, `cubic_casimir`, phase ratios, and `ωp²` are rescaled via
-  `frexp`/`ldexp`, the density sums (`maxwell_2d.jl:507`, `:961`), 1D/2D FFTs, field squares, and
+- **location:** `src/coadjoint/maxwell_2d.jl:450`
+- **evidence:** the density sums (`maxwell_2d.jl:450`, `:898`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
@@ -1557,3 +1556,38 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** PR #200; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 2D2V Tucker step and
   invariants on PR #200 (see K191, K193 and K196)
+
+### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl:1001`
+- **evidence:** the kinetic substeps (`maxwell_2d.jl:1001`, `:1161`) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`:913`) evaluates `τ_sub * (q * ϕ)` before the
+  division by `hbar`; the Peierls gauge phase (`:363`) evaluates `q * Λ` before the division by
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1277`);
+  `ωp²` (`:802`) forms `q * q`; the Poisson products (`:460`, `:906`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)`, `q / (hx * Ly)` (`:992`, `:1152`) and `q / k` (`:369`); and
+  `coadjoint_maxwell_invariants` (`:648`) evaluates the Casimirs with `_casimirs_2d`, which forms
+  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
+  `coadjoint_maxwell_step!` throws `ErrorException` and restores
+  `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
+  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `coadjoint_maxwell_step!` with
+  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `coadjoint_maxwell_step!: 2D Fourier
+  kinetic x phase overflowed in Float32` and restores `U` bit-exact, although the largest phase
+  `(τ / 2) * maximum(vx)^2 / 2 / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis2D((0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)` with
+  `U = fill(ComplexF32(0.25), 4, 4, 1)`, `Λ = Float32[4.0f-4]` and `q = -1.0f20`, the step with
+  `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0` throws
+  `coadjoint_maxwell_step!: 2D plasma frequency squared overflowed in Float32`, although
+  `ωp² = 4.0`. On the same basis with `U[1, 1, 1] = sqrt(0.75f0)`, `U[2, 2, 1] = sqrt(0.25f0)`,
+  `Λ = Float32[1.0f-2]` and `q = -1.0f18`, `q * G_hat[2, 1] = -Inf32`, so all 16 entries of
+  `coadjoint_maxwell_fields(st).ϕ` are non-finite and `energy_E_long = NaN32`, where the Float64
+  run gives `maximum(abs, ϕ) = 1.39e15` and `energy_E_long = 5.70e30`. On
+  `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
+  `U[1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_maxwell_invariants(st)` returns
+  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `1.27e18` and
+  `2.14e16`.
+- **kind:** defect
+- **found:** PR #201; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 2D2V Vlasov–Maxwell step
+  and invariants on PR #201 (see K191, K194 and K196)
