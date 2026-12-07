@@ -678,9 +678,9 @@ end
     @test ws.data.q === q
 
     # Bounded basis parameter: 3-arg data constructor refuses non-2D/3D bases
-    @test_throws r"^MethodError: no method matching CoadjointWorkspace\(" CoadjointWorkspace(
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?CoadjointWorkspace\(" CoadjointWorkspace(
         [1.0, 2.0], 5, nothing)
-    @test_throws r"^MethodError: no method matching CoadjointWorkspace\(" CoadjointWorkspace(
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?CoadjointWorkspace\(" CoadjointWorkspace(
         CoadjointFourierBasis((zero(T), Lx), Nx; hbar), R, nothing)
 
     # Direct 3D workspace constructor guards
