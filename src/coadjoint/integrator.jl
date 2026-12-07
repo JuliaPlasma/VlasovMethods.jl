@@ -243,6 +243,17 @@ function _validate_workspace_rank(N::Int, rank::Integer)
 end
 
 @doc raw"""
+    AbstractCoadjointBasis2D{T <: AbstractFloat}
+
+Abstract supertype of 2D periodic spatial bases for the 2D2V coadjoint-orbit density-operator
+representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
+
+The concrete subtype is [`CoadjointFourierBasis2D`](@ref). It bounds the basis parameter of
+[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref).
+"""
+abstract type AbstractCoadjointBasis2D{T <: AbstractFloat} end
+
+@doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
     CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T))
@@ -259,7 +270,8 @@ sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK factorisat
 Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D, `q` is finite and
 nonzero in `eltype(basis)`).
 """
-struct CoadjointWorkspace{T <: AbstractFloat, BT, DT}
+struct CoadjointWorkspace{T <: AbstractFloat,
+    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
     basis::BT
     rank::Int
     data::DT
@@ -272,10 +284,9 @@ struct CoadjointWorkspace{T <: AbstractFloat, BT, DT}
         return new{T, BT, typeof(data)}(basis, r, data)
     end
 
-    function CoadjointWorkspace(basis::BT, rank::Int, data::DT) where {BT, DT}
-        T = eltype(basis)
-        T <: AbstractFloat || throw(ArgumentError(
-            "CoadjointWorkspace: basis element type must be <: AbstractFloat, got $T"))
+    function CoadjointWorkspace(basis::BT, rank::Int,
+            data::DT) where {
+            T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
         return new{T, BT, DT}(basis, rank, data)
     end
 end
@@ -684,8 +695,8 @@ disagree with `d.basis` and with each other, and `ArgumentError` for every other
 zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
 
 On [`CoadjointOrbitDistribution2D`](@ref), each Strang substep applies the symmetric
-``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition with scaled phase arithmetic; `order = 4`
-applies the symmetric Yoshida triple jump.
+``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4` applies the symmetric
+Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
 [`CoadjointSplineBasis`](@ref), or [`CoadjointFourierBasis2D`](@ref)), the Picard floor overflows,
@@ -693,10 +704,10 @@ or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fai
 within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact
 pre-step state and throws `ErrorException`.
 
-The 1D methods evaluate in plain `T` arithmetic without rescaling intermediate quantities, so a
-step, state, or domain whose phases, potentials, or Picard floor approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow; the 2D method rescales phases but evaluates plain-`T`
-FFTs and density sums; in either case an overflow throws and restores `d.U` as above.
+Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
+step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
+`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D); an
+overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}

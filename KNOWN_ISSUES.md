@@ -1425,10 +1425,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:375`
-- **evidence:** the Fourier potential kick (`integrator.jl:375`) and the Fourier kinetic substep
-  (`:400`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:517`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+- **location:** `src/coadjoint/integrator.jl:386`
+- **evidence:** the Fourier potential kick (`integrator.jl:386`) and the Fourier kinetic substep
+  (`:411`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`:528`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
   (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
@@ -1446,14 +1446,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:664`
-- **evidence:** while `purity_casimir`, `cubic_casimir`, and phase ratios in `coadjoint_step!`
-  are rescaled via `frexp`/`ldexp`, the density sums (`distribution_2d.jl:664`, `:855`), 2D FFTs,
-  and positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
+- **location:** `src/coadjoint/distribution_2d.jl:638`
+- **evidence:** the density sums (`distribution_2d.jl:638`, `:804`), 2D FFTs, and
+  positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
-  `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, `Λ[1] * abs2(U[1, 1, 1]) = 4.0f0`
-  is finite, yet `coadjoint_invariants(d)` returns `mass = Inf32` and `energy_kinetic = NaN32`,
-  and `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` throws
+  `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
+  `Λ[1] |U[1, 1, 1]|² = 4` is finite, but `abs2(U[1, 1, 1])` overflows first, so
+  `coadjoint_invariants(d)` returns `mass = Inf32` and `energy_kinetic = NaN32`, and
+  `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` throws
   `ErrorException: coadjoint_step!: 2D Fourier potential kick phase overflowed in Float32` while
   restoring `d.U` bit-exact.
 - **kind:** defect
@@ -1474,3 +1474,29 @@ has left the file, or that lived only on a merged branch, stays taken.
   materially nonuniform in Float32`.
 - **kind:** defect
 - **found:** PR #199
+
+### K196 · The phases of the 2D2V `coadjoint_step!` and the Casimirs of the 2D2V `coadjoint_invariants` overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/distribution_2d.jl:837`
+- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:837`) evaluates
+  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:860`) evaluates `τ_kick * (q * ϕ[i, j])`
+  before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
+  the substeps, and `purity_casimir` and `cubic_casimir` (`:599`, `:600`) evaluate `Λ^2`, `Λ^3`,
+  `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
+  `ErrorException` and restores `d.U`. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
+  a single orbital `U[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
+  `CoadjointSplitting(2)` throws `coadjoint_step!: 2D Fourier kinetic phase overflowed in
+  Float32`, although the phase `(τ / 2) * maximum(Tx + Ty) / hbar = 2.0e29` is finite. On
+  `CoadjointFourierBasis2D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2; hbar = 1.0f-10)`,
+  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message, because `w1 * τ` overflows.
+  On
+  `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
+  `U[1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
+  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `1.27e18` and
+  `2.14e16`. With `hbar = 1.0f-12` and `Λ = Float32[1.0f-20]`, it returns `cubic_casimir = NaN32`,
+  where the exact value is `2.14e-16`.
+- **kind:** defect
+- **found:** PR #199; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 2D2V step and invariants
+  on PR #199 (see K191 and K192)
