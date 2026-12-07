@@ -109,10 +109,10 @@ non-finite factor entries, or `Bool`, negative, or non-finite `Λ`.
     CoadjointTuckerDistribution2D(d::CoadjointOrbitDistribution2D{T}, mx::Integer, my::Integer)
 
 Project an exact 2D2V [`CoadjointOrbitDistribution2D`](@ref) onto a Tucker state of SPF ranks
-`(mx, my)` via weighted HOSVD (mode-1 and mode-2 SVDs of ``\sqrt{\Lambda_a} U_{:,:,a}`` scaled
-by ``\max(\Lambda)``) followed by polar SVD re-orthonormalisation of the core tensor
-`C = reshape(Fc.U * Fc.Vt, mx, my, R)`. Throws `ArgumentError` unless `1 ≤ mx ≤ Nx`,
-`1 ≤ my ≤ Ny`, and `R ≤ mx * my`.
+`(mx, my)` via weighted HOSVD (mode-1 and mode-2 SVDs of
+``\sqrt{\Lambda_a / \max(\Lambda)} U_{:,:,a}``) followed by polar SVD re-orthonormalisation of
+the core tensor `C = reshape(Fc.U * Fc.Vt, mx, my, R)`. Throws `ArgumentError` unless
+`1 ≤ mx ≤ Nx`, `1 ≤ my ≤ Ny`, and `R ≤ mx * my`.
 
 Unscaled operator intermediates (plain-`T` SVDs, matrix products, and FFTs) follow the plain-`T`
 boundary and can overflow or underflow near `floatmax(T)` or `floatmin(T)`.

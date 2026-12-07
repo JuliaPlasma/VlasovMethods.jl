@@ -1476,4 +1476,4 @@ has left the file, or that lived only on a merged branch, stays taken.
   `(Phi, Xi, C)` bit-exact.
 - **kind:** defect
 - **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, eigen, and matrix-product
-  arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K192)
+  arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
