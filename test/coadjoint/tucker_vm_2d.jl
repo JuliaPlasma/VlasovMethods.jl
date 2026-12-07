@@ -1129,6 +1129,15 @@ end
     @test ωp2_val isa T && isfinite(ωp2_val) && ωp2_val > zero(T)
     @test isapprox(ωp2_val, ωp2_ref; rtol = tol_sc)
 
+    # Vacuum (Λ == 0) with nonzero A and overflowing q^2 must not produce Inf * 0 = NaN in J or E_kin
+    Ax_vac = fill(T(0.1), 4, 4)
+    tk_vac = CoadjointTuckerMaxwellState2D(
+        b_wp, Phi4, Xi4, C4, T[zero(T)], Ax_vac, Ax_vac, Z4, Z4; q = q_wp)
+    f_vac = coadjoint_maxwell_fields(tk_vac)
+    i_vac = coadjoint_maxwell_invariants(tk_vac)
+    @test all(iszero, f_vac.Jx) && all(iszero, f_vac.Jy)
+    @test i_vac.energy_kinetic === zero(T) && isfinite(i_vac.energy)
+
     # 4. Scaled Poisson (_scaled_mul_complex) and energy_E_long (_exact_half_mul3) underflow/subnormal guards
     L_sub_lo = T(4.0)
     Λ_sub_lo = T === Float32 ? T(1.0f30) : T(1.0e180)

@@ -282,8 +282,12 @@ function _tucker_maxwell_density_currents_2d(basis::CoadjointFourierBasis2D{T}, 
     rho_C = reshape(W_mat * adjoint(C_mat), mx, my, mx, my)
     P_xy = reshape(permutedims(rho_C, (1, 3, 2, 4)), mx * mx, my * my)
 
-    pPhi = Matrix{Complex{T}}(ifft(basis.vx .* fft(Phi, 1), 1))
-    pXi = Matrix{Complex{T}}(ifft(basis.vy .* fft(Xi, 1), 1))
+    pPhi = fft(Phi, 1)
+    pPhi .*= basis.vx
+    ifft!(pPhi, 1)
+    pXi = fft(Xi, 1)
+    pXi .*= basis.vy
+    ifft!(pXi, 1)
 
     Mx = Matrix{Complex{T}}(undef, Nx, mx * mx)
     Mx_p = Matrix{Complex{T}}(undef, Nx, mx * mx)
@@ -334,8 +338,8 @@ function _tucker_maxwell_density_currents_2d(basis::CoadjointFourierBasis2D{T}, 
         jy_can = q * (real(jy_c[i, j]) * inv_hxhy)
         ax = Ax[i, j]
         ay = Ay[i, j]
-        dia_x = iszero(ax) ? zero(T) : (q * q) * (ax * nij)
-        dia_y = iszero(ay) ? zero(T) : (q * q) * (ay * nij)
+        dia_x = (iszero(ax) || iszero(nij)) ? zero(T) : (q * q) * (ax * nij)
+        dia_y = (iszero(ay) || iszero(nij)) ? zero(T) : (q * q) * (ay * nij)
         Jx[i, j] = jx_can - dia_x
         Jy[i, j] = jy_can - dia_y
     end
@@ -735,11 +739,17 @@ function _tucker_vm_apply_h1(basis::CoadjointFourierBasis2D{T},
         X::Matrix{Complex{T}}) where {T <: Union{Float32, Float64}}
     u = sop.U_x[s]
     if sop.kind[s] == Int8(1)
-        pX = ifft(basis.vx .* fft(X, 1), 1)
-        puX = ifft(basis.vx .* fft(u .* X, 1), 1)
-        return Matrix{Complex{T}}(puX .+ u .* pX)
+        pX = fft(X, 1)
+        pX .*= basis.vx
+        ifft!(pX, 1)
+        puX = u .* X
+        fft!(puX, 1)
+        puX .*= basis.vx
+        ifft!(puX, 1)
+        puX .+= u .* pX
+        return puX
     else
-        return Matrix{Complex{T}}(u .* X)
+        return u .* X
     end
 end
 
@@ -748,11 +758,17 @@ function _tucker_vm_apply_h2(basis::CoadjointFourierBasis2D{T},
         Y::Matrix{Complex{T}}) where {T <: Union{Float32, Float64}}
     v = sop.V_y[s]
     if sop.kind[s] == Int8(2)
-        pY = ifft(basis.vy .* fft(Y, 1), 1)
-        pvY = ifft(basis.vy .* fft(v .* Y, 1), 1)
-        return Matrix{Complex{T}}(pvY .+ v .* pY)
+        pY = fft(Y, 1)
+        pY .*= basis.vy
+        ifft!(pY, 1)
+        pvY = v .* Y
+        fft!(pvY, 1)
+        pvY .*= basis.vy
+        ifft!(pvY, 1)
+        pvY .+= v .* pY
+        return pvY
     else
-        return Matrix{Complex{T}}(v .* Y)
+        return v .* Y
     end
 end
 
@@ -933,9 +949,7 @@ function _tucker_maxwell_step_int_df!(st::CoadjointTuckerMaxwellState2D{T},
         ϕ_use = if iter == 1 || !method.self_consistent
             ϕ_frozen
         else
-            ϕ_m, Jx_m, Jy_m = _tucker_maxwell_eval_phi_J(st, Phi_mid, Xi_mid, C_mid)
-            Jx_mid, Jy_mid = Jx_m, Jy_m
-            ϕ_m
+            first(_tucker_maxwell_eval_phi_J(st, Phi_mid, Xi_mid, C_mid))
         end
         sop = _tucker_vm_build_sop(basis, st.q, ϕ_use, st.Ax, st.Ay, svd_rtol)
         H1, H2, Z_Phi, Z_Xi = _tucker_vm_df_generators(

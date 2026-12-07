@@ -1496,10 +1496,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K195 · Unscaled 2D Tucker Vlasov–Maxwell operator intermediates (plain-`T` density/current contractions, FFTs, SVDs, eigendecompositions, `exp`, and field squares) in `CoadjointTuckerMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for factors, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/tucker_vm_2d.jl:295`
+- **location:** `src/coadjoint/tucker_vm_2d.jl:299`
 - **evidence:** while `purity_casimir`, `cubic_casimir`, `energy_E_long`, Poisson `q * G_hat`,
   `ωp²`, kinetic phases, and core phases are rescaled via `frexp`/`ldexp`, the density/current
-  contractions (`tucker_vm_2d.jl:295`), 1D/2D FFTs, SVDs, Hermitian eigendecompositions,
+  contractions (`tucker_vm_2d.jl:299`), 1D/2D FFTs, SVDs, Hermitian eigendecompositions,
   `2m × 2m` matrix exponentials, and field squares evaluate in plain `T` arithmetic. In `Float32`,
   on `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)`
   with `Phi = fill(ComplexF32(2.0f19), 4, 2)`, `Xi = Matrix{ComplexF32}(I, 4, 2)`,
