@@ -41,13 +41,28 @@ their own, except for what they removed and narrowed, which is listed in full be
   `self_consistent = true` and `n_iter = 4` applying to both variants: the `:ksl` potential step
   re-evaluates the 2D Poisson potential at the state after the forward half sweep (at the core
   propagated by `τ/2` for `adapt_spf = false`) and iterates `n_iter` times, which gives observed
-  orders 2.0 (Strang) and 4.0 (Yoshida) at reduced rank on the test fixture, at about 2.6 times
-  the cost per step of the frozen potential; `self_consistent = false` or `n_iter = 1` freezes the
-  potential of the state at the start of the potential step, which can reduce the order in time to
-  one at reduced rank. The type extends `coadjoint_step!` with exact 1D FFT kinetic steps on
-  `(Phi, Xi)`, and with exact restoration of `(Phi, Xi, C)` on any exception, which is rethrown
-  unchanged. The step computes each kinetic and core phase `θ = -(τ * value) / hbar` in plain `T`
-  arithmetic, with the Yoshida weight already multiplied into `τ`, without rescaling, so a step,
+  orders 2.00 (Strang) and 4.00 (Yoshida) at reduced rank on the test fixture for `n_iter = 2`,
+  `3` and `4`, at about 2.6 times the cost per step of the frozen potential; `self_consistent =
+  false` or `n_iter = 1` freezes the potential of the state at the start of the potential step,
+  which reduces the order in time at reduced rank to between 1.0 and 1.5. `:df` inverts the
+  reduced density matrices `G^(1)`, `G^(2)` with a Tikhonov regularisation of scale `reg_eps`
+  (default `1e-4`) relative to their largest eigenvalue, which changes `1/g` by a relative
+  `(δ/g)² / (1 + (δ/g)²)` with `δ = reg_eps · λmax`. On a core of exactly deficient multilinear
+  rank (rank `(2, 2)` at SPF ranks `(3, 3)`), `G` is singular: at `reg_eps = 1e-10` the midpoint
+  iteration does not converge and the observed order is 1.14, at the default it converges to
+  round-off and the order is 2.00. On the two-stream test state at SPF ranks `(6, 6)`, whose
+  smallest relative eigenvalue is `2.4e-4`, the orbitals after 30 steps of `0.1` differ by a
+  relative `3.3e-4` from those of `reg_eps = 1e-6`, against a time-step error of `1.7e-3`. `:ksl`
+  ends every `coadjoint_step!`, after the whole Strang or Yoshida step and not after each substep,
+  with the polar re-orthonormalisation of the matricised core `C_(3)`, so it keeps `C_(3)ᴴ C_(3) =
+  I_R` and, with orthonormal `Phi` and `Xi`, mass and the spectral Casimirs (`orth_C` is `2.2e-16`
+  after 32 steps on the reduced-rank fixture). A projection after each substep would break the
+  symmetry that the Yoshida composition needs, and leaves a third-order error term. The observed
+  orders with the projection after the step are 2.02 and 2.01 (Strang) and 3.87 at 1 versus 2 steps
+  (Yoshida) at full rank, and 2.00 (Strang) and 4.00 (Yoshida) at reduced rank. The type extends
+  `coadjoint_step!` with exact 1D FFT kinetic steps on `(Phi, Xi)`, and with exact restoration of
+  `(Phi, Xi, C)` on any exception, which is rethrown unchanged. The step computes each kinetic and
+  core phase `θ = -(τ * value) / hbar` in plain `T` arithmetic, with the Yoshida weight already multiplied into `τ`, without rescaling, so a step,
   state or basis near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the
   step throws an `ErrorException` and restores `(Phi, Xi, C)` exactly (K197). Unscaled plain-`T`
   density contractions, FFTs, SVDs, eigendecompositions and `exp` have the same limit (K193).

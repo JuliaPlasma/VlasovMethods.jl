@@ -442,7 +442,7 @@ function _validate_tucker_splitting(::Type{T}, variant::Symbol, order::Integer,
 end
 
 @doc raw"""
-    CoadjointTuckerSplitting(; variant = :df, order = 2, self_consistent = true, n_iter = 4, reg_eps = 1e-10, svd_rtol = 1e-13, adapt_spf = true)
+    CoadjointTuckerSplitting(; variant = :df, order = 2, self_consistent = true, n_iter = 4, reg_eps = 1e-4, svd_rtol = 1e-13, adapt_spf = true)
 
 Split-step time integrator for a 2D2V coordinate-tensor Tucker / MCTDH state
 [`CoadjointTuckerDistribution2D`](@ref), composing exact 1D FFT kinetic steps on `(Phi, Xi)`
@@ -458,7 +458,10 @@ Supported variants:
   - `:ksl`: symmetric Lubich Tucker projector-splitting integrator (a forward half sweep and its
     adjoint) with a self-consistent midpoint potential, the potential of the state after the
     forward half sweep. It never inverts the reduced density matrices ``G^{(1)}`` or ``G^{(2)}``
-    and evolves rank-deficient / singular-``G`` states smoothly.
+    and evolves rank-deficient / singular-``G`` states smoothly. After each step of
+    [`coadjoint_step!`](@ref), Strang or Yoshida, it replaces the matricised core ``C_{(3)}`` by
+    its polar factor, so it keeps ``C_{(3)}^\dagger C_{(3)} = I_R`` and, with orthonormal
+    `(Phi, Xi)`, mass and the spectral Casimirs.
 
 Keywords:
 
@@ -472,9 +475,25 @@ Keywords:
     (`1 ≤ n_iter ≤ typemax(Int32)`). The first iteration uses the potential at the start of the
     potential step. `:df` re-evaluates its SPF and core generators at the midpoint state on each
     iteration; `:ksl` re-evaluates only the potential, so `:ksl` with `n_iter = 1` freezes the
-    potential as `self_consistent = false` does;
-  - `reg_eps::Real = 1e-10`: Tikhonov regularisation scale for ``G^{(1)}``, ``G^{(2)}`` in `:df`
-    (finite and `≥ 0`, converted to the distribution's precision `T` at step time);
+    potential as `self_consistent = false` does. On the reduced-rank test state of `:ksl` (SPF
+    ranks `(2, 2)` on a `4 × 4` grid, `q = -2`, up to `t = 0.4`), `n_iter = 2`, `3` and `4` give
+    the observed orders `2.00` (Strang) and `4.00` (Yoshida), and `n_iter = 1` gives `1.2` to
+    `1.5` and `1.0`. On the two-stream test state at SPF ranks `(6, 6)`, the orbitals after
+    `:ksl` steps with `n_iter = 4` differ from those with `n_iter = 40` by a relative `6e-10`
+    (steps of `0.1`) and `3e-12` (steps of `0.025`);
+  - `reg_eps::Real = 1e-4`: Tikhonov regularisation scale for ``G^{(1)}``, ``G^{(2)}`` in `:df`
+    (finite and `≥ 0`, converted to the distribution's precision `T` at step time). The SPF
+    generators use ``g / (g^2 + \delta^2)`` in place of ``1/g`` for each eigenvalue ``g`` of
+    ``G^{(k)}``, with ``\delta = \epsilon \lambda_{\max}(G^{(k)})`` and ``\epsilon`` = `reg_eps`,
+    a relative change of ``(\delta/g)^2 / (1 + (\delta/g)^2)``: below `1e-4` for
+    ``g \ge 10^{-2} \lambda_{\max}``, and `0.15` for ``g = 2.4 \cdot 10^{-4} \lambda_{\max}``.
+    On the two-stream test state at SPF ranks `(6, 6)`, whose smallest relative eigenvalue is
+    `2.4e-4`, the orbitals after 30 steps of `0.1` differ by a relative `3.3e-4` from
+    `reg_eps = 1e-6`, against `1.7e-3` between the steps `0.1` and `0.025`. On a core of exactly deficient multilinear rank, where ``G^{(k)}`` is
+    singular, a smaller `reg_eps` puts the peak ``1/(2\delta)`` of the regularised inverse near
+    the eigenvalue that the midpoint core lifts from zero: at `reg_eps = 1e-10` the midpoint
+    iteration does not converge and the order falls to about one, at the default it converges
+    to round-off and the step is second order;
   - `svd_rtol::Real = 1e-13`: relative singular-value truncation threshold for the 2D potential
     SVD in both `:df` and `:ksl` (finite and `≥ 0`, converted to `T` at step time);
   - `adapt_spf::Bool = true`: evolve `(Phi, Xi)` during the potential step (`false` holds the
@@ -502,7 +521,7 @@ end
 
 function CoadjointTuckerSplitting(; variant::Symbol = :df, order::Integer = 2,
         self_consistent::Bool = true, n_iter::Integer = 4,
-        reg_eps::Real = 1e-10, svd_rtol::Real = 1e-13, adapt_spf::Bool = true)
+        reg_eps::Real = 1e-4, svd_rtol::Real = 1e-13, adapt_spf::Bool = true)
     !(reg_eps isa Bool) || throw(ArgumentError(
         "CoadjointTuckerSplitting: reg_eps must be a real number, got Bool $reg_eps"))
     !(svd_rtol isa Bool) || throw(ArgumentError(
@@ -1041,6 +1060,15 @@ function _tucker_step_V_ksl!(d::CoadjointTuckerDistribution2D{T},
     return nothing
 end
 
+# Replace the matricised core C_(3) by its polar factor U Vᴴ, the nearest matrix with
+# orthonormal columns
+function _tucker_polar_core!(C::Array{Complex{T}, 3}) where {T <: Union{Float32, Float64}}
+    mx, my, R = size(C)
+    F = svd(reshape(C, mx * my, R))
+    copyto!(C, F.U * F.Vt)
+    return nothing
+end
+
 function _tucker_strang_substep!(d::CoadjointTuckerDistribution2D{T},
         method::CoadjointTuckerSplitting, τ_sub::T,
         reg_eps::T, svd_rtol::T) where {T <: Union{Float32, Float64}}
@@ -1063,7 +1091,8 @@ end
 Advance the 2D2V coordinate-tensor Tucker / MCTDH state `d` in place by one step of length `τ`
 using `method` (`:df` Dirac–Frenkel Lie-group midpoint or `:ksl` Lubich projector-splitting, at
 `order = 2` Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple
-jump) and return `d`.
+jump) and return `d`. With `:ksl`, the step ends with the polar re-orthonormalisation of the
+matricised core `C`.
 
 Before any write to `d`, validates the shapes and finiteness of `d.Phi`, `d.Xi`, `d.C`, and
 `d.Λ`, non-negativity of `d.Λ`, that `τ` is not a `Bool` and converts to a finite `T`, and that
@@ -1117,6 +1146,9 @@ function coadjoint_step!(d::CoadjointTuckerDistribution2D{T},
             _tucker_strang_substep!(d, method, w0 * τ_T, reg_eps_T, svd_rtol_T)
             _tucker_strang_substep!(d, method, w1 * τ_T, reg_eps_T, svd_rtol_T)
         end
+        # A projection after each substep would break the symmetry of the Strang substep, which
+        # the Yoshida composition needs; after the step it moves d.C by the drift of one step
+        method.variant === :ksl && _tucker_polar_core!(d.C)
         (all(isfinite, d.Phi) && all(isfinite, d.Xi) && all(isfinite, d.C)) ||
             throw(ErrorException(
                 "coadjoint_step!: Tucker step produced non-finite factors in $T"))

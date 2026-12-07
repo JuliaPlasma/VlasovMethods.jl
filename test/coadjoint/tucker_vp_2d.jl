@@ -428,7 +428,7 @@ end
     @test m_def.order === 2
     @test m_def.self_consistent === true
     @test m_def.n_iter === 4
-    @test m_def.reg_eps === 1e-10
+    @test m_def.reg_eps === 1e-4
     @test m_def.svd_rtol === 1e-13
     @test m_def.adapt_spf === true
 
@@ -600,20 +600,30 @@ end
     m_stat = CoadjointTuckerSplitting(; variant = :df, order = 2, self_consistent = true,
         n_iter = 4, reg_eps = T(1e-10), adapt_spf = false)
 
+    tk_ksl = _copy_tucker(tk0)
+    m_ksl = CoadjointTuckerSplitting(; variant = :ksl, order = 2)
+
     inv0 = coadjoint_invariants(tk_df)
     dt = T(0.1)
     nsteps = 30
     ep_ex = Vector{T}(undef, nsteps + 1)
     ep_df = Vector{T}(undef, nsteps + 1)
     ep_stat = Vector{T}(undef, nsteps + 1)
-    max_dM = zero(T)
-    max_dC2 = zero(T)
-    max_dC3 = zero(T)
-    max_orth = zero(T)
-    max_orth_Phi = zero(T)
-    max_orth_Xi = zero(T)
-    max_orth_C = zero(T)
-    max_gauss = zero(T)
+    # Largest relative drift of mass and Casimirs, and largest orthonormality and Gauss errors
+    drift_keys = (:mass, :purity_casimir, :cubic_casimir, :max_orthonormality_error,
+        :orth_Phi, :orth_Xi, :orth_C, :gauss_error)
+    drift = Dict(v => zeros(T, length(drift_keys)) for v in (:df, :ksl))
+    function track_drift!(acc, inv)
+        for (k, key) in enumerate(drift_keys)
+            val = getfield(inv, key)
+            @test val isa T
+            if key in (:mass, :purity_casimir, :cubic_casimir)
+                val = abs(val - getfield(inv0, key)) / getfield(inv0, key)
+            end
+            acc[k] = max(acc[k], val)
+        end
+        return acc
+    end
 
     for s in 0:nsteps
         iex = coadjoint_invariants(d_ex)
@@ -622,34 +632,25 @@ end
         ep_ex[s + 1] = iex.energy_potential
         ep_df[s + 1] = idf.energy_potential
         ep_stat[s + 1] = ist.energy_potential
-        max_dM = max(max_dM, abs(idf.mass - inv0.mass) / inv0.mass)
-        max_dC2 = max(max_dC2, abs(idf.purity_casimir - inv0.purity_casimir) /
-                               inv0.purity_casimir)
-        max_dC3 = max(max_dC3, abs(idf.cubic_casimir - inv0.cubic_casimir) /
-                               inv0.cubic_casimir)
-        max_orth = max(max_orth, idf.max_orthonormality_error)
-        max_orth_Phi = max(max_orth_Phi, idf.orth_Phi)
-        max_orth_Xi = max(max_orth_Xi, idf.orth_Xi)
-        max_orth_C = max(max_orth_C, idf.orth_C)
-        max_gauss = max(max_gauss, idf.gauss_error)
+        track_drift!(drift[:df], idf)
+        track_drift!(drift[:ksl], coadjoint_invariants(tk_ksl))
         if s < nsteps
             coadjoint_step!(d_ex, m_ex, ws_ex, dt)
             coadjoint_step!(tk_df, m_df, dt)
             coadjoint_step!(tk_stat, m_stat, dt)
+            coadjoint_step!(tk_ksl, m_ksl, dt)
         end
     end
 
-    # :df exact Casimir, orthonormality, and Gauss preservation
+    # Exact Casimir, orthonormality, and Gauss preservation: :df by its unitary core and Stiefel
+    # geodesics, :ksl by the polar re-orthonormalisation of the core after each step
     tol_cas = T === Float64 ? 1e-12 : 5e-4
     tol_gauss = T === Float64 ? 1e-13 : 1e-5
-    @test max_dM < tol_cas
-    @test max_dC2 < tol_cas
-    @test max_dC3 < tol_cas
-    @test max_orth < tol_cas
-    @test max_orth_Phi < tol_cas
-    @test max_orth_Xi < tol_cas
-    @test max_orth_C < tol_cas
-    @test max_gauss < tol_gauss
+    @test norm(reconstruct_orbitals(tk_ksl) - reconstruct_orbitals(tk0)) > T(1e-2)
+    for variant in (:df, :ksl), (k, key) in enumerate(drift_keys)
+
+        @test drift[variant][k] < (key === :gauss_error ? tol_gauss : tol_cas)
+    end
 
     # Adaptive SPF strictly beats static SPF (adapt_spf = false) on genuinely 2D coupled field
     err_df = norm(ep_df - ep_ex) / norm(ep_ex)
@@ -752,6 +753,74 @@ end
     @test all(isfinite, tk_na.C)
 end
 
+@testset "CoadjointTuckerSplitting :df with the default reg_eps on a core of deficient multilinear rank, $T" for T in (
+    Float64, Float32)
+    # A core of multilinear rank (2, 2) at SPF ranks (3, 3), so G^(1) and G^(2) are singular. The
+    # factors are built in Float64; the Float32 state is their rounding
+    Phi_d = Matrix{ComplexF64}(qr(ComplexF64.(reshape(
+        sin.(1:18) .+ 0.7im .* cos.(1:18), 6, 3))).Q)
+    Xi_d = Matrix{ComplexF64}(qr(ComplexF64.(reshape(
+        cos.(1:18) .- 0.9im .* sin.(1:18), 6, 3))).Q)
+    C_d = zeros(ComplexF64, 3, 3, 2)
+    C_d[1:2, 1:2, :] .= reshape(
+        Matrix{ComplexF64}(qr(reshape(exp.(im .* (1:8)), 4, 2)).Q), 2, 2, 2)
+    function tk_deficient(::Type{S}) where {S}
+        b_d = CoadjointFourierBasis2D(
+            (zero(S), S(4π)), (zero(S), S(3π)), 6, 6; hbar = one(S))
+        return CoadjointTuckerDistribution2D(b_d, Phi_d, Xi_d, C_d, [0.6, 0.4]; q = -S(2))
+    end
+    function df_evolve(::Type{S}, nst::Int; kw...) where {S}
+        tk = tk_deficient(S)
+        m = CoadjointTuckerSplitting(; variant = :df, kw...)
+        for _ in 1:nst
+            coadjoint_step!(tk, m, one(S) / nst)
+        end
+        return tk
+    end
+
+    tk0 = tk_deficient(T)
+    G1 = sum(tk0.Λ[a] .* (tk0.C[:, :, a] * adjoint(tk0.C[:, :, a])) for a in 1:2)
+    G2 = sum(tk0.Λ[a] .* (transpose(tk0.C[:, :, a]) * conj(tk0.C[:, :, a])) for a in 1:2)
+    @test minimum(eigvals(Hermitian(G1))) < eps(T)
+    @test minimum(eigvals(Hermitian(G2))) < eps(T)
+
+    # Up to t = 1 in 10 steps. At the default reg_eps the midpoint iteration converges, so Float32
+    # follows the Float64 run from the same rounded state up to the round-off of each step, whose
+    # largest source is the eigendecomposition of the (mx * my)-dimensional core Hamiltonian, and
+    # in Float32 n_iter = 4 agrees with n_iter = 40 to the same bound. Measured in Float32: 1.3
+    # eps(T) per step at reg_eps = 1e-4; 1500 per step at reg_eps = 1e-10, where the iteration
+    # does not converge.
+    nst = 10
+    tk_T = df_evolve(T, nst)
+    U_T = reconstruct_orbitals(tk_T)
+    @test eltype(U_T) === Complex{T}
+    @test norm(U_T - reconstruct_orbitals(tk0)) > T(1e-3)
+    inv_T = coadjoint_invariants(tk_T)
+    @test inv_T.orth_C isa T
+    tol_orth = T === Float64 ? 1e-12 : 5e-4
+    @test inv_T.orth_Phi < tol_orth
+    @test inv_T.orth_Xi < tol_orth
+    @test inv_T.orth_C < tol_orth
+    tol_round = (3 * 3) * nst * eps(T)
+    U_64 = reconstruct_orbitals(df_evolve(Float64, nst))
+    @test norm(U_T - U_64) / norm(U_64) < tol_round
+    U_T40 = reconstruct_orbitals(df_evolve(T, nst; n_iter = 40))
+    T === Float32 && @test norm(U_T - U_T40) / norm(U_T40) < tol_round
+
+    # Order in Float64 against 640 steps of the same method: 2.00 at the default reg_eps, 1.14 at
+    # reg_eps = 1e-10. The reference error, (20 / 640)^2 of the error at 20 steps, moves the
+    # observed order by less than 0.01, so the band is ±0.1. An iteration error below 1e-3 of
+    # the time error at 10 steps moves it by less than 0.003; measured: 8e-9 of it at the
+    # default, 0.9 of it at reg_eps = 1e-10
+    if T === Float64
+        U_ref = reconstruct_orbitals(df_evolve(T, 640))
+        e10 = norm(U_T - U_ref)
+        e20 = norm(reconstruct_orbitals(df_evolve(T, 20)) - U_ref)
+        @test 1.9 <= log2(e10 / e20) <= 2.1
+        @test norm(U_T - U_T40) < 1e-3 * e10
+    end
+end
+
 @testset "CoadjointTuckerSplitting :ksl rank-deficient singular-G state, rectangular rank, and zero-weight slice, $T" for T in (
     Float64, Float32)
     Lx, Ly = T(4π), T(3π)
@@ -812,6 +881,8 @@ end
     tol_orth = T === Float64 ? 1e-12 : 1e-4
     @test inv_end.orth_Phi < tol_orth
     @test inv_end.orth_Xi < tol_orth
+    @test inv_end.orth_C < tol_orth
+    @test inv_end.max_orthonormality_error < tol_orth
     @test inv_end.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test norm(ep_ksl - ep_ex) / norm(ep_ex) < T(0.1)
 
@@ -840,7 +911,11 @@ end
     @test isapprox(coadjoint_invariants(tk_ksl_v0).energy_kinetic,
         coadjoint_invariants(tk_ksl_stat).energy_kinetic; rtol = T === Float64 ? 1e-2 :
                                                                  1e-1)
-    @test tk_ksl_v0.C == C_pad
+    # The core moves only by its polar re-orthonormalisation: for A = U Σ Vᴴ,
+    # ‖A - U Vᴴ‖ = ‖Σ - I‖ ≤ ‖Σ² - I‖ = ‖AᴴA - I‖, plus the round-off of the SVD
+    C_pad_mat = reshape(C_pad, mx * my, R)
+    @test norm(tk_ksl_v0.C - C_pad) <=
+          norm(adjoint(C_pad_mat) * C_pad_mat - I) + (mx * my) * eps(T) * norm(C_pad)
 
     # Rectangular edge case: my * R < mx (mx = 6, my = 2, R = 1) and mx * R < my (mx = 2, my = 6, R = 1),
     # plus full-rank rectangular grids (Nx = 8, Ny = 4, R = 1) and (Nx = 4, Ny = 8, R = 1) where
