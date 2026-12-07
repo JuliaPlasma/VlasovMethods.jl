@@ -140,7 +140,7 @@ with integer inputs promoted to `Float64`. Throws `ArgumentError` for unsupporte
 node-collapsing, or materially nonuniform domains in `T`, non-finite, non-positive, subnormal,
 or `Bool` `hbar`, or extreme scales that overflow the spectral operators in `T`.
 """
-struct CoadjointFourierBasis2D{T <: Union{Float32, Float64}}
+struct CoadjointFourierBasis2D{T <: Union{Float32, Float64}} <: AbstractCoadjointBasis2D{T}
     x_domain::Tuple{T, T}
     y_domain::Tuple{T, T}
     Lx::T
@@ -276,6 +276,9 @@ where `U` has shape `(Nx, Ny, R)` (`U_mat = reshape(U, Nx * Ny, R)` satisfies
 ``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) and `q` is the nonzero particle charge
 (default `-one(T)`).
 
+The type does not subtype `DistributionFunction`, because it provides no pointwise evaluation of
+the distribution function.
+
 Fields:
 
   - `basis::CoadjointFourierBasis2D{T}` (`const`): 2D periodic Fourier spectral basis;
@@ -317,13 +320,14 @@ cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type 
   - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})``,
     `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
-  - scaled `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
-    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)` avoiding premature `Λ^2` / `Λ^3` overflow;
+  - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
+    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
   - `gauss_error = max|-Δ ϕ - q (n - n_bar)|` and elementwise
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
-Unscaled operator intermediates (plain-`T` FFTs, SVDs, and orbital squares `abs2(U)`) follow the
-plain-`T` boundary and can overflow or underflow near `floatmax(T)` or `floatmin(T)`.
+The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
+intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so
+values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K192, K196).
 """
 mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
@@ -556,38 +560,29 @@ function _check_distribution_2d_shape(
     return nothing
 end
 
-# Scaled 2D purity Casimir Tr((G_ov Λ)^2) / (8π^2 ħ^2) and cubic Casimir
-# Tr((G_ov Λ)^3) / (48π^4 ħ^4), normalised by max(Λ) and rescaled via frexp/ldexp
-# so extreme Λ or hbar values never suffer premature Λ^2 / Λ^3 overflow or underflow.
+# 2D purity Casimir Tr((G_ov Λ)^2) / (8π^2 ħ^2) and cubic Casimir
+# Re(Tr((G_ov Λ)^3)) / (48π^4 ħ^4) for Hermitian G_ov.
 function _casimirs_2d(
         G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T <:
                                                                 Union{Float32, Float64}}
     R = length(Λ)
-    M = maximum(Λ; init = zero(T))
-    iszero(M) && return zero(T), zero(T)
-    isfinite(M) || return T(NaN), T(NaN)
 
-    Λ_hat = Vector{T}(undef, R)
-    @inbounds for a in 1:R
-        Λ_hat[a] = Λ[a] / M
-    end
-
-    # t2 = Tr((G_ov * Diagonal(Λ_hat))^2)
+    # t2 = Tr((G_ov * Diagonal(Λ))^2)
     t2 = zero(T)
     @inbounds for b in 1:R
-        lb = Λ_hat[b]
+        lb = Λ[b]
         iszero(lb) && continue
         for a in 1:R
-            la = Λ_hat[a]
+            la = Λ[a]
             iszero(la) && continue
             t2 += (la * lb) * abs2(G_ov[a, b])
         end
     end
 
-    # t3 = Re(Tr((G_ov * Diagonal(Λ_hat))^3))
+    # t3 = Re(Tr((G_ov * Diagonal(Λ))^3))
     A = Matrix{Complex{T}}(undef, R, R)
     @inbounds for b in 1:R
-        lb = Λ_hat[b]
+        lb = Λ[b]
         for a in 1:R
             A[a, b] = G_ov[a, b] * lb
         end
@@ -600,30 +595,9 @@ function _casimirs_2d(
         end
     end
 
-    m_M, e_M = frexp(M)
-    m_h, e_h = frexp(hbar)
-
-    purity = if iszero(t2)
-        zero(T)
-    elseif !isfinite(t2)
-        t2
-    else
-        m_t2, e_t2 = frexp(t2)
-        mant2 = (m_t2 * (m_M * m_M)) / ((T(8) * T(π)^2) * (m_h * m_h))
-        ldexp(mant2, e_t2 + 2 * e_M - 2 * e_h)
-    end
-
-    cubic = if iszero(t3)
-        zero(T)
-    elseif !isfinite(t3)
-        t3
-    else
-        m_t3, e_t3 = frexp(t3)
-        m_h2 = m_h * m_h
-        mant3 = (m_t3 * ((m_M * m_M) * m_M)) / ((T(48) * (T(π)^2 * T(π)^2)) * (m_h2 * m_h2))
-        ldexp(mant3, e_t3 + 3 * e_M - 4 * e_h)
-    end
-
+    h2 = hbar * hbar
+    purity = t2 / ((T(8) * T(π)^2) * h2)
+    cubic = t3 / ((T(48) * (T(π)^2 * T(π)^2)) * (h2 * h2))
     return purity, cubic
 end
 
@@ -637,13 +611,13 @@ fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `mo
 Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
 using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
 `energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, and
-`max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`. Both
-`purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`
-are rescaled via `frexp`/`ldexp` to avoid premature `Λ^2` / `Λ^3` overflow or underflow.
+`max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
+`purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`.
 
-Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Unscaled
-density sums and 2D FFTs evaluate in plain `T` arithmetic and can overflow or underflow near
-`floatmax(T)` or `floatmin(T)`.
+Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 2D
+FFTs, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose values approach `floatmin(T)` or
+`floatmax(T)` can underflow or overflow (K192, K196).
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution2D{T}) where {T <: Union{Float32, Float64}}
@@ -810,31 +784,6 @@ function _check_coadjoint_workspace_2d(d::CoadjointOrbitDistribution2D{TD},
     return nothing
 end
 
-# Exact overflow/underflow-safe phase -(w * τ * energy) / hbar via IEEE 754 exponent arithmetic.
-@noinline function _exact_phase_2d(
-        w::T, τ::T, energy::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(w) && isfinite(τ) && isfinite(energy) && isfinite(hbar)) || return T(NaN)
-    (iszero(w) || iszero(τ) || iszero(energy)) && return zero(T)
-    m_w, e_w = frexp(w)
-    m_t, e_t = frexp(τ)
-    m_e, e_e = frexp(energy)
-    m_h, e_h = frexp(hbar)
-    return ldexp(-(((m_w * m_t) * m_e) / m_h), e_w + e_t + e_e - e_h)
-end
-
-@noinline function _exact_potential_phase_2d(
-        w::T, τ::T, q::T, ϕ::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(w) && isfinite(τ) && isfinite(q) && isfinite(ϕ) && isfinite(hbar)) ||
-        return T(NaN)
-    (iszero(w) || iszero(τ) || iszero(q) || iszero(ϕ)) && return zero(T)
-    m_w, e_w = frexp(w)
-    m_t, e_t = frexp(τ)
-    m_q, e_q = frexp(q)
-    m_p, e_p = frexp(ϕ)
-    m_h, e_h = frexp(hbar)
-    return ldexp(-((((m_w * m_t) * m_q) * m_p) / m_h), e_w + e_t + e_q + e_p - e_h)
-end
-
 function _fourier_2d_density_potential!(data::_Fourier2DWorkspaceData{T},
         basis::CoadjointFourierBasis2D{T}, U::Array{Complex{T}, 3},
         Λ::Vector{T}) where {T <: Union{Float32, Float64}}
@@ -874,41 +823,22 @@ end
 
 function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        w::T, τ::T) where {T <: Union{Float32, Float64}}
+        τ_kin::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, R = size(U)
     hbar = basis.hbar
     Tx = basis.Tx
     Ty = basis.Ty
-    τ_w = w * τ
-    s = τ_w / hbar
-    fast_scale = isfinite(τ_w) && isfinite(s) &&
-                 (iszero(τ) || (abs(τ_w) >= floatmin(T) && abs(s) >= floatmin(T)))
 
     mul!(U, data.plan_fft_U, U)
-    @inbounds for j in 1:Ny
-        tyj = Ty[j]
-        θy = if iszero(tyj)
-            zero(T)
-        else
-            t = fast_scale ? -(s * tyj) : _exact_phase_2d(w, τ, tyj, hbar)
-            isfinite(t) ? t : _exact_phase_2d(w, τ, tyj, hbar)
-        end
-        isfinite(θy) || _throw_phase_overflow("2D Fourier kinetic", T)
-        for i in 1:Nx
-            txi = Tx[i]
-            iszero(txi) && iszero(tyj) && continue
-            θx = if iszero(txi)
-                zero(T)
-            else
-                t = fast_scale ? -(s * txi) : _exact_phase_2d(w, τ, txi, hbar)
-                isfinite(t) ? t : _exact_phase_2d(w, τ, txi, hbar)
-            end
-            θ = θx + θy
-            isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
-            p = cis(θ)
-            for a in 1:R
-                U[i, j, a] *= p
-            end
+    @inbounds for j in 1:Ny, i in 1:Nx
+
+        t = Tx[i] + Ty[j]
+        iszero(t) && continue
+        θ = -(τ_kin * t) / hbar
+        isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
+        p = cis(θ)
+        for a in 1:R
+            U[i, j, a] *= p
         end
     end
     mul!(U, data.plan_ifft_U, U)
@@ -917,30 +847,17 @@ end
 
 function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        w::T, τ::T) where {T <: Union{Float32, Float64}}
+        τ_kick::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, R = size(U)
     hbar = basis.hbar
     q = data.q
     ϕ = _fourier_2d_density_potential!(data, basis, U, Λ)
-    τ_w = w * τ
-    prod_tq = τ_w * q
-    s = prod_tq / hbar
-    fast_scale = isfinite(τ_w) && isfinite(prod_tq) && isfinite(s) &&
-                 (iszero(τ) ||
-                  (abs(τ_w) >= floatmin(T) && abs(prod_tq) >= floatmin(T) &&
-                   abs(s) >= floatmin(T)))
 
     @inbounds for j in 1:Ny, i in 1:Nx
 
         ϕij = ϕ[i, j]
-        if !isfinite(ϕij)
-            _throw_phase_overflow("2D Fourier potential kick", T)
-        end
         iszero(ϕij) && continue
-        θ = fast_scale ? -(s * ϕij) : _exact_potential_phase_2d(w, τ, q, ϕij, hbar)
-        if !isfinite(θ)
-            θ = _exact_potential_phase_2d(w, τ, q, ϕij, hbar)
-        end
+        θ = -(τ_kick * (q * ϕij)) / hbar
         isfinite(θ) || _throw_phase_overflow("2D Fourier potential kick", T)
         p = cis(θ)
         for a in 1:R
@@ -950,14 +867,14 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
     return nothing
 end
 
-# Symmetric Strang substep T(w * τ / 2) ∘ V(w * τ) ∘ T(w * τ / 2).
+# Symmetric Strang substep T(τ_sub / 2) ∘ V(τ_sub) ∘ T(τ_sub / 2).
 function _fourier_2d_strang_substep!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        w::T, τ::T) where {T <: Union{Float32, Float64}}
-    w_half = T(0.5) * w
-    _fourier_2d_kinetic_step!(U, basis, data, w_half, τ)
-    _fourier_2d_potential_kick!(U, Λ, basis, data, w, τ)
-    _fourier_2d_kinetic_step!(U, basis, data, w_half, τ)
+        τ_sub::T) where {T <: Union{Float32, Float64}}
+    half_τ = T(0.5) * τ_sub
+    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
+    _fourier_2d_potential_kick!(U, Λ, basis, data, τ_sub)
+    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
     return nothing
 end
 
@@ -972,12 +889,12 @@ function _coadjoint_step_2d_impl!(d::CoadjointOrbitDistribution2D{T},
     copyto!(data.U_backup, U)
     try
         if method.order == 2
-            _fourier_2d_strang_substep!(U, Λ, basis, data, one(T), τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
         else
             w1, w0 = _yoshida_weights(T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1, τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w0, τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1, τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
         end
     catch
         copyto!(U, data.U_backup)

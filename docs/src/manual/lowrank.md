@@ -548,7 +548,7 @@ density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` wi
 
 [`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
 momentum_x, momentum_y, purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)`
-with scaled purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
+with purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
 and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
 (`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
@@ -578,7 +578,7 @@ in `Float32` or `Float64`, built directly from `(basis, Phi, Xi, C, Λ)` or by w
 projection with polar core re-orthonormalisation from a [`CoadjointOrbitDistribution2D`](@ref).
 [`reconstruct_orbitals`](@ref) forms the dense `Nx × Ny × R` tensor when needed, while
 [`coadjoint_invariants`](@ref) evaluates the 2D density, periodic Poisson potential, kinetic
-energy, momenta, scaled `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
+energy, momenta, `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
 orthonormality errors directly from `(Phi, Xi, C, Λ)` without reconstructing `U`.
 
 [`CoadjointTuckerSplitting`](@ref) advances a `CoadjointTuckerDistribution2D` in place via

@@ -90,6 +90,9 @@ where `Phi` (`Nx × mx`) and `Xi` (`Ny × my`) hold orthonormal 1D single-partic
 the core tensor with orthonormal matricised columns (``C_{(3)}^\dagger C_{(3)} = I_R``), `Λ`
 holds non-negative orbital weights, and `q` is the nonzero particle charge (default `-one(T)`).
 
+The type does not subtype `DistributionFunction`, because it provides no pointwise evaluation of
+the distribution function.
+
 Fields:
 
   - `basis::CoadjointFourierBasis2D{T}` (`const`): 2D periodic Fourier spectral basis;
@@ -114,8 +117,9 @@ Project an exact 2D2V [`CoadjointOrbitDistribution2D`](@ref) onto a Tucker state
 the core tensor `C = reshape(Fc.U * Fc.Vt, mx, my, R)`. Throws `ArgumentError` unless
 `1 ≤ mx ≤ Nx`, `1 ≤ my ≤ Ny`, and `R ≤ mx * my`.
 
-Unscaled operator intermediates (plain-`T` SVDs, matrix products, and FFTs) follow the plain-`T`
-boundary and can overflow or underflow near `floatmax(T)` or `floatmin(T)`.
+The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
+(SVDs, matrix products, FFTs), so values near `floatmin(T)` or `floatmax(T)` can underflow or
+overflow (K193).
 """
 mutable struct CoadjointTuckerDistribution2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
@@ -327,14 +331,16 @@ Returns a `NamedTuple` with fields `mass`, `energy_kinetic`, `energy_potential`,
     `energy == energy_kinetic + energy_potential`;
   - kinetic energy and momenta computed from 1D FFTs of `Phi` and `Xi` contracted with the
     reduced density matrices;
-  - scaled `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
-    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)` avoiding premature `Λ^2` / `Λ^3` overflow;
+  - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
+    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
   - factor orthonormality errors `orth_Phi`, `orth_Xi`, `orth_C` and full orbital overlap error
     `max_orthonormality_error = max_{a,b} |(G_ov - I_R)[a, b]|`.
 
 Throws `DimensionMismatch` or `ArgumentError` if `d.Phi`, `d.Xi`, `d.C`, or `d.Λ` has been
-rebound to incompatible dimensions. Unscaled density contractions, matrix products, and FFTs
-evaluate in plain `T` arithmetic and can overflow or underflow near `floatmax(T)` or `floatmin(T)`.
+rebound to incompatible dimensions. Every quantity evaluates in plain `T` arithmetic without
+rescaling intermediates (density contractions, matrix products, FFTs, `Λ^2`, `Λ^3`, `ħ^2`,
+`ħ^4`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
+overflow (K193, K197).
 """
 function coadjoint_invariants(
         d::CoadjointTuckerDistribution2D{T}) where {T <: Union{Float32, Float64}}
@@ -500,16 +506,6 @@ function CoadjointTuckerSplitting(; variant::Symbol = :df, order::Integer = 2,
         variant, order, self_consistent, n_iter, reg_eps, svd_rtol, adapt_spf)
 end
 
-@inline function _tucker_scaled_phase(τ::T, val::T, hbar::T, s::T,
-        fast_scale::Bool, label::AbstractString) where {T <: Union{Float32, Float64}}
-    θ = fast_scale ? -(s * val) : _exact_phase_2d(one(T), τ, val, hbar)
-    if !isfinite(θ)
-        θ = _exact_phase_2d(one(T), τ, val, hbar)
-    end
-    isfinite(θ) || _throw_phase_overflow(label, T)
-    return θ
-end
-
 function _tucker_project_potential_1d(Y::Matrix{Complex{T}},
         F::Matrix{T}) where {T <: Union{Float32, Float64}}
     rV = size(F, 2)
@@ -524,13 +520,12 @@ end
 function _tucker_kinetic_axis!(Y::Matrix{Complex{T}}, T_eig::Vector{T}, hbar::T,
         τ_kin::T) where {T <: Union{Float32, Float64}}
     N, m = size(Y)
-    s = τ_kin / hbar
-    fast_scale = isfinite(s) && (iszero(τ_kin) || abs(s) >= floatmin(T))
     Yk = fft(Y, 1)
     @inbounds for i in 1:N
         ti = T_eig[i]
         iszero(ti) && continue
-        θ = _tucker_scaled_phase(τ_kin, ti, hbar, s, fast_scale, "2D Tucker kinetic")
+        θ = -(τ_kin * ti) / hbar
+        isfinite(θ) || _throw_phase_overflow("2D Tucker kinetic", T)
         p = cis(θ)
         for k in 1:m
             Yk[i, k] *= p
@@ -579,15 +574,14 @@ function _tucker_evolve_core_exact(C0::Array{Complex{T}, 3}, τ::T, hbar::T,
     ev = eigen(H_herm)
     vals = ev.values
     vecs = ev.vectors
-    s_scale = τ / hbar
-    fast_scale = isfinite(s_scale) && (iszero(τ) || abs(s_scale) >= floatmin(T))
     phases = Vector{Complex{T}}(undef, mxy)
     @inbounds for k in 1:mxy
         vk = vals[k]
         if iszero(vk)
             phases[k] = one(Complex{T})
         else
-            θ = _tucker_scaled_phase(τ, vk, hbar, s_scale, fast_scale, "2D Tucker core")
+            θ = -(τ * vk) / hbar
+            isfinite(θ) || _throw_phase_overflow("2D Tucker core", T)
             phases[k] = cis(θ)
         end
     end
@@ -1050,8 +1044,11 @@ Before any write to `d`, validates the shapes and finiteness of `d.Phi`, `d.Xi`,
 
 If any kinetic phase, potential/core propagation, Stiefel geodesic, or KSL substep overflows or
 fails numerically, restores `d.Phi`, `d.Xi`, and `d.C` to their exact pre-step values and throws
-`ErrorException`. Unscaled operator intermediates (plain-`T` FFTs, SVDs, eigendecompositions,
-and matrix products) follow the plain-`T` boundary near `floatmax(T)` or `floatmin(T)`.
+`ErrorException`. Every quantity evaluates in plain `T` arithmetic without rescaling
+intermediates (the kinetic and core phases `-(τ * value) / ħ`, FFTs, SVDs, eigendecompositions,
+matrix products), so a step, state, or basis whose values approach `floatmin(T)` or
+`floatmax(T)` can underflow or overflow (K193, K197); an overflow throws and restores the state
+as above.
 """
 function coadjoint_step!(d::CoadjointTuckerDistribution2D{T},
         method::CoadjointTuckerSplitting, τ::Real) where {T <: Union{Float32, Float64}}
