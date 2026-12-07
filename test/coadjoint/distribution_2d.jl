@@ -281,6 +281,36 @@ end
     @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid nodes collapse" CoadjointFourierBasis2D(
         dom, edge_dom, 4, 2; hbar)
 
+    # Materially nonuniform grids where nodes remain strictly increasing but offsets/spacings drift
+    nonunif_a = T === Float32 ? T(16777216.0f0) : ldexp(one(T), 53)
+    nonunif_dom = (nonunif_a, nonunif_a + T(10.0))
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: x grid is materially nonuniform" CoadjointFourierBasis2D(
+        nonunif_dom, dom, 4, 4; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid is materially nonuniform" CoadjointFourierBasis2D(
+        dom, nonunif_dom, 4, 4; hbar)
+    # Interior spacing exceeds tolerance while every offset and the periodic wrap spacing stay within tolerance
+    sp_only_a = T === Float32 ? T(4096.0f0) : ldexp(one(T), 27)
+    sp_only_dom = (sp_only_a, sp_only_a + T(5.0))
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: x grid is materially nonuniform" CoadjointFourierBasis2D(
+        sp_only_dom, dom, 6, 4; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid is materially nonuniform" CoadjointFourierBasis2D(
+        dom, sp_only_dom, 4, 6; hbar)
+    # Rounded offset exceeds tolerance while every interior and periodic-wrap spacing stays within tolerance
+    off_only_dom, off_only_n = T === Float32 ? ((T(8185.0f0), T(8194.5f0)), 10) :
+                               ((ldexp(one(T), 27) - T(3.0), ldexp(one(T), 27) + one(T)), 6)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: x grid is materially nonuniform" CoadjointFourierBasis2D(
+        off_only_dom, dom, off_only_n, 4; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid is materially nonuniform" CoadjointFourierBasis2D(
+        dom, off_only_dom, 4, off_only_n; hbar)
+    # Periodic-wrap spacing exceeds tolerance while every offset and interior spacing stays within tolerance
+    if T === Float32
+        wrap_only_dom = (zero(T), T(4π))
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D: x grid is materially nonuniform" CoadjointFourierBasis2D(
+            wrap_only_dom, dom, 4550, 2; hbar)
+        @test_throws r"^ArgumentError: CoadjointFourierBasis2D: y grid is materially nonuniform" CoadjointFourierBasis2D(
+            dom, wrap_only_dom, 2, 4550; hbar)
+    end
+
     # Invalid hbar (non-positive, non-finite, subnormal, Bool)
     for bad_h in (zero(T), -zero(T), -one(T), T(NaN), T(Inf), -T(Inf), true, false)
         @test_throws r"^ArgumentError: CoadjointFourierBasis2D: hbar" CoadjointFourierBasis2D(
@@ -464,6 +494,33 @@ end
     Λ_in .= T(999.0)
     @test d_dir.U == U_snap
     @test d_dir.Λ == Λ_snap
+
+    # Direct constructor neither checks nor normalises orthonormality (stores columns unchanged)
+    U_dup = zeros(Complex{T}, Nx, Ny, 2)
+    U_dup[1, 1, 1] = one(Complex{T})
+    U_dup[1, 1, 2] = one(Complex{T})
+    d_dup = CoadjointOrbitDistribution2D(basis, U_dup, T[one(T), one(T)])
+    @test d_dup.U == U_dup
+    @test coadjoint_invariants(d_dup).max_orthonormality_error === one(T)
+
+    # Ordinary translated grid remains valid and index-based factorisation phases match FFT convention
+    shift_x = T(100.0)
+    shift_y = T(-50.0)
+    b_tr = CoadjointFourierBasis2D(
+        (shift_x, shift_x + Lx), (shift_y, shift_y + Ly), Nx, Ny; hbar)
+    vx_nyq = b_tr.vx[Nx ÷ 2 + 1]
+    vy_zero = b_tr.vy[1]
+    f_nyq = (x, y, vx, vy) -> (vx == vx_nyq && vy == vy_zero) ? one(T) : zero(T)
+    d_nyq_gen = CoadjointOrbitDistribution2D(b_tr, f_nyq; rtol = T(1e-10))
+    d_nyq_sep = CoadjointOrbitDistribution2D(b_tr, _ -> one(T), _ -> one(T),
+        vx -> vx == vx_nyq ? one(T) : zero(T), vy -> vy == vy_zero ? one(T) : zero(T);
+        rtol = T(1e-10))
+    for d_nyq in (d_nyq_gen, d_nyq_sep)
+        @test size(d_nyq, 3) == 1
+        Uk_nyq = VlasovMethods.FFTW.fft(d_nyq.U, (1, 2))
+        @test abs(Uk_nyq[1, 1, 1]) <= 8 * eps(T) * sqrt(T(Nx * Ny))
+        @test isapprox(abs(Uk_nyq[Nx ÷ 2 + 1, 1, 1]), sqrt(T(Nx * Ny)); rtol = 8 * eps(T))
+    end
 
     # Extreme-scale purity_casimir and cubic_casimir avoid premature Λ^2 / Λ^3 overflow
     b_sc = CoadjointFourierBasis2D(
@@ -924,11 +981,13 @@ end
     m4 = CoadjointSplitting(4)
     dt_l = T(0.05)
 
+    # Float32 rounding over 72x72 vs 12x12 SVD + 10 Yoshida-4 steps accumulates ~1e-5 relative drift
+    tol_red = T === Float64 ? 1e-5 : 1e-4
     for step in 0:10
         i1 = coadjoint_invariants(d1)
         i2 = coadjoint_invariants(d2)
-        @test isapprox(i2.energy_potential / Ly_l, i1.energy_potential; rtol = 1e-5)
-        @test isapprox(i2.mass / Ly_l, i1.mass; rtol = 1e-5)
+        @test isapprox(i2.energy_potential / Ly_l, i1.energy_potential; rtol = tol_red)
+        @test isapprox(i2.mass / Ly_l, i1.mass; rtol = tol_red)
         if step < 10
             coadjoint_step!(d1, m4, ws1, dt_l)
             coadjoint_step!(d2, m4, ws2, dt_l)
@@ -1078,19 +1137,96 @@ end
     coadjoint_step!(d_ps, CoadjointSplitting(2), ws_ps, τ_ps)
     @test norm(d_ps.U[:, :, 1] - U_ps_ref) / norm(U_ps_ref) <= 8 * eps(T)
 
-    # Scaled potential kick phase: overflowing τ_kick * q with finite total phases
-    L_po = T === Float32 ? T(1.0f17) : T(1.0e140)
-    hbar_po = T === Float32 ? T(1.0f34) : T(1.0e280)
-    q_po = T === Float32 ? T(1.0f3) : T(1.0e10)
-    τ_po = T === Float32 ? T(1.0f36) : T(1.0e300)
-    Λ_po = T === Float32 ? T[T(1.0f-4)] : T[T(1.0e-20)]
+    # Scaled potential kick phase: overflowing τ_kick * q with finite total phases and exact BigFloat reference
+    L_po = T === Float32 ? ldexp(one(T), 58) : ldexp(one(T), 480)
+    hbar_po = T === Float32 ? ldexp(one(T), 117) : ldexp(one(T), 982)
+    q_po = T === Float32 ? ldexp(one(T), 9) : ldexp(one(T), 29)
+    τ_po = T === Float32 ? ldexp(one(T), 119) : ldexp(one(T), 995)
+    Λ_po = T === Float32 ? T[ldexp(one(T), -11)] : T[ldexp(one(T), -62)]
     b_po = CoadjointFourierBasis2D((zero(T), L_po), (zero(T), L_po), 4, 4; hbar = hbar_po)
     @test isinf(τ_po * q_po)
-    d_po = CoadjointOrbitDistribution2D(b_po, U_ps, Λ_po; q = q_po)
+    U_po = zeros(Complex{T}, 4, 4, 1)
+    amp_po = inv(sqrt(T(8)))
+    U_po[1, :, 1] .= Complex{T}(amp_po, zero(T))
+    U_po[3, :, 1] .= Complex{T}(-amp_po, zero(T))
+    d_po = CoadjointOrbitDistribution2D(b_po, U_po, Λ_po; q = q_po)
     ws_po = CoadjointWorkspace(d_po)
+    θx_po_T = [T(-(big(T(0.5)) * big(τ_po) * big(b_po.Tx[i])) / big(hbar_po)) for i in 1:4]
+    θy_po_T = [T(-(big(T(0.5)) * big(τ_po) * big(b_po.Ty[j])) / big(hbar_po)) for j in 1:4]
+    Uk_po1 = _dft2d_big(U_po[:, :, 1])
+    for j in 1:4, i in 1:4
+
+        Uk_po1[i, j] *= Complex{BigFloat}(cis(θx_po_T[i] + θy_po_T[j]))
+    end
+    U_po_mid = _idft2d_big(Uk_po1)
+    n_po_big = [big(Λ_po[1]) * abs2(U_po_mid[i, j]) / (big(b_po.hx) * big(b_po.hy))
+                for i in 1:4, j in 1:4]
+    ϕ_po_big = real.(_idft2d_big((big(q_po) .* big.(b_po.G_hat)) .* _dft2d_big(n_po_big)))
+    θ_po_big = -(big(τ_po) * big(q_po) .* ϕ_po_big) ./ big(hbar_po)
+    Uk_po2 = _dft2d_big(U_po_mid .* cis.(θ_po_big))
+    for j in 1:4, i in 1:4
+
+        Uk_po2[i, j] *= Complex{BigFloat}(cis(θx_po_T[i] + θy_po_T[j]))
+    end
+    U_po_ref = Complex{T}.(_idft2d_big(Uk_po2))
     coadjoint_step!(d_po, CoadjointSplitting(2), ws_po, τ_po)
     @test all(isfinite, d_po.U)
-    @test norm(d_po.U - U_ps) > T(0.1)
+    @test norm(d_po.U[:, :, 1] - U_po_ref) / norm(U_po_ref) <= 8 * eps(T)
+
+    # Yoshida order-4 weight separation: w1 * τ overflows T while all kinetic/potential phases stay finite
+    w1_y, w0_y = VlasovMethods._yoshida_weights(T)
+    τ_yo_a = T === Float32 ? T(2.8f38) : T(1.5e308)
+    hbar_yo_a = T === Float32 ? T(1.0f-10) : T(1.0e-100)
+    @test isinf(w1_y * τ_yo_a) && isinf(w0_y * τ_yo_a)
+    b_yo_a = CoadjointFourierBasis2D(
+        (zero(T), T(2π)), (zero(T), T(2π)), 2, 2; hbar = hbar_yo_a)
+    U_yo = zeros(Complex{T}, 2, 2, 1)
+    U_yo[1, 1, 1] = Complex{T}(T(0.6), zero(T))
+    U_yo[2, 2, 1] = Complex{T}(T(0.8), zero(T))
+    d_yo_a = CoadjointOrbitDistribution2D(b_yo_a, U_yo, T[zero(T)])
+    ws_yo_a = CoadjointWorkspace(d_yo_a)
+    coadjoint_step!(d_yo_a, CoadjointSplitting(4), ws_yo_a, τ_yo_a)
+    @test all(isfinite, d_yo_a.U)
+    @test isapprox(norm(d_yo_a.U), one(T); rtol = 8 * eps(T))
+    @test norm(d_yo_a.U - U_yo) > T(0.1)
+
+    # Yoshida order-4 with w1 * τ == Inf and O(1) finite kinetic + potential phases vs BigFloat reference
+    L_yo_b = T === Float32 ? T(1.5f19) : T(1.5e154)
+    q_yo_b = T === Float32 ? T(1.0f-19) : T(1.0e-155)
+    Λ_yo_b = T === Float32 ? T[T(10.0f0)] : T[T(1.0e2)]
+    b_yo_b = CoadjointFourierBasis2D(
+        (zero(T), L_yo_b), (zero(T), L_yo_b), 2, 2; hbar = one(T))
+    d_yo_b = CoadjointOrbitDistribution2D(b_yo_b, U_yo, Λ_yo_b; q = q_yo_b)
+    ws_yo_b = CoadjointWorkspace(d_yo_b)
+    U_yo_ref = Complex{BigFloat}.(U_yo[:, :, 1])
+    for w_sub in (w1_y, w0_y, w1_y)
+        w_half_b = big(T(0.5) * w_sub)
+        Uk_b = _dft2d_big(U_yo_ref)
+        for j in 1:2, i in 1:2
+
+            θ_k = -(w_half_b * big(τ_yo_a) * (big(b_yo_b.Tx[i]) + big(b_yo_b.Ty[j]))) /
+                  big(b_yo_b.hbar)
+            Uk_b[i, j] *= cis(θ_k)
+        end
+        U_yo_ref = _idft2d_big(Uk_b)
+        n_b = [big(Λ_yo_b[1]) * abs2(U_yo_ref[i, j]) / (big(b_yo_b.hx) * big(b_yo_b.hy))
+               for i in 1:2, j in 1:2]
+        ϕ_b = real.(_idft2d_big((big(q_yo_b) .* big.(b_yo_b.G_hat)) .* _dft2d_big(n_b)))
+        θ_p = -(big(w_sub) * big(τ_yo_a) * big(q_yo_b) .* ϕ_b) ./ big(b_yo_b.hbar)
+        U_yo_ref = U_yo_ref .* cis.(θ_p)
+        Uk_b = _dft2d_big(U_yo_ref)
+        for j in 1:2, i in 1:2
+
+            θ_k = -(w_half_b * big(τ_yo_a) * (big(b_yo_b.Tx[i]) + big(b_yo_b.Ty[j]))) /
+                  big(b_yo_b.hbar)
+            Uk_b[i, j] *= cis(θ_k)
+        end
+        U_yo_ref = _idft2d_big(Uk_b)
+    end
+    U_yo_ref_T = Complex{T}.(U_yo_ref)
+    coadjoint_step!(d_yo_b, CoadjointSplitting(4), ws_yo_b, τ_yo_a)
+    @test all(isfinite, d_yo_b.U)
+    @test norm(d_yo_b.U[:, :, 1] - U_yo_ref_T) / norm(U_yo_ref_T) <= 64 * eps(T)
 
     # Scaled potential kick phase: overflowing s = (τ_kick * q) / hbar with finite τ_kick * q
     hbar_ps2 = T === Float32 ? T(1.0f-24) : T(1.0e-170)
