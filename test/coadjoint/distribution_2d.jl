@@ -1115,6 +1115,38 @@ end
     @test all(isfinite, d_tt.U)
     @test norm(d_tt.U - U_ko) > T(0.1)
 
+    # Per-axis kinetic phase fallback when fast_scale is active and -(s * t) overflows while exact phase is finite
+    hbar_kb = T === Float32 ? T(1.038f0) : T(1.119)
+    L_kb = T === Float32 ? T(9.419396f-10) : T(6.445176923280785e-61)
+    τ_kb = T === Float32 ? T(2.9470564f19) : T(6.761692474103496e186)
+    s_kb = (T(0.5) * τ_kb) / hbar_kb
+    @test isfinite(T(0.5) * τ_kb) && abs(T(0.5) * τ_kb) >= floatmin(T)
+    @test isfinite(s_kb) && abs(s_kb) >= floatmin(T)
+    for (axis_kb, Lx_kb, Ly_kb) in ((:y, one(T), L_kb), (:x, L_kb, one(T)))
+        b_kb = CoadjointFourierBasis2D(
+            (zero(T), Lx_kb), (zero(T), Ly_kb), 2, 2; hbar = hbar_kb)
+        t_kb = axis_kb === :y ? b_kb.Ty[2] : b_kb.Tx[2]
+        @test isinf(-(s_kb * t_kb))
+        @test isfinite(VlasovMethods._exact_phase_2d(T(0.5), τ_kb, t_kb, hbar_kb))
+        U_kb = zeros(Complex{T}, 2, 2, 1)
+        if axis_kb === :y
+            U_kb[:, 1, 1] .= Complex{T}(T(0.6) / sqrt(T(2)), zero(T))
+            U_kb[:, 2, 1] .= Complex{T}(T(0.8) / sqrt(T(2)), zero(T))
+        else
+            U_kb[1, :, 1] .= Complex{T}(T(0.6) / sqrt(T(2)), zero(T))
+            U_kb[2, :, 1] .= Complex{T}(T(0.8) / sqrt(T(2)), zero(T))
+        end
+        d_kb = CoadjointOrbitDistribution2D(b_kb, U_kb, T[zero(T)])
+        ws_kb = CoadjointWorkspace(d_kb)
+        coadjoint_step!(d_kb, CoadjointSplitting(2), ws_kb, τ_kb)
+        @test eltype(d_kb.U) === Complex{T}
+        @test all(isfinite, d_kb.U)
+        @test isapprox(norm(d_kb.U), one(T); rtol = 8 * eps(T))
+        @test norm(d_kb.U - U_kb) > T(0.1)
+        coadjoint_step!(d_kb, CoadjointSplitting(2), ws_kb, -τ_kb)
+        @test norm(d_kb.U - U_kb) <= 8 * eps(T)
+    end
+
     # Scaled potential kick phase: subnormal τ_kick * q with normal (τ_kick * q) / hbar
     hbar_ps = T === Float32 ? T(2.0f-38) : T(3.0e-308)
     q_ps = T === Float32 ? T(1.0f-22) : T(1.0e-160)
@@ -1269,6 +1301,32 @@ end
     coadjoint_step!(d_pu, CoadjointSplitting(2), ws_pu, τ_pu)
     im_pu_ref = imag.(U_pu_ref)
     @test norm(imag.(d_pu.U[:, :, 1]) - im_pu_ref) / norm(im_pu_ref) <= 8 * eps(T)
+
+    # Scaled potential kick phase: subnormal w * τ with normal (w * τ) * q and ((w * τ) * q) / hbar
+    τ_pw = nextfloat(zero(T))
+    q_pw = T === Float32 ? ldexp(one(T), 30) : ldexp(one(T), 100)
+    hbar_pw = T === Float32 ? ldexp(one(T), -100) : ldexp(one(T), -900)
+    Λ_pw = T === Float32 ? T[ldexp(one(T), -12)] : T[ldexp(one(T), -27)]
+    b_pw = CoadjointFourierBasis2D(
+        (zero(T), one(T)), (zero(T), one(T)), 4, 4; hbar = hbar_pw)
+    @test abs(w1_y * τ_pw) < floatmin(T)
+    @test abs((w1_y * τ_pw) * q_pw) >= floatmin(T)
+    @test abs(((w1_y * τ_pw) * q_pw) / hbar_pw) >= floatmin(T)
+    @test all(iszero, b_pw.Tx) && all(iszero, b_pw.Ty)
+    d_pw = CoadjointOrbitDistribution2D(b_pw, U_ps, Λ_pw; q = q_pw)
+    ws_pw = CoadjointWorkspace(d_pw)
+    U_pw_ref = Complex{BigFloat}.(U_ps[:, :, 1])
+    for w_sub in (w1_y, w0_y, w1_y)
+        n_pw_b = [big(Λ_pw[1]) * abs2(U_pw_ref[i, j]) / (big(b_pw.hx) * big(b_pw.hy))
+                  for i in 1:4, j in 1:4]
+        ϕ_pw_b = real.(_idft2d_big((big(q_pw) .* big.(b_pw.G_hat)) .* _dft2d_big(n_pw_b)))
+        θ_pw_b = -(big(w_sub) * big(τ_pw) * big(q_pw) .* ϕ_pw_b) ./ big(b_pw.hbar)
+        U_pw_ref = U_pw_ref .* cis.(θ_pw_b)
+    end
+    U_pw_ref_T = Complex{T}.(U_pw_ref)
+    coadjoint_step!(d_pw, CoadjointSplitting(4), ws_pw, τ_pw)
+    @test eltype(d_pw.U) === Complex{T}
+    @test norm(d_pw.U[:, :, 1] - U_pw_ref_T) / norm(U_pw_ref_T) <= 8 * eps(T)
 
     # Overflow in potential kick after first kinetic substep mutates d.U -> exact rollback
     b_ov = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 4, 4; hbar = one(T))
