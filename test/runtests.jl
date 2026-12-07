@@ -42,6 +42,7 @@ const TESTS = [
         "Coadjoint-Orbit 2D2V Vlasov–Poisson" => "coadjoint/distribution_2d.jl",
         "Coadjoint-Orbit 2D2V Tucker Vlasov–Poisson" => "coadjoint/tucker_vp_2d.jl",
         "Coadjoint-Orbit 2D2V Vlasov–Maxwell" => "coadjoint/maxwell_2d.jl",
+        "Coadjoint-Orbit 2D2V Tucker Vlasov–Maxwell" => "coadjoint/tucker_vm_2d.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
         "Spline Parity Splitting" => "splinebased/parity.jl",
         "Spline Parity Midpoint" => "splinebased/parity_midpoint.jl",

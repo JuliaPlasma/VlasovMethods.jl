@@ -632,3 +632,38 @@ coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
 fields2 = coadjoint_maxwell_fields(st2)
 invs2 = coadjoint_maxwell_invariants(st2)
 ```
+
+### 2D2V coordinate-tensor Tucker / MCTDH Vlasov–Maxwell
+
+[`CoadjointTuckerMaxwellState2D`](@ref) combines the 2D Coulomb-gauge electromagnetic fields
+``(A_x, A_y, E_{\perp,x}, E_{\perp,y})`` with the orthonormal coordinate-tensor Tucker / MCTDH
+orbital factorisation ``U = C \times_1 \Phi \times_2 \Xi`` over [`CoadjointFourierBasis2D`](@ref)
+in `Float32` or `Float64`. It is constructed directly (copying all eight mutable inputs) or by
+weighted HOSVD projection with polar core re-orthonormalisation from a
+[`CoadjointMaxwellState2D`](@ref). [`reconstruct_orbitals`](@ref) forms the dense `Nx × Ny × R`
+orbital tensor on demand, while [`coadjoint_maxwell_fields`](@ref) evaluates `(; n, ϕ, Ex, Ey,
+Bz, Ax, Ay, Ex_perp, Ey_perp, Jx, Jy)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the
+discrete Weyl minimal-coupling kinetic energy, electrostatic and transverse electric energies,
+Nyquist-consistent magnetic energy `energy_B` (via full `basis.k2`), total energy, scaled
+`purity_casimir` and `cubic_casimir`, and discrete Gauss, Coulomb-divergence, and factor/orbital
+orthonormality residuals directly from `(Phi, Xi, C, Λ)` in ``O(N m^2 + m^4)`` without
+reconstructing `U`.
+
+[`coadjoint_maxwell_step!`](@ref) advances a `CoadjointTuckerMaxwellState2D` in place with
+[`CoadjointTuckerSplitting`](@ref) and `diamagnetic::Bool = true` via the symmetric splitting
+``H_{\mathrm{EM}}^{\mathrm{dia}}(\tau/2) \circ H_{T_0}(\tau/2) \circ H_{\mathrm{int}}^{\mathrm{dia}}(\tau) \circ H_{T_0}(\tau/2) \circ H_{\mathrm{EM}}^{\mathrm{dia}}(\tau/2)``
+(`order = 2`) or its 4th-order Yoshida triple jump (`order = 4`). The interaction
+``H_{\mathrm{int}} = q\phi + \frac{1}{2} q^2 (A_x^2 + A_y^2) - \frac{q}{2}\{p_x, A_x\} - \frac{q}{2}\{p_y, A_y\}``
+is decomposed into a sum-of-products 1D Hermitian representation and evolved by either `:df`
+(self-consistent symmetric Lie-group midpoint Stiefel geodesics and exact Hermitian-eig core
+propagation, conserving mass, factor/orbital orthonormality, and spectral Casimirs) or `:ksl`
+(rank-robust symmetric Lubich Tucker projector-splitting without inverting ``G^{(1)}`` or
+``G^{(2)}``), paired with a Leray-projected midpoint transverse current update and exact
+seven-field rollback of `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` on failure:
+
+```julia
+tk2 = CoadjointTuckerMaxwellState2D(st2, 8, 8)
+coadjoint_maxwell_step!(tk2, CoadjointTuckerSplitting(; variant = :df, order = 2), 0.1)
+fields_tk2 = coadjoint_maxwell_fields(tk2)
+invs_tk2 = coadjoint_maxwell_invariants(tk2)
+```

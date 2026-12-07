@@ -19,6 +19,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointTuckerMaxwellState2D`** combines the 2D2V coordinate-tensor Tucker / MCTDH
+  coadjoint-orbit factorisation (`Phi`, `Xi`, `C`, `Λ ≥ 0`, nonzero charge `q` defaulting to
+  `-one(T)`) with 2D Coulomb-gauge electromagnetic fields (`Ax`, `Ay`, `Ex_perp`, `Ey_perp`) over
+  `CoadjointFourierBasis2D` in `Float32` and `Float64`, with a copying direct constructor and a
+  weighted HOSVD projection constructor from `CoadjointMaxwellState2D` with polar SVD core
+  re-orthonormalisation. Extends `reconstruct_orbitals`, `coadjoint_maxwell_fields` (fast
+  `O(N m² + m⁴)` density and Weyl minimal-coupling currents `Jx`, `Jy` plus `ϕ`, `Ex`, `Ey`,
+  `Bz`, and copied `Ax`, `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (Weyl
+  minimal-coupling kinetic energy, Nyquist-consistent `energy_B` via full `basis.k2`, scaled
+  `energy_E_long`, `purity_casimir`, and `cubic_casimir`, and discrete Gauss, Coulomb-divergence,
+  and factor/orbital orthonormality residuals), and `coadjoint_maxwell_step!` with
+  `CoadjointTuckerSplitting` and `diamagnetic::Bool = true` (`order ∈ (2, 4)` Strang / Yoshida
+  splitting `H_EM^dia ∘ H_T0 ∘ H_int^dia ∘ H_T0 ∘ H_EM^dia`, sum-of-products Weyl interaction
+  integrated by `:df` Stiefel-geodesic Lie-group midpoint or `:ksl` rank-robust Lubich Tucker
+  projector-splitting, Leray-projected midpoint transverse current update, and exact seven-field
+  rollback of `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` on failure; unscaled plain-`T`
+  contractions, FFTs, SVDs, eigendecompositions, and field squares can overflow or underflow near
+  `floatmax(T)` or `floatmin(T)`, K195).
 - **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
   charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,

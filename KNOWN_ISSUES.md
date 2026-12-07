@@ -1493,3 +1493,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, orbital-square, and
   field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
+
+### K195 · Unscaled 2D Tucker Vlasov–Maxwell operator intermediates (plain-`T` density/current contractions, FFTs, SVDs, eigendecompositions, `exp`, and field squares) in `CoadjointTuckerMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for factors, fields, or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/tucker_vm_2d.jl:295`
+- **evidence:** while `purity_casimir`, `cubic_casimir`, `energy_E_long`, Poisson `q * G_hat`,
+  `ωp²`, kinetic phases, and core phases are rescaled via `frexp`/`ldexp`, the density/current
+  contractions (`tucker_vm_2d.jl:295`), 1D/2D FFTs, SVDs, Hermitian eigendecompositions,
+  `2m × 2m` matrix exponentials, and field squares evaluate in plain `T` arithmetic. In `Float32`,
+  on `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)`
+  with `Phi = fill(ComplexF32(2.0f19), 4, 2)`, `Xi = Matrix{ComplexF32}(I, 4, 2)`,
+  `C = zeros(ComplexF32, 2, 2, 1)` (`C[1, 1, 1] = 1`), `Λ = Float32[1.0f-38]`, and zero
+  electromagnetic fields, `coadjoint_maxwell_invariants(st)` returns `mass = NaN32` and
+  `energy_kinetic = NaN32`, and `coadjoint_maxwell_step!(st, CoadjointTuckerSplitting(; variant = :df), 0.1f0)`
+  throws `ErrorException: coadjoint_maxwell_step!: 2D Tucker density or current overflowed in Float32`
+  while restoring `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, eigen, matrix-product,
+  and field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit
+  parts
