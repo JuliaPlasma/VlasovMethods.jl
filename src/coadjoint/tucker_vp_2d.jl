@@ -878,18 +878,16 @@ function _tucker_ksl_sweep!(Phi::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
         Phi_new = r1 == mx ? Matrix{Complex{T}}(F_K.Q) :
                   Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Nx, mx))
         Phi .= Phi_new
-        R1_plus = Matrix{Complex{T}}(F_K.R)
-        Q_sub = @view Phi[:, 1:r1]
-        Ux_sub = Vector{Matrix{Complex{T}}}(undef, rV)
+        R1_full = zeros(Complex{T}, mx, r1)
+        R1_full[1:r1, :] .= Matrix{Complex{T}}(F_K.R)
+        Ux = Vector{Matrix{Complex{T}}}(undef, rV)
         for s in 1:rV
-            ux = adjoint(Q_sub) * (@view(U_v[:, s]) .* Q_sub)
-            Ux_sub[s] = T(0.5) .* (ux .+ adjoint(ux))
+            ux = adjoint(Phi) * (@view(U_v[:, s]) .* Phi)
+            Ux[s] = T(0.5) .* (ux .+ adjoint(ux))
         end
         R1_tilde = _tucker_evolve_sylvester_gl4(
-            R1_plus, τ, hbar, σ, (s, X) -> Ux_sub[s] * X, U_norms, B1, -one(T))
-        W1_new = zeros(Complex{T}, mx, my * R)
-        W1_new[1:r1, :] .= R1_tilde * adjoint(V1)
-        copyto!(W, reshape(W1_new, mx, my, R))
+            R1_full, τ, hbar, σ, (s, X) -> Ux[s] * X, U_norms, B1, -one(T))
+        copyto!(W, reshape(R1_tilde * adjoint(V1), mx, my, R))
         return nothing
     end
 
@@ -908,18 +906,16 @@ function _tucker_ksl_sweep!(Phi::Matrix{Complex{T}}, Xi::Matrix{Complex{T}},
         Xi_new = r2 == my ? Matrix{Complex{T}}(F_K.Q) :
                  Matrix{Complex{T}}(F_K.Q * Matrix{Complex{T}}(I, Ny, my))
         Xi .= Xi_new
-        R2_plus = Matrix{Complex{T}}(F_K.R)
-        Q_sub = @view Xi[:, 1:r2]
-        Uy_sub = Vector{Matrix{Complex{T}}}(undef, rV)
+        R2_full = zeros(Complex{T}, my, r2)
+        R2_full[1:r2, :] .= Matrix{Complex{T}}(F_K.R)
+        Uy = Vector{Matrix{Complex{T}}}(undef, rV)
         for s in 1:rV
-            uy = adjoint(Q_sub) * (@view(V_v[:, s]) .* Q_sub)
-            Uy_sub[s] = T(0.5) .* (uy .+ adjoint(uy))
+            uy = adjoint(Xi) * (@view(V_v[:, s]) .* Xi)
+            Uy[s] = T(0.5) .* (uy .+ adjoint(uy))
         end
         R2_tilde = _tucker_evolve_sylvester_gl4(
-            R2_plus, τ, hbar, σ, (s, X) -> Uy_sub[s] * X, V_norms, B2, -one(T))
-        W2_new = zeros(Complex{T}, my, mx * R)
-        W2_new[1:r2, :] .= R2_tilde * adjoint(V2)
-        copyto!(W, permutedims(reshape(W2_new, my, mx, R), (2, 1, 3)))
+            R2_full, τ, hbar, σ, (s, X) -> Uy[s] * X, V_norms, B2, -one(T))
+        copyto!(W, permutedims(reshape(R2_tilde * adjoint(V2), my, mx, R), (2, 1, 3)))
         return nothing
     end
 

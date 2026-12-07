@@ -785,7 +785,10 @@ end
                                                                  1e-1)
     @test tk_ksl_v0.C == C_pad
 
-    # Rectangular edge case: my * R < mx (mx = 6, my = 2, R = 1) and mx * R < my (mx = 2, my = 6, R = 1)
+    # Rectangular edge case: my * R < mx (mx = 6, my = 2, R = 1) and mx * R < my (mx = 2, my = 6, R = 1),
+    # plus full-rank rectangular grids (Nx = 8, Ny = 4, R = 1) and (Nx = 4, Ny = 8, R = 1) where
+    # KSL must match exact CoadjointOrbitDistribution2D to machine precision without double-counting
+    # the orthogonal complement in the mode-1 / mode-2 S-step.
     for (mx_e, my_e) in ((6, 2), (2, 6))
         Phi_e = Matrix{Complex{T}}(I, Nx, mx_e)
         Xi_e = Matrix{Complex{T}}(I, Ny, my_e)
@@ -798,6 +801,18 @@ end
         inv_e = coadjoint_invariants(tk_e)
         @test inv_e.orth_Phi < tol_orth
         @test inv_e.orth_Xi < tol_orth
+    end
+
+    for (Nx_r, Ny_r) in ((8, 4), (4, 8))
+        b_r = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), Nx_r, Ny_r; hbar)
+        f_r = _tucker_oblique_f0(T, Lx, Ly; alpha = T(0.3))
+        d_r_ex = CoadjointOrbitDistribution2D(b_r, f_r; q, rmax = 1)
+        tk_r = CoadjointTuckerDistribution2D(d_r_ex, Nx_r, Ny_r)
+        ws_r = CoadjointWorkspace(d_r_ex)
+        coadjoint_step!(d_r_ex, CoadjointSplitting(2), ws_r, T(0.2))
+        coadjoint_step!(tk_r, m_ksl, T(0.2))
+        @test norm(reconstruct_orbitals(tk_r) - d_r_ex.U) / norm(d_r_ex.U) <
+              (T === Float64 ? 1e-12 : 1e-4)
     end
 
     # Mixed zero and positive weights Λ = [1.0, 0.0] stay finite in :ksl and :df
