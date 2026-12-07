@@ -41,12 +41,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`, with a copying direct
   constructor and a weighted HOSVD projection constructor from `CoadjointOrbitDistribution2D`
   with polar SVD core re-orthonormalisation. Extends `coadjoint_invariants` to evaluate density,
-  2D periodic Poisson potential, kinetic energy, momenta, scaled `purity_casimir` and
-  `cubic_casimir`, `gauss_error`, and factor/orbital orthonormality errors (`orth_Phi`,
-  `orth_Xi`, `orth_C`, `max_orthonormality_error`) directly from `(Phi, Xi, C, Λ)` without
-  reconstructing the full `Nx × Ny × R` orbital tensor (unscaled plain-`T` contractions, FFTs,
-  SVDs, and eigendecompositions can overflow or underflow near `floatmax(T)` or `floatmin(T)`,
-  K193).
+  2D periodic Poisson potential, kinetic energy, momenta, `purity_casimir` and `cubic_casimir`,
+  `gauss_error`, and factor/orbital orthonormality errors (`orth_Phi`, `orth_Xi`, `orth_C`,
+  `max_orthonormality_error`) directly from `(Phi, Xi, C, Λ)` without reconstructing the full
+  `Nx × Ny × R` orbital tensor. The two Casimirs evaluate `Λ^2`, `Λ^3`, `ħ^2` and `ħ^4` in plain
+  `T` arithmetic without rescaling, so a state or basis near `floatmax(T)` or `floatmin(T)` can
+  underflow or overflow (K197). Unscaled plain-`T` density contractions, FFTs, SVDs and
+  eigendecompositions have the same limit (K193).
 - **`reconstruct_orbitals`** contracts a `CoadjointTuckerDistribution2D` into its dense
   `Nx × Ny × R` `Array{Complex{T}, 3}` orbital tensor, matching `CoadjointOrbitDistribution2D` to
   machine precision at full rank (`mx = Nx`, `my = Ny`).
@@ -54,8 +55,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   (2, 4)` Strang / Yoshida, `variant = :df` self-consistent Lie-group midpoint Dirac–Frenkel with
   exact `2m × 2m` Stiefel geodesics and exact Hermitian-eig core propagation, or `variant = :ksl`
   rank-robust symmetric Lubich projector-splitting without inverting `G^(1)` or `G^(2)`), and
-  extends `coadjoint_step!` with exact 1D FFT kinetic steps on `(Phi, Xi)`, scaled kinetic/core
-  phase arithmetic, and exact rollback of `(Phi, Xi, C)` on numerical failure.
+  extends `coadjoint_step!` with exact 1D FFT kinetic steps on `(Phi, Xi)`, and with exact
+  restoration of `(Phi, Xi, C)` on any exception, which is rethrown unchanged. The step computes
+  each kinetic and core phase `θ = -(τ * value) / hbar` in plain `T` arithmetic, with the Yoshida
+  weight already multiplied into `τ`, without rescaling, so a step, state or basis near
+  `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the step throws an
+  `ErrorException` and restores `(Phi, Xi, C)` exactly (K197). Unscaled plain-`T` density
+  contractions, FFTs, SVDs, eigendecompositions and `exp` have the same limit (K193).
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers
@@ -65,13 +71,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   Vlasov–Poisson state (`Nx × Ny × R` orbitals `U`, weights `Λ ≥ 0`, nonzero charge `q` defaulting
   to `-one(T)`) in `Float32` and `Float64`, with direct (copying), general 2D positive
   square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
-  `coadjoint_invariants` (exact 2D Poisson solve, scaled `purity_casimir` and `cubic_casimir`,
-  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on the
-  basis type so 2D workspaces are concretely typed with batched 2D FFTW plans and `U_backup`),
-  and `coadjoint_step!` (symmetric Strang `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple
-  jump with 0 B warm allocation, scaled phase arithmetic, and exact rollback of `d.U` on phase
-  overflow). Unscaled plain-`T` FFTs, SVDs, and density sums can overflow or underflow near
-  `floatmax(T)` or `floatmin(T)` (K192).
+  `coadjoint_invariants` (exact 2D Poisson solve, `purity_casimir` and `cubic_casimir`,
+  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
+  type bounded to the 1D bases and the unexported `AbstractCoadjointBasis2D`, so 2D workspaces are
+  concretely typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument
+  constructor accepts only a 2D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
+  `MethodError`), and `coadjoint_step!` (symmetric Strang `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order
+  Yoshida triple jump with 0 B warm allocation and exact rollback of `d.U` on phase overflow). The
+  step computes each phase `θ = -(τ_sub * value) / hbar` in plain `T` arithmetic, with the Yoshida
+  weight already multiplied into `τ_sub`, and the two Casimirs evaluate `Λ^2`, `Λ^3`, `ħ^2` and
+  `ħ^4` in plain `T` arithmetic, all without rescaling, so a step, state or basis near
+  `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the step throws an
+  `ErrorException` and restores `d.U` exactly (K196). Unscaled plain-`T` FFTs, SVDs, and density
+  sums have the same limit (K192).
 - **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
   time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
   `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and

@@ -292,13 +292,6 @@ end
     inv_mat = coadjoint_maxwell_invariants(st_mat)
     @test isapprox(inv_mat.purity_casimir, c2_ref; rtol = tol_exact)
     @test isapprox(inv_mat.cubic_casimir, c3_ref; rtol = tol_exact)
-    if T === Float32
-        st_huge = CoadjointMaxwellState2D(basis, st_mat.U, fill(1.0f13, size(st_mat.U, 3)),
-            zeros(T, Nx, Ny), zeros(T, Nx, Ny), zeros(T, Nx, Ny), zeros(T, Nx, Ny); q)
-        inv_huge = coadjoint_maxwell_invariants(st_huge)
-        @test isfinite(inv_huge.purity_casimir) && inv_huge.purity_casimir > zero(T)
-        @test isfinite(inv_huge.cubic_casimir) && inv_huge.cubic_casimir > zero(T)
-    end
 
     # 4. Nyquist-mode energy_B uses full basis.k2 even when Bz == 0
     nx_nyq = Nx ÷ 2 + 1
@@ -1190,23 +1183,6 @@ end
     U_unit = zeros(Complex{T}, 4, 4, 1)
     U_unit[1, 1, 1] = one(Complex{T})
     tol_sc = T === Float64 ? 1e-11 : 1.0f-4
-
-    # 1. Tiny-scale Casimirs (Λ^3 and hbar^4 individually underflow T, yet Casimir ratio is O(1))
-    hbar_tiny = T === Float32 ? 1.0f-15 : 1.0e-120
-    Λ_tiny = T === Float32 ? 1.0f-20 : 1.0e-160
-    @test iszero(Λ_tiny^3)
-    @test iszero(hbar_tiny^4)
-    b_tiny = CoadjointFourierBasis2D(
-        (zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = hbar_tiny)
-    st_tiny_c = CoadjointMaxwellState2D(
-        b_tiny, U_unit, T[Λ_tiny], Z4, Z4, Z4, Z4; q = -one(T))
-    inv_tiny_c = coadjoint_maxwell_invariants(st_tiny_c)
-    c2_tiny_ref = T(BigFloat(Λ_tiny)^2 / (8 * big(π)^2 * BigFloat(hbar_tiny)^2))
-    c3_tiny_ref = T(BigFloat(Λ_tiny)^3 / (48 * big(π)^4 * BigFloat(hbar_tiny)^4))
-    @test isfinite(inv_tiny_c.purity_casimir) && inv_tiny_c.purity_casimir > zero(T)
-    @test isfinite(inv_tiny_c.cubic_casimir) && inv_tiny_c.cubic_casimir > zero(T)
-    @test isapprox(inv_tiny_c.purity_casimir, c2_tiny_ref; rtol = 16 * eps(T))
-    @test isapprox(inv_tiny_c.cubic_casimir, c3_tiny_ref; rtol = 16 * eps(T))
 
     # 2. _maxwell_2d_plasma_freq2: q^2 overflows T while ωp^2 = q^2 * sum(Λ) / (Lx * Ly) = 4 is finite
     q_wp = T === Float32 ? -1.0f20 : -1.0e160

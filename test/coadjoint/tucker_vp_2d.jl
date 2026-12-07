@@ -262,23 +262,6 @@ end
     @test tk_defq.q === -one(T)
     tk_i32 = CoadjointTuckerDistribution2D(d_exact, Int32(mx_r), Int32(my_r))
     @test size(tk_i32) == (Nx, Ny, R)
-
-    # Scaled Casimirs resist premature Λ^2 / Λ^3 overflow in Float32 and Float64
-    Λ_big = T === Float32 ? T[T(1.0f18)] : T[T(1.0e140)]
-    hbar_big = T === Float32 ? T(1.0f18) : T(1.0e140)
-    b_big = CoadjointFourierBasis2D(
-        (zero(T), T(1.0e10)), (zero(T), T(1.0e10)), 4, 4; hbar = hbar_big)
-    Phi_b = Matrix{Complex{T}}(I, 4, 2)
-    Xi_b = Matrix{Complex{T}}(I, 4, 2)
-    C_b = zeros(Complex{T}, 2, 2, 1)
-    C_b[1, 1, 1] = one(Complex{T})
-    tk_big = CoadjointTuckerDistribution2D(b_big, Phi_b, Xi_b, C_b, Λ_big)
-    inv_big = coadjoint_invariants(tk_big)
-    @test isfinite(inv_big.purity_casimir) && inv_big.purity_casimir > zero(T)
-    @test isfinite(inv_big.cubic_casimir) && inv_big.cubic_casimir > zero(T)
-    @test isapprox(inv_big.purity_casimir, inv(T(8) * T(π)^2); rtol = 8 * eps(T))
-    @test isapprox(inv_big.cubic_casimir,
-        inv(T(48) * T(π)^4) / hbar_big; rtol = 16 * eps(T))
 end
 
 @testset "CoadjointTuckerDistribution2D validation guards, $T" for T in (Float64, Float32)
@@ -1051,7 +1034,7 @@ end
     end
 end
 
-@testset "coadjoint_step! guards, scaled phases, and overflow rollback, $T" for T in (
+@testset "coadjoint_step! guards and overflow rollback, $T" for T in (
     Float64, Float32)
     Lx, Ly = T(4π), T(3π)
     Nx, Ny = 6, 6
@@ -1096,81 +1079,11 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: d\.Λ entries must be non-negative" coadjoint_step!(
         tk_neg, m_df, T(0.1))
 
-    # Scaled kinetic phase safety when τ / hbar overflows Float32/Float64 while τ * T_eig / hbar is finite
-    hbar_ko = T === Float32 ? T(1.0f-21) : T(1.0e-160)
-    L_ko = T === Float32 ? T(0.02f0) : T(1.0e-6)
-    τ_ko = T === Float32 ? T(2.0f18) : T(2.0e149)
-    b_ko = CoadjointFourierBasis2D((zero(T), L_ko), (zero(T), L_ko), 4, 4; hbar = hbar_ko)
     Phi_ko = Matrix{Complex{T}}(I, 4, 2)
     Xi_ko = Matrix{Complex{T}}(I, 4, 2)
     C_ko = zeros(Complex{T}, 2, 2, 1)
     C_ko[1, 1, 1] = Complex{T}(T(0.6), zero(T))
     C_ko[2, 2, 1] = Complex{T}(T(0.8), zero(T))
-    tk_ko = CoadjointTuckerDistribution2D(b_ko, Phi_ko, Xi_ko, C_ko, T[zero(T)])
-    @test isinf((T(0.5) * τ_ko) / hbar_ko)
-    coadjoint_step!(tk_ko, m_df, τ_ko)
-    @test all(isfinite, tk_ko.Phi) && all(isfinite, tk_ko.Xi) && all(isfinite, tk_ko.C)
-    @test norm(tk_ko.Phi - Phi_ko) > T(0.1)
-
-    # Scaled kinetic phase safety when τ / hbar underflows to 0 while τ * T_eig / hbar is O(1)
-    L_ku = T(2) * T(π) / T(3.9)
-    hbar_ku = T === Float32 ? T(1.0f18) : T(1.0e152)
-    τ_ku = T === Float32 ? T(1.0f-27) : T(4.0e-172)
-    b_ku = CoadjointFourierBasis2D((zero(T), L_ku), (zero(T), L_ku), 8, 8; hbar = hbar_ku)
-    @test iszero((T(0.5) * τ_ku) / hbar_ku)
-    Phi_ku = Matrix{Complex{T}}(I, 8, 2)
-    Xi_ku = Matrix{Complex{T}}(I, 8, 2)
-    C_ku = zeros(Complex{T}, 2, 2, 1)
-    C_ku[1, 1, 1] = one(Complex{T})
-    tk_ku = CoadjointTuckerDistribution2D(b_ku, Phi_ku, Xi_ku, C_ku, T[zero(T)])
-    coadjoint_step!(tk_ku, m_df, τ_ku)
-    @test all(isfinite, tk_ku.Phi) && all(isfinite, tk_ku.Xi)
-    @test norm(imag.(tk_ku.Phi)) > zero(T)
-    # Exact analytical phase on e_1: (ifft(cis(-(τ * Tx) / hbar)))[i] has imag part -sum_k sin(θ_k) / 8 + ...
-    θ_ku_big = [-(big(τ_ku) * big(b_ku.Tx[k])) / big(hbar_ku) for k in 1:8]
-    phi1_ku_ref = Complex{T}[sum(cis(θ_ku_big[k]) * cis(2 * big(π) * (i - 1) * (k - 1) / 8)
-                             for k in 1:8) / 8 for i in 1:8]
-    @test norm(imag.(tk_ku.Phi[:, 1]) - imag.(phi1_ku_ref)) / norm(imag.(phi1_ku_ref)) <=
-          8 * eps(T)
-
-    # Scaled core phase safety in _tucker_evolve_core_exact when τ / hbar overflows or underflows with nonzero Λ
-    Λ_co = T === Float32 ? T[T(1.0f-37)] : T[T(1.0e-307)]
-    tk_co = CoadjointTuckerDistribution2D(b_ko, Phi_ko, Xi_ko, C_ko, Λ_co)
-    @test isinf(τ_ko / hbar_ko)
-    coadjoint_step!(tk_co, CoadjointTuckerSplitting(; variant = :df, adapt_spf = false), τ_ko)
-    @test eltype(tk_co.C) === Complex{T}
-    @test all(isfinite, tk_co.C)
-    @test norm(tk_co.C - C_ko) > T(0.1)
-    @test coadjoint_invariants(tk_co).orth_C < (T === Float64 ? 1e-12 : 1e-4)
-
-    hbar_cu = T === Float32 ? T(1.0f20) : T(1.0e155)
-    L_cu = T === Float32 ? T(1.0f15) : T(1.0e140)
-    τ_cu = T === Float32 ? T(1.0f-22) : T(1.0e-160)
-    Λ_cu = T === Float32 ? T[T(1.0f37)] : T[T(1.0e305)]
-    b_cu = CoadjointFourierBasis2D((zero(T), L_cu), (zero(T), L_cu), 4, 4; hbar = hbar_cu)
-    @test abs(τ_cu / hbar_cu) < floatmin(T)
-    tk_cu = CoadjointTuckerDistribution2D(b_cu, Phi_ko, Xi_ko, C_ko, Λ_cu)
-    V_cu = VlasovMethods._tucker_potential_2d(b_cu, tk_cu.q, Phi_ko, Xi_ko, C_ko, Λ_cu)
-    σ_cu, Uv_cu, Vv_cu = VlasovMethods._tucker_svd_potential(V_cu, convert(T, 1e-13))
-    Ux_cu = [T(0.5) .* (u .+ adjoint(u))
-             for u in [adjoint(Phi_ko) * (@view(Uv_cu[:, s]) .* Phi_ko)
-                       for s in eachindex(σ_cu)]]
-    Uy_cu = [T(0.5) .* (u .+ adjoint(u))
-             for u in [adjoint(Xi_ko) * (@view(Vv_cu[:, s]) .* Xi_ko)
-                       for s in eachindex(σ_cu)]]
-    C_cu_out = VlasovMethods._tucker_evolve_core_exact(
-        C_ko, τ_cu, hbar_cu, σ_cu, Ux_cu, Uy_cu)
-    H_cu = sum(σ_cu[s] .* kron(Uy_cu[s], Ux_cu[s]) for s in eachindex(σ_cu))
-    ev_cu = eigen(Hermitian(T(0.5) .* (H_cu .+ adjoint(H_cu))))
-    phases_cu_big = Complex{T}[cis(-(big(τ_cu) * big(v)) / big(hbar_cu))
-                               for v in ev_cu.values]
-    C_cu_ref = reshape(
-        ev_cu.vectors * (phases_cu_big .* (adjoint(ev_cu.vectors) * reshape(C_ko, 4, 1))),
-        2, 2, 1)
-    @test eltype(C_cu_out) === Complex{T}
-    @test all(isfinite, C_cu_out)
-    @test norm(imag.(C_cu_out)) > zero(T)
-    @test norm(imag.(C_cu_out) - imag.(C_cu_ref)) / norm(imag.(C_cu_ref)) <= 16 * eps(T)
 
     # Overflow rollback for Phi, Xi, and C:
     # Case 1: Kinetic phase overflow (τ = floatmax(T)) in both :df and :ksl

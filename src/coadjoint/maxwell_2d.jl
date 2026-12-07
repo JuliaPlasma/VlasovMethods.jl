@@ -353,6 +353,31 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     return CoadjointMaxwellState2D(basis, U_sel, Λ_sel, Ax, Ay, Ex_perp, Ey_perp; q = q_T)
 end
 
+# Exact overflow/underflow-safe phase -(w * τ * energy) / hbar via IEEE 754 exponent arithmetic.
+@noinline function _exact_phase_2d(
+        w::T, τ::T, energy::T, hbar::T) where {T <: Union{Float32, Float64}}
+    (isfinite(w) && isfinite(τ) && isfinite(energy) && isfinite(hbar)) || return T(NaN)
+    (iszero(w) || iszero(τ) || iszero(energy)) && return zero(T)
+    m_w, e_w = frexp(w)
+    m_t, e_t = frexp(τ)
+    m_e, e_e = frexp(energy)
+    m_h, e_h = frexp(hbar)
+    return ldexp(-(((m_w * m_t) * m_e) / m_h), e_w + e_t + e_e - e_h)
+end
+
+@noinline function _exact_potential_phase_2d(
+        w::T, τ::T, q::T, ϕ::T, hbar::T) where {T <: Union{Float32, Float64}}
+    (isfinite(w) && isfinite(τ) && isfinite(q) && isfinite(ϕ) && isfinite(hbar)) ||
+        return T(NaN)
+    (iszero(w) || iszero(τ) || iszero(q) || iszero(ϕ)) && return zero(T)
+    m_w, e_w = frexp(w)
+    m_t, e_t = frexp(τ)
+    m_q, e_q = frexp(q)
+    m_p, e_p = frexp(ϕ)
+    m_h, e_h = frexp(hbar)
+    return ldexp(-((((m_w * m_t) * m_q) * m_p) / m_h), e_w + e_t + e_q + e_p - e_h)
+end
+
 @inline function _peierls_gauge_phase_2d(
         q::T, Λ_val::T, hbar::T) where {T <: Union{Float32, Float64}}
     iszero(Λ_val) && return zero(T)
