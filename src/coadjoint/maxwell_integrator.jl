@@ -54,8 +54,12 @@ their limit depends on the grid and can lie below ``\omega_p \Delta t = 1``. On
 non-uniform content grows. Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation
 in ``\mathcal{H}_{\mathrm{EM}}``.
 
-Supports `order = 2` (symmetric Strang splitting) and `order = 4` (symmetric Yoshida triple-jump
-composition ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
+Supports `order = 2` (symmetric Strang splitting
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+in 1D2V and
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_y(\tau) \circ \Phi_x(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+in 2D2V) and `order = 4` (symmetric Yoshida triple-jump composition
+``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
 
 On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact:
 its Picard iteration uses tolerance `tol` (default `nothing`, resolving to `64 * eps(T)` in

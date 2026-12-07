@@ -944,7 +944,8 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
     buf1, buf2, buf3 = data.buf1, data.buf2, data.buf3
     hat1, hat2, hat3 = data.hat1, data.hat2, data.hat3
 
-    # 1. Peierls gauge decomposition along x: Ax(x, y) = Ax_bar(y) + ∂_x Λ_x(x, y)
+    # 1. Peierls gauge decomposition along x: Ax(x, y) = Ax_bar(y) + ∂_x Λ_x(x, y) plus the
+    #    x-Nyquist content of Ax, which kx_d1 = 0 drops (K199)
     @inbounds for j in 1:Ny, i in 1:Nx
 
         buf1[i, j] = Complex{T}(Ax[i, j])
@@ -1104,7 +1105,8 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
     buf1, buf2, buf3 = data.buf1, data.buf2, data.buf3
     hat1, hat2, hat3 = data.hat1, data.hat2, data.hat3
 
-    # 1. Peierls gauge decomposition along y: Ay(x, y) = Ay_bar(x) + ∂_y Λ_y(x, y)
+    # 1. Peierls gauge decomposition along y: Ay(x, y) = Ay_bar(x) + ∂_y Λ_y(x, y) plus the
+    #    y-Nyquist content of Ay, which ky_d1 = 0 drops (K199)
     @inbounds for j in 1:Ny, i in 1:Nx
 
         buf1[i, j] = Complex{T}(Ay[i, j])
