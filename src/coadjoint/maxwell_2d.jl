@@ -145,6 +145,7 @@ mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
     end
 end
 
+Base.eltype(::Type{CoadjointMaxwellState2D{T}}) where {T} = T
 Base.eltype(::CoadjointMaxwellState2D{T}) where {T} = T
 Base.size(st::CoadjointMaxwellState2D) = size(st.U)
 Base.size(st::CoadjointMaxwellState2D, dim::Integer) = size(st.U, dim)
@@ -357,11 +358,64 @@ end
     iszero(Λ_val) && return zero(T)
     s = q / hbar
     θ = (isfinite(s) && abs(s) >= floatmin(T)) ? s * Λ_val :
-        _exact_phase_2d(-q, Λ_val, hbar)
+        _exact_phase_2d(one(T), -q, Λ_val, hbar)
     if !isfinite(θ)
-        θ = _exact_phase_2d(-q, Λ_val, hbar)
+        θ = _exact_phase_2d(one(T), -q, Λ_val, hbar)
     end
     return θ
+end
+
+@noinline function _exact_mul3(a::T, b::T, c::T) where {T <: Union{Float32, Float64}}
+    (isfinite(a) && isfinite(b) && isfinite(c)) || return T(NaN)
+    (iszero(a) || iszero(b) || iszero(c)) && return zero(T)
+    ma, ea = frexp(a)
+    mb, eb = frexp(b)
+    mc, ec = frexp(c)
+    return ldexp((ma * mb) * mc, ea + eb + ec)
+end
+
+@inline function _scaled_mul_complex(
+        q::T, g::T, z::Complex{T}) where {T <: Union{Float32, Float64}}
+    qg = q * g
+    if isfinite(qg) && abs(qg) >= floatmin(T)
+        res = qg * z
+        isfinite(res) && return res
+    end
+    return Complex{T}(_exact_mul3(q, g, real(z)), _exact_mul3(q, g, imag(z)))
+end
+
+@noinline function _exact_j0_scale(
+        q::T, s::T, L::T, h::T) where {T <: Union{Float32, Float64}}
+    (isfinite(q) && isfinite(s) && isfinite(L) && isfinite(h)) || return T(NaN)
+    (iszero(q) || iszero(s)) && return zero(T)
+    mq, eq = frexp(q)
+    ms, es = frexp(s)
+    mL, eL = frexp(L)
+    mh, eh = frexp(h)
+    return ldexp((mq * ms) / (mL * mh), eq + es - eL - eh)
+end
+
+@noinline function _exact_mul_div(
+        q::T, x::T, k::T) where {T <: Union{Float32, Float64}}
+    (isfinite(q) && isfinite(x) && isfinite(k)) || return T(NaN)
+    (iszero(q) || iszero(x)) && return zero(T)
+    mq, eq = frexp(q)
+    mx, ex = frexp(x)
+    mk, ek = frexp(k)
+    return ldexp((mq * mx) / mk, eq + ex - ek)
+end
+
+@inline function _scaled_im_q_div_k(
+        q::T, k::T, dn::Complex{T}) where {T <: Union{Float32, Float64}}
+    qk = q / k
+    if isfinite(qk) && abs(qk) >= floatmin(T)
+        re = -qk * imag(dn)
+        im_v = qk * real(dn)
+        if isfinite(re) && isfinite(im_v)
+            return Complex{T}(re, im_v)
+        end
+    end
+    return Complex{T}(-_exact_mul_div(q, imag(dn), k), _exact_mul_div(q, real(dn), k))
 end
 
 function _peierls_decompose_x_2d(basis::CoadjointFourierBasis2D{T}, q::T,
@@ -451,7 +505,7 @@ function _maxwell_2d_density_poisson(st::CoadjointMaxwellState2D{T}) where {T <:
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ph = (q * basis.G_hat[i, j]) * n_c[i, j]
+        ph = _scaled_mul_complex(q, basis.G_hat[i, j], n_c[i, j])
         ϕ_hat[i, j] = ph
         n_c[i, j] = ph
     end
@@ -619,7 +673,11 @@ function coadjoint_maxwell_invariants(
     end
 
     # Field energies (energy_B includes Nyquist modes via full basis.k2)
-    energy_E_long = (T(0.5) * q) * hxy * dot(n, ϕ)
+    dnϕ = dot(n, ϕ)
+    q_hxy = (T(0.5) * q) * hxy
+    el = (isfinite(q_hxy) && abs(q_hxy) >= floatmin(T)) ? q_hxy * dnϕ :
+         _exact_mul3(T(0.5) * q, hxy, dnϕ)
+    energy_E_long = isfinite(el) ? el : _exact_mul3(T(0.5) * q, hxy, dnϕ)
     energy_E_perp = T(0.5) * hxy * (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp))
     Ahx = Matrix{Complex{T}}(st.Ax)
     Ahy = Matrix{Complex{T}}(st.Ay)
@@ -899,7 +957,7 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
     G_hat = basis.G_hat
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        hat2[i, j] = (q * G_hat[i, j]) * hat1[i, j]
+        hat2[i, j] = _scaled_mul_complex(q, G_hat[i, j], hat1[i, j])
     end
     mul!(buf1, data.plan_b2, hat2)
 
@@ -917,9 +975,9 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
             G_phase[i, j] = one(Complex{T})
         else
             θ = fast_scale ? -(s_scale * ϕij) :
-                _exact_potential_phase_2d(τ_sub, q, ϕij, hbar)
+                _exact_potential_phase_2d(one(T), τ_sub, q, ϕij, hbar)
             if !isfinite(θ)
-                θ = _exact_potential_phase_2d(τ_sub, q, ϕij, hbar)
+                θ = _exact_potential_phase_2d(one(T), τ_sub, q, ϕij, hbar)
             end
             isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
             G_phase[i, j] = cis(θ)
@@ -1002,7 +1060,10 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
     vx_grid = basis.vx
     s_scale = τ_sub / hbar
     fast_scale = isfinite(s_scale) && (iszero(τ_sub) || abs(s_scale) >= floatmin(T))
-    fac_J0 = q / (basis.Lx * basis.hy)
+    denom_J0 = basis.Lx * basis.hy
+    fac_J0 = q / denom_J0
+    fast_J0 = isfinite(denom_J0) && abs(denom_J0) >= floatmin(T) &&
+              isfinite(fac_J0) && abs(fac_J0) >= floatmin(T)
 
     @inbounds for j in 1:Ny
         qAxb = q * Ax_bar[j]
@@ -1019,9 +1080,9 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
                 end
                 sj += v1 * s_ij
             else
-                θ = fast_scale ? -(s_scale * t1) : _exact_phase_2d(τ_sub, t1, hbar)
+                θ = fast_scale ? -(s_scale * t1) : _exact_phase_2d(one(T), τ_sub, t1, hbar)
                 if !isfinite(θ)
-                    θ = _exact_phase_2d(τ_sub, t1, hbar)
+                    θ = _exact_phase_2d(one(T), τ_sub, t1, hbar)
                 end
                 isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic x", T)
                 p = cis(θ)
@@ -1034,7 +1095,8 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
                 sj += v1 * s_ij
             end
         end
-        Jx0[j] = fac_J0 * sj
+        j0 = fast_J0 ? fac_J0 * sj : _exact_j0_scale(q, sj, basis.Lx, basis.hy)
+        Jx0[j] = isfinite(j0) ? j0 : _exact_j0_scale(q, sj, basis.Lx, basis.hy)
     end
 
     # 4. Inverse 1D FFT along x, post-step density n1, and restore gauge U = Gx * U_tmp
@@ -1064,10 +1126,7 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
             if iszero(ki)
                 hat2[i, j] = zero(Complex{T})
             else
-                dn = hat1[i, j]
-                q_ki = q / ki
-                # (im * q / ki) * dn = (-q_ki * imag(dn), q_ki * real(dn))
-                hat2[i, j] = Complex{T}(-q_ki * imag(dn), q_ki * real(dn))
+                hat2[i, j] = _scaled_im_q_div_k(q, ki, hat1[i, j])
             end
         end
     end
@@ -1179,7 +1238,10 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
     vy_grid = basis.vy
     s_scale = τ_sub / hbar
     fast_scale = isfinite(s_scale) && (iszero(τ_sub) || abs(s_scale) >= floatmin(T))
-    fac_J0 = q / (basis.hx * basis.Ly)
+    denom_J0 = basis.hx * basis.Ly
+    fac_J0 = q / denom_J0
+    fast_J0 = isfinite(denom_J0) && abs(denom_J0) >= floatmin(T) &&
+              isfinite(fac_J0) && abs(fac_J0) >= floatmin(T)
 
     @inbounds for i in 1:Nx
         qAyb = q * Ay_bar[i]
@@ -1196,9 +1258,9 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
                 end
                 si += v2 * s_ij
             else
-                θ = fast_scale ? -(s_scale * t2) : _exact_phase_2d(τ_sub, t2, hbar)
+                θ = fast_scale ? -(s_scale * t2) : _exact_phase_2d(one(T), τ_sub, t2, hbar)
                 if !isfinite(θ)
-                    θ = _exact_phase_2d(τ_sub, t2, hbar)
+                    θ = _exact_phase_2d(one(T), τ_sub, t2, hbar)
                 end
                 isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic y", T)
                 p = cis(θ)
@@ -1211,7 +1273,8 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
                 si += v2 * s_ij
             end
         end
-        Jy0[i] = fac_J0 * si
+        j0 = fast_J0 ? fac_J0 * si : _exact_j0_scale(q, si, basis.hx, basis.Ly)
+        Jy0[i] = isfinite(j0) ? j0 : _exact_j0_scale(q, si, basis.hx, basis.Ly)
     end
 
     # 4. Inverse 1D FFT along y, post-step density n1, and restore gauge U = Gy * U_tmp
@@ -1241,9 +1304,7 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
             if iszero(kj)
                 hat2[i, j] = zero(Complex{T})
             else
-                dn = hat1[i, j]
-                q_kj = q / kj
-                hat2[i, j] = Complex{T}(-q_kj * imag(dn), q_kj * real(dn))
+                hat2[i, j] = _scaled_im_q_div_k(q, kj, hat1[i, j])
             end
         end
     end
