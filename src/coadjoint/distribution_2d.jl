@@ -24,6 +24,21 @@ function _check_coadjoint_axis_2d(::Type{T}, domain::Tuple{Real, Real}, N::Integ
         throw(ArgumentError(
             "CoadjointFourierBasis2D: $axis_name grid nodes collapse in $T for domain ($a, $b) " *
             "and N = $N_int; use a higher precision or shift the domain"))
+    tol_h = sqrt(eps(T)) * h
+    x_prev = a
+    for j in 1:(N_int - 1)
+        ideal = T(j) * h
+        x_cur = a + ideal
+        (abs((x_cur - a) - ideal) <= tol_h && abs((x_cur - x_prev) - h) <= tol_h) ||
+            throw(ArgumentError(
+                "CoadjointFourierBasis2D: $axis_name grid is materially nonuniform in $T " *
+                "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
+        x_prev = x_cur
+    end
+    abs((b - x_prev) - h) <= tol_h ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis2D: $axis_name grid is materially nonuniform in $T " *
+            "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
     return a, b, L, N_int, h, hv
 end
 
@@ -121,9 +136,9 @@ orthogonal 2D Leray projection matrices `Pxx`, `Pxy`, `Pyy` onto
 
 When `T` is not given explicitly, it is promoted from the domain endpoints (or `Lx`, `Ly`),
 with integer inputs promoted to `Float64`. Throws `ArgumentError` for unsupported `T`, odd,
-`< 2`, `> typemax(Int)`, or `Bool` `Nx`/`Ny`, non-finite, non-increasing, `Bool`, or
-node-collapsing domains in `T`, non-finite, non-positive, subnormal, or `Bool` `hbar`, or
-extreme scales that overflow the spectral operators in `T`.
+`< 2`, `> typemax(Int)`, or `Bool` `Nx`/`Ny`, non-finite, non-increasing, `Bool`,
+node-collapsing, or materially nonuniform domains in `T`, non-finite, non-positive, subnormal,
+or `Bool` `hbar`, or extreme scales that overflow the spectral operators in `T`.
 """
 struct CoadjointFourierBasis2D{T <: Union{Float32, Float64}}
     x_domain::Tuple{T, T}
@@ -273,7 +288,9 @@ Fields:
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
 arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
-`Λ`, or `Bool` or non-finite `U`.
+`Λ`, or `Bool` or non-finite `U`. It does not check or normalise the orthonormality of `U`:
+callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
+when `Λ` is to hold the spectrum of ``\rho``.
 
     CoadjointOrbitDistribution2D(basis, f0; q = -one(T), rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
@@ -343,24 +360,19 @@ function _build_positive_factor_2d(
         basis::CoadjointFourierBasis2D{T}, f0) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
     N_tot = Nx * Ny
-    ax = first(basis.x_domain)
-    ay = first(basis.y_domain)
     x, y = basis.x, basis.y
-    kx, ky = basis.kx, basis.ky
     vx, vy = basis.vx, basis.vy
 
     cx = Matrix{Complex{T}}(undef, Nx, Nx)
     @inbounds for m in 1:Nx
-        km = kx[m]
         for i in 1:Nx
-            cx[i, m] = cis(km * (x[i] - ax))
+            cx[i, m] = cispi(T(2 * mod((i - 1) * (m - 1), Nx)) / T(Nx))
         end
     end
     cy = Matrix{Complex{T}}(undef, Ny, Ny)
     @inbounds for n in 1:Ny
-        kn = ky[n]
         for j in 1:Ny
-            cy[j, n] = cis(kn * (y[j] - ay))
+            cy[j, n] = cispi(T(2 * mod((j - 1) * (n - 1), Ny)) / T(Ny))
         end
     end
 
@@ -422,8 +434,8 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T}, f0;
     return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T)
 end
 
-function _build_separable_factor_1d(::Type{T}, grid::Vector{T}, k::Vector{T},
-        v::Vector{T}, a::T, h::T, hv::T, g, Fv,
+function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
+        v::Vector{T}, h::T, hv::T, g, Fv,
         axis_name::AbstractString) where {T <: Union{Float32, Float64}}
     N = length(grid)
     g_vals = Vector{T}(undef, N)
@@ -449,12 +461,12 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T}, k::Vector{T},
     sqrt_hhv = sqrt(h) * sqrt(hv)
     A = zeros(Complex{T}, N, N)
     @inbounds for m in 1:N
-        km = k[m]
         fvm = Fv_vals[m]
         for i in 1:N
             val = g_vals[i] * fvm
             if val > zero(T)
-                A[i, m] = (sqrt_hhv * sqrt(val)) * cis(km * (grid[i] - a))
+                phase = cispi(T(2 * mod((i - 1) * (m - 1), N)) / T(N))
+                A[i, m] = (sqrt_hhv * sqrt(val)) * phase
             end
         end
     end
@@ -473,11 +485,9 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
 
     Ax = _build_separable_factor_1d(
-        T, basis.x, basis.kx, basis.vx, first(basis.x_domain), basis.hx, basis.hvx,
-        gx, Fvx, "x")
+        T, basis.x, basis.vx, basis.hx, basis.hvx, gx, Fvx, "x")
     Ay = _build_separable_factor_1d(
-        T, basis.y, basis.ky, basis.vy, first(basis.y_domain), basis.hy, basis.hvy,
-        gy, Fvy, "y")
+        T, basis.y, basis.vy, basis.hy, basis.hvy, gy, Fvy, "y")
 
     Fx = svd!(Ax)
     Fy = svd!(Ay)
@@ -800,26 +810,29 @@ function _check_coadjoint_workspace_2d(d::CoadjointOrbitDistribution2D{TD},
     return nothing
 end
 
-# Exact overflow/underflow-safe phase -(τ * energy) / hbar via IEEE 754 exponent arithmetic.
+# Exact overflow/underflow-safe phase -(w * τ * energy) / hbar via IEEE 754 exponent arithmetic.
 @noinline function _exact_phase_2d(
-        τ::T, energy::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(τ) && isfinite(energy) && isfinite(hbar)) || return T(NaN)
-    (iszero(τ) || iszero(energy)) && return zero(T)
+        w::T, τ::T, energy::T, hbar::T) where {T <: Union{Float32, Float64}}
+    (isfinite(w) && isfinite(τ) && isfinite(energy) && isfinite(hbar)) || return T(NaN)
+    (iszero(w) || iszero(τ) || iszero(energy)) && return zero(T)
+    m_w, e_w = frexp(w)
     m_t, e_t = frexp(τ)
     m_e, e_e = frexp(energy)
     m_h, e_h = frexp(hbar)
-    return ldexp(-((m_t * m_e) / m_h), e_t + e_e - e_h)
+    return ldexp(-(((m_w * m_t) * m_e) / m_h), e_w + e_t + e_e - e_h)
 end
 
 @noinline function _exact_potential_phase_2d(
-        τ::T, q::T, ϕ::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(τ) && isfinite(q) && isfinite(ϕ) && isfinite(hbar)) || return T(NaN)
-    (iszero(τ) || iszero(q) || iszero(ϕ)) && return zero(T)
+        w::T, τ::T, q::T, ϕ::T, hbar::T) where {T <: Union{Float32, Float64}}
+    (isfinite(w) && isfinite(τ) && isfinite(q) && isfinite(ϕ) && isfinite(hbar)) ||
+        return T(NaN)
+    (iszero(w) || iszero(τ) || iszero(q) || iszero(ϕ)) && return zero(T)
+    m_w, e_w = frexp(w)
     m_t, e_t = frexp(τ)
     m_q, e_q = frexp(q)
     m_p, e_p = frexp(ϕ)
     m_h, e_h = frexp(hbar)
-    return ldexp(-(((m_t * m_q) * m_p) / m_h), e_t + e_q + e_p - e_h)
+    return ldexp(-((((m_w * m_t) * m_q) * m_p) / m_h), e_w + e_t + e_q + e_p - e_h)
 end
 
 function _fourier_2d_density_potential!(data::_Fourier2DWorkspaceData{T},
@@ -861,13 +874,15 @@ end
 
 function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_kin::T) where {T <: Union{Float32, Float64}}
+        w::T, τ::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, R = size(U)
     hbar = basis.hbar
     Tx = basis.Tx
     Ty = basis.Ty
-    s = τ_kin / hbar
-    fast_scale = isfinite(s) && (iszero(τ_kin) || abs(s) >= floatmin(T))
+    τ_w = w * τ
+    s = τ_w / hbar
+    fast_scale = isfinite(τ_w) && isfinite(s) &&
+                 (iszero(τ) || (abs(τ_w) >= floatmin(T) && abs(s) >= floatmin(T)))
 
     mul!(U, data.plan_fft_U, U)
     @inbounds for j in 1:Ny
@@ -875,8 +890,8 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
         θy = if iszero(tyj)
             zero(T)
         else
-            t = fast_scale ? -(s * tyj) : _exact_phase_2d(τ_kin, tyj, hbar)
-            isfinite(t) ? t : _exact_phase_2d(τ_kin, tyj, hbar)
+            t = fast_scale ? -(s * tyj) : _exact_phase_2d(w, τ, tyj, hbar)
+            isfinite(t) ? t : _exact_phase_2d(w, τ, tyj, hbar)
         end
         isfinite(θy) || _throw_phase_overflow("2D Fourier kinetic", T)
         for i in 1:Nx
@@ -885,8 +900,8 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
             θx = if iszero(txi)
                 zero(T)
             else
-                t = fast_scale ? -(s * txi) : _exact_phase_2d(τ_kin, txi, hbar)
-                isfinite(t) ? t : _exact_phase_2d(τ_kin, txi, hbar)
+                t = fast_scale ? -(s * txi) : _exact_phase_2d(w, τ, txi, hbar)
+                isfinite(t) ? t : _exact_phase_2d(w, τ, txi, hbar)
             end
             θ = θx + θy
             isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
@@ -902,16 +917,18 @@ end
 
 function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_kick::T) where {T <: Union{Float32, Float64}}
+        w::T, τ::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, R = size(U)
     hbar = basis.hbar
     q = data.q
     ϕ = _fourier_2d_density_potential!(data, basis, U, Λ)
-    prod_tq = τ_kick * q
+    τ_w = w * τ
+    prod_tq = τ_w * q
     s = prod_tq / hbar
-    fast_scale = isfinite(prod_tq) && isfinite(s) &&
-                 (iszero(τ_kick) ||
-                  (abs(prod_tq) >= floatmin(T) && abs(s) >= floatmin(T)))
+    fast_scale = isfinite(τ_w) && isfinite(prod_tq) && isfinite(s) &&
+                 (iszero(τ) ||
+                  (abs(τ_w) >= floatmin(T) && abs(prod_tq) >= floatmin(T) &&
+                   abs(s) >= floatmin(T)))
 
     @inbounds for j in 1:Ny, i in 1:Nx
 
@@ -920,9 +937,9 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
             _throw_phase_overflow("2D Fourier potential kick", T)
         end
         iszero(ϕij) && continue
-        θ = fast_scale ? -(s * ϕij) : _exact_potential_phase_2d(τ_kick, q, ϕij, hbar)
+        θ = fast_scale ? -(s * ϕij) : _exact_potential_phase_2d(w, τ, q, ϕij, hbar)
         if !isfinite(θ)
-            θ = _exact_potential_phase_2d(τ_kick, q, ϕij, hbar)
+            θ = _exact_potential_phase_2d(w, τ, q, ϕij, hbar)
         end
         isfinite(θ) || _throw_phase_overflow("2D Fourier potential kick", T)
         p = cis(θ)
@@ -933,14 +950,14 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
     return nothing
 end
 
-# Symmetric Strang substep T(τ/2) ∘ V(τ) ∘ T(τ/2).
+# Symmetric Strang substep T(w * τ / 2) ∘ V(w * τ) ∘ T(w * τ / 2).
 function _fourier_2d_strang_substep!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_sub::T) where {T <: Union{Float32, Float64}}
-    half_τ = T(0.5) * τ_sub
-    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
-    _fourier_2d_potential_kick!(U, Λ, basis, data, τ_sub)
-    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
+        w::T, τ::T) where {T <: Union{Float32, Float64}}
+    w_half = T(0.5) * w
+    _fourier_2d_kinetic_step!(U, basis, data, w_half, τ)
+    _fourier_2d_potential_kick!(U, Λ, basis, data, w, τ)
+    _fourier_2d_kinetic_step!(U, basis, data, w_half, τ)
     return nothing
 end
 
@@ -955,12 +972,12 @@ function _coadjoint_step_2d_impl!(d::CoadjointOrbitDistribution2D{T},
     copyto!(data.U_backup, U)
     try
         if method.order == 2
-            _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, one(T), τ_T)
         else
             w1, w0 = _yoshida_weights(T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w1, τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w0, τ_T)
+            _fourier_2d_strang_substep!(U, Λ, basis, data, w1, τ_T)
         end
     catch
         copyto!(U, data.U_backup)
