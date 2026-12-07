@@ -19,6 +19,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
+  Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
+  charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
+  with a copying direct constructor and a positive square-root kinetic factorisation constructor
+  supporting matrix or callable initial fields, optional Leray projection (`project_coulomb =
+  true`), index-based `cispi` DFT phases, and the exact canonical shift `(vx, vy) = (px - q Ax,
+  py - q Ay)`. Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex`, `Ey`, `Bz`, and copied `Ax`,
+  `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (exact Peierls kinetic energies,
+  Nyquist-consistent `energy_B` via full `basis.k2`, scaled `purity_casimir` and `cubic_casimir`,
+  and discrete Gauss, Coulomb-divergence, and orthonormality residuals),
+  `CoadjointMaxwellWorkspace` (concretely typed with batched 1D/2D FFTW plans and five-field
+  rollback buffers), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact Hamiltonian
+  splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with `diamagnetic ∈
+  (true, false)`, dynamic `ωp² = q² sum(Λ) / (Lx * Ly)`, Leray-projected exact continuity
+  currents, zero warm allocations, and exact five-field rollback on overflow; unscaled plain-`T`
+  FFTs, density sums, and field squares can overflow or underflow near `floatmax(T)` or
+  `floatmin(T)`, K194).
 - **`CoadjointTuckerDistribution2D`** represents a 2D2V coordinate-tensor Tucker / MCTDH
   coadjoint-orbit Vlasov–Poisson state (`Phi`, `Xi`, `C`, `Λ ≥ 0`, nonzero charge `q` defaulting
   to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`, with a copying direct

@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:744`
-- **evidence:** `_maxwell_spline_density_potential!` (`:604`), `_maxwell_spline_step_V!` (`:744`)
-  and `_maxwell_spline_step_T1!` (`:866`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+- **location:** `src/coadjoint/maxwell_integrator.jl:762`
+- **evidence:** `_maxwell_spline_density_potential!` (`:622`), `_maxwell_spline_step_V!` (`:762`)
+  and `_maxwell_spline_step_T1!` (`:884`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
   phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
   division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
   products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
@@ -1407,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:573`
-- **evidence:** the Strang substeps (`:573` Fourier, `:891` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:591`
+- **evidence:** the Strang substeps (`:591` Fourier, `:909` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
@@ -1477,3 +1477,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, eigen, and matrix-product
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
+
+### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl:433`
+- **evidence:** while `purity_casimir`, `cubic_casimir`, phase ratios, and `ωp²` are rescaled via
+  `frexp`/`ldexp`, the density sums (`maxwell_2d.jl:433`, `:878`), 1D/2D FFTs, field squares, and
+  positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
+  fields, `coadjoint_maxwell_invariants(st)` returns `mass = Inf32` and `energy_kinetic_x = NaN32`,
+  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` throws
+  `ErrorException: coadjoint_maxwell_step!: 2D Fourier potential kick phase overflowed in Float32`
+  while restoring `(U, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, orbital-square, and
+  field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
+  (see K192 and K193)
