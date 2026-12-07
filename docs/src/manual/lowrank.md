@@ -607,3 +607,38 @@ coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
 fields2 = coadjoint_maxwell_fields(st2)
 invs2 = coadjoint_maxwell_invariants(st2)
 ```
+
+### 3D3V coadjoint-orbit Vlasov–Poisson
+
+[`CoadjointFourierBasis3D`](@ref) defines a uniform 3D periodic Fourier spectral basis on
+``[a_x, b_x) \times [a_y, b_y) \times [a_z, b_z)`` with even mode counts ``N_x, N_y, N_z \ge 2``,
+cell volume ``dV = h_x h_y h_z``, velocity lattices ``v_x = \hbar k_x``, ``v_y = \hbar k_y``,
+``v_z = \hbar k_z``, 3D periodic Poisson Green multipliers `G_hat`, Nyquist-zeroed first-derivative
+wavenumbers `kx_d1`, `ky_d1`, `kz_d1`, and `k2_d1`.
+
+[`CoadjointOrbitDistribution3D`](@ref) represents the exact full-3D rank-``R`` positive
+density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` with
+``N_x \times N_y \times N_z \times R`` orbitals `U`, weights `Λ ≥ 0`, and particle charge `q`
+(default `-one(T)`), constructed directly or by separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive
+square-root factorisation from `(fx, fy, fz)`.
+
+[`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
+momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir, gauss_error,
+max_orthonormality_error)` with purity Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(16\pi^3\hbar^3)`` and cubic Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
+[`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
+symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
+and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
+rollback of `d.U` on phase or orbital overflow:
+
+```julia
+basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
+fx(x, vx) = (1 + 0.2 * cos(0.5 * x)) * exp(-vx^2 / 2) / sqrt(2π)
+fy(y, vy) = (1 + 0.15 * sin(2π * y / 3π)) * exp(-vy^2 / 2) / sqrt(2π)
+fz(z, vz) = (1 + 0.1 * cos(2π * z / 2.5π)) * exp(-vz^2 / 2) / sqrt(2π)
+d3 = CoadjointOrbitDistribution3D(basis3, fx, fy, fz; rmax = 8)
+ws3 = CoadjointWorkspace(d3)
+coadjoint_step!(d3, CoadjointSplitting(4), ws3, 0.1)
+invs3 = coadjoint_invariants(d3)
+```

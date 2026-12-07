@@ -1425,10 +1425,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:386`
-- **evidence:** the Fourier potential kick (`integrator.jl:386`) and the Fourier kinetic substep
-  (`:411`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:528`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+- **location:** `src/coadjoint/integrator.jl:406`
+- **evidence:** the Fourier potential kick (`integrator.jl:406`) and the Fourier kinetic substep
+  (`:431`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`:548`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
   (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
@@ -1606,3 +1606,29 @@ has left the file, or that lived only on a merged branch, stays taken.
   readout that keeps them. Raised by CodeRabbit on PR #201; no reproducer run yet.
 - **kind:** defect
 - **found:** PR #201
+
+### K202 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/distribution_3d.jl:786`
+- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:786`, `:796`, `:806`) evaluates
+  `τ_kin * Tx[i]`, `τ_kin * Ty[j]`, and `τ_kin * Tz[l]` and the potential kick (`:840`) evaluates
+  `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
+  its weights before the substeps (`:876`); `purity_casimir` and `cubic_casimir` (`:527`, `:528`)
+  evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
+  evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
+  `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
+  `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
+  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `coadjoint_step!`
+  with `CoadjointSplitting(2)` throws `coadjoint_step!: 3D Fourier kinetic x phase overflowed in
+  Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis3D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2, 2; hbar = 1.0f-10)`,
+  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message because `w1 * τ` overflows. On
+  `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
+  with `U[1, 1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
+  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `2.02e16` and
+  `5.42e12`. With `hbar = 1.0f-8` and `Λ = Float32[1.0f-16]`, it returns `cubic_casimir = NaN32`,
+  where the exact value is `5.42e-6`.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
+  and invariants (see K191, K192, and K196)

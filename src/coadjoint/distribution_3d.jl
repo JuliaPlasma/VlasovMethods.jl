@@ -1,0 +1,907 @@
+function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N::Integer,
+        hbar_T::T, axis_name::AbstractString) where {T <: Union{Float32, Float64}}
+    !(N isa Bool) && N >= 2 && iseven(N) && N <= typemax(Int) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name requires an even integer in 2:$(typemax(Int)), got $N"))
+    !(domain[1] isa Bool) && !(domain[2] isa Bool) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name domain endpoints must be real numbers, not Bool"))
+    a = convert(T, domain[1])
+    b = convert(T, domain[2])
+    L = b - a
+    isfinite(a) && isfinite(b) && isfinite(L) && L > zero(T) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name domain must be finite with b > a in $T, got ($a, $b)"))
+    N_int = Int(N)
+    h = L / T(N_int)
+    hv = (T(2) * T(π)) * (hbar_T / L)
+    isfinite(h) && h > zero(T) && isfinite(hv) && hv >= floatmin(T) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid spacings (h = $h, hv = $hv) require " *
+            "finite h > 0 and hv ≥ floatmin($T)"))
+    all(j -> a + T(j) * h > a + T(j - 1) * h, 1:(N_int - 1)) &&
+    a + T(N_int - 1) * h < b ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid nodes collapse in $T for domain ($a, $b) " *
+            "and N = $N_int; use a higher precision or shift the domain"))
+    tol_h = sqrt(eps(T)) * h
+    x_prev = a
+    for j in 1:(N_int - 1)
+        ideal = T(j) * h
+        x_cur = a + ideal
+        (abs((x_cur - a) - ideal) <= tol_h && abs((x_cur - x_prev) - h) <= tol_h) ||
+            throw(ArgumentError(
+                "CoadjointFourierBasis3D: $axis_name grid is materially nonuniform in $T " *
+                "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
+        x_prev = x_cur
+    end
+    abs((b - x_prev) - h) <= tol_h ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid is materially nonuniform in $T " *
+            "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
+    return a, b, L, N_int, h, hv
+end
+
+function _validate_basis_3d_hbar(::Type{T}, hbar::Real) where {T <: Union{Float32, Float64}}
+    !(hbar isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: hbar must be a real number, got Bool $hbar"))
+    hbar_T = convert(T, hbar)
+    isfinite(hbar_T) && hbar_T > zero(T) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: hbar must be finite and positive in $T, got $hbar (converted to $hbar_T)"))
+    hbar_T >= floatmin(T) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: hbar must be ≥ floatmin($T) = $(floatmin(T)), got subnormal $hbar_T"))
+    return hbar_T
+end
+
+function _build_fourier_operators_3d(::Type{T}, ax::T, ay::T, az::T,
+        Lx::T, Ly::T, Lz::T, Nx_int::Int, Ny_int::Int, Nz_int::Int,
+        hx::T, hy::T, hz::T, hbar_T::T) where {T <: Union{Float32, Float64}}
+    x = T[ax + T(i - 1) * hx for i in 1:Nx_int]
+    y = T[ay + T(j - 1) * hy for j in 1:Ny_int]
+    z = T[az + T(l - 1) * hz for l in 1:Nz_int]
+    kx, kx_d1 = _fourier_wavenumbers(T, Nx_int, Lx)
+    ky, ky_d1 = _fourier_wavenumbers(T, Ny_int, Ly)
+    kz, kz_d1 = _fourier_wavenumbers(T, Nz_int, Lz)
+    vx = hbar_T .* kx
+    vy = hbar_T .* ky
+    vz = hbar_T .* kz
+    Tx = (vx ./ T(2)) .* vx
+    Ty = (vy ./ T(2)) .* vy
+    Tz = (vz ./ T(2)) .* vz
+
+    k2 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
+    G_hat = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
+    k2_d1 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
+    @inbounds for l in 1:Nz_int
+        kzl = kz[l]
+        kzl2 = kzl * kzl
+        kzdl = kz_d1[l]
+        kzdl2 = kzdl * kzdl
+        for j in 1:Ny_int
+            kyj = ky[j]
+            kyj2 = kyj * kyj
+            kydj = ky_d1[j]
+            kydj2 = kydj * kydj
+            for i in 1:Nx_int
+                kxi = kx[i]
+                k2_ijl = (kxi * kxi + kyj2) + kzl2
+                k2[i, j, l] = k2_ijl
+                G_hat[i, j, l] = (i == 1 && j == 1 && l == 1) ? zero(T) : inv(k2_ijl)
+
+                kxdi = kx_d1[i]
+                k2_d1[i, j, l] = (kxdi * kxdi + kydj2) + kzdl2
+            end
+        end
+    end
+
+    all(isfinite, kx) && all(isfinite, ky) && all(isfinite, kz) &&
+    all(isfinite, vx) && all(isfinite, vy) && all(isfinite, vz) &&
+    all(isfinite, Tx) && all(isfinite, Ty) && all(isfinite, Tz) &&
+    all(isfinite, k2) && all(isfinite, G_hat) && all(isfinite, k2_d1) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: spectral operators overflowed in $T for " *
+            "Lx = $Lx, Ly = $Ly, Lz = $Lz, hbar = $hbar_T"))
+
+    return x, y, z, kx, ky, kz, kx_d1, ky_d1, kz_d1, vx, vy, vz, Tx, Ty, Tz, k2, G_hat,
+    k2_d1
+end
+
+@doc raw"""
+    CoadjointFourierBasis3D{T <: Union{Float32, Float64}}(x_domain, y_domain, z_domain, Nx, Ny, Nz; hbar)
+    CoadjointFourierBasis3D(x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real}, z_domain::Tuple{Real, Real}, Nx::Integer, Ny::Integer, Nz::Integer; hbar::Real)
+    CoadjointFourierBasis3D(Lx::Real, Ly::Real, Lz::Real, Nx::Integer, Ny::Integer, Nz::Integer; hbar::Real)
+
+Uniform 3D periodic Fourier spectral basis on ``[a_x, b_x) \times [a_y, b_y) \times [a_z, b_z)``
+with periods ``L_x = b_x - a_x``, ``L_y = b_y - a_y``, ``L_z = b_z - a_z``, cell volume
+``dV = h_x h_y h_z``, even mode counts `Nx, Ny, Nz ≥ 2`, and semiclassical parameter `hbar > 0`
+in floating-point precision `T ∈ {Float32, Float64}`.
+
+Stores spatial nodes `x`, `y`, `z`, FFTW-ordered wavenumbers `kx`, `ky`, `kz`, first-derivative
+wavenumbers `kx_d1`, `ky_d1`, `kz_d1` (matching `kx`, `ky`, `kz` with the Nyquist index
+`N ÷ 2 + 1` zeroed), velocity lattices `vx = hbar .* kx`, `vy = hbar .* ky`, `vz = hbar .* kz`,
+kinetic eigenvalues `Tx = vx.^2 / 2`, `Ty = vy.^2 / 2`, `Tz = vz.^2 / 2`, 3D Laplacian
+multipliers `k2[i, j, l] = kx[i]^2 + ky[j]^2 + kz[l]^2`, zero-mean 3D periodic Poisson Green
+multipliers `G_hat` (`0` at `(1, 1, 1)` and `inv(k2[i, j, l])` elsewhere), and first-derivative
+squared wavenumbers `k2_d1[i, j, l] = kx_d1[i]^2 + ky_d1[j]^2 + kz_d1[l]^2`.
+
+When `T` is not given explicitly, it is promoted from the domain endpoints (or `Lx`, `Ly`, `Lz`),
+with integer inputs promoted to `Float64`. Throws `ArgumentError` for unsupported `T`, odd,
+`< 2`, `> typemax(Int)`, or `Bool` `Nx`/`Ny`/`Nz`, grid sizes whose product overflows `Int`,
+non-finite, non-increasing, `Bool`, node-collapsing, or materially nonuniform domains in `T`,
+non-finite, non-positive, subnormal, or `Bool` `hbar`, cell volume `dV` outside normal finite
+`T`, or extreme scales that overflow the spectral operators in `T`.
+"""
+struct CoadjointFourierBasis3D{T <: Union{Float32, Float64}} <: AbstractCoadjointBasis3D{T}
+    x_domain::Tuple{T, T}
+    y_domain::Tuple{T, T}
+    z_domain::Tuple{T, T}
+    Lx::T
+    Ly::T
+    Lz::T
+    Nx::Int
+    Ny::Int
+    Nz::Int
+    hx::T
+    hy::T
+    hz::T
+    dV::T
+    hbar::T
+    hvx::T
+    hvy::T
+    hvz::T
+    x::Vector{T}
+    y::Vector{T}
+    z::Vector{T}
+    kx::Vector{T}
+    ky::Vector{T}
+    kz::Vector{T}
+    kx_d1::Vector{T}
+    ky_d1::Vector{T}
+    kz_d1::Vector{T}
+    vx::Vector{T}
+    vy::Vector{T}
+    vz::Vector{T}
+    Tx::Vector{T}
+    Ty::Vector{T}
+    Tz::Vector{T}
+    k2::Array{T, 3}
+    G_hat::Array{T, 3}
+    k2_d1::Array{T, 3}
+
+    function CoadjointFourierBasis3D{T}(
+            x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real},
+            z_domain::Tuple{Real, Real}, Nx::Integer, Ny::Integer, Nz::Integer;
+            hbar::Real) where {T <: Union{Float32, Float64}}
+        hbar_T = _validate_basis_3d_hbar(T, hbar)
+        ax, bx, Lx, Nx_int, hx, hvx = _check_coadjoint_axis_3d(
+            T, x_domain, Nx, hbar_T, "x")
+        ay, by, Ly, Ny_int, hy, hvy = _check_coadjoint_axis_3d(
+            T, y_domain, Ny, hbar_T, "y")
+        az, bz, Lz, Nz_int, hz, hvz = _check_coadjoint_axis_3d(
+            T, z_domain, Nz, hbar_T, "z")
+        nxy, ov1 = Base.mul_with_overflow(Nx_int, Ny_int)
+        _, ov2 = Base.mul_with_overflow(nxy, Nz_int)
+        !(ov1 || ov2) || throw(ArgumentError(
+            "CoadjointFourierBasis3D: grid size ($Nx_int, $Ny_int, $Nz_int) overflows Int"))
+        dV = (hx * hy) * hz
+        isfinite(dV) && dV >= floatmin(T) || throw(ArgumentError(
+            "CoadjointFourierBasis3D: cell volume dV = $dV requires finite dV ≥ floatmin($T)"))
+        x, y, z, kx, ky, kz, kx_d1, ky_d1, kz_d1, vx, vy, vz, Tx, Ty, Tz,
+        k2, G_hat, k2_d1 = _build_fourier_operators_3d(
+            T, ax, ay, az, Lx, Ly, Lz, Nx_int, Ny_int, Nz_int, hx, hy, hz, hbar_T)
+        return new{T}(
+            (ax, bx), (ay, by), (az, bz), Lx, Ly, Lz, Nx_int, Ny_int, Nz_int,
+            hx, hy, hz, dV, hbar_T, hvx, hvy, hvz,
+            x, y, z, kx, ky, kz, kx_d1, ky_d1, kz_d1, vx, vy, vz, Tx, Ty, Tz,
+            k2, G_hat, k2_d1)
+    end
+end
+
+function CoadjointFourierBasis3D(
+        x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real},
+        z_domain::Tuple{Real, Real}, Nx::Integer, Ny::Integer, Nz::Integer; hbar::Real)
+    !(x_domain[1] isa Bool) && !(x_domain[2] isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: x domain endpoints must be real numbers, not Bool"))
+    !(y_domain[1] isa Bool) && !(y_domain[2] isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: y domain endpoints must be real numbers, not Bool"))
+    !(z_domain[1] isa Bool) && !(z_domain[2] isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: z domain endpoints must be real numbers, not Bool"))
+    T = promote_type(typeof(float(x_domain[1])), typeof(float(x_domain[2])),
+        typeof(float(y_domain[1])), typeof(float(y_domain[2])),
+        typeof(float(z_domain[1])), typeof(float(z_domain[2])))
+    T <: Union{Float32, Float64} || throw(ArgumentError(
+        "CoadjointFourierBasis3D: requires T = Float32 or Float64, got T = $T"))
+    return CoadjointFourierBasis3D{T}(x_domain, y_domain, z_domain, Nx, Ny, Nz; hbar)
+end
+
+function CoadjointFourierBasis3D(
+        Lx::Real, Ly::Real, Lz::Real, Nx::Integer, Ny::Integer, Nz::Integer; hbar::Real)
+    !(Lx isa Bool) && !(Ly isa Bool) && !(Lz isa Bool) || throw(ArgumentError(
+        "CoadjointFourierBasis3D: domain lengths Lx, Ly, and Lz must be real numbers, not Bool"))
+    T = promote_type(typeof(float(Lx)), typeof(float(Ly)), typeof(float(Lz)))
+    T <: Union{Float32, Float64} || throw(ArgumentError(
+        "CoadjointFourierBasis3D: requires T = Float32 or Float64, got T = $T"))
+    return CoadjointFourierBasis3D{T}(
+        (zero(T), convert(T, Lx)), (zero(T), convert(T, Ly)),
+        (zero(T), convert(T, Lz)), Nx, Ny, Nz; hbar)
+end
+
+Base.eltype(::CoadjointFourierBasis3D{T}) where {T} = T
+Base.eltype(::Type{CoadjointFourierBasis3D{T}}) where {T} = T
+Base.size(b::CoadjointFourierBasis3D) = (b.Nx, b.Ny, b.Nz)
+Base.size(b::CoadjointFourierBasis3D, dim::Integer) = size(b.k2, dim)
+Base.length(b::CoadjointFourierBasis3D) = b.Nx * b.Ny * b.Nz
+
+function _validate_orbit_factors_3d(basis::CoadjointFourierBasis3D{T},
+        U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real},
+        q::Real) where {T <: Union{Float32, Float64}}
+    Base.require_one_based_indexing(U, Λ)
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    (size(U, 1) == Nx && size(U, 2) == Ny && size(U, 3) == Nz) ||
+        throw(DimensionMismatch(
+            "CoadjointOrbitDistribution3D: U has spatial size " *
+            "($(size(U, 1)), $(size(U, 2)), $(size(U, 3))), expected ($Nx, $Ny, $Nz)"))
+    R = size(U, 4)
+    length(Λ) == R || throw(DimensionMismatch(
+        "CoadjointOrbitDistribution3D: Λ has length $(length(Λ)), expected $R"))
+    N_tot = length(basis)
+    1 <= R <= N_tot || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: rank R = $R must lie in 1:$N_tot"))
+    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
+    (eltype(U) !== Bool && !(eltype(U) <: Complex{Bool}) &&
+     (isconcretetype(eltype(U)) ||
+      !any(x -> x isa Bool || x isa Complex{Bool}, U))) ||
+        throw(ArgumentError(
+            "CoadjointOrbitDistribution3D: U entries must be numeric, not Bool"))
+    (eltype(Λ) !== Bool &&
+     (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ))) ||
+        throw(ArgumentError(
+            "CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool"))
+    U_T = Array{Complex{T}, 4}(U)
+    Λ_T = Vector{T}(Λ)
+    all(isfinite, U_T) || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: U contains non-finite entries in Complex{$T}"))
+    all(isfinite, Λ_T) || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: Λ contains non-finite entries in $T"))
+    all(>=(zero(T)), Λ_T) || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: Λ entries must be non-negative in $T"))
+    return q_T, U_T, Λ_T
+end
+
+@doc raw"""
+    CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
+
+Exact full-3D positive phase-space density operator on a rank-``R`` coadjoint orbit of
+``\mathrm{U}(N_x N_y N_z)`` over a [`CoadjointFourierBasis3D`](@ref) in floating-point precision
+`T ∈ {Float32, Float64}`:
+
+```math
+\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger , \qquad
+\Lambda = \operatorname{diag}(\Lambda_1, \dots, \Lambda_R) \ge 0 ,
+```
+
+where `U` has shape `(Nx, Ny, Nz, R)` (`U_mat = reshape(U, Nx * Ny * Nz, R)` satisfies
+``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) and `q` is the nonzero particle charge
+(default `-one(T)`).
+
+The type does not subtype `DistributionFunction`, because it provides no pointwise evaluation of
+the distribution function.
+
+Fields:
+
+  - `basis::CoadjointFourierBasis3D{T}` (`const`): 3D periodic Fourier spectral basis;
+  - `q::T` (`const`): particle charge (finite and nonzero);
+  - `U::Array{Complex{T}, 4}`: `Nx × Ny × Nz × R` orbital tensor;
+  - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights.
+
+    CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T))
+
+Direct constructor copying `U` into a fresh `Array{Complex{T}, 4}` and `Λ` into a fresh
+`Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
+arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
+`Λ`, or `Bool` or non-finite `U`. It does not check or normalise the orthonormality of `U`:
+callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
+when `Λ` is to hold the spectrum of ``\rho``.
+
+    CoadjointOrbitDistribution3D(basis, fx, fy, fz; q = -one(T), rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
+
+Separable positive-factorisation constructor for
+``f_0(x, y, z, v_x, v_y, v_z) = f_x(x, v_x) f_y(y, v_y) f_z(z, v_z)`` that builds 1D positive
+square-root factorisations along each axis in ``O(N_x^3 + N_y^3 + N_z^3)`` time and selects the
+top `R ≤ rmax` Kronecker product orbitals ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}``
+by weight ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1``
+(at least one mode). Negative values of `fx`, `fy`, `fz` are clipped to zero independently per
+axis; non-finite or `Bool` values throw `ArgumentError`. An identically zero (or non-positive)
+factor or underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit
+orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass && R < length(basis)`.
+
+[`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
+`(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, momentum_z,
+purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type
+`T`:
+
+  - exact 3D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})``,
+    `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
+    `energy == energy_kinetic + energy_potential`;
+  - `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)` and
+    `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`;
+  - `gauss_error = max|-Δ ϕ - q (n - n_bar)|` and elementwise
+    `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
+
+The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
+intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so
+values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K202).
+"""
+mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
+    const basis::CoadjointFourierBasis3D{T}
+    const q::T
+    U::Array{Complex{T}, 4}
+    Λ::Vector{T}
+
+    function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
+            U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real};
+            q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+        q_T, U_T, Λ_T = _validate_orbit_factors_3d(basis, U, Λ, q)
+        return new{T}(basis, q_T, U_T, Λ_T)
+    end
+end
+
+function _canonical_unit_orbital_3d(
+        basis::CoadjointFourierBasis3D{T}) where {T <: Union{Float32, Float64}}
+    U = zeros(Complex{T}, basis.Nx, basis.Ny, basis.Nz, 1)
+    U[1, 1, 1, 1] = one(Complex{T})
+    return U
+end
+
+function _validate_rtol_3d(
+        ::Type{T}, rtol::Real) where {T <: Union{Float32, Float64}}
+    !(rtol isa Bool) || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: rtol must be a real number, got Bool $rtol"))
+    rtol_T = convert(T, rtol)
+    isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: rtol must be finite and ≥ 0 in $T, got $rtol"))
+    return rtol_T
+end
+
+function _build_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
+        v::Vector{T}, h::T, hv::T, f1d,
+        axis_name::AbstractString) where {T <: Union{Float32, Float64}}
+    N = length(grid)
+    sqrt_hhv = sqrt(h) * sqrt(hv)
+    A = zeros(Complex{T}, N, N)
+    @inbounds for m in 1:N
+        vm = v[m]
+        for i in 1:N
+            f_raw = f1d(grid[i], vm)
+            !(f_raw isa Bool) || throw(ArgumentError(
+                "CoadjointOrbitDistribution3D: f$axis_name must return a real number, got Bool $f_raw"))
+            fv = convert(T, f_raw)
+            isfinite(fv) || throw(ArgumentError(
+                "CoadjointOrbitDistribution3D: f$axis_name returned non-finite value $f_raw " *
+                "at ($(grid[i]), $vm)"))
+            if fv > zero(T)
+                phase = cispi(T(2 * mod((i - 1) * (m - 1), N)) / T(N))
+                A[i, m] = (sqrt_hhv * sqrt(fv)) * phase
+            end
+        end
+    end
+    return A
+end
+
+function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
+        fx, fy, fz; q::Real = -one(T), rmax::Integer = length(basis),
+        rtol::Real = T(1e-10), rescale_mass::Bool = true) where {T <:
+                                                                 Union{Float32, Float64}}
+    N_tot = length(basis)
+    !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
+        "CoadjointOrbitDistribution3D: rmax = $rmax must be an integer in 1:$N_tot"))
+    rtol_T = _validate_rtol_3d(T, rtol)
+    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
+
+    Ax = _build_positive_factor_1d_3d(
+        T, basis.x, basis.vx, basis.hx, basis.hvx, fx, "x")
+    Ay = _build_positive_factor_1d_3d(
+        T, basis.y, basis.vy, basis.hy, basis.hvy, fy, "y")
+    Az = _build_positive_factor_1d_3d(
+        T, basis.z, basis.vz, basis.hz, basis.hvz, fz, "z")
+
+    Fx = svd!(Ax)
+    Fy = svd!(Ay)
+    Fz = svd!(Az)
+    Λx_all = Vector{T}(Fx.S .^ 2)
+    Λy_all = Vector{T}(Fy.S .^ 2)
+    Λz_all = Vector{T}(Fz.S .^ 2)
+
+    if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
+        return CoadjointOrbitDistribution3D(
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T)
+    end
+
+    r_x = max(1, count(>=(rtol_T * Λx_all[1]), Λx_all))
+    r_y = max(1, count(>=(rtol_T * Λy_all[1]), Λy_all))
+    r_z = max(1, count(>=(rtol_T * Λz_all[1]), Λz_all))
+
+    triples = Vector{Tuple{T, Int, Int, Int}}(undef, r_x * r_y * r_z)
+    idx = 0
+    @inbounds for c in 1:r_z
+        lz = Λz_all[c]
+        for b in 1:r_y
+            lyz = Λy_all[b] * lz
+            for a in 1:r_x
+                idx += 1
+                triples[idx] = (Λx_all[a] * lyz, a, b, c)
+            end
+        end
+    end
+    sort!(triples; by = p -> (-p[1], p[2], p[3], p[4]))
+
+    if iszero(triples[1][1])
+        return CoadjointOrbitDistribution3D(
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T)
+    end
+
+    thresh = rtol_T * triples[1][1]
+    r_tol = max(1, count(p -> p[1] >= thresh, triples))
+    R = min(Int(rmax), r_tol)
+
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    Ux = Fx.U
+    Uy = Fy.U
+    Uz = Fz.U
+    U_sel = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
+    Λ_sel = Vector{T}(undef, R)
+    @inbounds for r in 1:R
+        w, a, b, c = triples[r]
+        Λ_sel[r] = w
+        for l in 1:Nz
+            uz_lc = Uz[l, c]
+            for j in 1:Ny
+                uyz = Uy[j, b] * uz_lc
+                for i in 1:Nx
+                    U_sel[i, j, l, r] = Ux[i, a] * uyz
+                end
+            end
+        end
+    end
+    if rescale_mass && R < N_tot
+        Λ_sel .*= ((sum(Λx_all) * sum(Λy_all)) * sum(Λz_all)) / sum(Λ_sel)
+    end
+    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T)
+end
+
+Base.eltype(::CoadjointOrbitDistribution3D{T}) where {T} = T
+Base.eltype(::Type{CoadjointOrbitDistribution3D{T}}) where {T} = T
+Base.size(d::CoadjointOrbitDistribution3D) = size(d.U)
+Base.size(d::CoadjointOrbitDistribution3D, dim::Integer) = size(d.U, dim)
+
+function _check_distribution_3d_shape(
+        d::CoadjointOrbitDistribution3D, context::AbstractString)
+    Nx, Ny, Nz = d.basis.Nx, d.basis.Ny, d.basis.Nz
+    (size(d.U, 1) == Nx && size(d.U, 2) == Ny && size(d.U, 3) == Nz) ||
+        throw(DimensionMismatch(
+            "$context: d.U has spatial size ($(size(d.U, 1)), $(size(d.U, 2)), $(size(d.U, 3))), " *
+            "expected ($Nx, $Ny, $Nz)"))
+    length(d.Λ) == size(d.U, 4) || throw(DimensionMismatch(
+        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 4))"))
+    return nothing
+end
+
+# 3D purity Casimir Tr((G_ov Λ)^2) / (16π^3 ħ^3) and cubic Casimir
+# Re(Tr((G_ov Λ)^3)) / (192π^6 ħ^6) for Hermitian G_ov.
+function _casimirs_3d(
+        G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T <:
+                                                                Union{Float32, Float64}}
+    R = length(Λ)
+
+    # t2 = Tr((G_ov * Diagonal(Λ))^2)
+    t2 = zero(T)
+    @inbounds for b in 1:R
+        lb = Λ[b]
+        iszero(lb) && continue
+        for a in 1:R
+            la = Λ[a]
+            iszero(la) && continue
+            t2 += (la * lb) * abs2(G_ov[a, b])
+        end
+    end
+
+    # t3 = Re(Tr((G_ov * Diagonal(Λ))^3))
+    A = Matrix{Complex{T}}(undef, R, R)
+    @inbounds for b in 1:R
+        lb = Λ[b]
+        for a in 1:R
+            A[a, b] = G_ov[a, b] * lb
+        end
+    end
+    A2 = A * A
+    t3 = zero(T)
+    @inbounds for b in 1:R
+        for a in 1:R
+            t3 += real(A2[a, b] * A[b, a])
+        end
+    end
+
+    pi_T = T(π)
+    pi3 = (pi_T * pi_T) * pi_T
+    h3 = (hbar * hbar) * hbar
+    purity = t2 / ((T(16) * pi3) * h3)
+    cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))
+    return purity, cubic
+end
+
+@doc raw"""
+    coadjoint_invariants(d::CoadjointOrbitDistribution3D{T})
+
+Compute the exact 3D3V operator invariants of `d` in precision `T`, returning a `NamedTuple` with
+fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `momentum_y`,
+`momentum_z`, `purity_casimir`, `cubic_casimir`, `gauss_error`, and `max_orthonormality_error`,
+each of type `T`.
+
+Solves the zero-mean 3D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
+using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
+`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q (n - n_bar)|`,
+`max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
+`purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`.
+
+Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 3D
+FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach `floatmin(T)` or
+`floatmax(T)` can underflow or overflow (K202).
+"""
+function coadjoint_invariants(
+        d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
+    _check_distribution_3d_shape(d, "coadjoint_invariants")
+    basis = d.basis
+    U = d.U
+    Λ = d.Λ
+    q = d.q
+    Nx, Ny, Nz, R = size(U)
+    inv_dV = inv(basis.dV)
+
+    n = Array{T, 3}(undef, Nx, Ny, Nz)
+    n_c = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        s = zero(T)
+        for a in 1:R
+            s += Λ[a] * abs2(U[i, j, l, a])
+        end
+        nijl = s * inv_dV
+        n[i, j, l] = nijl
+        n_c[i, j, l] = Complex{T}(nijl)
+    end
+
+    n_hat = fft(n_c)
+    ϕ_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    lap_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ph = (q * basis.G_hat[i, j, l]) * n_hat[i, j, l]
+        ϕ_hat[i, j, l] = ph
+        lap_hat[i, j, l] = basis.k2[i, j, l] * ph
+    end
+    ϕ = real.(ifft(ϕ_hat))
+    neg_lap_ϕ = real.(ifft(lap_hat))
+
+    mass = basis.dV * sum(n)
+    n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
+    s_ep = zero(T)
+    gauss_error = zero(T)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        dn = n[i, j, l] - n_bar
+        s_ep += dn * ϕ[i, j, l]
+        err_ijl = abs(neg_lap_ϕ[i, j, l] - q * dn)
+        gauss_error = max(gauss_error, err_ijl)
+    end
+    energy_potential = (T(0.5) * q) * basis.dV * s_ep
+
+    Uk = fft(U, (1, 2, 3))
+    inv_N = inv((T(Nx) * T(Ny)) * T(Nz))
+    energy_kinetic = zero(T)
+    momentum_x = zero(T)
+    momentum_y = zero(T)
+    momentum_z = zero(T)
+    Tx, Ty, Tz = basis.Tx, basis.Ty, basis.Tz
+    vx, vy, vz = basis.vx, basis.vy, basis.vz
+    @inbounds for a in 1:R
+        la = Λ[a] * inv_N
+        iszero(la) && continue
+        for l in 1:Nz
+            tzl = Tz[l]
+            vzl = vz[l]
+            for j in 1:Ny
+                tyj = Ty[j]
+                vyj = vy[j]
+                for i in 1:Nx
+                    a2 = abs2(Uk[i, j, l, a])
+                    w = la * a2
+                    energy_kinetic += (w * Tx[i] + w * tyj) + w * tzl
+                    momentum_x += w * vx[i]
+                    momentum_y += w * vyj
+                    momentum_z += w * vzl
+                end
+            end
+        end
+    end
+
+    U_mat = reshape(U, Nx * Ny * Nz, R)
+    G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
+    purity_casimir, cubic_casimir = _casimirs_3d(G_ov, Λ, basis.hbar)
+    max_orthonormality_error = _max_gram_error(G_ov)
+    energy = energy_kinetic + energy_potential
+
+    return (; mass, energy_kinetic, energy_potential, energy,
+        momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir,
+        gauss_error, max_orthonormality_error)
+end
+
+struct _Fourier3DWorkspaceData{T <: Union{Float32, Float64}, PFU, PBU, PF3, PB3}
+    q::T
+    n::Array{T, 3}
+    ϕ::Array{T, 3}
+    n_c::Array{Complex{T}, 3}
+    n_hat::Array{Complex{T}, 3}
+    ϕ_hat::Array{Complex{T}, 3}
+    ϕ_c::Array{Complex{T}, 3}
+    phx::Vector{Complex{T}}
+    phy::Vector{Complex{T}}
+    phz::Vector{Complex{T}}
+    U_backup::Array{Complex{T}, 4}
+    plan_fft_U::PFU
+    plan_ifft_U::PBU
+    plan_fft_3d::PF3
+    plan_ifft_3d::PB3
+end
+
+function _build_workspace_data_3d(
+        basis::CoadjointFourierBasis3D{T}, R::Int, q::T) where {T <:
+                                                                Union{Float32, Float64}}
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    n = Array{T, 3}(undef, Nx, Ny, Nz)
+    ϕ = Array{T, 3}(undef, Nx, Ny, Nz)
+    n_c = zeros(Complex{T}, Nx, Ny, Nz)
+    n_hat = zeros(Complex{T}, Nx, Ny, Nz)
+    ϕ_hat = zeros(Complex{T}, Nx, Ny, Nz)
+    ϕ_c = zeros(Complex{T}, Nx, Ny, Nz)
+    phx = Vector{Complex{T}}(undef, Nx)
+    phy = Vector{Complex{T}}(undef, Ny)
+    phz = Vector{Complex{T}}(undef, Nz)
+    U_backup = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
+    U_plan = zeros(Complex{T}, Nx, Ny, Nz, R)
+    plan_fft_U = plan_fft!(U_plan, (1, 2, 3))
+    plan_ifft_U = plan_ifft!(U_plan, (1, 2, 3))
+    plan_fft_3d = plan_fft(n_c)
+    plan_ifft_3d = plan_ifft(ϕ_hat)
+    return _Fourier3DWorkspaceData(
+        q, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
+        plan_fft_U, plan_ifft_U, plan_fft_3d, plan_ifft_3d)
+end
+
+function CoadjointWorkspace(
+        basis::CoadjointFourierBasis3D{T}, rank::Integer;
+        q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+    !(rank isa Bool) || throw(ArgumentError(
+        "CoadjointWorkspace: rank must be an integer in 1:$(length(basis)), got Bool $rank"))
+    r = _validate_workspace_rank(length(basis), rank)
+    q_T = _validate_charge_2d(T, q, "CoadjointWorkspace")
+    data = _build_workspace_data_3d(basis, r, q_T)
+    return CoadjointWorkspace(basis, r, data)
+end
+
+function CoadjointWorkspace(
+        d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
+    _check_distribution_3d_shape(d, "CoadjointWorkspace")
+    return CoadjointWorkspace(d.basis, size(d.U, 4); q = d.q)
+end
+
+function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
+        ws::CoadjointWorkspace{TW},
+        context::AbstractString = "coadjoint_step!") where {TD, TW}
+    _check_distribution_3d_shape(d, context)
+    if !(ws.basis isa CoadjointFourierBasis3D) || !(ws.data isa _Fourier3DWorkspaceData)
+        throw(ArgumentError(
+            "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
+            "distribution basis kind (CoadjointFourierBasis3D)"))
+    end
+    TD === TW || throw(ArgumentError(
+        "$context: workspace element type $TW does not match distribution element type $TD"))
+    (ws.basis.Nx == d.basis.Nx && ws.basis.Ny == d.basis.Ny && ws.basis.Nz == d.basis.Nz) ||
+        throw(ArgumentError(
+            "$context: workspace grid size ($(ws.basis.Nx), $(ws.basis.Ny), $(ws.basis.Nz)) " *
+            "does not match distribution grid size ($(d.basis.Nx), $(d.basis.Ny), $(d.basis.Nz))"))
+    ws.basis.x_domain == d.basis.x_domain || throw(ArgumentError(
+        "$context: workspace x_domain $(ws.basis.x_domain) does not match " *
+        "distribution x_domain $(d.basis.x_domain)"))
+    ws.basis.y_domain == d.basis.y_domain || throw(ArgumentError(
+        "$context: workspace y_domain $(ws.basis.y_domain) does not match " *
+        "distribution y_domain $(d.basis.y_domain)"))
+    ws.basis.z_domain == d.basis.z_domain || throw(ArgumentError(
+        "$context: workspace z_domain $(ws.basis.z_domain) does not match " *
+        "distribution z_domain $(d.basis.z_domain)"))
+    ws.basis.hbar == d.basis.hbar || throw(ArgumentError(
+        "$context: workspace hbar $(ws.basis.hbar) does not match " *
+        "distribution hbar $(d.basis.hbar)"))
+    ws.data.q == d.q || throw(ArgumentError(
+        "$context: workspace charge q $(ws.data.q) does not match " *
+        "distribution charge q $(d.q)"))
+    R = size(d.U, 4)
+    ws.rank == R || throw(ArgumentError(
+        "$context: workspace rank $(ws.rank) does not match distribution rank $R"))
+    return nothing
+end
+
+@noinline function _throw_orbital_overflow_3d(::Type{T}) where {T}
+    throw(ErrorException("coadjoint_step!: 3D Fourier step produced non-finite orbitals in $T"))
+end
+
+function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
+        basis::CoadjointFourierBasis3D{T}, U::Array{Complex{T}, 4},
+        Λ::Vector{T}) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz, R = size(U)
+    n = data.n
+    ϕ = data.ϕ
+    n_c = data.n_c
+    n_hat = data.n_hat
+    ϕ_hat = data.ϕ_hat
+    ϕ_c = data.ϕ_c
+    q = data.q
+    inv_dV = inv(basis.dV)
+
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        s = zero(T)
+        for a in 1:R
+            s += Λ[a] * abs2(U[i, j, l, a])
+        end
+        nijl = s * inv_dV
+        n[i, j, l] = nijl
+        n_c[i, j, l] = Complex{T}(nijl)
+    end
+    mul!(n_hat, data.plan_fft_3d, n_c)
+    G_hat = basis.G_hat
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ϕ_hat[i, j, l] = (q * G_hat[i, j, l]) * n_hat[i, j, l]
+    end
+    mul!(ϕ_c, data.plan_ifft_3d, ϕ_hat)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ϕ[i, j, l] = real(ϕ_c[i, j, l])
+    end
+    return ϕ
+end
+
+function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
+        basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
+        τ_kin::T) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz, R = size(U)
+    hbar = basis.hbar
+    Tx = basis.Tx
+    Ty = basis.Ty
+    Tz = basis.Tz
+    phx = data.phx
+    phy = data.phy
+    phz = data.phz
+
+    @inbounds for i in 1:Nx
+        txi = Tx[i]
+        if iszero(txi)
+            phx[i] = one(Complex{T})
+        else
+            θ = -(τ_kin * txi) / hbar
+            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic x", T)
+            phx[i] = cis(θ)
+        end
+    end
+    @inbounds for j in 1:Ny
+        tyj = Ty[j]
+        if iszero(tyj)
+            phy[j] = one(Complex{T})
+        else
+            θ = -(τ_kin * tyj) / hbar
+            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic y", T)
+            phy[j] = cis(θ)
+        end
+    end
+    @inbounds for l in 1:Nz
+        tzl = Tz[l]
+        if iszero(tzl)
+            phz[l] = one(Complex{T})
+        else
+            θ = -(τ_kin * tzl) / hbar
+            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic z", T)
+            phz[l] = cis(θ)
+        end
+    end
+
+    mul!(U, data.plan_fft_U, U)
+    @inbounds for a in 1:R
+        for l in 1:Nz
+            pzl = phz[l]
+            for j in 1:Ny
+                pyz = phy[j] * pzl
+                for i in 1:Nx
+                    U[i, j, l, a] *= phx[i] * pyz
+                end
+            end
+        end
+    end
+    mul!(U, data.plan_ifft_U, U)
+    all(isfinite, U) || _throw_orbital_overflow_3d(T)
+    return nothing
+end
+
+function _fourier_3d_potential_kick!(U::Array{Complex{T}, 4}, Λ::Vector{T},
+        basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
+        τ_kick::T) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz, R = size(U)
+    hbar = basis.hbar
+    q = data.q
+    ϕ = _fourier_3d_density_potential!(data, basis, U, Λ)
+
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ϕijl = ϕ[i, j, l]
+        iszero(ϕijl) && continue
+        θ = -(τ_kick * (q * ϕijl)) / hbar
+        isfinite(θ) || _throw_phase_overflow("3D Fourier potential kick", T)
+        p = cis(θ)
+        for a in 1:R
+            U[i, j, l, a] *= p
+        end
+    end
+    all(isfinite, U) || _throw_orbital_overflow_3d(T)
+    return nothing
+end
+
+# Symmetric Strang substep T(τ_sub / 2) ∘ V(τ_sub) ∘ T(τ_sub / 2).
+function _fourier_3d_strang_substep!(U::Array{Complex{T}, 4}, Λ::Vector{T},
+        basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
+        τ_sub::T) where {T <: Union{Float32, Float64}}
+    half_τ = T(0.5) * τ_sub
+    _fourier_3d_kinetic_step!(U, basis, data, half_τ)
+    _fourier_3d_potential_kick!(U, Λ, basis, data, τ_sub)
+    _fourier_3d_kinetic_step!(U, basis, data, half_τ)
+    return nothing
+end
+
+function _coadjoint_step_3d_impl!(d::CoadjointOrbitDistribution3D{T},
+        method::CoadjointSplitting,
+        workspace::CoadjointWorkspace{T, CoadjointFourierBasis3D{T}},
+        τ_T::T) where {T <: Union{Float32, Float64}}
+    U = d.U
+    Λ = d.Λ
+    basis = d.basis
+    data = workspace.data
+    copyto!(data.U_backup, U)
+    try
+        if method.order == 2
+            _fourier_3d_strang_substep!(U, Λ, basis, data, τ_T)
+        else
+            w1, w0 = _yoshida_weights(T)
+            _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _fourier_3d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+            _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+        end
+    catch
+        copyto!(U, data.U_backup)
+        rethrow()
+    end
+    return d
+end
+
+function coadjoint_step!(d::CoadjointOrbitDistribution3D{T}, method::CoadjointSplitting,
+        workspace::CoadjointWorkspace, τ::Real) where {T <: Union{Float32, Float64}}
+    _check_coadjoint_workspace_3d(d, workspace, "coadjoint_step!")
+    !(τ isa Bool) || throw(ArgumentError(
+        "coadjoint_step!: τ must be a real number, got Bool $τ"))
+    τ_T = _finite_step(τ, T)
+    _resolve_coadjoint_tol(method.tol, T)
+    all(isfinite, d.U) || throw(ArgumentError(
+        "coadjoint_step!: d.U contains non-finite entries"))
+    all(isfinite, d.Λ) || throw(ArgumentError(
+        "coadjoint_step!: d.Λ contains non-finite entries"))
+    all(>=(zero(T)), d.Λ) || throw(ArgumentError(
+        "coadjoint_step!: d.Λ entries must be non-negative"))
+    iszero(τ_T) && return d
+    return _coadjoint_step_3d_impl!(d, method, workspace, τ_T)
+end
+
+function coadjoint_step!(
+        d::CoadjointOrbitDistribution3D, method::CoadjointSplitting, τ::Real)
+    return coadjoint_step!(d, method, CoadjointWorkspace(d), τ)
+end

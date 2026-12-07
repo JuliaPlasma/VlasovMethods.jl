@@ -19,6 +19,28 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointFourierBasis3D`** defines a uniform 3D periodic Fourier spectral basis on
+  `x_domain × y_domain × z_domain` (or `(0, Lx) × (0, Ly) × (0, Lz)`) in `Float32` and `Float64`
+  with even `Nx, Ny, Nz ≥ 2`, cell volume `dV`, FFTW-ordered wavenumbers `kx`/`ky`/`kz`,
+  Nyquist-zeroed first-derivative wavenumbers `kx_d1`/`ky_d1`/`kz_d1`, velocity lattices
+  `vx`/`vy`/`vz`, kinetic eigenvalues `Tx`/`Ty`/`Tz`, 3D Laplacian multipliers `k2` and `k2_d1`,
+  and zero-mean 3D periodic Poisson Green multipliers `G_hat`.
+- **`CoadjointOrbitDistribution3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
+  Vlasov–Poisson state (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`, nonzero charge `q`
+  defaulting to `-one(T)`) in `Float32` and `Float64`, with a copying direct constructor and an
+  `O(Nx^3 + Ny^3 + Nz^3)` separable positive square-root factorisation constructor from
+  `(fx, fy, fz)`. Extends `coadjoint_invariants` (exact 3D periodic Poisson solve, 3D momenta,
+  `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`,
+  `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`, `gauss_error`, and `max_orthonormality_error`),
+  `CoadjointWorkspace` (basis type parameter extended with unexported `AbstractCoadjointBasis3D`
+  alongside the 1D and 2D abstract bases; concretely typed with batched 3D FFTW plans, 1D kinetic
+  phase vectors `(phx, phy, phz)`, and `U_backup`), and `coadjoint_step!` (symmetric Strang
+  `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple jump with 0 B warm allocation and
+  bit-exact rollback of `d.U` with unchanged `rethrow()` on any exception). The state, invariants,
+  and step evaluate in plain `T` arithmetic without rescaling intermediates (`τ * T / hbar`,
+  `τ * (q * ϕ) / hbar`, Yoshida weights, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`, FFTs, SVDs, and density
+  sums), so values near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in
+  the step throws an `ErrorException` and restores `d.U` bit-exact (K202).
 - **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
   charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
@@ -58,9 +80,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
   `coadjoint_invariants` (exact 2D Poisson solve, `purity_casimir` and `cubic_casimir`,
   `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
-  type bounded to the 1D bases and the unexported `AbstractCoadjointBasis2D`, so 2D workspaces are
-  concretely typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument
-  constructor accepts only a 2D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
+  type bounded to the 1D, 2D, and 3D abstract coadjoint bases, so 2D workspaces are concretely
+  typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument constructor
+  accepts only a 2D or 3D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
   `MethodError`), and `coadjoint_step!` (symmetric Strang `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order
   Yoshida triple jump with 0 B warm allocation and exact rollback of `d.U` on phase overflow). The
   step computes each phase `θ = -(τ_sub * value) / hbar` in plain `T` arithmetic, with the Yoshida
