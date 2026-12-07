@@ -1044,7 +1044,8 @@ Before any write to `d`, validates the shapes and finiteness of `d.Phi`, `d.Xi`,
 
 If any kinetic phase, potential/core propagation, Stiefel geodesic, or KSL substep overflows or
 fails numerically, restores `d.Phi`, `d.Xi`, and `d.C` to their exact pre-step values and throws
-`ErrorException`. Every quantity evaluates in plain `T` arithmetic without rescaling
+`ErrorException`. Any other exception during the step, such as a `LAPACKException`, restores the
+same values and is rethrown unchanged. Every quantity evaluates in plain `T` arithmetic without rescaling
 intermediates (the kinetic and core phases `-(τ * value) / ħ`, FFTs, SVDs, eigendecompositions,
 matrix products), so a step, state, or basis whose values approach `floatmin(T)` or
 `floatmax(T)` can underflow or overflow (K193, K197); an overflow throws and restores the state
@@ -1091,13 +1092,11 @@ function coadjoint_step!(d::CoadjointTuckerDistribution2D{T},
         (all(isfinite, d.Phi) && all(isfinite, d.Xi) && all(isfinite, d.C)) ||
             throw(ErrorException(
                 "coadjoint_step!: Tucker step produced non-finite factors in $T"))
-    catch err
+    catch
         copyto!(d.Phi, Phi_backup)
         copyto!(d.Xi, Xi_backup)
         copyto!(d.C, C_backup)
-        err isa ErrorException && rethrow()
-        throw(ErrorException(
-            "coadjoint_step!: Tucker step failed in $T with $(typeof(err))"))
+        rethrow()
     end
     return d
 end

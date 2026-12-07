@@ -1523,7 +1523,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/coadjoint/tucker_vp_2d.jl:527`
 - **evidence:** the kinetic substep (`tucker_vp_2d.jl:527`) evaluates `τ_kin * Tx[i]` and
   `τ_kin * Ty[j]`, and the core propagation (`:583`) evaluates `τ * vals[k]`, before the division
-  by `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1087`);
+  by `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1088`);
   and `coadjoint_invariants` (`:414`) evaluates the Casimirs with `_casimirs_2d`, which forms
   `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
   `coadjoint_step!` throws `ErrorException` and restores `(Phi, Xi, C)`. In `Float32`, on
