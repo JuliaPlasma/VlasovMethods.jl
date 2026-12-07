@@ -134,6 +134,7 @@ const NEW_EXPORTS = Symbol[
     :CoadjointMaxwellIntegrator,
     :CoadjointMaxwellSplitting,
     :CoadjointMaxwellState,
+    :CoadjointMaxwellState2D,
     :CoadjointMaxwellWorkspace,
     :CoadjointOrbitDistribution,
     :CoadjointOrbitDistribution2D,
