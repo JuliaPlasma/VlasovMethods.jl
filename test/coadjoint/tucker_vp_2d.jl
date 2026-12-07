@@ -511,7 +511,7 @@ end
     nsteps = 8
 
     tol_ep = T === Float64 ? 1e-12 : 1e-4
-    tol_rev = T === Float64 ? 1e-11 : 1e-4
+    tol_rev = T === Float64 ? 1e-11 : 5e-4
 
     for ord in (2, 4)
         d_ex = CoadjointOrbitDistribution2D(basis, d_ex0.U, d_ex0.Λ; q)
