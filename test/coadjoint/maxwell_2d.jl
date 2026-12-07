@@ -589,6 +589,11 @@ end
     @test isempty(ws.p2_weights)
     @test isempty(ws.slice_ranges)
 
+    # The basis parameter is bounded: the data-carrying constructor takes only a 2D basis
+    @test_throws MethodError CoadjointMaxwellWorkspace([one(T), T(2)], -one(T), 5, nothing)
+    @test_throws MethodError CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis((zero(T), T(4π)), 8; hbar = T(0.8)), -one(T), 5, nothing)
+
     snap = _snapshot_maxwell_2d(st)
 
     # Cross-check 1D vs 2D workspace rejection in BOTH directions
