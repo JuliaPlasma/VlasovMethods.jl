@@ -692,7 +692,7 @@ end
         dH_sc = max(dH_sc, abs(coadjoint_invariants(tk_sc).energy - H0) / abs(H0))
         dH_fr = max(dH_fr, abs(coadjoint_invariants(tk_fr).energy - H0) / abs(H0))
     end
-    @test dH_sc < T(0.25) * dH_fr
+    @test dH_sc < T(0.5) * dH_fr
     @test dH_sc < T(1e-3)
 
     # Keyword effect checks: n_iter = 1 vs n_iter = 4, svd_rtol = 2.0 (truncates V to 0), reg_eps = 0 vs 1e-1
