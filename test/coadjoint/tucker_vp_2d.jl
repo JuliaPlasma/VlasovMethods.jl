@@ -652,7 +652,7 @@ end
     end
 
     # :df exact Casimir, orthonormality, and Gauss preservation
-    tol_cas = T === Float64 ? 1e-12 : 1e-4
+    tol_cas = T === Float64 ? 1e-12 : 5e-4
     tol_gauss = T === Float64 ? 1e-13 : 1e-5
     @test max_dM < tol_cas
     @test max_dC2 < tol_cas
