@@ -29,11 +29,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   to `-one(T)`) in `Float32` and `Float64`, with direct (copying), general 2D positive
   square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
   `coadjoint_invariants` (exact 2D Poisson solve, scaled `purity_casimir` and `cubic_casimir`,
-  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (relaxed to parameterise the
-  basis type so 2D workspaces are concrete `CoadjointWorkspace{T, CoadjointFourierBasis2D{T}}`
-  with batched 2D FFTW plans and `U_backup`), and `coadjoint_step!` (symmetric Strang
-  `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple jump with 0 B warm allocation, scaled
-  phase arithmetic, and exact rollback of `d.U` on phase overflow).
+  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on the
+  basis type so 2D workspaces are concretely typed with batched 2D FFTW plans and `U_backup`),
+  and `coadjoint_step!` (symmetric Strang `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple
+  jump with 0 B warm allocation, scaled phase arithmetic, and exact rollback of `d.U` on phase
+  overflow). Unscaled plain-`T` FFTs, SVDs, and density sums can overflow or underflow near
+  `floatmax(T)` or `floatmin(T)` (K192).
 - **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
   time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
   `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and

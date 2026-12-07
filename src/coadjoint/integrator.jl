@@ -245,7 +245,7 @@ end
 @doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
-    CoadjointWorkspace(basis::CoadjointFourierBasis2D, rank::Integer; q = -one(T))
+    CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T))
     CoadjointWorkspace(d::CoadjointOrbitDistribution2D)
 
 Preallocated workspace for [`coadjoint_step!`](@ref) on `basis` and coadjoint-orbit rank `rank`.
