@@ -548,7 +548,7 @@ density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` wi
 
 [`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
 momentum_x, momentum_y, purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)`
-with scaled purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
+with purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
 and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
 (`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
@@ -578,7 +578,7 @@ in `Float32` or `Float64`, built directly from `(basis, Phi, Xi, C, Λ)` or by w
 projection with polar core re-orthonormalisation from a [`CoadjointOrbitDistribution2D`](@ref).
 [`reconstruct_orbitals`](@ref) forms the dense `Nx × Ny × R` tensor when needed, while
 [`coadjoint_invariants`](@ref) evaluates the 2D density, periodic Poisson potential, kinetic
-energy, momenta, scaled `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
+energy, momenta, `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
 orthonormality errors directly from `(Phi, Xi, C, Λ)` without reconstructing `U`.
 
 [`CoadjointTuckerSplitting`](@ref) advances a `CoadjointTuckerDistribution2D` in place via
@@ -613,7 +613,7 @@ canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``.
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex, Ey, Bz, Ax, Ay, Ex_perp, Ey_perp)` as
 independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
-Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy, scaled
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
 `purity_casimir` and `cubic_casimir`, and discrete Gauss, divergence, and orthonormality
 residuals. [`coadjoint_maxwell_step!`](@ref) advances `st` in place with
 [`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
@@ -621,7 +621,10 @@ residuals. [`coadjoint_maxwell_step!`](@ref) advances `st` in place with
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
 recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
 the exact closed-form continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)``, and rolling
-back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow:
+back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
+quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
+sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
 
 ```julia
 st2 = CoadjointMaxwellState2D(basis, f0,
@@ -644,7 +647,7 @@ weighted HOSVD projection with polar core re-orthonormalisation from a
 orbital tensor on demand, while [`coadjoint_maxwell_fields`](@ref) evaluates `(; n, ϕ, Ex, Ey,
 Bz, Ax, Ay, Ex_perp, Ey_perp, Jx, Jy)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the
 discrete Weyl minimal-coupling kinetic energy, electrostatic and transverse electric energies,
-Nyquist-consistent magnetic energy `energy_B` (via full `basis.k2`), total energy, scaled
+Nyquist-consistent magnetic energy `energy_B` (via full `basis.k2`), total energy,
 `purity_casimir` and `cubic_casimir`, and discrete Gauss, Coulomb-divergence, and factor/orbital
 orthonormality residuals directly from `(Phi, Xi, C, Λ)` in ``O(N m^2 + m^4)`` without
 reconstructing `U`.
@@ -659,7 +662,12 @@ is decomposed into a sum-of-products 1D Hermitian representation and evolved by 
 propagation, conserving mass, factor/orbital orthonormality, and spectral Casimirs) or `:ksl`
 (rank-robust symmetric Lubich Tucker projector-splitting without inverting ``G^{(1)}`` or
 ``G^{(2)}``), paired with a Leray-projected midpoint transverse current update and exact
-seven-field rollback of `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` on failure:
+seven-field rollback of `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` on any exception, which is
+rethrown unchanged. The state, the fields, the invariants and the step evaluate in plain `T`
+arithmetic without rescaling intermediate quantities, so a step, state, or basis whose phases,
+``\omega_p^2``, Poisson product `q * G_hat`, Casimirs, contractions, FFTs, SVDs,
+eigendecompositions, or field squares approach `floatmin(T)` or `floatmax(T)` can underflow or
+overflow:
 
 ```julia
 tk2 = CoadjointTuckerMaxwellState2D(st2, 8, 8)

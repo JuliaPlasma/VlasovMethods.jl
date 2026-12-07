@@ -1143,7 +1143,7 @@ end
     @test isfinite(igl.energy) && igl.orth_C < (T === Float64 ? 1e-12 : 1.0f-4)
 end
 
-@testset "Step guards, scaled arithmetic paths, and 7-field rollback, $T" for T in (
+@testset "Step guards and 7-field overflow rollback, $T" for T in (
     Float64, Float32)
     Lx, Ly = T(4π), T(3π)
     Nx, Ny = 6, 6
@@ -1151,7 +1151,6 @@ end
     st_ex = _tvm_make_exact_state(basis; q = T(-1.3), rmax = 6, rtol = T(1e-8))
     tk = CoadjointTuckerMaxwellState2D(st_ex, 4, 4)
     m_df = CoadjointTuckerSplitting(; variant = :df)
-    tol_sc = T === Float64 ? 1e-12 : 1.0f-4
 
     # 1. Input validation guards leave all 7 mutable arrays untouched
     snap = _tvm_snapshot(tk)
@@ -1189,42 +1188,17 @@ end
     @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.Λ entries must be non-negative" coadjoint_maxwell_step!(
         tk_neg, m_df, T(0.1))
 
-    # 2. Scaled Casimirs (tiny and huge Λ / hbar where plain Λ^2, Λ^3 underflow/overflow)
+    # 2. Vacuum (Λ == 0) with nonzero A and overflowing q^2 must not produce Inf * 0 = NaN in J or E_kin
     Phi4 = Matrix{Complex{T}}(I, 4, 2)
     Xi4 = Matrix{Complex{T}}(I, 4, 2)
     C4 = zeros(Complex{T}, 2, 2, 1)
     C4[1, 1, 1] = sqrt(T(0.75))
     C4[2, 1, 1] = sqrt(T(0.25))
     Z4 = zeros(T, 4, 4)
-
-    hbar_tiny = T === Float32 ? T(1.0f-16) : T(1.0e-120)
-    Λ_tiny = T === Float32 ? T[T(1.0f-16)] : T[T(1.0e-120)]
-    b_tiny = CoadjointFourierBasis2D(
-        (zero(T), T(4π)), (zero(T), T(4π)), 4, 4; hbar = hbar_tiny)
-    tk_tiny = CoadjointTuckerMaxwellState2D(b_tiny, Phi4, Xi4, C4, Λ_tiny, Z4, Z4, Z4, Z4)
-    @test iszero(Λ_tiny[1]^3)
-    i_tiny = coadjoint_maxwell_invariants(tk_tiny)
-    @test isfinite(i_tiny.purity_casimir) && i_tiny.purity_casimir > zero(T)
-    @test isfinite(i_tiny.cubic_casimir) && i_tiny.cubic_casimir > zero(T)
-    @test isapprox(i_tiny.purity_casimir, inv(T(8) * T(π)^2); rtol = tol_sc)
-    c3_tiny_ref = T(BigFloat(Λ_tiny[1])^3 /
-                    (BigFloat(48) * BigFloat(π)^4 * BigFloat(hbar_tiny)^4))
-    @test isapprox(i_tiny.cubic_casimir, c3_tiny_ref; rtol = tol_sc)
-
-    # 3. Scaled ωp² when q^2 overflows while ωp² = q^2 * sum(Λ) / (Lx * Ly) is finite
     q_wp = T === Float32 ? T(-1.0f22) : T(-1.0e160)
-    Λ_wp = T === Float32 ? T[T(1.0f-36)] : T[T(1.0e-290)]
     L_wp = T === Float32 ? T(1.0f4) : T(1.0e15)
     b_wp = CoadjointFourierBasis2D((zero(T), L_wp), (zero(T), L_wp), 4, 4; hbar = L_wp)
     @test isinf(q_wp * q_wp)
-    tk_wp = CoadjointTuckerMaxwellState2D(
-        b_wp, Phi4, Xi4, C4, Λ_wp, Z4, Z4, Z4, Z4; q = q_wp)
-    ωp2_val = VlasovMethods._tucker_maxwell_plasma_freq2(tk_wp)
-    ωp2_ref = T((BigFloat(q_wp)^2 * BigFloat(Λ_wp[1])) / (BigFloat(L_wp)^2))
-    @test ωp2_val isa T && isfinite(ωp2_val) && ωp2_val > zero(T)
-    @test isapprox(ωp2_val, ωp2_ref; rtol = tol_sc)
-
-    # Vacuum (Λ == 0) with nonzero A and overflowing q^2 must not produce Inf * 0 = NaN in J or E_kin
     Ax_vac = fill(T(0.1), 4, 4)
     tk_vac = CoadjointTuckerMaxwellState2D(
         b_wp, Phi4, Xi4, C4, T[zero(T)], Ax_vac, Ax_vac, Z4, Z4; q = q_wp)
@@ -1233,66 +1207,17 @@ end
     @test all(iszero, f_vac.Jx) && all(iszero, f_vac.Jy)
     @test i_vac.energy_kinetic === zero(T) && isfinite(i_vac.energy)
 
-    # 4. Scaled Poisson (_scaled_mul_complex) and energy_E_long (_exact_half_mul3) underflow/subnormal guards
-    L_sub_lo = T(4.0)
-    Λ_sub_lo = T === Float32 ? T(1.0f30) : T(1.0e180)
-    q_min = nextfloat(zero(T))
-    b_sub_lo = CoadjointFourierBasis2D(
-        (zero(T), L_sub_lo), (zero(T), L_sub_lo), 4, 4; hbar = L_sub_lo)
-    tk_sub_lo = CoadjointTuckerMaxwellState2D(
-        b_sub_lo, Phi4, Xi4, C4, T[Λ_sub_lo], Z4, Z4, Z4, Z4; q = q_min)
-    @test iszero(T(0.5) * (q_min * (b_sub_lo.hx * b_sub_lo.hy)))
-    f_sub_lo = coadjoint_maxwell_fields(tk_sub_lo)
-    i_sub_lo = coadjoint_maxwell_invariants(tk_sub_lo)
-    e_sub_ref = T(BigFloat(0.5) * BigFloat(q_min) *
-                  BigFloat(b_sub_lo.hx * b_sub_lo.hy) *
-                  BigFloat(dot(f_sub_lo.n, f_sub_lo.ϕ)))
-    @test i_sub_lo.energy_E_long isa T && isfinite(i_sub_lo.energy_E_long) &&
-          i_sub_lo.energy_E_long > zero(T)
-    @test isapprox(i_sub_lo.energy_E_long, e_sub_ref; rtol = tol_sc)
-
-    # _scaled_mul_complex underflow guard (abs(q * G_hat) < floatmin(T))
-    L_u_qg = T === Float32 ? T(1.0f-12) : T(1.0e-100)
-    Λ_u_qg = T === Float32 ? T(1.0f13) : T(1.0e80)
-    q_u_qg = T === Float32 ? T(-1.0f-20) : T(-1.0e-120)
-    b_u_qg = CoadjointFourierBasis2D(
-        (zero(T), L_u_qg), (zero(T), L_u_qg), 4, 4; hbar = L_u_qg)
-    @test abs(q_u_qg * b_u_qg.G_hat[2, 1]) < floatmin(T)
-    tk_u_qg = CoadjointTuckerMaxwellState2D(
-        b_u_qg, Phi4, Xi4, C4, T[Λ_u_qg], Z4, Z4, Z4, Z4; q = q_u_qg)
-    f_u_qg = coadjoint_maxwell_fields(tk_u_qg)
-    q_u_ref = T === Float32 ? T(-1.0f-10) : T(-1.0e-40)
-    tk_u_ref = CoadjointTuckerMaxwellState2D(
-        b_u_qg, Phi4, Xi4, C4, T[Λ_u_qg], Z4, Z4, Z4, Z4; q = q_u_ref)
-    f_u_ref = coadjoint_maxwell_fields(tk_u_ref)
-    ϕ_u_ref = T.(BigFloat.(f_u_ref.ϕ) .* (BigFloat(q_u_qg) / BigFloat(q_u_ref)))
-    @test eltype(f_u_qg.ϕ) === T && all(isfinite, f_u_qg.ϕ) &&
-          maximum(abs, f_u_qg.ϕ) > zero(T)
-    @test isapprox(f_u_qg.ϕ, ϕ_u_ref; rtol = tol_sc)
-
-    # 5. Scaled kinetic phase when τ / hbar overflows or underflows while τ * Tx / hbar is O(1)
-    hbar_ko = T === Float32 ? T(1.0f-21) : T(1.0e-160)
-    L_ko = T === Float32 ? T(0.02f0) : T(1.0e-6)
-    τ_ko = T === Float32 ? T(2.0f18) : T(2.0e149)
-    b_ko = CoadjointFourierBasis2D((zero(T), L_ko), (zero(T), L_ko), 4, 4; hbar = hbar_ko)
-    tk_ko = CoadjointTuckerMaxwellState2D(b_ko, Phi4, Xi4, C4, T[zero(T)], Z4, Z4, Z4, Z4)
-    @test isinf((T(0.5) * τ_ko) / hbar_ko)
-    coadjoint_maxwell_step!(tk_ko, m_df, τ_ko; diamagnetic = false)
-    @test all(isfinite, tk_ko.Phi) && all(isfinite, tk_ko.Xi) &&
-          norm(tk_ko.Phi - Phi4) > T(0.1)
-
-    L_ku = T(2) * T(π) / T(3.9)
-    hbar_ku = T === Float32 ? T(1.0f18) : T(1.0e152)
-    τ_ku = T === Float32 ? T(1.0f-27) : T(4.0e-172)
-    b_ku = CoadjointFourierBasis2D((zero(T), L_ku), (zero(T), L_ku), 4, 4; hbar = hbar_ku)
-    @test iszero((T(0.5) * τ_ku) / hbar_ku)
-    tk_ku = CoadjointTuckerMaxwellState2D(b_ku, Phi4, Xi4, C4, T[zero(T)], Z4, Z4, Z4, Z4)
-    coadjoint_maxwell_step!(tk_ku, m_df, τ_ku; diamagnetic = false)
-    @test all(isfinite, tk_ku.Phi) && norm(imag.(tk_ku.Phi)) > zero(T)
-
-    # 6. 7-field rollback on overflow for all mutable state arrays (Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)
-    # Case 6a: Order-2 H_int overflow AFTER H_EM(τ/2) and H_T0(τ/2) have mutated Ax, Ay, Ex_perp, Ey_perp, Phi, Xi
+    # 3. 7-field rollback on overflow for all mutable state arrays (Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)
+    # Case 3a: Plasma frequency squared overflow rollback (diamagnetic = true)
     q_ov = T === Float32 ? T(-1.0f20) : T(-1.0e160)
+    tk_wp_ov = CoadjointTuckerMaxwellState2D(basis, tk.Phi, tk.Xi, tk.C, tk.Λ,
+        tk.Ax, tk.Ay, tk.Ex_perp, tk.Ey_perp; q = q_ov)
+    snap_wp_ov = _tvm_snapshot(tk_wp_ov)
+    @test_throws r"^coadjoint_maxwell_step!: 2D Tucker plasma frequency squared overflowed" coadjoint_maxwell_step!(
+        tk_wp_ov, m_df, T(0.1); diamagnetic = true)
+    @test _tvm_matches_snapshot(tk_wp_ov, snap_wp_ov)
+
+    # Case 3b: Order-2/4 H_int overflow AFTER H_EM(τ/2) and H_T0(τ/2) have mutated Ax, Ay, Ex_perp, Ey_perp, Phi, Xi
     tk_ov2 = CoadjointTuckerMaxwellState2D(basis, tk.Phi, tk.Xi, tk.C, tk.Λ,
         tk.Ax, tk.Ay, tk.Ex_perp, tk.Ey_perp; q = q_ov)
     snap_ov2 = _tvm_snapshot(tk_ov2)
@@ -1304,7 +1229,7 @@ end
         @test _tvm_matches_snapshot(tk_ov2, snap_ov2)
     end
 
-    # Case 6b: Yoshida order-4 overflow in substep 2 (|w0| > w1) AFTER substep 1 mutates ALL 7 fields!
+    # Case 3c: Yoshida order-4 overflow in substep 2 (|w0| > w1) AFTER substep 1 mutates ALL 7 fields!
     max_T_ov = max(maximum(basis.Tx), maximum(basis.Ty))
     max_ω_ov = sqrt(maximum(basis.k2))
     w1_T = inv(T(2) - cbrt(T(2)))

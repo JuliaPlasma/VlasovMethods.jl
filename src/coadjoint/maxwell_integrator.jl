@@ -54,8 +54,12 @@ their limit depends on the grid and can lie below ``\omega_p \Delta t = 1``. On
 non-uniform content grows. Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation
 in ``\mathcal{H}_{\mathrm{EM}}``.
 
-Supports `order = 2` (symmetric Strang splitting) and `order = 4` (symmetric Yoshida triple-jump
-composition ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
+Supports `order = 2` (symmetric Strang splitting
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+in 1D2V and
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_y(\tau) \circ \Phi_x(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+in 2D2V) and `order = 4` (symmetric Yoshida triple-jump composition
+``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
 
 On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact:
 its Picard iteration uses tolerance `tol` (default `nothing`, resolving to `64 * eps(T)` in
@@ -268,7 +272,8 @@ potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `
 `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve buffers
 for `Float32` compatibility.
 """
-struct CoadjointMaxwellWorkspace{T <: AbstractFloat, BT, DT}
+struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
+    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
     basis::BT
     q::T
     p2_nodes::Vector{T}
@@ -291,7 +296,7 @@ struct CoadjointMaxwellWorkspace{T <: AbstractFloat, BT, DT}
     end
 
     function CoadjointMaxwellWorkspace(basis::BT, q::T, n_cols::Int,
-            data::DT) where {T <: AbstractFloat, BT, DT}
+            data::DT) where {T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
         return new{T, BT, DT}(
             basis, q, T[], T[], UnitRange{Int}[], n_cols, data)
     end

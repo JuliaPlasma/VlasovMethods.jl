@@ -89,6 +89,9 @@ where `Phi` (`Nx × mx`) and `Xi` (`Ny × my`) hold orthonormal 1D single-partic
 the core tensor with orthonormal matricised columns (``C_{(3)}^\dagger C_{(3)} = I_R``), `Λ`
 holds non-negative orbital weights, and `q` is the nonzero particle charge (default `-one(T)`).
 
+The type does not subtype `DistributionFunction`, because it provides no pointwise evaluation of
+the distribution function.
+
 Fields:
 
   - `basis::CoadjointFourierBasis2D{T}` (`const`): 2D periodic Fourier spectral basis;
@@ -122,9 +125,9 @@ SPF ranks `(mx, my)` via weighted HOSVD (mode-1 and mode-2 SVDs of
 the core tensor `C = reshape(Fc.U * Fc.Vt, mx, my, R)`, copying `(Λ, Ax, Ay, Ex_perp, Ey_perp)`
 without aliasing. Throws `ArgumentError` unless `1 ≤ mx ≤ Nx`, `1 ≤ my ≤ Ny`, and `R ≤ mx * my`.
 
-Unscaled operator intermediates (plain-`T` contractions, SVDs, eigendecompositions, FFTs, and
-field squares) follow the plain-`T` boundary and can overflow or underflow near `floatmax(T)`
-or `floatmin(T)`.
+The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
+(SVDs, matrix products, FFTs), so values near `floatmin(T)` or `floatmax(T)` can underflow or
+overflow (K201).
 """
 mutable struct CoadjointTuckerMaxwellState2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
@@ -358,7 +361,7 @@ function _tucker_maxwell_poisson_2d(basis::CoadjointFourierBasis2D{T}, q::T,
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ph = _scaled_mul_complex(q, basis.G_hat[i, j], n_c[i, j])
+        ph = (q * basis.G_hat[i, j]) * n_c[i, j]
         ϕ_hat[i, j] = ph
         n_c[i, j] = ph
     end
@@ -386,8 +389,10 @@ where every field is a fresh `Matrix{T}` of size `(Nx, Ny)`:
     ``J = q \operatorname{Re}\sum_a \Lambda_a U_a^* (p U_a) / (h_x h_y) - q^2 A n``.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Unscaled plain-`T` contractions, FFTs, and derivative products can overflow or
-underflow near `floatmax(T)` or `floatmin(T)`.
+incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
+(density and current contractions, FFTs, the Poisson product `q * G_hat`, derivative products), so
+a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow
+(K201).
 """
 function coadjoint_maxwell_fields(
         st::CoadjointTuckerMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -451,23 +456,24 @@ directly from `(Phi, Xi, C, Λ)` in precision `T` without reconstructing `U`, re
     ``E_{\mathrm{kin}} = \frac{1}{2} \sum_a \Lambda_a \bigl(\|(p_x - q A_x) U_a\|_2^2 + \|(p_y - q A_y) U_a\|_2^2\bigr)``
     evaluated directly from the 1D kinetic contractions and fast Weyl currents `(Jx, Jy)`;
   - exact 2D periodic Poisson electrostatic energy
-    `energy_E_long = T(0.5) * q * hx * hy * dot(n, ϕ)` (scaled via `frexp`/`ldexp` against
-    subnormal/overflow loss) and transverse electric energy
+    `energy_E_long = T(0.5) * q * hx * hy * dot(n, ϕ)` and transverse electric energy
     `energy_E_perp = T(0.5) * hx * hy * (sum(abs2, Ex_perp) + sum(abs2, Ey_perp))`;
   - Nyquist-consistent magnetic energy
     ``E_B = \frac{h_x h_y}{2 N_x N_y} \sum_{i,j} k_{i,j}^2 (|\hat{A}_{x,i,j}|^2 + |\hat{A}_{y,i,j}|^2)``
     using the full `basis.k2`, matching the exact quadratic form conserved by the electromagnetic
     rotation substep;
   - exact additivity `energy == energy_kinetic + energy_E_long + energy_E_perp + energy_B`;
-  - scaled `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
-    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)` via `frexp`/`ldexp`;
+  - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
+    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
   - discrete Gauss residual `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, Coulomb-gauge divergence
     residuals `div_A_error`, `div_E_perp_error`, factor orthonormality residuals `orth_Phi`,
     `orth_Xi`, `orth_C`, and full orbital overlap error `max_orthonormality_error`.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Unscaled plain-`T` contractions, FFTs, and field squares can overflow or
-underflow near `floatmax(T)` or `floatmin(T)`.
+incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
+intermediates (density and current contractions, FFTs, the Poisson product `q * G_hat`, field
+squares, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose values approach `floatmin(T)` or
+`floatmax(T)` can underflow or overflow (K201).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointTuckerMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -546,11 +552,7 @@ function coadjoint_maxwell_invariants(
     e_mc_shift = -hxy * (dot(st.Ax, Jx) + dot(st.Ay, Jy)) - e_a2
     energy_kinetic = e_kin0 + e_mc_shift
 
-    dnϕ = dot(n, ϕ)
-    q_hxy = T(0.5) * (q * hxy)
-    el = (isfinite(q_hxy) && abs(q_hxy) >= floatmin(T)) ? q_hxy * dnϕ :
-         _exact_half_mul3(q, hxy, dnϕ)
-    energy_E_long = isfinite(el) ? el : _exact_half_mul3(q, hxy, dnϕ)
+    energy_E_long = (T(0.5) * q) * hxy * dot(n, ϕ)
     energy_E_perp = T(0.5) * hxy * (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp))
 
     Ahx = Matrix{Complex{T}}(st.Ax)
@@ -584,13 +586,7 @@ function _tucker_maxwell_plasma_freq2(
         mass_Λ += lc
     end
     iszero(mass_Λ) && return zero(T)
-    isfinite(mass_Λ) || throw(ErrorException(
-        "coadjoint_maxwell_step!: 2D Tucker plasma frequency squared overflowed in $T"))
-    m_q, e_q = frexp(abs(st.q))
-    m_m, e_m = frexp(mass_Λ)
-    m_lx, e_lx = frexp(st.basis.Lx)
-    m_ly, e_ly = frexp(st.basis.Ly)
-    ωp2 = ldexp(((m_q * m_q) * m_m) / (m_lx * m_ly), 2 * e_q + e_m - e_lx - e_ly)
+    ωp2 = ((st.q * st.q) * mass_Λ) / (st.basis.Lx * st.basis.Ly)
     isfinite(ωp2) || throw(ErrorException(
         "coadjoint_maxwell_step!: 2D Tucker plasma frequency squared overflowed in $T"))
     return ωp2
@@ -1317,9 +1313,13 @@ in `T`. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps back
 If any electromagnetic rotation, kinetic phase, SOP interaction, Stiefel geodesic, KSL substep, or
 current update overflows or fails numerically, restores all seven mutable fields
 `(Phi, Xi, C, Ax, Ay, Ex_perp, Ey_perp)` to their exact pre-step values and throws
-`ErrorException`. Unscaled operator intermediates (plain-`T` contractions, FFTs, SVDs,
-eigendecompositions, and field squares) follow the plain-`T` boundary near `floatmax(T)` or
-`floatmin(T)`.
+`ErrorException`. Any other exception during the step, such as a `LAPACKException`, restores the
+same seven fields and is rethrown unchanged. Every substep evaluates in plain `T` arithmetic
+without rescaling intermediate quantities (phases `-(τ * value) / ħ` with the Yoshida weight
+folded into `τ`, ``\omega_p^2``, the Poisson product `q * G_hat`, density and current
+contractions, FFTs, SVDs, eigendecompositions, and field squares), so a step, state, or basis
+whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K201); an
+overflow throws and restores the state as above.
 """
 function coadjoint_maxwell_step!(st::CoadjointTuckerMaxwellState2D{T},
         method::CoadjointTuckerSplitting, τ::Real;
@@ -1365,7 +1365,7 @@ function coadjoint_maxwell_step!(st::CoadjointTuckerMaxwellState2D{T},
          all(isfinite, st.Ex_perp) && all(isfinite, st.Ey_perp)) ||
             throw(ErrorException(
                 "coadjoint_maxwell_step!: 2D Tucker Vlasov–Maxwell step produced non-finite state in $T"))
-    catch err
+    catch
         copyto!(st.Phi, Phi_backup)
         copyto!(st.Xi, Xi_backup)
         copyto!(st.C, C_backup)
@@ -1373,9 +1373,7 @@ function coadjoint_maxwell_step!(st::CoadjointTuckerMaxwellState2D{T},
         copyto!(st.Ay, Ay_backup)
         copyto!(st.Ex_perp, Ex_perp_backup)
         copyto!(st.Ey_perp, Ey_perp_backup)
-        err isa ErrorException && rethrow()
-        throw(ErrorException(
-            "coadjoint_maxwell_step!: 2D Tucker Vlasov–Maxwell step failed in $T with $(typeof(err))"))
+        rethrow()
     end
     return st
 end
