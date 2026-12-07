@@ -408,9 +408,9 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
     Fx = svd!(Ax)
     Fy = svd!(Ay)
     Fz = svd!(Az)
-    Λx_all = Vector{T}(Fx.S .^ 2)
-    Λy_all = Vector{T}(Fy.S .^ 2)
-    Λz_all = Vector{T}(Fz.S .^ 2)
+    Λx_all = Fx.S .^ 2
+    Λy_all = Fy.S .^ 2
+    Λz_all = Fz.S .^ 2
 
     if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
         return CoadjointOrbitDistribution3D(
@@ -570,7 +570,7 @@ function coadjoint_invariants(
         n_c[i, j, l] = Complex{T}(nijl)
     end
 
-    n_hat = fft(n_c)
+    n_hat = fft!(n_c)
     ϕ_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     lap_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
@@ -578,8 +578,8 @@ function coadjoint_invariants(
         ϕ_hat[i, j, l] = ph
         lap_hat[i, j, l] = basis.k2[i, j, l] * ph
     end
-    ϕ = real.(ifft(ϕ_hat))
-    neg_lap_ϕ = real.(ifft(lap_hat))
+    ϕ_c = ifft!(ϕ_hat)
+    neg_lap_ϕ_c = ifft!(lap_hat)
 
     mass = basis.dV * sum(n)
     n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
@@ -587,8 +587,8 @@ function coadjoint_invariants(
     gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         dn = n[i, j, l] - n_bar
-        s_ep += dn * ϕ[i, j, l]
-        err_ijl = abs(neg_lap_ϕ[i, j, l] - q * dn)
+        s_ep += dn * real(ϕ_c[i, j, l])
+        err_ijl = abs(real(neg_lap_ϕ_c[i, j, l]) - q * dn)
         gauss_error = max(gauss_error, err_ijl)
     end
     energy_potential = (T(0.5) * q) * basis.dV * s_ep
@@ -623,7 +623,7 @@ function coadjoint_invariants(
     end
 
     U_mat = reshape(U, Nx * Ny * Nz, R)
-    G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
+    G_ov = adjoint(U_mat) * U_mat
     purity_casimir, cubic_casimir = _casimirs_3d(G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
     energy = energy_kinetic + energy_potential

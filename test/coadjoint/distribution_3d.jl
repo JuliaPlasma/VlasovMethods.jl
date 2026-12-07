@@ -396,7 +396,7 @@ end
     @test invs_mode.gauss_error < (T === Float64 ? 1e-12 : 1e-4)
     @test invs_mode.max_orthonormality_error < (T === Float64 ? 1e-12 : 5e-5)
 
-    # Analytic 3D plane-wave kinetic energy and momenta (kills MU2: omitting Tz[l])
+    # Analytic 3D plane-wave kinetic energy and momenta (verifies Tz[l] contribution)
     # Pure z-mode plane wave (ix=1, iy=1, iz=2) has Tx=0, Ty=0, Tz>0
     inv_sqrt_N = inv(sqrt(T(Nx * Ny * Nz)))
     U_pz = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
@@ -433,7 +433,7 @@ end
     @test isapprox(invs_pw.momentum_z, lam_p * basis.vz[2];
         rtol = (T === Float64 ? 1e-12 : 1e-4))
 
-    # Continuum 3D3V Maxwellian purity and cubic Casimir normalisations (kills MU1)
+    # Continuum 3D3V Maxwellian purity and cubic Casimir normalisations
     # 8×8×8 separable grid with hbar = 1.8 gives v_max = 3.6, fast (~0.05 s) and < 5e-3 for C2
     L_c = T(4π)
     b_c = CoadjointFourierBasis3D(
@@ -851,7 +851,7 @@ end
     tol_gauss = T === Float64 ? 1e-12 : 5e-4
 
     # Pure z-mode plane-wave free propagation acquires exact phase cis(-τ * Tz[2] / hbar)
-    # Kills MU3 (omitting phz[l] in 3D kinetic step) in both precisions
+    # Verifies the z-axis kinetic phase phz[l] in both precisions
     inv_sqrt_N = inv(sqrt(T(Nx * Ny * Nz)))
     U_pz = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
     for l in 1:Nz, j in 1:Ny, i in 1:Nx
@@ -929,7 +929,7 @@ end
     end
 
     # Temporal convergence orders in Float64: Strang p ∈ [1.9, 2.1], Yoshida p ∈ [3.8, 4.2]
-    # Also kills MU3 because d0 has genuine z-variation and z-potential coupling
+    # Exercises full 3D z-variation and z-potential coupling
     if T === Float64
         T_end = 0.3
         d_ref = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
@@ -1065,7 +1065,7 @@ end
     end
 
     # Overflow in potential kick after first kinetic substep mutates d.U -> bit-exact rollback
-    # Kills MU4 (omitting copyto!(d.U, ws.data.U_backup) on overflow)
+    # Verifies bit-exact restoration from ws.data.U_backup on overflow
     b_ov = CoadjointFourierBasis3D(
         (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), 4, 4, 4; hbar = one(T))
     U_ov = zeros(Complex{T}, 4, 4, 4, 1)
