@@ -1460,6 +1460,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
 
+### K193 · Unscaled 2D Tucker operator intermediates (plain-`T` density contractions, FFTs, SVDs, eigendecompositions, and `exp`) in `CoadjointTuckerDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for factors or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/tucker_vp_2d.jl:256`
+- **evidence:** the density contractions (`tucker_vp_2d.jl:256`), 1D/2D FFTs, SVDs, Hermitian
+  eigendecompositions, and `2m × 2m` matrix exponentials evaluate in plain `T` arithmetic. In
+  `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `Phi = fill(ComplexF32(2.0f19), 4, 2)`, `Xi = Matrix{ComplexF32}(I, 4, 2)`,
+  `C = zeros(ComplexF32, 2, 2, 1)` (`C[1, 1, 1] = 1`), and `Λ = Float32[1.0f-38]`,
+  `coadjoint_invariants(tk)` returns `mass = NaN32` and `energy_kinetic = NaN32`, and
+  `coadjoint_step!(tk, CoadjointTuckerSplitting(; variant = :df), 0.1f0)` throws
+  `ErrorException: coadjoint_step!: 2D Tucker density overflowed in Float32` while restoring
+  `(Phi, Xi, C)` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, eigen, and matrix-product
+  arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
+
 ### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
 
 - **location:** `src/coadjoint/distribution.jl:80`
@@ -1500,3 +1517,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** PR #199; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 2D2V step and invariants
   on PR #199 (see K191 and K192)
+
+### K197 · The kinetic and core phases of the 2D2V Tucker `coadjoint_step!` and the Casimirs of the Tucker `coadjoint_invariants` overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/tucker_vp_2d.jl:552`
+- **evidence:** the kinetic substep (`tucker_vp_2d.jl:552`) evaluates `τ_kin * Tx[i]` and
+  `τ_kin * Ty[j]`, and the core propagation (`:608`) evaluates `τ * vals[k]`, before the division
+  by `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1145`);
+  and `coadjoint_invariants` (`:414`) evaluates the Casimirs with `_casimirs_2d`, which forms
+  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
+  `coadjoint_step!` throws `ErrorException` and restores `(Phi, Xi, C)`. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
+  `Phi = Xi = Matrix{ComplexF32}(I, 8, 2)`, `C[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`,
+  `coadjoint_step!(tk, CoadjointTuckerSplitting(), τ)` throws `coadjoint_step!: 2D Tucker kinetic
+  phase overflowed in Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is
+  finite. On the same basis, `_tucker_evolve_core_exact` with `σ = Float32[1.0f10]`,
+  `Ux = [Diagonal([1, 2])]`, `Uy = [Diagonal([1, 3])]` and `τ = 1.0f30` throws `coadjoint_step!:
+  2D Tucker core phase overflowed in Float32`, although the largest phase `6.0e30` is finite. On
+  `CoadjointFourierBasis2D((0.0f0, 1.0f10), (0.0f0, 1.0f10), 4, 4; hbar = 1.0f18)` with
+  `Phi = Xi = Matrix{ComplexF32}(I, 4, 2)`, `C[1, 1, 1] = 1` and `Λ = Float32[1.0f18]`,
+  `coadjoint_invariants(tk)` returns `cubic_casimir = NaN32`, where the exact value is `2.14e-22`.
+- **kind:** defect
+- **found:** PR #200; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 2D2V Tucker step and
+  invariants on PR #200 (see K191, K193 and K196)

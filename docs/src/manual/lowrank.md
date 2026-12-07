@@ -563,3 +563,61 @@ ws = CoadjointWorkspace(d)
 coadjoint_step!(d, CoadjointSplitting(4), ws, 0.1)
 invs = coadjoint_invariants(d)
 ```
+
+### 2D2V coordinate-tensor Tucker / MCTDH Vlasov–Poisson
+
+[`CoadjointTuckerDistribution2D`](@ref) factorises the 2D2V orbitals on the orthonormal
+coordinate-tensor Tucker / MCTDH submanifold
+
+```math
+U_{i, j, a} = \sum_{p=1}^{m_x} \sum_{q=1}^{m_y} C_{p, q, a} \, \Phi_{i, p} \, \Xi_{j, q} ,
+\qquad \Phi^\dagger \Phi = I_{m_x} , \quad \Xi^\dagger \Xi = I_{m_y} , \quad C_{(3)}^\dagger C_{(3)} = I_R ,
+```
+
+in `Float32` or `Float64`, built directly from `(basis, Phi, Xi, C, Λ)` or by weighted HOSVD
+projection with polar core re-orthonormalisation from a [`CoadjointOrbitDistribution2D`](@ref).
+[`reconstruct_orbitals`](@ref) forms the dense `Nx × Ny × R` tensor when needed, while
+[`coadjoint_invariants`](@ref) evaluates the 2D density, periodic Poisson potential, kinetic
+energy, momenta, `purity_casimir` and `cubic_casimir`, `gauss_error`, and factor/orbital
+orthonormality errors directly from `(Phi, Xi, C, Λ)` without reconstructing `U`.
+
+[`CoadjointTuckerSplitting`](@ref) advances a `CoadjointTuckerDistribution2D` in place via
+[`coadjoint_step!`](@ref) at `order = 2` (symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)``)
+or `order = 4` (Yoshida triple jump). The kinetic step applies exact 1D FFTs to `Phi` and `Xi`
+alone (`0` 2D FFTs), paired with either:
+
+  - `variant = :df` (default): self-consistent symmetric Lie-group midpoint Dirac–Frenkel flow
+    using exact `2m × 2m` Stiefel geodesics on `(Phi, Xi)` and exact Hermitian eigendecomposition
+    propagation on `C`, preserving factor/orbital orthonormality, mass, and all spectral Casimirs;
+  - `variant = :ksl`: symmetric Lubich Tucker projector-splitting with a self-consistent midpoint
+    potential, the potential of the state after the forward half sweep, that never inverts the
+    reduced density matrices ``G^{(1)}`` or ``G^{(2)}`` and evolves rank-deficient states smoothly.
+    Each step ends with the polar re-orthonormalisation of the matricised core, which keeps
+    ``C_{(3)}^\dagger C_{(3)} = I_R``, mass and the spectral Casimirs. It follows the whole Strang
+    or Yoshida step, because a projection after each substep would break the symmetry that the
+    Yoshida composition needs.
+
+Both variants iterate the potential at the midpoint of the potential step `n_iter` times
+(`self_consistent = true`, the default). A potential frozen at the start of the potential step
+(`self_consistent = false`, or `n_iter = 1`) can reduce the order in time to one at reduced rank,
+because the projected potential flow changes the density. On the reduced-rank `:ksl` test state,
+`n_iter = 2`, `3` and `4` give the observed orders `2.00` (Strang) and `4.00` (Yoshida).
+
+`:df` inverts ``G^{(k)}`` with a Tikhonov regularisation: it uses ``g / (g^2 + \delta^2)`` in place
+of ``1/g`` for each eigenvalue ``g``, with ``\delta = \epsilon \lambda_{\max}(G^{(k)})`` and
+``\epsilon`` = `reg_eps`, default `1e-4`. This changes ``1/g`` by a relative
+``(\delta/g)^2 / (1 + (\delta/g)^2)``, below `1e-4` for ``g \ge 10^{-2} \lambda_{\max}``. On the
+two-stream test state at SPF ranks `(6, 6)`, whose smallest relative eigenvalue is `2.4e-4`, the
+orbitals after 30 steps of `0.1` differ by a relative `3.3e-4` from `reg_eps = 1e-6`, against a
+time-step error of `1.7e-3`. A much smaller `reg_eps` fails on a core of exactly deficient
+multilinear rank, where ``G^{(k)}`` is singular: the peak ``1/(2\delta)`` of the regularised
+inverse then lies near the eigenvalue that the midpoint core lifts from zero, and the midpoint
+iteration does not converge. On a core of multilinear rank `(2, 2)` at SPF ranks `(3, 3)`,
+`reg_eps = 1e-10` gives the observed order `1.14` and `reg_eps = 1e-4` gives `2.00`.
+
+```julia
+tk = CoadjointTuckerDistribution2D(d, 8, 8)
+coadjoint_step!(tk, CoadjointTuckerSplitting(; variant = :df, order = 2), 0.1)
+invs_tk = coadjoint_invariants(tk)
+U_rec = reconstruct_orbitals(tk)
+```

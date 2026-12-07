@@ -38,3 +38,10 @@ Pages = ["coadjoint/maxwell_integrator.jl"]
 Modules = [VlasovMethods]
 Pages = ["coadjoint/distribution_2d.jl"]
 ```
+
+## 2D2V coordinate-tensor Tucker / MCTDH Vlasov–Poisson
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/tucker_vp_2d.jl"]
+```
