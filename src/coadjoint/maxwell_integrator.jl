@@ -268,7 +268,8 @@ potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `
 `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve buffers
 for `Float32` compatibility.
 """
-struct CoadjointMaxwellWorkspace{T <: AbstractFloat, BT, DT}
+struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
+    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
     basis::BT
     q::T
     p2_nodes::Vector{T}
@@ -291,7 +292,7 @@ struct CoadjointMaxwellWorkspace{T <: AbstractFloat, BT, DT}
     end
 
     function CoadjointMaxwellWorkspace(basis::BT, q::T, n_cols::Int,
-            data::DT) where {T <: AbstractFloat, BT, DT}
+            data::DT) where {T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
         return new{T, BT, DT}(
             basis, q, T[], T[], UnitRange{Int}[], n_cols, data)
     end
