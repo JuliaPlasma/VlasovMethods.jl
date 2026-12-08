@@ -44,6 +44,7 @@ function _leray_project_3d!(vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3},
     mul!(vhz, plan_f3, vhz)
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     k2_d1 = basis.k2_d1
+    nx_nyq, ny_nyq, nz_nyq = Nx ÷ 2 + 1, Ny ÷ 2 + 1, Nz ÷ 2 + 1
     @inbounds for l in 1:Nz
         kzl = kz_d1[l]
         for j in 1:Ny
@@ -61,6 +62,11 @@ function _leray_project_3d!(vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3},
                     vhy[i, j, l] -= uy * dot_u
                     vhz[i, j, l] -= uz * dot_u
                 end
+                # The Nyquist-zeroed first derivative cannot see the Nyquist mode of a component
+                # along its own axis, so the Peierls substeps would not couple it to the orbitals
+                i == nx_nyq && (vhx[i, j, l] = zero(Complex{T}))
+                j == ny_nyq && (vhy[i, j, l] = zero(Complex{T}))
+                l == nz_nyq && (vhz[i, j, l] = zero(Complex{T}))
             end
         end
     end
@@ -245,10 +251,12 @@ Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-base
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
 `Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`. When
 `project_coulomb = true`, applies the exact 3D Leray projection onto
-``\nabla \cdot A = \nabla \cdot E_\perp = 0``; when `project_coulomb = false` (default), keeps the
-supplied fields unchanged. It does not check or enforce orbital orthonormality
-(``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``): supply orthonormal columns when `Λ` is to
-hold the spectrum of `ρ`.
+``\nabla \cdot A = \nabla \cdot E_\perp = 0``, which also removes the x-Nyquist mode of `Ax` and
+`Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`
+that the Nyquist-zeroed first derivative cannot see; when `project_coulomb = false` (default),
+keeps the supplied fields unchanged, so supply divergence-free fields without these modes. It does
+not check or enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``):
+supply orthonormal columns when `Λ` is to hold the spectrum of `ρ`.
 
     CoadjointMaxwellState3D(basis, fx, fy, fz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
         q = -one(T), rmax = length(basis), rtol = T(1e-10),
@@ -266,7 +274,8 @@ mode), rescaling `Λ` to preserve total projected mass when `rescale_mass && R <
 Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real, `Bool`,
 or non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
 underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital.
-When `project_coulomb = true` (default), applies the exact 3D Leray projection to `A` and `E_perp`.
+When `project_coulomb = true` (default), applies the exact 3D Leray projection to `A` and `E_perp`,
+which also removes the Nyquist mode of each component along its own axis.
 
 The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
 (FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can
@@ -1319,7 +1328,9 @@ function _maxwell_3d_step_phi!(st::CoadjointMaxwellState3D{T},
 end
 
 # Apply exact 3D Leray projection to a single-axis current stored in data.buf1
-# and subtract the projected vector from (st.Ex_perp, st.Ey_perp, st.Ez_perp).
+# and subtract the projected vector from (st.Ex_perp, st.Ey_perp, st.Ez_perp). As in
+# _leray_project_3d!, the projection also removes the Nyquist mode of each component along its
+# own axis.
 function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
         axis::Int, label::AbstractString) where {T <: Union{Float32, Float64}}
@@ -1327,6 +1338,7 @@ function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     k2_d1 = basis.k2_d1
+    nx_nyq, ny_nyq, nz_nyq = Nx ÷ 2 + 1, Ny ÷ 2 + 1, Nz ÷ 2 + 1
     buf1, buf2, buf3, buf4 = data.buf1, data.buf2, data.buf3, data.buf4
     hat1, hat2, hat3, hat4 = data.hat1, data.hat2, data.hat3, data.hat4
 
@@ -1365,6 +1377,9 @@ function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
                     hat3[i, j, l] = axis == 2 ? h : zero(Complex{T})
                     hat4[i, j, l] = axis == 3 ? h : zero(Complex{T})
                 end
+                i == nx_nyq && (hat2[i, j, l] = zero(Complex{T}))
+                j == ny_nyq && (hat3[i, j, l] = zero(Complex{T}))
+                l == nz_nyq && (hat4[i, j, l] = zero(Complex{T}))
             end
         end
     end
@@ -1408,7 +1423,8 @@ function _maxwell_3d_step_x!(st::CoadjointMaxwellState3D{T},
     buf1, buf2 = data.buf1, data.buf2
     hat1, hat2 = data.hat1, data.hat2
 
-    # 1. Peierls gauge decomposition along x: Ax(x, y, z) = Ax_bar(y, z) + ∂_x Λ_x(x, y, z)
+    # 1. Peierls gauge decomposition along x: Ax(x, y, z) = Ax_bar(y, z) + ∂_x Λ_x(x, y, z);
+    #    kx_d1 = 0 drops the x-Nyquist mode of Ax, which the Leray projection removes
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         buf1[i, j, l] = Complex{T}(Ax[i, j, l])
     end
@@ -1544,7 +1560,8 @@ function _maxwell_3d_step_y!(st::CoadjointMaxwellState3D{T},
     buf1, buf2 = data.buf1, data.buf2
     hat1, hat2 = data.hat1, data.hat2
 
-    # 1. Peierls gauge decomposition along y: Ay(x, y, z) = Ay_bar(x, z) + ∂_y Λ_y(x, y, z)
+    # 1. Peierls gauge decomposition along y: Ay(x, y, z) = Ay_bar(x, z) + ∂_y Λ_y(x, y, z);
+    #    ky_d1 = 0 drops the y-Nyquist mode of Ay, which the Leray projection removes
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         buf1[i, j, l] = Complex{T}(Ay[i, j, l])
     end
@@ -1680,7 +1697,8 @@ function _maxwell_3d_step_z!(st::CoadjointMaxwellState3D{T},
     buf1, buf2 = data.buf1, data.buf2
     hat1, hat2 = data.hat1, data.hat2
 
-    # 1. Peierls gauge decomposition along z: Az(x, y, z) = Az_bar(x, y) + ∂_z Λ_z(x, y, z)
+    # 1. Peierls gauge decomposition along z: Az(x, y, z) = Az_bar(x, y) + ∂_z Λ_z(x, y, z);
+    #    kz_d1 = 0 drops the z-Nyquist mode of Az, which the Leray projection removes
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         buf1[i, j, l] = Complex{T}(Az[i, j, l])
     end
@@ -1871,7 +1889,11 @@ inputs. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps back
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and applies the exact
 3D Leray projection to the discrete continuity currents ``(\Delta Q_x, 0, 0)``,
-``(0, \Delta Q_y, 0)``, and ``(0, 0, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0``. If any phase
+``(0, \Delta Q_y, 0)``, and ``(0, 0, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0`` with the
+projection of the kinetic constructor, which keeps the Nyquist mode of each component of
+`E_perp` along its own axis out of the currents; a state without these modes and without the
+x-Nyquist mode of `Ax`, the y-Nyquist mode of `Ay`, and the z-Nyquist mode of `Az` keeps none of
+them. If any phase
 evaluation, field update, or orbital transform overflows, restores all seven mutable fields
 (`U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`) bit-exact to their pre-step values and
 rethrows the exception unchanged.

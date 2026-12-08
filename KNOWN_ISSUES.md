@@ -1554,7 +1554,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:622`, `src/coadjoint/maxwell_3d.jl:910`
+- **location:** `src/coadjoint/maxwell_2d.jl:622`, `src/coadjoint/maxwell_3d.jl:919`
 - **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
   `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:612`, `:622`)
   multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
@@ -1565,8 +1565,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
   `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
   `CoadjointOrbitDistribution2D` and `coadjoint_maxwell_invariants` of
-  `CoadjointMaxwellState3D` (`maxwell_3d.jl:625`, `:899`, `:910`;
-  `test/coadjoint/maxwell_3d.jl:201`, `:1016`) build their residuals the same way.
+  `CoadjointMaxwellState3D` (`maxwell_3d.jl:634`, `:908`, `:919`;
+  `test/coadjoint/maxwell_3d.jl:201`, `:1087`) build their residuals the same way.
 - **kind:** missing test
 - **found:** PR #201
 
@@ -1611,14 +1611,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1462`
-- **evidence:** the kinetic substeps (`maxwell_3d.jl:1462`, `:1598`, `:1734`) evaluate
-  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1311`) evaluates `τ_sub * (q * ϕijl)`
+- **location:** `src/coadjoint/maxwell_3d.jl:1478`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1478`, `:1615`, `:1752`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1320`) evaluates `τ_sub * (q * ϕijl)`
   before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1835`); `ωp2` (`:1217`) forms `q * q`; the Poisson products (`:625`, `:1305`) form
+  substeps (`:1853`); `ωp2` (`:1226`) forms `q * q`; the Poisson products (`:634`, `:1314`) form
   `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` (`:1453`, `:1589`, `:1725`) and `q / k` via `_current_mode_2d` (`:1503`,
-  `:1639`, `:1775`); `coadjoint_maxwell_invariants` (`:1025`) evaluates the Casimirs via
+  `q / ((hx * hy) * Lz)` (`:1469`, `:1606`, `:1743`) and `q / k` via `_current_mode_2d` (`:1519`,
+  `:1656`, `:1793`); `coadjoint_maxwell_invariants` (`:1034`) evaluates the Casimirs via
   `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
   sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores

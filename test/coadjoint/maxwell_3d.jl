@@ -279,6 +279,77 @@ end
     @test coadjoint_maxwell_invariants(st_sep_proj).div_A_error < tol_div
     @test coadjoint_maxwell_invariants(st_sep_proj).div_E_perp_error < tol_div
 
+    # The Leray projection removes the x-Nyquist mode of Ax and Ex_perp, the y-Nyquist mode of
+    # Ay and Ey_perp, and the z-Nyquist mode of Az and Ez_perp, which the Nyquist-zeroed first
+    # derivative cannot see, and the step keeps them at zero: a Nyquist mode of sampled amplitude
+    # 0.17 to 0.3 enters each field below
+    sgn_x = T[isodd(i) ? one(T) : -one(T) for i in 1:Nx]
+    sgn_y = T[isodd(j) ? one(T) : -one(T) for j in 1:Ny]
+    sgn_z = T[isodd(l) ? one(T) : -one(T) for l in 1:Nz]
+    nyq_x(F) = maximum(abs(sum(sgn_x[i] * F[i, j, l] for i in 1:Nx)) / Nx
+    for j in 1:Ny, l in 1:Nz)
+    nyq_y(F) = maximum(abs(sum(sgn_y[j] * F[i, j, l] for j in 1:Ny)) / Ny
+    for i in 1:Nx, l in 1:Nz)
+    nyq_z(F) = maximum(abs(sum(sgn_z[l] * F[i, j, l] for l in 1:Nz)) / Nz
+    for i in 1:Nx, j in 1:Ny)
+    Ax_n = T[T(0.05) * cos(kz0 * (z - az)) + T(0.3) * sgn_x[i] * cos(ky0 * (y - ay))
+             for (i, x) in enumerate(basis.x), y in basis.y, z in basis.z]
+    Ay_n = T[-T(0.04) * sin(kx0 * (x - ax)) + T(0.25) * sgn_y[j] * cos(kz0 * (z - az))
+             for x in basis.x, (j, y) in enumerate(basis.y), z in basis.z]
+    Az_n = T[T(0.06) * cos(ky0 * (y - ay)) + T(0.2) * sgn_z[l] * sin(kx0 * (x - ax))
+             for x in basis.x, y in basis.y, (l, z) in enumerate(basis.z)]
+    Ex_n = T[T(0.08) * cos(kz0 * (z - az)) + T(0.2) * sgn_x[i] * sin(kz0 * (z - az))
+             for (i, x) in enumerate(basis.x), y in basis.y, z in basis.z]
+    Ey_n = T[T(0.07) * sin(kx0 * (x - ax)) - T(0.22) * sgn_y[j] * sin(kx0 * (x - ax))
+             for x in basis.x, (j, y) in enumerate(basis.y), z in basis.z]
+    Ez_n = T[T(0.06) * cos(ky0 * (y - ay)) + T(0.17) * sgn_z[l] * cos(ky0 * (y - ay))
+             for x in basis.x, y in basis.y, (l, z) in enumerate(basis.z)]
+    @test nyq_x(Ax_n) > T(0.29) && nyq_x(Ex_n) > T(0.19)
+    @test nyq_y(Ay_n) > T(0.24) && nyq_y(Ey_n) > T(0.18)
+    @test nyq_z(Az_n) > T(0.17) && nyq_z(Ez_n) > T(0.16)
+    # FFT round-off of the fields, whose largest entry is below 0.5
+    tol_nyq = 64 * eps(T)
+    for order in (2, 4), diamagnetic in (true, false)
+
+        st_n = CoadjointMaxwellState3D(
+            basis, fx0, fy0, fz0, Ax_n, Ay_n, Az_n, Ex_n, Ey_n, Ez_n;
+            q, rmax = 4, project_coulomb = true)
+        @test eltype(st_n) === T && st_n.Ax isa Array{T, 3} && st_n.Ez_perp isa Array{T, 3}
+        @test nyq_x(st_n.Ax) < tol_nyq
+        @test nyq_x(st_n.Ex_perp) < tol_nyq
+        @test nyq_y(st_n.Ay) < tol_nyq
+        @test nyq_y(st_n.Ey_perp) < tol_nyq
+        @test nyq_z(st_n.Az) < tol_nyq
+        @test nyq_z(st_n.Ez_perp) < tol_nyq
+        # The other modes stay
+        @test maximum(abs, st_n.Ax) > T(0.04) && maximum(abs, st_n.Ay) > T(0.03) &&
+              maximum(abs, st_n.Az) > T(0.05)
+        ws_n = CoadjointMaxwellWorkspace(st_n)
+        method_n = CoadjointMaxwellSplitting(order; diamagnetic)
+        for _ in 1:3
+            coadjoint_maxwell_step!(st_n, method_n, ws_n, T(0.1))
+        end
+        @test nyq_x(st_n.Ax) < tol_nyq
+        @test nyq_x(st_n.Ex_perp) < tol_nyq
+        @test nyq_y(st_n.Ay) < tol_nyq
+        @test nyq_y(st_n.Ey_perp) < tol_nyq
+        @test nyq_z(st_n.Az) < tol_nyq
+        @test nyq_z(st_n.Ez_perp) < tol_nyq
+    end
+    # The current of each axis substep goes through the same projection: a current along the
+    # axis that holds a Nyquist mode of that axis leaves no Nyquist mode in E_perp
+    st_cur = CoadjointMaxwellState3D(basis, st_proj.U, st_proj.Λ, Z, Z, Z, Z, Z, Z; q)
+    ws_cur = CoadjointMaxwellWorkspace(st_cur)
+    for (axis, cur, nyq, fld) in ((1, Ax_n, nyq_x, :Ex_perp), (2, Ay_n, nyq_y, :Ey_perp),
+        (3, Az_n, nyq_z, :Ez_perp))
+        ws_cur.data.buf1 .= Complex{T}.(cur)
+        VlasovMethods._maxwell_3d_apply_leray_axis!(st_cur, ws_cur.data, axis, "Nyquist current")
+        @test getfield(st_cur, fld) isa Array{T, 3}
+        @test nyq(getfield(st_cur, fld)) < tol_nyq
+        # The other modes of the current pass
+        @test maximum(abs, getfield(st_cur, fld)) > T(0.03)
+    end
+
     # 3. Array vs callable agreement, view & mixed-precision acceptance, exact 3D curl B = ∇ × A
     Ax_m = T[T(0.14) * sin(ky0 * (y - ay)) * cos(kz0 * (z - az))
              for x in basis.x, y in basis.y, z in basis.z]
