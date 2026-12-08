@@ -100,6 +100,24 @@ function _fit_growth_rate(t::Vector{Float64}, E_B::Vector{Float64}, t1::Float64,
     return sum((ts .- tm) .* (ys .- ym)) / sum((ts .- tm) .^ 2)
 end
 
+function _dft2(A::AbstractMatrix{T}) where {T <: AbstractFloat}
+    Nx, Ny = size(A)
+    Fx = Complex{T}[cispi(-T(2 * mod((m - 1) * (i - 1), Nx)) / T(Nx))
+                    for m in 1:Nx, i in 1:Nx]
+    Fy = Complex{T}[cispi(-T(2 * mod((n - 1) * (j - 1), Ny)) / T(Ny))
+                    for n in 1:Ny, j in 1:Ny]
+    return Fx * Complex{T}.(A) * transpose(Fy)
+end
+
+function _idft2(Ah::AbstractMatrix{Complex{T}}) where {T <: AbstractFloat}
+    Nx, Ny = size(Ah)
+    Fx = Complex{T}[cispi(T(2 * mod((i - 1) * (m - 1), Nx)) / T(Nx))
+                    for i in 1:Nx, m in 1:Nx]
+    Fy = Complex{T}[cispi(T(2 * mod((j - 1) * (n - 1), Ny)) / T(Ny))
+                    for j in 1:Ny, n in 1:Ny]
+    return (Fx * Ah * transpose(Fy)) ./ T(Nx * Ny)
+end
+
 @testset "Exports and docstrings" begin
     exported = names(VlasovMethods)
     for sym in MAXWELL_2D_EXPORTS
@@ -127,6 +145,8 @@ end
     @test isconcretetype(typeof(st_proj))
     @test all(f -> isconcretetype(fieldtype(typeof(st_proj), f)), fieldnames(typeof(st_proj)))
     @test eltype(st_proj) === T
+    @test eltype(typeof(st_proj)) === T
+    @test eltype(CoadjointMaxwellState2D{T}) === T
     R = size(st_proj.U, 3)
     @test size(st_proj) == (Nx, Ny, R)
     @test size(st_proj, 1) == Nx
@@ -203,6 +223,30 @@ end
     Bz_exact = T[-T(0.06) * kx0 * cos(kx0 * (x - ax)) +
                  T(0.05) * ky0 * sin(ky0 * (y - ay)) for x in basis.x, y in basis.y]
     @test isapprox(fields.Bz, Bz_exact; rtol = tol_exact, atol = tol_exact)
+    # Exact independent checks for n, ϕ (Poisson -Δϕ = q(n - n_bar)), and E = -∇ϕ + E_perp
+    inv_hxhy = inv(basis.hx * basis.hy)
+    n_exact = T[inv_hxhy *
+                sum(st_mat.Λ[a] * abs2(st_mat.U[i, j, a]) for a in 1:size(st_mat, 3))
+                for i in 1:Nx, j in 1:Ny]
+    n_bar_ind = sum(n_exact) / T(Nx * Ny)
+    @test maximum(abs, n_exact) > zero(T)
+    @test maximum(abs, n_exact .- n_bar_ind) > T(1e-3)
+    @test isapprox(fields.n, n_exact; rtol = tol_exact, atol = tol_exact)
+
+    ϕ_hat_ind = _dft2(fields.ϕ)
+    @test abs(sum(fields.ϕ)) < tol_exact * max(one(T), maximum(abs, fields.ϕ))
+    @test maximum(abs, fields.ϕ) > T(1e-3)
+    neg_lap_ϕ = real.(_idft2(basis.k2 .* ϕ_hat_ind))
+    @test isapprox(neg_lap_ϕ, q .* (fields.n .- n_bar_ind); rtol = tol_exact, atol = tol_exact)
+
+    Ex_long_ind = real.(_idft2((-im .* basis.kx_d1) .* ϕ_hat_ind))
+    Ey_long_ind = real.(_idft2((-im .* transpose(basis.ky_d1)) .* ϕ_hat_ind))
+    @test maximum(abs, Ex_long_ind) > T(1e-3)
+    @test maximum(abs, Ey_long_ind) > T(1e-3)
+    @test maximum(abs, fields.Ex_perp) > T(1e-3)
+    @test maximum(abs, fields.Ey_perp) > T(1e-3)
+    @test isapprox(fields.Ex, Ex_long_ind .+ fields.Ex_perp; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ey, Ey_long_ind .+ fields.Ey_perp; rtol = tol_exact, atol = tol_exact)
     # Mutating returned fields does not alias st_mat
     Ax_orig = copy(st_mat.Ax)
     Ay_orig = copy(st_mat.Ay)
@@ -493,7 +537,27 @@ end
         @test_throws r"^ArgumentError: CoadjointMaxwellState2D: canonical velocity" CoadjointMaxwellState2D(
             basis, f0, fill(Float32(1e30), Nx, Ny), Z, Z, Z;
             q = Float32(-1e20), project_coulomb = false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Coulomb-gauge Leray projection produced non-finite" CoadjointMaxwellState2D(
+            basis, f0, fill(Float32(1e38), Nx, Ny), Z, Z, Z;
+            q = -one(T), project_coulomb = true)
     end
+    # Non-Bool non-real callable returns in f0 and field callables
+    st_cx_zero = CoadjointMaxwellState2D(basis,
+        (x, y, vx, vy) -> Complex{T}(f0(x, y, vx, vy), zero(T)),
+        (x, y) -> Complex{T}(zero(T), zero(T)), Z, Z, Z; rmax = 2)
+    @test st_cx_zero isa CoadjointMaxwellState2D{T}
+    @test_throws r"^InexactError: " CoadjointMaxwellState2D(
+        basis, (x, y, vx, vy) -> Complex{T}(one(T), one(T)), Z, Z, Z, Z)
+    @test_throws r"^InexactError: " CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> Complex{T}(one(T), one(T)), Z, Z, Z)
+    @test_throws r"^MethodError: Cannot `convert` an object of type Missing" CoadjointMaxwellState2D(
+        basis, (x, y, vx, vy) -> missing, Z, Z, Z, Z)
+    @test_throws r"^MethodError: Cannot `convert` an object of type Nothing" CoadjointMaxwellState2D(
+        basis, (x, y, vx, vy) -> nothing, Z, Z, Z, Z)
+    @test_throws r"^MethodError: Cannot `convert` an object of type Missing" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> missing, Z, Z, Z)
+    @test_throws r"^MethodError: Cannot `convert` an object of type Nothing" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> nothing, Z, Z, Z)
 
     # Rebound field shape guards on fields / invariants / workspace / step!
     st_ok = CoadjointMaxwellState2D(basis, U, Λ, Z, Z, Z, Z)
@@ -674,13 +738,22 @@ end
     @test isapprox(st_3.Ex_perp, st_4.Ex_perp; rtol = 8 * eps(T))
     @test isapprox(st_3.Ey_perp, st_4.Ey_perp; rtol = 8 * eps(T))
 
-    # Zero-allocation warm step check (skipped where a run forces --check-bounds=yes)
+    # Zero-allocation warm step check at two grid sizes (skipped where a run forces --check-bounds=yes)
     if Base.JLOptions().check_bounds != 1
         @test _alloc_control_2d(st.Λ) > 0
         for (ord, dia) in Iterators.product((2, 4), (true, false))
             m_a = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
             st_a = _copy_maxwell_2d(st)
             @test _alloc_maxwell_2d_step(st_a, m_a, ws, T(0.05)) == 0
+        end
+        b_big = CoadjointFourierBasis2D(
+            (zero(T), T(4π)), (zero(T), T(3π)), 16, 12; hbar = T(0.8))
+        st_big = _make_maxwell_2d_state(b_big; q = T(-1.2), rmax = 4)
+        ws_big = CoadjointMaxwellWorkspace(st_big)
+        for (ord, dia) in Iterators.product((2, 4), (true, false))
+            m_a = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
+            st_a = _copy_maxwell_2d(st_big)
+            @test _alloc_maxwell_2d_step(st_a, m_a, ws_big, T(0.05)) == 0
         end
     end
 end
@@ -949,62 +1022,86 @@ end
           max(inv1.energy_potential, T(1e-12)) < (T === Float64 ? 1e-10 : 5.0f-4)
 end
 
-@testset "2D2V -> 1D2V Weibel instability reduction (Float64)" begin
-    σ1 = 0.02 / sqrt(2.0)
-    σ2 = sqrt(12.0) * σ1
-    kw = 1.25
-    Lw = 2π / kw
-    βw = -1e-4
+@testset "2D2V -> 1D2V Weibel instability reduction ($T, x and y)" for T in (
+    Float64, Float32)
+    σ1 = T(0.02 / sqrt(2.0))
+    σ2 = T(sqrt(12.0)) * σ1
+    kw = T(1.25)
+    Lw = T(2π) / kw
+    βw = T(-1e-4)
     Nx_w, Ny_w = 16, 16
-    hbar_w = coadjoint_hbar(Lw, 6.0 * σ1, Nx_w)
-    Vy_w = 6.0 * σ2 + 0.05
-    Ly_w = π * hbar_w * Ny_w / Vy_w
+    hbar_w = coadjoint_hbar(Lw, T(6.0) * σ1, Nx_w)
+    Vy_w = T(6.0) * σ2 + T(0.05)
+    Ly_w = T(π) * hbar_w * Ny_w / Vy_w
 
-    b2 = CoadjointFourierBasis2D((0.0, Lw), (0.0, Ly_w), Nx_w, Ny_w; hbar = hbar_w)
-    f0_w(x, y, vx, vy) = exp(-0.5 * (vx^2 / σ1^2 + vy^2 / σ2^2)) / (2π * σ1 * σ2)
-    Ax0 = zeros(Float64, Nx_w, Ny_w)
-    Ay0 = [(βw / kw) * sin(kw * x) for x in b2.x, y in b2.y]
-    Z0 = zeros(Float64, Nx_w, Ny_w)
-    st2 = CoadjointMaxwellState2D(b2, f0_w, Ax0, Ay0, Z0, Z0;
-        q = -1.0, rmax = Nx_w * Ny_w, rtol = 1e-12)
-    ws2 = CoadjointMaxwellWorkspace(st2)
-    m2 = CoadjointMaxwellSplitting(2)
-    inv2_0 = coadjoint_maxwell_invariants(st2)
-
-    b1 = CoadjointFourierBasis((0.0, Lw), Nx_w; hbar = hbar_w)
-    st1 = CoadjointMaxwellState(b1, (x, v1, v2) -> f0_w(x, 0.0, v1, v2),
-        (-Vy_w, Vy_w), Ny_w, [(βw / kw) * sin(kw * x) for x in b1.x], zeros(Nx_w);
-        q = -1.0, rmax = Nx_w, rtol = 1e-12)
+    b1 = CoadjointFourierBasis((zero(T), Lw), Nx_w; hbar = hbar_w)
+    f1_w(x, v1, v2) = exp(-T(0.5) * (T(v1)^2 / σ1^2 + T(v2)^2 / σ2^2)) / (T(2π) * σ1 * σ2)
+    st1 = CoadjointMaxwellState(b1, f1_w, (-Vy_w, Vy_w), Ny_w,
+        T[(βw / kw) * sin(kw * x) for x in b1.x], zeros(T, Nx_w);
+        q = -one(T), rmax = Nx_w, rtol = T(1e-12))
     ws1 = CoadjointMaxwellWorkspace(st1)
+    m2 = CoadjointMaxwellSplitting(2)
 
-    dt = 0.5
+    dt = T(0.5)
     nsteps = 440  # t = 220
     ts = Float64[0.0]
-    EB2 = Float64[inv2_0.energy_B]
-    EB1 = Float64[coadjoint_maxwell_invariants(st1).energy_B3]
+    EB1 = Float64[Float64(coadjoint_maxwell_invariants(st1).energy_B3)]
     for s in 1:nsteps
-        coadjoint_maxwell_step!(st2, m2, ws2, dt)
         coadjoint_maxwell_step!(st1, m2, ws1, dt)
         if s % 4 == 0
-            push!(ts, s * dt)
-            push!(EB2, coadjoint_maxwell_invariants(st2).energy_B)
-            push!(EB1, coadjoint_maxwell_invariants(st1).energy_B3)
+            push!(ts, s * Float64(dt))
+            push!(EB1, Float64(coadjoint_maxwell_invariants(st1).energy_B3))
         end
     end
-    γ_2d = _fit_growth_rate(ts, EB2, 60.0, 220.0)
     γ_1d = _fit_growth_rate(ts, EB1, 60.0, 220.0)
-    @test abs(γ_2d - γ_1d) < 5e-4
-    @test abs(γ_2d - 0.027837) < 2e-3
+    # 440 Strang steps (= 3080 FFT/iFFT pairs) accumulate ~O(nsteps * eps(T)) rounding drift in Float32.
+    tol_cons = T === Float64 ? 1e-12 : 5.0f-4
 
-    inv2_end = coadjoint_maxwell_invariants(st2)
-    @test abs(inv2_end.mass - inv2_0.mass) / inv2_0.mass < 1e-12
-    @test abs(inv2_end.purity_casimir - inv2_0.purity_casimir) / inv2_0.purity_casimir <
-          1e-12
-    @test abs(inv2_end.cubic_casimir - inv2_0.cubic_casimir) / inv2_0.cubic_casimir < 1e-12
-    @test inv2_end.gauss_error < 1e-12
-    @test inv2_end.div_A_error < 1e-12
-    @test inv2_end.div_E_perp_error < 1e-12
-    @test inv2_end.max_orthonormality_error < 1e-12
+    for axis in (:x, :y)
+        if axis === :x
+            b2 = CoadjointFourierBasis2D(
+                (zero(T), Lw), (zero(T), Ly_w), Nx_w, Ny_w; hbar = hbar_w)
+            f0_w = (x, y, vx, vy) -> exp(-T(0.5) * (T(vx)^2 / σ1^2 + T(vy)^2 / σ2^2)) /
+                                     (T(2π) * σ1 * σ2)
+            Ax0 = zeros(T, Nx_w, Ny_w)
+            Ay0 = T[(βw / kw) * sin(kw * x) for x in b2.x, y in b2.y]
+        else
+            b2 = CoadjointFourierBasis2D(
+                (zero(T), Ly_w), (zero(T), Lw), Ny_w, Nx_w; hbar = hbar_w)
+            f0_w = (x, y, vx, vy) -> exp(-T(0.5) * (T(vx)^2 / σ2^2 + T(vy)^2 / σ1^2)) /
+                                     (T(2π) * σ1 * σ2)
+            Ax0 = T[-(βw / kw) * sin(kw * y) for x in b2.x, y in b2.y]
+            Ay0 = zeros(T, Ny_w, Nx_w)
+        end
+        Z0 = zeros(T, size(Ax0))
+        st2 = CoadjointMaxwellState2D(b2, f0_w, Ax0, Ay0, Z0, Z0;
+            q = -one(T), rmax = Nx_w * Ny_w, rtol = T(1e-12))
+        ws2 = CoadjointMaxwellWorkspace(st2)
+        inv2_0 = coadjoint_maxwell_invariants(st2)
+        @test inv2_0.energy_B isa T
+
+        EB2 = Float64[Float64(inv2_0.energy_B)]
+        for s in 1:nsteps
+            coadjoint_maxwell_step!(st2, m2, ws2, dt)
+            if s % 4 == 0
+                push!(EB2, Float64(coadjoint_maxwell_invariants(st2).energy_B))
+            end
+        end
+        γ_2d = _fit_growth_rate(ts, EB2, 60.0, 220.0)
+        @test abs(γ_2d - γ_1d) < 5e-4
+        @test abs(γ_2d - 0.027837) < 2e-3
+
+        inv2_end = coadjoint_maxwell_invariants(st2)
+        @test abs(inv2_end.mass - inv2_0.mass) / inv2_0.mass < tol_cons
+        @test abs(inv2_end.purity_casimir - inv2_0.purity_casimir) /
+              inv2_0.purity_casimir < tol_cons
+        @test abs(inv2_end.cubic_casimir - inv2_0.cubic_casimir) /
+              inv2_0.cubic_casimir < tol_cons
+        @test inv2_end.gauss_error < tol_cons
+        @test inv2_end.div_A_error < tol_cons
+        @test inv2_end.div_E_perp_error < tol_cons
+        @test inv2_end.max_orthonormality_error < tol_cons
+    end
 end
 
 @testset "Five-field overflow rollback, $T" for T in (Float64, Float32)
@@ -1083,5 +1180,264 @@ end
         @test err_u isa ErrorException
         @test startswith(err_u.msg, "coadjoint_maxwell_step!:")
         @test _matches_snapshot_2d(st_u_ovf, snap_u_ovf)
+    end
+end
+
+@testset "Explicitly scaled extreme-scale paths, tiny Casimirs, and Inf*0 guards, $T" for T in (
+    Float64, Float32)
+    Z4 = zeros(T, 4, 4)
+    U_unif = fill(Complex{T}(T(0.25)), 4, 4, 1)
+    U_unit = zeros(Complex{T}, 4, 4, 1)
+    U_unit[1, 1, 1] = one(Complex{T})
+    tol_sc = T === Float64 ? 1e-11 : 1.0f-4
+
+    # 1. Tiny-scale Casimirs (Λ^3 and hbar^4 individually underflow T, yet Casimir ratio is O(1))
+    hbar_tiny = T === Float32 ? 1.0f-15 : 1.0e-120
+    Λ_tiny = T === Float32 ? 1.0f-20 : 1.0e-160
+    @test iszero(Λ_tiny^3)
+    @test iszero(hbar_tiny^4)
+    b_tiny = CoadjointFourierBasis2D(
+        (zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = hbar_tiny)
+    st_tiny_c = CoadjointMaxwellState2D(
+        b_tiny, U_unit, T[Λ_tiny], Z4, Z4, Z4, Z4; q = -one(T))
+    inv_tiny_c = coadjoint_maxwell_invariants(st_tiny_c)
+    c2_tiny_ref = T(BigFloat(Λ_tiny)^2 / (8 * big(π)^2 * BigFloat(hbar_tiny)^2))
+    c3_tiny_ref = T(BigFloat(Λ_tiny)^3 / (48 * big(π)^4 * BigFloat(hbar_tiny)^4))
+    @test isfinite(inv_tiny_c.purity_casimir) && inv_tiny_c.purity_casimir > zero(T)
+    @test isfinite(inv_tiny_c.cubic_casimir) && inv_tiny_c.cubic_casimir > zero(T)
+    @test isapprox(inv_tiny_c.purity_casimir, c2_tiny_ref; rtol = 16 * eps(T))
+    @test isapprox(inv_tiny_c.cubic_casimir, c3_tiny_ref; rtol = 16 * eps(T))
+
+    # 2. _maxwell_2d_plasma_freq2: q^2 overflows T while ωp^2 = q^2 * sum(Λ) / (Lx * Ly) = 4 is finite
+    q_wp = T === Float32 ? -1.0f20 : -1.0e160
+    L_wp = T === Float32 ? 1.0f18 : 1.0e150
+    Λ_wp = T === Float32 ? 4.0f-4 : 4.0e-20
+    Ax_wp_val = T === Float32 ? 1.0f-20 : 1.0e-160
+    @test isinf(q_wp * q_wp)
+    b_wp = CoadjointFourierBasis2D((zero(T), L_wp), (zero(T), L_wp), 4, 4; hbar = L_wp)
+    st_wp = CoadjointMaxwellState2D(
+        b_wp, U_unif, T[Λ_wp], fill(Ax_wp_val, 4, 4), Z4, Z4, Z4; q = q_wp)
+    dt_wp = T(0.25)
+    coadjoint_maxwell_step!(st_wp, CoadjointMaxwellSplitting(2; diamagnetic = true), dt_wp)
+    ωp_ref = T(2.0)
+    @test all(isfinite, st_wp.U) && all(isfinite, st_wp.Ax) && all(isfinite, st_wp.Ex_perp)
+    @test isapprox(st_wp.Ax[1, 1], Ax_wp_val * cos(ωp_ref * dt_wp); rtol = tol_sc)
+    @test isapprox(st_wp.Ex_perp[1, 1], Ax_wp_val * ωp_ref * sin(ωp_ref * dt_wp);
+        rtol = tol_sc)
+
+    # 3. _peierls_gauge_phase_2d fallback when q / hbar overflows T with O(1) phase
+    q_pg = T === Float32 ? -2.0f20 : -2.0e160
+    hbar_pg = T === Float32 ? 5.0f-19 : 5.0e-149
+    L_pg = T === Float32 ? 1.0f-17 : 1.0e-147
+    A0_pg = T === Float32 ? 1.25f-20 : 1.25e-160
+    @test isinf(q_pg / hbar_pg)
+    b_pg = CoadjointFourierBasis2D((zero(T), L_pg), (zero(T), L_pg), 4, 4; hbar = hbar_pg)
+    kx1_pg = b_pg.kx_d1[2]
+    # Pure x-mode Ax(x) = A0 * cos(kx1 * x) has λx = (A0 / kx1) * sin(kx1 * x);
+    # choosing U = Gx * cis(kx1 * x) / 4 makes conj(Gx) * U a pure vx = +hbar_pg * kx1 plane wave,
+    # and dt = 2 * L_pg makes kx1 * (dt / 2) = 2π so Φ_EM(dt / 2) is an exact identity.
+    Ax_pg = T[A0_pg * cos(kx1_pg * x) for x in b_pg.x, y in b_pg.y]
+    λx_exact = [BigFloat(A0_pg) / BigFloat(kx1_pg) * sin(BigFloat(kx1_pg) * BigFloat(x))
+                for x in b_pg.x, y in b_pg.y]
+    θg_exact = [T((BigFloat(q_pg) * λx_exact[i, j]) / BigFloat(hbar_pg))
+                for i in 1:4, j in 1:4]
+    @test maximum(abs, θg_exact) > T(1.0)
+    U_pg = Array{Complex{T}, 3}(undef, 4, 4, 1)
+    for j in 1:4, i in 1:4
+
+        U_pg[i, j, 1] = cis(kx1_pg * b_pg.x[i] + θg_exact[i, j]) * T(0.25)
+    end
+    st_pg = CoadjointMaxwellState2D(b_pg, U_pg, T[one(T)], Ax_pg, Z4, Z4, Z4; q = q_pg)
+    inv_pg = coadjoint_maxwell_invariants(st_pg)
+    vx1_pg = hbar_pg * kx1_pg
+    ekx_ref = T(0.5) * vx1_pg * vx1_pg
+    @test isfinite(inv_pg.energy_kinetic_x)
+    @test isapprox(inv_pg.energy_kinetic_x, ekx_ref; rtol = tol_sc)
+    dt_pg = T(2.0) * L_pg
+    st_pg_step = CoadjointMaxwellState2D(
+        b_pg, U_pg, T[zero(T)], Ax_pg, Z4, Z4, Z4; q = q_pg)
+    coadjoint_maxwell_step!(st_pg_step, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_pg)
+    θ_step_pg = T(-(BigFloat(dt_pg) * BigFloat(ekx_ref)) / BigFloat(hbar_pg))
+    @test all(isfinite, st_pg_step.U)
+    @test isapprox(st_pg_step.U, U_pg .* cis(θ_step_pg); rtol = tol_sc)
+
+    # 4. _maxwell_2d_step_phi! fallback _exact_potential_phase_2d when τ * q underflows < floatmin(T)
+    hbar_ph = T === Float32 ? 1.0f-37 : 1.0e-305
+    q_ph = T === Float32 ? -1.0f-20 : -1.0e-160
+    τ_ph = T === Float32 ? 2.0f-19 : 2.0e-150
+    Λ_ph = T === Float32 ? 1.0f22 : 1.0e165
+    @test abs((T(0.5) * τ_ph) * q_ph) < floatmin(T)
+    b_ph = CoadjointFourierBasis2D(
+        (zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = hbar_ph)
+    U_ph = zeros(Complex{T}, 4, 4, 1)
+    U_ph[1, 1, 1] = sqrt(T(0.75))
+    U_ph[2, 1, 1] = sqrt(T(0.25))
+    st_ph = CoadjointMaxwellState2D(b_ph, U_ph, T[Λ_ph], Z4, Z4, Z4, Z4; q = q_ph)
+    ϕ_ph = coadjoint_maxwell_fields(st_ph).ϕ
+    @test maximum(abs, ϕ_ph) > T(1.0)
+    # Kinetic energies underflow to 0 here, so step! applies exact pure potential kick cis(-τ q ϕ / hbar).
+    coadjoint_maxwell_step!(st_ph, CoadjointMaxwellSplitting(2; diamagnetic = false), τ_ph)
+    U_ph_ref = similar(U_ph)
+    for j in 1:4, i in 1:4
+
+        θ_ij = T(-(BigFloat(τ_ph) * BigFloat(q_ph) * BigFloat(ϕ_ph[i, j])) /
+                 BigFloat(hbar_ph))
+        U_ph_ref[i, j, 1] = cis(θ_ij) * U_ph[i, j, 1]
+    end
+    @test all(isfinite, st_ph.U)
+    @test norm(U_ph_ref - U_ph) > T(0.1)
+    @test isapprox(st_ph.U, U_ph_ref; rtol = tol_sc, atol = tol_sc)
+
+    # 5. _maxwell_2d_step_x! and _maxwell_2d_step_y! fallback _exact_phase_2d when τ / hbar overflows T
+    hbar_k = T === Float32 ? 2.0f-19 : 2.0e-154
+    τ_k = T === Float32 ? 1.5f20 : 1.5e155
+    @test isinf((T(0.5) * τ_k) / hbar_k)
+    b_k = CoadjointFourierBasis2D(
+        (zero(T), T(2π)), (zero(T), T(2π)), 4, 4; hbar = hbar_k)
+    kx1_k = b_k.kx_d1[2]
+    ky1_k = b_k.ky_d1[2]
+    t1_k = (b_k.vx[2] * T(0.5)) * b_k.vx[2]
+    t2_k = (b_k.vy[2] * T(0.5)) * b_k.vy[2]
+    @test t1_k > zero(T) && t2_k > zero(T)
+    θx_ref = T(-(BigFloat(τ_k) * BigFloat(t1_k)) / BigFloat(hbar_k))
+    θy_ref = T(-(BigFloat(τ_k) * BigFloat(t2_k)) / BigFloat(hbar_k))
+    # Pure x-superposition (k_x = 0 and k_x = kx1, k_y = 0) tests _maxwell_2d_step_x! fallback sign
+    U_kx = Array{Complex{T}, 3}(undef, 4, 4, 1)
+    U_kx_ref = similar(U_kx)
+    inv_norm_k = inv(sqrt(T(32.0)))
+    for j in 1:4, i in 1:4
+
+        U_kx[i, j, 1] = (one(Complex{T}) + cis(kx1_k * b_k.x[i])) * inv_norm_k
+        U_kx_ref[i, j, 1] = (one(Complex{T}) + cis(kx1_k * b_k.x[i] + θx_ref)) * inv_norm_k
+    end
+    st_kx = CoadjointMaxwellState2D(b_k, U_kx, T[zero(T)], Z4, Z4, Z4, Z4; q = -one(T))
+    coadjoint_maxwell_step!(st_kx, CoadjointMaxwellSplitting(2; diamagnetic = false), τ_k)
+    @test all(isfinite, st_kx.U)
+    @test norm(U_kx_ref - U_kx) > T(0.1)
+    @test isapprox(st_kx.U, U_kx_ref; rtol = tol_sc, atol = tol_sc)
+    # Pure y-superposition (k_y = 0 and k_y = ky1, k_x = 0) tests _maxwell_2d_step_y! fallback sign
+    U_ky = Array{Complex{T}, 3}(undef, 4, 4, 1)
+    U_ky_ref = similar(U_ky)
+    for j in 1:4, i in 1:4
+
+        U_ky[i, j, 1] = (one(Complex{T}) + cis(ky1_k * b_k.y[j])) * inv_norm_k
+        U_ky_ref[i, j, 1] = (one(Complex{T}) + cis(ky1_k * b_k.y[j] + θy_ref)) * inv_norm_k
+    end
+    st_ky = CoadjointMaxwellState2D(b_k, U_ky, T[zero(T)], Z4, Z4, Z4, Z4; q = -one(T))
+    coadjoint_maxwell_step!(st_ky, CoadjointMaxwellSplitting(2; diamagnetic = false), τ_k)
+    @test all(isfinite, st_ky.U)
+    @test norm(U_ky_ref - U_ky) > T(0.1)
+    @test isapprox(st_ky.U, U_ky_ref; rtol = tol_sc, atol = tol_sc)
+
+    # 6. _maxwell_2d_step_EM! hypot fallback when k2 + ωp2 overflows T while ω = hypot(√k2, ωp) is finite
+    L_em = T === Float32 ? 1.0f-18 : 1.5e-153
+    q_em = T(-10.0)
+    Λ_em = T === Float32 ? 1.0f0 : 2.25
+    dt_em = T === Float32 ? 5.0f-20 : 5.0e-155
+    b_em = CoadjointFourierBasis2D((zero(T), L_em), (zero(T), L_em), 4, 4; hbar = L_em)
+    ωp2_em = (q_em * q_em) * Λ_em / (b_em.Lx * b_em.Ly)
+    @test isfinite(ωp2_em)
+    @test isinf(b_em.k2[3, 3] + ωp2_em)
+    # Corner Nyquist mode (3, 3) hits k2[3, 3] + ωp2 == Inf while staying divergence-free (kx_d1[3]=ky_d1[3]=0)
+    Ax_em = T[T(0.25) * (isodd(i) ? one(T) : -one(T)) * (isodd(j) ? one(T) : -one(T))
+              for i in 1:4, j in 1:4]
+    st_em = CoadjointMaxwellState2D(b_em, U_unif, T[Λ_em], Ax_em, Z4, Z4, Z4; q = q_em)
+    coadjoint_maxwell_step!(st_em, CoadjointMaxwellSplitting(2; diamagnetic = true), dt_em)
+    @test all(isfinite, st_em.U) && all(isfinite, st_em.Ax) && all(isfinite, st_em.Ex_perp)
+    @test norm(st_em.Ax - Ax_em) > T(1e-2)
+    ω_em_ref = hypot(sqrt(b_em.k2[3, 3]), sqrt(ωp2_em))
+    @test isfinite(ω_em_ref)
+    if T === Float32
+        # Cross-check Float32 hypot-path step against Float64 on the same parameters
+        b_em64 = CoadjointFourierBasis2D(
+            (0.0, Float64(L_em)), (0.0, Float64(L_em)), 4, 4; hbar = Float64(L_em))
+        st_em64 = CoadjointMaxwellState2D(b_em64, ComplexF64.(U_unif), [Float64(Λ_em)],
+            Float64.(Ax_em), zeros(4, 4), zeros(4, 4), zeros(4, 4); q = Float64(q_em))
+        coadjoint_maxwell_step!(
+            st_em64, CoadjointMaxwellSplitting(2; diamagnetic = true), Float64(dt_em))
+        @test isapprox(st_em.Ax, Float32.(st_em64.Ax); rtol = 1.0f-4)
+        @test isapprox(st_em.Ex_perp, Float32.(st_em64.Ex_perp); rtol = 1.0f-4)
+    end
+
+    # 7. Premature Inf * 0 = NaN regressions and scaled intermediate products/quotients in Float32
+    if T === Float32
+        # Case 1: (q * G_hat) * 0 at L = 1f18, q = -1f18
+        b_c1 = CoadjointFourierBasis2D(
+            (0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)
+        st_c1 = CoadjointMaxwellState2D(
+            b_c1, U_unif, Float32[1.0f0], fill(0.4f0, 4, 4), Z4, Z4, Z4; q = -1.0f18)
+        inv_c1 = coadjoint_maxwell_invariants(st_c1)
+        @test isfinite(inv_c1.energy) && inv_c1.gauss_error < 1.0f-20
+        coadjoint_maxwell_step!(st_c1, CoadjointMaxwellSplitting(2; diamagnetic = true), 0.25f0)
+        @test all(isfinite, st_c1.U) && all(isfinite, st_c1.Ax) &&
+              all(isfinite, st_c1.Ex_perp)
+
+        # Case 2: (q / (Lx * hy)) * 0 at L = 1f-18, q = -1.5f19, Λ = [1f-36]
+        b_c2 = CoadjointFourierBasis2D(
+            (0.0f0, 1.0f-18), (0.0f0, 1.0f-18), 4, 4; hbar = 1.0f-18)
+        st_c2 = CoadjointMaxwellState2D(
+            b_c2, U_unif, Float32[1.0f-36], Z4, Z4, Z4, Z4; q = -1.5f19)
+        coadjoint_maxwell_step!(st_c2, CoadjointMaxwellSplitting(2; diamagnetic = true), 1.0f-20)
+        @test all(isfinite, st_c2.U) && all(isfinite, st_c2.Ex_perp) &&
+              all(isfinite, st_c2.Ey_perp)
+
+        # Nonzero modulation where q * G_hat and q / k overflow Float32 while physical ϕ and ΔQ stay finite
+        b_nz = CoadjointFourierBasis2D(
+            (0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)
+        U_nz = zeros(ComplexF32, 4, 4, 1)
+        U_nz[1, 1, 1] = sqrt(0.75f0)
+        U_nz[2, 2, 1] = sqrt(0.25f0)
+        # With Λ = 1f-2 and L = 1f18, n ~ 1e-37 and G_hat ~ 2.5e34 stay normal while q * G_hat = -Inf32.
+        st_nz = CoadjointMaxwellState2D(
+            b_nz, U_nz, Float32[1.0f-2], Z4, Z4, Z4, Z4; q = -1.0f18)
+        flds_nz = coadjoint_maxwell_fields(st_nz)
+        @test all(isfinite, flds_nz.ϕ) && maximum(abs, flds_nz.ϕ) > 0.0f0
+        # Cross-check against Float64
+        b_nz64 = CoadjointFourierBasis2D((0.0, 1.0e18), (0.0, 1.0e18), 4, 4; hbar = 1.0e18)
+        st_nz64 = CoadjointMaxwellState2D(b_nz64, ComplexF64.(U_nz), [Float64(1.0f-2)],
+            zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4); q = Float64(-1.0f18))
+        flds_nz64 = coadjoint_maxwell_fields(st_nz64)
+        @test isapprox(flds_nz.ϕ, Float32.(flds_nz64.ϕ); rtol = 1.0f-4)
+        inv_nz = coadjoint_maxwell_invariants(st_nz)
+        inv_nz64 = coadjoint_maxwell_invariants(st_nz64)
+        @test isfinite(inv_nz.energy_E_long) && inv_nz.energy_E_long > 0.0f0
+        @test isapprox(inv_nz.energy_E_long, Float32(inv_nz64.energy_E_long); rtol = 1.0f-4)
+        # Also step with nonzero density change so q / ki and q / kj scaling runs cleanly
+        # Choose q = -3.0f21 -> q / kx_d1 = -3e21 / (6.28e-18) = -Inf32 while q * dn / ki is finite!
+        st_qk = CoadjointMaxwellState2D(
+            b_nz, U_nz, Float32[1.0f-2], Z4, Z4, Z4, Z4; q = -3.0f21)
+        @test isinf(st_qk.q / b_nz.kx_d1[2])
+        coadjoint_maxwell_step!(st_qk, CoadjointMaxwellSplitting(2; diamagnetic = false), 1.0f-1)
+        st_qk64 = CoadjointMaxwellState2D(b_nz64, ComplexF64.(U_nz), [Float64(1.0f-2)],
+            zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4); q = Float64(-3.0f21))
+        coadjoint_maxwell_step!(
+            st_qk64, CoadjointMaxwellSplitting(2; diamagnetic = false), Float64(1.0f-1))
+        @test all(isfinite, st_qk.U) && all(isfinite, st_qk.Ex_perp) &&
+              all(isfinite, st_qk.Ey_perp)
+        @test maximum(abs, st_qk.Ex_perp) > 0.0f0 && maximum(abs, st_qk.Ey_perp) > 0.0f0
+        @test isapprox(st_qk.Ex_perp, Float32.(st_qk64.Ex_perp); rtol = 1.0f-4, atol = 1.0f-6)
+        @test isapprox(st_qk.Ey_perp, Float32.(st_qk64.Ey_perp); rtol = 1.0f-4, atol = 1.0f-6)
+
+        # Nonzero Jx0 / Jy0 when q / (Lx * hy) overflows Float32
+        U_j0 = Array{ComplexF32, 3}(undef, 4, 4, 1)
+        for j in 1:4, i in 1:4
+
+            U_j0[i, j, 1] = cis(b_c2.kx_d1[2] * b_c2.x[i] + b_c2.ky_d1[2] * b_c2.y[j]) *
+                            0.25f0
+        end
+        st_j0 = CoadjointMaxwellState2D(
+            b_c2, U_j0, Float32[1.0f-36], Z4, Z4, Z4, Z4; q = -1.5f19)
+        @test isinf(st_j0.q / (b_c2.Lx * b_c2.hy))
+        coadjoint_maxwell_step!(st_j0, CoadjointMaxwellSplitting(2; diamagnetic = false), 1.0f-20)
+        b_c2_64 = CoadjointFourierBasis2D(
+            (0.0, Float64(1.0f-18)), (0.0, Float64(1.0f-18)), 4, 4; hbar = Float64(1.0f-18))
+        st_j0_64 = CoadjointMaxwellState2D(b_c2_64, ComplexF64.(U_j0), [Float64(1.0f-36)],
+            zeros(4, 4), zeros(4, 4), zeros(4, 4), zeros(4, 4); q = Float64(-1.5f19))
+        coadjoint_maxwell_step!(
+            st_j0_64, CoadjointMaxwellSplitting(2; diamagnetic = false), Float64(1.0f-20))
+        @test all(isfinite, st_j0.Ex_perp) && all(isfinite, st_j0.Ey_perp)
+        @test maximum(abs, st_j0.Ex_perp) > 0.0f0 && maximum(abs, st_j0.Ey_perp) > 0.0f0
+        @test isapprox(st_j0.Ex_perp, Float32.(st_j0_64.Ex_perp); rtol = 1.0f-4)
+        @test isapprox(st_j0.Ey_perp, Float32.(st_j0_64.Ey_perp); rtol = 1.0f-4)
     end
 end
