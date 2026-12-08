@@ -2,12 +2,13 @@ module MultiModalAutoEncoderExt
 
 using GeometricMachineLearning: BilinearStiefelLayer, LowRankStiefelLayer
 using LinearAlgebra: Diagonal, Symmetric, cholesky, cond, dot, opnorm, svd, svdvals
-using SimpleSplines: AbstractBSplineBasis, BSplineBasis, PeriodicBSplineBasis, Spline,
-                     SplineQuadrature,
+using SimpleSplines: AbstractBSplineBasis, BSplineBasis, KroneckerMass,
+                     PeriodicBSplineBasis,
+                     Spline, SplineQuadrature,
                      basis, basis_index, coefficients, degree, derivative_matrix,
                      domainlength,
-                     evaluate_all!, knotvector, mass_matrix, nbasis, stiffness_matrix,
-                     weighted_matrix
+                     evaluate_all!, knotvector, mass_matrix, mass_operator, mass_solve!,
+                     nbasis, stiffness_matrix, weighted_matrix
 
 import VlasovMethods: build_spline_parity_factors, build_grid_parity_factors,
                       tie_continuum_frontends!, dual_parity_modes, klimontovich_deposition,
@@ -168,27 +169,26 @@ function dual_parity_modes(x_modes::AbstractVector{<:Spline},
     cond(Kv) ≤ inv(100 * eps(T)) ||
         throw(ArgumentError("K_v = ∫ f₀' ψ⁺ ψ⁻ is numerically singular: " *
                             "cond(K_v) > 1/(100 eps)"))
-    B = -kron(Kv, Dx)
-    return kron(Ψm, Φx) / B
+    # (Ψ⁻ ⊗ Φ) B⁻¹ with B = -K_v ⊗ D_x, factor by factor: (A ⊗ C)(E ⊗ F)⁻¹ = A E⁻¹ ⊗ C F⁻¹.
+    return -kron(Ψm / Kv, Φx / Dx)
 end
 
-# The deposition: the dense Cholesky factors of the two mass matrices, the weights, and the
-# two bases the particles are evaluated in.
+# The deposition: the mass operator M_v ⊗ M_x of the tensor basis, banded or circulant per
+# axis, the weights, and the two bases the particles are evaluated in.
 struct KlimontovichDepositionLayer{T, BX <: AbstractBSplineBasis{T},
-    BV <: AbstractBSplineBasis{T}, FT, WT <: AbstractVector{T}}
+    BV <: AbstractBSplineBasis{T}, MT <: KroneckerMass{T}, WT <: AbstractVector{T}}
     basis_x::BX
     basis_v::BV
-    Mx::FT
-    Mv::FT
+    mass::MT
     weights::WT
 end
 
 function klimontovich_deposition(
         basis_x::PeriodicBSplineBasis{T}, basis_v::BSplineBasis{T},
         weights::AbstractVector{T}) where {T}
-    Mx = cholesky(Symmetric(_dense_mass(basis_x)))
-    Mv = cholesky(Symmetric(_dense_mass(basis_v)))
-    return KlimontovichDepositionLayer(basis_x, basis_v, Mx, Mv, weights)
+    mass = KroneckerMass(mass_operator(SplineQuadrature(basis_x)),
+        mass_operator(SplineQuadrature(basis_v)))
+    return KlimontovichDepositionLayer(basis_x, basis_v, mass, weights)
 end
 
 function (l::KlimontovichDepositionLayer{T})(x::AbstractVector{T},
@@ -213,7 +213,8 @@ function (l::KlimontovichDepositionLayer{T})(x::AbstractVector{T},
             end
         end
     end
-    return (l.Mx \ c) / l.Mv
+    # M_x⁻¹ c M_v⁻¹, in place: c holds the x axis fastest, so M_v ⊗ M_x acts on vec(c)
+    return mass_solve!(c, l.mass, c)
 end
 
 # The bridge loss: the deposition, the spline frontend it feeds and the ε of the denominator.

@@ -1443,3 +1443,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
   `coadjoint_hbar` (see K186 and K188)
+
+### K207 · Zygote cannot differentiate the Klimontovich bridge loss, and no AD rule covers the mass solve of the deposition.
+
+- **location:** `ext/MultiModalAutoEncoderExt.jl:211`
+- **evidence:** the deposition accumulates its moments in place, `c[...] += ex[s] * wv`
+  (`:211`), so `Zygote.gradient(p -> loss(z, x, v, p), ps)` of a
+  `klimontovich_bridge_loss` throws `Mutating arrays is not supported -- called
+  setindex!(Matrix{Float64}, ...)`, with `ps` a `NamedTuple` of `StiefelManifold`s or of plain
+  matrices. The gradient in `ps` does not need the deposition, which is constant in `ps`, but
+  Zygote still runs its pullback. The mass solve `mass_solve!(c, l.mass, c)` (`:216`) with the
+  `KroneckerMass` of SimpleSplines has no `ChainRulesCore` rule, and it takes no `ForwardDiff.Dual`
+  argument: its `CirculantMass` factor applies a real FFTW plan, and `mul!` has no method for a
+  `Dual` vector. Neither limit is reached today: the layer types `x`, `v` and the weights with the
+  element type of its bases, so no `Dual` enters it, and `ForwardDiff.gradient` of the loss in
+  the parameters of the spline frontend works and equals the gradient with the dense deposition
+  ("Structured solves against the dense solves" in `test/rom/multimodal_vlasov_frontends.jl`).
+  A fix wraps the deposition in an `rrule` with a zero cotangent for `x`, `v` and the weights, or,
+  for gradients in the particles, with the pullback `M⁻¹ c̄`, since the mass solve is self-adjoint.
+- **kind:** defect
+- **found:** 2026-12-08
