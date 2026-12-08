@@ -11,6 +11,8 @@ const MAXWELL_3D_EXPORTS = (
     :coadjoint_maxwell_step!
 )
 
+struct _CustomTestBasis3D{T <: AbstractFloat} <: VlasovMethods.AbstractCoadjointBasis3D{T} end
+
 function _separable_axis_vm3d(::Type{T}, L::T;
         a0::T = zero(T), alpha::T = zero(T), v_drift::T = zero(T),
         use_sin::Bool = false) where {T <: AbstractFloat}
@@ -218,6 +220,49 @@ end
         q, project_coulomb = true)
     @test coadjoint_maxwell_invariants(st_dir_proj).div_A_error < tol_div
     @test coadjoint_maxwell_invariants(st_dir_proj).div_E_perp_error < tol_div
+
+    # Extreme-scale unit-vector Leray projection avoids premature dot_k / kd2 overflow
+    Lx_ext = T === Float32 ? 1.0f20 : 1.0e154
+    amp_ext = T === Float32 ? 1.0f18 : 1.0e156
+    b_ext = CoadjointFourierBasis3D(
+        (zero(T), Lx_ext), (zero(T), one(T)), (zero(T), one(T)), 4, 4, 4; hbar = one(T))
+    Ax_ext = T[amp_ext * sin(T(2) * T(π) * x / Lx_ext)
+               for x in b_ext.x, y in b_ext.y, z in b_ext.z]
+    Ay_ext = T[amp_ext * cos(T(2) * T(π) * y)
+               for x in b_ext.x, y in b_ext.y, z in b_ext.z]
+    Az_ext = T[amp_ext * cos(T(2) * T(π) * y)
+               for x in b_ext.x, y in b_ext.y, z in b_ext.z]
+    Z_ext = zeros(T, 4, 4, 4)
+    U_ext = fill(Complex{T}(inv(T(8))), 4, 4, 4, 1)
+    st_ext = CoadjointMaxwellState3D(
+        b_ext, U_ext, T[one(T)], Ax_ext, Ay_ext, Az_ext, Z_ext, Z_ext, Z_ext;
+        q = -one(T), project_coulomb = true)
+    @test eltype(st_ext.Ax) === T && eltype(st_ext.Az) === T
+    @test all(isfinite, st_ext.Ax) && all(isfinite, st_ext.Ay) && all(isfinite, st_ext.Az)
+    @test maximum(abs, st_ext.Ax) / amp_ext < tol_div
+    @test maximum(abs, st_ext.Ay) / amp_ext < tol_div
+    @test maximum(abs, st_ext.Az .- Az_ext) / amp_ext < tol_div
+
+    st_lext = CoadjointMaxwellState3D(
+        b_ext, U_ext, T[one(T)], Z_ext, Z_ext, Z_ext, Z_ext, Z_ext, Z_ext;
+        q = -one(T), project_coulomb = false)
+    ws_lext = CoadjointMaxwellWorkspace(st_lext)
+    ws_lext.data.buf1 .= Complex{T}.(Ax_ext)
+    VlasovMethods._maxwell_3d_apply_leray_axis!(
+        st_lext, ws_lext.data, 1, "extreme Leray axis 1")
+    @test all(isfinite, st_lext.Ex_perp) && all(isfinite, st_lext.Ey_perp) &&
+          all(isfinite, st_lext.Ez_perp)
+    @test maximum(abs, st_lext.Ex_perp) / amp_ext < tol_div
+    ws_lext.data.buf1 .= Complex{T}.(Ay_ext)
+    VlasovMethods._maxwell_3d_apply_leray_axis!(
+        st_lext, ws_lext.data, 2, "extreme Leray axis 2")
+    @test all(isfinite, st_lext.Ey_perp) &&
+          maximum(abs, st_lext.Ey_perp) / amp_ext < tol_div
+    ws_lext.data.buf1 .= Complex{T}.(Az_ext)
+    VlasovMethods._maxwell_3d_apply_leray_axis!(
+        st_lext, ws_lext.data, 3, "extreme Leray axis 3")
+    @test all(isfinite, st_lext.Ez_perp)
+    @test maximum(abs, st_lext.Ez_perp .+ Az_ext) / amp_ext < tol_div
 
     # Independent Leray projection on A alone and E_perp alone via separable constructor
     fx0 = _separable_axis_vm3d(T, Lx; a0 = ax, alpha = T(0.15))
@@ -679,6 +724,17 @@ end
     @test isconcretetype(typeof(ws))
     @test all(f -> isconcretetype(fieldtype(typeof(ws), f)), fieldnames(typeof(ws)))
 
+    # Custom AbstractCoadjointBasis3D subtype accepted; non-basis and 1D basis rejected
+    ws_custom = CoadjointMaxwellWorkspace(_CustomTestBasis3D{T}(), -one(T), 5, nothing)
+    @test ws_custom isa CoadjointMaxwellWorkspace{T, _CustomTestBasis3D{T}, Nothing}
+    @test ws_custom.basis isa VlasovMethods.AbstractCoadjointBasis3D{T}
+    @test ws_custom.q === -one(T)
+    @test ws_custom.n_cols == 5
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?CoadjointMaxwellWorkspace\(" CoadjointMaxwellWorkspace(
+        [one(T)], -one(T), 5, nothing)
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?CoadjointMaxwellWorkspace\(" CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis((zero(T), T(4π)), 4; hbar = one(T)), -one(T), 5, nothing)
+
     for bad_r in (0, -1, N_tot + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace:" CoadjointMaxwellWorkspace(
             basis, bad_r)
@@ -1065,6 +1121,59 @@ end
     @test inv_cfl.div_A_error / a_cfl_scale < tol_cons
     @test inv_cfl.div_E_perp_error / e_cfl_scale < tol_cons
     @test inv_cfl.max_orthonormality_error < tol_cons
+
+    # 6. Coupled 3D evolution with genuine ∂_x Ax != 0, ∂_y Ay != 0, ∂_z Az != 0:
+    #    exercises all three Peierls gauge phases (x, y, z) under Strang-2 energy conservation
+    Lxc, Lyc, Lzc = T(2π), T(2.5π), T(3π)
+    b_c = CoadjointFourierBasis3D(
+        (zero(T), Lxc), (zero(T), Lyc), (zero(T), Lzc), 4, 4, 4; hbar = T(1.5))
+    kxc = T(2) * T(π) / Lxc
+    kyc = T(2) * T(π) / Lyc
+    kzc = T(2) * T(π) / Lzc
+    fx_c = _separable_axis_vm3d(T, Lxc; alpha = T(0.20), v_drift = T(0.15))
+    fy_c = _separable_axis_vm3d(T, Lyc; alpha = T(0.15), v_drift = -T(0.10), use_sin = true)
+    fz_c = _separable_axis_vm3d(T, Lzc; alpha = T(0.25), v_drift = T(0.20))
+    cx_c, cy_c, cz_c = T(0.18) / kxc, T(0.14) / kyc, T(0.32) / kzc
+    Ax_c(x, y, z) = cx_c * cos(kxc * T(x) + kyc * T(y) - kzc * T(z)) +
+                    T(0.12) * sin(kyc * T(y)) * cos(kzc * T(z))
+    Ay_c(x, y, z) = cy_c * cos(kxc * T(x) + kyc * T(y) - kzc * T(z)) +
+                    T(0.10) * cos(kxc * T(x)) * sin(kzc * T(z))
+    Az_c(x, y, z) = cz_c * cos(kxc * T(x) + kyc * T(y) - kzc * T(z)) +
+                    T(0.08) * sin(kxc * T(x) + kyc * T(y))
+    Ex_c(x, y, z) = T(0.08) * cos(kzc * T(z))
+    Ey_c(x, y, z) = T(0.07) * sin(kxc * T(x))
+    Ez_c(x, y, z) = T(0.06) * cos(kyc * T(y))
+    st_c0 = CoadjointMaxwellState3D(
+        b_c, fx_c, fy_c, fz_c, Ax_c, Ay_c, Az_c, Ex_c, Ey_c, Ez_c;
+        q = T(-1.3), project_coulomb = true, rmax = 4)
+    dxAx_c = maximum(abs, diff(st_c0.Ax; dims = 1))
+    dyAy_c = maximum(abs, diff(st_c0.Ay; dims = 2))
+    dzAz_c = maximum(abs, diff(st_c0.Az; dims = 3))
+    @test typeof(dxAx_c) === T && dxAx_c > T(0.1)
+    @test typeof(dyAy_c) === T && dyAy_c > T(0.1)
+    @test typeof(dzAz_c) === T && dzAz_c > T(0.1)
+    E0_c = coadjoint_maxwell_invariants(st_c0).energy
+    @test typeof(E0_c) === T
+    ws_c = CoadjointMaxwellWorkspace(st_c0)
+    for dia in (true, false)
+        dEs_c = T[]
+        T_end_c = T(0.4)
+        m_c = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+        for nsteps in (4, 8, 16)
+            st_c = _copy_maxwell_3d(st_c0)
+            dt_c = T_end_c / T(nsteps)
+            for _ in 1:nsteps
+                coadjoint_maxwell_step!(st_c, m_c, ws_c, dt_c)
+            end
+            inv_c = coadjoint_maxwell_invariants(st_c)
+            @test typeof(inv_c.energy) === T
+            push!(dEs_c, abs(inv_c.energy - E0_c))
+        end
+        @test eltype(dEs_c) === T
+        @test dEs_c[3] < dEs_c[2] < dEs_c[1]
+        @test T(1.85) <= log2(dEs_c[1] / dEs_c[2]) <= T(2.15)
+        @test T(1.85) <= log2(dEs_c[2] / dEs_c[3]) <= T(2.15)
+    end
 end
 
 @testset "Exact physical reductions: 3D3V-VM -> 3D3V-VP and 3D3V-VM -> 2D2V-VM, $T" for T in (
@@ -1187,6 +1296,69 @@ end
     @test isapprox(inv3.energy_kinetic_x / Lz2, inv2.energy_kinetic_x; rtol = tol_match)
     @test isapprox(inv3.energy_kinetic_y / Lz2, inv2.energy_kinetic_y; rtol = tol_match)
     @test inv3.energy_kinetic_z < tol_zero
+
+    # 3. Axis-permuted 3D3V-VM -> 2D2V-VM reduction (uniform in x, with ∂_y Ay != 0 and
+    #    ∂_z Az != 0) matches CoadjointMaxwellState2D to machine precision
+    Nxp, Nyp, Nzp = 4, 4, 4
+    Lxp, Lyp, Lzp = T(2π), T(3π), T(2.5π)
+    hbar_p = T(1.2)
+    q_p = T(-1.3)
+    b2p = CoadjointFourierBasis2D((zero(T), Lyp), (zero(T), Lzp), Nyp, Nzp; hbar = hbar_p)
+    b3p = CoadjointFourierBasis3D(
+        (zero(T), Lxp), (zero(T), Lyp), (zero(T), Lzp), Nxp, Nyp, Nzp; hbar = hbar_p)
+    kyp = T(2) * T(π) / Lyp
+    kzp = T(2) * T(π) / Lzp
+    # Divergence-free stream-function fields on (y, z) with genuine ∂_y Ay != 0 and ∂_z Az != 0
+    Ax2p = T[T(0.16) * kzp * cos(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
+    Ay2p = T[-T(0.16) * kyp * cos(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
+    Ex2p = T[T(0.07) * kzp * sin(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
+    Ey2p = T[-T(0.07) * kyp * sin(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
+    f2p_fn(y, z, vy, vz) = (one(T) + T(0.18) * cos(kyp * T(y) - kzp * T(z))) *
+                           exp(-T(0.5) * ((T(vy) - T(0.12))^2 + (T(vz) + T(0.15))^2)) /
+                           (T(2) * T(π))
+    st2p = CoadjointMaxwellState2D(b2p, f2p_fn, Ax2p, Ay2p, Ex2p, Ey2p; q = q_p, rmax = 4)
+    R2p = size(st2p, 3)
+    inv_sqrtNxp = inv(sqrt(T(Nxp)))
+    U3p = Array{Complex{T}, 4}(undef, Nxp, Nyp, Nzp, R2p)
+    @inbounds for a in 1:R2p, l in 1:Nzp, j in 1:Nyp, i in 1:Nxp
+        U3p[i, j, l, a] = st2p.U[j, l, a] * inv_sqrtNxp
+    end
+    Λ3p = st2p.Λ .* Lxp
+    Z3p = zeros(T, Nxp, Nyp, Nzp)
+    Ay3p = T[st2p.Ax[j, l] for i in 1:Nxp, j in 1:Nyp, l in 1:Nzp]
+    Az3p = T[st2p.Ay[j, l] for i in 1:Nxp, j in 1:Nyp, l in 1:Nzp]
+    Ey3p = T[st2p.Ex_perp[j, l] for i in 1:Nxp, j in 1:Nyp, l in 1:Nzp]
+    Ez3p = T[st2p.Ey_perp[j, l] for i in 1:Nxp, j in 1:Nyp, l in 1:Nzp]
+    st3p = CoadjointMaxwellState3D(b3p, U3p, Λ3p, Z3p, Ay3p, Az3p, Z3p, Ey3p, Ez3p; q = q_p)
+    dyAy_p = maximum(abs, diff(st3p.Ay; dims = 2))
+    dzAz_p = maximum(abs, diff(st3p.Az; dims = 3))
+    @test typeof(dyAy_p) === T && dyAy_p > T(0.05)
+    @test typeof(dzAz_p) === T && dzAz_p > T(0.05)
+
+    ws2p = CoadjointMaxwellWorkspace(st2p)
+    ws3p = CoadjointMaxwellWorkspace(st3p)
+    for _ in 1:5
+        coadjoint_maxwell_step!(st2p, m_red, ws2p, dt)
+        coadjoint_maxwell_step!(st3p, m_red, ws3p, dt)
+    end
+    f2p = coadjoint_maxwell_fields(st2p)
+    f3p = coadjoint_maxwell_fields(st3p)
+    @test typeof(f3p.Bx) === Array{T, 3}
+    @test max(maximum(abs, f3p.By), maximum(abs, f3p.Bz)) < tol_zero
+    @test max(maximum(abs, st3p.Ax), maximum(abs, st3p.Ex_perp)) < tol_zero
+    @test maximum(abs, f3p.Bx .- f3p.Bx[1:1, :, :]) < tol_zero
+    @test isapprox(f3p.Bx[1, :, :], f2p.Bz; rtol = tol_match, atol = tol_zero)
+    @test isapprox(f3p.Ey[1, :, :], f2p.Ex; rtol = tol_match, atol = tol_zero)
+    @test isapprox(f3p.Ez[1, :, :], f2p.Ey; rtol = tol_match, atol = tol_zero)
+    inv2p = coadjoint_maxwell_invariants(st2p)
+    inv3p = coadjoint_maxwell_invariants(st3p)
+    @test typeof(inv3p.energy_kinetic_z) === T
+    @test isapprox(inv3p.energy_B / Lxp, inv2p.energy_B; rtol = tol_match)
+    @test isapprox(inv3p.energy_E_long / Lxp, inv2p.energy_E_long; rtol = tol_match)
+    @test isapprox(inv3p.energy_E_perp / Lxp, inv2p.energy_E_perp; rtol = tol_match)
+    @test isapprox(inv3p.energy_kinetic_y / Lxp, inv2p.energy_kinetic_x; rtol = tol_match)
+    @test isapprox(inv3p.energy_kinetic_z / Lxp, inv2p.energy_kinetic_y; rtol = tol_match)
+    @test inv3p.energy_kinetic_x < tol_zero
 end
 
 @testset "0 B warm allocation and 7-field bit-exact overflow rollback, $T" for T in (

@@ -52,11 +52,14 @@ function _leray_project_3d!(vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3},
                 kd2 = k2_d1[i, j, l]
                 if kd2 > zero(T)
                     kxi = kx_d1[i]
-                    dot_k = (kxi * vhx[i, j, l] + kyj * vhy[i, j, l] +
-                             kzl * vhz[i, j, l]) / kd2
-                    vhx[i, j, l] -= kxi * dot_k
-                    vhy[i, j, l] -= kyj * dot_k
-                    vhz[i, j, l] -= kzl * dot_k
+                    kn = sqrt(kd2)
+                    ux = kxi / kn
+                    uy = kyj / kn
+                    uz = kzl / kn
+                    dot_u = ux * vhx[i, j, l] + uy * vhy[i, j, l] + uz * vhz[i, j, l]
+                    vhx[i, j, l] -= ux * dot_u
+                    vhy[i, j, l] -= uy * dot_u
+                    vhz[i, j, l] -= uz * dot_u
                 end
             end
         end
@@ -1337,21 +1340,25 @@ function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
                 kd2 = k2_d1[i, j, l]
                 if kd2 > zero(T)
                     kxi = kx_d1[i]
+                    kn = sqrt(kd2)
+                    ux = kxi / kn
+                    uy = kyj / kn
+                    uz = kzl / kn
                     if axis == 1
-                        s = (kxi * h) / kd2
-                        hat2[i, j, l] = h - kxi * s
-                        hat3[i, j, l] = -(kyj * s)
-                        hat4[i, j, l] = -(kzl * s)
+                        s = ux * h
+                        hat2[i, j, l] = h - ux * s
+                        hat3[i, j, l] = -(uy * s)
+                        hat4[i, j, l] = -(uz * s)
                     elseif axis == 2
-                        s = (kyj * h) / kd2
-                        hat2[i, j, l] = -(kxi * s)
-                        hat3[i, j, l] = h - kyj * s
-                        hat4[i, j, l] = -(kzl * s)
+                        s = uy * h
+                        hat2[i, j, l] = -(ux * s)
+                        hat3[i, j, l] = h - uy * s
+                        hat4[i, j, l] = -(uz * s)
                     else
-                        s = (kzl * h) / kd2
-                        hat2[i, j, l] = -(kxi * s)
-                        hat3[i, j, l] = -(kyj * s)
-                        hat4[i, j, l] = h - kzl * s
+                        s = uz * h
+                        hat2[i, j, l] = -(ux * s)
+                        hat3[i, j, l] = -(uy * s)
+                        hat4[i, j, l] = h - uz * s
                     end
                 else
                     hat2[i, j, l] = axis == 1 ? h : zero(Complex{T})
