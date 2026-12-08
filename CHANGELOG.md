@@ -278,23 +278,37 @@ their own, except for what they removed and narrowed, which is listed in full be
   `Float64`. `GeometricIntegrator(model::VlasovPoisson{1,1,<:GridDistribution}, tspan, tstep,
   method = ImplicitMidpoint(); closure, solver)` takes the new keyword `solver`, which it passes
   on to the `GeometricIntegrator` of GeometricIntegrators. For `ImplicitMidpoint()` it defaults to
-  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())`, which solves each Newton step
-  by GMRES on the forward-mode Jacobian–vector product of the residual, so the integrator holds
-  about `66 nx nv` values (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the
-  GMRES workspace) and its storage grows linearly in `nx nv`. A step takes 0.0057 s at 64 × 256
-  and 0.0002 s at 16 × 64 in `Float64`, against 105 s and 0.053 s. For every other method the
-  default is `nothing`, the method's own solver; `solver = nothing` with `ImplicitMidpoint()`
-  restores the dense Newton. A caller's results change by round-off only: on the 16 × 64
-  conservation runs of `test/gridbased/vlasov_poisson_1d1v.jl` (`Float64`, 40 steps of 0.05;
-  `Float32`, 14 steps of 0.2) the energy drift is the dense Newton's, `2.8e-15` and `1.7e-6`
-  relative, and the final states agree with it to `1.9 eps(Float64)` and `9.7 eps(Float32)`
-  relative to the largest value. Julia 1.13.4, GeometricIntegrators 0.19.1, GeometricSolvers
-  0.1.6, one BLAS thread. The testsets "the matrix-free implicit midpoint agrees with the dense
-  Newton" and "the default implicit midpoint holds no dense matrix" (at most `128 nx nv` values,
-  with `solver = nothing` as the control) check both, and `seeded_problem` builds its problem
-  with the default method. The peak resident memory of the file falls from 11.76 GiB to 1.08 GiB,
-  and that of `runtests.jl core --jobs=2` from 12.50 GiB to 2.38 GiB. The manual page
-  `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on fine grids.
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; forcing =
+  GeometricSolvers.FixedForcing(64eps(T))))`, with `T` the element type of
+  `model.distribution.values`, which solves each Newton step by GMRES on the forward-mode
+  Jacobian–vector product of the residual, so the integrator holds about `66 nx nv` values
+  (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the GMRES workspace) and
+  its storage grows linearly in `nx nv`. A step takes 0.0181 s at 64 × 256 and 0.0006 s at
+  16 × 64 in `Float64`, against 105 s and 0.053 s, and 11.7 ms at the Landau grid 64 × 1025 with
+  a step of 0.05. The forcing is fixed because GMRES's default, the Eisenstat–Walker forcing,
+  leaves each step short of round-off. In `Float64` GeometricSolvers' relative stop `√eps` ends
+  a step at a residual of about `1e-10`: on the bounded-velocity-closure run of
+  `test/verification/bounded_closure.jl` (16 × 32, `10⁴` steps of 0.05) the energy drift reaches
+  `5.44e-11` and the per-step mass balance `86.8 eps`, and with the fixed forcing `1.33e-15` and
+  `5.2 eps`, the dense Newton's level. In `Float32` the absolute residual bound `1024 eps` is met
+  after one loose inexact Newton step (forcing 0.5), which leaves an error over every entry: the
+  columns next to the velocity edges of the 16 × 64 run (40 steps) reach `33 eps` relative to
+  the maximum, and `4.8e-4 eps` with the fixed forcing. The edge columns stay exactly zero. For
+  every other method the default is `nothing`, the method's own solver; `solver = nothing` with
+  `ImplicitMidpoint()` restores the dense Newton. A caller's results change by round-off only:
+  on the 16 × 64 conservation runs of `test/gridbased/vlasov_poisson_1d1v.jl` (`Float64`, 40
+  steps of 0.05; `Float32`, 14 steps of 0.2) the energy drift is `3.1e-15` relative in `Float64`
+  (`2.8e-15` with the dense Newton) and `1.7e-6` in `Float32`, the dense Newton's, and the final
+  states agree with it to `33 eps(Float64)` and `2.6 eps(Float32)` relative to the largest value.
+  Julia 1.13.4, GeometricIntegrators 0.19.1, GeometricSolvers 0.1.6, one BLAS thread. The testsets
+  "the matrix-free implicit midpoint agrees with the dense Newton" (final states agree with
+  `solver = nothing` to `nsteps · 2eps(T)` relative to the largest value) and "the default implicit
+  midpoint holds no dense matrix" (at most `128 nx nv` values, with `solver = nothing` as the
+  control) check both, and `seeded_problem` builds its problem with the default method; the
+  file passes 337/337 and the verification group 4712/4712. The peak resident memory of the file
+  falls from 11.76 GiB to 1.08 GiB, and that of `runtests.jl core --jobs=2` from 12.50 GiB to
+  2.38 GiB. The manual page `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on
+  fine grids.
 
 ### Breaking Changes
 
