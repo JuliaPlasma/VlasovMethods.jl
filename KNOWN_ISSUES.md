@@ -1443,18 +1443,3 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
   `coadjoint_hbar` (see K186 and K188)
-
-### K202 · The grid 1D1V `GeometricIntegrator` with its default method holds four dense `(nx nv) × (nx nv)` matrices, 4 GiB in `Float32` and 8 GiB in `Float64` at 64 × 256 nodes.
-
-- **location:** `src/gridbased/vlasov_poisson_1d1v.jl:297`
-- **evidence:** the default `method = Integrators.ImplicitMidpoint()` builds the Newton solver of
-  SimpleSolvers, which keeps the matrices `solver.linearproblem.A`, `solver.linearsolver.cache.A`,
-  `solver.linesearch.problem.F.cache.j` and `solver.linesearch.problem.D.jₜ`, each
-  `(nx nv) × (nx nv)` dense. For `GeometricIntegrator(model, (0, 1), 0.1)` on a `GridDistribution`
-  of 64 × 256 nodes, each is a `16384 × 16384` matrix, and `Base.summarysize(int.integrator)` is
-  `4.003 GiB` in `Float32` and `8.006 GiB` in `Float64`; with `GeometricIntegrators.RK4()` it is
-  `0.0003 GiB` and `0.0007 GiB` (Julia 1.13.4, GeometricIntegrators 0.19.1, SimpleSolvers 0.14.4).
-  The storage grows as `(nx nv)²`. The docstring names the dense Jacobian as the reason
-  `scripts/landau_damping_1d1v.jl` takes `RK4()`.
-- **kind:** defect
-- **found:** 2026-12-07

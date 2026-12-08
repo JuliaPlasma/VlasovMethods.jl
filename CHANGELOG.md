@@ -272,6 +272,29 @@ their own, except for what they removed and narrowed, which is listed in full be
   `test/lowrank/spline_midpoint.jl` take a step of the states scaled by `1e8` on both workspaces,
   by `1e6` on the grid and by `3e2` on the grid in Float64 and Float32, which keeps the L² norm
   and the energy to `3 tol`, and five steps at `tol = eps(T)` on both workspaces.
+- **The default `ImplicitMidpoint()` of the grid 1D1V `GeometricIntegrator` holds no dense
+  `(nx nv) × (nx nv)` matrix (K202).** It built SimpleSolvers' Newton, which holds four of them:
+  4.003 GiB in `Float32` and 8.006 GiB in `Float64` at 64 × 256 nodes, and 105 s per step in
+  `Float64`. `GeometricIntegrator(model::VlasovPoisson{1,1,<:GridDistribution}, tspan, tstep,
+  method = ImplicitMidpoint(); closure, solver)` takes the new keyword `solver`, which it passes
+  on to the `GeometricIntegrator` of GeometricIntegrators. For `ImplicitMidpoint()` it defaults to
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())`, which solves each Newton step
+  by GMRES on the forward-mode Jacobian–vector product of the residual, so the integrator holds
+  about `66 nx nv` values (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the
+  GMRES workspace) and its storage grows linearly in `nx nv`. A step takes 0.0057 s at 64 × 256
+  and 0.0002 s at 16 × 64 in `Float64`, against 105 s and 0.053 s. For every other method the
+  default is `nothing`, the method's own solver; `solver = nothing` with `ImplicitMidpoint()`
+  restores the dense Newton. A caller's results change by round-off only: on the 16 × 64
+  conservation runs of `test/gridbased/vlasov_poisson_1d1v.jl` (`Float64`, 40 steps of 0.05;
+  `Float32`, 14 steps of 0.2) the energy drift is the dense Newton's, `2.8e-15` and `1.7e-6`
+  relative, and the final states agree with it to `1.9 eps(Float64)` and `9.7 eps(Float32)`
+  relative to the largest value. Julia 1.13.4, GeometricIntegrators 0.19.1, GeometricSolvers
+  0.1.6, one BLAS thread. The testsets "the matrix-free implicit midpoint agrees with the dense
+  Newton" and "the default implicit midpoint holds no dense matrix" (at most `128 nx nv` values,
+  with `solver = nothing` as the control) check both, and `seeded_problem` builds its problem
+  with the default method. The peak resident memory of the file falls from 11.76 GiB to 1.08 GiB,
+  and that of `runtests.jl core --jobs=2` from 12.50 GiB to 2.38 GiB. The manual page
+  `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on fine grids.
 
 ### Breaking Changes
 
@@ -697,6 +720,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
   the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`
   to `--results-dir`. `scripts/Project.toml` adds `SimpleSplines` to `[deps]`.
+- **`scripts/landau_damping_1d1v.jl` steps with `ImplicitMidpoint()` and the default matrix-free
+  solver instead of `RK4()` (K202).** The fitted rates are `γ = -0.153347` (`nv = 1025`,
+  `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
+  `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
+  moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
 
 ### Internal
 
@@ -776,15 +804,6 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
   job could not resolve the old floors. Both are test-only dependencies: no
   environment that installs the package changes, and no API and no result does.
-- **The problem of the grid 1D1V test fixture is built with `RK4()` (test-only).**
-  `seeded_problem` in `test/gridbased/vlasov_poisson_1d1v.jl` keeps only the problem of the
-  `GeometricIntegrator` it builds, but built it with the default `ImplicitMidpoint()`, whose Newton
-  solver holds four dense `(nx nv) × (nx nv)` matrices (K202): 4 GiB in `Float32` and 8 GiB in
-  `Float64` for the 64 × 256 case of "a Dual state allocates nothing". The problem, its
-  right-hand side and its parameters are the same for either method, so every testset checks what
-  it checked before. On Julia 1.13.4 with two threads, the peak resident memory of the file falls
-  from 11.7 GiB to 1.2 GiB, and that of the `core` group with two workers from 12.5 GiB to
-  2.5 GiB.
 
 ## [0.5.1] — 2026-11-25
 

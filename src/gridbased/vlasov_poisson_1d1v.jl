@@ -140,9 +140,10 @@ doubly periodic, so a distribution that reaches the ends of the velocity range w
 `params` also holds buffers in the element type `T` of the distribution: `kinetic`, the
 ``v_j^2 / 2``, and `ρ`, `ϕ` and `h`. A state and a derivative of element type `T` take a method
 that writes into these buffers and allocates nothing. A state of another element type, such as
-the `ForwardDiff.Dual` numbers of the implicit midpoint's Jacobian, takes the buffers `ρ`, `ϕ`
-and `h` of its own element type from `params.cache`, a `CacheDict` whose parent holds the
-buffers of `T`: the first call of a type builds them, and a later call allocates nothing.
+the `ForwardDiff.Dual` numbers of the implicit midpoint's Jacobian–vector product, takes the
+buffers `ρ`, `ϕ` and `h` of its own element type from `params.cache`, a `CacheDict` whose parent
+holds the buffers of `T`: the first call of a type builds them, and a later call allocates
+nothing.
 Either method throws a `DimensionMismatch` before it writes any buffer when `f` or `ḟ` does not
 hold ``n_x n_v`` values, and an `ArgumentError` when `ḟ` shares memory with `f`. A `params`
 without these buffers takes a method that allocates its intermediate arrays. The buffers belong
@@ -220,11 +221,12 @@ periodic bracket of [`_grid_1d1v_rhs!`](@ref). It writes zero in columns ``1`` a
 
 `params` is that of [`_grid_1d1v_rhs!`](@ref), and its cache holds `g` too. A state
 of the element type `T` of the buffers allocates nothing; a state of another element type, such
-as the `ForwardDiff.Dual` numbers of the implicit midpoint's Jacobian, takes the buffers of its
-own element type from `params.cache`. It throws the errors of [`_grid_1d1v_rhs!`](@ref), with
-its messages, before it writes: a `DimensionMismatch` when `f` or `ḟ` does not hold ``n_x n_v``
-values, and an `ArgumentError` when `ḟ` shares memory with `f`. At ``n_v = 3`` the one unknown
-row has no velocity neighbour among the unknowns, and the field is zero.
+as the `ForwardDiff.Dual` numbers of the implicit midpoint's Jacobian–vector product, takes the
+buffers of its own element type from `params.cache`. It throws the errors of
+[`_grid_1d1v_rhs!`](@ref), with its messages, before it writes: a `DimensionMismatch` when `f` or
+`ḟ` does not hold ``n_x n_v`` values, and an `ArgumentError` when `ḟ` shares memory with `f`. At
+``n_v = 3`` the one unknown row has no velocity neighbour among the unknowns, and the field is
+zero.
 """
 function _grid_1d1v_bounded_rhs!(ḟ::AbstractVector{T}, t, f::AbstractVector{T},
         params::NamedTuple{(:arakawa, :v, :G, :kinetic, :ρ, :ϕ, :h, :cache),
@@ -277,15 +279,23 @@ end
 @doc raw"""
     GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan, tstep,
                         method = Integrators.ImplicitMidpoint();
-                        closure::VelocityClosure = PeriodicVelocityClosure())
+                        closure::VelocityClosure = PeriodicVelocityClosure(),
+                        solver = _grid_1d1v_solver(method))
 
 The `GeometricIntegrator` that steps the grid 1D1V Vlasov–Poisson model `model` over `tspan`
 with step `tstep`, in the state `vec(model.distribution.values)`.
 
 `method` is any `GeometricIntegrators` method for an `ODEProblem`. `ImplicitMidpoint()` keeps
-``H``; `RK4()` is the one `scripts/landau_damping_1d1v.jl` uses, because the implicit midpoint's
-dense Newton Jacobian is too large on that script's ``n_v``. The scheme runs in `Float32` and
-`Float64`; FFTW has no `Float16` plan.
+``H``. The scheme runs in `Float32` and `Float64`; FFTW has no `Float16` plan.
+
+`solver` is the nonlinear solver of an implicit `method`, passed on as the `solver` of
+GeometricIntegrators' `GeometricIntegrator`; `nothing` takes the method's own default. For
+`ImplicitMidpoint()` the default is
+`GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())`: GMRES solves each Newton step on
+the forward-mode Jacobian–vector product of the residual, so the integrator holds no
+``n_x n_v \times n_x n_v`` matrix and its storage grows linearly in ``n_x n_v``. For every other
+method the default is `nothing`. `solver = nothing` with `ImplicitMidpoint()` takes SimpleSolvers'
+Newton, which holds four dense ``n_x n_v \times n_x n_v`` matrices.
 
 `closure` is the closure of the velocity grid. With [`PeriodicVelocityClosure`](@ref), the
 default, the vector field is [`_grid_1d1v_rhs!`](@ref). With
@@ -296,7 +306,8 @@ type throws a `TypeError`.
 """
 function GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan::Tuple,
         tstep::Real, method = Integrators.ImplicitMidpoint();
-        closure::VelocityClosure = PeriodicVelocityClosure())
+        closure::VelocityClosure = PeriodicVelocityClosure(),
+        solver = _grid_1d1v_solver(method))
     _check_closure(:GeometricIntegrator, closure)
     dist = model.distribution
     T = eltype(dist.values)
@@ -316,10 +327,19 @@ function GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tsp
 
     equ = GeometricEquations.ODEProblem(rhs!, tspan, tstep, q₀; parameters = params)
 
-    int = Integrators.GeometricIntegrator(equ, method)
+    int = solver === nothing ? Integrators.GeometricIntegrator(equ, method) :
+          Integrators.GeometricIntegrator(equ, method; solver)
 
     return GeometricIntegrator(model, equ, int)
 end
+
+# The default `solver` of the grid 1D1V `GeometricIntegrator`: GeometricSolvers' Newton with
+# GMRES on the forward-mode Jacobian–vector product of the residual for `ImplicitMidpoint`, which
+# holds no Jacobian matrix, and `nothing`, the method's own default, for every other method.
+function _grid_1d1v_solver(::Integrators.ImplicitMidpoint)
+    return GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())
+end
+_grid_1d1v_solver(method) = nothing
 
 # The grid model's state is the whole node array rather than a column of positions, so its
 # write-back reshapes instead of touching `dist.particles.v`. The particle models' method is in

@@ -122,9 +122,10 @@ an FFT solver or a matrix-free solver of PoissonSolvers, and symmetrises it. The
 is then quadratic in ``f``, and the implicit midpoint rule conserves it.
 
 [`GeometricIntegrator`](@ref)`(model, tspan, tstep, method)` takes any ODE method of
-GeometricIntegrators. The default `ImplicitMidpoint()` conserves the energy, but its Newton
-solver forms a dense Jacobian of ``(n_x n_v)^2`` entries. On a fine grid, an explicit method such
-as `RK4()` is the practical choice.
+GeometricIntegrators. The default `ImplicitMidpoint()` conserves the energy. Its default solver is
+the Newton method of GeometricSolvers with GMRES on Jacobian–vector products, which holds no
+Jacobian matrix, so its storage grows linearly in ``n_x n_v``; the keyword `solver` selects
+another one.
 
 !!! warning "The grid is periodic in the velocity"
     The Arakawa bracket wraps both directions of the grid. The scheme is valid only while ``f``
