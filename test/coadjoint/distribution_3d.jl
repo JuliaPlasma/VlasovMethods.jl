@@ -246,6 +246,19 @@ end
             dom, dom, bad_dom, 4, 4, 4; hbar)
     end
 
+    # Int-overflowing grid sizes and huge non-overflowing counts rejected in O(1)
+    for (nx_ov, ny_ov, nz_ov) in (
+        (typemax(Int) - 1, 2, 2), (2^32, 2^32, 2), (2^32, 2, 2^32))
+        @test_throws r"^ArgumentError: CoadjointFourierBasis3D: grid size .* overflows Int" CoadjointFourierBasis3D(
+            dom, dom, dom, nx_ov, ny_ov, nz_ov; hbar)
+    end
+    @test_throws r"^ArgumentError: CoadjointFourierBasis3D: x grid nodes collapse" CoadjointFourierBasis3D(
+        dom, dom, dom, 2^60, 2, 2; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis3D: y grid nodes collapse" CoadjointFourierBasis3D(
+        dom, dom, dom, 2, 2^60, 2; hbar)
+    @test_throws r"^ArgumentError: CoadjointFourierBasis3D: z grid nodes collapse" CoadjointFourierBasis3D(
+        dom, dom, dom, 2, 2, 2^60; hbar)
+
     # Node collapse in T (including last node rounding onto right endpoint b)
     big_shift = T === Float32 ? T(1.0e7) : T(1.0e15)
     collapse_dom = (big_shift, big_shift + one(T))
@@ -462,13 +475,33 @@ end
         rtol = (T === Float64 ? 1e-12 : 1e-4))
     @test sum(d_tr_unscaled.Λ) < sum(d_full.Λ)
 
-    # Negative values in fx/fy/fz are clipped to zero
+    # rtol > 1 keeps rank 1
+    d_rtol_hi = CoadjointOrbitDistribution3D(basis, fx, fy, fz; rtol = T(2.0))
+    @test d_rtol_hi isa CoadjointOrbitDistribution3D{T}
+    @test size(d_rtol_hi, 4) == 1
+    @test d_rtol_hi.Λ[1] > zero(T)
+
+    # Negative values in fx, fy, and fz are clipped to zero independently per axis
     fx_signed = (x, vx) -> fx(x, vx) - T(0.05)
     fx_clipped = (x, vx) -> max(fx_signed(x, vx), zero(T))
-    d_signed = CoadjointOrbitDistribution3D(basis, fx_signed, fy, fz; rmax = 6)
-    d_clipped = CoadjointOrbitDistribution3D(basis, fx_clipped, fy, fz; rmax = 6)
-    @test all(>=(zero(T)), d_signed.Λ)
-    @test isapprox(d_signed.Λ, d_clipped.Λ; rtol = (T === Float64 ? 1e-12 : 1e-4))
+    d_signed_x = CoadjointOrbitDistribution3D(basis, fx_signed, fy, fz; rmax = 6)
+    d_clipped_x = CoadjointOrbitDistribution3D(basis, fx_clipped, fy, fz; rmax = 6)
+    @test all(>=(zero(T)), d_signed_x.Λ)
+    @test isapprox(d_signed_x.Λ, d_clipped_x.Λ; rtol = (T === Float64 ? 1e-12 : 1e-4))
+
+    fy_signed = (y, vy) -> fy(y, vy) - T(0.05)
+    fy_clipped = (y, vy) -> max(fy_signed(y, vy), zero(T))
+    d_signed_y = CoadjointOrbitDistribution3D(basis, fx, fy_signed, fz; rmax = 6)
+    d_clipped_y = CoadjointOrbitDistribution3D(basis, fx, fy_clipped, fz; rmax = 6)
+    @test all(>=(zero(T)), d_signed_y.Λ)
+    @test isapprox(d_signed_y.Λ, d_clipped_y.Λ; rtol = (T === Float64 ? 1e-12 : 1e-4))
+
+    fz_signed = (z, vz) -> fz(z, vz) - T(0.05)
+    fz_clipped = (z, vz) -> max(fz_signed(z, vz), zero(T))
+    d_signed_z = CoadjointOrbitDistribution3D(basis, fx, fy, fz_signed; rmax = 6)
+    d_clipped_z = CoadjointOrbitDistribution3D(basis, fx, fy, fz_clipped; rmax = 6)
+    @test all(>=(zero(T)), d_signed_z.Λ)
+    @test isapprox(d_signed_z.Λ, d_clipped_z.Λ; rtol = (T === Float64 ? 1e-12 : 1e-4))
 
     # Post-construction mutation of direct inputs preserves stored arrays
     U_in = copy(d.U)
@@ -574,14 +607,25 @@ end
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
             basis, U_ok, bad_Λ)
     end
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, falses(Nx, Ny, Nz, 2), Λ_ok)
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, fill(Complex(true, false), Nx, Ny, Nz, 2), Λ_ok)
     U_any_bool = Array{Number, 4}(copy(U_ok))
     U_any_bool[1, 1, 1, 1] = true
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, U_any_bool, Λ_ok)
+    U_creal_bool = fill(Complex{Real}(true, zero(T)), Nx, Ny, Nz, 2)
+    U_cint_bool = fill(Complex{Integer}(true, false), Nx, Ny, Nz, 2)
+    U_cunion_bool = Complex{Union{Bool, Float64}}[Complex{Union{Bool, Float64}}(true, 0.0)
+                                                  for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz,
+    _ in 1:2]
+    U_num_creal_bool = Array{Number, 4}(copy(U_ok))
+    U_num_creal_bool[1, 1, 1, 1] = Complex{Real}(true, zero(T))
+    for U_bad_bool in (U_creal_bool, U_cint_bool, U_cunion_bool, U_num_creal_bool)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
+            basis, U_bad_bool, Λ_ok)
+    end
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -604,7 +648,7 @@ end
     neg_f(coord, vel) = -one(T)
     for (fx_z, fy_z, fz_z) in (
         (zero_f, ok_f, ok_f), (ok_f, zero_f, ok_f), (ok_f, ok_f, zero_f),
-        (neg_f, ok_f, ok_f))
+        (neg_f, ok_f, ok_f), (ok_f, neg_f, ok_f), (ok_f, ok_f, neg_f))
         dz = CoadjointOrbitDistribution3D(basis, fx_z, fy_z, fz_z)
         @test size(dz) == (Nx, Ny, Nz, 1)
         @test dz.Λ == T[zero(T)]
@@ -622,16 +666,27 @@ end
     @test size(dz_uf) == (Nx, Ny, Nz, 1)
     @test dz_uf.Λ == T[zero(T)]
 
-    # Separable constructor guards (non-finite / Bool return values, invalid kwargs)
+    # Separable constructor guards (non-finite / non-real / Bool return values, invalid kwargs)
     nan_f(coord, vel) = T(NaN)
     inf_f(coord, vel) = T(Inf)
     bool_f(coord, vel) = true
-    for bad_f in (nan_f, inf_f, bool_f)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+    cbool_f(coord, vel) = Complex(true, false)
+    creal_bool_f(coord, vel) = Complex{Real}(true, zero(T))
+    complex_f(coord, vel) = Complex{T}(one(T), zero(T))
+    for bad_f in (nan_f, inf_f)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fx returned non-finite" CoadjointOrbitDistribution3D(
             basis, bad_f, ok_f, ok_f)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fy returned non-finite" CoadjointOrbitDistribution3D(
             basis, ok_f, bad_f, ok_f)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fz returned non-finite" CoadjointOrbitDistribution3D(
+            basis, ok_f, ok_f, bad_f)
+    end
+    for bad_f in (bool_f, cbool_f, creal_bool_f, complex_f)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fx must return a real number" CoadjointOrbitDistribution3D(
+            basis, bad_f, ok_f, ok_f)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fy must return a real number" CoadjointOrbitDistribution3D(
+            basis, ok_f, bad_f, ok_f)
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fz must return a real number" CoadjointOrbitDistribution3D(
             basis, ok_f, ok_f, bad_f)
     end
     for bad_rmax in (-1, 0, Nx * Ny * Nz + 1, true, false)
@@ -645,13 +700,21 @@ end
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
         basis, ok_f, ok_f, ok_f; q = zero(T))
 
-    # Rebound wrong-shape field throws DimensionMismatch in coadjoint_invariants
+    # Rebound wrong-shape or out-of-range rank fields throw in coadjoint_invariants
     d_mut = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
     d_mut.Λ = T[one(T)]
     @test_throws r"^DimensionMismatch: coadjoint_invariants: d\.Λ has length" coadjoint_invariants(d_mut)
     d_mut2 = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
     d_mut2.U = zeros(Complex{T}, Nx, Ny, Nz + 1, 2)
     @test_throws r"^DimensionMismatch: coadjoint_invariants: d\.U has spatial size" coadjoint_invariants(d_mut2)
+    d_mut_r0 = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
+    d_mut_r0.U = zeros(Complex{T}, Nx, Ny, Nz, 0)
+    d_mut_r0.Λ = T[]
+    @test_throws r"^ArgumentError: coadjoint_invariants: rank R = 0 must lie in 1:" coadjoint_invariants(d_mut_r0)
+    d_mut_rhi = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
+    d_mut_rhi.U = zeros(Complex{T}, Nx, Ny, Nz, length(basis) + 1)
+    d_mut_rhi.Λ = ones(T, length(basis) + 1)
+    @test_throws r"^ArgumentError: coadjoint_invariants: rank R = .* must lie in 1:" coadjoint_invariants(d_mut_rhi)
 end
 
 @testset "CoadjointWorkspace 3D and step-time validation guards, $T" for T in (Float64, Float32)
@@ -695,8 +758,9 @@ end
     method = CoadjointSplitting(2)
     U_before = copy(d.U)
 
-    # Cross-dimension workspace rejection (1D -> 3D, 2D -> 3D, 3D -> 1D, 3D -> 2D)
+    # Cross-dimension and incompatible-data workspace rejection
     fb1 = CoadjointFourierBasis((zero(T), Lx), Nx; hbar)
+    sb1 = CoadjointSplineBasis((zero(T), Lx), Nx, 3; hbar)
     fb2 = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), Nx, Ny; hbar)
     ws_1d_f = CoadjointWorkspace(fb1, R)
     ws_2d = CoadjointWorkspace(fb2, R; q)
@@ -705,13 +769,21 @@ end
             d, method, ws_bad, T(0.1))
         @test d.U == U_before
     end
+    ws_nothing = CoadjointWorkspace(basis, R, nothing)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_nothing, T(0.1))
+    @test d.U == U_before
 
     d1_f = CoadjointOrbitDistribution(
         fb1, (x, v) -> exp(-T(0.5) * T(v)^2) / sqrt(T(2π)); rmax = R)
+    d1_s = CoadjointOrbitDistribution(
+        sb1, (x, v) -> exp(-T(0.5) * T(v)^2) / sqrt(T(2π)); rmax = R)
     d2_f = CoadjointOrbitDistribution2D(fb2,
         (x, y, vx, vy) -> exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π)); q, rmax = R)
     @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
         d1_f, method, ws, T(0.1))
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
+        d1_s, method, ws, T(0.1))
     @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
         d2_f, method, ws, T(0.1))
 
@@ -815,6 +887,12 @@ end
     d_bad_sh.U = zeros(Complex{T}, Nx + 1, Ny, Nz, R)
     @test_throws r"^DimensionMismatch: coadjoint_step!: d\.U has spatial size" coadjoint_step!(
         d_bad_sh, method, ws, T(0.1))
+    d_bad_r0 = CoadjointOrbitDistribution3D(basis, d.U, d.Λ; q)
+    d_bad_r0.U = zeros(Complex{T}, Nx, Ny, Nz, 0)
+    d_bad_r0.Λ = T[]
+    @test_throws r"^ArgumentError: CoadjointWorkspace: rank R = 0 must lie in 1:" CoadjointWorkspace(d_bad_r0)
+    @test_throws r"^ArgumentError: coadjoint_step!: rank R = 0 must lie in 1:" coadjoint_step!(
+        d_bad_r0, method, ws, T(0.1))
 
     # Zero step is a no-op returning d
     for zτ in (zero(T), -zero(T))
@@ -844,7 +922,11 @@ end
     fy = _separable_axis_fn(T, Ly; alpha = T(0.2), v_drift = -T(0.15), use_sin = true)
     fz = _separable_axis_fn(T, Lz; alpha = T(0.22), v_drift = T(0.1))
     d0 = CoadjointOrbitDistribution3D(basis, fx, fy, fz; q, rmax = 6)
+    @test d0 isa CoadjointOrbitDistribution3D{T}
+    @test eltype(d0) === T
     invs0 = coadjoint_invariants(d0)
+    @test typeof(invs0.mass) === T
+    @test all(v -> typeof(v) === T, values(invs0))
 
     tol_cons = T === Float64 ? 1e-12 : 5e-4
     tol_rev = T === Float64 ? 1e-11 : 5e-4
@@ -884,7 +966,11 @@ end
         for _ in 1:8
             coadjoint_step!(d_run, method, ws, dt)
         end
+        @test d_run isa CoadjointOrbitDistribution3D{T}
+        @test eltype(d_run) === T
         invs_end = coadjoint_invariants(d_run)
+        @test typeof(invs_end.mass) === T
+        @test all(v -> typeof(v) === T, values(invs_end))
         @test isapprox(invs_end.mass, invs0.mass; rtol = tol_cons)
         @test isapprox(invs_end.purity_casimir, invs0.purity_casimir; rtol = tol_cons)
         @test isapprox(invs_end.cubic_casimir, invs0.cubic_casimir; rtol = tol_cons)
@@ -928,42 +1014,43 @@ end
         @test abs(invs_mom.momentum_z - invs_mom0.momentum_z) <= tol_cons * invs_mom0.mass
     end
 
-    # Temporal convergence orders in Float64: Strang p ∈ [1.9, 2.1], Yoshida p ∈ [3.8, 4.2]
-    # Exercises full 3D z-variation and z-potential coupling
-    if T === Float64
-        T_end = 0.3
-        d_ref = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
-        ws_ref = CoadjointWorkspace(d_ref)
-        m4 = CoadjointSplitting(4)
-        n_ref = 64
-        dt_ref = T_end / n_ref
-        for _ in 1:n_ref
-            coadjoint_step!(d_ref, m4, ws_ref, dt_ref)
-        end
-
-        function step_err(ord::Int, nsteps::Int)
-            d_t = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
-            ws_t = CoadjointWorkspace(d_t)
-            m = CoadjointSplitting(ord)
-            dt_t = T_end / nsteps
-            for _ in 1:nsteps
-                coadjoint_step!(d_t, m, ws_t, dt_t)
-            end
-            return norm(d_t.U - d_ref.U) / norm(d_ref.U)
-        end
-
-        e2_a = step_err(2, 2)
-        e2_b = step_err(2, 4)
-        e2_c = step_err(2, 8)
-        @test 1.9 <= log2(e2_a / e2_b) <= 2.1
-        @test 1.9 <= log2(e2_b / e2_c) <= 2.1
-
-        e4_a = step_err(4, 2)
-        e4_b = step_err(4, 4)
-        e4_c = step_err(4, 8)
-        @test 3.8 <= log2(e4_a / e4_b) <= 4.2
-        @test 3.8 <= log2(e4_b / e4_c) <= 4.2
+    # Temporal convergence orders in both Float64 and Float32:
+    # Strang p ∈ [1.9, 2.1], Yoshida p ∈ [3.8, 4.2]; exercises full 3D z-potential coupling
+    T_end = T(0.3)
+    d_ref = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
+    ws_ref = CoadjointWorkspace(d_ref)
+    m4_ord = CoadjointSplitting(4)
+    n_ref = T === Float64 ? 64 : 32
+    dt_ref = T_end / T(n_ref)
+    for _ in 1:n_ref
+        coadjoint_step!(d_ref, m4_ord, ws_ref, dt_ref)
     end
+
+    function step_err(ord::Int, nsteps::Int)
+        d_t = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
+        ws_t = CoadjointWorkspace(d_t)
+        m = CoadjointSplitting(ord)
+        dt_t = T_end / T(nsteps)
+        for _ in 1:nsteps
+            coadjoint_step!(d_t, m, ws_t, dt_t)
+        end
+        return norm(d_t.U - d_ref.U) / norm(d_ref.U)
+    end
+
+    e2_a = step_err(2, 2)
+    e2_b = step_err(2, 4)
+    e2_c = step_err(2, 8)
+    @test typeof(e2_a) === T
+    @test 1.9 <= log2(e2_a / e2_b) <= 2.1
+    @test 1.9 <= log2(e2_b / e2_c) <= 2.1
+
+    n4_a, n4_b, n4_c = T === Float64 ? (2, 4, 8) : (1, 2, 4)
+    e4_a = step_err(4, n4_a)
+    e4_b = step_err(4, n4_b)
+    e4_c = step_err(4, n4_c)
+    @test typeof(e4_a) === T
+    @test 3.8 <= log2(e4_a / e4_b) <= 4.2
+    @test 3.8 <= log2(e4_b / e4_c) <= 4.2
 
     # 3D3V -> 1D1V uniform-(y, z) reduction matches CoadjointOrbitDistribution
     Lx_r, Ly_r, Lz_r = T(4π), T(2π), T(3π)

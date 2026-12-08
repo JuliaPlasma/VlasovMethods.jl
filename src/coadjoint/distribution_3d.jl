@@ -1,8 +1,12 @@
-function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N::Integer,
-        hbar_T::T, axis_name::AbstractString) where {T <: Union{Float32, Float64}}
+function _validate_axis_size_3d(N::Integer, axis_name::AbstractString)
     !(N isa Bool) && N >= 2 && iseven(N) && N <= typemax(Int) ||
         throw(ArgumentError(
             "CoadjointFourierBasis3D: $axis_name requires an even integer in 2:$(typemax(Int)), got $N"))
+    return Int(N)
+end
+
+function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N_int::Int,
+        hbar_T::T, axis_name::AbstractString) where {T <: Union{Float32, Float64}}
     !(domain[1] isa Bool) && !(domain[2] isa Bool) ||
         throw(ArgumentError(
             "CoadjointFourierBasis3D: $axis_name domain endpoints must be real numbers, not Bool"))
@@ -12,19 +16,36 @@ function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N::Integ
     isfinite(a) && isfinite(b) && isfinite(L) && L > zero(T) ||
         throw(ArgumentError(
             "CoadjointFourierBasis3D: $axis_name domain must be finite with b > a in $T, got ($a, $b)"))
-    N_int = Int(N)
     h = L / T(N_int)
     hv = (T(2) * T(π)) * (hbar_T / L)
     isfinite(h) && h > zero(T) && isfinite(hv) && hv >= floatmin(T) ||
         throw(ArgumentError(
             "CoadjointFourierBasis3D: $axis_name grid spacings (h = $h, hv = $hv) require " *
             "finite h > 0 and hv ≥ floatmin($T)"))
-    all(j -> a + T(j) * h > a + T(j - 1) * h, 1:(N_int - 1)) &&
-    a + T(N_int - 1) * h < b ||
+    N_int - 1 <= maxintfloat(T) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid nodes collapse in $T for domain ($a, $b) " *
+            "and N = $N_int; use a higher precision or shift the domain"))
+    x_first = a + h
+    ideal_last = T(N_int - 1) * h
+    x_last = a + ideal_last
+    x_prev_last = a + T(N_int - 2) * h
+    (x_first > a && b - h < b && x_last > x_prev_last && x_last < b) ||
         throw(ArgumentError(
             "CoadjointFourierBasis3D: $axis_name grid nodes collapse in $T for domain ($a, $b) " *
             "and N = $N_int; use a higher precision or shift the domain"))
     tol_h = sqrt(eps(T)) * h
+    (abs((x_first - a) - h) <= tol_h &&
+     abs((x_last - a) - ideal_last) <= tol_h &&
+     abs((x_last - x_prev_last) - h) <= tol_h &&
+     abs((b - x_last) - h) <= tol_h) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid is materially nonuniform in $T " *
+            "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
+    all(j -> a + T(j) * h > a + T(j - 1) * h, 1:(N_int - 1)) ||
+        throw(ArgumentError(
+            "CoadjointFourierBasis3D: $axis_name grid nodes collapse in $T for domain ($a, $b) " *
+            "and N = $N_int; use a higher precision or shift the domain"))
     x_prev = a
     for j in 1:(N_int - 1)
         ideal = T(j) * h
@@ -35,11 +56,7 @@ function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N::Integ
                 "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
         x_prev = x_cur
     end
-    abs((b - x_prev) - h) <= tol_h ||
-        throw(ArgumentError(
-            "CoadjointFourierBasis3D: $axis_name grid is materially nonuniform in $T " *
-            "for domain ($a, $b) and N = $N_int; use a higher precision or shift the domain"))
-    return a, b, L, N_int, h, hv
+    return a, b, L, h, hv
 end
 
 function _validate_basis_3d_hbar(::Type{T}, hbar::Real) where {T <: Union{Float32, Float64}}
@@ -173,16 +190,19 @@ struct CoadjointFourierBasis3D{T <: Union{Float32, Float64}} <: AbstractCoadjoin
             z_domain::Tuple{Real, Real}, Nx::Integer, Ny::Integer, Nz::Integer;
             hbar::Real) where {T <: Union{Float32, Float64}}
         hbar_T = _validate_basis_3d_hbar(T, hbar)
-        ax, bx, Lx, Nx_int, hx, hvx = _check_coadjoint_axis_3d(
-            T, x_domain, Nx, hbar_T, "x")
-        ay, by, Ly, Ny_int, hy, hvy = _check_coadjoint_axis_3d(
-            T, y_domain, Ny, hbar_T, "y")
-        az, bz, Lz, Nz_int, hz, hvz = _check_coadjoint_axis_3d(
-            T, z_domain, Nz, hbar_T, "z")
+        Nx_int = _validate_axis_size_3d(Nx, "x")
+        Ny_int = _validate_axis_size_3d(Ny, "y")
+        Nz_int = _validate_axis_size_3d(Nz, "z")
         nxy, ov1 = Base.mul_with_overflow(Nx_int, Ny_int)
         _, ov2 = Base.mul_with_overflow(nxy, Nz_int)
         !(ov1 || ov2) || throw(ArgumentError(
             "CoadjointFourierBasis3D: grid size ($Nx_int, $Ny_int, $Nz_int) overflows Int"))
+        ax, bx, Lx, hx, hvx = _check_coadjoint_axis_3d(
+            T, x_domain, Nx_int, hbar_T, "x")
+        ay, by, Ly, hy, hvy = _check_coadjoint_axis_3d(
+            T, y_domain, Ny_int, hbar_T, "y")
+        az, bz, Lz, hz, hvz = _check_coadjoint_axis_3d(
+            T, z_domain, Nz_int, hbar_T, "z")
         dV = (hx * hy) * hz
         isfinite(dV) && dV >= floatmin(T) || throw(ArgumentError(
             "CoadjointFourierBasis3D: cell volume dV = $dV requires finite dV ≥ floatmin($T)"))
@@ -248,13 +268,10 @@ function _validate_orbit_factors_3d(basis::CoadjointFourierBasis3D{T},
     1 <= R <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution3D: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
-    (eltype(U) !== Bool && !(eltype(U) <: Complex{Bool}) &&
-     (isconcretetype(eltype(U)) ||
-      !any(x -> x isa Bool || x isa Complex{Bool}, U))) ||
+    !_has_bool_numeric_entry(U) ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution3D: U entries must be numeric, not Bool"))
-    (eltype(Λ) !== Bool &&
-     (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ))) ||
+    !_has_bool_real_entry(Λ) ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 4}(U)
@@ -311,7 +328,7 @@ square-root factorisations along each axis in ``O(N_x^3 + N_y^3 + N_z^3)`` time 
 top `R ≤ rmax` Kronecker product orbitals ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}``
 by weight ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1``
 (at least one mode). Negative values of `fx`, `fy`, `fz` are clipped to zero independently per
-axis; non-finite or `Bool` values throw `ArgumentError`. An identically zero (or non-positive)
+axis; non-real, non-finite, or `Bool` values throw `ArgumentError`. An identically zero (or non-positive)
 factor or underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit
 orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass && R < length(basis)`.
 
@@ -373,8 +390,8 @@ function _build_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
         vm = v[m]
         for i in 1:N
             f_raw = f1d(grid[i], vm)
-            !(f_raw isa Bool) || throw(ArgumentError(
-                "CoadjointOrbitDistribution3D: f$axis_name must return a real number, got Bool $f_raw"))
+            (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+                "CoadjointOrbitDistribution3D: f$axis_name must return a real number, got $(typeof(f_raw)) $f_raw"))
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(
                 "CoadjointOrbitDistribution3D: f$axis_name returned non-finite value $f_raw " *
@@ -481,8 +498,12 @@ function _check_distribution_3d_shape(
         throw(DimensionMismatch(
             "$context: d.U has spatial size ($(size(d.U, 1)), $(size(d.U, 2)), $(size(d.U, 3))), " *
             "expected ($Nx, $Ny, $Nz)"))
-    length(d.Λ) == size(d.U, 4) || throw(DimensionMismatch(
-        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 4))"))
+    R = size(d.U, 4)
+    length(d.Λ) == R || throw(DimensionMismatch(
+        "$context: d.Λ has length $(length(d.Λ)), expected $R"))
+    N_tot = length(d.basis)
+    1 <= R <= N_tot || throw(ArgumentError(
+        "$context: rank R = $R must lie in 1:$N_tot"))
     return nothing
 end
 
@@ -543,7 +564,8 @@ using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * dV * sum((n - n_bar
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`.
 
-Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Every
+Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions, and
+`ArgumentError` if the rebound rank lies outside `1:length(d.basis)`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 3D
 FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach `floatmin(T)` or
 `floatmax(T)` can underflow or overflow (K202).
@@ -696,11 +718,14 @@ function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
         ws::CoadjointWorkspace{TW},
         context::AbstractString = "coadjoint_step!") where {TD, TW}
     _check_distribution_3d_shape(d, context)
-    if !(ws.basis isa CoadjointFourierBasis3D) || !(ws.data isa _Fourier3DWorkspaceData)
+    if !(ws.basis isa CoadjointFourierBasis3D)
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind (CoadjointFourierBasis3D)"))
     end
+    ws.data isa _Fourier3DWorkspaceData || throw(ArgumentError(
+        "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
+        "CoadjointFourierBasis3D"))
     TD === TW || throw(ArgumentError(
         "$context: workspace element type $TW does not match distribution element type $TD"))
     (ws.basis.Nx == d.basis.Nx && ws.basis.Ny == d.basis.Ny && ws.basis.Nz == d.basis.Nz) ||
@@ -766,48 +791,33 @@ function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
     return ϕ
 end
 
+@inline function _fill_kinetic_phases_3d!(ph::Vector{Complex{T}}, T_axis::Vector{T},
+        hbar::T, τ_kin::T, label::AbstractString) where {T <: Union{Float32, Float64}}
+    @inbounds for i in eachindex(ph, T_axis)
+        ti = T_axis[i]
+        if iszero(ti)
+            ph[i] = one(Complex{T})
+        else
+            θ = -(τ_kin * ti) / hbar
+            isfinite(θ) || _throw_phase_overflow(label, T)
+            ph[i] = cis(θ)
+        end
+    end
+    return nothing
+end
+
 function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
         basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
         τ_kin::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz, R = size(U)
     hbar = basis.hbar
-    Tx = basis.Tx
-    Ty = basis.Ty
-    Tz = basis.Tz
     phx = data.phx
     phy = data.phy
     phz = data.phz
 
-    @inbounds for i in 1:Nx
-        txi = Tx[i]
-        if iszero(txi)
-            phx[i] = one(Complex{T})
-        else
-            θ = -(τ_kin * txi) / hbar
-            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic x", T)
-            phx[i] = cis(θ)
-        end
-    end
-    @inbounds for j in 1:Ny
-        tyj = Ty[j]
-        if iszero(tyj)
-            phy[j] = one(Complex{T})
-        else
-            θ = -(τ_kin * tyj) / hbar
-            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic y", T)
-            phy[j] = cis(θ)
-        end
-    end
-    @inbounds for l in 1:Nz
-        tzl = Tz[l]
-        if iszero(tzl)
-            phz[l] = one(Complex{T})
-        else
-            θ = -(τ_kin * tzl) / hbar
-            isfinite(θ) || _throw_phase_overflow("3D Fourier kinetic z", T)
-            phz[l] = cis(θ)
-        end
-    end
+    _fill_kinetic_phases_3d!(phx, basis.Tx, hbar, τ_kin, "3D Fourier kinetic x")
+    _fill_kinetic_phases_3d!(phy, basis.Ty, hbar, τ_kin, "3D Fourier kinetic y")
+    _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
 
     mul!(U, data.plan_fft_U, U)
     @inbounds for a in 1:R
