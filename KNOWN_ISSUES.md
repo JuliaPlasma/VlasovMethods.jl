@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:767`
-- **evidence:** `_maxwell_spline_density_potential!` (`:627`), `_maxwell_spline_step_V!` (`:767`)
-  and `_maxwell_spline_step_T1!` (`:889`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+- **location:** `src/coadjoint/maxwell_integrator.jl:785`
+- **evidence:** `_maxwell_spline_density_potential!` (`:645`), `_maxwell_spline_step_V!` (`:785`)
+  and `_maxwell_spline_step_T1!` (`:907`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
   phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
   division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
   products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
@@ -1407,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:596`
-- **evidence:** the Strang substeps (`:596` Fourier, `:914` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:614`
+- **evidence:** the Strang substeps (`:614` Fourier, `:932` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
@@ -1632,3 +1632,41 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
   and invariants (see K191, K192, and K196)
+
+### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1359`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1359`, `:1495`, `:1631`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1212`) evaluates `τ_sub * (q * ϕijl)`
+  before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
+  substeps (`:1732`); `ωp2` (`:1118`) forms `q * q`; the Poisson products (`:612`, `:1206`) form
+  `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
+  `q / ((hx * hy) * Lz)` (`:1350`, `:1486`, `:1622`) and `q / k` via `_current_mode_2d` (`:1400`,
+  `:1536`, `:1672`); `coadjoint_maxwell_invariants` (`:921`) evaluates the Casimirs via
+  `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
+  sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
+  `coadjoint_maxwell_step!` throws `ErrorException` and restores
+  `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
+  `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
+  with `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields, and `τ = 1.0f19`,
+  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
+  `coadjoint_maxwell_step!: 3D Fourier kinetic x phase overflowed in Float32` and restores all
+  seven fields bit-exact, although the largest phase
+  `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis3D((0.0f0, 1.0f12), (0.0f0, 1.0f12), (0.0f0, 1.0f12), 4, 4, 4; hbar = 1.0f12)`
+  with `U = fill(ComplexF32(0.125), 4, 4, 4, 1)`, `Λ = Float32[4.0f-4]`, zero fields, and
+  `q = -1.0f20`, the step with `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0`
+  throws `coadjoint_maxwell_step!: 3D plasma frequency squared overflowed in Float32`, although
+  `ωp² = 4.0`. On the same basis with `U[1, 1, 1, 1] = sqrt(0.75f0)`,
+  `U[2, 2, 2, 1] = sqrt(0.25f0)`, `Λ = Float32[1.0f-2]`, and `q = -1.0f18`,
+  `q * G_hat[2, 1, 1] = -Inf32`, so all 64 entries of `coadjoint_maxwell_fields(st).ϕ` are
+  non-finite and `energy_E_long = NaN32`, where the `Float64` run gives
+  `maximum(abs, ϕ) = 3.95e3` and `energy_E_long = 1.64e19`. On
+  `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
+  with `U[1, 1, 1, 1] = 1`, `Λ = Float32[1.0f20]`, and zero fields,
+  `coadjoint_maxwell_invariants(st)` returns `purity_casimir = Inf32` and `cubic_casimir = NaN32`,
+  where the exact values are `2.02e16` and `5.42e12`.
+- **kind:** defect
+- **found:** 2026-12-08; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Maxwell
+  operators (see K191, K194, K198, and K202)

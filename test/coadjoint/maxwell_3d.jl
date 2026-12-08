@@ -1,0 +1,1301 @@
+using LinearAlgebra
+using OffsetArrays
+using Test
+using VlasovMethods
+
+const MAXWELL_3D_EXPORTS = (
+    :CoadjointMaxwellState3D,
+    :coadjoint_maxwell_fields,
+    :coadjoint_maxwell_invariants,
+    :CoadjointMaxwellWorkspace,
+    :coadjoint_maxwell_step!
+)
+
+function _separable_axis_vm3d(::Type{T}, L::T;
+        a0::T = zero(T), alpha::T = zero(T), v_drift::T = zero(T),
+        use_sin::Bool = false) where {T <: AbstractFloat}
+    k0 = T(2) * T(π) / L
+    inv_sqrt_2pi = inv(sqrt(T(2) * T(π)))
+    return (coord, vel) -> begin
+        dc = T(coord) - a0
+        dv = T(vel) - v_drift
+        mod_s = use_sin ? (one(T) + alpha * sin(k0 * dc)) :
+                (one(T) + alpha * cos(k0 * dc))
+        mod_s * exp(-T(0.5) * (dv * dv)) * inv_sqrt_2pi
+    end
+end
+
+function _make_maxwell_3d_state(basis::CoadjointFourierBasis3D{T};
+        q::T = T(-1.3), rmax::Int = min(6, length(basis)),
+        rtol::T = T(1e-10), project_coulomb::Bool = true,
+        add_longitudinal::Bool = false) where {T <: Union{Float32, Float64}}
+    kx0 = T(2) * T(π) / basis.Lx
+    ky0 = T(2) * T(π) / basis.Ly
+    kz0 = T(2) * T(π) / basis.Lz
+    ax0 = first(basis.x_domain)
+    ay0 = first(basis.y_domain)
+    az0 = first(basis.z_domain)
+
+    fx = _separable_axis_vm3d(T, basis.Lx; a0 = ax0, alpha = T(0.18), v_drift = T(0.15))
+    fy = _separable_axis_vm3d(
+        T, basis.Ly; a0 = ay0, alpha = T(0.14), v_drift = -T(0.12), use_sin = true)
+    fz = _separable_axis_vm3d(T, basis.Lz; a0 = az0, alpha = T(0.16), v_drift = T(0.10))
+
+    # Genuinely 3D divergence-free vector fields: each component depends only on the other two axes
+    Ax_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.14) * sin(ky0 * dy) * cos(kz0 * dz) + T(0.05) * cos(kz0 * dz)
+        add_longitudinal ? sol + T(0.35) * cos(kx0 * dx) : sol
+    end
+    Ay_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.12) * cos(kx0 * dx) * sin(kz0 * dz) - T(0.04) * sin(kx0 * dx)
+        add_longitudinal ? sol + T(0.28) * sin(ky0 * dy) : sol
+    end
+    Az_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.11) * sin(kx0 * dx + ky0 * dy) + T(0.06) * cos(ky0 * dy)
+        add_longitudinal ? sol + T(0.32) * cos(kz0 * dz) : sol
+    end
+    Ex_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.08) * cos(kz0 * dz) + T(0.04) * sin(ky0 * dy)
+        add_longitudinal ? sol + T(0.30) * sin(kx0 * dx) : sol
+    end
+    Ey_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.07) * sin(kx0 * dx) - T(0.05) * cos(kz0 * dz)
+        add_longitudinal ? sol - T(0.26) * cos(ky0 * dy) : sol
+    end
+    Ez_fn = (x, y, z) -> begin
+        dx, dy, dz = T(x) - ax0, T(y) - ay0, T(z) - az0
+        sol = T(0.06) * cos(ky0 * dy) + T(0.03) * sin(kx0 * dx)
+        add_longitudinal ? sol + T(0.24) * sin(kz0 * dz) : sol
+    end
+
+    return CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Ax_fn, Ay_fn, Az_fn, Ex_fn, Ey_fn, Ez_fn;
+        q, rmax, rtol, project_coulomb)
+end
+
+function _copy_maxwell_3d(st::CoadjointMaxwellState3D)
+    return CoadjointMaxwellState3D(
+        st.basis, st.U, st.Λ, st.Ax, st.Ay, st.Az,
+        st.Ex_perp, st.Ey_perp, st.Ez_perp; q = st.q)
+end
+
+function _snapshot_maxwell_3d(st::CoadjointMaxwellState3D)
+    return (U = copy(st.U), Λ = copy(st.Λ),
+        Ax = copy(st.Ax), Ay = copy(st.Ay), Az = copy(st.Az),
+        Ex_perp = copy(st.Ex_perp), Ey_perp = copy(st.Ey_perp), Ez_perp = copy(st.Ez_perp))
+end
+
+function _matches_snapshot_3d_exact(st::CoadjointMaxwellState3D, snap)
+    return all(((a, b),) -> a === b, zip(st.U, snap.U)) &&
+           all(((a, b),) -> a === b, zip(st.Λ, snap.Λ)) &&
+           all(((a, b),) -> a === b, zip(st.Ax, snap.Ax)) &&
+           all(((a, b),) -> a === b, zip(st.Ay, snap.Ay)) &&
+           all(((a, b),) -> a === b, zip(st.Az, snap.Az)) &&
+           all(((a, b),) -> a === b, zip(st.Ex_perp, snap.Ex_perp)) &&
+           all(((a, b),) -> a === b, zip(st.Ey_perp, snap.Ey_perp)) &&
+           all(((a, b),) -> a === b, zip(st.Ez_perp, snap.Ez_perp))
+end
+
+function _alloc_maxwell_3d_step(st::S, method::M, ws::W, τ::T) where {S, M, W, T}
+    coadjoint_maxwell_step!(st, method, ws, τ)
+    return @allocated coadjoint_maxwell_step!(st, method, ws, τ)
+end
+
+function _alloc_control_3d(a::A) where {A}
+    collect(a)
+    return @allocated collect(a)
+end
+
+function _dft3(A::AbstractArray{T, 3}) where {T <: AbstractFloat}
+    Nx, Ny, Nz = size(A)
+    Fx = Complex{T}[cispi(-T(2 * mod((m - 1) * (i - 1), Nx)) / T(Nx))
+                    for m in 1:Nx, i in 1:Nx]
+    Fy = Complex{T}[cispi(-T(2 * mod((n - 1) * (j - 1), Ny)) / T(Ny))
+                    for n in 1:Ny, j in 1:Ny]
+    Fz = Complex{T}[cispi(-T(2 * mod((p - 1) * (l - 1), Nz)) / T(Nz))
+                    for p in 1:Nz, l in 1:Nz]
+    t1 = reshape(Fx * reshape(Complex{T}.(A), Nx, Ny * Nz), Nx, Ny, Nz)
+    t2 = permutedims(
+        reshape(Fy * reshape(permutedims(t1, (2, 1, 3)), Ny, Nx * Nz), Ny, Nx, Nz),
+        (2, 1, 3))
+    return permutedims(
+        reshape(Fz * reshape(permutedims(t2, (3, 1, 2)), Nz, Nx * Ny), Nz, Nx, Ny),
+        (2, 3, 1))
+end
+
+function _idft3(Ah::AbstractArray{Complex{T}, 3}) where {T <: AbstractFloat}
+    Nx, Ny, Nz = size(Ah)
+    Fx = Complex{T}[cispi(T(2 * mod((i - 1) * (m - 1), Nx)) / T(Nx))
+                    for i in 1:Nx, m in 1:Nx]
+    Fy = Complex{T}[cispi(T(2 * mod((j - 1) * (n - 1), Ny)) / T(Ny))
+                    for j in 1:Ny, n in 1:Ny]
+    Fz = Complex{T}[cispi(T(2 * mod((l - 1) * (p - 1), Nz)) / T(Nz))
+                    for l in 1:Nz, p in 1:Nz]
+    t1 = reshape(Fx * reshape(Ah, Nx, Ny * Nz), Nx, Ny, Nz)
+    t2 = permutedims(
+        reshape(Fy * reshape(permutedims(t1, (2, 1, 3)), Ny, Nx * Nz), Ny, Nx, Nz),
+        (2, 1, 3))
+    out = permutedims(
+        reshape(Fz * reshape(permutedims(t2, (3, 1, 2)), Nz, Nx * Ny), Nz, Nx, Ny),
+        (2, 3, 1))
+    return out ./ T(Nx * Ny * Nz)
+end
+
+@testset "Exports and docstrings" begin
+    exported = names(VlasovMethods)
+    for sym in MAXWELL_3D_EXPORTS
+        @test sym in exported
+        @test Base.Docs.hasdoc(VlasovMethods, sym)
+    end
+    @test !(CoadjointMaxwellState3D <: VlasovMethods.DistributionFunction)
+    doc_str = string(@doc CoadjointMaxwellState3D)
+    @test occursin("DistributionFunction", doc_str)
+end
+
+@testset "CoadjointMaxwellState3D construction, Leray projection, fields, 3D curl, Weyl currents, and isolation, $T" for T in (
+    Float64, Float32)
+    ax, bx = T(-1.1), T(3.4)
+    ay, by = T(0.3), T(3.8)
+    az, bz = T(-0.5), T(2.9)
+    Lx, Ly, Lz = bx - ax, by - ay, bz - az
+    Nx, Ny, Nz = 6, 4, 4
+    hbar = T(0.85)
+    q = T(-1.35)
+    basis = CoadjointFourierBasis3D((ax, bx), (ay, by), (az, bz), Nx, Ny, Nz; hbar)
+    tol_div = T === Float64 ? 1e-13 : 5.0f-5
+    tol_exact = T === Float64 ? 1e-12 : 5.0f-5
+
+    # 1. Separable constructor with non-solenoidal fields + project_coulomb = true
+    st_proj = _make_maxwell_3d_state(
+        basis; q, rmax = 8, project_coulomb = true, add_longitudinal = true)
+    @test st_proj isa CoadjointMaxwellState3D{T}
+    @test !(st_proj isa VlasovMethods.DistributionFunction)
+    @test isconcretetype(typeof(st_proj))
+    @test all(f -> isconcretetype(fieldtype(typeof(st_proj), f)), fieldnames(typeof(st_proj)))
+    @test eltype(st_proj) === T
+    @test eltype(typeof(st_proj)) === T
+    @test eltype(CoadjointMaxwellState3D{T}) === T
+    R = size(st_proj.U, 4)
+    @test size(st_proj) == (Nx, Ny, Nz, R)
+    @test size(st_proj, 1) == Nx
+    @test size(st_proj, 2) == Ny
+    @test size(st_proj, 3) == Nz
+    @test size(st_proj, 4) == R
+    @test size(st_proj, 5) == 1
+    @test_throws BoundsError((Nx, Ny, Nz, R), 0) size(st_proj, 0)
+    @test st_proj.q === q
+    @test st_proj.basis === basis
+
+    inv_proj = @inferred coadjoint_maxwell_invariants(st_proj)
+    @test all(v -> typeof(v) === T, values(inv_proj))
+    @test inv_proj.div_A_error < tol_div
+    @test inv_proj.div_E_perp_error < tol_div
+    @test inv_proj.div_B_error < tol_div
+    @test inv_proj.gauss_error < tol_div
+    @test inv_proj.max_orthonormality_error < tol_exact
+
+    # 2. Direct constructor default q = -one(T), project_coulomb = false vs true
+    kx0 = T(2) * T(π) / Lx
+    ky0 = T(2) * T(π) / Ly
+    kz0 = T(2) * T(π) / Lz
+    Ax_long = T[T(0.4) * cos(kx0 * (x - ax)) for x in basis.x, y in basis.y, z in basis.z]
+    Ay_long = T[T(0.3) * sin(ky0 * (y - ay)) for x in basis.x, y in basis.y, z in basis.z]
+    Az_long = T[T(0.25) * cos(kz0 * (z - az)) for x in basis.x, y in basis.y, z in basis.z]
+    Z = zeros(T, Nx, Ny, Nz)
+    st_dir_noproj = CoadjointMaxwellState3D(
+        basis, st_proj.U, st_proj.Λ, Ax_long, Ay_long, Az_long, Ax_long, Ay_long, Az_long)
+    @test st_dir_noproj.q === -one(T)
+    @test coadjoint_maxwell_invariants(st_dir_noproj).div_A_error > T(0.1)
+    @test coadjoint_maxwell_invariants(st_dir_noproj).div_E_perp_error > T(0.1)
+
+    st_dir_proj = CoadjointMaxwellState3D(
+        basis, st_proj.U, st_proj.Λ, Ax_long, Ay_long, Az_long, Ax_long, Ay_long, Az_long;
+        q, project_coulomb = true)
+    @test coadjoint_maxwell_invariants(st_dir_proj).div_A_error < tol_div
+    @test coadjoint_maxwell_invariants(st_dir_proj).div_E_perp_error < tol_div
+
+    # Independent Leray projection on A alone and E_perp alone via separable constructor
+    fx0 = _separable_axis_vm3d(T, Lx; a0 = ax, alpha = T(0.15))
+    fy0 = _separable_axis_vm3d(T, Ly; a0 = ay, alpha = T(0.12))
+    fz0 = _separable_axis_vm3d(T, Lz; a0 = az, alpha = T(0.10))
+    st_sep_noproj = CoadjointMaxwellState3D(
+        basis, fx0, fy0, fz0, Ax_long, Z, Z, Z, Z, Az_long;
+        q, rmax = 4, project_coulomb = false)
+    @test coadjoint_maxwell_invariants(st_sep_noproj).div_A_error > T(0.1)
+    @test coadjoint_maxwell_invariants(st_sep_noproj).div_E_perp_error > T(0.1)
+    st_sep_proj = CoadjointMaxwellState3D(
+        basis, fx0, fy0, fz0, Ax_long, Z, Z, Z, Z, Az_long;
+        q, rmax = 4, project_coulomb = true)
+    @test coadjoint_maxwell_invariants(st_sep_proj).div_A_error < tol_div
+    @test coadjoint_maxwell_invariants(st_sep_proj).div_E_perp_error < tol_div
+
+    # 3. Array vs callable agreement, view & mixed-precision acceptance, exact 3D curl B = ∇ × A
+    Ax_m = T[T(0.14) * sin(ky0 * (y - ay)) * cos(kz0 * (z - az))
+             for x in basis.x, y in basis.y, z in basis.z]
+    Ay_m = T[T(0.12) * cos(kx0 * (x - ax)) * sin(kz0 * (z - az))
+             for x in basis.x, y in basis.y, z in basis.z]
+    Az_m = T[T(0.11) * sin(kx0 * (x - ax) + ky0 * (y - ay))
+             for x in basis.x, y in basis.y, z in basis.z]
+    Ex_m = T[T(0.08) * cos(kz0 * (z - az)) for x in basis.x, y in basis.y, z in basis.z]
+    Ey_m = T[T(0.07) * sin(kx0 * (x - ax)) for x in basis.x, y in basis.y, z in basis.z]
+    Ez_m = T[T(0.06) * cos(ky0 * (y - ay)) for x in basis.x, y in basis.y, z in basis.z]
+
+    st_arr = CoadjointMaxwellState3D(basis, fx0, fy0, fz0,
+        view(Ax_m, :, :, :), Float64.(Ay_m), Az_m, Ex_m, Ey_m, Ez_m;
+        q, rmax = 6, project_coulomb = true)
+    st_cal = CoadjointMaxwellState3D(basis, fx0, fy0, fz0,
+        (x, y, z) -> T(0.14) * sin(ky0 * (T(y) - ay)) * cos(kz0 * (T(z) - az)),
+        (x, y, z) -> T(0.12) * cos(kx0 * (T(x) - ax)) * sin(kz0 * (T(z) - az)),
+        (x, y, z) -> T(0.11) * sin(kx0 * (T(x) - ax) + ky0 * (T(y) - ay)),
+        (x, y, z) -> T(0.08) * cos(kz0 * (T(z) - az)),
+        (x, y, z) -> T(0.07) * sin(kx0 * (T(x) - ax)),
+        (x, y, z) -> T(0.06) * cos(ky0 * (T(y) - ay));
+        q, rmax = 6, project_coulomb = true)
+    for fld in (:Ax, :Ay, :Az, :Ex_perp, :Ey_perp, :Ez_perp)
+        @test isapprox(getfield(st_arr, fld), getfield(st_cal, fld);
+            rtol = 8 * eps(T), atol = 8 * eps(T))
+    end
+    @test isapprox(st_arr.Λ, st_cal.Λ; rtol = 64 * eps(T))
+
+    # 4. Fields readout, exact 3D curl, Poisson/E_long/E, and copy isolation
+    fields = @inferred coadjoint_maxwell_fields(st_arr)
+    expected_fkeys = (
+        :n, :ϕ, :Ex_long, :Ey_long, :Ez_long, :Ex, :Ey, :Ez,
+        :Bx, :By, :Bz, :Ax, :Ay, :Az, :Ex_perp, :Ey_perp, :Ez_perp, :Jx, :Jy, :Jz)
+    @test keys(fields) == expected_fkeys
+    for k in expected_fkeys
+        arr = getfield(fields, k)
+        @test arr isa Array{T, 3}
+        @test size(arr) == (Nx, Ny, Nz)
+    end
+
+    # Exact analytic 3D curl B = ∇ × A:
+    # Bx = ∂_y Az - ∂_z Ay, By = ∂_z Ax - ∂_x Az, Bz = ∂_x Ay - ∂_y Ax
+    Bx_exact = T[T(0.11) * ky0 * cos(kx0 * (x - ax) + ky0 * (y - ay)) -
+                 T(0.12) * kz0 * cos(kx0 * (x - ax)) * cos(kz0 * (z - az))
+                 for x in basis.x, y in basis.y, z in basis.z]
+    By_exact = T[-T(0.14) * kz0 * sin(ky0 * (y - ay)) * sin(kz0 * (z - az)) -
+                 T(0.11) * kx0 * cos(kx0 * (x - ax) + ky0 * (y - ay))
+                 for x in basis.x, y in basis.y, z in basis.z]
+    Bz_exact = T[-T(0.12) * kx0 * sin(kx0 * (x - ax)) * sin(kz0 * (z - az)) -
+                 T(0.14) * ky0 * cos(ky0 * (y - ay)) * cos(kz0 * (z - az))
+                 for x in basis.x, y in basis.y, z in basis.z]
+    @test maximum(abs, Bx_exact) > T(1e-2)
+    @test maximum(abs, By_exact) > T(1e-2)
+    @test maximum(abs, Bz_exact) > T(1e-2)
+    @test isapprox(fields.Bx, Bx_exact; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.By, By_exact; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Bz, Bz_exact; rtol = tol_exact, atol = tol_exact)
+
+    # Independent 3D DFT check for n, ϕ, E_long = -∇ϕ, E = E_long + E_perp
+    inv_dV = inv(basis.dV)
+    n_ind = T[inv_dV *
+              sum(st_arr.Λ[a] * abs2(st_arr.U[i, j, l, a]) for a in 1:size(st_arr, 4))
+              for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    n_bar_ind = sum(n_ind) / T(Nx * Ny * Nz)
+    @test isapprox(fields.n, n_ind; rtol = tol_exact, atol = tol_exact)
+    ϕ_hat_ind = _dft3(fields.ϕ)
+    @test abs(sum(fields.ϕ)) < tol_exact * max(one(T), maximum(abs, fields.ϕ))
+    neg_lap_ϕ = real.(_idft3(basis.k2 .* ϕ_hat_ind))
+    @test isapprox(neg_lap_ϕ, q .* (fields.n .- n_bar_ind); rtol = tol_exact, atol = tol_exact)
+
+    Ex_l_ind = real.(_idft3(Complex{T}[(-im * basis.kx_d1[i]) * ϕ_hat_ind[i, j, l]
+                                       for i in 1:Nx, j in 1:Ny, l in 1:Nz]))
+    Ey_l_ind = real.(_idft3(Complex{T}[(-im * basis.ky_d1[j]) * ϕ_hat_ind[i, j, l]
+                                       for i in 1:Nx, j in 1:Ny, l in 1:Nz]))
+    Ez_l_ind = real.(_idft3(Complex{T}[(-im * basis.kz_d1[l]) * ϕ_hat_ind[i, j, l]
+                                       for i in 1:Nx, j in 1:Ny, l in 1:Nz]))
+    @test isapprox(fields.Ex_long, Ex_l_ind; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ey_long, Ey_l_ind; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ez_long, Ez_l_ind; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ex, fields.Ex_long .+ fields.Ex_perp; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ey, fields.Ey_long .+ fields.Ey_perp; rtol = tol_exact, atol = tol_exact)
+    @test isapprox(fields.Ez, fields.Ez_long .+ fields.Ez_perp; rtol = tol_exact, atol = tol_exact)
+
+    # Exact Weyl minimal-coupling currents J_d = q (v_d - q A_d) n on a 3D plane wave
+    inv_sqrtN = inv(sqrt(T(Nx * Ny * Nz)))
+    U_pw = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
+    for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        U_pw[i, j, l, 1] = inv_sqrtN *
+                           cis(basis.kx[2] * basis.x[i] + basis.ky[2] * basis.y[j] +
+                               basis.kz[2] * basis.z[l])
+    end
+    mass_pw = T(2.4)
+    Ax_c = fill(T(0.17), Nx, Ny, Nz)
+    Ay_c = fill(T(-0.23), Nx, Ny, Nz)
+    Az_c = fill(T(0.31), Nx, Ny, Nz)
+    st_pw = CoadjointMaxwellState3D(basis, U_pw, T[mass_pw], Ax_c, Ay_c, Az_c, Z, Z, Z; q)
+    f_pw = coadjoint_maxwell_fields(st_pw)
+    n_pw = mass_pw / (Lx * Ly * Lz)
+    @test isapprox(f_pw.Jx, fill(q * (basis.vx[2] - q * T(0.17)) * n_pw, Nx, Ny, Nz);
+        rtol = tol_exact, atol = tol_exact)
+    @test isapprox(f_pw.Jy, fill(q * (basis.vy[2] - q * T(-0.23)) * n_pw, Nx, Ny, Nz);
+        rtol = tol_exact, atol = tol_exact)
+    @test isapprox(f_pw.Jz, fill(q * (basis.vz[2] - q * T(0.31)) * n_pw, Nx, Ny, Nz);
+        rtol = tol_exact, atol = tol_exact)
+
+    # Copy isolation on fields return and direct constructor inputs
+    orig = _snapshot_maxwell_3d(st_arr)
+    for fld in (:Ax, :Ay, :Az, :Ex_perp, :Ey_perp, :Ez_perp)
+        getfield(fields, fld) .= T(99)
+    end
+    @test _matches_snapshot_3d_exact(st_arr, orig)
+
+    U_in = copy(st_arr.U)
+    Λ_in = copy(st_arr.Λ)
+    Ax_in = copy(st_arr.Ax)
+    Ay_in = copy(st_arr.Ay)
+    Az_in = copy(st_arr.Az)
+    Ex_in = copy(st_arr.Ex_perp)
+    Ey_in = copy(st_arr.Ey_perp)
+    Ez_in = copy(st_arr.Ez_perp)
+    st_dir = CoadjointMaxwellState3D(
+        basis, U_in, Λ_in, Ax_in, Ay_in, Az_in, Ex_in, Ey_in, Ez_in; q)
+    U_in .= zero(Complex{T})
+    Λ_in .= zero(T)
+    Ax_in .= T(7)
+    Ay_in .= T(8)
+    Az_in .= T(9)
+    Ex_in .= T(10)
+    Ey_in .= T(11)
+    Ez_in .= T(12)
+    @test _matches_snapshot_3d_exact(st_dir, orig)
+
+    # 5. Translated-grid invariance
+    sx, sy, sz = T(50.0), T(-40.0), T(30.0)
+    b_u = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
+    b_s = CoadjointFourierBasis3D(
+        (sx, sx + Lx), (sy, sy + Ly), (sz, sz + Lz), Nx, Ny, Nz; hbar)
+    inv_u = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_u; q, rmax = 6))
+    inv_s = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_s; q, rmax = 6))
+    for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z,
+        :energy_E_long, :energy_E_perp, :energy_B, :purity_casimir, :cubic_casimir)
+        @test isapprox(getfield(inv_u, k), getfield(inv_s, k); rtol = tol_exact)
+    end
+
+    # 6. Zero/negative clipping, truncation, and rescale_mass
+    st_zero = CoadjointMaxwellState3D(
+        basis, (x, v) -> -one(T), fy0, fz0, Z, Z, Z, Z, Z, Z; q)
+    @test size(st_zero) == (Nx, Ny, Nz, 1)
+    @test st_zero.Λ == T[zero(T)]
+    @test coadjoint_maxwell_invariants(st_zero).max_orthonormality_error == zero(T)
+
+    st_full = CoadjointMaxwellState3D(
+        basis, fx0, fy0, fz0, Z, Z, Z, Z, Z, Z; q, rmax = Nx * Ny * Nz, rtol = zero(T))
+    st_res = CoadjointMaxwellState3D(
+        basis, fx0, fy0, fz0, Z, Z, Z, Z, Z, Z;
+        q, rmax = 2, rtol = zero(T), rescale_mass = true)
+    st_unres = CoadjointMaxwellState3D(
+        basis, fx0, fy0, fz0, Z, Z, Z, Z, Z, Z;
+        q, rmax = 2, rtol = zero(T), rescale_mass = false)
+    @test size(st_res, 4) == 2
+    @test isapprox(coadjoint_maxwell_invariants(st_res).mass,
+        coadjoint_maxwell_invariants(st_full).mass; rtol = tol_exact)
+    @test coadjoint_maxwell_invariants(st_unres).mass <
+          coadjoint_maxwell_invariants(st_full).mass
+end
+
+@testset "CoadjointMaxwellState3D invariants, Nyquist energy_B (MU1), 3D kinetic energy (MU2), and Casimirs, $T" for T in (
+    Float64, Float32)
+    Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
+    Nx, Ny, Nz = 6, 4, 4
+    hbar = T(0.9)
+    q = T(-1.4)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
+    tol_exact = T === Float64 ? 1e-12 : 5.0f-5
+    tol_div = T === Float64 ? 1e-13 : 5.0f-5
+
+    st = _make_maxwell_3d_state(basis; q, rmax = 6)
+    invs = @inferred coadjoint_maxwell_invariants(st)
+    expected_ikeys = (
+        :mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z, :energy_kinetic,
+        :energy_E_long, :energy_E_perp, :energy_B, :energy,
+        :purity_casimir, :cubic_casimir, :gauss_error,
+        :div_B_error, :div_A_error, :div_E_perp_error, :max_orthonormality_error)
+    @test keys(invs) == expected_ikeys
+    for k in expected_ikeys
+        @test typeof(getfield(invs, k)) === T
+        @test isfinite(getfield(invs, k))
+    end
+    @test invs.energy_kinetic ===
+          (invs.energy_kinetic_x + invs.energy_kinetic_y) + invs.energy_kinetic_z
+    @test invs.energy ===
+          ((invs.energy_kinetic + invs.energy_E_long) + invs.energy_E_perp) + invs.energy_B
+
+    # Analytic 3D magnetic energy matches 0.5 * ∫ |B|^2 dV for divergence-free non-Nyquist A
+    flds = coadjoint_maxwell_fields(st)
+    eb_from_B = T(0.5) * basis.dV *
+                (sum(abs2, flds.Bx) + sum(abs2, flds.By) + sum(abs2, flds.Bz))
+    @test isapprox(invs.energy_B, eb_from_B; rtol = tol_exact)
+    @test invs.div_B_error < tol_div
+
+    # Analytic 3D Peierls kinetic energy (kills MU2: dropping energy_kinetic_z)
+    inv_sqrtN = inv(sqrt(T(Nx * Ny * Nz)))
+    kx1, ky1, kz1 = basis.kx[2], basis.ky[2], basis.kz[2]
+    ax_bar0, ay_bar0, az_bar0 = T(0.21), T(-0.17), T(0.29)
+    # Add pure-gradient gauge terms ∂_d Λ_d(x_d) to test Peierls gauge covariance along all 3 axes
+    lam_x(x) = T(0.15) * sin(kx1 * x)
+    lam_y(y) = T(-0.12) * cos(ky1 * y)
+    lam_z(z) = T(0.18) * sin(kz1 * z)
+    Ax_g = T[ax_bar0 + T(0.15) * kx1 * cos(kx1 * x)
+             for x in basis.x, y in basis.y, z in basis.z]
+    Ay_g = T[ay_bar0 + T(0.12) * ky1 * sin(ky1 * y)
+             for x in basis.x, y in basis.y, z in basis.z]
+    Az_g = T[az_bar0 + T(0.18) * kz1 * cos(kz1 * z)
+             for x in basis.x, y in basis.y, z in basis.z]
+    U_g = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
+    for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        phase_g = q * (lam_x(basis.x[i]) + lam_y(basis.y[j]) + lam_z(basis.z[l])) / hbar
+        U_g[i, j, l, 1] = inv_sqrtN *
+                          cis(kx1 * basis.x[i] + ky1 * basis.y[j] + kz1 * basis.z[l] +
+                              phase_g)
+    end
+    mass_g = T(2.5)
+    Z = zeros(T, Nx, Ny, Nz)
+    st_g = CoadjointMaxwellState3D(basis, U_g, T[mass_g], Ax_g, Ay_g, Az_g, Z, Z, Z; q)
+    inv_g = coadjoint_maxwell_invariants(st_g)
+    ekx_ref = T(0.5) * mass_g * (basis.vx[2] - q * ax_bar0)^2
+    eky_ref = T(0.5) * mass_g * (basis.vy[2] - q * ay_bar0)^2
+    ekz_ref = T(0.5) * mass_g * (basis.vz[2] - q * az_bar0)^2
+    @test ekx_ref > T(0.1) && eky_ref > T(0.1) && ekz_ref > T(0.1)
+    @test isapprox(inv_g.energy_kinetic_x, ekx_ref; rtol = tol_exact)
+    @test isapprox(inv_g.energy_kinetic_y, eky_ref; rtol = tol_exact)
+    @test isapprox(inv_g.energy_kinetic_z, ekz_ref; rtol = tol_exact)
+    @test isapprox(inv_g.energy_kinetic, ekx_ref + eky_ref + ekz_ref; rtol = tol_exact)
+
+    # Nyquist-mode energy_B uses full basis.k2 even when B == 0 (kills MU1)
+    nx_nyq = Nx ÷ 2 + 1
+    ny_nyq = Ny ÷ 2 + 1
+    nz_nyq = Nz ÷ 2 + 1
+    Ax_nyq = T[T(0.5) * (isodd(i) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    Ay_nyq = T[T(0.35) * (isodd(j) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    Az_nyq = T[T(0.25) * (isodd(l) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    U_unit = zeros(Complex{T}, Nx, Ny, Nz, 1)
+    U_unit[1, 1, 1, 1] = one(Complex{T})
+    st_nyq = CoadjointMaxwellState3D(
+        basis, U_unit, T[zero(T)], Ax_nyq, Ay_nyq, Az_nyq, Z, Z, Z; q)
+    f_nyq = coadjoint_maxwell_fields(st_nyq)
+    @test maximum(abs, f_nyq.Bx) < tol_exact
+    @test maximum(abs, f_nyq.By) < tol_exact
+    @test maximum(abs, f_nyq.Bz) < tol_exact
+    inv_nyq = coadjoint_maxwell_invariants(st_nyq)
+    expected_EB = T(0.5) * (Lx * Ly * Lz) *
+                  (basis.k2[nx_nyq, 1, 1] * T(0.5)^2 +
+                   basis.k2[1, ny_nyq, 1] * T(0.35)^2 +
+                   basis.k2[1, 1, nz_nyq] * T(0.25)^2)
+    @test expected_EB > one(T)
+    @test isapprox(inv_nyq.energy_B, expected_EB; rtol = tol_exact)
+
+    # Exact 3D Casimirs (16π^3 ħ^3 and 192π^6 ħ^6) vs BigFloat
+    U_mat = reshape(st.U, Nx * Ny * Nz, size(st.U, 4))
+    G_big = Matrix{Complex{BigFloat}}(U_mat)' * Matrix{Complex{BigFloat}}(U_mat)
+    M_big = G_big * Diagonal(BigFloat.(st.Λ))
+    hb_big = BigFloat(hbar)
+    c2_ref = T(real(tr(M_big * M_big)) / (16 * big(π)^3 * hb_big^3))
+    c3_ref = T(real(tr(M_big * M_big * M_big)) / (192 * big(π)^6 * hb_big^6))
+    @test isapprox(invs.purity_casimir, c2_ref; rtol = tol_exact)
+    @test isapprox(invs.cubic_casimir, c3_ref; rtol = tol_exact)
+end
+
+@testset "CoadjointMaxwellState3D input validation and workspace guards, $T" for T in (
+    Float64, Float32)
+    Nx, Ny, Nz = 4, 4, 4
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), Nx, Ny, Nz; hbar = one(T))
+    U = zeros(Complex{T}, Nx, Ny, Nz, 2)
+    U[1, 1, 1, 1] = one(Complex{T})
+    U[2, 1, 1, 2] = one(Complex{T})
+    Λ = T[T(1.0), T(0.5)]
+    Z = zeros(T, Nx, Ny, Nz)
+    fx = _separable_axis_vm3d(T, basis.Lx; alpha = T(0.1))
+    fy = _separable_axis_vm3d(T, basis.Ly; alpha = T(0.1))
+    fz = _separable_axis_vm3d(T, basis.Lz; alpha = T(0.1))
+
+    # 1-based indexing checks on all 8 direct arguments + separable field arguments
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, OffsetArray(U, 0:(Nx - 1), 1:Ny, 1:Nz, 1:2), Λ, Z, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, OffsetArray(Λ, 0:1), Z, Z, Z, Z, Z, Z)
+    Z_off = OffsetArray(Z, 0:(Nx - 1), 1:Ny, 1:Nz)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z_off, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z_off, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z_off, Z, Z, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z_off, Z, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z_off, Z)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z, Z_off)
+    @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Z_off, Z, Z, Z, Z, Z)
+
+    # Shape checks -> DimensionMismatch
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: U has spatial size" CoadjointMaxwellState3D(
+        basis, zeros(Complex{T}, Nx + 1, Ny, Nz, 2), Λ, Z, Z, Z, Z, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Λ has length" CoadjointMaxwellState3D(
+        basis, U, T[one(T)], Z, Z, Z, Z, Z, Z)
+    Z_bad = zeros(T, Nx + 1, Ny, Nz)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ax has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z_bad, Z, Z, Z, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ay has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z_bad, Z, Z, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Az has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z_bad, Z, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ex_perp has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z_bad, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ey_perp has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z_bad, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ez_perp has size" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z, Z_bad)
+
+    # Out-of-range rank -> ArgumentError
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rank R = 0 must lie in 1:" CoadjointMaxwellState3D(
+        basis, zeros(Complex{T}, Nx, Ny, Nz, 0), T[], Z, Z, Z, Z, Z, Z)
+    N_tot = length(basis)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rank R =" CoadjointMaxwellState3D(
+        basis, zeros(Complex{T}, Nx, Ny, Nz, N_tot + 1), zeros(T, N_tot + 1),
+        Z, Z, Z, Z, Z, Z)
+
+    # Charge q validation
+    for bad_q in (zero(T), -zero(T), T(NaN), T(Inf), -T(Inf), true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: q" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, Z, Z, Z, Z, Z; q = bad_q)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: q" CoadjointMaxwellState3D(
+            basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; q = bad_q)
+    end
+
+    # Bool rejection across concrete AND abstract/boxed containers on U, Λ, and all 6 fields
+    U_bool = fill(true, Nx, Ny, Nz, 2)
+    U_cbool = fill(Complex(true, false), Nx, Ny, Nz, 2)
+    U_creal = Array{Complex{Real}, 4}(U)
+    U_creal[1, 1, 1, 1] = Complex{Real}(true, 0.0)
+    U_num = Array{Number, 4}(U)
+    U_num[1, 1, 1, 1] = true
+    for bad_U in (U_bool, U_cbool, U_creal, U_num)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: U entries must be numeric, not Bool" CoadjointMaxwellState3D(
+            basis, bad_U, Λ, Z, Z, Z, Z, Z, Z)
+    end
+
+    Λ_real_box = Real[1.0, true]
+    Λ_union = Union{Bool, Float64}[1.0, false]
+    for bad_Λ in (Bool[true, false], Λ_real_box, Λ_union)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, bad_Λ, Z, Z, Z, Z, Z, Z)
+    end
+
+    Z_bool = fill(false, Nx, Ny, Nz)
+    Z_real_box = Array{Real, 3}(Z)
+    Z_real_box[1, 1, 1] = true
+    Z_union = Array{Union{Bool, T}, 3}(Z)
+    Z_union[1, 1, 1] = true
+    for bad_F in (Z_bool, Z_real_box, Z_union)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, bad_F, Z, Z, Z, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, bad_F, Z, Z, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, Z, bad_F, Z, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, Z, Z, bad_F, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, Z, Z, Z, bad_F, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, U, Λ, Z, Z, Z, Z, Z, bad_F)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+            basis, fx, fy, fz, bad_F, Z, Z, Z, Z, Z)
+    end
+
+    # Non-finite entries and negative Λ
+    U_nan = copy(U)
+    U_nan[1, 1, 1, 1] = Complex{T}(T(NaN), zero(T))
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: U contains non-finite" CoadjointMaxwellState3D(
+        basis, U_nan, Λ, Z, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ contains non-finite" CoadjointMaxwellState3D(
+        basis, U, T[T(Inf), T(0.5)], Z, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be non-negative" CoadjointMaxwellState3D(
+        basis, U, T[T(1.0), -T(0.1)], Z, Z, Z, Z, Z, Z)
+    Z_inf = copy(Z)
+    Z_inf[1, 1, 1] = T(Inf)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z_inf, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z_inf, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z_inf, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z_inf, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z_inf, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp contains non-finite" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z, Z_inf)
+
+    # Separable constructor guards (rmax, rtol, non-real/Bool/non-finite f & field callables)
+    for bad_rmax in (0, -1, N_tot + 1, true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rmax" CoadjointMaxwellState3D(
+            basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rmax = bad_rmax)
+    end
+    for bad_rtol in (-T(1e-3), T(NaN), T(Inf), true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rtol" CoadjointMaxwellState3D(
+            basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rtol = bad_rtol)
+    end
+    for bad_f in ((x, v) -> true, (x, v) -> 1.0 + 2.0im, (x, v) -> "bad")
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fx must return a real number" CoadjointMaxwellState3D(
+            basis, bad_f, fy, fz, Z, Z, Z, Z, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fy must return a real number" CoadjointMaxwellState3D(
+            basis, fx, bad_f, fz, Z, Z, Z, Z, Z, Z)
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fz must return a real number" CoadjointMaxwellState3D(
+            basis, fx, fy, bad_f, Z, Z, Z, Z, Z, Z)
+    end
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fx returned non-finite" CoadjointMaxwellState3D(
+        basis, (x, v) -> T(NaN), fy, fz, Z, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init must be" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, 123, Z, Z, Z, Z, Z)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellState3D: Ax_init must be a 3D array" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, zeros(T, Nx, Ny), Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init must have real entries" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, zeros(Complex{T}, Nx, Ny, Nz), Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, (x, y, z) -> true, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, (x, y, z) -> 1.0 + 1.0im, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-finite" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, (x, y, z) -> T(Inf), Z, Z, Z, Z, Z)
+
+    # Workspace constructor and compatibility guards
+    st = _make_maxwell_3d_state(basis; q = T(-1.2), rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+    ws_b = CoadjointMaxwellWorkspace(basis, size(st, 4); q = st.q)
+    @test typeof(ws) === typeof(ws_b)
+    @test isconcretetype(typeof(ws))
+    @test all(f -> isconcretetype(fieldtype(typeof(ws), f)), fieldnames(typeof(ws)))
+
+    for bad_r in (0, -1, N_tot + 1, true, false)
+        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace:" CoadjointMaxwellWorkspace(
+            basis, bad_r)
+    end
+    for bad_q in (zero(T), T(NaN), true)
+        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace: q" CoadjointMaxwellWorkspace(
+            basis, 2; q = bad_q)
+    end
+
+    snap = _snapshot_maxwell_3d(st)
+    method = CoadjointMaxwellSplitting(2)
+
+    # Wrong basis kind (1D and 2D workspaces)
+    b1 = CoadjointFourierBasis((zero(T), T(4π)), 4; hbar = one(T))
+    U1 = zeros(Complex{T}, 4, 2)
+    U1[1, 1] = one(Complex{T})
+    U1[2, 2] = one(Complex{T})
+    st1 = CoadjointMaxwellState(b1, U1, T[one(T), one(T)], T[-one(T), one(T)],
+        T[one(T), one(T)], [1:1, 2:2], zeros(T, 4), zeros(T, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace basis kind" coadjoint_maxwell_step!(
+        st, method, CoadjointMaxwellWorkspace(st1), T(0.1))
+    b2 = CoadjointFourierBasis2D((zero(T), T(4π)), (zero(T), T(3π)), 4, 4; hbar = one(T))
+    st2 = CoadjointMaxwellState2D(b2, zeros(Complex{T}, 4, 4, 1), T[one(T)],
+        zeros(T, 4, 4), zeros(T, 4, 4), zeros(T, 4, 4), zeros(T, 4, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace basis kind" coadjoint_maxwell_step!(
+        st, method, CoadjointMaxwellWorkspace(st2), T(0.1))
+
+    # Wrong workspace data type (forged or cross-precision ws.data)
+    ws_bad_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 4), nothing)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
+        st, method, ws_bad_data, T(0.1))
+    T_other = T === Float64 ? Float32 : Float64
+    b_other = CoadjointFourierBasis3D(
+        (zero(T_other), T_other(4π)), (zero(T_other), T_other(3π)),
+        (zero(T_other), T_other(2.5π)), Nx, Ny, Nz; hbar = one(T_other))
+    ws_other_prec = CoadjointMaxwellWorkspace(b_other, size(st, 4); q = T_other(st.q))
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace element type" coadjoint_maxwell_step!(
+        st, method, ws_other_prec, T(0.1))
+    ws_cross_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 4), ws_other_prec.data)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
+        st, method, ws_cross_data, T(0.1))
+
+    # Wrong grid size, domains, hbar, charge, rank
+    for (nx2, ny2, nz2) in ((Nx + 2, Ny, Nz), (Nx, Ny + 2, Nz), (Nx, Ny, Nz + 2))
+        ws_sz = CoadjointMaxwellWorkspace(
+            CoadjointFourierBasis3D(
+                basis.x_domain, basis.y_domain, basis.z_domain, nx2, ny2, nz2;
+                hbar = basis.hbar),
+            size(st, 4); q = st.q)
+        @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace grid size" coadjoint_maxwell_step!(
+            st, method, ws_sz, T(0.1))
+    end
+    ws_xd = CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis3D(
+            (-basis.Lx / T(2), basis.Lx / T(2)), basis.y_domain, basis.z_domain,
+            Nx, Ny, Nz; hbar = basis.hbar),
+        size(st, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace x_domain" coadjoint_maxwell_step!(
+        st, method, ws_xd, T(0.1))
+    ws_yd = CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis3D(
+            basis.x_domain, (zero(T), T(2) * basis.Ly), basis.z_domain,
+            Nx, Ny, Nz; hbar = basis.hbar),
+        size(st, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace y_domain" coadjoint_maxwell_step!(
+        st, method, ws_yd, T(0.1))
+    ws_zd = CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis3D(
+            basis.x_domain, basis.y_domain, (zero(T), T(2) * basis.Lz),
+            Nx, Ny, Nz; hbar = basis.hbar),
+        size(st, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace z_domain" coadjoint_maxwell_step!(
+        st, method, ws_zd, T(0.1))
+    ws_hb = CoadjointMaxwellWorkspace(
+        CoadjointFourierBasis3D(
+            basis.x_domain, basis.y_domain, basis.z_domain,
+            Nx, Ny, Nz; hbar = T(1.5) * basis.hbar),
+        size(st, 4); q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace hbar" coadjoint_maxwell_step!(
+        st, method, ws_hb, T(0.1))
+    ws_q = CoadjointMaxwellWorkspace(basis, size(st, 4); q = -st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace charge q" coadjoint_maxwell_step!(
+        st, method, ws_q, T(0.1))
+    ws_rk = CoadjointMaxwellWorkspace(basis, size(st, 4) == 1 ? 2 : size(st, 4) - 1; q = st.q)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace rank" coadjoint_maxwell_step!(
+        st, method, ws_rk, T(0.1))
+
+    # Non-finite / Bool τ and Float32 overflow of τ / tol
+    for bad_τ in (T(NaN), T(Inf), -T(Inf))
+        @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_maxwell_step!(
+            st, method, ws, bad_τ)
+    end
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: step τ must be a real number, got Bool" coadjoint_maxwell_step!(
+        st, method, ws, true)
+    if T === Float32
+        @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_maxwell_step!(
+            st, method, ws, 1.0e40)
+        @test_throws r"^ArgumentError: coadjoint_maxwell_step!: tol must convert to a finite non-negative" coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(2; tol = 1.0e40), ws, T(0.1))
+    end
+    @test _matches_snapshot_3d_exact(st, snap)
+
+    # Zero step is a no-op returning st
+    for zτ in (zero(T), -zero(T))
+        ret = coadjoint_maxwell_step!(st, method, ws, zτ)
+        @test ret === st
+        @test _matches_snapshot_3d_exact(st, snap)
+    end
+
+    # Non-finite fields or negative Λ at step time leave state unchanged
+    for (fld, pat) in (
+        (:U, r"^ArgumentError: coadjoint_maxwell_step!: st\.U contains non-finite"),
+        (:Λ, r"^ArgumentError: coadjoint_maxwell_step!: st\.Λ contains non-finite"),
+        (:Ax, r"^ArgumentError: coadjoint_maxwell_step!: st\.Ax contains non-finite"),
+        (:Ay, r"^ArgumentError: coadjoint_maxwell_step!: st\.Ay contains non-finite"),
+        (:Az, r"^ArgumentError: coadjoint_maxwell_step!: st\.Az contains non-finite"),
+        (:Ex_perp,
+        r"^ArgumentError: coadjoint_maxwell_step!: st\.Ex_perp contains non-finite"),
+        (:Ey_perp,
+        r"^ArgumentError: coadjoint_maxwell_step!: st\.Ey_perp contains non-finite"),
+        (:Ez_perp,
+        r"^ArgumentError: coadjoint_maxwell_step!: st\.Ez_perp contains non-finite")
+    )
+        st_b = _copy_maxwell_3d(st)
+        arr = getfield(st_b, fld)
+        arr[1] = fld === :U ? Complex{T}(T(NaN), zero(T)) : T(Inf)
+        @test_throws pat coadjoint_maxwell_step!(st_b, method, ws, T(0.1))
+    end
+    st_neg = _copy_maxwell_3d(st)
+    st_neg.Λ[1] = -T(0.01)
+    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.Λ entries must be non-negative" coadjoint_maxwell_step!(
+        st_neg, method, ws, T(0.1))
+
+    # Rebound bad shape on fields / invariants / workspace / step
+    st_reb = _copy_maxwell_3d(st)
+    st_reb.Az = zeros(T, Nx + 1, Ny, Nz)
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_fields: st\.Az" coadjoint_maxwell_fields(st_reb)
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_invariants: st\.Az" coadjoint_maxwell_invariants(st_reb)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellWorkspace: st\.Az" CoadjointMaxwellWorkspace(st_reb)
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.Az" coadjoint_maxwell_step!(
+        st_reb, method, ws, T(0.1))
+end
+
+@testset "5-piece Peierls-Coulomb step: Strang-2 & Yoshida-4 orders, diamagnetic parity (MU3), conservation (MU4), and reversibility, $T" for T in (
+    Float64, Float32)
+    Lx, Ly, Lz = T(4π), T(3.5π), T(3π)
+    Nx, Ny, Nz = 6, 4, 4
+    hbar = T(1.1)
+    q = T(-1.3)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
+    st0 = _make_maxwell_3d_state(basis; q, rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st0)
+    inv0 = coadjoint_maxwell_invariants(st0)
+    @test typeof(inv0.energy) === T
+
+    tol_cons = T === Float64 ? 1e-12 : 5.0f-4
+    tol_rev = T === Float64 ? 1e-12 : 5.0f-4
+
+    # 1. Strang-2 (p ∈ [1.9, 2.1]) and Yoshida-4 (p ∈ [3.8, 4.2]) in BOTH Float64 and Float32
+    #    across BOTH diamagnetic ∈ (true, false)
+    T_final = T(0.24)
+    n_ref = T === Float64 ? 32 : 16
+    st_ref = _copy_maxwell_3d(st0)
+    m4_ref = CoadjointMaxwellSplitting(4; diamagnetic = true)
+    dt_ref = T_final / T(n_ref)
+    for _ in 1:n_ref
+        coadjoint_maxwell_step!(st_ref, m4_ref, ws, dt_ref)
+    end
+    f_ref = coadjoint_maxwell_fields(st_ref)
+    B_ref_norm = sqrt(sum(abs2, f_ref.Bx) + sum(abs2, f_ref.By) + sum(abs2, f_ref.Bz))
+    U_ref_norm = norm(st_ref.U)
+    @test typeof(B_ref_norm) === T && B_ref_norm > T(1e-2)
+
+    function _state_err(
+            ord::Int, dia::Bool, nsteps::Int, T_end, st_target, f_target, Bn, Un)
+        st = _copy_maxwell_3d(st0)
+        m = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
+        dt = T_end / T(nsteps)
+        for _ in 1:nsteps
+            coadjoint_maxwell_step!(st, m, ws, dt)
+        end
+        f = coadjoint_maxwell_fields(st)
+        err_B = sqrt(sum(abs2, f.Bx .- f_target.Bx) + sum(abs2, f.By .- f_target.By) +
+                     sum(abs2, f.Bz .- f_target.Bz)) / Bn
+        err_U = norm(st.U .- st_target.U) / Un
+        return err_B, err_U
+    end
+
+    # Use T_final_4 = 0.8 in Float32 so 4th-order errors stay cleanly above Float32 roundoff
+    T_final_4 = T === Float64 ? T_final : T(0.8)
+    st_ref_4 = if T === Float64
+        st_ref
+    else
+        st_r4 = _copy_maxwell_3d(st0)
+        dt_r4 = T_final_4 / T(32)
+        for _ in 1:32
+            coadjoint_maxwell_step!(st_r4, m4_ref, ws, dt_r4)
+        end
+        st_r4
+    end
+    f_ref_4 = T === Float64 ? f_ref : coadjoint_maxwell_fields(st_ref_4)
+    B_ref_norm_4 = sqrt(
+        sum(abs2, f_ref_4.Bx) + sum(abs2, f_ref_4.By) + sum(abs2, f_ref_4.Bz))
+    U_ref_norm_4 = norm(st_ref_4.U)
+
+    for dia in (true, false)
+        e2a_B, e2a_U = _state_err(2, dia, 2, T_final, st_ref, f_ref, B_ref_norm, U_ref_norm)
+        e2b_B, e2b_U = _state_err(2, dia, 4, T_final, st_ref, f_ref, B_ref_norm, U_ref_norm)
+        e2c_B, e2c_U = _state_err(2, dia, 8, T_final, st_ref, f_ref, B_ref_norm, U_ref_norm)
+        @test typeof(e2a_B) === T && typeof(e2a_U) === T
+        @test 1.9 <= log2(e2a_B / e2b_B) <= 2.1
+        @test 1.9 <= log2(e2b_B / e2c_B) <= 2.1
+        @test 1.9 <= log2(e2a_U / e2b_U) <= 2.1
+        @test 1.9 <= log2(e2b_U / e2c_U) <= 2.1
+
+        e4a_B, e4a_U = _state_err(
+            4, dia, 2, T_final_4, st_ref_4, f_ref_4, B_ref_norm_4, U_ref_norm_4)
+        e4b_B, e4b_U = _state_err(
+            4, dia, 4, T_final_4, st_ref_4, f_ref_4, B_ref_norm_4, U_ref_norm_4)
+        e4c_B, e4c_U = _state_err(
+            4, dia, 8, T_final_4, st_ref_4, f_ref_4, B_ref_norm_4, U_ref_norm_4)
+        @test typeof(e4a_B) === T && typeof(e4a_U) === T
+        @test 3.8 <= log2(e4a_B / e4b_B) <= 4.2
+        @test 3.8 <= log2(e4b_B / e4c_B) <= 4.2
+        @test 3.8 <= log2(e4a_U / e4b_U) <= 4.2
+        @test 3.8 <= log2(e4b_U / e4c_U) <= 4.2
+    end
+
+    # 2. Diamagnetic vs non-diamagnetic O(τ^2) agreement (kills MU3: flipped diamagnetic sign)
+    diffs_dia = T[]
+    for nsteps in (2, 4)
+        dt = T_final / T(nsteps)
+        st_t = _copy_maxwell_3d(st0)
+        st_f = _copy_maxwell_3d(st0)
+        m_t = CoadjointMaxwellSplitting(2; diamagnetic = true)
+        m_f = CoadjointMaxwellSplitting(2; diamagnetic = false)
+        for _ in 1:nsteps
+            coadjoint_maxwell_step!(st_t, m_t, ws, dt)
+            coadjoint_maxwell_step!(st_f, m_f, ws, dt)
+        end
+        d_E = sqrt(sum(abs2, st_t.Ex_perp .- st_f.Ex_perp) +
+                   sum(abs2, st_t.Ey_perp .- st_f.Ey_perp) +
+                   sum(abs2, st_t.Ez_perp .- st_f.Ez_perp)) /
+              sqrt(sum(abs2, st_f.Ex_perp) + sum(abs2, st_f.Ey_perp) +
+                   sum(abs2, st_f.Ez_perp))
+        push!(diffs_dia, d_E)
+    end
+    @test eltype(diffs_dia) === T
+    @test diffs_dia[2] < T(5e-2)
+    @test 1.85 <= log2(diffs_dia[1] / diffs_dia[2]) <= 2.15
+
+    # 3. Multi-step conservation (kills MU4: omitting 3D Leray projection) and time-reversibility
+    for (ord, dia) in Iterators.product((2, 4), (true, false))
+        method = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
+        st = _copy_maxwell_3d(st0)
+        dt = T(0.12)
+        coadjoint_maxwell_step!(st, method, ws, dt)
+        @test norm(st.U - st0.U) > T(1e-3)
+        @test norm(st.Ax - st0.Ax) > T(1e-4)
+        @test norm(st.Ay - st0.Ay) > T(1e-4)
+        @test norm(st.Az - st0.Az) > T(1e-4)
+        @test norm(st.Ex_perp - st0.Ex_perp) > T(1e-4)
+        @test norm(st.Ey_perp - st0.Ey_perp) > T(1e-4)
+        @test norm(st.Ez_perp - st0.Ez_perp) > T(1e-4)
+
+        for _ in 1:4
+            coadjoint_maxwell_step!(st, method, ws, dt)
+        end
+        inv_m = coadjoint_maxwell_invariants(st)
+        a_scale = max(maximum(abs, st.Ax), maximum(abs, st.Ay), maximum(abs, st.Az), one(T))
+        e_scale = max(
+            maximum(abs, st.Ex_perp), maximum(abs, st.Ey_perp), maximum(abs, st.Ez_perp),
+            one(T))
+        @test abs(inv_m.mass - inv0.mass) / inv0.mass < tol_cons
+        @test abs(inv_m.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <
+              tol_cons
+        @test abs(inv_m.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
+        @test inv_m.gauss_error < tol_cons
+        @test inv_m.div_B_error / a_scale < tol_cons
+        @test inv_m.div_A_error / a_scale < tol_cons
+        @test inv_m.div_E_perp_error / e_scale < tol_cons
+        @test inv_m.max_orthonormality_error < tol_cons
+
+        # Time-reversibility: +dt then -dt
+        st_rev = _copy_maxwell_3d(st0)
+        coadjoint_maxwell_step!(st_rev, method, ws, dt)
+        coadjoint_maxwell_step!(st_rev, method, ws, -dt)
+        @test norm(st_rev.U - st0.U) / norm(st0.U) < tol_rev
+        for fld in (:Ax, :Ay, :Az, :Ex_perp, :Ey_perp, :Ez_perp)
+            a0 = getfield(st0, fld)
+            a1 = getfield(st_rev, fld)
+            @test norm(a1 - a0) / max(norm(a0), one(T)) < tol_rev
+        end
+    end
+
+    # 4. 3-argument convenience form matches 4-argument form
+    st_3a = _copy_maxwell_3d(st0)
+    st_4a = _copy_maxwell_3d(st0)
+    m2 = CoadjointMaxwellSplitting(2)
+    coadjoint_maxwell_step!(st_3a, m2, T(0.1))
+    coadjoint_maxwell_step!(st_4a, m2, ws, T(0.1))
+    @test isapprox(st_3a.U, st_4a.U; rtol = tol_cons)
+    @test isapprox(st_3a.Az, st_4a.Az; rtol = tol_cons)
+    @test isapprox(st_3a.Ez_perp, st_4a.Ez_perp; rtol = tol_cons)
+
+    # 5. Dynamic ωp² recomputation, ωp-free uniform plasma oscillation, vacuum DC drift,
+    #    and Nyquist H_EM trigonometric rotation
+    U_unif = fill(Complex{T}(inv(sqrt(T(Nx * Ny * Nz)))), Nx, Ny, Nz, 1)
+    Z = zeros(T, Nx, Ny, Nz)
+    vol = Lx * Ly * Lz
+    q_dyn = T(-1.5)
+    st_dyn = CoadjointMaxwellState3D(
+        basis, U_unif, T[vol], fill(T(0.4), Nx, Ny, Nz), Z, fill(T(-0.3), Nx, Ny, Nz),
+        Z, Z, Z; q = q_dyn)
+    ws_dyn = CoadjointMaxwellWorkspace(st_dyn)
+    # Quadruple Λ after workspace creation -> ωp doubles from 1.5 to 3.0
+    st_dyn.Λ .= T[T(4) * vol]
+    ωp_new = abs(q_dyn) * T(2)
+    dt_wp = T(1.7)  # ωp * dt = 5.1 > 2
+    for _ in 1:6
+        coadjoint_maxwell_step!(
+            st_dyn, CoadjointMaxwellSplitting(2; diamagnetic = true), ws_dyn, dt_wp)
+    end
+    @test isapprox(st_dyn.Ax[1, 1, 1], T(0.4) * cos(ωp_new * T(6) * dt_wp);
+        rtol = tol_cons, atol = tol_cons)
+    @test isapprox(st_dyn.Ex_perp[1, 1, 1], T(0.4) * ωp_new * sin(ωp_new * T(6) * dt_wp);
+        rtol = tol_cons, atol = tol_cons)
+    @test isapprox(st_dyn.Az[1, 1, 1], T(-0.3) * cos(ωp_new * T(6) * dt_wp);
+        rtol = tol_cons, atol = tol_cons)
+    @test isapprox(st_dyn.Ez_perp[1, 1, 1], T(-0.3) * ωp_new * sin(ωp_new * T(6) * dt_wp);
+        rtol = tol_cons, atol = tol_cons)
+
+    # Vacuum DC linear drift (iszero(ω2) branch)
+    st_dc = CoadjointMaxwellState3D(basis, U_unif, T[zero(T)],
+        fill(T(0.5), Nx, Ny, Nz), fill(T(-0.3), Nx, Ny, Nz), fill(T(0.2), Nx, Ny, Nz),
+        fill(T(0.1), Nx, Ny, Nz), fill(T(-0.2), Nx, Ny, Nz), fill(T(0.4), Nx, Ny, Nz);
+        q = -one(T))
+    coadjoint_maxwell_step!(
+        st_dc, CoadjointMaxwellSplitting(2; diamagnetic = false), T(0.25))
+    @test isapprox(st_dc.Ax, fill(T(0.5) - T(0.25) * T(0.1), Nx, Ny, Nz); rtol = tol_cons)
+    @test isapprox(st_dc.Ay, fill(T(-0.3) - T(0.25) * T(-0.2), Nx, Ny, Nz); rtol = tol_cons)
+    @test isapprox(st_dc.Az, fill(T(0.2) - T(0.25) * T(0.4), Nx, Ny, Nz); rtol = tol_cons)
+    @test isapprox(st_dc.Ez_perp, fill(T(0.4), Nx, Ny, Nz); rtol = tol_cons)
+
+    # Nyquist-mode H_EM rotation and energy conservation (including x and z Nyquist)
+    nx_nyq, nz_nyq = Nx ÷ 2 + 1, Nz ÷ 2 + 1
+    Ax_nyq = T[T(0.4) * (isodd(i) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    Az_nyq = T[T(0.3) * (isodd(l) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    Ex_nyq = T[T(0.2) * (isodd(i) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    Ez_nyq = T[-T(0.15) * (isodd(l) ? one(T) : -one(T)) for i in 1:Nx, j in 1:Ny, l in 1:Nz]
+    st_nyq = CoadjointMaxwellState3D(
+        basis, U_unif, T[zero(T)], Ax_nyq, Z, Az_nyq, Ex_nyq, Z, Ez_nyq; q = -one(T))
+    inv_nyq0 = coadjoint_maxwell_invariants(st_nyq)
+    dt_nyq = T(0.31)
+    coadjoint_maxwell_step!(
+        st_nyq, CoadjointMaxwellSplitting(2; diamagnetic = false), dt_nyq)
+    inv_nyq1 = coadjoint_maxwell_invariants(st_nyq)
+    @test abs(inv_nyq1.energy - inv_nyq0.energy) / inv_nyq0.energy < tol_cons
+    ωx = sqrt(basis.k2[nx_nyq, 1, 1])
+    sx, cx = sincos(ωx * dt_nyq)
+    @test isapprox(st_nyq.Ax, cx .* Ax_nyq .- (sx / ωx) .* Ex_nyq; rtol = tol_cons)
+    @test isapprox(st_nyq.Ex_perp, cx .* Ex_nyq .+ (ωx * sx) .* Ax_nyq; rtol = tol_cons)
+    ωz = sqrt(basis.k2[1, 1, nz_nyq])
+    sz, cz = sincos(ωz * dt_nyq)
+    @test isapprox(st_nyq.Az, cz .* Az_nyq .- (sz / ωz) .* Ez_nyq; rtol = tol_cons)
+    @test isapprox(st_nyq.Ez_perp, cz .* Ez_nyq .+ (ωz * sz) .* Az_nyq; rtol = tol_cons)
+
+    # CFL-free stability (c * dt / hx = 10)
+    st_cfl = _copy_maxwell_3d(st0)
+    dt_cfl = T(10) * basis.hx
+    for _ in 1:5
+        coadjoint_maxwell_step!(
+            st_cfl, CoadjointMaxwellSplitting(2; diamagnetic = true), ws, dt_cfl)
+    end
+    inv_cfl = coadjoint_maxwell_invariants(st_cfl)
+    a_cfl_scale = max(
+        maximum(abs, st_cfl.Ax), maximum(abs, st_cfl.Ay), maximum(abs, st_cfl.Az), one(T))
+    e_cfl_scale = max(maximum(abs, st_cfl.Ex_perp), maximum(abs, st_cfl.Ey_perp),
+        maximum(abs, st_cfl.Ez_perp), one(T))
+    @test isfinite(inv_cfl.energy)
+    @test abs(inv_cfl.mass - inv0.mass) / inv0.mass < tol_cons
+    @test inv_cfl.div_B_error / a_cfl_scale < tol_cons
+    @test inv_cfl.div_A_error / a_cfl_scale < tol_cons
+    @test inv_cfl.div_E_perp_error / e_cfl_scale < tol_cons
+    @test inv_cfl.max_orthonormality_error < tol_cons
+end
+
+@testset "Exact physical reductions: 3D3V-VM -> 3D3V-VP and 3D3V-VM -> 2D2V-VM, $T" for T in (
+    Float64, Float32)
+    tol_zero = T === Float64 ? 1e-13 : 5.0f-5
+    tol_match = T === Float64 ? 1e-11 : 5.0f-4
+
+    # 1. 3D3V-VM -> 3D3V-VP electrostatic reduction (planar x-modulation, zero Nyquist v,
+    #    velocity-resolved σx = 0.3 so Brillouin-zone wrap is negligible, A = E_perp = 0)
+    Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
+    Nx, Ny, Nz = 12, 4, 4
+    hbar = T(1.5)
+    σx = T(0.3)
+    q = T(-1.4)
+    b3 = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
+    vx_nyq = b3.vx[Nx ÷ 2 + 1]
+    vy_nyq = b3.vy[Ny ÷ 2 + 1]
+    vz_nyq = b3.vz[Nz ÷ 2 + 1]
+    kx0 = T(2) * T(π) / Lx
+    inv_s2p = inv(sqrt(T(2) * T(π)) * σx)
+    fx_es(x, vx) = abs(T(vx) - vx_nyq) < T(1e-5) ? zero(T) :
+                   (one(T) + T(0.2) * cos(kx0 * T(x))) * exp(-T(0.5) * (T(vx) / σx)^2) *
+                   inv_s2p
+    vy_norm = b3.hvy * sum(
+        vy -> abs(vy - vy_nyq) < T(1e-5) ? zero(T) : exp(-T(0.5) * vy^2), b3.vy)
+    vz_norm = b3.hvz * sum(
+        vz -> abs(vz - vz_nyq) < T(1e-5) ? zero(T) : exp(-T(0.5) * vz^2), b3.vz)
+    fy_unif(y, vy) = abs(T(vy) - vy_nyq) < T(1e-5) ? zero(T) :
+                     exp(-T(0.5) * T(vy)^2) / vy_norm
+    fz_unif(z, vz) = abs(T(vz) - vz_nyq) < T(1e-5) ? zero(T) :
+                     exp(-T(0.5) * T(vz)^2) / vz_norm
+
+    d_vp = CoadjointOrbitDistribution3D(
+        b3, fx_es, fy_unif, fz_unif; q, rmax = length(b3), rtol = T(1e-12))
+    Z = zeros(T, Nx, Ny, Nz)
+    st_vp = CoadjointMaxwellState3D(b3, d_vp.U, d_vp.Λ, Z, Z, Z, Z, Z, Z; q)
+    ws_vp = CoadjointWorkspace(d_vp)
+    ws_vm = CoadjointMaxwellWorkspace(st_vp)
+    m_vp = CoadjointSplitting(4)
+    m_vm = CoadjointMaxwellSplitting(4)
+    dt_vp = T(0.04)
+    max_B = zero(T)
+    max_Ep = zero(T)
+    for _ in 1:6
+        coadjoint_step!(d_vp, m_vp, ws_vp, dt_vp)
+        coadjoint_maxwell_step!(st_vp, m_vm, ws_vm, dt_vp)
+        flds = coadjoint_maxwell_fields(st_vp)
+        max_B = max(
+            max_B, maximum(abs, flds.Bx), maximum(abs, flds.By), maximum(abs, flds.Bz))
+        max_Ep = max(max_Ep, maximum(abs, st_vp.Ex_perp), maximum(abs, st_vp.Ey_perp),
+            maximum(abs, st_vp.Ez_perp))
+    end
+    @test typeof(max_B) === T
+    @test max_B < tol_zero
+    @test max_Ep < tol_zero
+    inv_vp = coadjoint_invariants(d_vp)
+    inv_vm = coadjoint_maxwell_invariants(st_vp)
+    # T-V-T (CoadjointSplitting(4)) vs V-T-V (CoadjointMaxwellSplitting(4)) agree to O(dt^4) ~ 1e-7
+    tol_vp_match = T === Float64 ? 1e-6 : 5.0f-4
+    @test typeof(inv_vm.energy_E_long) === T
+    @test isapprox(inv_vm.energy_E_long, inv_vp.energy_potential; rtol = tol_vp_match)
+    @test isapprox(inv_vm.energy_kinetic, inv_vp.energy_kinetic; rtol = tol_vp_match)
+    @test isapprox(inv_vm.mass, inv_vp.mass; rtol = tol_match)
+    @test norm(st_vp.U - d_vp.U) / norm(d_vp.U) < (T === Float64 ? 1e-5 : 5.0f-4)
+    dt = T(0.08)
+
+    # 2. 3D3V-VM -> 2D2V-VM uniform-z reduction matches CoadjointMaxwellState2D
+    Nx2, Ny2, Nz2 = 6, 6, 4
+    Lx2, Ly2, Lz2 = T(4π), T(3π), T(2π)
+    b2 = CoadjointFourierBasis2D((zero(T), Lx2), (zero(T), Ly2), Nx2, Ny2; hbar)
+    b3_2d = CoadjointFourierBasis3D(
+        (zero(T), Lx2), (zero(T), Ly2), (zero(T), Lz2), Nx2, Ny2, Nz2; hbar)
+    kx2 = T(2) * T(π) / Lx2
+    ky2 = T(2) * T(π) / Ly2
+    Ax2d = T[T(0.14) * sin(ky2 * y) for x in b2.x, y in b2.y]
+    Ay2d = T[T(0.12) * cos(kx2 * x) for x in b2.x, y in b2.y]
+    Ex2d = T[T(0.06) * cos(ky2 * y) for x in b2.x, y in b2.y]
+    Ey2d = T[-T(0.05) * sin(kx2 * x) for x in b2.x, y in b2.y]
+
+    # Build identical initial orbitals in 2D and uniform-in-z 3D so comparison is exact!
+    f2d(x, y, vx, vy) = (one(T) + T(0.15) * cos(kx2 * T(x) + ky2 * T(y))) *
+                        exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π))
+    st2 = CoadjointMaxwellState2D(b2, f2d, Ax2d, Ay2d, Ex2d, Ey2d; q, rmax = 6)
+    R2 = size(st2, 3)
+    inv_sqrtNz = inv(sqrt(T(Nz2)))
+    U3 = Array{Complex{T}, 4}(undef, Nx2, Ny2, Nz2, R2)
+    @inbounds for a in 1:R2, l in 1:Nz2, j in 1:Ny2, i in 1:Nx2
+        U3[i, j, l, a] = st2.U[i, j, a] * inv_sqrtNz
+    end
+    Λ3 = st2.Λ .* Lz2
+    Ax3 = [st2.Ax[i, j] for i in 1:Nx2, j in 1:Ny2, l in 1:Nz2]
+    Ay3 = [st2.Ay[i, j] for i in 1:Nx2, j in 1:Ny2, l in 1:Nz2]
+    Ex3 = [st2.Ex_perp[i, j] for i in 1:Nx2, j in 1:Ny2, l in 1:Nz2]
+    Ey3 = [st2.Ey_perp[i, j] for i in 1:Nx2, j in 1:Ny2, l in 1:Nz2]
+    Z3 = zeros(T, Nx2, Ny2, Nz2)
+    st3 = CoadjointMaxwellState3D(b3_2d, U3, Λ3, Ax3, Ay3, Z3, Ex3, Ey3, Z3; q)
+
+    ws2 = CoadjointMaxwellWorkspace(st2)
+    ws3 = CoadjointMaxwellWorkspace(st3)
+    m_red = CoadjointMaxwellSplitting(2; diamagnetic = true)
+    for _ in 1:6
+        coadjoint_maxwell_step!(st2, m_red, ws2, dt)
+        coadjoint_maxwell_step!(st3, m_red, ws3, dt)
+    end
+    f2 = coadjoint_maxwell_fields(st2)
+    f3 = coadjoint_maxwell_fields(st3)
+    @test typeof(f3.Bx) === Array{T, 3}
+    @test max(maximum(abs, f3.Bx), maximum(abs, f3.By)) < tol_zero
+    @test max(maximum(abs, st3.Az), maximum(abs, st3.Ez_perp)) < tol_zero
+    @test maximum(abs, f3.Bz .- f3.Bz[:, :, 1:1]) < tol_zero
+    @test isapprox(f3.Bz[:, :, 1], f2.Bz; rtol = tol_match, atol = tol_zero)
+    @test isapprox(f3.Ex[:, :, 1], f2.Ex; rtol = tol_match, atol = tol_zero)
+    @test isapprox(f3.Ey[:, :, 1], f2.Ey; rtol = tol_match, atol = tol_zero)
+    inv2 = coadjoint_maxwell_invariants(st2)
+    inv3 = coadjoint_maxwell_invariants(st3)
+    @test isapprox(inv3.energy_B / Lz2, inv2.energy_B; rtol = tol_match)
+    @test isapprox(inv3.energy_E_long / Lz2, inv2.energy_E_long; rtol = tol_match)
+    @test isapprox(inv3.energy_E_perp / Lz2, inv2.energy_E_perp; rtol = tol_match)
+    @test isapprox(inv3.energy_kinetic_x / Lz2, inv2.energy_kinetic_x; rtol = tol_match)
+    @test isapprox(inv3.energy_kinetic_y / Lz2, inv2.energy_kinetic_y; rtol = tol_match)
+    @test inv3.energy_kinetic_z < tol_zero
+end
+
+@testset "0 B warm allocation and 7-field bit-exact overflow rollback (MU5), $T" for T in (
+    Float64, Float32)
+    Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
+    Nx, Ny, Nz = 4, 4, 4
+    basis = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar = one(T))
+    st = _make_maxwell_3d_state(basis; q = T(-1.3), rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+
+    # Control verifies allocation helper sees allocations
+    @test _alloc_control_3d(st.Λ) > 0
+    # skipped where a run forces --check-bounds=yes
+    if Base.JLOptions().check_bounds != 1
+        for (ord, dia) in Iterators.product((2, 4), (true, false))
+            @test _alloc_maxwell_3d_step(
+                st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), ws, T(0.05)) == 0
+        end
+    end
+
+    # 7-field bit-exact rollback: choose τ_ovf so step_EM(τ/2) and step_phi(τ/2) mutate ALL
+    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before step_x/y/z overflows (kills MU5)
+    b_sq = CoadjointFourierBasis3D(
+        (zero(T), T(2π)), (zero(T), T(2π)), (zero(T), T(2π)), 4, 4, 4; hbar = T(2.0))
+    st_rb = _make_maxwell_3d_state(b_sq; q = T(-1.3), rmax = 4)
+    ws_rb = CoadjointMaxwellWorkspace(st_rb)
+    snap_rb = _snapshot_maxwell_3d(st_rb)
+    t_scale = maximum(b_sq.Tx) / b_sq.hbar
+    τ_ovf = (floatmax(T) / t_scale) * T(1.5)
+    @test isfinite(T(0.5) * τ_ovf * t_scale)
+    @test !isfinite(τ_ovf * t_scale)
+
+    # Confirm all 7 mutable fields are genuinely non-stationary
+    st_chk = _copy_maxwell_3d(st_rb)
+    coadjoint_maxwell_step!(
+        st_chk, CoadjointMaxwellSplitting(2; diamagnetic = false), ws_rb, T(0.1))
+    @test st_chk.U != snap_rb.U
+    @test st_chk.Ax != snap_rb.Ax
+    @test st_chk.Ay != snap_rb.Ay
+    @test st_chk.Az != snap_rb.Az
+    @test st_chk.Ex_perp != snap_rb.Ex_perp
+    @test st_chk.Ey_perp != snap_rb.Ey_perp
+    @test st_chk.Ez_perp != snap_rb.Ez_perp
+
+    for (ord, dia) in Iterators.product((2, 4), (true, false))
+        st_test = _copy_maxwell_3d(st_rb)
+        err = try
+            coadjoint_maxwell_step!(
+                st_test, CoadjointMaxwellSplitting(ord; diamagnetic = dia), ws_rb, τ_ovf)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test startswith(err.msg, "coadjoint_maxwell_step!:")
+        @test _matches_snapshot_3d_exact(st_test, snap_rb)
+    end
+
+    # Plasma frequency overflow and orbital FFT overflow rollback (Float32)
+    if T === Float32
+        st_wp_ovf = CoadjointMaxwellState3D(b_sq, st_rb.U, fill(1.0f10, size(st_rb, 4)),
+            st_rb.Ax, st_rb.Ay, st_rb.Az,
+            st_rb.Ex_perp, st_rb.Ey_perp, st_rb.Ez_perp; q = -1.0f20)
+        snap_wp = _snapshot_maxwell_3d(st_wp_ovf)
+        err_wp = try
+            coadjoint_maxwell_step!(
+                st_wp_ovf, CoadjointMaxwellSplitting(2; diamagnetic = true), 0.1f0)
+            nothing
+        catch e
+            e
+        end
+        @test err_wp isa ErrorException
+        @test startswith(err_wp.msg, "coadjoint_maxwell_step!:")
+        @test _matches_snapshot_3d_exact(st_wp_ovf, snap_wp)
+
+        U_big = fill(ComplexF32(2.0f19), 4, 4, 4, 1)
+        st_u_ovf = CoadjointMaxwellState3D(b_sq, U_big, Float32[1.0f-38],
+            st_rb.Ax, st_rb.Ay, st_rb.Az,
+            st_rb.Ex_perp, st_rb.Ey_perp, st_rb.Ez_perp; q = -1.0f0)
+        snap_u = _snapshot_maxwell_3d(st_u_ovf)
+        err_u = try
+            coadjoint_maxwell_step!(st_u_ovf, CoadjointMaxwellSplitting(2), 0.1f0)
+            nothing
+        catch e
+            e
+        end
+        @test err_u isa ErrorException
+        @test startswith(err_u.msg, "coadjoint_maxwell_step!:")
+        @test _matches_snapshot_3d_exact(st_u_ovf, snap_u)
+    end
+
+    # Φ_EM hypot fallback when k2 + ωp2 overflows while ω = hypot(√k2, ωp) is finite
+    L_em = T === Float32 ? 1.0f-18 : 1.5e-153
+    q_em = T(-10.0)
+    Λ_em = T === Float32 ? 2.0f18 : 2.0e153
+    dt_em = T === Float32 ? 5.0f-20 : 5.0e-155
+    b_em = CoadjointFourierBasis3D(
+        (zero(T), L_em), (zero(T), one(T)), (zero(T), one(T)), 4, 4, 4; hbar = L_em)
+    ωp2_em = ((q_em * q_em) * Λ_em) / ((b_em.Lx * b_em.Ly) * b_em.Lz)
+    @test isfinite(ωp2_em)
+    @test isinf(b_em.k2[3, 1, 1] + ωp2_em)
+    U_em = fill(Complex{T}(inv(T(8))), 4, 4, 4, 1)
+    Z4 = zeros(T, 4, 4, 4)
+    Ax_em = T[T(0.25) * (isodd(i) ? one(T) : -one(T))
+              for i in 1:4, j in 1:4, l in 1:4]
+    st_em = CoadjointMaxwellState3D(
+        b_em, U_em, T[Λ_em], Ax_em, Z4, Z4, Z4, Z4, Z4; q = q_em)
+    coadjoint_maxwell_step!(st_em, CoadjointMaxwellSplitting(2; diamagnetic = true), dt_em)
+    @test all(isfinite, st_em.U) && all(isfinite, st_em.Ax) && all(isfinite, st_em.Ex_perp)
+    @test norm(st_em.Ax - Ax_em) > T(1e-2)
+end

@@ -19,6 +19,30 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
+  Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
+  `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)
+  over `CoadjointFourierBasis3D` in `Float32` and `Float64`, with a copying direct constructor
+  (optional `project_coulomb = false`) and an `O(Nx^3 + Ny^3 + Nz^3)` separable positive
+  square-root factorisation constructor accepting array or callable initial fields (defaulting to
+  `project_coulomb = true`). Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex_long`, `Ey_long`,
+  `Ez_long`, `Ex`, `Ey`, `Ez`, exact 3D spectral curl `Bx`, `By`, `Bz`, independent copies of
+  `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, and exact Weyl currents `Jx`, `Jy`, `Jz`),
+  `coadjoint_maxwell_invariants` (exact 3D Peierls kinetic energies `energy_kinetic_x`,
+  `energy_kinetic_y`, `energy_kinetic_z`, `energy_kinetic`, Nyquist-consistent `energy_B` via full
+  `basis.k2`, `purity_casimir` and `cubic_casimir`, and discrete Gauss, `div_B_error`,
+  `div_A_error`, `div_E_perp_error`, and orthonormality residuals), `CoadjointMaxwellWorkspace`
+  (basis parameter bound extended to `AbstractCoadjointBasis3D` alongside the 1D and 2D abstract
+  bases, accepting either `CoadjointMaxwellState3D` or `(basis, rank; q)` with batched 1D/3D FFTW
+  plans and seven-field rollback buffers), and `coadjoint_maxwell_step!` (five-piece
+  Peierls–Coulomb exact Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia + H_z^dia` at
+  orders `2` and `4` with `diamagnetic ∈ (true, false)`, dynamic
+  `ωp² = q² sum(Λ) / (Lx * Ly * Lz)`, exact 3D Leray-projected continuity currents, 0 B warm
+  allocation, and bit-exact seven-field rollback of `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)`
+  with unchanged `rethrow()` on any exception). The state, fields, invariants, and step evaluate
+  in plain `T` arithmetic without rescaling intermediate quantities, so values near `floatmin(T)`
+  or `floatmax(T)` can underflow or overflow; an overflow in the step throws an `ErrorException`
+  and restores all seven fields bit-exact (K203).
 - **`CoadjointFourierBasis3D`** defines a uniform 3D periodic Fourier spectral basis on
   `x_domain × y_domain × z_domain` (or `(0, Lx) × (0, Ly) × (0, Lz)`) in `Float32` and `Float64`
   with even `Nx, Ny, Nz ≥ 2`, cell volume `dV`, FFTW-ordered wavenumbers `kx`/`ky`/`kz`,
@@ -54,22 +78,24 @@ their own, except for what they removed and narrowed, which is listed in full be
   Nyquist-consistent `energy_B` via full `basis.k2`, `purity_casimir` and `cubic_casimir`, and
   discrete Gauss, Coulomb-divergence, and orthonormality residuals; the Gauss residual is
   round-off for every state and detects no Gauss-law violation, K200),
-  `CoadjointMaxwellWorkspace` (now also accepts a `CoadjointMaxwellState2D`; concretely typed with
-  batched 1D/2D FFTW plans and five-field rollback buffers; its basis parameter is bounded by
-  `Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}`, and the data-carrying
-  constructor takes only an `AbstractCoadjointBasis2D{T}`, so a vector or a 1D basis there is a
-  `MethodError`), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact Hamiltonian
-  splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with `diamagnetic ∈
-  (true, false)`, dynamic `ωp² = q² sum(Λ) / (Lx * Ly)`, Leray-projected exact continuity
-  currents, zero warm allocations, exact five-field rollback on overflow, and an `ArgumentError`
-  before any write when two of `Ax`, `Ay`, `Ex_perp` and `Ey_perp` share storage). The state, fields,
-  invariants and step evaluate in plain `T` arithmetic without rescaling: each phase is
-  `θ = -(τ * value) / hbar` with the Yoshida weight multiplied into `τ`, and `ωp²`, the Poisson
-  product `q * G_hat`, the current products and the two Casimirs are plain `T` products, so a
-  step, state or basis near `floatmax(T)` or `floatmin(T)` can underflow or overflow. An overflow
-  in the step throws an `ErrorException` and restores all five fields `(U, Ax, Ay, Ex_perp,
-  Ey_perp)` exactly (K198). The plain-`T` FFTs, SVDs, density sums and field squares have the
-  same limit (K194).
+  `CoadjointMaxwellWorkspace` (now also accepts a `CoadjointMaxwellState2D` or
+  `CoadjointMaxwellState3D`; concretely typed with batched 1D/2D FFTW plans and five-field
+  rollback buffers in 2D; its basis parameter is bounded by
+  `Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`,
+  and the data-carrying constructor takes only an
+  `Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`, so a vector or a 1D basis
+  there is a `MethodError`), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact
+  Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with
+  `diamagnetic ∈ (true, false)`, dynamic `ωp² = q² sum(Λ) / (Lx * Ly)`, Leray-projected exact
+  continuity currents, zero warm allocations, exact five-field rollback on overflow, and an
+  `ArgumentError` before any write when two of `Ax`, `Ay`, `Ex_perp` and `Ey_perp` share
+  storage). The state, fields, invariants and step evaluate in plain `T` arithmetic without
+  rescaling: each phase is `θ = -(τ * value) / hbar` with the Yoshida weight multiplied into
+  `τ`, and `ωp²`, the Poisson product `q * G_hat`, the current products and the two Casimirs are
+  plain `T` products, so a step, state or basis near `floatmax(T)` or `floatmin(T)` can underflow
+  or overflow. An overflow in the step throws an `ErrorException` and restores all five fields
+  `(U, Ax, Ay, Ex_perp, Ey_perp)` exactly (K198). The plain-`T` FFTs, SVDs, density sums and
+  field squares have the same limit (K194).
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers

@@ -255,8 +255,9 @@ include("coadjoint/maxwell_integrator.jl")
 include("coadjoint/distribution_2d.jl")
 include("coadjoint/maxwell_2d.jl")
 
-# 3D3V periodic Fourier coadjoint-orbit Vlasov–Poisson state and integrator.
+# 3D3V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
 include("coadjoint/distribution_3d.jl")
+include("coadjoint/maxwell_3d.jl")
 
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
        coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
@@ -266,7 +267,7 @@ export CoadjointMaxwellSplitting, CoadjointMaxwellWorkspace, coadjoint_maxwell_s
        CoadjointMaxwellIntegrator
 export CoadjointFourierBasis2D, CoadjointOrbitDistribution2D
 export CoadjointMaxwellState2D
-export CoadjointFourierBasis3D, CoadjointOrbitDistribution3D
+export CoadjointFourierBasis3D, CoadjointOrbitDistribution3D, CoadjointMaxwellState3D
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so
