@@ -1331,3 +1331,115 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-02; a limit of the `tails8` knots, which fix the number of tail cells at 8
   for every `M`
+
+### K186 · The spline operator products `K * st.A2`, `M * st.E2` and `D * st.A2` in `coadjoint_maxwell_invariants` overflow for fields or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl:708`
+- **evidence:** the spline method of `coadjoint_maxwell_invariants` evaluates
+  `dot(st.E2, basis.M * st.E2)` (`:708`), `KA2 = basis.K * st.A2` (`:709`) and
+  `dot(st.E2, basis.D * st.A2)` (`:733`) in plain `T` arithmetic. In `Float32`, on
+  `CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)` with
+  `A2 = Float32[1.0f20, 0, 0, 0]`, it returns `energy_B3 = NaN32` and
+  `momentum_y_physical = -Inf32`; on `CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 1.0f20)`
+  with `E2 = Float32[1.0f20, 0, 0, 0]`, `energy_E2 = NaN32`; on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` with
+  `A2 = E2 = Float32[1.0f25, 1.0f25, 0, 0]`, `momentum_x = Inf32`.
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193, because values near `floatmax` or
+  `floatmin` are not expected from a physically relevant simulation in `Float32` or `Float64`
+  and are reached easily only in `Float16`
+
+### K187 · The orbital squares `abs2(U)`, `abs2(Uk)` and `abs2(Ψ_q)` overflow before the multiplication by a small `Λ` in `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`.
+
+- **location:** `src/coadjoint/invariants.jl:11`
+- **evidence:** the density helpers `_coadjoint_density_potential!` (`invariants.jl:11`, `:36`),
+  which `_coadjoint_maxwell_fourier_core` and `_coadjoint_maxwell_spline_core` call, and the loops
+  of `coadjoint_maxwell_fields` (`maxwell_distribution.jl:503`, `:528`) and
+  `coadjoint_maxwell_invariants` (`:632`, `:645`, `:723`) evaluate `abs2` of an orbital entry
+  before they multiply by `Λ[c]`. On `CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 1.0f0)`
+  with `U = fill(ComplexF32(2.0f19), 4, 1)`, `Λ = Float32[1.0f-38]` and `p2_nodes = Float32[1.0f0]`,
+  `Λ[1] * abs2(U[j, 1]) = 4.0f0` is finite, yet `fields.n[1] = Inf32`, `invs.mass = Inf32`,
+  `invs.energy_kinetic_x = NaN32` and `invs.energy_kinetic_y = Inf32`. The same orbital and
+  weight on `CoadjointSplineBasis((0.0f0, 4.0f0), 4, 1; hbar = 1.0f0)` give
+  `fields.n[1] = NaN32`, `invs.mass = Inf32` and `invs.energy_kinetic_y = Inf32`.
+- **kind:** defect
+- **found:** 2026-12-05; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 (see K186)
+
+### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:744`
+- **evidence:** `_maxwell_spline_density_potential!` (`:604`), `_maxwell_spline_step_V!` (`:744`)
+  and `_maxwell_spline_step_T1!` (`:866`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+  phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
+  division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
+  products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
+  all five mutable state fields. In `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with a single orbital
+  `U[1, 1] = 1`, `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0` and
+  `τ = 20.0f0`, `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
+  `coadjoint_maxwell_step!: Fourier potential kick phase overflowed in Float32`, although the phase
+  `τ * V / hbar` is finite. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
+  `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
+  `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
+  `coadjoint_maxwell_step!` throws `ErrorException: coadjoint_maxwell_step!: spline potential
+  overflowed in Float32` (and leaves all five state fields bit-exact unchanged); on
+  `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with `U = fill(ComplexF32(2.0f19), 8, 1)`
+  and `Λ = Float32[1.0f-38]`, it throws `ErrorException: coadjoint_maxwell_step!: spline initial
+  potential overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)`
+  with `A1_bar = 1.0f20` and `τ = 1.0f-25`, it throws `ErrorException: coadjoint_maxwell_step!:
+  spline kinetic phase overflowed in Float32`.
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and extended to `coadjoint_maxwell_step!`
+  (see K186)
+
+### K189 · `_validate_splitting` accepts `Bool` values for `tol` and `max_iterations` in `CoadjointSplitting`.
+
+- **location:** `src/coadjoint/integrator.jl:5`
+- **evidence:** Because `Bool <: Integer <: Real`, `_validate_splitting` (`src/coadjoint/integrator.jl:5-10`)
+  accepts `CoadjointSplitting(2; tol = true)` (constructing `CoadjointSplitting{Bool}(2, true, 20)`)
+  and `CoadjointSplitting(2; max_iterations = true)` (constructing `CoadjointSplitting{Nothing}(2, nothing, 1)`)
+  instead of throwing `ArgumentError`.
+- **kind:** defect
+- **found:** 2026-12-06
+
+### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl:573`
+- **evidence:** the Strang substeps (`:573` Fourier, `:891` spline) integrate only the uniform
+  `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
+  split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
+  `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
+  both bases and both orders, and grows at `ωp·dt = 0.9` (Fourier, order 2: content `2e-10` to
+  `2.6e-4`; spline, order 2: to `1.7`). The growth comes in bands: on the Fourier basis, order 2
+  is bounded again at `1.0`–`1.1` and grows from `1.15` on. On `CoadjointSplineBasis` a uniform
+  state grows from its rounding-level content `1.1e-14` (to `1.5` at `0.9`). The limit depends on
+  the grid: on the Fourier basis it also grows at `0.9` with `N = 32`, and stays bounded up to
+  `1.5` with `N = 8`. The full tables are in issue #196.
+- **kind:** defect
+- **found:** PR #195; a limit of the form that the user decided on PR #195: the claim of
+  `diamagnetic = true` is narrowed to the uniform (`k = 0`) plasma oscillation on
+  `CoadjointFourierBasis`, and an exact or implicit non-uniform coupling is follow-up work
+
+### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/integrator.jl:363`
+- **evidence:** the Fourier potential kick (`integrator.jl:363`) and the Fourier kinetic substep
+  (`:388`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`:505`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+  (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
+  overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
+  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
+  `CoadjointSplitting(2)` throws `coadjoint_step!: Fourier kinetic phase overflowed in Float32`,
+  although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite. On
+  `CoadjointSplineBasis((0.0f0, 1.0f6), 8, 3; hbar = 1.0f34)` with a constant normalised orbital,
+  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, it throws `coadjoint_step!: spline Picard floor
+  overflowed in Float32`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws `coadjoint_hbar:
+  resulting hbar = Inf is not finite and positive in Float32`, although `hbar = 3.2e35` is finite.
+- **kind:** defect
+- **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
+  `coadjoint_hbar` (see K186 and K188)

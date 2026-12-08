@@ -19,6 +19,59 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellSplitting`** configures CFL-free exact Lie–Poisson three-piece split-step
+  time integration (`order ∈ (2, 4)`, `diamagnetic = true`, `tol = nothing`,
+  `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
+  `CoadjointSplineBasis`, moving the Casimir diamagnetic terms `(L / 2) ω_p² A1_bar²` and
+  `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
+  `diamagnetic = true`. This lifts the plasma-frequency step limit of the spatially uniform
+  (k = 0) oscillation on `CoadjointFourierBasis` only; non-uniform modes keep a grid-dependent
+  step limit, and a uniform state on `CoadjointSplineBasis` keeps it too (K190, #196).
+- **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
+  plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
+  `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
+  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and reusable
+  UMFPACK factorisations with `ComplexF64` solve buffers for `Float32` compatibility.
+- **`coadjoint_maxwell_step!`** advances a `CoadjointMaxwellState` in place (with preallocated
+  `CoadjointMaxwellWorkspace` or a three-argument convenience form) in `Float32` and `Float64`,
+  recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, allocating 0 B per warm call
+  with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
+  orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
+  being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
+  `E2`) on overflow or spline Picard failure. The step evaluates in plain `T` arithmetic without
+  rescaling, so a step, state or domain whose phases, plasma frequency, potentials or fields
+  approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can underflow or overflow;
+  an overflow throws and rolls back (K188).
+- **`CoadjointMaxwellIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step 1D2V
+  coadjoint-orbit Vlasov–Maxwell trajectories into HDF5 files (`t`, `Lambda`, `p2_nodes`,
+  `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`, `A2`, `E2`, and attributes `hbar`, `q`,
+  `status`), validating all inputs and HDF5 datatypes before opening the file and recording
+  `"failed at step <s>: <E>"` cleanly on step failure.
+- **`CoadjointMaxwellState`** represents the 1D2V Coulomb-gauge canonical-`p₂` block-diagonal
+  coadjoint-orbit Vlasov–Maxwell state on both `CoadjointFourierBasis` and `CoadjointSplineBasis`
+  in `Float32` and `Float64`, supporting direct factor/field construction (copying all mutable
+  inputs) and positive square-root factorisation from `f0(x, v1, v2)` with the exact canonical
+  shift `v2 = p2_l - q * A2(x)`, midpoint `p₂` quadrature, vector or callable `A2_init`/`E2_init`,
+  rank truncation (`rmax`, `rtol`), mass rescaling, and clean zero-slice handling.
+- **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
+  moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
+  periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
+  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `U`, `Λ`, `A2` or `E2`
+  has been rebound to an array of another shape throws a `DimensionMismatch`; the Fourier Nyquist
+  mode contributes nothing to the nodal `E1` and `B3`, because its derivative vanishes at every
+  node.
+- **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
+  energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
+  momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
+  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
+  residual, exact canonical-`p₂` momentum relation, and slicewise purity Casimir normalisation by
+  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3`, `gauss_error` and `momentum_y_physical`
+  include the Fourier Nyquist mode with its full `k_N²` weight, the form that an exact per-mode
+  rotation at frequency `|k_m|` conserves; the Nyquist mode contributes nothing to `momentum_x`.
+  Like the fields, the function throws a `DimensionMismatch` for a state rebound to another shape.
+  Both functions evaluate in plain `T` arithmetic without rescaling, so a state whose orbitals,
+  weights or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can
+  underflow or overflow (K186, K187).
 - **`CoadjointSplitting`** configures CFL-free exact-Lie–Poisson split-step time integration of
   a `CoadjointOrbitDistribution` at 2nd order (symmetric Strang splitting) or 4th order (symmetric
   Yoshida triple-jump composition) on both `CoadjointFourierBasis` (exact unitary potential kicks
@@ -33,8 +86,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   step and tolerance finiteness, and state finiteness before any write, conserving orbit rank,
   orthonormality, mass, spectral Casimirs, and time-reversibility (up to round-off on
   `CoadjointFourierBasis`, up to the Picard tolerance `tol` on `CoadjointSplineBasis`), and rolling
-  back `d.U` on phase overflow or spline Picard non-convergence across both Strang and Yoshida
-  substeps.
+  back `d.U` on phase overflow, on overflow of the spline Picard floor, or on spline Picard
+  non-convergence across both Strang and Yoshida substeps. The step evaluates in plain `T`
+  arithmetic without rescaling, so a step, state or domain whose phases, potentials or Picard
+  floor approach `floatmin(T)` or `floatmax(T)` can underflow or overflow; an overflow throws and
+  rolls back (K191).
 - **`CoadjointIntegrator`** (`<: VlasovMethod`) and its `run!` method drive multi-step
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
@@ -55,7 +111,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `BigFloat`, so the failure comes at construction and not later in the `svd!` of
   `CoadjointOrbitDistribution`.
 - **`coadjoint_hbar`** computes the decoupled semiclassical parameter `ħ(r) = L * V_eff / (π * r)`
-  for a given spatial period `L`, effective velocity half-width `V_eff`, and target rank `r`.
+  for a given spatial period `L`, effective velocity half-width `V_eff`, and target rank `r`. It
+  evaluates in plain `T` arithmetic without rescaling, so an `L * V_eff` or a quotient near
+  `floatmin(T)` or `floatmax(T)` can underflow or overflow, and a result that is not finite and
+  positive throws an `ArgumentError` (K191).
 - **`CoadjointOrbitDistribution`** represents a positive rank-`r` 1D1V phase-space density
   operator `ρ = U Λ U†` (`DistributionFunction{T, 1, 1}`) with both direct `(basis, U, Λ)`
   construction and positive square-root factorisation `(basis, f0; rmax, rtol, rescale_mass)`
