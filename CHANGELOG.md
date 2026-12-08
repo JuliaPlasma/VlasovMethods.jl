@@ -804,6 +804,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
   job could not resolve the old floors. Both are test-only dependencies: no
   environment that installs the package changes, and no API and no result does.
+- **`[compat]` drops GeometricIntegrators 0.18 and bounds `GeometricIntegratorsBase` at `0.7.3`
+  (compat only; K202).** `GeometricIntegrators` reads `"0.19"`, where it read `"0.18.6, 0.19"`,
+  because 0.18 needs GeometricIntegratorsBase 0.6. `GeometricIntegratorsBase` joins `[deps]` as a
+  direct dependency with `"0.7.3"`, the first release whose GeometricSolvers extension takes a
+  GeometricSolvers method as the `solver` of a `GeometricIntegrator`, which the default solver of
+  the grid 1D1V `ImplicitMidpoint()` above is. GeometricIntegratorsBase 0.7.2 has no such
+  extension and types the solver method as `SolverMethod`, so that default raises a `MethodError`
+  there. No package is installed that was not already: GeometricIntegrators brings in
+  GeometricIntegratorsBase, and the bound only narrows resolution. An environment that holds
+  GeometricIntegrators 0.18 or GeometricIntegratorsBase below 0.7.3 does not resolve this version.
+  The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
+  GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
+  0.1.6.
 
 ## [0.5.1] — 2026-11-25
 
