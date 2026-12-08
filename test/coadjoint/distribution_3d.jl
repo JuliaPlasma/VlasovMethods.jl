@@ -1150,6 +1150,9 @@ end
             @test _alloc_coadjoint_3d_step(d, CoadjointSplitting(ord), ws, T(0.05)) == 0
         end
     end
+    @test eltype(d) === T
+    @test eltype(d.U) === Complex{T}
+    @test eltype(ws.data.U_backup) === Complex{T}
 
     # Overflow in potential kick after first kinetic substep mutates d.U -> bit-exact rollback
     # Verifies bit-exact restoration from ws.data.U_backup on overflow
@@ -1164,8 +1167,11 @@ end
     ws_ov = CoadjointWorkspace(d_ov)
     U_saved = copy(d_ov.U)
     for ord in (2, 4)
+        @test_throws ErrorException coadjoint_step!(
+            d_ov, CoadjointSplitting(ord), ws_ov, τ_ov)
         @test_throws r"^coadjoint_step!: 3D Fourier potential kick phase overflowed" coadjoint_step!(
             d_ov, CoadjointSplitting(ord), ws_ov, τ_ov)
+        @test eltype(d_ov.U) === Complex{T}
         @test d_ov.U == U_saved
         @test all(((a, b),) -> a === b, zip(d_ov.U, U_saved))
     end
@@ -1178,6 +1184,8 @@ end
     ws_kov = CoadjointWorkspace(d_kov)
     U_ksaved = copy(d_kov.U)
     for ord in (2, 4)
+        @test_throws ErrorException coadjoint_step!(
+            d_kov, CoadjointSplitting(ord), ws_kov, τ_kin_ov)
         @test_throws r"^coadjoint_step!: 3D Fourier kinetic [xyz] phase overflowed" coadjoint_step!(
             d_kov, CoadjointSplitting(ord), ws_kov, τ_kin_ov)
         @test d_kov.U == U_ksaved
@@ -1191,6 +1199,8 @@ end
     d_yov = CoadjointOrbitDistribution3D(b_yov, U_ov, T[zero(T)]; q = -one(T))
     ws_yov = CoadjointWorkspace(d_yov)
     U_ysaved = copy(d_yov.U)
+    @test_throws ErrorException coadjoint_step!(
+        d_yov, CoadjointSplitting(2), ws_yov, τ_yov)
     @test_throws r"^coadjoint_step!: 3D Fourier kinetic y phase overflowed" coadjoint_step!(
         d_yov, CoadjointSplitting(2), ws_yov, τ_yov)
     @test all(((a, b),) -> a === b, zip(d_yov.U, U_ysaved))
@@ -1200,6 +1210,8 @@ end
     d_zov = CoadjointOrbitDistribution3D(b_zov, U_ov, T[zero(T)]; q = -one(T))
     ws_zov = CoadjointWorkspace(d_zov)
     U_zsaved = copy(d_zov.U)
+    @test_throws ErrorException coadjoint_step!(
+        d_zov, CoadjointSplitting(2), ws_zov, τ_yov)
     @test_throws r"^coadjoint_step!: 3D Fourier kinetic z phase overflowed" coadjoint_step!(
         d_zov, CoadjointSplitting(2), ws_zov, τ_yov)
     @test all(((a, b),) -> a === b, zip(d_zov.U, U_zsaved))
@@ -1209,6 +1221,8 @@ end
     d_big = CoadjointOrbitDistribution3D(b_ov, U_big, T[zero(T)]; q = -one(T))
     ws_big = CoadjointWorkspace(d_big)
     U_bsaved = copy(d_big.U)
+    @test_throws ErrorException coadjoint_step!(
+        d_big, CoadjointSplitting(2), ws_big, T(0.1))
     @test_throws r"^coadjoint_step!: 3D Fourier step produced non-finite orbitals" coadjoint_step!(
         d_big, CoadjointSplitting(2), ws_big, T(0.1))
     @test all(((a, b),) -> a === b, zip(d_big.U, U_bsaved))

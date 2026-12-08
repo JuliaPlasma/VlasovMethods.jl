@@ -327,7 +327,10 @@ Separable positive-factorisation constructor for
 square-root factorisations along each axis in ``O(N_x^3 + N_y^3 + N_z^3)`` time and selects the
 top `R ≤ rmax` Kronecker product orbitals ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}``
 by weight ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1``
-(at least one mode). Negative values of `fx`, `fy`, `fz` are clipped to zero independently per
+(at least one mode). Equal weights are ordered by `(a, b, c)` in lexicographic order, so a cut
+at `rmax` through a group of equal weights keeps its lexicographically first members, and the
+selected state need not be symmetric under an exchange of axes. Negative values of `fx`, `fy`,
+`fz` are clipped to zero independently per
 axis; non-real, non-finite, or `Bool` values throw `ArgumentError`. An identically zero (or non-positive)
 factor or underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit
 orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass && R < length(basis)`.
@@ -347,7 +350,7 @@ purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)` with ever
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
 intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so
-values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K202).
+values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K204).
 """
 mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
@@ -568,7 +571,7 @@ Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible d
 `ArgumentError` if the rebound rank lies outside `1:length(d.basis)`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 3D
 FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow (K202).
+`floatmax(T)` can underflow or overflow (K204).
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
@@ -657,7 +660,6 @@ end
 
 struct _Fourier3DWorkspaceData{T <: Union{Float32, Float64}, PFU, PBU, PF3, PB3}
     q::T
-    n::Array{T, 3}
     ϕ::Array{T, 3}
     n_c::Array{Complex{T}, 3}
     n_hat::Array{Complex{T}, 3}
@@ -677,7 +679,6 @@ function _build_workspace_data_3d(
         basis::CoadjointFourierBasis3D{T}, R::Int, q::T) where {T <:
                                                                 Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    n = Array{T, 3}(undef, Nx, Ny, Nz)
     ϕ = Array{T, 3}(undef, Nx, Ny, Nz)
     n_c = zeros(Complex{T}, Nx, Ny, Nz)
     n_hat = zeros(Complex{T}, Nx, Ny, Nz)
@@ -693,7 +694,7 @@ function _build_workspace_data_3d(
     plan_fft_3d = plan_fft(n_c)
     plan_ifft_3d = plan_ifft(ϕ_hat)
     return _Fourier3DWorkspaceData(
-        q, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
+        q, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
         plan_fft_U, plan_ifft_U, plan_fft_3d, plan_ifft_3d)
 end
 
@@ -761,7 +762,6 @@ function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
         basis::CoadjointFourierBasis3D{T}, U::Array{Complex{T}, 4},
         Λ::Vector{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz, R = size(U)
-    n = data.n
     ϕ = data.ϕ
     n_c = data.n_c
     n_hat = data.n_hat
@@ -775,9 +775,7 @@ function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
         for a in 1:R
             s += Λ[a] * abs2(U[i, j, l, a])
         end
-        nijl = s * inv_dV
-        n[i, j, l] = nijl
-        n_c[i, j, l] = Complex{T}(nijl)
+        n_c[i, j, l] = Complex{T}(s * inv_dV)
     end
     mul!(n_hat, data.plan_fft_3d, n_c)
     G_hat = basis.G_hat

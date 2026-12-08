@@ -1607,13 +1607,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #201
 
-### K202 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl:801`
-- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:801`, called at `:818`–`:820`) evaluates
-  `τ_kin * T_axis[i]` and the potential kick (`:850`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl:799`
+- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:799`, called at `:816`–`:818`) evaluates
+  `τ_kin * T_axis[i]` and the potential kick (`:848`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`:886`); `purity_casimir` and `cubic_casimir` (`:548`, `:549`)
+  its weights before the substeps (`:884`); `purity_casimir` and `cubic_casimir` (`:551`, `:552`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
   evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U` bit-exact. In `Float32`, on

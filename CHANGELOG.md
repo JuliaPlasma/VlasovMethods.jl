@@ -27,9 +27,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   and zero-mean 3D periodic Poisson Green multipliers `G_hat`.
 - **`CoadjointOrbitDistribution3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Poisson state (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`, nonzero charge `q`
-  defaulting to `-one(T)`) in `Float32` and `Float64`, with a copying direct constructor and an
-  `O(Nx^3 + Ny^3 + Nz^3)` separable positive square-root factorisation constructor from
-  `(fx, fy, fz)`. Extends `coadjoint_invariants` (exact 3D periodic Poisson solve, 3D momenta,
+  defaulting to `-one(T)`) in `Float32` and `Float64`, with a copying direct constructor and a
+  separable positive square-root factorisation constructor from `(fx, fy, fz)` that factorises each
+  axis in `O(Nx^3 + Ny^3 + Nz^3)` and fills the `R` product orbitals in `O(Nx Ny Nz R)`. Extends
+  `coadjoint_invariants` (exact 3D periodic Poisson solve, 3D momenta,
   `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`,
   `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`, `gauss_error`, and `max_orthonormality_error`),
   `CoadjointWorkspace` (basis type parameter extended with unexported `AbstractCoadjointBasis3D`
@@ -40,7 +41,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   and step evaluate in plain `T` arithmetic without rescaling intermediates (`τ * T / hbar`,
   `τ * (q * ϕ) / hbar`, Yoshida weights, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`, FFTs, SVDs, and density
   sums), so values near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in
-  the step throws an `ErrorException` and restores `d.U` bit-exact (K202).
+  the step throws an `ErrorException` and restores `d.U` bit-exact (K204).
 - **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
   charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
