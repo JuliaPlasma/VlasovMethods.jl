@@ -275,7 +275,11 @@ Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; 
 or non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
 underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital.
 When `project_coulomb = true` (default), applies the exact 3D Leray projection to `A` and `E_perp`,
-which also removes the Nyquist mode of each component along its own axis.
+which also removes the Nyquist mode of each component along its own axis. The factors are sampled
+at the canonical momenta ``p`` of the basis, with no shift ``v = p - q A``: `A` depends on all
+three coordinates, so the shifted distribution is not separable. `f_0` is therefore the
+distribution in canonical momentum, unlike the kinetic constructor of
+[`CoadjointMaxwellState2D`](@ref), which samples at ``v = p - q A``.
 
 The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
 (FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can

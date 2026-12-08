@@ -1325,7 +1325,7 @@ end
     Ex2d = T[T(0.06) * cos(ky2 * y) for x in b2.x, y in b2.y]
     Ey2d = T[-T(0.05) * sin(kx2 * x) for x in b2.x, y in b2.y]
 
-    # Build identical initial orbitals in 2D and uniform-in-z 3D so comparison is exact!
+    # Build identical initial orbitals in 2D and uniform-in-z 3D, so the two runs agree to round-off
     f2d(x, y, vx, vy) = (one(T) + T(0.15) * cos(kx2 * T(x) + ky2 * T(y))) *
                         exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π))
     st2 = CoadjointMaxwellState2D(b2, f2d, Ax2d, Ay2d, Ex2d, Ey2d; q, rmax = 6)
@@ -1369,8 +1369,9 @@ end
     @test inv3.energy_kinetic_z < tol_zero
 
     # 3. Axis-permuted 3D3V-VM -> 2D2V-VM reduction (uniform in x, with ∂_y Ay != 0 and
-    #    ∂_z Az != 0) matches CoadjointMaxwellState2D to machine precision
-    Nxp, Nyp, Nzp = 4, 4, 4
+    #    ∂_z Az != 0) matches CoadjointMaxwellState2D to machine precision. Ny != Nz and the
+    #    z-mean of Az, 0.2 cos(ky y), make a y/z mix-up of the grid sizes in the z code fail
+    Nxp, Nyp, Nzp = 4, 4, 6
     Lxp, Lyp, Lzp = T(2π), T(3π), T(2.5π)
     hbar_p = T(1.2)
     q_p = T(-1.3)
@@ -1381,7 +1382,8 @@ end
     kzp = T(2) * T(π) / Lzp
     # Divergence-free stream-function fields on (y, z) with genuine ∂_y Ay != 0 and ∂_z Az != 0
     Ax2p = T[T(0.16) * kzp * cos(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
-    Ay2p = T[-T(0.16) * kyp * cos(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
+    Ay2p = T[-T(0.16) * kyp * cos(kyp * y + kzp * z) + T(0.2) * cos(kyp * y)
+             for y in b2p.x, z in b2p.y]
     Ex2p = T[T(0.07) * kzp * sin(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
     Ey2p = T[-T(0.07) * kyp * sin(kyp * y + kzp * z) for y in b2p.x, z in b2p.y]
     f2p_fn(y, z, vy, vz) = (one(T) + T(0.18) * cos(kyp * T(y) - kzp * T(z))) *

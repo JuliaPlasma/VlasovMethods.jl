@@ -1554,7 +1554,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:622`, `src/coadjoint/maxwell_3d.jl:919`
+- **location:** `src/coadjoint/maxwell_2d.jl:622`, `src/coadjoint/maxwell_3d.jl:923`
 - **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
   `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:612`, `:622`)
   multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
@@ -1565,7 +1565,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
   `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
   `CoadjointOrbitDistribution2D` and `coadjoint_maxwell_invariants` of
-  `CoadjointMaxwellState3D` (`maxwell_3d.jl:634`, `:908`, `:919`;
+  `CoadjointMaxwellState3D` (`maxwell_3d.jl:638`, `:912`, `:923`;
   `test/coadjoint/maxwell_3d.jl:201`, `:1087`) build their residuals the same way.
 - **kind:** missing test
 - **found:** PR #201
@@ -1611,14 +1611,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1478`
-- **evidence:** the kinetic substeps (`maxwell_3d.jl:1478`, `:1615`, `:1752`) evaluate
-  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1320`) evaluates `τ_sub * (q * ϕijl)`
+- **location:** `src/coadjoint/maxwell_3d.jl:1482`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1482`, `:1619`, `:1756`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1324`) evaluates `τ_sub * (q * ϕijl)`
   before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1853`); `ωp2` (`:1226`) forms `q * q`; the Poisson products (`:634`, `:1314`) form
+  substeps (`:1857`); `ωp2` (`:1230`) forms `q * q`; the Poisson products (`:638`, `:1318`) form
   `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` (`:1469`, `:1606`, `:1743`) and `q / k` via `_current_mode_2d` (`:1519`,
-  `:1656`, `:1793`); `coadjoint_maxwell_invariants` (`:1034`) evaluates the Casimirs via
+  `q / ((hx * hy) * Lz)` (`:1473`, `:1610`, `:1747`) and `q / k` via `_current_mode_2d` (`:1523`,
+  `:1660`, `:1797`); `coadjoint_maxwell_invariants` (`:1038`) evaluates the Casimirs via
   `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
   sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
@@ -1672,3 +1672,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
   and invariants (see K191, K192, and K196)
+
+### K205 · `div_B_error` of the 3D3V `coadjoint_maxwell_invariants` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a nonzero divergence of `B`.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1024`
+- **evidence:** `coadjoint_maxwell_invariants` takes the curl of `Â` with `_curl_3d_hat!` and then
+  its divergence with `_div_3d_hat_max!` (`maxwell_3d.jl:1023`, `:1024`), both with the same
+  `kx_d1`, `ky_d1`, `kz_d1` and on the same arrays, with no transform between them, so the
+  residual is the round-off of an algebraic zero for every `A`. On
+  `CoadjointFourierBasis3D((0, 4π), (0, 3π), (0, 2.5π), 6, 4, 4; hbar = 0.8)` with three random
+  states (`Xoshiro(205)`, rank 2, random `A` and `E_perp` from `randn`, `q = -1.2`),
+  `div_B_error` is between 1.2e-16 and 1.4e-16 in `Float64` and between 3.0e-8 and 7.1e-8 in
+  `Float32`, where `div_A_error` is between 2.2 and 2.9. The assertions on `div_B_error` in
+  `test/coadjoint/maxwell_3d.jl` (`:200`, `:553`, `:1088`, `:1191`) therefore test nothing about
+  the state or the step.
+- **kind:** missing test
+- **found:** PR #206

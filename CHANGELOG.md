@@ -25,9 +25,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   over `CoadjointFourierBasis3D` in `Float32` and `Float64`, with a copying direct constructor
   (optional `project_coulomb = false`) and an `O(Nx^3 + Ny^3 + Nz^3)` separable positive
   square-root factorisation constructor accepting array or callable initial fields (defaulting to
-  `project_coulomb = true`). Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex_long`, `Ey_long`,
-  `Ez_long`, `Ex`, `Ey`, `Ez`, exact 3D spectral curl `Bx`, `By`, `Bz`, independent copies of
-  `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, and exact Weyl currents `Jx`, `Jy`, `Jz`),
+  `project_coulomb = true`, which also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the
+  y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, consistent
+  with the Nyquist-zeroed first derivative). Extends `coadjoint_maxwell_fields` (`n`, `ϕ`,
+  `Ex_long`, `Ey_long`, `Ez_long`, `Ex`, `Ey`, `Ez`, exact 3D spectral curl `Bx`, `By`, `Bz`,
+  independent copies of `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, and exact Weyl currents
+  `Jx`, `Jy`, `Jz`),
   `coadjoint_maxwell_invariants` (exact 3D Peierls kinetic energies `energy_kinetic_x`,
   `energy_kinetic_y`, `energy_kinetic_z`, `energy_kinetic`, Nyquist-consistent `energy_B` via full
   `basis.k2`, `purity_casimir` and `cubic_casimir`, and discrete Gauss, `div_B_error`,
@@ -37,12 +40,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   plans and seven-field rollback buffers), and `coadjoint_maxwell_step!` (five-piece
   Peierls–Coulomb exact Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia + H_z^dia` at
   orders `2` and `4` with `diamagnetic ∈ (true, false)`, dynamic
-  `ωp² = q² sum(Λ) / (Lx * Ly * Lz)`, exact 3D Leray-projected continuity currents, 0 B warm
-  allocation, and bit-exact seven-field rollback of `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)`
-  with unchanged `rethrow()` on any exception). The state, fields, invariants, and step evaluate
-  in plain `T` arithmetic without rescaling intermediate quantities, so values near `floatmin(T)`
-  or `floatmax(T)` can underflow or overflow; an overflow in the step throws an `ErrorException`
-  and restores all seven fields bit-exact (K203).
+  `ωp² = q² sum(Λ) / (Lx * Ly * Lz)`, exact 3D Leray-projected continuity currents of the x, y and
+  z substeps, which remove the same Nyquist modes, 0 B warm allocation, and bit-exact seven-field
+  rollback of `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` with unchanged `rethrow()` on any
+  exception). The state, fields, invariants, and step evaluate in plain `T` arithmetic without
+  rescaling intermediate quantities, so values near `floatmin(T)` or `floatmax(T)` can underflow or
+  overflow; an overflow in the step throws an `ErrorException` and restores all seven fields
+  bit-exact (K203). `div_B_error` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a
+  nonzero divergence of `B`, so it checks neither the state nor the step (K205).
 - **`CoadjointFourierBasis3D`** defines a uniform 3D periodic Fourier spectral basis on
   `x_domain × y_domain × z_domain` (or `(0, Lx) × (0, Ly) × (0, Lz)`) in `Float32` and `Float64`
   with even `Nx, Ny, Nz ≥ 2`, cell volume `dV`, FFTW-ordered wavenumbers `kx`/`ky`/`kz`,
@@ -82,7 +87,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `CoadjointMaxwellState3D`; concretely typed with batched 1D/2D FFTW plans and five-field
   rollback buffers in 2D; its basis parameter is bounded by
   `Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`,
-  and the data-carrying constructor takes only an
+  and the data-carrying constructor takes only a
   `Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`, so a vector or a 1D basis
   there is a `MethodError`), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact
   Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with

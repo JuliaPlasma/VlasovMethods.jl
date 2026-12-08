@@ -653,7 +653,8 @@ to the 3D Coulomb-gauge electromagnetic fields
 ``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A`` with ``\nabla \cdot B = 0``) in `Float32`
 or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
 and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
-`(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`). The
+`(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
+samples the factors at the canonical momenta ``p`` with no shift by ``q A``. The
 projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and
 `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative
 of the Peierls substeps cannot see; the step applies the same projection to its currents.
