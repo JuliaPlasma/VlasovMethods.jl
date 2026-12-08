@@ -1566,7 +1566,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
   `CoadjointOrbitDistribution2D` and `coadjoint_maxwell_invariants` of
   `CoadjointMaxwellState3D` (`maxwell_3d.jl:638`, `:912`, `:923`;
-  `test/coadjoint/maxwell_3d.jl:201`, `:1087`) build their residuals the same way.
+  `test/coadjoint/maxwell_3d.jl:211`, `:1131`) build their residuals the same way.
 - **kind:** missing test
 - **found:** PR #201
 
@@ -1684,7 +1684,24 @@ has left the file, or that lived only on a merged branch, stays taken.
   states (`Xoshiro(205)`, rank 2, random `A` and `E_perp` from `randn`, `q = -1.2`),
   `div_B_error` is between 1.2e-16 and 1.4e-16 in `Float64` and between 3.0e-8 and 7.1e-8 in
   `Float32`, where `div_A_error` is between 2.2 and 2.9. The assertions on `div_B_error` in
-  `test/coadjoint/maxwell_3d.jl` (`:200`, `:553`, `:1088`, `:1191`) therefore test nothing about
+  `test/coadjoint/maxwell_3d.jl` (`:210`, `:565`, `:1132`, `:1235`) therefore test nothing about
   the state or the step.
 - **kind:** missing test
+- **found:** PR #206
+
+### K206 · The 3D3V Vlasov–Maxwell operators repeat their per-axis code once for each of x, y and z, about 660 lines that differ only in the axis.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1409`
+- **evidence:** the kinetic substeps `_maxwell_3d_step_x!`, `_maxwell_3d_step_y!` and
+  `_maxwell_3d_step_z!` (`:1409`, `:1546`, `:1683`) are three copies of about 135 lines each.
+  `_peierls_decompose_x_3d!`, `_peierls_decompose_y_3d!` and `_peierls_decompose_z_3d!`
+  (`:517`, `:550`, `:583`) are three copies of about 33 lines each. The per-axis loops of
+  `_maxwell_3d_weyl_currents` (`:646`), of the longitudinal field in `coadjoint_maxwell_fields`
+  (`:779`) and of the kinetic energies in `coadjoint_maxwell_invariants` (`:937`) repeat in the
+  same way. `_maxwell_3d_apply_leray_axis!` (`:1338`) selects the axis by a runtime
+  `axis::Int` branch inside its innermost loop (`:1363`). The plan is one axis-generic kernel
+  that dispatches on `Val(d)`, modelled on the 2D2V kernel of commit 8c2ab2a ("Replace the
+  copied 2D2V Maxwell x and y substeps with one axis-generic kernel"), written when this branch
+  is rebased onto the 2D2V Vlasov–Maxwell branch.
+- **kind:** defect
 - **found:** PR #206

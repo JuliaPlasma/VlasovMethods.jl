@@ -148,6 +148,13 @@ function _idft3(Ah::AbstractArray{Complex{T}, 3}) where {T <: AbstractFloat}
     return out ./ T(Nx * Ny * Nz)
 end
 
+# Round-off bound of every tolerance in this file, with one factor for Float32 and Float64:
+# each of `s` FFT-based stages on an `n`-point grid rounds once per butterfly level, and the
+# stages accumulate linearly, so a relative error stays below s * log2(n) * eps(T).
+function _roundoff_tol(::Type{T}, s::Int, n::Int) where {T <: AbstractFloat}
+    T(s * log2(n)) * eps(T)
+end
+
 @testset "Exports and docstrings" begin
     exported = names(VlasovMethods)
     for sym in MAXWELL_3D_EXPORTS
@@ -169,8 +176,11 @@ end
     hbar = T(0.85)
     q = T(-1.35)
     basis = CoadjointFourierBasis3D((ax, bx), (ay, by), (az, bz), Nx, Ny, Nz; hbar)
-    tol_div = T === Float64 ? 1e-13 : 5.0f-5
-    tol_exact = T === Float64 ? 1e-12 : 5.0f-5
+    # s = 4: a transform pair for the projection and one for the divergence it is checked by;
+    # s = 8: the field chain (A, E_perp, curl, Poisson solve), a transform pair each.
+    # Observed maxima over both precisions: 2.75 eps and 14.7 eps, against 26.3 eps and 52.7 eps.
+    tol_div = _roundoff_tol(T, 4, Nx * Ny * Nz)
+    tol_exact = _roundoff_tol(T, 8, Nx * Ny * Nz)
 
     # 1. Separable constructor with non-solenoidal fields + project_coulomb = true
     st_proj = _make_maxwell_3d_state(
@@ -525,8 +535,10 @@ end
     q = T(-1.4)
     basis = CoadjointFourierBasis3D(
         (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
-    tol_exact = T === Float64 ? 1e-12 : 5.0f-5
-    tol_div = T === Float64 ? 1e-13 : 5.0f-5
+    # The stage counts of the construction testset above: s = 8 for the field chain, s = 4 for
+    # a divergence.
+    tol_exact = _roundoff_tol(T, 8, Nx * Ny * Nz)
+    tol_div = _roundoff_tol(T, 4, Nx * Ny * Nz)
 
     st = _make_maxwell_3d_state(basis; q, rmax = 6)
     invs = @inferred coadjoint_maxwell_invariants(st)
@@ -962,8 +974,12 @@ end
     inv0 = coadjoint_maxwell_invariants(st0)
     @test typeof(inv0.energy) === T
 
-    tol_cons = T === Float64 ? 1e-12 : 5.0f-4
-    tol_rev = T === Float64 ? 1e-12 : 5.0f-4
+    # A Yoshida-4 step is 3 Strang steps of 9 substeps, each substep a forward and an inverse
+    # transform of the field and of the potential (4 stages): 108 stages per step.
+    # tol_cons: the longest run is 5 Yoshida steps (s = 540); tol_rev: +dt then -dt (s = 216).
+    # Observed maxima over both precisions: 64.0 eps and 56.9 eps, against 3556 eps and 1422 eps.
+    tol_cons = _roundoff_tol(T, 5 * 108, Nx * Ny * Nz)
+    tol_rev = _roundoff_tol(T, 2 * 108, Nx * Ny * Nz)
 
     # 1. Strang-2 (p ∈ [1.9, 2.1]) and Yoshida-4 (p ∈ [3.8, 4.2]) in BOTH Float64 and Float32
     #    across BOTH diamagnetic ∈ (true, false)
@@ -1036,7 +1052,30 @@ end
     end
 
     # 2. Diamagnetic vs non-diamagnetic O(τ^2) agreement (checks diamagnetic sign)
+    #
+    # Truncation bound, a priori, from the linear cold-plasma model of one transverse mode k in
+    # the coordinates (ωA, E), ω² = k² + ωp². The diamagnetic step rotates the mode exactly at ω;
+    # the non-diamagnetic Strang step is R(τ/2) K(τ) R(τ/2), the vacuum rotation R at k and the
+    # plasma kick E += τ ωp² A. With δ = max_k ‖E row of (RKR)^n - exact rotation by ω T_final‖
+    # and ωp² = q² max(n), the largest local plasma frequency, the relative field difference is
+    # d_E ≤ δ sqrt(ω_max² ‖A0‖² + ‖E0‖²) / ‖E_f‖. Observed in both precisions at n = 2 and 4:
+    # 1.42e-3 and 3.53e-4, against bounds 1.55e-2 and 3.82e-3.
+    ωp2_dia = Float64(q)^2 * Float64(maximum(coadjoint_maxwell_fields(st0).n))
+    ks_dia = sqrt.(unique(Float64.(basis.k2)))
+    ω2max_dia = maximum(ks_dia)^2 + ωp2_dia
+    A0_dia = sqrt(sum(abs2, st0.Ax) + sum(abs2, st0.Ay) + sum(abs2, st0.Az))
+    E0_dia = sqrt(sum(abs2, st0.Ex_perp) + sum(abs2, st0.Ey_perp) + sum(abs2, st0.Ez_perp))
+    function _strang_em_error(k, h, n)
+        ω = sqrt(k^2 + ωp2_dia)
+        c, s = cos(k * h / 2), sin(k * h / 2)
+        R = iszero(k) ? [1.0 -h/2; 0.0 1.0] : [c -s/k; k*s c]
+        D = [ω 0.0; 0.0 1.0]
+        S = D * (R * [1.0 0.0; h*ωp2_dia 1.0] * R) / D
+        X = [cos(ω * n * h) -sin(ω * n * h); sin(ω * n * h) cos(ω * n * h)]
+        return norm((S ^ n - X)[2, :])
+    end
     diffs_dia = T[]
+    bounds_dia = T[]
     for nsteps in (2, 4)
         dt = T_final / T(nsteps)
         st_t = _copy_maxwell_3d(st0)
@@ -1053,9 +1092,14 @@ end
               sqrt(sum(abs2, st_f.Ex_perp) + sum(abs2, st_f.Ey_perp) +
                    sum(abs2, st_f.Ez_perp))
         push!(diffs_dia, d_E)
+        δ = maximum(k -> _strang_em_error(k, Float64(dt), nsteps), ks_dia)
+        E_f = sqrt(sum(abs2, st_f.Ex_perp) + sum(abs2, st_f.Ey_perp) +
+                   sum(abs2, st_f.Ez_perp))
+        push!(bounds_dia, T(δ * sqrt(ω2max_dia * A0_dia^2 + E0_dia^2) / E_f))
     end
     @test eltype(diffs_dia) === T
-    @test diffs_dia[2] < T(5e-2)
+    @test diffs_dia[1] < bounds_dia[1]
+    @test diffs_dia[2] < bounds_dia[2]
     @test 1.85 <= log2(diffs_dia[1] / diffs_dia[2]) <= 2.15
 
     # 3. Multi-step conservation (including 3D Leray projection) and time-reversibility
@@ -1249,8 +1293,11 @@ end
 
 @testset "Exact physical reductions: 3D3V-VM -> 3D3V-VP and 3D3V-VM -> 2D2V-VM, $T" for T in (
     Float64, Float32)
-    tol_zero = T === Float64 ? 1e-13 : 5.0f-5
-    tol_match = T === Float64 ? 1e-11 : 5.0f-4
+    # The longest run of this testset is the Yoshida-4 run of section 1: 6 steps of 108 stages
+    # on 12 x 4 x 4 points. tol_zero is the same bound in absolute form, for O(1) data.
+    # Observed maxima over both precisions: 19.7 eps and 89.3 eps, against 4915 eps.
+    tol_match = _roundoff_tol(T, 6 * 108, 12 * 4 * 4)
+    tol_zero = tol_match
 
     # 1. 3D3V-VM -> 3D3V-VP electrostatic reduction (planar x-modulation, zero Nyquist v,
     #    velocity-resolved σx = 0.3 so Brillouin-zone wrap is negligible, A = E_perp = 0)
@@ -1278,38 +1325,51 @@ end
     fz_unif(z, vz) = abs(T(vz) - vz_nyq) < T(1e-5) ? zero(T) :
                      exp(-T(0.5) * T(vz)^2) / vz_norm
 
-    d_vp = CoadjointOrbitDistribution3D(
-        b3, fx_es, fy_unif, fz_unif; q, rmax = length(b3), rtol = T(1e-12))
     Z = zeros(T, Nx, Ny, Nz)
-    st_vp = CoadjointMaxwellState3D(b3, d_vp.U, d_vp.Λ, Z, Z, Z, Z, Z, Z; q)
-    ws_vp = CoadjointWorkspace(d_vp)
-    ws_vm = CoadjointMaxwellWorkspace(st_vp)
-    m_vp = CoadjointSplitting(4)
-    m_vm = CoadjointMaxwellSplitting(4)
-    dt_vp = T(0.04)
-    max_B = zero(T)
-    max_Ep = zero(T)
-    for _ in 1:6
-        coadjoint_step!(d_vp, m_vp, ws_vp, dt_vp)
-        coadjoint_maxwell_step!(st_vp, m_vm, ws_vm, dt_vp)
-        flds = coadjoint_maxwell_fields(st_vp)
-        max_B = max(
-            max_B, maximum(abs, flds.Bx), maximum(abs, flds.By), maximum(abs, flds.Bz))
-        max_Ep = max(max_Ep, maximum(abs, st_vp.Ex_perp), maximum(abs, st_vp.Ey_perp),
-            maximum(abs, st_vp.Ez_perp))
+    function _vp_vm_run(dt_vp, nsteps)
+        d_vp = CoadjointOrbitDistribution3D(
+            b3, fx_es, fy_unif, fz_unif; q, rmax = length(b3), rtol = T(1e-12))
+        st_vp = CoadjointMaxwellState3D(b3, d_vp.U, d_vp.Λ, Z, Z, Z, Z, Z, Z; q)
+        ws_vp = CoadjointWorkspace(d_vp)
+        ws_vm = CoadjointMaxwellWorkspace(st_vp)
+        max_B = zero(T)
+        max_Ep = zero(T)
+        for _ in 1:nsteps
+            coadjoint_step!(d_vp, CoadjointSplitting(4), ws_vp, dt_vp)
+            coadjoint_maxwell_step!(st_vp, CoadjointMaxwellSplitting(4), ws_vm, dt_vp)
+            flds = coadjoint_maxwell_fields(st_vp)
+            max_B = max(
+                max_B, maximum(abs, flds.Bx), maximum(abs, flds.By), maximum(abs, flds.Bz))
+            max_Ep = max(max_Ep, maximum(abs, st_vp.Ex_perp), maximum(abs, st_vp.Ey_perp),
+                maximum(abs, st_vp.Ez_perp))
+        end
+        inv_vp = coadjoint_invariants(d_vp)
+        inv_vm = coadjoint_maxwell_invariants(st_vp)
+        diffs = (abs(inv_vm.energy_E_long / inv_vp.energy_potential - 1),
+            abs(inv_vm.energy_kinetic / inv_vp.energy_kinetic - 1),
+            norm(st_vp.U - d_vp.U) / norm(d_vp.U))
+        return (; inv_vp, inv_vm, max_B, max_Ep, diffs)
     end
-    @test typeof(max_B) === T
-    @test max_B < tol_zero
-    @test max_Ep < tol_zero
-    inv_vp = coadjoint_invariants(d_vp)
-    inv_vm = coadjoint_maxwell_invariants(st_vp)
-    # T-V-T (CoadjointSplitting(4)) vs V-T-V (CoadjointMaxwellSplitting(4)) agree to O(dt^4) ~ 1e-7
-    tol_vp_match = T === Float64 ? 1e-6 : 5.0f-4
-    @test typeof(inv_vm.energy_E_long) === T
-    @test isapprox(inv_vm.energy_E_long, inv_vp.energy_potential; rtol = tol_vp_match)
-    @test isapprox(inv_vm.energy_kinetic, inv_vp.energy_kinetic; rtol = tol_vp_match)
-    @test isapprox(inv_vm.mass, inv_vp.mass; rtol = tol_match)
-    @test norm(st_vp.U - d_vp.U) / norm(d_vp.U) < (T === Float64 ? 1e-5 : 5.0f-4)
+    run_1 = _vp_vm_run(T(0.04), 6)
+    @test typeof(run_1.max_B) === T
+    @test run_1.max_B < tol_zero
+    @test run_1.max_Ep < tol_zero
+    @test typeof(run_1.inv_vm.energy_E_long) === T
+    @test isapprox(run_1.inv_vm.mass, run_1.inv_vp.mass; rtol = tol_match)
+    # Truncation bound, a posteriori: VP runs T-V-T (CoadjointSplitting(4)) and VM runs V-T-V
+    # (CoadjointMaxwellSplitting(4)), two order-4 splittings of the same flow, so the relative
+    # differences of the field energy, the kinetic energy and U at t = 0.24 are
+    # d(τ) = C τ^4 + O(τ^5), and d(τ) ≤ d(2τ) / 2^3 leaves a factor 2 for the remainder; the
+    # round-off of the run adds tol_match. The a priori oscillator model with the Bohm-Gross
+    # frequency gives no bound here: it predicts 0, 2.9e-8 and 3.3e-8, below what is observed.
+    # Observed in Float64, τ = 0.04: 3.96e-9, 2.64e-8 and 1.59e-7, against d(2τ) / 8 =
+    # 7.80e-9, 5.32e-8 and 3.21e-7 (log2 d(2τ)/d(τ) = 3.98, 4.01, 4.01). In Float32 the
+    # differences are round-off: 15 eps, 75 eps and 12 eps.
+    run_2 = _vp_vm_run(T(0.08), 3)
+    @test eltype(run_1.diffs) === T
+    for (d_1, d_2) in zip(run_1.diffs, run_2.diffs)
+        @test d_1 < d_2 / 8 + tol_match
+    end
     dt = T(0.08)
 
     # 2. 3D3V-VM -> 2D2V-VM uniform-z reduction matches CoadjointMaxwellState2D
