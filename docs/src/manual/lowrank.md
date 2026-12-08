@@ -573,7 +573,11 @@ to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\per
 ``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x``) in `Float32` or
 `Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
 `project_coulomb = true` (default) and performs positive square-root factorisation with the exact
-canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``.
+canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
+the x-Nyquist mode of ``A_x`` and ``E_{\perp,x}`` and the y-Nyquist mode of ``A_y`` and
+``E_{\perp,y}``: the Nyquist-zeroed first derivative cannot see these modes, so they would not
+couple to the orbitals, and the step, which projects its currents in the same way, keeps them
+at zero.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex, Ey, Bz, Ax, Ay, Ex_perp, Ey_perp)` as
 independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact

@@ -194,6 +194,47 @@ end
         q, rmax = 4, project_coulomb = false)
     @test coadjoint_maxwell_invariants(st_noproj_E).div_E_perp_error > T(0.1)
 
+    # The Leray projection removes the x-Nyquist mode of Ax and Ex_perp and the y-Nyquist mode of
+    # Ay and Ey_perp, which the Nyquist-zeroed first derivative cannot see, and the step keeps
+    # them at zero: a Nyquist mode of amplitude 0.17 to 0.3 enters each field below
+    sgn_x = T[isodd(i) ? one(T) : -one(T) for i in 1:Nx]
+    sgn_y = T[isodd(j) ? one(T) : -one(T) for j in 1:Ny]
+    nyq_x(F) = maximum(abs(sum(sgn_x[i] * F[i, j] for i in 1:Nx)) / Nx for j in 1:Ny)
+    nyq_y(F) = maximum(abs(sum(sgn_y[j] * F[i, j] for j in 1:Ny)) / Ny for i in 1:Nx)
+    Ax_n = T[T(0.05) * cos(ky0 * (y - ay)) + T(0.3) * sgn_x[i] * cos(ky0 * (y - ay))
+             for (i, x) in enumerate(basis.x), y in basis.y]
+    Ay_n = T[-T(0.06) * sin(kx0 * (x - ax)) + T(0.25) * sgn_y[j] * cos(kx0 * (x - ax))
+             for x in basis.x, (j, y) in enumerate(basis.y)]
+    Ex_n = T[T(0.04) * sin(ky0 * (y - ay)) + T(0.2) * sgn_x[i] * sin(ky0 * (y - ay))
+             for (i, x) in enumerate(basis.x), y in basis.y]
+    Ey_n = T[T(0.03) * cos(kx0 * (x - ax)) - T(0.22) * sgn_y[j] * sin(kx0 * (x - ax))
+             for x in basis.x, (j, y) in enumerate(basis.y)]
+    @test nyq_x(Ax_n) > T(0.29) && nyq_x(Ex_n) > T(0.17)
+    @test nyq_y(Ay_n) > T(0.24) && nyq_y(Ey_n) > T(0.21)
+    # FFT round-off of the fields, whose largest entry is below 0.4
+    tol_nyq = 64 * eps(T)
+    for order in (2, 4), diamagnetic in (true, false)
+
+        st_n = CoadjointMaxwellState2D(basis, f0, Ax_n, Ay_n, Ex_n, Ey_n;
+            q, rmax = 6, project_coulomb = true)
+        @test eltype(st_n) === T && st_n.Ax isa Matrix{T} && st_n.Ey_perp isa Matrix{T}
+        @test nyq_x(st_n.Ax) < tol_nyq
+        @test nyq_x(st_n.Ex_perp) < tol_nyq
+        @test nyq_y(st_n.Ay) < tol_nyq
+        @test nyq_y(st_n.Ey_perp) < tol_nyq
+        # The other modes stay: the y-mode of Ax and the x-mode of Ay
+        @test maximum(abs, st_n.Ax) > T(0.04) && maximum(abs, st_n.Ay) > T(0.05)
+        ws_n = CoadjointMaxwellWorkspace(st_n)
+        method_n = CoadjointMaxwellSplitting(order; diamagnetic)
+        for _ in 1:3
+            coadjoint_maxwell_step!(st_n, method_n, ws_n, T(0.1))
+        end
+        @test nyq_x(st_n.Ax) < tol_nyq
+        @test nyq_x(st_n.Ex_perp) < tol_nyq
+        @test nyq_y(st_n.Ay) < tol_nyq
+        @test nyq_y(st_n.Ey_perp) < tol_nyq
+    end
+
     # Matrix vs callable agreement & view/mixed-type acceptance
     Ax_m = T[T(0.05) * cos(ky0 * (y - ay)) for x in basis.x, y in basis.y]
     Ay_m = T[-T(0.06) * sin(kx0 * (x - ax)) for x in basis.x, y in basis.y]

@@ -1462,8 +1462,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:461`
-- **evidence:** the density sums (`maxwell_2d.jl:461`, `:909`), 1D/2D FFTs, field squares, and
+- **location:** `src/coadjoint/maxwell_2d.jl:482`
+- **evidence:** the density sums (`maxwell_2d.jl:482`, `:930`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
@@ -1518,15 +1518,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:1004`
-- **evidence:** the kinetic substeps (`maxwell_2d.jl:1004`, one kernel for x and y) evaluate
-  `τ_sub * (v^2 / 2)` and the potential kick (`:924`) evaluates `τ_sub * (q * ϕ)` before the
-  division by `hbar`; the Peierls gauge phase (`:363`) evaluates `q * Λ` before the division by
-  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1123`);
-  `ωp²` (`:813`) forms `q * q`; the Poisson products (`:471`, `:917`) form `q * G_hat`; the
-  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:994`, with the strips at `:385`, `:386`)
-  and `q / k` (`:369`); and
-  `coadjoint_maxwell_invariants` (`:659`) evaluates the Casimirs with `_casimirs_2d`, which forms
+- **location:** `src/coadjoint/maxwell_2d.jl:1025`
+- **evidence:** the kinetic substeps (`maxwell_2d.jl:1025`, one kernel for x and y) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`:945`) evaluates `τ_sub * (q * ϕ)` before the
+  division by `hbar`; the Peierls gauge phase (`:377`) evaluates `q * Λ` before the division by
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1144`);
+  `ωp²` (`:834`) forms `q * q`; the Poisson products (`:492`, `:938`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1015`, with the strips at `:399`, `:400`)
+  and `q / k` (`:383`); and
+  `coadjoint_maxwell_invariants` (`:680`) evaluates the Casimirs with `_casimirs_2d`, which forms
   `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
@@ -1552,39 +1552,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   without rescaling, decided by the user on PR #193 and applied to the 2D2V Vlasov–Maxwell step
   and invariants on PR #201 (see K191, K194 and K196)
 
-### K199 · The x-Nyquist content of `Ax` and the y-Nyquist content of `Ay` do not couple to the orbitals of `CoadjointMaxwellState2D`, but rotate in `Φ_EM` and count in `energy_B`.
-
-- **location:** `src/coadjoint/maxwell_2d.jl:399`
-- **evidence:** the Peierls decomposition `_peierls_lambda_2d!` (`maxwell_2d.jl:399`), which
-  the invariants and step 1 of `_maxwell_2d_step_axis!` call, divides by `kx_d1` and
-  `ky_d1`, which are zero at the Nyquist index, so `Ax = Ax_bar + ∂_x Λ_x` misses the x-Nyquist
-  content of `Ax`, and likewise for `Ay`. That content is divergence-free and passes the Coulomb
-  check, but `Φ_EM` rotates it with the full `k2`, and `energy_B` (`:652`) counts it; the kinetic
-  constructor's shift `p - q A` (`:289`) uses the full `A`. On
-  `CoadjointFourierBasis2D((0.0, 4π), (0.0, 3π), 8, 6; hbar = 0.8)` with a rank-6 state from
-  `f0 = (1 + 0.2 cos(x / 2)) exp(-(vx² + vy²) / 2) / 2π` and `q = -1.2`, adding
-  `Ax[i, j] = 0.3 (-1)^(i+1) cos(2π y[j] / 3π)` gives `div_A_error = 0.0`, leaves
-  `energy_kinetic_x = 6.50753210299521` unchanged in every digit, and sets `energy_B = 11.84`
-  and `maximum(abs, Bz) = 0.173`. After 5 steps of `CoadjointMaxwellSplitting(2)` (with
-  `diamagnetic` true or false, `τ = 0.1`), `U` differs from the run without that `Ax` by
-  3.4e-16, while `Ex_perp` differs by 0.55. The y twin, `Ay[i, j] = 0.3 (-1)^(j+1)
-  cos(2π x[i] / 4π)`, gives `energy_kinetic_y` unchanged, `energy_B = 11.33`, a `U` difference of
-  3.7e-16 and an `Ey_perp` difference of 0.53.
-- **kind:** defect
-- **found:** PR #201
-
 ### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:601`
+- **location:** `src/coadjoint/maxwell_2d.jl:622`
 - **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
-  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:591`, `:601`)
+  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:612`, `:622`)
   multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
   round-off for every state. On `CoadjointFourierBasis2D((0.0, 4π), (0.0, 3π), 8, 6; hbar = 0.8)`
   with three random states (`U = randn(Xoshiro(201), ComplexF64, 8, 6, 3)`, `Λ = 10 rand(3)`,
   random `Ax`, `q = -1.7`), `gauss_error` is between 7.1e-15 and 8.0e-15, where
   `maximum(abs, q n)` is between 37 and 64 and the orthonormality error between 48 and 58. The
-  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:168`, `:859`, `:954`,
-  `:1098`) therefore test nothing about the step. `coadjoint_invariants` of
+  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:168`, `:900`, `:995`,
+  `:1139`) therefore test nothing about the step. `coadjoint_invariants` of
   `CoadjointOrbitDistribution2D` builds its residual the same way.
 - **kind:** missing test
 - **found:** PR #201

@@ -106,7 +106,8 @@ Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-base
 `Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`. It does not check or
 enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) or
 Coulomb-gauge solenoidality (``\nabla \cdot A = \nabla \cdot E_\perp = 0``): supply orthonormal
-columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields or use the
+columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields without an
+x-Nyquist mode in `Ax` and `Ex_perp` or a y-Nyquist mode in `Ay` and `Ey_perp`, or use the
 kinetic constructor with `project_coulomb = true`.
 
     CoadjointMaxwellState2D(basis, f0, Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
@@ -117,7 +118,9 @@ Construct a positive rank-`R` 2D2V coadjoint-orbit Vlasov–Maxwell state from `
 and initial fields `Ax_init`, `Ay_init`, `Ex_perp_init`, `Ey_perp_init` (each either an
 `AbstractMatrix{<:Real}` of size `(Nx, Ny)` or a callable `g(x, y)` sampled on
 `(basis.x[i], basis.y[j])`). When `project_coulomb = true` (default), applies the orthogonal 2D
-Leray projection onto ``\nabla \cdot A = \nabla \cdot E_\perp = 0`` before applying the exact
+Leray projection onto ``\nabla \cdot A = \nabla \cdot E_\perp = 0``, which also removes the
+x-Nyquist mode of `Ax` and `Ex_perp` and the y-Nyquist mode of `Ay` and `Ey_perp` that the
+Nyquist-zeroed first derivative cannot see, before applying the exact
 canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)`` during positive square-root
 factorisation. Negative values of `f0` are clipped to zero; an identically zero or non-positive
 `f0` yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital. Keeps
@@ -206,6 +209,17 @@ function _init_maxwell_2d_field(basis::CoadjointFourierBasis2D{T},
     return out
 end
 
+# Leray projector of the Maxwell fields at the mode (i, j): the projector `Pxx`, `Pxy`, `Pyy` of
+# the basis onto kx_d1 vx + ky_d1 vy = 0, with the x-Nyquist mode of the x component and the
+# y-Nyquist mode of the y component removed. The Nyquist-zeroed first derivative cannot see
+# these two modes, so they would not couple to the orbitals through the Peierls substeps.
+@inline function _maxwell_leray_2d(basis::CoadjointFourierBasis2D{T}, i::Int,
+        j::Int) where {T <: Union{Float32, Float64}}
+    pxx = i == basis.Nx ÷ 2 + 1 ? zero(T) : basis.Pxx[i, j]
+    pyy = j == basis.Ny ÷ 2 + 1 ? zero(T) : basis.Pyy[i, j]
+    return pxx, basis.Pxy[i, j], pyy
+end
+
 function _leray_project_2d(basis::CoadjointFourierBasis2D{T},
         vx::Matrix{T}, vy::Matrix{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
@@ -213,13 +227,13 @@ function _leray_project_2d(basis::CoadjointFourierBasis2D{T},
     vhy = Matrix{Complex{T}}(vy)
     fft!(vhx)
     fft!(vhy)
-    Pxx, Pxy, Pyy = basis.Pxx, basis.Pxy, basis.Pyy
     @inbounds for j in 1:Ny, i in 1:Nx
 
+        pxx, pxy, pyy = _maxwell_leray_2d(basis, i, j)
         ax = vhx[i, j]
         ay = vhy[i, j]
-        vhx[i, j] = Pxx[i, j] * ax + Pxy[i, j] * ay
-        vhy[i, j] = Pxy[i, j] * ax + Pyy[i, j] * ay
+        vhx[i, j] = pxx * ax + pxy * ay
+        vhy[i, j] = pxy * ax + pyy * ay
     end
     ifft!(vhx)
     ifft!(vhy)
@@ -384,9 +398,16 @@ end
 # Area of a strip across the axis, which turns the k = 0 flux into the k = 0 current density.
 @inline _axis_strip(basis::CoadjointFourierBasis2D, ::Val{1}) = basis.Lx * basis.hy
 @inline _axis_strip(basis::CoadjointFourierBasis2D, ::Val{2}) = basis.hx * basis.Ly
-# The column of the Leray projector that a current along the axis enters: (P_xd, P_yd).
-@inline _axis_leray(basis::CoadjointFourierBasis2D, ::Val{1}) = (basis.Pxx, basis.Pxy)
-@inline _axis_leray(basis::CoadjointFourierBasis2D, ::Val{2}) = (basis.Pxy, basis.Pyy)
+# The column of the Maxwell Leray projector at the mode (i, j) that a current along the axis
+# enters: (P_xd, P_yd).
+@inline function _axis_leray(basis::CoadjointFourierBasis2D, ::Val{1}, i::Int, j::Int)
+    pxx, pxy, _ = _maxwell_leray_2d(basis, i, j)
+    return pxx, pxy
+end
+@inline function _axis_leray(basis::CoadjointFourierBasis2D, ::Val{2}, i::Int, j::Int)
+    _, pxy, pyy = _maxwell_leray_2d(basis, i, j)
+    return pxy, pyy
+end
 @inline _axis_field(st::CoadjointMaxwellState2D, ::Val{1}) = st.Ax
 @inline _axis_field(st::CoadjointMaxwellState2D, ::Val{2}) = st.Ay
 @inline _axis_name(::Val{1}) = "x"
@@ -965,8 +986,8 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     plan_f, plan_b, plan_f_U, plan_b_U = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
 
-    # 1. Peierls gauge decomposition along the axis: A = A_bar + ∂ λ plus the Nyquist content
-    #    of A along the axis, which k_d1 = 0 drops (K199)
+    # 1. Peierls gauge decomposition along the axis: A = A_bar + ∂ λ; k_d1 = 0 drops the Nyquist
+    #    mode of A along the axis, which the Leray projection removes
     _peierls_lambda_2d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
     @inbounds for j in 1:Ny, i in 1:Nx
 
@@ -1065,12 +1086,12 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
 
     # 6. Leray projection of the current along the axis, (ΔQx, 0) or (0, ΔQy), onto ∇·E_perp = 0
     mul!(hat1, data.plan_f2, buf1)
-    P_x, P_y = _axis_leray(basis, axis)
     @inbounds for j in 1:Ny, i in 1:Nx
 
+        p_x, p_y = _axis_leray(basis, axis, i, j)
         h1 = hat1[i, j]
-        hat2[i, j] = P_x[i, j] * h1
-        hat3[i, j] = P_y[i, j] * h1
+        hat2[i, j] = p_x * h1
+        hat3[i, j] = p_y * h1
     end
     mul!(buf2, data.plan_b2, hat2)
     mul!(buf3, data.plan_b2, hat3)
@@ -1157,7 +1178,10 @@ shape mismatches and `ArgumentError` on all other invalid inputs. A zero step (`
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and Leray-projects
 the exact discrete continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)`` onto
-``\nabla \cdot E_\perp = 0``. If any phase evaluation, field update, or orbital transform
+``\nabla \cdot E_\perp = 0`` with the projection of the kinetic constructor, which keeps the
+x-Nyquist mode of `Ex_perp` and the y-Nyquist mode of `Ey_perp` out of the currents; a state
+without these modes and without the x-Nyquist mode of `Ax` and the y-Nyquist mode of `Ay` keeps
+none of them. If any phase evaluation, field update, or orbital transform
 overflows, rolls back all five mutable fields (`U`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`) to their
 exact pre-step values and throws `ErrorException`.
 
