@@ -718,8 +718,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   4.42 ms on 256 × 515: its time grows linearly in the number of coefficients, and that of the
   dense solve grows faster. Zygote still cannot differentiate the bridge loss, and the
   structured solve has no AD rule (K207); ForwardDiff in the parameters of the spline frontend
-  gives the gradient of the dense solve. The mass operators write scratch buffers of their own,
-  so a deposition layer belongs to one task, as its docstring now says.
+  gives the gradient of the dense solve. The circulant mass operator writes a scratch buffer of
+  its own on every solve, so a deposition layer belongs to one task, as its docstring now says.
 - **The known issue of the two fixed-point iterations of `LowRankParitySplitting` on the grid is
   K185.** It was filed as K157, an ID that the branch of #170 had already taken for an entry that
   it removed before its merge. `KNOWN_ISSUES.md` never reuses an ID, so the entry takes the next
