@@ -24,7 +24,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
   with a copying direct constructor and a positive square-root kinetic factorisation constructor
   supporting matrix or callable initial fields, optional Leray projection (`project_coulomb =
-  true`), index-based `cispi` DFT phases, and the exact canonical shift `(vx, vy) = (px - q Ax,
+  true`, which also removes the x-Nyquist mode of `Ax` and `Ex_perp` and the y-Nyquist mode of
+  `Ay` and `Ey_perp`, consistent with the Nyquist-zeroed first derivative), index-based `cispi` DFT phases, and the exact canonical shift `(vx, vy) = (px - q Ax,
   py - q Ay)`. Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex`, `Ey`, `Bz`, and copied `Ax`,
   `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (exact Peierls kinetic energies,
   Nyquist-consistent `energy_B` via full `basis.k2`, `purity_casimir` and `cubic_casimir`, and
