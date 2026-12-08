@@ -401,7 +401,7 @@ end
           coadjoint_maxwell_invariants(st_full).mass
 end
 
-@testset "CoadjointMaxwellState3D invariants, Nyquist energy_B (MU1), 3D kinetic energy (MU2), and Casimirs, $T" for T in (
+@testset "CoadjointMaxwellState3D invariants, Nyquist energy_B, 3D kinetic energy, and Casimirs, $T" for T in (
     Float64, Float32)
     Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
     Nx, Ny, Nz = 6, 4, 4
@@ -436,7 +436,7 @@ end
     @test isapprox(invs.energy_B, eb_from_B; rtol = tol_exact)
     @test invs.div_B_error < tol_div
 
-    # Analytic 3D Peierls kinetic energy (kills MU2: dropping energy_kinetic_z)
+    # Analytic 3D Peierls kinetic energy across all three axes (including energy_kinetic_z)
     inv_sqrtN = inv(sqrt(T(Nx * Ny * Nz)))
     kx1, ky1, kz1 = basis.kx[2], basis.ky[2], basis.kz[2]
     ax_bar0, ay_bar0, az_bar0 = T(0.21), T(-0.17), T(0.29)
@@ -470,7 +470,7 @@ end
     @test isapprox(inv_g.energy_kinetic_z, ekz_ref; rtol = tol_exact)
     @test isapprox(inv_g.energy_kinetic, ekx_ref + eky_ref + ekz_ref; rtol = tol_exact)
 
-    # Nyquist-mode energy_B uses full basis.k2 even when B == 0 (kills MU1)
+    # Nyquist-mode energy_B uses full basis.k2 even when B == 0
     nx_nyq = Nx ÷ 2 + 1
     ny_nyq = Ny ÷ 2 + 1
     nz_nyq = Nz ÷ 2 + 1
@@ -822,7 +822,7 @@ end
         st_reb, method, ws, T(0.1))
 end
 
-@testset "5-piece Peierls-Coulomb step: Strang-2 & Yoshida-4 orders, diamagnetic parity (MU3), conservation (MU4), and reversibility, $T" for T in (
+@testset "5-piece Peierls-Coulomb step: Strang-2 & Yoshida-4 orders, diamagnetic parity, conservation, and reversibility, $T" for T in (
     Float64, Float32)
     Lx, Ly, Lz = T(4π), T(3.5π), T(3π)
     Nx, Ny, Nz = 6, 4, 4
@@ -908,7 +908,7 @@ end
         @test 3.8 <= log2(e4b_U / e4c_U) <= 4.2
     end
 
-    # 2. Diamagnetic vs non-diamagnetic O(τ^2) agreement (kills MU3: flipped diamagnetic sign)
+    # 2. Diamagnetic vs non-diamagnetic O(τ^2) agreement (checks diamagnetic sign)
     diffs_dia = T[]
     for nsteps in (2, 4)
         dt = T_final / T(nsteps)
@@ -931,7 +931,7 @@ end
     @test diffs_dia[2] < T(5e-2)
     @test 1.85 <= log2(diffs_dia[1] / diffs_dia[2]) <= 2.15
 
-    # 3. Multi-step conservation (kills MU4: omitting 3D Leray projection) and time-reversibility
+    # 3. Multi-step conservation (including 3D Leray projection) and time-reversibility
     for (ord, dia) in Iterators.product((2, 4), (true, false))
         method = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
         st = _copy_maxwell_3d(st0)
@@ -1189,7 +1189,7 @@ end
     @test inv3.energy_kinetic_z < tol_zero
 end
 
-@testset "0 B warm allocation and 7-field bit-exact overflow rollback (MU5), $T" for T in (
+@testset "0 B warm allocation and 7-field bit-exact overflow rollback, $T" for T in (
     Float64, Float32)
     Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
     Nx, Ny, Nz = 4, 4, 4
@@ -1209,7 +1209,7 @@ end
     end
 
     # 7-field bit-exact rollback: choose τ_ovf so step_EM(τ/2) and step_phi(τ/2) mutate ALL
-    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before step_x/y/z overflows (kills MU5)
+    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before step_x/y/z overflows
     b_sq = CoadjointFourierBasis3D(
         (zero(T), T(2π)), (zero(T), T(2π)), (zero(T), T(2π)), 4, 4, 4; hbar = T(2.0))
     st_rb = _make_maxwell_3d_state(b_sq; q = T(-1.3), rmax = 4)

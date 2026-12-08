@@ -29,16 +29,19 @@ function _check_maxwell_3d_dims(basis::CoadjointFourierBasis3D,
     return nothing
 end
 
-function _leray_project_3d(basis::CoadjointFourierBasis3D{T},
-        vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3}) where {T <:
-                                                                  Union{Float32, Float64}}
+function _leray_project_3d!(vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3},
+        vhx::Array{Complex{T}, 3}, vhy::Array{Complex{T}, 3}, vhz::Array{Complex{T}, 3},
+        plan_f3, plan_b3,
+        basis::CoadjointFourierBasis3D{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    vhx = Array{Complex{T}, 3}(vx)
-    vhy = Array{Complex{T}, 3}(vy)
-    vhz = Array{Complex{T}, 3}(vz)
-    fft!(vhx)
-    fft!(vhy)
-    fft!(vhz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        vhx[i, j, l] = Complex{T}(vx[i, j, l])
+        vhy[i, j, l] = Complex{T}(vy[i, j, l])
+        vhz[i, j, l] = Complex{T}(vz[i, j, l])
+    end
+    mul!(vhx, plan_f3, vhx)
+    mul!(vhy, plan_f3, vhy)
+    mul!(vhz, plan_f3, vhz)
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     k2_d1 = basis.k2_d1
     @inbounds for l in 1:Nz
@@ -58,22 +61,36 @@ function _leray_project_3d(basis::CoadjointFourierBasis3D{T},
             end
         end
     end
-    ifft!(vhx)
-    ifft!(vhy)
-    ifft!(vhz)
-    return real.(vhx), real.(vhy), real.(vhz)
+    mul!(vhx, plan_b3, vhx)
+    mul!(vhy, plan_b3, vhy)
+    mul!(vhz, plan_b3, vhz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        vx[i, j, l] = real(vhx[i, j, l])
+        vy[i, j, l] = real(vhy[i, j, l])
+        vz[i, j, l] = real(vhz[i, j, l])
+    end
+    return nothing
 end
 
-function _div_3d_max(basis::CoadjointFourierBasis3D{T},
-        vx::Array{T, 3}, vy::Array{T, 3}, vz::Array{T, 3}) where {T <:
+function _leray_project_3d_pair!(basis::CoadjointFourierBasis3D{T},
+        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3},
+        Ex::Array{T, 3}, Ey::Array{T, 3}, Ez::Array{T, 3}) where {T <:
                                                                   Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    vhx = Array{Complex{T}, 3}(vx)
-    vhy = Array{Complex{T}, 3}(vy)
-    vhz = Array{Complex{T}, 3}(vz)
-    fft!(vhx)
-    fft!(vhy)
-    fft!(vhz)
+    buf1 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf2 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf3 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    plan_f3 = plan_fft!(buf1)
+    plan_b3 = plan_ifft!(buf1)
+    _leray_project_3d!(Ax, Ay, Az, buf1, buf2, buf3, plan_f3, plan_b3, basis)
+    _leray_project_3d!(Ex, Ey, Ez, buf1, buf2, buf3, plan_f3, plan_b3, basis)
+    return nothing
+end
+
+function _div_3d_hat_max!(div_buf::Array{Complex{T}, 3},
+        vhx::Array{Complex{T}, 3}, vhy::Array{Complex{T}, 3}, vhz::Array{Complex{T}, 3},
+        plan_b3, basis::CoadjointFourierBasis3D{T}) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     @inbounds for l in 1:Nz
         kzl = kz_d1[l]
@@ -81,31 +98,22 @@ function _div_3d_max(basis::CoadjointFourierBasis3D{T},
             kyj = ky_d1[j]
             for i in 1:Nx
                 s = kx_d1[i] * vhx[i, j, l] + kyj * vhy[i, j, l] + kzl * vhz[i, j, l]
-                vhx[i, j, l] = Complex{T}(-imag(s), real(s))
+                div_buf[i, j, l] = Complex{T}(-imag(s), real(s))
             end
         end
     end
-    ifft!(vhx)
+    mul!(div_buf, plan_b3, div_buf)
     dmax = zero(T)
-    @inbounds for val in vhx
+    @inbounds for val in div_buf
         dmax = max(dmax, abs(real(val)))
     end
     return dmax
 end
 
-function _curl_3d(basis::CoadjointFourierBasis3D{T},
-        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3}) where {T <:
-                                                                  Union{Float32, Float64}}
+function _curl_3d_hat!(Ahx::Array{Complex{T}, 3}, Ahy::Array{Complex{T}, 3},
+        Ahz::Array{Complex{T}, 3},
+        basis::CoadjointFourierBasis3D{T}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    Ahx = Array{Complex{T}, 3}(Ax)
-    Ahy = Array{Complex{T}, 3}(Ay)
-    Ahz = Array{Complex{T}, 3}(Az)
-    fft!(Ahx)
-    fft!(Ahy)
-    fft!(Ahz)
-    Bhx = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Bhy = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Bhz = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     @inbounds for l in 1:Nz
         kzl = kz_d1[l]
@@ -119,16 +127,13 @@ function _curl_3d(basis::CoadjointFourierBasis3D{T},
                 sx = kyj * az - kzl * ay
                 sy = kzl * ax - kxi * az
                 sz = kxi * ay - kyj * ax
-                Bhx[i, j, l] = Complex{T}(-imag(sx), real(sx))
-                Bhy[i, j, l] = Complex{T}(-imag(sy), real(sy))
-                Bhz[i, j, l] = Complex{T}(-imag(sz), real(sz))
+                Ahx[i, j, l] = Complex{T}(-imag(sx), real(sx))
+                Ahy[i, j, l] = Complex{T}(-imag(sy), real(sy))
+                Ahz[i, j, l] = Complex{T}(-imag(sz), real(sz))
             end
         end
     end
-    ifft!(Bhx)
-    ifft!(Bhy)
-    ifft!(Bhz)
-    return real.(Bhx), real.(Bhy), real.(Bhz)
+    return nothing
 end
 
 function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
@@ -189,8 +194,7 @@ function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
     all(isfinite, Ez_T) || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ez_perp contains non-finite entries in $T"))
     if project_coulomb
-        Ax_T, Ay_T, Az_T = _leray_project_3d(basis, Ax_T, Ay_T, Az_T)
-        Ex_T, Ey_T, Ez_T = _leray_project_3d(basis, Ex_T, Ey_T, Ez_T)
+        _leray_project_3d_pair!(basis, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T)
         (all(isfinite, Ax_T) && all(isfinite, Ay_T) && all(isfinite, Az_T) &&
          all(isfinite, Ex_T) && all(isfinite, Ey_T) && all(isfinite, Ez_T)) ||
             throw(ArgumentError(
@@ -412,8 +416,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
 
     if project_coulomb
-        Ax, Ay, Az = _leray_project_3d(basis, Ax, Ay, Az)
-        Ex_perp, Ey_perp, Ez_perp = _leray_project_3d(basis, Ex_perp, Ey_perp, Ez_perp)
+        _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
          all(isfinite, Ex_perp) && all(isfinite, Ey_perp) && all(isfinite, Ez_perp)) ||
             throw(ArgumentError(
@@ -495,97 +498,107 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
         q = q_T, project_coulomb = false)
 end
 
-function _peierls_decompose_x_3d(basis::CoadjointFourierBasis3D{T}, q::T,
+function _peierls_decompose_x_3d!(G_phase::Array{Complex{T}, 3},
+        Ax_bar::Matrix{T}, plan_fx, plan_bx,
+        basis::CoadjointFourierBasis3D{T}, q::T,
         Ax::Array{T, 3}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    Ax_hat = Array{Complex{T}, 3}(Ax)
-    fft!(Ax_hat, 1)
-    Ax_bar = Matrix{T}(undef, Ny, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        G_phase[i, j, l] = Complex{T}(Ax[i, j, l])
+    end
+    mul!(G_phase, plan_fx, G_phase)
     invNx = inv(T(Nx))
     kx_d1 = basis.kx_d1
     @inbounds for l in 1:Nz, j in 1:Ny
 
-        Ax_bar[j, l] = real(Ax_hat[1, j, l]) * invNx
-        Ax_hat[1, j, l] = zero(Complex{T})
+        Ax_bar[j, l] = real(G_phase[1, j, l]) * invNx
+        G_phase[1, j, l] = zero(Complex{T})
         for i in 2:Nx
             ki = kx_d1[i]
             if iszero(ki)
-                Ax_hat[i, j, l] = zero(Complex{T})
+                G_phase[i, j, l] = zero(Complex{T})
             else
-                val = Ax_hat[i, j, l]
-                Ax_hat[i, j, l] = Complex{T}(imag(val) / ki, -real(val) / ki)
+                val = G_phase[i, j, l]
+                G_phase[i, j, l] = Complex{T}(imag(val) / ki, -real(val) / ki)
             end
         end
     end
-    ifft!(Ax_hat, 1)
+    mul!(G_phase, plan_bx, G_phase)
     hbar = basis.hbar
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        Ax_hat[i, j, l] = cis((q * real(Ax_hat[i, j, l])) / hbar)
+        G_phase[i, j, l] = cis((q * real(G_phase[i, j, l])) / hbar)
     end
-    return Ax_bar, Ax_hat
+    return nothing
 end
 
-function _peierls_decompose_y_3d(basis::CoadjointFourierBasis3D{T}, q::T,
+function _peierls_decompose_y_3d!(G_phase::Array{Complex{T}, 3},
+        Ay_bar::Matrix{T}, plan_fy, plan_by,
+        basis::CoadjointFourierBasis3D{T}, q::T,
         Ay::Array{T, 3}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    Ay_hat = Array{Complex{T}, 3}(Ay)
-    fft!(Ay_hat, 2)
-    Ay_bar = Matrix{T}(undef, Nx, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        G_phase[i, j, l] = Complex{T}(Ay[i, j, l])
+    end
+    mul!(G_phase, plan_fy, G_phase)
     invNy = inv(T(Ny))
     ky_d1 = basis.ky_d1
     @inbounds for l in 1:Nz, i in 1:Nx
 
-        Ay_bar[i, l] = real(Ay_hat[i, 1, l]) * invNy
-        Ay_hat[i, 1, l] = zero(Complex{T})
+        Ay_bar[i, l] = real(G_phase[i, 1, l]) * invNy
+        G_phase[i, 1, l] = zero(Complex{T})
         for j in 2:Ny
             kj = ky_d1[j]
             if iszero(kj)
-                Ay_hat[i, j, l] = zero(Complex{T})
+                G_phase[i, j, l] = zero(Complex{T})
             else
-                val = Ay_hat[i, j, l]
-                Ay_hat[i, j, l] = Complex{T}(imag(val) / kj, -real(val) / kj)
+                val = G_phase[i, j, l]
+                G_phase[i, j, l] = Complex{T}(imag(val) / kj, -real(val) / kj)
             end
         end
     end
-    ifft!(Ay_hat, 2)
+    mul!(G_phase, plan_by, G_phase)
     hbar = basis.hbar
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        Ay_hat[i, j, l] = cis((q * real(Ay_hat[i, j, l])) / hbar)
+        G_phase[i, j, l] = cis((q * real(G_phase[i, j, l])) / hbar)
     end
-    return Ay_bar, Ay_hat
+    return nothing
 end
 
-function _peierls_decompose_z_3d(basis::CoadjointFourierBasis3D{T}, q::T,
+function _peierls_decompose_z_3d!(G_phase::Array{Complex{T}, 3},
+        Az_bar::Matrix{T}, plan_fz, plan_bz,
+        basis::CoadjointFourierBasis3D{T}, q::T,
         Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    Az_hat = Array{Complex{T}, 3}(Az)
-    fft!(Az_hat, 3)
-    Az_bar = Matrix{T}(undef, Nx, Ny)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        G_phase[i, j, l] = Complex{T}(Az[i, j, l])
+    end
+    mul!(G_phase, plan_fz, G_phase)
     invNz = inv(T(Nz))
     kz_d1 = basis.kz_d1
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        Az_bar[i, j] = real(Az_hat[i, j, 1]) * invNz
-        Az_hat[i, j, 1] = zero(Complex{T})
+        Az_bar[i, j] = real(G_phase[i, j, 1]) * invNz
+        G_phase[i, j, 1] = zero(Complex{T})
         for l in 2:Nz
             kl = kz_d1[l]
             if iszero(kl)
-                Az_hat[i, j, l] = zero(Complex{T})
+                G_phase[i, j, l] = zero(Complex{T})
             else
-                val = Az_hat[i, j, l]
-                Az_hat[i, j, l] = Complex{T}(imag(val) / kl, -real(val) / kl)
+                val = G_phase[i, j, l]
+                G_phase[i, j, l] = Complex{T}(imag(val) / kl, -real(val) / kl)
             end
         end
     end
-    ifft!(Az_hat, 3)
+    mul!(G_phase, plan_bz, G_phase)
     hbar = basis.hbar
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        Az_hat[i, j, l] = cis((q * real(Az_hat[i, j, l])) / hbar)
+        G_phase[i, j, l] = cis((q * real(G_phase[i, j, l])) / hbar)
     end
-    return Az_bar, Az_hat
+    return nothing
 end
 
-function _maxwell_3d_density_poisson(
+function _maxwell_3d_density_poisson!(n::Array{T, 3}, ϕ_buf::Array{Complex{T}, 3},
+        ϕ_hat::Array{Complex{T}, 3}, plan_f3, plan_b3,
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
     basis = st.basis
     U = st.U
@@ -594,8 +607,6 @@ function _maxwell_3d_density_poisson(
     Nx, Ny, Nz, R = size(U)
     inv_dV = inv(basis.dV)
 
-    n = Array{T, 3}(undef, Nx, Ny, Nz)
-    n_c = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         s = zero(T)
         for a in 1:R
@@ -603,23 +614,21 @@ function _maxwell_3d_density_poisson(
         end
         nijl = s * inv_dV
         n[i, j, l] = nijl
-        n_c[i, j, l] = Complex{T}(nijl)
+        ϕ_buf[i, j, l] = Complex{T}(nijl)
     end
-    fft!(n_c)
-    ϕ_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    mul!(ϕ_buf, plan_f3, ϕ_buf)
     G_hat = basis.G_hat
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ph = (q * G_hat[i, j, l]) * n_c[i, j, l]
+        ph = (q * G_hat[i, j, l]) * ϕ_buf[i, j, l]
         ϕ_hat[i, j, l] = ph
-        n_c[i, j, l] = ph
+        ϕ_buf[i, j, l] = ph
     end
-    ifft!(n_c)
-    ϕ = real.(n_c)
-    return n, ϕ, ϕ_hat
+    mul!(ϕ_buf, plan_b3, ϕ_buf)
+    return nothing
 end
 
 function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
-        n::Array{T, 3}) where {T <: Union{Float32, Float64}}
+        n::Array{T, 3}, u_buf::Array{Complex{T}, 3}) where {T <: Union{Float32, Float64}}
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -631,7 +640,6 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
     Jx = zeros(T, Nx, Ny, Nz)
     Jy = zeros(T, Nx, Ny, Nz)
     Jz = zeros(T, Nx, Ny, Nz)
-    u_buf = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     plan_fx = plan_fft!(u_buf, 1)
     plan_bx = plan_ifft!(u_buf, 1)
     plan_fy = plan_fft!(u_buf, 2)
@@ -737,49 +745,92 @@ function coadjoint_maxwell_fields(
     _check_maxwell_3d_shape(st, "coadjoint_maxwell_fields")
     basis = st.basis
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    n, ϕ, ϕ_hat = _maxwell_3d_density_poisson(st)
 
-    Ex_l_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Ey_l_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Ez_l_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
-    @inbounds for l in 1:Nz
-        kzl = kz_d1[l]
-        for j in 1:Ny
-            kyj = ky_d1[j]
-            for i in 1:Nx
-                ph = ϕ_hat[i, j, l]
-                kxi = kx_d1[i]
-                Ex_l_hat[i, j, l] = Complex{T}(kxi * imag(ph), -kxi * real(ph))
-                Ey_l_hat[i, j, l] = Complex{T}(kyj * imag(ph), -kyj * real(ph))
-                Ez_l_hat[i, j, l] = Complex{T}(kzl * imag(ph), -kzl * real(ph))
-            end
-        end
+    n = Array{T, 3}(undef, Nx, Ny, Nz)
+    buf1 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf2 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf3 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    plan_f3 = plan_fft!(buf1)
+    plan_b3 = plan_ifft!(buf1)
+
+    _maxwell_3d_density_poisson!(n, buf1, buf2, plan_f3, plan_b3, st)
+    ϕ = Array{T, 3}(undef, Nx, Ny, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ϕ[i, j, l] = real(buf1[i, j, l])
     end
-    ifft!(Ex_l_hat)
-    ifft!(Ey_l_hat)
-    ifft!(Ez_l_hat)
 
+    kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     Ex_long = Array{T, 3}(undef, Nx, Ny, Nz)
     Ey_long = Array{T, 3}(undef, Nx, Ny, Nz)
     Ez_long = Array{T, 3}(undef, Nx, Ny, Nz)
     Ex = Array{T, 3}(undef, Nx, Ny, Nz)
     Ey = Array{T, 3}(undef, Nx, Ny, Nz)
     Ez = Array{T, 3}(undef, Nx, Ny, Nz)
+
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        exl = real(Ex_l_hat[i, j, l])
-        eyl = real(Ey_l_hat[i, j, l])
-        ezl = real(Ez_l_hat[i, j, l])
+        ph = buf2[i, j, l]
+        kxi = kx_d1[i]
+        buf1[i, j, l] = Complex{T}(kxi * imag(ph), -kxi * real(ph))
+    end
+    mul!(buf1, plan_b3, buf1)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        exl = real(buf1[i, j, l])
         Ex_long[i, j, l] = exl
-        Ey_long[i, j, l] = eyl
-        Ez_long[i, j, l] = ezl
         Ex[i, j, l] = exl + st.Ex_perp[i, j, l]
+    end
+
+    @inbounds for l in 1:Nz, j in 1:Ny
+
+        kyj = ky_d1[j]
+        for i in 1:Nx
+            ph = buf2[i, j, l]
+            buf1[i, j, l] = Complex{T}(kyj * imag(ph), -kyj * real(ph))
+        end
+    end
+    mul!(buf1, plan_b3, buf1)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        eyl = real(buf1[i, j, l])
+        Ey_long[i, j, l] = eyl
         Ey[i, j, l] = eyl + st.Ey_perp[i, j, l]
+    end
+
+    @inbounds for l in 1:Nz
+        kzl = kz_d1[l]
+        for j in 1:Ny, i in 1:Nx
+
+            ph = buf2[i, j, l]
+            buf1[i, j, l] = Complex{T}(kzl * imag(ph), -kzl * real(ph))
+        end
+    end
+    mul!(buf1, plan_b3, buf1)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        ezl = real(buf1[i, j, l])
+        Ez_long[i, j, l] = ezl
         Ez[i, j, l] = ezl + st.Ez_perp[i, j, l]
     end
 
-    Bx, By, Bz = _curl_3d(basis, st.Ax, st.Ay, st.Az)
-    Jx, Jy, Jz = _maxwell_3d_weyl_currents(st, n)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        buf1[i, j, l] = Complex{T}(st.Ax[i, j, l])
+        buf2[i, j, l] = Complex{T}(st.Ay[i, j, l])
+        buf3[i, j, l] = Complex{T}(st.Az[i, j, l])
+    end
+    mul!(buf1, plan_f3, buf1)
+    mul!(buf2, plan_f3, buf2)
+    mul!(buf3, plan_f3, buf3)
+    _curl_3d_hat!(buf1, buf2, buf3, basis)
+    mul!(buf1, plan_b3, buf1)
+    mul!(buf2, plan_b3, buf2)
+    mul!(buf3, plan_b3, buf3)
+    Bx = Array{T, 3}(undef, Nx, Ny, Nz)
+    By = Array{T, 3}(undef, Nx, Ny, Nz)
+    Bz = Array{T, 3}(undef, Nx, Ny, Nz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        Bx[i, j, l] = real(buf1[i, j, l])
+        By[i, j, l] = real(buf2[i, j, l])
+        Bz[i, j, l] = real(buf3[i, j, l])
+    end
+
+    Jx, Jy, Jz = _maxwell_3d_weyl_currents(st, n, buf1)
 
     return (; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz,
         Ax = copy(st.Ax), Ay = copy(st.Ay), Az = copy(st.Az),
@@ -831,12 +882,20 @@ function coadjoint_maxwell_invariants(
     dV = basis.dV
     invN = inv((T(Nx) * T(Ny)) * T(Nz))
 
-    n, ϕ, ϕ_hat = _maxwell_3d_density_poisson(st)
+    n = Array{T, 3}(undef, Nx, Ny, Nz)
+    buf1 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf2 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf3 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    buf4 = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    plan_f3 = plan_fft!(buf1)
+    plan_b3 = plan_ifft!(buf1)
+
+    _maxwell_3d_density_poisson!(n, buf1, buf2, plan_f3, plan_b3, st)
     k2 = basis.k2
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ϕ_hat[i, j, l] = k2[i, j, l] * ϕ_hat[i, j, l]
+        buf2[i, j, l] = k2[i, j, l] * buf2[i, j, l]
     end
-    ifft!(ϕ_hat)
+    mul!(buf2, plan_b3, buf2)
 
     mass = dV * sum(n)
     n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
@@ -844,56 +903,82 @@ function coadjoint_maxwell_invariants(
     gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         dn = n[i, j, l] - n_bar
-        s_ep += dn * ϕ[i, j, l]
-        gauss_error = max(gauss_error, abs(real(ϕ_hat[i, j, l]) - q * dn))
+        s_ep += dn * real(buf1[i, j, l])
+        gauss_error = max(gauss_error, abs(real(buf2[i, j, l]) - q * dn))
     end
     energy_E_long = (T(0.5) * q) * dV * s_ep
 
-    # Exact Peierls gauge-covariant kinetic energies along x, y, and z
-    Ax_bar, Gx = _peierls_decompose_x_3d(basis, q, st.Ax)
-    Ay_bar, Gy = _peierls_decompose_y_3d(basis, q, st.Ay)
-    Az_bar, Gz = _peierls_decompose_z_3d(basis, q, st.Az)
+    # Exact Peierls gauge-covariant kinetic energies along x, y, and z (reusing buf1 and buf2)
     invNx = inv(T(Nx))
     invNy = inv(T(Ny))
     invNz = inv(T(Nz))
-    energy_kinetic_x = zero(T)
-    energy_kinetic_y = zero(T)
-    energy_kinetic_z = zero(T)
-    Ux_tilde = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Uy_tilde = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    Uz_tilde = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    plan_fx = plan_fft!(Ux_tilde, 1)
-    plan_fy = plan_fft!(Uy_tilde, 2)
-    plan_fz = plan_fft!(Uz_tilde, 3)
     vx_grid, vy_grid, vz_grid = basis.vx, basis.vy, basis.vz
+
+    plan_fx = plan_fft!(buf1, 1)
+    plan_bx = plan_ifft!(buf1, 1)
+    Ax_bar = Matrix{T}(undef, Ny, Nz)
+    _peierls_decompose_x_3d!(buf1, Ax_bar, plan_fx, plan_bx, basis, q, st.Ax)
+    energy_kinetic_x = zero(T)
     for a in 1:R
         la = Λ[a]
         iszero(la) && continue
         @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            u_ijla = U[i, j, l, a]
-            Ux_tilde[i, j, l] = conj(Gx[i, j, l]) * u_ijla
-            Uy_tilde[i, j, l] = conj(Gy[i, j, l]) * u_ijla
-            Uz_tilde[i, j, l] = conj(Gz[i, j, l]) * u_ijla
+            buf2[i, j, l] = conj(buf1[i, j, l]) * U[i, j, l, a]
         end
-        mul!(Ux_tilde, plan_fx, Ux_tilde)
-        mul!(Uy_tilde, plan_fy, Uy_tilde)
-        mul!(Uz_tilde, plan_fz, Uz_tilde)
+        mul!(buf2, plan_fx, buf2)
         wx = (T(0.5) * la) * invNx
+        @inbounds for l in 1:Nz, j in 1:Ny
+
+            qAxb = q * Ax_bar[j, l]
+            for i in 1:Nx
+                vx = vx_grid[i] - qAxb
+                energy_kinetic_x += wx * (vx * vx) * abs2(buf2[i, j, l])
+            end
+        end
+    end
+
+    plan_fy = plan_fft!(buf1, 2)
+    plan_by = plan_ifft!(buf1, 2)
+    Ay_bar = Matrix{T}(undef, Nx, Nz)
+    _peierls_decompose_y_3d!(buf1, Ay_bar, plan_fy, plan_by, basis, q, st.Ay)
+    energy_kinetic_y = zero(T)
+    for a in 1:R
+        la = Λ[a]
+        iszero(la) && continue
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            buf2[i, j, l] = conj(buf1[i, j, l]) * U[i, j, l, a]
+        end
+        mul!(buf2, plan_fy, buf2)
         wy = (T(0.5) * la) * invNy
+        @inbounds for l in 1:Nz, j in 1:Ny
+
+            vyj = vy_grid[j]
+            for i in 1:Nx
+                vy = vyj - q * Ay_bar[i, l]
+                energy_kinetic_y += wy * (vy * vy) * abs2(buf2[i, j, l])
+            end
+        end
+    end
+
+    plan_fz = plan_fft!(buf1, 3)
+    plan_bz = plan_ifft!(buf1, 3)
+    Az_bar = Matrix{T}(undef, Nx, Ny)
+    _peierls_decompose_z_3d!(buf1, Az_bar, plan_fz, plan_bz, basis, q, st.Az)
+    energy_kinetic_z = zero(T)
+    for a in 1:R
+        la = Λ[a]
+        iszero(la) && continue
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            buf2[i, j, l] = conj(buf1[i, j, l]) * U[i, j, l, a]
+        end
+        mul!(buf2, plan_fz, buf2)
         wz = (T(0.5) * la) * invNz
         @inbounds for l in 1:Nz
             vzl = vz_grid[l]
-            for j in 1:Ny
-                vyj = vy_grid[j]
-                qAxb = q * Ax_bar[j, l]
-                for i in 1:Nx
-                    vx = vx_grid[i] - qAxb
-                    vy = vyj - q * Ay_bar[i, l]
-                    vz = vzl - q * Az_bar[i, j]
-                    energy_kinetic_x += wx * (vx * vx) * abs2(Ux_tilde[i, j, l])
-                    energy_kinetic_y += wy * (vy * vy) * abs2(Uy_tilde[i, j, l])
-                    energy_kinetic_z += wz * (vz * vz) * abs2(Uz_tilde[i, j, l])
-                end
+            for j in 1:Ny, i in 1:Nx
+
+                vz = vzl - q * Az_bar[i, j]
+                energy_kinetic_z += wz * (vz * vz) * abs2(buf2[i, j, l])
             end
         end
     end
@@ -902,29 +987,40 @@ function coadjoint_maxwell_invariants(
     # Electromagnetic field energies (energy_B uses full basis.k2 including Nyquist modes)
     energy_E_perp = T(0.5) * dV *
                     (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp) + sum(abs2, st.Ez_perp))
-    Ahx = Array{Complex{T}, 3}(st.Ax)
-    Ahy = Array{Complex{T}, 3}(st.Ay)
-    Ahz = Array{Complex{T}, 3}(st.Az)
-    fft!(Ahx)
-    fft!(Ahy)
-    fft!(Ahz)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        buf1[i, j, l] = Complex{T}(st.Ax[i, j, l])
+        buf2[i, j, l] = Complex{T}(st.Ay[i, j, l])
+        buf3[i, j, l] = Complex{T}(st.Az[i, j, l])
+    end
+    mul!(buf1, plan_f3, buf1)
+    mul!(buf2, plan_f3, buf2)
+    mul!(buf3, plan_f3, buf3)
     eb_sum = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         eb_sum += k2[i, j, l] *
-                  (abs2(Ahx[i, j, l]) + abs2(Ahy[i, j, l]) + abs2(Ahz[i, j, l]))
+                  (abs2(buf1[i, j, l]) + abs2(buf2[i, j, l]) + abs2(buf3[i, j, l]))
     end
     energy_B = (T(0.5) * (dV * invN)) * eb_sum
     energy = ((energy_kinetic + energy_E_long) + energy_E_perp) + energy_B
 
+    div_A_error = _div_3d_hat_max!(buf4, buf1, buf2, buf3, plan_b3, basis)
+    _curl_3d_hat!(buf1, buf2, buf3, basis)
+    div_B_error = _div_3d_hat_max!(buf4, buf1, buf2, buf3, plan_b3, basis)
+
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        buf1[i, j, l] = Complex{T}(st.Ex_perp[i, j, l])
+        buf2[i, j, l] = Complex{T}(st.Ey_perp[i, j, l])
+        buf3[i, j, l] = Complex{T}(st.Ez_perp[i, j, l])
+    end
+    mul!(buf1, plan_f3, buf1)
+    mul!(buf2, plan_f3, buf2)
+    mul!(buf3, plan_f3, buf3)
+    div_E_perp_error = _div_3d_hat_max!(buf4, buf1, buf2, buf3, plan_b3, basis)
+
     U_mat = reshape(U, Nx * Ny * Nz, R)
-    G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
+    G_ov = adjoint(U_mat) * U_mat
     purity_casimir, cubic_casimir = _casimirs_3d(G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
-
-    Bx, By, Bz = _curl_3d(basis, st.Ax, st.Ay, st.Az)
-    div_B_error = _div_3d_max(basis, Bx, By, Bz)
-    div_A_error = _div_3d_max(basis, st.Ax, st.Ay, st.Az)
-    div_E_perp_error = _div_3d_max(basis, st.Ex_perp, st.Ey_perp, st.Ez_perp)
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_kinetic_z, energy_kinetic,
         energy_E_long, energy_E_perp, energy_B, energy,

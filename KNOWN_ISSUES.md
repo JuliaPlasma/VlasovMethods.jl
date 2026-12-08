@@ -1635,14 +1635,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1359`
-- **evidence:** the kinetic substeps (`maxwell_3d.jl:1359`, `:1495`, `:1631`) evaluate
-  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1212`) evaluates `τ_sub * (q * ϕijl)`
+- **location:** `src/coadjoint/maxwell_3d.jl:1455`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1455`, `:1591`, `:1727`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1308`) evaluates `τ_sub * (q * ϕijl)`
   before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1732`); `ωp2` (`:1118`) forms `q * q`; the Poisson products (`:612`, `:1206`) form
+  substeps (`:1828`); `ωp2` (`:1214`) forms `q * q`; the Poisson products (`:622`, `:1302`) form
   `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` (`:1350`, `:1486`, `:1622`) and `q / k` via `_current_mode_2d` (`:1400`,
-  `:1536`, `:1672`); `coadjoint_maxwell_invariants` (`:921`) evaluates the Casimirs via
+  `q / ((hx * hy) * Lz)` (`:1446`, `:1582`, `:1718`) and `q / k` via `_current_mode_2d` (`:1496`,
+  `:1632`, `:1768`); `coadjoint_maxwell_invariants` (`:1022`) evaluates the Casimirs via
   `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
   sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
