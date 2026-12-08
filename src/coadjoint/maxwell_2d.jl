@@ -85,6 +85,9 @@ floating-point precision `T ∈ {Float32, Float64}`:
 with ``-\Delta \phi = q(n - \bar{n})``, ``E = -\nabla\phi + E_\perp``, and
 ``B_z = \partial_x A_y - \partial_y A_x``.
 
+The type does not subtype `DistributionFunction`, because it provides no pointwise evaluation of
+the distribution function.
+
 Fields:
 
   - `basis::CoadjointFourierBasis2D{T}` (`const`): 2D periodic Fourier spectral basis;
@@ -121,8 +124,9 @@ factorisation. Negative values of `f0` are clipped to zero; an identically zero 
 `R = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode) and rescales `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
 
-Unscaled operator intermediates (plain-`T` FFTs, SVDs, and orbital squares `abs2(U)`) follow the
-plain-`T` boundary and can overflow or underflow near `floatmax(T)` or `floatmin(T)`.
+The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
+(FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can
+underflow or overflow (K194).
 """
 mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
@@ -353,103 +357,17 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     return CoadjointMaxwellState2D(basis, U_sel, Λ_sel, Ax, Ay, Ex_perp, Ey_perp; q = q_T)
 end
 
-# Exact overflow/underflow-safe phase -(w * τ * energy) / hbar via IEEE 754 exponent arithmetic.
-@noinline function _exact_phase_2d(
-        w::T, τ::T, energy::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(w) && isfinite(τ) && isfinite(energy) && isfinite(hbar)) || return T(NaN)
-    (iszero(w) || iszero(τ) || iszero(energy)) && return zero(T)
-    m_w, e_w = frexp(w)
-    m_t, e_t = frexp(τ)
-    m_e, e_e = frexp(energy)
-    m_h, e_h = frexp(hbar)
-    return ldexp(-(((m_w * m_t) * m_e) / m_h), e_w + e_t + e_e - e_h)
-end
-
-@noinline function _exact_potential_phase_2d(
-        w::T, τ::T, q::T, ϕ::T, hbar::T) where {T <: Union{Float32, Float64}}
-    (isfinite(w) && isfinite(τ) && isfinite(q) && isfinite(ϕ) && isfinite(hbar)) ||
-        return T(NaN)
-    (iszero(w) || iszero(τ) || iszero(q) || iszero(ϕ)) && return zero(T)
-    m_w, e_w = frexp(w)
-    m_t, e_t = frexp(τ)
-    m_q, e_q = frexp(q)
-    m_p, e_p = frexp(ϕ)
-    m_h, e_h = frexp(hbar)
-    return ldexp(-((((m_w * m_t) * m_q) * m_p) / m_h), e_w + e_t + e_q + e_p - e_h)
-end
-
+# Peierls gauge phase q Λ / ħ of the gauge function Λ.
 @inline function _peierls_gauge_phase_2d(
         q::T, Λ_val::T, hbar::T) where {T <: Union{Float32, Float64}}
-    iszero(Λ_val) && return zero(T)
-    s = q / hbar
-    θ = (isfinite(s) && abs(s) >= floatmin(T)) ? s * Λ_val :
-        _exact_phase_2d(one(T), -q, Λ_val, hbar)
-    if !isfinite(θ)
-        θ = _exact_phase_2d(one(T), -q, Λ_val, hbar)
-    end
-    return θ
+    return (q * Λ_val) / hbar
 end
 
-@noinline function _exact_mul3(a::T, b::T, c::T) where {T <: Union{Float32, Float64}}
-    (isfinite(a) && isfinite(b) && isfinite(c)) || return T(NaN)
-    (iszero(a) || iszero(b) || iszero(c)) && return zero(T)
-    ma, ea = frexp(a)
-    mb, eb = frexp(b)
-    mc, ec = frexp(c)
-    return ldexp((ma * mb) * mc, ea + eb + ec)
-end
-
-@noinline function _exact_half_mul3(a::T, b::T, c::T) where {T <: Union{Float32, Float64}}
-    (isfinite(a) && isfinite(b) && isfinite(c)) || return T(NaN)
-    (iszero(a) || iszero(b) || iszero(c)) && return zero(T)
-    ma, ea = frexp(a)
-    mb, eb = frexp(b)
-    mc, ec = frexp(c)
-    return ldexp((ma * mb) * mc, ea + eb + ec - 1)
-end
-
-@inline function _scaled_mul_complex(
-        q::T, g::T, z::Complex{T}) where {T <: Union{Float32, Float64}}
-    qg = q * g
-    if isfinite(qg) && abs(qg) >= floatmin(T)
-        res = qg * z
-        isfinite(res) && return res
-    end
-    return Complex{T}(_exact_mul3(q, g, real(z)), _exact_mul3(q, g, imag(z)))
-end
-
-@noinline function _exact_j0_scale(
-        q::T, s::T, L::T, h::T) where {T <: Union{Float32, Float64}}
-    (isfinite(q) && isfinite(s) && isfinite(L) && isfinite(h)) || return T(NaN)
-    (iszero(q) || iszero(s)) && return zero(T)
-    mq, eq = frexp(q)
-    ms, es = frexp(s)
-    mL, eL = frexp(L)
-    mh, eh = frexp(h)
-    return ldexp((mq * ms) / (mL * mh), eq + es - eL - eh)
-end
-
-@noinline function _exact_mul_div(
-        q::T, x::T, k::T) where {T <: Union{Float32, Float64}}
-    (isfinite(q) && isfinite(x) && isfinite(k)) || return T(NaN)
-    (iszero(q) || iszero(x)) && return zero(T)
-    mq, eq = frexp(q)
-    mx, ex = frexp(x)
-    mk, ek = frexp(k)
-    return ldexp((mq * mx) / mk, eq + ex - ek)
-end
-
-@inline function _scaled_im_q_div_k(
+# Time-integrated current im * (q / k) * Δn of one nonzero Fourier mode.
+@inline function _current_mode_2d(
         q::T, k::T, dn::Complex{T}) where {T <: Union{Float32, Float64}}
     qk = q / k
-    if isfinite(qk) && abs(qk) >= floatmin(T)
-        re = -qk * imag(dn)
-        im_v = qk * real(dn)
-        if isfinite(re) && isfinite(im_v)
-            return Complex{T}(re, im_v)
-        end
-    end
-    return Complex{T}(-_exact_mul_div(q, imag(dn), k), _exact_mul_div(q, real(dn), k))
+    return Complex{T}(-qk * imag(dn), qk * real(dn))
 end
 
 function _peierls_decompose_x_2d(basis::CoadjointFourierBasis2D{T}, q::T,
@@ -539,7 +457,7 @@ function _maxwell_2d_density_poisson(st::CoadjointMaxwellState2D{T}) where {T <:
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ph = _scaled_mul_complex(q, basis.G_hat[i, j], n_c[i, j])
+        ph = (q * basis.G_hat[i, j]) * n_c[i, j]
         ϕ_hat[i, j] = ph
         n_c[i, j] = ph
     end
@@ -564,8 +482,9 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
   - `Ax`, `Ay`, `Ex_perp`, `Ey_perp`: independent copies of the state's Coulomb-gauge fields.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Unscaled plain-`T` FFTs, density sums, and derivative products can overflow or
-underflow near `floatmax(T)` or `floatmin(T)`.
+incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
+(density sums, FFTs, the Poisson product `q * G_hat`, derivative products), so a state or basis
+whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K194, K198).
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -632,15 +551,17 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
     using the full `basis.k2`, matching the exact quadratic form conserved by the electromagnetic
     rotation substep;
   - exact additivity `energy == energy_kinetic_x + energy_kinetic_y + energy_E_long + energy_E_perp + energy_B`;
-  - scaled `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
-    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)` via `frexp`/`ldexp`;
+  - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
+    `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
   - discrete Gauss residual `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, Coulomb-gauge divergence
     residuals `div_A_error`, `div_E_perp_error`, and orbital overlap residual
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Unscaled plain-`T` FFTs, density sums, and field squares can overflow or
-underflow near `floatmax(T)` or `floatmin(T)`.
+incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
+intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`,
+`ħ^4`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
+overflow (K194, K198).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -707,11 +628,7 @@ function coadjoint_maxwell_invariants(
     end
 
     # Field energies (energy_B includes Nyquist modes via full basis.k2)
-    dnϕ = dot(n, ϕ)
-    q_hxy = T(0.5) * (q * hxy)
-    el = (isfinite(q_hxy) && abs(q_hxy) >= floatmin(T)) ? q_hxy * dnϕ :
-         _exact_half_mul3(q, hxy, dnϕ)
-    energy_E_long = isfinite(el) ? el : _exact_half_mul3(q, hxy, dnϕ)
+    energy_E_long = (T(0.5) * q) * hxy * dot(n, ϕ)
     energy_E_perp = T(0.5) * hxy * (sum(abs2, st.Ex_perp) + sum(abs2, st.Ey_perp))
     Ahx = Matrix{Complex{T}}(st.Ax)
     Ahy = Matrix{Complex{T}}(st.Ay)
@@ -882,12 +799,7 @@ function _maxwell_2d_plasma_freq2(
         mass_Λ += lc
     end
     iszero(mass_Λ) && return zero(T)
-    isfinite(mass_Λ) || _throw_maxwell_overflow("2D plasma frequency squared", T)
-    m_q, e_q = frexp(abs(st.q))
-    m_m, e_m = frexp(mass_Λ)
-    m_lx, e_lx = frexp(st.basis.Lx)
-    m_ly, e_ly = frexp(st.basis.Ly)
-    ωp2 = ldexp(((m_q * m_q) * m_m) / (m_lx * m_ly), 2 * e_q + e_m - e_lx - e_ly)
+    ωp2 = ((st.q * st.q) * mass_Λ) / (st.basis.Lx * st.basis.Ly)
     isfinite(ωp2) || _throw_maxwell_overflow("2D plasma frequency squared", T)
     return ωp2
 end
@@ -991,31 +903,16 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
     G_hat = basis.G_hat
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        hat2[i, j] = _scaled_mul_complex(q, G_hat[i, j], hat1[i, j])
+        hat2[i, j] = (q * G_hat[i, j]) * hat1[i, j]
     end
     mul!(buf1, data.plan_b2, hat2)
-
-    prod_tq = τ_sub * q
-    s_scale = prod_tq / hbar
-    fast_scale = isfinite(prod_tq) && isfinite(s_scale) &&
-                 (iszero(τ_sub) ||
-                  (abs(prod_tq) >= floatmin(T) && abs(s_scale) >= floatmin(T)))
 
     @inbounds for j in 1:Ny, i in 1:Nx
 
         ϕij = real(buf1[i, j])
-        isfinite(ϕij) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
-        if iszero(ϕij)
-            G_phase[i, j] = one(Complex{T})
-        else
-            θ = fast_scale ? -(s_scale * ϕij) :
-                _exact_potential_phase_2d(one(T), τ_sub, q, ϕij, hbar)
-            if !isfinite(θ)
-                θ = _exact_potential_phase_2d(one(T), τ_sub, q, ϕij, hbar)
-            end
-            isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
-            G_phase[i, j] = cis(θ)
-        end
+        θ = -(τ_sub * (q * ϕij)) / hbar
+        isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
+        G_phase[i, j] = cis(θ)
     end
     @inbounds for a in 1:R, j in 1:Ny, i in 1:Nx
         U[i, j, a] *= G_phase[i, j]
@@ -1092,12 +989,7 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
     # 3. 1D FFT along x, exact k_x = 0 current Jx0(y), and kinetic phase advance
     mul!(U_tmp, data.plan_fx_U, U_tmp)
     vx_grid = basis.vx
-    s_scale = τ_sub / hbar
-    fast_scale = isfinite(s_scale) && (iszero(τ_sub) || abs(s_scale) >= floatmin(T))
-    denom_J0 = basis.Lx * basis.hy
-    fac_J0 = q / denom_J0
-    fast_J0 = isfinite(denom_J0) && abs(denom_J0) >= floatmin(T) &&
-              isfinite(fac_J0) && abs(fac_J0) >= floatmin(T)
+    fac_J0 = q / (basis.Lx * basis.hy)
 
     @inbounds for j in 1:Ny
         qAxb = q * Ax_bar[j]
@@ -1106,31 +998,18 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
             v1 = vx_grid[i] - qAxb
             isfinite(v1) || _throw_maxwell_phase_overflow("2D Fourier kinetic x", T)
             iszero(v1) && continue
-            t1 = (v1 * T(0.5)) * v1
-            if iszero(t1)
-                s_ij = zero(T)
-                for a in 1:R
-                    s_ij += Λ[a] * abs2(U_tmp[i, j, a])
-                end
-                sj += v1 * s_ij
-            else
-                θ = fast_scale ? -(s_scale * t1) : _exact_phase_2d(one(T), τ_sub, t1, hbar)
-                if !isfinite(θ)
-                    θ = _exact_phase_2d(one(T), τ_sub, t1, hbar)
-                end
-                isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic x", T)
-                p = cis(θ)
-                s_ij = zero(T)
-                for a in 1:R
-                    u = U_tmp[i, j, a]
-                    s_ij += Λ[a] * abs2(u)
-                    U_tmp[i, j, a] = u * p
-                end
-                sj += v1 * s_ij
+            θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar
+            isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic x", T)
+            p = cis(θ)
+            s_ij = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, a]
+                s_ij += Λ[a] * abs2(u)
+                U_tmp[i, j, a] = u * p
             end
+            sj += v1 * s_ij
         end
-        j0 = fast_J0 ? fac_J0 * sj : _exact_j0_scale(q, sj, basis.Lx, basis.hy)
-        Jx0[j] = isfinite(j0) ? j0 : _exact_j0_scale(q, sj, basis.Lx, basis.hy)
+        Jx0[j] = fac_J0 * sj
     end
 
     # 4. Inverse 1D FFT along x, post-step density n1, and restore gauge U = Gx * U_tmp
@@ -1160,7 +1039,7 @@ function _maxwell_2d_step_x!(st::CoadjointMaxwellState2D{T},
             if iszero(ki)
                 hat2[i, j] = zero(Complex{T})
             else
-                hat2[i, j] = _scaled_im_q_div_k(q, ki, hat1[i, j])
+                hat2[i, j] = _current_mode_2d(q, ki, hat1[i, j])
             end
         end
     end
@@ -1270,12 +1149,7 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
     # 3. 1D FFT along y, exact k_y = 0 current Jy0(x), and kinetic phase advance
     mul!(U_tmp, data.plan_fy_U, U_tmp)
     vy_grid = basis.vy
-    s_scale = τ_sub / hbar
-    fast_scale = isfinite(s_scale) && (iszero(τ_sub) || abs(s_scale) >= floatmin(T))
-    denom_J0 = basis.hx * basis.Ly
-    fac_J0 = q / denom_J0
-    fast_J0 = isfinite(denom_J0) && abs(denom_J0) >= floatmin(T) &&
-              isfinite(fac_J0) && abs(fac_J0) >= floatmin(T)
+    fac_J0 = q / (basis.hx * basis.Ly)
 
     @inbounds for i in 1:Nx
         qAyb = q * Ay_bar[i]
@@ -1284,31 +1158,18 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
             v2 = vy_grid[j] - qAyb
             isfinite(v2) || _throw_maxwell_phase_overflow("2D Fourier kinetic y", T)
             iszero(v2) && continue
-            t2 = (v2 * T(0.5)) * v2
-            if iszero(t2)
-                s_ij = zero(T)
-                for a in 1:R
-                    s_ij += Λ[a] * abs2(U_tmp[i, j, a])
-                end
-                si += v2 * s_ij
-            else
-                θ = fast_scale ? -(s_scale * t2) : _exact_phase_2d(one(T), τ_sub, t2, hbar)
-                if !isfinite(θ)
-                    θ = _exact_phase_2d(one(T), τ_sub, t2, hbar)
-                end
-                isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic y", T)
-                p = cis(θ)
-                s_ij = zero(T)
-                for a in 1:R
-                    u = U_tmp[i, j, a]
-                    s_ij += Λ[a] * abs2(u)
-                    U_tmp[i, j, a] = u * p
-                end
-                si += v2 * s_ij
+            θ = -(τ_sub * ((v2 * T(0.5)) * v2)) / hbar
+            isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic y", T)
+            p = cis(θ)
+            s_ij = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, a]
+                s_ij += Λ[a] * abs2(u)
+                U_tmp[i, j, a] = u * p
             end
+            si += v2 * s_ij
         end
-        j0 = fast_J0 ? fac_J0 * si : _exact_j0_scale(q, si, basis.hx, basis.Ly)
-        Jy0[i] = isfinite(j0) ? j0 : _exact_j0_scale(q, si, basis.hx, basis.Ly)
+        Jy0[i] = fac_J0 * si
     end
 
     # 4. Inverse 1D FFT along y, post-step density n1, and restore gauge U = Gy * U_tmp
@@ -1338,7 +1199,7 @@ function _maxwell_2d_step_y!(st::CoadjointMaxwellState2D{T},
             if iszero(kj)
                 hat2[i, j] = zero(Complex{T})
             else
-                hat2[i, j] = _scaled_im_q_div_k(q, kj, hat1[i, j])
+                hat2[i, j] = _current_mode_2d(q, kj, hat1[i, j])
             end
         end
     end
@@ -1452,8 +1313,13 @@ uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, an
 the exact discrete continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)`` onto
 ``\nabla \cdot E_\perp = 0``. If any phase evaluation, field update, or orbital transform
 overflows, rolls back all five mutable fields (`U`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`) to their
-exact pre-step values and throws `ErrorException`. Unscaled operator intermediates (plain-`T` FFTs,
-density sums, and field squares) follow the plain-`T` boundary near `floatmax(T)` or `floatmin(T)`.
+exact pre-step values and throws `ErrorException`.
+
+Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
+phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
+the Poisson product `q * G_hat`, the currents, FFTs and density sums are plain `T` products. A
+step, state, or basis whose values approach `floatmin(T)` or `floatmax(T)` can therefore
+underflow or overflow (K194, K198); an overflow throws and rolls back as above.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

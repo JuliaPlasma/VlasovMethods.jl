@@ -578,7 +578,7 @@ canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``.
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex, Ey, Bz, Ax, Ay, Ex_perp, Ey_perp)` as
 independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
-Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy, scaled
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
 `purity_casimir` and `cubic_casimir`, and discrete Gauss, divergence, and orthonormality
 residuals. [`coadjoint_maxwell_step!`](@ref) advances `st` in place with
 [`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
@@ -586,7 +586,10 @@ residuals. [`coadjoint_maxwell_step!`](@ref) advances `st` in place with
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
 recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
 the exact closed-form continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)``, and rolling
-back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow:
+back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
+quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
+sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
 
 ```julia
 st2 = CoadjointMaxwellState2D(basis, f0,
