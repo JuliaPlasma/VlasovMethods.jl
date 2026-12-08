@@ -1462,9 +1462,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:498`
+- **location:** `src/coadjoint/maxwell_2d.jl:507`
 - **evidence:** while `purity_casimir`, `cubic_casimir`, phase ratios, and `ωp²` are rescaled via
-  `frexp`/`ldexp`, the density sums (`maxwell_2d.jl:498`, `:952`), 1D/2D FFTs, field squares, and
+  `frexp`/`ldexp`, the density sums (`maxwell_2d.jl:507`, `:961`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
