@@ -109,6 +109,18 @@ function _dft2(A::AbstractMatrix{T}) where {T <: AbstractFloat}
     return Fx * Complex{T}.(A) * transpose(Fy)
 end
 
+# Bound on |S(s) / S(0) - 1| for the lattice sum S(s) = Σ_m g(m Δ + s) over the window
+# m = -N/2 … N/2 - 1 of a Fourier momentum lattice. By Poisson summation the sum over all m changes
+# with s only through aliasing, at most (4 / Δ) Σ_{n ≥ 1} |ĝ(2π n / Δ)|, so the window sum changes
+# by at most that plus its two tails outside the window, at s and at 0. Evaluated in Float64.
+function _lattice_shift_bound(g, ĝ, N::Int, Δ::Float64, s::Float64)
+    win = (-(N ÷ 2)):(N ÷ 2 - 1)
+    S0 = sum(g(m * Δ) for m in win)
+    tail(σ) = sum(g(m * Δ + σ) for m in (first(win) - 64):(last(win) + 64) if !(m in win))
+    alias = (4 / Δ) * sum(abs(ĝ(n * 2π / Δ)) for n in 1:8)
+    return (alias + tail(s) + tail(0.0)) / S0
+end
+
 function _idft2(Ah::AbstractMatrix{Complex{T}}) where {T <: AbstractFloat}
     Nx, Ny = size(Ah)
     Fx = Complex{T}[cispi(T(2 * mod((i - 1) * (m - 1), Nx)) / T(Nx))
@@ -407,10 +419,34 @@ end
         zeros(T, Nx, Ny), zeros(T, Nx, Ny); q, rmax = Nx * Ny, rtol = zero(T))
     st_ac = CoadjointMaxwellState2D(basis, f_unif, Ax_const, Ay_const,
         zeros(T, Nx, Ny), zeros(T, Nx, Ny); q, rmax = Nx * Ny, rtol = zero(T))
-    @test isapprox(coadjoint_maxwell_invariants(st_ac).energy_kinetic_x,
-        coadjoint_maxwell_invariants(st_a0).energy_kinetic_x; rtol = T(1e-2))
-    @test isapprox(coadjoint_maxwell_invariants(st_ac).energy_kinetic_y,
-        coadjoint_maxwell_invariants(st_a0).energy_kinetic_y; rtol = T(1e-2))
+    inv_ac = coadjoint_maxwell_invariants(st_ac)
+    inv_a0 = coadjoint_maxwell_invariants(st_a0)
+    @test inv_ac.energy_kinetic_x isa T && inv_ac.energy_kinetic_y isa T
+    # Tolerance from the truncation error of the shift. The constructor samples f_unif at
+    # v = p - q A on the window p = m Δ, m = -N/2 … N/2 - 1, Δ = 2π ħ / L, and energy_kinetic_x
+    # is the product of the x window sum of vx² f and the y window sum of f (energy_kinetic_y
+    # likewise). The constant A shifts v by s = -q A, which changes each window sum by its
+    # truncation: the two tails outside the window plus the aliasing of the infinite sum
+    # (_lattice_shift_bound). With a for the v² factor and b for the other one,
+    # |E(A) / E(0) - 1| ≤ a + b + a b, plus 64 eps(T) of round-off. On this fixture the bounds are
+    # 2.5e-3 (x) and 1.4e-2 (y), where the measured changes are 1.4e-4 and 6.5e-3, both equal to
+    # the window sums to round-off; an energy that dropped the shift would change by 0.12.
+    g0(v) = exp(-v^2 / 2)
+    g2(v) = v^2 * g0(v)
+    ĝ0(ω) = sqrt(2π) * exp(-ω^2 / 2)
+    ĝ2(ω) = (1 - ω^2) * ĝ0(ω)
+    Δx = 2π * Float64(hbar) / Float64(Lx)
+    Δy = 2π * Float64(hbar) / Float64(Ly)
+    sx = -Float64(q) * Float64(Ax_const[1, 1])
+    sy = -Float64(q) * Float64(Ay_const[1, 1])
+    a2 = _lattice_shift_bound(g2, ĝ2, Nx, Δx, sx)
+    a0 = _lattice_shift_bound(g0, ĝ0, Nx, Δx, sx)
+    b2 = _lattice_shift_bound(g2, ĝ2, Ny, Δy, sy)
+    b0 = _lattice_shift_bound(g0, ĝ0, Ny, Δy, sy)
+    rtol_x = T(a2 + b0 + a2 * b0) + 64 * eps(T)
+    rtol_y = T(a0 + b2 + a0 * b2) + 64 * eps(T)
+    @test isapprox(inv_ac.energy_kinetic_x, inv_a0.energy_kinetic_x; rtol = rtol_x)
+    @test isapprox(inv_ac.energy_kinetic_y, inv_a0.energy_kinetic_y; rtol = rtol_y)
 end
 
 @testset "CoadjointMaxwellState2D input validation and guards, $T" for T in (Float64, Float32)

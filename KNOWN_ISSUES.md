@@ -1562,8 +1562,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   with three random states (`U = randn(Xoshiro(201), ComplexF64, 8, 6, 3)`, `Λ = 10 rand(3)`,
   random `Ax`, `q = -1.7`), `gauss_error` is between 7.1e-15 and 8.0e-15, where
   `maximum(abs, q n)` is between 37 and 64 and the orthonormality error between 48 and 58. The
-  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:168`, `:900`, `:995`,
-  `:1139`) therefore test nothing about the step. `coadjoint_invariants` of
+  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
+  `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
   `CoadjointOrbitDistribution2D` builds its residual the same way.
 - **kind:** missing test
 - **found:** PR #201
