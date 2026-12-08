@@ -1340,3 +1340,24 @@ function coadjoint_maxwell_step!(
         st::CoadjointMaxwellState2D, method::CoadjointMaxwellSplitting, τ::Real)
     return coadjoint_maxwell_step!(st, method, CoadjointMaxwellWorkspace(st), τ)
 end
+
+# Whether an array holds a `Bool` entry (or a `Complex` with a `Bool` part), which the state
+# constructors refuse; a concrete non-`Bool` element type answers without a scan.
+function _has_bool_numeric_entry(A::AbstractArray)
+    ET = eltype(A)
+    (ET === Bool || ET <: Complex{Bool}) && return true
+    if ET <: Complex
+        isconcretetype(real(ET)) && return false
+        return any(x -> real(x) isa Bool || imag(x) isa Bool, A)
+    end
+    isconcretetype(ET) && return false
+    return any(
+        x -> x isa Bool || (x isa Complex && (real(x) isa Bool || imag(x) isa Bool)), A)
+end
+
+function _has_bool_real_entry(A::AbstractArray)
+    ET = eltype(A)
+    ET === Bool && return true
+    isconcretetype(ET) && return false
+    return any(x -> x isa Bool, A)
+end
