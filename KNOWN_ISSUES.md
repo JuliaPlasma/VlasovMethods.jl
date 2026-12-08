@@ -1609,32 +1609,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #201
 
-### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
-
-- **location:** `src/coadjoint/distribution_3d.jl:799`
-- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:799`, called at `:816`–`:818`) evaluates
-  `τ_kin * T_axis[i]` and the potential kick (`:848`) evaluates
-  `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`:884`); `purity_casimir` and `cubic_casimir` (`:551`, `:552`)
-  evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
-  evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
-  `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
-  `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
-  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `coadjoint_step!`
-  with `CoadjointSplitting(2)` throws `coadjoint_step!: 3D Fourier kinetic x phase overflowed in
-  Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
-  `CoadjointFourierBasis3D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2, 2; hbar = 1.0f-10)`,
-  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message because `w1 * τ` overflows. On
-  `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
-  with `U[1, 1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
-  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `2.02e16` and
-  `5.42e12`. With `hbar = 1.0f-8` and `Λ = Float32[1.0f-16]`, it returns `cubic_casimir = NaN32`,
-  where the exact value is `5.42e-6`.
-- **kind:** defect
-- **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
-  without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
-  and invariants (see K191, K192, and K196)
-
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
 - **location:** `src/coadjoint/maxwell_3d.jl:1462`
@@ -1671,4 +1645,30 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-08; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Maxwell
-  operators (see K191, K194, K198, and K202)
+  operators (see K191, K194, K198, and K204)
+
+### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/distribution_3d.jl:799`
+- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:799`, called at `:816`–`:818`) evaluates
+  `τ_kin * T_axis[i]` and the potential kick (`:848`) evaluates
+  `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
+  its weights before the substeps (`:884`); `purity_casimir` and `cubic_casimir` (`:551`, `:552`)
+  evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
+  evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
+  `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
+  `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
+  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `coadjoint_step!`
+  with `CoadjointSplitting(2)` throws `coadjoint_step!: 3D Fourier kinetic x phase overflowed in
+  Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis3D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2, 2; hbar = 1.0f-10)`,
+  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message because `w1 * τ` overflows. On
+  `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
+  with `U[1, 1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
+  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `2.02e16` and
+  `5.42e12`. With `hbar = 1.0f-8` and `Λ = Float32[1.0f-16]`, it returns `cubic_casimir = NaN32`,
+  where the exact value is `5.42e-6`.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
+  and invariants (see K191, K192, and K196)
