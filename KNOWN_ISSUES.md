@@ -1446,13 +1446,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K207 · Zygote cannot differentiate the Klimontovich bridge loss, and no AD rule covers the mass solve of the deposition.
 
-- **location:** `ext/MultiModalAutoEncoderExt.jl:211`
+- **location:** `ext/MultiModalAutoEncoderExt.jl:213`
 - **evidence:** the deposition accumulates its moments in place, `c[...] += ex[s] * wv`
-  (`:211`), so `Zygote.gradient(p -> loss(z, x, v, p), ps)` of a
+  (`:213`), so `Zygote.gradient(p -> loss(z, x, v, p), ps)` of a
   `klimontovich_bridge_loss` throws `Mutating arrays is not supported -- called
   setindex!(Matrix{Float64}, ...)`, with `ps` a `NamedTuple` of `StiefelManifold`s or of plain
   matrices. The gradient in `ps` does not need the deposition, which is constant in `ps`, but
-  Zygote still runs its pullback. The mass solve `mass_solve!(c, l.mass, c)` (`:216`) with the
+  Zygote still runs its pullback. The mass solve `mass_solve!(c, l.mass, c)` (`:218`) with the
   `KroneckerMass` of SimpleSplines has no `ChainRulesCore` rule, and it takes no `ForwardDiff.Dual`
   argument: its `CirculantMass` factor applies a real FFTW plan, and `mul!` has no method for a
   `Dual` vector. Neither limit is reached today: the layer types `x`, `v` and the weights with the

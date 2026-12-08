@@ -170,11 +170,12 @@ function dual_parity_modes(x_modes::AbstractVector{<:Spline},
         throw(ArgumentError("K_v = ∫ f₀' ψ⁺ ψ⁻ is numerically singular: " *
                             "cond(K_v) > 1/(100 eps)"))
     # (Ψ⁻ ⊗ Φ) B⁻¹ with B = -K_v ⊗ D_x, factor by factor: (A ⊗ C)(E ⊗ F)⁻¹ = A E⁻¹ ⊗ C F⁻¹.
-    return -kron(Ψm / Kv, Φx / Dx)
+    # The sign goes on the small factor, so the product is formed once.
+    return kron(-(Ψm / Kv), Φx / Dx)
 end
 
-# The deposition: the mass operator M_v ⊗ M_x of the tensor basis, banded or circulant per
-# axis, the weights, and the two bases the particles are evaluated in.
+# The deposition: the mass operator M_v ⊗ M_x of the tensor basis, circulant in x on a uniform
+# mesh and banded in v, the weights, and the two bases the particles are evaluated in.
 struct KlimontovichDepositionLayer{T, BX <: AbstractBSplineBasis{T},
     BV <: AbstractBSplineBasis{T}, MT <: KroneckerMass{T}, WT <: AbstractVector{T}}
     basis_x::BX
