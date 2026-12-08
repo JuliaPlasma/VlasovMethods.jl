@@ -831,6 +831,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
   GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
   0.1.6.
+- **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
+  `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
+  PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the
+  1D call methods of `Potential` to a vector coefficient type, which every 1D potential has.
+  PoissonSolvers 0.9 makes `PoissonSolverSpline` one type for every dimension, with the dimension
+  as its second type parameter; the bound `PT <: PoissonSolverSpline{T}` of
+  `SplineLowRankFields1D1V` keeps its meaning, and the spline Vlasov–Poisson model still refuses a
+  2D potential, by its basis check. PoissonSolvers 0.9 also deflates a periodic 1D spline solve on
+  a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
+  result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
+  `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
 
 ## [0.5.1] — 2026-11-25
 
