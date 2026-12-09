@@ -31,3 +31,10 @@ Pages = ["coadjoint/maxwell_distribution.jl"]
 Modules = [VlasovMethods]
 Pages = ["coadjoint/maxwell_integrator.jl"]
 ```
+
+## 2D2V periodic Fourier basis and Vlasov–Poisson state
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/distribution_2d.jl"]
+```

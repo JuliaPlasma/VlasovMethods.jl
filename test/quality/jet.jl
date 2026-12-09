@@ -298,6 +298,21 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(cmsts), typeof(cmm), typeof(cmwss), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/distribution_2d.jl: the 2D2V coadjoint-orbit Vlasov–Poisson
+        # split-step hot path on `CoadjointFourierBasis2D`, in both `Float64` and `Float32`.
+        c2b = CoadjointFourierBasis2D((zero(T), cL), (zero(T), T(3π)), 8, 6; hbar = one(T))
+        function c2f0(x, y, vx, vy)
+            (one(T) + T(0.2) * cos(T(2π) * T(x) / cL + T(2π) * T(y) / T(3π))) *
+            exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π))
+        end
+        c2d = CoadjointOrbitDistribution2D(c2b, c2f0; rmax = cr)
+        c2ws = CoadjointWorkspace(c2d)
+        for c2m in (CoadjointSplitting(2), CoadjointSplitting(4; tol = T(1e-6)))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(c2d), typeof(c2m), typeof(c2ws), T);
+                target_modules = (VlasovMethods,))))
+        end
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

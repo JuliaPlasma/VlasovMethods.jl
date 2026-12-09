@@ -531,3 +531,35 @@ coadjoint_maxwell_step!(st, method, ws, 0.1)
 int = CoadjointMaxwellIntegrator(st, method, (0.0, 1.0), 0.1)
 run!(int, "coadjoint_maxwell_run.h5")
 ```
+
+### 2D2V coadjoint-orbit Vlasov–Poisson
+
+[`CoadjointFourierBasis2D`](@ref) defines a uniform 2D periodic Fourier spectral basis on
+``[a_x, b_x) \times [a_y, b_y)`` with even mode counts ``N_x, N_y \ge 2``, velocity lattices
+``v_x = \hbar k_x``, ``v_y = \hbar k_y``, 2D periodic Poisson Green multipliers `G_hat`,
+Nyquist-zeroed first-derivative wavenumbers `kx_d1` and `ky_d1`, and orthogonal Leray
+projection matrices `Pxx`, `Pxy`, `Pyy`.
+
+[`CoadjointOrbitDistribution2D`](@ref) represents the exact full-2D rank-``R`` positive
+density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` with
+``N_x \times N_y \times R`` orbitals `U`, weights `Λ ≥ 0`, and particle charge `q` (default
+`-one(T)`), constructed directly, by general 2D positive square-root factorisation from
+`f0(x, y, vx, vy)`, or by separable ``O(N_x^3 + N_y^3)`` factorisation from `(gx, gy, Fvx, Fvy)`.
+
+[`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
+momentum_x, momentum_y, purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)`
+with purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
+and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``.
+[`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
+(`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
+Yoshida triple jump) and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm
+allocations and exact rollback of `d.U` on phase overflow:
+
+```julia
+basis = CoadjointFourierBasis2D((0.0, 4π), (0.0, 4π), 16, 16; hbar = 1.0)
+f0(x, y, vx, vy) = (1 + 0.1 * cos(0.5 * x + 0.5 * y)) * exp(-(vx^2 + vy^2) / 2) / (2π)
+d = CoadjointOrbitDistribution2D(basis, f0; rmax = 12)
+ws = CoadjointWorkspace(d)
+coadjoint_step!(d, CoadjointSplitting(4), ws, 0.1)
+invs = coadjoint_invariants(d)
+```
