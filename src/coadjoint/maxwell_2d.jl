@@ -589,6 +589,10 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
     residuals `div_A_error`, `div_E_perp_error`, and orbital overlap residual
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
+`gauss_error` applies the same `k2` whose inverse gives `ϕ`, so it is round-off for every state
+and detects no Gauss-law violation (K200). It does not read `Ex_perp` and `Ey_perp`; their
+divergence is `div_E_perp_error`.
+
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
 incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
 intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`,
@@ -821,6 +825,19 @@ function _check_maxwell_2d_state_finite(
         "$context: st.Ex_perp contains non-finite entries"))
     all(isfinite, st.Ey_perp) || throw(ArgumentError(
         "$context: st.Ey_perp contains non-finite entries"))
+    return nothing
+end
+
+# The step writes each field component in turn, so two components that share storage overwrite
+# each other's update. The constructor copies its inputs; a caller can still rebind a field.
+function _check_maxwell_2d_fields_distinct(
+        st::CoadjointMaxwellState2D, context::AbstractString)
+    names = (:Ax, :Ay, :Ex_perp, :Ey_perp)
+    for i in eachindex(names), j in (i + 1):lastindex(names)
+
+        Base.mightalias(getfield(st, names[i]), getfield(st, names[j])) &&
+            throw(ArgumentError("$context: st.$(names[i]) and st.$(names[j]) share storage"))
+    end
     return nothing
 end
 
@@ -1171,7 +1188,8 @@ returning `st`. The three-argument convenience form allocates a temporary
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
 grid size, domains, `hbar`, charge `q`, and rank), finiteness and non-`Bool` type of `τ`,
 finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`,
-`st.Ex_perp`, `st.Ey_perp`, and non-negativity of `st.Λ`. Throws `DimensionMismatch` on array
+`st.Ex_perp`, `st.Ey_perp`, non-negativity of `st.Λ`, and that no two of `st.Ax`, `st.Ay`,
+`st.Ex_perp` and `st.Ey_perp` share storage. Throws `DimensionMismatch` on array
 shape mismatches and `ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns
 `st` unchanged; negative `τ` steps backward in time.
 
@@ -1200,6 +1218,7 @@ function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},
     τ_T = _finite_step(τ, T)
     _resolve_coadjoint_tol(method.tol, T, "coadjoint_maxwell_step!")
     _check_maxwell_2d_state_finite(st, "coadjoint_maxwell_step!")
+    _check_maxwell_2d_fields_distinct(st, "coadjoint_maxwell_step!")
     iszero(τ_T) && return st
     return _coadjoint_maxwell_step_2d_impl!(st, method, ws, τ_T)
 end

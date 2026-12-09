@@ -1590,3 +1590,19 @@ has left the file, or that lived only on a merged branch, stays taken.
   spline evaluations, maps that to the cotangents of `x`, `v` and the weights.
 - **kind:** defect
 - **found:** 2026-12-08
+
+### K208 · The 2D2V Poisson solve keeps the Nyquist charge modes, which the returned longitudinal field drops, so `Ex`, `Ey` and `energy_E_long` disagree for a charge at a Nyquist index.
+
+- **location:** `src/coadjoint/distribution_2d.jl:90`
+- **evidence:** `G_hat = inv(k2)` (`distribution_2d.jl:90`) holds every mode but the mean, the
+  x- and y-Nyquist modes included, so `ϕ` of `_maxwell_2d_density_poisson`
+  (`maxwell_2d.jl:466`) carries a charge mode at a Nyquist index. `coadjoint_maxwell_fields`
+  forms `Ex` and `Ey` from `ϕ` with `kx_d1` and `ky_d1` (`maxwell_2d.jl:536`), which are zero at
+  the Nyquist index, so the returned longitudinal field has no such mode, while
+  `energy_E_long = q hx hy ⟨n, ϕ⟩ / 2` (`maxwell_2d.jl:667`) counts it. Ordinary modes agree. The
+  same `G_hat` serves the Vlasov–Poisson state of `CoadjointOrbitDistribution2D`. A fix chooses
+  one Nyquist convention for the Poisson operator and the readout: zero `G_hat` at the Nyquist
+  indices, as the Leray projection of #201 removes those modes of the transverse fields, or a
+  readout that keeps them. Raised by CodeRabbit on PR #201; no reproducer run yet.
+- **kind:** defect
+- **found:** PR #201

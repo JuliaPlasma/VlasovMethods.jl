@@ -780,6 +780,19 @@ end
         @test_throws pat coadjoint_maxwell_step!(st_b, method, ws, T(0.1))
     end
 
+    # Field components that share storage, each pair, rebinding the later one to the earlier
+    field_names = (:Ax, :Ay, :Ex_perp, :Ey_perp)
+    for i in eachindex(field_names), j in (i + 1):lastindex(field_names)
+
+        st_b = _copy_maxwell_2d(st)
+        setfield!(st_b, field_names[j], getfield(st_b, field_names[i]))
+        snap_b = _snapshot_maxwell_2d(st_b)
+        pat = Regex("^ArgumentError: coadjoint_maxwell_step!: st\\.$(field_names[i]) and " *
+                    "st\\.$(field_names[j]) share storage")
+        @test_throws pat coadjoint_maxwell_step!(st_b, method, ws, T(0.1))
+        @test _matches_snapshot_2d(st_b, snap_b)
+    end
+
     # Zero step returns st unchanged
     for (ord, dia) in Iterators.product((2, 4), (true, false)), z in (zero(T), -zero(T))
 

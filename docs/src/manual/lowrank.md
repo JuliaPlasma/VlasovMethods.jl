@@ -584,7 +584,10 @@ independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evalu
 Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
 `purity_casimir` and `cubic_casimir`, and discrete Gauss, divergence, and orthonormality
-residuals. [`coadjoint_maxwell_step!`](@ref) advances `st` in place with
+residuals. The Gauss residual `gauss_error` multiplies the potential by the same `k2` whose
+inverse produced it, so it is round-off for every state and detects no Gauss-law violation
+(K200); it does not read the transverse fields, whose divergence `div_E_perp_error` measures.
+[`coadjoint_maxwell_step!`](@ref) advances `st` in place with
 [`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
 `diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
