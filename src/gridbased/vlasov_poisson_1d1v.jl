@@ -280,7 +280,7 @@ end
     GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan, tstep,
                         method = Integrators.ImplicitMidpoint();
                         closure::VelocityClosure = PeriodicVelocityClosure(),
-                        solver = _grid_1d1v_solver(method, eltype(model.distribution.values)))
+                        solver = _matrix_free_solver(method, eltype(model.distribution.values)))
 
 The `GeometricIntegrator` that steps the grid 1D1V Vlasov–Poisson model `model` over `tspan`
 with step `tstep`, in the state `vec(model.distribution.values)`.
@@ -312,7 +312,7 @@ type throws a `TypeError`.
 function GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan::Tuple,
         tstep::Real, method = Integrators.ImplicitMidpoint();
         closure::VelocityClosure = PeriodicVelocityClosure(),
-        solver = _grid_1d1v_solver(method, eltype(model.distribution.values)))
+        solver = _matrix_free_solver(method, eltype(model.distribution.values)))
     _check_closure(:GeometricIntegrator, closure)
     dist = model.distribution
     T = eltype(dist.values)
@@ -337,19 +337,6 @@ function GeometricIntegrator(model::VlasovPoisson{1, 1, <:GridDistribution}, tsp
 
     return GeometricIntegrator(model, equ, int)
 end
-
-# The default `solver` of the grid 1D1V `GeometricIntegrator` in the element type `T`:
-# GeometricSolvers' Newton with GMRES on the forward-mode Jacobian–vector product of the residual
-# for `ImplicitMidpoint`, which holds no Jacobian matrix, and `nothing`, the method's own default,
-# for every other method. The forcing is fixed at `64eps(T)`. With the Eisenstat–Walker default,
-# the relative stop `√eps` of GeometricSolvers ends a `Float64` step short of round-off, which
-# drifts the energy over many steps, and in `Float32` the first loose step meets the absolute
-# residual bound with an error spread over every entry.
-function _grid_1d1v_solver(::Integrators.ImplicitMidpoint, ::Type{T}) where {T}
-    forcing = GeometricSolvers.FixedForcing(64eps(T))
-    return GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; forcing))
-end
-_grid_1d1v_solver(method, ::Type) = nothing
 
 # The grid model's state is the whole node array rather than a column of positions, so its
 # write-back reshapes instead of touching `dist.particles.v`. The particle models' method is in

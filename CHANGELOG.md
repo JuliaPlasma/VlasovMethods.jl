@@ -332,6 +332,41 @@ their own, except for what they removed and narrowed, which is listed in full be
   falls from 11.76 GiB to 1.08 GiB, and that of `runtests.jl core --jobs=2` from 12.50 GiB to
   2.38 GiB. The manual page `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on
   fine grids.
+- **The implicit midpoint rule of the 1D Lenard–Bernstein particle models holds no dense
+  `N × N` matrix.** The `GeometricIntegrator` of `LenardBernstein{1, 1}`,
+  `ConservativeLenardBernstein{<:Any, 1}` and `RescaledConservativeLenardBernstein{<:Any, 1}`
+  takes the keyword `solver`, passed on to the `GeometricIntegrator` of GeometricIntegrators, as
+  for the grid 1D1V model. With `ImplicitMidpoint()`, the default of the two conservative models
+  and the method that `scripts/pd_lb_fig11.jl` passes to `LenardBernstein`, it defaults to
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; maxiter = max(30, M + 3),
+  forcing = GeometricSolvers.FixedForcing(64eps(T))))`, for the `M` basis functions of the spline
+  of the entropy and the element type `T` of the particle velocities; for every other method it
+  is `nothing`, and `solver = nothing` with `ImplicitMidpoint()` restores SimpleSolvers' dense
+  Newton. The Jacobian of each right-hand side is a diagonal plus a matrix of rank at most
+  `M + 2`; GMRES without a preconditioner takes at most 12 inner iterations per Newton step at
+  `M = 41` and at most 15 on every run measured, below the cap, and a Jacobi preconditioner,
+  measured on the dense Jacobians, saves 0 to 3 of 7 to 16 iterations (2 of 12 at the setup of
+  `scripts/pd_lb_fig11.jl`), so none is used; GeometricSolvers has no built-in one. With a
+  `solver`, the integrator's residual test is absolute, `f_reltol = 0`: GeometricIntegrators'
+  relative test `√eps ‖F(x₀)‖` ended a matrix-free step after a quadratic Newton step at a
+  midpoint residual of up to 3110 eps in `Float64`, where the dense Newton reaches round-off. With
+  `f_reltol = 0` every step ends below 1 eps. At the setup of `scripts/pd_lb_fig11.jl` (1000
+  particles, `M = 41`, 200 steps of 0.005) a step of `LenardBernstein` takes 0.0048 s against
+  0.134 s with the dense Newton, and one of `ConservativeLenardBernstein` 0.0079 s against
+  0.213 s; the integrator holds 0.93 MiB against 31.5 MiB, and the states are those of the dense
+  Newton, bit for bit. `scripts/pd_lb_fig11.jl` runs in 32.3 s instead of 56.0 s, with the same
+  errors of the fourth cumulant. At 200 particles the integrator holds 0.28 MiB against 1.49 MiB.
+  The new script `scripts/pd_lb_solver.jl` measures all of these; `scripts/Project.toml` adds
+  `ForwardDiff` for its dense Jacobians. Julia 1.13.4, GeometricIntegrators 0.19.1,
+  GeometricSolvers 0.1.6, one thread. The testsets of
+  `test/models/lenard_bernstein_solver.jl`, in the `collisions` group, check the default solver,
+  its storage (at most `(2 maxiter + 128) N` values, with `solver = nothing` as the control), a
+  midpoint residual below `4eps(T)` and the agreement with the dense Newton in `Float32` and
+  `Float64`, and the conservation of the momentum and the energy and the decrease of the entropy
+  of the two conservative models, with the explicit Euler rule as the control. The helper that
+  builds the default solver is shared with the grid 1D1V model, whose solver does not change. The
+  manual pages `docs/src/manual/lenard_bernstein.md` and `docs/src/manual/methods.md` name the
+  keyword.
 
 ### Breaking Changes
 

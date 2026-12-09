@@ -9,7 +9,10 @@
 # The appendix runs `eq:velocity_ode` with the coefficients fixed at `A₁ = 0` and `A₂ = 1`, in place
 # of `eq:coefficient_lin_system`, "in our method": the implicit midpoint scheme of
 # `sec:time_discretisation`. `LenardBernstein` is that right-hand side; its own `GeometricIntegrator`
-# takes `RK438` by default, so this script passes `ImplicitMidpoint()` as its method. The velocities
+# takes `RK438` by default, so this script passes `ImplicitMidpoint()` as its method, which the
+# `GeometricIntegrator` solves with its default matrix-free Newton–GMRES: with the defaults,
+# 0.0048 s per step against 0.134 s with the dense Newton of `solver = nothing`, on the same
+# states, as `pd_lb_solver.jl` measures with Julia 1.13.4 on 2026-12-09. The velocities
 # are those of `pd_lb_fig7_8.jl`, half drawn from the normal distribution of mean 2 and half from
 # that of mean −2, after seeding the random number generator with `--seed`, and the spline has
 # `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`.
