@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:744`
-- **evidence:** `_maxwell_spline_density_potential!` (`:604`), `_maxwell_spline_step_V!` (`:744`)
-  and `_maxwell_spline_step_T1!` (`:866`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+- **location:** `src/coadjoint/maxwell_integrator.jl:767`
+- **evidence:** `_maxwell_spline_density_potential!` (`:627`), `_maxwell_spline_step_V!` (`:767`)
+  and `_maxwell_spline_step_T1!` (`:889`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
   phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
   division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
   products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
@@ -1407,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:573`
-- **evidence:** the Strang substeps (`:573` Fourier, `:891` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:596`
+- **evidence:** the Strang substeps (`:596` Fourier, `:914` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
@@ -1460,6 +1460,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
 
+### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl:482`
+- **evidence:** the density sums (`maxwell_2d.jl:482`, `:930`), 1D/2D FFTs, field squares, and
+  positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
+  `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
+  fields, `coadjoint_maxwell_invariants(st)` returns `mass = Inf32` and `energy_kinetic_x = NaN32`,
+  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` throws
+  `ErrorException: coadjoint_maxwell_step!: 2D Fourier potential kick phase overflowed in Float32`
+  while restoring `(U, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+- **kind:** defect
+- **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, orbital-square, and
+  field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
+
 ### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
 
 - **location:** `src/coadjoint/distribution.jl:80`
@@ -1501,6 +1516,58 @@ has left the file, or that lived only on a merged branch, stays taken.
   without rescaling, decided by the user on PR #193 and applied to the 2D2V step and invariants
   on PR #199 (see K191 and K192)
 
+### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl:1025`
+- **evidence:** the kinetic substeps (`maxwell_2d.jl:1025`, one kernel for x and y) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`:945`) evaluates `τ_sub * (q * ϕ)` before the
+  division by `hbar`; the Peierls gauge phase (`:377`) evaluates `q * Λ` before the division by
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1144`);
+  `ωp²` (`:834`) forms `q * q`; the Poisson products (`:492`, `:938`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1015`, with the strips at `:399`, `:400`)
+  and `q / k` (`:383`); and
+  `coadjoint_maxwell_invariants` (`:680`) evaluates the Casimirs with `_casimirs_2d`, which forms
+  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
+  `coadjoint_maxwell_step!` throws `ErrorException` and restores
+  `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
+  `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
+  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `coadjoint_maxwell_step!` with
+  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `coadjoint_maxwell_step!: 2D Fourier
+  kinetic x phase overflowed in Float32` and restores `U` bit-exact, although the largest phase
+  `(τ / 2) * maximum(vx)^2 / 2 / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis2D((0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)` with
+  `U = fill(ComplexF32(0.25), 4, 4, 1)`, `Λ = Float32[4.0f-4]` and `q = -1.0f20`, the step with
+  `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0` throws
+  `coadjoint_maxwell_step!: 2D plasma frequency squared overflowed in Float32`, although
+  `ωp² = 4.0`. On the same basis with `U[1, 1, 1] = sqrt(0.75f0)`, `U[2, 2, 1] = sqrt(0.25f0)`,
+  `Λ = Float32[1.0f-2]` and `q = -1.0f18`, `q * G_hat[2, 1] = -Inf32`, so all 16 entries of
+  `coadjoint_maxwell_fields(st).ϕ` are non-finite and `energy_E_long = NaN32`, where the Float64
+  run gives `maximum(abs, ϕ) = 1.39e15` and `energy_E_long = 5.70e30`. On
+  `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
+  `U[1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_maxwell_invariants(st)` returns
+  `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `1.27e18` and
+  `2.14e16`.
+- **kind:** defect
+- **found:** PR #201; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 2D2V Vlasov–Maxwell step
+  and invariants on PR #201 (see K191, K194 and K196)
+
+### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
+
+- **location:** `src/coadjoint/maxwell_2d.jl:622`
+- **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
+  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:612`, `:622`)
+  multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
+  round-off for every state. On `CoadjointFourierBasis2D((0.0, 4π), (0.0, 3π), 8, 6; hbar = 0.8)`
+  with three random states (`U = randn(Xoshiro(201), ComplexF64, 8, 6, 3)`, `Λ = 10 rand(3)`,
+  random `Ax`, `q = -1.7`), `gauss_error` is between 7.1e-15 and 8.0e-15, where
+  `maximum(abs, q n)` is between 37 and 64 and the orthonormality error between 48 and 58. The
+  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
+  `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
+  `CoadjointOrbitDistribution2D` builds its residual the same way.
+- **kind:** missing test
+- **found:** PR #201
+
 ### K207 · Zygote cannot differentiate the Klimontovich bridge loss, and no AD rule covers the mass solve of the deposition.
 
 - **location:** `ext/MultiModalAutoEncoderExt.jl:213`
@@ -1523,6 +1590,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   spline evaluations, maps that to the cotangents of `x`, `v` and the weights.
 - **kind:** defect
 - **found:** 2026-12-08
+
+### K208 · The 2D2V Poisson solve keeps the Nyquist charge modes, which the returned longitudinal field drops, so `Ex`, `Ey` and `energy_E_long` disagree for a charge at a Nyquist index.
+
+- **location:** `src/coadjoint/distribution_2d.jl:90`
+- **evidence:** `G_hat = inv(k2)` (`distribution_2d.jl:90`) holds every mode but the mean, the
+  x- and y-Nyquist modes included, so `ϕ` of `_maxwell_2d_density_poisson`
+  (`maxwell_2d.jl:466`) carries a charge mode at a Nyquist index. `coadjoint_maxwell_fields`
+  forms `Ex` and `Ey` from `ϕ` with `kx_d1` and `ky_d1` (`maxwell_2d.jl:536`), which are zero at
+  the Nyquist index, so the returned longitudinal field has no such mode, while
+  `energy_E_long = q hx hy ⟨n, ϕ⟩ / 2` (`maxwell_2d.jl:667`) counts it. Ordinary modes agree. The
+  same `G_hat` serves the Vlasov–Poisson state of `CoadjointOrbitDistribution2D`. A fix chooses
+  one Nyquist convention for the Poisson operator and the readout: zero `G_hat` at the Nyquist
+  indices, as the Leray projection of #201 removes those modes of the transverse fields, or a
+  readout that keeps them. Raised by CodeRabbit on PR #201; no reproducer run yet.
+- **kind:** defect
+- **found:** PR #201
 
 ### K209 · The default solver of the Lenard–Bernstein `GeometricIntegrator` infers as the abstract `Newton`.
 

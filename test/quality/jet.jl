@@ -313,6 +313,24 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(c2d), typeof(c2m), typeof(c2ws), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/maxwell_2d.jl: the 2D2V coadjoint-orbit Vlasov–Maxwell
+        # Peierls–Coulomb split-step hot path on `CoadjointFourierBasis2D`, in both
+        # `Float64` and `Float32`, for both `diamagnetic = true` and `diamagnetic = false`.
+        cm2Ax(x, y) = T(0.05) * cos(T(2π) * T(y) / T(3π))
+        cm2Ay(x, y) = -T(0.06) * sin(T(2π) * T(x) / cL)
+        cm2Ex(x, y) = T(0.04) * sin(T(2π) * T(y) / T(3π))
+        cm2Ey(x, y) = T(0.03) * cos(T(2π) * T(x) / cL)
+        cm2st = CoadjointMaxwellState2D(c2b, c2f0, cm2Ax, cm2Ay, cm2Ex, cm2Ey; rmax = cr)
+        cm2ws = CoadjointMaxwellWorkspace(cm2st)
+        for dia in (true, false),
+            cm2m in (CoadjointMaxwellSplitting(2; diamagnetic = dia),
+                CoadjointMaxwellSplitting(4; diamagnetic = dia, tol = T(1e-6)))
+
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                (typeof(cm2st), typeof(cm2m), typeof(cm2ws), T);
+                target_modules = (VlasovMethods,))))
+        end
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

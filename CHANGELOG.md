@@ -19,6 +19,34 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
+  Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
+  charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
+  with a copying direct constructor and a positive square-root kinetic factorisation constructor
+  supporting matrix or callable initial fields, optional Leray projection (`project_coulomb =
+  true`, which also removes the x-Nyquist mode of `Ax` and `Ex_perp` and the y-Nyquist mode of
+  `Ay` and `Ey_perp`, consistent with the Nyquist-zeroed first derivative), index-based `cispi` DFT phases, and the exact canonical shift `(vx, vy) = (px - q Ax,
+  py - q Ay)`. Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex`, `Ey`, `Bz`, and copied `Ax`,
+  `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (exact Peierls kinetic energies,
+  Nyquist-consistent `energy_B` via full `basis.k2`, `purity_casimir` and `cubic_casimir`, and
+  discrete Gauss, Coulomb-divergence, and orthonormality residuals; the Gauss residual is
+  round-off for every state and detects no Gauss-law violation, K200),
+  `CoadjointMaxwellWorkspace` (now also accepts a `CoadjointMaxwellState2D`; concretely typed with
+  batched 1D/2D FFTW plans and five-field rollback buffers; its basis parameter is bounded by
+  `Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}`, and the data-carrying
+  constructor takes only an `AbstractCoadjointBasis2D{T}`, so a vector or a 1D basis there is a
+  `MethodError`), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact Hamiltonian
+  splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with `diamagnetic ∈
+  (true, false)`, dynamic `ωp² = q² sum(Λ) / (Lx * Ly)`, Leray-projected exact continuity
+  currents, zero warm allocations, exact five-field rollback on overflow, and an `ArgumentError`
+  before any write when two of `Ax`, `Ay`, `Ex_perp` and `Ey_perp` share storage). The state, fields,
+  invariants and step evaluate in plain `T` arithmetic without rescaling: each phase is
+  `θ = -(τ * value) / hbar` with the Yoshida weight multiplied into `τ`, and `ωp²`, the Poisson
+  product `q * G_hat`, the current products and the two Casimirs are plain `T` products, so a
+  step, state or basis near `floatmax(T)` or `floatmin(T)` can underflow or overflow. An overflow
+  in the step throws an `ErrorException` and restores all five fields `(U, Ax, Ay, Ex_perp,
+  Ey_perp)` exactly (K198). The plain-`T` FFTs, SVDs, density sums and field squares have the
+  same limit (K194).
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers

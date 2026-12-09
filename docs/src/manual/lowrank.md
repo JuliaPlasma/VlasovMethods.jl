@@ -563,3 +563,47 @@ ws = CoadjointWorkspace(d)
 coadjoint_step!(d, CoadjointSplitting(4), ws, 0.1)
 invs = coadjoint_invariants(d)
 ```
+
+### 2D2V coadjoint-orbit Vlasov–Maxwell
+
+[`CoadjointMaxwellState2D`](@ref) couples a full-2D positive coadjoint-orbit density operator
+``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis2D`](@ref)
+to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\perp,y})``
+(``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
+``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x``) in `Float32` or
+`Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
+`project_coulomb = true` (default) and performs positive square-root factorisation with the exact
+canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
+the x-Nyquist mode of ``A_x`` and ``E_{\perp,x}`` and the y-Nyquist mode of ``A_y`` and
+``E_{\perp,y}``: the Nyquist-zeroed first derivative cannot see these modes, so they would not
+couple to the orbitals, and the step, which projects its currents in the same way, keeps them
+at zero.
+
+[`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex, Ey, Bz, Ax, Ay, Ex_perp, Ey_perp)` as
+independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
+Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
+`purity_casimir` and `cubic_casimir`, and discrete Gauss, divergence, and orthonormality
+residuals. The Gauss residual `gauss_error` multiplies the potential by the same `k2` whose
+inverse produced it, so it is round-off for every state and detects no Gauss-law violation
+(K200); it does not read the transverse fields, whose divergence `div_E_perp_error` measures.
+[`coadjoint_maxwell_step!`](@ref) advances `st` in place with
+[`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
+`diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
+``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
+the exact closed-form continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)``, and rolling
+back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
+quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
+sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
+
+```julia
+st2 = CoadjointMaxwellState2D(basis, f0,
+    (x, y) -> 0.05 * cos(0.5 * y), (x, y) -> -0.05 * sin(0.5 * x),
+    (x, y) -> 0.0, (x, y) -> 0.0; rmax = 12)
+ws2 = CoadjointMaxwellWorkspace(st2)
+coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
+fields2 = coadjoint_maxwell_fields(st2)
+invs2 = coadjoint_maxwell_invariants(st2)
+```
