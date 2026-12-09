@@ -152,6 +152,10 @@ the coefficients of the ``L^2`` projection ``\Pi_h \mathbf{J}`` of the Klimontov
 ``\mathbf{J} = \sum_i w_i \delta(x - x_i) \delta(v - v_i)``, not the moments ``c``. A
 particle outside the velocity domain adds nothing.
 
+The layer solves with the mass operators of the two bases. The circulant one of a periodic basis
+on a uniform mesh writes a scratch buffer of its own on every solve: one layer belongs to one
+task, and concurrent tasks each build their own.
+
 Defined in a package extension: load `GeometricMachineLearning` to make it available.
 
 Because ``\Pi_h`` is self-adjoint, ``\langle \Pi_h \mathbf{J}, g\rangle =

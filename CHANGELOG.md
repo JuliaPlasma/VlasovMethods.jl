@@ -743,6 +743,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker
+  products.** `dual_parity_modes` returned `kron(Ψ⁻, Φ) / B` with `B = -K_v ⊗ D_x`, a dense LU
+  of size `(mv mx)²`; it now returns `kron(-(Ψ⁻ / K_v), Φ / D_x)`, by
+  `(A ⊗ C)(E ⊗ F)⁻¹ = A E⁻¹ ⊗ C F⁻¹`, with the solves of size `mv` and `mx`. The deposition
+  layer held the dense Cholesky factors of the two spline mass matrices and returned
+  `(M_x \ c) / M_v`; it now holds the `KroneckerMass` of SimpleSplines, circulant in `x` on a
+  uniform mesh and banded in `v`, and solves in place in the moment matrix. The results agree
+  with the dense solves to `10 eps(T)` times the condition numbers of the factors, in `Float32`
+  and `Float64`.
+  Measured on `origin/main` (`e259780`) against this change with BenchmarkTools, one BLAS
+  thread, Julia 1.13.4: at `mx = mv = 32` modes on 64 × 131 cubic splines, with the Fourier
+  modes `k = 1, …, 16` in `x` and the velocity modes `Λ_k ± Λ_{n+1-k}`, `dual_parity_modes`
+  takes 24 ms and 75 MiB instead of 400 ms and 230 MiB. A forward pass of the deposition of
+  10⁵ particles on 64 × 131 cubic splines takes 5.2 ms either way and allocates 69 KiB instead of
+  197 KiB; its mass solve alone takes 182 µs instead of 126 µs there, 2.97 ms instead of
+  4.42 ms on 256 × 515: its time grows linearly in the number of coefficients, and that of the
+  dense solve grows faster. Zygote still cannot differentiate the bridge loss, and the
+  structured solve has no AD rule (K207); ForwardDiff in the parameters of the spline frontend
+  gives the gradient of the dense solve. The circulant mass operator writes a scratch buffer of
+  its own on every solve, so a deposition layer belongs to one task, as its docstring now says.
 - **The known issue of the two fixed-point iterations of `LowRankParitySplitting` on the grid is
   K185.** It was filed as K157, an ID that the branch of #170 had already taken for an entry that
   it removed before its merge. `KNOWN_ISSUES.md` never reuses an ID, so the entry takes the next
