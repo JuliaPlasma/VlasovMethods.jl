@@ -1459,7 +1459,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   element type of its bases, so no `Dual` enters it, and `ForwardDiff.gradient` of the loss in
   the parameters of the spline frontend works and equals the gradient with the dense deposition
   ("Structured solves against the dense solves" in `test/rom/multimodal_vlasov_frontends.jl`).
-  A fix wraps the deposition in an `rrule` with a zero cotangent for `x`, `v` and the weights, or,
-  for gradients in the particles, with the pullback `M⁻¹ c̄`, since the mass solve is self-adjoint.
+  A fix wraps the deposition in an `rrule` with a zero cotangent for `x`, `v` and the weights. A
+  gradient in the particles needs two steps of the pullback: the mass solve, which is
+  self-adjoint, maps the cotangent `c̄` of the solved moments to `M⁻¹ c̄`, the cotangent of the
+  moments before the solve; the adjoint of the particle scatter, with the derivatives of the
+  spline evaluations, maps that to the cotangents of `x`, `v` and the weights.
 - **kind:** defect
 - **found:** 2026-12-08
