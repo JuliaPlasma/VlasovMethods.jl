@@ -272,6 +272,44 @@ their own, except for what they removed and narrowed, which is listed in full be
   `test/lowrank/spline_midpoint.jl` take a step of the states scaled by `1e8` on both workspaces,
   by `1e6` on the grid and by `3e2` on the grid in Float64 and Float32, which keeps the L² norm
   and the energy to `3 tol`, and five steps at `tol = eps(T)` on both workspaces.
+- **The default `ImplicitMidpoint()` of the grid 1D1V `GeometricIntegrator` holds no dense
+  `(nx nv) × (nx nv)` matrix (K202).** It built SimpleSolvers' Newton, which holds four of them:
+  4.003 GiB in `Float32` and 8.006 GiB in `Float64` at 64 × 256 nodes, and 105 s per step in
+  `Float64`. `GeometricIntegrator(model::VlasovPoisson{1,1,<:GridDistribution}, tspan, tstep,
+  method = ImplicitMidpoint(); closure, solver)` takes the new keyword `solver`, which it passes
+  on to the `GeometricIntegrator` of GeometricIntegrators. For `ImplicitMidpoint()` it defaults to
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; forcing =
+  GeometricSolvers.FixedForcing(64eps(T))))`, with `T` the element type of
+  `model.distribution.values`, which solves each Newton step by GMRES on the forward-mode
+  Jacobian–vector product of the residual, so the integrator holds about `66 nx nv` values
+  (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the GMRES workspace). The
+  solver's storage grows linearly in `nx nv`; the dense `nx × nx` Green's matrix of the model
+  comes on top. A step takes 0.0181 s at 64 × 256 and 0.0006 s at
+  16 × 64 in `Float64`, against 105 s and 0.053 s, and 11.7 ms at the Landau grid 64 × 1025 with
+  a step of 0.05. The forcing is fixed because GMRES's default, the Eisenstat–Walker forcing,
+  leaves each step short of round-off. In `Float64` GeometricSolvers' relative stop `√eps` ends
+  a step at a residual of about `1e-10`: on the bounded-velocity-closure run of
+  `test/verification/bounded_closure.jl` (16 × 32, `10⁴` steps of 0.05) the energy drift reaches
+  `5.44e-11` and the per-step mass balance `86.8 eps`, and with the fixed forcing `1.33e-15` and
+  `5.2 eps`, the dense Newton's level. In `Float32` the absolute residual bound `1024 eps` is met
+  after one loose inexact Newton step (forcing 0.5), which leaves an error over every entry: the
+  columns next to the velocity edges of the 16 × 64 run (40 steps) reach `33 eps` relative to
+  the maximum, and `4.8e-4 eps` with the fixed forcing. The edge columns stay exactly zero. For
+  every other method the default is `nothing`, the method's own solver; `solver = nothing` with
+  `ImplicitMidpoint()` restores the dense Newton. A caller's results change by round-off only:
+  on the 16 × 64 conservation runs of `test/gridbased/vlasov_poisson_1d1v.jl` (`Float64`, 40
+  steps of 0.05; `Float32`, 14 steps of 0.2) the energy drift is `3.1e-15` relative in `Float64`
+  (`2.8e-15` with the dense Newton) and `1.7e-6` in `Float32`, the dense Newton's, and the final
+  states agree with it to `33 eps(Float64)` and `2.6 eps(Float32)` relative to the largest value.
+  Julia 1.13.4, GeometricIntegrators 0.19.1, GeometricSolvers 0.1.6, one BLAS thread. The testsets
+  "the matrix-free implicit midpoint agrees with the dense Newton" (final states agree with
+  `solver = nothing` to `nsteps · 2eps(T)` relative to the largest value) and "the default implicit
+  midpoint holds no dense matrix" (at most `128 nx nv` values, with `solver = nothing` as the
+  control) check both, and `seeded_problem` builds its problem with the default method; the
+  file passes 337/337 and the verification group 4712/4712. The peak resident memory of the file
+  falls from 11.76 GiB to 1.08 GiB, and that of `runtests.jl core --jobs=2` from 12.50 GiB to
+  2.38 GiB. The manual page `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on
+  fine grids.
 
 ### Breaking Changes
 
@@ -697,6 +735,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
   the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`
   to `--results-dir`. `scripts/Project.toml` adds `SimpleSplines` to `[deps]`.
+- **`scripts/landau_damping_1d1v.jl` steps with `ImplicitMidpoint()` and the default matrix-free
+  solver instead of `RK4()` (K202).** The fitted rates are `γ = -0.153347` (`nv = 1025`,
+  `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
+  `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
+  moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
 
 ### Internal
 
@@ -776,6 +819,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
   job could not resolve the old floors. Both are test-only dependencies: no
   environment that installs the package changes, and no API and no result does.
+- **`[compat]` drops GeometricIntegrators 0.18 and bounds `GeometricIntegratorsBase` at `0.7.3`
+  (compat only; K202).** `GeometricIntegrators` reads `"0.19"`, where it read `"0.18.6, 0.19"`,
+  because 0.18 needs GeometricIntegratorsBase 0.6. `GeometricIntegratorsBase` joins `[deps]` as a
+  direct dependency with `"0.7.3"`, the first release whose GeometricSolvers extension takes a
+  GeometricSolvers method as the `solver` of a `GeometricIntegrator`, which the default solver of
+  the grid 1D1V `ImplicitMidpoint()` above is. GeometricIntegratorsBase 0.7.2 has no such
+  extension and types the solver method as `SolverMethod`, so that default raises a `MethodError`
+  there. No package is installed that was not already: GeometricIntegrators brings in
+  GeometricIntegratorsBase, and the bound only narrows resolution. An environment that holds
+  GeometricIntegrators 0.18 or GeometricIntegratorsBase below 0.7.3 does not resolve this version.
+  The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
+  GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
+  0.1.6. The floors of GeometricBase and GeometricSolvers rise with it, from `0.15.1` to `0.15.4`
+  and from `0.1` to `0.1.1`, the lowest versions that GeometricIntegratorsBase 0.7.3 admits, so
+  that each `[compat]` floor names a version that resolves.
 - **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
   `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
   PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the

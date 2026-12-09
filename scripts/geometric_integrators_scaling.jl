@@ -9,8 +9,8 @@
 # alternating in samples of `@timed`, each sample through a function barrier; the time per step is
 # the fastest sample's and the bytes per step the most that any sample allocated. The two states
 # must agree to `8 · nsteps · eps` relative to the loop's largest entry, or the run stops with no
-# record. The implicit midpoint rule is measured on its own where its dense Newton Jacobian,
-# `8 (nₓ n_v)²` bytes, fits in a quarter of the memory.
+# record. The implicit midpoint rule with `solver = nothing`, SimpleSolvers' Newton, is measured on
+# its own where its dense Jacobian, `8 (nₓ n_v)²` bytes, fits in a quarter of the memory.
 #
 # The verdict is "accepted" when the integrator's time per step is at most `RATIO_LIMIT` times the
 # loop's at every size and its bytes per step do not increase from one size to the next, and
@@ -270,8 +270,9 @@ function scaling_record(
             "measured" => implicit_fits(nx, nv, memory))
         if entry["measured"]
             nsteps = midpoint.warmup + midpoint.samples * midpoint.steps
+            # `solver = nothing` takes SimpleSolvers' Newton, whose dense Jacobian the gate sizes
             int = VlasovMethods.GeometricIntegrator(model, (0.0, (nsteps + 1) * dt), dt,
-                ImplicitMidpoint())
+                ImplicitMidpoint(); solver = nothing)
             solstep, t₀ = solution_step(int)
             stats = measure_integrator(solstep, int.integrator, t₀, dt, midpoint)
             entry["integrator_seconds_per_step"] = stats.seconds

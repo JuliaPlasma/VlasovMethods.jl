@@ -9,6 +9,7 @@ GeometricBase = "9a0b12b7-583b-4f04-aa1f-d8551b6addc9"
 GeometricBrackets = "2a9ffa85-4e0d-473f-b05e-278d80d8d306"
 GeometricEquations = "c85262ba-a08a-430a-b926-d29770767bf2"
 GeometricIntegrators = "dcce2d33-59f6-5b8d-9047-0defad88ae06"
+GeometricIntegratorsBase = "71212ab4-08a2-48eb-a02b-4cbad0e9c44a"
 GeometricSolvers = "3a2b8526-dde5-4630-ad43-3d2dcd69f118"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -54,17 +55,25 @@ ElectromagneticFields = "0.9.1"
 # 1.10 is the first FFTW whose `providers.jl` `ccall` forms precompile on Julia 1.13.
 FFTW = "1.10"
 # 0.15.1 is the first GeometricBase whose `State` keeps the vector field of an empty state
-# variable, which the vacuum run of `VlasovWithExternalFields` needs.
-GeometricBase = "0.15.1"
+# variable, which the vacuum run of `VlasovWithExternalFields` needs. GeometricIntegratorsBase 0.7.3
+# requires 0.15.4.
+GeometricBase = "0.15.4"
 # 0.3.2 is the first GeometricBrackets that admits SimpleSplines 0.4.
 GeometricBrackets = "0.3.2, 0.4"
 GeometricEquations = "0.21.5"
-GeometricIntegrators = "0.18.6, 0.19"
+# 0.19 is the first GeometricIntegrators on GeometricIntegratorsBase 0.7. 0.7.3 is the first
+# GeometricIntegratorsBase whose GeometricSolvers extension takes a GeometricSolvers method as the
+# `solver` of a `GeometricIntegrator`, which the default solver of the grid 1D1V implicit midpoint
+# is.
+GeometricIntegrators = "0.19"
+GeometricIntegratorsBase = "0.7.3"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
 GeometricOptimizers = "0.10"
-GeometricSolvers = "0.1"
+# 0.1.1 is the first GeometricSolvers that the GeometricSolvers extension of GeometricIntegratorsBase
+# 0.7.3 admits.
+GeometricSolvers = "0.1.1"
 HDF5 = "0.17"
 LinearAlgebra = "1"
 Logging = "1"

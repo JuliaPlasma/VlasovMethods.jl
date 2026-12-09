@@ -6,8 +6,9 @@
 # The rate is fitted to the peaks of log|E₁(t)| and checked against the textbook value
 # γ ≈ −0.1533 for k = 0.5 and unit thermal velocity, to 1%. The second run halves h_v and dt, and
 # its rate must agree with the first to 1.5e-4: that is the reason the 1% tolerance is defensible,
-# and the run is what shows it. The stepper is RK4 — the implicit midpoint's dense Newton Jacobian
-# at n_x·n_v = 64·2049 would need 137 GB.
+# and the run is what shows it. The stepper is the implicit midpoint rule with the default solver
+# of the model's `GeometricIntegrator`, a Newton method that takes GMRES on Jacobian–vector
+# products and holds no n_x·n_v × n_x·n_v matrix.
 #
 # Each run's own series goes to `--runs-dir`, the figure with both fitted rates to
 # `--results-dir`, and the script fails when the two conditions above do not hold.
@@ -84,7 +85,7 @@ function landau_rate(nv, dt)
     hv = step(dist.v)
     solver = model.potential.solver
 
-    int = VlasovMethods.GeometricIntegrator(model, TSPAN, dt, RK4())
+    int = VlasovMethods.GeometricIntegrator(model, TSPAN, dt, ImplicitMidpoint())
     prob = int.equation
     t₀ = GeometricIntegrators.GeometricEquations.initialtime(prob)
     Δt = GeometricIntegrators.GeometricEquations.timestep(prob)
