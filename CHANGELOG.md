@@ -37,7 +37,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   alongside the 1D and 2D abstract bases; concretely typed with batched 3D FFTW plans, 1D kinetic
   phase vectors `(phx, phy, phz)`, and `U_backup`), and `coadjoint_step!` (symmetric Strang
   `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple jump with 0 B warm allocation and
-  bit-exact rollback of `d.U` with unchanged `rethrow()` on any exception). The state, invariants,
+  bit-exact rollback of `d.U` on any exception, which it rethrows unchanged). The state, invariants,
   and step evaluate in plain `T` arithmetic without rescaling intermediates (`τ * T / hbar`,
   `τ * (q * ϕ) / hbar`, Yoshida weights, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`, FFTs, SVDs, and density
   sums), so values near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in
