@@ -1500,3 +1500,26 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** PR #199; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 2D2V step and invariants
   on PR #199 (see K191 and K192)
+
+### K207 · Zygote cannot differentiate the Klimontovich bridge loss, and no AD rule covers the mass solve of the deposition.
+
+- **location:** `ext/MultiModalAutoEncoderExt.jl:213`
+- **evidence:** the deposition accumulates its moments in place, `c[...] += ex[s] * wv`
+  (`:213`), so `Zygote.gradient(p -> loss(z, x, v, p), ps)` of a
+  `klimontovich_bridge_loss` throws `Mutating arrays is not supported -- called
+  setindex!(Matrix{Float64}, ...)`, with `ps` a `NamedTuple` of `StiefelManifold`s or of plain
+  matrices. The gradient in `ps` does not need the deposition, which is constant in `ps`, but
+  Zygote still runs its pullback. The mass solve `mass_solve!(c, l.mass, c)` (`:218`) with the
+  `KroneckerMass` of SimpleSplines has no `ChainRulesCore` rule, and it takes no `ForwardDiff.Dual`
+  argument: its `CirculantMass` factor applies a real FFTW plan, and `mul!` has no method for a
+  `Dual` vector. Neither limit is reached today: the layer types `x`, `v` and the weights with the
+  element type of its bases, so no `Dual` enters it, and `ForwardDiff.gradient` of the loss in
+  the parameters of the spline frontend works and equals the gradient with the dense deposition
+  ("Structured solves against the dense solves" in `test/rom/multimodal_vlasov_frontends.jl`).
+  A fix wraps the deposition in an `rrule` with a zero cotangent for `x`, `v` and the weights. A
+  gradient in the particles needs two steps of the pullback: the mass solve, which is
+  self-adjoint, maps the cotangent `c̄` of the solved moments to `M⁻¹ c̄`, the cotangent of the
+  moments before the solve; the adjoint of the particle scatter, with the derivatives of the
+  spline evaluations, maps that to the cotangents of `x`, `v` and the weights.
+- **kind:** defect
+- **found:** 2026-12-08

@@ -145,7 +145,7 @@
 # The drivers outside the collision manuscripts, `analytic_quadratic.jl`, the four
 # `bump_on_tail_*.jl` drivers, `landau_damping_1d1v.jl` and `vlasov_poisson.jl`, run with the small
 # options of `SHORT_RUNS`; `landau_damping_1d1v.jl` has no options and runs at its default, in
-# about 35 s alone. The bump-on-tail drivers run in the order in which each reads what an earlier
+# about 70 s alone. The bump-on-tail drivers run in the order in which each reads what an earlier
 # one writes: training, then projections, then testing and train_hnn at once, each in a directory
 # of its own, which holds, for all but training, a copy of what the driver before it holds in
 # `--runs-dir`. Each must exit 0 and write into `--runs-dir` and `--results-dir` exactly the
