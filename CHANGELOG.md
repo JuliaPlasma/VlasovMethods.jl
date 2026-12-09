@@ -830,7 +830,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   GeometricIntegrators 0.18 or GeometricIntegratorsBase below 0.7.3 does not resolve this version.
   The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
   GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
-  0.1.6.
+  0.1.6. The floors of GeometricBase and GeometricSolvers rise with it, from `0.15.1` to `0.15.4`
+  and from `0.1` to `0.1.1`, the lowest versions that GeometricIntegratorsBase 0.7.3 admits, so
+  that each `[compat]` floor names a version that resolves.
 - **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
   `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
   PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the

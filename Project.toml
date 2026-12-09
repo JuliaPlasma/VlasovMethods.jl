@@ -55,8 +55,9 @@ ElectromagneticFields = "0.9.1"
 # 1.10 is the first FFTW whose `providers.jl` `ccall` forms precompile on Julia 1.13.
 FFTW = "1.10"
 # 0.15.1 is the first GeometricBase whose `State` keeps the vector field of an empty state
-# variable, which the vacuum run of `VlasovWithExternalFields` needs.
-GeometricBase = "0.15.1"
+# variable, which the vacuum run of `VlasovWithExternalFields` needs. GeometricIntegratorsBase 0.7.3
+# requires 0.15.4.
+GeometricBase = "0.15.4"
 # 0.3.2 is the first GeometricBrackets that admits SimpleSplines 0.4.
 GeometricBrackets = "0.3.2, 0.4"
 GeometricEquations = "0.21.5"
@@ -70,7 +71,9 @@ GeometricIntegratorsBase = "0.7.3"
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
 GeometricOptimizers = "0.10"
-GeometricSolvers = "0.1"
+# 0.1.1 is the first GeometricSolvers that the GeometricSolvers extension of GeometricIntegratorsBase
+# 0.7.3 admits.
+GeometricSolvers = "0.1.1"
 HDF5 = "0.17"
 LinearAlgebra = "1"
 Logging = "1"
