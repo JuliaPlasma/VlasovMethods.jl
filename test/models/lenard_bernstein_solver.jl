@@ -14,16 +14,16 @@ const LB_MODELS = (LenardBernstein, ConservativeLenardBernstein,
     RescaledConservativeLenardBernstein)
 
 # `N` particles in `T`, drawn uniformly on `[-2, 2]` with weights of their own, drawn on
-# `[0.5, 1.5]` and normalised, on a quadratic basis of `M = 9` functions on `[-2.5, 2.5]`. The
-# projection stays positive at every particle (KNOWN_ISSUES.md, K8).
-function weighted_lenard_bernstein(M, ::Type{T}, N) where {T}
+# `[0.5, 1.5]` and normalised, on a quadratic basis of `ncells + 2` functions on `[-2.5, 2.5]`,
+# `M = 9` by default. The projection stays positive at every particle (KNOWN_ISSUES.md, K8).
+function weighted_lenard_bernstein(M, ::Type{T}, N; ncells = 7) where {T}
     rng = StableRNG(1234)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
     pdist = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, N); variables = vars))
     pdist.particles.v[1, :] .= T.(4 .* rand(rng, N) .- 2)
     w = 0.5 .+ rand(rng, N)
     pdist.particles.w[1, :] .= T.(w ./ sum(w))
-    axis = BSplineBasis(UniformMesh(7, T(-2.5) .. T(2.5)), 2, Free())
+    axis = BSplineBasis(UniformMesh(ncells, T(-2.5) .. T(2.5)), 2, Free())
     sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
     return M(pdist, CollisionEntropy(sdist))
 end
@@ -64,15 +64,20 @@ end
 
     model = weighted_lenard_bernstein(M, T, 200)
     h = T(1e-2)
-    M_basis = nbasis(model.ent.dist.basis)
 
     # the default: GeometricSolvers' Newton with GMRES, the forcing fixed at `64eps(T)`, room for
-    # `M + 3` inner iterations and the absolute residual test
+    # `max(30, M + 3)` inner iterations, 30 at `M = 9`, and the absolute residual test
     int = midpoint(model, (zero(T), h), h).integrator
     @test int.solver.method isa GeometricSolvers.Newton{<:GeometricSolvers.GMRES}
     @test int.solver.method.linsolve.forcing === GeometricSolvers.FixedForcing(64eps(T))
-    @test int.solver.method.linsolve.maxiter ≥ M_basis + 3
+    @test int.solver.method.linsolve.maxiter == 30
     @test int.solver.options.f_reltol == 0
+
+    # beyond `M = 27` the cap is `M + 3`: 45 for the 42 functions on 40 cells
+    wide = weighted_lenard_bernstein(M, T, 200; ncells = 40)
+    @test nbasis(wide.ent.dist.basis) == 42
+    @test VlasovMethods._lb_solver(GeometricIntegrators.ImplicitMidpoint(), wide).linsolve.maxiter ==
+          45
 
     # `solver = nothing` takes the method's own dense Newton, with the integrator's default options
     dense = midpoint(model, (zero(T), h), h; solver = nothing).integrator

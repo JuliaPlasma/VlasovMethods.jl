@@ -125,9 +125,9 @@ of the right-hand side is a diagonal plus a matrix of rank at most ``M``, the de
 spline coefficients, which bounds the useful size of the Krylov space; `maxiter` keeps room for
 it. With any `solver` other than `nothing`, the residual test of a step is absolute,
 `f_reltol = 0` among the options of GeometricIntegrators' `GeometricIntegrator`, because the
-default relative test `√eps ‖F(x₀)‖` ends a step after a quadratic Newton step, up to ``10^3``
-eps short of round-off. With it and the fixed forcing, each step ends at round-off. For every
-other method the default is `nothing`. `solver = nothing` with `ImplicitMidpoint()` takes
+default relative test `√eps ‖F(x₀)‖` ends a step after a quadratic Newton step, of the order of
+``10^3`` eps short of round-off. With it and the fixed forcing, each step ends at round-off. For
+every other method the default is `nothing`. `solver = nothing` with `ImplicitMidpoint()` takes
 SimpleSolvers' Newton, which holds four dense ``N \times N`` matrices, with the integrator's
 default options.
 """
@@ -156,8 +156,8 @@ end
 
 # The integrator of `equ` with `method`, and with `solver` where it is not `nothing`. With a
 # `solver` the residual test of a step is absolute, `f_reltol = 0`: GeometricIntegrators' relative
-# test `√eps ‖F(x₀)‖` passes after a quadratic Newton step that lands up to `10³ eps` short of
-# round-off, and the absolute bound, the step test and the rate test then end the solve.
+# test `√eps ‖F(x₀)‖` passes after a quadratic Newton step that lands of the order of `10³ eps`
+# short of round-off, and the absolute bound, the step test and the rate test then end the solve.
 function _lb_integrator(equ, method, solver)
     solver === nothing && return Integrators.GeometricIntegrator(equ, method)
     return Integrators.GeometricIntegrator(equ, method; solver, f_reltol = 0)

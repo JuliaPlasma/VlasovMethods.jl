@@ -350,13 +350,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   `solver`, the integrator's residual test is absolute, `f_reltol = 0`: GeometricIntegrators'
   relative test `√eps ‖F(x₀)‖` ended a matrix-free step after a quadratic Newton step at a
   midpoint residual of up to 3110 eps in `Float64`, where the dense Newton reaches round-off. With
-  `f_reltol = 0` every step ends below 1 eps. At the setup of `scripts/pd_lb_fig11.jl` (1000
-  particles, `M = 41`, 200 steps of 0.005) a step of `LenardBernstein` takes 0.0048 s against
+  `f_reltol = 0` every step ends at round-off, at the residual of the dense Newton. At the setup
+  of `scripts/pd_lb_fig11.jl` (1000 particles, `M = 41`, 200 steps of 0.005) a step of
+  `LenardBernstein` takes 0.0048 s against
   0.134 s with the dense Newton, and one of `ConservativeLenardBernstein` 0.0079 s against
   0.213 s; the integrator holds 0.93 MiB against 31.5 MiB, and the states are those of the dense
   Newton, bit for bit. `scripts/pd_lb_fig11.jl` runs in 32.3 s instead of 56.0 s, with the same
   errors of the fourth cumulant. At 200 particles the integrator holds 0.28 MiB against 1.49 MiB.
-  The new script `scripts/pd_lb_solver.jl` measures all of these; `scripts/Project.toml` adds
+  The new script `scripts/pd_lb_solver.jl` measures the times per step, the storage, the
+  iteration counts, the residuals with `f_reltol = 0` and the states; `scripts/Project.toml` adds
   `ForwardDiff` for its dense Jacobians. Julia 1.13.4, GeometricIntegrators 0.19.1,
   GeometricSolvers 0.1.6, one thread. The testsets of
   `test/models/lenard_bernstein_solver.jl`, in the `collisions` group, check the default solver,

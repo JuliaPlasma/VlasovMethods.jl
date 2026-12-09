@@ -202,6 +202,8 @@ With `--knots uniform` the driver exits 0, and the three relative errors are `8.
 and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
 0 with `7.0e-4`, `1.6e-3` and `2.4e-3`.
 
+`--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
+
 The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
 GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
 the dense Newton of `solver = nothing`, for `LenardBernstein` and `ConservativeLenardBernstein`:
@@ -218,8 +220,6 @@ preconditioner. With Julia 1.13.4 on 2026-12-09, one thread, a step takes 0.0048
 integrator holds 0.93 MiB against 31.5 MiB, and the two runs give the same states. `--quick`
 takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_s ≤ 0` (K8 of
 `KNOWN_ISSUES.md`).
-
-`--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
 
 ## Metriplectic particle methods for the Lenard–Bernstein operator
 

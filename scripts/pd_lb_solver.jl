@@ -76,7 +76,8 @@ function residual(method, z)
     end
 end
 
-# the GMRES iterations that reach `‖b - A x‖ ≤ tol ‖b‖` from `x = 0`, unrestarted, with CGS2
+# the GMRES iterations that reach `‖b - A x‖ ≤ tol ‖b‖` from `x = 0`, unrestarted, with modified
+# Gram–Schmidt applied twice
 function gmres_count(A, b; tol = 64eps())
     n = length(b)
     V = zeros(n, n + 1)

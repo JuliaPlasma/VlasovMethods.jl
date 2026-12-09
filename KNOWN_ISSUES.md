@@ -1523,3 +1523,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   spline evaluations, maps that to the cotangents of `x`, `v` and the weights.
 - **kind:** defect
 - **found:** 2026-12-08
+
+### K209 · The default solver of the Lenard–Bernstein `GeometricIntegrator` infers as the abstract `Newton`.
+
+- **location:** `src/models/lenard_bernstein.jl` (`_lb_solver`), `src/methods/geometric_integrator.jl` (`_matrix_free_solver`)
+- **evidence:** `_lb_solver` passes `maxiter = max(30, M + 3)`, a value known only at run time,
+  to `GeometricSolvers.GMRES(; maxiter, forcing)`. The keyword constructor of GeometricSolvers
+  0.1.6 then infers without its last type parameter: `Base.return_types(n -> GMRES(; maxiter =
+  n), (Int,))` gives `GMRES{EisenstatWalkerChoice2{Float64}, Nothing, Nothing, Nothing}`, and
+  `_matrix_free_solver(ImplicitMidpoint(), Float64, maxiter)` infers as `Newton`. With the
+  constant default `maxiter = 30`, as the grid 1D1V model calls it, the type is concrete. The
+  cost is one dynamic dispatch when the integrator is built; the steps are not affected, and
+  `GeometricIntegrators.GeometricIntegrator(equ, ImplicitMidpoint())` does not infer
+  concretely either. The fix is in the keyword constructor of `GMRES` in GeometricSolvers.
+- **kind:** upstream
+- **found:** 2026-12-09
