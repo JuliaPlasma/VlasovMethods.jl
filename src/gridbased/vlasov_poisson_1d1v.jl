@@ -293,11 +293,12 @@ GeometricIntegrators' `GeometricIntegrator`; `nothing` takes the method's own de
 `ImplicitMidpoint()` the default is `GeometricSolvers.Newton` with
 `linsolve = GeometricSolvers.GMRES(; forcing = GeometricSolvers.FixedForcing(64eps(T)))`, where
 `T` is the element type of `model.distribution.values`. GMRES solves each Newton step on the
-forward-mode Jacobian–vector product of the residual, so the integrator holds no
-``n_x n_v \times n_x n_v`` matrix and its storage grows linearly in ``n_x n_v``. The fixed forcing
-solves each Newton step to round-off, as a dense LU does, so the energy and the mass balance
-drift only at round-off, and the columns next to the edges of a bounded closure stay at
-round-off. For every other method the default is `nothing`. `solver = nothing` with
+forward-mode Jacobian–vector product of the residual, so the solver holds no
+``n_x n_v \times n_x n_v`` matrix and its storage grows linearly in ``n_x n_v``. The integrator
+also holds the dense ``n_x \times n_x`` Green's matrix of `model`. The fixed forcing solves each
+Newton step to round-off, as a dense LU does, so the energy and the mass balance drift only at
+round-off. In the bounded-closure tests, whose initial data have a negligible tail, the columns
+next to the edges also stay at round-off. For every other method the default is `nothing`. `solver = nothing` with
 `ImplicitMidpoint()` takes SimpleSolvers' Newton, which holds four dense
 ``n_x n_v \times n_x n_v`` matrices.
 

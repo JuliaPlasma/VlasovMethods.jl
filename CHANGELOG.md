@@ -282,8 +282,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   GeometricSolvers.FixedForcing(64eps(T))))`, with `T` the element type of
   `model.distribution.values`, which solves each Newton step by GMRES on the forward-mode
   Jacobian–vector product of the residual, so the integrator holds about `66 nx nv` values
-  (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the GMRES workspace) and
-  its storage grows linearly in `nx nv`. A step takes 0.0181 s at 64 × 256 and 0.0006 s at
+  (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the GMRES workspace). The
+  solver's storage grows linearly in `nx nv`; the dense `nx × nx` Green's matrix of the model
+  comes on top. A step takes 0.0181 s at 64 × 256 and 0.0006 s at
   16 × 64 in `Float64`, against 105 s and 0.053 s, and 11.7 ms at the Landau grid 64 × 1025 with
   a step of 0.05. The forcing is fixed because GMRES's default, the Eisenstat–Walker forcing,
   leaves each step short of round-off. In `Float64` GeometricSolvers' relative stop `√eps` ends

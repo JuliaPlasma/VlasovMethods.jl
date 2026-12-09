@@ -124,8 +124,8 @@ is then quadratic in ``f``, and the implicit midpoint rule conserves it.
 [`GeometricIntegrator`](@ref)`(model, tspan, tstep, method)` takes any ODE method of
 GeometricIntegrators. The default `ImplicitMidpoint()` conserves the energy. Its default solver is
 the Newton method of GeometricSolvers with GMRES on Jacobian–vector products, which holds no
-Jacobian matrix, so its storage grows linearly in ``n_x n_v``; the keyword `solver` selects
-another one.
+Jacobian matrix, so the solver's storage grows linearly in ``n_x n_v``; the integrator also holds
+the ``n_x \times n_x`` Green's matrix. The keyword `solver` selects another solver.
 
 !!! warning "The grid is periodic in the velocity"
     The Arakawa bracket wraps both directions of the grid. The scheme is valid only while ``f``
