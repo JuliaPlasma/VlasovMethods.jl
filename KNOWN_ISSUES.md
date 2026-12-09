@@ -1463,7 +1463,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
 - **location:** `src/coadjoint/maxwell_2d.jl:482`
-- **evidence:** the density sums (`maxwell_2d.jl:482`, `:930`), 1D/2D FFTs, field squares, and
+- **evidence:** the density sums (`maxwell_2d.jl:482`, `:948`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
@@ -1518,15 +1518,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:1025`
-- **evidence:** the kinetic substeps (`maxwell_2d.jl:1025`, one kernel for x and y) evaluate
-  `τ_sub * (v^2 / 2)` and the potential kick (`:945`) evaluates `τ_sub * (q * ϕ)` before the
+- **location:** `src/coadjoint/maxwell_2d.jl:1043`
+- **evidence:** the kinetic substeps (`maxwell_2d.jl:1043`, one kernel for x and y) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`:963`) evaluates `τ_sub * (q * ϕ)` before the
   division by `hbar`; the Peierls gauge phase (`:377`) evaluates `q * Λ` before the division by
-  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1144`);
-  `ωp²` (`:834`) forms `q * q`; the Poisson products (`:492`, `:938`) form `q * G_hat`; the
-  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1015`, with the strips at `:399`, `:400`)
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1145`);
+  `ωp²` (`:852`) forms `q * q`; the Poisson products (`:492`, `:956`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1033`, with the strips at `:399`, `:400`)
   and `q / k` (`:383`); and
-  `coadjoint_maxwell_invariants` (`:680`) evaluates the Casimirs with `_casimirs_2d`, which forms
+  `coadjoint_maxwell_invariants` (`:684`) evaluates the Casimirs with `_casimirs_2d`, which forms
   `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
@@ -1554,9 +1554,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:622`
+- **location:** `src/coadjoint/maxwell_2d.jl:626`
 - **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
-  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:612`, `:622`)
+  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:616`, `:626`)
   multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
   round-off for every state. On `CoadjointFourierBasis2D((0.0, 4π), (0.0, 3π), 8, 6; hbar = 0.8)`
   with three random states (`U = randn(Xoshiro(201), ComplexF64, 8, 6, 3)`, `Λ = 10 rand(3)`,
