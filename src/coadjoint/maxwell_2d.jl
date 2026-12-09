@@ -833,9 +833,10 @@ end
 function _check_maxwell_2d_fields_distinct(
         st::CoadjointMaxwellState2D, context::AbstractString)
     names = (:Ax, :Ay, :Ex_perp, :Ey_perp)
-    for i in eachindex(names), j in (i + 1):lastindex(names)
+    fields = (st.Ax, st.Ay, st.Ex_perp, st.Ey_perp)
+    for i in eachindex(fields), j in (i + 1):lastindex(fields)
 
-        Base.mightalias(getfield(st, names[i]), getfield(st, names[j])) &&
+        Base.mightalias(fields[i], fields[j]) &&
             throw(ArgumentError("$context: st.$(names[i]) and st.$(names[j]) share storage"))
     end
     return nothing
