@@ -607,3 +607,85 @@ coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
 fields2 = coadjoint_maxwell_fields(st2)
 invs2 = coadjoint_maxwell_invariants(st2)
 ```
+
+### 3D3V coadjoint-orbit Vlasov–Poisson
+
+[`CoadjointFourierBasis3D`](@ref) defines a uniform 3D periodic Fourier spectral basis on
+``[a_x, b_x) \times [a_y, b_y) \times [a_z, b_z)`` with even mode counts ``N_x, N_y, N_z \ge 2``,
+cell volume ``dV = h_x h_y h_z``, velocity lattices ``v_x = \hbar k_x``, ``v_y = \hbar k_y``,
+``v_z = \hbar k_z``, 3D periodic Poisson Green multipliers `G_hat`, Nyquist-zeroed first-derivative
+wavenumbers `kx_d1`, `ky_d1`, `kz_d1`, and `k2_d1`.
+
+[`CoadjointOrbitDistribution3D`](@ref) represents the exact full-3D rank-``R`` positive
+density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` with
+``N_x \times N_y \times N_z \times R`` orbitals `U`, weights `Λ ≥ 0`, and particle charge `q`
+(default `-one(T)`), constructed directly or by separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive
+square-root factorisation from `(fx, fy, fz)`.
+
+[`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
+momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir, gauss_error,
+max_orthonormality_error)` with purity Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(16\pi^3\hbar^3)`` and cubic Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
+[`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
+symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
+and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
+rollback of `d.U` on phase or orbital overflow:
+
+```julia
+basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
+fx(x, vx) = (1 + 0.2 * cos(0.5 * x)) * exp(-vx^2 / 2) / sqrt(2π)
+fy(y, vy) = (1 + 0.15 * sin(2π * y / 3π)) * exp(-vy^2 / 2) / sqrt(2π)
+fz(z, vz) = (1 + 0.1 * cos(2π * z / 2.5π)) * exp(-vz^2 / 2) / sqrt(2π)
+d3 = CoadjointOrbitDistribution3D(basis3, fx, fy, fz; rmax = 8)
+ws3 = CoadjointWorkspace(d3)
+coadjoint_step!(d3, CoadjointSplitting(4), ws3, 0.1)
+invs3 = coadjoint_invariants(d3)
+```
+
+### 3D3V coadjoint-orbit Vlasov–Maxwell
+
+[`CoadjointMaxwellState3D`](@ref) couples a full-3D positive coadjoint-orbit density operator
+``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis3D`](@ref)
+to the 3D Coulomb-gauge electromagnetic fields
+``(A_x, A_y, A_z, E_{\perp,x}, E_{\perp,y}, E_{\perp,z})``
+(``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
+``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A`` with ``\nabla \cdot B = 0``) in `Float32`
+or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
+and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
+`(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
+samples the factors at the canonical momenta ``p`` with no shift by ``q A``. The
+projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and
+`Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative
+of the Peierls substeps cannot see; the step applies the same projection to its currents.
+
+[`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
+as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A`` and Weyl
+minimal-coupling currents `(Jx, Jy, Jz)`. [`coadjoint_maxwell_invariants`](@ref) evaluates the
+exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
+`energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
+`purity_casimir` (``16\pi^3\hbar^3``) and `cubic_casimir` (``192\pi^6\hbar^6``), and discrete
+Gauss, `div_B_error`, `div_A_error`, `div_E_perp_error`, and orthonormality residuals.
+[`coadjoint_maxwell_step!`](@ref) advances `st` in place with [`CoadjointMaxwellSplitting`](@ref)
+(`order = 2` Strang or `order = 4` Yoshida, `diamagnetic ∈ (true, false)`) via the five-piece
+Peierls–Coulomb exact Hamiltonian splitting
+``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} + \mathcal{H}_z^{\mathrm{dia}}``,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically on each step, applying
+the exact 3D Leray projection to the discrete continuity currents, allocating 0 B on warm calls
+with a preallocated [`CoadjointMaxwellWorkspace`](@ref), and restoring all seven mutable fields
+`(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact on overflow. The state, fields, invariants,
+and step evaluate in plain `T` arithmetic without rescaling intermediate quantities, so values near
+`floatmin(T)` or `floatmax(T)` can underflow or overflow:
+
+```julia
+st3 = CoadjointMaxwellState3D(basis3, fx, fy, fz,
+    (x, y, z) -> 0.05 * cos(2π * y / 3π),
+    (x, y, z) -> -0.05 * sin(0.5 * x),
+    (x, y, z) -> 0.04 * cos(0.5 * x + 2π * y / 3π),
+    (x, y, z) -> 0.0, (x, y, z) -> 0.0, (x, y, z) -> 0.0; rmax = 8)
+ws_vm3 = CoadjointMaxwellWorkspace(st3)
+coadjoint_maxwell_step!(st3, CoadjointMaxwellSplitting(4), ws_vm3, 0.1)
+fields3 = coadjoint_maxwell_fields(st3)
+invs_vm3 = coadjoint_maxwell_invariants(st3)
+```

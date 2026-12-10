@@ -331,6 +331,51 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(cm2st), typeof(cm2m), typeof(cm2ws), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/distribution_3d.jl: the 3D3V coadjoint-orbit Vlasov–Poisson
+        # split-step hot path on `CoadjointFourierBasis3D`, in both `Float64` and `Float32`.
+        c3b = CoadjointFourierBasis3D(
+            (zero(T), cL), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+        function c3fx(x, vx)
+            (one(T) + T(0.2) * cos(T(2π) * T(x) / cL)) *
+            exp(-T(0.5) * T(vx)^2) / sqrt(T(2π))
+        end
+        function c3fy(y, vy)
+            (one(T) + T(0.15) * sin(T(2π) * T(y) / T(3π))) *
+            exp(-T(0.5) * T(vy)^2) / sqrt(T(2π))
+        end
+        function c3fz(z, vz)
+            (one(T) + T(0.1) * cos(T(2π) * T(z) / T(2.5π))) *
+            exp(-T(0.5) * T(vz)^2) / sqrt(T(2π))
+        end
+        c3d = CoadjointOrbitDistribution3D(c3b, c3fx, c3fy, c3fz; rmax = cr)
+        c3ws = CoadjointWorkspace(c3d)
+        for c3m in (CoadjointSplitting(2), CoadjointSplitting(4; tol = T(1e-6)))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(c3d), typeof(c3m), typeof(c3ws), T);
+                target_modules = (VlasovMethods,))))
+        end
+
+        # test/coadjoint/maxwell_3d.jl: the 3D3V coadjoint-orbit Vlasov–Maxwell
+        # Peierls–Coulomb split-step hot path on `CoadjointFourierBasis3D`, in both
+        # `Float64` and `Float32`, for both `diamagnetic = true` and `diamagnetic = false`.
+        cm3Ax(x, y, z) = T(0.05) * cos(T(2π) * T(y) / T(3π))
+        cm3Ay(x, y, z) = -T(0.06) * sin(T(2π) * T(x) / cL)
+        cm3Az(x, y, z) = T(0.04) * cos(T(2π) * T(x) / cL + T(2π) * T(y) / T(3π))
+        cm3Ex(x, y, z) = T(0.03) * sin(T(2π) * T(z) / T(2.5π))
+        cm3Ey(x, y, z) = T(0.02) * cos(T(2π) * T(x) / cL)
+        cm3Ez(x, y, z) = T(0.03) * sin(T(2π) * T(y) / T(3π))
+        cm3st = CoadjointMaxwellState3D(
+            c3b, c3fx, c3fy, c3fz, cm3Ax, cm3Ay, cm3Az, cm3Ex, cm3Ey, cm3Ez; rmax = cr)
+        cm3ws = CoadjointMaxwellWorkspace(cm3st)
+        for dia in (true, false),
+            cm3m in (CoadjointMaxwellSplitting(2; diamagnetic = dia),
+                CoadjointMaxwellSplitting(4; diamagnetic = dia, tol = T(1e-6)))
+
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                (typeof(cm3st), typeof(cm3m), typeof(cm3ws), T);
+                target_modules = (VlasovMethods,))))
+        end
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

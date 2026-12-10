@@ -24,8 +24,9 @@ end
     CoadjointMaxwellSplitting(; order = 2, diamagnetic = true, tol = nothing, max_iterations = 20)
     CoadjointMaxwellSplitting(order; diamagnetic = true, tol = nothing, max_iterations = 20)
 
-CFL-free exact-Lie–Poisson split-step time integrator for [`CoadjointMaxwellState`](@ref) (1D2V)
-and [`CoadjointMaxwellState2D`](@ref) (2D2V) in Coulomb gauge.
+CFL-free exact-Lie–Poisson split-step time integrator for [`CoadjointMaxwellState`](@ref) (1D2V),
+[`CoadjointMaxwellState2D`](@ref) (2D2V), and [`CoadjointMaxwellState3D`](@ref) (3D3V) in Coulomb
+gauge.
 
 For 1D2V [`CoadjointMaxwellState`](@ref), splits the Hamiltonian into three pieces:
 
@@ -42,11 +43,20 @@ pieces:
 \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} .
 ```
 
+For 3D3V [`CoadjointMaxwellState3D`](@ref), splits the Hamiltonian into five Peierls–Coulomb
+pieces:
+
+```math
+\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi +
+\mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} + \mathcal{H}_z^{\mathrm{dia}} .
+```
+
 When `diamagnetic = true` (default), the exact Casimir diamagnetic terms
-(with ``\omega_p^2 = q^2 \sum \Lambda / L`` in 1D2V and ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)``
-in 2D2V) are moved into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
-trigonometric rotation. This removes the light-speed CFL limit and, on
-[`CoadjointFourierBasis`](@ref) and [`CoadjointFourierBasis2D`](@ref), the plasma-frequency step
+(with ``\omega_p^2 = q^2 \sum \Lambda / L`` in 1D2V, ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)``
+in 2D2V, and ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` in 3D3V) are moved into
+``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by trigonometric rotation.
+This removes the light-speed CFL limit and, on [`CoadjointFourierBasis`](@ref),
+[`CoadjointFourierBasis2D`](@ref), and [`CoadjointFourierBasis3D`](@ref), the plasma-frequency step
 limit of the spatially uniform (``k = 0``) plasma oscillation. It does not remove the step limit of
 non-uniform modes: their plasma response stays split between the potential/kinetic substeps, and
 their limit depends on the grid and can lie below ``\omega_p \Delta t = 1``. On
@@ -56,9 +66,11 @@ in ``\mathcal{H}_{\mathrm{EM}}``.
 
 Supports `order = 2` (symmetric Strang splitting
 ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
-in 1D2V and
+in 1D2V,
 ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_y(\tau) \circ \Phi_x(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
-in 2D2V) and `order = 4` (symmetric Yoshida triple-jump composition
+in 2D2V, and
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_y(\tau/2) \circ \Phi_z(\tau) \circ \Phi_y(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+in 3D3V) and `order = 4` (symmetric Yoshida triple-jump composition
 ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
 
 On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact:
@@ -259,6 +271,8 @@ end
 @doc raw"""
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
+    CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
+    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
 
 Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatial basis, charge
 `q`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
@@ -266,14 +280,17 @@ and `slice_ranges` for 1D2V [`CoadjointMaxwellState`](@ref)).
 
 Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backups (`U_backup`,
 `A2_backup`, `E2_backup` in 1D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Ex_perp_backup`,
-`Ey_perp_backup` in 2D2V). On [`CoadjointSplineBasis`](@ref), also precomputes the circulant
-derivative eigenvalues `D_imag`, bare electromagnetic dispersion frequencies `ω_em`, sparse
-potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`) sharing
-`basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve buffers
-for `Float32` compatibility.
+`Ey_perp_backup` in 2D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Az_backup`, `Ex_perp_backup`,
+`Ey_perp_backup`, `Ez_perp_backup` in 3D3V). On [`CoadjointSplineBasis`](@ref), also precomputes
+the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion frequencies `ω_em`,
+sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
+sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve
+buffers for `Float32` compatibility.
 """
 struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
-    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
+    BT <: Union{
+        AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}},
+    DT}
     basis::BT
     q::T
     p2_nodes::Vector{T}
@@ -296,7 +313,8 @@ struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
     end
 
     function CoadjointMaxwellWorkspace(basis::BT, q::T, n_cols::Int,
-            data::DT) where {T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
+            data::DT) where {T <: AbstractFloat,
+            BT <: Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}, DT}
         return new{T, BT, DT}(
             basis, q, T[], T[], UnitRange{Int}[], n_cols, data)
     end
