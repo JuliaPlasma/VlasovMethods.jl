@@ -1,5 +1,6 @@
 using LinearAlgebra
 using OffsetArrays
+using Random
 using Test
 using VlasovMethods
 
@@ -177,6 +178,8 @@ end
     end
     @test inv_proj.div_A_error < tol_div
     @test inv_proj.div_E_perp_error < tol_div
+    # gauss_error is the round-off of k2 * inv(k2) for every state; this checks only that the
+    # residual stays at round-off, not Gauss's law
     @test inv_proj.gauss_error < tol_div
     @test inv_proj.max_orthonormality_error < tol_exact
     @test inv_proj.energy ===
@@ -290,7 +293,11 @@ end
     @test abs(sum(fields.ϕ)) < tol_exact * max(one(T), maximum(abs, fields.ϕ))
     @test maximum(abs, fields.ϕ) > T(1e-3)
     neg_lap_ϕ = real.(_idft2(basis.k2 .* ϕ_hat_ind))
-    @test isapprox(neg_lap_ϕ, q .* (fields.n .- n_bar_ind); rtol = tol_exact, atol = tol_exact)
+    # The Poisson solve gives the Nyquist modes of the charge no potential
+    n_hat_ind = _dft2(fields.n .- n_bar_ind)
+    n_hat_ind[Nx ÷ 2 + 1, :] .= 0
+    n_hat_ind[:, Ny ÷ 2 + 1] .= 0
+    @test isapprox(neg_lap_ϕ, q .* real.(_idft2(n_hat_ind)); rtol = tol_exact, atol = tol_exact)
 
     Ex_long_ind = real.(_idft2((-im .* basis.kx_d1) .* ϕ_hat_ind))
     Ey_long_ind = real.(_idft2((-im .* transpose(basis.ky_d1)) .* ϕ_hat_ind))
@@ -946,6 +953,8 @@ end
         @test abs(inv_m.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <
               tol_cons
         @test abs(inv_m.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
+        # gauss_error is round-off for every state and says nothing about the step; the
+        # discrete continuity of the step has its own testset
         @test inv_m.gauss_error < tol_cons
         @test inv_m.div_A_error / a_scale < tol_cons
         @test inv_m.div_E_perp_error / e_scale < tol_cons
@@ -1041,6 +1050,7 @@ end
     @test abs(inv_cfl.mass - inv0.mass) / inv0.mass < tol_cons
     @test abs(inv_cfl.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir < tol_cons
     @test abs(inv_cfl.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
+    # A round-off check only: gauss_error is round-off for every state
     @test inv_cfl.gauss_error < tol_cons
     @test inv_cfl.div_A_error /
           max(maximum(abs, st_cfl.Ax), maximum(abs, st_cfl.Ay), one(T)) <
@@ -1185,6 +1195,7 @@ end
               inv2_0.purity_casimir < tol_cons
         @test abs(inv2_end.cubic_casimir - inv2_0.cubic_casimir) /
               inv2_0.cubic_casimir < tol_cons
+        # A round-off check only: gauss_error is round-off for every state
         @test inv2_end.gauss_error < tol_cons
         @test inv2_end.div_A_error < tol_cons
         @test inv2_end.div_E_perp_error < tol_cons
@@ -1303,5 +1314,106 @@ end
             st_em64, CoadjointMaxwellSplitting(2; diamagnetic = true), Float64(dt_em))
         @test isapprox(st_em.Ax, Float32.(st_em64.Ax); rtol = 1.0f-4)
         @test isapprox(st_em.Ex_perp, Float32.(st_em64.Ex_perp); rtol = 1.0f-4)
+    end
+end
+
+@testset "A charge at a Nyquist index has no potential, field, or energy, $T" for T in (
+    Float64, Float32)
+    Nx, Ny = 8, 6
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), Nx, Ny; hbar = T(0.8))
+    ky0 = T(2) * T(π) / basis.Ly
+    # A density with an x-Nyquist mode, a y-Nyquist mode, a mixed (x-Nyquist, ky0) mode, and an
+    # ordinary mode, carried by one orbital
+    dens = T[one(T) + T(0.3) * (-one(T))^(i - 1) + T(0.2) * (-one(T))^(j - 1) +
+             T(0.25) * (-one(T))^(i - 1) * cos(ky0 * y) + T(0.15) * sin(ky0 * y)
+             for (i, x) in enumerate(basis.x), (j, y) in enumerate(basis.y)]
+    u = sqrt.(dens)
+    U = reshape(Complex{T}.(u ./ norm(u)), Nx, Ny, 1)
+    Z = zeros(T, Nx, Ny)
+    st = CoadjointMaxwellState2D(basis, U, T[T(2.5)], Z, Z, Z, Z; q = T(-1.3))
+    flds = coadjoint_maxwell_fields(st)
+    invs = coadjoint_maxwell_invariants(st)
+
+    # The Nyquist modes of the potential are zero: the alternating sums vanish
+    sgn_x = T[isodd(i) ? one(T) : -one(T) for i in 1:Nx]
+    sgn_y = T[isodd(j) ? one(T) : -one(T) for j in 1:Ny]
+    ϕ_scale = maximum(abs, flds.ϕ)
+    @test ϕ_scale > T(1e-3)
+    for j in 1:Ny
+        @test abs(sum(sgn_x[i] * flds.ϕ[i, j] for i in 1:Nx)) < 64 * eps(T) * Nx * ϕ_scale
+    end
+    for i in 1:Nx
+        @test abs(sum(sgn_y[j] * flds.ϕ[i, j] for j in 1:Ny)) < 64 * eps(T) * Ny * ϕ_scale
+    end
+
+    # With E_perp = 0, the field energy of the returned Ex, Ey is the electrostatic energy. A
+    # Poisson symbol that kept the Nyquist modes would put 60 % of energy_E_long into those modes,
+    # which the Nyquist-zeroed first derivative drops from Ex and Ey
+    e_field = T(0.5) * basis.hx * basis.hy * (sum(abs2, flds.Ex) + sum(abs2, flds.Ey))
+    @test invs.energy_E_long > zero(T)
+    @test isapprox(e_field, invs.energy_E_long; rtol = 64 * eps(T))
+    # The structural Gauss residual stays at round-off with a Nyquist charge
+    @test invs.gauss_error < 64 * eps(T) * abs(st.q) * maximum(abs, flds.n)
+end
+
+# The x and the y kinetic substeps deposit the time-integrated current ΔQ along their axis,
+# solved from the change of the density across the substep, ∂ ΔQ + q (n1 - n0) = 0, with the
+# Nyquist-zeroed first derivative. The relation holds on every mode off the Nyquist plane of the
+# axis; on that plane the first derivative is zero, ΔQ is zero, and `G_hat` is zero, so the charge
+# there has no field. The k = 0 plane along the axis holds no current divergence: there the
+# relation says that the substep conserves the charge of each line along the axis.
+function _continuity_residual_2d(st::CoadjointMaxwellState2D{T}, axis::Int, τ::T;
+        current_factor::T = one(T)) where {T}
+    basis = st.basis
+    Nx, Ny = basis.Nx, basis.Ny
+    ws = CoadjointMaxwellWorkspace(st)
+    n0 = coadjoint_maxwell_fields(st).n
+    VlasovMethods._maxwell_2d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
+    n1 = coadjoint_maxwell_fields(st).n
+    # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
+    ΔQ = current_factor .* real.(ws.data.buf1)
+    dn_hat = _dft2(n1 .- n0)
+    dQ_hat = _dft2(ΔQ)
+    k_d1 = axis == 1 ? basis.kx_d1 : basis.ky_d1
+    nyq = (axis == 1 ? Nx : Ny) ÷ 2 + 1
+    r_hat = zeros(Complex{T}, Nx, Ny)
+    for j in 1:Ny, i in 1:Nx
+
+        l = axis == 1 ? i : j
+        l == nyq && continue
+        r_hat[i, j] = st.q * dn_hat[i, j] + im * k_d1[l] * dQ_hat[i, j]
+    end
+    nyq_plane = axis == 1 ? basis.G_hat[nyq, :] : basis.G_hat[:, nyq]
+    r = real.(_idft2(r_hat))
+    scale = abs(st.q) * max(maximum(abs, n0), maximum(abs, n1))
+    return (; residual = maximum(abs, r), scale, dn = maximum(abs, n1 .- n0),
+        nyq_plane_G = maximum(abs, nyq_plane))
+end
+
+@testset "Discrete charge continuity across a kinetic substep, $T" for T in (Float64, Float32)
+    rng = Xoshiro(208)
+    Nx, Ny, R = 8, 6, 3
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), Nx, Ny; hbar = T(0.8))
+    Q = Matrix(qr(randn(rng, ComplexF64, Nx * Ny, R)).Q)
+    U = reshape(Complex{T}.(Q), Nx, Ny, R)
+    Λ = T[T(0.5) + rand(rng) for _ in 1:R] .* T(basis.Lx * basis.Ly)
+    fld() = T[randn(rng) for _ in 1:Nx, _ in 1:Ny]
+    st0 = CoadjointMaxwellState2D(basis, U, Λ, fld(), fld(), fld(), fld(); q = T(-1.3))
+
+    # The residual is the rounding of the density sums over R orbitals, of the 1D transforms of
+    # the substep and of the 2D transforms of n0, n1 and ΔQ, each a few eps(T) times log2 of the
+    # grid size relative to q max|n|: 64 eps(T) covers it. A wrong current is O(|q Δn|).
+    for axis in (1, 2), τ in (T(0.37), T(-0.9))
+
+        res = _continuity_residual_2d(_copy_maxwell_2d(st0), axis, τ)
+        @test res.dn > T(1e-2) * res.scale / abs(st0.q)
+        @test res.residual < 64 * eps(T) * res.scale
+        @test res.nyq_plane_G == zero(T)
+        # A current off by 1 % breaks the relation
+        res_bad = _continuity_residual_2d(_copy_maxwell_2d(st0), axis, τ;
+            current_factor = T(0.99))
+        @test res_bad.residual > 64 * eps(T) * res.scale
     end
 end

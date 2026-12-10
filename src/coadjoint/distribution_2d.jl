@@ -79,6 +79,9 @@ function _build_fourier_operators_2d(::Type{T}, ax::T, ay::T, Lx::T, Ly::T,
     Pxx = Matrix{T}(undef, Nx_int, Ny_int)
     Pxy = Matrix{T}(undef, Nx_int, Ny_int)
     Pyy = Matrix{T}(undef, Nx_int, Ny_int)
+    # The Nyquist-zeroed first derivative gives a Nyquist charge mode no field, so the Poisson
+    # solve gives it no potential either
+    nyq_x, nyq_y = Nx_int ÷ 2 + 1, Ny_int ÷ 2 + 1
     @inbounds for j in 1:Ny_int
         kyj = ky[j]
         kyj2 = kyj * kyj
@@ -87,7 +90,8 @@ function _build_fourier_operators_2d(::Type{T}, ax::T, ay::T, Lx::T, Ly::T,
             kxi = kx[i]
             k2_ij = kxi * kxi + kyj2
             k2[i, j] = k2_ij
-            G_hat[i, j] = (i == 1 && j == 1) ? zero(T) : inv(k2_ij)
+            G_hat[i, j] = ((i == 1 && j == 1) || i == nyq_x || j == nyq_y) ? zero(T) :
+                          inv(k2_ij)
 
             kxdi = kx_d1[i]
             if iszero(kxdi) && iszero(kydj)
@@ -130,7 +134,9 @@ Stores spatial nodes `x`, `y`, FFTW-ordered wavenumbers `kx`, `ky`, first-deriva
 `kx_d1`, `ky_d1` (matching `kx`, `ky` with the Nyquist index `N ÷ 2 + 1` zeroed), velocity
 lattices `vx = hbar .* kx`, `vy = hbar .* ky`, kinetic eigenvalues `Tx = vx.^2 / 2`,
 `Ty = vy.^2 / 2`, 2D Laplacian multipliers `k2[i, j] = kx[i]^2 + ky[j]^2`, zero-mean 2D periodic
-Poisson Green multipliers `G_hat` (`0` at `(1, 1)` and `inv(k2[i, j])` elsewhere), and the
+Poisson Green multipliers `G_hat` (`0` at `(1, 1)`, at the x-Nyquist index `i = Nx ÷ 2 + 1` and
+at the y-Nyquist index `j = Ny ÷ 2 + 1`, and `inv(k2[i, j])` elsewhere, so that a charge mode
+that the Nyquist-zeroed first derivative cannot turn into a field has no potential), and the
 orthogonal 2D Leray projection matrices `Pxx`, `Pxy`, `Pyy` onto
 ``k_{x,d1} v_x + k_{y,d1} v_y = 0`` (identity where ``k_{x,d1} = k_{y,d1} = 0``).
 
@@ -317,12 +323,12 @@ matching the general `f0` constructor whenever ``g_x(x) F_{v_x}(v_x) \ge 0`` and
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, purity_casimir,
 cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type `T`:
 
-  - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})``,
-    `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
+  - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
+    Nyquist index, `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
-  - `gauss_error = max|-Δ ϕ - q (n - n_bar)|` and elementwise
+  - the structural Gauss residual `gauss_error`, which measures round-off only, and elementwise
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
@@ -610,9 +616,14 @@ fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `mo
 
 Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
 using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
-`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, and
+`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is
+`n` without its mean and its Nyquist modes, which `G_hat` gives no potential, and
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`.
+
+`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
+applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
+for every state and detects no Gauss-law violation.
 
 Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 2D
@@ -644,25 +655,24 @@ function coadjoint_invariants(
 
     n_hat = fft(n_c)
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
-    lap_hat = Matrix{Complex{T}}(undef, Nx, Ny)
+    res_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ph = (q * basis.G_hat[i, j]) * n_hat[i, j]
+        G_ij = basis.G_hat[i, j]
+        ph = (q * G_ij) * n_hat[i, j]
         ϕ_hat[i, j] = ph
-        lap_hat[i, j] = basis.k2[i, j] * ph
+        res_hat[i, j] = iszero(G_ij) ? zero(Complex{T}) :
+                        basis.k2[i, j] * ph - q * n_hat[i, j]
     end
     ϕ = real.(ifft(ϕ_hat))
-    neg_lap_ϕ = real.(ifft(lap_hat))
+    res = ifft(res_hat)
 
     mass = (basis.hx * basis.hy) * sum(n)
-    n_bar = (mass / basis.Lx) / basis.Ly
     energy_potential = (T(0.5) * q) * (basis.hx * basis.hy) * dot(n, ϕ)
 
     gauss_error = zero(T)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        err_ij = abs(neg_lap_ϕ[i, j] - q * (n[i, j] - n_bar))
-        gauss_error = max(gauss_error, err_ij)
+    @inbounds for r in res
+        gauss_error = max(gauss_error, abs(real(r)))
     end
 
     Uk = fft(U, (1, 2))

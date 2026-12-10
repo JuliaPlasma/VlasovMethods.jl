@@ -47,7 +47,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   rescaling intermediate quantities, so values near `floatmin(T)` or `floatmax(T)` can underflow or
   overflow; an overflow in the step throws an `ErrorException` and restores all seven fields
   bit-exact (K203). `div_B_error` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a
-  nonzero divergence of `B`, so it checks neither the state nor the step (K205).
+  nonzero divergence of `B`, so it checks neither the state nor the step; it is documented as a
+  structural identity, and a discrete continuity test checks the step.
 - **`CoadjointFourierBasis3D`** defines a uniform 3D periodic Fourier spectral basis on
   `x_domain × y_domain × z_domain` (or `(0, Lx) × (0, Ly) × (0, Lz)`) in `Float32` and `Float64`
   with even `Nx, Ny, Nz ≥ 2`, cell volume `dV`, FFTW-ordered wavenumbers `kx`/`ky`/`kz`,
@@ -82,7 +83,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (exact Peierls kinetic energies,
   Nyquist-consistent `energy_B` via full `basis.k2`, `purity_casimir` and `cubic_casimir`, and
   discrete Gauss, Coulomb-divergence, and orthonormality residuals; the Gauss residual is
-  round-off for every state and detects no Gauss-law violation, K200),
+  round-off for every state and detects no Gauss-law violation, a structural identity),
   `CoadjointMaxwellWorkspace` (now also accepts a `CoadjointMaxwellState2D` or
   `CoadjointMaxwellState3D`; concretely typed with batched 1D/2D FFTW plans and five-field
   rollback buffers in 2D; its basis parameter is bounded by
@@ -268,6 +269,31 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
+  documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
+  `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode
+  with a Nyquist index `N ÷ 2 + 1` along any axis, as the Nyquist-zeroed first derivative and the
+  Leray projection of the transverse fields already are (closing K208). This changes behaviour
+  for a charge at a Nyquist index: it now has no potential, no longitudinal field and no share of
+  `energy_E_long` or `energy_potential`, so the potential kick of `coadjoint_step!` and
+  `coadjoint_maxwell_step!` no longer acts on it. Before, `energy_E_long` counted the Nyquist
+  modes that `Ex`, `Ey` (and `Ez`) dropped: for a 2D charge with x-, y- and mixed Nyquist modes,
+  the field energy of the returned `Ex`, `Ey` was 40 % of `energy_E_long`, and 25 % in 3D; it now
+  equals it to round-off, in both 2D and 3D. `gauss_error` of `coadjoint_invariants`
+  (`CoadjointOrbitDistribution2D`, `CoadjointOrbitDistribution3D`) and of
+  `coadjoint_maxwell_invariants` (`CoadjointMaxwellState2D`, `CoadjointMaxwellState3D`) now
+  compares `-Δϕ` with the charge without its mean and its Nyquist modes, and stays at round-off.
+  The docstrings and the manual now state that `gauss_error` and the 3D `div_B_error` are
+  structural identities that measure round-off only and detect no Gauss-law violation and no
+  nonzero `∇ · B`; both fields stay in the returned `NamedTuple`s (closing K200 and K205). The
+  test assertions on these residuals in `test/coadjoint/` now say that they are round-off checks.
+  New tests check what the residuals cannot: a charge at a Nyquist index gives `Ex`, `Ey` (`Ez`)
+  whose field energy equals `energy_E_long`, and each kinetic substep of the 2D and 3D
+  Vlasov–Maxwell step satisfies the discrete continuity equation
+  `q (n1 - n0) + ∂ ΔQ = 0` between the change of the density and the current that it deposits,
+  on every mode off the Nyquist plane of its axis, at 1–2 `eps(T) · |q| max n` in `Float32` and
+  `Float64`. A current off by 1 % gives a residual of 1e-2, a current of the wrong sign one of 3
+  to 13, against a bound of `64 eps(T) · |q| max n`.
 - **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
   coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
   `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper

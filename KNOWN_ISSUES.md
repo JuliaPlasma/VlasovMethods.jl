@@ -1446,8 +1446,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:638`
-- **evidence:** the density sums (`distribution_2d.jl:638`, `:804`), 2D FFTs, and
+- **location:** `src/coadjoint/distribution_2d.jl:649`
+- **evidence:** the density sums (`distribution_2d.jl:649`, `:814`), 2D FFTs, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
@@ -1463,7 +1463,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
 - **location:** `src/coadjoint/maxwell_2d.jl:482`
-- **evidence:** the density sums (`maxwell_2d.jl:482`, `:948`), 1D/2D FFTs, field squares, and
+- **evidence:** the density sums (`maxwell_2d.jl:482`, `:953`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
@@ -1492,11 +1492,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K196 · The phases of the 2D2V `coadjoint_step!` and the Casimirs of the 2D2V `coadjoint_invariants` overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:837`
-- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:837`) evaluates
-  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:860`) evaluates `τ_kick * (q * ϕ[i, j])`
+- **location:** `src/coadjoint/distribution_2d.jl:847`
+- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:847`) evaluates
+  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:870`) evaluates `τ_kick * (q * ϕ[i, j])`
   before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
-  the substeps, and `purity_casimir` and `cubic_casimir` (`:599`, `:600`) evaluate `Λ^2`, `Λ^3`,
+  the substeps, and `purity_casimir` and `cubic_casimir` (`:605`, `:606`) evaluate `Λ^2`, `Λ^3`,
   `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
@@ -1518,15 +1518,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:1043`
-- **evidence:** the kinetic substeps (`maxwell_2d.jl:1043`, one kernel for x and y) evaluate
-  `τ_sub * (v^2 / 2)` and the potential kick (`:963`) evaluates `τ_sub * (q * ϕ)` before the
+- **location:** `src/coadjoint/maxwell_2d.jl:1048`
+- **evidence:** the kinetic substeps (`maxwell_2d.jl:1048`, one kernel for x and y) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`:968`) evaluates `τ_sub * (q * ϕ)` before the
   division by `hbar`; the Peierls gauge phase (`:377`) evaluates `q * Λ` before the division by
-  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1145`);
-  `ωp²` (`:852`) forms `q * q`; the Poisson products (`:492`, `:956`) form `q * G_hat`; the
-  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1033`, with the strips at `:399`, `:400`)
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1150`);
+  `ωp²` (`:857`) forms `q * q`; the Poisson products (`:492`, `:961`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1038`, with the strips at `:399`, `:400`)
   and `q / k` (`:383`); and
-  `coadjoint_maxwell_invariants` (`:684`) evaluates the Casimirs with `_casimirs_2d`, which forms
+  `coadjoint_maxwell_invariants` (`:689`) evaluates the Casimirs with `_casimirs_2d`, which forms
   `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
@@ -1552,24 +1552,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   without rescaling, decided by the user on PR #193 and applied to the 2D2V Vlasov–Maxwell step
   and invariants on PR #201 (see K191, K194 and K196)
 
-### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
-
-- **location:** `src/coadjoint/maxwell_2d.jl:626`, `src/coadjoint/maxwell_3d.jl:922`
-- **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
-  `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:616`, `:626`)
-  multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
-  round-off for every state. On `CoadjointFourierBasis2D((0.0, 4π), (0.0, 3π), 8, 6; hbar = 0.8)`
-  with three random states (`U = randn(Xoshiro(201), ComplexF64, 8, 6, 3)`, `Λ = 10 rand(3)`,
-  random `Ax`, `q = -1.7`), `gauss_error` is between 7.1e-15 and 8.0e-15, where
-  `maximum(abs, q n)` is between 37 and 64 and the orthonormality error between 48 and 58. The
-  assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
-  `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
-  `CoadjointOrbitDistribution2D` and `coadjoint_maxwell_invariants` of
-  `CoadjointMaxwellState3D` (`maxwell_3d.jl:638`, `:912`, `:923`;
-  `test/coadjoint/maxwell_3d.jl:211`, `:1131`) build their residuals the same way.
-- **kind:** missing test
-- **found:** PR #201
-
 ### K207 · Zygote cannot differentiate the Klimontovich bridge loss, and no AD rule covers the mass solve of the deposition.
 
 - **location:** `ext/MultiModalAutoEncoderExt.jl:213`
@@ -1593,32 +1575,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-08
 
-### K208 · The 2D2V Poisson solve keeps the Nyquist charge modes, which the returned longitudinal field drops, so `Ex`, `Ey` and `energy_E_long` disagree for a charge at a Nyquist index.
-
-- **location:** `src/coadjoint/distribution_2d.jl:90`
-- **evidence:** `G_hat = inv(k2)` (`distribution_2d.jl:90`) holds every mode but the mean, the
-  x- and y-Nyquist modes included, so `ϕ` of `_maxwell_2d_density_poisson`
-  (`maxwell_2d.jl:466`) carries a charge mode at a Nyquist index. `coadjoint_maxwell_fields`
-  forms `Ex` and `Ey` from `ϕ` with `kx_d1` and `ky_d1` (`maxwell_2d.jl:536`), which are zero at
-  the Nyquist index, so the returned longitudinal field has no such mode, while
-  `energy_E_long = q hx hy ⟨n, ϕ⟩ / 2` (`maxwell_2d.jl:667`) counts it. Ordinary modes agree. The
-  same `G_hat` serves the Vlasov–Poisson state of `CoadjointOrbitDistribution2D`. A fix chooses
-  one Nyquist convention for the Poisson operator and the readout: zero `G_hat` at the Nyquist
-  indices, as the Leray projection of #201 removes those modes of the transverse fields, or a
-  readout that keeps them. Raised by CodeRabbit on PR #201; no reproducer run yet.
-- **kind:** defect
-- **found:** PR #201
-
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1482`
-- **evidence:** the kinetic substeps (`maxwell_3d.jl:1482`, `:1619`, `:1756`) evaluate
-  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1324`) evaluates `τ_sub * (q * ϕijl)`
+- **location:** `src/coadjoint/maxwell_3d.jl:1496`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1496`, `:1633`, `:1770`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1338`) evaluates `τ_sub * (q * ϕijl)`
   before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1857`); `ωp2` (`:1230`) forms `q * q`; the Poisson products (`:638`, `:1318`) form
+  substeps (`:1871`); `ωp2` (`:1244`) forms `q * q`; the Poisson products (`:638`, `:1332`) form
   `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` (`:1473`, `:1610`, `:1747`) and `q / k` via `_current_mode_2d` (`:1523`,
-  `:1660`, `:1797`); `coadjoint_maxwell_invariants` (`:1038`) evaluates the Casimirs via
+  `q / ((hx * hy) * Lz)` (`:1487`, `:1624`, `:1761`) and `q / k` via `_current_mode_2d` (`:1537`,
+  `:1674`, `:1811`); `coadjoint_maxwell_invariants` (`:1052`) evaluates the Casimirs via
   `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
   sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
@@ -1649,11 +1615,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl:799`
-- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:799`, called at `:816`–`:818`) evaluates
-  `τ_kin * T_axis[i]` and the potential kick (`:848`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl:811`
+- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:811`, called at `:828`–`:830`) evaluates
+  `τ_kin * T_axis[i]` and the potential kick (`:860`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`:884`); `purity_casimir` and `cubic_casimir` (`:551`, `:552`)
+  its weights before the substeps (`:896`); `purity_casimir` and `cubic_casimir` (`:558`, `:559`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
   evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
@@ -1673,33 +1639,17 @@ has left the file, or that lived only on a merged branch, stays taken.
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
   and invariants (see K191, K192, and K196)
 
-### K205 · `div_B_error` of the 3D3V `coadjoint_maxwell_invariants` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a nonzero divergence of `B`.
-
-- **location:** `src/coadjoint/maxwell_3d.jl:1024`
-- **evidence:** `coadjoint_maxwell_invariants` takes the curl of `Â` with `_curl_3d_hat!` and then
-  its divergence with `_div_3d_hat_max!` (`maxwell_3d.jl:1023`, `:1024`), both with the same
-  `kx_d1`, `ky_d1`, `kz_d1` and on the same arrays, with no transform between them, so the
-  residual is the round-off of an algebraic zero for every `A`. On
-  `CoadjointFourierBasis3D((0, 4π), (0, 3π), (0, 2.5π), 6, 4, 4; hbar = 0.8)` with three random
-  states (`Xoshiro(205)`, rank 2, random `A` and `E_perp` from `randn`, `q = -1.2`),
-  `div_B_error` is between 1.2e-16 and 1.4e-16 in `Float64` and between 3.0e-8 and 7.1e-8 in
-  `Float32`, where `div_A_error` is between 2.2 and 2.9. The assertions on `div_B_error` in
-  `test/coadjoint/maxwell_3d.jl` (`:210`, `:565`, `:1132`, `:1235`) therefore test nothing about
-  the state or the step.
-- **kind:** missing test
-- **found:** PR #206
-
 ### K206 · The 3D3V Vlasov–Maxwell operators repeat their per-axis code once for each of x, y and z, about 660 lines that differ only in the axis.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1409`
+- **location:** `src/coadjoint/maxwell_3d.jl:1423`
 - **evidence:** the kinetic substeps `_maxwell_3d_step_x!`, `_maxwell_3d_step_y!` and
-  `_maxwell_3d_step_z!` (`:1409`, `:1546`, `:1683`) are three copies of about 135 lines each.
+  `_maxwell_3d_step_z!` (`:1423`, `:1560`, `:1697`) are three copies of about 135 lines each.
   `_peierls_decompose_x_3d!`, `_peierls_decompose_y_3d!` and `_peierls_decompose_z_3d!`
   (`:517`, `:550`, `:583`) are three copies of about 33 lines each. The per-axis loops of
   `_maxwell_3d_weyl_currents` (`:646`), of the longitudinal field in `coadjoint_maxwell_fields`
-  (`:779`) and of the kinetic energies in `coadjoint_maxwell_invariants` (`:937`) repeat in the
-  same way. `_maxwell_3d_apply_leray_axis!` (`:1338`) selects the axis by a runtime
-  `axis::Int` branch inside its innermost loop (`:1363`). The plan is one axis-generic kernel
+  (`:780`) and of the kinetic energies in `coadjoint_maxwell_invariants` (`:951`) repeat in the
+  same way. `_maxwell_3d_apply_leray_axis!` (`:1352`) selects the axis by a runtime
+  `axis::Int` branch inside its innermost loop (`:1377`). The plan is one axis-generic kernel
   that dispatches on `Val(d)`, modelled on the 2D2V kernel of commit 8c2ab2a ("Replace the
   copied 2D2V Maxwell x and y substeps with one axis-generic kernel"), written when this branch
   is rebased onto the 2D2V Vlasov–Maxwell branch.

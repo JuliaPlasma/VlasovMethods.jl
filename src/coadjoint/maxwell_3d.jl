@@ -740,12 +740,13 @@ currents of `st` in precision `T`, returning
 where every field is a fresh `Array{T, 3}` of size `(Nx, Ny, Nz)`:
 
   - `n`: spatial density ``n(x_i, y_j, z_l) = dV^{-1} \sum_a \Lambda_a |U_{i,j,l,a}|^2``;
-  - `ϕ`: zero-mean 3D periodic Poisson potential solving ``-\Delta \phi = q(n - \bar{n})``;
+  - `ϕ`: zero-mean 3D periodic Poisson potential solving ``-\Delta \phi = q(n - \bar{n})`` on the
+    modes without a Nyquist index; a charge mode at a Nyquist index has no potential;
   - `Ex_long`, `Ey_long`, `Ez_long`: longitudinal electric field ``-\nabla \phi`` (using
     `basis.kx_d1`, `basis.ky_d1`, `basis.kz_d1`);
   - `Ex`, `Ey`, `Ez`: total electric field ``E = -\nabla \phi + E_\perp``;
   - `Bx`, `By`, `Bz`: magnetic field ``B = \nabla \times A`` (using `basis.kx_d1`, `basis.ky_d1`,
-    `basis.kz_d1`, satisfying ``\nabla \cdot B = 0`` to machine precision);
+    `basis.kz_d1`, so ``\nabla \cdot B = 0`` holds by construction);
   - `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`: independent copies of the state's
     Coulomb-gauge fields;
   - `Jx`, `Jy`, `Jz`: exact Weyl minimal-coupling currents
@@ -876,10 +877,18 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
   - exact additivity `energy == ((energy_kinetic + energy_E_long) + energy_E_perp) + energy_B`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`;
-  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, solenoidal magnetic
-    divergence residual `div_B_error`, Coulomb-gauge divergence residuals `div_A_error` and
-    `div_E_perp_error`, and orbital overlap residual
+  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is `n` without its
+    mean and its Nyquist modes, which `basis.G_hat` gives no potential, solenoidal magnetic
+    divergence residual `div_B_error = max|∇ · (∇ × A)|`, Coulomb-gauge divergence residuals
+    `div_A_error` and `div_E_perp_error`, and orbital overlap residual
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
+
+`gauss_error` and `div_B_error` are structural identities. `ϕ` is the Poisson solve of `q n_G`,
+and the Gauss residual applies the same `k2` whose inverse gives `ϕ`; `B` is the spectral curl of
+`A`, and its divergence applies the same `kx_d1`, `ky_d1`, `kz_d1` to the same array. Both
+residuals therefore measure the round-off of an algebraic zero for every state, and detect no
+Gauss-law violation and no magnetic monopole. A charge mode at a Nyquist index has no potential,
+no longitudinal field and no share of `energy_E_long`.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
 incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
@@ -908,8 +917,14 @@ function coadjoint_maxwell_invariants(
 
     _maxwell_3d_density_poisson!(n, buf1, buf2, plan_f3, plan_b3, st)
     k2 = basis.k2
+    G_hat = basis.G_hat
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        buf2[i, j, l] = k2[i, j, l] * buf2[i, j, l]
+        buf3[i, j, l] = Complex{T}(n[i, j, l])
+    end
+    mul!(buf3, plan_f3, buf3)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        buf2[i, j, l] = iszero(G_hat[i, j, l]) ? zero(Complex{T}) :
+                        k2[i, j, l] * buf2[i, j, l] - q * buf3[i, j, l]
     end
     mul!(buf2, plan_b3, buf2)
 
@@ -918,9 +933,8 @@ function coadjoint_maxwell_invariants(
     s_ep = zero(T)
     gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        dn = n[i, j, l] - n_bar
-        s_ep += dn * real(buf1[i, j, l])
-        gauss_error = max(gauss_error, abs(real(buf2[i, j, l]) - q * dn))
+        s_ep += (n[i, j, l] - n_bar) * real(buf1[i, j, l])
+        gauss_error = max(gauss_error, abs(real(buf2[i, j, l])))
     end
     energy_E_long = (T(0.5) * q) * dV * s_ep
 
