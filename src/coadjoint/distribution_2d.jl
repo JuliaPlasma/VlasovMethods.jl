@@ -79,8 +79,9 @@ function _build_fourier_operators_2d(::Type{T}, ax::T, ay::T, Lx::T, Ly::T,
     Pxx = Matrix{T}(undef, Nx_int, Ny_int)
     Pxy = Matrix{T}(undef, Nx_int, Ny_int)
     Pyy = Matrix{T}(undef, Nx_int, Ny_int)
-    # The Nyquist-zeroed first derivative gives a Nyquist charge mode no field, so the Poisson
-    # solve gives it no potential either
+    # The Nyquist-zeroed first derivative drops the field component along a Nyquist axis but
+    # keeps the others, so the field of a Nyquist mode would carry only part of its potential
+    # energy. The Poisson solve therefore gives every mode with a Nyquist index no potential
     nyq_x, nyq_y = Nx_int ÷ 2 + 1, Ny_int ÷ 2 + 1
     @inbounds for j in 1:Ny_int
         kyj = ky[j]
@@ -135,8 +136,8 @@ Stores spatial nodes `x`, `y`, FFTW-ordered wavenumbers `kx`, `ky`, first-deriva
 lattices `vx = hbar .* kx`, `vy = hbar .* ky`, kinetic eigenvalues `Tx = vx.^2 / 2`,
 `Ty = vy.^2 / 2`, 2D Laplacian multipliers `k2[i, j] = kx[i]^2 + ky[j]^2`, zero-mean 2D periodic
 Poisson Green multipliers `G_hat` (`0` at `(1, 1)`, at the x-Nyquist index `i = Nx ÷ 2 + 1` and
-at the y-Nyquist index `j = Ny ÷ 2 + 1`, and `inv(k2[i, j])` elsewhere, so that a charge mode
-that the Nyquist-zeroed first derivative cannot turn into a field has no potential), and the
+at the y-Nyquist index `j = Ny ÷ 2 + 1`, and `inv(k2[i, j])` elsewhere: the Nyquist-zeroed first
+derivative would turn such a mode into a field with only part of its potential energy), and the
 orthogonal 2D Leray projection matrices `Pxx`, `Pxy`, `Pyy` onto
 ``k_{x,d1} v_x + k_{y,d1} v_y = 0`` (identity where ``k_{x,d1} = k_{y,d1} = 0``).
 

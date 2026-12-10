@@ -272,8 +272,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
   documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
   `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode
-  with a Nyquist index `N ÷ 2 + 1` along any axis, as the Nyquist-zeroed first derivative and the
-  Leray projection of the transverse fields already are (closing K208). This changes behaviour
+  with a Nyquist index `N ÷ 2 + 1` along any axis (closing K208). The Nyquist-zeroed first
+  derivative drops only the field component along a Nyquist axis, and the Leray projection only
+  the own-axis Nyquist plane of each transverse component, so this filter is an additional one:
+  it removes every charge mode whose field would carry only part of its potential energy. This changes behaviour
   for a charge at a Nyquist index: it now has no potential, no longitudinal field and no share of
   `energy_E_long` or `energy_potential`, so the potential kick of `coadjoint_step!` and
   `coadjoint_maxwell_step!` no longer acts on it. Before, `energy_E_long` counted the Nyquist

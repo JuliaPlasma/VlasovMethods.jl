@@ -89,8 +89,9 @@ function _build_fourier_operators_3d(::Type{T}, ax::T, ay::T, az::T,
     k2 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
     G_hat = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
     k2_d1 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
-    # The Nyquist-zeroed first derivative gives a Nyquist charge mode no field, so the Poisson
-    # solve gives it no potential either
+    # The Nyquist-zeroed first derivative drops the field component along a Nyquist axis but
+    # keeps the others, so the field of a Nyquist mode would carry only part of its potential
+    # energy. The Poisson solve therefore gives every mode with a Nyquist index no potential
     nyq_x, nyq_y, nyq_z = Nx_int ÷ 2 + 1, Ny_int ÷ 2 + 1, Nz_int ÷ 2 + 1
     @inbounds for l in 1:Nz_int
         kzl = kz[l]
@@ -144,8 +145,8 @@ wavenumbers `kx_d1`, `ky_d1`, `kz_d1` (matching `kx`, `ky`, `kz` with the Nyquis
 kinetic eigenvalues `Tx = vx.^2 / 2`, `Ty = vy.^2 / 2`, `Tz = vz.^2 / 2`, 3D Laplacian
 multipliers `k2[i, j, l] = kx[i]^2 + ky[j]^2 + kz[l]^2`, zero-mean 3D periodic Poisson Green
 multipliers `G_hat` (`0` at `(1, 1, 1)` and at every mode with a Nyquist index `N ÷ 2 + 1` along
-any axis, and `inv(k2[i, j, l])` elsewhere, so that a charge mode that the Nyquist-zeroed first
-derivative cannot turn into a field has no potential), and first-derivative
+any axis, and `inv(k2[i, j, l])` elsewhere: the Nyquist-zeroed first derivative would turn such
+a mode into a field with only part of its potential energy), and first-derivative
 squared wavenumbers `k2_d1[i, j, l] = kx_d1[i]^2 + ky_d1[j]^2 + kz_d1[l]^2`.
 
 When `T` is not given explicitly, it is promoted from the domain endpoints (or `Lx`, `Ly`, `Lz`),

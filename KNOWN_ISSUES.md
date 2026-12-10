@@ -1446,8 +1446,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:650`
-- **evidence:** the density sums (`distribution_2d.jl:650`, `:815`), 2D FFTs, and
+- **location:** `src/coadjoint/distribution_2d.jl:651`
+- **evidence:** the density sums (`distribution_2d.jl:651`, `:816`), 2D FFTs, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
@@ -1492,11 +1492,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K196 · The phases of the 2D2V `coadjoint_step!` and the Casimirs of the 2D2V `coadjoint_invariants` overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:848`
-- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:848`) evaluates
-  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:871`) evaluates `τ_kick * (q * ϕ[i, j])`
+- **location:** `src/coadjoint/distribution_2d.jl:849`
+- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:849`) evaluates
+  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:872`) evaluates `τ_kick * (q * ϕ[i, j])`
   before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
-  the substeps, and `purity_casimir` and `cubic_casimir` (`:605`, `:606`) evaluate `Λ^2`, `Λ^3`,
+  the substeps, and `purity_casimir` and `cubic_casimir` (`:606`, `:607`) evaluate `Λ^2`, `Λ^3`,
   `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
@@ -1615,11 +1615,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl:812`
-- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:812`, called at `:829`–`:831`) evaluates
-  `τ_kin * T_axis[i]` and the potential kick (`:861`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl:813`
+- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:813`, called at `:830`–`:832`) evaluates
+  `τ_kin * T_axis[i]` and the potential kick (`:862`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`:897`); `purity_casimir` and `cubic_casimir` (`:558`, `:559`)
+  its weights before the substeps (`:898`); `purity_casimir` and `cubic_casimir` (`:559`, `:560`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
   evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U` bit-exact. In `Float32`, on

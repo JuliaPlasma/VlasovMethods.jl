@@ -589,8 +589,9 @@ Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy
 residuals. The Gauss residual `gauss_error` is a structural identity: it multiplies the
 potential by the same `k2` whose inverse produced it, so it measures round-off only, for every
 state, and detects no Gauss-law violation. It does not read the transverse fields, whose
-divergence `div_E_perp_error` measures. The Poisson Green multipliers `G_hat` are zero at the
-x- and y-Nyquist indices, as the first derivative is, so a charge mode there has no potential, no
+divergence `div_E_perp_error` measures. The Poisson Green multipliers `G_hat` are zero at every
+mode with an x- or y-Nyquist index, where the Nyquist-zeroed first derivative drops one field
+component and keeps the other, so a charge mode there has no potential, no
 longitudinal field and no share of `energy_E_long`, and `Ex`, `Ey` and `energy_E_long` agree for
 every charge. On every other mode, the change of the charge density across a kinetic substep and
 the continuity current that the substep deposits satisfy the discrete continuity equation
