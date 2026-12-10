@@ -249,29 +249,48 @@ Abstract supertype of 2D periodic spatial bases for the 2D2V coadjoint-orbit den
 representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
 
 The concrete subtype is [`CoadjointFourierBasis2D`](@ref). It bounds the basis parameter of
-[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref).
+[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref) and
+[`AbstractCoadjointBasis3D`](@ref).
 """
 abstract type AbstractCoadjointBasis2D{T <: AbstractFloat} end
+
+@doc raw"""
+    AbstractCoadjointBasis3D{T <: AbstractFloat}
+
+Abstract supertype of 3D periodic spatial bases for the 3D3V coadjoint-orbit density-operator
+representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
+
+The concrete subtype is [`CoadjointFourierBasis3D`](@ref). It bounds the basis parameter of
+[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref) and
+[`AbstractCoadjointBasis2D`](@ref).
+"""
+abstract type AbstractCoadjointBasis3D{T <: AbstractFloat} end
 
 @doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
     CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T))
     CoadjointWorkspace(d::CoadjointOrbitDistribution2D)
+    CoadjointWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
+    CoadjointWorkspace(d::CoadjointOrbitDistribution3D)
 
 Preallocated workspace for [`coadjoint_step!`](@ref) on `basis` and coadjoint-orbit rank `rank`.
 
 Stores preallocated scratch arrays and FFTW plans for orbital and Poisson transforms, plus the
-particle charge `q` for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson). For
-[`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly quadrature table
-(`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
-sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK factorisation objects.
+particle charge `q` for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson) and
+[`CoadjointFourierBasis3D`](@ref) (3D3V Vlasov–Poisson, together with preallocated 1D kinetic phase
+vectors). For [`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly
+quadrature table (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices
+(`A1`, `A2`, `B1`, `B2`) sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK
+factorisation objects.
 
-Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D, `q` is finite and
+Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D and 3D, `q` is finite and
 nonzero in `eltype(basis)`).
 """
 struct CoadjointWorkspace{T <: AbstractFloat,
-    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
+    BT <: Union{
+        AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}},
+    DT}
     basis::BT
     rank::Int
     data::DT
@@ -286,7 +305,8 @@ struct CoadjointWorkspace{T <: AbstractFloat,
 
     function CoadjointWorkspace(basis::BT, rank::Int,
             data::DT) where {
-            T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
+            T <: AbstractFloat,
+            BT <: Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}, DT}
         return new{T, BT, DT}(basis, rank, data)
     end
 end
@@ -680,34 +700,37 @@ end
     coadjoint_step!(d::CoadjointOrbitDistribution, method::CoadjointSplitting, τ::Real) -> d
     coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
     coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution3D, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution3D, method::CoadjointSplitting, τ::Real) -> d
 
-Advance the coadjoint-orbit distribution `d` (1D1V [`CoadjointOrbitDistribution`](@ref) or 2D2V
-[`CoadjointOrbitDistribution2D`](@ref)) in place by one step of length `τ` using `method` and
-preallocated `workspace`, and return `d`. The three-argument convenience methods allocate a
-temporary [`CoadjointWorkspace`](@ref).
+Advance the coadjoint-orbit distribution `d` (1D1V [`CoadjointOrbitDistribution`](@ref), 2D2V
+[`CoadjointOrbitDistribution2D`](@ref), or 3D3V [`CoadjointOrbitDistribution3D`](@ref)) in place
+by one step of length `τ` using `method` and preallocated `workspace`, and return `d`. The
+three-argument convenience methods allocate a temporary [`CoadjointWorkspace`](@ref).
 
 Before any write to `d.U`, validates that `workspace` matches `d.basis` (kind, element type,
-grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` in 2D) and rank, that `τ`
-converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts
-to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and for 2D,
-that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U` and `d.Λ`
-disagree with `d.basis` and with each other, and `ArgumentError` for every other failed check. A
-zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
+grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` in 2D and 3D) and rank, that
+`τ` converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol`
+converts to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and
+for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U`
+and `d.Λ` disagree with `d.basis` and with each other, and `ArgumentError` for every other failed
+check. A zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
 
-On [`CoadjointOrbitDistribution2D`](@ref), each Strang substep applies the symmetric
-``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4` applies the symmetric
-Yoshida triple jump.
+On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@ref), each Strang
+substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`
+applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
-[`CoadjointSplineBasis`](@ref), or [`CoadjointFourierBasis2D`](@ref)), the Picard floor overflows,
-or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to converge
-within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact
-pre-step state and throws `ErrorException`.
+[`CoadjointSplineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref), or
+[`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
+overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
+converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
+exact pre-step state and throws `ErrorException`.
 
 Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
-`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D); an
-overflow throws and restores `d.U` as above.
+`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D, and
+K204 in 3D); an overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}
