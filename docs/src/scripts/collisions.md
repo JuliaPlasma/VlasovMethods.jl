@@ -204,6 +204,23 @@ and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 202
 
 `--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
 
+The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
+GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
+the dense Newton of `solver = nothing`, for `LenardBernstein` and `ConservativeLenardBernstein`:
+
+```
+julia --project=scripts scripts/pd_lb_solver.jl
+```
+
+It prints the time per step, the storage of the integrator, the inner GMRES iterations, the
+largest residual of the midpoint rule and the largest difference of the two runs, and the GMRES
+iterations on the dense Jacobian of the midpoint residual with and without a Jacobi
+preconditioner. With Julia 1.13.4 on 2026-12-09, one thread, a step takes 0.0048 s against
+0.134 s for `LenardBernstein` and 0.0079 s against 0.213 s for `ConservativeLenardBernstein`, the
+integrator holds 0.93 MiB against 31.5 MiB, and the two runs give the same states. `--quick`
+takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_s ≤ 0` (K8 of
+`KNOWN_ISSUES.md`).
+
 ## Metriplectic particle methods for the Lenard–Bernstein operator
 
 The driver `scripts/lenard_bernstein_metriplectic.jl` runs the three tests of the metriplectic

@@ -74,6 +74,7 @@ const TESTS = [
         "Metriplectic Solve" => "integration/metriplectic_solve.jl",
         "Collision Operators" => "integration/collision_operators.jl",
         "Lenard–Bernstein Buffers" => "models/lenard_bernstein_buffers.jl",
+        "Lenard–Bernstein Solver" => "models/lenard_bernstein_solver.jl",
         "Metriplectic Lenard–Bernstein Brackets" => "models/lenard_bernstein_metriplectic.jl",
         "Landau Buffers" => "models/landau.jl",
         "Pairwise Landau" => "models/landau_pairwise.jl",

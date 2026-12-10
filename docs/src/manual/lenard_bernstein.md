@@ -102,6 +102,13 @@ The momentum and the energy drift at the level of rounding. The mass does not ch
 its line is drawn one decade below the smallest drift on the axis; [Plotting](plotting.md)
 describes this convention.
 
+With `ImplicitMidpoint()`, the `GeometricIntegrator` of each of the three models solves a step
+with GeometricSolvers' Newton method and GMRES on the forward-mode Jacobian–vector product, so it
+holds no ``N \times N`` matrix for ``N`` particles. The keyword `solver` takes another nonlinear
+solver; `solver = nothing` takes the dense Newton method of GeometricIntegrators, whose storage
+and time per step grow as ``N^2`` and ``N^3``. The docstring of each `GeometricIntegrator`
+method gives the defaults.
+
 The right-hand side at a given state shows how the operator moves each particle. The vector
 field of the method is `method.equation.equation.v`:
 
