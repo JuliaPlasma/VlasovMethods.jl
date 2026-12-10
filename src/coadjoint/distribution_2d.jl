@@ -615,7 +615,8 @@ fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `mo
 `purity_casimir`, `cubic_casimir`, `gauss_error`, and `max_orthonormality_error`, each of type `T`.
 
 Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
-using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
+using `d.basis.G_hat` on the modes without a Nyquist index, with
+`energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
 `energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is
 `n` without its mean and its Nyquist modes, which `G_hat` gives no potential, and
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,

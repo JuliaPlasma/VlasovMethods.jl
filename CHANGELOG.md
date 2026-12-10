@@ -291,9 +291,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   whose field energy equals `energy_E_long`, and each kinetic substep of the 2D and 3D
   Vlasov–Maxwell step satisfies the discrete continuity equation
   `q (n1 - n0) + ∂ ΔQ = 0` between the change of the density and the current that it deposits,
-  on every mode off the Nyquist plane of its axis, at 1–2 `eps(T) · |q| max n` in `Float32` and
-  `Float64`. A current off by 1 % gives a residual of 1e-2, a current of the wrong sign one of 3
-  to 13, against a bound of `64 eps(T) · |q| max n`.
+  on every mode off the Nyquist plane of its axis, at 0.7–2.1 `eps(T) · |q| max n` in `Float32`
+  and `Float64`. A current off by 1 % gives a residual of 1e-2, a current of the wrong sign one of
+  2.5 to 13, against a bound of `64 eps(T) · |q| max n`.
 - **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
   coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
   `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper

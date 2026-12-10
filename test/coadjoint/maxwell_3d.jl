@@ -990,8 +990,8 @@ end
     tol_cons = _roundoff_tol(T, 5 * 108, Nx * Ny * Nz)
     tol_rev = _roundoff_tol(T, 2 * 108, Nx * Ny * Nz)
 
-    # 1. Strang-2 (p ∈ [1.9, 2.1]) and Yoshida-4 (p ∈ [3.8, 4.2]) in BOTH Float64 and Float32
-    #    across BOTH diamagnetic ∈ (true, false)
+    # 1. Strang-2 (p ∈ [1.9, 2.1]) and Yoshida-4 (p ∈ [3.8, 4.2], [3.8, 4.3] for the first
+    #    Float32 field pair) in BOTH Float64 and Float32 across BOTH diamagnetic ∈ (true, false)
     T_final = T(0.24)
     n_ref = T === Float64 ? 32 : 16
     st_ref = _copy_maxwell_3d(st0)
