@@ -762,7 +762,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
-- **location:** `test/runtests.jl:73`
+- **location:** `test/runtests.jl:87`
 - **evidence:** `split = true` gives the `verification` group a job of its own, but the group
   alone holds about 104 minutes of test time on two workers. In CI run 45340940249 (westus, a
   head without "Projector Splitting Rates") the job took 56 minutes: 14 minutes of setup and
@@ -869,7 +869,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K134 · The macOS CI jobs of the test group `galerkin` take about 120 minutes, the timeout of the job, so the job "Julia 1 - macOS-latest - default - galerkin" is red on the weekly run, a tag and a run by hand.
 
-- **location:** `test/runtests.jl:83`
+- **location:** `test/runtests.jl:97`
 - **evidence:** in the full-matrix CI run 45789228548 (`workflow_dispatch`), "Julia 1 -
   macOS-latest - default - galerkin" was cancelled at its timeout of 120 minutes, and "Julia min -
   macOS-latest - default - galerkin" passed in 119 min 51 s; the Windows jobs of the group took
@@ -1369,9 +1369,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K188 · The intermediates of `coadjoint_maxwell_step!` overflow for fields, orbitals, phases or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:767`
-- **evidence:** `_maxwell_spline_density_potential!` (`:627`), `_maxwell_spline_step_V!` (`:767`)
-  and `_maxwell_spline_step_T1!` (`:889`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
+- **location:** `src/coadjoint/maxwell_integrator.jl:785`
+- **evidence:** `_maxwell_spline_density_potential!` (`:645`), `_maxwell_spline_step_V!` (`:785`)
+  and `_maxwell_spline_step_T1!` (`:907`) evaluate `abs2(Ψ_q)`, `v2^2` and `λ_m`, the Fourier
   phases of `_maxwell_fourier_step_V!` and `_maxwell_fourier_step_T1!` evaluate `τ * V` before the
   division by `hbar`, and `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their
   products in plain `T` arithmetic. On overflow, the step throws `ErrorException` and rolls back
@@ -1407,8 +1407,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K190 · With `diamagnetic = true`, non-uniform plasma modes keep a step limit in `coadjoint_maxwell_step!`, below `ωp·dt = 1` on the test fixture.
 
-- **location:** `src/coadjoint/maxwell_integrator.jl:596`
-- **evidence:** the Strang substeps (`:596` Fourier, `:914` spline) integrate only the uniform
+- **location:** `src/coadjoint/maxwell_integrator.jl:614`
+- **evidence:** the Strang substeps (`:614` Fourier, `:932` spline) integrate only the uniform
   `ω_p² = q² sum(Λ) / L` in the exact electromagnetic rotation; the non-uniform plasma response is
   split between `Φ_V` and `Φ_T1`. On `L = 4π`, `N = 16`, `Λ = [L]`, `q = -2` (`ω_p = 2`), a seed
   `1e-10 cos(2πx/L)` in `A2` or in the orbital stays bounded over 500 steps for `ωp·dt ≤ 0.8` on
@@ -1554,7 +1554,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K200 · `gauss_error` of `coadjoint_maxwell_invariants` is the round-off of `k2 * inv(k2)` and cannot detect a Gauss-law violation.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:626`
+- **location:** `src/coadjoint/maxwell_2d.jl:626`, `src/coadjoint/maxwell_3d.jl:922`
 - **evidence:** `_maxwell_2d_density_poisson` computes `ϕ_hat = q * G_hat * n_hat` with
   `G_hat = inv(k2)` (`distribution_2d.jl:90`), and the residual (`maxwell_2d.jl:616`, `:626`)
   multiplies `ϕ_hat` by the same `k2` and compares it with `q (n - n_bar)`, so it is FFT
@@ -1564,7 +1564,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `maximum(abs, q n)` is between 37 and 64 and the orthonormality error between 48 and 58. The
   assertions `gauss_error < tol` in `test/coadjoint/maxwell_2d.jl` (`:180`, `:936`, `:1031`,
   `:1175`) therefore test nothing about the step. `coadjoint_invariants` of
-  `CoadjointOrbitDistribution2D` builds its residual the same way.
+  `CoadjointOrbitDistribution2D` and `coadjoint_maxwell_invariants` of
+  `CoadjointMaxwellState3D` (`maxwell_3d.jl:638`, `:912`, `:923`;
+  `test/coadjoint/maxwell_3d.jl:211`, `:1131`) build their residuals the same way.
 - **kind:** missing test
 - **found:** PR #201
 
@@ -1607,6 +1609,44 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #201
 
+### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1482`
+- **evidence:** the kinetic substeps (`maxwell_3d.jl:1482`, `:1619`, `:1756`) evaluate
+  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1324`) evaluates `τ_sub * (q * ϕijl)`
+  before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
+  substeps (`:1857`); `ωp2` (`:1230`) forms `q * q`; the Poisson products (`:638`, `:1318`) form
+  `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
+  `q / ((hx * hy) * Lz)` (`:1473`, `:1610`, `:1747`) and `q / k` via `_current_mode_2d` (`:1523`,
+  `:1660`, `:1797`); `coadjoint_maxwell_invariants` (`:1038`) evaluates the Casimirs via
+  `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
+  sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
+  `coadjoint_maxwell_step!` throws `ErrorException` and restores
+  `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
+  `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
+  with `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields, and `τ = 1.0f19`,
+  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
+  `coadjoint_maxwell_step!: 3D Fourier kinetic x phase overflowed in Float32` and restores all
+  seven fields bit-exact, although the largest phase
+  `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite. On
+  `CoadjointFourierBasis3D((0.0f0, 1.0f12), (0.0f0, 1.0f12), (0.0f0, 1.0f12), 4, 4, 4; hbar = 1.0f12)`
+  with `U = fill(ComplexF32(0.125), 4, 4, 4, 1)`, `Λ = Float32[4.0f-4]`, zero fields, and
+  `q = -1.0f20`, the step with `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0`
+  throws `coadjoint_maxwell_step!: 3D plasma frequency squared overflowed in Float32`, although
+  `ωp² = 4.0`. On the same basis with `U[1, 1, 1, 1] = sqrt(0.75f0)`,
+  `U[2, 2, 2, 1] = sqrt(0.25f0)`, `Λ = Float32[1.0f-2]`, and `q = -1.0f18`,
+  `q * G_hat[2, 1, 1] = -Inf32`, so all 64 entries of `coadjoint_maxwell_fields(st).ϕ` are
+  non-finite and `energy_E_long = NaN32`, where the `Float64` run gives
+  `maximum(abs, ϕ) = 3.95e3` and `energy_E_long = 1.64e19`. On
+  `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
+  with `U[1, 1, 1, 1] = 1`, `Λ = Float32[1.0f20]`, and zero fields,
+  `coadjoint_maxwell_invariants(st)` returns `purity_casimir = Inf32` and `cubic_casimir = NaN32`,
+  where the exact values are `2.02e16` and `5.42e12`.
+- **kind:** defect
+- **found:** 2026-12-08; a limit of the decided form: plain arithmetic for every element type,
+  without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Maxwell
+  operators (see K191, K194, K198, and K204)
+
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
 - **location:** `src/coadjoint/distribution_3d.jl:799`
@@ -1632,3 +1672,36 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-07; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
   and invariants (see K191, K192, and K196)
+
+### K205 · `div_B_error` of the 3D3V `coadjoint_maxwell_invariants` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a nonzero divergence of `B`.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1024`
+- **evidence:** `coadjoint_maxwell_invariants` takes the curl of `Â` with `_curl_3d_hat!` and then
+  its divergence with `_div_3d_hat_max!` (`maxwell_3d.jl:1023`, `:1024`), both with the same
+  `kx_d1`, `ky_d1`, `kz_d1` and on the same arrays, with no transform between them, so the
+  residual is the round-off of an algebraic zero for every `A`. On
+  `CoadjointFourierBasis3D((0, 4π), (0, 3π), (0, 2.5π), 6, 4, 4; hbar = 0.8)` with three random
+  states (`Xoshiro(205)`, rank 2, random `A` and `E_perp` from `randn`, `q = -1.2`),
+  `div_B_error` is between 1.2e-16 and 1.4e-16 in `Float64` and between 3.0e-8 and 7.1e-8 in
+  `Float32`, where `div_A_error` is between 2.2 and 2.9. The assertions on `div_B_error` in
+  `test/coadjoint/maxwell_3d.jl` (`:210`, `:565`, `:1132`, `:1235`) therefore test nothing about
+  the state or the step.
+- **kind:** missing test
+- **found:** PR #206
+
+### K206 · The 3D3V Vlasov–Maxwell operators repeat their per-axis code once for each of x, y and z, about 660 lines that differ only in the axis.
+
+- **location:** `src/coadjoint/maxwell_3d.jl:1409`
+- **evidence:** the kinetic substeps `_maxwell_3d_step_x!`, `_maxwell_3d_step_y!` and
+  `_maxwell_3d_step_z!` (`:1409`, `:1546`, `:1683`) are three copies of about 135 lines each.
+  `_peierls_decompose_x_3d!`, `_peierls_decompose_y_3d!` and `_peierls_decompose_z_3d!`
+  (`:517`, `:550`, `:583`) are three copies of about 33 lines each. The per-axis loops of
+  `_maxwell_3d_weyl_currents` (`:646`), of the longitudinal field in `coadjoint_maxwell_fields`
+  (`:779`) and of the kinetic energies in `coadjoint_maxwell_invariants` (`:937`) repeat in the
+  same way. `_maxwell_3d_apply_leray_axis!` (`:1338`) selects the axis by a runtime
+  `axis::Int` branch inside its innermost loop (`:1363`). The plan is one axis-generic kernel
+  that dispatches on `Val(d)`, modelled on the 2D2V kernel of commit 8c2ab2a ("Replace the
+  copied 2D2V Maxwell x and y substeps with one axis-generic kernel"), written when this branch
+  is rebased onto the 2D2V Vlasov–Maxwell branch.
+- **kind:** defect
+- **found:** PR #206

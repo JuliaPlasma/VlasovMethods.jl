@@ -52,3 +52,10 @@ Pages = ["coadjoint/maxwell_2d.jl"]
 Modules = [VlasovMethods]
 Pages = ["coadjoint/distribution_3d.jl"]
 ```
+
+## 3D3V Vlasov–Maxwell state, fields, invariants, and split-step integration
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/maxwell_3d.jl"]
+```
