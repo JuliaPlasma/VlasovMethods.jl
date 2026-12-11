@@ -504,8 +504,8 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     and ``A_2``, with the potential of the mean of the old and new density. A Picard iteration
     with a per-mode linear-response preconditioner and Anderson acceleration solves for that
     potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
-    the metric of the basis to rounding: the Krylov solve stops at the relative residual
-    `4 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
+    the metric of the basis to rounding: each Krylov solve ends at a relative residual
+    ≤ `16 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
     rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
     kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
     beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and ``N = 16`` (the

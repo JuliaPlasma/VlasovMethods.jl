@@ -61,7 +61,7 @@ response stays split between the potential and kinetic substeps. In 1D2V with ``
 the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit plasma substep ``P``:
 the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1`` and ``A_2``,
 with the potential of the mean of the old and new density, unitary in the metric of the basis to
-rounding: the Krylov solve stops at the relative residual `4 eps(T)`, independent of `tol`. Its
+rounding: each Krylov solve ends at a relative residual ≤ `16 eps(T)`, independent of `tol`. Its
 linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and the
 non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
@@ -1550,7 +1550,7 @@ end
 # applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of the remaining
 # kinetic phase τ (λ_m - λ_min). Each column of S x = b is solved matrix-free by the GMRES of
 # `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is unitary in
-# the basis metric to rounding: the Krylov solve stops at 4 eps(T), independent of `tol`, which
+# the basis metric to rounding: each Krylov solve ends at ≤ 16 eps(T), independent of `tol`, which
 # sets only the Picard iteration of the trapezoid potential. Its linearisation about a
 # uniform plasma has unit-modulus eigenvalues for every τ, so the non-uniform plasma response
 # sets no stability step limit (the Picard iteration still converges only up to a
