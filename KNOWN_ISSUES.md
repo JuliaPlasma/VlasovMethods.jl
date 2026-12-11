@@ -1577,15 +1577,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1376`
-- **evidence:** the axis-generic kinetic substep (`maxwell_3d.jl:1376`, for x, y and z) evaluates
-  `τ_sub * ((v1 * T(0.5)) * v1)` and the potential kick (`:1234`) evaluates `τ_sub * (q * ϕijl)`
-  before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1480`, `:1481`); `ωp2` (`:1140`) forms `q * q`; the Poisson products (`:619`,
-  `:1228`) form `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` via `_axis_strip` (`:1366`) and `q / k` via `_current_mode_2d`
-  (`:1420`); `coadjoint_maxwell_invariants` (`:948`) evaluates the Casimirs via
-  `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
+- **location:** `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_step_axis!(`
+- **evidence:** the axis-generic kinetic substep (`src/coadjoint/maxwell_3d.jl`
+  `function _maxwell_3d_step_axis!(`, for x, y and z) evaluates `τ_sub * ((v1 * T(0.5)) * v1)`
+  and the potential kick (`src/coadjoint/maxwell_3d.jl` `θ = -(τ_sub * (q * ϕijl)) / hbar`)
+  evaluates `τ_sub * (q * ϕijl)` before dividing by `hbar`; the Yoshida composition multiplies
+  `τ_T` by its weights before the substeps (`src/coadjoint/maxwell_3d.jl`
+  `w1, w0 = _yoshida_weights(T)`); `ωp2` (`src/coadjoint/maxwell_3d.jl`
+  `function _maxwell_3d_plasma_freq2(`) forms `q * q`; the Poisson products
+  (`src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_density_poisson!(` and
+  `src/coadjoint/maxwell_3d.jl` `hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]`) form
+  `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
+  `q / ((hx * hy) * Lz)` via `_axis_strip` (`src/coadjoint/maxwell_3d.jl`
+  `fac_J0 = q / _axis_strip(basis, axis)`) and `q / k` via `_current_mode_2d`
+  (`src/coadjoint/maxwell_3d.jl` `hat2[i, j, l] = _current_mode_2d(q, k, hat1[i, j, l])`);
+  `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_3d.jl`
+  `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
   sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on

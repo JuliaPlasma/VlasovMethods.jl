@@ -913,10 +913,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Internal
 
 - **The 3D3V Vlasov–Maxwell operators share one kernel for x, y and z (K206).** The three kinetic
-  substeps, the three Peierls decompositions, the per-axis Weyl currents, longitudinal fields and
-  kinetic energies, and the Leray projection of the axis current were copies that differed in the
-  axis. Each is now one function that takes the axis as `Val(1)`, `Val(2)` or `Val(3)`, modelled
-  on the 2D2V kernel; `src/coadjoint/maxwell_3d.jl` shrinks from 1941 to 1550 lines. The results
+  substeps, the three Peierls decompositions, and the per-axis Weyl currents, longitudinal fields
+  and kinetic energies were copies that differed in the axis. Each is now one function that takes
+  the axis as `Val(1)`, `Val(2)` or `Val(3)`, modelled on the 2D2V kernel. The Leray projection of
+  the axis current takes its axis as a `Val` instead of a runtime `axis::Int` branch and drops its
+  `label` argument. `src/coadjoint/maxwell_3d.jl` shrinks from 1941 to 1550 lines. The results
   are unchanged: on a 32³ grid with 4 orbitals, `coadjoint_maxwell_step!` with
   `CoadjointMaxwellSplitting(2)` takes 13.1 ms before and 13.4 ms after in `Float64` and 9.2 ms
   before and 9.4 ms after in `Float32`, allocates 0 bytes in both, and gives the same energy to

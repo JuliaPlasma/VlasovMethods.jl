@@ -1526,7 +1526,7 @@ end
     end
 
     # 7-field bit-exact rollback: choose τ_ovf so step_EM(τ/2) and step_phi(τ/2) mutate ALL
-    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before step_x/y/z overflows
+    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before a kinetic substep overflows
     b_sq = CoadjointFourierBasis3D(
         (zero(T), T(2π)), (zero(T), T(2π)), (zero(T), T(2π)), 4, 4, 4; hbar = T(2.0))
     st_rb = _make_maxwell_3d_state(b_sq; q = T(-1.3), rmax = 4)
@@ -1561,6 +1561,22 @@ end
         @test err isa ErrorException
         @test startswith(err.msg, "coadjoint_maxwell_step!:")
         @test _matches_snapshot_3d_exact(st_test, snap_rb)
+    end
+
+    # The kinetic substep along each axis names that axis in its overflow message
+    for (d, name) in ((1, "x"), (2, "y"), (3, "z"))
+        st_ax = _copy_maxwell_3d(st_rb)
+        err_ax = try
+            VlasovMethods._maxwell_3d_step_axis!(
+                st_ax, CoadjointMaxwellWorkspace(st_ax).data,
+                floatmax(T), zero(T), false, Val(d))
+            nothing
+        catch e
+            e
+        end
+        @test err_ax isa ErrorException
+        @test err_ax.msg ==
+              "coadjoint_maxwell_step!: 3D Fourier kinetic $name phase overflowed in $T"
     end
 
     # Plasma frequency overflow and orbital FFT overflow rollback (Float32)
