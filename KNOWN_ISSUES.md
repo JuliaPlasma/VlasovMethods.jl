@@ -1428,7 +1428,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`
 - **evidence:** the Fourier potential kick (`src/coadjoint/integrator.jl`
   `θ = -(τ_kick * ϕj) / hbar`) and the Fourier kinetic substep (`src/coadjoint/integrator.jl`
-  `θ = -(τ_sub * tm) / hbar`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`,
+  `θ = -(τ_sub * tm) / hbar`), and the sine potential kick and kinetic substep
+  (`src/coadjoint/sine_basis.jl` `θ = -(τ_kick * ϕj) / hbar` and
+  `θ = -(τ_sub * T_kin[m]) / hbar`) evaluate `τ * ϕ` and `τ * T_kin` before the division by
+  `hbar`,
   the spline Picard floor (`src/coadjoint/integrator.jl`
   `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
   `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
@@ -1674,3 +1677,36 @@ has left the file, or that lived only on a merged branch, stays taken.
   concretely either. The fix is in the keyword constructor of `GMRES` in GeometricSolvers.
 - **kind:** upstream
 - **found:** 2026-12-09
+
+### K210 · `CoadjointSineBasis` accepts `Bool` values for `hbar` and for the domain endpoints.
+
+- **location:** `src/coadjoint/sine_basis.jl` `hbar_T = convert(T, hbar)`
+- **evidence:** the constructor refuses a `Bool` for `K` only. `CoadjointSineBasis((0.0, 1.0), 4;
+  hbar = true)` returns a `CoadjointSineBasis{Float64}` with `hbar = 1.0`, and
+  `CoadjointSineBasis((false, true), 4; hbar = 0.1)` returns one on the domain `(0.0, 1.0)`. This
+  is the class of K189.
+- **kind:** found late
+- **found:** 2026-12-11; the decided edges of the part name `Bool` for `K` only
+
+### K211 · The phase-space readouts `d(x, v)`, `husimi_distribution` and `wigner_distribution` throw `MethodError` on a `CoadjointSineBasis` distribution.
+
+- **location:** `src/coadjoint/readout.jl` `function husimi_distribution(`
+- **evidence:** on `CoadjointOrbitDistribution(CoadjointSineBasis((0.0, 1.0), 4; hbar = 0.1),
+  ComplexF64[1 0 0 0]', [1.0])`, `d(0.5, 0.1)` and `wigner_distribution(d, [0.5], [0.1])` throw
+  `MethodError: no method matching wigner_distribution(::CoadjointOrbitDistribution{Float64,
+  CoadjointSineBasis{Float64}}, …)`, and `husimi_distribution(d, [0.5], [0.1])` throws
+  `MethodError: no method matching _husimi_impl(…)`. The readouts have methods for the Fourier
+  and spline bases only.
+- **kind:** found late
+- **found:** 2026-12-11; the readouts are outside the part
+
+### K212 · The nonzero half of the sine-basis wall negative control evaluates a cosine closure of the test file, so no change to the package can make it fail.
+
+- **location:** `test/coadjoint/sine_basis.jl` `cosine_mode(x) = sqrt(T(2) / L) * cospi((x - a) / L)`
+- **evidence:** the testset "CoadjointSineBasis wall negative control" asserts
+  `abs(cosine_mode(a)) > 1` and `abs(cosine_mode(b)) > 1` on a function that it defines itself.
+  Only its two assertions that the sine expansion of the same grid function vanishes at the walls
+  call the package.
+- **kind:** missing test
+- **found:** 2026-12-11; a limit of the form that the part's decision on the wall density
+  prescribes for its negative control

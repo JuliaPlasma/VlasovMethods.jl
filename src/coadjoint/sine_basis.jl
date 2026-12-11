@@ -38,9 +38,10 @@ A distribution on this basis is constructed from factors only, as
 `CoadjointOrbitDistribution(basis, U, Λ)`; the phase-space form
 `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError`.
 
-Throws an `ArgumentError` for any other `T`, a `Bool` or `K < 1`, non-finite endpoints, a length
-`L = b - a` that is not finite and positive in `T`, a `hbar` that is not finite and positive in
-`T`, or `(L, K, hbar)` for which `T_kin` or `G_hat` overflows or underflows to zero in `T`.
+Throws an `ArgumentError` for any other `T`, a `Bool`, `K < 1` or `K ≥ typemax(Int)`, non-finite
+endpoints, a length `L = b - a` that is not finite and positive in `T`, a `hbar` that is not
+finite and positive in `T`, or `(L, K, hbar)` for which `T_kin` or `G_hat` overflows or
+underflows to zero in `T`.
 """
 struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
     domain::Tuple{T, T}
@@ -62,6 +63,8 @@ struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
         K isa Bool &&
             throw(ArgumentError("CoadjointSineBasis requires an integer K ≥ 1, got the Bool $K"))
         K >= 1 || throw(ArgumentError("CoadjointSineBasis requires K ≥ 1, got K = $K"))
+        K < typemax(Int) ||
+            throw(ArgumentError("CoadjointSineBasis requires K < typemax(Int), got K = $K"))
         a = convert(T, domain[1])
         b = convert(T, domain[2])
         L = b - a
@@ -267,7 +270,12 @@ function coadjoint_invariants(
 
     data = _build_workspace_data(basis, r)
     n, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
-    mass = hx * sum(n)
+    # Σ_a Λ_a ‖U_a‖² = hx Σ_j n_j, without the node density, which can overflow first.
+    G_ov = adjoint(U) * U
+    mass = zero(T)
+    for a in 1:r
+        mass += Λ[a] * real(G_ov[a, a])
+    end
     n_bar = mass / basis.L
     energy_potential = zero(T)
     @inbounds for j in 1:K
@@ -294,7 +302,6 @@ function coadjoint_invariants(
     end
     momentum *= basis.hbar
 
-    G_ov = adjoint(U) * U
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 

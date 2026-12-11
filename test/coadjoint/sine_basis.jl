@@ -96,6 +96,7 @@ end
         # For K = 1 the orthonormal DST-I is the identity.
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar = T(0.2))
         U1 = Complex{T}[T(0.6) + T(0.8) * im;;]
+        @test VlasovMethods._sine_coefficients(b1, U1) isa Matrix{Complex{T}}
         @test VlasovMethods._sine_coefficients(b1, U1) == U1
     end
 end
@@ -113,6 +114,10 @@ end
         @test_throws bad_K CoadjointSineBasis(dom, -1; hbar = one(T))
         @test_throws bad_bool CoadjointSineBasis(dom, true; hbar = one(T))
         @test_throws bad_bool CoadjointSineBasis(dom, false; hbar = one(T))
+        # A K whose K + 1 nodes and spacing are not representable in Int.
+        bad_K_big = r"^ArgumentError: CoadjointSineBasis requires K < typemax\(Int\)"
+        @test_throws bad_K_big CoadjointSineBasis(dom, big(10)^30; hbar = one(T))
+        @test_throws bad_K_big CoadjointSineBasis(dom, typemax(Int); hbar = one(T))
         @test_throws bad_dom CoadjointSineBasis((one(T), one(T)), 4; hbar = one(T))
         @test_throws bad_dom CoadjointSineBasis((one(T), zero(T)), 4; hbar = one(T))
         for h in (zero(T), -zero(T), -one(T), T(Inf), T(NaN))
@@ -200,6 +205,11 @@ end
         @test abs(inv1.momentum) <= 16 * eps(T)
         @test inv1.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 rtol = 64 * eps(T)
         @test inv1.energy_potential ≈ L / (16 * T(π)^2) rtol = 1e-2
+
+        # The mass is Σ_a Λ_a ‖U_a‖², finite where the node density Λ / hx overflows.
+        b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
+        d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
+        @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
     end
 end
 
@@ -220,6 +230,7 @@ end
         coadjoint_step!(d, CoadjointSplitting(order), τ)
         E = [hbar^2 / 2 * (m * π / L)^2 for m in 1:K]
         C_t = C .* cis.(-τ .* E ./ hbar)
+        @test d.U isa Matrix{Complex{T}}
         @test opnorm(ComplexF64.(d.U) - _sine_orbitals(Float64, K, C_t)) <= 64 * K * eps(T)
     end
 end
@@ -293,11 +304,40 @@ end
     ref = _sine_evolve(Float64, 4, 2048).U
     slope(e1, e2) = log2(e1 / e2)
     for T in (Float32, Float64)
+        @test _sine_evolve(T, 2, 8).U isa Matrix{Complex{T}}
         e2 = [opnorm(ComplexF64.(_sine_evolve(T, 2, n).U) - ref) for n in (8, 16, 32)]
         @test all(s -> abs(s - 2) <= 0.1, (slope(e2[1], e2[2]), slope(e2[2], e2[3])))
         e4 = [opnorm(ComplexF64.(_sine_evolve(T, 4, n).U) - ref) for n in (8, 16)]
         @test abs(slope(e4[1], e4[2]) - 4) <= 0.15
     end
+end
+
+@testset "CoadjointSineBasis energy conservation under the potential kick" begin
+    # The step conserves the energy H = E_kin + ½ ∫ (n - n̄) ϕ up to the splitting error only
+    # when the kick has the phase -τϕ/ħ: a kick of the other sign or of twice the strength
+    # integrates another Hamiltonian, and the energy drift then stays above 0.02 whatever the
+    # step. Mass 10 makes E_pot / E_kin ≈ 0.13.
+    function energy_drift(::Type{T}, order, n) where {T}
+        d = _sine_state(T, (0.0, 1.0), 8; hbar = 0.1)
+        d = CoadjointOrbitDistribution(d.basis, d.U, T[6, 4])
+        E0 = coadjoint_invariants(d).energy
+        ws = CoadjointWorkspace(d)
+        for _ in 1:n
+            coadjoint_step!(d, CoadjointSplitting(order), ws, T(1 / n))
+        end
+        E1 = coadjoint_invariants(d).energy
+        @test E1 isa T
+        return Float64(abs(E1 - E0) / abs(E0))
+    end
+    for T in (Float32, Float64)
+        e16, e32 = energy_drift(T, 2, 16), energy_drift(T, 2, 32)
+        @test e32 < 1e-3
+        @test e16 / e32 >= 3.5
+        # In Float32 the rounding of the energy, up to about 1e-5 over 64 steps, hides the
+        # order-4 drift, so the order-4 rate is asserted in Float64 only.
+        @test energy_drift(T, 4, 16) < 1e-4
+    end
+    @test energy_drift(Float64, 4, 32) / energy_drift(Float64, 4, 64) >= 12
 end
 
 @testset "CoadjointSineBasis step edges and rollback" begin
