@@ -543,7 +543,7 @@ end
 @inline _axis_field(st::CoadjointMaxwellState3D, ::Val{1}) = st.Ax
 @inline _axis_field(st::CoadjointMaxwellState3D, ::Val{2}) = st.Ay
 @inline _axis_field(st::CoadjointMaxwellState3D, ::Val{3}) = st.Az
-@inline _axis_name(::Val{3}) = "z"
+@inline _axis_name(::Val{3}) = "z" # x and y are in `maxwell_2d.jl`, with the 2D2V kernel
 
 # Peierls gauge decomposition of A along the axis, A = A_bar + ∂ λ: writes the mean `A_bar` of A
 # along the axis (one value per pair across it) and λ, from the Nyquist-zeroed first-derivative
