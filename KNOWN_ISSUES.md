@@ -1488,8 +1488,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   increase, and `_build_positive_factor` (`src/coadjoint/distribution.jl`
   `cis(km * (x[j] - a))`) builds the phases from the rounded nodes. In `Float32`,
   `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)` has the node offsets
-  `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
-  puts the fractions `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
+  `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the Nyquist velocity `v[3]`
+  and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)` puts the fractions
+  `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
   modes, so 59 % is in the Nyquist mode, where a uniform grid puts all of it. On the same x
   domain, `CoadjointFourierBasis2D` throws `ArgumentError: CoadjointFourierBasis2D: x grid is
   materially nonuniform in Float32`.
@@ -1721,8 +1722,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   2000 and 8000 steps on a `CoadjointFourierBasis` state of the same coefficients with `N = 8`
   (`1.81e-12` after 8000 steps). At the sine rate the `Float64` bound `1e-12` holds for about 500
   steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the
-  drift is `1.62e-5` with `K = 513` and `7.78e-6` with `K = 64`. The test file asserts the bounds over 20 steps at `K ∈ {8, 64}`, and a bound of
-  `32 n eps(T)` over `n = 200` steps at `K ∈ {8, 64, 513}`.
+  drift is `1.62e-5` with `K = 513` and `7.78e-6` with `K = 64`. The test file asserts the
+  bounds over 20 steps at `K ∈ {8, 64}`, and a bound of `32 n eps(T)` over `n = 200` steps at
+  `K ∈ {8, 64, 513}`.
 - **kind:** found late
 - **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
   step count

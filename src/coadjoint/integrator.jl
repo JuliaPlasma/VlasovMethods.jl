@@ -23,6 +23,8 @@ composition of Strang substeps with weights ``w_1 = (2 - 2^{1/3})^{-1}`` and
 
   - On [`CoadjointFourierBasis`](@ref), each Strang substep composes exact unitary potential kicks
     and exact unitary Fourier kinetic drift ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)``.
+  - On [`CoadjointSineBasis`](@ref), each Strang substep composes the same exact unitary
+    potential kicks with exact unitary DST-I kinetic drift.
   - On [`CoadjointSplineBasis`](@ref), each Strang substep composes an exact-``M``-unitary
     midpoint Padé-[2/2] potential substep with an exact circulant FFT kinetic exponential
     ``V_{\mathrm{Padé}[2/2]}(\tau/2) \circ T_{\exp}(\tau) \circ V_{\mathrm{Padé}[2/2]}(\tau/2)``.
