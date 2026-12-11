@@ -244,7 +244,8 @@ end
 @testset "Husimi non-negativity, mechanical velocity shift and zero-point energy, $T" for T in (
     Float64, Float32)
     q = -one(T)
-    # On the Fourier basis the readout is periodic in v1 with period 2πħ/hx = 16, the span of the v grid.
+    # On the Fourier basis the readout is periodic in v1 with period 2πħ/hx = 16, the span of
+    # the v grid.
     for b in _readout_bases(T; N = 64)
         U = _readout_orbitals(b)
         L = b.L
