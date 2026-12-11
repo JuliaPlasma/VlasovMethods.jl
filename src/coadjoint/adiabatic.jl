@@ -35,8 +35,9 @@ while preserving full velocity-space resolution. Nyquist modes remain zeroed.
 The resulting coadjoint dynamics stays strictly Hamiltonian with potential energy
 ``\mathcal{E}_{\mathrm{pot}} = \frac{1}{2} q \int (n - \bar{n})\,\phi\,d\mathbf{x}`` and
 exact mass, orthonormality, and Casimir conservation under [`coadjoint_step!`](@ref). Because
-`basis.G_hat` no longer represents the inverse Laplacian, the Poisson-specific `gauss_error`
-field of [`coadjoint_invariants`](@ref) is no longer zero on active modes.
+`basis.G_hat` holds the adiabatic multiplier rather than the inverse Laplacian, the
+Poisson-specific `gauss_error` field of [`coadjoint_invariants`](@ref) is nonzero on active
+modes.
 """
 function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
         C_Te::Real = one(T), modified::Bool = false,
@@ -105,20 +106,23 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
     return basis
 end
 
+@inline function _wrap_unit_angle(λ::ComplexF64)
+    twopi = 2.0 * Float64(π)
+    θ = mod(angle(λ), twopi)
+    return θ >= twopi - 1e-12 ? 0.0 : θ
+end
+
 # Build the exact discrete guiding-center joint eigenbasis of (H_mag, W_Rx = exp(i k0 R_x))
 # in Landau-y gauge on the periodic 2D magnetic torus, where R_x = x + wrap(v_y - q B0 x)/(q B0).
 # Computed in Float64 for numerical accuracy of degenerate Landau-shell Schur factorisations,
 # then converted to precision T.
-function _build_guiding_center_basis_2d(::Type{T}, x::Vector{T}, y::Vector{T},
-        ax::T, ay::T, Lx::T, hx::T, hy::T, vx::Vector{T}, vy::Vector{T},
+function _build_guiding_center_basis_2d(Nx::Int, Ny::Int, ax::T, ay::T, Lx::T, Ly::T,
         hbar::T, q::T, B0::T) where {T <: Union{Float32, Float64}}
-    Nx = length(x)
-    Ny = length(y)
     Nxy = Nx * Ny
     ax64 = Float64(ax)
     ay64 = Float64(ay)
     Lx64 = Float64(Lx)
-    Ly64 = Float64(hy) * Ny
+    Ly64 = Float64(Ly)
     hx64 = Lx64 / Nx
     hy64 = Ly64 / Ny
     x64 = Float64[ax64 + (i - 1) * hx64 for i in 1:Nx]
@@ -184,7 +188,7 @@ function _build_guiding_center_basis_2d(::Type{T}, x::Vector{T}, y::Vector{T},
             V_joint[:, idx] .= Vs[:, 1]
             E_joint[idx] = E_raw[idx]
             λw = dot(Vs[:, 1], W_Rx * Vs[:, 1])
-            Rx_joint[idx] = ax64 + mod(angle(λw), 2.0 * Float64(π)) / k0
+            Rx_joint[idx] = ax64 + _wrap_unit_angle(λw) / k0
         else
             Ws = Vs' * (W_Rx * Vs)
             S_fac = schur(Ws)
@@ -192,7 +196,7 @@ function _build_guiding_center_basis_2d(::Type{T}, x::Vector{T}, y::Vector{T},
             for (k, c) in enumerate(cols)
                 V_joint[:, c] .= V_sub[:, k]
                 E_joint[c] = real(dot(V_sub[:, k], H_mag * V_sub[:, k]))
-                Rx_joint[c] = ax64 + mod(angle(S_fac.values[k]), 2.0 * Float64(π)) / k0
+                Rx_joint[c] = ax64 + _wrap_unit_angle(S_fac.values[k]) / k0
             end
         end
         idx = jend + 1
@@ -298,8 +302,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
     ax = first(basis.x_domain)
     ay = first(basis.y_domain)
     V_xy, E_xy, Rx_xy = _build_guiding_center_basis_2d(
-        T, basis.x, basis.y, ax, ay, basis.Lx, basis.hx, basis.hy,
-        basis.vx, basis.vy, basis.hbar, q_T, B0_T)
+        Nx, Ny, ax, ay, basis.Lx, basis.Ly, basis.hbar, q_T, B0_T)
 
     planck2 = (2.0 * Float64(π) * Float64(basis.hbar))^2
     W_raw = Vector{Float64}(undef, N_tot)
@@ -330,7 +333,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
         isempty(col_pairs) && continue
         sort!(col_pairs; by = p -> (-p[1], p[2]))
         col_tot = sum(first, col_pairs)
-        acc = 0.0
+        acc = zero(col_tot)
         n_keep = length(col_pairs)
         for (idx, p) in enumerate(col_pairs)
             acc += p[1]
@@ -387,8 +390,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
     ax = first(basis.x_domain)
     ay = first(basis.y_domain)
     V_xy, E_xy, Rx_xy = _build_guiding_center_basis_2d(
-        T, basis.x, basis.y, ax, ay, basis.Lx, basis.hx, basis.hy,
-        basis.vx, basis.vy, basis.hbar, q_T, B0_T)
+        Nx, Ny, ax, ay, basis.Lx, basis.Ly, basis.hbar, q_T, B0_T)
 
     planck2 = (2.0 * Float64(π) * Float64(basis.hbar))^2
     z_fac = Float64(basis.Lz) * Float64(basis.hvz)
@@ -431,7 +433,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         isempty(col_pairs) && continue
         sort!(col_pairs; by = p -> (-p[1], p[2], p[3]))
         col_tot = sum(first, col_pairs)
-        acc = 0.0
+        acc = zero(col_tot)
         n_keep = length(col_pairs)
         for (idx, p) in enumerate(col_pairs)
             acc += p[1]
@@ -484,7 +486,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
     return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
 end
 
-function _gram_seed_density_impl!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
+function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
         sg::Vector{T}, tol_val::Float64) where {T <: Union{Float32, Float64}}
     N_tot, R = size(U_mat)
     A = Matrix{Complex{T}}(undef, N_tot, R)
@@ -494,40 +496,17 @@ function _gram_seed_density_impl!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{
             A[k, a] = U_mat[k, a] * (sg[k] * sw)
         end
     end
-    G = Matrix{ComplexF64}(undef, R, R)
-    # Accumulate Gram matrix in precision T via BLAS gemm, then promote to Float64 for Hermitian eigen
-    G_T = adjoint(A) * A
+    F_qr = qr!(A)
+    F_svd = svd!(Matrix{ComplexF64}(F_qr.R))
+    fill!(U_mat, zero(Complex{T}))
     @inbounds for b in 1:R, a in 1:R
 
-        G[a, b] = ComplexF64(G_T[a, b])
+        U_mat[a, b] = convert(Complex{T}, F_svd.U[a, b])
     end
-    ev = eigen(Hermitian(G))
-    ord = sortperm(ev.values; rev = true)
-    vals = Vector{Float64}(undef, R)
-    @inbounds for b in 1:R
-        v = ev.values[ord[b]]
-        vals[b] = v > tol_val ? v : 0.0
-    end
-    V_scaled = Matrix{Complex{T}}(undef, R, R)
-    @inbounds for b in 1:R
-        inv_s = vals[b] > 0.0 ? inv(sqrt(vals[b])) : 0.0
-        col_idx = ord[b]
-        for a in 1:R
-            V_scaled[a, b] = convert(Complex{T}, ev.vectors[a, col_idx] * inv_s)
-        end
-    end
-    U_new = A * V_scaled
-    # Replace any zero-weight columns by orthogonal unit vectors if needed, keeping U'U = I
-    n_zero = count(iszero, vals)
-    if n_zero > 0
-        # QR completion only for the rare singular case where g vanishes on an orbital support
-        F_qr = qr!(U_new)
-        copyto!(U_mat, Matrix(F_qr.Q))
-    else
-        copyto!(U_mat, U_new)
-    end
+    lmul!(F_qr.Q, U_mat)
     @inbounds for a in 1:R
-        Λ[a] = convert(T, vals[a])
+        v = F_svd.S[a]^2
+        Λ[a] = v > tol_val ? convert(T, v) : zero(T)
     end
     return nothing
 end
@@ -546,10 +525,11 @@ end
     coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g; tol = zero(T))
 
 Apply a positive spatial density modulation ``\hat{\rho}' = \sqrt{g}\,\hat{\rho}\,\sqrt{g}``
-in place via the exact ``R \times R`` Hermitian Gram eigendecomposition of
-``A = \operatorname{Diag}(\sqrt{g})\,U\,\operatorname{Diag}(\sqrt{\Lambda})``, updating
-`d.U` and `d.Λ` while preserving exact orthonormality ``U^\dagger U = I`` and non-negativity
-``\Lambda \ge 0``.
+in place via the thin QR factorisation of
+``A = \operatorname{Diag}(\sqrt{g})\,U\,\operatorname{Diag}(\sqrt{\Lambda})`` followed by the
+exact ``R \times R`` SVD of its upper-triangular factor, updating `d.U` and `d.Λ` while
+preserving exact orthonormality ``U^\dagger U = I`` and non-negativity ``\Lambda \ge 0``
+without squaring the condition number.
 
 `g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D), or a callable
 `g(x, y)` / `g(x, y, z)` returning finite non-negative real values. Unlike a unitary phase kick,
@@ -564,8 +544,11 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
     basis = d.basis
     Nx, Ny, R = size(d.U)
     N_tot = Nx * Ny
+    1 <= R <= N_tot || throw(ArgumentError(
+        "$caller: rank R = $R must lie in 1:$N_tot"))
     sg = Vector{T}(undef, N_tot)
     if g isa AbstractArray
+        Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny)"))
         idx = 0
@@ -596,7 +579,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
             end
         end
     end
-    _gram_seed_density_impl!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
+    _seed_density_qr_svd!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
     return d
 end
 
@@ -610,6 +593,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
     N_tot = Nx * Ny * Nz
     sg = Vector{T}(undef, N_tot)
     if g isa AbstractArray
+        Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny, Nz) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny, $Nz)"))
         idx = 0
@@ -642,6 +626,6 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
             end
         end
     end
-    _gram_seed_density_impl!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
+    _seed_density_qr_svd!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
     return d
 end

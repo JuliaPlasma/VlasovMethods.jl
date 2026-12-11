@@ -243,6 +243,31 @@ end
                 @test _alloc_adiabatic_step!(d3, m2, ws3, T(0.1)) == 0
             end
 
+            # Unnormalized truncation (normalize_density = false) in 2D and 3D
+            d2_unnorm = coadjoint_guiding_center_distribution(
+                b2, n_prof, T_prof; q = q, B0 = B0, mass_fraction = T(0.95),
+                normalize_density = false)
+            @test sum(d2_unnorm.Λ) > zero(T)
+            @test sum(d2_unnorm.Λ) < Lx * Ly
+            d3_unnorm = coadjoint_guiding_center_distribution(
+                b3, n_prof, T_prof; q = q, B0 = B0, T_par_rx = T_par_prof,
+                mass_fraction = T(0.95), rmax = 64, normalize_density = false)
+            @test sum(d3_unnorm.Λ) > zero(T)
+            @test sum(d3_unnorm.Λ) < Lx * Ly * Lz
+
+            # Shifted domain and negative charge keep R_x strictly in [ax, ax + Lx) and stay stationary
+            b2_shift = CoadjointFourierBasis2D(
+                (-T(2) * T(π), T(2) * T(π)), (-T(π), T(π)), 12, 8; hbar = ħ)
+            coadjoint_adiabatic_electrons!(b2_shift; C_Te = one(T), modified = true)
+            d2_neg = coadjoint_guiding_center_distribution(
+                b2_shift, n_prof, T_prof; q = -one(T), B0 = B0, mass_fraction = T(0.999))
+            n_neg_0 = _density_2d(d2_neg)
+            ws_neg = CoadjointWorkspace(d2_neg)
+            for _ in 1:6
+                coadjoint_step!(d2_neg, m2, ws_neg, T(0.1))
+            end
+            @test maximum(abs.(_density_2d(d2_neg) .- n_neg_0)) < tol_stat
+
             # Zero-mass edge case returns valid single-orbital zero-weight state
             d2_zero = coadjoint_guiding_center_distribution(
                 b2, _ -> zero(T), T_prof; q = q, B0 = B0)
@@ -277,18 +302,46 @@ end
             @test norm(U2' * U2 - I) < tol
             @test all(>=(zero(T)), d2.Λ)
 
-            # Array modulation with singular zero region triggers QR completion
+            # Truly rank-deficient array modulation (7 nonzero grid points, R = 8) with default tol = 0
             d2_sing = coadjoint_guiding_center_distribution(
                 b2, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
             n_sing_0 = _density_2d(d2_sing)
             g_mask = zeros(T, 8, 4)
-            g_mask[1:4, :] .= one(T)
-            coadjoint_seed_density!(d2_sing, g_mask; tol = T(1e-12))
+            g_mask[1:7] .= one(T)
+            coadjoint_seed_density!(d2_sing, g_mask)
             n_sing_1 = _density_2d(d2_sing)
             @test maximum(abs.(n_sing_1 .- g_mask .* n_sing_0)) < tol
             U2s = reshape(d2_sing.U, 32, :)
             @test norm(U2s' * U2s - I) < tol
             @test all(>=(zero(T)), d2_sing.Λ)
+            @test minimum(d2_sing.Λ) <= (T === Float64 ? 1e-24 : 1e-10)
+
+            # Explicit tol threshold zeroes sub-threshold weights while preserving U'U = I
+            d2_tol = coadjoint_guiding_center_distribution(
+                b2, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
+            coadjoint_seed_density!(d2_tol, g_mask; tol = T(1e-6))
+            @test any(iszero, d2_tol.Λ)
+            U2t = reshape(d2_tol.U, 32, :)
+            @test norm(U2t' * U2t - I) < tol
+
+            # Wide dynamic range in Λ keeps exact orthonormality without squaring condition number
+            d2_wide = coadjoint_guiding_center_distribution(
+                b2, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
+            d2_wide.Λ[1] = one(T)
+            d2_wide.Λ[2:end] .= T === Float64 ? T(1e-15) : T(1e-7)
+            n_wide_0 = _density_2d(d2_wide)
+            coadjoint_seed_density!(d2_wide, g2)
+            @test maximum(abs.(_density_2d(d2_wide) .- g2_arr .* n_wide_0)) < tol
+            U2w = reshape(d2_wide.U, 32, :)
+            @test norm(U2w' * U2w - I) < tol
+
+            # Identically zero modulation preserves orthonormality and zeros all weights
+            d2_z = coadjoint_guiding_center_distribution(
+                b2, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
+            coadjoint_seed_density!(d2_z, zeros(T, 8, 4))
+            U2z = reshape(d2_z.U, 32, :)
+            @test norm(U2z' * U2z - I) < tol
+            @test all(iszero, d2_z.Λ)
 
             # 3D array modulation and Hamiltonian energy conservation under adiabatic closure
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 4, 4; hbar = ħ)
