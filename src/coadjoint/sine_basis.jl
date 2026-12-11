@@ -38,9 +38,9 @@ A distribution on this basis is constructed from factors only, as
 `CoadjointOrbitDistribution(basis, U, Λ)`; the phase-space form
 `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError`.
 
-Throws an `ArgumentError` for any other `T`, a `Bool`, `K < 1` or `K ≥ typemax(Int)`, non-finite
-endpoints, a length `L = b - a` that is not finite and positive in `T`, a `hbar` that is not
-finite and positive in `T`, or `(L, K, hbar)` for which `T_kin` or `G_hat` overflows or
+Throws an `ArgumentError` for any other `T`, a `Bool` `K`, `K < 1` or `K ≥ typemax(Int)`,
+non-finite endpoints, a length `L = b - a` that is not finite and positive in `T`, a `hbar` that
+is not finite and positive in `T`, or `(L, K, hbar)` for which `T_kin` or `G_hat` overflows or
 underflows to zero in `T`.
 """
 struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}

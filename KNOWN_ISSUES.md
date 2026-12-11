@@ -1486,9 +1486,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `_check_coadjoint_grid` (`src/coadjoint/distribution.jl`
   `all(j -> a + T(j) * hx > a + T(j - 1) * hx`) checks only that the nodes `a + j * hx`
   increase, and `_build_positive_factor` (`src/coadjoint/distribution.jl`
-  `cis(km * (x[j] - a))`) builds the phases from the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
-  has the node offsets `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the
-  Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
+  `cis(km * (x[j] - a))`) builds the phases from the rounded nodes. In `Float32`,
+  `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)` has the node offsets
+  `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
   puts the fractions `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
   modes, so 59 % is in the Nyquist mode, where a uniform grid puts all of it. On the same x
   domain, `CoadjointFourierBasis2D` throws `ArgumentError: CoadjointFourierBasis2D: x grid is
@@ -1677,7 +1677,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** 2026-12-09
 
-### K210 · `CoadjointSineBasis` accepts `Bool` values for `hbar` and for the domain endpoints.
+### K230 · `CoadjointSineBasis` accepts `Bool` values for `hbar` and for the domain endpoints.
 
 - **location:** `src/coadjoint/sine_basis.jl` `hbar_T = convert(T, hbar)`
 - **evidence:** the constructor refuses a `Bool` for `K` only. `CoadjointSineBasis((0.0, 1.0), 4;
@@ -1687,7 +1687,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-11; the decided edges of the part name `Bool` for `K` only
 
-### K211 · The phase-space readouts `d(x, v)`, `husimi_distribution` and `wigner_distribution` throw `MethodError` on a `CoadjointSineBasis` distribution.
+### K231 · The phase-space readouts `d(x, v)`, `husimi_distribution` and `wigner_distribution` throw `MethodError` on a `CoadjointSineBasis` distribution.
 
 - **location:** `src/coadjoint/readout.jl` `function husimi_distribution(`
 - **evidence:** on `CoadjointOrbitDistribution(CoadjointSineBasis((0.0, 1.0), 4; hbar = 0.1),
@@ -1699,7 +1699,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-11; the readouts are outside the part
 
-### K212 · The nonzero half of the sine-basis wall negative control evaluates a cosine closure of the test file, so no change to the package can make it fail.
+### K232 · The nonzero half of the sine-basis wall negative control evaluates a cosine closure of the test file, so no change to the package can make it fail.
 
 - **location:** `test/coadjoint/sine_basis.jl` `cosine_mode(x) = sqrt(T(2) / L) * cospi((x - a) / L)`
 - **evidence:** the testset "CoadjointSineBasis wall negative control" asserts
@@ -1710,7 +1710,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form that the part's decision on the wall density
   prescribes for its negative control
 
-### K213 · The drift of `UᴴU - I`, mass and purity under `coadjoint_step!` on the 1D Fourier and sine bases grows linearly in the step count, so a fixed bound on it holds only for a limited number of steps.
+### K233 · The drift of `UᴴU - I`, mass and purity under `coadjoint_step!` on the 1D Fourier and sine bases grows linearly in the step count, so a fixed bound on it holds only for a limited number of steps.
 
 - **location:** `src/coadjoint/integrator.jl` `Strang or Yoshida step on a 1D Fourier or sine basis`
 - **evidence:** on the rank-2 state of the testset "CoadjointSineBasis conservation and wall
@@ -1720,8 +1720,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `Float64` (`3.78e-12` after 2000 steps), and `1.3`, `1.0` and `1.0 eps(T)` per step after 200,
   2000 and 8000 steps on a `CoadjointFourierBasis` state of the same coefficients with `N = 8`
   (`1.81e-12` after 8000 steps). At the sine rate the `Float64` bound `1e-12` holds for about 500
-  steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the drift is `1.62e-5` with `K = 513` and `7.78e-6` with
-  `K = 64`. The test file asserts the bounds over 20 steps at `K ∈ {8, 64}`, and a bound of
+  steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the
+  drift is `1.62e-5` with `K = 513` and `7.78e-6` with `K = 64`. The test file asserts the bounds over 20 steps at `K ∈ {8, 64}`, and a bound of
   `32 n eps(T)` over `n = 200` steps at `K ∈ {8, 64, 513}`.
 - **kind:** found late
 - **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
