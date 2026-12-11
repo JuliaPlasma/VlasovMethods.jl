@@ -518,8 +518,24 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     of the system, applies the potential through the 1D FFT plans, so the workspace grows as
     ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of 600 operator
     products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve would succeed,
-    and the step then also throws `ErrorException` and rolls back (K212 of `KNOWN_ISSUES.md`).
+    and the step then also throws `ErrorException` and rolls back (K215 of `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
+  - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
+    condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
+    only while ``\tau_{\mathrm{sub}} (\lambda_m - \lambda_{\min}) \le \pi/2``, so a step is exact in
+    its kinetic phase when ``\Delta t \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2``, with
+    ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied modes, ``\lambda_{\min}`` the
+    smallest over all modes, ``w = 1`` for `order = 2`, ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70``
+    for `order = 4`, and ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` with
+    ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
+    ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
+    ``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
+    exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state
+    where both converge, the order-2 error of `diamagnetic = true` is about 1.5 times that of
+    `diamagnetic = false` on the Fourier basis and 2.3 times on the spline basis.
+  - A [`CoadjointMaxwellWorkspace`](@ref)`(st; implicit = false)` holds none of the buffers of
+    the implicit substep, among them the Arnoldi basis of its Krylov solve, and serves only
+    `diamagnetic = false`.
   - With `diamagnetic = false`, or with ``\omega_p = 0``, the plasma substep is the explicit
     split ``\Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2)``, and non-uniform modes
     keep a plasma-frequency step limit.

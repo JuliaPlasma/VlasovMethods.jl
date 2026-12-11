@@ -1686,12 +1686,60 @@ has left the file, or that lived only on a merged branch, stays taken.
   40)` throws `coadjoint_maxwell_step!: spline Picard iteration failed to converge in 40
   iterations` on the first step at `ωp·dt = 5.16` (`dt = 10 hx`), and leaves the state bit-exact
   unchanged (Julia 1.13.5). Order 2 converges at `ωp·dt = 3.09`, `4.12` and `5.16`, and order 4
-  at `3.09` and `4.12`; the Yoshida substeps of order 4 reach `ωp·τ_sub ≈ 8.8`.
+  at `3.09` and `4.12`; the Yoshida substeps of order 4 reach `ωp·τ_sub ≈ 8.8`. The limit also
+  depends on the plasma density: on the issue #196 fixture of `_k196_state` with `Λ` scaled by
+  `1e4`, `ωp·dt = 1.2`, `CoadjointSplineBasis` and order 4, the step throws `spline Picard
+  iteration failed to converge in 20 iterations` with the default `max_iterations = 20`, and
+  converges with `max_iterations = 30` in Float64; the Fourier basis converges with the default.
 - **kind:** defect (a limit of the Picard solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
   iteration throws `ErrorException` and rolls back
 
-### K212 · With restart `min(N, 64)`, the preconditioned GMRES of the implicit plasma substep can stall where a dense solve of its Cayley system succeeds.
+### K212 · With `diamagnetic = true` and `ωp ≠ 0`, the implicit plasma substep of `coadjoint_maxwell_step!` gives an occupied Fourier mode an O(1) phase error when its kinetic phase per substep exceeds `π/2`.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_cayley_argument(`
+- **evidence:** the Cayley argument of a kinetic phase `θ = τ_sub (λ_m - λ_min)` is `tan(θ/2)`
+  only for `|θ| ≤ π/2` and grows linearly beyond, so the substep reproduces the exact kinetic
+  phase only up to `π/2`; `diamagnetic = false` and the explicit split at `ωp = 0` stream exactly
+  in every mode. Within one Cayley transform no choice is both exact past a phase of `π` and free
+  of resonance bands. (i) The free-streaming case of test 7 of `test/coadjoint/maxwell_integrator.jl`
+  (`CoadjointFourierBasis((0, 4π), 32; hbar = 0.7)`, `q = -1.2`, `A1_bar = 0.3`, orbital
+  `0.8 cis(k1 x) + 0.6 cis(2 k1 x)` normalised, `CoadjointMaxwellSplitting(2)`, `τ = 3`) errs by
+  `0.157` against the exact phases with `Λ = [1e-300]` or `Λ = [1e-12]`, and by `4.6e-16` with
+  `Λ = [0]`, so the result jumps as `ωp → 0`. (ii) On `CoadjointFourierBasis((0, 4π), 32; hbar =
+  coadjoint_hbar(4π, 4, 4))` (largest `λ_m` 128), with three slices of 2, 3 and 4 orbitals that
+  start in single Fourier modes, `q = -1.3` and `ωp ≈ 0.35`, over `T = 1`, order 2 with
+  `diamagnetic = true` errs by `3.88`, `3.16`, `2.18`, `1.17`, `8.9e-3` and `2.3e-3` at 8, 16,
+  32, 64, 128 and 256 steps, and with `diamagnetic = false` by `5.8e-2`, `1.8e-2`, `1.9e-3`,
+  `4.5e-4`, `1.1e-4` and `2.8e-5` (Julia 1.13.5). The docstring of `CoadjointMaxwellSplitting`
+  and `docs/src/manual/lowrank.md` state the condition `Δt w (λ_max - λ_min) ≤ π/2`. Open
+  follow-up: a resonance-free hybrid of the exact and the Cayley phase.
+- **kind:** defect (an accuracy limit of the implicit substep)
+- **found:** 2026-12-11; a limit of the form decided for the part: the implicit substep is one
+  Cayley transform, and `diamagnetic = true` stays the default (user, 2026-12-11)
+
+### K213 · With `diamagnetic = true`, order 4 of `coadjoint_maxwell_step!` grows on the issue #196 fixture at `ωp·dt = 20`.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _coadjoint_maxwell_step_impl!(`
+- **evidence:** on the fixture of `_k196_state` in `test/coadjoint/maxwell_integrator.jl` (seed
+  `1e-10` in the orbital, Float64) with `max_iterations = 60`, the largest non-uniform content
+  over 500 steps at `ωp·dt = 20` is `0.53` on `CoadjointFourierBasis` and `1.24` on
+  `CoadjointSplineBasis` with order 4, and `8.1e-10` with order 2 on both bases (Julia 1.13.5).
+  The tests and the documentation claim boundedness up to `ωp·dt = 3.5`.
+- **kind:** found late
+- **found:** 2026-12-11
+
+### K214 · The Anderson acceleration of the implicit plasma substep is a local implementation, beside `GeometricSolvers.Anderson`.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_anderson_update!(`
+- **evidence:** `_maxwell_anderson_update!` is about 90 lines of Anderson mixing with modified
+  Gram–Schmidt on preallocated buffers. The package depends on GeometricSolvers, whose `Anderson`
+  serves the particle collision solvers. Whether `GeometricSolvers.Anderson` runs from a
+  preallocated cache with 0 B per warm step, as the step requires, is not measured.
+- **kind:** not verified
+- **found:** 2026-12-11
+
+### K215 · With restart `min(N, 64)`, the preconditioned GMRES of the implicit plasma substep can stall where a dense solve of its Cayley system succeeds.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_krylov_solve!(`
 - **evidence:** the implicit plasma substep of `diamagnetic = true` solves each column of its
