@@ -362,13 +362,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   `ProgressMeter`, `Random`, `SimpleSplines`, `Sobol`, `SpecialFunctions` and `StaticArrays`.
   `check_all_qualified_accesses_are_public(VlasovMethods)` names `Base.Callable`
   (`src/examples/bump.jl`), `SimpleSplines.ContractWorkspace` (`src/models/landau.jl`),
-  `HDF5.H5DataStore`, and `GeometricSolvers.init_gmres_workspace` and
+  `HDF5.H5DataStore`, `GeometricSolvers.init_gmres_workspace` and
   `GeometricSolvers.gmres_solve!` (`src/coadjoint/maxwell_integrator.jl`, GeometricSolvers
   0.1.4). The same file also relies on the internal `GeometricSolvers.GMRESWorkspace` and
-  `GeometricSolvers.GMRESInfo`, which it reads through the values of those two functions and does
-  not name. JuliaGNI/GeometricSolvers.jl#192 declares the four names public; a raise of
+  `GeometricSolvers.GMRESInfo`, which it reads through the values of those two functions and
+  does not name. JuliaGNI/GeometricSolvers.jl#192 declares the four names public; a raise of
   `[compat] GeometricSolvers` to its release removes them here.
-  `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
+  `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
+  `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
   the stale imports and the owners of the package, the implicit, stale, owner and public checks
   of `MultiModalAutoEncoderExt` and the implicit and stale checks of `VlasovMethodsMakieExt`, and
   leaves the implicit and public checks of the package
@@ -1760,9 +1761,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   with the state bit-exact unchanged: at step 14 of 15 on cubic splines with `N = 128` and on the
   Fourier basis with `N = 128`, in Float64 and Float32, and on cubic splines with `N = 256` at
   step 14 in Float64 and step 13 in Float32 (Julia 1.13.5). The largest solves before that step
-  take 152 to 163 Arnoldi products in Float64 and 65 to 118 in Float32, against at most 13 at `ωp·dt ≤ 3.5` on the state of
-  `scripts/maxwell_matrix_free_benchmark.jl`. The dense LU solve of commit `3d5c05f` completes the
-  15 steps. The open follow-ups are a stronger preconditioner and a dense fallback.
+  take 152 to 163 Arnoldi products in Float64 and 65 to 118 in Float32, against at most 13 at
+  `ωp·dt ≤ 3.5` on the state of `scripts/maxwell_matrix_free_benchmark.jl`. The dense LU solve
+  of commit `3d5c05f` completes the 15 steps. The open follow-ups are a stronger preconditioner and a dense fallback.
 - **kind:** defect (a limit of the Krylov solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out

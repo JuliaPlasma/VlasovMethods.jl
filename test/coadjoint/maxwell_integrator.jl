@@ -1834,9 +1834,9 @@ end
         @test imp.krylov_max_products == max(pA, pB)
         @test imp.krylov_max_relres == rA
 
-        # The floor rule applies only after a cycle whose estimate converged: a start whose
-        # true residual, about 1.5e-4, lies between the target and the floor still runs a
-        # cycle.
+        # The floor rule applies only after a GMRES call whose estimate converged: a start
+        # whose true residual, about 1.5e-4, lies between the target and the floor still runs
+        # a call.
         x2 = x .* (one(T) + T(1.5e-4))
         @test solve!(x2, imp, b, ia, st, data, loose) > 0
 
@@ -1847,7 +1847,7 @@ end
     end
 
     # The first Picard iterate starts from the solution of the kinetic part alone, which is
-    # exact for an exactly uniform Fourier state (V = V̄): no operator product.
+    # exact for an exactly uniform Fourier state (V = V̄): no Arnoldi product.
     st = _k196_state(T, false, :orbital; ε = zero(T))
     ws = CoadjointMaxwellWorkspace(st)
     U0 = copy(st.U)
@@ -1994,7 +1994,7 @@ end
 
 @testset "Krylov budget: throw and bit-exact rollback of all five fields, $T" for T in (
     Float64, Float32)
-    # A budget of one operator product per solve runs out on the first solve, after Φ_EM(τ/2)
+    # A budget of one Arnoldi product per solve runs out on the first solve, after Φ_EM(τ/2)
     # has changed A1_bar, E1_bar, A2 and E2.
     for spline in (false, true), ord in (2, 4)
 

@@ -506,9 +506,9 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
     the metric of the basis to rounding: the Krylov solve stops at the relative residual
     `4 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
-    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the kinetic Cayley
-    argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly beyond, which
-    keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and ``N = 16`` (the
+    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
+    kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
+    beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and ``N = 16`` (the
     fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2`` or in the
     orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on both
     bases and both orders: the non-uniform plasma response sets no stability step limit up to
@@ -518,8 +518,9 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     matrix-free: the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
     by the kinetic diagonal of the system, applies the potential through the 1D FFT plans, so the
     workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of
-    600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve would succeed,
-    and the step then also throws `ErrorException` and rolls back (K215 of `KNOWN_ISSUES.md`).
+    600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve
+    would succeed, and the step then also throws `ErrorException` and rolls back (K215 of
+    `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
     condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
