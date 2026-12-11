@@ -651,6 +651,20 @@ end
         @test d_bigL.U == U_before
     end
 
+    # The first half kick is skipped (uniform density, zero potential) and the second half
+    # kick overflows: the message names the Fourier kick, and d.U rolls back bit-exact.
+    bf = CoadjointFourierBasis((zero(T), one(T)), 8; hbar = T(1e-3))
+    v = Complex{T}[1 + im, 1 - im, -1 + im, 1 + im, -1 - im, 1 + im, 1 - im, 1 + im] ./ 4
+    d_second = CoadjointOrbitDistribution(bf, reshape(v, 8, 1), T[floatmax(T) / 16])
+    ws_second = CoadjointWorkspace(d_second)
+    U_second = copy(d_second.U)
+    @test all(iszero,
+        VlasovMethods._fourier_density_potential!(
+            ws_second.data, bf, copy(d_second.U), d_second.Λ))
+    @test_throws r"^coadjoint_step!: Fourier potential kick phase overflowed" coadjoint_step!(
+        d_second, CoadjointSplitting(2), ws_second, T(64))
+    @test d_second.U == U_second
+
     # Zero-weight state skips potential kick and hits Fourier kinetic phase overflow guard
     d_zeroL = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
     U_before_z = copy(d_zeroL.U)

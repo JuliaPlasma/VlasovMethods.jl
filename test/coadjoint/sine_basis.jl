@@ -388,6 +388,20 @@ end
         @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
             dk, CoadjointSplitting(2), floatmax(T) / 4)
         @test dk.U == Uk
+        # The second half kick of an order-2 step overflows after a finite first kick: the
+        # message names the sine kick, and d.U rolls back bit-exact.
+        b2 = CoadjointSineBasis((zero(T), one(T)), 4; hbar = T(1e-3))
+        U2 = zeros(Complex{T}, 4, 2)
+        U2[1, 1] = 1
+        U2[4, 2] = 1
+        d2 = CoadjointOrbitDistribution(b2, U2, fill(floatmax(T) / 1800, 2))
+        ws2 = CoadjointWorkspace(d2)
+        U20 = copy(d2.U)
+        _, ϕ0 = VlasovMethods._coadjoint_density_potential!(ws2.data, b2, copy(d2.U), d2.Λ)
+        @test all(isfinite, (T(0.5) * T(64)) .* ϕ0 ./ b2.hbar)
+        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
+            d2, CoadjointSplitting(2), ws2, T(64))
+        @test d2.U == U20
 
         # A workspace of another basis kind throws before any write.
         kind = r"^ArgumentError: coadjoint_step!: workspace basis kind"
