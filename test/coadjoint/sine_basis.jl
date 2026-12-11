@@ -266,6 +266,24 @@ end
         @test VlasovMethods._sine_density_at(d, (a + b) / 2) > 0
     end
 
+    # The drift of ‖UᴴU - I‖, mass and purity grows linearly in the step count, by up to about
+    # 8.5 eps(T) per step: over n = 200 steps each stays within 32 n eps(T).
+    nsteps = 200
+    for T in (Float32, Float64), order in (2, 4), K in (8, 64, 513)
+        d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+        ws = CoadjointWorkspace(d)
+        method = CoadjointSplitting(order)
+        inv0 = coadjoint_invariants(d)
+        for _ in 1:nsteps
+            coadjoint_step!(d, method, ws, T(0.05))
+        end
+        inv1 = coadjoint_invariants(d)
+        bound = 32 * nsteps * eps(T)
+        @test opnorm(d.U' * d.U - I) <= bound
+        @test abs(inv1.mass - inv0.mass) / inv0.mass <= bound
+        @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <= bound
+    end
+
     # Domains on which L * inv(L) != 1: the wall density stays exactly zero after two
     # Strang steps.
     for (T, b) in ((Float32, 0.21), (Float64, 0.09))

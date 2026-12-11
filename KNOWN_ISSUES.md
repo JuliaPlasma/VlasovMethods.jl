@@ -1426,12 +1426,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
 - **location:** `src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`
-- **evidence:** the Fourier potential kick (`src/coadjoint/integrator.jl`
-  `θ = -(τ_kick * ϕj) / hbar`) and the Fourier kinetic substep (`src/coadjoint/integrator.jl`
-  `θ = -(τ_sub * tm) / hbar`), and the sine potential kick and kinetic substep
-  (`src/coadjoint/sine_basis.jl` `θ = -(τ_kick * ϕj) / hbar` and
-  `θ = -(τ_sub * T_kin[m]) / hbar`) evaluate `τ * ϕ` and `τ * T_kin` before the division by
-  `hbar`,
+- **evidence:** the potential kick of the Fourier and the sine basis
+  (`src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`), the Fourier kinetic substep
+  (`src/coadjoint/integrator.jl` `θ = -(τ_sub * tm) / hbar`) and the sine kinetic substep
+  (`src/coadjoint/sine_basis.jl` `θ = -(τ_sub * T_kin[m]) / hbar`) evaluate `τ * ϕ` and
+  `τ * T_kin` before the division by `hbar`,
   the spline Picard floor (`src/coadjoint/integrator.jl`
   `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
   `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
@@ -1710,3 +1709,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-11; a limit of the form that the part's decision on the wall density
   prescribes for its negative control
+
+### K213 · The drift of `UᴴU - I`, mass and purity under `coadjoint_step!` on the 1D Fourier and sine bases grows linearly in the step count, so a fixed bound on it holds only for a limited number of steps.
+
+- **location:** `src/coadjoint/integrator.jl` `Strang or Yoshida step on a 1D Fourier or sine basis`
+- **evidence:** on the rank-2 state of the testset "CoadjointSineBasis conservation and wall
+  density" (`Λ = [0.6, 0.4]`, `hbar = 0.1`, steps of `0.05`, `CoadjointSplitting(4)`), the
+  largest of `opnorm(UᴴU - I)` and the relative mass and purity drifts is, per step, `8.4 eps(T)`
+  after 200 steps and `8.5 eps(T)` after 2000 steps on `CoadjointSineBasis` with `K = 8` in
+  `Float64` (`3.78e-12` after 2000 steps), and `1.3`, `1.0` and `1.0 eps(T)` per step after 200,
+  2000 and 8000 steps on a `CoadjointFourierBasis` state of the same coefficients with `N = 8`
+  (`1.81e-12` after 8000 steps). At the sine rate the `Float64` bound `1e-12` holds for about 500
+  steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the drift is `1.62e-5` with `K = 513` and `7.78e-6` with
+  `K = 64`. The test file asserts the bounds over 20 steps at `K ∈ {8, 64}`, and a bound of
+  `32 n eps(T)` over `n = 200` steps at `K ∈ {8, 64, 513}`.
+- **kind:** found late
+- **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
+  step count

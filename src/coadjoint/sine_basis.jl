@@ -188,30 +188,14 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
     return n, ϕ
 end
 
-function _sine_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
-        hbar::T, τ_kick::T) where {T}
-    K, r = size(U)
-    @inbounds for j in 1:K
-        ϕj = ϕ[j]
-        iszero(ϕj) && continue
-        θ = -(τ_kick * ϕj) / hbar
-        isfinite(θ) || _throw_phase_overflow("sine potential kick", T)
-        p = cis(θ)
-        for a in 1:r
-            U[j, a] *= p
-        end
-    end
-    return nothing
-end
-
-function _sine_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T) where {T}
     K, r = size(U)
     half_τ = T(0.5) * τ_sub
     hbar = basis.hbar
 
     _, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
-    _sine_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "sine potential kick")
 
     # Orthonormal DST-I, kinetic phase, inverse DST-I; both scalings 1 / √(2(K + 1)) are
     # applied together with the phase.
@@ -229,35 +213,8 @@ function _sine_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
     data.plan_dst_U * U
 
     _, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
-    _sine_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "sine potential kick")
     return nothing
-end
-
-function _coadjoint_step_impl!(
-        d::CoadjointOrbitDistribution{T, <:CoadjointSineBasis{T}},
-        method::CoadjointSplitting,
-        workspace::CoadjointWorkspace{T, <:CoadjointSineBasis{T}},
-        τ_T::T, ::T) where {T <: AbstractFloat}
-    U = d.U
-    Λ = d.Λ
-    basis = d.basis
-    data = workspace.data
-    # Save pre-step orbitals once so any substep failure (Strang or Yoshida) rolls back cleanly.
-    copyto!(data.U_backup, U)
-    try
-        if method.order == 2
-            _sine_strang_substep!(U, Λ, basis, data, τ_T)
-        else
-            w1, w0 = _yoshida_weights(T)
-            _sine_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _sine_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _sine_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        end
-    catch
-        copyto!(U, data.U_backup)
-        rethrow()
-    end
-    return d
 end
 
 function coadjoint_invariants(
