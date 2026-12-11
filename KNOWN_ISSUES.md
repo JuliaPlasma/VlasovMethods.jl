@@ -1673,9 +1673,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K210 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
 
-- **location:** `src/coadjoint/collisions.jl:293`
-- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`collisions.jl:293` checks it) and the
-  mass `sum(d.Λ)` (`:269`, used in the rescaling at `:317`) in plain `T` arithmetic. On overflow
+- **location:** `src/coadjoint/collisions.jl` `all(isfinite, R) ||`
+- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`src/coadjoint/collisions.jl`
+  `all(isfinite, R) ||` checks it) and the mass `sum(d.Λ)` (`mass0 += Λ[a]`, used in the
+  rescaling `scale = mass0 / kept`) in plain `T` arithmetic. On overflow
   it throws `ErrorException` and leaves `d` unchanged. On `CoadjointFourierBasis((0.0, 2π), 16;
   hbar = 0.2)`, four weights `floatmax(T) / 2` on the orbital `e_1` throw `the mixed density
   matrix overflowed`, and with `rmax = 4` the two weights `floatmax(T)` of an orthonormal pair

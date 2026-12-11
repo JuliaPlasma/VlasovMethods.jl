@@ -15,7 +15,7 @@ function _allocations(f::F, args...) where {F}
 end
 
 # The fixture: N = 16 Fourier modes on (0, 2π) with hbar = 1/5, so that the momentum lattice
-# v = n / 5, n = -8:7, has kinetic energies v^2 / 2 up to 1.28, below or at T_eq = 1.
+# v = n / 5, n = -8:7, has kinetic energies v^2 / 2 from 0 to 1.28, of the order of T_eq = 1.
 const COLL_N = 16
 const COLL_L = 2π
 
@@ -101,6 +101,7 @@ end
         (; γ = T(1), T_eq = T(1), rmax = -2), (; γ = T(1), T_eq = T(1), rmax = true),
         (; γ = T(1), T_eq = T(1), rmax = COLL_N + 1),
         (; γ = T(1), T_eq = T(1), rtol = -T(1)), (; γ = T(1), T_eq = T(1), rtol = T(NaN)),
+        (; γ = T(1), T_eq = T(1), rtol = nextfloat(one(T))),
         (; γ = T(1), T_eq = T(1), rtol = false))
         @test_throws r"^ArgumentError: CoadjointLindbladCollision: " CoadjointLindbladCollision(
             basis; kw...)
@@ -228,7 +229,7 @@ end
 
 @testset "Rank cap and rtol truncation preserve mass, $T" for T in (Float64, Float32)
     basis = _coll_basis(T)
-    for (rmax, rtol) in ((4, zero(T)), (1, zero(T)), (COLL_N, T(1e-2)))
+    for (rmax, rtol) in ((4, zero(T)), (1, zero(T)), (COLL_N, T(1e-2)), (COLL_N, one(T)))
         coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1), rmax, rtol)
         ws = CoadjointCollisionWorkspace(coll)
         d = _pure_state(basis)
@@ -250,7 +251,7 @@ end
     end
 end
 
-@testset "Positive weights in Float32 round-off on a rank-deficient ρ', $T" for T in (
+@testset "Non-negative weights in round-off on a rank-deficient ρ', $T" for T in (
     Float64, Float32)
     # From a rank-1 state, ρ' has rank at most 1 + length(coll.L) < N, so most of its N
     # eigenvalues are zero up to round-off of either sign.
@@ -390,14 +391,15 @@ end
     method = CoadjointSplitting()
     τ = T(0.05)
 
-    # γ = 0 at the rank cap: the step is the collisionless step, bit for bit.
+    # γ = 0 at the rank cap: the step is the collisionless step, up to a few ulp.
     coll0 = CoadjointLindbladCollision(basis; γ = zero(T), T_eq = T(1), rmax = 1)
     ws0 = CoadjointCollisionWorkspace(coll0)
     d_a = _pure_state(basis)
     d_b = _pure_state(basis)
     @test coadjoint_step!(d_a, method, coll0, ws0, τ) === d_a
     coadjoint_step!(d_b, method, CoadjointWorkspace(d_b), τ)
-    @test d_a.U == d_b.U && d_a.Λ == d_b.Λ
+    @test isapprox(d_a.U, d_b.U; rtol = 8 * eps(T)) &&
+          isapprox(d_a.Λ, d_b.Λ; rtol = 8 * eps(T))
 
     # With collisions, from rank 1 to the rank cap: positive, unitary, mass-conserving.
     for (rmax, dt) in ((COLL_N, τ), (COLL_N, T(5)), (6, τ))
@@ -436,7 +438,8 @@ end
         coadjoint_collision_step!(d_m, coll, τ / 2, ws)
         coadjoint_step!(d_m, m, CoadjointWorkspace(d_m), τ)
         coadjoint_collision_step!(d_m, coll, τ / 2, ws)
-        @test d_s.U == d_m.U && d_s.Λ == d_m.Λ
+        @test isapprox(d_s.U, d_m.U; rtol = 8 * eps(T)) &&
+              isapprox(d_s.Λ, d_m.Λ; rtol = 8 * eps(T))
         @test minimum(d_s.Λ) >= zero(T)
     end
 

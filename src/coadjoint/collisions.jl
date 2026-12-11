@@ -53,10 +53,14 @@ Fields:
     the orbitals, without the rate `γ`;
   - `γ::T`, `T_eq::T`: collision rate and equilibrium temperature;
   - `rmax::Int`: rank cap of the state after a collision step;
-  - `rtol::T`: relative weight below which a collision step sets an orbital weight to zero.
+  - `rtol::T`: relative weight below which a collision step sets an orbital weight to zero;
+  - `F::Matrix{Complex{T}}`: the unitary DFT matrix, `F * u == fft(u) / √N`;
+  - `g::Vector{T}`: the diagonal of ``F \sum_m L_m^\dagger L_m F^\dagger`` in the momentum
+    representation.
 
 Throws an `ArgumentError` for a `Bool` or non-finite `γ`, `T_eq` or `rtol`, for `γ < 0`,
-`T_eq ≤ 0` or `rtol < 0`, and for a `Bool` `rmax` or one outside `1:length(basis)`.
+`T_eq ≤ 0` or an `rtol` outside `[0, 1]`, and for a `Bool` `rmax` or one outside
+`1:length(basis)`.
 """
 struct CoadjointLindbladCollision{T <: AbstractFloat}
     basis::CoadjointFourierBasis{T}
@@ -79,8 +83,8 @@ struct CoadjointLindbladCollision{T <: AbstractFloat}
         T_eq_T > zero(T) || throw(ArgumentError(
             "CoadjointLindbladCollision: T_eq must be > 0, got $T_eq"))
         rtol_T = _collision_real(rtol, T, "rtol")
-        rtol_T >= zero(T) || throw(ArgumentError(
-            "CoadjointLindbladCollision: rtol must be ≥ 0, got $rtol"))
+        zero(T) <= rtol_T <= one(T) || throw(ArgumentError(
+            "CoadjointLindbladCollision: rtol must lie in [0, 1], got $rtol"))
         rmax isa Bool && throw(ArgumentError(
             "CoadjointLindbladCollision: rmax must be an integer, not a Bool"))
         1 <= rmax <= N || throw(ArgumentError(
@@ -363,7 +367,8 @@ For `coll.γ == 0` or `dt == 0`, returns `d` unchanged, without writing to `d.U`
 Throws an `ArgumentError` for a `Bool`, non-finite or negative `dt`, for a `γ * dt` that
 overflows, for a basis of `coll` or `ws` that differs from `d.basis` in `N`, domain or `hbar`, for
 a workspace of another rank cap, and for non-finite entries of `d.U` or `d.Λ` or a negative
-`d.Λ`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
+`d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows or a `d.Λ` whose
+length is not the column count of `d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
 eigendecomposition overflows, it throws `ErrorException` and leaves `d` unchanged.
 """
 function coadjoint_collision_step!(
