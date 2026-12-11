@@ -82,8 +82,9 @@ in 3D3V) and `order = 4` (symmetric Yoshida triple-jump composition
 
 On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact.
 Its Picard iteration, and that of the 1D2V implicit plasma substep, use tolerance `tol` (default
-`nothing`, resolving to `64 * eps(T)` in `T = eltype(st)`) and budget `max_iterations`. Throws `ArgumentError` unless `order ∈ (2, 4)`,
-`tol === nothing` or finite non-`Bool` `tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
+`nothing`, resolving to `64 * eps(T)` in `T = eltype(st)`) and budget `max_iterations`. Throws
+`ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite non-`Bool` `tol ≥ 0`, and
+non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
 """
 struct CoadjointMaxwellSplitting{TT <: Union{Nothing, Real}}
     order::Int
@@ -1543,8 +1544,8 @@ backward in time.
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
 phase evaluation or field update overflows, or the Picard iteration of the spline Padé-[2/2]
 substep or of the implicit plasma substep fails to converge within `method.max_iterations`, rolls
-back all five mutable fields (`U`, `A1_bar`,
-`E1_bar`, `A2`, `E2`) to their exact pre-step values and throws `ErrorException`.
+back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
+and throws `ErrorException`.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or

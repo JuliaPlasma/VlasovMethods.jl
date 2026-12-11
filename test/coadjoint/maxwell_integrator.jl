@@ -937,7 +937,7 @@ end
     # which _k196_max_content stops a growing run, which the diamagnetic=false control reaches.
     # On the Fourier basis the Float32 state with the 1e-10 seed is exactly uniform, so Float32
     # also runs a seed of 1e-5, above the rounding of both seeded fields: its content stays at
-    # most 5e-3 over 500 steps on both bases, and the uniform-only rotation of the explicit split
+    # about 5e-3 over 500 steps on both bases, and the uniform-only rotation of the explicit split
     # grows it past 1 at ωp * dt = 1.2 and 3.5 on both bases and both orders.
     # The orthonormality and the purity drift accumulate about 2 eps(T) in each of up to 1500
     # substeps in Float32.
