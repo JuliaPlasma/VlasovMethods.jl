@@ -506,7 +506,8 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
 `Matrix{T}` of size `(Nx, Ny)`:
 
   - `n`: spatial density ``n(x_i, y_j) = (h_x h_y)^{-1} \sum_a \Lambda_a |U_{i,j,a}|^2``;
-  - `ϕ`: zero-mean 2D periodic Poisson potential solving ``-\Delta \phi = q(n - \bar{n})``;
+  - `ϕ`: zero-mean 2D periodic Poisson potential solving ``-\Delta \phi = q(n - \bar{n})`` on the
+    modes without a Nyquist index; a charge mode at a Nyquist index has no potential;
   - `Ex`, `Ey`: total electric field ``E = -\nabla \phi + E_\perp`` (using `basis.kx_d1`,
     `basis.ky_d1`);
   - `Bz`: scalar magnetic field ``B_z = \partial_x A_y - \partial_y A_x`` (using `basis.kx_d1`,
@@ -585,13 +586,16 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
   - exact additivity `energy == energy_kinetic_x + energy_kinetic_y + energy_E_long + energy_E_perp + energy_B`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
-  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q (n - n_bar)|`, Coulomb-gauge divergence
+  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is `n` without its
+    mean and its Nyquist modes, which `basis.G_hat` gives no potential, Coulomb-gauge divergence
     residuals `div_A_error`, `div_E_perp_error`, and orbital overlap residual
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
-`gauss_error` applies the same `k2` whose inverse gives `ϕ`, so it is round-off for every state
-and detects no Gauss-law violation (K200). It does not read `Ex_perp` and `Ey_perp`; their
-divergence is `div_E_perp_error`.
+`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
+applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
+for every state and detects no Gauss-law violation. It does not read `Ex_perp` and `Ey_perp`;
+their divergence is `div_E_perp_error`. A charge mode at a Nyquist index has no potential, no
+longitudinal field and no share of `energy_E_long`.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
 incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
@@ -611,19 +615,20 @@ function coadjoint_maxwell_invariants(
     invN = inv(T(Nx) * T(Ny))
 
     n, ϕ, ϕ_hat = _maxwell_2d_density_poisson(st)
+    n_hat = fft(Matrix{Complex{T}}(n))
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ϕ_hat[i, j] = basis.k2[i, j] * ϕ_hat[i, j]
+        G_ij = basis.G_hat[i, j]
+        ϕ_hat[i, j] = iszero(G_ij) ? zero(Complex{T}) :
+                      basis.k2[i, j] * ϕ_hat[i, j] - q * n_hat[i, j]
     end
     ifft!(ϕ_hat)
 
     mass = hxy * sum(n)
-    n_bar = (mass / basis.Lx) / basis.Ly
 
     gauss_error = zero(T)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        gauss_error = max(gauss_error, abs(real(ϕ_hat[i, j]) - q * (n[i, j] - n_bar)))
+    @inbounds for r in ϕ_hat
+        gauss_error = max(gauss_error, abs(real(r)))
     end
 
     # Exact Peierls gauge-covariant kinetic energies along x and y

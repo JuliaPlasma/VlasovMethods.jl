@@ -89,6 +89,10 @@ function _build_fourier_operators_3d(::Type{T}, ax::T, ay::T, az::T,
     k2 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
     G_hat = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
     k2_d1 = Array{T, 3}(undef, Nx_int, Ny_int, Nz_int)
+    # The Nyquist-zeroed first derivative drops the field component along a Nyquist axis but
+    # keeps the others, so the field of a Nyquist mode would carry only part of its potential
+    # energy. The Poisson solve therefore gives every mode with a Nyquist index no potential
+    nyq_x, nyq_y, nyq_z = Nx_int ÷ 2 + 1, Ny_int ÷ 2 + 1, Nz_int ÷ 2 + 1
     @inbounds for l in 1:Nz_int
         kzl = kz[l]
         kzl2 = kzl * kzl
@@ -103,7 +107,9 @@ function _build_fourier_operators_3d(::Type{T}, ax::T, ay::T, az::T,
                 kxi = kx[i]
                 k2_ijl = (kxi * kxi + kyj2) + kzl2
                 k2[i, j, l] = k2_ijl
-                G_hat[i, j, l] = (i == 1 && j == 1 && l == 1) ? zero(T) : inv(k2_ijl)
+                G_hat[i, j, l] = ((i == 1 && j == 1 && l == 1) ||
+                                  i == nyq_x || j == nyq_y || l == nyq_z) ? zero(T) :
+                                 inv(k2_ijl)
 
                 kxdi = kx_d1[i]
                 k2_d1[i, j, l] = (kxdi * kxdi + kydj2) + kzdl2
@@ -138,7 +144,9 @@ wavenumbers `kx_d1`, `ky_d1`, `kz_d1` (matching `kx`, `ky`, `kz` with the Nyquis
 `N ÷ 2 + 1` zeroed), velocity lattices `vx = hbar .* kx`, `vy = hbar .* ky`, `vz = hbar .* kz`,
 kinetic eigenvalues `Tx = vx.^2 / 2`, `Ty = vy.^2 / 2`, `Tz = vz.^2 / 2`, 3D Laplacian
 multipliers `k2[i, j, l] = kx[i]^2 + ky[j]^2 + kz[l]^2`, zero-mean 3D periodic Poisson Green
-multipliers `G_hat` (`0` at `(1, 1, 1)` and `inv(k2[i, j, l])` elsewhere), and first-derivative
+multipliers `G_hat` (`0` at `(1, 1, 1)` and at every mode with a Nyquist index `N ÷ 2 + 1` along
+any axis, and `inv(k2[i, j, l])` elsewhere: the Nyquist-zeroed first derivative would turn such
+a mode into a field with only part of its potential energy), and first-derivative
 squared wavenumbers `k2_d1[i, j, l] = kx_d1[i]^2 + ky_d1[j]^2 + kz_d1[l]^2`.
 
 When `T` is not given explicitly, it is promoted from the domain endpoints (or `Lx`, `Ly`, `Lz`),
@@ -340,12 +348,12 @@ orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass &
 purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type
 `T`:
 
-  - exact 3D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})``,
-    `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
+  - exact 3D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
+    Nyquist index, `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`;
-  - `gauss_error = max|-Δ ϕ - q (n - n_bar)|` and elementwise
+  - the structural Gauss residual `gauss_error`, which measures round-off only, and elementwise
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
@@ -562,10 +570,16 @@ fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `mo
 each of type `T`.
 
 Solves the zero-mean 3D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
-using `d.basis.G_hat`, with `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
-`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q (n - n_bar)|`,
+using `d.basis.G_hat` on the modes without a Nyquist index, with
+`energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
+`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is
+`n` without its mean and its Nyquist modes, which `G_hat` gives no potential,
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`.
+
+`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
+applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
+for every state and detects no Gauss-law violation.
 
 Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions, and
 `ArgumentError` if the rebound rank lies outside `1:length(d.basis)`. Every
@@ -597,24 +611,24 @@ function coadjoint_invariants(
 
     n_hat = fft!(n_c)
     ϕ_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    lap_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+    res_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ph = (q * basis.G_hat[i, j, l]) * n_hat[i, j, l]
+        G_ijl = basis.G_hat[i, j, l]
+        ph = (q * G_ijl) * n_hat[i, j, l]
         ϕ_hat[i, j, l] = ph
-        lap_hat[i, j, l] = basis.k2[i, j, l] * ph
+        res_hat[i, j, l] = iszero(G_ijl) ? zero(Complex{T}) :
+                           basis.k2[i, j, l] * ph - q * n_hat[i, j, l]
     end
     ϕ_c = ifft!(ϕ_hat)
-    neg_lap_ϕ_c = ifft!(lap_hat)
+    res_c = ifft!(res_hat)
 
     mass = basis.dV * sum(n)
     n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
     s_ep = zero(T)
     gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        dn = n[i, j, l] - n_bar
-        s_ep += dn * real(ϕ_c[i, j, l])
-        err_ijl = abs(real(neg_lap_ϕ_c[i, j, l]) - q * dn)
-        gauss_error = max(gauss_error, err_ijl)
+        s_ep += (n[i, j, l] - n_bar) * real(ϕ_c[i, j, l])
+        gauss_error = max(gauss_error, abs(real(res_c[i, j, l])))
     end
     energy_potential = (T(0.5) * q) * basis.dV * s_ep
 

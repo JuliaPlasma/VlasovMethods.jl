@@ -138,7 +138,8 @@ end
         k2d_ijl = b.kx_d1[i]^2 + b.ky_d1[j]^2 + b.kz_d1[l]^2
         @test isapprox(b.k2[i, j, l], k2_ijl; rtol = 8 * eps(T))
         @test isapprox(b.k2_d1[i, j, l], k2d_ijl; rtol = 8 * eps(T))
-        if i == 1 && j == 1 && l == 1
+        # The mean and every mode with a Nyquist index have no potential
+        if (i == 1 && j == 1 && l == 1) || i == nx_nyq || j == ny_nyq || l == nz_nyq
             @test b.G_hat[i, j, l] === zero(T)
         else
             @test isapprox(b.G_hat[i, j, l], inv(k2_ijl); rtol = 8 * eps(T))
@@ -961,7 +962,8 @@ end
         coadjoint_step!(d, method, ws, -dt)
         @test maximum(abs, d.U - d0.U) < tol_rev
 
-        # 8 forward steps: exact Casimirs, mass, orthonormality, Gauss's law
+        # 8 forward steps: exact Casimirs, mass, orthonormality, and a Gauss residual at
+        # round-off (it is round-off for every state, so it does not test the step)
         d_run = CoadjointOrbitDistribution3D(basis, d0.U, d0.Λ; q)
         for _ in 1:8
             coadjoint_step!(d_run, method, ws, dt)
