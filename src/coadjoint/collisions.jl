@@ -62,9 +62,8 @@ Fields:
     representation.
 
 Throws an `ArgumentError` for a `Bool` or non-finite `γ`, `T_eq` or `rtol`, for a nonzero one
-that converts to zero in `T`, for `γ < 0`,
-`T_eq ≤ 0` or an `rtol` outside `[0, 1]`, and for a `Bool` `rmax` or one outside
-`1:length(basis)`.
+that converts to zero in `T`, for `γ < 0`, `T_eq ≤ 0` or an `rtol` outside `[0, 1]`, and for a
+`Bool` `rmax` or one outside `1:length(basis)`.
 """
 struct CoadjointLindbladCollision{T <: AbstractFloat}
     basis::CoadjointFourierBasis{T}
@@ -140,10 +139,10 @@ end
 
 Preallocated workspace for [`coadjoint_collision_step!`](@ref) and for the collisional
 [`coadjoint_step!`](@ref) with `coll`: the Kraus factors ``K_0`` and
-``\sqrt{\gamma \Delta t}\, K_0``, the ``N \times N`` buffers of
-the mixed density matrix, the LAPACK `?heevr` work arrays of its partial eigendecomposition, a
-backup of the state at rank `coll.rmax`, and the [`CoadjointWorkspace`](@ref) of rank
-`coll.rmax` for the collisionless substep.
+``\sqrt{\gamma \Delta t}\, K_0``, the ``N \times N`` buffers of the mixed density matrix, the
+LAPACK `?heevr` work arrays of its partial eigendecomposition, a backup of the state at rank
+`coll.rmax`, and the [`CoadjointWorkspace`](@ref) of rank `coll.rmax` for the collisionless
+substep.
 """
 struct CoadjointCollisionWorkspace{T <: AbstractFloat, WT <: CoadjointWorkspace{T}}
     rmax::Int
@@ -351,9 +350,9 @@ The step re-diagonalises ``\rho'`` and keeps its `coll.rmax` leading eigenpairs,
 `d` has rank `coll.rmax`, orthonormal `d.U` and non-negative weights `d.Λ` in descending order;
 eigenvalues of ``\rho'`` below zero by round-off are set to zero. Weights below
 `coll.rtol * d.Λ[1]` are set to zero. Then `d.Λ` is rescaled so that `sum(d.Λ)` keeps its value
-before the step, against the truncation and the round-off of the step. A
-call that changes the rank of `d` replaces `d.U` and `d.Λ` by new arrays; a call at rank
-`coll.rmax` writes into them and does not allocate.
+before the step, against the truncation and the round-off of the step. A call that changes the
+rank of `d` replaces `d.U` and `d.Λ` by new arrays; a call at rank `coll.rmax` writes into them
+and does not allocate.
 
 For `coll.γ == 0` or `dt == 0`, returns `d` unchanged, without writing to `d.U` and `d.Λ`.
 
@@ -387,9 +386,9 @@ channel, which replaces `d.U` and `d.Λ` by new arrays, keeps ``\rho`` up to rou
 `sum(d.Λ)`. For `coll.γ == 0` the step is then the collisionless step. `τ == 0` returns `d`
 unchanged.
 
-Throws the `ArgumentError`s of [`coadjoint_collision_step!`](@ref) for `τ`, `coll`, `ws` and `d`
-before any write. Where a substep throws, puts the caller's arrays back into `d.U` and `d.Λ`,
-with their values before the call, and rethrows.
+Throws the `ArgumentError`s and the `DimensionMismatch` of [`coadjoint_collision_step!`](@ref)
+for `τ`, `coll`, `ws` and `d` before any write. Where a substep throws, puts the caller's arrays
+back into `d.U` and `d.Λ`, with their values before the call, and rethrows.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
         method::CoadjointSplitting, coll::CoadjointLindbladCollision{T},
