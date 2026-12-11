@@ -881,10 +881,11 @@ end
 
 # Issue #196 fixture: L = 4π, N = 16, Λ = [L], q = -2 (ωp = 2), A2 = 0.05, E2 = 0.03,
 # A1_bar = 0.05, E1_bar = 0.03, hbar = coadjoint_hbar(L, 0.8, 4), degree-3 splines, and a seed
-# ε cos(2πx/L) in A2 (`seed = :A2`) or in the orbital (`seed = :orbital`).
-function _k196_state(::Type{T}, spline::Bool, seed::Symbol; ε::T = T(1e-10)) where {T}
+# ε cos(2πx/L) in A2 (`seed = :A2`) or in the orbital (`seed = :orbital`). `N` sets the number of
+# grid nodes or spline elements.
+function _k196_state(::Type{T}, spline::Bool, seed::Symbol; ε::T = T(1e-10),
+        N::Int = 16) where {T}
     L = T(4π)
-    N = 16
     hbar = coadjoint_hbar(L, T(0.8), 4)
     basis = spline ? CoadjointSplineBasis((zero(T), L), N, 3; hbar) :
             CoadjointFourierBasis((zero(T), L), N; hbar)
@@ -1494,5 +1495,293 @@ end
                 @test read(h5, "E2")[:, 2] == snap_f2_1.E2
             end
         end
+    end
+end
+
+# Dense reference of the implicit Cayley system of one p2 slice, assembled from its inputs and not
+# from the package's operator: S = Diagonal(eph) + i a Diagonal(cfac) F G F⁻¹, and the matrix
+# B = Diagonal(conj(eph)) - i a Diagonal(cfac) F G F⁻¹ of its right-hand side b = B û. G is V - V̄,
+# diagonal on the Fourier grid and the Galerkin matrix of `V_nz` on the sparsity of M on the
+# spline basis; F is the DFT matrix.
+function _krylov_dense_reference(st::CoadjointMaxwellState{T}, data, a::T) where {T}
+    imp = data.imp
+    N = length(st.basis)
+    G = zeros(Complex{T}, N, N)
+    if st.basis isa CoadjointFourierBasis
+        for j in 1:N
+            G[j, j] = imp.Vd[j]
+        end
+    else
+        M = st.basis.M
+        rv = rowvals(M)
+        for j in 1:N, k in nzrange(M, j)
+
+            G[rv[k], j] = data.V_nz[k]
+        end
+    end
+    Id = Matrix{Complex{T}}(I, N, N)
+    F = VlasovMethods.FFTW.fft(Id, 1)
+    Finv = VlasovMethods.FFTW.ifft(Id, 1)
+    K = Diagonal(imp.cfac) * (F * G * Finv)
+    return Diagonal(imp.eph) + (im * a) * K, Diagonal(conj.(imp.eph)) - (im * a) * K, F
+end
+
+@testset "Krylov solve of the implicit plasma substep equals the dense solve, $T" for T in (
+    Float64, Float32)
+    # Each column of the first Picard iterate (ϕ̄ = ϕ(Uⁿ)) at the substeps of order 2 (τ) and
+    # order 4 (w1 τ, w0 τ), at ωp τ = 1.2 and 3.5, on Fourier N = 16, spline N = 12, and the
+    # smallest bases, Fourier N = 4 and spline N = 4 (degree 3), with rank 1. The bound is
+    # 128 eps(T) relative to the dense solution; the largest error measured is 4.8 eps(T) in
+    # Float64 and 12.6 eps(T) in Float32.
+    L = T(4π)
+    hbar = coadjoint_hbar(L, T(4.0), 4)
+    states = (
+        _make_perturbed_state(CoadjointFourierBasis((zero(T), L), 16; hbar)),
+        _make_perturbed_state(CoadjointSplineBasis((zero(T), L), 12, 3; hbar)),
+        _k196_state(T, false, :orbital; ε = T(1e-3), N = 4),
+        _k196_state(T, true, :orbital; ε = T(1e-3), N = 4))
+    w1, w0 = VlasovMethods._yoshida_weights(T)
+    tol_T = T(64) * eps(T)
+    rtol = VlasovMethods._maxwell_krylov_rtol(tol_T)
+    frtol = VlasovMethods._maxwell_krylov_floor_rtol(tol_T)
+    for st in states, ωpτ in (1.2, 3.5), w in (one(T), w1, w0)
+        ws = CoadjointMaxwellWorkspace(st)
+        data = ws.data
+        imp = data.imp
+        ωp2, ωp = VlasovMethods._maxwell_plasma_freq(st)
+        τ = w * (T(ωpτ) / ωp)
+        a, _ = VlasovMethods._maxwell_implicit_coefficients!(st, data, τ, ωp2)
+        @test a isa T
+        VlasovMethods._maxwell_implicit_potential!(imp.ϕ0, st, data, st.U)
+        n_solves = 0
+        for (l, rng) in enumerate(st.slice_ranges)
+            VlasovMethods._maxwell_implicit_fill_potential!(
+                st, data, imp.ϕ0, st.p2_nodes[l])
+            S, B, F = _krylov_dense_reference(st, data, a)
+            for c in rng
+                u0 = F * st.U[:, c]
+                x_ref = S \ (B * u0)
+                x = zeros(Complex{T}, length(u0))
+                k = VlasovMethods._maxwell_krylov_column!(
+                    x, imp, u0, Complex{T}(zero(T), a), st, data, true, rtol, frtol, "test")
+                @test k > 0
+                @test eltype(x) === Complex{T}
+                @test norm(x - x_ref) <= 128 * eps(T) * norm(x_ref)
+                n_solves += 1
+            end
+        end
+        @test n_solves == size(st.U, 2)
+    end
+end
+
+@testset "Krylov tolerances, zero right-hand side and non-finite iterate, $T" for T in (
+    Float64, Float32)
+    rt = VlasovMethods._maxwell_krylov_rtol
+    ft = VlasovMethods._maxwell_krylov_floor_rtol
+    @test rt(floatmin(T)) === 4 * eps(T)
+    @test rt(64 * eps(T)) === 4 * eps(T)
+    @test rt(floatmax(T)) === floatmax(T) / 16
+    @test ft(floatmin(T)) === 16 * eps(T)
+    @test ft(64 * eps(T)) === 16 * eps(T)
+    @test ft(floatmax(T)) === floatmax(T) / 4
+
+    for spline in (false, true)
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+        ws = CoadjointMaxwellWorkspace(st)
+        data = ws.data
+        imp = data.imp
+        ωp2, ωp = VlasovMethods._maxwell_plasma_freq(st)
+        a, _ = VlasovMethods._maxwell_implicit_coefficients!(st, data, T(1.2) / ωp, ωp2)
+        ia = Complex{T}(zero(T), a)
+        VlasovMethods._maxwell_implicit_potential!(imp.ϕ0, st, data, st.U)
+        VlasovMethods._maxwell_implicit_fill_potential!(st, data, imp.ϕ0, st.p2_nodes[1])
+        N = size(st.U, 1)
+        label = spline ? "spline" : "Fourier"
+
+        # b = 0 gives x = 0 with no operator product, and leaves the counters alone.
+        x = ones(Complex{T}, N)
+        @test VlasovMethods._maxwell_krylov_solve!(
+            x, imp, zeros(Complex{T}, N), ia, st, data, rt(64 * eps(T)), ft(64 * eps(T)),
+            label) == 0
+        @test iszero(x)
+        @test imp.krylov_max_products == 0 && imp.krylov_floor_solves == 0
+        @test iszero(imp.krylov_max_relres)
+
+        # A non-finite operator coefficient makes the iterate non-finite: the solve throws
+        # and names the basis.
+        imp.cfac[2] = T(NaN)
+        b = ones(Complex{T}, N)
+        @test_throws Regex("^coadjoint_maxwell_step!: $label Krylov solve produced a non-finite iterate") VlasovMethods._maxwell_krylov_solve!(
+            fill(zero(Complex{T}), N), imp, b, ia, st, data, rt(64 * eps(T)),
+            ft(64 * eps(T)), label)
+    end
+end
+
+@testset "Krylov solve: budget, floor rule, starts and counters, $T" for T in (
+    Float64, Float32)
+    rt = VlasovMethods._maxwell_krylov_rtol
+    ft = VlasovMethods._maxwell_krylov_floor_rtol
+    tight = (rt(64 * eps(T)), ft(64 * eps(T)))
+    loose = (rt(T(1e-3)), ft(T(1e-3)))
+    for spline in (false, true)
+        label = spline ? "spline" : "Fourier"
+        # The first Picard iterate of one column of the issue #196 fixture at ωp τ = 3.5.
+        setup() = begin
+            st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+            ws = CoadjointMaxwellWorkspace(st)
+            data = ws.data
+            imp = data.imp
+            ωp2, ωp = VlasovMethods._maxwell_plasma_freq(st)
+            a, _ = VlasovMethods._maxwell_implicit_coefficients!(st, data, T(3.5) / ωp, ωp2)
+            VlasovMethods._maxwell_implicit_potential!(imp.ϕ0, st, data, st.U)
+            VlasovMethods._maxwell_implicit_fill_potential!(
+                st, data, imp.ϕ0, st.p2_nodes[1])
+            u0 = VlasovMethods.FFTW.fft(st.U[:, 1])
+            (st, data, imp, Complex{T}(zero(T), a), u0)
+        end
+        column!(x, imp, u0, ia, st, data, tols) = VlasovMethods._maxwell_krylov_column!(
+            x, imp, u0, ia, st, data, true, tols..., label)
+        solve!(x, imp, b, ia, st, data, tols) = VlasovMethods._maxwell_krylov_solve!(
+            x, imp, b, ia, st, data, tols..., label)
+
+        # The budget is exact: a solve that needs k products completes with a budget of k and
+        # throws with a budget of k - 1.
+        st, data, imp, ia, u0 = setup()
+        N = length(u0)
+        k = column!(zeros(Complex{T}, N), imp, u0, ia, st, data, tight)
+        @test k >= 2
+        imp.krylov_budget = k
+        @test column!(zeros(Complex{T}, N), imp, u0, ia, st, data, tight) == k
+        imp.krylov_budget = k - 1
+        @test_throws Regex("^coadjoint_maxwell_step!: $label Krylov solve failed to converge in $(k - 1) operator products") column!(
+            zeros(Complex{T}, N), imp, u0, ia, st, data, tight)
+
+        # Counters: a loose solve (2 products, residual near 1.5e-5, not by the floor rule),
+        # then a tight solve from its result, then a loose solve from the converged x, which
+        # needs no product. The counters keep the largest product count and the largest
+        # accepted residual, and count no floor-rule solve for a residual below the target.
+        st, data, imp, ia, u0 = setup()
+        x = zeros(Complex{T}, N)
+        pA = column!(x, imp, u0, ia, st, data, loose)
+        rA = imp.krylov_max_relres
+        @test pA > 0 && imp.krylov_max_products == pA
+        @test imp.krylov_floor_solves == 0
+        @test tight[2] < rA <= loose[1]
+        b = copy(imp.kb)
+        pB = solve!(x, imp, b, ia, st, data, tight)
+        @test pB > 0
+        @test solve!(x, imp, b, ia, st, data, loose) == 0
+        @test imp.krylov_max_products == max(pA, pB)
+        @test imp.krylov_max_relres == rA
+
+        # The floor rule applies only after a cycle whose estimate converged: a start whose
+        # true residual, about 1.5e-4, lies between the target and the floor still runs a
+        # cycle.
+        x2 = x .* (one(T) + T(1.5e-4))
+        @test solve!(x2, imp, b, ia, st, data, loose) > 0
+
+        # A right-hand side whose norm overflows throws before any product.
+        @test_throws Regex("^coadjoint_maxwell_step!: $label implicit Cayley right-hand side overflowed") solve!(
+            zeros(Complex{T}, N), imp, fill(Complex{T}(floatmax(T) / 2), N), ia, st, data,
+            tight)
+    end
+
+    # The first Picard iterate starts from the solution of the kinetic part alone, which is
+    # exact for an exactly uniform Fourier state (V = V̄): no operator product.
+    st = _k196_state(T, false, :orbital; ε = zero(T))
+    ws = CoadjointMaxwellWorkspace(st)
+    U0 = copy(st.U)
+    ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
+    coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, T(1.2) / ωp)
+    @test ws.data.imp.krylov_max_products == 0
+    @test st.U != U0
+end
+
+@testset "Implicit workspace memory grows as O(N R), $T" for T in (Float64, Float32)
+    # Rank 1, one slice: a workspace with an N × N matrix grows about 4 times from N = 256 to
+    # N = 512, one with O(N R) buffers about 2 times.
+    for spline in (false, true)
+        bytes = map((256, 512)) do N
+            st = _k196_state(T, spline, :orbital; ε = T(1e-3), N)
+            Base.summarysize(CoadjointMaxwellWorkspace(st))
+        end
+        @test bytes[1] < bytes[2] < 2.5 * bytes[1]
+    end
+    # The Arnoldi basis holds m + 1 columns for the restart m = min(N, 64).
+    for N in (16, 128)
+        imp = CoadjointMaxwellWorkspace(_k196_state(T, false, :orbital; N)).data.imp
+        @test size(imp.kQ) == (N, min(N, 64) + 1)
+    end
+end
+
+@testset "Krylov iterations per solve on the issue #196 fixture at N = 128, $T" for T in (
+    Float64, Float32)
+    # With the diag(eph) preconditioner the iterations per solve stay at most 40; without it
+    # they reach 73 to 727 in Float64 and 22 to 220 in Float32.
+    for spline in (false, true), seed in (:A2, :orbital), ord in (2, 4), ωpτ in (1.2, 3.5)
+        st = _k196_state(T, spline, seed; ε = T(1e-3), N = 128)
+        U0 = copy(st.U)
+        ws = CoadjointMaxwellWorkspace(st)
+        ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
+        method = CoadjointMaxwellSplitting(ord)
+        for _ in 1:10
+            coadjoint_maxwell_step!(st, method, ws, T(ωpτ) / ωp)
+        end
+        imp = ws.data.imp
+        @test 0 < imp.krylov_max_products <= 40
+        @test imp.krylov_max_relres isa T
+        @test eltype(st.U) === Complex{T}
+        @test st.U != U0
+    end
+
+    # 0 B warm step at N = 128, through a function barrier; skipped where a run forces
+    # --check-bounds=yes.
+    if Base.JLOptions().check_bounds != 1
+        for spline in (false, true), ord in (2, 4)
+
+            st = _k196_state(T, spline, :orbital; ε = T(1e-3), N = 128)
+            ws = CoadjointMaxwellWorkspace(st)
+            ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
+            @test _allocations(coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
+                ws, T(1.2) / ωp) == 0
+        end
+    end
+end
+
+@testset "Krylov floor rule on the CFL-free spline fixture, $T" for T in (Float64, Float32)
+    # The fixture of the CFL-free testset (c dt / hx = 10, order 2, 15 steps): the true residual
+    # stalls at the round-off floor in many solves (1818 in Float64, 964 in Float32), which the
+    # floor rule accepts; every accepted residual stays within the floor tolerance
+    # max(tol/4, 16 eps(T)), and the largest is about 15.8 eps(T).
+    L = T(4π)
+    hbar = coadjoint_hbar(L, T(4.0), 4)
+    basis = CoadjointSplineBasis((zero(T), L), 32, 3; hbar)
+    st = _make_perturbed_state(basis; rmax = 4, Np2 = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+    method = CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)
+    for _ in 1:15
+        coadjoint_maxwell_step!(st, method, ws, T(10) * basis.hx)
+    end
+    imp = ws.data.imp
+    @test imp.krylov_floor_solves > 1
+    @test imp.krylov_max_relres isa T
+    @test 0 < imp.krylov_max_relres <= VlasovMethods._maxwell_krylov_floor_rtol(64 * eps(T))
+end
+
+@testset "Krylov budget: throw and bit-exact rollback of all five fields, $T" for T in (
+    Float64, Float32)
+    # A budget of one operator product per solve runs out on the first solve, after Φ_EM(τ/2)
+    # has changed A1_bar, E1_bar, A2 and E2.
+    for spline in (false, true), ord in (2, 4)
+
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3), N = 128)
+        ws = CoadjointMaxwellWorkspace(st)
+        ws.data.imp.krylov_budget = 1
+        snap = _snapshot(st)
+        ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
+        label = spline ? "spline" : "Fourier"
+        @test_throws Regex("^coadjoint_maxwell_step!: $label Krylov solve failed to converge in 1 operator products") coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(ord), ws, T(3.5) / ωp)
+        @test _matches_snapshot(st, snap)
     end
 end
