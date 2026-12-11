@@ -234,9 +234,8 @@ function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
     ev = eigen(Hermitian(H))
     E_vals = Vector{T}(ev.values)
     V = Matrix{Complex{T}}(ev.vectors)
-    planck2 = ((T(2) * T(π)) * hbar)^2
     N_tot = length(E_vals)
-    w = Vector{T}(undef, N_tot)
+    f = Vector{T}(undef, N_tot)
     for α in 1:N_tot
         e_raw = E_vals[α]
         f_raw = F_perp(e_raw)
@@ -245,7 +244,21 @@ function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
         fv = convert(T, f_raw)
         isfinite(fv) || throw(ArgumentError(
             "$caller: F_perp returned non-finite value $f_raw at E = $e_raw"))
-        w[α] = fv > zero(T) ? planck2 * fv : zero(T)
+        f[α] = fv > zero(T) ? fv : zero(T)
     end
-    return V, w
+    return V, f
+end
+
+# Product of positive finite factors with one final rounding to the range of T: the significands
+# are multiplied in [2^-n, 1) and the exponents added, so no partial product under- or overflows.
+# A Landau weight (2π ħ)^k F is representable where its factor (2π ħ)^k alone underflows.
+@inline function _scaled_prod(xs::Vararg{T, N}) where {T <: Union{Float32, Float64}, N}
+    m = one(T)
+    e = 0
+    for x in xs
+        s, k = frexp(x)
+        m *= s
+        e += k
+    end
+    return ldexp(m, e)
 end

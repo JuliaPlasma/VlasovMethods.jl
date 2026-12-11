@@ -623,10 +623,12 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         end
     end
 
-    V, w = _build_landau_modes_2d(
+    V, f_perp = _build_landau_modes_2d(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
         basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
         F_perp, "coadjoint_landau_distribution")
+    planck = (T(2) * T(π)) * basis.hbar
+    w = map(fα -> _scaled_prod(planck, fα, planck), f_perp)
 
     w_sum = sum(w)
     if iszero(w_sum) || all(iszero, g_vals)

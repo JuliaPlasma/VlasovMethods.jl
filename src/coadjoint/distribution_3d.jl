@@ -561,12 +561,13 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         end
     end
 
-    V_xy, w_xy = _build_landau_modes_2d(
+    V_xy, f_xy = _build_landau_modes_2d(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
         basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
         F_perp, "coadjoint_landau_distribution")
 
-    w_z = Vector{T}(undef, Nz)
+    f_z = Vector{T}(undef, Nz)
+    planck = (T(2) * T(π)) * basis.hbar
     z_fac = basis.Lz * basis.hvz
     for m in 1:Nz
         vz_m = basis.vz[m]
@@ -576,21 +577,23 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         fv = convert(T, f_raw)
         isfinite(fv) || throw(ArgumentError(
             "coadjoint_landau_distribution: F_vz returned non-finite value $f_raw at vz = $vz_m"))
-        w_z[m] = fv > zero(T) ? z_fac * fv : zero(T)
+        f_z[m] = fv > zero(T) ? fv : zero(T)
     end
 
-    if iszero(sum(w_xy)) || iszero(sum(w_z)) || all(iszero, g_vals)
+    if all(iszero, f_xy) || all(iszero, f_z) || all(iszero, g_vals)
         return CoadjointOrbitDistribution3D(
             basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
     end
 
     pairs = Vector{Tuple{T, Int, Int}}()
     sizehint!(pairs, N_xy * Nz)
+    # Product weight (2π ħ)² F_perp(E_α) Lz hvz F_vz(vz_m), with one rounding at the end
     @inbounds for m in 1:Nz
-        zm = w_z[m]
-        iszero(zm) && continue
+        fz = f_z[m]
+        iszero(fz) && continue
         for α in 1:N_xy
-            w_prod = w_xy[α] * zm
+            iszero(f_xy[α]) && continue
+            w_prod = _scaled_prod(planck, f_xy[α], planck, z_fac, fz)
             iszero(w_prod) && continue
             push!(pairs, (w_prod, α, m))
         end

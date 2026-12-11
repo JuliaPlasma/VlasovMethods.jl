@@ -1726,3 +1726,21 @@ has left the file, or that lived only on a merged branch, stays taken.
   50 lines; its effect on the zero-allocation warm steps is not measured.
 - **kind:** defect
 - **found:** PR #211
+
+### K215 · The compensated Landau gauge phase loses accuracy where the rounding error of a `Float64` product is subnormal, as for lengths near `1e-152` and `hbar` near `floatmin(Float64)`.
+
+- **location:** `src/coadjoint/magnetic.jl` `function _build_landau_gauge_xy(`
+- **evidence:** `_two_prod` returns the error of a product as `fma(a, b, -p)`, which is exact only
+  while that error is a normal number. In `_build_landau_gauge_xy`
+  (`src/coadjoint/magnetic.jl` `p, p_lo = _two_prod(dx, dy)`), the product of two coordinate
+  differences near `1e-153` has its error below `floatmin(Float64)`, so the error term loses bits,
+  and the division by an `hbar` near `floatmin` amplifies the loss. On
+  `CoadjointFourierBasis2D((0.0, 1.1 * 2.0^-506), (0.0, 1.2 * 2.0^-506), 4, 4; hbar = 2.0^-1022)`
+  with `q = 1` and `B0 = 0x1.30a3a85a80321p+37` (flux `3.5e13`, which the flux check accepts), the
+  gauge factor differs from a 256-bit evaluation of `exp(-i q B0 x y / ħ)` from the same stored
+  inputs by `1.02e-5` at node `(4, 4)` and by at most `1.74e-5`. With the lengths scaled by
+  `2^500` and `hbar` by `2^1000`, which leaves every phase unchanged, the error is at most
+  `5.2e-17`. A power-of-two scaling of the operands before the products removes the loss; no
+  physical setup of the solvers has lengths and `hbar` this small, so the code is not changed.
+- **kind:** defect
+- **found:** PR #211

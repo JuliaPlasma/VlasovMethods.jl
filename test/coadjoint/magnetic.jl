@@ -540,4 +540,26 @@ end
             end
         end
     end
+
+    @testset "Landau weights where (2π ħ)^k underflows but the weight does not" begin
+        # Uniform F_perp and F_vz make every weight the closed form (2π ħ)² F_perp in 2D and
+        # (2π ħ)³ F_perp F_vz in 3D (Lz hvz = 2π ħ), evaluated here in 256-bit arithmetic from
+        # the stored ħ. (2π ħ)² underflows to zero in T, and in 3D so does (2π ħ)² F_perp.
+        for (T, ħ, Fp2, Fp3, Fz) in ((Float32, 1.0f-25, 1.0f20, 1.0f3, 3.0f38),
+            (Float64, 1.0e-170, 1.0e40, 1.0e3, 1.0e300))
+            @test iszero(((T(2) * T(π)) * ħ)^2)
+            ref(k, F...) = setprecision(BigFloat, 256) do
+                T((2 * big(π) * big(ħ))^k * prod(big, F))
+            end
+            b2 = CoadjointFourierBasis2D(one(T), one(T), 2, 2; hbar = ħ)
+            d2 = coadjoint_landau_distribution(b2, (x, y) -> one(T), E -> Fp2)
+            @test length(d2.Λ) == 4
+            @test isapprox(d2.Λ, fill(ref(2, Fp2), 4); rtol = 8 * eps(T))
+            b3 = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, 2; hbar = ħ)
+            @test iszero(((T(2) * T(π)) * ħ * Fp3) * ((T(2) * T(π)) * ħ))
+            d3 = coadjoint_landau_distribution(b3, (x, y, z) -> one(T), E -> Fp3, vz -> Fz)
+            @test length(d3.Λ) == 8
+            @test isapprox(d3.Λ, fill(ref(3, Fp3, Fz), 8); rtol = 8 * eps(T))
+        end
+    end
 end
