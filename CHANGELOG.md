@@ -19,6 +19,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`wigner_distribution` and `husimi_distribution` read out a `CoadjointMaxwellState`** in the
+  mechanical velocity `v1 = p1 - q * A1_bar`, gauge invariantly: the Wigner correlation carries
+  the straight-line Wilson-line (Peierls) phase `exp(-(iq/ħ) ∫ A₁)` over `[x - s/2, x + s/2]`,
+  and the Husimi Gabor wavepackets are dressed by `exp((iq/ħ) ∫_x^y A₁)` along the unwrapped
+  shortest periodic displacement. `A₁` is the uniform `state.A1_bar`; on a
+  `CoadjointFourierBasis` a large gauge transform `A1_bar ↦ A1_bar + 2πħn/(qL)`,
+  `ψ ↦ e^{2πinx/L} ψ` of band-limited orbitals leaves both readouts unchanged, and at
+  `A1_bar = 0` they reproduce the electrostatic readouts of the same orbitals. Both methods
+  accept `x` and `v1` as vectors of reals (no `Bool`, no empty vector), return a `Matrix{T}` in
+  the state precision, and take a slice index `l` to return the contribution of one `p2` slice,
+  so the slices sum to the full readout. The Husimi `sigma` keeps the package window
+  `exp(-d²/(2σ²))`, whose kinetic energy exceeds that of the state by `ħ²/(4σ²) · M`.
+  Internal Fourier-basis kernels take nodal values of a non-uniform `A₁` and integrate its
+  trigonometric interpolant exactly, with the Nyquist mode split.
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)
