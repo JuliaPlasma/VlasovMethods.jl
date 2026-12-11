@@ -91,13 +91,8 @@ function _upsample_fourier_2N!(psi_out::Matrix{Complex{T}}, c2_buf::Vector{Compl
     return psi_out
 end
 
-# Uniform longitudinal vector potential A₁ ≡ A.
-struct _UniformPeierlsField{T <: AbstractFloat}
-    A::T
-end
-
-# ∫_{x0}^{x0+d} A₁(ξ) dξ of a uniform field.
-_peierls_integral(f::_UniformPeierlsField, x0, d) = f.A * d
+# ∫_{x0}^{x0+d} A₁(ξ) dξ of a uniform longitudinal vector potential A₁ ≡ A.
+_peierls_integral(A::AbstractFloat, x0, d) = A * d
 
 # Trigonometric interpolant of nodal values of A₁ on a CoadjointFourierBasis, stored as its mean
 # and the periodic antiderivative of its other modes: the coefficients Â_m / (i k_m) of the modes
@@ -120,6 +115,8 @@ function _FourierPeierlsField(
         "_FourierPeierlsField: A1 has length $(length(A1)), expected $N"))
     half_N = N ÷ 2
     Â = fft(Complex{T}.(A1)) ./ T(N)
+    all(isfinite, Â) || throw(ArgumentError(
+        "_FourierPeierlsField: the Fourier coefficients of A1 are not finite in $T"))
     k = basis.k[2:half_N]
     c = Â[2:half_N] ./ (im .* k)
     k_nyq = abs(basis.k[half_N + 1])
@@ -537,7 +534,10 @@ function _maxwell_readout_inputs(state::CoadjointMaxwellState{T}, x::AbstractVec
     phase = state.q * state.A1_bar * basis.L / basis.hbar
     isfinite(phase) || throw(ArgumentError(
         "$caller: q * A1_bar * L / hbar is not finite in $T for A1_bar = $(state.A1_bar)"))
-    return x_e, v_e, _UniformPeierlsField(state.A1_bar)
+    # The kernels form A1_bar * d, |d| ≤ L, before they multiply by q.
+    isfinite(state.A1_bar * basis.L) || throw(ArgumentError(
+        "$caller: A1_bar * L is not finite in $T for A1_bar = $(state.A1_bar)"))
+    return x_e, v_e, state.A1_bar
 end
 
 function _maxwell_slice_columns(state::CoadjointMaxwellState, l::Integer,
@@ -581,9 +581,9 @@ the full readout. It is ``w_l f(x, v_1, p_{2,l})``, with ``p_2`` the canonical m
 
 Converts `x` and `v1` to `T` and does not mutate `state`. Throws an `ArgumentError` if `x` or `v1`
 is empty, holds a `Bool` or a non-real entry, or holds an entry that is not finite or overflows in
-`T`; if ``q \bar{A}_1 L / \hbar`` is not finite in `T`; or if `l` is a `Bool` or lies outside
-`1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.U`, `state.Λ`, `state.A2` or
-`state.E2` no longer has the shape of the state.
+`T`; if ``q \bar{A}_1 L / \hbar`` or ``\bar{A}_1 L`` is not finite in `T`; or if `l` is a `Bool`
+or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.U`, `state.Λ`,
+`state.A2` or `state.E2` no longer has the shape of the state.
 """
 function wigner_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector,
         v1::AbstractVector) where {T}

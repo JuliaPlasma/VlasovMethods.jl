@@ -121,6 +121,10 @@ _relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
 
     @test_throws r"^DimensionMismatch: _FourierPeierlsField: A1 has length 18, expected 16" VM._FourierPeierlsField(
         b, zeros(T, N + 2))
+    for A1 in ((floatmax(T) / 2) .* cos.(b.x), fill(T(NaN), N))
+        @test_throws r"^ArgumentError: _FourierPeierlsField: the Fourier coefficients of A1 are not finite" VM._FourierPeierlsField(
+            b, A1)
+    end
 
     P_mix = VM._FourierPeierlsField(b, T(1.7) .+ cos.(b.x) .+
                                        T[c * (-1)^(j - 1) for j in 1:N])
@@ -130,11 +134,17 @@ _relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
     end
 end
 
-@testset "Gauge invariance of the internal Peierls kernels, $T" for T in (Float64, Float32)
+# Charges of magnitude other than 1, on domains of length 2π and 3 with two values of ħ.
+function _readout_gauge_cases(::Type{T}) where {T}
+    ((T(-2), T(2π), T(0.25)), (T(0.5), T(3), T(0.1)))
+end
+
+@testset "Gauge invariance of the internal Peierls kernels, $T, q = $q, L = $L" for T in (
+        Float64, Float32),
+    (q, L, hbar) in _readout_gauge_cases(T)
+
     N = 128
-    hbar = T(0.25)
-    q = -one(T)
-    b = CoadjointFourierBasis((T(-0.5), T(-0.5) + T(2π)), N; hbar)
+    b = CoadjointFourierBasis((T(-0.5), T(-0.5) + L), N; hbar)
     κ = 2π / Float64(b.L)
     ξ = _readout_offsets(b)
     χ(x) = 0.7 * sin(κ * x) + 0.25 * cos(2κ * x)
@@ -151,13 +161,13 @@ end
     for x in (_readout_x_on(b), _readout_x_off(b))
         W = VM._peierls_wigner(b, U, Λ, q, A, x, v)
         W′ = VM._peierls_wigner(b, U′, Λ, q, A′, x, v)
-        @test W isa Matrix{T}
+        @test W isa Matrix{T} && W′ isa Matrix{T}
         @test size(W) == (length(x), length(v))
         @test maximum(abs, W′ .- W) < tol
 
         H = VM._peierls_husimi(b, U, Λ, q, A, x, v, sqrt(hbar))
         H′ = VM._peierls_husimi(b, U′, Λ, q, A′, x, v, sqrt(hbar))
-        @test H isa Matrix{T}
+        @test H isa Matrix{T} && H′ isa Matrix{T}
         @test maximum(abs, H′ .- H) < tol
 
         # Negative control: without the Peierls phase the readouts are not gauge invariant.
@@ -170,9 +180,11 @@ end
     end
 end
 
-@testset "Large gauge transform of a CoadjointMaxwellState, $T" for T in (Float64, Float32)
-    b = CoadjointFourierBasis((T(-0.5), T(-0.5) + T(2π)), 64; hbar = T(0.25))
-    q = -one(T)
+@testset "Large gauge transform of a CoadjointMaxwellState, $T, q = $q, L = $L" for T in (
+        Float64, Float32),
+    (q, L, hbar) in _readout_gauge_cases(T)
+
+    b = CoadjointFourierBasis((T(-0.5), T(-0.5) + L), 64; hbar)
     A1 = T(0.3)
     n = 12
     U64 = _readout_fourier_orbitals(b)
@@ -185,11 +197,11 @@ end
     for x in (_readout_x_on(b), _readout_x_off(b))
         W = wigner_distribution(st, x, v)
         W′ = wigner_distribution(st′, x, v)
-        @test W isa Matrix{T}
+        @test W isa Matrix{T} && W′ isa Matrix{T}
         @test maximum(abs, W′ .- W) < tol
         H = husimi_distribution(st, x, v)
         H′ = husimi_distribution(st′, x, v)
-        @test H isa Matrix{T}
+        @test H isa Matrix{T} && H′ isa Matrix{T}
         @test maximum(abs, H′ .- H) < tol
 
         # The shift 2πħn/L in v1 exceeds the width of the state: the canonical readouts differ.
@@ -249,7 +261,7 @@ end
                 @test H isa Matrix{T}
                 @test minimum(H) >= 0
                 m0, m1, m2 = _readout_moments(H, L / nx, v)
-                @test m0 isa T
+                @test m0 isa T && m1 isa T && m2 isa T
                 @test abs(m0 - inv.mass) < 1e-3
                 @test abs(m1 - (inv.momentum - q * A1 * inv.mass)) < 1e-3
                 ke = inv.energy_kinetic - q * A1 * inv.momentum + (q * A1)^2 * inv.mass / 2
@@ -264,8 +276,9 @@ end
     end
 end
 
-@testset "Mechanical velocity v1 = p1 - q A1_bar, $T" for T in (Float64, Float32)
-    q = -one(T)
+@testset "Mechanical velocity v1 = p1 - q A1_bar, $T, q = $q" for T in (Float64, Float32),
+    q in (T(-2), T(0.5))
+
     for b in _readout_bases(T)
         U = _readout_orbitals(b)
         x = _readout_x_off(b)
@@ -277,6 +290,7 @@ end
             H = husimi_distribution(st, x, v)
             W_sh = wigner_distribution(st0, x, v .+ q * A1)
             H_sh = husimi_distribution(st0, x, v .+ q * A1)
+            @test all(F -> F isa Matrix{T}, (W, H, W_sh, H_sh))
             @test maximum(abs, W .- W_sh) < 100 * eps(T) * maximum(abs, W_sh)
             @test maximum(abs, H .- H_sh) < 100 * eps(T) * maximum(abs, H_sh)
             @test _relerr(wigner_distribution(st0, x, v), W_sh) > 0.1
@@ -294,6 +308,7 @@ end
         H_right = husimi_distribution(st, T[a + T(ε)], v)
         @test maximum(abs, H_left .- H_right) < 1e-2 * maximum(H_right)
         H_far = husimi_distribution(st, T[a - T(ε) + b.L], v)
+        @test all(F -> F isa Matrix{T}, (H_left, H_right, H_far))
         @test maximum(abs, H_far .- H_left) < 1e-2 * maximum(H_right)
     end
 
@@ -310,9 +325,12 @@ end
         x = collect(T, range(-0.4, 0.4; length = 9))
         v = _readout_v(T)
         H1 = husimi_distribution(st1, x, v)
-        @test maximum(abs, H1 .- husimi_distribution(st2, x, v)) <= tol * maximum(H1)
+        H2 = husimi_distribution(st2, x, v)
         W1 = wigner_distribution(st1, x, v)
-        @test maximum(abs, W1 .- wigner_distribution(st2, x, v)) <= tol * maximum(abs, W1)
+        W2 = wigner_distribution(st2, x, v)
+        @test all(F -> F isa Matrix{T}, (H1, H2, W1, W2))
+        @test maximum(abs, H1 .- H2) <= tol * maximum(H1)
+        @test maximum(abs, W1 .- W2) <= tol * maximum(abs, W1)
     end
 end
 
@@ -328,6 +346,8 @@ end
             H = husimi_distribution(st, x, v; sigma = T(0.4))
             W_l = [wigner_distribution(st, l, x, v) for l in 1:Np2]
             H_l = [husimi_distribution(st, l, x, v; sigma = T(0.4)) for l in 1:Np2]
+            @test W isa Matrix{T}
+            @test H isa Matrix{T}
             @test all(w -> w isa Matrix{T}, W_l)
             @test all(h -> h isa Matrix{T}, H_l)
             @test _relerr(W_l[1], W_l[2]) > 0.1
@@ -407,6 +427,15 @@ _edge(f, phrase) = Regex("^ArgumentError: $f: " * phrase)
             args in ((st_big,), (st_big, 1))
 
             @test_throws _edge(f, "q \\* A1_bar \\* L / hbar is not finite") f(args..., x, v)
+        end
+
+        # At q = -0.1, q * A1_bar * L / hbar is finite, but A1_bar * L overflows.
+        st_wide = _readout_state(b, U; A1_bar = floatmax(T) / 4, q = -T(0.1))
+        @test isfinite(st_wide.q * st_wide.A1_bar * b.L / b.hbar)
+        for f in (wigner_distribution, husimi_distribution),
+            args in ((st_wide,), (st_wide, 1))
+
+            @test_throws _edge(f, "A1_bar \\* L is not finite") f(args..., x, v)
         end
     end
 end
