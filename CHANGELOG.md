@@ -912,6 +912,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The 3D3V Vlasov–Maxwell operators share one kernel for x, y and z (K206).** The three kinetic
+  substeps, the three Peierls decompositions, the per-axis Weyl currents, longitudinal fields and
+  kinetic energies, and the Leray projection of the axis current were copies that differed in the
+  axis. Each is now one function that takes the axis as `Val(1)`, `Val(2)` or `Val(3)`, modelled
+  on the 2D2V kernel; `src/coadjoint/maxwell_3d.jl` shrinks from 1941 to 1549 lines. The results
+  are unchanged: on a 32³ grid with 4 orbitals, `coadjoint_maxwell_step!` with
+  `CoadjointMaxwellSplitting(2)` takes 13.1 ms before and 13.4 ms after in `Float64` and 9.2 ms
+  before and 9.4 ms after in `Float32`, allocates 0 bytes in both, and gives the same energy to
+  every printed digit. Measured on `origin/main` (`431d4f9`) against this change, one cold
+  process each, minimum of 7 steps, Julia 1.13.5. The internal helpers `_maxwell_3d_step_x!`,
+  `_maxwell_3d_step_y!` and `_maxwell_3d_step_z!` are replaced by `_maxwell_3d_step_axis!`.
 - **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker
   products.** `dual_parity_modes` returned `kron(Ψ⁻, Φ) / B` with `B = -K_v ⊗ D_x`, a dense LU
   of size `(mv mx)²`; it now returns `kron(-(Ψ⁻ / K_v), Φ / D_x)`, by

@@ -261,19 +261,16 @@ end
         q = -one(T), project_coulomb = false)
     ws_lext = CoadjointMaxwellWorkspace(st_lext)
     ws_lext.data.buf1 .= Complex{T}.(Ax_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(
-        st_lext, ws_lext.data, 1, "extreme Leray axis 1")
+    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(1))
     @test all(isfinite, st_lext.Ex_perp) && all(isfinite, st_lext.Ey_perp) &&
           all(isfinite, st_lext.Ez_perp)
     @test maximum(abs, st_lext.Ex_perp) / amp_ext < tol_div
     ws_lext.data.buf1 .= Complex{T}.(Ay_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(
-        st_lext, ws_lext.data, 2, "extreme Leray axis 2")
+    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(2))
     @test all(isfinite, st_lext.Ey_perp) &&
           maximum(abs, st_lext.Ey_perp) / amp_ext < tol_div
     ws_lext.data.buf1 .= Complex{T}.(Az_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(
-        st_lext, ws_lext.data, 3, "extreme Leray axis 3")
+    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(3))
     @test all(isfinite, st_lext.Ez_perp)
     @test maximum(abs, st_lext.Ez_perp .+ Az_ext) / amp_ext < tol_div
 
@@ -356,7 +353,7 @@ end
     for (axis, cur, nyq, fld) in ((1, Ax_n, nyq_x, :Ex_perp), (2, Ay_n, nyq_y, :Ey_perp),
         (3, Az_n, nyq_z, :Ez_perp))
         ws_cur.data.buf1 .= Complex{T}.(cur)
-        VlasovMethods._maxwell_3d_apply_leray_axis!(st_cur, ws_cur.data, axis, "Nyquist current")
+        VlasovMethods._maxwell_3d_apply_leray_axis!(st_cur, ws_cur.data, Val(axis))
         @test getfield(st_cur, fld) isa Array{T, 3}
         @test nyq(getfield(st_cur, fld)) < tol_nyq
         # The other modes of the current pass
@@ -1668,10 +1665,8 @@ function _continuity_residual_3d(st::CoadjointMaxwellState3D{T}, axis::Int, τ::
     basis = st.basis
     N = (basis.Nx, basis.Ny, basis.Nz)
     ws = CoadjointMaxwellWorkspace(st)
-    substep = (VlasovMethods._maxwell_3d_step_x!, VlasovMethods._maxwell_3d_step_y!,
-        VlasovMethods._maxwell_3d_step_z!)[axis]
     n0 = coadjoint_maxwell_fields(st).n
-    substep(st, ws.data, τ, zero(T), false)
+    VlasovMethods._maxwell_3d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
     n1 = coadjoint_maxwell_fields(st).n
     # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
     ΔQ = current_factor .* real.(ws.data.buf1)
