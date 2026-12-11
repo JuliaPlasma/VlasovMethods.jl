@@ -712,7 +712,7 @@ end
 
 # With B0 ≠ 0, adds the kinetic current of orbital `a` along x (`Val(1)`) or y (`Val(2)`),
 # `fac` Re(conj(Ũ) v Ũ), to `J`: Ũ = conj(G) U, times the Landau-x gauge factor `G_xy` along x,
-# and v the kinetic velocity of the magnetic substeps, v - q A_bar plus the Landau shift, wrapped
+# and v the kinetic velocity of the magnetic substeps, v - (q A_bar + the Landau shift), wrapped
 # into the Brillouin zone. `G` and `A_bar` are the Peierls decomposition of A along the axis.
 function _landau_current_axis_3d!(J::Array{T, 3}, u_buf::Array{Complex{T}, 3},
         U::Array{Complex{T}, 4}, a::Int, fac::T, G::Array{Complex{T}, 3}, A_bar::Matrix{T},
@@ -1627,6 +1627,8 @@ end
 
 # Symmetric 5-piece Peierls–Coulomb Strang substep:
 # Φ_EM(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_x(τ/2) ∘ Φ_y(τ/2) ∘ Φ_z(τ) ∘ Φ_y(τ/2) ∘ Φ_x(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_EM(τ/2).
+# With B0 ≠ 0, the x-y pair on each side of Φ_z(τ) runs as n = max(1, ⌈|q B0| τ⌉) cyclotron
+# subcycles Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / (2n).
 function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}

@@ -1265,6 +1265,8 @@ end
 
 # Symmetric 4-piece Peierls–Coulomb Strang substep:
 # Φ_EM(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_EM(τ/2).
+# With B0 ≠ 0, Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) runs as n = max(1, ⌈2 |q B0| τ⌉) cyclotron subcycles
+# Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / n.
 function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
