@@ -1679,7 +1679,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   16 with `60` and at step 36 with `200` (Float64, Julia 1.13.5). With the seed `1e-10` or `1e-5`
   on the spline basis, and with each of the three seeds on `CoadjointFourierBasis`, 500 steps
   converge with the default.
-- **kind:** defect (a limit of the Picard solve)
+- **kind:** defect
 - **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
   iteration throws `ErrorException` and rolls back
 
@@ -1702,7 +1702,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `4.5e-4`, `1.1e-4` and `2.8e-5` (Julia 1.13.5). The docstring of `CoadjointMaxwellSplitting`
   and `docs/src/manual/lowrank.md` state the condition `Δt w (λ_max - λ_min) ≤ π/2`. Open
   follow-up: a resonance-free hybrid of the exact and the Cayley phase.
-- **kind:** defect (an accuracy limit of the implicit substep)
+- **kind:** defect
 - **found:** 2026-12-11; a limit of the form decided for the part: the implicit substep is one
   Cayley transform, and `diamagnetic = true` stays the default (user, 2026-12-11)
 
@@ -1736,9 +1736,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   spline elements, `Λ = [L]` and `q = -2`, with a reused `CoadjointMaxwellWorkspace`, a warm
   `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` allocates
   227392 B at `τ = 0.6` in Float32 and Float64, and with order 4 682176 B in Float32 and
-  1250656 B in Float64; the figure grows with the number of Picard iterations. `origin/main` at
-  `431d4f9` allocates 227392 B (order 2) and 682176 B (order 4) at `τ = 0.15` in both element
-  types, for either `diamagnetic` value. With `diamagnetic = true` the step takes the
-  implicit plasma substep, which calls no `lu!`, and allocates 0 B.
+  1250656 B in Float64; the figure grows with the number of Picard iterations. With
+  `diamagnetic = true` the step takes the implicit plasma substep, which calls no `lu!`, and
+  allocates 0 B.
 - **kind:** defect
-- **found:** 2026-12-11
+- **found:** 2026-12-11; present at `431d4f9`, where a warm step allocates 227392 B (order 2) and
+  682176 B (order 4) at `τ = 0.15` in both element types, for either `diamagnetic` value
