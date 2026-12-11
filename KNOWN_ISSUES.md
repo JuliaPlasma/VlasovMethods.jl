@@ -1767,7 +1767,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   step 14 in Float64 and step 13 in Float32 (Julia 1.13.5). The largest solves before that step
   take 152 to 163 Arnoldi products in Float64 and 65 to 118 in Float32, against at most 13 at
   `ωp·dt ≤ 3.5` on the state of `scripts/maxwell_matrix_free_benchmark.jl`. The dense LU solve
-  of commit `3d5c05f` completes the 15 steps. The open follow-ups are a stronger preconditioner and a dense fallback.
+  of commit `3d5c05f` completes the 15 steps. The open follow-ups are a stronger preconditioner
+  and a dense fallback.
 - **kind:** defect (a limit of the Krylov solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out

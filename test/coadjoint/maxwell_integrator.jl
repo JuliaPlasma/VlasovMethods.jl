@@ -1961,6 +1961,31 @@ end
     end
 end
 
+@testset "Krylov cold start on a reused workspace, $T" for T in (Float64, Float32)
+    # The first Picard iterate of a step starts each column from the solution of the kinetic
+    # part alone, also on a workspace whose Krylov buffers hold the solutions of earlier steps.
+    # So a step on a reused workspace equals the same step on a fresh one, bit-exact. Without
+    # the cold start the first iterate starts from the last step's solution, and U differs by
+    # about half an eps(T).
+    L = T(4π)
+    hbar = coadjoint_hbar(L, T(4), 4)
+    m = CoadjointMaxwellSplitting(2; diamagnetic = true)
+    τ = T(1.2)
+    for basis in (CoadjointFourierBasis((zero(T), L), 16; hbar),
+        CoadjointSplineBasis((zero(T), L), 16, 3; hbar))
+        stA = _make_perturbed_state(basis)
+        coadjoint_maxwell_step!(stA, m, CoadjointMaxwellWorkspace(stA), τ)
+        stB = _make_perturbed_state(basis)
+        wC = CoadjointMaxwellWorkspace(stB)
+        coadjoint_maxwell_step!(stB, m, wC, τ)
+        coadjoint_maxwell_step!(stB, m, wC, τ)
+        stC = _make_perturbed_state(basis)
+        coadjoint_maxwell_step!(stC, m, wC, τ)
+        @test _matches_snapshot(stC, _snapshot(stA))
+        @test eltype(stC.U) === Complex{T}
+    end
+end
+
 @testset "Krylov solve keeps unitarity at a loose Picard tolerance, $T" for T in (
     Float64, Float32)
     # tol = 1e-2 sets only the Picard iteration: the Krylov solve still stops at 4 eps(T), so
