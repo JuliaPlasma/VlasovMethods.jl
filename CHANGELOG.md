@@ -27,8 +27,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   without it. The validators refuse a nonzero `B0` that rounds to zero in `T`, a half-integer flux
   at large flux counts (the tolerance is capped at a quarter flux quantum, K213), and a flux too
   large to verify in `T` (`16 eps(T) |flux| ≥ 1/4`, that is above `2^17` in `Float32` and `2^46`
-  in `Float64`). Exports `coadjoint_magnetic_hbar`, which refuses a result below `floatmin(T)`, the
-  smallest `hbar` the Fourier bases accept, `coadjoint_landau_distribution`, and
+  in `Float64`). Exports `coadjoint_magnetic_hbar`, which refuses a flux count too large to verify
+  in `T` and a result below `floatmin(T)`, the smallest `hbar` the Fourier bases accept,
+  `coadjoint_landau_distribution`, and
   `coadjoint_landau_maxwell_state` for magnetic-periodic Landau–Fourier initial states (the 3D3V
   `coadjoint_landau_distribution` with a nonuniform `g_xyz` applies `rtol` to the spectrum after
   the spatial modulation). The 2D2V/3D3V Vlasov–Poisson solvers use the symmetric `mp(2)` 3-shear

@@ -15,8 +15,10 @@ whenever `B0 ≠ 0`. When `B0 == 0`, returns the unquantised target value
 Evaluates in `T = float(promote_type(typeof(Lx), typeof(Ly), typeof(B0), typeof(V_eff),
 typeof(q)))`. Throws `ArgumentError` on `Bool` inputs,
 non-finite or non-positive `Lx`, `Ly`, or `V_eff`, `rank < 1`, non-finite `B0`, zero or
-non-finite `q`, or a resulting `hbar` that overflows or falls below `floatmin(T)`, the smallest
-`hbar` that [`CoadjointFourierBasis2D`](@ref) and [`CoadjointFourierBasis3D`](@ref) accept.
+non-finite `q`, a flux quantum number ``N_\Phi`` with ``16 \, \mathrm{eps}(T) \, N_\Phi \ge 1/4``,
+which the constructors cannot verify in `T`, or a resulting `hbar` that overflows or falls below
+`floatmin(T)`, the smallest `hbar` that [`CoadjointFourierBasis2D`](@ref) and
+[`CoadjointFourierBasis3D`](@ref) accept.
 """
 function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
         rank::Integer; q::Real = -1)
@@ -54,6 +56,9 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
     isfinite(flux_raw) && flux_raw < T(typemax(Int)) || throw(ArgumentError(
         "coadjoint_magnetic_hbar: flux quantum number $flux_raw overflows Int in $T"))
     n_phi = max(1, round(Int, flux_raw))
+    T(16) * eps(T) * T(n_phi) < T(0.25) || throw(ArgumentError(
+        "coadjoint_magnetic_hbar: flux quantum number $n_phi is too large to verify periodic " *
+        "Dirac flux quantisation in $T"))
     hbar = flux_num / ((T(2) * T(π)) * T(n_phi))
     isfinite(hbar) && hbar >= floatmin(T) || throw(ArgumentError(
         "coadjoint_magnetic_hbar: resulting hbar = $hbar is not finite and ≥ floatmin($T)"))

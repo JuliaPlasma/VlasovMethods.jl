@@ -108,7 +108,7 @@ Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
 `Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, or a `B0` that is `Bool`,
-non-finite, nonzero but zero in `T`, or not flux-quantised. It does not check or
+non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in `T`. It does not check or
 enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) or
 Coulomb-gauge solenoidality (``\nabla \cdot A = \nabla \cdot E_\perp = 0``): supply orthonormal
 columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields without an

@@ -254,7 +254,8 @@ Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
 `Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
-`B0` that is `Bool`, non-finite, nonzero but zero in `T`, or not flux-quantised. When
+`B0` that is `Bool`, non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in
+`T`. When
 `project_coulomb = true`, applies the exact 3D Leray projection onto
 ``\nabla \cdot A = \nabla \cdot E_\perp = 0``, which also removes the x-Nyquist mode of `Ax` and
 `Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`
@@ -730,11 +731,11 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
     # wrap the external and the dynamical shift together after the Peierls transform, as the
     # kinetic substeps and coadjoint_maxwell_invariants do; the wrapped velocity then holds the
     # -q² A n term that the B0 == 0 path subtracts.
+    Gx_phase = similar(u_buf, has_B0 ? size(u_buf) : (0, 0, 0))
+    Gy_phase = similar(Gx_phase)
+    Ax_bar = Matrix{T}(undef, has_B0 ? (Ny, Nz) : (0, 0))
+    Ay_bar = Matrix{T}(undef, has_B0 ? (Nx, Nz) : (0, 0))
     if has_B0
-        Gx_phase = similar(u_buf)
-        Gy_phase = similar(u_buf)
-        Ax_bar = Matrix{T}(undef, Ny, Nz)
-        Ay_bar = Matrix{T}(undef, Nx, Nz)
         _peierls_decompose_x_3d!(Gx_phase, Ax_bar, plan_fx, plan_bx, basis, q, st.Ax)
         _peierls_decompose_y_3d!(Gy_phase, Ay_bar, plan_fy, plan_by, basis, q, st.Ay)
     end

@@ -388,6 +388,15 @@ end
             B0_big = T == Float32 ? T(2)^20 : T(2)^50
             @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: flux = .* is too large to verify periodic Dirac flux quantisation" CoadjointOrbitDistribution2D(
                 b, U, Λ; q, B0 = B0_big)
+            # coadjoint_magnetic_hbar refuses the flux count the constructors cannot verify
+            # (2^19 and 2^49 here); at a flux count a factor 2 inside the bound (2^16 and 2^45)
+            # it returns an hbar that the constructors accept
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: flux quantum number .* is too large to verify" coadjoint_magnetic_hbar(
+                one(T), one(T), B0_big, one(T), 1; q)
+            B0_ok = T == Float32 ? T(2)^17 : T(2)^46
+            ħ_ok = coadjoint_magnetic_hbar(one(T), one(T), B0_ok, one(T), 1; q)
+            b_ok = CoadjointFourierBasis2D(one(T), one(T), 4, 4; hbar = ħ_ok)
+            @test CoadjointOrbitDistribution2D(b_ok, U, Λ; q, B0 = B0_ok).B0 == B0_ok
         end
     end
 
