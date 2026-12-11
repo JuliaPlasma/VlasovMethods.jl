@@ -115,6 +115,8 @@ function _FourierPeierlsField(
         "_FourierPeierlsField: A1 has length $(length(A1)), expected $N"))
     half_N = N ÷ 2
     Â = fft(Complex{T}.(A1)) ./ T(N)
+    # The FFT sums before it divides by N, so it can overflow where the true coefficients are
+    # finite, as for A1 = fill(floatmax(T), N); the guard rejects such fields too.
     all(isfinite, Â) || throw(ArgumentError(
         "_FourierPeierlsField: the Fourier coefficients of A1 are not finite in $T"))
     k = basis.k[2:half_N]

@@ -1671,7 +1671,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** 2026-12-09
 
-### K215 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
+### K210 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
 - **evidence:** the Wigner velocity matrix (`E_v[idx, jv] = inv_scale * cis(-vj * (T(s) * hx) * inv_hbar)`)
