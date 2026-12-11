@@ -240,7 +240,8 @@ include("lowrank/parity_midpoint.jl")
 export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
 
 # The 1D1V coadjoint-orbit low-rank representation: periodic Fourier and B-spline bases,
-# positive density-operator distribution, exact operator invariants, and CFL-free exact-Lie–Poisson split-step time integrators.
+# positive density-operator distribution, exact operator invariants, and CFL-free
+# exact-Lie–Poisson split-step time integrators.
 include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
 include("coadjoint/integrator.jl")
