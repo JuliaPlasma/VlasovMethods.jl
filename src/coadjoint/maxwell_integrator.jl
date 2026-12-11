@@ -1593,11 +1593,12 @@ end
 # applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of the remaining
 # kinetic phase τ (λ_m - λ_min). Each column of S x = b is solved matrix-free by the GMRES of
 # `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is exactly
-# unitary in the basis metric, up to the residual of the solve. Its linearisation about a uniform plasma has unit-modulus eigenvalues for every τ, so
-# the non-uniform plasma response sets no stability step limit (the Picard iteration still
-# converges only up to a state-dependent step); an exact kinetic phase would alias and bring
-# back resonance bands. E1_bar and E2 advance with the trapezoid kinetic momentum and transverse
-# current, minus the uniform diamagnetic term `ωp² A` that Φ_EM integrates. The Picard update
+# unitary in the basis metric, up to the residual of the solve. Its linearisation about a
+# uniform plasma has unit-modulus eigenvalues for every τ, so the non-uniform plasma response
+# sets no stability step limit (the Picard iteration still converges only up to a
+# state-dependent step); an exact kinetic phase would alias and bring back resonance bands.
+# E1_bar and E2 advance with the trapezoid kinetic momentum and transverse current, minus
+# the uniform diamagnetic term `ωp² A` that Φ_EM integrates. The Picard update
 # divides each Fourier mode of the residual by `1 + g0 (2 x / θ) / (1 + x²)` with
 # g0 = (ωp τ / 2)², θ = τ ε_m and x its Cayley argument, the linear gain of a cold uniform
 # plasma under this transform, and then takes an Anderson step over the last iterates.

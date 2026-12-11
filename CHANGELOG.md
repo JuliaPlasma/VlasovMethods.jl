@@ -967,20 +967,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   Fourier-space Cayley matrix `S = diag(eph) + i a diag(cfac) F G F⁻¹` and factorised it by LU,
   so a `CoadjointMaxwellWorkspace` with the implicit buffers held two `N × N` complex matrices
   (32 N² bytes in Float64, 512 MiB at N = 4096) and a step cost `O(N³)`. Each orbital column is
-  now solved by
-  GMRES with restart `min(N, 64)`, right-preconditioned by `diag(eph)`, which applies `G` (the
-  potential on the Fourier grid, or its banded Galerkin matrix on the spline basis) through the
-  1D FFT plans. A solve stops at a true relative residual of `max(tol/16, 4 eps(T))`, or at
-  `max(tol/4, 16 eps(T))` once the Givens estimate has converged, in both element types, and
-  each Picard iterate after the first starts from the last solution of its column. On the
-  8-column state of `scripts/maxwell_matrix_free_benchmark.jl` (commit `f8f2fcb`, Julia 1.13.5)
-  the workspace takes 2.3 MiB (Fourier) and 8.4 MiB (spline) at N = 1024 in Float64, and a step
-  15.6–38.5 ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the
-  same system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts
+  now solved by GMRES with restart `min(N, 64)`, right-preconditioned by `diag(eph)`, which
+  applies `G` (the potential on the Fourier grid, or its banded Galerkin matrix on the spline
+  basis) through the 1D FFT plans. A solve stops at a true relative residual of
+  `max(tol/16, 4 eps(T))`, or at `max(tol/4, 16 eps(T))` once the Givens estimate has
+  converged, in both element types, and each Picard iterate after the first starts from the
+  last solution of its column. On the 8-column state of
+  `scripts/maxwell_matrix_free_benchmark.jl` (commit `f8f2fcb`, Julia 1.13.5) the workspace
+  takes 2.3 MiB (Fourier) and 8.4 MiB (spline) at N = 1024 in Float64, and a step 15.6–38.5
+  ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the same
+  system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts
   and can stall where the dense solve succeeded: each solve has a budget of 600 operator
-  products, and a solve
-  that exhausts it, or that produces a non-finite iterate, throws `ErrorException` naming the
-  basis and rolls back all five state fields, as a Picard failure does.
+  products, and a solve that exhausts it, or that produces a non-finite iterate, throws
+  `ErrorException` naming the basis and rolls back all five state fields, as a Picard failure
+  does.
 - **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker
   products.** `dual_parity_modes` returned `kron(Ψ⁻, Φ) / B` with `B = -K_v ⊗ D_x`, a dense LU
   of size `(mv mx)²`; it now returns `kron(-(Ψ⁻ / K_v), Φ / D_x)`, by
