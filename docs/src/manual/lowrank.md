@@ -508,8 +508,8 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ≤ `16 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
     rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
     kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
-    beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and ``N = 16`` (the
-    fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2`` or in the
+    beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and
+    ``N = 16`` (the fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2`` or in the
     orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on both
     bases and both orders: the non-uniform plasma response sets no stability step limit up to
     that step. The Picard iteration converges only up to a step that depends on the state;
