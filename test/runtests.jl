@@ -44,6 +44,7 @@ const TESTS = [
         "Coadjoint-Orbit 3D3V Vlasov–Poisson" => "coadjoint/distribution_3d.jl",
         "Coadjoint-Orbit 3D3V Vlasov–Maxwell" => "coadjoint/maxwell_3d.jl",
         "Coadjoint-Orbit External Magnetic Field" => "coadjoint/magnetic.jl",
+        "Coadjoint-Orbit Adiabatic & Guiding-Center" => "coadjoint/adiabatic.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
         "Spline Parity Splitting" => "splinebased/parity.jl",
         "Spline Parity Midpoint" => "splinebased/parity_midpoint.jl",

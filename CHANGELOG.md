@@ -19,6 +19,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and
+  3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (standard
+  and flux-surface-averaged modified adiabatic closures with optional symmetric spectral low-pass
+  cutoffs `mx_max`, `my_max`, `mz_max` on `basis.G_hat`), `coadjoint_guiding_center_distribution`
+  (exact discrete magnetic-torus guiding-center Maxwellian equilibria with per-column truncation
+  and optional per-column density normalisation for inhomogeneous ``n(R_x)``, ``T_\perp(R_x)``,
+  and ``T_\parallel(R_x)``), and `coadjoint_seed_density!` (exact ``R \times R`` Hermitian Gram
+  density modulation preserving ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial
+  velocity kick), all supporting `Float32` and `Float64`.
 - **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
   and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
   `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
