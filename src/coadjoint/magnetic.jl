@@ -15,7 +15,8 @@ whenever `B0 ≠ 0`. When `B0 == 0`, returns the unquantised target value
 Evaluates in `T = float(promote_type(typeof(Lx), typeof(Ly), typeof(B0), typeof(V_eff),
 typeof(q)))`. Throws `ArgumentError` on `Bool` inputs,
 non-finite or non-positive `Lx`, `Ly`, or `V_eff`, `rank < 1`, non-finite `B0`, zero or
-non-finite `q`, or overflow/underflow of the resulting `hbar` in `T`.
+non-finite `q`, or a resulting `hbar` that overflows or falls below `floatmin(T)`, the smallest
+`hbar` that [`CoadjointFourierBasis2D`](@ref) and [`CoadjointFourierBasis3D`](@ref) accept.
 """
 function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
         rank::Integer; q::Real = -1)
@@ -44,8 +45,8 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
         "coadjoint_magnetic_hbar: rank must be ≥ 1, got $rank"))
 
     hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))
-    isfinite(hbar_target) && hbar_target > zero(T) || throw(ArgumentError(
-        "coadjoint_magnetic_hbar: target hbar = $hbar_target is not finite and positive in $T"))
+    isfinite(hbar_target) && hbar_target >= floatmin(T) || throw(ArgumentError(
+        "coadjoint_magnetic_hbar: target hbar = $hbar_target is not finite and ≥ floatmin($T)"))
     iszero(B0_T) && return hbar_target
 
     flux_num = abs(q_T * B0_T) * (Lx_T * Ly_T)
@@ -54,8 +55,8 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
         "coadjoint_magnetic_hbar: flux quantum number $flux_raw overflows Int in $T"))
     n_phi = max(1, round(Int, flux_raw))
     hbar = flux_num / ((T(2) * T(π)) * T(n_phi))
-    isfinite(hbar) && hbar > zero(T) || throw(ArgumentError(
-        "coadjoint_magnetic_hbar: resulting hbar = $hbar is not finite and positive in $T"))
+    isfinite(hbar) && hbar >= floatmin(T) || throw(ArgumentError(
+        "coadjoint_magnetic_hbar: resulting hbar = $hbar is not finite and ≥ floatmin($T)"))
     return hbar
 end
 
@@ -66,10 +67,19 @@ function _validate_magnetic_field_2d(::Type{T}, Lx::T, Ly::T, hbar::T, q::T,
     B0_T = convert(T, B0)
     isfinite(B0_T) || throw(ArgumentError(
         "$caller: B0 must be finite in $T, got $B0 (converted to $B0_T)"))
-    iszero(B0_T) && return zero(T)
+    if iszero(B0_T)
+        iszero(B0) || throw(ArgumentError(
+            "$caller: B0 = $B0 is nonzero but rounds to zero in $T"))
+        return zero(T)
+    end
     flux = ((q * B0_T) * (Lx * Ly)) / ((T(2) * T(π)) * hbar)
     n_phi = round(flux)
-    tol = sqrt(eps(T)) * max(one(T), abs(flux))
+    # The evaluation of flux in T has a relative rounding error below 16 eps(T). Where that bound
+    # reaches a quarter flux quantum, T cannot tell an integer flux from a half-integer one.
+    (!isfinite(flux) || T(16) * eps(T) * abs(flux) < T(0.25)) || throw(ArgumentError(
+        "$caller: flux = $flux of B0 = $B0_T is too large to verify periodic Dirac flux " *
+        "quantisation in $T"))
+    tol = min(sqrt(eps(T)) * max(one(T), abs(flux)), T(0.25))
     (isfinite(flux) && abs(n_phi) >= one(T) && abs(flux - n_phi) <= tol) ||
         throw(ArgumentError(
             "$caller: external magnetic field B0 = $B0_T violates periodic Dirac flux " *
@@ -78,8 +88,10 @@ function _validate_magnetic_field_2d(::Type{T}, Lx::T, Ly::T, hbar::T, q::T,
     return B0_T
 end
 
-# Wrap a kinetic velocity into the periodic Brillouin zone [-Vmax, Vmax).
+# Wrap a kinetic velocity into the periodic Brillouin zone [-Vmax, Vmax); a velocity already in
+# the zone is returned unchanged, because the shift by Vmax can round it onto the upper endpoint.
 @inline function _wrap_brillouin(v::T, Vmax::T) where {T <: Union{Float32, Float64}}
+    -Vmax <= v < Vmax && return v
     return mod(v + Vmax, T(2) * Vmax) - Vmax
 end
 

@@ -36,7 +36,7 @@ Pages = ["coadjoint/maxwell_integrator.jl"]
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["coadjoint/distribution_2d.jl"]
+Pages = ["coadjoint/magnetic.jl", "coadjoint/distribution_2d.jl"]
 ```
 
 ## 2D2V Vlasov–Maxwell state, fields, invariants, and split-step integration

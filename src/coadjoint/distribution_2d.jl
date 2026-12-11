@@ -302,7 +302,8 @@ Fields:
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
 arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
-`Λ`, or `Bool` or non-finite `U`. It does not check or normalise the orthonormality of `U`:
+`Λ`, `Bool` or non-finite `U`, or a `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or
+not flux-quantised. It does not check or normalise the orthonormality of `U`:
 callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
 when `Λ` is to hold the spectrum of ``\rho``.
 
@@ -574,8 +575,11 @@ The spatial profile `g_xy(x, y)` modulates the Landau equilibrium weights
 ``w_\alpha = (2\pi \hbar)^2 \max(F_\perp(E_\alpha), 0)`` via
 ``A_{(i,j),\alpha} = \sqrt{\max(g_{xy}(x_i, y_j), 0) \, w_\alpha} \, \psi_\alpha(x_i, y_j)``.
 When `g_xy` is spatially uniform, the returned orbitals are exact eigenstates of
-``\hat{H}_{\mathrm{mag}}(\mathbf{u})`` with zero magnetic boundary seam and exact stationarity
-for `drift == (0, 0)`.
+``\hat{H}_{\mathrm{mag}}(\mathbf{u})`` with zero magnetic boundary seam. They are kinetic
+eigenstates, not a Vlasov–Poisson equilibrium: their density need not be uniform, so the
+potential kick of [`coadjoint_step!`](@ref) can move them. The magnetic kinetic substep of
+`coadjoint_step!` approximates ``\exp(-i \tau \hat{H}_{\mathrm{mag}} / \hbar)`` to second order
+(K210), so for `drift == (0, 0)` it keeps them stationary up to that splitting error.
 
 Requires periodic Dirac flux quantisation ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}``
 whenever `B0 ≠ 0` (see [`coadjoint_magnetic_hbar`](@ref)). Works for `B0 == 0` as well.
@@ -900,7 +904,7 @@ end
 
 function _build_workspace_data_2d(
         basis::CoadjointFourierBasis2D{T}, R::Int, q::T,
-        B0::T = zero(T)) where {T <: Union{Float32, Float64}}
+        B0::T) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
     G_xy = _build_landau_gauge_xy(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
@@ -1108,8 +1112,10 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
         return nothing
     end
 
-    # Exact mp(2) 3-shear Landau propagator Φ_x(τ_x) ∘ Φ_y(τ_y) ∘ Φ_x(τ_x) with subcycling
-    # so |θ_sub| ≤ π/3 keeps tan(θ_sub/2) bounded and well-conditioned.
+    # Symmetric 3-shear Landau propagator Φ_x(τ_x) ∘ Φ_y(τ_y) ∘ Φ_x(τ_x), the mp(2) factorisation
+    # of the continuum cyclotron rotation, with subcycling so |θ_sub| ≤ π/3 keeps tan(θ_sub/2)
+    # bounded and well-conditioned. On the finite grid the wrapped velocities do not commute to a
+    # constant, so it approximates exp(-iτ H_mag / ħ) with a local error O(τ³) (K210).
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
     isfinite(θ_tot) || _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)

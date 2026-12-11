@@ -253,7 +253,8 @@ Fields:
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`. When
+`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
+`B0` that is `Bool`, non-finite, nonzero but zero in `T`, or not flux-quantised. When
 `project_coulomb = true`, applies the exact 3D Leray projection onto
 ``\nabla \cdot A = \nabla \cdot E_\perp = 0``, which also removes the x-Nyquist mode of `Ax` and
 `Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`
@@ -725,30 +726,41 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
            _build_landau_gauge_xy(
         T, basis.x, basis.y, ax_dom, ay_dom, q, st.B0, basis.hbar) :
            Matrix{Complex{T}}(undef, 0, 0)
+    # With B0 != 0 the kinetic velocity is periodic in the Brillouin zone, so the x and y currents
+    # wrap the external and the dynamical shift together after the Peierls transform, as the
+    # kinetic substeps and coadjoint_maxwell_invariants do; the wrapped velocity then holds the
+    # -q² A n term that the B0 == 0 path subtracts.
+    if has_B0
+        Gx_phase = similar(u_buf)
+        Gy_phase = similar(u_buf)
+        Ax_bar = Matrix{T}(undef, Ny, Nz)
+        Ay_bar = Matrix{T}(undef, Nx, Nz)
+        _peierls_decompose_x_3d!(Gx_phase, Ax_bar, plan_fx, plan_bx, basis, q, st.Ax)
+        _peierls_decompose_y_3d!(Gy_phase, Ay_bar, plan_fy, plan_by, basis, q, st.Ay)
+    end
 
     for a in 1:R
         la = Λ[a]
         iszero(la) && continue
         fac = (q * la) * inv_dV
 
-        # x kinetic current (Landau-x gauge when B0 != 0)
+        # x kinetic current (Peierls and Landau-x gauge when B0 != 0)
         if has_B0
             @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-                u_buf[i, j, l] = G_xy[i, j] * U[i, j, l, a]
+                u_buf[i, j, l] = (conj(Gx_phase[i, j, l]) * G_xy[i, j]) * U[i, j, l, a]
             end
             mul!(u_buf, plan_fx, u_buf)
             @inbounds for l in 1:Nz, j in 1:Ny
 
-                qB0_dy = qB0 * (basis.y[j] - ay_dom)
+                qAxb = q * Ax_bar[j, l] - qB0 * (basis.y[j] - ay_dom)
                 for i in 1:Nx
-                    u_buf[i, j, l] *= _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
+                    u_buf[i, j, l] *= _wrap_brillouin(vx[i] - qAxb, Vmax_x)
                 end
             end
             mul!(u_buf, plan_bx, u_buf)
             @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-                Jx[i, j, l] += fac *
-                               real(conj(U[i, j, l, a]) *
-                                    (conj(G_xy[i, j]) * u_buf[i, j, l]))
+                u_t = (conj(Gx_phase[i, j, l]) * G_xy[i, j]) * U[i, j, l, a]
+                Jx[i, j, l] += fac * real(conj(u_t) * u_buf[i, j, l])
             end
         else
             @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
@@ -764,21 +776,30 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
             end
         end
 
-        # y kinetic current (Landau-y gauge when B0 != 0)
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            u_buf[i, j, l] = U[i, j, l, a]
-        end
-        mul!(u_buf, plan_fy, u_buf)
+        # y kinetic current (Peierls and Landau-y gauge when B0 != 0)
         if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = conj(Gy_phase[i, j, l]) * U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fy, u_buf)
             @inbounds for l in 1:Nz, j in 1:Ny
 
                 vyj = vy[j]
                 for i in 1:Nx
                     u_buf[i, j, l] *= _wrap_brillouin(
-                        vyj - qB0 * (basis.x[i] - ax_dom), Vmax_y)
+                        vyj - (q * Ay_bar[i, l] + qB0 * (basis.x[i] - ax_dom)), Vmax_y)
                 end
             end
+            mul!(u_buf, plan_by, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_t = conj(Gy_phase[i, j, l]) * U[i, j, l, a]
+                Jy[i, j, l] += fac * real(conj(u_t) * u_buf[i, j, l])
+            end
         else
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fy, u_buf)
             @inbounds for l in 1:Nz, j in 1:Ny
 
                 vyj = vy[j]
@@ -786,10 +807,10 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
                     u_buf[i, j, l] *= vyj
                 end
             end
-        end
-        mul!(u_buf, plan_by, u_buf)
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            Jy[i, j, l] += fac * real(conj(U[i, j, l, a]) * u_buf[i, j, l])
+            mul!(u_buf, plan_by, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                Jy[i, j, l] += fac * real(conj(U[i, j, l, a]) * u_buf[i, j, l])
+            end
         end
 
         # z canonical momentum current
@@ -818,8 +839,8 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
         ax = Ax[i, j, l]
         ay = Ay[i, j, l]
         az = Az[i, j, l]
-        iszero(ax) || (Jx[i, j, l] -= q2 * (ax * nijl))
-        iszero(ay) || (Jy[i, j, l] -= q2 * (ay * nijl))
+        has_B0 || iszero(ax) || (Jx[i, j, l] -= q2 * (ax * nijl))
+        has_B0 || iszero(ay) || (Jy[i, j, l] -= q2 * (ay * nijl))
         iszero(az) || (Jz[i, j, l] -= q2 * (az * nijl))
     end
     return Jx, Jy, Jz
@@ -844,8 +865,11 @@ where every field is a fresh `Array{T, 3}` of size `(Nx, Ny, Nz)`:
   - `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`: independent copies of the state's
     Coulomb-gauge fields;
   - `Jx`, `Jy`, `Jz`: exact Weyl minimal-coupling currents
-    ``J = q \operatorname{Re}\sum_a \Lambda_a U_a^* (v U_a) / dV - q^2 A n`` (using Landau-gauge
-    kinetic velocities along `x` and `y` when `st.B0 ≠ 0`).
+    ``J = q \operatorname{Re}\sum_a \Lambda_a U_a^* (v U_a) / dV - q^2 A n``; when `st.B0 ≠ 0`,
+    `Jx` and `Jy` instead use the kinetic velocity of the magnetic substeps along `x` and `y`:
+    after the Peierls and Landau gauge transforms, ``v_x - q \bar{A}_x + q B_0 (y - a_y)`` and
+    ``v_y - q \bar{A}_y - q B_0 (x - a_x)``, each wrapped into the Brillouin zone as a whole, with
+    ``\bar{A}_x`` and ``\bar{A}_y`` the means of `Ax` along `x` and of `Ay` along `y`.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
 incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
@@ -1240,7 +1264,7 @@ end
 
 function _build_maxwell_3d_workspace_data(
         basis::CoadjointFourierBasis3D{T}, R::Int,
-        q::T = -one(T), B0::T = zero(T)) where {T <: Union{Float32, Float64}}
+        q::T, B0::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     G_xy = _build_landau_gauge_xy(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
