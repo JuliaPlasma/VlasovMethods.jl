@@ -519,7 +519,7 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     by the kinetic diagonal of the system, applies the potential through the 1D FFT plans, so the
     workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of
     600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve
-    would succeed, and the step then also throws `ErrorException` and rolls back (K215 of
+    would succeed, and the step then also throws `ErrorException` and rolls back (K219 of
     `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*

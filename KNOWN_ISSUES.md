@@ -1664,22 +1664,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** 2026-12-09
 
-### K210 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
-
-- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
-- **evidence:** the explicit potential substep refactorises its two Padé-[2/2] matrices with
-  UMFPACK's `lu!(F1, A1_sp)` and `lu!(F2, A2_sp)`, and `lu!` on a sparse `ComplexF64` matrix
-  allocates (39216 B for a 16 × 16 tridiagonal matrix, Julia 1.13.5). On `L = 4π`, 16 cubic
-  spline elements, `Λ = [L]` and `q = -2`, with a reused `CoadjointMaxwellWorkspace`, a warm
-  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` allocates
-  227392 B at `τ = 0.6` in Float32 and Float64, and with order 4 682176 B in Float32 and
-  1250656 B in Float64; the figure grows with the number of Picard iterations. `origin/main` at
-  `431d4f9` allocates 227392 B (order 2) and 682176 B (order 4) at `τ = 0.15` in both element
-  types, for either `diamagnetic` value. With `diamagnetic = true` the step takes the
-  implicit plasma substep, which calls no `lu!`, and allocates 0 B.
-- **kind:** defect
-- **found:** 2026-12-11
-
 ### K211 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
@@ -1693,11 +1677,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   iterations` on the first step at `ωp·dt = 5.16` (`dt = 10 hx`), and leaves the state bit-exact
   unchanged (Julia 1.13.5). Order 2 converges at `ωp·dt = 3.09`, `4.12` and `5.16`, and order 4
   at `3.09` and `4.12`; the Yoshida substeps of order 4 reach `ωp·τ_sub ≈ 8.8`. The limit also
-  depends on the plasma density: on the issue #196 fixture of `_k196_state` with `Λ` scaled by
-  `1e4`, `ωp·dt = 1.2`, `CoadjointSplineBasis` and order 4, the step throws `spline Picard
-  iteration failed to converge in 20 iterations` with the default `max_iterations = 20`, and
-  converges with `max_iterations = 30` in Float64; the Fourier basis converges with the default.
-- **kind:** defect (a limit of the Picard solve)
+  depends on the plasma density and on the size of the perturbation: on the issue #196 fixture of
+  `_k196_state` with the orbital seed `ε = 1e-3` and `Λ` scaled by `1e4`, at `ωp·dt = 1.2` on
+  `CoadjointSplineBasis` with order 4, the first step throws `spline Picard iteration failed to
+  converge in 20 iterations` with the default `max_iterations = 20` and converges with
+  `max_iterations = 30`. Over a run, the step throws at step 5 with `max_iterations = 30`, at step
+  16 with `60` and at step 36 with `200` (Float64, Julia 1.13.5). With the seed `1e-10` or `1e-5`
+  on the spline basis, and with each of the three seeds on `CoadjointFourierBasis`, 500 steps
+  converge with the default.
+- **kind:** defect
 - **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
   iteration throws `ErrorException` and rolls back
 
@@ -1720,7 +1708,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `4.5e-4`, `1.1e-4` and `2.8e-5` (Julia 1.13.5). The docstring of `CoadjointMaxwellSplitting`
   and `docs/src/manual/lowrank.md` state the condition `Δt w (λ_max - λ_min) ≤ π/2`. Open
   follow-up: a resonance-free hybrid of the exact and the Cayley phase.
-- **kind:** defect (an accuracy limit of the implicit substep)
+- **kind:** defect
 - **found:** 2026-12-11; a limit of the form decided for the part: the implicit substep is one
   Cayley transform, and `diamagnetic = true` stays the default (user, 2026-12-11)
 
@@ -1745,7 +1733,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** 2026-12-11
 
-### K215 · With restart `min(N, 64)`, the preconditioned GMRES of the implicit plasma substep can stall where a dense solve of its Cayley system succeeds.
+### K215 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
+- **evidence:** the explicit potential substep refactorises its two Padé-[2/2] matrices with
+  UMFPACK's `lu!(F1, A1_sp)` and `lu!(F2, A2_sp)`, and `lu!` on a sparse `ComplexF64` matrix
+  allocates (39216 B for a 16 × 16 tridiagonal matrix, Julia 1.13.5). On `L = 4π`, 16 cubic
+  spline elements, `Λ = [L]` and `q = -2`, with a reused `CoadjointMaxwellWorkspace`, a warm
+  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` allocates
+  227392 B at `τ = 0.6` in Float32 and Float64, and with order 4 682176 B in Float32 and
+  1250656 B in Float64; the figure grows with the number of Picard iterations. With
+  `diamagnetic = true` the step takes the implicit plasma substep, which calls no `lu!`, and
+  allocates 0 B.
+- **kind:** defect
+- **found:** 2026-12-11; present at `431d4f9`, where a warm step allocates 227392 B (order 2) and
+  682176 B (order 4) at `τ = 0.15` in both element types, for either `diamagnetic` value
+
+### K219 · With restart `min(N, 64)`, the preconditioned GMRES of the implicit plasma substep can stall where a dense solve of its Cayley system succeeds.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_krylov_solve!(`
 - **evidence:** the implicit plasma substep of `diamagnetic = true` solves each column of its

@@ -82,10 +82,10 @@ smallest over all modes, ``w = 1`` for `order = 2` and ``w = 2^{1/3}/(2 - 2^{1/3
 for `order = 4`, and ``\lambda_m = (v_m - q \bar A_1)^2 / (2\hbar)`` with the mode velocity
 ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
 ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
-``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact explicit split, so the result
-jumps as ``\omega_p \to 0``. On a smooth perturbed state where both converge, the order-2 error
-of `diamagnetic = true` is about 1.5 times that of `diamagnetic = false` on the Fourier basis and
-2.3 times on the spline basis.
+``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact
+explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state where both
+converge, the order-2 error of `diamagnetic = true` is about 1.5 times that of
+`diamagnetic = false` on the Fourier basis and 2.3 times on the spline basis.
 
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
@@ -1778,10 +1778,9 @@ Before any write, validates state array shapes, workspace compatibility (basis k
 length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weights`, `slice_ranges`, and column
 count), the implicit buffers of the workspace when `method.diamagnetic`, finiteness of `τ` and
 `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.A1_bar`, `st.E1_bar`,
-`st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws
-`DimensionMismatch` on array shape mismatches and `ArgumentError` on all other invalid inputs,
-including a `Bool` step `τ`. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps
-backward in time.
+`st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws `DimensionMismatch` on array shape
+mismatches and `ArgumentError` on all other invalid inputs, including a `Bool` step `τ`. A zero
+step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
 phase evaluation or field update overflows, or the Picard iteration of the spline Padé-[2/2]

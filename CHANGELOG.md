@@ -275,16 +275,16 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
-  kinetic substeps, so a non-uniform perturbation grew
-  from `ωp·dt = 0.9` on (on `L = 4π`, `N = 16`, `ωp = 2`), and on `CoadjointSplineBasis` a
-  uniform state grew from its rounding-level content. With `diamagnetic = true` and `ωp ≠ 0`,
-  the substep between the two halves of the electromagnetic rotation is now one implicit plasma
-  substep: the Cayley transform of the kinetic and potential Hamiltonian at frozen `A1_bar` and
-  `A2`, with the potential of the mean of the old and new density, solved by a preconditioned
-  Picard iteration with Anderson acceleration. It is exactly unitary in the metric of the basis,
-  so orthonormality and the purity Casimir stay at round-off, and keeps order 2 and order 4 in
-  the Strang and Yoshida compositions. On the issue's fixture, a `1e-10` seed in `A2` or in the
-  orbital stays below `1e-6` over 500 steps up to `ωp·dt = 3.5`, on both bases and both orders.
+  kinetic substeps, so a non-uniform perturbation grew from `ωp·dt = 0.9` on (on `L = 4π`,
+  `N = 16`, `ωp = 2`), and on `CoadjointSplineBasis` a uniform state grew from its rounding-level
+  content. With `diamagnetic = true` and `ωp ≠ 0`, the substep between the two halves of the
+  electromagnetic rotation is now one implicit plasma substep: the Cayley transform of the kinetic
+  and potential Hamiltonian at frozen `A1_bar` and `A2`, with the potential of the mean of the old
+  and new density, solved by a preconditioned Picard iteration with Anderson acceleration. It is
+  exactly unitary in the metric of the basis, so orthonormality and the purity Casimir stay at
+  round-off, and keeps order 2 and order 4 in the Strang and Yoshida compositions. On the issue's
+  fixture, a `1e-10` seed in `A2` or in the orbital stays below `1e-6` over 500 steps up to
+  `ωp·dt = 3.5`, on both bases and both orders.
   The step is not the same as before. It removes the plasma *stability* limit and adds a kinetic
   *accuracy* condition: its Cayley transform reproduces the exact kinetic phase of an occupied
   Fourier mode only up to a phase of `π/2` per substep, so a state with a wide spread of kinetic
@@ -292,15 +292,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   (the state of K212 errs by `1.17` at 64 steps, against `4.5e-4`), and the result jumps as
   `ωp → 0`, where the step takes the exact explicit split (K212). Its error constant is larger
   than that of the explicit split at both orders (at order 2 about 1.5 times on the Fourier basis
-  and 2.3 times on the spline basis, on a smooth perturbed state), and `tol` and
-  `max_iterations` now also bound a Picard iteration on
-  `CoadjointFourierBasis`, which throws `ErrorException` and rolls back all five state fields when
-  it does not converge. The Picard iteration converges only up to a step that depends on the
-  state: on a perturbed state with 32 cubic spline elements, order 4 throws at `ωp·dt = 5.16`
-  (K211). A warm step allocates 0 B on both bases; on `CoadjointSplineBasis` it
-  allocated before (K210 records the remaining allocation of `diamagnetic = false`). A `Bool` step
-  now throws `ArgumentError`. `diamagnetic = false`, and a state with `ωp = 0`, keep the explicit
-  split. Order 4 grows on the issue's fixture at `ωp·dt = 20` (K213).
+  and 2.3 times on the spline basis, on a smooth perturbed state), and `tol` and `max_iterations`
+  now also bound a Picard iteration on `CoadjointFourierBasis`, which throws `ErrorException` and
+  rolls back all five state fields when it does not converge. The Picard iteration converges only
+  up to a step that depends on the state: on a perturbed state with 32 cubic spline elements,
+  order 4 throws at `ωp·dt = 5.16` (K211). A warm step allocates 0 B on both bases; on
+  `CoadjointSplineBasis` it allocated before (K215 records the remaining allocation of
+  `diamagnetic = false`). A `Bool` step now throws `ArgumentError`. `diamagnetic = false`, and a
+  state with `ωp = 0`, keep the explicit split. Order 4 grows on the issue's fixture at
+  `ωp·dt = 20` (K213).
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
   documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
   `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode
@@ -527,8 +527,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `coadjoint_maxwell_step!` and `CoadjointMaxwellIntegrator` without a workspace build one with
   `implicit = method.diamagnetic`.
 - **A `diamagnetic = true` step above `N = 64` can throw where the dense solve completed
-  (K215).** The implicit plasma substep solves its Cayley system by restarted GMRES with a budget
-  of 600 Arnoldi products per solve (see Internal). At `ωp·dt = 5.16` on the state of K215 the
+  (K219).** The implicit plasma substep solves its Cayley system by restarted GMRES with a budget
+  of 600 Arnoldi products per solve (see Internal). At `ωp·dt = 5.16` on the state of K219 the
   budget runs out at step 13 or 14 with `N = 128` and `N = 256`, and the step throws
   `ErrorException` and rolls back, where the dense LU solve completed 15 steps.
 - **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
@@ -967,7 +967,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Internal
 
 - **The implicit plasma substep of `CoadjointMaxwellSplitting` with `diamagnetic = true` solves
-  its Cayley system matrix-free, and its workspace grows as `O(N R)` (K215).** The 1D2V
+  its Cayley system matrix-free, and its workspace grows as `O(N R)` (K219).** The 1D2V
   `coadjoint_maxwell_step!` formed, per p2 slice and per Picard iterate, the dense
   Fourier-space Cayley matrix `S = diag(eph) + i a diag(cfac) F G F⁻¹` and factorised it by LU,
   so a `CoadjointMaxwellWorkspace` with the implicit buffers held two `N × N` complex matrices
