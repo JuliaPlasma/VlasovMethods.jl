@@ -316,10 +316,14 @@ Fields:
 
   - `basis::CoadjointFourierBasis3D{T}` (`const`): 3D periodic Fourier spectral basis;
   - `q::T` (`const`): particle charge (finite and nonzero);
+  - `B0::T` (`const`): uniform external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``
+    (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
+    ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
+    [`coadjoint_magnetic_hbar`](@ref));
   - `U::Array{Complex{T}, 4}`: `Nx × Ny × Nz × R` orbital tensor;
   - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights.
 
-    CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T))
+    CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T), B0 = zero(T))
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 4}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
@@ -363,14 +367,17 @@ values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K204).
 mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
     const q::T
+    const B0::T
     U::Array{Complex{T}, 4}
     Λ::Vector{T}
 
     function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
             U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real};
-            q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+            q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T = _validate_orbit_factors_3d(basis, U, Λ, q)
-        return new{T}(basis, q_T, U_T, Λ_T)
+        B0_T = _validate_magnetic_field_2d(
+            T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution3D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T)
     end
 end
 
@@ -495,6 +502,169 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
         Λ_sel .*= ((sum(Λx_all) * sum(Λy_all)) * sum(Λz_all)) / sum(Λ_sel)
     end
     return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T)
+end
+
+@doc raw"""
+    coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T}, g_xyz, F_perp, F_vz;
+        q = -one(T), B0 = zero(T), drift = (zero(T), zero(T)),
+        rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
+
+Construct a positive rank-`R` 3D3V [`CoadjointOrbitDistribution3D`](@ref) for a uniform
+external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}`` as a Kronecker product of the
+2D discrete Landau eigenbasis in ``(x, y)`` (with perpendicular energy profile `F_perp(E_perp)`
+and optional transverse drift `drift = (ux, uy)`) and 1D periodic Fourier modes in ``z`` (with
+parallel velocity profile `F_vz(vz)`), modulated by the 3D spatial profile `g_xyz(x, y, z)`.
+
+When `g_xyz` is spatially uniform, returns the exact Kronecker eigenstates without an SVD;
+otherwise modulates the active Landau–Fourier product orbitals by ``\sqrt{\max(g_{xyz}, 0)}``
+and extracts the top `R ≤ rmax` modes by thin SVD.
+"""
+function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
+        g_xyz, F_perp, F_vz; q::Real = -one(T), B0::Real = zero(T),
+        drift::Tuple{Real, Real} = (zero(T), zero(T)),
+        rmax::Integer = length(basis), rtol::Real = T(1e-10),
+        rescale_mass::Bool = true) where {T <: Union{Float32, Float64}}
+    N_tot = length(basis)
+    !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
+        "coadjoint_landau_distribution: rmax = $rmax must be an integer in 1:$N_tot"))
+    rtol_T = _validate_rtol_3d(T, rtol)
+    q_T = _validate_charge_2d(T, q, "coadjoint_landau_distribution")
+    B0_T = _validate_magnetic_field_2d(
+        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "coadjoint_landau_distribution")
+    ux, uy = _validate_drift_2d(T, drift, "coadjoint_landau_distribution")
+
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    N_xy = Nx * Ny
+    g_vals = Array{T, 3}(undef, Nx, Ny, Nz)
+    g_const = true
+    g0 = zero(T)
+    for l in 1:Nz
+        zl = basis.z[l]
+        for j in 1:Ny
+            yj = basis.y[j]
+            for i in 1:Nx
+                g_raw = g_xyz(basis.x[i], yj, zl)
+                (g_raw isa Real && !(g_raw isa Bool)) || throw(ArgumentError(
+                    "coadjoint_landau_distribution: g_xyz must return a real number, got $(typeof(g_raw)) $g_raw"))
+                gv = convert(T, g_raw)
+                isfinite(gv) || throw(ArgumentError(
+                    "coadjoint_landau_distribution: g_xyz returned non-finite value $g_raw at ($(basis.x[i]), $yj, $zl)"))
+                gv_pos = gv > zero(T) ? gv : zero(T)
+                g_vals[i, j, l] = gv_pos
+                if i == 1 && j == 1 && l == 1
+                    g0 = gv_pos
+                elseif gv_pos != g0
+                    g_const = false
+                end
+            end
+        end
+    end
+
+    V_xy, w_xy = _build_landau_modes_2d(
+        T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
+        basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
+        F_perp, "coadjoint_landau_distribution")
+
+    w_z = Vector{T}(undef, Nz)
+    z_fac = basis.Lz * basis.hvz
+    for m in 1:Nz
+        vz_m = basis.vz[m]
+        f_raw = F_vz(vz_m)
+        (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+            "coadjoint_landau_distribution: F_vz must return a real number, got $(typeof(f_raw)) $f_raw"))
+        fv = convert(T, f_raw)
+        isfinite(fv) || throw(ArgumentError(
+            "coadjoint_landau_distribution: F_vz returned non-finite value $f_raw at vz = $vz_m"))
+        w_z[m] = fv > zero(T) ? z_fac * fv : zero(T)
+    end
+
+    if iszero(sum(w_xy)) || iszero(sum(w_z)) || all(iszero, g_vals)
+        return CoadjointOrbitDistribution3D(
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+    end
+
+    pairs = Vector{Tuple{T, Int, Int}}()
+    sizehint!(pairs, N_xy * Nz)
+    @inbounds for m in 1:Nz
+        zm = w_z[m]
+        iszero(zm) && continue
+        for α in 1:N_xy
+            w_prod = w_xy[α] * zm
+            iszero(w_prod) && continue
+            push!(pairs, (w_prod, α, m))
+        end
+    end
+    isempty(pairs) && return CoadjointOrbitDistribution3D(
+        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+    sort!(pairs; by = p -> (-p[1], p[2], p[3]))
+
+    inv_sqrt_Nz = inv(sqrt(T(Nz)))
+    cz = Matrix{Complex{T}}(undef, Nz, Nz)
+    @inbounds for m in 1:Nz, l in 1:Nz
+
+        cz[l, m] = cispi(T(2 * mod((l - 1) * (m - 1), Nz)) / T(Nz)) * inv_sqrt_Nz
+    end
+
+    if g_const
+        thresh = rtol_T * pairs[1][1]
+        r_tol = max(1, count(p -> p[1] >= thresh, pairs))
+        R = min(Int(rmax), r_tol)
+        U_sel = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
+        Λ_sel = Vector{T}(undef, R)
+        @inbounds for c in 1:R
+            wp, α, m = pairs[c]
+            Λ_sel[c] = g0 * wp
+            for l in 1:Nz
+                cz_lm = cz[l, m]
+                for j in 1:Ny
+                    row_off = (j - 1) * Nx
+                    for i in 1:Nx
+                        U_sel[i, j, l, c] = V_xy[row_off + i, α] * cz_lm
+                    end
+                end
+            end
+        end
+        if rescale_mass && R < length(pairs)
+            total_w = g0 * sum(first, pairs)
+            Λ_sel .*= total_w / sum(Λ_sel)
+        end
+        return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+    end
+
+    thresh_cand = rtol_T * pairs[1][1]
+    n_cand = max(1, count(p -> p[1] >= thresh_cand, pairs))
+    sqrt_g = sqrt.(g_vals)
+    A = Matrix{Complex{T}}(undef, N_tot, n_cand)
+    @inbounds for c in 1:n_cand
+        wp, α, m = pairs[c]
+        sw = sqrt(wp)
+        for l in 1:Nz
+            cz_lm = cz[l, m] * sw
+            l_off = (l - 1) * N_xy
+            for j in 1:Ny
+                row_off = (j - 1) * Nx
+                for i in 1:Nx
+                    A[l_off + row_off + i, c] = sqrt_g[i, j, l] *
+                                                (V_xy[row_off + i, α] * cz_lm)
+                end
+            end
+        end
+    end
+    F = svd!(A)
+    Λ_all = Vector{T}(F.S .^ 2)
+    if iszero(Λ_all[1])
+        return CoadjointOrbitDistribution3D(
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+    end
+    thresh = rtol_T * Λ_all[1]
+    r_tol = max(1, count(>=(thresh), Λ_all))
+    R = min(Int(rmax), r_tol)
+    U_sel = reshape(Matrix{Complex{T}}(F.U[:, 1:R]), Nx, Ny, Nz, R)
+    Λ_sel = Vector{T}(Λ_all[1:R])
+    if rescale_mass && R < length(Λ_all)
+        Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
+    end
+    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
 end
 
 Base.eltype(::CoadjointOrbitDistribution3D{T}) where {T} = T
@@ -632,29 +802,98 @@ function coadjoint_invariants(
     end
     energy_potential = (T(0.5) * q) * basis.dV * s_ep
 
-    Uk = fft(U, (1, 2, 3))
-    inv_N = inv((T(Nx) * T(Ny)) * T(Nz))
     energy_kinetic = zero(T)
     momentum_x = zero(T)
     momentum_y = zero(T)
     momentum_z = zero(T)
-    Tx, Ty, Tz = basis.Tx, basis.Ty, basis.Tz
     vx, vy, vz = basis.vx, basis.vy, basis.vz
-    @inbounds for a in 1:R
-        la = Λ[a] * inv_N
-        iszero(la) && continue
-        for l in 1:Nz
-            tzl = Tz[l]
-            vzl = vz[l]
-            for j in 1:Ny
-                tyj = Ty[j]
+    if iszero(d.B0)
+        Uk = fft(U, (1, 2, 3))
+        inv_N = inv((T(Nx) * T(Ny)) * T(Nz))
+        Tx, Ty, Tz = basis.Tx, basis.Ty, basis.Tz
+        @inbounds for a in 1:R
+            la = Λ[a] * inv_N
+            iszero(la) && continue
+            for l in 1:Nz
+                tzl = Tz[l]
+                vzl = vz[l]
+                for j in 1:Ny
+                    tyj = Ty[j]
+                    vyj = vy[j]
+                    for i in 1:Nx
+                        a2 = abs2(Uk[i, j, l, a])
+                        w = la * a2
+                        energy_kinetic += (w * Tx[i] + w * tyj) + w * tzl
+                        momentum_x += w * vx[i]
+                        momentum_y += w * vyj
+                        momentum_z += w * vzl
+                    end
+                end
+            end
+        end
+    else
+        ax = first(basis.x_domain)
+        ay = first(basis.y_domain)
+        qB0 = q * d.B0
+        Vmax_x = (T(π) * basis.hbar) / basis.hx
+        Vmax_y = (T(π) * basis.hbar) / basis.hy
+        G_xy = _build_landau_gauge_xy(T, basis.x, basis.y, ax, ay, q, d.B0, basis.hbar)
+        u_buf = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
+        plan_fx = plan_fft!(u_buf, 1)
+        plan_fy = plan_fft!(u_buf, 2)
+        plan_fz = plan_fft!(u_buf, 3)
+        invNx = inv(T(Nx))
+        invNy = inv(T(Ny))
+        invNz = inv(T(Nz))
+        Tz = basis.Tz
+        for a in 1:R
+            la = Λ[a]
+            iszero(la) && continue
+            # x kinetic (Landau-x)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = G_xy[i, j] * U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fx, u_buf)
+            wx = la * invNx
+            @inbounds for l in 1:Nz, j in 1:Ny
+
+                qB0_dy = qB0 * (basis.y[j] - ay)
+                for i in 1:Nx
+                    v1 = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
+                    w = wx * abs2(u_buf[i, j, l])
+                    energy_kinetic += T(0.5) * w * (v1 * v1)
+                    momentum_x += w * v1
+                end
+            end
+            # y kinetic (Landau-y)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fy, u_buf)
+            wy = la * invNy
+            @inbounds for l in 1:Nz, j in 1:Ny
+
                 vyj = vy[j]
                 for i in 1:Nx
-                    a2 = abs2(Uk[i, j, l, a])
-                    w = la * a2
-                    energy_kinetic += (w * Tx[i] + w * tyj) + w * tzl
-                    momentum_x += w * vx[i]
-                    momentum_y += w * vyj
+                    v2 = _wrap_brillouin(vyj - qB0 * (basis.x[i] - ax), Vmax_y)
+                    w = wy * abs2(u_buf[i, j, l])
+                    energy_kinetic += T(0.5) * w * (v2 * v2)
+                    momentum_y += w * v2
+                end
+            end
+            # z kinetic (periodic)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fz, u_buf)
+            wz = la * invNz
+            @inbounds for l in 1:Nz
+                tzl = Tz[l]
+                vzl = vz[l]
+                for j in 1:Ny, i in 1:Nx
+
+                    w = wz * abs2(u_buf[i, j, l])
+                    energy_kinetic += w * tzl
                     momentum_z += w * vzl
                 end
             end
@@ -672,8 +911,12 @@ function coadjoint_invariants(
         gauss_error, max_orthonormality_error)
 end
 
-struct _Fourier3DWorkspaceData{T <: Union{Float32, Float64}, PFU, PBU, PF3, PB3}
+struct _Fourier3DWorkspaceData{
+    T <: Union{Float32, Float64}, PFU, PBU, PF3, PB3, PFXU, PBXU, PFYU, PBYU, PFZU, PBZU
+}
     q::T
+    B0::T
+    G_xy::Matrix{Complex{T}}
     ϕ::Array{T, 3}
     n_c::Array{Complex{T}, 3}
     n_hat::Array{Complex{T}, 3}
@@ -687,12 +930,21 @@ struct _Fourier3DWorkspaceData{T <: Union{Float32, Float64}, PFU, PBU, PF3, PB3}
     plan_ifft_U::PBU
     plan_fft_3d::PF3
     plan_ifft_3d::PB3
+    plan_fx_U::PFXU
+    plan_bx_U::PBXU
+    plan_fy_U::PFYU
+    plan_by_U::PBYU
+    plan_fz_U::PFZU
+    plan_bz_U::PBZU
 end
 
 function _build_workspace_data_3d(
-        basis::CoadjointFourierBasis3D{T}, R::Int, q::T) where {T <:
-                                                                Union{Float32, Float64}}
+        basis::CoadjointFourierBasis3D{T}, R::Int, q::T,
+        B0::T = zero(T)) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    G_xy = _build_landau_gauge_xy(
+        T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
+        q, B0, basis.hbar)
     ϕ = Array{T, 3}(undef, Nx, Ny, Nz)
     n_c = zeros(Complex{T}, Nx, Ny, Nz)
     n_hat = zeros(Complex{T}, Nx, Ny, Nz)
@@ -707,26 +959,35 @@ function _build_workspace_data_3d(
     plan_ifft_U = plan_ifft!(U_plan, (1, 2, 3))
     plan_fft_3d = plan_fft(n_c)
     plan_ifft_3d = plan_ifft(ϕ_hat)
+    plan_fx_U = plan_fft!(U_plan, 1)
+    plan_bx_U = plan_ifft!(U_plan, 1)
+    plan_fy_U = plan_fft!(U_plan, 2)
+    plan_by_U = plan_ifft!(U_plan, 2)
+    plan_fz_U = plan_fft!(U_plan, 3)
+    plan_bz_U = plan_ifft!(U_plan, 3)
     return _Fourier3DWorkspaceData(
-        q, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
-        plan_fft_U, plan_ifft_U, plan_fft_3d, plan_ifft_3d)
+        q, B0, G_xy, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
+        plan_fft_U, plan_ifft_U, plan_fft_3d, plan_ifft_3d,
+        plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U, plan_fz_U, plan_bz_U)
 end
 
 function CoadjointWorkspace(
         basis::CoadjointFourierBasis3D{T}, rank::Integer;
-        q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+        q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
     !(rank isa Bool) || throw(ArgumentError(
         "CoadjointWorkspace: rank must be an integer in 1:$(length(basis)), got Bool $rank"))
     r = _validate_workspace_rank(length(basis), rank)
     q_T = _validate_charge_2d(T, q, "CoadjointWorkspace")
-    data = _build_workspace_data_3d(basis, r, q_T)
+    B0_T = _validate_magnetic_field_2d(
+        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointWorkspace")
+    data = _build_workspace_data_3d(basis, r, q_T, B0_T)
     return CoadjointWorkspace(basis, r, data)
 end
 
 function CoadjointWorkspace(
         d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
     _check_distribution_3d_shape(d, "CoadjointWorkspace")
-    return CoadjointWorkspace(d.basis, size(d.U, 4); q = d.q)
+    return CoadjointWorkspace(d.basis, size(d.U, 4); q = d.q, B0 = d.B0)
 end
 
 function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
@@ -762,6 +1023,9 @@ function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
     ws.data.q == d.q || throw(ArgumentError(
         "$context: workspace charge q $(ws.data.q) does not match " *
         "distribution charge q $(d.q)"))
+    ws.data.B0 == d.B0 || throw(ArgumentError(
+        "$context: workspace magnetic field B0 $(ws.data.B0) does not match " *
+        "distribution magnetic field B0 $(d.B0)"))
     R = size(d.U, 4)
     ws.rank == R || throw(ArgumentError(
         "$context: workspace rank $(ws.rank) does not match distribution rank $R"))
@@ -818,32 +1082,131 @@ end
     return nothing
 end
 
+function _fourier_3d_magnetic_x_shear!(U::Array{Complex{T}, 4},
+        basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
+        τ_x::T) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz, R = size(U)
+    hbar = basis.hbar
+    qB0 = data.q * data.B0
+    ay = first(basis.y_domain)
+    Vmax_x = (T(π) * hbar) / basis.hx
+    vx = basis.vx
+    y = basis.y
+    G_xy = data.G_xy
+
+    @inbounds for a in 1:R, l in 1:Nz, j in 1:Ny, i in 1:Nx
+        U[i, j, l, a] *= G_xy[i, j]
+    end
+    mul!(U, data.plan_fx_U, U)
+    @inbounds for j in 1:Ny
+        qB0_dy = qB0 * (y[j] - ay)
+        for i in 1:Nx
+            v = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
+            iszero(v) && continue
+            θ = -(τ_x * ((v * T(0.5)) * v)) / hbar
+            isfinite(θ) || _throw_phase_overflow("3D Fourier magnetic kinetic x", T)
+            p = cis(θ)
+            for a in 1:R, l in 1:Nz
+
+                U[i, j, l, a] *= p
+            end
+        end
+    end
+    mul!(U, data.plan_bx_U, U)
+    @inbounds for a in 1:R, l in 1:Nz, j in 1:Ny, i in 1:Nx
+        U[i, j, l, a] *= conj(G_xy[i, j])
+    end
+    return nothing
+end
+
+function _fourier_3d_magnetic_y_shear!(U::Array{Complex{T}, 4},
+        basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
+        τ_y::T) where {T <: Union{Float32, Float64}}
+    Nx, Ny, Nz, R = size(U)
+    hbar = basis.hbar
+    qB0 = data.q * data.B0
+    ax = first(basis.x_domain)
+    Vmax_y = (T(π) * hbar) / basis.hy
+    vy = basis.vy
+    x = basis.x
+
+    mul!(U, data.plan_fy_U, U)
+    @inbounds for j in 1:Ny
+        vyj = vy[j]
+        for i in 1:Nx
+            v = _wrap_brillouin(vyj - qB0 * (x[i] - ax), Vmax_y)
+            iszero(v) && continue
+            θ = -(τ_y * ((v * T(0.5)) * v)) / hbar
+            isfinite(θ) || _throw_phase_overflow("3D Fourier magnetic kinetic y", T)
+            p = cis(θ)
+            for a in 1:R, l in 1:Nz
+
+                U[i, j, l, a] *= p
+            end
+        end
+    end
+    mul!(U, data.plan_by_U, U)
+    return nothing
+end
+
 function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
         basis::CoadjointFourierBasis3D{T}, data::_Fourier3DWorkspaceData{T},
         τ_kin::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz, R = size(U)
     hbar = basis.hbar
-    phx = data.phx
-    phy = data.phy
-    phz = data.phz
+    if iszero(data.B0)
+        phx = data.phx
+        phy = data.phy
+        phz = data.phz
 
-    _fill_kinetic_phases_3d!(phx, basis.Tx, hbar, τ_kin, "3D Fourier kinetic x")
-    _fill_kinetic_phases_3d!(phy, basis.Ty, hbar, τ_kin, "3D Fourier kinetic y")
-    _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
+        _fill_kinetic_phases_3d!(phx, basis.Tx, hbar, τ_kin, "3D Fourier kinetic x")
+        _fill_kinetic_phases_3d!(phy, basis.Ty, hbar, τ_kin, "3D Fourier kinetic y")
+        _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
 
-    mul!(U, data.plan_fft_U, U)
-    @inbounds for a in 1:R
-        for l in 1:Nz
-            pzl = phz[l]
-            for j in 1:Ny
-                pyz = phy[j] * pzl
-                for i in 1:Nx
-                    U[i, j, l, a] *= phx[i] * pyz
+        mul!(U, data.plan_fft_U, U)
+        @inbounds for a in 1:R
+            for l in 1:Nz
+                pzl = phz[l]
+                for j in 1:Ny
+                    pyz = phy[j] * pzl
+                    for i in 1:Nx
+                        U[i, j, l, a] *= phx[i] * pyz
+                    end
                 end
             end
         end
+        mul!(U, data.plan_ifft_U, U)
+        all(isfinite, U) || _throw_orbital_overflow_3d(T)
+        return nothing
     end
-    mul!(U, data.plan_ifft_U, U)
+
+    # H_z commutes with H_{xy}^{mag}: exact mp(2) 3-shear Landau propagator in (x, y)
+    # composed with exact 1D Fourier kinetic step in z.
+    qB0 = data.q * data.B0
+    θ_tot = qB0 * τ_kin
+    isfinite(θ_tot) || _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
+    nsub = max(1, ceil(Int, abs(θ_tot) / (T(π) / T(3))))
+    θ_sub = θ_tot / T(nsub)
+    τ_x = tan(T(0.5) * θ_sub) / qB0
+    τ_y = sin(θ_sub) / qB0
+    for _ in 1:nsub
+        _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
+        _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
+        _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
+    end
+
+    phz = data.phz
+    _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
+    mul!(U, data.plan_fz_U, U)
+    @inbounds for a in 1:R, l in 1:Nz
+
+        pzl = phz[l]
+        for j in 1:Ny, i in 1:Nx
+
+            U[i, j, l, a] *= pzl
+        end
+    end
+    mul!(U, data.plan_bz_U, U)
     all(isfinite, U) || _throw_orbital_overflow_3d(T)
     return nothing
 end

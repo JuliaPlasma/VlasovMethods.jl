@@ -19,6 +19,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
+  and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
+  `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
+  `CoadjointMaxwellWorkspace`): adds `B0::T` (default `zero(T)`) validated against periodic Dirac
+  flux quantisation `q * B0 * Lx * Ly / (2π * ħ) ∈ ℤ \ {0}`, exports `coadjoint_magnetic_hbar`,
+  `coadjoint_landau_distribution`, and `coadjoint_landau_maxwell_state` for exact magnetic-periodic
+  Landau–Fourier initial states, implements the exact `mp(2)` 3-shear Landau kinetic propagator
+  (with subcycling for large cyclotron steps) in 2D2V/3D3V Vlasov–Poisson and Landau-gauge Peierls
+  substeps (with symmetric cyclotron subcycling, total `Bz = Bz_self + B0`, and gauge-covariant
+  Weyl currents and kinetic invariants) in 2D2V/3D3V Vlasov–Maxwell with 0 B warm step allocation
+  in `Float32` and `Float64`.
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)

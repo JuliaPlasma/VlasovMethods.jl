@@ -252,6 +252,7 @@ include("coadjoint/maxwell_distribution.jl")
 include("coadjoint/maxwell_integrator.jl")
 
 # 2D2V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
+include("coadjoint/magnetic.jl")
 include("coadjoint/distribution_2d.jl")
 include("coadjoint/maxwell_2d.jl")
 
@@ -260,7 +261,9 @@ include("coadjoint/distribution_3d.jl")
 include("coadjoint/maxwell_3d.jl")
 
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
-       coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
+       coadjoint_hbar, coadjoint_magnetic_hbar, coadjoint_landau_distribution,
+       coadjoint_landau_maxwell_state, coadjoint_invariants, wigner_distribution,
+       husimi_distribution
 export CoadjointSplitting, CoadjointWorkspace, coadjoint_step!, CoadjointIntegrator
 export CoadjointMaxwellState, coadjoint_maxwell_fields, coadjoint_maxwell_invariants
 export CoadjointMaxwellSplitting, CoadjointMaxwellWorkspace, coadjoint_maxwell_step!,

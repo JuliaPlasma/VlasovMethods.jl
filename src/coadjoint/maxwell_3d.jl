@@ -236,6 +236,10 @@ Fields:
 
   - `basis::CoadjointFourierBasis3D{T}` (`const`): 3D periodic Fourier spectral basis;
   - `q::T` (`const`): particle charge (finite and nonzero, default `-one(T)`);
+  - `B0::T` (`const`): uniform external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``
+    (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
+    ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
+    [`coadjoint_magnetic_hbar`](@ref));
   - `U::Array{Complex{T}, 4}`: `Nx × Ny × Nz × R` orbital tensor;
   - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights;
   - `Ax::Array{T, 3}`, `Ay::Array{T, 3}`, `Az::Array{T, 3}`: `Nx × Ny × Nz` Coulomb-gauge vector
@@ -244,7 +248,7 @@ Fields:
     solenoidal transverse electric field components.
 
     CoadjointMaxwellState3D(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-        q = -one(T), project_coulomb = false)
+        q = -one(T), B0 = zero(T), project_coulomb = false)
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
@@ -288,6 +292,7 @@ underflow or overflow (K203).
 mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
     const q::T
+    const B0::T
     U::Array{Complex{T}, 4}
     Λ::Vector{T}
     Ax::Array{T, 3}
@@ -307,10 +312,13 @@ mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
             @nospecialize(Ey_perp::AbstractArray{<:Real, 3}),
             @nospecialize(Ez_perp::AbstractArray{<:Real, 3});
             @nospecialize(q::Real = -one(T)),
+            @nospecialize(B0::Real = zero(T)),
             project_coulomb::Bool = false) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T = _validate_maxwell_3d_state(
             basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, q, project_coulomb)
-        return new{T}(basis, q_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T)
+        B0_T = _validate_magnetic_field_2d(
+            T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState3D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T)
     end
 end
 
@@ -514,6 +522,50 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
         q = q_T, project_coulomb = false)
 end
 
+@doc raw"""
+    coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T}, g_xyz, F_perp, F_vz,
+        Ax_init, Ay_init, Az_init, Ex_perp_init, Ey_perp_init, Ez_perp_init;
+        q = -one(T), B0 = zero(T), drift = (zero(T), zero(T)),
+        rmax = length(basis), rtol = T(1e-10), rescale_mass = true,
+        project_coulomb = true)
+
+Construct a positive rank-`R` 3D3V [`CoadjointMaxwellState3D`](@ref) in the exact discrete
+Landau–Fourier eigenbasis (via [`coadjoint_landau_distribution`](@ref)) coupled to initial
+3D Coulomb-gauge electromagnetic fields under a uniform external magnetic field
+``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``.
+"""
+function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
+        @nospecialize(g_xyz), @nospecialize(F_perp), @nospecialize(F_vz),
+        @nospecialize(Ax_init), @nospecialize(Ay_init), @nospecialize(Az_init),
+        @nospecialize(Ex_perp_init), @nospecialize(Ey_perp_init),
+        @nospecialize(Ez_perp_init);
+        @nospecialize(q::Real = -one(T)),
+        @nospecialize(B0::Real = zero(T)),
+        drift::Tuple{Real, Real} = (zero(T), zero(T)),
+        @nospecialize(rmax::Integer = length(basis)),
+        @nospecialize(rtol::Real = T(1e-10)),
+        rescale_mass::Bool = true,
+        project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
+    d = coadjoint_landau_distribution(basis, g_xyz, F_perp, F_vz;
+        q, B0, drift, rmax, rtol, rescale_mass)
+    Ax = _init_maxwell_3d_field(basis, Ax_init, "Ax_init")
+    Ay = _init_maxwell_3d_field(basis, Ay_init, "Ay_init")
+    Az = _init_maxwell_3d_field(basis, Az_init, "Az_init")
+    Ex_perp = _init_maxwell_3d_field(basis, Ex_perp_init, "Ex_perp_init")
+    Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
+    Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
+    if project_coulomb
+        _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
+        (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
+         all(isfinite, Ex_perp) && all(isfinite, Ey_perp) && all(isfinite, Ez_perp)) ||
+            throw(ArgumentError(
+                "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
+    end
+    return CoadjointMaxwellState3D(
+        basis, d.U, d.Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
+        q = d.q, B0 = d.B0, project_coulomb = false)
+end
+
 function _peierls_decompose_x_3d!(G_phase::Array{Complex{T}, 3},
         Ax_bar::Matrix{T}, plan_fx, plan_bx,
         basis::CoadjointFourierBasis3D{T}, q::T,
@@ -663,34 +715,76 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
     plan_fz = plan_fft!(u_buf, 3)
     plan_bz = plan_ifft!(u_buf, 3)
 
+    has_B0 = !iszero(st.B0)
+    ax_dom = first(basis.x_domain)
+    ay_dom = first(basis.y_domain)
+    qB0 = q * st.B0
+    Vmax_x = (T(π) * basis.hbar) / basis.hx
+    Vmax_y = (T(π) * basis.hbar) / basis.hy
+    G_xy = has_B0 ?
+           _build_landau_gauge_xy(
+        T, basis.x, basis.y, ax_dom, ay_dom, q, st.B0, basis.hbar) :
+           Matrix{Complex{T}}(undef, 0, 0)
+
     for a in 1:R
         la = Λ[a]
         iszero(la) && continue
         fac = (q * la) * inv_dV
 
-        # x canonical momentum current
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            u_buf[i, j, l] = U[i, j, l, a]
-        end
-        mul!(u_buf, plan_fx, u_buf)
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            u_buf[i, j, l] *= vx[i]
-        end
-        mul!(u_buf, plan_bx, u_buf)
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            Jx[i, j, l] += fac * real(conj(U[i, j, l, a]) * u_buf[i, j, l])
+        # x kinetic current (Landau-x gauge when B0 != 0)
+        if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = G_xy[i, j] * U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fx, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny
+
+                qB0_dy = qB0 * (basis.y[j] - ay_dom)
+                for i in 1:Nx
+                    u_buf[i, j, l] *= _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
+                end
+            end
+            mul!(u_buf, plan_bx, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                Jx[i, j, l] += fac *
+                               real(conj(U[i, j, l, a]) *
+                                    (conj(G_xy[i, j]) * u_buf[i, j, l]))
+            end
+        else
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] = U[i, j, l, a]
+            end
+            mul!(u_buf, plan_fx, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                u_buf[i, j, l] *= vx[i]
+            end
+            mul!(u_buf, plan_bx, u_buf)
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                Jx[i, j, l] += fac * real(conj(U[i, j, l, a]) * u_buf[i, j, l])
+            end
         end
 
-        # y canonical momentum current
+        # y kinetic current (Landau-y gauge when B0 != 0)
         @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
             u_buf[i, j, l] = U[i, j, l, a]
         end
         mul!(u_buf, plan_fy, u_buf)
-        @inbounds for l in 1:Nz, j in 1:Ny
+        if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny
 
-            vyj = vy[j]
-            for i in 1:Nx
-                u_buf[i, j, l] *= vyj
+                vyj = vy[j]
+                for i in 1:Nx
+                    u_buf[i, j, l] *= _wrap_brillouin(
+                        vyj - qB0 * (basis.x[i] - ax_dom), Vmax_y)
+                end
+            end
+        else
+            @inbounds for l in 1:Nz, j in 1:Ny
+
+                vyj = vy[j]
+                for i in 1:Nx
+                    u_buf[i, j, l] *= vyj
+                end
             end
         end
         mul!(u_buf, plan_by, u_buf)
@@ -844,7 +938,7 @@ function coadjoint_maxwell_fields(
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         Bx[i, j, l] = real(buf1[i, j, l])
         By[i, j, l] = real(buf2[i, j, l])
-        Bz[i, j, l] = real(buf3[i, j, l])
+        Bz[i, j, l] = real(buf3[i, j, l]) + st.B0
     end
 
     Jx, Jy, Jz = _maxwell_3d_weyl_currents(st, n, buf1)
@@ -943,6 +1037,16 @@ function coadjoint_maxwell_invariants(
     invNy = inv(T(Ny))
     invNz = inv(T(Nz))
     vx_grid, vy_grid, vz_grid = basis.vx, basis.vy, basis.vz
+    has_B0 = !iszero(st.B0)
+    ax_dom = first(basis.x_domain)
+    ay_dom = first(basis.y_domain)
+    qB0 = q * st.B0
+    Vmax_x = (T(π) * basis.hbar) / basis.hx
+    Vmax_y = (T(π) * basis.hbar) / basis.hy
+    G_xy = has_B0 ?
+           _build_landau_gauge_xy(
+        T, basis.x, basis.y, ax_dom, ay_dom, q, st.B0, basis.hbar) :
+           Matrix{Complex{T}}(undef, 0, 0)
 
     plan_fx = plan_fft!(buf1, 1)
     plan_bx = plan_ifft!(buf1, 1)
@@ -952,17 +1056,34 @@ function coadjoint_maxwell_invariants(
     for a in 1:R
         la = Λ[a]
         iszero(la) && continue
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            buf2[i, j, l] = conj(buf1[i, j, l]) * U[i, j, l, a]
+        if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                buf2[i, j, l] = (conj(buf1[i, j, l]) * G_xy[i, j]) * U[i, j, l, a]
+            end
+        else
+            @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+                buf2[i, j, l] = conj(buf1[i, j, l]) * U[i, j, l, a]
+            end
         end
         mul!(buf2, plan_fx, buf2)
         wx = (T(0.5) * la) * invNx
-        @inbounds for l in 1:Nz, j in 1:Ny
+        if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny
 
-            qAxb = q * Ax_bar[j, l]
-            for i in 1:Nx
-                vx = vx_grid[i] - qAxb
-                energy_kinetic_x += wx * (vx * vx) * abs2(buf2[i, j, l])
+                qAxb = q * Ax_bar[j, l] - qB0 * (basis.y[j] - ay_dom)
+                for i in 1:Nx
+                    vx = _wrap_brillouin(vx_grid[i] - qAxb, Vmax_x)
+                    energy_kinetic_x += wx * (vx * vx) * abs2(buf2[i, j, l])
+                end
+            end
+        else
+            @inbounds for l in 1:Nz, j in 1:Ny
+
+                qAxb = q * Ax_bar[j, l]
+                for i in 1:Nx
+                    vx = vx_grid[i] - qAxb
+                    energy_kinetic_x += wx * (vx * vx) * abs2(buf2[i, j, l])
+                end
             end
         end
     end
@@ -980,12 +1101,24 @@ function coadjoint_maxwell_invariants(
         end
         mul!(buf2, plan_fy, buf2)
         wy = (T(0.5) * la) * invNy
-        @inbounds for l in 1:Nz, j in 1:Ny
+        if has_B0
+            @inbounds for l in 1:Nz, j in 1:Ny
 
-            vyj = vy_grid[j]
-            for i in 1:Nx
-                vy = vyj - q * Ay_bar[i, l]
-                energy_kinetic_y += wy * (vy * vy) * abs2(buf2[i, j, l])
+                vyj = vy_grid[j]
+                for i in 1:Nx
+                    vy = _wrap_brillouin(
+                        vyj - (q * Ay_bar[i, l] + qB0 * (basis.x[i] - ax_dom)), Vmax_y)
+                    energy_kinetic_y += wy * (vy * vy) * abs2(buf2[i, j, l])
+                end
+            end
+        else
+            @inbounds for l in 1:Nz, j in 1:Ny
+
+                vyj = vy_grid[j]
+                for i in 1:Nx
+                    vy = vyj - q * Ay_bar[i, l]
+                    energy_kinetic_y += wy * (vy * vy) * abs2(buf2[i, j, l])
+                end
             end
         end
     end
@@ -1062,6 +1195,8 @@ struct _Fourier3DMaxwellWorkspaceData{
     T <: Union{Float32, Float64},
     PFX, PBX, PFY, PBY, PFZ, PBZ, PF3, PB3, PFX3, PBX3, PFY3, PBY3, PFZ3, PBZ3
 }
+    B0::T
+    G_xy::Matrix{Complex{T}}
     U_tmp::Array{Complex{T}, 4}
     n0::Array{T, 3}
     Ax_bar::Matrix{T}
@@ -1103,8 +1238,12 @@ struct _Fourier3DMaxwellWorkspaceData{
 end
 
 function _build_maxwell_3d_workspace_data(
-        basis::CoadjointFourierBasis3D{T}, R::Int) where {T <: Union{Float32, Float64}}
+        basis::CoadjointFourierBasis3D{T}, R::Int,
+        q::T = -one(T), B0::T = zero(T)) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    G_xy = _build_landau_gauge_xy(
+        T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
+        q, B0, basis.hbar)
     U_tmp = zeros(Complex{T}, Nx, Ny, Nz, R)
     n0 = Array{T, 3}(undef, Nx, Ny, Nz)
     Ax_bar = Matrix{T}(undef, Ny, Nz)
@@ -1146,7 +1285,7 @@ function _build_maxwell_3d_workspace_data(
     plan_bz_3d = plan_ifft(hat1, 3)
 
     return _Fourier3DMaxwellWorkspaceData(
-        U_tmp, n0, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
+        B0, G_xy, U_tmp, n0, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Az_backup,
         Ex_perp_backup, Ey_perp_backup, Ez_perp_backup,
@@ -1156,20 +1295,22 @@ function _build_maxwell_3d_workspace_data(
 end
 
 function CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer;
-        q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+        q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
     N_tot = length(basis)
     !(rank isa Bool) && 1 <= rank <= N_tot || throw(ArgumentError(
         "CoadjointMaxwellWorkspace: rank must lie in 1:$N_tot, got $rank"))
     r = Int(rank)
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellWorkspace")
-    data = _build_maxwell_3d_workspace_data(basis, r)
+    B0_T = _validate_magnetic_field_2d(
+        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellWorkspace")
+    data = _build_maxwell_3d_workspace_data(basis, r, q_T, B0_T)
     return CoadjointMaxwellWorkspace(basis, q_T, r, data)
 end
 
 function CoadjointMaxwellWorkspace(
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
     _check_maxwell_3d_shape(st, "CoadjointMaxwellWorkspace")
-    return CoadjointMaxwellWorkspace(st.basis, size(st.U, 4); q = st.q)
+    return CoadjointMaxwellWorkspace(st.basis, size(st.U, 4); q = st.q, B0 = st.B0)
 end
 
 function _check_maxwell_workspace_3d(st::CoadjointMaxwellState3D{TS},
@@ -1204,6 +1345,8 @@ function _check_maxwell_workspace_3d(st::CoadjointMaxwellState3D{TS},
         "state hbar $(st.basis.hbar)"))
     ws.q == st.q || throw(ArgumentError(
         "$context: workspace charge q = $(ws.q) does not match state charge q = $(st.q)"))
+    ws.data.B0 == st.B0 || throw(ArgumentError(
+        "$context: workspace magnetic field B0 = $(ws.data.B0) does not match state magnetic field B0 = $(st.B0)"))
     R = size(st.U, 4)
     ws.n_cols == R || throw(ArgumentError(
         "$context: workspace rank $(ws.n_cols) does not match state rank $R"))
@@ -1469,28 +1612,47 @@ function _maxwell_3d_step_x!(st::CoadjointMaxwellState3D{T},
         G_phase[i, j, l] = cis(θ_g)
     end
 
-    # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(Gx) * U
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        g_conj = conj(G_phase[i, j, l])
-        s = zero(T)
-        for a in 1:R
-            u = U[i, j, l, a]
-            s += Λ[a] * abs2(u)
-            U_tmp[i, j, l, a] = g_conj * u
+    # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(Gx) * (G_xy) * U
+    has_B0 = !iszero(data.B0)
+    G_xy = data.G_xy
+    if has_B0
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            g_conj = conj(G_phase[i, j, l]) * G_xy[i, j]
+            s = zero(T)
+            for a in 1:R
+                u = U[i, j, l, a]
+                s += Λ[a] * abs2(u)
+                U_tmp[i, j, l, a] = g_conj * u
+            end
+            n0[i, j, l] = s * inv_dV
         end
-        n0[i, j, l] = s * inv_dV
+    else
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            g_conj = conj(G_phase[i, j, l])
+            s = zero(T)
+            for a in 1:R
+                u = U[i, j, l, a]
+                s += Λ[a] * abs2(u)
+                U_tmp[i, j, l, a] = g_conj * u
+            end
+            n0[i, j, l] = s * inv_dV
+        end
     end
 
     # 3. 1D FFT along x, exact k_x = 0 current Jx0(y, z), and kinetic phase advance
     mul!(U_tmp, data.plan_fx_U, U_tmp)
     vx_grid = basis.vx
     fac_J0 = q / ((basis.Lx * basis.hy) * basis.hz)
+    qB0 = q * data.B0
+    ay_dom = first(basis.y_domain)
+    Vmax_x = (T(π) * hbar) / basis.hx
     @inbounds for l in 1:Nz, j in 1:Ny
 
-        qAxb = q * Ax_bar[j, l]
+        qAxb = has_B0 ? (q * Ax_bar[j, l] - qB0 * (basis.y[j] - ay_dom)) : q * Ax_bar[j, l]
         sj = zero(T)
         for i in 1:Nx
-            v1 = vx_grid[i] - qAxb
+            v_raw = vx_grid[i] - qAxb
+            v1 = has_B0 ? _wrap_brillouin(v_raw, Vmax_x) : v_raw
             isfinite(v1) || _throw_maxwell_phase_overflow("3D Fourier kinetic x", T)
             iszero(v1) && continue
             θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar
@@ -1507,19 +1669,34 @@ function _maxwell_3d_step_x!(st::CoadjointMaxwellState3D{T},
         Jx0[j, l] = fac_J0 * sj
     end
 
-    # 4. Inverse 1D FFT along x, post-step density n1, and restore gauge U = Gx * U_tmp
+    # 4. Inverse 1D FFT along x, post-step density n1, and restore gauge U = Gx * conj(G_xy) * U_tmp
     mul!(U_tmp, data.plan_bx_U, U_tmp)
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        g_ijl = G_phase[i, j, l]
-        s = zero(T)
-        for a in 1:R
-            u = U_tmp[i, j, l, a]
-            s += Λ[a] * abs2(u)
-            U[i, j, l, a] = g_ijl * u
+    if has_B0
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            g_ijl = G_phase[i, j, l] * conj(G_xy[i, j])
+            s = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, l, a]
+                s += Λ[a] * abs2(u)
+                U[i, j, l, a] = g_ijl * u
+            end
+            n1_ijl = s * inv_dV
+            isfinite(n1_ijl) || _throw_maxwell_overflow("3D Fourier post-step density x", T)
+            buf1[i, j, l] = Complex{T}(n1_ijl - n0[i, j, l])
         end
-        n1_ijl = s * inv_dV
-        isfinite(n1_ijl) || _throw_maxwell_overflow("3D Fourier post-step density x", T)
-        buf1[i, j, l] = Complex{T}(n1_ijl - n0[i, j, l])
+    else
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            g_ijl = G_phase[i, j, l]
+            s = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, l, a]
+                s += Λ[a] * abs2(u)
+                U[i, j, l, a] = g_ijl * u
+            end
+            n1_ijl = s * inv_dV
+            isfinite(n1_ijl) || _throw_maxwell_overflow("3D Fourier post-step density x", T)
+            buf1[i, j, l] = Complex{T}(n1_ijl - n0[i, j, l])
+        end
     end
 
     # 5. Exact closed-form time-integrated current ΔQx from ∂_x ΔQx + q(n1 - n0) = 0
@@ -1622,12 +1799,17 @@ function _maxwell_3d_step_y!(st::CoadjointMaxwellState3D{T},
     mul!(U_tmp, data.plan_fy_U, U_tmp)
     vy_grid = basis.vy
     fac_J0 = q / ((basis.hx * basis.Ly) * basis.hz)
+    has_B0 = !iszero(data.B0)
+    qB0 = q * data.B0
+    ax_dom = first(basis.x_domain)
+    Vmax_y = (T(π) * hbar) / basis.hy
     @inbounds for l in 1:Nz, i in 1:Nx
 
-        qAyb = q * Ay_bar[i, l]
+        qAyb = has_B0 ? (q * Ay_bar[i, l] + qB0 * (basis.x[i] - ax_dom)) : q * Ay_bar[i, l]
         si = zero(T)
         for j in 1:Ny
-            v2 = vy_grid[j] - qAyb
+            v_raw = vy_grid[j] - qAyb
+            v2 = has_B0 ? _wrap_brillouin(v_raw, Vmax_y) : v_raw
             isfinite(v2) || _throw_maxwell_phase_overflow("3D Fourier kinetic y", T)
             iszero(v2) && continue
             θ = -(τ_sub * ((v2 * T(0.5)) * v2)) / hbar
@@ -1839,11 +2021,30 @@ function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
     half_τ = T(0.5) * τ_sub
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     _maxwell_3d_step_phi!(st, data, half_τ)
-    _maxwell_3d_step_x!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_3d_step_y!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_3d_step_z!(st, data, τ_sub, ωp2, diamagnetic)
-    _maxwell_3d_step_y!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_3d_step_x!(st, data, half_τ, ωp2, diamagnetic)
+    if iszero(data.B0)
+        _maxwell_3d_step_x!(st, data, half_τ, ωp2, diamagnetic)
+        _maxwell_3d_step_y!(st, data, half_τ, ωp2, diamagnetic)
+        _maxwell_3d_step_z!(st, data, τ_sub, ωp2, diamagnetic)
+        _maxwell_3d_step_y!(st, data, half_τ, ωp2, diamagnetic)
+        _maxwell_3d_step_x!(st, data, half_τ, ωp2, diamagnetic)
+    else
+        θ_cyc = abs((st.q * data.B0) * half_τ)
+        isfinite(θ_cyc) || _throw_maxwell_phase_overflow("3D cyclotron subcycle", T)
+        n_cyc = max(1, ceil(Int, θ_cyc / T(0.5)))
+        δ = half_τ / T(n_cyc)
+        half_δ = T(0.5) * δ
+        for _ in 1:n_cyc
+            _maxwell_3d_step_x!(st, data, half_δ, ωp2, diamagnetic)
+            _maxwell_3d_step_y!(st, data, δ, ωp2, diamagnetic)
+            _maxwell_3d_step_x!(st, data, half_δ, ωp2, diamagnetic)
+        end
+        _maxwell_3d_step_z!(st, data, τ_sub, ωp2, diamagnetic)
+        for _ in 1:n_cyc
+            _maxwell_3d_step_x!(st, data, half_δ, ωp2, diamagnetic)
+            _maxwell_3d_step_y!(st, data, δ, ωp2, diamagnetic)
+            _maxwell_3d_step_x!(st, data, half_δ, ωp2, diamagnetic)
+        end
+    end
     _maxwell_3d_step_phi!(st, data, half_τ)
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
