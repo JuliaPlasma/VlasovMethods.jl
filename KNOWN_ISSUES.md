@@ -1673,3 +1673,20 @@ has left the file, or that lived only on a merged branch, stays taken.
   implicit plasma substep, which calls no `lu!`, and allocates 0 B.
 - **kind:** defect
 - **found:** 2026-12-11
+
+### K211 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
+- **evidence:** the implicit plasma substep has no stability step limit, but its Picard iteration
+  for the trapezoid potential converges only up to a step that depends on the state; beyond it
+  the step throws `ErrorException` and rolls back all five state fields. On the state of
+  `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl` (`L = 4π`, `rmax = 4`,
+  `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4.0, 4)`) on
+  `CoadjointSplineBasis((0.0, L), 32, 3; hbar)`, `CoadjointMaxwellSplitting(4; max_iterations =
+  40)` throws `coadjoint_maxwell_step!: spline Picard iteration failed to converge in 40
+  iterations` on the first step at `ωp·dt = 5.16` (`dt = 10 hx`), and leaves the state bit-exact
+  unchanged (Julia 1.13.5). Order 2 converges at `ωp·dt = 3.09`, `4.12` and `5.16`, and order 4
+  at `3.09` and `4.12`; the Yoshida substeps of order 4 reach `ωp·τ_sub ≈ 8.8`.
+- **kind:** defect (a limit of the Picard solve)
+- **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
+  iteration throws `ErrorException` and rolls back

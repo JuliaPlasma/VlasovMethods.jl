@@ -61,9 +61,12 @@ response stays split between the potential and kinetic substeps. In 1D2V with ``
 the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit plasma substep ``P``:
 the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1`` and ``A_2``,
 with the potential of the mean of the old and new density, exactly unitary in the metric of the
-basis. It has no step limit for non-uniform modes on either 1D basis. A Picard iteration with
-Anderson acceleration solves for that potential, with tolerance `tol` and budget
-`max_iterations`. Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
+basis. Its linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and
+the non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
+``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
+potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
+depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
+Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
 \circ \Phi_V(\tau/2)``, which keeps the plasma-frequency step limit; a 1D2V state with
 ``\omega_p = 0`` takes the explicit split too.
@@ -1307,7 +1310,8 @@ end
 # system and applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of
 # the remaining kinetic phase τ (λ_m - λ_min). The transform is exactly unitary in the basis
 # metric. Its linearisation about a uniform plasma has unit-modulus eigenvalues for every τ, so
-# the non-uniform plasma response has no step limit; an exact kinetic phase would alias and bring
+# the non-uniform plasma response sets no stability step limit (the Picard iteration still
+# converges only up to a state-dependent step); an exact kinetic phase would alias and bring
 # back resonance bands. E1_bar and E2 advance with the trapezoid kinetic momentum and transverse
 # current, minus the uniform diamagnetic term `ωp² A` that Φ_EM integrates. The Picard update
 # divides each Fourier mode of the residual by `1 + g0 (2 x / θ) / (1 + x²)` with

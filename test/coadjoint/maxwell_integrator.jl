@@ -932,14 +932,21 @@ end
     # spline basis, below 1e-6 on the Fourier basis. The noise does not grow without bound: it
     # stays between 4e-4 and 7e-3 from step 200 to step 2000 at ωp * dt = 1.2, and the stable
     # explicit split (diamagnetic=false, ωp * dt = 0.5) reaches 2.9e-4 on the spline basis too.
-    # The bound 0.05 lies far below the content of 1 that the diamagnetic=false control reaches.
+    # The Float32 bound 0.05 is this measured noise ceiling, 5.5e-3, with a margin of about 9;
+    # it is not derived from the rounding. It lies at least 20 times below the content of 1 at
+    # which _k196_max_content stops a growing run, which the diamagnetic=false control reaches.
+    # On the Fourier basis the Float32 state with the 1e-10 seed is exactly uniform, so Float32
+    # also runs a seed of 1e-5, above the rounding of both seeded fields: its content stays at
+    # most 5e-3 over 500 steps on both bases, and the uniform-only rotation of the explicit split
+    # grows it past 1 at ωp * dt = 1.2 and 3.5 on both bases and both orders.
     # The orthonormality and the purity drift accumulate about 2 eps(T) in each of up to 1500
     # substeps in Float32.
     c_bound = T === Float64 ? 1e-6 : 5.0f-2
     tol_inv = T === Float64 ? 1e-12 : T(3000) * eps(T)
+    seeds_ε = T === Float64 ? (T(1e-10),) : (T(1e-10), T(1e-5))
     for spline in (false, true), seed in (:A2, :orbital), ord in (2, 4),
-        ωpdt in (0.9, 1.2, 1.5, 2.5, 3.5)
-        st = _k196_state(T, spline, seed)
+        ωpdt in (0.9, 1.2, 1.5, 2.5, 3.5), ε in seeds_ε
+        st = _k196_state(T, spline, seed; ε)
         st0 = _copy_maxwell_state(st)
         c_max = _k196_max_content(st, CoadjointMaxwellSplitting(ord), ωpdt, 500)
         @test c_max < c_bound
@@ -1053,6 +1060,35 @@ end
             @test all(isfinite, st_wave.U)
             @test norm(st_wave.A2 - A2_exact) / norm(A2_exact) < tol_exact
             @test norm(st_wave.E2 - E2_exact) / norm(E2_exact) < tol_exact
+        end
+    end
+
+    # 7. Λ = [0] with A1_bar ≠ 0 takes the explicit split, which streams exactly: each Fourier
+    # mode k of the orbital gains the phase τ v² / (2 hbar) with v = hbar k - q A1_bar. τ = 3
+    # puts the kinetic phase of mode 2 k1 past π/2, where the implicit plasma substep's Cayley
+    # argument is no longer tan(θ / 2), so running it at ωp = 0 gives an error of 0.16. The
+    # phases are at most 2.4 rad; the error measured is 2 eps(T) in both element types, and the
+    # bound 64 eps(T) leaves a margin for the rounding of the phases and the FFTs.
+    let N = 32, L = T(4π), τ = T(3), q = T(-1.2), A1 = T(0.3),
+        fb = CoadjointFourierBasis((zero(T), L), N; hbar = T(0.7))
+
+        k1 = T(2) * T(π) / L
+        v1 = fb.hbar * k1 - q * A1
+        v2 = fb.hbar * (2 * k1) - q * A1
+        ψ0 = Complex{T}[T(0.8) * cis(k1 * x) + T(0.6) * cis(2 * k1 * x) for x in fb.x]
+        ψ0 ./= norm(ψ0)
+        ψ_exact = Complex{T}[T(0.8) * cis(k1 * x - τ * v1^2 / (2 * fb.hbar)) +
+                             T(0.6) * cis(2 * k1 * x - τ * v2^2 / (2 * fb.hbar))
+                             for x in fb.x]
+        ψ_exact ./= norm(ψ_exact)
+        for ord in (2, 4)
+            st_free = CoadjointMaxwellState(fb, reshape(copy(ψ0), N, 1), T[zero(T)],
+                T[zero(T)], T[one(T)], [1:1], zeros(T, N), zeros(T, N); q, A1_bar = A1,
+                E1_bar = zero(T))
+            coadjoint_maxwell_step!(st_free, CoadjointMaxwellSplitting(ord), τ)
+            @test eltype(st_free.U) === Complex{T}
+            @test norm(st_free.U[:, 1] - ψ_exact) < 64 * eps(T)
+            @test st_free.A1_bar === A1 && iszero(st_free.E1_bar)
         end
     end
 end

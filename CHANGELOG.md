@@ -131,8 +131,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
   `diamagnetic = true`. With `diamagnetic = true` the non-uniform plasma response is integrated
   by an implicit, exactly unitary Cayley plasma substep, so neither the uniform nor the
-  non-uniform plasma oscillation limits the step on either basis; with `diamagnetic = false`
-  the explicit split keeps a plasma-frequency step limit.
+  non-uniform plasma oscillation sets a stability step limit on either basis up to the tested
+  `ωp·dt = 3.5`; the substep's Picard iteration converges only up to a step that depends on the
+  state, and beyond it the step throws and rolls back (K211). With `diamagnetic = false` the
+  explicit split keeps a plasma-frequency step limit.
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
@@ -271,8 +273,9 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Bug Fixes
 
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
-  step limit (K190, #196).** The 1D2V `coadjoint_maxwell_step!` split the non-uniform plasma
-  response between the potential and the kinetic substeps, so a non-uniform perturbation grew
+  stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
+  `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
+  kinetic substeps, so a non-uniform perturbation grew
   from `ωp·dt = 0.9` on (on `L = 4π`, `N = 16`, `ωp = 2`), and on `CoadjointSplineBasis` a
   uniform state grew from its rounding-level content. With `diamagnetic = true` and `ωp ≠ 0`,
   the substep between the two halves of the electromagnetic rotation is now one implicit plasma
@@ -285,7 +288,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   The step is not the same as before: its error constant at order 4 is larger than that of the
   explicit split, and `tol` and `max_iterations` now also bound a Picard iteration on
   `CoadjointFourierBasis`, which throws `ErrorException` and rolls back all five state fields when
-  it does not converge. A warm step allocates 0 B on both bases; on `CoadjointSplineBasis` it
+  it does not converge. The Picard iteration converges only up to a step that depends on the
+  state: on a perturbed state with 32 cubic spline elements, order 4 throws at `ωp·dt = 5.16`
+  (K211). A warm step allocates 0 B on both bases; on `CoadjointSplineBasis` it
   allocated before (K210 records the remaining allocation of `diamagnetic = false`). A `Bool` step
   now throws `ArgumentError`. `diamagnetic = false`, and a state with `ωp = 0`, keep the explicit
   split.
