@@ -567,7 +567,8 @@ in place via the thin QR factorisation of
 ``A = \operatorname{Diag}(\sqrt{g})\,U\,\operatorname{Diag}(\sqrt{\Lambda})`` followed by the
 exact ``R \times R`` SVD of its upper-triangular factor, updating `d.U` and `d.Λ` while
 preserving exact orthonormality ``U^\dagger U = I`` and non-negativity ``\Lambda \ge 0``
-without squaring the condition number.
+without squaring the condition number. A new weight at or below the non-negative `tol` is set
+to zero.
 
 `g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D), or a callable
 `g(x, y)` / `g(x, y, z)` returning finite non-negative real values. Unlike a unitary phase kick,
