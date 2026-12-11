@@ -513,7 +513,13 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     bases and both orders: the non-uniform plasma response sets no stability step limit up to
     that step. The Picard iteration converges only up to a step that depends on the state;
     beyond it, the step throws `ErrorException` and rolls back the state (K211 of
-    `KNOWN_ISSUES.md`).
+    `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
+    matrix-free: GMRES with restart ``\min(N, 64)``, right-preconditioned by the kinetic diagonal
+    of the system, applies the potential through the 1D FFT plans, so the workspace grows as
+    ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of 600 operator
+    products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve would succeed,
+    and the step then also throws `ErrorException` and rolls back (K212 of `KNOWN_ISSUES.md`).
+    `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - With `diamagnetic = false`, or with ``\omega_p = 0``, the plasma substep is the explicit
     split ``\Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2)``, and non-uniform modes
     keep a plasma-frequency step limit.

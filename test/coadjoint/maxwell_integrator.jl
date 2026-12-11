@@ -1698,8 +1698,8 @@ end
 end
 
 @testset "Implicit workspace memory grows as O(N R), $T" for T in (Float64, Float32)
-    # Rank 1, one slice: a workspace with an N × N matrix grows about 4 times from N = 256 to
-    # N = 512, one with O(N R) buffers about 2 times.
+    # Rank 1, one slice: from N = 256 to N = 512, a workspace with two N × N matrices grows 3.2
+    # to 3.9 times in Float64, and the O(N R) workspace 1.85 to 1.96 times.
     for spline in (false, true)
         bytes = map((256, 512)) do N
             st = _k196_state(T, spline, :orbital; ε = T(1e-3), N)

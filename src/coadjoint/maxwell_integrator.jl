@@ -66,6 +66,11 @@ the non-uniform plasma response sets no stability step limit on either 1D basis 
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
 potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
 depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
+Each Picard iterate solves the Cayley system matrix-free, by GMRES with restart
+``\min(N, 64)``, right-preconditioned by its kinetic diagonal, with operators applied by FFT, so
+the workspace grows as ``O(N R)``. Each solve has a budget of 600 operator products; above
+``N = 64`` the GMRES restarts and can stall, and the step then also throws `ErrorException` and
+rolls back.
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
 \circ \Phi_V(\tau/2)``, which keeps the plasma-frequency step limit; a 1D2V state with

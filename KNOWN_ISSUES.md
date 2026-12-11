@@ -1690,3 +1690,25 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect (a limit of the Picard solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
   iteration throws `ErrorException` and rolls back
+
+### K212 · With restart `min(N, 64)`, the preconditioned GMRES of the implicit plasma substep can stall where a dense solve of its Cayley system succeeds.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_krylov_solve!(`
+- **evidence:** the implicit plasma substep of `diamagnetic = true` solves each column of its
+  Cayley system by GMRES with restart `min(N, 64)`, right-preconditioned by `diag(eph)`, with a
+  budget of 600 operator products per solve. Above `N = 64` the GMRES restarts, and its iterations
+  per solve can grow until the budget runs out; the step then throws `ErrorException` naming the
+  basis and rolls back all five state fields. On the state of `_make_perturbed_state` in
+  `test/coadjoint/maxwell_integrator.jl` (`L = 4π`, `rmax = 4`, `Np2 = 4`, `q = -1.3`,
+  `hbar = coadjoint_hbar(L, 4, 4)`), `CoadjointMaxwellSplitting(2; diamagnetic = true,
+  max_iterations = 40)` at `dt = 10 (4π / 32)` (`ωp·dt = 5.16`) throws
+  `coadjoint_maxwell_step!: <basis> Krylov solve failed to converge in 600 operator products`
+  at step 14 of 15, with the state bit-exact unchanged, on cubic splines with `N = 128` and
+  `N = 256` and on the Fourier basis with `N = 128`, in Float64 and Float32 (Julia 1.13.5). The
+  largest solves before that step take 154 to 163 operator products in Float64 and 65 to 245 in
+  Float32, against at most 13 at `ωp·dt ≤ 3.5` on the state of
+  `scripts/maxwell_matrix_free_benchmark.jl`. The dense LU solve of commit `3d5c05f` completes the
+  15 steps. The open follow-ups are a stronger preconditioner and a dense fallback.
+- **kind:** defect (a limit of the Krylov solve)
+- **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
+  the budget of 600 products, and an `ErrorException` with rollback when it runs out
