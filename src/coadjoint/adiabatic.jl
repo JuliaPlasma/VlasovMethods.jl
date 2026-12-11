@@ -23,9 +23,15 @@ end
         mz_max::Union{Nothing, Integer} = nothing)
 
 Replace the Fourier Green multiplier `basis.G_hat` in place with the quasineutral
-adiabatic-electron closure ``\phi = q C_{Te} (n - \bar{n})`` (`modified = false`) or the
-flux-surface-averaged modified adiabatic closure (`modified = true`, zeroing all zonal modes
-``k_y = 0`` in 2D or ``k_y = k_z = 0`` in 3D).
+adiabatic-electron closure ``\phi = q C_{Te} (n - \bar{n})``. With `modified = true`, the
+multiplier of every zonal mode (``k_y = 0`` in 2D, ``k_y = k_z = 0`` in 3D) is zero as well, so
+``\phi`` has no zonal component. This removes the electron response to the zonal density, as the
+modified adiabatic closure does, but it does not determine the zonal potential from the ion
+constraint of that closure, which no Fourier multiplier can express: the zonal potential, and
+with it any zonal flow, stays zero.
+
+Every distribution, workspace and Vlasov–Maxwell state on `basis` reads `basis.G_hat`, so the
+closure applies to all of them. Use a separate basis for a Poisson or Vlasov–Maxwell run.
 
 Optional non-negative integer cutoffs `mx_max`, `my_max`, and `mz_max` apply a symmetric
 Hamiltonian low-pass filter on `basis.G_hat` (`|m_d| ≤ m_max`) to suppress high-``k``
@@ -112,6 +118,15 @@ end
     return θ >= twopi - 1e-12 ? 0.0 : θ
 end
 
+# Signed Dirac flux quantum number q B0 Lx Ly / (2π ħ), evaluated in Float64 and rounded to the
+# integer that _validate_magnetic_field_2d has verified in T.
+function _guiding_center_flux_number(q::T, B0::T, Lx::T, Ly::T,
+        hbar::T) where {T <: Union{Float32, Float64}}
+    return round(Int,
+        (Float64(q) * Float64(B0) * Float64(Lx) * Float64(Ly)) /
+        (2.0 * Float64(π) * Float64(hbar)))
+end
+
 # Build the exact discrete guiding-center joint eigenbasis of (H_mag, W_Rx = exp(i k0 R_x))
 # in Landau-y gauge on the periodic 2D magnetic torus, where R_x = x + wrap(v_y - q B0 x)/(q B0).
 # Computed in Float64 for numerical accuracy of degenerate Landau-shell Schur factorisations,
@@ -134,8 +149,7 @@ function _build_guiding_center_basis_2d(Nx::Int, Ny::Int, ax::T, ay::T, Lx::T, L
     vy64 = hbar64 .* ky64
     # Snap q * B0 to the exact validated integer Dirac flux in Float64 so Float32 rounding in
     # Lx, Ly, and hbar never splits degenerate magnetic Landau shells.
-    n_phi = round(Int, (Float64(q) * Float64(B0) * Lx64 * Ly64) /
-                       (2.0 * Float64(π) * hbar64))
+    n_phi = _guiding_center_flux_number(q, B0, Lx, Ly, hbar)
     qB0 = n_phi * (2.0 * Float64(π) * hbar64) / (Lx64 * Ly64)
     k0 = 2.0 * Float64(π) / Lx64
     Vmax_y = (Float64(π) * hbar64) / hy64
@@ -206,7 +220,7 @@ function _build_guiding_center_basis_2d(Nx::Int, Ny::Int, ax::T, ay::T, Lx::T, L
 end
 
 function _validate_guiding_center_args(::Type{T}, Lx::T, Ly::T, hbar::T,
-        N_tot::Int, q::Real, B0::Real, mass_fraction::Real, rmax::Integer,
+        N_tot::Int, Ny::Int, q::Real, B0::Real, mass_fraction::Real, rmax::Integer,
         caller::AbstractString) where {T <: Union{Float32, Float64}}
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "$caller: rmax = $rmax must be an integer in 1:$N_tot"))
@@ -219,6 +233,14 @@ function _validate_guiding_center_args(::Type{T}, Lx::T, Ly::T, hbar::T,
     B0_T = _validate_magnetic_field_2d(T, Lx, Ly, hbar, q_T, B0, caller)
     !iszero(B0_T) || throw(ArgumentError(
         "$caller: requires nonzero external magnetic field B0, got $B0"))
+    # The guiding-center unitary wraps with v_y, whose zone spans Lx Ny / N_Φ in R_x, so it
+    # commutes with the magnetic Hamiltonian only when N_Φ divides Ny. The N_Φ columns that it
+    # then splits the basis into each need one of the rmax modes.
+    n_phi = abs(_guiding_center_flux_number(q_T, B0_T, Lx, Ly, hbar))
+    Ny % n_phi == 0 || throw(ArgumentError(
+        "$caller: the flux quantum number N_Φ = $n_phi must divide Ny = $Ny"))
+    rmax >= n_phi || throw(ArgumentError(
+        "$caller: rmax = $rmax must be at least the number of guiding-center columns N_Φ = $n_phi"))
     return q_T, B0_T, mf, Int(rmax)
 end
 
@@ -281,13 +303,27 @@ f_0(\mathbf{x}, \mathbf{v}) =
 
 (or its 2D2V analogue without ``v_z``). Uses the joint unitary eigenbasis of the discrete
 2D magnetic Hamiltonian ``\hat{H}_{\mathrm{mag}}`` and discrete guiding-center unitary
-``\hat{W}_{R_x} = \exp(i (2\pi / L_x) \hat{R}_x)``, which commute to machine precision whenever
-the Dirac flux quantum ``N_\Phi = |q B_0| L_x L_y / (2\pi \hbar)`` divides `Nx` and `Ny`.
+``\hat{W}_{R_x} = \exp(i (2\pi / L_x) \hat{R}_x)``, which commute to machine precision when
+the Dirac flux quantum ``N_\Phi = |q B_0| L_x L_y / (2\pi \hbar)`` divides `Ny`; otherwise the
+function throws an `ArgumentError`. The basis is a dense Float64 eigendecomposition of the
+``N_x N_y \times N_x N_y`` magnetic Hamiltonian, with cost ``O((N_x N_y)^3)`` in time and
+``O((N_x N_y)^2)`` in memory.
 
-Modes are truncated per guiding-center column up to `mass_fraction ∈ (0, 1]` (capped evenly by
-`rmax ÷ N_columns`) so hotter columns with lower peak phase-space density are never selectively
-clipped relative to colder columns. When `normalize_density = true`, each guiding-center column
-is renormalised to match its target mass ``n(R_x) |\Omega| / N_{\mathrm{columns}}``.
+The discrete ``R_x`` takes the ``N_\Phi`` values ``a_x + c L_x / N_\Phi``,
+``c = 0, \dots, N_\Phi - 1``, so `n_rx`, `T_rx` and `T_par_rx` are sampled at these points,
+and the density varies in ``x`` on the scale ``L_x / N_\Phi`` even for a uniform `n_rx`.
+
+``f_0`` depends only on the magnetic energy and ``R_x``, so the magnetic kinetic flow leaves it
+invariant. Under [`coadjoint_step!`](@ref), its density has no ``k_y \neq 0`` mode, so with
+`coadjoint_adiabatic_electrons!(basis; modified = true)` the potential vanishes and the state is
+stationary up to the second-order splitting error of the magnetic substep (K210). A closure
+that gives the density ripple in ``x`` a potential, such as `modified = false`, moves it.
+
+Modes are truncated per guiding-center column up to `mass_fraction ∈ (0, 1]`, and each column
+keeps at most `rmax ÷ N_Φ` modes, so hotter columns with lower peak phase-space density are never
+selectively clipped relative to colder columns. `rmax` must be at least ``N_\Phi``. When
+`normalize_density = true`, each guiding-center column is renormalised to match its target mass
+``n(R_x) |\Omega| / N_\Phi``.
 """
 function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T},
         n_rx, T_rx; q::Real = one(T), B0::Real = one(T),
@@ -296,7 +332,8 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
     caller = "coadjoint_guiding_center_distribution"
     N_tot = length(basis)
     q_T, B0_T, mf, rmax_int = _validate_guiding_center_args(
-        T, basis.Lx, basis.Ly, basis.hbar, N_tot, q, B0, mass_fraction, rmax, caller)
+        T, basis.Lx, basis.Ly, basis.hbar, N_tot,
+        basis.Ny, q, B0, mass_fraction, rmax, caller)
 
     Nx, Ny = basis.Nx, basis.Ny
     ax = first(basis.x_domain)
@@ -383,7 +420,8 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
     caller = "coadjoint_guiding_center_distribution"
     N_tot = length(basis)
     q_T, B0_T, mf, rmax_int = _validate_guiding_center_args(
-        T, basis.Lx, basis.Ly, basis.hbar, N_tot, q, B0, mass_fraction, rmax, caller)
+        T, basis.Lx, basis.Ly, basis.hbar, N_tot,
+        basis.Ny, q, B0, mass_fraction, rmax, caller)
 
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     Nxy = Nx * Ny

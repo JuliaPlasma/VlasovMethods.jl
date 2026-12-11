@@ -42,6 +42,42 @@ function _density_3d(d::CoadjointOrbitDistribution3D{T}) where {T}
     return n
 end
 
+_density(d::CoadjointOrbitDistribution2D) = _density_2d(d)
+_density(d::CoadjointOrbitDistribution3D) = _density_3d(d)
+
+# Largest density change and relative energy change after nsteps steps of size τ from make().
+function _stationarity_drift(make, τ, nsteps)
+    d = make()
+    n0 = _density(d)
+    E0 = coadjoint_invariants(d).energy
+    ws = CoadjointWorkspace(d)
+    m = CoadjointSplitting(order = 2)
+    for _ in 1:nsteps
+        coadjoint_step!(d, m, ws, τ)
+    end
+    dn = maximum(abs.(_density(d) .- n0))
+    dE = abs(coadjoint_invariants(d).energy - E0) / max(abs(E0), one(E0))
+    return dn, dE, maximum(n0), length(d.U)
+end
+
+# A guiding-center state without potential is stationary up to the second-order splitting error
+# of the magnetic substep (K210). In Float64 that error dominates, so halving τ at a fixed final
+# time divides the density drift by 4. In Float32 rounding dominates: one rounding of relative
+# size eps(T) per entry of the N × R orbital matrix and step, accumulated as a random walk over
+# its length(U) entries, bounds the drift by sqrt(length(U)) * nsteps * eps(T) times the density,
+# and the energy drift by the same factor.
+function _test_stationary(make, ::Type{T}, nsteps) where {T}
+    dn, dE, nmax, NR = _stationarity_drift(make, T(0.1), nsteps)
+    bound = sqrt(T(NR)) * nsteps * eps(T)
+    @test dE < bound
+    if T === Float64
+        dn_half, _ = _stationarity_drift(make, T(0.05), 2 * nsteps)
+        @test 3.5 < dn / dn_half < 4.5
+    else
+        @test dn < bound * nmax
+    end
+end
+
 @testset "Coadjoint-Orbit Adiabatic & Guiding-Center" begin
     @testset "Exports and argument validation" begin
         for sym in (:coadjoint_adiabatic_electrons!,
@@ -52,7 +88,8 @@ end
 
         Lx, Ly, Lz = 4.0 * Float64(π), 4.0 * Float64(π), 4.0 * Float64(π)
         B0 = 1.0
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 8; q = 1.0)
+        # N_Φ = 8 divides Ny = 8
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, Float64(π), 4; q = 1.0)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
@@ -97,6 +134,25 @@ end
             b3, n1, T1; q = 1.0, B0 = B0, T_par_rx = _ -> -1.0)
         @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: n_rx must return a real number" coadjoint_guiding_center_distribution(
             b2, _ -> true, T1; q = 1.0, B0 = B0)
+        @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: rmax = 7 must be at least the number of guiding-center columns N_Φ = 8$" coadjoint_guiding_center_distribution(
+            b2, n1, T1; q = 1.0, B0 = B0, rmax = 7)
+        @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: rmax = 7 must be at least the number of guiding-center columns N_Φ = 8$" coadjoint_guiding_center_distribution(
+            b3, n1, T1; q = 1.0, B0 = B0, rmax = 7)
+        @test coadjoint_guiding_center_distribution(
+            b2, n1, T1; q = 1.0, B0 = B0, rmax = 8) isa
+              CoadjointOrbitDistribution2D{Float64}
+
+        # N_Φ = 3 divides Ny = 12 but not Ny = 8; Nx = 8 does not matter
+        ħ3 = Lx * Ly / (2π * 3)
+        b2_nphi3 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ3)
+        @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: the flux quantum number N_Φ = 3 must divide Ny = 8$" coadjoint_guiding_center_distribution(
+            b2_nphi3, n1, T1; q = 1.0, B0 = B0)
+        b3_nphi3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ3)
+        @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: the flux quantum number N_Φ = 3 must divide Ny = 8$" coadjoint_guiding_center_distribution(
+            b3_nphi3, n1, T1; q = 1.0, B0 = B0)
+        b2_ny12 = CoadjointFourierBasis2D(Lx, Ly, 8, 12; hbar = ħ3)
+        @test coadjoint_guiding_center_distribution(b2_ny12, n1, T1; q = 1.0, B0 = B0) isa
+              CoadjointOrbitDistribution2D{Float64}
 
         # coadjoint_seed_density! guards
         d2 = coadjoint_landau_distribution(
@@ -122,6 +178,11 @@ end
             d2, (_, _) -> true)
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
             d3, (_, _, _) -> -1.0)
+        d2_rank0 = deepcopy(d2)
+        d2_rank0.U = zeros(ComplexF64, 8, 8, 0)
+        d2_rank0.Λ = Float64[]
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: rank R = 0 must lie in 1:64$" coadjoint_seed_density!(
+            d2_rank0, ones(8, 8))
     end
 
     @testset "coadjoint_adiabatic_electrons! 2D and 3D (Float64 & Float32)" begin
@@ -189,27 +250,42 @@ end
             # Inhomogeneous T(Rx) and constant n(Rx) = 1
             T_prof = rx -> T(0.5) + T(0.15) * sin(k0 * rx)
             n_prof = _ -> one(T)
-            d2 = coadjoint_guiding_center_distribution(
+            make2 = () -> coadjoint_guiding_center_distribution(
                 b2, n_prof, T_prof; q = q, B0 = B0, mass_fraction = T(0.999))
+            d2 = make2()
             @test d2 isa CoadjointOrbitDistribution2D{T}
             @test d2.q == q
             @test d2.B0 == B0
             @test sum(d2.Λ) ≈ Lx * Ly rtol = (T === Float64 ? 1e-12 : 1e-5)
 
-            # Exact stationarity under modified adiabatic electrons in 2D
-            n0 = _density_2d(d2)
-            inv0 = coadjoint_invariants(d2)
+            # Inhomogeneous n(Rx), sampled at Rx = c Lx / 4 with k0 Rx = c π / 2 for c = 0:3, so
+            # with normalize_density each column holds n(Rx) Lx Ly / 4 and the total mass is
+            # (e + 1 + 1/e + 1) Lx Ly / 4. Rounding of the R weights in T bounds the sum by R eps(T).
+            n_inh = rx -> exp(cos(k0 * rx))
+            d2_inh = coadjoint_guiding_center_distribution(
+                b2, n_inh, T_prof; q = q, B0 = B0, mass_fraction = T(0.999))
+            mass_inh = (2 + 2 * cosh(1.0)) * Float64(Lx) * Float64(Ly) / 4
+            @test sum(Float64, d2_inh.Λ) ≈ mass_inh rtol = length(d2_inh.Λ) * eps(T)
+
+            # Stationary under modified adiabatic electrons in 2D, up to the splitting error
+            _test_stationary(make2, T, 10)
+            if T === Float64
+                # With a potential of the density ripple in x the state is not stationary
+                b2_std = CoadjointFourierBasis2D(Lx, Ly, 12, 8; hbar = ħ)
+                coadjoint_adiabatic_electrons!(b2_std; C_Te = one(T), modified = false)
+                make2_std = () -> coadjoint_guiding_center_distribution(
+                    b2_std, n_prof, T_prof; q = q, B0 = B0, mass_fraction = T(0.999))
+                dn_std, _ = _stationarity_drift(make2_std, T(0.1), 10)
+                dn_std_half, _ = _stationarity_drift(make2_std, T(0.05), 20)
+                @test !(3.5 < dn_std / dn_std_half < 4.5)
+            end
+
             ws2 = CoadjointWorkspace(d2)
             m2 = CoadjointSplitting(order = 2)
             for _ in 1:10
                 coadjoint_step!(d2, m2, ws2, T(0.1))
             end
-            n1 = _density_2d(d2)
             inv1 = coadjoint_invariants(d2)
-            tol_stat = T === Float64 ? 1e-8 : 5e-4
-            @test maximum(abs.(n1 .- n0)) < tol_stat
-            @test abs(inv1.energy - inv0.energy) /
-                  max(abs(inv0.energy), one(T)) < tol_stat
             @test inv1.max_orthonormality_error < (T === Float64 ? 1e-12 : 5e-5)
 
             if Base.JLOptions().check_bounds != 1
@@ -220,24 +296,22 @@ end
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 12, 8, 4; hbar = ħ)
             coadjoint_adiabatic_electrons!(b3; C_Te = one(T), modified = true)
             T_par_prof = rx -> T(0.5) + T(0.1) * cos(k0 * rx)
-            d3 = coadjoint_guiding_center_distribution(
+            make3 = () -> coadjoint_guiding_center_distribution(
                 b3, n_prof, T_prof; q = q, B0 = B0, T_par_rx = T_par_prof,
                 mass_fraction = T(0.995), rmax = 64)
+            d3 = make3()
             @test d3 isa CoadjointOrbitDistribution3D{T}
             @test size(d3.U, 4) <= 64
             @test sum(d3.Λ) ≈ Lx * Ly * Lz rtol = (T === Float64 ? 1e-12 : 1e-5)
 
-            n3_0 = _density_3d(d3)
-            inv3_0 = coadjoint_invariants(d3)
+            d3_inh = coadjoint_guiding_center_distribution(
+                b3, n_inh, T_prof; q = q, B0 = B0, T_par_rx = T_par_prof,
+                mass_fraction = T(0.995), rmax = 64)
+            @test sum(Float64, d3_inh.Λ) ≈ mass_inh * Float64(Lz) rtol = length(d3_inh.Λ) *
+                                                                         eps(T)
+
+            _test_stationary(make3, T, 8)
             ws3 = CoadjointWorkspace(d3)
-            for _ in 1:8
-                coadjoint_step!(d3, m2, ws3, T(0.1))
-            end
-            n3_1 = _density_3d(d3)
-            inv3_1 = coadjoint_invariants(d3)
-            @test maximum(abs.(n3_1 .- n3_0)) < tol_stat
-            @test abs(inv3_1.energy - inv3_0.energy) /
-                  max(abs(inv3_0.energy), one(T)) < tol_stat
 
             if Base.JLOptions().check_bounds != 1
                 @test _alloc_adiabatic_step!(d3, m2, ws3, T(0.1)) == 0
@@ -259,14 +333,9 @@ end
             b2_shift = CoadjointFourierBasis2D(
                 (-T(2) * T(π), T(2) * T(π)), (-T(π), T(π)), 12, 8; hbar = ħ)
             coadjoint_adiabatic_electrons!(b2_shift; C_Te = one(T), modified = true)
-            d2_neg = coadjoint_guiding_center_distribution(
+            make_neg = () -> coadjoint_guiding_center_distribution(
                 b2_shift, n_prof, T_prof; q = -one(T), B0 = B0, mass_fraction = T(0.999))
-            n_neg_0 = _density_2d(d2_neg)
-            ws_neg = CoadjointWorkspace(d2_neg)
-            for _ in 1:6
-                coadjoint_step!(d2_neg, m2, ws_neg, T(0.1))
-            end
-            @test maximum(abs.(_density_2d(d2_neg) .- n_neg_0)) < tol_stat
+            _test_stationary(make_neg, T, 6)
 
             # Zero-mass edge case returns valid single-orbital zero-weight state
             d2_zero = coadjoint_guiding_center_distribution(
@@ -357,6 +426,17 @@ end
             @test maximum(abs.(n3_1 .- g3_arr .* n3_0)) < tol
             U3 = reshape(d3.U, 128, :)
             @test norm(U3' * U3 - I) < tol
+
+            # The 3D callable path seeds as the array of its grid values does
+            g3 = (x, y, z) -> one(T) + T(0.1) * cos(x) * cos(z) + T(0.05) * sin(y)
+            d3_arr = coadjoint_guiding_center_distribution(
+                b3, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
+            d3_fun = deepcopy(d3_arr)
+            coadjoint_seed_density!(
+                d3_arr, T[g3(b3.x[i], b3.y[j], b3.z[l]) for i in 1:8, j in 1:4, l in 1:4])
+            coadjoint_seed_density!(d3_fun, g3)
+            @test d3_fun.Λ ≈ d3_arr.Λ rtol = 8 * eps(T)
+            @test d3_fun.U ≈ d3_arr.U rtol = 8 * eps(T)
 
             # Evolve perturbed 3D adiabatic state and verify Hamiltonian conservation
             ws3 = CoadjointWorkspace(d3)

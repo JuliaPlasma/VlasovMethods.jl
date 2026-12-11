@@ -20,14 +20,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### New Features
 
 - **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and
-  3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (standard
-  and flux-surface-averaged modified adiabatic closures with optional symmetric spectral low-pass
-  cutoffs `mx_max`, `my_max`, `mz_max` on `basis.G_hat`), `coadjoint_guiding_center_distribution`
-  (exact discrete magnetic-torus guiding-center Maxwellian equilibria with per-column truncation
-  and optional per-column density normalisation for inhomogeneous ``n(R_x)``, ``T_\perp(R_x)``,
-  and ``T_\parallel(R_x)``), and `coadjoint_seed_density!` (exact thin-QR and ``R \times R`` SVD
-  density modulation preserving ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial
-  velocity kick), all supporting `Float32` and `Float64`.
+  3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (the
+  standard adiabatic closure, and with `modified = true` a variant that sets the Green multiplier
+  of every zonal mode to zero, which removes the electron response to the zonal density and keeps
+  the zonal potential at zero; it is not the flux-surface-averaged modified closure, because it does
+  not determine the zonal potential from the ion constraint, so there are no zonal flows; optional
+  symmetric spectral low-pass cutoffs `mx_max`, `my_max`, `mz_max`). The closure writes
+  `basis.G_hat`, which every distribution, workspace and Vlasov–Maxwell state on that basis reads,
+  so a Poisson or Vlasov–Maxwell run needs a separate basis. Also exports
+  `coadjoint_guiding_center_distribution` (discrete magnetic-torus guiding-center Maxwellian
+  equilibria with per-column truncation and optional per-column density normalisation for
+  inhomogeneous ``n(R_x)``, ``T_\perp(R_x)``, and ``T_\parallel(R_x)``). The guiding-center basis
+  is exact only when the flux quantum number ``N_\Phi = |q B_0| L_x L_y / (2\pi \hbar)`` divides
+  `Ny`, so the function throws an `ArgumentError` otherwise, and also when `rmax < N_Φ`, because
+  each guiding-center column needs one mode. The construction is a dense `Float64`
+  eigendecomposition, with cost ``O((N_x N_y)^3)``. Its state is stationary under
+  `coadjoint_step!` only with `modified = true` adiabatic electrons, and then up to the
+  second-order splitting error of the magnetic substep (K210). Finally exports
+  `coadjoint_seed_density!` (exact thin-QR and ``R \times R`` SVD density modulation preserving
+  ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial velocity kick), all supporting
+  `Float32` and `Float64`.
 - **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
   and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
   `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
