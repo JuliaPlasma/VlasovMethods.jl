@@ -328,7 +328,8 @@ Fields:
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 4}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
 arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
-`Λ`, or `Bool` or non-finite `U`. It does not check or normalise the orthonormality of `U`:
+`Λ`, `Bool` or non-finite `U`, or a `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or
+not verifiably flux-quantised in `T`. It does not check or normalise the orthonormality of `U`:
 callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
 when `Λ` is to hold the spectrum of ``\rho``.
 
@@ -598,12 +599,10 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
     sort!(pairs; by = p -> (-p[1], p[2], p[3]))
 
+    # Normalised z Fourier mode m at node l, evaluated where it is used so that only the active
+    # modes cost anything.
     inv_sqrt_Nz = inv(sqrt(T(Nz)))
-    cz = Matrix{Complex{T}}(undef, Nz, Nz)
-    @inbounds for m in 1:Nz, l in 1:Nz
-
-        cz[l, m] = cispi(T(2 * mod((l - 1) * (m - 1), Nz)) / T(Nz)) * inv_sqrt_Nz
-    end
+    cz(l, m) = cispi(T(2 * mod((l - 1) * (m - 1), Nz)) / T(Nz)) * inv_sqrt_Nz
 
     if g_const
         thresh_const = rtol_T * pairs[1][1]
@@ -615,7 +614,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
             wp, α, m = pairs[c]
             Λ_sel[c] = g0 * wp
             for l in 1:Nz
-                cz_lm = cz[l, m]
+                cz_lm = cz(l, m)
                 for j in 1:Ny
                     row_off = (j - 1) * Nx
                     for i in 1:Nx
@@ -631,15 +630,16 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
     end
 
-    thresh_cand = rtol_T * pairs[1][1]
-    n_cand = max(1, count(p -> p[1] >= thresh_cand, pairs))
+    # The modulation by g_xyz changes the spectrum, so rtol applies to the singular values of the
+    # modulated matrix of all active product orbitals, not to the product weights.
+    n_cand = length(pairs)
     sqrt_g = sqrt.(g_vals)
     A = Matrix{Complex{T}}(undef, N_tot, n_cand)
     @inbounds for c in 1:n_cand
         wp, α, m = pairs[c]
         sw = sqrt(wp)
         for l in 1:Nz
-            cz_lm = cz[l, m] * sw
+            cz_lm = cz(l, m) * sw
             l_off = (l - 1) * N_xy
             for j in 1:Ny
                 row_off = (j - 1) * Nx
@@ -940,7 +940,7 @@ end
 
 function _build_workspace_data_3d(
         basis::CoadjointFourierBasis3D{T}, R::Int, q::T,
-        B0::T = zero(T)) where {T <: Union{Float32, Float64}}
+        B0::T) where {T <: Union{Float32, Float64}}
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     G_xy = _build_landau_gauge_xy(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
@@ -1180,8 +1180,9 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
         return nothing
     end
 
-    # H_z commutes with H_{xy}^{mag}: exact mp(2) 3-shear Landau propagator in (x, y)
-    # composed with exact 1D Fourier kinetic step in z.
+    # H_z commutes with H_{xy}^{mag}: the symmetric 3-shear Landau propagator in (x, y), which
+    # approximates exp(-iτ H_xy^mag / ħ) on the finite grid with a local error O(τ³) (K210),
+    # composed with the exact 1D Fourier kinetic step in z.
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
     isfinite(θ_tot) || _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)

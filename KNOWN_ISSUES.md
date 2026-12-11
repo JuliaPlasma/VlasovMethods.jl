@@ -1670,3 +1670,59 @@ has left the file, or that lived only on a merged branch, stays taken.
   concretely either. The fix is in the keyword constructor of `GMRES` in GeometricSolvers.
 - **kind:** upstream
 - **found:** 2026-12-09
+
+### K210 · The magnetic kinetic substep of the 2D2V and 3D3V `coadjoint_step!` is the symmetric 3-shear map, not the exponential of the discrete magnetic Hamiltonian that `coadjoint_landau_distribution` diagonalises, so a discrete Landau eigenstate moves by O(τ³) per step.
+
+- **location:** `src/coadjoint/distribution_2d.jl` `function _fourier_2d_kinetic_step!(`
+- **evidence:** the shears of `_fourier_2d_magnetic_x_shear!` and `_fourier_2d_magnetic_y_shear!`
+  wrap the velocities into the Brillouin zone, so on the finite grid they do not commute to a
+  constant and the mp(2) factorisation of the continuum cyclotron rotation is not exact. On
+  `CoadjointFourierBasis2D(1.0, 1.0, 2, 2; hbar = 1 / (2π))` with `q = B0 = 1` and the ground state
+  of `coadjoint_landau_distribution(...; rmax = 1)`, one kinetic substep moves the projector
+  `u u'` by `2.17e-4`, `2.82e-5` and `3.56e-6` in the Frobenius norm at `τ = 0.2`, `0.1` and
+  `0.05`, while `exp(-iτH/ħ)` of `_build_landau_hamiltonian_2d` keeps it to `8e-16`; on `4 × 4`
+  nodes the shear map gives `1.05e-7`, `1.91e-8` and `2.64e-9`. The 3D substep
+  (`src/coadjoint/distribution_3d.jl` `function _fourier_3d_kinetic_step!(`) uses the same shears
+  in `(x, y)`. The map is symmetric, so the Strang and Yoshida compositions keep their orders; the
+  testset "magnetic kinetic substep against the discrete Landau exponential (K210)" asserts the
+  third-order local error. An exact substep needs the dense `Nx Ny × Nx Ny` propagator or its
+  eigenbasis, which is a decision on cost.
+- **kind:** defect
+- **found:** PR #211
+
+### K211 · No test runs the `B0 ≠ 0` branch of the 2D2V `coadjoint_maxwell_invariants` or checks the Vlasov–Maxwell energy with `B0 ≠ 0`.
+
+- **location:** `test/coadjoint/magnetic.jl`
+- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback"
+  calls `coadjoint_maxwell_invariants` only on the 3D state `st3`, and asserts no energy. The
+  review of PR #211 reports that the order-4 energy error of the 2D2V Vlasov–Maxwell step with
+  `B0 ≠ 0` is not monotone in `dt`, and asks whether the Yoshida stages lose order when their
+  cyclotron subcycle counts differ; this file does not reproduce that measurement.
+- **kind:** missing test
+- **found:** PR #211
+
+### K213 · The Dirac flux check accepts a non-integer flux up to a quarter flux quantum once `sqrt(eps(T)) * abs(flux)` reaches `1/4`, from `abs(flux) ≈ 724` in `Float32`.
+
+- **location:** `src/coadjoint/magnetic.jl` `function _validate_magnetic_field_2d(`
+- **evidence:** the tolerance is `min(sqrt(eps(T)) * max(1, abs(flux)), 1/4)`. With unit lengths,
+  `q = 1` and `hbar = Float32(1 / (2π))`, `B0 = 1000.25f0` and `B0 = 1000.2f0` are accepted, and
+  `B0 = 100.25f0` is refused. At `B0 = 1000.25f0` the flux evaluates to `1000.25` in `Float32`
+  (`1000.2500404` in `Float64` from the same stored inputs), so the Landau gauge factor over one
+  period, `cispi(-2 flux)`, is `-0.00025 - 1.0im`: a quarter turn from `1`. A tolerance from the
+  rounding of the flux alone, about `16 eps(T) abs(flux)`, refuses both, but also refuses a user's
+  `hbar` that is quantised to fewer digits than `T` holds, which is a legitimate input. Normalising
+  an accepted field to the nearest verified integer flux changes the user's `B0` without notice.
+  Both are decisions on the tolerance.
+- **kind:** defect
+- **found:** PR #211
+
+### K214 · The magnetic Vlasov–Maxwell substeps repeat whole loops only to multiply by the Landau gauge factor `G_xy`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_step_axis!(`
+- **evidence:** the pre-step density loop and the gauge-restore loop of `_maxwell_2d_step_axis!`
+  exist twice, once with `conj(G_phase[i, j]) * G_xy[i, j]` and once with `conj(G_phase[i, j])`;
+  `_maxwell_3d_step_x!` in `src/coadjoint/maxwell_3d.jl` repeats the same pairs. One loop with a
+  loop-invariant factor gives the same values, apart from the sign of a zero, and removes about
+  50 lines; its effect on the zero-allocation warm steps is not measured.
+- **kind:** defect
+- **found:** PR #211

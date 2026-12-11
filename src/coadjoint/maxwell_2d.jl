@@ -107,7 +107,8 @@ Fields:
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`. It does not check or
+`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, or a `B0` that is `Bool`,
+non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in `T`. It does not check or
 enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) or
 Coulomb-gauge solenoidality (``\nabla \cdot A = \nabla \cdot E_\perp = 0``): supply orthonormal
 columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields without an
@@ -812,7 +813,7 @@ end
 
 function _build_maxwell_2d_workspace_data(
         basis::CoadjointFourierBasis2D{T}, R::Int,
-        q::T = -one(T), B0::T = zero(T)) where {T <: Union{Float32, Float64}}
+        q::T, B0::T) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
     G_xy = _build_landau_gauge_xy(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),

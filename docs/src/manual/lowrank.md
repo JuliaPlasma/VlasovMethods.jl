@@ -572,7 +572,8 @@ invs = coadjoint_invariants(d)
 ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis2D`](@ref)
 to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\perp,y})``
 (``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
-``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x``) in `Float32` or
+``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x + B_0`` with the uniform
+external field `B0`, zero by default) in `Float32` or
 `Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
 `project_coulomb = true` (default) and performs positive square-root factorisation with the exact
 canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
@@ -661,7 +662,8 @@ invs3 = coadjoint_invariants(d3)
 to the 3D Coulomb-gauge electromagnetic fields
 ``(A_x, A_y, A_z, E_{\perp,x}, E_{\perp,y}, E_{\perp,z})``
 (``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
-``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A`` with ``\nabla \cdot B = 0``) in `Float32`
+``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` with the uniform
+external field `B0`, zero by default, and ``\nabla \cdot B = 0``) in `Float32`
 or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
 and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
 `(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
@@ -671,8 +673,11 @@ projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist 
 of the Peierls substeps cannot see; the step applies the same projection to its currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
-as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A`` and Weyl
-minimal-coupling currents `(Jx, Jy, Jz)`. [`coadjoint_maxwell_invariants`](@ref) evaluates the
+as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
+currents `(Jx, Jy, Jz)`. With `B0 == 0` all three are exact Weyl minimal-coupling currents. With
+`B0 ≠ 0`, `Jz` stays one, and `Jx` and `Jy` use the kinetic velocity of the magnetic substeps
+instead: after the Peierls and Landau gauge transforms, the external and the dynamical shift are
+wrapped together into the Brillouin zone. [`coadjoint_maxwell_invariants`](@ref) evaluates the
 exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
 `energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,

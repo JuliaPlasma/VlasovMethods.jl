@@ -31,14 +31,30 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
   and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
   `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
-  `CoadjointMaxwellWorkspace`): adds `B0::T` (default `zero(T)`) validated against periodic Dirac
-  flux quantisation `q * B0 * Lx * Ly / (2π * ħ) ∈ ℤ \ {0}`, exports `coadjoint_magnetic_hbar`,
-  `coadjoint_landau_distribution`, and `coadjoint_landau_maxwell_state` for exact magnetic-periodic
-  Landau–Fourier initial states, implements the exact `mp(2)` 3-shear Landau kinetic propagator
-  (with subcycling for large cyclotron steps) in 2D2V/3D3V Vlasov–Poisson and Landau-gauge Peierls
-  substeps (with symmetric cyclotron subcycling, total `Bz = Bz_self + B0`, and gauge-covariant
-  Weyl currents and kinetic invariants) in 2D2V/3D3V Vlasov–Maxwell with 0 B warm step allocation
-  in `Float32` and `Float64`.
+  `CoadjointMaxwellWorkspace`): adds `B0::T` (default `zero(T)`). A nonzero `B0` must satisfy
+  periodic Dirac flux quantisation `q * B0 * Lx * Ly / (2π * ħ) ∈ ℤ \ {0}`; `B0 = 0` is accepted
+  without it. The validators refuse a nonzero `B0` that rounds to zero in `T`, a half-integer flux
+  at large flux counts (the tolerance is capped at a quarter flux quantum, K213), and a flux too
+  large to verify in `T` (`16 eps(T) |flux| ≥ 1/4`, that is above `2^17` in `Float32` and `2^46`
+  in `Float64`). Exports `coadjoint_magnetic_hbar`, which refuses a flux count too large to verify
+  in `T` and a result below `floatmin(T)`, the smallest `hbar` the Fourier bases accept,
+  `coadjoint_landau_distribution`, and
+  `coadjoint_landau_maxwell_state` for magnetic-periodic Landau–Fourier initial states (the 3D3V
+  `coadjoint_landau_distribution` with a nonuniform `g_xyz` applies `rtol` to the spectrum after
+  the spatial modulation). The 2D2V/3D3V Vlasov–Poisson solvers use the symmetric `mp(2)` 3-shear
+  Landau kinetic propagator (with subcycling for large cyclotron steps), and the 2D2V/3D3V
+  Vlasov–Maxwell solvers use Landau-gauge Peierls substeps (with symmetric cyclotron subcycling,
+  total `Bz = Bz_self + B0`, and gauge-covariant Weyl currents and kinetic invariants), with 0 B
+  warm step allocation in `Float32` and `Float64`. With `B0 ≠ 0`, `Jx` and `Jy` of the 3D3V
+  `coadjoint_maxwell_fields` use the wrapped kinetic velocity of the magnetic substeps (Peierls
+  transform, with the external and dynamical shifts wrapped together into the Brillouin zone). On
+  the finite grid the 3-shear map approximates `exp(-iτ H_mag/ħ)` of the discrete magnetic
+  Hamiltonian with a local error `O(τ³)`: the Strang and Yoshida orders hold, but a discrete
+  Landau eigenstate is not exactly stationary (K210). The Landau gauge factor `G_xy` is
+  evaluated in `Float64` with a compensated phase and exact reduction, so its error does not grow
+  with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
+  invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
+  (K214).
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)

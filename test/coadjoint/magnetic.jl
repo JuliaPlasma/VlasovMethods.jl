@@ -13,6 +13,11 @@ function _alloc_vm_mag(st::S, m::M, ws::W, τ::T) where {S, M, W, T}
     return @allocated coadjoint_maxwell_step!(st, m, ws, τ)
 end
 
+function _alloc_landau_3d(b::B, g::G, Fp::P, Fz::Z) where {B, G, P, Z}
+    coadjoint_landau_distribution(b, g, Fp, Fz; rmax = 1)
+    return @allocated coadjoint_landau_distribution(b, g, Fp, Fz; rmax = 1)
+end
+
 @testset "Coadjoint-Orbit External Magnetic Field" begin
     @testset "Exports and coadjoint_magnetic_hbar validation" begin
         for sym in (:coadjoint_magnetic_hbar, :coadjoint_landau_distribution,
@@ -130,7 +135,7 @@ end
         F_maxw(E) = exp(-E) / (2.0 * Float64(π))
         g_uni(x, y) = 1.0
 
-        # Exact stationary Landau thermal equilibrium
+        # Landau thermal equilibrium: invariants conserved to round-off and splitting error (K210)
         ħ_eq = coadjoint_magnetic_hbar(Lx, Ly, B0, 5.0, 16)
         b_eq = CoadjointFourierBasis2D(Lx, Ly, 16, 16; hbar = ħ_eq)
         d_eq = coadjoint_landau_distribution(b_eq, g_uni, F_maxw; B0 = B0)
@@ -255,17 +260,19 @@ end
             @test log2(errs[1] / errs[2]) > lo
         end
 
-        # 2D VM rollback on overflow (both infinite and finite-angle Int subcycle overflow)
+        # 2D VM rollback on overflow (both infinite and finite-angle Int subcycle overflow), with
+        # nonzero divergence-free transverse fields so that a leading EM half-step changes them
+        Ex_ov = [0.02 * cos(0.5 * y) for x in b2.x, y in b2.y]
+        Ey_ov = [0.015 * cos(0.5 * x) for x in b2.x, y in b2.y]
         st2_ov = CoadjointMaxwellState2D(
             b2, st2_ref.U, st2_ref.Λ, st2_ref.Ax, st2_ref.Ay,
-            st2_ref.Ex_perp, st2_ref.Ey_perp; q = st2_ref.q, B0 = st2_ref.B0)
-        U_snap = copy(st2_ov.U)
-        Ax_snap = copy(st2_ov.Ax)
+            Ex_ov, Ey_ov; q = st2_ref.q, B0 = st2_ref.B0)
+        snaps = map(copy, (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp))
+        @test !iszero(st2_ov.Ex_perp) && !iszero(st2_ov.Ey_perp)
         for τ_ov in (floatmax(Float64), 1e25)
             @test_throws r"^coadjoint_maxwell_step!: .*overflow" coadjoint_maxwell_step!(
                 st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, τ_ov)
-            @test st2_ov.U == U_snap
-            @test st2_ov.Ax == Ax_snap
+            @test (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp) == snaps
         end
 
         # 2D VP rollback on finite-angle Int subcycle overflow
@@ -344,6 +351,192 @@ end
                 @test _alloc_vm_mag(
                     st3, CoadjointMaxwellSplitting(order = 2),
                     CoadjointMaxwellWorkspace(st3), T(0.1)) == 0
+            end
+        end
+    end
+
+    @testset "hbar floor, B0 rounding, and flux quantisation at large flux" begin
+        for T in (Float64, Float32)
+            # hbar = B0 / (2π) for unit lengths, V_eff = 1, and rank 1 (one flux quantum)
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: resulting hbar = .* is not finite and ≥ floatmin" coadjoint_magnetic_hbar(
+                one(T), one(T), floatmin(T), one(T), 1)
+            ħ_min = coadjoint_magnetic_hbar(one(T), one(T), T(8) * floatmin(T), one(T), 1)
+            @test ħ_min >= floatmin(T)
+            @test CoadjointFourierBasis2D(one(T), one(T), 4, 4; hbar = ħ_min).hbar == ħ_min
+
+            ħ = T(1 / (2π))
+            b = CoadjointFourierBasis2D(one(T), one(T), 4, 4; hbar = ħ)
+            U = zeros(Complex{T}, 4, 4, 1)
+            U[1, 1, 1] = one(Complex{T})
+            Λ = T[1]
+            q = one(T)
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: B0 = .* is nonzero but rounds to zero in" CoadjointOrbitDistribution2D(
+                b, U, Λ; q, B0 = big"1e-400")
+            @test CoadjointOrbitDistribution2D(b, U, Λ; q, B0 = 0.0).B0 === zero(T)
+
+            # flux = q B0 Lx Ly / (2π ħ) ≈ B0; a half-integer flux is refused at every size
+            # that T can verify, and an integer flux is accepted there
+            for B0 in (T(3), T(2048), T(2)^16)
+                @test CoadjointOrbitDistribution2D(b, U, Λ; q, B0).B0 == B0
+            end
+            for B0 in (T(2.5), T(2048.5), T(2)^16 + T(0.5))
+                @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: external magnetic field B0 = .* violates periodic Dirac flux" CoadjointOrbitDistribution2D(
+                    b, U, Λ; q, B0)
+            end
+            # 16 eps(T) |flux| reaches a quarter flux quantum at |flux| = 2^17 in Float32 and at
+            # 2^46 in Float64; the fluxes below lie a factor 8 and 16 above those bounds
+            B0_big = T == Float32 ? T(2)^20 : T(2)^50
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: flux = .* is too large to verify periodic Dirac flux quantisation" CoadjointOrbitDistribution2D(
+                b, U, Λ; q, B0 = B0_big)
+            # coadjoint_magnetic_hbar refuses the flux count the constructors cannot verify
+            # (2^19 and 2^49 here); at a flux count a factor 2 inside the bound (2^16 and 2^45)
+            # it returns an hbar that the constructors accept
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: flux quantum number .* is too large to verify" coadjoint_magnetic_hbar(
+                one(T), one(T), B0_big, one(T), 1; q)
+            B0_ok = T == Float32 ? T(2)^17 : T(2)^46
+            ħ_ok = coadjoint_magnetic_hbar(one(T), one(T), B0_ok, one(T), 1; q)
+            b_ok = CoadjointFourierBasis2D(one(T), one(T), 4, 4; hbar = ħ_ok)
+            @test CoadjointOrbitDistribution2D(b_ok, U, Λ; q, B0 = B0_ok).B0 == B0_ok
+        end
+    end
+
+    @testset "Brillouin wrap keeps velocities inside the zone" begin
+        for T in (Float64, Float32)
+            Vmax = T(0.7)
+            wrap(v) = VlasovMethods._wrap_brillouin(v, Vmax)
+            @test wrap(prevfloat(Vmax)) === prevfloat(Vmax)
+            @test wrap(-Vmax) === -Vmax
+            @test wrap(T(0.3)) === T(0.3)
+            @test wrap(Vmax) == -Vmax
+            @test isapprox(wrap(T(1.5) * Vmax), T(-0.5) * Vmax; rtol = 8 * eps(T))
+            @test isapprox(wrap(T(-1.5) * Vmax), T(0.5) * Vmax; rtol = 8 * eps(T))
+        end
+    end
+
+    @testset "3D Landau initializer: rtol after modulation, linear z-mode storage" begin
+        for T in (Float64, Float32)
+            # Product weights w_xy = 1 (four modes) times w_z = (1, 1/4); the mean of g over z
+            # is 1, so the total mass of the modulated state is 4 * (1 + 1/4) = 5.
+            b3 = CoadjointFourierBasis3D(
+                one(T), one(T), one(T), 2, 2, 2; hbar = T(1 / (2π)))
+            Fz(vz) = iszero(vz) ? one(T) : T(0.25)
+            g(x, y, z) = one(T) + T(0.5) * cospi(T(2) * z)
+            d_full = coadjoint_landau_distribution(
+                b3, g, E -> one(T), Fz; q = one(T), B0 = one(T), rtol = T(1e-6))
+            d_cut = coadjoint_landau_distribution(
+                b3, g, E -> one(T), Fz; q = one(T), B0 = one(T), rtol = T(0.5))
+            R = size(d_cut.U, 4)
+            @test size(d_full.U, 4) == 8
+            @test 1 <= R < 8
+            @test isapprox(coadjoint_invariants(d_full).mass, T(5); rtol = 32 * eps(T))
+            @test isapprox(coadjoint_invariants(d_cut).mass, T(5); rtol = 32 * eps(T))
+            # the kept weights are the leading weights of the full modulated spectrum
+            @test isapprox(d_cut.Λ, d_full.Λ[1:R] .* (T(5) / sum(d_full.Λ[1:R]));
+                rtol = 32 * eps(T))
+
+            # One active z mode m = 2: the orbital is the plane wave exp(i kz z) along z
+            Nz = 8
+            b8 = CoadjointFourierBasis3D(
+                one(T), one(T), one(T), 2, 2, Nz; hbar = T(1 / (2π)))
+            Fz2(vz) = vz == b8.vz[2] ? one(T) : zero(T)
+            d8 = coadjoint_landau_distribution(
+                b8, (x, y, z) -> one(T), E -> one(T), Fz2; rmax = 1)
+            for l in 1:Nz
+                @test isapprox(
+                    d8.U[:, :, l, 1], d8.U[:, :, 1, 1] .* cispi(T(2 * (l - 1)) / Nz);
+                    atol = 8 * eps(T))
+            end
+            # four Landau modes of weight (2π ħ)² = 1 times Lz hvz = 2 (π ħ / hz) / Nz = 1;
+            # rescale_mass moves the mass of all four onto the one kept orbital
+            @test isapprox(d8.Λ, T[4]; rtol = 8 * eps(T))
+
+            # The z modes cost storage linear in Nz: an Nz × Nz phase table would add
+            # 16 (2048² - 1024²) bytes ≥ 24 MiB between the two sizes
+            if Base.JLOptions().check_bounds != 1  # skipped where a run forces --check-bounds=yes
+                Fz0(vz) = iszero(vz) ? one(T) : zero(T)
+                g1(x, y, z) = one(T)
+                a = map((1024, 2048)) do n
+                    bn = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, n;
+                        hbar = T(1 / (2π)))
+                    _alloc_landau_3d(bn, g1, E -> one(T), Fz0)
+                end
+                @test a[2] - a[1] < 2^21
+            end
+        end
+    end
+
+    @testset "magnetic kinetic substep against the discrete Landau exponential (K210)" begin
+        # On a 2×2 grid every Poisson mode is a Nyquist mode, so the step is kinetic only. The
+        # ground state is an eigenvector of the discrete Hamiltonian, so the exact exponential
+        # keeps its projector; the symmetric 3-shear map moves it by O(τ³).
+        for T in (Float64, Float32)
+            b = CoadjointFourierBasis2D(one(T), one(T), 2, 2; hbar = T(1 / (2π)))
+            d0 = coadjoint_landau_distribution(
+                b, (x, y) -> one(T), E -> exp(-E); q = one(T), B0 = one(T), rmax = 1)
+            u0 = vec(d0.U[:, :, 1])
+            errs = map((T(0.4), T(0.2))) do τ
+                d = CoadjointOrbitDistribution2D(b, d0.U, d0.Λ; q = d0.q, B0 = d0.B0)
+                coadjoint_step!(d, CoadjointSplitting(order = 2), CoadjointWorkspace(d), τ)
+                u1 = vec(d.U[:, :, 1])
+                sqrt(sum(abs2, u1 * u1' - u0 * u0'))
+            end
+            @test errs[1] < T(1e-2)
+            @test errs[2] <= T(1.25) * errs[1] / 8 + 64 * eps(T)
+        end
+    end
+
+    @testset "3D VM transverse currents use the wrapped kinetic velocity of the sweeps" begin
+        # Orbital at x = 0, uniform in y and z, constant Ax and Ay. Vmax = π ħ / h = 1 on the
+        # 2×2×2 unit grid, the velocity grids are (0, -1), and n = |U|² / dV = 2 at x = 0.
+        # q = 1/2 and B0 = 2 give one flux quantum, q Ax = 0.35, q Ay = 1.5, q B0 = 1.
+        for T in (Float64, Float32)
+            b3 = CoadjointFourierBasis3D(
+                one(T), one(T), one(T), 2, 2, 2; hbar = T(1 / (2π)))
+            U = zeros(Complex{T}, 2, 2, 2, 1)
+            U[1, :, :, 1] .= T(0.5)
+            Z = zeros(T, 2, 2, 2)
+            Ax = fill(T(0.7), 2, 2, 2)
+            Ay = fill(T(3), 2, 2, 2)
+            q = T(0.5)
+            for (B0, Jx_n, Jy_n) in (
+            # B0 = 2: Jx/n = q mean(wrap(vx - 0.35 + y)) at y = 0 and y = 1/2;
+            # Jy/n = q wrap(0 - 1.5) = q * 0.5
+                (T(2), (q * T(0.15), q * T(-0.35)), q * T(0.5)),
+            # B0 = 0: Jx/n = q mean(vx) - q² Ax and Jy/n = q * 0 - q² Ay, unwrapped
+                (zero(T), (T(-0.425), T(-0.425)), T(-0.75)))
+                st = CoadjointMaxwellState3D(b3, U, T[1], Ax, Ay, Z, Z, Z, Z; q, B0)
+                f = coadjoint_maxwell_fields(st)
+                @test isapprox(f.n[1, :, :], fill(T(2), 2, 2); rtol = 8 * eps(T))
+                for j in 1:2
+                    @test isapprox(f.Jx[1, j, :], fill(2 * Jx_n[j], 2); atol = 32 * eps(T))
+                end
+                @test isapprox(f.Jy[1, :, :], fill(2 * Jy_n, 2, 2); atol = 32 * eps(T))
+            end
+        end
+    end
+
+    @testset "Landau gauge factor against a 256-bit phase at large flux" begin
+        # The reference evaluates exp(-i q B0 (x - ax)(y - ay) / ħ) from the same stored T inputs
+        # in 256-bit arithmetic. The factor rounds a phasor of modulus 1 to Complex{T}, an error
+        # below eps(T) / √2, and adds a few eps(Float64) from the Float64 phase; a phase rounded
+        # in T instead errs by about eps(T) |θ|, with |θ| up to 2π flux.
+        for T in (Float64, Float32)
+            b = CoadjointFourierBasis2D(
+                (T(0.25), T(1.25)), (T(-0.5), T(0.5)), 32, 32; hbar = T(1 / (2π)))
+            ax = first(b.x_domain)
+            ay = first(b.y_domain)
+            for (q, B0) in ((one(T), T(3)), (one(T), T(65536)), (T(-0.5), T(2048)))
+                G = VlasovMethods._build_landau_gauge_xy(
+                    T, b.x, b.y, ax, ay, q, B0, b.hbar)
+                err = setprecision(BigFloat, 256) do
+                    maximum(Iterators.product(1:32, 1:32)) do (i, j)
+                        θ = -(big(q) * big(B0) *
+                              ((big(b.x[i]) - big(ax)) *
+                               (big(b.y[j]) - big(ay)))) / big(b.hbar)
+                        Float64(abs(Complex{BigFloat}(G[i, j]) - cis(θ)))
+                    end
+                end
+                @test err <= 4 * eps(T)
             end
         end
     end
