@@ -1,13 +1,14 @@
 @doc raw"""
     AbstractCoadjointBasis{T <: AbstractFloat}
 
-Abstract supertype of 1D periodic spatial bases for the 1D1V coadjoint-orbit density-operator
+Abstract supertype of 1D spatial bases for the 1D1V coadjoint-orbit density-operator
 representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
 
-Concrete subtypes are [`CoadjointFourierBasis`](@ref) and [`CoadjointSplineBasis`](@ref).
+Concrete subtypes are the periodic [`CoadjointFourierBasis`](@ref) and
+[`CoadjointSplineBasis`](@ref), and the reflecting-wall [`CoadjointSineBasis`](@ref).
 Callers access the basis precision via `eltype(b)`, the number of degrees of freedom via
-`length(b)` (or `b.N`), the periodic domain via `b.domain`, the period via `b.L`, and the
-semiclassical parameter via `b.hbar`.
+`length(b)` (or `b.N`), the domain via `b.domain`, its length (the period of a periodic basis)
+via `b.L`, and the semiclassical parameter via `b.hbar`.
 """
 abstract type AbstractCoadjointBasis{T <: AbstractFloat} end
 

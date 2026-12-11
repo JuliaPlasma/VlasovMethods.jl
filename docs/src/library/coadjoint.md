@@ -18,6 +18,12 @@ Modules = [VlasovMethods]
 Pages = ["coadjoint/integrator.jl"]
 ```
 
+## Reflecting-wall Dirichlet sine basis
+
+```@docs
+CoadjointSineBasis
+```
+
 ## 1D2V Vlasov–Maxwell state, fields, and invariants
 
 ```@autodocs
