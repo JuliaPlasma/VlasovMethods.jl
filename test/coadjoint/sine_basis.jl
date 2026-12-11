@@ -1,5 +1,4 @@
 using LinearAlgebra
-using SparseArrays
 using Test
 using VlasovMethods
 using VlasovMethods: AbstractCoadjointBasis

@@ -333,8 +333,9 @@ Low-rank positive phase-space density operator on a rank-``r`` coadjoint orbit o
 ```
 
 where the ``N \times r`` matrix `U` holds discrete Euclidean-orthonormal orbitals
-(``U^\dagger U = I_r``) on a [`CoadjointFourierBasis`](@ref) or ``M``-orthonormal spline
-coefficient vectors (``U^\dagger M U = I_r``) on a [`CoadjointSplineBasis`](@ref).
+(``U^\dagger U = I_r``) on a [`CoadjointFourierBasis`](@ref) or a [`CoadjointSineBasis`](@ref),
+or ``M``-orthonormal spline coefficient vectors (``U^\dagger M U = I_r``) on a
+[`CoadjointSplineBasis`](@ref).
 
 Fields:
 
@@ -348,8 +349,8 @@ Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a 
 Throws `DimensionMismatch` if `size(U, 1) != length(basis)` or `length(Λ) != size(U, 2)`, and
 `ArgumentError` if `size(U, 2)` is outside `1:length(basis)`, if converted `U` or `Λ` contains
 any non-finite entry, or if any entry of `Λ` is negative. It does not check or enforce the
-orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier basis or ``U^\dagger M U = I_r``
-on a spline basis when `Λ` is to hold the spectrum of ``\rho``.
+orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier or sine basis or
+``U^\dagger M U = I_r`` on a spline basis when `Λ` is to hold the spectrum of ``\rho``.
 
     CoadjointOrbitDistribution(basis, f0; rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
@@ -359,7 +360,7 @@ any non-finite value throws `ArgumentError`. When `f0` is identically zero (or n
 everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
 Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
 and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
-mass when `rescale_mass` is `true`.
+mass when `rescale_mass` is `true`. Throws an `ArgumentError` on a [`CoadjointSineBasis`](@ref).
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
