@@ -218,9 +218,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   before the step) for every `dt ≥ 0` with a finite `γ dt`, from subnormal steps to
   `floatmax(T)`; at a fixed rank a step allocates no heap memory. `γ = 0` and `dt = 0` return the
   state untouched. A Strang-split method `coadjoint_step!(d, method, coll, ws, τ)` combines two
-  half collision steps with the
-  collisionless step. An explicit-Euler Lindblad update of the same state breaks positivity at the
-  same step, which the tests show.
+  half collision steps with the collisionless step. An explicit-Euler Lindblad update of the same
+  state breaks positivity at the same step, which the tests show. The overflow of the mixed
+  density matrix and of the mass sum for weights near `floatmax(T)` is K220.
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
   1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
   periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the
