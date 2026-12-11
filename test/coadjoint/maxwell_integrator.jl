@@ -1728,12 +1728,20 @@ end
     # The Krylov tolerances do not depend on the Picard tolerance tol: at every tol, each
     # accepted relative residual of a step stays within 16 eps(T). A Krylov target tied to
     # tol, max(tol/16, 4 eps(T)), accepts residuals near tol/16 at tol = 1e-2 and floatmax.
+    # At tol = floatmin(T) the Picard iteration converges only on a residual of exactly 0, so
+    # the step may throw on Picard; the Krylov solves it ran still count.
     for tol in (floatmin(T), 64 * eps(T), T(1e-2), floatmax(T))
         st = _k196_state(T, false, :orbital; ε = T(1e-3))
         ws = CoadjointMaxwellWorkspace(st)
         ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
         method = CoadjointMaxwellSplitting(2; tol, max_iterations = 60)
-        coadjoint_maxwell_step!(st, method, ws, T(1.2) / ωp)
+        try
+            coadjoint_maxwell_step!(st, method, ws, T(1.2) / ωp)
+        catch e
+            (tol == floatmin(T) && e isa ErrorException &&
+             startswith(e.msg, "coadjoint_maxwell_step!: Fourier Picard iteration failed")) ||
+                rethrow()
+        end
         imp = ws.data.imp
         @test imp.krylov_max_products > 0
         @test 0 < imp.krylov_max_relres <= 16 * eps(T)
@@ -1920,10 +1928,37 @@ end
     # Each Picard iterate after the first starts each column from its last solution: the
     # Arnoldi products of the 15 steps total 55800 in Float64 and 21018 in Float32, against
     # 73237 and 32962 when every iterate starts from the kinetic solution.
-    @test imp.krylov_total_products < (T === Float64 ? 64000 : 26000)
+    @test 15 * imp.krylov_max_products < imp.krylov_total_products <
+          (T === Float64 ? 64000 : 26000)
     @test imp.krylov_floor_solves > 1
     @test imp.krylov_max_relres isa T
     @test 0 < imp.krylov_max_relres <= VlasovMethods._maxwell_krylov_floor_rtol(T)
+
+    # The GMRES calls of one solve share its budget: with a budget below the 64 products of the
+    # largest solve, every solve that completes stays within the budget, and the first solve
+    # that needs more throws and the step rolls back. Calls that each get the whole budget
+    # complete solves of 42 products under a budget of 40 (Float64) and 52 under 48 (Float32).
+    for budget in 36:4:56
+        st = _make_perturbed_state(basis; rmax = 4, Np2 = 4)
+        ws = CoadjointMaxwellWorkspace(st)
+        ws.data.imp.krylov_budget = budget
+        thrown = false
+        for _ in 1:15
+            snap = _snapshot(st)
+            try
+                coadjoint_maxwell_step!(st, method, ws, T(10) * basis.hx)
+            catch e
+                @test startswith(e.msg,
+                    "coadjoint_maxwell_step!: spline Krylov solve failed to converge in " *
+                    "$budget Arnoldi products")
+                @test _matches_snapshot(st, snap)
+                thrown = true
+                break
+            end
+        end
+        @test thrown
+        @test 0 < ws.data.imp.krylov_max_products <= budget
+    end
 end
 
 @testset "Krylov solve keeps unitarity at a loose Picard tolerance, $T" for T in (
