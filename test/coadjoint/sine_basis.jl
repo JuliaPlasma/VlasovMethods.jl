@@ -346,6 +346,13 @@ end
             ds, CoadjointSplitting(2), CoadjointWorkspace(d), T(0.01))
         @test ds.U == Us
         @test d.U == U0
+
+        # CoadjointIntegrator refuses a sine/spline pair of the same size, domain and hbar.
+        integrator_kind = r"^ArgumentError: CoadjointIntegrator: workspace basis kind"
+        @test_throws integrator_kind CoadjointIntegrator(
+            d, CoadjointSplitting(2), CoadjointWorkspace(spline, 2), (0.0, 0.1), 0.05)
+        @test_throws integrator_kind CoadjointIntegrator(
+            ds, CoadjointSplitting(2), CoadjointWorkspace(d), (0.0, 0.1), 0.05)
     end
 end
 

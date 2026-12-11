@@ -332,8 +332,7 @@ function _check_coadjoint_workspace(d::CoadjointOrbitDistribution{TD},
         "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
     length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
-    if !(ws.basis isa AbstractCoadjointBasis) ||
-       (d.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
+    if typeof(ws.basis).name !== typeof(d.basis).name
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind ($(nameof(typeof(d.basis))))"))
@@ -721,8 +720,8 @@ substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` compos
 applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
-[`CoadjointSplineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref), or
-[`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
+[`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
+or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
 overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
 converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
 exact pre-step state and throws `ErrorException`.

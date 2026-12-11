@@ -28,9 +28,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `CoadjointOrbitDistribution(basis, U, Λ)`, `CoadjointWorkspace`, `coadjoint_invariants` and
   `coadjoint_step!` (Strang order 2 and Yoshida order 4, allocation-free on a warm workspace,
   with bit-exact rollback of `d.U` on a phase overflow) accept it. The phase-space constructor
-  `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError` on this basis. A step that
-  pairs a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
-  `ArgumentError` before any write.
+  `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError` on this basis. The 1D
+  workspace check of `coadjoint_step!`, `CoadjointIntegrator` and `run!` compares the basis
+  types, so a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
+  `ArgumentError` before any write to `d.U` or to the output file.
 
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,

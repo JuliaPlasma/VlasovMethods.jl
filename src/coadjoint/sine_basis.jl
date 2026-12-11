@@ -257,24 +257,6 @@ function _coadjoint_step_impl!(
     return d
 end
 
-# The workspace check compares only whether both bases are Fourier bases, so a sine basis
-# paired with a spline basis of the same size, domain and hbar reaches the step. These two
-# methods throw before any write to d.U.
-function _coadjoint_step_impl!(d::CoadjointOrbitDistribution{T, <:CoadjointSineBasis{T}},
-        ::CoadjointSplitting, workspace::CoadjointWorkspace, ::T, ::T) where {T}
-    throw(ArgumentError(
-        "coadjoint_step!: workspace basis kind ($(nameof(typeof(workspace.basis)))) does not " *
-        "match distribution basis kind ($(nameof(typeof(d.basis))))"))
-end
-
-function _coadjoint_step_impl!(d::CoadjointOrbitDistribution{T},
-        ::CoadjointSplitting, workspace::CoadjointWorkspace{T, <:CoadjointSineBasis{T}},
-        ::T, ::T) where {T}
-    throw(ArgumentError(
-        "coadjoint_step!: workspace basis kind ($(nameof(typeof(workspace.basis)))) does not " *
-        "match distribution basis kind ($(nameof(typeof(d.basis))))"))
-end
-
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution{T, <:CoadjointSineBasis{T}}) where {T}
     basis = d.basis

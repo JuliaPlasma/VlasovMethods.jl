@@ -1425,11 +1425,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:406`
-- **evidence:** the Fourier potential kick (`integrator.jl:406`) and the Fourier kinetic substep
-  (`:431`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:548`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
-  (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
+- **location:** `src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`
+- **evidence:** the Fourier potential kick (`src/coadjoint/integrator.jl`
+  `θ = -(τ_kick * ϕj) / hbar`) and the Fourier kinetic substep (`src/coadjoint/integrator.jl`
+  `θ = -(τ_sub * tm) / hbar`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`,
+  the spline Picard floor (`src/coadjoint/integrator.jl`
+  `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
+  `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
+  `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
   `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
@@ -1477,10 +1480,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
 
-- **location:** `src/coadjoint/distribution.jl:80`
-- **evidence:** `_check_coadjoint_grid` (`distribution.jl:80`) checks only that the nodes
-  `a + j * hx` increase, and `_build_positive_factor` (`:397`) builds the phases from
-  the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
+- **location:** `src/coadjoint/distribution.jl` `all(j -> a + T(j) * hx > a + T(j - 1) * hx`
+- **evidence:** `_check_coadjoint_grid` (`src/coadjoint/distribution.jl`
+  `all(j -> a + T(j) * hx > a + T(j - 1) * hx`) checks only that the nodes `a + j * hx`
+  increase, and `_build_positive_factor` (`src/coadjoint/distribution.jl`
+  `cis(km * (x[j] - a))`) builds the phases from the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
   has the node offsets `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the
   Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
   puts the fractions `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
