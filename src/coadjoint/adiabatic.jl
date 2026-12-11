@@ -33,15 +33,15 @@ Replace the Fourier Green multiplier `basis.G_hat` in place with the quasineutra
 adiabatic-electron closure ``\phi = q C_{Te} (n - \bar{n})``. The keyword `zonal` selects the
 treatment of the zonal modes (``k_y = 0`` in 2D, ``k_y = k_z = 0`` in 3D):
 
-  - `:adiabatic` (default): the zonal modes follow the closure, and only the mean ``k = 0`` mode
-    has the multiplier zero;
+  - `:adiabatic` (default): the zonal modes follow the closure, and the mean ``k = 0`` mode has
+    the multiplier zero;
   - `:zero`: the multiplier of every zonal mode is zero as well, so ``\phi`` has no zonal
     component. This removes the electron response to the zonal density, as the modified adiabatic
     closure does, but it does not determine the zonal potential from the ion constraint of that
     closure, which no Fourier multiplier can express: the zonal potential, and with it any zonal
     flow, stays zero.
 
-Any other value of `zonal` throws an `ArgumentError`.
+Any other `Symbol` throws an `ArgumentError`.
 
 Every distribution, workspace and Vlasov–Maxwell state on `basis` reads `basis.G_hat`, so the
 closure applies to all of them. Use a separate basis for a Poisson or Vlasov–Maxwell run.

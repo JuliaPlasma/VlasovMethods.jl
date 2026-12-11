@@ -118,7 +118,7 @@ end
                 b; zonal = bad)
             @test b.G_hat == G_before
         end
-        # The keyword `modified` no longer exists
+        # `modified` is not a keyword of coadjoint_adiabatic_electrons!
         @test_throws MethodError coadjoint_adiabatic_electrons!(b2; modified = true)
 
         # coadjoint_guiding_center_distribution guards
@@ -212,7 +212,7 @@ end
             @test b2.G_hat[1, 2] == T(2.5)
             @test b2.G_hat[2, 2] == T(2.5)
 
-            # Modified adiabatic closure in 2D zeros all ky = 0 modes (j == 1)
+            # `zonal = :zero` in 2D zeros all ky = 0 modes (j == 1)
             coadjoint_adiabatic_electrons!(b2; C_Te = T(1.25), zonal = :zero, mx_max = 2)
             @test all(iszero, b2.G_hat[:, 1])
             @test b2.G_hat[2, 2] == T(1.25)
@@ -222,7 +222,7 @@ end
             @test b2.G_hat[4, 2] == zero(T) # mx = 3 > 2
             @test b2.G_hat[6, 2] == zero(T) # mx = -3 -> |mx| = 3 > 2
 
-            # Modified adiabatic closure in 3D zeros ky = kz = 0 (j == 1 && l == 1)
+            # `zonal = :zero` in 3D zeros ky = kz = 0 (j == 1 && l == 1)
             ret3 = coadjoint_adiabatic_electrons!(
                 b3; C_Te = T(0.75), zonal = :zero, mx_max = 1, my_max = 2, mz_max = 1)
             @test ret3 === b3
