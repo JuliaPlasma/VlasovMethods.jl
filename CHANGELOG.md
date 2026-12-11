@@ -979,8 +979,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `16 eps(T)` after a GMRES call whose Givens estimate has converged, in both element types and
   independent of `tol`, so the Cayley transform stays unitary to rounding at every `tol`; each
   Picard iterate after the first starts from the last solution of its column. On the 8-column state of
-  `scripts/maxwell_matrix_free_benchmark.jl` (commit `f8f2fcb`, Julia 1.13.5) the workspace
-  takes 2.3 MiB (Fourier) and 8.4 MiB (spline) at N = 1024 in Float64, and a step 15.6–38.5
+  `scripts/maxwell_matrix_free_benchmark.jl` (commit `3a2c44c`, Julia 1.13.5) the workspace
+  takes 2.4 MiB (Fourier) and 8.6 MiB (spline) at N = 1024 in Float64, and a step 13.7–34.8
   ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the same
   system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts
   and can stall where the dense solve succeeded: each solve has a budget of 600 Arnoldi

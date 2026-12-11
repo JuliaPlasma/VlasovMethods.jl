@@ -141,7 +141,7 @@ function main(args)
     `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)`, `bench_state`
     (R_tot = 8, two slices), $REPS timed steps per row. Workspace and implicit buffers:
     `Base.summarysize`. Dense S, W: the two N × N complex matrices of a dense solve, from the
-    formula. Products: the largest number of operator products of one Krylov solve. Floor: the
+    formula. Products: the largest number of Arnoldi products of one Krylov solve. Floor: the
     solves that the floor rule ended. Residual: the largest accepted true relative residual,
     in eps(T).
 
