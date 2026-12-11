@@ -21,10 +21,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and
   3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (the
-  standard adiabatic closure, and with `modified = true` a variant that sets the Green multiplier
-  of every zonal mode to zero, which removes the electron response to the zonal density and keeps
-  the zonal potential at zero; it is not the flux-surface-averaged modified closure, because it does
-  not determine the zonal potential from the ion constraint, so there are no zonal flows; optional
+  standard adiabatic closure for `zonal = :adiabatic` (the default), and for `zonal = :zero` a
+  variant that sets the Green multiplier of every zonal mode to zero, which removes the electron
+  response to the zonal density and keeps the zonal potential at zero; it is not the
+  flux-surface-averaged modified closure, because it does not determine the zonal potential from
+  the ion constraint, so there are no zonal flows; any other `zonal` value throws; optional
   symmetric spectral low-pass cutoffs `mx_max`, `my_max`, `mz_max`). The closure writes
   `basis.G_hat`, which every distribution, workspace and Vlasov–Maxwell state on that basis reads,
   so a Poisson or Vlasov–Maxwell run needs a separate basis. Also exports
@@ -35,8 +36,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `Ny`, so the function throws an `ArgumentError` otherwise, and also when `rmax < N_Φ`, because
   each guiding-center column needs one mode. The construction is a dense `Float64`
   eigendecomposition, with cost ``O((N_x N_y)^3)``. Its state is stationary under
-  `coadjoint_step!` only with `modified = true` adiabatic electrons, and then up to the
-  second-order splitting error of the magnetic substep (K210). Finally exports
+  `coadjoint_step!` only with `zonal = :zero` adiabatic electrons, and then up to the
+  second-order splitting error of the magnetic substep (K210). Its charge `q` defaults to
+  `+one(T)`, because the kinetic species of an adiabatic-electron model is the ions. Finally exports
   `coadjoint_seed_density!` (exact thin-QR and ``R \times R`` SVD density modulation preserving
   ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial velocity kick), all supporting
   `Float32` and `Float64`.

@@ -11,24 +11,37 @@ end
     return k <= N ÷ 2 ? k : k - N
 end
 
+# `true` for `zonal = :zero`, `false` for `zonal = :adiabatic`.
+function _validate_zonal(zonal::Symbol, caller::AbstractString)
+    zonal === :adiabatic && return false
+    zonal === :zero && return true
+    throw(ArgumentError("$caller: zonal must be :adiabatic or :zero, got :$zonal"))
+end
+
 @doc raw"""
     coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
-        C_Te::Real = one(T), modified::Bool = false,
+        C_Te::Real = one(T), zonal::Symbol = :adiabatic,
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing)
     coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
-        C_Te::Real = one(T), modified::Bool = false,
+        C_Te::Real = one(T), zonal::Symbol = :adiabatic,
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing,
         mz_max::Union{Nothing, Integer} = nothing)
 
 Replace the Fourier Green multiplier `basis.G_hat` in place with the quasineutral
-adiabatic-electron closure ``\phi = q C_{Te} (n - \bar{n})``. With `modified = true`, the
-multiplier of every zonal mode (``k_y = 0`` in 2D, ``k_y = k_z = 0`` in 3D) is zero as well, so
-``\phi`` has no zonal component. This removes the electron response to the zonal density, as the
-modified adiabatic closure does, but it does not determine the zonal potential from the ion
-constraint of that closure, which no Fourier multiplier can express: the zonal potential, and
-with it any zonal flow, stays zero.
+adiabatic-electron closure ``\phi = q C_{Te} (n - \bar{n})``. The keyword `zonal` selects the
+treatment of the zonal modes (``k_y = 0`` in 2D, ``k_y = k_z = 0`` in 3D):
+
+  - `:adiabatic` (default): the zonal modes follow the closure, and only the mean ``k = 0`` mode
+    has the multiplier zero;
+  - `:zero`: the multiplier of every zonal mode is zero as well, so ``\phi`` has no zonal
+    component. This removes the electron response to the zonal density, as the modified adiabatic
+    closure does, but it does not determine the zonal potential from the ion constraint of that
+    closure, which no Fourier multiplier can express: the zonal potential, and with it any zonal
+    flow, stays zero.
+
+Any other value of `zonal` throws an `ArgumentError`.
 
 Every distribution, workspace and Vlasov–Maxwell state on `basis` reads `basis.G_hat`, so the
 closure applies to all of them. Use a separate basis for a Poisson or Vlasov–Maxwell run.
@@ -46,9 +59,10 @@ Poisson-specific `gauss_error` field of [`coadjoint_invariants`](@ref) is nonzer
 modes.
 """
 function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
-        C_Te::Real = one(T), modified::Bool = false,
+        C_Te::Real = one(T), zonal::Symbol = :adiabatic,
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing) where {T <: Union{Float32, Float64}}
+    zero_zonal = _validate_zonal(zonal, "coadjoint_adiabatic_electrons!")
     !(C_Te isa Bool) || throw(ArgumentError(
         "coadjoint_adiabatic_electrons!: C_Te must be a real number, not Bool"))
     cT = convert(T, C_Te)
@@ -66,7 +80,7 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
         ok_y = !is_nyq_y && (mym === nothing || my <= mym)
         for i in 1:Nx
             is_nyq_x = i == nyq_x
-            is_zero = modified ? (j == 1) : (i == 1 && j == 1)
+            is_zero = zero_zonal ? (j == 1) : (i == 1 && j == 1)
             mx = abs(_signed_fourier_mode_index(i, Nx))
             ok_x = !is_nyq_x && (mxm === nothing || mx <= mxm)
             G_hat[i, j] = (!is_zero && ok_x && ok_y) ? cT : zero(T)
@@ -76,10 +90,11 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
 end
 
 function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
-        C_Te::Real = one(T), modified::Bool = false,
+        C_Te::Real = one(T), zonal::Symbol = :adiabatic,
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing,
         mz_max::Union{Nothing, Integer} = nothing) where {T <: Union{Float32, Float64}}
+    zero_zonal = _validate_zonal(zonal, "coadjoint_adiabatic_electrons!")
     !(C_Te isa Bool) || throw(ArgumentError(
         "coadjoint_adiabatic_electrons!: C_Te must be a real number, not Bool"))
     cT = convert(T, C_Te)
@@ -102,7 +117,7 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
             ok_yz = ok_z && !is_nyq_y && (mym === nothing || my <= mym)
             for i in 1:Nx
                 is_nyq_x = i == nyq_x
-                is_zero = modified ? (j == 1 && l == 1) : (i == 1 && j == 1 && l == 1)
+                is_zero = zero_zonal ? (j == 1 && l == 1) : (i == 1 && j == 1 && l == 1)
                 mx = abs(_signed_fourier_mode_index(i, Nx))
                 ok_x = !is_nyq_x && (mxm === nothing || mx <= mxm)
                 G_hat[i, j, l] = (!is_zero && ok_x && ok_yz) ? cT : zero(T)
@@ -315,9 +330,12 @@ and the density varies in ``x`` on the scale ``L_x / N_\Phi`` even for a uniform
 
 ``f_0`` depends only on the magnetic energy and ``R_x``, so the magnetic kinetic flow leaves it
 invariant. Under [`coadjoint_step!`](@ref), its density has no ``k_y \neq 0`` mode, so with
-`coadjoint_adiabatic_electrons!(basis; modified = true)` the potential vanishes and the state is
+`coadjoint_adiabatic_electrons!(basis; zonal = :zero)` the potential vanishes and the state is
 stationary up to the second-order splitting error of the magnetic substep (K210). A closure
-that gives the density ripple in ``x`` a potential, such as `modified = false`, moves it.
+that gives the density ripple in ``x`` a potential, such as `zonal = :adiabatic`, moves it.
+
+The charge `q` defaults to `+one(T)`, unlike the other state constructors, whose default is
+`-one(T)`: the kinetic species of an adiabatic-electron model is the ions.
 
 Modes are truncated per guiding-center column up to `mass_fraction ∈ (0, 1]`, and each column
 keeps at most `rmax ÷ N_Φ` modes, so hotter columns with lower peak phase-space density are never

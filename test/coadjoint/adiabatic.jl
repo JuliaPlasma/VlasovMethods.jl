@@ -3,10 +3,10 @@ using Test
 using VlasovMethods
 
 function _alloc_adiabatic_mul!(basis)
-    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, modified = true, mx_max = 2)
-    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, modified = true, mx_max = 2)
+    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
+    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
     return @allocated coadjoint_adiabatic_electrons!(
-        basis; C_Te = 1.5, modified = true, mx_max = 2)
+        basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
 end
 
 function _alloc_adiabatic_step!(d::D, m::M, ws::W, τ::T) where {D, M, W, T}
@@ -110,6 +110,16 @@ end
             b3; C_Te = false)
         @test_throws r"^ArgumentError: coadjoint_adiabatic_electrons!: mz_max must be nothing or a non-negative integer" coadjoint_adiabatic_electrons!(
             b3; mz_max = -2)
+        # `zonal` takes :adiabatic or :zero; a bad value throws before it writes basis.G_hat
+        for b in (b2, b3), bad in (:modified, :Zero)
+
+            G_before = copy(b.G_hat)
+            @test_throws r"^ArgumentError: coadjoint_adiabatic_electrons!: zonal must be :adiabatic or :zero, got :" coadjoint_adiabatic_electrons!(
+                b; zonal = bad)
+            @test b.G_hat == G_before
+        end
+        # The keyword `modified` no longer exists
+        @test_throws MethodError coadjoint_adiabatic_electrons!(b2; modified = true)
 
         # coadjoint_guiding_center_distribution guards
         n1 = _ -> 1.0
@@ -193,7 +203,7 @@ end
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 6; hbar = ħ)
 
             # Standard adiabatic closure in 2D
-            ret2 = coadjoint_adiabatic_electrons!(b2; C_Te = T(2.5), modified = false)
+            ret2 = coadjoint_adiabatic_electrons!(b2; C_Te = T(2.5), zonal = :adiabatic)
             @test ret2 === b2
             @test b2.G_hat[1, 1] == zero(T)
             @test all(iszero, b2.G_hat[5, :])
@@ -203,7 +213,7 @@ end
             @test b2.G_hat[2, 2] == T(2.5)
 
             # Modified adiabatic closure in 2D zeros all ky = 0 modes (j == 1)
-            coadjoint_adiabatic_electrons!(b2; C_Te = T(1.25), modified = true, mx_max = 2)
+            coadjoint_adiabatic_electrons!(b2; C_Te = T(1.25), zonal = :zero, mx_max = 2)
             @test all(iszero, b2.G_hat[:, 1])
             @test b2.G_hat[2, 2] == T(1.25)
             @test b2.G_hat[3, 2] == T(1.25)
@@ -214,7 +224,7 @@ end
 
             # Modified adiabatic closure in 3D zeros ky = kz = 0 (j == 1 && l == 1)
             ret3 = coadjoint_adiabatic_electrons!(
-                b3; C_Te = T(0.75), modified = true, mx_max = 1, my_max = 2, mz_max = 1)
+                b3; C_Te = T(0.75), zonal = :zero, mx_max = 1, my_max = 2, mz_max = 1)
             @test ret3 === b3
             @test all(iszero, b3.G_hat[:, 1, 1])
             @test all(iszero, b3.G_hat[5, :, :])
@@ -245,7 +255,7 @@ end
             k0 = T(2) * T(π) / Lx
 
             b2 = CoadjointFourierBasis2D(Lx, Ly, 12, 8; hbar = ħ)
-            coadjoint_adiabatic_electrons!(b2; C_Te = one(T), modified = true)
+            coadjoint_adiabatic_electrons!(b2; C_Te = one(T), zonal = :zero)
 
             # Inhomogeneous T(Rx) and constant n(Rx) = 1
             T_prof = rx -> T(0.5) + T(0.15) * sin(k0 * rx)
@@ -267,12 +277,12 @@ end
             mass_inh = (2 + 2 * cosh(1.0)) * Float64(Lx) * Float64(Ly) / 4
             @test sum(Float64, d2_inh.Λ) ≈ mass_inh rtol = length(d2_inh.Λ) * eps(T)
 
-            # Stationary under modified adiabatic electrons in 2D, up to the splitting error
+            # Stationary under adiabatic electrons with `zonal = :zero` in 2D, up to the splitting error
             _test_stationary(make2, T, 10)
             if T === Float64
                 # With a potential of the density ripple in x the state is not stationary
                 b2_std = CoadjointFourierBasis2D(Lx, Ly, 12, 8; hbar = ħ)
-                coadjoint_adiabatic_electrons!(b2_std; C_Te = one(T), modified = false)
+                coadjoint_adiabatic_electrons!(b2_std; C_Te = one(T), zonal = :adiabatic)
                 make2_std = () -> coadjoint_guiding_center_distribution(
                     b2_std, n_prof, T_prof; q = q, B0 = B0, mass_fraction = T(0.999))
                 dn_std, _ = _stationarity_drift(make2_std, T(0.1), 10)
@@ -294,7 +304,7 @@ end
 
             # 3D with distinct T_perp(Rx) and T_par(Rx), plus normalize_density = false & zero mass
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 12, 8, 4; hbar = ħ)
-            coadjoint_adiabatic_electrons!(b3; C_Te = one(T), modified = true)
+            coadjoint_adiabatic_electrons!(b3; C_Te = one(T), zonal = :zero)
             T_par_prof = rx -> T(0.5) + T(0.1) * cos(k0 * rx)
             make3 = () -> coadjoint_guiding_center_distribution(
                 b3, n_prof, T_prof; q = q, B0 = B0, T_par_rx = T_par_prof,
@@ -332,7 +342,7 @@ end
             # Shifted domain and negative charge keep R_x strictly in [ax, ax + Lx) and stay stationary
             b2_shift = CoadjointFourierBasis2D(
                 (-T(2) * T(π), T(2) * T(π)), (-T(π), T(π)), 12, 8; hbar = ħ)
-            coadjoint_adiabatic_electrons!(b2_shift; C_Te = one(T), modified = true)
+            coadjoint_adiabatic_electrons!(b2_shift; C_Te = one(T), zonal = :zero)
             make_neg = () -> coadjoint_guiding_center_distribution(
                 b2_shift, n_prof, T_prof; q = -one(T), B0 = B0, mass_fraction = T(0.999))
             _test_stationary(make_neg, T, 6)
@@ -414,7 +424,7 @@ end
 
             # 3D array modulation and Hamiltonian energy conservation under adiabatic closure
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 4, 4; hbar = ħ)
-            coadjoint_adiabatic_electrons!(b3; C_Te = one(T), modified = false,
+            coadjoint_adiabatic_electrons!(b3; C_Te = one(T), zonal = :adiabatic,
                 mx_max = 2, my_max = 1, mz_max = 1)
             d3 = coadjoint_guiding_center_distribution(
                 b3, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
