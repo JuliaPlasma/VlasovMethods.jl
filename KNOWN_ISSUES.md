@@ -1592,8 +1592,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `fac_J0 = q / _axis_strip(basis, axis)`) and `q / k` via `_current_mode_2d`
   (`src/coadjoint/maxwell_3d.jl` `hat2[i, j, l] = _current_mode_2d(q, k, hat1[i, j, l])`);
   `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_3d.jl`
-  `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
-  sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
+  `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`,
+  `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density sums, and field squares
+  evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
