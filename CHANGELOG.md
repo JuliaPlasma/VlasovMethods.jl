@@ -526,6 +526,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   step on it throws `ArgumentError` before any write. The three-argument
   `coadjoint_maxwell_step!` and `CoadjointMaxwellIntegrator` without a workspace build one with
   `implicit = method.diamagnetic`.
+- **A `diamagnetic = true` step above `N = 64` can throw where the dense solve completed
+  (K215).** The implicit plasma substep solves its Cayley system by restarted GMRES with a budget
+  of 600 Arnoldi products per solve (see Internal). At `ωp·dt = 5.16` on the state of K215 the
+  budget runs out at step 13 or 14 with `N = 128` and `N = 256`, and the step throws
+  `ErrorException` and rolls back, where the dense LU solve completed 15 steps.
 - **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
   silent acceptance (K137, K149, K151, K164).** `lowrank_step!` for `BUG`/`AugmentedBUG`/
   `MidpointBUG` and `LowRankParitySplitting` now accepts `Union{LowRankFields1D1V,
@@ -967,17 +972,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   Fourier-space Cayley matrix `S = diag(eph) + i a diag(cfac) F G F⁻¹` and factorised it by LU,
   so a `CoadjointMaxwellWorkspace` with the implicit buffers held two `N × N` complex matrices
   (32 N² bytes in Float64, 512 MiB at N = 4096) and a step cost `O(N³)`. Each orbital column is
-  now solved by GMRES with restart `min(N, 64)`, right-preconditioned by `diag(eph)`, which
-  applies `G` (the potential on the Fourier grid, or its banded Galerkin matrix on the spline
-  basis) through the 1D FFT plans. A solve stops at a true relative residual of
-  `max(tol/16, 4 eps(T))`, or at `max(tol/4, 16 eps(T))` once the Givens estimate has
-  converged, in both element types, and each Picard iterate after the first starts from the
-  last solution of its column. On the 8-column state of
+  now solved by the GMRES of GeometricSolvers (`gmres_solve!`, modified Gram–Schmidt) with
+  restart `min(N, 64)`, right-preconditioned by `diag(eph)`, on an operator that applies `G`
+  (the potential on the Fourier grid, or its banded Galerkin matrix on the spline basis)
+  through the 1D FFT plans. A solve stops at a true relative residual of `4 eps(T)`, or at
+  `16 eps(T)` after a GMRES call whose Givens estimate has converged, in both element types and
+  independent of `tol`, so the Cayley transform stays unitary to rounding at every `tol`; each
+  Picard iterate after the first starts from the last solution of its column. On the 8-column state of
   `scripts/maxwell_matrix_free_benchmark.jl` (commit `f8f2fcb`, Julia 1.13.5) the workspace
   takes 2.3 MiB (Fourier) and 8.4 MiB (spline) at N = 1024 in Float64, and a step 15.6–38.5
   ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the same
   system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts
-  and can stall where the dense solve succeeded: each solve has a budget of 600 operator
+  and can stall where the dense solve succeeded: each solve has a budget of 600 Arnoldi
   products, and a solve that exhausts it, or that produces a non-finite iterate, throws
   `ErrorException` naming the basis and rolls back all five state fields, as a Picard failure
   does.

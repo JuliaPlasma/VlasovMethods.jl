@@ -60,17 +60,18 @@ This removes the light-speed CFL limit and the plasma-frequency step limit of th
 response stays split between the potential and kinetic substeps. In 1D2V with ``\omega_p \ne 0``,
 the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit plasma substep ``P``:
 the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1`` and ``A_2``,
-with the potential of the mean of the old and new density, exactly unitary in the metric of the
-basis. Its linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and
-the non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
+with the potential of the mean of the old and new density, unitary in the metric of the basis to
+rounding: the Krylov solve stops at the relative residual `4 eps(T)`, independent of `tol`. Its
+linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and the
+non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
 potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
 depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
-Each Picard iterate solves the Cayley system matrix-free, by GMRES with restart
-``\min(N, 64)``, right-preconditioned by its kinetic diagonal, with operators applied by FFT, so
-the workspace grows as ``O(N R)``. Each solve has a budget of 600 operator products; above
-``N = 64`` the GMRES restarts and can stall, and the step then also throws `ErrorException` and
-rolls back.
+Each Picard iterate solves the Cayley system matrix-free, by the GMRES of GeometricSolvers with
+restart ``\min(N, 64)``, right-preconditioned by its kinetic diagonal, with operators applied by
+FFT, so the workspace grows as ``O(N R)``. `tol` sets only the Picard iteration. Each solve has a
+budget of 600 Arnoldi products; above ``N = 64`` the GMRES restarts and can stall, and the step
+then also throws `ErrorException` and rolls back.
 
 The implicit plasma substep removes the plasma *stability* limit and adds a kinetic *accuracy*
 condition. Its Cayley transform reproduces the exact kinetic phase of an occupied Fourier mode
@@ -129,17 +130,23 @@ function CoadjointMaxwellSplitting(order::Integer; diamagnetic::Bool = true,
     return CoadjointMaxwellSplitting(order, diamagnetic, tol, max_iterations)
 end
 
+# The right preconditioner D = diag(eph) of the GMRES solve of the implicit Cayley system: it
+# holds the `eph` vector of the implicit buffers, so it follows each update of the coefficients.
+struct _MaxwellEphPreconditioner{T <: AbstractFloat}
+    eph::Vector{Complex{T}}
+end
+
 # Buffers of the implicit plasma substep of `diamagnetic = true`: Fourier coefficients of the
 # orbitals at the start (`Uhat0`) and of the candidate (`Uhat1`), the candidate in position or
 # spline-coefficient space (`U1`), the coefficients `eph` and `cfac` of the Cayley system, the
 # potentials of the Picard iteration with their Anderson buffers, and the buffers of the Krylov
 # solve of `_maxwell_krylov_solve!`: the potential `Vd` on the Fourier grid, the work vectors, the
-# Arnoldi basis `kQ` (N × (m + 1) for the restart m = min(N, 64)), the Hessenberg matrix `kH`,
-# the Givens rotations, and the last solution `kX` of each column. The mutable fields hold the
-# budget of operator products per solve and three counters over all solves: the largest product
-# count of a solve, the number of solves that the floor rule ended, and the largest accepted
-# true relative residual.
-mutable struct _MaxwellImplicitBuffers{T <: AbstractFloat}
+# last solution `kX` of each column, the `diag(eph)` preconditioner `kP`, and the workspace `kws`
+# of `GeometricSolvers.gmres_solve!`, whose Arnoldi basis is N × (m + 1) for the restart
+# m = min(N, 64). The mutable fields hold the budget of Arnoldi products per solve and four
+# counters over all solves: the total and the largest Arnoldi product count of a solve, the
+# number of solves that the floor rule ended, and the largest accepted true relative residual.
+mutable struct _MaxwellImplicitBuffers{T <: AbstractFloat, W}
     const Uhat0::Matrix{Complex{T}}
     const Uhat1::Matrix{Complex{T}}
     const U1::Matrix{Complex{T}}
@@ -168,16 +175,13 @@ mutable struct _MaxwellImplicitBuffers{T <: AbstractFloat}
     const kz2::Vector{Complex{T}}
     const kzh::Vector{Complex{T}}
     const kb::Vector{Complex{T}}
-    const ky::Vector{Complex{T}}
     const kr::Vector{Complex{T}}
     const kw::Vector{Complex{T}}
-    const kQ::Matrix{Complex{T}}
-    const kH::Matrix{Complex{T}}
-    const kcs::Vector{T}
-    const ksn::Vector{Complex{T}}
-    const kg::Vector{Complex{T}}
     const kX::Matrix{Complex{T}}
+    const kP::_MaxwellEphPreconditioner{T}
+    const kws::W
     krylov_budget::Int
+    krylov_total_products::Int
     krylov_max_products::Int
     krylov_floor_solves::Int
     krylov_max_relres::T
@@ -187,25 +191,38 @@ end
 const _MAXWELL_ANDERSON_DEPTH = 8
 
 # Largest restart length of the GMRES solve of the implicit Cayley system, and its budget of
-# operator products per solve.
+# Arnoldi products per solve.
 const _MAXWELL_KRYLOV_RESTART = 64
 const _MAXWELL_KRYLOV_BUDGET = 600
+
+# z = D⁻¹ v for the preconditioner D = diag(eph).
+function GeometricSolvers.apply_preconditioner!(
+        z, P::_MaxwellEphPreconditioner, v)
+    eph = P.eph
+    @inbounds for m in eachindex(z, v, eph)
+        z[m] = v[m] / eph[m]
+    end
+    return z
+end
 
 function _build_maxwell_implicit_buffers(
         ::Type{T}, N::Int, R_tot::Int) where {T <: AbstractFloat}
     m = min(N, _MAXWELL_ANDERSON_DEPTH)
     k = min(N, _MAXWELL_KRYLOV_RESTART)
     cv() = zeros(Complex{T}, N)
-    return _MaxwellImplicitBuffers{T}(
+    eph = cv()
+    P = _MaxwellEphPreconditioner{T}(eph)
+    kws = GeometricSolvers.init_gmres_workspace(
+        GeometricSolvers.GMRES(; maxiter = _MAXWELL_KRYLOV_BUDGET, restart = k, mgs = true,
+            preconditioner = P), cv())
+    return _MaxwellImplicitBuffers{T, typeof(kws)}(
         zeros(Complex{T}, N, R_tot), zeros(Complex{T}, N, R_tot), zeros(Complex{T}, N, R_tot),
-        cv(), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
+        eph, zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
         zeros(T, N), zeros(T, N), zeros(T, N),
         zeros(T, N, m), zeros(T, N, m), zeros(T, N, m), zeros(T, m, m), zeros(T, m),
         zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
-        zeros(T, N), cv(), cv(), cv(), cv(), cv(), cv(), cv(), cv(),
-        zeros(Complex{T}, N, k + 1), zeros(Complex{T}, k + 1, k), zeros(T, k),
-        zeros(Complex{T}, k), zeros(Complex{T}, k + 1), zeros(Complex{T}, N, R_tot),
-        _MAXWELL_KRYLOV_BUDGET, 0, 0, zero(T))
+        zeros(T, N), cv(), cv(), cv(), cv(), cv(), cv(), cv(), zeros(Complex{T}, N, R_tot),
+        P, kws, _MAXWELL_KRYLOV_BUDGET, 0, 0, 0, zero(T))
 end
 
 # One Anderson-accelerated update of x from the preconditioned residual f = imp.aa_f at
@@ -1392,167 +1409,107 @@ function _maxwell_krylov_potential_product!(imp::_MaxwellImplicitBuffers, basis,
     return imp.kzh
 end
 
-# out = S D⁻¹ v, the Cayley matrix S = diag(eph) + i a diag(cfac) F G F⁻¹ right-preconditioned
-# by D = diag(eph), with ia = i a.
-function _maxwell_krylov_apply!(out::AbstractVector{Complex{T}},
-        imp::_MaxwellImplicitBuffers{T}, v::AbstractVector{Complex{T}}, ia::Complex{T},
-        basis, data) where {T <: AbstractFloat}
+# The Cayley matrix S = diag(eph) + i a diag(cfac) F G F⁻¹ of one p2 slice as the operator of
+# the GMRES solve, with ia = i a: `op(out, v)` writes S v into `out`.
+struct _MaxwellCayleyOperator{T <: AbstractFloat, IB, B, D}
+    imp::IB
+    ia::Complex{T}
+    basis::B
+    data::D
+end
+
+function (op::_MaxwellCayleyOperator{T})(out::AbstractVector{Complex{T}},
+        v::AbstractVector{Complex{T}}) where {T <: AbstractFloat}
+    imp = op.imp
+    ia = op.ia
     eph = imp.eph
     cfac = imp.cfac
     t = imp.kt
-    @inbounds for m in eachindex(t)
-        t[m] = v[m] / eph[m]
-    end
-    zh = _maxwell_krylov_potential_product!(imp, basis, data)
+    copyto!(t, v)
+    zh = _maxwell_krylov_potential_product!(imp, op.basis, op.data)
     @inbounds for m in eachindex(out)
         out[m] = eph[m] * t[m] + (ia * cfac[m]) * zh[m]
     end
     return out
 end
 
-# Relative residual tolerances of the Krylov solve for the Picard tolerance tol_T: the target,
-# 16 times below tol_T and not below 4 eps(T), and the floor that the floor rule accepts, 4 times
-# below tol_T and not below 16 eps(T).
-function _maxwell_krylov_rtol(tol_T::T) where {T <: AbstractFloat}
-    return max(tol_T / T(16), T(4) * eps(T))
-end
+# Relative residual tolerances of the Krylov solve in T, independent of the Picard tolerance:
+# the target 4 eps(T), and the floor 16 eps(T) that the floor rule accepts.
+_maxwell_krylov_rtol(::Type{T}) where {T <: AbstractFloat} = T(4) * eps(T)
 
-function _maxwell_krylov_floor_rtol(tol_T::T) where {T <: AbstractFloat}
-    return max(tol_T / T(4), T(16) * eps(T))
-end
+_maxwell_krylov_floor_rtol(::Type{T}) where {T <: AbstractFloat} = T(16) * eps(T)
 
-# Solves S x = b by restarted GMRES(m), m = min(N, 64), right-preconditioned by D = diag(eph):
-# A = S D⁻¹ is solved for y = D x by modified Gram–Schmidt Arnoldi with complex Givens rotations,
-# in the Euclidean inner product of the Fourier coefficients. Starts from x and overwrites it. A
-# cycle ends when the Givens estimate of the residual is ≤ rtol ‖b‖; the solve ends when the true
-# residual ‖b - A y‖ is ≤ rtol ‖b‖. The true residual can stall at the round-off floor while the
-# estimate falls: after a cycle whose estimate converged, a true residual ≤ floor_rtol ‖b‖ is
-# accepted (the floor rule); otherwise the next cycle restarts from the true residual. b = 0
-# gives x = 0. Returns the number of operator products of the Arnoldi steps, and updates the
-# counters of `imp`. Throws `ErrorException` naming the basis `label` when b or its norm is not
-# finite, when the products reach `imp.krylov_budget` before convergence, or when an iterate is
-# not finite.
+# Solves S x = b from x, overwriting it, by the restarted GMRES of
+# `GeometricSolvers.gmres_solve!`: restart m = min(N, 64), modified Gram–Schmidt,
+# right-preconditioned by D = diag(eph), in the Euclidean inner product of the Fourier
+# coefficients. Each call solves S d = r for the true residual r = b - S x and adds d to x; its
+# cycles end when the Givens estimate is ≤ rtol ‖b‖. The solve ends when the true residual is
+# ≤ rtol ‖b‖. The true residual can stall at the round-off floor while the estimate falls: after
+# a call whose estimate converged, a true residual ≤ floor_rtol ‖b‖ is accepted (the floor rule);
+# otherwise the next call starts from the true residual. b = 0 gives x = 0. The budget
+# `imp.krylov_budget` counts the Arnoldi products of the calls; the products that form the true
+# residuals and the restart residuals inside a call are not counted. Returns the Arnoldi
+# products, and updates the counters of `imp`. Throws `ErrorException` naming the basis `label`
+# when b or its norm is not finite, when a true residual is not finite, or when the Arnoldi
+# products reach the budget before convergence.
 function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
         imp::_MaxwellImplicitBuffers{T}, b::AbstractVector{Complex{T}}, ia::Complex{T},
         st::CoadjointMaxwellState{T}, data, rtol::T, floor_rtol::T,
         label::AbstractString) where {T <: AbstractFloat}
-    basis = st.basis
-    eph = imp.eph
-    Q = imp.kQ
-    H = imp.kH
-    cs = imp.kcs
-    sn = imp.ksn
-    g = imp.kg
-    y = imp.ky
-    r = imp.kr
-    w = imp.kw
-    m = size(Q, 2) - 1
-    budget = imp.krylov_budget
     bn = norm(b)
     isfinite(bn) || _throw_maxwell_overflow("$label implicit Cayley right-hand side", T)
     if iszero(bn)
         fill!(x, zero(Complex{T}))
         return 0
     end
-    @inbounds for i in eachindex(y)
-        y[i] = eph[i] * x[i]
-    end
+    op = _MaxwellCayleyOperator(imp, ia, st.basis, data)
+    ws = imp.kws
+    m = min(length(x), _MAXWELL_KRYLOV_RESTART)
+    budget = imp.krylov_budget
+    r = imp.kr
     products = 0
-    estimate_converged = false
+    β = _maxwell_krylov_residual!(r, op, x, b, label)
     floor_solve = false
-    β = zero(T)
-    while true
-        _maxwell_krylov_apply!(r, imp, y, ia, basis, data)
-        @inbounds for i in eachindex(r)
-            r[i] = b[i] - r[i]
-        end
-        β = norm(r)
-        isfinite(β) || throw(ErrorException(
-            "coadjoint_maxwell_step!: $label Krylov solve produced a non-finite iterate in $T"))
-        β <= rtol * bn && break
-        if estimate_converged && β <= floor_rtol * bn
+    while β > rtol * bn
+        products >= budget && throw(ErrorException(
+            "coadjoint_maxwell_step!: $label Krylov solve failed to converge in $budget " *
+            "Arnoldi products (relative residual = $(β / bn), tol = $rtol)"))
+        d, info = GeometricSolvers.gmres_solve!(ws, op, imp.kP, r, β, rtol * bn / β,
+            budget - products, m; mgs = true)
+        products += Int(info.iterations)
+        x .+= d
+        β = _maxwell_krylov_residual!(r, op, x, b, label)
+        if info.converged && rtol * bn < β <= floor_rtol * bn
             floor_solve = true
             break
         end
-        products >= budget && throw(ErrorException(
-            "coadjoint_maxwell_step!: $label Krylov solve failed to converge in $budget " *
-            "operator products (relative residual = $(β / bn), tol = $rtol)"))
-        estimate_converged = false
-        q1 = view(Q, :, 1)
-        @inbounds for i in eachindex(r)
-            q1[i] = r[i] / β
-        end
-        fill!(g, zero(Complex{T}))
-        g[1] = β
-        k = 0
-        for j in 1:m
-            k = j
-            _maxwell_krylov_apply!(w, imp, view(Q, :, j), ia, basis, data)
-            products += 1
-            for i in 1:j
-                qi = view(Q, :, i)
-                hij = dot(qi, w)
-                H[i, j] = hij
-                axpy!(-hij, qi, w)
-            end
-            hn = norm(w)
-            H[j + 1, j] = hn
-            if hn > zero(T)
-                qn = view(Q, :, j + 1)
-                @inbounds for i in eachindex(w)
-                    qn[i] = w[i] / hn
-                end
-            end
-            for i in 1:(j - 1)
-                hi = H[i, j]
-                hi1 = H[i + 1, j]
-                H[i, j] = cs[i] * hi + sn[i] * hi1
-                H[i + 1, j] = -conj(sn[i]) * hi + cs[i] * hi1
-            end
-            hjj = H[j, j]
-            ahjj = abs(hjj)
-            if iszero(ahjj)
-                cs[j] = zero(T)
-                sn[j] = one(Complex{T})
-            else
-                ρ = hypot(ahjj, hn)
-                cs[j] = ahjj / ρ
-                sn[j] = (hjj / ahjj) * (hn / ρ)
-            end
-            H[j, j] = cs[j] * hjj + sn[j] * hn
-            H[j + 1, j] = zero(Complex{T})
-            g[j + 1] = -conj(sn[j]) * g[j]
-            g[j] = cs[j] * g[j]
-            if abs(g[j + 1]) <= rtol * bn
-                estimate_converged = true
-                break
-            end
-            products >= budget && break
-        end
-        # y += Q[:, 1:k] (H[1:k, 1:k] \ g[1:k]), by back substitution in place on g.
-        for i in k:-1:1
-            s = g[i]
-            for l in (i + 1):k
-                s -= H[i, l] * g[l]
-            end
-            g[i] = s / H[i, i]
-        end
-        for i in 1:k
-            axpy!(g[i], view(Q, :, i), y)
-        end
     end
-    @inbounds for i in eachindex(x)
-        x[i] = y[i] / eph[i]
-    end
+    imp.krylov_total_products += products
     imp.krylov_max_products = max(imp.krylov_max_products, products)
     imp.krylov_floor_solves += floor_solve
     imp.krylov_max_relres = max(imp.krylov_max_relres, β / bn)
     return products
 end
 
+# r = b - S x with the operator `op`, one product; returns ‖r‖ and throws `ErrorException`
+# naming the basis `label` when it is not finite.
+function _maxwell_krylov_residual!(
+        r::AbstractVector{Complex{T}}, op::_MaxwellCayleyOperator{T},
+        x::AbstractVector{Complex{T}}, b::AbstractVector{Complex{T}},
+        label::AbstractString) where {T <: AbstractFloat}
+    op(r, x)
+    @inbounds for i in eachindex(r, b)
+        r[i] = b[i] - r[i]
+    end
+    β = norm(r)
+    isfinite(β) || throw(ErrorException(
+        "coadjoint_maxwell_step!: $label Krylov solve produced a non-finite iterate in $T"))
+    return β
+end
+
 # One column of the implicit Cayley system: b = conj(eph) ⊙ û - i a cfac ⊙ F G F⁻¹ û from the
 # Fourier coefficients û = u0, then the Krylov solve of S x = b from x, or, with `cold_start`,
-# from the solution conj(eph) ⊙ û / eph of the kinetic part alone. Returns the operator products.
+# from the solution conj(eph) ⊙ û / eph of the kinetic part alone. Returns the Arnoldi products.
 function _maxwell_krylov_column!(x::AbstractVector{Complex{T}},
         imp::_MaxwellImplicitBuffers{T}, u0::AbstractVector{Complex{T}}, ia::Complex{T},
         st::CoadjointMaxwellState{T}, data, cold_start::Bool, rtol::T, floor_rtol::T,
@@ -1592,8 +1549,9 @@ end
 # reference energy, λ_min plus the mean V̄ of its potential energy, is taken out of the system and
 # applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of the remaining
 # kinetic phase τ (λ_m - λ_min). Each column of S x = b is solved matrix-free by the GMRES of
-# `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is exactly
-# unitary in the basis metric, up to the residual of the solve. Its linearisation about a
+# `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is unitary in
+# the basis metric to rounding: the Krylov solve stops at 4 eps(T), independent of `tol`, which
+# sets only the Picard iteration of the trapezoid potential. Its linearisation about a
 # uniform plasma has unit-modulus eigenvalues for every τ, so the non-uniform plasma response
 # sets no stability step limit (the Picard iteration still converges only up to a
 # state-dependent step); an exact kinetic phase would alias and bring back resonance bands.
@@ -1634,8 +1592,8 @@ function _maxwell_implicit_plasma_step!(st::CoadjointMaxwellState{T},
     isfinite(phi_floor) || _throw_maxwell_overflow("$label Picard floor", T)
 
     ia = Complex{T}(zero(T), a)
-    rtol_K = _maxwell_krylov_rtol(tol_T)
-    floor_rtol_K = _maxwell_krylov_floor_rtol(tol_T)
+    rtol_K = _maxwell_krylov_rtol(T)
+    floor_rtol_K = _maxwell_krylov_floor_rtol(T)
     X = imp.kX
     last_res = T(Inf)
     for it in 1:max_iterations

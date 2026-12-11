@@ -503,9 +503,10 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     applies the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1``
     and ``A_2``, with the potential of the mean of the old and new density. A Picard iteration
     with a per-mode linear-response preconditioner and Anderson acceleration solves for that
-    potential, and `tol` and `max_iterations` bound it on both bases. The transform is exactly
-    unitary in the metric of the basis, so it keeps the orthonormality and the purity Casimir to
-    rounding. Each slice's reference energy is applied as an exact phase, and the kinetic Cayley
+    potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
+    the metric of the basis to rounding: the Krylov solve stops at the relative residual
+    `4 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
+    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the kinetic Cayley
     argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly beyond, which
     keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and ``N = 16`` (the
     fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2`` or in the
@@ -514,10 +515,10 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     that step. The Picard iteration converges only up to a step that depends on the state;
     beyond it, the step throws `ErrorException` and rolls back the state (K211 of
     `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
-    matrix-free: GMRES with restart ``\min(N, 64)``, right-preconditioned by the kinetic diagonal
-    of the system, applies the potential through the 1D FFT plans, so the workspace grows as
-    ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of 600 operator
-    products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve would succeed,
+    matrix-free: the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
+    by the kinetic diagonal of the system, applies the potential through the 1D FFT plans, so the
+    workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of
+    600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve would succeed,
     and the step then also throws `ErrorException` and rolls back (K215 of `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
