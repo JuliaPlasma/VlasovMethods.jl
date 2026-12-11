@@ -129,9 +129,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
   `CoadjointSplineBasis`, moving the Casimir diamagnetic terms `(L / 2) ω_p² A1_bar²` and
   `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
-  `diamagnetic = true`. This lifts the plasma-frequency step limit of the spatially uniform
-  (k = 0) oscillation on `CoadjointFourierBasis` only; non-uniform modes keep a grid-dependent
-  step limit, and a uniform state on `CoadjointSplineBasis` keeps it too (K190, #196).
+  `diamagnetic = true`. With `diamagnetic = true` the non-uniform plasma response is integrated
+  by an implicit, exactly unitary Cayley plasma substep, so neither the uniform nor the
+  non-uniform plasma oscillation limits the step on either basis; with `diamagnetic = false`
+  the explicit split keeps a plasma-frequency step limit.
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
@@ -269,6 +270,25 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
+  step limit (K190, #196).** The 1D2V `coadjoint_maxwell_step!` split the non-uniform plasma
+  response between the potential and the kinetic substeps, so a non-uniform perturbation grew
+  from `ωp·dt = 0.9` on (on `L = 4π`, `N = 16`, `ωp = 2`), and on `CoadjointSplineBasis` a
+  uniform state grew from its rounding-level content. With `diamagnetic = true` and `ωp ≠ 0`,
+  the substep between the two halves of the electromagnetic rotation is now one implicit plasma
+  substep: the Cayley transform of the kinetic and potential Hamiltonian at frozen `A1_bar` and
+  `A2`, with the potential of the mean of the old and new density, solved by a preconditioned
+  Picard iteration with Anderson acceleration. It is exactly unitary in the metric of the basis,
+  so orthonormality and the purity Casimir stay at round-off, and keeps order 2 and order 4 in
+  the Strang and Yoshida compositions. On the issue's fixture, a `1e-10` seed in `A2` or in the
+  orbital stays below `1e-6` over 500 steps up to `ωp·dt = 3.5`, on both bases and both orders.
+  The step is not the same as before: its error constant at order 4 is larger than that of the
+  explicit split, and `tol` and `max_iterations` now also bound a Picard iteration on
+  `CoadjointFourierBasis`, which throws `ErrorException` and rolls back all five state fields when
+  it does not converge. A warm step allocates 0 B on both bases; on `CoadjointSplineBasis` it
+  allocated before (K210 records the remaining allocation of `diamagnetic = false`). A `Bool` step
+  now throws `ArgumentError`. `diamagnetic = false`, and a state with `ωp = 0`, keep the explicit
+  split.
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
   documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
   `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode

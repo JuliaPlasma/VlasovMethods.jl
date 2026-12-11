@@ -417,16 +417,18 @@ end
         ws = CoadjointMaxwellWorkspace(st0)
         U0 = copy(st0.U)
 
-        # Cross-check diamagnetic=true and diamagnetic=false converge to the same state
+        # Cross-check diamagnetic=true (implicit plasma step) and diamagnetic=false (explicit
+        # split) converge to the same state; at 64 steps each is within 2e-7 of the converged
+        # state.
         st_dia_ref = _copy_maxwell_state(st0)
         st_nodia_ref = _copy_maxwell_state(st0)
         m4_dia_ref = CoadjointMaxwellSplitting(
             4; diamagnetic = true, tol = 1e-14, max_iterations = 40)
         m4_nodia_ref = CoadjointMaxwellSplitting(
             4; diamagnetic = false, tol = 1e-14, max_iterations = 40)
-        for _ in 1:16
-            coadjoint_maxwell_step!(st_dia_ref, m4_dia_ref, ws, T_final / 16)
-            coadjoint_maxwell_step!(st_nodia_ref, m4_nodia_ref, ws, T_final / 16)
+        for _ in 1:64
+            coadjoint_maxwell_step!(st_dia_ref, m4_dia_ref, ws, T_final / 64)
+            coadjoint_maxwell_step!(st_nodia_ref, m4_nodia_ref, ws, T_final / 64)
         end
         @test norm(st_dia_ref.U - st_nodia_ref.U) / norm(st_dia_ref.U) < 1e-6
         @test norm(st_dia_ref.E2 - st_nodia_ref.E2) / norm(st_dia_ref.E2) < 1e-6
@@ -454,11 +456,12 @@ end
                 @test 1.85 <= rate <= 2.15
             end
 
-            # Order 4: halving dt reduces max|ΔH / H0| at rate 4.0 ± 0.25
+            # Order 4: halving dt reduces max|ΔH / H0| at rate 4.0 ± 0.25. The implicit plasma
+            # step of diamagnetic=true reaches its asymptotic rate from 16 steps on.
             m4 = CoadjointMaxwellSplitting(
                 4; diamagnetic = dia, tol = 1e-14, max_iterations = 40)
             edrifts_4 = Float64[]
-            for ns in (4, 8, 16)
+            for ns in (dia ? (16, 32, 64) : (4, 8, 16))
                 st = _copy_maxwell_state(st0)
                 dt = T_final / ns
                 max_dH = 0.0
@@ -487,7 +490,9 @@ end
     Np2 = 4
     hbar = coadjoint_hbar(L, T(4.0), rmax)
     tol_inv = T === Float64 ? 1e-12 : 1.0f-4
-    tol_rev = T === Float64 ? 1e-12 : 1.0f-5
+    # The implicit plasma step of diamagnetic=true is reversible up to its Picard tolerance,
+    # 64 eps(T) per substep; 6 steps of up to 3 substeps give 18 * 64 eps(T) = 1.4e-4 in Float32.
+    tol_rev = T === Float64 ? 1e-12 : T(18 * 64) * eps(T)
     τ = T(0.12)
 
     bases = (
@@ -698,7 +703,9 @@ end
     ψ_v_exact = ψ_uni .* cis(-τ * V_const / fb.hbar)
     @test norm(st_v.U - ψ_v_exact) / norm(ψ_v_exact) < tol_exact
 
-    # 4. 1D2V -> 1D1V nonlinear Landau damping reduction (B3 = E2 = 0)
+    # 4. 1D2V -> 1D1V nonlinear Landau damping reduction (B3 = E2 = 0). The explicit split of
+    # diamagnetic=false is the split of CoadjointSplitting and matches its energy; the implicit
+    # plasma step of diamagnetic=true keeps B3 = E2 = 0.
     r_ld = 6
     hbar_ld = coadjoint_hbar(L, T(4.0), r_ld)
     fb_ld = CoadjointFourierBasis((zero(T), L), 32; hbar = hbar_ld)
@@ -712,11 +719,15 @@ end
     ws1d = CoadjointWorkspace(d1d)
     ws2d = CoadjointMaxwellWorkspace(st2d)
     m1d = CoadjointSplitting(4)
-    m2d = CoadjointMaxwellSplitting(4)
+    m2d = CoadjointMaxwellSplitting(4; diamagnetic = false)
+    st2d_dia = CoadjointMaxwellState(
+        fb_ld, f_ld_2d, (T(-5.0), T(5.0)), 12, x -> zero(T), x -> zero(T);
+        q = -one(T), rmax = r_ld)
     dt_ld = T(0.1)
     for _ in 1:20
         coadjoint_step!(d1d, m1d, ws1d, dt_ld)
         coadjoint_maxwell_step!(st2d, m2d, ws2d, dt_ld)
+        coadjoint_maxwell_step!(st2d_dia, CoadjointMaxwellSplitting(4), ws2d, dt_ld)
     end
     fields2d = coadjoint_maxwell_fields(st2d)
     inv1d = coadjoint_invariants(d1d)
@@ -725,6 +736,9 @@ end
     @test maximum(abs, fields2d.B3) < tol_zero_field
     @test maximum(abs, fields2d.E2) < tol_zero_field
     @test abs(inv2d.energy_E1 - inv1d.energy_potential) < T(1e-5)
+    fields2d_dia = coadjoint_maxwell_fields(st2d_dia)
+    @test maximum(abs, fields2d_dia.B3) < tol_zero_field
+    @test maximum(abs, fields2d_dia.E2) < tol_zero_field
 
     # 5. Spline vs Fourier forward-time cross-check on smooth interacting state
     stf_c = _make_perturbed_state(fb; rmax = 4, Np2 = 4)
@@ -863,59 +877,229 @@ end
     end
     @test abs(st_nodia.E1_bar) > T(100) * abs(st_dia0.E1_bar)
     @test norm(st_nodia.E2) > T(100) * norm(st_dia0.E2)
+end
 
-    # 3. Non-uniform modes keep a step limit with diamagnetic = true (issue #196). The fixture of
-    # section 2, seeded by ε cos(2πx/L) in A2 and in the orbital. ε = 1e-4 keeps the seed in the
-    # linear regime and far above Float32 rounding. Below the limit (ωp * dt = 0.5) the
-    # non-uniform content stays within 2 times its start for 100 steps on both bases; the measured
-    # maximum is 1.1 in Float64 and Float32. Above the limit (ωp * dt = 1.25 on the Fourier basis)
-    # it passes 100 times its start, at step 179 in Float64 and 67 in Float32; this control fails
-    # once issue #196 is fixed and then goes.
-    ε_s = T(1e-4)
-    pert_s = T[cos(2 * T(π) * (j - 1) / N_p) for j in 1:N_p]
-    spread_s(v) = maximum(v) - minimum(v)
-    content_s(st) = max(spread_s(st.A2), spread_s(st.E2),
-        spread_s(coadjoint_maxwell_fields(st).n))
-    function seeded_s(basis)
-        u = Complex{T}.(one(T) .+ ε_s .* pert_s)
-        u ./= basis isa CoadjointFourierBasis ? sqrt(real(dot(u, u))) :
-              sqrt(real(dot(u, basis.M * u)))
-        return CoadjointMaxwellState(basis, reshape(u, N_p, 1), T[L_p], T[zero(T)],
-            T[one(T)], [1:1], fill(T(0.05), N_p) .+ ε_s .* pert_s, fill(T(0.03), N_p);
-            q = T(-2.0), A1_bar = T(0.05), E1_bar = T(0.03))
-    end
-    m_s = CoadjointMaxwellSplitting(2; diamagnetic = true)
-    for basis in (fb_p, CoadjointSplineBasis((zero(T), L_p), N_p, 3; hbar = hbar_p))
-        st_s0 = seeded_s(basis)
-        st_s = _copy_maxwell_state(st_s0)
-        ws_s = CoadjointMaxwellWorkspace(st_s)
-        inv0_s = coadjoint_maxwell_invariants(st_s)
-        c0_s = content_s(st_s)
-        @test c0_s > T(100) * eps(T)
-        c_max = c0_s
-        for _ in 1:100
-            coadjoint_maxwell_step!(st_s, m_s, ws_s, T(0.5) / ωp)
-            c_max = max(c_max, content_s(st_s))
+# Issue #196 fixture: L = 4π, N = 16, Λ = [L], q = -2 (ωp = 2), A2 = 0.05, E2 = 0.03,
+# A1_bar = 0.05, E1_bar = 0.03, hbar = coadjoint_hbar(L, 0.8, 4), degree-3 splines, and a seed
+# ε cos(2πx/L) in A2 (`seed = :A2`) or in the orbital (`seed = :orbital`).
+function _k196_state(::Type{T}, spline::Bool, seed::Symbol; ε::T = T(1e-10)) where {T}
+    L = T(4π)
+    N = 16
+    hbar = coadjoint_hbar(L, T(0.8), 4)
+    basis = spline ? CoadjointSplineBasis((zero(T), L), N, 3; hbar) :
+            CoadjointFourierBasis((zero(T), L), N; hbar)
+    pert = T[cos(2 * T(π) * (j - 1) / N) for j in 1:N]
+    u = seed === :orbital ? Complex{T}.(one(T) .+ ε .* pert) : fill(one(Complex{T}), N)
+    u ./= spline ? sqrt(real(dot(u, basis.M * u))) : sqrt(real(dot(u, u)))
+    A2 = seed === :A2 ? fill(T(0.05), N) .+ ε .* pert : fill(T(0.05), N)
+    return CoadjointMaxwellState(
+        basis, reshape(u, N, 1), T[L], T[zero(T)], T[one(T)], [1:1],
+        A2, fill(T(0.03), N); q = T(-2.0), A1_bar = T(0.05), E1_bar = T(0.03))
+end
+
+_k196_spread(v) = maximum(v) - minimum(v)
+function _k196_content(st)
+    return max(_k196_spread(st.A2), _k196_spread(st.E2),
+        _k196_spread(coadjoint_maxwell_fields(st).n))
+end
+
+# Largest non-uniform content over `nsteps` steps at ωp * dt = `ωpdt`; stops at the first
+# content that is not finite or exceeds 1. A step that throws on overflow (a blow-up of the
+# explicit control) counts as an infinite content.
+function _k196_max_content(st, method, ωpdt, nsteps)
+    T = eltype(st)
+    ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
+    ws = CoadjointMaxwellWorkspace(st)
+    c = _k196_content(st)
+    for _ in 1:nsteps
+        try
+            coadjoint_maxwell_step!(st, method, ws, T(ωpdt) / ωp)
+        catch e
+            (e isa ErrorException && occursin("overflowed", e.msg)) || rethrow()
+            return T(Inf)
         end
-        @test st_s.U != st_s0.U && st_s.A2 != st_s0.A2
-        @test c_max <= 2 * c0_s
-        inv1_s = coadjoint_maxwell_invariants(st_s)
-        @test abs(inv1_s.mass - inv0_s.mass) / inv0_s.mass <= tol_inv
-        @test inv1_s.gauss_error <= tol_inv * max(one(T), inv0_s.mass)
+        c = max(c, _k196_content(st))
+        (isfinite(c) && c < 1) || return c
+    end
+    return c
+end
+
+@testset "Non-uniform plasma-frequency stability with diamagnetic = true (issue #196), $T" for T in (
+    Float64, Float32)
+    # 1. Bounded non-uniform content over 500 steps for ωp * dt up to 3.5, both orders, both
+    # bases, both seeds. The Float64 seed is 1e-10 and the bound 1e-6. In Float32 the seed is
+    # below the rounding of A2 = 0.05, and the content is rounding noise: at most 5.5e-3 on the
+    # spline basis, below 1e-6 on the Fourier basis. The noise does not grow without bound: it
+    # stays between 4e-4 and 7e-3 from step 200 to step 2000 at ωp * dt = 1.2, and the stable
+    # explicit split (diamagnetic=false, ωp * dt = 0.5) reaches 2.9e-4 on the spline basis too.
+    # The bound 0.05 lies far below the content of 1 that the diamagnetic=false control reaches.
+    # The orthonormality and the purity drift accumulate about 2 eps(T) in each of up to 1500
+    # substeps in Float32.
+    c_bound = T === Float64 ? 1e-6 : 5.0f-2
+    tol_inv = T === Float64 ? 1e-12 : T(3000) * eps(T)
+    for spline in (false, true), seed in (:A2, :orbital), ord in (2, 4),
+        ωpdt in (0.9, 1.2, 1.5, 2.5, 3.5)
+        st = _k196_state(T, spline, seed)
+        st0 = _copy_maxwell_state(st)
+        c_max = _k196_max_content(st, CoadjointMaxwellSplitting(ord), ωpdt, 500)
+        @test c_max < c_bound
+        @test eltype(st) === T && eltype(st.U) === Complex{T}
+        @test st.U != st0.U
+        inv0 = coadjoint_maxwell_invariants(st0)
+        inv1 = coadjoint_maxwell_invariants(st)
+        @test inv1.purity_casimir isa T
+        @test inv1.max_orthonormality_error < tol_inv
+        @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir < tol_inv
     end
 
-    st_c = seeded_s(fb_p)
-    ws_c = CoadjointMaxwellWorkspace(st_c)
-    c0_c = content_s(st_c)
-    grown = false
-    for _ in 1:300
-        coadjoint_maxwell_step!(st_c, m_s, ws_c, T(1.25) / ωp)
-        if content_s(st_c) > 100 * c0_c
-            grown = true
-            break
+    # 2. Negative control: diamagnetic = false on the same fixture grows above the explicit
+    # plasma limit (ωp * dt = 2.5 and 3.5).
+    for spline in (false, true), ωpdt in (2.5, 3.5)
+
+        st = _k196_state(T, spline, :orbital)
+        c_max = _k196_max_content(
+            st, CoadjointMaxwellSplitting(2; diamagnetic = false), ωpdt, 500)
+        @test !(c_max < c_bound)
+    end
+
+    # 3. Rollback of all five fields on a forced Picard failure after Φ_EM(τ/2) mutated the
+    # fields, on both bases and both orders.
+    for spline in (false, true), ord in (2, 4)
+
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+        snap = _snapshot(st)
+        m_fail = CoadjointMaxwellSplitting(ord; tol = zero(T), max_iterations = 1)
+        label = spline ? "spline" : "Fourier"
+        @test_throws Regex("^coadjoint_maxwell_step!: $label Picard iteration failed to converge") coadjoint_maxwell_step!(
+            st, m_fail, T(3.5) / 2)
+        @test _matches_snapshot(st, snap)
+    end
+
+    # 4. Rollback of all five fields on a phase overflow of the implicit plasma step (the
+    # kinetic frequencies times τ overflow), on both bases.
+    for spline in (false, true)
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+        snap = _snapshot(st)
+        @test_throws r"^coadjoint_maxwell_step!: " coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(2), floatmax(T) / T(4))
+        @test _matches_snapshot(st, snap)
+    end
+
+    # 4b. 0 B warm step of the implicit plasma step on both bases and both orders, through a
+    # function barrier, with a positive control; skipped where a run forces --check-bounds=yes.
+    @test _allocations(collect, T[one(T), T(2)]) > 0
+    if Base.JLOptions().check_bounds != 1
+        for spline in (false, true), ord in (2, 4)
+
+            st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+            ws = CoadjointMaxwellWorkspace(st)
+            @test _allocations(coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
+                ws, T(1.2) / 2) == 0
         end
     end
-    @test grown
+
+    # 5. Decided edges: Bool, NaN and Inf steps throw ArgumentError before any write; a zero
+    # step is a no-op; a step of another real type is promoted to T.
+    for spline in (false, true)
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+        snap = _snapshot(st)
+        m = CoadjointMaxwellSplitting(2)
+        @test_throws r"^ArgumentError: coadjoint_maxwell_step!: the step τ must not be a Bool" coadjoint_maxwell_step!(
+            st, m, true)
+        @test _matches_snapshot(st, snap)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: the step τ is not finite in the element type" coadjoint_maxwell_step!(
+                st, m, bad)
+            @test _matches_snapshot(st, snap)
+        end
+        coadjoint_maxwell_step!(st, m, zero(T))
+        @test _matches_snapshot(st, snap)
+        st_a = _copy_maxwell_state(st)
+        st_b = _copy_maxwell_state(st)
+        coadjoint_maxwell_step!(st_a, m, 1 // 4)
+        coadjoint_maxwell_step!(st_b, m, T(0.25))
+        @test _matches_snapshot(st_a, _snapshot(st_b))
+    end
+
+    # 6. Λ = [0] (CoadjointMaxwellState rejects q = 0, so ωp = 0 arises only from Λ): no
+    # plasma coupling. With A2 = E2 = 0, each Fourier mode of the orbital streams freely with its
+    # exact phase; with A2 = 0.2 cos(kx), (A2, E2) rotate as an exact vacuum wave. Both orders.
+    let N = 16, L = T(4π), hbar = T(0.8), τ = T(0.7),
+        fb = CoadjointFourierBasis(
+            (zero(T), L), N; hbar)
+
+        k1 = T(2) * T(π) / L
+        tol_exact = T === Float64 ? 1e-12 : 1.0f-5
+        ψ0 = Complex{T}[T(0.8) * cis(k1 * x) + T(0.6) * cis(T(3) * k1 * x) for x in fb.x]
+        nrm = norm(ψ0)
+        ψ0 ./= nrm
+        ψ_exact = Complex{T}[(T(0.8) * cis(k1 * x - τ * hbar * k1^2 / 2) +
+                              T(0.6) * cis(T(3) * k1 * x - τ * hbar * (T(3) * k1)^2 / 2)) /
+                             nrm
+                             for x in fb.x]
+        A2_wave = T[T(0.2) * cos(k1 * x) for x in fb.x]
+        A2_exact = T[T(0.2) * cos(k1 * τ) * cos(k1 * x) for x in fb.x]
+        E2_exact = T[T(0.2) * k1 * sin(k1 * τ) * cos(k1 * x) for x in fb.x]
+        for ord in (2, 4)
+            st_free = CoadjointMaxwellState(fb, reshape(copy(ψ0), N, 1), T[zero(T)],
+                T[zero(T)], T[one(T)], [1:1], zeros(T, N), zeros(T, N); q = T(-2))
+            coadjoint_maxwell_step!(st_free, CoadjointMaxwellSplitting(ord), τ)
+            @test norm(st_free.U[:, 1] - ψ_exact) / norm(ψ_exact) < tol_exact
+            @test iszero(st_free.A1_bar) && iszero(st_free.E1_bar)
+
+            st_wave = CoadjointMaxwellState(fb, reshape(copy(ψ0), N, 1), T[zero(T)],
+                T[zero(T)], T[one(T)], [1:1], copy(A2_wave), zeros(T, N); q = T(-2))
+            coadjoint_maxwell_step!(st_wave, CoadjointMaxwellSplitting(ord), τ)
+            @test all(isfinite, st_wave.U)
+            @test norm(st_wave.A2 - A2_exact) / norm(A2_exact) < tol_exact
+            @test norm(st_wave.E2 - E2_exact) / norm(E2_exact) < tol_exact
+        end
+    end
+end
+
+@testset "Implicit plasma step: Casimirs and temporal convergence on a non-uniform state (Float64)" begin
+    L = 4π
+    T_final = 0.6
+    hbar = coadjoint_hbar(L, 4.0, 4)
+    for basis in (CoadjointFourierBasis((0.0, L), 16; hbar),
+        CoadjointSplineBasis((0.0, L), 12, 3; hbar))
+        st0 = _make_perturbed_state(basis; rmax = 4, Np2 = 4)
+        inv0 = coadjoint_maxwell_invariants(st0)
+        ws = CoadjointMaxwellWorkspace(st0)
+        run(ord, ns) = begin
+            st = _copy_maxwell_state(st0)
+            m = CoadjointMaxwellSplitting(ord; tol = 1e-15, max_iterations = 60)
+            for _ in 1:ns
+                coadjoint_maxwell_step!(st, m, ws, T_final / ns)
+            end
+            st
+        end
+        # Reference: the explicit split of diamagnetic=false, order 4, 512 steps (error near
+        # 1e-12, far below the smallest error measured here, near 1e-8).
+        st_ref = _copy_maxwell_state(st0)
+        m_ref = CoadjointMaxwellSplitting(4; diamagnetic = false, tol = 1e-15, max_iterations = 60)
+        for _ in 1:512
+            coadjoint_maxwell_step!(st_ref, m_ref, ws, T_final / 512)
+        end
+        for (ord, nss, lo, hi) in ((2, (8, 16, 32), 1.9, 2.1), (
+            4, (32, 64, 128), 3.85, 4.15))
+            errs = Float64[]
+            for ns in nss
+                st = run(ord, ns)
+                inv1 = coadjoint_maxwell_invariants(st)
+                @test inv1.max_orthonormality_error < 1e-12
+                @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <
+                      1e-12
+                @test norm(st.U - st0.U) > 1e-3
+                push!(errs,
+                    norm(st.U - st_ref.U) + norm(st.A2 - st_ref.A2) +
+                    norm(st.E2 - st_ref.E2) + abs(st.E1_bar - st_ref.E1_bar))
+            end
+            for i in 1:(length(errs) - 1)
+                @test lo <= log2(errs[i] / errs[i + 1]) <= hi
+            end
+        end
+    end
 end
 
 @testset "Full-state rollback on overflow and spline Picard failure, $T" for T in (
@@ -945,19 +1129,27 @@ end
         @test _matches_snapshot(st, snap)
     end
 
-    # 1b. Spline Yoshida-4 failure AFTER substep 1 mutates st.U: all 5 fields (including U) rolled back
-    let (τ_y, tol_y, max_it_y) = T === Float64 ? (4.5, 1e-10, 9) : (6.0f0, 1.0f-6, 5),
-        w1_y = inv(T(2) - cbrt(T(2))), st_y = _copy_maxwell_state(sts0),
-        snap_y = _snapshot(st_y), st_sub1 = _copy_maxwell_state(sts0)
+    # 1b. Spline Yoshida-4 failure AFTER substep 1 mutates st.U: all 5 fields (including U)
+    #     rolled back, for the explicit split (diamagnetic=false) and the implicit plasma step
+    #     (diamagnetic=true). Each budget lets the order-2 substep at w1 τ converge.
+    for (dia, (τ_y, tol_y, max_it_y)) in (
+        (false, T === Float64 ? (4.5, 1e-10, 9) : (6.0f0, 1.0f-6, 5)),
+        (true, T === Float64 ? (4.5, 1e-10, 15) : (4.5f0, 1.0f-5, 15)))
+        w1_y = inv(T(2) - cbrt(T(2)))
+        st_y = _copy_maxwell_state(sts0)
+        snap_y = _snapshot(st_y)
+        st_sub1 = _copy_maxwell_state(sts0)
 
-        coadjoint_maxwell_step!(
-            st_sub1, CoadjointMaxwellSplitting(2; tol = tol_y, max_iterations = max_it_y),
-            ws_s, w1_y * τ_y)
+        coadjoint_maxwell_step!(st_sub1,
+            CoadjointMaxwellSplitting(
+                2; diamagnetic = dia, tol = T(tol_y), max_iterations = max_it_y),
+            ws_s, w1_y * T(τ_y))
         @test norm(st_sub1.U - snap_y.U) > one(T)
 
         @test_throws r"^coadjoint_maxwell_step!: spline Picard iteration failed to converge" coadjoint_maxwell_step!(
-            st_y, CoadjointMaxwellSplitting(4; tol = tol_y, max_iterations = max_it_y),
-            ws_s, τ_y)
+            st_y, CoadjointMaxwellSplitting(
+                4; diamagnetic = dia, tol = T(tol_y), max_iterations = max_it_y),
+            ws_s, T(τ_y))
         @test _matches_snapshot(st_y, snap_y)
     end
 
@@ -970,28 +1162,35 @@ end
         sts_sh, CoadjointMaxwellSplitting(2), ws_sh, floatmax(T))
     @test _matches_snapshot(sts_sh, snap_sh)
 
-    # 2b. Spline Padé-[2/2] matrix assembly overflow throws ErrorException (never SingularException)
-    #     and restores all 5 fields (both hbar >= 1 floatmax τ and finite (s_T, V_q) product overflow)
-    let sb_p1 = CoadjointSplineBasis((zero(T), T(100.0)), 8, 3; hbar = T(4.0)),
-        f0_p1 = (x, v1, v2) -> exp(-T(0.5) * (T(v1)^2 + T(v2)^2)),
-        st_p1 = CoadjointMaxwellState(sb_p1, f0_p1, (T(-10.0), T(10.0)), 2,
-            x -> zero(T), x -> zero(T); q = -one(T), rmax = 2),
-        ws_p1 = CoadjointMaxwellWorkspace(st_p1), snap_p1 = _snapshot(st_p1)
+    # 2b. Spline Padé-[2/2] matrix assembly overflow (diamagnetic=false) and the overflow of the
+    #     implicit plasma step (diamagnetic=true) throw ErrorException (never SingularException)
+    #     and restore all 5 fields (both hbar >= 1 floatmax τ and finite (s_T, V_q) product
+    #     overflow)
+    msg_ovf(dia) = dia ? r"^coadjoint_maxwell_step!: spline implicit .*overflowed" :
+                   r"^coadjoint_maxwell_step!: spline Padé matrix overflowed"
+    for dia in (false, true)
+        let sb_p1 = CoadjointSplineBasis((zero(T), T(100.0)), 8, 3; hbar = T(4.0)),
+            f0_p1 = (x, v1, v2) -> exp(-T(0.5) * (T(v1)^2 + T(v2)^2)),
+            st_p1 = CoadjointMaxwellState(sb_p1, f0_p1, (T(-10.0), T(10.0)), 2,
+                x -> zero(T), x -> zero(T); q = -one(T), rmax = 2),
+            ws_p1 = CoadjointMaxwellWorkspace(st_p1), snap_p1 = _snapshot(st_p1)
 
-        @test_throws r"^coadjoint_maxwell_step!: spline Padé matrix overflowed" coadjoint_maxwell_step!(
-            st_p1, CoadjointMaxwellSplitting(2), ws_p1, floatmax(T))
-        @test _matches_snapshot(st_p1, snap_p1)
-    end
-    let (big_p2, τ_p2) = T === Float64 ? (1.0e100, 1.0e200) : (1.0f10, 1.0f25),
-        sb_p2 = CoadjointSplineBasis((zero(T), L), 8, 3; hbar = one(T)),
-        c_uni = fill(Complex{T}(inv(sqrt(sum(sb_p2.M)))), 8, 1),
-        st_p2 = CoadjointMaxwellState(sb_p2, c_uni, T[one(T)], T[big_p2], T[one(T)], [1:1],
-            zeros(T, 8), zeros(T, 8); q = -one(T), A1_bar = T(0.1), E1_bar = T(-0.05)),
-        ws_p2 = CoadjointMaxwellWorkspace(st_p2), snap_p2 = _snapshot(st_p2)
+            @test_throws msg_ovf(dia) coadjoint_maxwell_step!(
+                st_p1, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws_p1, floatmax(T))
+            @test _matches_snapshot(st_p1, snap_p1)
+        end
+        let (big_p2, τ_p2) = T === Float64 ? (1.0e100, 1.0e200) : (1.0f10, 1.0f25),
+            sb_p2 = CoadjointSplineBasis((zero(T), L), 8, 3; hbar = one(T)),
+            c_uni = fill(Complex{T}(inv(sqrt(sum(sb_p2.M)))), 8, 1),
+            st_p2 = CoadjointMaxwellState(sb_p2, c_uni, T[one(T)], T[big_p2], T[one(T)],
+                [1:1], zeros(T, 8), zeros(T, 8); q = -one(T), A1_bar = T(0.1),
+                E1_bar = T(-0.05)), ws_p2 = CoadjointMaxwellWorkspace(st_p2),
+            snap_p2 = _snapshot(st_p2)
 
-        @test_throws r"^coadjoint_maxwell_step!: spline Padé matrix overflowed" coadjoint_maxwell_step!(
-            st_p2, CoadjointMaxwellSplitting(2), ws_p2, τ_p2)
-        @test _matches_snapshot(st_p2, snap_p2)
+            @test_throws msg_ovf(dia) coadjoint_maxwell_step!(
+                st_p2, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws_p2, τ_p2)
+            @test _matches_snapshot(st_p2, snap_p2)
+        end
     end
 
     # 3. Fourier phase overflow on extreme τ (both orders) restores all 5 fields
