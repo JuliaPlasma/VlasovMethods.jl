@@ -976,8 +976,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   8-column state of `scripts/maxwell_matrix_free_benchmark.jl` (commit `f8f2fcb`, Julia 1.13.5)
   the workspace takes 2.3 MiB (Fourier) and 8.4 MiB (spline) at N = 1024 in Float64, and a step
   15.6–38.5 ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the
-  same system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts and can stall
-  where the dense solve succeeded: each solve has a budget of 600 operator products, and a solve
+  same system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES restarts
+  and can stall where the dense solve succeeded: each solve has a budget of 600 operator
+  products, and a solve
   that exhausts it, or that produces a non-finite iterate, throws `ErrorException` naming the
   basis and rolls back all five state fields, as a Picard failure does.
 - **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker

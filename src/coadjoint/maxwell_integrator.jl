@@ -498,10 +498,9 @@ buffers for `Float32` compatibility.
 
 For 1D2V, `implicit = true` (default) also allocates the buffers of the implicit plasma substep of
 `CoadjointMaxwellSplitting(; diamagnetic = true)`, among them the ``N \times (\min(N, 64) + 1)``
-complex Arnoldi basis of its Krylov solve; their size grows linearly in ``N`` at fixed rank. A
-workspace built with `implicit = false` holds none of
-them and serves only `diamagnetic = false`; a `diamagnetic = true` step on it throws
-`ArgumentError` before any write.
+complex Arnoldi basis of its Krylov solve; above ``N = 64`` their size grows linearly in ``N`` at
+fixed rank. A workspace built with `implicit = false` holds none of them and serves only
+`diamagnetic = false`; a `diamagnetic = true` step on it throws `ArgumentError` before any write.
 """
 struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
     BT <: Union{
