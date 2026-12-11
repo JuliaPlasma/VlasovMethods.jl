@@ -100,7 +100,8 @@ end
     return mod(v + Vmax, T(2) * Vmax) - Vmax
 end
 
-# Error-free transformations: a - b and a * b as the rounded result plus its exact rounding error.
+# Error-free transformations: a - b and a * b as the rounded result plus its rounding error. The
+# error of a * b can lose bits where it is subnormal (K215).
 @inline function _two_diff(a::Float64, b::Float64)
     s = a - b
     t = s - a
@@ -249,9 +250,10 @@ function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
     return V, f
 end
 
-# Product of positive finite factors with one final rounding to the range of T: the significands
-# are multiplied in [2^-n, 1) and the exponents added, so no partial product under- or overflows.
-# A Landau weight (2π ħ)^k F is representable where its factor (2π ħ)^k alone underflows.
+# Product of positive finite factors that under- or overflows only where the product itself does:
+# the significands are multiplied in [2^-n, 1), each step rounded as in a plain product, and the
+# summed exponents are applied once at the end. A Landau weight (2π ħ)^k F is representable where
+# its factor (2π ħ)^k alone underflows.
 @inline function _scaled_prod(xs::Vararg{T, N}) where {T <: Union{Float32, Float64}, N}
     m = one(T)
     e = 0

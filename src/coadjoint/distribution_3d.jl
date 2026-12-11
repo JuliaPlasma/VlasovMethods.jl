@@ -587,7 +587,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
 
     pairs = Vector{Tuple{T, Int, Int}}()
     sizehint!(pairs, N_xy * Nz)
-    # Product weight (2π ħ)² F_perp(E_α) Lz hvz F_vz(vz_m), with one rounding at the end
+    # Product weight (2π ħ)² F_perp(E_α) Lz hvz F_vz(vz_m); no partial product under- or overflows
     @inbounds for m in 1:Nz
         fz = f_z[m]
         iszero(fz) && continue
