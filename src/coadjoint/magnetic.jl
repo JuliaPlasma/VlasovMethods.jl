@@ -254,10 +254,11 @@ end
 # the significands are multiplied in [2^-n, 1), each step rounded as in a plain product, and the
 # summed exponents are applied once at the end. A Landau weight (2π ħ)^k F is representable where
 # its factor (2π ħ)^k alone underflows.
-@inline function _scaled_prod(xs::Vararg{T, N}) where {T <: Union{Float32, Float64}, N}
+@inline function _scaled_prod(
+        x1::T, xs::Vararg{T, N}) where {T <: Union{Float32, Float64}, N}
     m = one(T)
     e = 0
-    for x in xs
+    for x in (x1, xs...)
         s, k = frexp(x)
         m *= s
         e += k
