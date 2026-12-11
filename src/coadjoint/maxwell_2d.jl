@@ -554,8 +554,8 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
     modes without a Nyquist index; a charge mode at a Nyquist index has no potential;
   - `Ex`, `Ey`: total electric field ``E = -\nabla \phi + E_\perp`` (using `basis.kx_d1`,
     `basis.ky_d1`);
-  - `Bz`: scalar magnetic field ``B_z = \partial_x A_y - \partial_y A_x`` (using `basis.kx_d1`,
-    `basis.ky_d1`);
+  - `Bz`: total scalar magnetic field ``B_z = \partial_x A_y - \partial_y A_x + B_0`` (using
+    `basis.kx_d1`, `basis.ky_d1`);
   - `Ax`, `Ay`, `Ex_perp`, `Ey_perp`: independent copies of the state's Coulomb-gauge fields.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
@@ -1278,7 +1278,10 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
     else
         θ_cyc = abs((st.q * data.B0) * τ_sub)
         isfinite(θ_cyc) || _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
-        n_cyc = max(1, ceil(Int, θ_cyc / T(0.5)))
+        n_cyc_f = ceil(θ_cyc / T(0.5))
+        (isfinite(n_cyc_f) && n_cyc_f < T(typemax(Int))) ||
+            _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
+        n_cyc = max(1, Int(n_cyc_f))
         δ = τ_sub / T(n_cyc)
         half_δ = T(0.5) * δ
         for _ in 1:n_cyc
@@ -1337,7 +1340,8 @@ returning `st`. The three-argument convenience form allocates a temporary
 [`CoadjointMaxwellWorkspace`](@ref).
 
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-grid size, domains, `hbar`, charge `q`, and rank), finiteness and non-`Bool` type of `τ`,
+grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and rank), finiteness and
+non-`Bool` type of `τ`,
 finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`,
 `st.Ex_perp`, `st.Ey_perp`, non-negativity of `st.Λ`, and that no two of `st.Ax`, `st.Ay`,
 `st.Ex_perp` and `st.Ey_perp` share storage. Throws `DimensionMismatch` on array

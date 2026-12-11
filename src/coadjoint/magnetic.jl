@@ -12,8 +12,8 @@ N_\Phi = \frac{q B_0 L_x L_y}{2 \pi \hbar} \in \mathbb{Z} \setminus \{0\}
 whenever `B0 ≠ 0`. When `B0 == 0`, returns the unquantised target value
 ``\min(L_x, L_y) V_{\mathrm{eff}} / (\pi \, \mathrm{rank})``.
 
-Evaluates in `T = promote_type(typeof(float(Lx)), typeof(float(Ly)), typeof(float(B0)),
-typeof(float(V_eff)), typeof(float(q)))`. Throws `ArgumentError` on `Bool` inputs,
+Evaluates in `T = float(promote_type(typeof(Lx), typeof(Ly), typeof(B0), typeof(V_eff),
+typeof(q)))`. Throws `ArgumentError` on `Bool` inputs,
 non-finite or non-positive `Lx`, `Ly`, or `V_eff`, `rank < 1`, non-finite `B0`, zero or
 non-finite `q`, or overflow/underflow of the resulting `hbar` in `T`.
 """
@@ -23,8 +23,8 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
     !(V_eff isa Bool) && !(rank isa Bool) && !(q isa Bool) ||
         throw(ArgumentError(
             "coadjoint_magnetic_hbar: all arguments must be numeric, not Bool"))
-    T = promote_type(typeof(float(Lx)), typeof(float(Ly)), typeof(float(B0)),
-        typeof(float(V_eff)), typeof(float(q)))
+    T = float(promote_type(
+        typeof(Lx), typeof(Ly), typeof(B0), typeof(V_eff), typeof(q)))
     Lx_T = convert(T, Lx)
     Ly_T = convert(T, Ly)
     B0_T = convert(T, B0)
@@ -50,7 +50,7 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
 
     flux_num = abs(q_T * B0_T) * (Lx_T * Ly_T)
     flux_raw = flux_num / ((T(2) * T(π)) * hbar_target)
-    isfinite(flux_raw) && flux_raw <= T(typemax(Int)) || throw(ArgumentError(
+    isfinite(flux_raw) && flux_raw < T(typemax(Int)) || throw(ArgumentError(
         "coadjoint_magnetic_hbar: flux quantum number $flux_raw overflows Int in $T"))
     n_phi = max(1, round(Int, flux_raw))
     hbar = flux_num / ((T(2) * T(π)) * T(n_phi))

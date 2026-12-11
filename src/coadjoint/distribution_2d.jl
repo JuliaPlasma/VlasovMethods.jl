@@ -1113,10 +1113,15 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
     isfinite(θ_tot) || _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
-    nsub = max(1, ceil(Int, abs(θ_tot) / (T(π) / T(3))))
+    nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
+    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) ||
+        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    nsub = max(1, Int(nsub_f))
     θ_sub = θ_tot / T(nsub)
     τ_x = tan(T(0.5) * θ_sub) / qB0
     τ_y = sin(θ_sub) / qB0
+    (isfinite(τ_x) && isfinite(τ_y)) ||
+        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
     for _ in 1:nsub
         _fourier_2d_magnetic_x_shear!(U, basis, data, τ_x)
         _fourier_2d_magnetic_y_shear!(U, basis, data, τ_y)

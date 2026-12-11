@@ -1,5 +1,3 @@
-using FFTW
-using LinearAlgebra
 using Test
 using VlasovMethods
 
@@ -45,10 +43,16 @@ end
         # B0 == 0 falls back to unquantised target
         @test coadjoint_magnetic_hbar(4.0, 6.0, 0.0, 4.0, 8) ≈ coadjoint_hbar(4.0, 4.0, 8)
 
-        # Quantised flux check in Float64 and Float32 with both signs of B0 and q
+        # Quantised flux check in Float64 and Float32 with both signs of B0 and q,
+        # and default q = -1 preserving Float32 precision
         for T in (Float64, Float32)
+            Lx, Ly = T(4) * T(π), T(3) * T(π)
+            ħ_def = coadjoint_magnetic_hbar(Lx, Ly, T(1.3), T(4.0), 12)
+            @test ħ_def isa T
+            @test ħ_def > zero(T)
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: flux quantum number .* overflows Int" coadjoint_magnetic_hbar(
+                one(T), one(T), T(2) * T(typemax(Int)), one(T), 1)
             for (B0, q) in ((T(1.3), -one(T)), (T(-2.1), T(1.5)))
-                Lx, Ly = T(4) * T(π), T(3) * T(π)
                 ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 12; q)
                 @test ħ isa T
                 @test ħ > zero(T)
@@ -251,16 +255,26 @@ end
             @test log2(errs[1] / errs[2]) > lo
         end
 
-        # 2D VM rollback on overflow
+        # 2D VM rollback on overflow (both infinite and finite-angle Int subcycle overflow)
         st2_ov = CoadjointMaxwellState2D(
             b2, st2_ref.U, st2_ref.Λ, st2_ref.Ax, st2_ref.Ay,
             st2_ref.Ex_perp, st2_ref.Ey_perp; q = st2_ref.q, B0 = st2_ref.B0)
         U_snap = copy(st2_ov.U)
         Ax_snap = copy(st2_ov.Ax)
-        @test_throws r"^coadjoint_maxwell_step!: .*overflow" coadjoint_maxwell_step!(
-            st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, floatmax(Float64))
-        @test st2_ov.U == U_snap
-        @test st2_ov.Ax == Ax_snap
+        for τ_ov in (floatmax(Float64), 1e25)
+            @test_throws r"^coadjoint_maxwell_step!: .*overflow" coadjoint_maxwell_step!(
+                st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, τ_ov)
+            @test st2_ov.U == U_snap
+            @test st2_ov.Ax == Ax_snap
+        end
+
+        # 2D VP rollback on finite-angle Int subcycle overflow
+        d2_ov = coadjoint_landau_distribution(b2, g2, F_perp; B0 = B0, rmax = 8)
+        U2_snap = copy(d2_ov.U)
+        ws2_ov = CoadjointWorkspace(d2_ov)
+        @test_throws r"^coadjoint_step!: .*overflow" coadjoint_step!(
+            d2_ov, CoadjointSplitting(order = 2), ws2_ov, 1e25)
+        @test d2_ov.U == U2_snap
 
         # 3D VP & 3D VM invariants, fields (Bz = Bz_self + B0, Weyl currents), subcycling
         d3 = coadjoint_landau_distribution(b3, g3, F_perp, F_vz; B0 = B0, rmax = 12)
@@ -318,16 +332,19 @@ end
 
             @test eltype(d2) === T && eltype(st2) === T && eltype(d3) === T &&
                   eltype(st3) === T
-            @test _alloc_vp_mag(d2, CoadjointSplitting(order = 2), CoadjointWorkspace(d2), T(0.1)) ==
-                  0
-            @test _alloc_vm_mag(
-                st2, CoadjointMaxwellSplitting(order = 2),
-                CoadjointMaxwellWorkspace(st2), T(0.1)) == 0
-            @test _alloc_vp_mag(d3, CoadjointSplitting(order = 2), CoadjointWorkspace(d3), T(0.1)) ==
-                  0
-            @test _alloc_vm_mag(
-                st3, CoadjointMaxwellSplitting(order = 2),
-                CoadjointMaxwellWorkspace(st3), T(0.1)) == 0
+            # skipped where a run forces --check-bounds=yes
+            if Base.JLOptions().check_bounds != 1
+                @test _alloc_vp_mag(
+                    d2, CoadjointSplitting(order = 2), CoadjointWorkspace(d2), T(0.1)) == 0
+                @test _alloc_vm_mag(
+                    st2, CoadjointMaxwellSplitting(order = 2),
+                    CoadjointMaxwellWorkspace(st2), T(0.1)) == 0
+                @test _alloc_vp_mag(
+                    d3, CoadjointSplitting(order = 2), CoadjointWorkspace(d3), T(0.1)) == 0
+                @test _alloc_vm_mag(
+                    st3, CoadjointMaxwellSplitting(order = 2),
+                    CoadjointMaxwellWorkspace(st3), T(0.1)) == 0
+            end
         end
     end
 end

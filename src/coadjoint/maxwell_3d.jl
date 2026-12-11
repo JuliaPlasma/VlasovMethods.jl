@@ -839,12 +839,13 @@ where every field is a fresh `Array{T, 3}` of size `(Nx, Ny, Nz)`:
   - `Ex_long`, `Ey_long`, `Ez_long`: longitudinal electric field ``-\nabla \phi`` (using
     `basis.kx_d1`, `basis.ky_d1`, `basis.kz_d1`);
   - `Ex`, `Ey`, `Ez`: total electric field ``E = -\nabla \phi + E_\perp``;
-  - `Bx`, `By`, `Bz`: magnetic field ``B = \nabla \times A`` (using `basis.kx_d1`, `basis.ky_d1`,
-    `basis.kz_d1`, so ``\nabla \cdot B = 0`` holds by construction);
+  - `Bx`, `By`, `Bz`: total magnetic field ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` (using
+    `basis.kx_d1`, `basis.ky_d1`, `basis.kz_d1`, so ``\nabla \cdot B = 0`` holds by construction);
   - `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`: independent copies of the state's
     Coulomb-gauge fields;
   - `Jx`, `Jy`, `Jz`: exact Weyl minimal-coupling currents
-    ``J = q \operatorname{Re}\sum_a \Lambda_a U_a^* (p U_a) / dV - q^2 A n``.
+    ``J = q \operatorname{Re}\sum_a \Lambda_a U_a^* (v U_a) / dV - q^2 A n`` (using Landau-gauge
+    kinetic velocities along `x` and `y` when `st.B0 ≠ 0`).
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
 incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
@@ -2030,7 +2031,10 @@ function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
     else
         θ_cyc = abs((st.q * data.B0) * half_τ)
         isfinite(θ_cyc) || _throw_maxwell_phase_overflow("3D cyclotron subcycle", T)
-        n_cyc = max(1, ceil(Int, θ_cyc / T(0.5)))
+        n_cyc_f = ceil(θ_cyc / T(0.5))
+        (isfinite(n_cyc_f) && n_cyc_f < T(typemax(Int))) ||
+            _throw_maxwell_phase_overflow("3D cyclotron subcycle", T)
+        n_cyc = max(1, Int(n_cyc_f))
         δ = half_τ / T(n_cyc)
         half_δ = T(0.5) * δ
         for _ in 1:n_cyc
@@ -2099,7 +2103,8 @@ returning `st`. The three-argument convenience form allocates a temporary
 [`CoadjointMaxwellWorkspace`](@ref).
 
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-workspace data type, grid size, domains, `hbar`, charge `q`, and rank), finiteness and non-`Bool`
+workspace data type, grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and
+rank), finiteness and non-`Bool`
 type of `τ`, finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`,
 `st.Ax`, `st.Ay`, `st.Az`, `st.Ex_perp`, `st.Ey_perp`, `st.Ez_perp`, and non-negativity of `st.Λ`.
 Throws `DimensionMismatch` on array shape mismatches and `ArgumentError` on all other invalid

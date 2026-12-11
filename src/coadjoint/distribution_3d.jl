@@ -606,8 +606,8 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
     end
 
     if g_const
-        thresh = rtol_T * pairs[1][1]
-        r_tol = max(1, count(p -> p[1] >= thresh, pairs))
+        thresh_const = rtol_T * pairs[1][1]
+        r_tol = max(1, count(p -> p[1] >= thresh_const, pairs))
         R = min(Int(rmax), r_tol)
         U_sel = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
         Λ_sel = Vector{T}(undef, R)
@@ -1185,10 +1185,15 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
     isfinite(θ_tot) || _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
-    nsub = max(1, ceil(Int, abs(θ_tot) / (T(π) / T(3))))
+    nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
+    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) ||
+        _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
+    nsub = max(1, Int(nsub_f))
     θ_sub = θ_tot / T(nsub)
     τ_x = tan(T(0.5) * θ_sub) / qB0
     τ_y = sin(θ_sub) / qB0
+    (isfinite(τ_x) && isfinite(τ_y)) ||
+        _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
     for _ in 1:nsub
         _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
         _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
