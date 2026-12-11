@@ -298,7 +298,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   it does not converge. The Picard iteration converges only up to a step that depends on the
   state: on a perturbed state with 32 cubic spline elements, order 4 throws at `ωp·dt = 5.16`
   (K211). A warm step allocates 0 B on both bases; on `CoadjointSplineBasis` it
-  allocated before (K210 records the remaining allocation of `diamagnetic = false`). A `Bool` step
+  allocated before (K215 records the remaining allocation of `diamagnetic = false`). A `Bool` step
   now throws `ArgumentError`. `diamagnetic = false`, and a state with `ωp = 0`, keep the explicit
   split. Order 4 grows on the issue's fixture at `ωp·dt = 20` (K213).
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals

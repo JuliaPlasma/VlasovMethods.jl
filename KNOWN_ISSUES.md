@@ -1658,22 +1658,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** 2026-12-09
 
-### K210 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
-
-- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
-- **evidence:** the explicit potential substep refactorises its two Padé-[2/2] matrices with
-  UMFPACK's `lu!(F1, A1_sp)` and `lu!(F2, A2_sp)`, and `lu!` on a sparse `ComplexF64` matrix
-  allocates (39216 B for a 16 × 16 tridiagonal matrix, Julia 1.13.5). On `L = 4π`, 16 cubic
-  spline elements, `Λ = [L]` and `q = -2`, with a reused `CoadjointMaxwellWorkspace`, a warm
-  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` allocates
-  227392 B at `τ = 0.6` in Float32 and Float64, and with order 4 682176 B in Float32 and
-  1250656 B in Float64; the figure grows with the number of Picard iterations. `origin/main` at
-  `431d4f9` allocates 227392 B (order 2) and 682176 B (order 4) at `τ = 0.15` in both element
-  types, for either `diamagnetic` value. With `diamagnetic = true` the step takes the
-  implicit plasma substep, which calls no `lu!`, and allocates 0 B.
-- **kind:** defect
-- **found:** 2026-12-11
-
 ### K211 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
@@ -1741,4 +1725,20 @@ has left the file, or that lived only on a merged branch, stays taken.
   serves the particle collision solvers. Whether `GeometricSolvers.Anderson` runs from a
   preallocated cache with 0 B per warm step, as the step requires, is not measured.
 - **kind:** not verified
+- **found:** 2026-12-11
+
+### K215 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
+- **evidence:** the explicit potential substep refactorises its two Padé-[2/2] matrices with
+  UMFPACK's `lu!(F1, A1_sp)` and `lu!(F2, A2_sp)`, and `lu!` on a sparse `ComplexF64` matrix
+  allocates (39216 B for a 16 × 16 tridiagonal matrix, Julia 1.13.5). On `L = 4π`, 16 cubic
+  spline elements, `Λ = [L]` and `q = -2`, with a reused `CoadjointMaxwellWorkspace`, a warm
+  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` allocates
+  227392 B at `τ = 0.6` in Float32 and Float64, and with order 4 682176 B in Float32 and
+  1250656 B in Float64; the figure grows with the number of Picard iterations. `origin/main` at
+  `431d4f9` allocates 227392 B (order 2) and 682176 B (order 4) at `τ = 0.15` in both element
+  types, for either `diamagnetic` value. With `diamagnetic = true` the step takes the
+  implicit plasma substep, which calls no `lu!`, and allocates 0 B.
+- **kind:** defect
 - **found:** 2026-12-11
