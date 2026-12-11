@@ -673,8 +673,11 @@ projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist 
 of the Peierls substeps cannot see; the step applies the same projection to its currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
-as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and Weyl
-minimal-coupling currents `(Jx, Jy, Jz)`. [`coadjoint_maxwell_invariants`](@ref) evaluates the
+as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
+currents `(Jx, Jy, Jz)`. With `B0 == 0` all three are exact Weyl minimal-coupling currents. With
+`B0 ≠ 0`, `Jz` stays one, and `Jx` and `Jy` use the kinetic velocity of the magnetic substeps
+instead: after the Peierls and Landau gauge transforms, the external and the dynamical shift are
+wrapped together into the Brillouin zone. [`coadjoint_maxwell_invariants`](@ref) evaluates the
 exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
 `energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,

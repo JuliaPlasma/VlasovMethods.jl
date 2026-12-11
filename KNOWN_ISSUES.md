@@ -1701,24 +1701,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** PR #211
 
-### K212 · `_build_landau_gauge_xy` evaluates the Landau gauge phase in floating point, so its `Float32` error grows linearly with the flux number.
-
-- **location:** `src/coadjoint/magnetic.jl` `function _build_landau_gauge_xy(`
-- **evidence:** on `CoadjointFourierBasis2D(1.0f0, 1.0f0, 32, 32; hbar = Float32(1 / (2π)))` with
-  `q = 1` and `B0 = NΦ`, the largest deviation of `G_xy` from the exact node phase
-  `cispi(-2 NΦ (i - 1) (j - 1) / (Nx Ny))` is `6.2e-6`, `6.7e-5` and `4.1e-4` at `NΦ = 12`, `200`
-  and `1000`. The integer form holds only for a quantised flux on the node grid.
-- **kind:** defect
-- **found:** PR #211
-
 ### K213 · The Dirac flux check accepts a non-integer flux up to a quarter flux quantum once `sqrt(eps(T)) * abs(flux)` reaches `1/4`, from `abs(flux) ≈ 724` in `Float32`.
 
 - **location:** `src/coadjoint/magnetic.jl` `function _validate_magnetic_field_2d(`
 - **evidence:** the tolerance is `min(sqrt(eps(T)) * max(1, abs(flux)), 1/4)`. With unit lengths,
   `q = 1` and `hbar = Float32(1 / (2π))`, `B0 = 1000.25f0` and `B0 = 1000.2f0` are accepted, and
-  `B0 = 100.25f0` is refused. A tolerance from the rounding of the flux alone, about
-  `16 eps(T) abs(flux)`, refuses both, but also refuses a user's `hbar` that is quantised to fewer
-  digits than `T` holds; the choice is a decision on the tolerance.
+  `B0 = 100.25f0` is refused. At `B0 = 1000.25f0` the flux evaluates to `1000.25` in `Float32`
+  (`1000.2500404` in `Float64` from the same stored inputs), so the Landau gauge factor over one
+  period, `cispi(-2 flux)`, is `-0.00025 - 1.0im`: a quarter turn from `1`. A tolerance from the
+  rounding of the flux alone, about `16 eps(T) abs(flux)`, refuses both, but also refuses a user's
+  `hbar` that is quantised to fewer digits than `T` holds, which is a legitimate input. Normalising
+  an accepted field to the nearest verified integer flux changes the user's `B0` without notice.
+  Both are decisions on the tolerance.
 - **kind:** defect
 - **found:** PR #211
 

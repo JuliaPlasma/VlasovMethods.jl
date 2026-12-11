@@ -514,4 +514,30 @@ end
             end
         end
     end
+
+    @testset "Landau gauge factor against a 256-bit phase at large flux" begin
+        # The reference evaluates exp(-i q B0 (x - ax)(y - ay) / ħ) from the same stored T inputs
+        # in 256-bit arithmetic. The factor rounds a phasor of modulus 1 to Complex{T}, an error
+        # below eps(T) / √2, and adds a few eps(Float64) from the Float64 phase; a phase rounded
+        # in T instead errs by about eps(T) |θ|, with |θ| up to 2π flux.
+        for T in (Float64, Float32)
+            b = CoadjointFourierBasis2D(
+                (T(0.25), T(1.25)), (T(-0.5), T(0.5)), 32, 32; hbar = T(1 / (2π)))
+            ax = first(b.x_domain)
+            ay = first(b.y_domain)
+            for (q, B0) in ((one(T), T(3)), (one(T), T(65536)), (T(-0.5), T(2048)))
+                G = VlasovMethods._build_landau_gauge_xy(
+                    T, b.x, b.y, ax, ay, q, B0, b.hbar)
+                err = setprecision(BigFloat, 256) do
+                    maximum(Iterators.product(1:32, 1:32)) do (i, j)
+                        θ = -(big(q) * big(B0) *
+                              ((big(b.x[i]) - big(ax)) *
+                               (big(b.y[j]) - big(ay)))) / big(b.hbar)
+                        Float64(abs(Complex{BigFloat}(G[i, j]) - cis(θ)))
+                    end
+                end
+                @test err <= 4 * eps(T)
+            end
+        end
+    end
 end

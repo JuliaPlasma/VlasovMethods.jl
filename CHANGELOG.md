@@ -41,9 +41,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   transform, with the external and dynamical shifts wrapped together into the Brillouin zone). On
   the finite grid the 3-shear map approximates `exp(-iτ H_mag/ħ)` of the discrete magnetic
   Hamiltonian with a local error `O(τ³)`: the Strang and Yoshida orders hold, but a discrete
-  Landau eigenstate is not exactly stationary (K210). Known limits: the 2D2V `B0 ≠ 0` invariants
-  are untested (K211), the `Float32` Landau gauge phase error grows with the flux number (K212),
-  and the magnetic Maxwell substeps repeat the `G_xy` loops (K214).
+  Landau eigenstate is not exactly stationary (K210). The Landau gauge factor `G_xy` is
+  evaluated in `Float64` with a compensated phase and exact reduction, so its error does not grow
+  with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
+  invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
+  (K214).
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)

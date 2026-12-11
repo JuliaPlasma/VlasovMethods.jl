@@ -100,7 +100,22 @@ end
     return mod(v + Vmax, T(2) * Vmax) - Vmax
 end
 
+# Error-free transformations: a ± b and a * b as the rounded result plus its exact rounding error.
+@inline function _two_diff(a::Float64, b::Float64)
+    s = a - b
+    t = s - a
+    return s, (a - (s - t)) - (b + t)
+end
+@inline function _two_prod(a::Float64, b::Float64)
+    p = a * b
+    return p, fma(a, b, -p)
+end
+
 # Unitary Landau-y -> Landau-x gauge factor G_xy(x, y) = exp(-i q B0 (x - ax) (y - ay) / ħ).
+# The phase grows to 2π times the flux number, so a phase rounded in T has an error that grows with
+# the flux. Each phase is evaluated in Float64 from the stored T inputs as an unevaluated sum
+# θ_hi + θ_lo of error-free differences and products; rem2pi reduces θ_hi without rounding, θ_lo is
+# added after the reduction, and only the phasor is converted to Complex{T}.
 function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
         ax::T, ay::T, q::T, B0::T, hbar::T) where {T <: Union{Float32, Float64}}
     Nx = length(x)
@@ -110,14 +125,21 @@ function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
         fill!(G_xy, one(Complex{T}))
         return G_xy
     end
-    qB0 = q * B0
+    h = Float64(hbar)
+    c, c_lo = _two_prod(Float64(q), Float64(B0))
     @inbounds for j in 1:Ny
-        dy = y[j] - ay
+        dy, dy_lo = _two_diff(Float64(y[j]), Float64(ay))
         for i in 1:Nx
-            θ = -(qB0 * ((x[i] - ax) * dy)) / hbar
-            isfinite(θ) || throw(ArgumentError(
+            dx, dx_lo = _two_diff(Float64(x[i]), Float64(ax))
+            p, p_lo = _two_prod(dx, dy)
+            p_lo += dx * dy_lo + dx_lo * dy
+            s, s_lo = _two_prod(c, p)
+            s_lo += c * p_lo + c_lo * p
+            θ_hi = s / h
+            isfinite(θ_hi) || throw(ArgumentError(
                 "external magnetic gauge phase overflowed in $T for B0 = $B0"))
-            G_xy[i, j] = cis(θ)
+            θ_lo = (fma(-θ_hi, h, s) + s_lo) / h
+            G_xy[i, j] = Complex{T}(cis(-(rem2pi(θ_hi, RoundNearest) + θ_lo)))
         end
     end
     return G_xy
