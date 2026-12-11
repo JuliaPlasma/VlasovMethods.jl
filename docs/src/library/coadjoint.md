@@ -53,6 +53,13 @@ Modules = [VlasovMethods]
 Pages = ["coadjoint/distribution_3d.jl"]
 ```
 
+## 2D2V and 3D3V adiabatic electrons, guiding-center equilibria, and density seeding
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/adiabatic.jl"]
+```
+
 ## 3D3V Vlasov–Maxwell state, fields, invariants, and split-step integration
 
 ```@autodocs
