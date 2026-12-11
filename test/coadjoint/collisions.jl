@@ -248,7 +248,7 @@ end
             @test _unitarity_error(d) < _unitary_tol(T)
         end
         # The eigenvalues of ρ itself, not only the stored weights, are non-negative.
-        @test minimum(eigvals(Hermitian(_rho(d)))) >= -_unitary_tol(T)
+        @test minimum(eigvals(Hermitian(_rho(d)))) >= -64 * eps(T)
     end
 end
 
@@ -536,7 +536,21 @@ end
     coadjoint_step!(d_c, method, coll0N, CoadjointCollisionWorkspace(coll0N), τ)
     coadjoint_step!(d_u, method, CoadjointWorkspace(d_u), τ)
     @test size(d_c.U) == (COLL_N, COLL_N)
-    @test opnorm(_rho(d_c) - _rho(d_u)) < _unitary_tol(T)
+    @test opnorm(_rho(d_c) - _rho(d_u)) < 64 * eps(T)
+
+    # Above the rank cap: the step truncates a rank-3 state to rank rmax and keeps the mass,
+    # with and without collisions. The distinct weights make each cap drop a distinct share.
+    for (rmax, γ) in Iterators.product((1, 2), (0, 1))
+        d = CoadjointOrbitDistribution(
+            basis, _unitary_dft(T, COLL_N)[:, [2, 5, 9]], T[0.5, 0.3, 0.2])
+        coll_t = CoadjointLindbladCollision(basis; γ = T(γ), T_eq = T(1), rmax)
+        mass0 = sum(d.Λ)
+        coadjoint_step!(d, method, coll_t, CoadjointCollisionWorkspace(coll_t), τ)
+        @test size(d.U) == (COLL_N, rmax)
+        @test eltype(d.Λ) === T
+        @test abs(coadjoint_invariants(d).mass - mass0) < _mass_tol(T)
+        @test abs(sum(d.Λ) - mass0) < _mass_tol(T)
+    end
 
     # The step is the symmetric composition C(τ/2) ∘ U(τ) ∘ C(τ/2), for both splitting orders.
     coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1))

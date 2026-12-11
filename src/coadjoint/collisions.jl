@@ -360,8 +360,9 @@ For `coll.γ == 0` or `dt == 0`, returns `d` unchanged, without writing to `d.U`
 Throws an `ArgumentError` for a `Bool`, non-finite or negative `dt`, for a `γ * dt` that
 overflows, for a basis of `coll` or `ws` that differs from `d.basis` in `N`, domain or `hbar`, for
 a workspace of another rank cap, and for non-finite entries of `d.U` or `d.Λ` or a negative
-`d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows or a `d.Λ` whose
-length is not the column count of `d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
+`d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows, for a `d.U` with
+more than `length(d.basis)` columns, and for a `d.Λ` whose length is not the column count of
+`d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
 eigendecomposition overflows, it throws `ErrorException` and leaves `d` unchanged.
 """
 function coadjoint_collision_step!(
