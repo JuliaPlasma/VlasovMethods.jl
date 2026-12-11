@@ -816,6 +816,8 @@ function _maxwell_3d_weyl_currents(st::CoadjointMaxwellState3D{T},
     Jx = zeros(T, Nx, Ny, Nz)
     Jy = zeros(T, Nx, Ny, Nz)
     Jz = zeros(T, Nx, Ny, Nz)
+    # With no active orbital the currents are zero; the Peierls phases are not formed, as for B0 == 0
+    all(iszero, Λ) && return Jx, Jy, Jz
     plan_fx = plan_fft!(u_buf, 1)
     plan_bx = plan_ifft!(u_buf, 1)
     plan_fy = plan_fft!(u_buf, 2)
@@ -1735,6 +1737,10 @@ them. If any phase
 evaluation, field update, or orbital transform overflows, restores all seven mutable fields
 (`U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`) bit-exact to their pre-step values and
 rethrows the exception unchanged.
+
+With `B0 ≠ 0`, each Strang substep of length `τ_s` runs the x and y sweeps on each side of the
+z sweep as `max(1, ⌈|q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
+`|q B0| τ`, without a bound (K218).
 
 Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
 phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,

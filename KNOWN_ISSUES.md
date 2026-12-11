@@ -1735,3 +1735,50 @@ has left the file, or that lived only on a merged branch, stays taken.
   physical setup of the solvers has lengths and `hbar` this small, so the code is not changed.
 - **kind:** defect
 - **found:** PR #211
+
+### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `min(Lx, Ly) * V_eff` overflows.
+
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))`
+- **evidence:** the target is the plain-`T` product `min(Lx, Ly) * V_eff` divided by `π rank`.
+  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 16; q = 1f0)` throws
+  `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
+  because `1f19 * 4f19` overflows `Float32`. A 256-bit evaluation from the same inputs gives the
+  target `7.96e36`, the flux `1.0` and the quantised `hbar` `7.96e36`, all finite in `Float32`. With
+  `B0 = 0.375f0` and `V_eff = 3f19` the numerator stays finite, and the call returns `5.97f36`.
+  An exponent-scaled product and quotient would keep the numerator finite. The case needs lengths
+  and velocities near `1e19`, and the code is not changed, by decision on PR #211.
+- **kind:** defect
+- **found:** PR #211
+
+### K217 · The Dirac flux check of `B0` and `coadjoint_magnetic_hbar` evaluate the flux from the product `q * B0` rounded in `T`, which is coarse where that product is subnormal.
+
+- **location:** `src/coadjoint/magnetic.jl` `flux = ((q * B0_T) * (Lx * Ly)) / ((T(2) * T(π)) * hbar)`
+- **evidence:** `coadjoint_magnetic_hbar` forms the same product
+  (`src/coadjoint/magnetic.jl` `flux_num = abs(q_T * B0_T) * (Lx_T * Ly_T)`). In `Float32`, with
+  `Lx = Ly = 1f18`, `q = 1f-23`, `B0 = 1f-22` and `hbar = 2.2302356f-10`, `q * B0` rounds to
+  `nextfloat(0f0) = 1.0f-45`, the flux evaluates to `1.0`, and
+  `_validate_magnetic_field_2d(Float32, 1f18, 1f18, hbar, 1f-23, 1f-22, ...)` accepts `B0`. A 256-bit
+  evaluation from the same stored inputs gives the flux `0.7136`, more than the quarter quantum
+  that the tolerance allows. With `q = 1f0` and `B0 = nextfloat(0f0)` the product is exact, the
+  256-bit flux is `1.0`, and the check accepts it correctly. An exponent-scaled or wider flux
+  would avoid the rounded product. The case needs `|q B0|` below `floatmin(T)`, and the code is
+  not changed, by decision on PR #211.
+- **kind:** defect
+- **found:** PR #211
+
+### K218 · With `B0 ≠ 0`, the cyclotron subcycle count of the 2D2V and 3D3V Vlasov–Maxwell Strang substeps grows linearly with `|q B0| τ`, without a bound.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_strang_substep!(`
+- **evidence:** the 2D substep of length `τ` runs its x and y sweeps as
+  `max(1, ⌈2 |q B0| τ⌉)` subcycles; the 3D substep
+  (`src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_strang_substep!(`) runs
+  `max(1, ⌈|q B0| τ⌉)` subcycles on each side of the z sweep. The only guard is the conversion of
+  the count to `Int`. With `Lx = Ly = 1e-4` (and `Lz = 1e-4`), `hbar = 1 / (2π)`, `q = 1` and
+  `B0 = 1e8`, which is one flux quantum, an order-2 step of `τ = 1` schedules `2e8` subcycles in
+  2D and `2 × 1e8` in 3D, `6e8` x and y sweeps each, with no error and no progress report. The count
+  is the accuracy requirement on the cyclotron angle per subcycle, so the code keeps it: a work
+  budget or a rejection above a limit would change the accepted inputs, and that decision is not
+  taken, as for the tolerance of K213. The docstrings of both `coadjoint_maxwell_step!` methods
+  state the linear cost.
+- **kind:** defect
+- **found:** PR #211

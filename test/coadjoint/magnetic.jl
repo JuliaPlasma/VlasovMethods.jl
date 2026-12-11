@@ -410,6 +410,28 @@ end
             @test wrap(Vmax) == -Vmax
             @test isapprox(wrap(T(1.5) * Vmax), T(-0.5) * Vmax; rtol = 8 * eps(T))
             @test isapprox(wrap(T(-1.5) * Vmax), T(0.5) * Vmax; rtol = 8 * eps(T))
+            # One step below -Vmax wraps to one step below Vmax, never onto the excluded Vmax
+            V = T(0.75)
+            @test VlasovMethods._wrap_brillouin(prevfloat(-V), V) === prevfloat(V)
+            # The exact representative v - 2k Vmax in [-Vmax, Vmax), from a 256-bit mod, near the
+            # zone edges and their odd multiples
+            for Vm in (T(0.75), T(0.7), T(3.1e-3))
+                vs = T(0.37) .* Vm .* T.(-9:9)
+                for k in (1, 3, 5, 101), s in (-1, 1)
+
+                    c = s * T(k) * Vm
+                    append!(vs, (
+                        prevfloat(c, 3), prevfloat(c), c, nextfloat(c), nextfloat(c, 3)))
+                end
+                for v in vs
+                    ref = setprecision(BigFloat, 256) do
+                        T(mod(big(v) + big(Vm), 2 * big(Vm)) - big(Vm))
+                    end
+                    w = VlasovMethods._wrap_brillouin(v, Vm)
+                    @test w === ref
+                    @test -Vm <= w < Vm
+                end
+            end
         end
     end
 
@@ -560,6 +582,64 @@ end
             d3 = coadjoint_landau_distribution(b3, (x, y, z) -> one(T), E -> Fp3, vz -> Fz)
             @test length(d3.Λ) == 8
             @test isapprox(d3.Λ, fill(ref(3, Fp3, Fz), 8); rtol = 8 * eps(T))
+        end
+    end
+
+    @testset "3D uniform-profile Landau weights where g0 times a product weight underflows" begin
+        # Eight equal product weights wp = (2π ħ)³ F_perp F_vz on the 2×2×2 grid; rmax = 1 keeps one
+        # orbital, and rescale_mass gives it the whole mass 8 g0 wp. g0 * wp underflows to zero in
+        # T, 8 g0 wp is subnormal: the reference, from 256-bit arithmetic, is exact to one subnormal
+        # unit. Where 8 g0 wp underflows too, the result is the canonical vacuum.
+        for (T, ħ, Fp, Fz, g_sub, g_vac) in ((
+            Float32, 1.0f-25, 1.0f3, 3.0f38, 5.0f-15, 1.0f-20),
+            (Float64, 1.0e-100, 1.0, 1.0, 5.0e-27, 1.0e-30))
+            b3 = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, 2; hbar = ħ)
+            wp = setprecision(BigFloat, 256) do
+                (2 * big(π) * big(ħ))^3 * big(Fp) * big(Fz)
+            end
+            mass(g) = setprecision(BigFloat, 256) do
+                T(8 * big(g) * wp)
+            end
+            @test iszero(g_sub * T(wp))
+            @test !iszero(mass(g_sub))
+            @test iszero(mass(g_vac))
+            for g in (g_sub, one(T))
+                d = coadjoint_landau_distribution(
+                    b3, (x, y, z) -> g, E -> Fp, vz -> Fz; rmax = 1)
+                @test length(d.Λ) == 1
+                @test isapprox(d.Λ[1], mass(g); rtol = 8 * eps(T), atol = nextfloat(zero(T)))
+            end
+            d = coadjoint_landau_distribution(
+                b3, (x, y, z) -> g_vac, E -> Fp, vz -> Fz; rmax = 1)
+            @test d.Λ == T[0]
+            @test d.U[:, :, :, 1] ==
+                  VlasovMethods._canonical_unit_orbital_3d(b3)[:, :, :, 1]
+        end
+    end
+
+    @testset "3D VM currents with no active orbital where the Peierls phase overflows" begin
+        # Solenoidal A = A0 (cos 2πx sin 2πy, -sin 2πx cos 2πy, 0) with q λ / ħ beyond floatmax(T)
+        # and Λ = [0]: the currents are zero for B0 = 0 and for one flux quantum B0 = 2π ħ.
+        for (T, ħ) in ((Float32, 1.0f-30), (Float64, 1.0e-300))
+            A0 = T(1e10)
+            @test !isfinite(A0 / ((T(2) * T(π)) * ħ))
+            b3 = CoadjointFourierBasis3D(one(T), one(T), one(T), 4, 4, 2; hbar = ħ)
+            U = zeros(Complex{T}, 4, 4, 2, 1)
+            U[1, 1, 1, 1] = one(T)
+            Ax = [A0 * cospi(T(2) * x) * sinpi(T(2) * y)
+                  for x in b3.x, y in b3.y, z in b3.z]
+            Ay = [-A0 * sinpi(T(2) * x) * cospi(T(2) * y)
+                  for x in b3.x, y in b3.y, z in b3.z]
+            Z = zeros(T, 4, 4, 2)
+            for B0 in ((T(2) * T(π)) * ħ, zero(T))
+                st = CoadjointMaxwellState3D(
+                    b3, U, T[0], Ax, Ay, Z, Z, Z, Z; q = one(T), B0)
+                f = coadjoint_maxwell_fields(st)
+                @test all(iszero, f.Jx)
+                @test all(iszero, f.Jy)
+                @test all(iszero, f.Jz)
+                @test all(isfinite, f.Bz)
+            end
         end
     end
 end

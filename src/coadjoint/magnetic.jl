@@ -93,11 +93,14 @@ function _validate_magnetic_field_2d(::Type{T}, Lx::T, Ly::T, hbar::T, q::T,
     return B0_T
 end
 
-# Wrap a kinetic velocity into the periodic Brillouin zone [-Vmax, Vmax); a velocity already in
-# the zone is returned unchanged, because the shift by Vmax can round it onto the upper endpoint.
+# Wrap a kinetic velocity into the periodic Brillouin zone [-Vmax, Vmax). The signed remainder is
+# exact, and so is the shift by 2 Vmax that centres it (Sterbenz), so the result stays below Vmax;
+# a velocity already in the zone is returned unchanged.
 @inline function _wrap_brillouin(v::T, Vmax::T) where {T <: Union{Float32, Float64}}
     -Vmax <= v < Vmax && return v
-    return mod(v + Vmax, T(2) * Vmax) - Vmax
+    P = T(2) * Vmax
+    r = rem(v, P)
+    return r >= Vmax ? r - P : r < -Vmax ? r + P : r
 end
 
 # Error-free transformations: a - b and a * b as the rounded result plus its rounding error. The

@@ -1361,6 +1361,10 @@ none of them. If any phase evaluation, field update, or orbital transform
 overflows, rolls back all five mutable fields (`U`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`) to their
 exact pre-step values and throws `ErrorException`.
 
+With `B0 ≠ 0`, each Strang substep of length `τ_s` runs its x and y sweeps as
+`max(1, ⌈2 |q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
+`|q B0| τ`, without a bound (K218).
+
 Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
 phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
 the Poisson product `q * G_hat`, the currents, FFTs and density sums are plain `T` products. A

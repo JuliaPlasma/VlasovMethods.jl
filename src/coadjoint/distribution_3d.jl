@@ -615,7 +615,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         Λ_sel = Vector{T}(undef, R)
         @inbounds for c in 1:R
             wp, α, m = pairs[c]
-            Λ_sel[c] = g0 * wp
+            Λ_sel[c] = wp
             for l in 1:Nz
                 cz_lm = cz(l, m)
                 for j in 1:Ny
@@ -626,10 +626,13 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
                 end
             end
         end
+        # The mass ratio is taken on the unmodulated weights, where g0 * wp cannot have rounded to zero
         if rescale_mass && R < length(pairs)
-            total_w = g0 * sum(first, pairs)
-            Λ_sel .*= total_w / sum(Λ_sel)
+            Λ_sel .*= sum(first, pairs) / sum(Λ_sel)
         end
+        Λ_sel .*= g0
+        iszero(Λ_sel[1]) && return CoadjointOrbitDistribution3D(
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
         return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
     end
 
