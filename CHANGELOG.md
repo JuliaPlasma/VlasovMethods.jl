@@ -206,15 +206,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   the discrete Gibbs state `exp(-T_kin / T_eq)`, with collision rate `γ ≥ 0`, temperature
   `T_eq > 0`, rank cap `rmax` (default `N`) and weight cutoff `rtol` (default `0`). The
   constructor throws an `ArgumentError` for a negative `γ`, a non-positive `T_eq`, an `rtol`
-  outside `[0, 1]`, a non-finite or `Bool` argument, and an `rmax` outside `1:N`.
+  outside `[0, 1]`, a non-finite or `Bool` argument, a nonzero argument that underflows to zero
+  in the working precision, and an `rmax` outside `1:N`.
 - **`CoadjointCollisionWorkspace`** preallocates the Kraus operator `K0`, the dense mixed-density
   buffers, the LAPACK `?heevr` work arrays of the partial eigendecomposition, a rollback copy of
   the state, and the rank-`rmax` `CoadjointWorkspace` of the collisionless substep.
 - **`coadjoint_collision_step!`** applies the exact trace-preserving Kraus channel
   `K0 = (I + γ dt Σ Lᴴ L)^(-1/2)`, `K_m = √(γ dt) L_m K0` to a `CoadjointOrbitDistribution` and
   re-diagonalises the result to rank `rmax`, so that the weights stay non-negative, the orbitals
-  orthonormal and the mass conserved to round-off (the weights are rescaled when `rmax < N` or
-  `rtol` sets a weight to zero) for every `dt ≥ 0` with a finite `γ dt`, from subnormal steps to
+  orthonormal and the mass conserved to round-off (each step rescales the weights to the mass
+  before the step) for every `dt ≥ 0` with a finite `γ dt`, from subnormal steps to
   `floatmax(T)`; at a fixed rank a step allocates no heap memory. `γ = 0` and `dt = 0` return the
   state untouched. A Strang-split method `coadjoint_step!(d, method, coll, ws, τ)` combines two
   half collision steps with the

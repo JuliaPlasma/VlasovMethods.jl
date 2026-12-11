@@ -4,6 +4,9 @@ function _collision_real(x::Real, ::Type{T}, name::AbstractString) where {T}
     x_T = convert(T, x)
     isfinite(x_T) || throw(ArgumentError(
         "CoadjointLindbladCollision: $name must be finite in $T, got $x"))
+    iszero(x_T) && !iszero(x) &&
+        throw(ArgumentError(
+            "CoadjointLindbladCollision: $name = $x underflows to zero in $T"))
     return x_T
 end
 
@@ -58,7 +61,8 @@ Fields:
   - `g::Vector{T}`: the diagonal of ``F \sum_m L_m^\dagger L_m F^\dagger`` in the momentum
     representation.
 
-Throws an `ArgumentError` for a `Bool` or non-finite `γ`, `T_eq` or `rtol`, for `γ < 0`,
+Throws an `ArgumentError` for a `Bool` or non-finite `γ`, `T_eq` or `rtol`, for a nonzero one
+that converts to zero in `T`, for `γ < 0`,
 `T_eq ≤ 0` or an `rtol` outside `[0, 1]`, and for a `Bool` `rmax` or one outside
 `1:length(basis)`.
 """
@@ -238,7 +242,8 @@ function _check_collision_args(d::CoadjointOrbitDistribution{T},
     end
     ws.rmax == coll.rmax || throw(ArgumentError(
         "$context: workspace rank cap $(ws.rmax) does not match coll.rmax = $(coll.rmax)"))
-    size(d.U, 1) == length(b) && length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
+    size(d.U, 1) == length(b) && size(d.U, 2) <= length(b) &&
+    length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
         "$context: d.U is $(size(d.U)) and d.Λ has length $(length(d.Λ))"))
     all(isfinite, d.U) || throw(ArgumentError("$context: d.U contains non-finite entries"))
     all(λ -> isfinite(λ) && λ >= zero(T), d.Λ) || throw(ArgumentError(
@@ -284,16 +289,7 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
         mul!(Zv, L, Ysv)
         mul!(R, Zv, adjoint(Zv), true, true)
     end
-
-    # Hermitian symmetrisation of the rounded product before the eigendecomposition.
-    @inbounds for j in 1:N
-        R[j, j] = real(R[j, j])
-        for i in 1:(j - 1)
-            v = (R[i, j] + conj(R[j, i])) / 2
-            R[i, j] = v
-            R[j, i] = conj(v)
-        end
-    end
+    # ?heevr reads the upper triangle of R and takes its diagonal as real.
     all(isfinite, R) ||
         _throw_collision_failure("the mixed density matrix overflowed in $T")
 
@@ -307,20 +303,17 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     @inbounds for a in 1:rmax
         Λ_new[a] = max(ws.w[rmax + 1 - a], zero(T))
     end
-    truncated = rmax < N
     thresh = coll.rtol * Λ_new[1]
     @inbounds for a in 1:rmax
         if zero(T) < Λ_new[a] < thresh
             Λ_new[a] = zero(T)
-            truncated = true
         end
     end
-    if truncated
-        kept = sum(Λ_new)
-        if kept > zero(T)
-            scale = mass0 / kept
-            Λ_new .*= scale
-        end
+    # Rescale to the mass before the step, against truncation and the round-off of each step.
+    kept = sum(Λ_new)
+    if kept > zero(T)
+        scale = mass0 / kept
+        Λ_new .*= scale
     end
     all(isfinite, Λ_new) && all(isfinite, ws.V) ||
         _throw_collision_failure("the eigendecomposition overflowed in $T")
@@ -357,8 +350,8 @@ fixed point differs from the Gibbs state of `coll` by ``O(\gamma \Delta t)``.
 The step re-diagonalises ``\rho'`` and keeps its `coll.rmax` leading eigenpairs, so on return
 `d` has rank `coll.rmax`, orthonormal `d.U` and non-negative weights `d.Λ` in descending order;
 eigenvalues of ``\rho'`` below zero by round-off are set to zero. Weights below
-`coll.rtol * d.Λ[1]` are set to zero. When `coll.rmax < length(d.basis)` or a weight is set to
-zero by `coll.rtol`, `d.Λ` is rescaled so that `sum(d.Λ)` keeps its value before the step. A
+`coll.rtol * d.Λ[1]` are set to zero. Then `d.Λ` is rescaled so that `sum(d.Λ)` keeps its value
+before the step, against the truncation and the round-off of the step. A
 call that changes the rank of `d` replaces `d.U` and `d.Λ` by new arrays; a call at rank
 `coll.rmax` writes into them and does not allocate.
 
@@ -389,29 +382,40 @@ Advance `d` on a [`CoadjointFourierBasis`](@ref) by one Strang-split collisional
 step of length `τ / 2`. Returns `d`.
 
 A `d` whose rank is not `coll.rmax` is first re-diagonalised to rank `coll.rmax` by the identity
-channel, which replaces `d.U` and `d.Λ` by new arrays and keeps ``\rho`` up to round-off;
-truncation of a rank above `coll.rmax` rescales `d.Λ` to keep `sum(d.Λ)`. For `coll.γ == 0` the
-step is then the collisionless step. `τ == 0` returns `d` unchanged.
+channel, which replaces `d.U` and `d.Λ` by new arrays, keeps ``\rho`` up to round-off and keeps
+`sum(d.Λ)`. For `coll.γ == 0` the step is then the collisionless step. `τ == 0` returns `d`
+unchanged.
 
 Throws the `ArgumentError`s of [`coadjoint_collision_step!`](@ref) for `τ`, `coll`, `ws` and `d`
-before any write. Where a substep throws, restores `d.U` and `d.Λ` to their values after the
-re-diagonalisation and rethrows.
+before any write. Where a substep throws, puts the caller's arrays back into `d.U` and `d.Λ`,
+with their values before the call, and rethrows.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
         method::CoadjointSplitting, coll::CoadjointLindbladCollision{T},
         ws::CoadjointCollisionWorkspace{T}, τ::Real) where {T <: AbstractFloat}
     τ_T, h = _check_collision_args(d, coll, ws, τ, "coadjoint_step!")
     iszero(τ_T) && return d
-    size(d.U, 2) == coll.rmax || _kraus_recompress!(d, coll, zero(T), ws)
-    copyto!(ws.U_backup, d.U)
-    copyto!(ws.Λ_backup, d.Λ)
+    U_in = d.U
+    Λ_in = d.Λ
+    at_cap = size(U_in, 2) == coll.rmax
+    if at_cap
+        copyto!(ws.U_backup, U_in)
+        copyto!(ws.Λ_backup, Λ_in)
+    else
+        # The re-diagonalisation writes new arrays into d and leaves U_in and Λ_in untouched.
+        _kraus_recompress!(d, coll, zero(T), ws)
+    end
     try
         iszero(h) || _kraus_recompress!(d, coll, h / 2, ws)
         coadjoint_step!(d, method, ws.unitary, τ_T)
         iszero(h) || _kraus_recompress!(d, coll, h / 2, ws)
     catch
-        copyto!(d.U, ws.U_backup)
-        copyto!(d.Λ, ws.Λ_backup)
+        d.U = U_in
+        d.Λ = Λ_in
+        if at_cap
+            copyto!(U_in, ws.U_backup)
+            copyto!(Λ_in, ws.Λ_backup)
+        end
         rethrow()
     end
     return d

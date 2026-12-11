@@ -69,8 +69,9 @@ _unitarity_error(d) = opnorm(adjoint(d.U) * d.U - I)
 _mass_tol(::Type{Float64}) = 1e-13
 _mass_tol(::Type{Float32}) = 1.0f-5
 _unitary_tol(::Type{Float64}) = 1e-12
-# Float32: the orthogonality of LAPACK's eigenvectors, O(N eps), measured at 93 eps for N = 16.
-_unitary_tol(::Type{Float32}) = 256 * eps(Float32)
+# Float32: the eps multiple that the Float64 bound allows, 4096 eps. LAPACK's ?heevr loses
+# orthogonality on the cluster of near-zero eigenvalues of ρ', measured up to 593 eps at N = 16.
+_unitary_tol(::Type{Float32}) = 4096 * eps(Float32)
 _kraus_tol(::Type{Float64}) = 1e-13
 _kraus_tol(::Type{Float32}) = 1.0f-5
 
@@ -92,20 +93,38 @@ end
     @test coll.L isa Vector{Matrix{Complex{T}}}
     @test all(L -> size(L) == (COLL_N, COLL_N), coll.L)
 
-    # γ < 0, T_eq ≤ 0, rmax < 1, non-finite and Bool arguments throw.
-    for kw in ((; γ = -T(1), T_eq = T(1)), (; γ = T(1), T_eq = zero(T)),
-        (; γ = T(1), T_eq = -T(1)), (; γ = T(NaN), T_eq = T(1)),
-        (; γ = T(Inf), T_eq = T(1)), (; γ = T(1), T_eq = T(Inf)),
-        (; γ = T(1), T_eq = T(NaN)), (; γ = true, T_eq = T(1)),
-        (; γ = T(1), T_eq = true), (; γ = T(1), T_eq = T(1), rmax = 0),
-        (; γ = T(1), T_eq = T(1), rmax = -2), (; γ = T(1), T_eq = T(1), rmax = true),
-        (; γ = T(1), T_eq = T(1), rmax = COLL_N + 1),
-        (; γ = T(1), T_eq = T(1), rtol = -T(1)), (; γ = T(1), T_eq = T(1), rtol = T(NaN)),
-        (; γ = T(1), T_eq = T(1), rtol = nextfloat(one(T))),
-        (; γ = T(1), T_eq = T(1), rtol = false))
-        @test_throws r"^ArgumentError: CoadjointLindbladCollision: " CoadjointLindbladCollision(
+    # γ < 0, T_eq ≤ 0, rmax < 1, non-finite, underflowing and Bool arguments throw, each with
+    # the phrase of its own guard.
+    tiny = big"1e-400"
+    for (kw, phrase) in (
+        ((; γ = -T(1), T_eq = T(1)), "γ must be ≥ 0, got -1"),
+        ((; γ = T(1), T_eq = zero(T)), "T_eq must be > 0, got 0"),
+        ((; γ = T(1), T_eq = -T(1)), "T_eq must be > 0, got -1"),
+        ((; γ = T(NaN), T_eq = T(1)), "γ must be finite in $T, got NaN"),
+        ((; γ = T(Inf), T_eq = T(1)), "γ must be finite in $T, got Inf"),
+        ((; γ = T(1), T_eq = T(Inf)), "T_eq must be finite in $T, got Inf"),
+        ((; γ = T(1), T_eq = T(NaN)), "T_eq must be finite in $T, got NaN"),
+        ((; γ = true, T_eq = T(1)), "γ must be a real number, not a Bool"),
+        ((; γ = T(1), T_eq = true), "T_eq must be a real number, not a Bool"),
+        ((; γ = tiny, T_eq = T(1)), "γ = 9\\.9\\d*e-401 underflows to zero in $T\$"),
+        ((; γ = -tiny, T_eq = T(1)), "γ = -9\\.9\\d*e-401 underflows to zero in $T\$"),
+        ((; γ = T(1), T_eq = tiny), "T_eq = 9\\.9\\d*e-401 underflows to zero in $T\$"),
+        ((; γ = T(1), T_eq = T(1), rmax = 0), "rmax = 0 must lie in 1:16"),
+        ((; γ = T(1), T_eq = T(1), rmax = -2), "rmax = -2 must lie in 1:16"),
+        ((; γ = T(1), T_eq = T(1), rmax = true), "rmax must be an integer, not a Bool"),
+        ((; γ = T(1), T_eq = T(1), rmax = COLL_N + 1), "rmax = 17 must lie in 1:16"),
+        ((; γ = T(1), T_eq = T(1), rtol = -T(1)), "rtol must lie in \\[0, 1\\], got -1"),
+        ((; γ = T(1), T_eq = T(1), rtol = T(NaN)), "rtol must be finite in $T, got NaN"),
+        (
+        (; γ = T(1), T_eq = T(1), rtol = nextfloat(one(T))), "rtol must lie in \\[0, 1\\]"),
+        ((; γ = T(1), T_eq = T(1), rtol = false), "rtol must be a real number, not a Bool"))
+        @test_throws Regex("^ArgumentError: CoadjointLindbladCollision: " * phrase) CoadjointLindbladCollision(
             basis; kw...)
     end
+    # A γ that underflows only in Float32.
+    T == Float32 &&
+        @test_throws r"^ArgumentError: CoadjointLindbladCollision: γ = 1.0e-50 underflows to zero in Float32$" CoadjointLindbladCollision(
+            basis; γ = 1e-50, T_eq = 1)
     # γ = 0 is a valid, collisionless operator.
     @test CoadjointLindbladCollision(basis; γ = zero(T), T_eq = T(1)).γ == zero(T)
 
@@ -140,6 +159,12 @@ end
     d_dim.Λ = T[1, 0]
     @test_throws r"^DimensionMismatch: coadjoint_collision_step!: d.U is \(16, 1\) and d.Λ has length 2$" coadjoint_collision_step!(
         d_dim, coll, T(0.1), ws)
+    # A d.U with more columns than N throws.
+    d_wide = _pure_state(basis)
+    d_wide.U = Matrix{Complex{T}}(I, COLL_N, COLL_N + 1)
+    d_wide.Λ = zeros(T, COLL_N + 1)
+    @test_throws r"^DimensionMismatch: coadjoint_collision_step!: d.U is \(16, 17\) and d.Λ has length 17$" coadjoint_collision_step!(
+        d_wide, coll, T(0.1), ws)
     # A workspace of another rank cap throws.
     ws4 = CoadjointCollisionWorkspace(CoadjointLindbladCollision(
         basis; γ = T(1), T_eq = T(1),
@@ -267,34 +292,120 @@ end
     end
 end
 
-@testset "Entropy increases towards the Gibbs equilibrium, $T" for T in (Float64, Float32)
-    basis = _coll_basis(T)
-    T_eq = T(1)
-    ρG = _gibbs(basis, T_eq)
-    S_gibbs = _entropy(eigvals(Hermitian(ρG)))
+# The exact fixed point σ*_h = Fᴴ diag(π*) F of the Kraus map of `coll` with h = γ dt, where
+# π*_n ∝ exp(-E_n / T_eq) (1 + h g_n) and g = diag(F Σ_m L_mᴴ L_m Fᴴ), built from `coll.L`.
+function _kraus_fixed_point(coll, basis::CoadjointFourierBasis{T}, h::T) where {T}
+    F = _unitary_dft(T, basis.N)
+    g = real(diag(F * sum(adjoint(L) * L for L in coll.L) * adjoint(F)))
+    π_n = exp.(-basis.T_kin ./ coll.T_eq) .* (one(T) .+ h .* g)
+    π_n ./= sum(π_n)
+    return F, π_n
+end
 
-    # Relaxation runs from the pure filamented state at γ * dt = 0.1 and 0.05: S_vN never
-    # decreases, beyond 8 ulp, and the final state lies within O(γ dt) of the Gibbs state.
-    final_err = T[]
-    for dt in (T(0.1), T(0.05))
+# The relative entropy D(ρ‖σ) = Tr ρ log ρ - Tr ρ log σ of the state ρ = d / mass(d) to
+# σ = Fᴴ diag(π_n) F.
+function _relative_entropy(d, F, π_n::Vector{T}) where {T}
+    p = d.Λ ./ sum(d.Λ)
+    Uk = F * d.U
+    logπ = log.(π_n)
+    D = zero(T)
+    for a in eachindex(p)
+        p[a] > zero(T) || continue
+        D += p[a] * log(p[a])
+        for n in eachindex(logπ)
+            D -= p[a] * abs2(Uk[n, a]) * logπ[n]
+        end
+    end
+    return D
+end
+
+# The initial states of the relaxation runs: name => (T_eq, orbital), each normalised to mass one.
+function _relaxation_states(basis::CoadjointFourierBasis{T}) where {T}
+    x = basis.x
+    return (
+        # The pure filamented fixture.
+        pure = (T(1), vec(_pure_state(basis).U)),
+        # A sharp packet at x = π, whose momentum spectrum is broad.
+        sharp = (T(1), Complex{T}[exp(-T(40) * (xj - T(π))^2) for xj in x]),
+        # The highest lattice momentum, k = 7.
+        kick7 = (T(1), Complex{T}[cis(T(7) * xj) for xj in x]),
+        # An equal superposition of the momenta ±7: S_vN overshoots S_Gibbs and then falls.
+        pm7 = (T(1), Complex{T}[cis(T(7) * xj) + cis(-T(7) * xj) for xj in x]),
+        # One grid point, flat across all momenta.
+        delta = (T(1), Complex{T}[j == 5 ? one(T) : zero(T) for j in eachindex(x)]),
+        # The plane wave k = 7 at a low temperature.
+        cold7 = (T(0.05), Complex{T}[cis(T(7) * xj) for xj in x]))
+end
+
+@testset "Relative entropy to the fixed point decreases towards Gibbs, $T" for T in (
+    Float64, Float32)
+    basis = _coll_basis(T)
+    # Relaxation runs to t = 200 at γ dt = 0.1 and 0.05, and 40 stiff steps at γ dt = 5. At each
+    # step D(ρ‖σ*_h) does not increase beyond round-off, the mass and Uᴴ U = I hold, and the
+    # weights stay non-negative.
+    for (name, (T_eq, ψ)) in pairs(_relaxation_states(basis)),
+        (dt, nsteps) in ((T(0.1), 2000), (T(0.05), 4000), (T(5), 40))
+
         coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq)
         ws = CoadjointCollisionWorkspace(coll)
-        d = _pure_state(basis)
-        S = T[_entropy(d.Λ)]
-        @test S[1] == zero(T)
-        # t = 200 relaxes the slowest mode of the ladder to below the O(γ dt) offset.
-        nsteps = round(Int, T(200) / dt)
+        F, π_n = _kraus_fixed_point(coll, basis, coll.γ * dt)
+        tol_D = 16 * eps(T) * max(one(T), maximum(abs, log.(π_n)))
+        d = CoadjointOrbitDistribution(basis, reshape(ψ ./ norm(ψ), :, 1), T[1])
+        mass0 = coadjoint_invariants(d).mass
+        D0 = _relative_entropy(d, F, π_n)
+        @test D0 isa T
+        D = D0
+        max_increase = -floatmax(T)
+        max_mass_err = zero(T)
+        max_unitary_err = zero(T)
+        min_Λ = floatmax(T)
         for _ in 1:nsteps
             coadjoint_collision_step!(d, coll, dt, ws)
-            push!(S, _entropy(d.Λ))
+            D_new = _relative_entropy(d, F, π_n)
+            max_increase = max(max_increase, D_new - D)
+            D = D_new
+            max_mass_err = max(max_mass_err, abs(coadjoint_invariants(d).mass - mass0))
+            max_unitary_err = max(max_unitary_err, _unitarity_error(d))
+            min_Λ = min(min_Λ, minimum(d.Λ))
         end
-        @test eltype(S) == T
-        @test all(n -> S[n + 1] >= S[n] - 8 * eps(T) * max(one(T), S[n]), 1:nsteps)
-        @test S[end] > T(0.9) * S_gibbs
+        @test max_increase <= tol_D
+        @test max_mass_err < _mass_tol(T)
+        @test max_unitary_err < _unitary_tol(T)
+        @test min_Λ >= zero(T)
+        @test D isa T && max_mass_err isa T && max_unitary_err isa T
+        if dt == T(5)
+            @test D <= D0 / 10
+        else
+            @test D <= sqrt(eps(T))
+        end
+    end
+
+    # σ*_h is the fixed point of one Kraus step, for each temperature and step.
+    for T_eq in (T(1), T(0.05)), dt in (T(0.1), T(0.05), T(5))
+
+        coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq)
+        ws = CoadjointCollisionWorkspace(coll)
+        F, π_n = _kraus_fixed_point(coll, basis, coll.γ * dt)
+        σ = adjoint(F) * Diagonal(π_n) * F
+        d = CoadjointOrbitDistribution(basis, Matrix(adjoint(F)), copy(π_n))
+        coadjoint_collision_step!(d, coll, dt, ws)
+        @test opnorm(_rho(d) - σ) <= 64 * eps(T)
+    end
+
+    # The fixed point is the Gibbs state up to O(γ dt): from the pure fixture at t = 200 the
+    # distance to the Gibbs state halves with dt and is small.
+    ρG = _gibbs(basis, T(1))
+    final_err = T[]
+    for dt in (T(0.1), T(0.05))
+        coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1))
+        ws = CoadjointCollisionWorkspace(coll)
+        d = _pure_state(basis)
+        for _ in 1:round(Int, T(200) / dt)
+            coadjoint_collision_step!(d, coll, dt, ws)
+        end
         push!(final_err, opnorm(_rho(d) - ρG))
     end
-    # The fixed point of the Kraus map is the Gibbs state up to O(γ dt): the distance halves
-    # with dt and is small.
+    @test eltype(final_err) == T
     @test final_err[1] < T(0.05)
     @test T(1.6) < final_err[1] / final_err[2] < T(2.4)
 end
@@ -317,7 +428,7 @@ end
             coadjoint_collision_step!(d, coll, dt, ws)
             push!(Δ, opnorm(_rho(d) - ρ0))
         end
-        T == Float64 && @test T(3.2) < Δ[1] / Δ[2] < T(4.8)
+        @test T(3.2) < Δ[1] / Δ[2] < T(4.8)
         @test Δ[1] < T(1e-3)
     end
 end
@@ -461,9 +572,24 @@ end
     coadjoint_step!(d, method, coll_slow, ws_slow, τ)
     U0 = copy(d.U)
     Λ0 = copy(d.Λ)
-    @test_throws r"phase overflowed" coadjoint_step!(d, method, coll_slow, ws_slow,
-        floatmax(T) / 4)
+    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed in" coadjoint_step!(
+        d, method, coll_slow, ws_slow, floatmax(T) / 4)
     @test d.U == U0 && d.Λ == Λ0
+
+    # Below the rank cap, the failed step leaves the caller's arrays in d, with their values.
+    for rmax in (COLL_N, 4)
+        coll_r = CoadjointLindbladCollision(basis; γ = floatmin(T), T_eq = T(1), rmax)
+        ws_r = CoadjointCollisionWorkspace(coll_r)
+        d = _pure_state(basis)
+        U = d.U
+        Λ = d.Λ
+        U0 = copy(U)
+        Λ0 = copy(Λ)
+        @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed in" coadjoint_step!(
+            d, method, coll_r, ws_r, floatmax(T) / 4)
+        @test d.U === U && d.Λ === Λ
+        @test d.U == U0 && d.Λ == Λ0
+    end
 end
 
 @testset "Zero allocation per warm step, $T" for T in (Float64, Float32)
