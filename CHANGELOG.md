@@ -200,6 +200,26 @@ their own, except for what they removed and narrowed, which is listed in full be
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
   failure status cleanly if a step throws.
+- **`CoadjointLindbladCollision`** holds a linear quantum Fokker–Planck (Lindblad) collision
+  operator on a `CoadjointFourierBasis`: four thermal momentum-ladder jump operators whose heating
+  jumps carry the detailed-balance factor `exp(-ΔE / (2 T_eq))`, so that the generator vanishes on
+  the discrete Gibbs state `exp(-T_kin / T_eq)`, with collision rate `γ ≥ 0`, temperature
+  `T_eq > 0`, rank cap `rmax` (default `N`) and weight cutoff `rtol` (default `0`). The
+  constructor throws an `ArgumentError` for a negative `γ`, a non-positive `T_eq`, a non-finite or
+  `Bool` argument, and an `rmax` outside `1:N`.
+- **`CoadjointCollisionWorkspace`** preallocates the Kraus operator `K0`, the dense mixed-density
+  buffers, the LAPACK `?heevr` work arrays of the partial eigendecomposition, a rollback copy of
+  the state, and the rank-`rmax` `CoadjointWorkspace` of the collisionless substep.
+- **`coadjoint_collision_step!`** applies the exact trace-preserving Kraus channel
+  `K0 = (I + γ dt Σ Lᴴ L)^(-1/2)`, `K_m = √(γ dt) L_m K0` to a `CoadjointOrbitDistribution` and
+  re-diagonalises the result to rank `rmax`, so that the weights stay non-negative, the orbitals
+  orthonormal and the mass conserved to round-off (the weights are rescaled when `rmax < N` or
+  `rtol` sets a weight to zero) for every `dt ≥ 0`, from subnormal steps to `floatmax(T)`; at a
+  fixed rank a step allocates no heap memory. `γ = 0` and
+  `dt = 0` return the state untouched. A Strang-split method
+  `coadjoint_step!(d, method, coll, ws, τ)` combines two half collision steps with the
+  collisionless step. An explicit-Euler Lindblad update of the same state breaks positivity at the
+  same step, which the tests show.
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
   1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
   periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the

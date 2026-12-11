@@ -1670,3 +1670,17 @@ has left the file, or that lived only on a merged branch, stays taken.
   concretely either. The fix is in the keyword constructor of `GMRES` in GeometricSolvers.
 - **kind:** upstream
 - **found:** 2026-12-09
+
+### K210 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
+
+- **location:** `src/coadjoint/collisions.jl:293`
+- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`collisions.jl:293` checks it) and the
+  mass `sum(d.Λ)` (`:269`, used in the rescaling at `:317`) in plain `T` arithmetic. On overflow
+  it throws `ErrorException` and leaves `d` unchanged. On `CoadjointFourierBasis((0.0, 2π), 16;
+  hbar = 0.2)`, four weights `floatmax(T) / 2` on the orbital `e_1` throw `the mixed density
+  matrix overflowed`, and with `rmax = 4` the two weights `floatmax(T)` of an orthonormal pair
+  throw `the eigendecomposition overflowed`, although each weight is finite (the testset
+  "Overflow throws and leaves the state unchanged" of `test/coadjoint/collisions.jl`).
+- **kind:** defect
+- **found:** 2026-12-11; a limit of the decided form: plain `T` arithmetic with explicit
+  `isfinite` overflow checks and rollback, as for `coadjoint_step!` (K191)
