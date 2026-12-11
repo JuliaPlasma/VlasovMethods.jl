@@ -100,7 +100,7 @@ end
     return mod(v + Vmax, T(2) * Vmax) - Vmax
 end
 
-# Error-free transformations: a ± b and a * b as the rounded result plus its exact rounding error.
+# Error-free transformations: a - b and a * b as the rounded result plus its exact rounding error.
 @inline function _two_diff(a::Float64, b::Float64)
     s = a - b
     t = s - a
@@ -114,8 +114,8 @@ end
 # Unitary Landau-y -> Landau-x gauge factor G_xy(x, y) = exp(-i q B0 (x - ax) (y - ay) / ħ).
 # The phase grows to 2π times the flux number, so a phase rounded in T has an error that grows with
 # the flux. Each phase is evaluated in Float64 from the stored T inputs as an unevaluated sum
-# θ_hi + θ_lo of error-free differences and products; rem2pi reduces θ_hi without rounding, θ_lo is
-# added after the reduction, and only the phasor is converted to Complex{T}.
+# θ_hi + θ_lo of error-free differences and products; rem2pi reduces θ_hi without intermediate
+# rounding, θ_lo is added after the reduction, and only the phasor is converted to Complex{T}.
 function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
         ax::T, ay::T, q::T, B0::T, hbar::T) where {T <: Union{Float32, Float64}}
     Nx = length(x)
@@ -137,7 +137,7 @@ function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
             s_lo += c * p_lo + c_lo * p
             θ_hi = s / h
             isfinite(θ_hi) || throw(ArgumentError(
-                "external magnetic gauge phase overflowed in $T for B0 = $B0"))
+                "external magnetic gauge phase overflowed in Float64 for B0 = $B0"))
             θ_lo = (fma(-θ_hi, h, s) + s_lo) / h
             G_xy[i, j] = Complex{T}(cis(-(rem2pi(θ_hi, RoundNearest) + θ_lo)))
         end
