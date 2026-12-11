@@ -66,6 +66,21 @@ the non-uniform plasma response sets no stability step limit on either 1D basis 
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
 potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
 depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
+
+The implicit plasma substep removes the plasma *stability* limit and adds a kinetic *accuracy*
+condition. Its Cayley transform reproduces the exact kinetic phase of an occupied Fourier mode
+``m`` only while ``\tau_{\mathrm{sub}} (\lambda_m - \lambda_{\min}) \le \pi/2``, so a step is exact
+in its kinetic phase when ``\Delta t \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2``, with
+``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied modes, ``\lambda_{\min}`` the
+smallest over all modes, ``w = 1`` for `order = 2` and ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70``
+for `order = 4`, and ``\lambda_m = (v_m - q \bar A_1)^2 / (2\hbar)`` with the mode velocity
+``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
+``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
+``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact explicit split, so the result
+jumps as ``\omega_p \to 0``. On a smooth perturbed state where both converge, the order-2 error
+of `diamagnetic = true` is about 1.5 times that of `diamagnetic = false` on the Fourier basis and
+2.3 times on the spline basis.
+
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
 \circ \Phi_V(\tau/2)``, which keeps the plasma-frequency step limit; a 1D2V state with
@@ -334,8 +349,13 @@ function _build_maxwell_backup_and_plans(
     plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d
 end
 
+function _build_maxwell_implicit_buffers_if(implicit::Bool,
+        ::Type{T}, N::Int, R_tot::Int, r_max::Int) where {T <: AbstractFloat}
+    return implicit ? _build_maxwell_implicit_buffers(T, N, R_tot, r_max) : nothing
+end
+
 function _build_maxwell_workspace_data(
-        basis::CoadjointFourierBasis{T}, R_tot::Int, r_max::Int) where {T}
+        basis::CoadjointFourierBasis{T}, R_tot::Int, r_max::Int, implicit::Bool) where {T}
     N = basis.N
     ω_em = abs.(basis.k)
     n = Vector{T}(undef, N)
@@ -352,11 +372,11 @@ function _build_maxwell_workspace_data(
         ω_em, n, ϕ, J2, buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
-        _build_maxwell_implicit_buffers(T, N, R_tot, r_max))
+        _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot, r_max))
 end
 
 function _build_maxwell_workspace_data(
-        basis::CoadjointSplineBasis{T}, R_tot::Int, r_max::Int) where {T}
+        basis::CoadjointSplineBasis{T}, R_tot::Int, r_max::Int, implicit::Bool) where {T}
     N = basis.N
     Nq = length(basis.xq)
     M = basis.M
@@ -412,7 +432,7 @@ function _build_maxwell_workspace_data(
         U_backup, A2_backup, E2_backup, C_next, C_tmp, RHS, RHS_lu, C_lu,
         q_nz_ptr, q_nz_idx, q_nz_wt, V_nz, A1, A2, B1, B2, F1, F2,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
-        _build_maxwell_implicit_buffers(T, N, R_tot, r_max))
+        _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot, r_max))
 end
 
 function _check_maxwell_state_shapes(
@@ -427,7 +447,7 @@ function _check_maxwell_state_shapes(
 end
 
 @doc raw"""
-    CoadjointMaxwellWorkspace(st::CoadjointMaxwellState)
+    CoadjointMaxwellWorkspace(st::CoadjointMaxwellState; implicit = true)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
     CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
@@ -444,6 +464,12 @@ the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion f
 sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
 sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve
 buffers for `Float32` compatibility.
+
+For 1D2V, `implicit = true` (default) also allocates the buffers of the implicit plasma substep of
+`CoadjointMaxwellSplitting(; diamagnetic = true)`, among them two dense ``N \times N`` complex
+matrices (``32 N^2`` bytes in `Float64`). A workspace built with `implicit = false` holds none of
+them and serves only `diamagnetic = false`; a `diamagnetic = true` step on it throws
+`ArgumentError` before any write.
 """
 struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
     BT <: Union{
@@ -459,12 +485,12 @@ struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
 
     function CoadjointMaxwellWorkspace(
             st::CoadjointMaxwellState{
-            T, BT}) where {
+                T, BT}; implicit::Bool = true) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         _check_maxwell_state_shapes(st, "CoadjointMaxwellWorkspace")
         R_tot = size(st.U, 2)
         r_max = maximum(length, st.slice_ranges)
-        data = _build_maxwell_workspace_data(st.basis, R_tot, r_max)
+        data = _build_maxwell_workspace_data(st.basis, R_tot, r_max, implicit)
         return new{T, BT, typeof(data)}(
             st.basis, st.q, copy(st.p2_nodes), copy(st.p2_weights),
             copy(st.slice_ranges), R_tot, data)
@@ -514,6 +540,16 @@ function _check_maxwell_workspace(st::CoadjointMaxwellState{TS},
         "$context: workspace column count $(ws.n_cols) does not match state column count $(size(st.U, 2))"))
     ws.slice_ranges == st.slice_ranges || throw(ArgumentError(
         "$context: workspace slice_ranges do not match state slice_ranges"))
+    return nothing
+end
+
+function _check_maxwell_implicit_buffers(method::CoadjointMaxwellSplitting,
+        ws::CoadjointMaxwellWorkspace, context::AbstractString)
+    if method.diamagnetic && ws.data.imp === nothing
+        throw(ArgumentError(
+            "$context: diamagnetic = true needs a workspace with the implicit buffers; " *
+            "build it with CoadjointMaxwellWorkspace(st; implicit = true)"))
+    end
     return nothing
 end
 
@@ -1531,12 +1567,14 @@ end
 
 Advance the 1D2V coadjoint-orbit Vlasov–Maxwell state `st` in place by one step of length `τ`
 using `method` and preallocated workspace `ws`, and return `st`. The three-argument convenience
-form allocates a temporary [`CoadjointMaxwellWorkspace`](@ref).
+form allocates a temporary [`CoadjointMaxwellWorkspace`](@ref) with
+`implicit = method.diamagnetic`.
 
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
 length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weights`, `slice_ranges`, and column
-count), finiteness of `τ` and `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`,
-`st.A1_bar`, `st.E1_bar`, `st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws
+count), the implicit buffers of the workspace when `method.diamagnetic`, finiteness of `τ` and
+`method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.A1_bar`, `st.E1_bar`,
+`st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws
 `DimensionMismatch` on array shape mismatches and `ArgumentError` on all other invalid inputs,
 including a `Bool` step `τ`. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps
 backward in time.
@@ -1556,6 +1594,7 @@ function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,
         τ::Real) where {T <: AbstractFloat}
     _check_maxwell_workspace(st, ws, "coadjoint_maxwell_step!")
+    _check_maxwell_implicit_buffers(method, ws, "coadjoint_maxwell_step!")
     τ isa Bool && throw(ArgumentError(
         "coadjoint_maxwell_step!: the step τ must not be a Bool, got τ = $τ"))
     τ_T = _finite_step(τ, T)
@@ -1567,12 +1606,17 @@ end
 
 function coadjoint_maxwell_step!(
         st::CoadjointMaxwellState, method::CoadjointMaxwellSplitting, τ::Real)
-    return coadjoint_maxwell_step!(st, method, CoadjointMaxwellWorkspace(st), τ)
+    return coadjoint_maxwell_step!(st, method,
+        CoadjointMaxwellWorkspace(st; implicit = method.diamagnetic), τ)
 end
 
 function _validate_maxwell_integrator_args(st::CoadjointMaxwellState,
-        ws::CoadjointMaxwellWorkspace, tspan::Tuple{Real, Real}, tstep::Real)
+        method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,
+        tspan::Tuple{Real, Real}, tstep::Real)
     _check_maxwell_workspace(st, ws, "CoadjointMaxwellIntegrator")
+    _check_maxwell_implicit_buffers(method, ws, "CoadjointMaxwellIntegrator")
+    (tstep isa Bool || tspan[1] isa Bool || tspan[2] isa Bool) && throw(ArgumentError(
+        "CoadjointMaxwellIntegrator takes no Bool step or span; got $tspan and the step $tstep"))
     t₀, t₁, Δt = promote(tspan..., tstep)
     isfinite(Δt) && Δt > 0 || throw(ArgumentError(
         "CoadjointMaxwellIntegrator takes a finite and positive step; got $tstep"))
@@ -1600,8 +1644,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointMaxwellState`](@ref) `st` 
 `tspan = (t₀, t₁)` with time step `tstep`. Calling [`run!`](@ref)`(int, h5file)` advances
 `int.state` in place and writes the 1D2V trajectory snapshots to `h5file`.
 
+Without `ws`, builds a [`CoadjointMaxwellWorkspace`](@ref) with `implicit = method.diamagnetic`.
 Throws `DimensionMismatch` on invalid state array shapes and `ArgumentError` for an incompatible
-workspace, a non-finite or non-positive step, a non-finite or reversed span, a span of
+workspace, a workspace without the implicit buffers for `diamagnetic = true`, a `Bool` step or
+span time, a non-finite or non-positive step, a non-finite or reversed span, a span of
 `typemax(Int)` steps or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in
 `eltype(st)`.
 """
@@ -1621,7 +1667,7 @@ struct CoadjointMaxwellIntegrator{
             tspan::Tuple{Real, Real}, tstep::Real) where {
             ST <: CoadjointMaxwellState, MT <: CoadjointMaxwellSplitting,
             WT <: CoadjointMaxwellWorkspace}
-        t₀, t₁, Δt = _validate_maxwell_integrator_args(st, workspace, tspan, tstep)
+        t₀, t₁, Δt = _validate_maxwell_integrator_args(st, method, workspace, tspan, tstep)
         return new{ST, MT, WT, typeof(Δt)}(st, method, workspace, (t₀, t₁), Δt)
     end
 end
@@ -1629,7 +1675,7 @@ end
 function CoadjointMaxwellIntegrator(st::CoadjointMaxwellState,
         method::CoadjointMaxwellSplitting, tspan::Tuple{Real, Real}, tstep::Real)
     return CoadjointMaxwellIntegrator(
-        st, method, CoadjointMaxwellWorkspace(st), tspan, tstep)
+        st, method, CoadjointMaxwellWorkspace(st; implicit = method.diamagnetic), tspan, tstep)
 end
 
 @doc raw"""
