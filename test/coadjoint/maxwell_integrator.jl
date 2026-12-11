@@ -1043,6 +1043,16 @@ end
         coadjoint_maxwell_step!(st_a, m_exp, T(0.6))
         @test st.U != snap.U
         @test _matches_snapshot(st, _snapshot(st_a))
+        # The three-argument form builds its temporary workspace without the implicit buffers
+        # for diamagnetic = false: it allocates as much as a step on an explicit workspace built
+        # by hand, to less than one N × N complex matrix. Both run on copies of one state, so
+        # their spline Picard iterations, whose lu! allocates (K210), match.
+        a3 = _allocations(coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
+        a4 = _allocations(
+            (s, m, τ) -> coadjoint_maxwell_step!(
+                s, m, CoadjointMaxwellWorkspace(s; implicit = false), τ),
+            _copy_maxwell_state(st), m_exp, T(0.6))
+        @test abs(a3 - a4) < 16 * sizeof(Complex{T}) * 16
         if !spline && Base.JLOptions().check_bounds != 1
             @test _allocations(coadjoint_maxwell_step!, st, m_exp, ws_exp, T(0.6)) == 0
         end
@@ -1218,6 +1228,40 @@ end
                 @test lo <= log2(errs[i] / errs[i + 1]) <= hi
             end
         end
+    end
+end
+
+@testset "Anderson update of the implicit Picard iteration, $T" for T in (Float64, Float32)
+    # Three updates of depth 4 on N = 4 from residuals f1, f2 = f1 + d and f3 = f2 + 1.25 d + η e.
+    # With η = 1e-3 √eps(T) ‖d‖ the second difference column is nearly collinear with the first
+    # and drops, so the update is g3 - γ1 (g2 - g1) with the one-column least-squares γ1; with
+    # η = ‖d‖ / 4 both columns stay, and the update is the two-column least-squares step. The
+    # references are computed in Float64 from the recorded g and f.
+    d = T[1, -1, 0.5, 0]
+    e = T[0, 0, 0, 1]
+    f1 = T[0.3, 0.1, -0.2, 0.7]
+    f2 = f1 + d
+    for (η, keeps_both) in ((T(1e-3) * sqrt(eps(T)) * norm(d), false), (
+        T(0.25) * norm(d), true))
+        imp = VlasovMethods._build_maxwell_implicit_buffers(T, 4, 1, 1)
+        x = T[1, 2, -1, 0.5]
+        fs = (f1, f2, f2 + T(1.25) * d + η * e)
+        gs = Vector{Vector{T}}()
+        for it in 1:3
+            copyto!(imp.aa_f, fs[it])
+            push!(gs, x + fs[it])
+            VlasovMethods._maxwell_anderson_update!(x, imp, it)
+        end
+        F = [Float64.(f) for f in fs]
+        G = [Float64.(g) for g in gs]
+        ref = if keeps_both
+            G[3] - hcat(G[2] - G[1], G[3] - G[2]) * (hcat(F[2] - F[1], F[3] - F[2]) \ F[3])
+        else
+            ΔF = F[2] - F[1]
+            G[3] - (dot(ΔF, F[3]) / dot(ΔF, ΔF)) * (G[2] - G[1])
+        end
+        @test eltype(x) === T
+        @test norm(Float64.(x) - ref) / norm(ref) <= 16 * eps(T)
     end
 end
 
