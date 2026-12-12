@@ -512,7 +512,7 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on both
     bases and both orders: the non-uniform plasma response sets no stability step limit up to
     that step. The Picard iteration converges only up to a step that depends on the state;
-    beyond it, the step throws `ErrorException` and rolls back the state (K211 of
+    beyond it, the step throws `ErrorException` and rolls back the state (K222 of
     `KNOWN_ISSUES.md`).
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
     condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
@@ -523,10 +523,11 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     for `order = 4`, and ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` with
     ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
     ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
-    ``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
-    exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state
-    where both converge, the order-2 error of `diamagnetic = true` is about 1.5 times that of
-    `diamagnetic = false` on the Fourier basis and 2.3 times on the spline basis.
+    ``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
+    exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state,
+    in the asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
+    `diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49
+    times on the spline basis; at order 4 the ratio grows at larger steps.
   - A [`CoadjointMaxwellWorkspace`](@ref)`(st; implicit = false)` holds none of the buffers of
     the implicit substep, among them two dense ``N \times N`` complex matrices, and serves only
     `diamagnetic = false`.
@@ -598,7 +599,8 @@ invs = coadjoint_invariants(d)
 ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis2D`](@ref)
 to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\perp,y})``
 (``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
-``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x``) in `Float32` or
+``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x + B_0`` with the uniform
+external field `B0`, zero by default) in `Float32` or
 `Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
 `project_coulomb = true` (default) and performs positive square-root factorisation with the exact
 canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
@@ -687,7 +689,8 @@ invs3 = coadjoint_invariants(d3)
 to the 3D Coulomb-gauge electromagnetic fields
 ``(A_x, A_y, A_z, E_{\perp,x}, E_{\perp,y}, E_{\perp,z})``
 (``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
-``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A`` with ``\nabla \cdot B = 0``) in `Float32`
+``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` with the uniform
+external field `B0`, zero by default, and ``\nabla \cdot B = 0``) in `Float32`
 or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
 and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
 `(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
@@ -697,8 +700,11 @@ projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist 
 of the Peierls substeps cannot see; the step applies the same projection to its currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
-as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A`` and Weyl
-minimal-coupling currents `(Jx, Jy, Jz)`. [`coadjoint_maxwell_invariants`](@ref) evaluates the
+as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
+currents `(Jx, Jy, Jz)`. With `B0 == 0` all three are exact Weyl minimal-coupling currents. With
+`B0 ≠ 0`, `Jz` stays one, and `Jx` and `Jy` use the kinetic velocity of the magnetic substeps
+instead: after the Peierls and Landau gauge transforms, the external and the dynamical shift are
+wrapped together into the Brillouin zone. [`coadjoint_maxwell_invariants`](@ref) evaluates the
 exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
 `energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,

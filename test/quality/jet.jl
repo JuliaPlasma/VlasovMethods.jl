@@ -376,6 +376,12 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 (typeof(cm3st), typeof(cm3m), typeof(cm3ws), T);
                 target_modules = (VlasovMethods,))))
         end
+
+        # test/coadjoint/adiabatic.jl: in-place adiabatic Green multiplier update on 2D and 3D bases.
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_adiabatic_electrons!,
+            (typeof(c2b),); target_modules = (VlasovMethods,))))
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_adiabatic_electrons!,
+            (typeof(c3b),); target_modules = (VlasovMethods,))))
     end
 
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation

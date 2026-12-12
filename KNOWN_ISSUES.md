@@ -1564,16 +1564,24 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K203 · The phases, the plasma frequency, the Poisson product, the current products, and the Casimirs of the 3D3V Vlasov–Maxwell operators overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_3d.jl:1496`
-- **evidence:** the kinetic substeps (`maxwell_3d.jl:1496`, `:1633`, `:1770`) evaluate
-  `τ_sub * ((v * T(0.5)) * v)` and the potential kick (`:1338`) evaluates `τ_sub * (q * ϕijl)`
-  before dividing by `hbar`; the Yoshida composition multiplies `τ_T` by its weights before the
-  substeps (`:1871`); `ωp2` (`:1244`) forms `q * q`; the Poisson products (`:638`, `:1332`) form
+- **location:** `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_step_axis!(`
+- **evidence:** the axis-generic kinetic substep (`src/coadjoint/maxwell_3d.jl`
+  `function _maxwell_3d_step_axis!(`, for x, y and z) evaluates `τ_sub * ((v1 * T(0.5)) * v1)`
+  and the potential kick (`src/coadjoint/maxwell_3d.jl` `θ = -(τ_sub * (q * ϕijl)) / hbar`)
+  evaluates `τ_sub * (q * ϕijl)` before dividing by `hbar`; the Yoshida composition multiplies
+  `τ_T` by its weights before the substeps (`src/coadjoint/maxwell_3d.jl`
+  `w1, w0 = _yoshida_weights(T)`); `ωp2` (`src/coadjoint/maxwell_3d.jl`
+  `function _maxwell_3d_plasma_freq2(`) forms `q * q`; the Poisson products
+  (`src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_density_poisson!(` and
+  `src/coadjoint/maxwell_3d.jl` `hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]`) form
   `q * G_hat`; the currents form `q / ((Lx * hy) * hz)`, `q / ((hx * Ly) * hz)`,
-  `q / ((hx * hy) * Lz)` (`:1487`, `:1624`, `:1761`) and `q / k` via `_current_mode_2d` (`:1537`,
-  `:1674`, `:1811`); `coadjoint_maxwell_invariants` (`:1052`) evaluates the Casimirs via
-  `_casimirs_3d`, forming `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density
-  sums, and field squares evaluate without rescaling — all in plain `T` arithmetic. On overflow,
+  `q / ((hx * hy) * Lz)` via `_axis_strip` (`src/coadjoint/maxwell_3d.jl`
+  `fac_J0 = q / _axis_strip(basis, axis)`) and `q / k` via `_current_mode_2d`
+  (`src/coadjoint/maxwell_3d.jl` `hat2[i, j, l] = _current_mode_2d(q, k, hat1[i, j, l])`);
+  `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_3d.jl`
+  `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`,
+  `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density sums, and field squares
+  evaluate without rescaling — all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
@@ -1626,23 +1634,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   without rescaling, decided by the user on PR #193 and applied to the 3D3V Vlasov–Poisson step
   and invariants (see K191, K192, and K196)
 
-### K206 · The 3D3V Vlasov–Maxwell operators repeat their per-axis code once for each of x, y and z, about 660 lines that differ only in the axis.
-
-- **location:** `src/coadjoint/maxwell_3d.jl:1423`
-- **evidence:** the kinetic substeps `_maxwell_3d_step_x!`, `_maxwell_3d_step_y!` and
-  `_maxwell_3d_step_z!` (`:1423`, `:1560`, `:1697`) are three copies of about 135 lines each.
-  `_peierls_decompose_x_3d!`, `_peierls_decompose_y_3d!` and `_peierls_decompose_z_3d!`
-  (`:517`, `:550`, `:583`) are three copies of about 33 lines each. The per-axis loops of
-  `_maxwell_3d_weyl_currents` (`:646`), of the longitudinal field in `coadjoint_maxwell_fields`
-  (`:780`) and of the kinetic energies in `coadjoint_maxwell_invariants` (`:951`) repeat in the
-  same way. `_maxwell_3d_apply_leray_axis!` (`:1352`) selects the axis by a runtime
-  `axis::Int` branch inside its innermost loop (`:1377`). The plan is one axis-generic kernel
-  that dispatches on `Val(d)`, modelled on the 2D2V kernel of commit 8c2ab2a ("Replace the
-  copied 2D2V Maxwell x and y substeps with one axis-generic kernel"), written when this branch
-  is rebased onto the 2D2V Vlasov–Maxwell branch.
-- **kind:** defect
-- **found:** PR #206
-
 ### K209 · The default solver of the Lenard–Bernstein `GeometricIntegrator` infers as the abstract `Newton`.
 
 - **location:** `src/models/lenard_bernstein.jl` (`_lb_solver`), `src/methods/geometric_integrator.jl` (`_matrix_free_solver`)
@@ -1658,7 +1649,128 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** 2026-12-09
 
-### K211 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
+### K210 · The magnetic kinetic substep of the 2D2V and 3D3V `coadjoint_step!` is the symmetric 3-shear map, not the exponential of the discrete magnetic Hamiltonian that `coadjoint_landau_distribution` diagonalises, so a discrete Landau eigenstate moves by O(τ³) per step.
+
+- **location:** `src/coadjoint/distribution_2d.jl` `function _fourier_2d_kinetic_step!(`
+- **evidence:** the shears of `_fourier_2d_magnetic_x_shear!` and `_fourier_2d_magnetic_y_shear!`
+  wrap the velocities into the Brillouin zone, so on the finite grid they do not commute to a
+  constant and the mp(2) factorisation of the continuum cyclotron rotation is not exact. On
+  `CoadjointFourierBasis2D(1.0, 1.0, 2, 2; hbar = 1 / (2π))` with `q = B0 = 1` and the ground state
+  of `coadjoint_landau_distribution(...; rmax = 1)`, one kinetic substep moves the projector
+  `u u'` by `2.17e-4`, `2.82e-5` and `3.56e-6` in the Frobenius norm at `τ = 0.2`, `0.1` and
+  `0.05`, while `exp(-iτH/ħ)` of `_build_landau_hamiltonian_2d` keeps it to `8e-16`; on `4 × 4`
+  nodes the shear map gives `1.05e-7`, `1.91e-8` and `2.64e-9`. The 3D substep
+  (`src/coadjoint/distribution_3d.jl` `function _fourier_3d_kinetic_step!(`) uses the same shears
+  in `(x, y)`. The map is symmetric, so the Strang and Yoshida compositions keep their orders; the
+  testset "magnetic kinetic substep against the discrete Landau exponential (K210)" asserts the
+  third-order local error. An exact substep needs the dense `Nx Ny × Nx Ny` propagator or its
+  eigenbasis, which is a decision on cost.
+- **kind:** defect
+- **found:** PR #211
+
+### K211 · No test runs the `B0 ≠ 0` branch of the 2D2V `coadjoint_maxwell_invariants` or checks the Vlasov–Maxwell energy with `B0 ≠ 0`.
+
+- **location:** `test/coadjoint/magnetic.jl`
+- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback"
+  calls `coadjoint_maxwell_invariants` only on the 3D state `st3`, and asserts no energy. The
+  review of PR #211 reports that the order-4 energy error of the 2D2V Vlasov–Maxwell step with
+  `B0 ≠ 0` is not monotone in `dt`, and asks whether the Yoshida stages lose order when their
+  cyclotron subcycle counts differ; this file does not reproduce that measurement.
+- **kind:** missing test
+- **found:** PR #211
+
+### K213 · The Dirac flux check accepts a non-integer flux up to a quarter flux quantum once `sqrt(eps(T)) * abs(flux)` reaches `1/4`, from `abs(flux) ≈ 724` in `Float32`.
+
+- **location:** `src/coadjoint/magnetic.jl` `function _validate_magnetic_field_2d(`
+- **evidence:** the tolerance is `min(sqrt(eps(T)) * max(1, abs(flux)), 1/4)`. With unit lengths,
+  `q = 1` and `hbar = Float32(1 / (2π))`, `B0 = 1000.25f0` and `B0 = 1000.2f0` are accepted, and
+  `B0 = 100.25f0` is refused. At `B0 = 1000.25f0` the flux evaluates to `1000.25` in `Float32`
+  (`1000.2500404` in `Float64` from the same stored inputs), so the Landau gauge factor over one
+  period, `cispi(-2 flux)`, is `-0.00025 - 1.0im`: a quarter turn from `1`. A tolerance from the
+  rounding of the flux alone, about `16 eps(T) abs(flux)`, refuses both, but also refuses a user's
+  `hbar` that is quantised to fewer digits than `T` holds, which is a legitimate input. Normalising
+  an accepted field to the nearest verified integer flux changes the user's `B0` without notice.
+  Both are decisions on the tolerance.
+- **kind:** defect
+- **found:** PR #211
+
+### K214 · The magnetic Vlasov–Maxwell substeps repeat whole loops only to multiply by the Landau gauge factor `G_xy`.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_step_axis!(`
+- **evidence:** the pre-step density loop and the gauge-restore loop of `_maxwell_2d_step_axis!`
+  exist twice, once with `conj(G_phase[i, j]) * G_xy[i, j]` and once with `conj(G_phase[i, j])`;
+  `_maxwell_3d_step_axis!` in `src/coadjoint/maxwell_3d.jl` repeats the same pairs. One loop with a
+  loop-invariant factor gives the same values, apart from the sign of a zero, and removes about
+  50 lines; its effect on the zero-allocation warm steps is not measured.
+- **kind:** defect
+- **found:** PR #211
+
+### K215 · The compensated Landau gauge phase loses accuracy where the rounding error of a `Float64` product is subnormal, as for lengths near `1e-152` and `hbar` near `floatmin(Float64)`.
+
+- **location:** `src/coadjoint/magnetic.jl` `function _build_landau_gauge_xy(`
+- **evidence:** `_two_prod` returns the error of a product as `fma(a, b, -p)`, which is exact only
+  while that error is a normal number. In `_build_landau_gauge_xy`
+  (`src/coadjoint/magnetic.jl` `p, p_lo = _two_prod(dx, dy)`), the product of two coordinate
+  differences near `1e-153` has its error below `floatmin(Float64)`, so the error term loses bits,
+  and the division by an `hbar` near `floatmin` amplifies the loss. On
+  `CoadjointFourierBasis2D((0.0, 1.1 * 2.0^-506), (0.0, 1.2 * 2.0^-506), 4, 4; hbar = 2.0^-1022)`
+  with `q = 1` and `B0 = 0x1.30a3a85a80321p+37` (flux `3.5e13`, which the flux check accepts), the
+  gauge factor differs from a 256-bit evaluation of `exp(-i q B0 x y / ħ)` from the same stored
+  inputs by `1.02e-5` at node `(4, 4)` and by at most `1.74e-5`. With the lengths scaled by
+  `2^500` and `hbar` by `2^1000`, which leaves every phase unchanged, the error is at most
+  `5.2e-17`. A power-of-two scaling of the operands before the products removes the loss; no
+  physical setup of the solvers has lengths and `hbar` this small, so the code is not changed.
+- **kind:** defect
+- **found:** PR #211
+
+### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `min(Lx, Ly) * V_eff` overflows.
+
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))`
+- **evidence:** the target is the plain-`T` product `min(Lx, Ly) * V_eff` divided by `π rank`.
+  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 16; q = 1f0)` throws
+  `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
+  because `1f19 * 4f19` overflows `Float32`. A 256-bit evaluation from the same inputs gives the
+  target `7.96e36`, the flux `1.0` and the quantised `hbar` `7.96e36`, all finite in `Float32`. With
+  `B0 = 0.375f0` and `V_eff = 3f19` the numerator stays finite, and the call returns `5.97f36`.
+  An exponent-scaled product and quotient would keep the numerator finite. The case needs lengths
+  and velocities near `1e19`, and the code is not changed, by decision on PR #211.
+- **kind:** defect
+- **found:** PR #211
+
+### K217 · The Dirac flux check of `B0` and `coadjoint_magnetic_hbar` evaluate the flux from the product `q * B0` rounded in `T`, which is coarse where that product is subnormal.
+
+- **location:** `src/coadjoint/magnetic.jl` `flux = ((q * B0_T) * (Lx * Ly)) / ((T(2) * T(π)) * hbar)`
+- **evidence:** `coadjoint_magnetic_hbar` forms the same product
+  (`src/coadjoint/magnetic.jl` `flux_num = abs(q_T * B0_T) * (Lx_T * Ly_T)`). In `Float32`, with
+  `Lx = Ly = 1f18`, `q = 1f-23`, `B0 = 1f-22` and `hbar = 2.2302356f-10`, `q * B0` rounds to
+  `nextfloat(0f0) = 1.0f-45`, the flux evaluates to `1.0`, and
+  `_validate_magnetic_field_2d(Float32, 1f18, 1f18, hbar, 1f-23, 1f-22, ...)` accepts `B0`. A 256-bit
+  evaluation from the same stored inputs gives the flux `0.7136`, more than the quarter quantum
+  that the tolerance allows. With `q = 1f0` and `B0 = nextfloat(0f0)` the product is exact, the
+  256-bit flux is `1.0`, and the check accepts it correctly. An exponent-scaled or wider flux
+  would avoid the rounded product. The case needs `|q B0|` below `floatmin(T)`, and the code is
+  not changed, by decision on PR #211.
+- **kind:** defect
+- **found:** PR #211
+
+### K218 · With `B0 ≠ 0`, the cyclotron subcycle count of the 2D2V and 3D3V Vlasov–Maxwell Strang substeps grows linearly with `|q B0| τ`, without a bound.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_strang_substep!(`
+- **evidence:** the 2D substep of length `τ` runs its x and y sweeps as
+  `max(1, ⌈2 |q B0| τ⌉)` subcycles; the 3D substep
+  (`src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_strang_substep!(`) runs
+  `max(1, ⌈|q B0| τ⌉)` subcycles on each side of the z sweep. The only guard is the conversion of
+  the count to `Int`. With `Lx = Ly = 1e-4` (and `Lz = 1e-4`), `hbar = 1 / (2π)`, `q = 1` and
+  `B0 = 1e8`, which is one flux quantum, an order-2 step of `τ = 1` schedules `2e8` subcycles in
+  2D and `2 × 1e8` in 3D, `6e8` x and y sweeps each, with no error and no progress report. The count
+  is the accuracy requirement on the cyclotron angle per subcycle, so the code keeps it: a work
+  budget or a rejection above a limit would change the accepted inputs, and that decision is not
+  taken, as for the tolerance of K213. The docstrings of both `coadjoint_maxwell_step!` methods
+  state the linear cost.
+- **kind:** defect
+- **found:** PR #211
+
+### K222 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
 - **evidence:** the implicit plasma substep has no stability step limit, but its Picard iteration
@@ -1683,7 +1795,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form decided for the part: a non-converged Picard
   iteration throws `ErrorException` and rolls back
 
-### K212 · With `diamagnetic = true` and `ωp ≠ 0`, the implicit plasma substep of `coadjoint_maxwell_step!` gives an occupied Fourier mode an O(1) phase error when its kinetic phase per substep exceeds `π/2`.
+### K223 · With `diamagnetic = true` and `ωp ≠ 0`, the implicit plasma substep of `coadjoint_maxwell_step!` gives an occupied Fourier mode an O(1) phase error when its kinetic phase per substep exceeds `π/2`.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_cayley_argument(`
 - **evidence:** the Cayley argument of a kinetic phase `θ = τ_sub (λ_m - λ_min)` is `tan(θ/2)`
@@ -1706,7 +1818,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form decided for the part: the implicit substep is one
   Cayley transform, and `diamagnetic = true` stays the default (user, 2026-12-11)
 
-### K213 · With `diamagnetic = true`, order 4 of `coadjoint_maxwell_step!` grows on the issue #196 fixture at `ωp·dt = 20`.
+### K224 · With `diamagnetic = true`, order 4 of `coadjoint_maxwell_step!` grows on the issue #196 fixture at `ωp·dt = 20`.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _coadjoint_maxwell_step_impl!(`
 - **evidence:** on the fixture of `_k196_state` in `test/coadjoint/maxwell_integrator.jl` (seed
@@ -1717,7 +1829,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-11
 
-### K214 · The Anderson acceleration of the implicit plasma substep is a local implementation, beside `GeometricSolvers.Anderson`.
+### K225 · The Anderson acceleration of the implicit plasma substep is a local implementation, beside `GeometricSolvers.Anderson`.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_anderson_update!(`
 - **evidence:** `_maxwell_anderson_update!` is about 90 lines of Anderson mixing with modified
@@ -1727,7 +1839,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** 2026-12-11
 
-### K215 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
+### K226 · On `CoadjointSplineBasis` with `diamagnetic = false`, a warm step of `coadjoint_maxwell_step!` allocates.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
 - **evidence:** the explicit potential substep refactorises its two Padé-[2/2] matrices with

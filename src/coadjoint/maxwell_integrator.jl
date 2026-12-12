@@ -76,10 +76,11 @@ smallest over all modes, ``w = 1`` for `order = 2` and ``w = 2^{1/3}/(2 - 2^{1/3
 for `order = 4`, and ``\lambda_m = (v_m - q \bar A_1)^2 / (2\hbar)`` with the mode velocity
 ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
 ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
-``\omega_p \Delta t`` (K212 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact
-explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state where both
-converge, the order-2 error of `diamagnetic = true` is about 1.5 times that of
-`diamagnetic = false` on the Fourier basis and 2.3 times on the spline basis.
+``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact
+explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state, in the
+asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
+`diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49 times
+on the spline basis; at order 4 the ratio grows at larger steps.
 
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
@@ -450,10 +451,10 @@ end
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState; implicit = true)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
-    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
+    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
 
 Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatial basis, charge
-`q`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
+`q`, external magnetic field `B0`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
 and `slice_ranges` for 1D2V [`CoadjointMaxwellState`](@ref)).
 
 Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backups (`U_backup`,

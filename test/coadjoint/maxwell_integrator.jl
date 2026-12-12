@@ -1046,7 +1046,7 @@ end
         # The three-argument form builds its temporary workspace without the implicit buffers
         # for diamagnetic = false: it allocates as much as a step on an explicit workspace built
         # by hand, to less than one N × N complex matrix. Both run on copies of one state, so
-        # their spline Picard iterations, whose lu! allocates (K215), match.
+        # their spline Picard iterations, whose lu! allocates (K226), match.
         a3 = _allocations(coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
         a4 = _allocations(
             (s, m, τ) -> coadjoint_maxwell_step!(
