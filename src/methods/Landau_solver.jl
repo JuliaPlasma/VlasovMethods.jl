@@ -155,7 +155,8 @@ function Picard_iterate_Landau_nls!(
     # ti is the time index at which v_new is being computed, i.e. for t = ti * Δt
     # v_prev is v at the previous timestep
     # v_prev_2 is v at two timesteps prior to t
-    # rhs_prev[:,:,1] is the rhs at t - Δt, and rhs_prev[:,:,2] is the rhs at t - 2Δt
+    # rhs_prev[:,:,1] is the midpoint rhs of the step from t - 2Δt to t - Δt, and rhs_prev[:,:,2]
+    # that of the step before
 
     dist = landau.dist
     ent = landau.entropy

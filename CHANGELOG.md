@@ -348,9 +348,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   state changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay assignable.
 - **A zero solver tolerance converges to round-off in the Newton–GMRES solves of the low-rank
   parity methods.** `LowRankParityMidpoint` with `solver_tol = 0` or `kl_solver_tol = 0`, and
-  `LowRankParitySplitting` with `stage2_solver = :gmres` and `solver_tol = 0`, add the round-off
-  floor `4 * eps(T)` times the norm of the substep state to the residual tolerance, as the
-  `:fixedpoint` path does, and give the step of the default tolerances.
+  `LowRankParitySplitting` with `stage2_solver = :gmres` and `solver_tol = 0`, keep the round-off
+  floor `4 * eps(T)` times a norm of the substep in the residual tolerance, as the `:fixedpoint`
+  path does, and give the step of the default tolerances. The norm is that of the substep state
+  in `LowRankParitySplitting`, and that of the background term `f0` of each coupled K-, L- or
+  S-step in `LowRankParityMidpoint`.
 
 ### Bug Fixes
 
@@ -376,7 +378,6 @@ their own, except for what they removed and narrowed, which is listed in full be
   (`ν = 0.7`, `abstol = 1e-12`), the default method takes 6 instead of 8 evaluations per step at
   `Δt = 1e-3`, and 294 instead of 393 ms per step; `Picard()` takes 246 instead of 302 ms. The
   states agree with those of the old guess to `2e-13`.
-
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
@@ -628,7 +629,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   of an existing call is another one. Pass `seed = …` to the constructor to choose a sample. The
   `draw!` methods of `Bump` and `BumpOnTail` take the generator as their last argument. The
   scripts pass their `--seed` to the constructor; the figures they record were measured on the
-  samples of the global generator and need a re-run (K227).
+  samples of the global generator and need a re-run (K241).
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` (the default) takes an implicit plasma
   substep in 1D2V, a `Bool` step throws, and a workspace can leave out the implicit buffers
   (K190, K223, #196).** With `ωp ≠ 0`, a 1D2V step of the default method now gives other results

@@ -15,9 +15,9 @@
 # out to ±10, and needs `M ≥ 20`; a smaller `M` stops the driver with an `ArgumentError`.
 #
 # Figure 1: `npart` velocities drawn from the standard normal distribution (`NormalDistribution`)
-# with the seed `--seed`, which goes to its constructor; they are never projected. For each number of cubic basis
-# functions `M` of `--nbasis` on [−10, 10], on the knots `--knots`, built from these velocities
-# where they depend on the sample, the exact Maxwellian is projected onto the basis
+# with the seed `--seed`, which goes to its constructor; they are never projected. For each number
+# of cubic basis functions `M` of `--nbasis` on [−10, 10], on the knots `--knots`, built from these
+# velocities where they depend on the sample, the exact Maxwellian is projected onto the basis
 # (`eq:numerical-example-1-coefficients`), and the right-hand side `eq:velocity_maxwellian_ode` is
 # evaluated at the particles, with `A₁` and `A₂` of `eq:discrete_A_solution`. The figure is its
 # Euclidean norm `‖v̇‖₂` against the mean cell width `20 / (M − 3)`, the cell width of the uniform

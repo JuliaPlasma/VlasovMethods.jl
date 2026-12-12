@@ -144,8 +144,9 @@ julia --project=scripts scripts/pd_lb_fig7_8.jl
 
 The relaxation of the bi-Maxwellian of the two normal distributions of mean `±2` under
 `ConservativeLenardBernstein`: 1000 particles, `h = 8e-4`, to `t = 5`, drawn by
-`DoubleMaxwellian` with the seed `--seed 1`, which goes to its constructor. Figure 7 is the initial and the final distribution, and figure 8 the
-entropy. Files: `pd_lb_fig7.pdf`, `pd_lb_fig8.pdf`, `pd_lb_fig7_8.hdf5`. Both figures depart from
+`DoubleMaxwellian` with the seed `--seed 1`, which goes to its constructor. Figure 7 is the
+initial and the final distribution, and figure 8 the entropy. Files: `pd_lb_fig7.pdf`,
+`pd_lb_fig8.pdf`, `pd_lb_fig7_8.hdf5`. Both figures depart from
 the PD-LB manuscript's: there, figure 7 is a histogram over `v` with the projected spline `f_s`,
 here a histogram over `(x, v)` with the contour of the Maxwellian of the initial moments, and
 figure 8 there is `S_h / |S_h(0)|`, here `S_h`.

@@ -204,6 +204,13 @@ end
     @test length(Set([ip1, ip2])) == 1
     @test ip1 != IntegratorParameters(T(1e-4), 10, 11, 16, 1000, 7)
 
+    # a `dt` of `0` and one of `-0`, which `==` does not tell apart, hash equally too
+    ip0 = IntegratorParameters(zero(T), 10, 11, 16, 1000, 6)
+    ip0⁻ = IntegratorParameters(-zero(T), 10, 11, 16, 1000, 6)
+    @test ip0 == ip0⁻
+    @test hash(ip0) == hash(ip0⁻)
+    @test length(Set([ip0, ip0⁻])) == 1
+
     # `nₜ < 1` has no step to take; `nₛ = 2` keeps the `nₛ` check out of the way
     @test_throws ArgumentError IntegratorParameters(T(1e-4), 0, 2, 16, 1000, 6)
     @test_throws ArgumentError IntegratorParameters(T(1e-4), -10, 2, 16, 1000, 6)

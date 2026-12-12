@@ -991,10 +991,10 @@ applies the same `kx_d1`, `ky_d1`, `kz_d1` to the same array, so the residual me
 round-off of an algebraic zero for every state and detects no magnetic monopole. A charge mode at
 a Nyquist index has no potential, no longitudinal field and no share of `energy_E_long`.
 
-Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every quantity evaluates in plain `T` arithmetic without rescaling
-intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^3`,
-`ħ^6`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
-overflow (K203).
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, FFTs,
+field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose
+values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K203).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
@@ -1709,7 +1709,8 @@ type, workspace data type, grid size, domains, `hbar`, charge `q`, external magn
 and rank), finiteness and non-`Bool` type of `τ`, finiteness of `method.tol` in `T = eltype(st)`,
 finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`, `st.Az`, `st.Ex_perp`, `st.Ey_perp`, `st.Ez_perp`,
 and non-negativity of `st.Λ`. Throws `DimensionMismatch` if `st.Λ` has been resized and
-`ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
+`ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns `st` unchanged;
+negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and applies the exact

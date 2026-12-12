@@ -80,8 +80,11 @@ function Base.:(==)(ip1::IntegratorParameters{T1}, ip2::IntegratorParameters{T2}
         ip1.t == ip2.t
 end
 
+# `t` follows from the other fields, and `+ zero(T)` takes a `dt` of `-0.0`, which `==` does not
+# tell from `0.0`, to `0.0`, so that parameters that compare equal hash equally.
 function Base.hash(ip::IntegratorParameters{T}, h::UInt) where {T}
-    hash((T, ip.dt, ip.nₜ, ip.nₛ, ip.nₕ, ip.nₚ, ip.nparam, ip.t), hash(:IntegratorParameters, h))
+    hash((T, ip.dt + zero(T), ip.nₜ, ip.nₛ, ip.nₕ, ip.nₚ, ip.nparam),
+        hash(:IntegratorParameters, h))
 end
 
 function h5save(h5::HDF5.H5DataStore, IP::IntegratorParameters; path = "/")
@@ -224,9 +227,9 @@ It returns `nothing`; the states are in `SS`, and the integration parameters hol
 
 - `ArgumentError` when the snapshots carry another number of components than one; when the basis
   has a zero column count or more columns than rows; when `params.χ` is not finite and `> 0`,
-  which refuses `0`, a negative, `Inf` and `NaN` alike; when `efield` is over a `ScaledField` built with
-  another `χ` than `params.χ`, naming both; and when `efield` is over a `ScaledField` over a
-  `ScaledField`, at any `χ`. The counts of `IP` are checked by
+  which refuses `0`, a negative, `Inf` and `NaN` alike; when `efield` is over a `ScaledField`
+  built with another `χ` than `params.χ`, naming both; and when `efield` is over a `ScaledField`
+  over a `ScaledField`, at any `χ`. The counts of `IP` are checked by
   [`IntegratorParameters`](@ref) itself.
 - `DimensionMismatch` when the snapshots do not hold `IP.nₛ` saved times.
 - The `NamedTuple`'s own error when `params` holds no `χ`. There is no default.
@@ -373,8 +376,8 @@ It returns `nothing`; the states are in `SS`, and the integration parameters hol
 - `ArgumentError` when the snapshots carry another number of components than one; when
   `params.χ` is not finite and `> 0`, which refuses `0`, a negative, `Inf` and `NaN` alike, as
   [`ScaledField`](@ref) does; when `efield` is a `ScaledField` built with another `χ` than
-  `params.χ`, naming both; and when that `ScaledField` is over a `ScaledField`, at any `χ`. The counts of `IP` are checked by
-  [`IntegratorParameters`](@ref) itself.
+  `params.χ`, naming both; and when that `ScaledField` is over a `ScaledField`, at any `χ`. The
+  counts of `IP` are checked by [`IntegratorParameters`](@ref) itself.
 - `DimensionMismatch` when the snapshots do not hold `IP.nₛ` saved times, and when the particle
   list holds another number of particles than the snapshots do.
 - The `NamedTuple`'s own error when `params` holds no `χ`. There is no default.

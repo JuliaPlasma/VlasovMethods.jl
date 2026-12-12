@@ -641,10 +641,10 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
 A charge mode at a Nyquist index has no potential, no longitudinal field and no share of
 `energy_E_long`.
 
-Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every quantity evaluates in plain `T` arithmetic without rescaling
-intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`,
-`ħ^4`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
-overflow (K194, K198).
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, FFTs,
+field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose
+values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K194, K198).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -1317,8 +1317,8 @@ Before any write, validates the length of `st.Λ`, workspace compatibility (basi
 type, grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and rank), finiteness
 and non-`Bool` type of `τ`, finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`,
 `st.Λ`, `st.Ax`, `st.Ay`, `st.Ex_perp`, `st.Ey_perp`, and non-negativity of `st.Λ`. Throws
-`DimensionMismatch` if `st.Λ` has been resized and `ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns
-`st` unchanged; negative `τ` steps backward in time.
+`DimensionMismatch` if `st.Λ` has been resized and `ArgumentError` on all other invalid inputs.
+A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and Leray-projects

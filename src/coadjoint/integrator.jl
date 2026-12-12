@@ -713,7 +713,8 @@ and 3D) and rank, that
 `τ` converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol`
 converts to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and
 for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when `d.Λ` has been
-resized away from the rank of `d.U`, and `ArgumentError` for every other failed check. A zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
+resized away from the rank of `d.U`, and `ArgumentError` for every other failed check. A zero
+step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
 
 On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@ref), each Strang
 substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`

@@ -1901,7 +1901,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; present at `431d4f9`, where a warm step allocates 227392 B (order 2) and
   682176 B (order 4) at `τ = 0.15` in both element types, for either `diamagnetic` value
 
-### K227 · The recorded figures of the collision and reduced-basis scripts and pages describe samples of the global random number generator, from which the 1D example distributions do not draw.
+### K241 · The recorded figures of the collision and reduced-basis scripts and pages describe samples of the global random number generator, from which the 1D example distributions do not draw.
 
 - **location:** `scripts/gate.jl` `6.1e-14`
 - **evidence:** the 1D examples `NormalDistribution`, `UniformDistribution`, `ShiftedNormalV`,
