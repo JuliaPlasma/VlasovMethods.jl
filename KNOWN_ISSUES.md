@@ -650,8 +650,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:527`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:527`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl` `jobs = [start(script, ["--quick"])`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
   particles of `pd_lb_fig3_6.jl` on the uniform knots stops before `t = 0.05` at 4 seeds (4, 9,
@@ -665,10 +665,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:335`
+- **location:** `scripts/gate.jl` `const MPLB_RATE_TOLERANCE`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:895`),
-  and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form
+  (`scripts/gate.jl` `check(difference ≤ MPLB_RATE_TOLERANCE,`), and the driver exits non-zero
+  at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
   (2, 6, 9, 14, 16, 19); the controls stay `0.78` and `0.49` away or more. At the manuscript's

@@ -73,7 +73,7 @@
 # the closed form, and that it lies more than `5 %` from the control. The other runs must print no
 # rate check and write no `_rate.md`. The records of the Dougherty bracket must start from the
 # velocities that `NormalDistribution` draws after `Random.seed!(2)`, and `DoubleMaxwellian`,
-# `ShiftedNormalV` and `UniformDistribution` after `Random.seed!(1)`. Eight more runs check its
+# `ShiftedNormalV` and `UniformDistribution` after `Random.seed!(1)`. Ten more runs check its
 # edges:
 #
 # - `--case uniform --method dougherty` with `--frames 1`, an animation of one frame: it exits 0,
@@ -84,6 +84,12 @@
 #   `--tolerance`, an option of the rate check alone, so of the shifted normal with a metriplectic
 #   method: each exits non-zero with the `ArgumentError` that names `--tolerance`, and creates
 #   neither directory;
+# - `--method lb` with `--maxiters`, an option of the metriplectic methods alone: it exits
+#   non-zero with the `ArgumentError` that names `--maxiters`, and creates neither directory;
+# - the shifted normal with `ConservativeLenardBernstein`, 1000 particles and the default seed 1,
+#   where the projection is not positive at a particle in the second step: it exits non-zero with
+#   the `DomainError`, writes no figure, and writes its record with `commit`, `command`, the
+#   steps reached in `t` and `z`, and `stopped_at` the time of the step after the last of them;
 # - the shifted normal with the Jeyakumar bracket, 1000 particles and `--maxiters 1`, where the
 #   fixed-point solve stops at the iteration limit: it exits non-zero, writes no figure, and writes
 #   its record with `commit`, `command`, the steps reached in `t` and `z`, `stopped_at` the time of
@@ -574,6 +580,9 @@ tight = start(MPLB_SCRIPT,
     ["--quick", "--case", "shifted-normal", "--method", "dougherty", "--tolerance", "1e-3"])
 loose = start(MPLB_SCRIPT,
     ["--quick", "--case", "shifted-normal", "--method", "dougherty", "--tolerance", "1.5"])
+unbounded = start(MPLB_SCRIPT, ["--quick", "--method", "lb", "--maxiters", "5"])
+projected = start(MPLB_SCRIPT,
+    ["--quick", "--case", "shifted-normal", "--method", "clb", "--npart", "1000"])
 landau = [start(LANDAU_SCRIPT, ["--quick", "--method", method, "--case", case])
           for (method, case) in LANDAU_RUNS]
 landau_rate = start(LANDAU_SCRIPT,
@@ -616,8 +625,9 @@ const DOCS_BUILD = start_julia("the docs build", "docs", ["docs/make.jl"])
 atexit(() -> foreach(
     job -> process_running(job.process) && kill(job.process, Base.SIGKILL),
     [jobs; mplb; untolerant; landau; collect(values(PLOTTING_JOBS));
-     [stray, sweeps, other, miss, halt, unmade, unknown_case, unknown_method,
-         unsolved, tight, loose, landau_rate, landau_stop, landau_tight, compare,
+     [stray, sweeps, other, miss, halt, unmade, single_frame, unknown_case,
+         unknown_method, unsolved, tight, loose, unbounded, projected, landau_rate,
+         landau_stop, landau_tight, compare,
          PLOTTING_TESTS, DOCS_BUILD]]))
 
 # The files of the checkout's own `runs` and `results`, where a driver writes without
@@ -1002,6 +1012,29 @@ for (job, condition) in ((tight, "closed form"), (loose, "control"))
     stem = "lenard_bernstein_shifted-normal_dougherty"
     foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name)")), MPLB_FIGURES)
     check(isfile(joinpath(job.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
+end
+
+println("$(MPLB_SCRIPT) --method lb with --maxiters, which only the metriplectic methods take")
+let edge_output = finish(unbounded; fails = true, timed = false)
+    check(occursin("ArgumentError: unknown argument `--maxiters`", edge_output),
+        "it stops with the ArgumentError that names --maxiters")
+    check(!ispath(unbounded.runs) && !ispath(unbounded.results),
+        "it creates neither --runs-dir nor --results-dir")
+end
+
+println("$(MPLB_SCRIPT) --case shifted-normal --method clb with a run that the projection stops")
+let projected_output = finish(projected; fails = true, timed = false),
+    stem = "lenard_bernstein_shifted-normal_clb",
+    record = joinpath(projected.runs, stem * ".hdf5")
+
+    check(occursin("DomainError", projected_output),
+        "it stops with the DomainError of the projection")
+    foreach(
+        name -> check(!isfile(joinpath(projected.results, "$(stem)_$(name)")),
+            "$(stem)_$(name) is not written"),
+        MPLB_FIGURES)
+    check_record(record, projected.args, (npart = 1000,))
+    check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
 end
 
 # The text that `RANKING` must not match: each driver's output and table, the docs section and
