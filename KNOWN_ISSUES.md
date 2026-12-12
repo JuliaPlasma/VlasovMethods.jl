@@ -665,9 +665,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
 
-- **location:** `scripts/gate.jl:335`
+- **location:** `scripts/gate.jl` `const MPLB_RATE_TOLERANCE`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
-  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`:895`),
+  particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`scripts/gate.jl` `check(difference ≤ MPLB_RATE_TOLERANCE`),
   and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
   differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
   `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
@@ -929,7 +929,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K142 · A state of large amplitude makes the low-rank parity splitting unstable at τ = 0.05, and within a few steps its cores turn non-finite or its midpoint refuses.
 
-- **location:** `src/lowrank/parity.jl:604`
+- **location:** `src/lowrank/parity.jl` `function lowrank_step!(Y::LowRankParityDistribution`
 - **evidence:** the state `10⁴ (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], at rank (6, 6), with `LowRankParitySplitting((6, 6))` and τ = 0.05:
   the iterated midpoint of the `f⁺` substeps refuses the state at step 2 in Float64, with the
@@ -946,7 +946,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K144 · A step of a rank-adaptive `LowRankParitySplitting` that ends with a false status can return a part at another rank than it had before the step.
 
-- **location:** `src/lowrank/parity.jl:322`
+- **location:** `src/lowrank/parity.jl` `function _parity_fminus_substep!(`
 - **evidence:** the state `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] at rank (6, 6), with `Y.minus.S[1, 1] = 1.34e154` (Float64) or `1.0f19`
   (Float32), and one step of τ = 0.05 with
@@ -963,7 +963,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K145 · The closed space `[X̂ 1 G X̂]` of the S-step of `LowRankParitySplitting` is sufficient for the energy but not necessary; without `G X̂` the solution changes, but its error against full rank does not change systematically.
 
-- **location:** `src/lowrank/parity.jl:218`
+- **location:** `src/lowrank/parity.jl` `function _closed_space(space::GridFactorSpace{T}, X̂, G)`
 - **evidence:** with `G X̂` left out of `_closed_space` (MU2), or the constant left out (MU3),
   the step keeps the total energy `H` to round-off on every state of a sweep of 33 states; on a
   rich state 79 % of `h` lies outside the space of MU3, and `H` drifts by 2e-15. `H` depends on
@@ -1015,15 +1015,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K148 · No test or docstring states the check order of `LowRankParityDistribution`: the checks of the background run before the checks of the ranks.
 
-- **location:** `src/lowrank/parity.jl:70`
+- **location:** `src/lowrank/parity.jl` `f0 = _parity_checks(values, space.v`
 - **evidence:** `_parity_checks` runs before `_check_parity_ranks`. On 16 × 32 nodes, in Float32
   and Float64, `LowRankParityDistribution(dist, (1, 3); background = ones(T, 31))` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`, not
   the `ArgumentError: the rank 1 of f⁺ is not in 2:16 for nx = 16 and nv = 32` that the same
   rank gives with the default background. The testset "construction: refused inputs and the
-  default background" (`test/lowrank/parity.jl:125`) passes a bad background with a valid rank,
+  default background" (`test/lowrank/parity.jl` `@testset "construction: refused inputs and the default background`) passes a bad background with a valid rank,
   or a bad rank with a valid background, never both, and the docstring
-  (`src/lowrank/parity.jl:50`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
+  (`src/lowrank/parity.jl` `for a v-grid that is not symmetric`) lists the errors without an order. With the two checks swapped, `test/gridbased/parity.jl`
   passes 286/286 and `test/lowrank/parity.jl` 936/936.
 - **kind:** missing test
 - **found:** PR #164, which moves `_parity_checks` before `_check_parity_ranks`
@@ -1094,12 +1094,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 
-- **location:** `src/methods/method.jl:26`
-- **evidence:** `_run_solve!` (`:26`) reads `solver.state`, `solver.prob` and `solver.method` of a
+- **location:** `src/methods/method.jl` `function _run_solve!(`
+- **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
   `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
-  `landau.solver.x` (`src/methods/Landau_solver.jl:202`). `_needs_jacobian` reads
-  `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl:10-12`), and
-  `_member_count` reads `Fallback.members` (`:21`). `relax_frozen` of
+  `src/methods/Landau_solver.jl` `landau.solver.x`. `_needs_jacobian` reads
+  `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
+  `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
   `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
   docstring (`src/nonlinear/solver.jl:412-414`) documents only `x` and `p`. The bound
@@ -1124,9 +1124,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
 
-- **location:** `src/methods/Landau_solver.jl:182`
-- **evidence:** `Picard_iterate_Landau_nls!` (`:182`) and `discrete_gradient_step!`
-  (`src/methods/discrete_gradient.jl:336`) evaluate the vector field on an empty particle list
+- **location:** `src/methods/Landau_solver.jl` `if isempty(v_guess)`
+- **evidence:** `Picard_iterate_Landau_nls!` (`src/methods/Landau_solver.jl` `if isempty(v_guess)`) and `discrete_gradient_step!`
+  (`src/methods/discrete_gradient.jl` `if isempty(vn)`) evaluate the vector field on an empty particle list
   only so that the model throws its `DomainError` before a solver of length 0 is built.
   `_landau_solver` returns `nothing` for zero particles, so a vector field that did not throw
   would let the Landau step go on to `nothing.state`. The "refused arguments" testset of
@@ -1136,11 +1136,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K161 · The messages of the Landau and metriplectic Lenard–Bernstein steps name a Picard solve, where the default method is an Anderson fallback.
 
-- **location:** `src/methods/Landau_solver.jl:220`
+- **location:** `src/methods/Landau_solver.jl` `error("the Landau Picard iteration did not converge`
 - **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
-  converge" (`:220`) and sends each residual as the `@debug` message "Landau Picard residual";
+  converge" (`src/methods/Landau_solver.jl` `error("the Landau Picard iteration did not converge`) and sends each residual as the `@debug` message "Landau Picard residual";
   `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
-  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl:537`). The default
+  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl` `error("the Picard solve of the metriplectic Lenard–Bernstein step did not converge`). The default
   method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
   these texts, and the functions keep "Picard" in their names.
 - **kind:** docs
@@ -1148,9 +1148,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
 
-- **location:** `scripts/lenard_bernstein_metriplectic.jl:238`
-- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:238`),
-  `VlasovMethods._mlb_no_jacobian!` (`:239`) and `VlasovMethods._run_solve!` (`:257`). It builds
+- **location:** `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._MLB_DEFAULT_METHOD`
+- **evidence:** the function reads `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._MLB_DEFAULT_METHOD`,
+  `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._mlb_no_jacobian!` and `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._run_solve!`. It builds
   its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
   each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
   With the shared budget, `fld(999, 2) = 499` iterations for each member,
@@ -1340,10 +1340,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K186 · The spline operator products `K * st.A2`, `M * st.E2` and `D * st.A2` in `coadjoint_maxwell_invariants` overflow for fields or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_distribution.jl:708`
+- **location:** `src/coadjoint/maxwell_distribution.jl` `dot(st.E2, basis.M * st.E2)`
 - **evidence:** the spline method of `coadjoint_maxwell_invariants` evaluates
-  `dot(st.E2, basis.M * st.E2)` (`:708`), `KA2 = basis.K * st.A2` (`:709`) and
-  `dot(st.E2, basis.D * st.A2)` (`:733`) in plain `T` arithmetic. In `Float32`, on
+  `src/coadjoint/maxwell_distribution.jl` `dot(st.E2, basis.M * st.E2)`, `src/coadjoint/maxwell_distribution.jl` `KA2 = basis.K * st.A2` and
+  `src/coadjoint/maxwell_distribution.jl` `dot(st.E2, basis.D * st.A2)` in plain `T` arithmetic. In `Float32`, on
   `CoadjointSplineBasis((0.0f0, 1.0f-20), 4, 1; hbar = 1.0f-20)` with
   `A2 = Float32[1.0f20, 0, 0, 0]`, it returns `energy_B3 = NaN32` and
   `momentum_y_physical = -Inf32`; on `CoadjointSplineBasis((0.0f0, 1.0f20), 4, 1; hbar = 1.0f20)`
@@ -1358,11 +1358,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K187 · The orbital squares `abs2(U)`, `abs2(Uk)` and `abs2(Ψ_q)` overflow before the multiplication by a small `Λ` in `coadjoint_maxwell_fields` and `coadjoint_maxwell_invariants`.
 
-- **location:** `src/coadjoint/invariants.jl:11`
-- **evidence:** the density helpers `_coadjoint_density_potential!` (`invariants.jl:11`, `:36`),
+- **location:** `src/coadjoint/invariants.jl` `s += Λ[a] * abs2(U[j, a])`
+- **evidence:** the density helpers `_coadjoint_density_potential!` (`src/coadjoint/invariants.jl` `s += Λ[a] * abs2(U[j, a])`, `src/coadjoint/invariants.jl` `s += Λ[a] * abs2(Ψ_q[q, a])`),
   which `_coadjoint_maxwell_fourier_core` and `_coadjoint_maxwell_spline_core` call, and the loops
-  of `coadjoint_maxwell_fields` (`maxwell_distribution.jl:503`, `:528`) and
-  `coadjoint_maxwell_invariants` (`:632`, `:645`, `:723`) evaluate `abs2` of an orbital entry
+  of `coadjoint_maxwell_fields` (`src/coadjoint/maxwell_distribution.jl` `s += (Λ[c] * abs2(U[j, c])) * (p2_col[c] - qA2j)`, `src/coadjoint/maxwell_distribution.jl` `s += (Λ[c] * abs2(Ψ_q[q_idx, c])) * (p2_col[c] - qA2q)`) and
+  `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_distribution.jl` `w_mc = lc * abs2(Uk[m, c])`, `src/coadjoint/maxwell_distribution.jl` `w_jc = Λ[c] * abs2(U[j, c])`, `src/coadjoint/maxwell_distribution.jl` `w_qc = wq_q * Λ[c] * abs2(Ψ_q[q_idx, c])`) evaluate `abs2` of an orbital entry
   before they multiply by `Λ[c]`. On `CoadjointFourierBasis((0.0f0, Float32(4π)), 4; hbar = 1.0f0)`
   with `U = fill(ComplexF32(2.0f19), 4, 1)`, `Λ = Float32[1.0f-38]` and `p2_nodes = Float32[1.0f0]`,
   `Λ[1] * abs2(U[j, 1]) = 4.0f0` is finite, yet `fields.n[1] = Inf32`, `invs.mass = Inf32`,
@@ -1418,11 +1418,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:406`
-- **evidence:** the Fourier potential kick (`integrator.jl:406`) and the Fourier kinetic substep
-  (`:431`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:548`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
-  (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
+- **location:** `src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`
+- **evidence:** the Fourier potential kick (`src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`) and the Fourier kinetic substep
+  (`src/coadjoint/integrator.jl` `θ = -(τ_sub * tm) / hbar`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
+  floor `phi_floor` (`src/coadjoint/integrator.jl` `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
+  (`src/coadjoint/distribution.jl` `hbar = (L_T * V_T) / (T(π) * T(rank))`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
   `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
@@ -1439,8 +1439,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K192 · Unscaled 2D operator intermediates (`abs2(U)`, plain-`T` FFTs, and SVD) in `CoadjointOrbitDistribution2D`, `coadjoint_invariants`, and `coadjoint_step!` overflow or underflow for orbitals or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:651`
-- **evidence:** the density sums (`distribution_2d.jl:651`, `:816`), 2D FFTs, and
+- **location:** `src/coadjoint/distribution_2d.jl` `function coadjoint_invariants(`
+- **evidence:** the density sums (`src/coadjoint/distribution_2d.jl` `function coadjoint_invariants(`, `src/coadjoint/distribution_2d.jl` `function _fourier_2d_density_potential!(`), 2D FFTs, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
@@ -1455,8 +1455,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K194 · Unscaled 2D Vlasov–Maxwell operator intermediates (`abs2(U)`, plain-`T` FFTs, SVDs, and field squares) in `CoadjointMaxwellState2D`, `coadjoint_maxwell_fields`, `coadjoint_maxwell_invariants`, and `coadjoint_maxwell_step!` overflow or underflow for orbitals, fields, or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:482`
-- **evidence:** the density sums (`maxwell_2d.jl:482`, `:953`), 1D/2D FFTs, field squares, and
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_density_poisson(`
+- **evidence:** the density sums (`src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_density_poisson(`, `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_step_phi!(`), 1D/2D FFTs, field squares, and
   positive-factorisation SVDs evaluate in plain `T` arithmetic. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
@@ -1470,9 +1470,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
 
-- **location:** `src/coadjoint/distribution.jl:80`
-- **evidence:** `_check_coadjoint_grid` (`distribution.jl:80`) checks only that the nodes
-  `a + j * hx` increase, and `_build_positive_factor` (`:397`) builds the phases from
+- **location:** `src/coadjoint/distribution.jl` `all(j -> a + T(j) * hx > a + T(j - 1) * hx`
+- **evidence:** `_check_coadjoint_grid` (`src/coadjoint/distribution.jl` `all(j -> a + T(j) * hx > a + T(j - 1) * hx`) checks only that the nodes
+  `a + j * hx` increase, and `_build_positive_factor` (`src/coadjoint/distribution.jl` `cis(km * (x[j] - a))`) builds the phases from
   the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
   has the node offsets `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the
   Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
@@ -1485,11 +1485,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K196 · The phases of the 2D2V `coadjoint_step!` and the Casimirs of the 2D2V `coadjoint_invariants` overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_2d.jl:849`
-- **evidence:** the Fourier kinetic substep (`distribution_2d.jl:849`) evaluates
-  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`:872`) evaluates `τ_kick * (q * ϕ[i, j])`
+- **location:** `src/coadjoint/distribution_2d.jl` `θ = -(τ_kin * t) / hbar`
+- **evidence:** the Fourier kinetic substep (`src/coadjoint/distribution_2d.jl` `θ = -(τ_kin * t) / hbar`) evaluates
+  `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`src/coadjoint/distribution_2d.jl` `θ = -(τ_kick * (q * ϕij)) / hbar`) evaluates `τ_kick * (q * ϕ[i, j])`
   before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
-  the substeps, and `purity_casimir` and `cubic_casimir` (`:606`, `:607`) evaluate `Λ^2`, `Λ^3`,
+  the substeps, and `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_2d.jl` `purity = t2 / ((T(8) * T(π)^2) * h2)`, `src/coadjoint/distribution_2d.jl` `cubic = t3 / ((T(48) * (T(π)^2 * T(π)^2)) * (h2 * h2))`) evaluate `Λ^2`, `Λ^3`,
   `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
@@ -1511,15 +1511,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K198 · The phases, the plasma frequency, the Poisson product and the current products of the 2D2V `coadjoint_maxwell_step!`, and the Casimirs of `coadjoint_maxwell_invariants`, overflow or underflow for steps, states or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/maxwell_2d.jl:1048`
-- **evidence:** the kinetic substeps (`maxwell_2d.jl:1048`, one kernel for x and y) evaluate
-  `τ_sub * (v^2 / 2)` and the potential kick (`:968`) evaluates `τ_sub * (q * ϕ)` before the
-  division by `hbar`; the Peierls gauge phase (`:377`) evaluates `q * Λ` before the division by
-  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`:1150`);
-  `ωp²` (`:857`) forms `q * q`; the Poisson products (`:492`, `:961`) form `q * G_hat`; the
-  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`:1038`, with the strips at `:399`, `:400`)
-  and `q / k` (`:383`); and
-  `coadjoint_maxwell_invariants` (`:689`) evaluates the Casimirs with `_casimirs_2d`, which forms
+- **location:** `src/coadjoint/maxwell_2d.jl` `θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar`
+- **evidence:** the kinetic substeps (`src/coadjoint/maxwell_2d.jl` `θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar`, one kernel for x and y) evaluate
+  `τ_sub * (v^2 / 2)` and the potential kick (`src/coadjoint/maxwell_2d.jl` `θ = -(τ_sub * (q * ϕij)) / hbar`) evaluates `τ_sub * (q * ϕ)` before the
+  division by `hbar`; the Peierls gauge phase (`src/coadjoint/maxwell_2d.jl` `return (q * Λ_val) / hbar`) evaluates `q * Λ` before the division by
+  `hbar`; the Yoshida composition multiplies `τ` by its weights before the substeps (`src/coadjoint/maxwell_2d.jl` `w1, w0 = _yoshida_weights(T)`);
+  `ωp²` (`src/coadjoint/maxwell_2d.jl` `ωp2 = ((st.q * st.q) * mass_Λ)`) forms `q * q`; the Poisson products (`src/coadjoint/maxwell_2d.jl` `ph = (q * basis.G_hat[i, j]) * n_c[i, j]`, `src/coadjoint/maxwell_2d.jl` `hat2[i, j] = (q * G_hat[i, j]) * hat1[i, j]`) form `q * G_hat`; the
+  currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`src/coadjoint/maxwell_2d.jl` `fac_J0 = q / _axis_strip(basis, axis)`, with the strips at `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{1})`, `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{2})`)
+  and `q / k` (`src/coadjoint/maxwell_2d.jl` `qk = q / k`); and
+  `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_2d.jl` `_casimirs_2d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs with `_casimirs_2d`, which forms
   `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
   `coadjoint_maxwell_step!` throws `ErrorException` and restores
   `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
@@ -1616,11 +1616,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl:813`
-- **evidence:** the 3D Fourier kinetic substep (`distribution_3d.jl:813`, called at `:830`–`:832`) evaluates
-  `τ_kin * T_axis[i]` and the potential kick (`:862`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`
+- **evidence:** the 3D Fourier kinetic substep (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`, called at `src/coadjoint/distribution_3d.jl` `_fill_kinetic_phases_3d!(phx, basis.Tx`) evaluates
+  `τ_kin * T_axis[i]` and the potential kick (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kick * (q * ϕijl)) / hbar`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`:898`); `purity_casimir` and `cubic_casimir` (`:559`, `:560`)
+  its weights before the substeps (`src/coadjoint/distribution_3d.jl` `w1, w0 = _yoshida_weights(T)`); `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_3d.jl` `purity = t2 / ((T(16) * pi3) * h3)`, `src/coadjoint/distribution_3d.jl` `cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
   evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
   `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
@@ -1900,3 +1900,79 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-11; present at `431d4f9`, where a warm step allocates 227392 B (order 2) and
   682176 B (order 4) at `τ = 0.15` in both element types, for either `diamagnetic` value
+
+### K227 · The recorded figures of the collision and reduced-basis scripts and pages describe samples of the global random number generator, from which the 1D example distributions do not draw.
+
+- **location:** `scripts/gate.jl` `6.1e-14`
+- **evidence:** the 1D examples `NormalDistribution`, `UniformDistribution`, `ShiftedNormalV`,
+  `ShiftedUniformDistribution`, `DoubleMaxwellian`, `SumMaxwellian`, `Bump` and `BumpOnTail`
+  draw from `Random.MersenneTwister(seed)`, with the constructor keyword `seed`, and the scripts
+  pass their `--seed` there. Every figure below was recorded from the sample that
+  `Random.seed!(seed)` gave the global generator, so the figures describe the samples of the
+  global generator, not the samples that the scripts draw, and each needs a re-run:
+  - `scripts/gate.jl` `6.1e-14`: the relative errors `1.5e-3` to `3.1e-3` of the fourth cumulant
+    of the quick `pd_lb_fig11.jl` and the residual `6.1e-14` of its first midpoint step;
+    `scripts/gate.jl` `over these seeds the default run fits`: over the seeds 1 to 20 the
+    exponents `3.34` to `3.50` and `0.21` to `1.19`, the stop at `M = 25` and the 5 to 12 of the
+    13 `N`, and at the seed 1 `3.36`, `0.76`, 11 of the 13 and, on `tails8`, `0.071`;
+    `scripts/gate.jl` `below the relative errors of the quick run, which`: the quick errors above
+    `1.5e-3`; `scripts/gate.jl` `with 60 particles, the step`: the claim that
+    `pd_lb_fig7_8.jl --npart 60 --tstep 0.03 --seed 4` stops on a non-positive projection before
+    its final time, on which the halt check of the gate
+    (`scripts/gate.jl` `halt = start("pd_lb_fig7_8.jl",`,
+    `scripts/gate.jl` `println("pd_lb_fig7_8.jl with a run that the projection stops")`) depends,
+    and which may not hold on the sample of `MersenneTwister(4)`;
+    `scripts/gate.jl` `below the relative difference of the quick fit to`: the difference
+    `2.5e-2` of the quick fit and the difference `0.95` of its control;
+    `scripts/gate.jl` `The checks of the quick shifted normal hold at the default seeds`: the seed
+    sets of K106 and K107.
+  - `scripts/pd_lb_fig3_6.jl` `a run stops (K94), and which runs stop`: the stops over the seeds
+    1 to 20 on the `tails8` and the uniform knots, the stop of the seed 1 in the second step on
+    the uniform knots, and the seed 2 as the first at which both runs reach the final time.
+  - `scripts/pd_lb_fig7_8.jl` `Where the projection throws, the run stops`: the stop at
+    `t = 1.4144` on the uniform knots and the run to `t = 5` on the `tails8` knots.
+  - `scripts/pd_lb_fig9_10.jl` `2026-12-02, reaches`: the run to `t = 1`.
+  - `scripts/pd_lb_fig11.jl` `0.0048 s per step against 0.134 s`: the times per step `0.0048 s`
+    and `0.134 s`; `scripts/pd_lb_fig11.jl` `with the relative errors`: the relative errors
+    `7.0e-4`, `1.6e-3` and `2.4e-3`.
+  - `scripts/pd_lb_solver.jl` `takes 200 particles, the step 1e-2 and the final time 0.1`: the
+    stop of the quick `ConservativeLenardBernstein` run on `f_s ≤ 0`, and the times, storage,
+    iteration counts and residuals of the run with the defaults.
+  - `scripts/pd_lb_fig1_2.jl` `Which points stop depends on the sample, so on`: the stops at
+    `M = 25`, `N = 3162` and `N = 17783` and the exponents `3.36` and `0.76`; on `tails8` the
+    stops at `M = 24`, `N = 316` and `N = 56234`, the exponents `0.071` and `1.11` and the norms
+    `1.1` to `2.3`; the quick exponents `3.35` and `0.38`, and on `tails8` the quick stop at
+    `N = 316` and the exponents `3.58` and `1.02`.
+  - `scripts/lenard_bernstein.jl` `the first seed from 1 at which all three models complete`: the
+    seed 2 as the first seed at which all three models reach `t = 1`, and 12 of the seeds 1 to 20.
+  - `scripts/profile.jl` `first seed from 1 at which the conservative runs stay positive`: the
+    seed 2 as the first seed at which the conservative runs stay positive.
+  - `docs/src/scripts/collisions.md`
+    `Convergence in the basis size and in the particle number`: the stops, the exponents and the
+    seed statistics of `pd_lb_fig1_2.jl`; `docs/src/scripts/collisions.md`
+    `stays between`: its run on the `tails8` knots;
+    `docs/src/scripts/collisions.md` `Relaxation of a shifted normal distribution`: the stops and
+    the seed statistics of `pd_lb_fig3_6.jl`; `docs/src/scripts/collisions.md`
+    `Relaxation of a bi-Maxwellian`: the stop of `pd_lb_fig7_8.jl` on the uniform knots and its
+    run on `tails8`; `docs/src/scripts/collisions.md` `Decay of the fourth cumulant`: the stop of
+    `pd_lb_fig11.jl` at the seed 1234 and its relative errors; `docs/src/scripts/collisions.md`
+    `0.93 MiB against 31.5 MiB`: the times, the storage and the quick stop of
+    `pd_lb_solver.jl`; `docs/src/scripts/collisions.md` `The six commands`,
+    `docs/src/scripts/collisions.md` `| Dougherty | 1.986001`, `docs/src/scripts/collisions.md`
+    `Each step of the check solves the implicit midpoint rule with the` and
+    `docs/src/scripts/collisions.md` `| case | parameters | Dougherty | Jeyakumar |`: the runs of
+    the seed 1 and of the seeds 1 to 20 of `lenard_bernstein_metriplectic.jl` (MP-LB), its fitted
+    rates, its counts of steps without `SUCCESS`, its quick fits and its seed statistics, and the
+    fits of the double Maxwellian and the uniform case.
+  - `docs/src/scripts/reduced_basis.md` `34 s, with the bases of`: the bases of `k = 205` particle
+    vectors and `kₑ = 570` field vectors of the particles that `BumpOnTail` draws.
+
+  The evidence of these entries rests on the same samples of the global generator: K8 (the
+  quadrature of the projected initial sample and the stops that `scripts/velocity_knots.jl`
+  measures), K94 (every stop, seed and seed statistic of the figure drivers), K106 (the stops at
+  the seeds 4, 9, 11 and 19 on the uniform knots and 9, 10, 12, 17 and 19 on `tails8`, and the
+  run of the seed 1), K107 (the differences at the seed 1 and the seeds 2, 6, 9, 14, 16 and 19
+  that miss 5 %), K162 (the stall of the seed 1 and the steps of the seeds 4, 14 and 16 that do
+  not return `SUCCESS`) and K184 (the norms, exponents and cell widths of the seed 1).
+- **kind:** defect
+- **found:** 2026-12-12; branch fix/audit-correctness
