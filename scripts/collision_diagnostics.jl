@@ -1,7 +1,7 @@
-# The diagnostics of a run of a velocity-only collision operator, which `lenard_bernstein.jl` and
-# `lenard_bernstein_metriplectic.jl` share so that the two drivers write the same figures and
-# print the same lines, and the conserved quantities and the entropy of `diagnostics`, which the
-# drivers of `pd_lb_common.jl` take too. A driver includes `options.jl` first, for `results_path`.
+# The diagnostics of a run of a velocity-only collision operator, which `lenard_bernstein.jl`
+# writes for each of its methods so that every run gives the same figures and prints the same
+# lines, and the conserved quantities and the entropy of `diagnostics`, which the drivers of
+# `pd_lb_common.jl` take too. A driver includes `options.jl` first, for `results_path`.
 
 using Printf
 

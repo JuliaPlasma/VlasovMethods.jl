@@ -1,5 +1,5 @@
 # Compares a damped fixed-point control (`β = 0.5`) against `relax_frozen` of
-# `lenard_bernstein_metriplectic.jl` at the shifted normal's parameters (1000 particles, M = 41,
+# `lenard_bernstein.jl` at the shifted normal's parameters (1000 particles, M = 41,
 # h = 8e-4, t = 1, ν = 1, seed 1), for each bracket.
 #
 #   julia --startup-file=no --project=scripts scripts/lenard_bernstein_metriplectic_rate_stalls.jl
@@ -11,11 +11,11 @@
 # zero steps.
 
 module MPLB
-include(joinpath(@__DIR__, "lenard_bernstein_metriplectic.jl"))
+include(joinpath(@__DIR__, "lenard_bernstein.jl"))
 end
 
 using LinearAlgebra, Printf
-using .MPLB: CASES, BRACKETS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
+using .MPLB: CASES, METHODS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
              RATE_SOLVER_TOLERANCE, frozen_rhs!, temperature,
              relax_frozen, initial_distribution, spline_distribution, nsteps,
              MetriplecticLenardBernstein, CollisionEntropy
@@ -65,7 +65,7 @@ function probe(initial, bracket, options)
 end
 
 for name in ("dougherty", "jeyakumar")
-    bracket = BRACKETS[name]
+    bracket = METHODS[name]
     initial = initial_distribution(CASE.example, OPTIONS.npart; seed = OPTIONS.seed)
     println(name)
     p = probe(initial, bracket, OPTIONS)

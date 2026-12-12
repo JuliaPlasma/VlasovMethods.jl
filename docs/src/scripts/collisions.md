@@ -24,7 +24,7 @@ functions, which the page [Plotting](../manual/plotting.md) documents; it builds
 
 The flag `--quick` replaces some of the manuscript's parameters with smaller ones.
 `scripts/gate.jl` runs every driver with it, in a process of its own and into a temporary
-directory, and checks that each exits 0 within 900 s, writes its figures and its HDF5 files, and
+directory, and checks that each exits 0 within 1500 s, writes its figures and its HDF5 files, and
 records `commit`, `command` and the parameters of `--quick`:
 
 ```
@@ -223,26 +223,33 @@ takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_
 
 ## Metriplectic particle methods for the Lenard–Bernstein operator
 
-The driver `scripts/lenard_bernstein_metriplectic.jl` runs the three tests of the metriplectic
-Lenard–Bernstein manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of
-the PD-LB figures of the same distribution, since MP-LB states none: 41 cubic basis functions on
-the uniform knots of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
+The driver `scripts/lenard_bernstein.jl` runs the three tests of the metriplectic Lenard–Bernstein
+manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of the PD-LB figures
+of the same distribution, since MP-LB states none: 41 cubic basis functions on the uniform knots
+of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
 
-- `--case shifted-normal`, the default: 1000 velocities from the normal distribution of mean 2
-  and variance 1, `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a
-  shifted normal distribution;
+- `--case shifted-normal`: 1000 velocities from the normal distribution of mean 2 and variance 1,
+  `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a shifted normal
+  distribution;
 - `--case double-maxwellian`: 1000 velocities, half from the normal distribution of mean 2 and
   half from that of mean `−2`, `h = 8e-4`, to `t = 5`, seeded with `--seed 1`, as in the relaxation of a bi-Maxwellian;
 - `--case uniform`: 200 velocities from the uniform distribution on `[−2, 2]`, `h = 1e-4`, to
   `t = 1`, seeded with `--seed 1`, as in the relaxation of a uniform distribution.
 
-`--bracket` takes `dougherty`, the default, for [`DoughertyBracket`](@ref), the bracket of
-MP-LB, or `jeyakumar` for [`JeyakumarBracket`](@ref). A case or a bracket that is not one of these
-stops the driver with an `ArgumentError` that names the flag and the value, before any run. Each
-step is the model's implicit midpoint step, solved by `Picard_iterate_over_particles!`.
+Its fourth case, `--case normal`, the default, is an example outside MP-LB: 1000 velocities from
+`NormalDistribution()`, `h = 1e-2`, to `t = 1`, seeded with `--seed 2`, on the same basis.
 
-A run writes `lenard_bernstein_metriplectic_<case>_<bracket>.hdf5` and, with the same stem, the
-figures and the animation that `scripts/lenard_bernstein.jl` writes too:
+`--method` takes `dougherty` for [`DoughertyBracket`](@ref), the bracket of MP-LB, or `jeyakumar`
+for [`JeyakumarBracket`](@ref); each step is then the model's implicit midpoint step, solved by
+`Picard_iterate_over_particles!` with at most `--maxiters` iterations. It also takes `lb`, `clb`,
+the default, and `rclb` for [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref) and
+[`RescaledConservativeLenardBernstein`](@ref), each stepped by its own
+[`GeometricIntegrator`](@ref). Every case runs with every method. A case or a method that is not
+one of these stops the driver with an `ArgumentError` that names the flag and the value, before
+any run.
+
+A run writes `lenard_bernstein_<case>_<method>.hdf5` and, with the same stem, these figures, as
+PDF for every case and method, and the animation:
 `_initial_final_distribution.pdf`; `_projections_initial_final.pdf`, `_projections_initial.pdf` and
 `_projections_final.pdf`, the right-hand side and the spline projection at the first and the last
 time ([`plot_velocity_projections`](@ref)); `_projections.gif`, their animation over `--frames`
@@ -251,31 +258,39 @@ the relative drift of the mass, the momentum and the energy; `_entropy.pdf`, the
 `_entropy_log.pdf`, its relative change `|S_h(t) − S_h(0)| / |S_h(0)|` on a logarithmic axis. A step
 that throws, the `DomainError` of the projection or the error of a Picard solve that does not
 converge, stops the run as a single run of PD-LB stops: the HDF5 file carries `stopped_at`, the
-steps reached and, with the shifted normal, the times and temperatures of the rate check, no figure
-is written, and the driver exits non-zero.
+steps reached and, with the rate check, its times and temperatures, no figure is written, and the
+driver exits non-zero.
 
 ### The six commands
 
 ```
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case shifted-normal --bracket dougherty
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case shifted-normal --bracket jeyakumar
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case double-maxwellian --bracket dougherty
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case double-maxwellian --bracket jeyakumar
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case uniform --bracket dougherty
-julia --project=scripts scripts/lenard_bernstein_metriplectic.jl --case uniform --bracket jeyakumar
+julia --project=scripts scripts/lenard_bernstein.jl --case shifted-normal --method dougherty
+julia --project=scripts scripts/lenard_bernstein.jl --case shifted-normal --method jeyakumar
+julia --project=scripts scripts/lenard_bernstein.jl --case double-maxwellian --method dougherty
+julia --project=scripts scripts/lenard_bernstein.jl --case double-maxwellian --method jeyakumar
+julia --project=scripts scripts/lenard_bernstein.jl --case uniform --method dougherty
+julia --project=scripts scripts/lenard_bernstein.jl --case uniform --method jeyakumar
 ```
 
 At these parameters and the default seed 1, all six runs reach their final time and exit 0
 (1250 steps for the shifted normal, 6250 for the double Maxwellian, and 10000 for the uniform
 case). Over the seeds 1 to 20, the shifted normal completes at all 20 seeds with both brackets.
+With the integrator methods on the same three cases, `lb`, `clb` and `rclb` complete the uniform
+case and `lb` the double Maxwellian, and five runs stop with the `DomainError` of the projection
+(K8, K94): the shifted normal under `lb` at `t = 0.0032`, where a particle leaves `[−10, 10]`, and
+under `clb` and `rclb` in the second step, `t = 0.0016`; the double Maxwellian under `clb` at
+`t = 1.4144` and under `rclb` at `t = 0.2664`, each on `f_s ≤ 0`. The case `normal` completes
+under all five methods.
 
 `--quick` takes 200 particles and `t = 0.05` for the shifted normal, 1000 particles and
 `t = 0.05` for the double Maxwellian, and `h = 1e-3` and `t = 0.05` for the uniform case, as the
-quick relaxation of the uniform distribution takes. Each of the six quick runs exits 0.
+quick relaxation of the uniform distribution takes, and `t = 0.1` for the normal case. Each of the
+twenty quick runs exits 0.
 
 ### The rate check
 
-With the shifted normal, the driver first runs the rate check of its bracket. The bracket's
+With the shifted normal and a metriplectic method, the driver first runs the rate check of its
+bracket. The bracket's
 density `n₀` and mean `u₀` are frozen at those of the initial particles and its temperature at
 `T₀ = 2`, the coefficients of the Ornstein–Uhlenbeck limit. The particles are scaled about their
 mean to the temperature `T₀ / 2 = 1`, from which they relax to `T₀`. In the continuum limit,
@@ -294,7 +309,8 @@ near `n₀`, such as the unit variance of the sample, they would be equal up to 
 error. The driver fits `λ` to `ln(T₀ − T(t))` over the run, stops with an `ArgumentError` where
 a temperature reaches or crosses `T₀`, and exits non-zero where the fit differs from the closed
 form of its bracket by more than `--tolerance`, 5 %, or from the control, the closed form of the
-other bracket, by less. Only the shifted normal takes `--tolerance`. With the parameters above:
+other bracket, by less. Only the shifted normal with a metriplectic method takes `--tolerance`.
+With the parameters above:
 
 | bracket | fitted `λ` | closed form | relative difference | control | control's relative difference |
 |:--|--:|--:|--:|--:|--:|
@@ -313,8 +329,8 @@ closed forms by up to `1.1e-1` and `1.5e-1`, and 6 seeds miss 5 % with one brack
 of `KNOWN_ISSUES.md`); with 1000 particles to `t = 1`, every seed meets 5 %. The quick runs of
 both brackets reach `t = 0.05` at all 20 seeds.
 
-The check runs on the shifted normal only, the default case, because the closed form is not met
-at the stated tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the
+The check runs on the shifted normal only, because the closed form is not met at the stated
+tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the
 rate check's solver, the fits differ from their closed forms by:
 
 | case | parameters | Dougherty | Jeyakumar |
