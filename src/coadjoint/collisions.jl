@@ -29,7 +29,8 @@ function _thermal_ladder(basis::CoadjointFourierBasis{T}, T_eq::T) where {T}
         L_down, L_up = n >= 0 ? (L_down_pos, L_up_pos) : (L_down_neg, L_up_neg)
         ΔE = E[hi] - E[lo]
         L_down[lo, hi] = one(T)
-        L_up[hi, lo] = exp(-ΔE / (T(2) * T_eq))
+        # ΔE / T_eq first: 2 T_eq overflows for a T_eq near floatmax(T).
+        L_up[hi, lo] = exp(-(ΔE / T_eq) / T(2))
     end
     return [L_down_pos, L_up_pos, L_down_neg, L_up_neg]
 end
@@ -86,7 +87,8 @@ struct CoadjointLindbladCollision{T <: AbstractFloat}
         T_eq_T > zero(T) || throw(ArgumentError(
             "CoadjointLindbladCollision: T_eq must be > 0, got $T_eq"))
         rtol_T = _collision_real(rtol, T, "rtol")
-        zero(T) <= rtol_T <= one(T) || throw(ArgumentError(
+        # Both checks: an rtol slightly above 1 rounds to one(T).
+        0 <= rtol <= 1 && zero(T) <= rtol_T <= one(T) || throw(ArgumentError(
             "CoadjointLindbladCollision: rtol must lie in [0, 1], got $rtol"))
         rmax isa Bool && throw(ArgumentError(
             "CoadjointLindbladCollision: rmax must be an integer, not a Bool"))
@@ -230,7 +232,8 @@ function _check_collision_args(d::CoadjointOrbitDistribution{T},
     dt isa Bool &&
         throw(ArgumentError("$context: the step must be a real number, not a Bool"))
     dt_T = convert(T, dt)
-    isfinite(dt_T) && dt_T >= zero(T) || throw(ArgumentError(
+    # dt >= 0 too: a tiny negative dt rounds to -0.0 in T.
+    isfinite(dt_T) && dt_T >= zero(T) && dt >= 0 || throw(ArgumentError(
         "$context: the step must be finite and ≥ 0 in $T, got $dt"))
     b = d.basis
     for (name, other) in (("collision operator", coll.basis), (
@@ -302,7 +305,8 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     @inbounds for a in 1:rmax
         Λ_new[a] = max(ws.w[rmax + 1 - a], zero(T))
     end
-    thresh = coll.rtol * Λ_new[1]
+    # The identity channel (h = 0) keeps every weight: rtol applies to a collision step only.
+    thresh = iszero(h) ? zero(T) : coll.rtol * Λ_new[1]
     @inbounds for a in 1:rmax
         if zero(T) < Λ_new[a] < thresh
             Λ_new[a] = zero(T)
@@ -310,6 +314,9 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     end
     # Rescale to the mass before the step, against truncation and the round-off of each step.
     kept = sum(Λ_new)
+    # A positive mass whose ρ' underflowed to zero would otherwise commit an all-zero spectrum.
+    iszero(kept) && mass0 > zero(T) &&
+        _throw_collision_failure("the mixed density matrix underflowed to zero in $T")
     if kept > zero(T)
         scale = mass0 / kept
         Λ_new .*= scale
@@ -324,8 +331,11 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
             U[j, a] = ws.V[j, rmax + 1 - a]
         end
     else
-        d.U = ws.V[:, rmax:-1:1]
-        d.Λ = copy(Λ_new)
+        # Both arrays exist before either field changes, so a failed allocation leaves d intact.
+        U_next = ws.V[:, rmax:-1:1]
+        Λ_next = copy(Λ_new)
+        d.U = U_next
+        d.Λ = Λ_next
     end
     return d
 end
@@ -362,7 +372,8 @@ a workspace of another rank cap, and for non-finite entries of `d.U` or `d.Λ` o
 `d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows, for a `d.U` with
 more than `length(d.basis)` columns, and for a `d.Λ` whose length is not the column count of
 `d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
-eigendecomposition overflows, it throws `ErrorException` and leaves `d` unchanged.
+eigendecomposition overflows, or the mixed density matrix of a positive mass underflows to zero,
+it throws `ErrorException` and leaves `d` unchanged.
 """
 function coadjoint_collision_step!(
         d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
@@ -382,9 +393,10 @@ Advance `d` on a [`CoadjointFourierBasis`](@ref) by one Strang-split collisional
 step of length `τ / 2`. Returns `d`.
 
 A `d` whose rank is not `coll.rmax` is first re-diagonalised to rank `coll.rmax` by the identity
-channel, which replaces `d.U` and `d.Λ` by new arrays, keeps ``\rho`` up to round-off and keeps
-`sum(d.Λ)`. For `coll.γ == 0` the step is then the collisionless step. `τ == 0` returns `d`
-unchanged.
+channel, which replaces `d.U` and `d.Λ` by new arrays, sets no weight to zero by `coll.rtol`
+and keeps `sum(d.Λ)`. Below the rank cap it keeps ``\rho`` up to round-off; above the cap it
+keeps the `coll.rmax` leading eigenvectors of ``\rho``. For `coll.γ == 0` the step is then the
+collisionless step. `τ == 0` returns `d` unchanged.
 
 Throws the `ArgumentError`s and the `DimensionMismatch` of [`coadjoint_collision_step!`](@ref)
 for `τ`, `coll`, `ws` and `d` before any write. Where a substep throws, puts the caller's arrays

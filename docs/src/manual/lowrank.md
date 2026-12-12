@@ -473,8 +473,9 @@ K_m = \sqrt{\gamma\,\Delta t}\, L_m K_0 , \qquad \sum_j K_j^\dagger K_j = I ,
 
 and re-diagonalises ``\rho' = \sum_j K_j \rho K_j^\dagger`` to rank `rmax`. The weights stay
 non-negative and the mass is conserved to round-off for every `dt ≥ 0` with a finite `γ dt`. An
-explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` has neither property for a
-large `dt`. The fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
+explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` also conserves the mass,
+because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`. The
+fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
 [`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
 collisionless step in a Strang splitting:
 

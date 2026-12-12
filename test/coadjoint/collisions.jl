@@ -93,8 +93,8 @@ end
     @test coll.L isa Vector{Matrix{Complex{T}}}
     @test all(L -> size(L) == (COLL_N, COLL_N), coll.L)
 
-    # γ < 0, T_eq ≤ 0, rmax < 1, non-finite, underflowing and Bool arguments throw, each with
-    # the phrase of its own guard.
+    # γ < 0, T_eq ≤ 0, rmax < 1, an rtol above 1 (1 + 2^-26 rounds to 1 in Float32), non-finite,
+    # underflowing and Bool arguments throw, each with the phrase of its own guard.
     tiny = big"1e-400"
     for (kw, phrase) in (
         ((; γ = -T(1), T_eq = T(1)), "γ must be ≥ 0, got -1"),
@@ -117,6 +117,7 @@ end
         ((; γ = T(1), T_eq = T(1), rtol = T(NaN)), "rtol must be finite in $T, got NaN"),
         (
         (; γ = T(1), T_eq = T(1), rtol = nextfloat(one(T))), "rtol must lie in \\[0, 1\\]"),
+        ((; γ = T(1), T_eq = T(1), rtol = 1 + 2.0^-26), "rtol must lie in \\[0, 1\\]"),
         ((; γ = T(1), T_eq = T(1), rtol = false), "rtol must be a real number, not a Bool"))
         @test_throws Regex("^ArgumentError: CoadjointLindbladCollision: " * phrase) CoadjointLindbladCollision(
             basis; kw...)
@@ -125,15 +126,17 @@ end
     T == Float32 &&
         @test_throws r"^ArgumentError: CoadjointLindbladCollision: γ = 1.0e-50 underflows to zero in Float32$" CoadjointLindbladCollision(
             basis; γ = 1e-50, T_eq = 1)
-    # γ = 0 is a valid, collisionless operator.
+    # γ = 0 is a valid, collisionless operator, and rtol = 1 a valid cutoff.
     @test CoadjointLindbladCollision(basis; γ = zero(T), T_eq = T(1)).γ == zero(T)
+    @test CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1), rtol = 1).rtol == one(T)
 
     ws = CoadjointCollisionWorkspace(coll)
     d = _pure_state(basis)
     U0 = copy(d.U)
     Λ0 = copy(d.Λ)
-    # dt < 0, non-finite dt and Bool dt throw before any write.
-    for dt in (-T(0.1), T(NaN), T(Inf), -T(Inf), true, false)
+    # dt < 0, also one that rounds to -0.0 in T, non-finite dt and Bool dt throw before any
+    # write.
+    for dt in (-T(0.1), -tiny, T(NaN), T(Inf), -T(Inf), true, false)
         @test_throws r"^ArgumentError: coadjoint_collision_step!: the step must be" coadjoint_collision_step!(
             d, coll, dt, ws)
         @test d.U == U0 && d.Λ == Λ0
@@ -206,6 +209,29 @@ end
         expected = E(to) < E(from) ? one(T) : exp(-(E(to) - E(from)) / (2 * T_eq))
         @test isapprox(amp, expected; rtol = 64 * eps(T))
     end
+
+    # A T_eq for which 2 T_eq overflows in T, on a lattice whose energies reach floatmax(T) / 2:
+    # the heating amplitudes exp(-(2n + 1) / 192) stay below 1, against a BigFloat reference.
+    big_basis = CoadjointFourierBasis((zero(T), T(COLL_L)), COLL_N;
+        hbar = sqrt(floatmax(T) / 64))
+    T_hot = floatmax(T) * T(0.75)
+    @test !isfinite(2 * T_hot)
+    coll_hot = CoadjointLindbladCollision(big_basis; γ = T(1), T_eq = T_hot)
+    E_big(n) = (big(big_basis.hbar) * n)^2 / 2
+    n_up = 0
+    for L in coll_hot.L
+        L_hat = F * L * adjoint(F)
+        for j in 1:COLL_N, i in 1:COLL_N
+
+            from, to = nmode(j), nmode(i)
+            abs(L_hat[i, j]) > T(1e-3) && E_big(to) > E_big(from) || continue
+            expected = T(exp(-(E_big(to) - E_big(from)) / (2 * big(T_hot))))
+            @test expected < T(0.999)
+            @test isapprox(abs(L_hat[i, j]), expected; rtol = 64 * eps(T))
+            n_up += 1
+        end
+    end
+    @test n_up == COLL_N - 1
 end
 
 @testset "Trace-preserving Kraus operators, $T" for T in (Float64, Float32)
@@ -213,7 +239,9 @@ end
     for γ in (T(0.25), T(1), T(5))
         coll = CoadjointLindbladCollision(basis; γ = γ, T_eq = T(1))
         # γ * dt from 1e-3 to the stiff 5.0 and beyond.
-        for dt in (T(1e-3), T(0.2), T(5) / γ, T(1e3), floatmax(T) / γ)
+        for dt in (T(1e-3), T(0.2), T(5) / γ, T(1e3), floatmax(T) / max(γ, one(T)))
+            # A large finite step, not the infinite-step limit.
+            @test isfinite(dt) && isfinite(γ * dt)
             K = _kraus_operators(coll, dt)
             @test K isa Vector{Matrix{Complex{T}}}
             @test length(K) == length(coll.L) + 1
@@ -462,6 +490,8 @@ end
         ρ = _rho(d)
         ρ_euler = ρ .+ dt .* _dissipator(coll, ρ)
         @test minimum(eigvals(Hermitian((ρ_euler .+ adjoint(ρ_euler)) ./ 2))) < -T(0.1)
+        # The dissipator is trace-free, so explicit Euler keeps the mass and loses positivity.
+        @test abs(real(tr(ρ_euler)) - real(tr(ρ))) < _mass_tol(T)
         # The Kraus step on the same fixture and dt stays positive.
         coadjoint_collision_step!(d, coll, dt, ws)
         @test minimum(d.Λ) >= zero(T)
@@ -495,6 +525,24 @@ end
     @test_throws r"^coadjoint_collision_step!: the eigendecomposition overflowed" coadjoint_collision_step!(
         d2, coll4, T(1), ws4)
     @test isequal(d2.U, U0) && isequal(d2.Λ, Λ0)
+
+    # A positive subnormal mass on a flat orbital: every entry of ρ' underflows to zero. The step
+    # throws rather than commit a zero spectrum, at the rank cap (rmax = 1) and below it, alone and
+    # in the Strang split, whose re-diagonalisation below the cap throws before any write.
+    coll1 = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1), rmax = 1)
+    for (c, w) in ((coll1, CoadjointCollisionWorkspace(coll1)), (coll, ws), (coll4, ws4))
+        d_tiny = CoadjointOrbitDistribution(basis, fill(Complex{T}(1 / 4), COLL_N, 1),
+            T[nextfloat(zero(T))])
+        U = d_tiny.U
+        Λ = d_tiny.Λ
+        @test_throws r"^coadjoint_collision_step!: the mixed density matrix underflowed to zero" coadjoint_collision_step!(
+            d_tiny, c, T(0.1), w)
+        @test d_tiny.U === U && d_tiny.Λ === Λ
+        @test_throws r"^coadjoint_collision_step!: the mixed density matrix underflowed to zero" coadjoint_step!(
+            d_tiny, CoadjointSplitting(), c, w, T(0.1))
+        @test d_tiny.U === U && d_tiny.Λ === Λ
+        @test isequal(Λ, T[nextfloat(zero(T))])
+    end
 end
 
 @testset "Strang-split coadjoint_step! with collisions, $T" for T in (Float64, Float32)
@@ -538,6 +586,18 @@ end
     @test size(d_c.U) == (COLL_N, COLL_N)
     @test opnorm(_rho(d_c) - _rho(d_u)) < 64 * eps(T)
 
+    # The re-diagonalisation applies no rtol cutoff: with rtol = 1 a rank-2 state keeps both
+    # weights, and the step is still the collisionless step.
+    coll0r = CoadjointLindbladCollision(basis; γ = zero(T), T_eq = T(1), rmax = 4, rtol = 1)
+    U2 = _unitary_dft(T, COLL_N)[:, [2, 5]]
+    d_c = CoadjointOrbitDistribution(basis, copy(U2), T[0.75, 0.25])
+    d_u = CoadjointOrbitDistribution(basis, copy(U2), T[0.75, 0.25])
+    coadjoint_step!(d_c, method, coll0r, CoadjointCollisionWorkspace(coll0r), τ)
+    coadjoint_step!(d_u, method, CoadjointWorkspace(d_u), τ)
+    @test size(d_c.U) == (COLL_N, 4)
+    @test isapprox(d_c.Λ[1:2], T[0.75, 0.25]; rtol = 8 * eps(T))
+    @test opnorm(_rho(d_c) - _rho(d_u)) < 64 * eps(T)
+
     # Above the rank cap: the step truncates a rank-3 state to rank rmax and keeps the mass,
     # with and without collisions. The distinct weights make each cap drop a distinct share.
     for (rmax, γ) in Iterators.product((1, 2), (0, 1))
@@ -570,7 +630,7 @@ end
 
     # dt < 0, non-finite and Bool steps throw; τ = 0 returns d unchanged, also below the cap.
     d = _pure_state(basis)
-    for bad in (-τ, T(NaN), T(Inf), true)
+    for bad in (-τ, -big"1e-400", T(NaN), T(Inf), true)
         @test_throws r"^ArgumentError: coadjoint_step!: the step must be" coadjoint_step!(
             d, method, coll, ws, bad)
     end
