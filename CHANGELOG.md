@@ -376,8 +376,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   the end points, `(3s₁ - s₂)/2` and `(s₁ + s₂)/2`, at no extra vector-field evaluation, and the
   guess is third order. On the 256-particle fixture of `test/integration/landau_solver.jl`
   (`ν = 0.7`, `abstol = 1e-12`), the default method takes 6 instead of 8 evaluations per step at
-  `Δt = 1e-3`, and 294 instead of 393 ms per step; `Picard()` takes 246 instead of 302 ms. The
-  states agree with those of the old guess to `2e-13`.
+  `Δt = 1e-3` from the fourth step on. Over 20 steps, the states agree with those of the old guess
+  to `4e-14`.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
