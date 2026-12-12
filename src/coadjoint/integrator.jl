@@ -725,9 +725,9 @@ applies the symmetric Yoshida triple jump.
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
 [`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
 or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor or
-an entry of a spline Padé matrix overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
-converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
-exact pre-step state and throws `ErrorException`.
+an entry of a spline Padé matrix overflows, or the midpoint potential Picard iteration on
+[`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on any Strang or
+Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorException`.
 
 Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
