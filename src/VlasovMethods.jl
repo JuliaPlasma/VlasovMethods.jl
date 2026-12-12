@@ -246,6 +246,9 @@ include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
 include("coadjoint/integrator.jl")
 
+# CPTP Kraus Lindblad (linear quantum Fokker–Planck) collisions on the 1D1V Fourier orbit.
+include("coadjoint/collisions.jl")
+
 # 1D2V Coulomb-gauge coadjoint-orbit Vlasov–Maxwell state, fields, invariants, and integrators.
 include("coadjoint/maxwell_distribution.jl")
 include("coadjoint/maxwell_integrator.jl")
@@ -269,6 +272,7 @@ export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
        coadjoint_guiding_center_distribution, coadjoint_seed_density!,
        coadjoint_invariants, wigner_distribution, husimi_distribution
 export CoadjointSplitting, CoadjointWorkspace, coadjoint_step!, CoadjointIntegrator
+export CoadjointLindbladCollision, CoadjointCollisionWorkspace, coadjoint_collision_step!
 export CoadjointMaxwellState, coadjoint_maxwell_fields, coadjoint_maxwell_invariants
 export CoadjointMaxwellSplitting, CoadjointMaxwellWorkspace, coadjoint_maxwell_step!,
        CoadjointMaxwellIntegrator

@@ -1800,6 +1800,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out
 
+### K220 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
+
+- **location:** `src/coadjoint/collisions.jl` `all(isfinite, R) ||`
+- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`src/coadjoint/collisions.jl`
+  `all(isfinite, R) ||` checks it) and the mass `sum(d.Λ)` (`src/coadjoint/collisions.jl`
+  `mass0 += Λ[a]`, used in the rescaling `src/coadjoint/collisions.jl` `scale = mass0 / kept`)
+  in plain `T` arithmetic. On overflow it throws `ErrorException` and leaves `d` unchanged. On
+  `CoadjointFourierBasis((0.0, 2π), 16; hbar = 0.2)`, four weights `floatmax(T) / 2` on the
+  orbital `e_1` throw `the mixed density matrix overflowed`, and with `rmax = 4` the two weights
+  `floatmax(T)` of an orthonormal pair throw `the eigendecomposition overflowed`, although each
+  weight is finite (the testset "Overflow throws and leaves the state unchanged" of
+  `test/coadjoint/collisions.jl`).
+- **kind:** defect
+- **found:** 2026-12-11; a limit of the decided form: plain `T` arithmetic with explicit
+  `isfinite` overflow checks and rollback, as for `coadjoint_step!` (K191)
+
 ### K221 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`

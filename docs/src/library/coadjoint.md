@@ -18,6 +18,13 @@ Modules = [VlasovMethods]
 Pages = ["coadjoint/integrator.jl"]
 ```
 
+## Kraus Lindblad collisions
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/collisions.jl"]
+```
+
 ## 1D2V Vlasov–Maxwell state, fields, and invariants
 
 ```@autodocs
