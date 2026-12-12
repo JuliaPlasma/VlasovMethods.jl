@@ -53,9 +53,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   knots, 43 cubic functions, onto the shared basis of 41 functions on 38 cells, so its numbers
   shift slightly** against the former `lenard_bernstein.jl`; at its defaults, `clb` and `rclb`
   hold both drifts at round-off, of order `1e-15`, and `lb` drifts by `0.632` in the momentum and
-  `0.0612` in the energy, where the former basis gave `0.63` and `0.060`. `scripts/gate.jl` runs all twenty pairs with `--quick`, where it ran the six
-  metriplectic ones, and its time limit rises from 900 s to 1500 s: a whole gate run now takes
-  about 660 s.
+  `0.0612` in the energy, where the former basis gave `0.63` and `0.060`. `scripts/gate.jl` runs all
+  twenty pairs with `--quick`, where it ran the six metriplectic ones, and its time limit rises
+  from 900 s to 1500 s: a whole gate run now takes about 660 s.
 - **`scripts/lenard_bernstein.jl` writes the same diagnostics for every case and method**,
   through `save_collision_diagnostics` of the new `scripts/collision_diagnostics.jl`, all figures
   as PDF, with the stem `<stem>` of each run: `<stem>_initial_final_distribution`, the initial and
@@ -1080,19 +1080,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   grid factorisation (K154), and the fixed-mode projection that the scaling of the spline
   factorisation loses (K155). It runs with
   `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`.
-- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`.** Both
-  scripts seed the global random number generator with `Random.seed!(OPT.seed)` before
-  `NormalDistribution` draws the particles — in `scripts/profile.jl`, inside `step_clb`, so both
-  the warm call and the profiled `--model clb` call draw the same sample. Without seeding,
-  `NormalDistribution` draws from the unseeded global generator (K104), so runs of
-  `scripts/lenard_bernstein.jl` under `--model clb` (the default) and `--model rclb` can draw a
-  sample whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
-  `npart = 1000`, `nknot = 41`, `order = 4` and velocity domain `(-10.0, 10.0)`, 12 of the seeds 1
-  to 20 (`2, 3, 5, 6, 10, 11, 12, 15, 16, 17, 18, 20`) complete all three models of
-  `scripts/lenard_bernstein.jl` (`lb`, `clb`, `rclb` to `t = 1.0`, `dt = 0.01`) and
-  `scripts/profile.jl --model clb` (`dt = 0.001`, `t = 0.001`); `2` is the first such seed from
-  1. `scripts/lenard_bernstein.jl` prints the seed in its status line, and `scripts/profile.jl`
-  writes `--seed` in its report.
+- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`**; the
+  three MP-LB cases of `scripts/lenard_bernstein.jl` default to `1`. `scripts/lenard_bernstein.jl`
+  calls `Random.seed!(seed)` before `initial_distribution` of `scripts/pd_lb_common.jl` draws the
+  particles, and `scripts/profile.jl` calls `Random.seed!(OPT.seed)` inside `step_clb`, so both the
+  warm call and the profiled `--model clb` call draw the same sample. Without seeding,
+  `NormalDistribution` draws from the unseeded global generator (K104), so a run can draw a sample
+  whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
+  `--case normal`, with 1000 particles, 41 basis functions, `h = 0.01` and `t = 1`, `lb` completes
+  at 19 of the seeds 1 to 20 (all but `8`), and `clb` and `rclb` each complete at 14 of them
+  (`2, 3, 4, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`), the same 14 for both, so all three
+  methods complete at those 14. The `clb` step of `scripts/profile.jl`, on its own basis
+  (`nknot = 41`, `order = 4`) with `dt = 0.001` and `t = 0.001`, completes at 13 of the seeds 1 to
+  20 (`2, 3, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`). Those 13 seeds are the ones at which both
+  scripts complete, and `2` is the first such seed from 1. `scripts/lenard_bernstein.jl` prints
+  the seed in its status line, and `scripts/profile.jl` writes `--seed` in its report.
 - **Spline parity benchmark and structural probe scripts (`scripts/spline_parity_benchmark.jl`,
   `scripts/spline_parity_probes.jl`).** `scripts/spline_parity_benchmark.jl` pins BLAS to one
   thread and measures wall-clock time per step, allocations per step, energy drift and L² drift
