@@ -1059,10 +1059,9 @@ end
         @test _matches_snapshot(st, _snapshot(st_a))
         # The three-argument form builds its temporary workspace without the implicit buffers
         # for diamagnetic = false: it allocates as much as a step on an explicit workspace built
-        # by hand, to less than one N × N complex matrix. Both run on copies of one state, so
-        # their spline Picard iterations, whose lu! allocates (K226), match. A spline step
-        # allocates about 0.4 MB, so a collection can run inside it; both counts are taken with
-        # the collector disabled.
+        # by hand, to less than one N × N complex matrix. Both run on copies of one state, and
+        # both counts are taken with the collector disabled, so that a collection inside a call
+        # does not add to its count. A warm step allocates nothing on either basis.
         a3 = _allocations_without_gc(
             coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
         a4 = _allocations_without_gc(
@@ -1070,7 +1069,7 @@ end
                 s, m, CoadjointMaxwellWorkspace(s; implicit = false), τ),
             _copy_maxwell_state(st), m_exp, T(0.6))
         @test abs(a3 - a4) < 16 * sizeof(Complex{T}) * 16
-        if !spline && Base.JLOptions().check_bounds != 1
+        if Base.JLOptions().check_bounds != 1
             @test _allocations(coadjoint_maxwell_step!, st, m_exp, ws_exp, T(0.6)) == 0
         end
     end

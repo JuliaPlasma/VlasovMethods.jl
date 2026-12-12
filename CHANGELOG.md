@@ -248,12 +248,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
-  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and reusable
-  UMFPACK factorisations with `ComplexF64` solve buffers for `Float32` compatibility.
+  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and two
+  reusable SimpleSplines `CyclicBandedLU` factorisations in `Complex{T}`.
 - **`coadjoint_maxwell_step!`** advances a `CoadjointMaxwellState` in place (with preallocated
   `CoadjointMaxwellWorkspace` or a three-argument convenience form) in `Float32` and `Float64`,
   recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, allocating 0 B per warm call
-  with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
+  with a preallocated `CoadjointMaxwellWorkspace` on either basis, conserving slice
   orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
   being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
   `E2`) on overflow or spline Picard failure. The step evaluates in plain `T` arithmetic without
@@ -298,7 +298,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `64 * eps(T)` in the distribution's precision `T`.
 - **`CoadjointWorkspace`** preallocates orbital/Poisson scratch buffers, FFTW plans, and (on
   `CoadjointSplineBasis`) the sparse potential assembly quadrature tables, Padé-[2/2] sparse
-  matrices sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisation objects.
+  matrices sharing `basis.M`'s sparsity pattern, and two reusable SimpleSplines `CyclicBandedLU`
+  factorisations in `Complex{T}`.
 - **`coadjoint_step!`** advances a `CoadjointOrbitDistribution` in place (with preallocated
   `CoadjointWorkspace` or a convenience three-argument form), validating workspace compatibility,
   step and tolerance finiteness, and state finiteness before any write, conserving orbit rank,
@@ -408,6 +409,36 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
+  0 B, and the spline steps run faster (K226).** Each Picard iteration refactorises the two
+  Padé-[2/2] matrices `M + c V`, which are banded modulo `N`. The steps factorised them with
+  UMFPACK in `ComplexF64`, whose `lu!` allocates, and copied every right-hand side into a
+  `ComplexF64` buffer and back. They now use SimpleSplines' `CyclicBandedLU`, an LU without
+  pivoting in `Complex{T}` that refactorises and solves in place; it exists for these matrices,
+  since `Im c ≠ 0` for every nonzero step. The `RHS`, `RHS_lu` and `C_lu` buffers of both
+  workspaces are gone. In `Float64` the orbitals after 20 steps agree with UMFPACK's to a relative
+  `3e-14`. In `Float32` the solve now runs in `ComplexF32`, and they differ by a relative `2e-5`.
+  Measured with `scripts/coadjoint_spline_step_cost.jl` (cubic splines, `τ = 0.05`, rank 8 in
+  1D1V and 4 ranks × 4 `p₂` slices with `diamagnetic = false` in 1D2V, one BLAS thread, Julia
+  1.13.5, median of 15 warm steps, the first of two cold runs per tree; the second agrees within
+  7 %, and its bytes are equal). The base is `cb64e2ea` with
+  SimpleSplines 0.5.0; the change runs with SimpleSplines 0.6.1:
+
+  | step | `T` | `N` | base bytes | base ms | bytes | ms |
+  |:--|:--|--:|--:|--:|--:|--:|
+  | `coadjoint_step!` | Float64 | 64 | 1679808 | 0.85 | 0 | 0.50 |
+  | `coadjoint_step!` | Float64 | 256 | 3333760 | 1.32 | 0 | 0.88 |
+  | `coadjoint_step!` | Float64 | 1024 | 6160192 | 2.83 | 0 | 1.92 |
+  | `coadjoint_step!` | Float32 | 64 | 559936 | 0.35 | 0 | 0.22 |
+  | `coadjoint_step!` | Float32 | 256 | 1666880 | 0.68 | 0 | 0.47 |
+  | `coadjoint_step!` | Float32 | 1024 | 6160192 | 2.73 | 0 | 1.93 |
+  | `coadjoint_maxwell_step!` | Float64 | 64 | 6722304 | 2.47 | 0 | 1.34 |
+  | `coadjoint_maxwell_step!` | Float64 | 256 | 13337472 | 4.06 | 0 | 2.30 |
+  | `coadjoint_maxwell_step!` | Float32 | 64 | 2240768 | 1.03 | 0 | 0.53 |
+  | `coadjoint_maxwell_step!` | Float32 | 256 | 6668544 | 2.13 | 0 | 1.18 |
+
+  The `[compat]` floors rise to `SimpleSplines = "0.6.1"`, `GeometricBrackets = "0.4.2"` and
+  `PoissonSolvers = "0.9.1"`, the first versions that admit SimpleSplines 0.6.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
@@ -435,8 +466,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ErrorException` and rolls back all five state fields when it does not converge. The Picard
   iteration converges only up to a step that depends on the state: on a perturbed state with 32
   cubic spline elements, order 4 throws at `ωp·dt = 5.16` (K222). A warm step allocates 0 B on
-  both bases; on `CoadjointSplineBasis` it allocated before (K226 records the remaining allocation
-  of `diamagnetic = false`). A `Bool` step now throws `ArgumentError`. `diamagnetic = false`, and a
+  both bases; on `CoadjointSplineBasis` it allocated before. A `Bool` step now throws
+  `ArgumentError`. `diamagnetic = false`, and a
   state with `ωp = 0`, keep the explicit split. Order 4 grows on the issue's fixture at
   `ωp·dt = 20` (K224).
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
