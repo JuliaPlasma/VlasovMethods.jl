@@ -859,7 +859,7 @@ end
             title = "t = 1.00")]
     vdomain = (-2.0, 2.0)
 
-    fig, indices, show! = ext._velocity_projection_animation(frames; vdomain)
+    fig, _, show! = ext._velocity_projection_animation(frames; vdomain)
     rhs, ax = filter(c -> c isa Axis, fig.content)
     for i in (2, 1, 2)
         frame = frames[i]
