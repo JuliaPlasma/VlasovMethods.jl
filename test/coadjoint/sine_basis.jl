@@ -197,10 +197,13 @@ end
         @test inv_d.purity_casimir ≈ inv(4 * T(π) * hbar) rtol = 16 * eps(T)
 
         # A real orbital carries no momentum; the potential energy of the mode-1 state is
-        # ½ ∫ (n - n̄) ϕ dx = L / (16 π²).
-        C1 = zeros(ComplexF64, K, 1)
+        # ½ ∫ (n - n̄) ϕ dx = L / (16 π²). The energy whose gradient is the kick is accurate in
+        # value to K⁻² while the kick is accurate to K⁻⁴, so the value is compared at K = 64.
+        K1 = 64
+        basis1 = CoadjointSineBasis((zero(T), L), K1; hbar)
+        C1 = zeros(ComplexF64, K1, 1)
         C1[1, 1] = 1
-        d1 = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C1), T[1])
+        d1 = CoadjointOrbitDistribution(basis1, _sine_orbitals(T, K1, C1), T[1])
         inv1 = coadjoint_invariants(d1)
         @test abs(inv1.momentum) <= 16 * eps(T)
         @test inv1.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 rtol = 64 * eps(T)
@@ -425,6 +428,57 @@ end
             d, CoadjointSplitting(2), CoadjointWorkspace(spline, 2), (0.0, 0.1), 0.05)
         @test_throws integrator_kind CoadjointIntegrator(
             ds, CoadjointSplitting(2), CoadjointWorkspace(d), (0.0, 0.1), 0.05)
+    end
+end
+
+@testset "CoadjointSineBasis Poisson solve convergence in K" begin
+    # Mode-1 state U = √hx φ₁(x_j), Λ = [1]: n - n̄ = -(1/L) cos(2π(x - a)/L) and the exact
+    # potential ϕ(x) = (L / (2π²)) sin²(π(x - a)/L). The neutralising background is solved in
+    # closed form, so the relative maximum error of ϕ on the nodes falls as K⁻⁴, from 4.8e-5 at
+    # K = 16 to 2.2e-7 at K = 64 and 9.0e-10 at K = 256 in Float64.
+    function potential_error(::Type{T}, K) where {T}
+        basis = CoadjointSineBasis((zero(T), one(T)), K; hbar = T(0.2))
+        U = reshape(Complex{T}.(sqrt(basis.hx) .* _sine_mode_matrix(basis)[:, 1]), K, 1)
+        d = CoadjointOrbitDistribution(basis, U, T[1])
+        ws = CoadjointWorkspace(d)
+        _, ϕ = VlasovMethods._coadjoint_density_potential!(ws.data, basis, d.U, d.Λ)
+        ϕ_exact = (basis.L / (2 * π^2)) .*
+                  sinpi.(Float64.(basis.x) ./ Float64(basis.L)) .^ 2
+        return maximum(abs.(Float64.(ϕ) .- ϕ_exact)) / maximum(abs.(ϕ_exact))
+    end
+    e = [potential_error(Float64, K) for K in (16, 64, 256)]
+    @test e[1] < 1e-4
+    @test e[1] / e[2] >= 100
+    @test e[2] / e[3] >= 100
+    # Float32 rounds ϕ at 6e-8 relative, so only the coarse error is asserted.
+    @test potential_error(Float32, 16) < 1e-4
+end
+
+@testset "CoadjointSineBasis potential kick is the gradient of the potential energy" begin
+    # The kick phase is -τϕ_j/ħ with hx ϕ_j the derivative of E_pot with respect to the node
+    # density up to a constant. The scaling U_j ↦ (1 + ε c_j) U_j with Σ_j n_j c_j = 0 changes
+    # the mass at order ε² only, so E_pot(ε) - E_pot(-ε) = 4 ε hx Σ_j ϕ_j n_j c_j up to O(ε²)
+    # relative, whatever the constant. K = 4 keeps the DST-I error of the background large
+    # enough that an energy built from another solve of the background differs by more than
+    # the tolerance.
+    for T in (Float32, Float64)
+        K = 4
+        ε = T == Float32 ? T(1e-2) : T(1e-4)
+        d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+        d = CoadjointOrbitDistribution(d.basis, d.U, T[6, 4])
+        ws = CoadjointWorkspace(d)
+        n, ϕ = VlasovMethods._coadjoint_density_potential!(ws.data, d.basis, d.U, d.Λ)
+        n, ϕ = copy(n), copy(ϕ)
+        c = T[1, -2, 3, -1]
+        c .-= sum(n .* c) / sum(n)
+        c ./= maximum(abs, c)
+        function energy_at(ε)
+            Uε = d.U .* (1 .+ ε .* c)
+            return coadjoint_invariants(
+                CoadjointOrbitDistribution(d.basis, Uε, d.Λ)).energy_potential
+        end
+        fd = (energy_at(ε) - energy_at(-ε)) / (2 * ε)
+        @test fd ≈ 2 * d.basis.hx * sum(ϕ .* n .* c) rtol = 10 * (ε^2 + eps(T) / ε)
     end
 end
 

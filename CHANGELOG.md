@@ -380,6 +380,18 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The Dirichlet potential of `CoadjointSineBasis` converges as `K⁻⁴` instead of `K⁻²`, and
+  `energy_potential` is the functional whose gradient is the kick (#218).** The uniform
+  neutralising background is now solved in closed form,
+  `ϕ = DST-solve(n) - n̄ (x - a)(b - x)/2`, instead of being pushed through the DST-I, whose
+  sine expansion of a constant converges slowly at the walls. For a smooth mode-1 state (`Float64`)
+  the relative max error of `ϕ` is `6.2e-3 → 4.8e-5` at `K = 16`, `4.2e-4 → 2.2e-7` at `K = 64`
+  and `2.7e-5 → 9.0e-10` at `K = 256`. The `energy_potential` of `coadjoint_invariants` on this
+  basis is now `½ hx Σ[n ϕ - n̄ q (n - n̄)]` with `q = (x - a)(b - x)/2`, the functional whose
+  gradient is the kick, so the kick stays a gradient of the reported energy. Its value is accurate
+  to `K⁻²` and differs from the previous value by that order: at `K = 16` for the mode-1 state it
+  is 2.3% below the exact `L/(16π²)`. Results computed with this basis since #218 change in the
+  `ϕ` and potential-energy digits accordingly.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the

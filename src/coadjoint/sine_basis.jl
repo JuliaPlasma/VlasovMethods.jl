@@ -23,6 +23,9 @@ Stores the nodes `x`, the wavenumbers `k[m] = m π / L`, the exact diagonal kine
 `T_kin[m] = (hbar * k[m])^2 / 2`, and the Dirichlet Poisson multipliers `G_hat[m] = 1 / k[m]^2`.
 The electrostatic potential solves ``-\partial_x^2 \phi = n - \bar{n}`` with
 ``\phi(a) = \phi(b) = 0`` and the uniform neutralising background ``\bar{n} = \mathrm{mass} / L``.
+The solve transforms the node density ``n`` alone and adds the closed-form solution of the
+background, ``\phi = \mathrm{DST}^{-1} \hat{G} \, \mathrm{DST}\, n - \bar{n} (x - a)(b - x) / 2``,
+so the error of ``\phi`` on a smooth state falls as ``K^{-4}``.
 
 [`coadjoint_step!`](@ref) composes, in each Strang substep, the potential kick
 ``U_{ja} \mapsto e^{-i (\tau / 2) \phi_j / \hbar} U_{ja}`` on the nodes, the exact kinetic drift
@@ -31,7 +34,9 @@ kick; `order = 4` applies the Yoshida triple jump. [`coadjoint_invariants`](@ref
 `mass` ``h_x \sum_j n_j``, the `momentum` ``\hbar \sum_a \Lambda_a \operatorname{Im}
 \langle \psi_a, \partial_x \psi_a \rangle`` from the exact sine-mode matrix of ``\partial_x``, the
 `energy_kinetic` ``\sum_a \Lambda_a \sum_m T_m |c_{ma}|^2`` from the sine coefficients
-``c_{ma}``, the `energy_potential` ``\tfrac12 h_x \sum_j (n_j - \bar{n}) \phi_j``, their sum
+``c_{ma}``, the `energy_potential` ``\tfrac12 h_x \sum_j [n_j \phi_j - \bar{n} q_j (n_j -
+\bar{n})]`` with ``q_j = (x_j - a)(b - x_j) / 2``, whose gradient with respect to ``n_j`` is
+``h_x \phi_j`` up to a constant, so the potential kick is a flow of this energy, their sum
 `energy`, and the `purity_casimir` ``\operatorname{Tr}(\rho^2) / (4 \pi \hbar)``.
 
 A distribution on this basis is constructed from factors only, as
@@ -157,8 +162,16 @@ function _build_workspace_data(basis::CoadjointSineBasis{T}, r::Int) where {T}
     return _SineWorkspaceData(n, ϕ, U_backup, plan_dst_U, plan_dst_1d)
 end
 
-# Density on the nodes and the Dirichlet potential of -∂ₓ²ϕ = n - n̄, n̄ = mass / L, through the
-# orthonormal DST-I: ϕ = S G S (n - n̄) with S² = I. Writes data.n and data.ϕ, allocates nothing.
+# Node value q_j = (x_j - a)(b - x_j) / 2 of the Dirichlet solution of -q'' = 1, with
+# x_j - a = j hx and b - x_j = (K + 1 - j) hx.
+function _sine_background_profile(hx::T, K::Int, j::Int) where {T}
+    T(j) * T(K + 1 - j) * hx^2 / T(2)
+end
+
+# Density on the nodes and the Dirichlet potential of -∂ₓ²ϕ = n - n̄, n̄ = mass / L. The potential
+# is ϕ = S G S n - n̄ q with S² = I, the orthonormal DST-I S, and the closed-form solution
+# q(x) = (x - a)(b - x) / 2 of -q'' = 1 for the uniform background. Writes data.n and data.ϕ,
+# allocates nothing.
 function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
         basis::CoadjointSineBasis{T}, U::Matrix{Complex{T}}, Λ::Vector{T}) where {T}
     K, r = size(U)
@@ -175,9 +188,7 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
         mass += s
     end
     n_bar = mass / basis.L
-    @inbounds for j in 1:K
-        ϕ[j] = n[j] - n_bar
-    end
+    copyto!(ϕ, n)
     data.plan_dst_1d * ϕ
     scale = inv(T(2) * T(K + 1))
     G_hat = basis.G_hat
@@ -185,7 +196,24 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
         ϕ[m] = (ϕ[m] * scale) * G_hat[m]
     end
     data.plan_dst_1d * ϕ
+    @inbounds for j in 1:K
+        ϕ[j] -= n_bar * _sine_background_profile(hx, K, j)
+    end
     return n, ϕ
+end
+
+# Potential energy ½ hx Σ_j (n_j ϕ_j - n̄ q_j (n_j - n̄)). Its derivative with respect to n_j is
+# hx ϕ_j up to a constant, so the potential kick is a Hamiltonian flow of this energy; it differs
+# from ½ hx Σ_j (n_j - n̄) ϕ_j by the DST-I error of the background.
+function _sine_energy_potential(basis::CoadjointSineBasis{T}, n::Vector{T}, ϕ::Vector{T},
+        n_bar::T) where {T}
+    K = length(n)
+    hx = basis.hx
+    energy = zero(T)
+    @inbounds for j in 1:K
+        energy += n[j] * ϕ[j] - n_bar * _sine_background_profile(hx, K, j) * (n[j] - n_bar)
+    end
+    return T(0.5) * hx * energy
 end
 
 function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
@@ -223,7 +251,6 @@ function coadjoint_invariants(
     U = d.U
     Λ = d.Λ
     K, r = size(U)
-    hx = basis.hx
 
     data = _build_workspace_data(basis, r)
     n, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
@@ -234,11 +261,7 @@ function coadjoint_invariants(
         mass += Λ[a] * real(G_ov[a, a])
     end
     n_bar = mass / basis.L
-    energy_potential = zero(T)
-    @inbounds for j in 1:K
-        energy_potential += (n[j] - n_bar) * ϕ[j]
-    end
-    energy_potential *= T(0.5) * hx
+    energy_potential = _sine_energy_potential(basis, n, ϕ, n_bar)
 
     # ⟨φ_p, ∂ₓ φ_q⟩ = 4 p q / (L (p² - q²)) for p + q odd, and zero otherwise.
     C = _sine_coefficients(basis, U)
