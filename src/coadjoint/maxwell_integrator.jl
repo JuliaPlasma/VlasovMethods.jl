@@ -1797,12 +1797,13 @@ using `method` and preallocated workspace `ws`, and return `st`. The three-argum
 form allocates a temporary [`CoadjointMaxwellWorkspace`](@ref) with
 `implicit = method.diamagnetic`.
 
-Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weights`, `slice_ranges`, and column
-count), the implicit buffers of the workspace when `method.diamagnetic`, finiteness of `τ` and
-`method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.A1_bar`, `st.E1_bar`,
-`st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws `DimensionMismatch` on array shape
-mismatches and `ArgumentError` on all other invalid inputs, including a `Bool` step `τ`. A zero
+Before any write, validates the lengths of the state vectors, workspace compatibility (basis kind,
+element type, length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weights`,
+`slice_ranges`, and column count), the implicit buffers of the workspace when
+`method.diamagnetic`, finiteness of `τ` and `method.tol` in `T = eltype(st)`, finiteness of
+`st.U`, `st.Λ`, `st.A1_bar`, `st.E1_bar`, `st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws
+`DimensionMismatch` if a state vector has been resized and `ArgumentError` on all other invalid
+inputs, including a `Bool` step `τ`. A zero
 step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
@@ -1811,7 +1812,9 @@ substep or of the implicit plasma substep fails to converge within `method.max_i
 back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
 and throws `ErrorException`.
 
-Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, except the
+Padé-[2/2] solves on [`CoadjointSplineBasis`](@ref), which UMFPACK factorises and solves in
+`ComplexF64` for every `T` and rounds back to `Complex{T}`. So a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
 `floatmax(T)` (reached easily in `Float16`) can underflow or overflow; an overflow throws and rolls
 back as above.
@@ -1871,10 +1874,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointMaxwellState`](@ref) `st` 
 `int.state` in place and writes the 1D2V trajectory snapshots to `h5file`.
 
 Without `ws`, builds a [`CoadjointMaxwellWorkspace`](@ref) with `implicit = method.diamagnetic`.
-Throws `DimensionMismatch` on invalid state array shapes and `ArgumentError` for an incompatible
-workspace, a workspace without the implicit buffers for `diamagnetic = true`, a `Bool` step or
-span time, a non-finite or non-positive step, a non-finite or reversed span, a span of
-`typemax(Int)` steps or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in
+Throws `DimensionMismatch` if a state vector has been resized, and `ArgumentError` for an
+incompatible workspace, a workspace without the implicit buffers for `diamagnetic = true`, a
+`Bool` step or span time, a non-finite or non-positive step, a non-finite or reversed span, a span
+of `typemax(Int)` steps or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in
 `eltype(st)`.
 """
 struct CoadjointMaxwellIntegrator{

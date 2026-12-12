@@ -14,17 +14,17 @@
 # the core between the 0.5 % and 99.5 % quantiles and 8 geometrically growing cells on each side
 # out to ±10, and needs `M ≥ 20`; a smaller `M` stops the driver with an `ArgumentError`.
 #
-# Figure 1: `npart` velocities drawn from the standard normal distribution after seeding the random
-# number generator with `--seed`, which are never projected. For each number of cubic basis
-# functions `M` of `--nbasis` on [−10, 10], on the knots `--knots`, built from these velocities
-# where they depend on the sample, the exact Maxwellian is projected onto the basis
+# Figure 1: `npart` velocities drawn from the standard normal distribution (`NormalDistribution`)
+# with the seed `--seed`, which goes to its constructor; they are never projected. For each number
+# of cubic basis functions `M` of `--nbasis` on [−10, 10], on the knots `--knots`, built from these
+# velocities where they depend on the sample, the exact Maxwellian is projected onto the basis
 # (`eq:numerical-example-1-coefficients`), and the right-hand side `eq:velocity_maxwellian_ode` is
 # evaluated at the particles, with `A₁` and `A₂` of `eq:discrete_A_solution`. The figure is its
 # Euclidean norm `‖v̇‖₂` against the mean cell width `20 / (M − 3)`, the cell width of the uniform
 # knots, with the fitted exponent; the manuscript's reference curve is `M⁻⁴`.
 #
-# Figure 2: for each `N` of `--sweep-npart`, `N` normal velocities, drawn after seeding the random
-# number generator with `--seed` again, so that each `N` has its own sample, are projected onto
+# Figure 2: for each `N` of `--sweep-npart`, `N` normal velocities, drawn with the seed `--seed`,
+# so that each `N` has its own sample, are projected onto
 # `--sweep-nbasis` basis functions (`eq:projection_f`) on the knots `--knots`, built from that
 # sample where they depend on the sample, and `eq:velocity_ode` is evaluated at them. The
 # figure is the sample variance `Σ v̇² / N` against `1 / N`, with the fitted exponent; the
@@ -102,7 +102,7 @@ end
 @printf("pd_lb_fig1_2: %s run, %d particles, M = %s, seed %d, %s knots\n",
     QUICK ? "quick" : "paper", OPT.npart, OPT.nbasis, OPT.seed, OPT.knots)
 
-dist = initial_distribution(NormalDistribution(), OPT.npart; seed = OPT.seed)
+dist = initial_distribution(NormalDistribution(seed = OPT.seed), OPT.npart)
 v = dist.particles.v[1, :]
 M, norms = sweep("pd_lb_fig1.hdf5", OPT.nbasis, ("nbasis", "norm")) do M
     sdist = velocity_distribution(OPT.knots, v, M)
@@ -112,7 +112,7 @@ end
 save_figure("pd_lb_fig1.pdf", plot_convergence(cell_width.(M), norms))
 
 N, variances = sweep("pd_lb_fig2.hdf5", OPT.sweep_npart, ("npart", "variance")) do N
-    sample = initial_distribution(NormalDistribution(), N; seed = OPT.seed)
+    sample = initial_distribution(NormalDistribution(seed = OPT.seed), N)
     u = sample.particles.v[1, :]
     sdist = velocity_distribution(OPT.knots, u, OPT.sweep_nbasis)
     projection(u, sample, sdist)

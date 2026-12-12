@@ -719,9 +719,10 @@ grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` and magnetic f
 and 3D) and rank, that
 `τ` converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol`
 converts to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and
-for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U`
-and `d.Λ` disagree with `d.basis` and with each other, and `ArgumentError` for every other failed
-check. A zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
+for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when a rebound 1D `d.U`
+does not have `length(d.basis)` rows, or when `d.Λ` does not have the rank of `d.U`, and
+`ArgumentError` for every other failed check. A zero step (`τ == 0`) returns `d` unchanged;
+negative `τ` steps backward in time.
 
 On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@ref), each Strang
 substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`
@@ -734,7 +735,9 @@ overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`
 converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
 exact pre-step state and throws `ErrorException`.
 
-Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
+Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, except
+the Padé-[2/2] solves on [`CoadjointSplineBasis`](@ref), which UMFPACK factorises and solves in
+`ComplexF64` for every `T` and rounds back to `Complex{T}`. So a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
 `floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D, and
 K204 in 3D); an overflow throws and restores `d.U` as above.
@@ -787,10 +790,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointOrbitDistribution`](@ref) 
 `method` over `tspan = (t₀, t₁)` with time step `tstep`. Calling [`run!`](@ref)`(int, h5file)`
 advances `d` in place and writes the trajectory snapshots to `h5file`.
 
-Throws a `DimensionMismatch` when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with
-each other. Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not
-finite and positive, a span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps
-or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
+Throws a `DimensionMismatch` when `d.U` does not have `length(d.basis)` rows, or when `d.Λ` does
+not have the rank of `d.U`. Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not finite and positive, a
+span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps or more, or a time grid
+`t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
 """
 struct CoadjointIntegrator{
     DT <: CoadjointOrbitDistribution,

@@ -37,10 +37,10 @@ const QUICK, OPT = pd_lb_options(ARGS;
         tolerance = 0.05, knots = "tails8"),
     quick = (npart = 200, tstep = 1e-2, final_time = 0.1))
 
-const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0)
+const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = OPT.seed)
 
 function build(M; kwargs...)
-    dist = initial_distribution(EXAMPLE, OPT.npart; seed = OPT.seed)
+    dist = initial_distribution(EXAMPLE, OPT.npart)
     sdist = velocity_distribution(OPT.knots, dist.particles.v[1, :], OPT.nbasis)
     model = M(dist, CollisionEntropy(sdist); ν = OPT.nu)
     return GeometricIntegrator(model, (0.0, OPT.final_time), OPT.tstep,

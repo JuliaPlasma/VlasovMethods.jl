@@ -204,6 +204,23 @@ end
     @test 3.5 ≤ errs[1] / errs[2] ≤ 4.5
 end
 
+@testset "the Hermite guess is third order in Δt" begin
+    # The residual of the first evaluation of a step is the error of its guess, to first order.
+    # At the same time `t = 8e-3`, halving `Δt` divides a third-order guess error by 8, and the
+    # second-order error of a guess that takes the midpoint fields as endpoint derivatives by 4.
+    function guess_residual(nsteps, Δt)
+        logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
+        Base.CoreLogging.with_logger(() -> landau_run(nsteps, Δt; ν = 0.7), logger)
+        firsts = [r.kwargs[:residual]
+                  for r in logger.logs
+                  if r.message == "Landau Picard residual" && r.kwargs[:iteration] == 0]
+        @test length(firsts) == nsteps
+        return firsts[end]
+    end
+    ratio = guess_residual(8, 1e-3) / guess_residual(16, 5e-4)
+    @test 6 ≤ ratio ≤ 11
+end
+
 @testset "the residuals are debug messages" begin
     landau, v_prev = landau_solver_setup()
     Δt, abstol = 1e-3, 1e-12

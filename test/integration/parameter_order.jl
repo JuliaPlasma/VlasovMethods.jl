@@ -1,6 +1,5 @@
 using ParticleMethods: ParticleList
 using PoissonSolvers
-using Random
 using SimpleSplines: SplineQuadrature, TensorProductQuadrature
 using Test
 using VlasovMethods
@@ -41,8 +40,7 @@ end
 @testset "Parameter order of the models, $T" for T in (Float64, Float32)
     npart = 100
 
-    Random.seed!(1234)
-    pdist1 = initialize!(particle_distribution(T, 1, 1, npart), NormalDistribution())
+    pdist1 = initialize!(particle_distribution(T, 1, 1, npart), NormalDistribution(seed = 1234))
     sdist1 = spline_distribution(T, 1)
     ent1 = CollisionEntropy(sdist1)
 

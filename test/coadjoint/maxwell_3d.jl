@@ -208,10 +208,9 @@ end
     @test all(v -> typeof(v) === T, values(inv_proj))
     @test inv_proj.div_A_error < tol_div
     @test inv_proj.div_E_perp_error < tol_div
-    # div_B_error and gauss_error are the round-off of an algebraic zero for every state; these
-    # check only that the residuals stay at round-off, not ∇ · B = 0 or Gauss's law
+    # div_B_error is the round-off of an algebraic zero for every state; this checks only that
+    # the residual stays at round-off, not ∇ · B = 0
     @test inv_proj.div_B_error < tol_div
-    @test inv_proj.gauss_error < tol_div
     @test inv_proj.max_orthonormality_error < tol_exact
 
     # 2. Direct constructor default q = -one(T), project_coulomb = false vs true
@@ -550,7 +549,7 @@ end
     expected_ikeys = (
         :mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z, :energy_kinetic,
         :energy_E_long, :energy_E_perp, :energy_B, :energy,
-        :purity_casimir, :cubic_casimir, :gauss_error,
+        :purity_casimir, :cubic_casimir,
         :div_B_error, :div_A_error, :div_E_perp_error, :max_orthonormality_error)
     @test keys(invs) == expected_ikeys
     for k in expected_ikeys
@@ -957,13 +956,28 @@ end
     @test_throws r"^ArgumentError: coadjoint_maxwell_step!: st\.Λ entries must be non-negative" coadjoint_maxwell_step!(
         st_neg, method, ws, T(0.1))
 
-    # Rebound bad shape on fields / invariants / workspace / step
+    # The array fields are const: rebinding throws, in-place writes work
+    st_c = _copy_maxwell_3d(st)
+    @test_throws r"^setfield!: const field \.U of type" (st_c.U = copy(st_c.U))
+    @test_throws r"^setfield!: const field \.Λ of type" (st_c.Λ = copy(st_c.Λ))
+    @test_throws r"^setfield!: const field \.Ax of type" (st_c.Ax = copy(st_c.Ax))
+    @test_throws r"^setfield!: const field \.Ay of type" (st_c.Ay = copy(st_c.Ay))
+    @test_throws r"^setfield!: const field \.Az of type" (st_c.Az = copy(st_c.Az))
+    @test_throws r"^setfield!: const field \.Ex_perp of type" (st_c.Ex_perp = copy(st_c.Ex_perp))
+    @test_throws r"^setfield!: const field \.Ey_perp of type" (st_c.Ey_perp = copy(st_c.Ey_perp))
+    @test_throws r"^setfield!: const field \.Ez_perp of type" (st_c.Ez_perp = copy(st_c.Ez_perp))
+    st_c.U .= st_c.U
+    st_c.Λ .= st_c.Λ
+    st_c.Az .= st_c.Az
+    @test st_c.U == st.U && st_c.Λ == st.Λ && st_c.Az == st.Az
+
+    # A resized st.Λ throws on fields / invariants / workspace / step
     st_reb = _copy_maxwell_3d(st)
-    st_reb.Az = zeros(T, Nx + 1, Ny, Nz)
-    @test_throws r"^DimensionMismatch: coadjoint_maxwell_fields: st\.Az" coadjoint_maxwell_fields(st_reb)
-    @test_throws r"^DimensionMismatch: coadjoint_maxwell_invariants: st\.Az" coadjoint_maxwell_invariants(st_reb)
-    @test_throws r"^DimensionMismatch: CoadjointMaxwellWorkspace: st\.Az" CoadjointMaxwellWorkspace(st_reb)
-    @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.Az" coadjoint_maxwell_step!(
+    push!(st_reb.Λ, zero(T))
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_fields: st\.Λ has length" coadjoint_maxwell_fields(st_reb)
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_invariants: st\.Λ has length" coadjoint_maxwell_invariants(st_reb)
+    @test_throws r"^DimensionMismatch: CoadjointMaxwellWorkspace: st\.Λ has length" CoadjointMaxwellWorkspace(st_reb)
+    @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.Λ has length" coadjoint_maxwell_step!(
         st_reb, method, ws, T(0.1))
 end
 
@@ -1137,9 +1151,8 @@ end
         @test abs(inv_m.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <
               tol_cons
         @test abs(inv_m.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
-        # gauss_error and div_B_error are round-off for every state and say nothing about the
-        # step; the discrete continuity of the step has its own testset
-        @test inv_m.gauss_error < tol_cons
+        # div_B_error is round-off for every state and says nothing about the step; the
+        # discrete continuity of the step has its own testset
         @test inv_m.div_B_error / a_scale < tol_cons
         @test inv_m.div_A_error / a_scale < tol_cons
         @test inv_m.div_E_perp_error / e_scale < tol_cons
@@ -1666,8 +1679,6 @@ end
               (sum(abs2, flds.Ex) + sum(abs2, flds.Ey) + sum(abs2, flds.Ez))
     @test invs.energy_E_long > zero(T)
     @test isapprox(e_field, invs.energy_E_long; rtol = 64 * eps(T))
-    # The structural Gauss residual stays at round-off with a Nyquist charge
-    @test invs.gauss_error < 64 * eps(T) * abs(st.q) * maximum(abs, flds.n)
 end
 
 # Each kinetic substep deposits the time-integrated current ΔQ along its axis, solved from the

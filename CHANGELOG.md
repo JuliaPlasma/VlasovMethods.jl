@@ -143,7 +143,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `Jx`, `Jy`, `Jz`),
   `coadjoint_maxwell_invariants` (exact 3D Peierls kinetic energies `energy_kinetic_x`,
   `energy_kinetic_y`, `energy_kinetic_z`, `energy_kinetic`, Nyquist-consistent `energy_B` via full
-  `basis.k2`, `purity_casimir` and `cubic_casimir`, and discrete Gauss, `div_B_error`,
+  `basis.k2`, `purity_casimir` and `cubic_casimir`, and `div_B_error`,
   `div_A_error`, `div_E_perp_error`, and orthonormality residuals), `CoadjointMaxwellWorkspace`
   (basis parameter bound extended to `AbstractCoadjointBasis3D` alongside the 1D and 2D abstract
   bases, accepting either `CoadjointMaxwellState3D` or `(basis, rank; q)` with batched 1D/3D FFTW
@@ -172,7 +172,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   axis in `O(Nx^3 + Ny^3 + Nz^3)` and fills the `R` product orbitals in `O(Nx Ny Nz R)`. Extends
   `coadjoint_invariants` (exact 3D periodic Poisson solve, 3D momenta,
   `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`,
-  `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`, `gauss_error`, and `max_orthonormality_error`),
+  `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`, and `max_orthonormality_error`),
   `CoadjointWorkspace` (basis type parameter extended with unexported `AbstractCoadjointBasis3D`
   alongside the 1D and 2D abstract bases; concretely typed with batched 3D FFTW plans, 1D kinetic
   phase vectors `(phx, phy, phz)`, and `U_backup`), and `coadjoint_step!` (symmetric Strang
@@ -222,7 +222,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   to `-one(T)`) in `Float32` and `Float64`, with direct (copying), general 2D positive
   square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
   `coadjoint_invariants` (exact 2D Poisson solve, `purity_casimir` and `cubic_casimir`,
-  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
+  and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
   type bounded to the 1D, 2D, and 3D abstract coadjoint bases, so 2D workspaces are concretely
   typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument constructor
   accepts only a 2D or 3D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
@@ -274,19 +274,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
   moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
   periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
-  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `U`, `Λ`, `A2` or `E2`
-  has been rebound to an array of another shape throws a `DimensionMismatch`; the Fourier Nyquist
+  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `Λ`, `A2` or `E2` has
+  been resized in place throws a `DimensionMismatch`; the Fourier Nyquist
   mode contributes nothing to the nodal `E1` and `B3`, because its derivative vanishes at every
   node.
 - **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
   energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
-  momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
-  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
-  residual, exact canonical-`p₂` momentum relation, and slicewise purity Casimir normalisation by
-  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3`, `gauss_error` and `momentum_y_physical`
+  momentum_x, momentum_y_canonical, momentum_y_physical, max_orthonormality_error)`
+  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, exact canonical-`p₂` momentum
+  relation, and slicewise purity Casimir normalisation by
+  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3` and `momentum_y_physical`
   include the Fourier Nyquist mode with its full `k_N²` weight, the form that an exact per-mode
   rotation at frequency `|k_m|` conserves; the Nyquist mode contributes nothing to `momentum_x`.
-  Like the fields, the function throws a `DimensionMismatch` for a state rebound to another shape.
+  Like the fields, the function throws a `DimensionMismatch` for a `Λ`, `A2` or `E2` resized in
+  place.
   Both functions evaluate in plain `T` arithmetic without rescaling, so a state whose orbitals,
   weights or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can
   underflow or overflow (K186, K187).
@@ -405,9 +406,59 @@ their own, except for what they removed and narrowed, which is listed in full be
   before `iszero(τ)` and before any write when `(Y.plus.nfixed, Y.minus.nfixed) != (2, 1)` (such
   as a state left by a `:weighted` step), whereas `LowRankParitySplitting` with
   `truncation = :weighted` and `LowRankParityMidpoint` accept either `(2, 1)` or `(0, 0)`.
+- **The array fields of the coadjoint states other than the 1D distribution are `const`.** `U`
+  and `Λ` of `CoadjointOrbitDistribution2D` and `CoadjointOrbitDistribution3D`, `U`, `Λ`, `A2`
+  and `E2` of `CoadjointMaxwellState`, and `U`, `Λ` and the vector potential and transverse
+  electric field components of `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D` cannot be
+  rebound: `st.U = V` throws an `ErrorException`, and `st.U .= V` writes in place. The
+  constructors copy every input array, so no two fields of a state share storage and no array of
+  these states changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay
+  assignable, and so do `U` and `Λ` of `CoadjointOrbitDistribution`, which the collisional
+  `coadjoint_step!` replaces when it changes the rank.
+- **A zero solver tolerance stops at a round-off floor in the Newton–GMRES solves of the low-rank
+  parity methods, rather than failing every step.** `LowRankParityMidpoint` with `solver_tol = 0`
+  or `kl_solver_tol = 0`, and `LowRankParitySplitting` with `stage2_solver = :gmres` and
+  `solver_tol = 0`, keep the round-off floor `4 * eps(T)` times a norm of the substep in the
+  residual tolerance, as the `:fixedpoint` path does. The norm is that of the substep state in
+  `LowRankParitySplitting`, and that of the background term `f0` of each coupled K-, L- or S-step
+  in `LowRankParityMidpoint`. The residual a solve can reach grows with the norm of the substep's
+  increment `τ R(y₀)`, which the floor does not see. Where that increment is of the order of the
+  substep state or smaller, `tol = 0` reaches the floor: on the fixture of
+  `test/lowrank/parity_midpoint.jl` (12 × 24 nodes, rank (4, 4), one step of τ = 0.1) with the
+  spatial factor `1 + 0.15cos(x/2)` and with `exp(3cos(x/2))`, in `Float64` and `Float32`, on both
+  methods. Where the increment is orders of magnitude larger, the floor can lie below the reachable
+  residual, and the step then throws `MAXITERS`: with the spatial factor `exp(8cos(x/2))`,
+  `‖τ R(y₀)‖` is 1.8e6 to 9.3e6 against a state norm of 1.4e3 to 1.9e3, and in `Float64`
+  `LowRankParityMidpoint` stops its S-substep with `solver_tol = 0` at `‖F‖ = 2.49e-9` and its
+  K-substep with `kl_solver_tol = 0` at `1.16e-10`, and `LowRankParitySplitting` with `:gmres` and
+  `solver_tol = 0` stops its L-substep at `6.63e-8`, while the default tolerances pass. A tolerance
+  relative to the solve's scale, such as `solver_tol = kl_solver_tol = 4eps(T)` in
+  `LowRankParityMidpoint`, passes on that state in `Float64` and `Float32` (K242).
 
 ### Bug Fixes
 
+- **`using VlasovMethods` leaves the global logger alone, and Logging and TerminalLoggers are no
+  dependencies.** The module body called `global_logger(TerminalLogger())`, which ran when the
+  package precompiled and never in the session that loads it, so the logger of a session was a
+  `ConsoleLogger` before and after `using VlasovMethods`. The call and the two dependencies are
+  removed; no behaviour changes.
+- **`IntegratorParameters` that compare equal hash equally.** `==` compared the fields, and
+  `hash` was the default identity hash, so equal parameters were two keys of a `Dict` or a `Set`.
+- **`reduced_integrate_vp` refuses `χ = Inf`**, with the `ArgumentError` of `integrate_vp`: both
+  marches take a finite, positive timestep scale.
+- **`Bump`, `BumpOnTail` and `SumMaxwellian` promote their parameters to one type.** A `Float32`
+  or an integer keyword of `Bump` or `BumpOnTail` threw a `MethodError`, and
+  `SumMaxwellian(mean_one = 0, var_two = 2.5)` an `InexactError`, because the element type was
+  that of the defaults or of `mean_one` alone.
+- **The Landau step starts from a third-order guess.** From the fourth step on,
+  `Picard_iterate_Landau_nls!` extrapolates the guess by Hermite interpolation, and took the
+  midpoint vector fields of the last two steps as the derivatives at their end points, which made
+  the guess second order in `Δt`. It takes the linear extrapolations of the two midpoint fields to
+  the end points, `(3s₁ - s₂)/2` and `(s₁ + s₂)/2`, at no extra vector-field evaluation, and the
+  guess is third order. On the 256-particle fixture of `test/integration/landau_solver.jl`
+  (`ν = 0.7`, `abstol = 1e-12`), the default method takes 6 instead of 8 evaluations per step at
+  `Δt = 1e-3` from the fourth step on. Over 20 steps, the states agree with those of the old guess
+  to `4e-14`.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
@@ -451,14 +502,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   `coadjoint_maxwell_step!` no longer acts on it. Before, `energy_E_long` counted the Nyquist
   modes that `Ex`, `Ey` (and `Ez`) dropped: for a 2D charge with x-, y- and mixed Nyquist modes,
   the field energy of the returned `Ex`, `Ey` was 40 % of `energy_E_long`, and 25 % in 3D; it now
-  equals it to round-off, in both 2D and 3D. `gauss_error` of `coadjoint_invariants`
-  (`CoadjointOrbitDistribution2D`, `CoadjointOrbitDistribution3D`) and of
-  `coadjoint_maxwell_invariants` (`CoadjointMaxwellState2D`, `CoadjointMaxwellState3D`) now
-  compares `-Δϕ` with the charge without its mean and its Nyquist modes, and stays at round-off.
-  The docstrings and the manual now state that `gauss_error` and the 3D `div_B_error` are
-  structural identities that measure round-off only and detect no Gauss-law violation and no
-  nonzero `∇ · B`; both fields stay in the returned `NamedTuple`s (closing K200 and K205). The
-  test assertions on these residuals in `test/coadjoint/` now say that they are round-off checks.
+  equals it to round-off, in both 2D and 3D. `coadjoint_invariants` and
+  `coadjoint_maxwell_invariants` return no Gauss's law residual in 1D, 2D or 3D: `-Δϕ` of the
+  potential that the same Poisson solve returns measures round-off only and detects no Gauss-law
+  violation (closing K200). The docstrings and the manual state that the 3D `div_B_error` is a
+  structural identity that measures round-off only and detects no nonzero `∇ · B`; it stays in
+  the returned `NamedTuple` (closing K205), and its test assertions in `test/coadjoint/` say that
+  they are round-off checks.
   New tests check what the residuals cannot: a charge at a Nyquist index gives `Ex`, `Ey` (`Ez`)
   whose field energy equals `energy_E_long`, and each kinetic substep of the 2D and 3D
   Vlasov–Maxwell step satisfies the discrete continuity equation
@@ -652,6 +702,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **The 1D example distributions draw from their own seeded generator.** `NormalDistribution`,
+  `UniformDistribution`, `ShiftedNormalV`, `ShiftedUniformDistribution`, `DoubleMaxwellian`,
+  `SumMaxwellian`, `Bump` and `BumpOnTail` take a keyword `seed` (default `20261107`), and
+  `initialize!` draws from `Random.MersenneTwister(seed)`, as the 2D reference cases do. A sample
+  depends on the seed alone: `Random.seed!` before `initialize!` does not change it, and the sample
+  of an existing call is another one. Pass `seed = …` to the constructor to choose a sample. The
+  `draw!` methods of `Bump` and `BumpOnTail` take the generator as their last argument. The
+  scripts pass their `--seed` to the constructor; the figures they record were measured on the
+  samples of the global generator and need a re-run (K241).
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` (the default) takes an implicit plasma
   substep in 1D2V, a `Bool` step throws, and a workspace can leave out the implicit buffers
   (K190, K223, #196).** With `ωp ≠ 0`, a 1D2V step of the default method now gives other results

@@ -2,7 +2,6 @@ using GeometricIntegrators: GeometricIntegrators
 using GeometricEquations: ntime
 using GeometricSolutions: GeometricSolutions
 using HDF5: h5read
-using Random
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis, (..)
 using Test
 using VlasovMethods
@@ -10,9 +9,8 @@ using VlasovMethods
 # A uniform particle distribution inside the spline domain, so the projection stays positive and
 # the conservative models do not stop on the positivity check (KNOWN_ISSUES.md, K8).
 function lenard_bernstein(M; npart = 200)
-    Random.seed!(1234)
     dist = initialize!(ParticleDistribution(1, 1, npart),
-        UniformDistribution((0.0, 1.0), (-2.0, 2.0)))
+        UniformDistribution((0.0, 1.0), (-2.0, 2.0); seed = 1234))
     axis = BSplineBasis(UniformMesh(7, -2.5 .. 2.5), 2, Free())
     sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
     M(dist, CollisionEntropy(sdist))

@@ -172,15 +172,12 @@ end
 
     inv_proj = @inferred coadjoint_maxwell_invariants(st_proj)
     for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_E_long, :energy_E_perp,
-        :energy_B, :energy, :purity_casimir, :cubic_casimir, :gauss_error, :div_A_error,
+        :energy_B, :energy, :purity_casimir, :cubic_casimir, :div_A_error,
         :div_E_perp_error, :max_orthonormality_error)
         @test getfield(inv_proj, k) isa T
     end
     @test inv_proj.div_A_error < tol_div
     @test inv_proj.div_E_perp_error < tol_div
-    # gauss_error is the round-off of k2 * inv(k2) for every state; this checks only that the
-    # residual stays at round-off, not Gauss's law
-    @test inv_proj.gauss_error < tol_div
     @test inv_proj.max_orthonormality_error < tol_exact
     @test inv_proj.energy ===
           inv_proj.energy_kinetic_x + inv_proj.energy_kinetic_y +
@@ -636,22 +633,27 @@ end
     @test_throws r"^MethodError: Cannot `convert` an object of type Nothing" CoadjointMaxwellState2D(
         basis, f0, (x, y) -> nothing, Z, Z, Z)
 
-    # Rebound field shape guards on fields / invariants / workspace / step!
+    # The array fields are const: rebinding throws, in-place writes work
     st_ok = CoadjointMaxwellState2D(basis, U, Λ, Z, Z, Z, Z)
-    for (fld, bad_val, pat) in (
-        (:U, zeros(Complex{T}, Nx + 1, Ny, 2),
-        r"^DimensionMismatch: .*: st\.U has spatial size"),
-        (:Λ, zeros(T, 3), r"^DimensionMismatch: .*: st\.Λ has length"),
-        (:Ax, zeros(T, Nx + 1, Ny), r"^DimensionMismatch: .*: st\.Ax has size"),
-        (:Ay, zeros(T, Nx, Ny + 1), r"^DimensionMismatch: .*: st\.Ay has size"),
-        (:Ex_perp, zeros(T, Nx + 1, Ny), r"^DimensionMismatch: .*: st\.Ex_perp has size"),
-        (:Ey_perp, zeros(T, Nx, Ny + 1), r"^DimensionMismatch: .*: st\.Ey_perp has size"))
-        st_bad = _copy_maxwell_2d(st_ok)
-        setfield!(st_bad, fld, bad_val)
-        @test_throws pat coadjoint_maxwell_fields(st_bad)
-        @test_throws pat coadjoint_maxwell_invariants(st_bad)
-        @test_throws pat CoadjointMaxwellWorkspace(st_bad)
-    end
+    st_c = _copy_maxwell_2d(st_ok)
+    @test_throws r"^setfield!: const field \.U of type" (st_c.U = copy(st_c.U))
+    @test_throws r"^setfield!: const field \.Λ of type" (st_c.Λ = copy(st_c.Λ))
+    @test_throws r"^setfield!: const field \.Ax of type" (st_c.Ax = copy(st_c.Ax))
+    @test_throws r"^setfield!: const field \.Ay of type" (st_c.Ay = copy(st_c.Ay))
+    @test_throws r"^setfield!: const field \.Ex_perp of type" (st_c.Ex_perp = copy(st_c.Ex_perp))
+    @test_throws r"^setfield!: const field \.Ey_perp of type" (st_c.Ey_perp = copy(st_c.Ey_perp))
+    st_c.U .= st_c.U
+    st_c.Λ .= st_c.Λ
+    st_c.Ax .= st_c.Ax
+    @test st_c.U == st_ok.U && st_c.Λ == st_ok.Λ && st_c.Ax == st_ok.Ax
+
+    # A resized st.Λ throws on fields / invariants / workspace
+    st_bad = _copy_maxwell_2d(st_ok)
+    push!(st_bad.Λ, zero(T))
+    pat = r"^DimensionMismatch: .*: st\.Λ has length"
+    @test_throws pat coadjoint_maxwell_fields(st_bad)
+    @test_throws pat coadjoint_maxwell_invariants(st_bad)
+    @test_throws pat CoadjointMaxwellWorkspace(st_bad)
 end
 
 @testset "CoadjointMaxwellWorkspace compatibility, step guards, and zero allocations, $T" for T in (
@@ -785,19 +787,6 @@ end
         st_b = _copy_maxwell_2d(st)
         getfield(st_b, fld)[idx...] = val
         @test_throws pat coadjoint_maxwell_step!(st_b, method, ws, T(0.1))
-    end
-
-    # Field components that share storage, each pair, rebinding the later one to the earlier
-    field_names = (:Ax, :Ay, :Ex_perp, :Ey_perp)
-    for i in eachindex(field_names), j in (i + 1):lastindex(field_names)
-
-        st_b = _copy_maxwell_2d(st)
-        setfield!(st_b, field_names[j], getfield(st_b, field_names[i]))
-        snap_b = _snapshot_maxwell_2d(st_b)
-        pat = Regex("^ArgumentError: coadjoint_maxwell_step!: st\\.$(field_names[i]) and " *
-                    "st\\.$(field_names[j]) share storage")
-        @test_throws pat coadjoint_maxwell_step!(st_b, method, ws, T(0.1))
-        @test _matches_snapshot_2d(st_b, snap_b)
     end
 
     # Zero step returns st unchanged
@@ -953,9 +942,6 @@ end
         @test abs(inv_m.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <
               tol_cons
         @test abs(inv_m.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
-        # gauss_error is round-off for every state and says nothing about the step; the
-        # discrete continuity of the step has its own testset
-        @test inv_m.gauss_error < tol_cons
         @test inv_m.div_A_error / a_scale < tol_cons
         @test inv_m.div_E_perp_error / e_scale < tol_cons
         @test inv_m.max_orthonormality_error < tol_cons
@@ -1050,8 +1036,6 @@ end
     @test abs(inv_cfl.mass - inv0.mass) / inv0.mass < tol_cons
     @test abs(inv_cfl.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir < tol_cons
     @test abs(inv_cfl.cubic_casimir - inv0.cubic_casimir) / inv0.cubic_casimir < tol_cons
-    # A round-off check only: gauss_error is round-off for every state
-    @test inv_cfl.gauss_error < tol_cons
     @test inv_cfl.div_A_error /
           max(maximum(abs, st_cfl.Ax), maximum(abs, st_cfl.Ay), one(T)) <
           tol_cons
@@ -1195,8 +1179,6 @@ end
               inv2_0.purity_casimir < tol_cons
         @test abs(inv2_end.cubic_casimir - inv2_0.cubic_casimir) /
               inv2_0.cubic_casimir < tol_cons
-        # A round-off check only: gauss_error is round-off for every state
-        @test inv2_end.gauss_error < tol_cons
         @test inv2_end.div_A_error < tol_cons
         @test inv2_end.div_E_perp_error < tol_cons
         @test inv2_end.max_orthonormality_error < tol_cons
@@ -1353,8 +1335,6 @@ end
     e_field = T(0.5) * basis.hx * basis.hy * (sum(abs2, flds.Ex) + sum(abs2, flds.Ey))
     @test invs.energy_E_long > zero(T)
     @test isapprox(e_field, invs.energy_E_long; rtol = 64 * eps(T))
-    # The structural Gauss residual stays at round-off with a Nyquist charge
-    @test invs.gauss_error < 64 * eps(T) * abs(st.q) * maximum(abs, flds.n)
 end
 
 # The x and the y kinetic substeps deposit the time-integrated current ΔQ along their axis,

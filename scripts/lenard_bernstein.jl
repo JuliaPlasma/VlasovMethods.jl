@@ -17,10 +17,10 @@
 # set. `LenardBernstein` conserves neither the momentum nor the energy, the two conservative
 # models conserve both.
 #
-# `--seed` seeds the global random number generator before drawing the particles from
-# `NormalDistribution`. The default seed is 2, the first seed from 1 at which all three models
-# complete to `t = 1` (12 of the seeds 1 to 20 complete all three; where the projection is not
-# positive at a particle, `clb` and `rclb` stop with a `DomainError`, K8).
+# `--seed` is the seed of `NormalDistribution`, which draws the particles. The default seed is 2,
+# the first seed from 1 at which all three models complete to `t = 1` (12 of the seeds 1 to 20
+# complete all three; where the projection is not positive at a particle, `clb` and `rclb` stop
+# with a `DomainError`, K8).
 #
 # `--model` picks the collision operator: `lb` is `LenardBernstein`, `clb` the conservative
 # variant that solves its two coefficients from the particle momentum and energy, and `rclb` the
@@ -38,7 +38,6 @@ include(joinpath(@__DIR__, "options.jl"))
 include(joinpath(@__DIR__, "collision_diagnostics.jl"))
 
 using Printf
-using Random
 
 using CairoMakie
 using HDF5
@@ -53,8 +52,7 @@ const MODEL = choose(MODELS, "--model", OPT.model)
 const TSPAN = (0.0, OPT.final_time)
 const DOMAIN = (-10.0, 10.0)
 
-Random.seed!(OPT.seed)
-dist = initialize!(ParticleDistribution(1, 1, OPT.npart), NormalDistribution())
+dist = initialize!(ParticleDistribution(1, 1, OPT.npart), NormalDistribution(seed = OPT.seed))
 sdist = SplineDistribution(1, 1, OPT.nknot, OPT.order, DOMAIN, 0, :nothing)
 model = MODEL(dist, CollisionEntropy(sdist))
 integrator = VlasovMethods.GeometricIntegrator(model, TSPAN, OPT.tstep)

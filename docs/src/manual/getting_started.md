@@ -16,13 +16,11 @@ The first run advances 10 000 particles in their own electrostatic field on the 
 ```@example start-vp
 using HDF5
 using PoissonSolvers
-using Random
 using VlasovMethods
 
-Random.seed!(42)
-
-# the distribution: 10 000 particles of one position and one velocity component
-dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution())
+# the distribution: 10 000 particles of one position and one velocity component, drawn with the
+# seed 42
+dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution(seed = 42))
 
 # the model: the particles and a quadratic periodic spline potential (order 3) on 16 cells
 potential = Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16))

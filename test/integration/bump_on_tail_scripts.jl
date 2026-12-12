@@ -164,8 +164,9 @@ end
     @test first(breakpoints(b)) == 0
     @test last(breakpoints(b)) ≈ 2π / 0.3
 
-    # the particles: drawn after the seed of the options, in the domain, with the total weight of
-    # the domain's length
+    # the particles: drawn from the seed of the options, which goes to the constructor, in the
+    # domain, with the total weight of the domain's length; a draw of the global generator in
+    # between does not change them
     o = merge(BUMP_ON_TAIL, (; particles = 500))
     P = initial_particles(o)
     @test length(P) == 500

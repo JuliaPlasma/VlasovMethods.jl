@@ -105,10 +105,11 @@ end
     @test f.SS.M[1, 1] == dot(f.ic.w, v0)
     @test f.SS.M[1, 1] != zero(T)
 
-    # `χ` is a positive timestep scale, and the comparison is written `> 0` so that `NaN` is
-    # refused with the same exception
-    for χ in (0.0, -1.0, NaN)
-        @test_throws ArgumentError march!(f, (χ = χ,))
+    # `χ` is a finite, positive timestep scale, as in the full-order march, and the comparison is
+    # written `> 0` so that `NaN` is refused with the same exception
+    for χ in (0, 0.0, -1, -1.0, NaN, Inf)
+        @test_throws r"^ArgumentError: the χ scale is a finite, positive timestep scale" march!(
+            f, (χ = χ,))
     end
 
     # the snapshots hold the `nₛ` saved times the parameters ask for
@@ -193,6 +194,22 @@ end
 @testset "the counts of the integrator parameters, $T" for T in (Float64, Float32)
     # the smallest accepted sweep: one step, the initial state and the final one
     @test IntegratorParameters(T(1e-4), 1, 2, 16, 1000, 6).t == [zero(T), T(1e-4)]
+
+    # equal parameters hash equally, so that they collapse as keys of a `Dict` or a `Set`, and
+    # parameters that differ in any count do not compare equal
+    ip1 = IntegratorParameters(T(1e-4), 10, 11, 16, 1000, 6)
+    ip2 = IntegratorParameters(T(1e-4), 10, 11, 16, 1000, 6)
+    @test ip1 == ip2
+    @test hash(ip1) == hash(ip2)
+    @test length(Set([ip1, ip2])) == 1
+    @test ip1 != IntegratorParameters(T(1e-4), 10, 11, 16, 1000, 7)
+
+    # a `dt` of `0` and one of `-0`, which `==` does not tell apart, hash equally too
+    ip0 = IntegratorParameters(zero(T), 10, 11, 16, 1000, 6)
+    ip0⁻ = IntegratorParameters(-zero(T), 10, 11, 16, 1000, 6)
+    @test ip0 == ip0⁻
+    @test hash(ip0) == hash(ip0⁻)
+    @test length(Set([ip0, ip0⁻])) == 1
 
     # `nₜ < 1` has no step to take; `nₛ = 2` keeps the `nₛ` check out of the way
     @test_throws ArgumentError IntegratorParameters(T(1e-4), 0, 2, 16, 1000, 6)
