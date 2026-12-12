@@ -72,8 +72,10 @@
 # rate lies within a relative `5 %` of the closed form, and that it lies more than `5 %` from the
 # control. The records of the double Maxwellian and of the shifted normal with the Dougherty bracket
 # must start from the velocities that `DoubleMaxwellian` and `ShiftedNormalV` draw after
-# `Random.seed!(1)`. Six more runs check its edges:
+# `Random.seed!(1)`. Seven more runs check its edges:
 #
+# - `--case uniform` with `--frames 1`, an animation of one frame: it exits 0, prints its
+#   wall-clock time and writes its figures and its animation (`MPLB_FIGURES`);
 # - `--case maxwellian` and `--bracket landau`: each exits non-zero with the `ArgumentError` that
 #   names the flag and the value, and creates neither `--runs-dir` nor `--results-dir`;
 # - `--case uniform` with `--tolerance`, an option of the shifted normal alone: it exits non-zero
@@ -94,9 +96,10 @@
 #
 # The gate also includes the driver in a module of its own and checks that `fit_rate` throws an
 # `ArgumentError` where a temperature reaches or crosses `T₀`, that it fits the rate of an exact
-# exponential, that `flag_value` takes the default where the flag is the last argument, and that
-# `march` of the 200 particles of the quick shifted normal over three steps returns the initial
-# particles at the first column of its velocities and the final ones at the last.
+# exponential, that `flag_value` takes the default where the flag is the last argument, that
+# `frame_slices` gives the first slice alone for one frame and throws an `ArgumentError` for none,
+# and that `march` of the 200 particles of the quick shifted normal over three steps returns the
+# initial particles at the first column of its velocities and the final ones at the last.
 #
 # Beside the runs, the gate includes `pd_lb_common.jl` and checks `--quick`, the step count and the
 # spline basis directly.
@@ -544,6 +547,7 @@ unmade = start("pd_lb_fig11.jl", ["--quick"]; out = joinpath(NOT_A_DIRECTORY, "s
 mplb = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--bracket", bracket])
         for case in sort!(collect(keys(MPLB_QUICK)))
         for bracket in ("dougherty", "jeyakumar")]
+single_frame = start(MPLB_SCRIPT, ["--quick", "--case", "uniform", "--frames", "1"])
 unknown_case = start(MPLB_SCRIPT, ["--quick", "--case", "maxwellian"])
 unknown_bracket = start(MPLB_SCRIPT, ["--quick", "--bracket", "landau"])
 untolerant = start(MPLB_SCRIPT, ["--quick", "--case", "uniform", "--tolerance", "0.05"])
@@ -689,6 +693,18 @@ check(
     MPLB.flag_value(["--npart", "5", "--case"], "--case", "uniform") == "uniform" &&
         MPLB.flag_value(["--case", "uniform"], "--case", "shifted-normal") == "uniform",
     "flag_value takes the default where the flag is the last argument, and the value otherwise")
+let slices(n, nframes) =
+        try
+            MPLB.frame_slices(n, nframes)
+        catch e
+            e
+        end
+    check(
+        slices(6, 101) == 1:6 && slices(6, 2) == [1, 6] && slices(6, 3) == [1, 4, 6] &&
+            slices(6, 1) == [1] && slices(1, 1) == [1] && slices(6, 0) isa ArgumentError,
+        "frame_slices gives every slice, evenly spaced ones with the first and the last, or the " *
+        "first alone for one frame, and throws an ArgumentError for none")
+end
 let options = (npart = 200, nbasis = 41, tstep = 8e-4, final_time = 3 * 8e-4, nu = 1.0),
     relaxed = MPLB.march(MPLB.CASES["shifted-normal"], DoughertyBracket(), options;
         record = "unused.hdf5")
@@ -900,6 +916,13 @@ for job in mplb
     control_difference = abs(fitted - alternative) / alternative
     check(control_difference > MPLB_RATE_TOLERANCE,
         "the fitted rate lies more than 5 % from the control: $(control_difference)")
+end
+
+println("$(MPLB_SCRIPT) --case uniform with --frames 1")
+finish(single_frame)
+foreach(MPLB_FIGURES) do name
+    stem = "lenard_bernstein_metriplectic_uniform_dougherty"
+    check_figure(joinpath(single_frame.results, "$(stem)_$(name)"))
 end
 
 for (job, flag, value) in ((unknown_case, "--case", "maxwellian"), (

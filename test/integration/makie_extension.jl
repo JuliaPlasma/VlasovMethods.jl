@@ -815,6 +815,7 @@ end
         @test last.(points[1][]) == frame.v̇
         histogram, projection, derivative = ax.scene.plots
         @test histogram[1][] == frame.v
+        @test histogram[1][] isa Vector{T}
         @test histogram.bins[] == range(T(-2), T(2); length = 81)
         @test last.(projection[1][]) ≈ frame.f.(vgrid)
         @test last.(derivative[1][]) ≈ frame.df.(vgrid)
@@ -844,6 +845,37 @@ end
         @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" animate(
             frames; vdomain)()
     end
+    rm(file)
+end
+
+@testset "animate_velocity_projections shows frames whose series differ in type" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    # the first frame's `v` is a view and its `v̇`, `f` and `df` take integer values; the second
+    # frame's are vectors of fractional values, which do not convert to the types of the first
+    z = [-1.0 0.5; 0.01 1.0; 0.02 1.5]
+    frames = [
+        (v = view(z, :, 1), v̇ = [3, 0, -3], f = x -> 1, df = x -> 0, title = "t = 0.00"),
+        (v = z[:, 2], v̇ = [0.01, 0.0, -0.02], f = x -> 0.5, df = x -> 0.25,
+            title = "t = 1.00")]
+    vdomain = (-2.0, 2.0)
+
+    fig, indices, show! = ext._velocity_projection_animation(frames; vdomain)
+    rhs, ax = filter(c -> c isa Axis, fig.content)
+    for i in (2, 1, 2)
+        frame = frames[i]
+        show!(i)
+        points = only(rhs.scene.plots)
+        @test first.(points[1][]) == frame.v
+        @test last.(points[1][]) == frame.v̇
+        histogram, projection, derivative = ax.scene.plots
+        @test histogram[1][] == frame.v
+        @test all(==(frame.f(0)), last.(projection[1][]))
+        @test all(==(frame.df(0)), last.(derivative[1][]))
+    end
+
+    file = tempname() * ".gif"
+    @test animate_velocity_projections(file, frames; vdomain) == file
+    @test filesize(file) > 0
     rm(file)
 end
 

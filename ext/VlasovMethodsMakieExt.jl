@@ -550,9 +550,17 @@ function _velocity_projection_animation(frames; vdomain)
     vgrid, edges = _velocity_grids(vdomain)
 
     # every frame is evaluated before the first is drawn, so that the limits hold all of them
-    data = map(collect(frames)) do frame
-        (v = frame.v, points = Point2.(frame.v, frame.v̇), f = frame.f.(vgrid),
-            df = frame.df.(vgrid), title = string(frame.title))
+    evaluated = map(collect(frames)) do frame
+        (v = frame.v, v̇ = frame.v̇, f = frame.f.(vgrid), df = frame.df.(vgrid),
+            title = string(frame.title))
+    end
+    # each series is a `Vector` of one element type over all frames: an observable keeps the type
+    # of the first frame it shows and converts every later frame to it
+    common(key) = mapreduce(d -> eltype(d[key]), promote_type, evaluated)
+    Tv, Tv̇, Tf, Tdf = common(:v), common(:v̇), common(:f), common(:df)
+    data = map(evaluated) do d
+        (v = Vector{Tv}(d.v), points = Point2{promote_type(Tv, Tv̇)}.(d.v, d.v̇),
+            f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), title = d.title)
     end
     densities = (_largest_density(frame.v, edges) for frame in data)
     projection_limits = _padded_limits(Iterators.flatten((densities,

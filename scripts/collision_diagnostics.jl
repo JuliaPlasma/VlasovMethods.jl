@@ -30,9 +30,15 @@ end
     frame_slices(n, nframes) -> Vector{Int}
 
 `min(n, nframes)` of the time slices `1:n`, evenly spaced, the first and the last included where
-`nframes ≥ 2`. A spacing of at least one slice keeps the rounded slices distinct.
+`nframes ≥ 2`, and the first alone where `nframes = 1`. A spacing of at least one slice keeps the
+rounded slices distinct. An `ArgumentError` where `nframes < 1`.
 """
-frame_slices(n, nframes) = round.(Int, range(1, n; length = min(n, nframes)))
+function frame_slices(n, nframes)
+    nframes ≥ 1 ||
+        throw(ArgumentError("an animation needs at least one frame, and `nframes` is $(nframes)"))
+    nframes == 1 && return [1]
+    return round.(Int, range(1, n; length = min(n, nframes)))
+end
 
 """
     save_collision_diagnostics(stem, extension, run; rhs!, xdomain, vdomain, nframes)
@@ -45,9 +51,8 @@ file stem `stem`, the figures in the format `extension` (`"png"` or `"pdf"`):
 - `<stem>_projections_initial_final`, the right-hand side at the first time and the projections at
   the first and the last time, and `<stem>_projections_initial` and `<stem>_projections_final`,
   the right-hand side and the projection at each of the two (`plot_velocity_projections`);
-- `<stem>_projections.gif`, the right-hand side and the projection at `nframes` evenly spaced
-  times of the run, the first and the last included, ten frames a second
-  (`animate_velocity_projections`);
+- `<stem>_projections.gif`, the right-hand side and the projection at the times of
+  `frame_slices(length(t), nframes)`, ten frames a second (`animate_velocity_projections`);
 - `<stem>_conservation`, the relative drift of the mass, the momentum and the energy
   (`plot_drift`);
 - `<stem>_entropy`, the entropy `S_h` (`plot_entropy`), and `<stem>_entropy_log`, its relative
@@ -68,19 +73,23 @@ function save_collision_diagnostics(stem, extension, run; rhs!, xdomain, vdomain
         return path
     end
     save_figure(name, fig) = save_result("_$(name).$(extension)", path -> save(path, fig))
+    slices = frame_slices(length(t), nframes)
 
     save_figure("initial_final_distribution",
         plot_collision_distribution(initial, final; xdomain, vdomain))
 
     # `projection` writes into `sdist` and returns its spline, so each frame keeps a copy
-    frames = map(frame_slices(length(t), nframes)) do slice
+    function frame_at(slice)
         v = z[:, slice]
         v̇ = zero(v)
         rhs!(v̇, t[slice], v)
         f = deepcopy(projection(v, final, sdist))
-        (v = v, v̇ = v̇, f = f, df = derivative(f), title = @sprintf("t = %.2f", t[slice]))
+        title = @sprintf("t = %.2f", t[slice])
+        return (v = v, v̇ = v̇, f = f, df = derivative(f), title = title)
     end
-    first_frame, last_frame = first(frames), last(frames)
+    frames = map(frame_at, slices)
+    # the figures of the first and the last time do not depend on the frames of the animation
+    first_frame, last_frame = frame_at(1), frame_at(length(t))
     save_figure("projections_initial_final",
         plot_velocity_projections(first_frame.v, first_frame.v̇, [first_frame, last_frame];
             vdomain, rhs_title = "right-hand side at " * first_frame.title))
