@@ -360,14 +360,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `explicit_imports(VlasovMethods)` lists 79 names for the package module: those of the `using`
   lines of `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`, `PoissonSolvers`,
   `ProgressMeter`, `Random`, `SimpleSplines`, `Sobol`, `SpecialFunctions` and `StaticArrays`.
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names `Base.Callable`
-  (`src/examples/bump.jl`), `SimpleSplines.ContractWorkspace` (`src/models/landau.jl`),
-  `HDF5.H5DataStore`, `GeometricSolvers.init_gmres_workspace` and
-  `GeometricSolvers.gmres_solve!` (`src/coadjoint/maxwell_integrator.jl`, GeometricSolvers
-  0.1.4). The same file also relies on the internal `GeometricSolvers.GMRESWorkspace` and
-  `GeometricSolvers.GMRESInfo`, which it reads through the values of those two functions and
-  does not name. JuliaGNI/GeometricSolvers.jl#192 declares the four names public; a raise of
-  `[compat] GeometricSolvers` to its release removes them here.
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
+  (GeometricSolvers 0.1.8): `Base.Callable` (`src/examples/bump.jl`), `Base.RefValue`,
+  `Base.liblapack_name`, `Base.mightalias`, `Base.mul_with_overflow`, `LinearAlgebra.BlasInt`,
+  `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`,
+  `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`, `PoissonSolvers.rhs`,
+  `PoissonSolvers.update!`, `SimpleSplines.ContractWorkspace` and
+  `SimpleSplines.KroneckerMassWorkspace` (`src/models/landau.jl`).
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
   `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
   the stale imports and the owners of the package, the implicit, stale, owner and public checks

@@ -1231,6 +1231,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
   result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
   `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **The `GeometricSolvers` compat floor rises from `0.1.1` to `0.1.8` (compat only; K82
+  trimmed).** GeometricSolvers 0.1.8 is the first release that declares `GMRESWorkspace`,
+  `GMRESInfo`, `init_gmres_workspace` and `gmres_solve!` public, which the GMRES solve of the
+  implicit Cayley system of the coadjoint Maxwell integrator uses. With it,
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names no GeometricSolvers name, and K82
+  no longer lists any; the entry stays open for the other implicit imports and non-public names.
+  The GeometricSolvers extension of GeometricIntegratorsBase 0.7.3 to 0.7.7 admits 0.1.8. An
+  environment that holds GeometricSolvers below 0.1.8 does not resolve this version. No API and no
+  result of this package changes.
 
 ## [0.5.1] — 2026-11-25
 

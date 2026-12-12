@@ -71,9 +71,9 @@ GeometricIntegratorsBase = "0.7.3"
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
 GeometricOptimizers = "0.10"
-# 0.1.1 is the first GeometricSolvers that the GeometricSolvers extension of GeometricIntegratorsBase
-# 0.7.3 admits.
-GeometricSolvers = "0.1.1"
+# 0.1.8 is the first GeometricSolvers that declares `GMRESWorkspace`, `GMRESInfo`,
+# `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator uses.
+GeometricSolvers = "0.1.8"
 HDF5 = "0.17"
 LinearAlgebra = "1"
 Logging = "1"
