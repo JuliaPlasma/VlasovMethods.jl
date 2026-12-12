@@ -1840,3 +1840,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
   step count
+
+### K234 · `CoadjointMaxwellState` accepts a `CoadjointSineBasis`, and the 1D Vlasov–Maxwell path then throws `MethodError` instead of `ArgumentError`.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl` `function CoadjointMaxwellState(basis::BT, U::AbstractMatrix`
+- **evidence:** with `b = CoadjointSineBasis((0.0, 1.0), 4; hbar = 0.1)`, the direct constructor
+  `CoadjointMaxwellState(b, ComplexF64[1 0 0 0]', [1.0], [0.0], [1.0], [1:1], zeros(4), zeros(4))`
+  returns a `CoadjointMaxwellState{Float64, CoadjointSineBasis{Float64}}`, and
+  `CoadjointMaxwellWorkspace(st)` then throws `MethodError: no method matching
+  _build_maxwell_workspace_data(::CoadjointSineBasis{Float64}, ::Int64, ::Int64)`. The phase-space
+  constructor throws `MethodError: no method matching
+  _init_maxwell_field_callable(::CoadjointSineBasis{Float64}, …)`. Both constructors take any
+  `AbstractCoadjointBasis`, and the Maxwell workspace, step and invariants have methods for the
+  Fourier and spline bases only; `src/coadjoint/maxwell_integrator.jl`
+  `function _check_maxwell_workspace(` still compares the basis kinds by `isa
+  CoadjointFourierBasis`.
+- **kind:** found late
+- **found:** #218; the Maxwell files are outside the part

@@ -335,7 +335,7 @@ function _check_coadjoint_workspace(d::CoadjointOrbitDistribution{TD},
         "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
     length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
-    if typeof(ws.basis).name !== typeof(d.basis).name
+    if nameof(typeof(ws.basis)) !== nameof(typeof(d.basis))
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind ($(nameof(typeof(d.basis))))"))
