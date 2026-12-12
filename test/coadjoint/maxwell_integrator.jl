@@ -66,6 +66,19 @@ function _allocations(f::F, args...) where {F}
     return @allocated f(args...)
 end
 
+# As `_allocations`, with the garbage collector disabled for the measured call. A collection
+# that runs inside a call adds to the call's count, so the count of a call that allocates
+# enough to trigger one varies from run to run.
+function _allocations_without_gc(f::F, args...) where {F}
+    f(args...)
+    enabled = GC.enable(false)
+    try
+        return @allocated f(args...)
+    finally
+        GC.enable(enabled)
+    end
+end
+
 @testset "Exports and docstrings" begin
     exported = names(VlasovMethods)
     for sym in COADJOINT_MAXWELL_INTEGRATOR_EXPORTS
@@ -1046,9 +1059,12 @@ end
         # The three-argument form builds its temporary workspace without the implicit buffers
         # for diamagnetic = false: it allocates as much as a step on an explicit workspace built
         # by hand, to less than one N × N complex matrix. Both run on copies of one state, so
-        # their spline Picard iterations, whose lu! allocates (K226), match.
-        a3 = _allocations(coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
-        a4 = _allocations(
+        # their spline Picard iterations, whose lu! allocates (K226), match. A spline step
+        # allocates about 0.4 MB, so a collection can run inside it; both counts are taken with
+        # the collector disabled.
+        a3 = _allocations_without_gc(
+            coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
+        a4 = _allocations_without_gc(
             (s, m, τ) -> coadjoint_maxwell_step!(
                 s, m, CoadjointMaxwellWorkspace(s; implicit = false), τ),
             _copy_maxwell_state(st), m_exp, T(0.6))
