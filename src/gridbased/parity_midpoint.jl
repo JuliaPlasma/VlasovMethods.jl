@@ -109,8 +109,10 @@ function _unpack_even_vec!(y, x, nx, nv)
 end
 
 # The buffers of the step of the grid `ParityMidpoint` `m`: `ρ` and `ϕ` over x, `x_c` over the
-# half-velocity unknowns, and the others over the state. `x_c` starts as NaN, which no iterate
-# equals, so that the first Jacobian–vector product of a step fills the cache of the iterate.
+# half-velocity unknowns, and the others over the state. `x_c` holds NaN, which no iterate
+# equals, here and again at the start of every `_grid_parity_midpoint_step`, because the buffers
+# outlive a step and f⁻ changes between steps; the first Jacobian–vector product of a step then
+# fills the cache of the iterate.
 function _grid_parity_midpoint_buffers(m::ParityMidpoint{T}) where {T}
     nx, nv = m.work.nx, m.work.nv
     state() = Vector{T}(undef, nx * nv)

@@ -1066,12 +1066,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **The Newton–GMRES residuals and Jacobian–vector products of the grid `ParitySplitting` and
   `ParityMidpoint` allocate nothing.** They evaluate the Arakawa bracket by `poisson_apply!` and
   the field `G ρ ⊗ 1` by `mul!` into buffers that `run!` allocates once per run, where every
-  call allocated about ten state-sized arrays. On a 64 × 128 grid in Float64, at `tstep = 0.05`,
-  a `ParityMidpoint` step allocates 1.7 instead of 10.2 MB and takes 1.6 instead of 1.85 ms, and
-  a `ParitySplitting` step allocates 2.9 instead of 4.7 MB and takes 0.32 instead of 0.39 ms,
-  against the base commit `b35c9b63`, with `scripts/grid_parity_allocations.jl`; the times are
-  medians of 20 steps in one cold process each, on a loaded machine. The states agree bit for
-  bit. Most of the allocation that remains is the Krylov basis, which each solve builds.
+  call allocated three to twelve state-sized arrays. On a 64 × 128 grid in Float64, at
+  `tstep = 0.05`, a `ParityMidpoint` step allocates 1.7 instead of 10.2 MB and takes 1.6 instead
+  of 1.85 ms, and a `ParitySplitting` step allocates 2.9 instead of 4.7 MB and takes 0.32 instead
+  of 0.39 ms, against the base commit `b35c9b63`, with `scripts/grid_parity_allocations.jl`; the
+  times are medians of 20 steps in one cold process each, on a loaded machine. The states agree
+  bit for bit. Most of the allocation that remains is the Krylov basis, which each solve builds.
 - **The implicit plasma substep of `CoadjointMaxwellSplitting` with `diamagnetic = true` solves
   its Cayley system matrix-free, and its workspace grows as `O(N R)` (K219).** The 1D2V
   `coadjoint_maxwell_step!` formed, per p2 slice and per Picard iterate, the dense
