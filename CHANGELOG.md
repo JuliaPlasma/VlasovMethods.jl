@@ -965,6 +965,18 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/coadjoint_ehrenfest_bea_benchmarks.jl`** checks `CoadjointOrbitDistribution` past
+  the Ehrenfest time and the backward error of `ParitySplitting` and `ParityMidpoint`, each check
+  a `@test` of one top-level testset, so a failed check exits nonzero. The sweep runs the
+  nonlinear Landau state at N = 24, 48, 72, 96 (ħ = L V / (π N)) against N = 128 and checks that
+  the field error over t ≤ 4 falls strictly with N, that the Wigner error at t = 16 is smaller at
+  N = 96 than at N = 24, and that the mass and the purity Casimir drift by at most 1e-10. On the
+  grid model it checks that the L² deviation of `ParitySplitting` is of order 2 in τ and bounded,
+  with the energy and the mass kept to 100 times the solve tolerance, and that a step of
+  `ParityMidpoint` followed by its reflected step returns the initial state to 1e-10. The script
+  also runs four negative controls, which must fail these checks: a Lie composition, the coarsest
+  run as the sweep reference, two forward steps and a drifted deviation. It writes a TOML record
+  only with `--results-dir`; `src/` is unchanged.
 - **`scripts/maxwell_matrix_free_benchmark.jl`** measures the workspace bytes, the step time,
   the warm-step allocation and the Krylov counters of `CoadjointMaxwellSplitting(2;
   diamagnetic = true)` on both 1D bases and both element types, at N = 256 and 1024 by default,
