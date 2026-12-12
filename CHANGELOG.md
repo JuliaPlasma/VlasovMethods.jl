@@ -19,19 +19,29 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
-- **2D Landau velocity diagnostics, plotting extension methods, and combined experiment driver**:
-  - Exports `velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
-    `weighted_histogram_2d`, and `bkw_fourth_moment` (`src/particles/landau_diagnostics.jl`) for
-    computing weighted 2D moments, exponential anisotropy decay rates, moiré-free commensurate
-    histograms, and the analytical BKW fourth moment in both `Float64` and `Float32`.
-  - Exports `plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy`,
-    `plot_landau_moments`, `animate_landau_evolution`, and `animate_landau_comparison` (declared
-    in `src/plotting.jl`, implemented in `VlasovMethodsMakieExt`) for single-method and
-    two-method comparison figures and combined multi-panel animations.
-  - Adds `scripts/landau_experiments.jl`, a CLI driver running all three 2D Landau reference cases
-    (`bimaxwellian`, `double-maxwellian`, `bkw`) under `PairwiseLandau` and `Landau` on shared
-    weighted deterministic lattices, writing HDF5 trajectories, PDFs, combined GIF animations, and
-    `landau_summary.md`.
+- **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
+  `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
+  available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
+  particle cloud, and `anisotropy_decay_rate` the exponential decay rate of its temperature
+  anisotropy. `commensurate_bin_edges` gives histogram bin edges commensurate with a uniform
+  lattice, and `weighted_histogram_2d` gives a weighted 2D histogram. `bkw_fourth_moment` is the
+  closed-form fourth moment of the 2D BKW solution of the Maxwell molecules.
+- **`plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy` and
+  `plot_landau_moments` draw a 2D Landau run, and `animate_landau_evolution` and
+  `animate_landau_comparison` animate it**, as methods of the CairoMakie extension, all exported.
+  The four plotting functions each return a `Figure`; the two animation functions each write an
+  animation and return its path. The exact anisotropy curves of `plot_landau_moments` hold for
+  the Maxwell molecules at density one, and they decay from the first time of the first run.
+- **`scripts/landau_experiments.jl` runs the three 2D Landau reference cases under both
+  `PairwiseLandau` and `Landau`**: `bimaxwellian`, `double-maxwellian` and `bkw`, each method on
+  the same deterministic weighted lattice. A run writes the HDF5 record
+  `landau_experiment_<case>_<method>_gamma<γ>.hdf5`, with one attribute per option, and the PDF
+  figures and GIF animations of that stem. It also writes comparison figures of the stem
+  `landau_experiment_<case>_compare_gamma<γ>` and the summary `landau_summary.md`. `--plot-only`
+  redraws the figures from the records, `--no-anim` skips the animations, and `--quick` takes a
+  smaller lattice and fewer steps. A run that stops early, on a `DomainError` or on a solve that
+  does not converge, keeps its reached steps in the record with `stopped_at` and `stop_reason`,
+  and the script exits `1` after it has written all its files.
 - **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the right-hand
   side and the spline projection of a collision run as an animation**, one frame per element of
   `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. Each frame has the
