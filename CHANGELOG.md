@@ -408,11 +408,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
-- **`wigner_distribution` and `husimi_distribution` of a `CoadjointOrbitDistribution` check the
-  shape of `d.U` and `d.Λ`.** Both fields are assignable, and the readout kernels index them
-  `@inbounds`, so a `U` with other than `length(d.basis)` rows or a `Λ` of other than
-  `size(d.U, 2)` entries read and wrote out of bounds, up to a segmentation fault. Both readouts
-  now throw a `DimensionMismatch`, with the messages of the shape check of `coadjoint_step!`.
+- **`wigner_distribution`, `husimi_distribution` and `coadjoint_invariants` of a
+  `CoadjointOrbitDistribution` check the shape of `d.U` and `d.Λ`.** Both fields are assignable,
+  and the kernels index them `@inbounds`, so a `U` with other than `length(d.basis)` rows or a `Λ`
+  of other than `size(d.U, 2)` entries gave a wrong result or read and wrote out of bounds, up to
+  a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
+  check of `coadjoint_step!`.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the

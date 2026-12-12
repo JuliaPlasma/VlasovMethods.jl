@@ -219,6 +219,7 @@ end
 
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution{T, <:CoadjointSineBasis{T}}) where {T}
+    _check_distribution_shape(d, "coadjoint_invariants")
     basis = d.basis
     U = d.U
     Λ = d.Λ

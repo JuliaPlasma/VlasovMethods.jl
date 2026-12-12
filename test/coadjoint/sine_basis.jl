@@ -210,6 +210,20 @@ end
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
         d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
         @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
+
+        # A rebound U or a resized Λ that no longer fits the basis
+        U0 = d.U
+        for rows in (K - 1, K + 1)
+            d.U = zeros(Complex{T}, rows, 1)
+            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.U has $rows rows, expected $K") coadjoint_invariants(d)
+        end
+        d.U = U0
+        for len in (0, 2)
+            d.Λ = ones(T, len)
+            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.Λ has length $len, expected 1") coadjoint_invariants(d)
+        end
+        d.Λ = T[1]
+        @test all(map(≈, values(coadjoint_invariants(d)), values(inv_d)))
     end
 end
 

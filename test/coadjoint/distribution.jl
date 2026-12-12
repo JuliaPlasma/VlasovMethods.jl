@@ -1101,6 +1101,16 @@ end
                 end
                 d.Λ = Λ0
             end
+            for rows in (N - 1, N + 1)
+                d.U = zeros(Complex{T}, rows, r)
+                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.U has $rows rows, expected $N") coadjoint_invariants(d)
+            end
+            d.U = U0
+            for len in (r - 1, r + 1)
+                d.Λ = ones(T, len)
+                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.Λ has length $len, expected $r") coadjoint_invariants(d)
+            end
+            d.Λ = Λ0
             # A rebound pair of matching shape reads out as a fresh distribution of it.
             U1 = U0[:, 1:1]
             Λ1 = T[T(0.7)]
@@ -1109,6 +1119,7 @@ end
             x1 = T[T(0.3) * L, T(0.71) * L]
             @test wigner_distribution(d, x1, b.v) ≈ wigner_distribution(d1, x1, b.v)
             @test husimi_distribution(d, x1, b.v) ≈ husimi_distribution(d1, x1, b.v)
+            @test all(map(≈, values(coadjoint_invariants(d)), values(coadjoint_invariants(d1))))
             d.U, d.Λ = U0, Λ0
 
             # Invalid sigma
