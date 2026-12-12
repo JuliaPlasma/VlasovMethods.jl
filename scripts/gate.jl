@@ -19,9 +19,9 @@
 # print the relative error of the fourth cumulant at each of the first three steps, each below
 # `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
-# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws after
-# `Random.seed!(1)`, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
-# after `Random.seed!(1)`, its default seed.
+# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws with the seed 1,
+# and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws with the seed 1,
+# the default of `--seed`, which each driver passes to the constructor.
 #
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
@@ -61,19 +61,21 @@
 #
 # The quick record of `pd_lb_fig11.jl` must hold the tolerance `0.05`.
 #
-# `lenard_bernstein_metriplectic.jl` runs with `--quick` six times, once for each of its three
-# cases and two brackets, each in a process of its own. Each run must exit 0, print its wall-clock
-# time, write its three figures and its record with the quick parameters, its case and its bracket,
-# and no `stopped_at`. The two runs of the shifted normal also print the rate check, which relaxes
-# from the temperature `1` to `T₀ = 2` at the density `n₀ = 1` of the weights `1 / N`: the gate
-# takes the closed form `2ν` for the Dougherty bracket and `2ν n₀ / T₀ = ν` for the Jeyakumar
-# bracket, from the bracket that it passed, and checks that the printed closed form and control are
-# these two, that the record's `rate_temperature` starts at `1`, that the fitted rate lies within a
-# relative `5 %` of the closed form, and that it lies more than `5 %` from the control. The records
-# of the double Maxwellian and of the shifted normal with the Dougherty bracket must start from the
-# velocities that `DoubleMaxwellian` and `ShiftedNormalV` draw after `Random.seed!(1)`. Six more
-# runs check its edges:
+# `lenard_bernstein_metriplectic.jl` runs with `--quick` six times, once for each of its three cases
+# and two brackets, each in a process of its own. Each run must exit 0, print its wall-clock time,
+# write its figures and its animation (`MPLB_FIGURES`) and its record with the quick parameters, its
+# case and its bracket, and no `stopped_at`. The two runs of the shifted normal also print the rate
+# check, which relaxes from the temperature `1` to `T₀ = 2` at the density `n₀ = 1` of the weights
+# `1 / N`: the gate takes the closed form `2ν` for the Dougherty bracket and `2ν n₀ / T₀ = ν` for
+# the Jeyakumar bracket, from the bracket that it passed, and checks that the printed closed form
+# and control are these two, that the record's `rate_temperature` starts at `1`, that the fitted
+# rate lies within a relative `5 %` of the closed form, and that it lies more than `5 %` from the
+# control. The records of the double Maxwellian and of the shifted normal with the Dougherty bracket
+# must start from the velocities that `DoubleMaxwellian` and `ShiftedNormalV` draw with the
+# seed 1. Seven more runs check its edges:
 #
+# - `--case uniform` with `--frames 1`, an animation of one frame: it exits 0, prints its
+#   wall-clock time and writes its figures and its animation (`MPLB_FIGURES`);
 # - `--case maxwellian` and `--bracket landau`: each exits non-zero with the `ArgumentError` that
 #   names the flag and the value, and creates neither `--runs-dir` nor `--results-dir`;
 # - `--case uniform` with `--tolerance`, an option of the shifted normal alone: it exits non-zero
@@ -86,7 +88,7 @@
 # - the shifted normal with `--tolerance 1e-3`, below the relative difference of the quick fit to
 #   its closed form, which one quick run measures at `2.5e-2`, and with `--tolerance 1.5`, above
 #   the relative difference of the fit to its control, measured at `0.95`: each prints its
-#   wall-clock time, writes its three figures and its record, says that the rate check fails and
+#   wall-clock time, writes its figures and its record, says that the rate check fails and
 #   exits non-zero.
 #
 # The checks of the quick shifted normal hold at the default seeds but depend on the sample: K106
@@ -94,9 +96,10 @@
 #
 # The gate also includes the driver in a module of its own and checks that `fit_rate` throws an
 # `ArgumentError` where a temperature reaches or crosses `T₀`, that it fits the rate of an exact
-# exponential, that `flag_value` takes the default where the flag is the last argument, and that
-# `march` of the 200 particles of the quick shifted normal over three steps returns the initial
-# particles at the first column of its velocities and the final ones at the last.
+# exponential, that `flag_value` takes the default where the flag is the last argument, that
+# `frame_slices` gives the first slice alone for one frame and throws an `ArgumentError` for none,
+# and that `march` of the 200 particles of the quick shifted normal over three steps returns the
+# initial particles at the first column of its velocities and the final ones at the last.
 #
 # Beside the runs, the gate includes `pd_lb_common.jl` and checks `--quick`, the step count and the
 # spline basis directly.
@@ -331,7 +334,10 @@ const MPLB_QUICK = Dict(
     "shifted-normal" => (npart = 200, final_time = 0.05, seed = 1),
     "double-maxwellian" => (npart = 1000, final_time = 0.05),
     "uniform" => (npart = 200, tstep = 1e-3, final_time = 0.05))
-const MPLB_FIGURES = ("initial_final_distribution", "conservation", "entropy_log")
+# The files of `save_collision_diagnostics`, after the stem and an underscore.
+const MPLB_FIGURES = ("initial_final_distribution.pdf", "projections_initial_final.pdf",
+    "projections_initial.pdf", "projections_final.pdf", "projections.gif", "conservation.pdf",
+    "entropy.pdf", "entropy_log.pdf")
 const MPLB_RATE_TOLERANCE = 0.05
 const RATE_ROW = r"^  rate check: fitted λ = (\S+), closed form (\S+), relative difference \S+$"m
 const CONTROL_ROW = r"^  control: the other form's rate (\S+), relative difference \S+$"m
@@ -541,6 +547,7 @@ unmade = start("pd_lb_fig11.jl", ["--quick"]; out = joinpath(NOT_A_DIRECTORY, "s
 mplb = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--bracket", bracket])
         for case in sort!(collect(keys(MPLB_QUICK)))
         for bracket in ("dougherty", "jeyakumar")]
+single_frame = start(MPLB_SCRIPT, ["--quick", "--case", "uniform", "--frames", "1"])
 unknown_case = start(MPLB_SCRIPT, ["--quick", "--case", "maxwellian"])
 unknown_bracket = start(MPLB_SCRIPT, ["--quick", "--bracket", "landau"])
 untolerant = start(MPLB_SCRIPT, ["--quick", "--case", "uniform", "--tolerance", "0.05"])
@@ -686,6 +693,18 @@ check(
     MPLB.flag_value(["--npart", "5", "--case"], "--case", "uniform") == "uniform" &&
         MPLB.flag_value(["--case", "uniform"], "--case", "shifted-normal") == "uniform",
     "flag_value takes the default where the flag is the last argument, and the value otherwise")
+let slices(n, nframes) =
+        try
+            MPLB.frame_slices(n, nframes)
+        catch e
+            e
+        end
+    check(
+        slices(6, 101) == 1:6 && slices(6, 2) == [1, 6] && slices(6, 3) == [1, 4, 6] &&
+            slices(6, 1) == [1] && slices(1, 1) == [1] && slices(6, 0) isa ArgumentError,
+        "frame_slices gives every slice, evenly spaced ones with the first and the last, or the " *
+        "first alone for one frame, and throws an ArgumentError for none")
+end
 let options = (npart = 200, nbasis = 41, tstep = 8e-4, final_time = 3 * 8e-4, nu = 1.0),
     relaxed = MPLB.march(MPLB.CASES["shifted-normal"], DoughertyBracket(), options;
         record = "unused.hdf5")
@@ -742,17 +761,15 @@ for job in jobs
         end
     elseif job.script == "pd_lb_fig7_8.jl" &&
            isfile(joinpath(job.runs, "pd_lb_fig7_8.hdf5"))
-        Random.seed!(1)
         drawn = initialize!(ParticleDistribution(1, 1, 200),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         z = h5read(joinpath(job.runs, "pd_lb_fig7_8.hdf5"), "z")
         check(z[:, 1] == drawn.particles.v[1, :],
             "pd_lb_fig7_8.jl starts from the velocities of the seed 1")
     elseif job.script == "pd_lb_fig3_6.jl"
         for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
             isfile(joinpath(job.runs, record)) || continue
-            Random.seed!(1)
-            example = ShiftedNormalV((-5.0, 5.0), 2.0)
+            example = ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1)
             drawn = initialize!(ParticleDistribution(1, 1, 200), example)
             z = h5read(joinpath(job.runs, record), "z")
             check(z[:, 1] == drawn.particles.v[1, :],
@@ -834,9 +851,8 @@ let record = joinpath(halt.runs, "pd_lb_fig7_8.hdf5"),
     n = check_stopped_steps(record, 0.03, QUICK["pd_lb_fig7_8.jl"].records[1][2].final_time)
 
     if n ≥ 1
-        Random.seed!(4)
         drawn = initialize!(ParticleDistribution(1, 1, 60),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 4))
         z = h5read(record, "z")
         check(size(z) == (60, n), "it records the velocities of each step: z of size $(size(z))")
         check(z[:, 1] == drawn.particles.v[1, :], "it records the velocities of the seed 4 first")
@@ -853,7 +869,7 @@ for job in mplb
     println("$(job.script) --case $(case) --bracket $(bracket)")
     run_output = finish(job)
     run_stem = "lenard_bernstein_metriplectic_$(case)_$(bracket)"
-    foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name).pdf")),
+    foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name)")),
         MPLB_FIGURES)
     run_record = joinpath(job.runs, run_stem * ".hdf5")
     check_record(run_record, job.args, (; MPLB_QUICK[case]..., case, bracket))
@@ -861,17 +877,15 @@ for job in mplb
     check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
         "$(run_stem).hdf5 records no stopped_at")
     if case == "double-maxwellian" && bracket == "dougherty"
-        Random.seed!(1)
         local drawn = initialize!(ParticleDistribution(1, 1, 1000),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         check(h5read(run_record, "z")[:, 1] == drawn.particles.v[1, :],
             "$(run_stem).hdf5 starts from the velocities of the seed 1")
     end
     case == "shifted-normal" || continue
     if bracket == "dougherty"
-        Random.seed!(1)
         local drawn = initialize!(ParticleDistribution(1, 1, 200),
-            ShiftedNormalV((-5.0, 5.0), 2.0))
+            ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1))
         check(h5read(run_record, "z")[:, 1] == drawn.particles.v[1, :],
             "$(run_stem).hdf5 starts from the velocities of the seed 1")
     end
@@ -897,6 +911,13 @@ for job in mplb
     control_difference = abs(fitted - alternative) / alternative
     check(control_difference > MPLB_RATE_TOLERANCE,
         "the fitted rate lies more than 5 % from the control: $(control_difference)")
+end
+
+println("$(MPLB_SCRIPT) --case uniform with --frames 1")
+finish(single_frame)
+foreach(MPLB_FIGURES) do name
+    stem = "lenard_bernstein_metriplectic_uniform_dougherty"
+    check_figure(joinpath(single_frame.results, "$(stem)_$(name)"))
 end
 
 for (job, flag, value) in ((unknown_case, "--case", "maxwellian"), (
@@ -928,8 +949,8 @@ let unsolved_output = finish(unsolved; fails = true, timed = false),
             unsolved_output),
         "it stops with the error of the Picard solve")
     foreach(
-        name -> check(!isfile(joinpath(unsolved.results, "$(stem)_$(name).pdf")),
-            "$(stem)_$(name).pdf is not written"),
+        name -> check(!isfile(joinpath(unsolved.results, "$(stem)_$(name)")),
+            "$(stem)_$(name) is not written"),
         MPLB_FIGURES)
     check_record(record, unsolved.args, (npart = 1000,))
     n = check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
@@ -953,7 +974,7 @@ for (job, condition) in ((tight, "closed form"), (loose, "control"))
     check(occursin("the rate check fails at the tolerance", edge_output),
         "it says that the rate check fails")
     stem = "lenard_bernstein_metriplectic_shifted-normal_dougherty"
-    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")), MPLB_FIGURES)
+    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name)")), MPLB_FIGURES)
     check(isfile(joinpath(job.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
 end
 

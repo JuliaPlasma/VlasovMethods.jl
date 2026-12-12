@@ -203,6 +203,27 @@ end
     @test abs(inv1.P - inv0.P) ≤ rtol * max(abs(inv0.P), one(T))
 end
 
+@testset "LowRankParityMidpoint zero solver tolerances converge to round-off ($T)" for T in (
+    Float64, Float32)
+    # the constructor accepts `solver_tol = 0` and `kl_solver_tol = 0`; the Newton–GMRES solves
+    # then stop at their round-off floor and give the step of the default tolerances, up to the
+    # default K/L tolerance `sqrt(eps(T))`
+    _, _, Y_ref, field_ref = make_grid_lr(T; nx = 12, nv = 24, rank = (4, 4))
+    F0 = copy(GridDistribution(Y_ref).values)
+    lowrank_step!(Y_ref, LowRankParityMidpoint((4, 4)), field_ref, zero(T), T(0.1))
+    F_ref = GridDistribution(Y_ref).values
+    @test norm(F_ref .- F0) > T(1e-3) * norm(F0)
+    rtol = sqrt(eps(T))
+    for kw in ((; solver_tol = 0), (; kl_solver_tol = 0), (;
+        solver_tol = 0, kl_solver_tol = 0))
+        _, _, Y, field = make_grid_lr(T; nx = 12, nv = 24, rank = (4, 4))
+        @test lowrank_step!(
+            Y, LowRankParityMidpoint((4, 4); kw...), field, zero(T), T(0.1)) ===
+              Y
+        @test norm(GridDistribution(Y).values .- F_ref) ≤ rtol * norm(F_ref)
+    end
+end
+
 @testset "LowRankParityMidpoint Spline CFL-free conservation and full-rank match ($T, $trunc, $gauge)" for T in (
         Float64, Float32),
     trunc in (:weighted, :unweighted),

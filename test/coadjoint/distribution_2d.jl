@@ -350,14 +350,13 @@ end
     expected_keys = (
         :mass, :energy_kinetic, :energy_potential, :energy,
         :momentum_x, :momentum_y, :purity_casimir, :cubic_casimir,
-        :gauss_error, :max_orthonormality_error)
+        :max_orthonormality_error)
     @test keys(invs) == expected_keys
     for val in values(invs)
         @test typeof(val) === T
         @test isfinite(val)
     end
     @test invs.energy === invs.energy_kinetic + invs.energy_potential
-    @test invs.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test invs.max_orthonormality_error < (T === Float64 ? 1e-12 : 1e-5)
     @test invs.energy_potential > zero(T)
     # Exact discrete mass matches discrete quadrature; resolved grid matches continuum mass & momenta
@@ -441,7 +440,6 @@ end
         @test isapprox(getfield(invs_sep, k), getfield(invs_gen, k);
             rtol = tol_sep, atol = tol_sep)
     end
-    @test invs_sep.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test invs_sep.max_orthonormality_error < (T === Float64 ? 1e-12 : 1e-5)
 
     # Separable truncation keywords rx, ry and rescale_mass
@@ -463,7 +461,6 @@ end
     exact_cubic = Lx * Ly * (one(T) + T(1.5) * alpha_p^2) / (T(36) * T(π)^2)
     @test isapprox(invs_pur.purity_casimir, exact_purity; rtol = 0.01)
     @test isapprox(invs_pur.cubic_casimir, exact_cubic; rtol = 0.03)
-    @test invs_pur.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
     @test invs_pur.max_orthonormality_error < (T === Float64 ? 1e-12 : 1e-5)
 
     # Post-construction mutation of direct inputs preserves stored arrays
@@ -507,23 +504,13 @@ end
         @test isapprox(abs(Uk_nyq[Nx ÷ 2 + 1, 1, 1]), sqrt(T(Nx * Ny)); rtol = 8 * eps(T))
     end
 
-    # Extreme domain where Lx * Ly overflows T while (mass / Lx) / Ly is finite and O(0.1)
-    L_nb = T === Float32 ? T(3.0f19) : T(2.0e154)
-    Λ_nb = T === Float32 ? T[T(1.0f38)] : T[T(1.0e308)]
-    @test isinf(L_nb * L_nb)
-    b_nb = CoadjointFourierBasis2D((zero(T), L_nb), (zero(T), L_nb), 4, 4; hbar = one(T))
-    U_nb = zeros(Complex{T}, 4, 4, 1)
-    U_nb[1, 1, 1] = T(0.6)
-    U_nb[2, 2, 1] = T(0.8)
-    d_nb = CoadjointOrbitDistribution2D(b_nb, U_nb, Λ_nb)
-    invs_nb = coadjoint_invariants(d_nb)
-    @test isfinite(invs_nb.gauss_error)
-    @test invs_nb.gauss_error < (T === Float64 ? 1e-13 : 1e-5)
-
     # Basis with finite Tx, Ty whose sum Tx[3] + Ty[3] overflows T: coadjoint_invariants stays exact
     h_tt = T === Float32 ? T(6.0f18) : T(5.0e153)
     b_tt = CoadjointFourierBasis2D((zero(T), T(4.0)), (zero(T), T(4.0)), 4, 4; hbar = h_tt)
     @test isinf(b_tt.Tx[3] + b_tt.Ty[3])
+    U_nb = zeros(Complex{T}, 4, 4, 1)
+    U_nb[1, 1, 1] = T(0.6)
+    U_nb[2, 2, 1] = T(0.8)
     d_tt0 = CoadjointOrbitDistribution2D(b_tt, U_nb, T[zero(T)])
     invs_tt0 = coadjoint_invariants(d_tt0)
     @test invs_tt0.energy_kinetic === zero(T)
@@ -613,7 +600,6 @@ end
         @test invs_z.energy === zero(T)
         @test invs_z.purity_casimir === zero(T)
         @test invs_z.cubic_casimir === zero(T)
-        @test invs_z.gauss_error === zero(T)
         @test invs_z.max_orthonormality_error === zero(T)
     end
 
@@ -673,9 +659,16 @@ end
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, ok1, ok1, ok1, ok1; q = zero(T))
 
-    # Rebound wrong-shape field throws DimensionMismatch in coadjoint_invariants
+    # The array fields are const: rebinding throws, in-place writes work
     d_mut = CoadjointOrbitDistribution2D(basis, U_ok, Λ_ok)
-    d_mut.Λ = T[one(T)]
+    @test_throws r"^setfield!: const field \.U of type" (d_mut.U = copy(d_mut.U))
+    @test_throws r"^setfield!: const field \.Λ of type" (d_mut.Λ = copy(d_mut.Λ))
+    d_mut.U .= d_mut.U
+    d_mut.Λ .= d_mut.Λ
+    @test d_mut.U == U_ok && d_mut.Λ == Λ_ok
+
+    # A resized d.Λ throws DimensionMismatch in coadjoint_invariants
+    resize!(d_mut.Λ, 1)
     @test_throws r"^DimensionMismatch: coadjoint_invariants: d\.Λ has length" coadjoint_invariants(d_mut)
 end
 
@@ -819,10 +812,10 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: d\.Λ entries must be non-negative" coadjoint_step!(
         d_bad_Λ, method, ws, T(0.1))
 
-    # Rebound wrong shape throws DimensionMismatch
+    # A resized d.Λ throws DimensionMismatch
     d_bad_sh = CoadjointOrbitDistribution2D(basis, d.U, d.Λ; q)
-    d_bad_sh.U = zeros(Complex{T}, Nx + 1, Ny, R)
-    @test_throws r"^DimensionMismatch: coadjoint_step!: d\.U has spatial size" coadjoint_step!(
+    push!(d_bad_sh.Λ, zero(T))
+    @test_throws r"^DimensionMismatch: coadjoint_step!: d\.Λ has length" coadjoint_step!(
         d_bad_sh, method, ws, T(0.1))
 
     # Zero step is a no-op returning d
@@ -855,7 +848,6 @@ end
 
     tol_cons = T === Float64 ? 1e-12 : 1e-4
     tol_rev = T === Float64 ? 1e-12 : 1e-5
-    tol_gauss = T === Float64 ? 1e-13 : 1e-5
 
     for ord in (2, 4)
         method = CoadjointSplitting(ord)
@@ -880,7 +872,6 @@ end
         @test isapprox(invs_end.purity_casimir, invs0.purity_casimir; rtol = tol_cons)
         @test isapprox(invs_end.cubic_casimir, invs0.cubic_casimir; rtol = tol_cons)
         @test invs_end.max_orthonormality_error < tol_rev
-        @test invs_end.gauss_error < tol_gauss
         @test abs(invs_end.energy - invs0.energy) / abs(invs0.energy) <
               (ord == 2 ? T(5e-2) : T(5e-3))
 

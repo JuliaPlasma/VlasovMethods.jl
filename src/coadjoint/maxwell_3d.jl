@@ -3,26 +3,26 @@ function _check_maxwell_3d_dims(basis::CoadjointFourierBasis3D,
         Ax::AbstractArray{<:Any, 3}, Ay::AbstractArray{<:Any, 3},
         Az::AbstractArray{<:Any, 3}, Ex_perp::AbstractArray{<:Any, 3},
         Ey_perp::AbstractArray{<:Any, 3}, Ez_perp::AbstractArray{<:Any, 3},
-        context::AbstractString, prefix::AbstractString)
+        context::AbstractString)
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     (size(U, 1) == Nx && size(U, 2) == Ny && size(U, 3) == Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)U has spatial size " *
+        "$context: U has spatial size " *
         "($(size(U, 1)), $(size(U, 2)), $(size(U, 3))), expected ($Nx, $Ny, $Nz)"))
     R = size(U, 4)
     length(Λ) == R || throw(DimensionMismatch(
-        "$context: $(prefix)Λ has length $(length(Λ)), expected $R"))
+        "$context: Λ has length $(length(Λ)), expected $R"))
     size(Ax) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Ax has size $(size(Ax)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Ax has size $(size(Ax)), expected ($Nx, $Ny, $Nz)"))
     size(Ay) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Ay has size $(size(Ay)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Ay has size $(size(Ay)), expected ($Nx, $Ny, $Nz)"))
     size(Az) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Az has size $(size(Az)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Az has size $(size(Az)), expected ($Nx, $Ny, $Nz)"))
     size(Ex_perp) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Ex_perp has size $(size(Ex_perp)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Ex_perp has size $(size(Ex_perp)), expected ($Nx, $Ny, $Nz)"))
     size(Ey_perp) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Ey_perp has size $(size(Ey_perp)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Ey_perp has size $(size(Ey_perp)), expected ($Nx, $Ny, $Nz)"))
     size(Ez_perp) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-        "$context: $(prefix)Ez_perp has size $(size(Ez_perp)), expected ($Nx, $Ny, $Nz)"))
+        "$context: Ez_perp has size $(size(Ez_perp)), expected ($Nx, $Ny, $Nz)"))
     N_tot = length(basis)
     1 <= R <= N_tot || throw(ArgumentError(
         "$context: rank R = $R must lie in 1:$N_tot"))
@@ -158,7 +158,7 @@ function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
         Array{T, 3}, Array{T, 3}, Array{T, 3}} where {T <: Union{Float32, Float64}}
     Base.require_one_based_indexing(U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
     _check_maxwell_3d_dims(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp,
-        "CoadjointMaxwellState3D", "")
+        "CoadjointMaxwellState3D")
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState3D")
     !_has_bool_numeric_entry(U) || throw(ArgumentError(
         "CoadjointMaxwellState3D: U entries must be numeric, not Bool"))
@@ -240,12 +240,14 @@ Fields:
     (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
-  - `U::Array{Complex{T}, 4}`: `Nx × Ny × Nz × R` orbital tensor;
-  - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights;
-  - `Ax::Array{T, 3}`, `Ay::Array{T, 3}`, `Az::Array{T, 3}`: `Nx × Ny × Nz` Coulomb-gauge vector
-    potential components;
-  - `Ex_perp::Array{T, 3}`, `Ey_perp::Array{T, 3}`, `Ez_perp::Array{T, 3}`: `Nx × Ny × Nz`
-    solenoidal transverse electric field components.
+  - `U::Array{Complex{T}, 4}` (`const`): `Nx × Ny × Nz × R` orbital tensor;
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights;
+  - `Ax::Array{T, 3}`, `Ay::Array{T, 3}`, `Az::Array{T, 3}` (`const`): `Nx × Ny × Nz`
+    Coulomb-gauge vector potential components;
+  - `Ex_perp::Array{T, 3}`, `Ey_perp::Array{T, 3}`, `Ez_perp::Array{T, 3}` (`const`):
+    `Nx × Ny × Nz` solenoidal transverse electric field components.
+
+The array fields cannot be rebound and are updated in place; each holds its own storage.
 
     CoadjointMaxwellState3D(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
         q = -one(T), B0 = zero(T), project_coulomb = false)
@@ -295,14 +297,14 @@ mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
     const q::T
     const B0::T
-    U::Array{Complex{T}, 4}
-    Λ::Vector{T}
-    Ax::Array{T, 3}
-    Ay::Array{T, 3}
-    Az::Array{T, 3}
-    Ex_perp::Array{T, 3}
-    Ey_perp::Array{T, 3}
-    Ez_perp::Array{T, 3}
+    const U::Array{Complex{T}, 4}
+    const Λ::Vector{T}
+    const Ax::Array{T, 3}
+    const Ay::Array{T, 3}
+    const Az::Array{T, 3}
+    const Ex_perp::Array{T, 3}
+    const Ey_perp::Array{T, 3}
+    const Ez_perp::Array{T, 3}
 
     function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
             @nospecialize(U::AbstractArray{<:Number, 4}),
@@ -331,9 +333,10 @@ Base.size(st::CoadjointMaxwellState3D, dim::Integer) = size(st.U, dim)
 
 function _check_maxwell_3d_shape(
         st::CoadjointMaxwellState3D, context::AbstractString)
-    return _check_maxwell_3d_dims(
-        st.basis, st.U, st.Λ, st.Ax, st.Ay, st.Az,
-        st.Ex_perp, st.Ey_perp, st.Ez_perp, context, "st.")
+    R = size(st.U, 4)
+    length(st.Λ) == R || throw(DimensionMismatch(
+        "$context: st.Λ has length $(length(st.Λ)), expected $R"))
+    return nothing
 end
 
 function _init_maxwell_3d_field(basis::CoadjointFourierBasis3D{T},
@@ -900,8 +903,8 @@ where every field is a fresh `Array{T, 3}` of size `(Nx, Ny, Nz)`:
     ``v_y - q \bar{A}_y - q B_0 (x - a_x)``, each wrapped into the Brillouin zone as a whole, with
     ``\bar{A}_x`` and ``\bar{A}_y`` the means of `Ax` along `x` and of `Ay` along `y`.
 
-Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every field
+evaluates in plain `T` arithmetic without rescaling intermediates
 (density sums, FFTs, the Poisson product `q * G_hat`, derivative and current products), so a state
 or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K203).
 """
@@ -963,7 +966,7 @@ end
 Compute the exact 3D3V operator and electromagnetic invariants of `st` in precision `T`, returning
 a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `energy_kinetic_z`,
 `energy_kinetic`, `energy_E_long`, `energy_E_perp`, `energy_B`, `energy`, `purity_casimir`,
-`cubic_casimir`, `gauss_error`, `div_B_error`, `div_A_error`, `div_E_perp_error`, and
+`cubic_casimir`, `div_B_error`, `div_A_error`, `div_E_perp_error`, and
 `max_orthonormality_error`, each of type `T`:
 
   - exact Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
@@ -979,24 +982,19 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
   - exact additivity `energy == ((energy_kinetic + energy_E_long) + energy_E_perp) + energy_B`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`;
-  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is `n` without its
-    mean and its Nyquist modes, which `basis.G_hat` gives no potential, solenoidal magnetic
-    divergence residual `div_B_error = max|∇ · (∇ × A)|`, Coulomb-gauge divergence residuals
-    `div_A_error` and `div_E_perp_error`, and orbital overlap residual
+  - solenoidal magnetic divergence residual `div_B_error = max|∇ · (∇ × A)|`, Coulomb-gauge
+    divergence residuals `div_A_error` and `div_E_perp_error`, and orbital overlap residual
     `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
-`gauss_error` and `div_B_error` are structural identities. `ϕ` is the Poisson solve of `q n_G`,
-and the Gauss residual applies the same `k2` whose inverse gives `ϕ`; `B` is the spectral curl of
-`A`, and its divergence applies the same `kx_d1`, `ky_d1`, `kz_d1` to the same array. Both
-residuals therefore measure the round-off of an algebraic zero for every state, and detect no
-Gauss-law violation and no magnetic monopole. A charge mode at a Nyquist index has no potential,
-no longitudinal field and no share of `energy_E_long`.
+`div_B_error` is a structural identity: `B` is the spectral curl of `A`, and its divergence
+applies the same `kx_d1`, `ky_d1`, `kz_d1` to the same array, so the residual measures the
+round-off of an algebraic zero for every state and detects no magnetic monopole. A charge mode at
+a Nyquist index has no potential, no longitudinal field and no share of `energy_E_long`.
 
-Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
-intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^3`,
-`ħ^6`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
-overflow (K203).
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, FFTs,
+field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose
+values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K203).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
@@ -1019,24 +1017,12 @@ function coadjoint_maxwell_invariants(
 
     _maxwell_3d_density_poisson!(n, buf1, buf2, plan_f3, plan_b3, st)
     k2 = basis.k2
-    G_hat = basis.G_hat
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        buf3[i, j, l] = Complex{T}(n[i, j, l])
-    end
-    mul!(buf3, plan_f3, buf3)
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        buf2[i, j, l] = iszero(G_hat[i, j, l]) ? zero(Complex{T}) :
-                        k2[i, j, l] * buf2[i, j, l] - q * buf3[i, j, l]
-    end
-    mul!(buf2, plan_b3, buf2)
 
     mass = dV * sum(n)
     n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
     s_ep = zero(T)
-    gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         s_ep += (n[i, j, l] - n_bar) * real(buf1[i, j, l])
-        gauss_error = max(gauss_error, abs(real(buf2[i, j, l])))
     end
     energy_E_long = (T(0.5) * q) * dV * s_ep
 
@@ -1090,7 +1076,7 @@ function coadjoint_maxwell_invariants(
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_kinetic_z, energy_kinetic,
         energy_E_long, energy_E_perp, energy_B, energy,
-        purity_casimir, cubic_casimir, gauss_error,
+        purity_casimir, cubic_casimir,
         div_B_error, div_A_error, div_E_perp_error, max_orthonormality_error)
 end
 
@@ -1718,13 +1704,13 @@ using the 5-piece exact-Lie–Poisson Peierls–Coulomb splitting
 returning `st`. The three-argument convenience form allocates a temporary
 [`CoadjointMaxwellWorkspace`](@ref).
 
-Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-workspace data type, grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and
-rank), finiteness and non-`Bool`
-type of `τ`, finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`,
-`st.Ax`, `st.Ay`, `st.Az`, `st.Ex_perp`, `st.Ey_perp`, `st.Ez_perp`, and non-negativity of `st.Λ`.
-Throws `DimensionMismatch` on array shape mismatches and `ArgumentError` on all other invalid
-inputs. A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
+Before any write, validates the length of `st.Λ`, workspace compatibility (basis kind, element
+type, workspace data type, grid size, domains, `hbar`, charge `q`, external magnetic field `B0`,
+and rank), finiteness and non-`Bool` type of `τ`, finiteness of `method.tol` in `T = eltype(st)`,
+finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`, `st.Az`, `st.Ex_perp`, `st.Ey_perp`, `st.Ez_perp`,
+and non-negativity of `st.Λ`. Throws `DimensionMismatch` if `st.Λ` has been resized and
+`ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns `st` unchanged;
+negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and applies the exact

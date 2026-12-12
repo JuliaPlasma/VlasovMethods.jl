@@ -2,7 +2,8 @@
 # `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`, and the driver of
 # the metriplectic manuscript's tests, `lenard_bernstein_metriplectic.jl`. Each driver includes
 # this file first. It holds the command line with `--quick`, the spline basis of `M` basis
-# functions, the time stepping, the HDF5 record and the saving of a figure.
+# functions, the time stepping, the HDF5 record and the saving of a figure, and includes the
+# diagnostics of `collision_diagnostics.jl`.
 #
 # The knots of the basis are the option `--knots` of the five figure drivers (`DRIVER_KNOTS`).
 # The default of `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`,
@@ -23,9 +24,9 @@
 const STARTED = time()
 
 include(joinpath(@__DIR__, "options.jl"))
+include(joinpath(@__DIR__, "collision_diagnostics.jl"))
 
 using Printf
-using Random
 
 using CairoMakie
 using HDF5
@@ -172,14 +173,29 @@ throws the `ArgumentError` of `choose`.
 velocity_distribution(knots, v, nbasis) = choose(DRIVER_KNOTS, "--knots", knots)(v, nbasis)
 
 """
-    initial_distribution(example, npart; seed = nothing)
+    initial_distribution(example, npart)
 
-`npart` particles of one position and one velocity dimension, drawn from `example`. With a
-`seed`, the global random number generator is seeded with it first.
+`npart` particles of one position and one velocity dimension, drawn from `example` with the seed
+that `example` holds.
 """
-function initial_distribution(example, npart::Integer; seed = nothing)
-    seed === nothing || Random.seed!(seed)
+function initial_distribution(example, npart::Integer)
     return initialize!(ParticleDistribution(1, 1, npart), example)
+end
+
+"""
+    with_seed(example, seed)
+
+The example of the same parameters as `example`, with the seed `seed`: the example of a constant
+table, drawn at the seed of a run's options.
+"""
+function with_seed(example::ShiftedNormalV, seed)
+    return ShiftedNormalV(example.domain, example.shift; seed)
+end
+function with_seed(example::DoubleMaxwellian, seed)
+    return DoubleMaxwellian(; domain = example.domain, shift = example.shift, seed)
+end
+function with_seed(example::UniformDistribution, seed)
+    return UniformDistribution(example.xdomain, example.vdomain; seed)
 end
 
 """
@@ -232,43 +248,25 @@ function integrate!(stopped, method::GeometricIntegrator, final_time, tstep)
 end
 
 """
-    diagnostics(z, dist, sdist) -> NamedTuple
-
-The mass `Σ w`, the momentum `Σ w v`, the energy `Σ w v² / 2` and the entropy
-`S_h = ∫ f_s log|f_s| dv` of the projection onto `sdist`, at each column of `z`. `dist` gives the
-weights, which no step changes; the projection overwrites the coefficients of `sdist`.
-"""
-function diagnostics(z, dist, sdist)
-    w = dist.particles.w[1, :]
-    entropy = CollisionEntropy(sdist)
-    S = map(eachcol(z)) do v
-        projection(collect(v), dist, sdist)
-        entropy()
-    end
-    return (mass = fill(sum(w), size(z, 2)), momentum = vec(sum(w .* z; dims = 1)),
-        energy = vec(sum(w .* z .^ 2; dims = 1)) ./ 2, entropy = S)
-end
-
-"""
-    relax(example, npart, options; record, seed = nothing, model = ConservativeLenardBernstein,
+    relax(example, npart, options; record, model = ConservativeLenardBernstein,
         integrator = GeometricIntegrator) -> NamedTuple
 
-One run of a collision operator from `npart` particles of `example`: the cubic spline of
-`options.nbasis` functions on the knots `options.knots` of `DRIVER_KNOTS`, built from the initial
-velocities and fixed for the run, the collision frequency `options.nu`, and the integrator
-`integrator(model, (0, options.final_time), options.tstep)`, by default the model's own, the
-implicit midpoint rule for `ConservativeLenardBernstein`. Returns the initial and the final
-particles, the times `t`, the velocities `z` and the `diagnostics`; the driver writes the record
-`record` of a run that completes.
+One run of a collision operator from `npart` particles of `example`, drawn with the seed that
+`example` holds: the cubic spline of `options.nbasis` functions on the knots `options.knots` of
+`DRIVER_KNOTS`, built from the initial velocities and fixed for the run, the collision frequency
+`options.nu`, and the integrator `integrator(model, (0, options.final_time), options.tstep)`, by
+default the model's own, the implicit midpoint rule for `ConservativeLenardBernstein`. Returns
+the initial and the final particles, the times `t`, the velocities `z` and the `diagnostics`; the
+driver writes the record `record` of a run that completes.
 
 A projection that throws, on `f_s ≤ 0` at a particle or on a particle that left the velocity
 domain, stops the run with its error. The record `record` is then written with the attribute
 `stopped_at`, the time of the step that threw, and the datasets `t` and `z` of the steps reached,
 before the error is rethrown, so that the driver writes no figure and exits non-zero.
 """
-function relax(example, npart::Integer, options; record, seed = nothing,
+function relax(example, npart::Integer, options; record,
         model = ConservativeLenardBernstein, integrator = GeometricIntegrator)
-    dist = initial_distribution(example, npart; seed)
+    dist = initial_distribution(example, npart)
     initial = deepcopy(dist)
     sdist = velocity_distribution(options.knots, dist.particles.v[1, :], options.nbasis)
     collisions = model(dist, CollisionEntropy(sdist); ν = options.nu)

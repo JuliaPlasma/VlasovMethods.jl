@@ -33,8 +33,10 @@ Lenard–Bernstein runs.
 The arguments in parentheses are positional, and those after a semicolon are keywords. Every
 argument has a default, which the docstring of the example states.
 
-The draws use the global random number generator. Seed it with `Random.seed!` before a draw, so
-that a run can be repeated. The positions and the velocities are independent draws.
+Each example also takes the keyword `seed`, of the default `20261107`, and draws from
+`Random.MersenneTwister(seed)`, so a sample does not depend on the state of the global generator
+and the same seed gives the same sample within one Julia version. The positions and the
+velocities are independent draws.
 
 ### The bump-on-tail
 
@@ -54,10 +56,8 @@ position with the probability ``f_x(x)/(1 + \varepsilon)`` and gives every parti
 weight ``f_x(x) L / N``. Both sampling methods are internal types:
 
 ```@example bumpontail
-using Random
 using VlasovMethods
 
-Random.seed!(1234)
 params = BumpOnTail()
 accepted = initialize!(ParticleDistribution(1, 1, 10_000), params)
 weighted = initialize!(ParticleDistribution(1, 1, 10_000), params,
