@@ -1,9 +1,5 @@
 module VlasovMethods
 
-using Logging: global_logger
-using TerminalLoggers: TerminalLogger
-global_logger(TerminalLogger())
-
 using FFTW
 using HDF5
 using LinearAlgebra
