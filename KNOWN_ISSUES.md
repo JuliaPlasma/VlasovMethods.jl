@@ -285,12 +285,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K76 · A numeric flag of `scripts/options.jl` is taken as given, so a bad value fails inside the run.
 
-- **location:** `scripts/options.jl:48`
+- **location:** `scripts/options.jl` `parse_value(::T, value) where {T <: Number}`
 - **evidence:** a numeric default is read with `parse(T, value)` and never range-checked, so
   `julia --project=scripts scripts/vlasov_poisson.jl --tstep 0` exits 1 on `ArgumentError: range
-  step cannot be zero`, raised by `Base`'s `(::Colon)` from `src/methods/splitting.jl:75`, and the
+  step cannot be zero`, raised by `Base`'s `(::Colon)` from `src/methods/splitting.jl`, and the
   message names neither the flag nor the value. The drivers that parse a `--tstep` are
-  `lenard_bernstein.jl`, `lenard_bernstein_metriplectic.jl`, `profile.jl` and `vlasov_poisson.jl`.
+  `lenard_bernstein.jl`, `profile.jl` and `vlasov_poisson.jl`.
 - **kind:** defect
 - **found:** 2026-10-26
 
@@ -1094,15 +1094,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 
-- **location:** `src/methods/method.jl:26`
-- **evidence:** `_run_solve!` (`:26`) reads `solver.state`, `solver.prob` and `solver.method` of a
+- **location:** `src/methods/method.jl` `function _run_solve!(`
+- **evidence:** `_run_solve!` reads `solver.state`, `solver.prob` and `solver.method` of a
   `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
-  `landau.solver.x` (`src/methods/Landau_solver.jl:202`). `_needs_jacobian` reads
-  `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl:10-12`), and
-  `_member_count` reads `Fallback.members` (`:21`). `relax_frozen` of
-  `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
+  `landau.solver.x` (`src/methods/Landau_solver.jl` `landau.solver.x isa Vector{T}`).
+  `_needs_jacobian` reads `Anderson.member`, `Broyden.member` and `Fallback.members`
+  (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
+  `_member_count` reads `Fallback.members` (`src/methods/method.jl`
+  `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
+  `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
   `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
-  docstring (`src/nonlinear/solver.jl:412-414`) documents only `x` and `p`. The bound
+  docstring (GeometricSolvers 0.1.0, `src/nonlinear/solver.jl:412-414`) documents only `x` and
+  `p`. The bound
   `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read because `solve!`
   takes no options for one call, and each step sets its own tolerance and budget.
   JuliaGNI/GeometricSolvers.jl#161 ("Per-call options for solve! and a public needs_jacobian",
@@ -1146,11 +1149,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** #171
 
-### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
+### K162 · `relax_frozen` of the Lenard–Bernstein driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
 
-- **location:** `scripts/lenard_bernstein_metriplectic.jl:238`
-- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD` (`:238`),
-  `VlasovMethods._mlb_no_jacobian!` (`:239`) and `VlasovMethods._run_solve!` (`:257`). It builds
+- **location:** `scripts/lenard_bernstein.jl` `function relax_frozen(`
+- **evidence:** the function reads `VlasovMethods._MLB_DEFAULT_METHOD`,
+  `VlasovMethods._mlb_no_jacobian!` and `VlasovMethods._run_solve!`. It builds
   its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
   each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
   With the shared budget, `fld(999, 2) = 499` iterations for each member,

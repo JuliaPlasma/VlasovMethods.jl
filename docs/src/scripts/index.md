@@ -8,11 +8,12 @@ parameters gives.
 |:--|:--|:--|
 | Symplectic model reduction methods for the Vlasov equation | [Symplectic model reduction](reduced_basis.md) | `bump_on_tail_*.jl`, `analytic_quadratic.jl` |
 | PD-LB, particle discretisation of the Lenard–Bernstein operator | [The collision manuscripts](collisions.md) | `pd_lb_*.jl` |
-| MP-LB, metriplectic particle methods for the Lenard–Bernstein operator | [The collision manuscripts](collisions.md) | `lenard_bernstein_metriplectic.jl` |
+| MP-LB, metriplectic particle methods for the Lenard–Bernstein operator | [The collision manuscripts](collisions.md) | `lenard_bernstein.jl` |
 | MP-L, metriplectic particle methods for the Landau operator | [The collision manuscripts](collisions.md) | `landau_cases.jl`, `landau_compare.jl` |
 
-The other scripts are examples of their own: `vlasov_poisson.jl` and `lenard_bernstein.jl` run the
-models of [Getting started](../manual/getting_started.md) from the command line,
+The other scripts are examples of their own: `vlasov_poisson.jl` and the case `normal` of
+`lenard_bernstein.jl` run the models of [Getting started](../manual/getting_started.md) from the
+command line,
 `landau_damping_1d1v.jl` fits the damping rate of the grid model, and `verify_conservation.jl`
 measures the conservation properties of the conservative Lenard–Bernstein operator on the three
 boundary conditions of the spline basis.
@@ -45,7 +46,7 @@ collision manuscripts also write the attribute `script` and one attribute per op
 
 The flag `--quick` of the collision drivers replaces some of the manuscripts' parameters with
 smaller ones. `scripts/gate.jl` runs every driver with it, each in a process of its own and into a
-temporary directory, and checks that each exits 0 within 900 s, writes its figures and its HDF5
+temporary directory, and checks that each exits 0 within 1500 s, writes its figures and its HDF5
 files, and records its provenance:
 
 ```

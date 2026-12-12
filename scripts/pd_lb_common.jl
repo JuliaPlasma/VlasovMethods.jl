@@ -1,6 +1,7 @@
 # The part that the drivers of the Lenard–Bernstein manuscript's figures share: `pd_lb_fig1_2.jl`,
 # `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`, and the driver of
-# the metriplectic manuscript's tests, `lenard_bernstein_metriplectic.jl`. Each driver includes
+# the metriplectic manuscript's tests and the Lenard–Bernstein example, `lenard_bernstein.jl`.
+# Each driver includes
 # this file first. It holds the command line with `--quick`, the spline basis of `M` basis
 # functions, the time stepping, the HDF5 record and the saving of a figure, and includes the
 # diagnostics of `collision_diagnostics.jl`.
