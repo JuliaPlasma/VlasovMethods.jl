@@ -1381,3 +1381,108 @@ end
     _, ylims = saved_log_limits(plot_convergence(T[0.4, 0.2, 0.1], T[0.1, 0.02, 0.005]))
     @test isnothing(ylims)
 end
+
+@testset "Landau 2D plotting and animation functions, $T" for T in (Float64, Float32)
+    dom = T(2.25)
+    edges = commensurate_bin_edges(T(2.0), dom, 8)
+    grid_v = collect(range(-dom, dom; length = 17))
+    axis = range(-T(2.0), T(2.0); length = 8)
+    v_init = Matrix{T}(undef, 2, 64)
+    w = Vector{T}(undef, 64)
+    for (k, (x, y)) in enumerate(Iterators.product(axis, axis))
+        v_init[1, k] = x
+        v_init[2, k] = y
+        w[k] = exp(-x^2 / T(1.0) - y^2 / T(0.6))
+    end
+    w ./= sum(w)
+    v_final = copy(v_init)
+    v_final[1, :] .*= T(0.95)
+    v_final[2, :] .*= T(1.05)
+
+    f_init = [exp(-x^2 - y^2 / T(0.6)) / T(2π) - T(1e-4) for x in grid_v, y in grid_v]
+    f_final = [exp(-(x^2 + y^2) / T(0.8)) / T(2π) for x in grid_v, y in grid_v]
+    ref_grid = [exp(-(x^2 + y^2) / T(0.8)) / T(2π) for x in grid_v, y in grid_v]
+
+    fig_dist = plot_landau_distribution(v_init, v_final, w, f_init, f_final, grid_v, edges;
+        domain = dom, title = "Bi-Maxwellian — Pairwise Landau",
+        ref_init = ref_grid, ref_final = ref_grid)
+    @test fig_dist isa Figure
+    png_file = tempname() * ".png"
+    save(png_file, fig_dist)
+    @test filesize(png_file) > 0
+
+    t = collect(range(zero(T), T(5.0); length = 11))
+    run1 = (
+        t = t,
+        mass = ones(T, 11),
+        momentum = zeros(T, 2, 11),
+        energy = fill(T(0.4), 11) .+ T(1e-15) .* collect(T, 0:10),
+        entropy = -T(1.87) .- T(0.03) .* (one(T) .- exp.(-t)),
+        T11 = T(0.4) .+ T(0.1) .* exp.(-T(8) .* t),
+        T22 = T(0.4) .- T(0.1) .* exp.(-T(8) .* t),
+        M4 = T(6.9) .+ T(0.7) .* (one(T) .- exp.(-t)),
+        domain = dom,
+        edges = edges,
+        grid_v = grid_v,
+        label = "Pairwise Landau"
+    )
+    run2 = merge(run1, (
+        entropy = run1.entropy .- T(1e-4),
+        M4 = run1.M4 .+ T(2e-3),
+        label = "Landau (spline)"
+    ))
+
+    for fig in (
+        plot_landau_conservation(run1; title = "Single"),
+        plot_landau_conservation((run1, run2); title = "Compare"),
+        plot_landau_entropy(run1; title = "Single"),
+        plot_landau_entropy((run1, run2); title = "Compare"),
+        plot_landau_moments(run1; case = "bimaxwellian", gamma = 0.0, title = "BiM"),
+        plot_landau_moments((run1, run2); case = "bimaxwellian", gamma = -3.0, title = "BiM C"),
+        plot_landau_moments(run1; case = "bkw", gamma = 0.0, title = "BKW M"),
+        plot_landau_moments(run1; case = "bkw", gamma = -3.0, title = "BKW C"),
+        plot_landau_moments((run1, run2); case = "bkw", gamma = -3.0, title = "BKW Comp")
+    )
+        @test fig isa Figure
+        save(png_file, fig)
+        @test filesize(png_file) > 0
+        ax = first(c for c in fig.content if c isa Axis)
+        @test ax.limits[][1] == (0.0, 5.0)
+    end
+
+    # Animations (two frames each)
+    gif1 = tempname() * ".gif"
+    evo_frames = [
+        (index = 1, t = t[1], v = v_init, w = w, fs = f_init, ref = ref_grid),
+        (index = 11, t = t[end], v = v_final, w = w, fs = f_final, ref = ref_grid)
+    ]
+    @test animate_landau_evolution(gif1, run1, evo_frames;
+        case = "bimaxwellian", gamma = 0.0, framerate = 2) == gif1
+    @test filesize(gif1) > 0
+
+    gif2 = tempname() * ".gif"
+    cmp_frames = [
+        (t = t[1], idx1 = 1, idx2 = 1, v1 = v_init, w1 = w, fs1 = f_init,
+            v2 = v_init, w2 = w, fs2 = f_init, ref = ref_grid),
+        (t = t[end], idx1 = 11, idx2 = 11, v1 = v_final, w1 = w, fs1 = f_final,
+            v2 = v_final, w2 = w, fs2 = f_final, ref = ref_grid)
+    ]
+    @test animate_landau_comparison(gif2, run1, run2, cmp_frames;
+        case = "bkw", gamma = -3.0, framerate = 2) == gif2
+    @test filesize(gif2) > 0
+
+    # Error guards
+    @test_throws r"^ArgumentError: domain must be positive and finite" plot_landau_distribution(
+        v_init, v_final, w, f_init, f_final, grid_v, edges; domain = -one(T))
+    @test_throws r"^DimensionMismatch: f_init has size \(3, 3\); expected \(17, 17\)$" plot_landau_distribution(
+        v_init, v_final, w, zeros(T, 3, 3), f_final, grid_v, edges; domain = dom)
+    @test_throws r"^ArgumentError: no Landau run to plot$" plot_landau_conservation(NamedTuple[])
+    @test_throws r"^ArgumentError: a Landau run holds at least two times" plot_landau_entropy(
+        (t = T[0.0], entropy = T[-1.0]))
+    @test_throws r"^DimensionMismatch: T22 holds 10; t holds 11$" plot_landau_moments(
+        merge(run1, (T22 = run1.T22[1:(end - 1)],)); case = "bimaxwellian")
+    @test_throws r"^ArgumentError: `frames` holds no frame$" animate_landau_evolution(
+        gif1, run1, NamedTuple[]; case = "bimaxwellian")
+    @test_throws r"^ArgumentError: `frames` holds no frame$" animate_landau_comparison(
+        gif2, run1, run2, NamedTuple[]; case = "bkw")
+end

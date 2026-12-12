@@ -35,7 +35,10 @@ using VlasovMethods
             VlasovMethods.plot_phase_space, VlasovMethods.plot_collision_distribution,
             VlasovMethods.plot_drift, VlasovMethods.plot_entropy, VlasovMethods.plot_error,
             VlasovMethods.plot_convergence, VlasovMethods.plot_cost,
-            VlasovMethods.plot_velocity_projections, VlasovMethods.animate_velocity_projections)
+            VlasovMethods.plot_velocity_projections, VlasovMethods.animate_velocity_projections,
+            VlasovMethods.plot_landau_distribution, VlasovMethods.plot_landau_conservation,
+            VlasovMethods.plot_landau_entropy, VlasovMethods.plot_landau_moments,
+            VlasovMethods.animate_landau_evolution, VlasovMethods.animate_landau_comparison)
         for f in PLOTTING
             @assert isempty(methods(f)) "\$f has a method"
         end
@@ -65,7 +68,36 @@ using VlasovMethods
                 vdomain = (-1.0, 1.0)),
             () -> VlasovMethods.animate_velocity_projections("a.gif",
                 [(v = [0.0, 1.0], v̇ = [0.5, 0.4], f = identity, df = identity, title = "a")];
-                vdomain = (-1.0, 1.0)))
+                vdomain = (-1.0, 1.0)),
+            () -> VlasovMethods.plot_landau_distribution(zeros(2, 4), zeros(2, 4),
+                fill(0.25, 4), zeros(4, 4), zeros(4, 4), range(-1.0, 1.0; length = 4),
+                range(-1.0, 1.0; length = 5); domain = 1.0),
+            () -> VlasovMethods.plot_landau_conservation(
+                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0])),
+            () -> VlasovMethods.plot_landau_entropy((t = [0.0, 1.0], entropy = [-1.0, -1.1])),
+            () -> VlasovMethods.plot_landau_moments(
+                (t = [0.0, 1.0], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0]);
+                case = "bimaxwellian"),
+            () -> VlasovMethods.animate_landau_evolution("a.gif",
+                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0],
+                    entropy = [-1.0, -1.1], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0],
+                    domain = 1.0, edges = range(-1.0, 1.0; length = 5),
+                    grid_v = range(-1.0, 1.0; length = 4)),
+                [(index = 1, t = 0.0, v = zeros(2, 4), w = fill(0.25, 4), fs = zeros(4, 4))];
+                case = "bimaxwellian"),
+            () -> VlasovMethods.animate_landau_comparison("a.gif",
+                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0],
+                    entropy = [-1.0, -1.1], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0],
+                    domain = 1.0, edges = range(-1.0, 1.0; length = 5),
+                    grid_v = range(-1.0, 1.0; length = 4)),
+                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0],
+                    entropy = [-1.0, -1.1], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0],
+                    domain = 1.0, edges = range(-1.0, 1.0; length = 5),
+                    grid_v = range(-1.0, 1.0; length = 4)),
+                [(t = 0.0, idx1 = 1, idx2 = 1, v1 = zeros(2, 4), w1 = fill(0.25, 4),
+                    fs1 = zeros(4, 4), v2 = zeros(2, 4), w2 = fill(0.25, 4),
+                    fs2 = zeros(4, 4))];
+                case = "bimaxwellian"))
             exception = try
                 call()
                 nothing
@@ -102,15 +134,21 @@ end
         @doc(VlasovMethods.plot_phase_space), @doc(VlasovMethods.plot_collision_distribution),
         @doc(VlasovMethods.plot_drift), @doc(VlasovMethods.plot_entropy),
         @doc(VlasovMethods.plot_error), @doc(VlasovMethods.plot_convergence),
-        @doc(VlasovMethods.plot_cost), @doc(VlasovMethods.plot_velocity_projections))
+        @doc(VlasovMethods.plot_cost), @doc(VlasovMethods.plot_velocity_projections),
+        @doc(VlasovMethods.plot_landau_distribution), @doc(VlasovMethods.plot_landau_conservation),
+        @doc(VlasovMethods.plot_landau_entropy), @doc(VlasovMethods.plot_landau_moments))
         @test occursin("package extension", string(doc))
         @test occursin("load `CairoMakie`", string(doc))
         @test occursin("-> Figure", string(doc))
     end
-    doc = string(@doc VlasovMethods.animate_velocity_projections)
-    @test occursin("package extension", doc)
-    @test occursin("load `CairoMakie`", doc)
-    @test occursin("-> path", doc)
+    for doc in (@doc(VlasovMethods.animate_velocity_projections),
+        @doc(VlasovMethods.animate_landau_evolution),
+        @doc(VlasovMethods.animate_landau_comparison))
+        s = string(doc)
+        @test occursin("package extension", s)
+        @test occursin("load `CairoMakie`", s)
+        @test occursin("-> path", s)
+    end
 end
 
 @testset "CairoMakie is a weak dependency" begin

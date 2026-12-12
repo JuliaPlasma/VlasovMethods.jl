@@ -9,7 +9,7 @@ parameters gives.
 | Symplectic model reduction methods for the Vlasov equation | [Symplectic model reduction](reduced_basis.md) | `bump_on_tail_*.jl`, `analytic_quadratic.jl` |
 | PD-LB, particle discretisation of the Lenard–Bernstein operator | [The collision manuscripts](collisions.md) | `pd_lb_*.jl` |
 | MP-LB, metriplectic particle methods for the Lenard–Bernstein operator | [The collision manuscripts](collisions.md) | `lenard_bernstein_metriplectic.jl` |
-| MP-L, metriplectic particle methods for the Landau operator | [The collision manuscripts](collisions.md) | `landau_cases.jl`, `landau_compare.jl` |
+| MP-L, metriplectic particle methods for the Landau operator | [The collision manuscripts](collisions.md) | `landau_cases.jl`, `landau_compare.jl`, `landau_experiments.jl` |
 
 The other scripts are examples of their own: `vlasov_poisson.jl` and `lenard_bernstein.jl` run the
 models of [Getting started](../manual/getting_started.md) from the command line,

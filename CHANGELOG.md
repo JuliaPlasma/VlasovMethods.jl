@@ -19,6 +19,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **2D Landau velocity diagnostics, plotting extension methods, and combined experiment driver**:
+  - Exports `velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
+    `weighted_histogram_2d`, and `bkw_fourth_moment` (`src/particles/landau_diagnostics.jl`) for
+    computing weighted 2D moments, exponential anisotropy decay rates, moiré-free commensurate
+    histograms, and the analytical BKW fourth moment in both `Float64` and `Float32`.
+  - Exports `plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy`,
+    `plot_landau_moments`, `animate_landau_evolution`, and `animate_landau_comparison` (declared
+    in `src/plotting.jl`, implemented in `VlasovMethodsMakieExt`) for single-method and
+    two-method comparison figures and combined multi-panel animations.
+  - Adds `scripts/landau_experiments.jl`, a CLI driver running all three 2D Landau reference cases
+    (`bimaxwellian`, `double-maxwellian`, `bkw`) under `PairwiseLandau` and `Landau` on shared
+    weighted deterministic lattices, writing HDF5 trajectories, PDFs, combined GIF animations, and
+    `landau_summary.md`.
 - **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the right-hand
   side and the spline projection of a collision run as an animation**, one frame per element of
   `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. Each frame has the
