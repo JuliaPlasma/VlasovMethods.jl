@@ -122,8 +122,12 @@ function _FourierPeierlsField(
     k = basis.k[2:half_N]
     c = Â[2:half_N] ./ (im .* k)
     k_nyq = abs(basis.k[half_N + 1])
-    return _FourierPeierlsField{T}(real(Â[1]), first(basis.domain), basis.L, k, c, k_nyq,
-        real(Â[half_N + 1]) / k_nyq)
+    c_nyq = real(Â[half_N + 1]) / k_nyq
+    # Dividing by k_m < 1 can overflow finite coefficients.
+    all(isfinite, c) && isfinite(c_nyq) || throw(ArgumentError(
+        "_FourierPeierlsField: the antiderivative coefficients of A1 are not finite in $T"))
+    return _FourierPeierlsField{T}(
+        real(Â[1]), first(basis.domain), basis.L, k, c, k_nyq, c_nyq)
 end
 
 function _peierls_antiderivative(f::_FourierPeierlsField{T}, x::T) where {T}
@@ -520,7 +524,10 @@ function _validate_maxwell_eval_vector(::Type{T}, x::AbstractVector, name::Abstr
             "$caller: $name must hold real, non-Bool entries, got an entry of type $(typeof(e))"))
         isfinite(e) || throw(ArgumentError("$caller: $name contains non-finite entries"))
     end
-    out = T[convert(T, e) for e in x]
+    out = Vector{T}(undef, length(x))
+    for (i, e) in enumerate(x)
+        out[i] = convert(T, e)
+    end
     all(isfinite, out) ||
         throw(ArgumentError("$caller: $name contains entries that overflow in $T"))
     return out
@@ -572,8 +579,12 @@ straight-line Wilson-line (Peierls) phase
 \exp\Bigl(-\frac{i q}{\hbar} \int_{x - s/2}^{x + s/2} A_1(\xi) \, \mathrm{d}\xi\Bigr) ,
 ```
 
-with ``A_1 \equiv \bar{A}_1`` read from `state.A1_bar`, so the readout is invariant under the
-gauge transforms that the state can hold. Otherwise it evaluates as
+with ``A_1 \equiv \bar{A}_1`` read from `state.A1_bar`. On [`CoadjointFourierBasis`](@ref) the
+readout is invariant under a large gauge transform ``\bar{A}_1 \mapsto \bar{A}_1 + 2\pi\hbar n/(qL)``,
+``\psi \mapsto e^{2\pi i n x/L} \psi``, when neither the orbitals nor the transformed orbitals
+have a component in the Nyquist mode. The trigonometric interpolant splits that mode into a
+cosine, so a transform that moves a component onto or off the Nyquist mode changes the readout.
+Apart from the phase, it evaluates as
 `wigner_distribution(::CoadjointOrbitDistribution, x, v1)` on the orbitals `state.U` with weights
 `state.Λ`, summed over every ``p_2`` slice; at `A1_bar = 0` it reproduces that readout.
 
@@ -622,10 +633,12 @@ with ``A_1 \equiv \bar{A}_1`` read from `state.A1_bar`. The readout is
 readout.
 
 `sigma` is the width of the window amplitude ``\exp(-d^2 / (2\sigma^2))`` and defaults to
-``\sqrt{\hbar}``. With it the Husimi kinetic energy exceeds that of the state by
+``\sqrt{\hbar}``. For a window that the grid resolves and that decays well inside the period,
+``h_x \ll \sigma \ll L``, the Husimi kinetic energy exceeds that of the state by approximately
 ``\frac{\hbar^2}{4\sigma^2} M``, ``M`` the mass, which is ``\frac{\hbar}{4} M`` at the default. A
 window written as ``\exp(-d^2 / (4\sigma_{\mathrm{ref}}^2))`` has
 ``\sigma_{\mathrm{ref}} = \sigma / \sqrt{2}`` and the shift ``\frac{\hbar^2}{8\sigma_{\mathrm{ref}}^2} M``.
+A window comparable to ``L`` or wider is periodised and does not give this shift.
 
 The second method returns the contribution of slice `l` alone,
 ``\sum_{a \in \mathtt{slice\_ranges}[l]}``, with no division by `p2_weights[l]`, so the slices sum to

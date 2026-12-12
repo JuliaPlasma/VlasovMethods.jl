@@ -25,12 +25,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   and the Husimi Gabor wavepackets are dressed by `exp((iq/ħ) ∫_x^y A₁)` along the unwrapped
   shortest periodic displacement. `A₁` is the uniform `state.A1_bar`; on a
   `CoadjointFourierBasis` a large gauge transform `A1_bar ↦ A1_bar + 2πħn/(qL)`,
-  `ψ ↦ e^{2πinx/L} ψ` of band-limited orbitals leaves both readouts unchanged, and at
-  `A1_bar = 0` they reproduce the electrostatic readouts of the same orbitals. Both methods
+  `ψ ↦ e^{2πinx/L} ψ` leaves the Husimi readout unchanged for every `n`, and the Wigner readout
+  unchanged when neither the orbitals nor the transformed orbitals have a component in the
+  Nyquist mode (the trigonometric interpolant splits that mode into a cosine, so a transform
+  that moves a component onto or off it changes the Wigner readout). At `A1_bar = 0` they
+  reproduce the electrostatic readouts of the same orbitals. Both methods
   accept `x` and `v1` as vectors of reals (no `Bool`, no empty vector), return a `Matrix{T}` in
   the state precision, and take a slice index `l` to return the contribution of one `p2` slice,
   so the slices sum to the full readout. The Husimi `sigma` keeps the package window
-  `exp(-d²/(2σ²))`, whose kinetic energy exceeds that of the state by `ħ²/(4σ²) · M`.
+  `exp(-d²/(2σ²))`; for a window that the grid resolves and that decays well inside the period,
+  `hx ≪ σ ≪ L`, its kinetic energy exceeds that of the state by approximately `ħ²/(4σ²) · M`,
+  and for a window comparable to `L` or wider this does not hold.
   Internal Fourier-basis kernels take nodal values of a non-uniform `A₁` and integrate its
   trigonometric interpolant exactly, with the Nyquist mode split.
 - **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and

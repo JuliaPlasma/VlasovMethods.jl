@@ -1,4 +1,5 @@
 using LinearAlgebra
+using OffsetArrays
 using Test
 using VlasovMethods
 
@@ -126,6 +127,21 @@ _relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
             b, A1)
     end
 
+    # On L = 128 the FFT of these fields is finite, but the division by k_N = π/32 (N = 4) or by
+    # k_1 = π/64 (N = 8) overflows at the larger amplitude.
+    b4 = CoadjointFourierBasis((zero(T), T(128)), 4; hbar = one(T))
+    b8 = CoadjointFourierBasis((zero(T), T(128)), 8; hbar = one(T))
+    alt = T[(-1)^(j - 1) for j in 1:4]
+    cos1 = cos.(T(π) / 64 .* b8.x)
+    for (bb, A1_big, A1_ok) in ((b4, (floatmax(T) / 8) .* alt, (floatmax(T) / 32) .* alt),
+        (b8, (floatmax(T) / 9) .* cos1, (floatmax(T) / 36) .* cos1))
+        @test_throws r"^ArgumentError: _FourierPeierlsField: the antiderivative coefficients of A1 are not finite" VM._FourierPeierlsField(
+            bb, A1_big)
+        P_ok = VM._FourierPeierlsField(bb, A1_ok)
+        @test isfinite(P_ok.c_nyq) && all(isfinite, P_ok.c)
+        @test VM._peierls_integral(P_ok, zero(T), zero(T)) === zero(T)
+    end
+
     P_mix = VM._FourierPeierlsField(b, T(1.7) .+ cos.(b.x) .+
                                        T[c * (-1)^(j - 1) for j in 1:N])
     for x0 in (T(0.5), T(-2.75), T(4.0))
@@ -210,6 +226,34 @@ end
         d′ = CoadjointOrbitDistribution(b, Complex{T}.(U′64), Λ)
         @test _relerr(wigner_distribution(d′, x, v), wigner_distribution(d, x, v)) > 0.5
         @test _relerr(husimi_distribution(d′, x, v), husimi_distribution(d, x, v)) > 0.5
+    end
+end
+
+@testset "Large gauge transform across the Nyquist mode, $T" for T in (Float64, Float32)
+    # On N = 4 nodes with L = 4 and q = ħ = 1 the winding n multiplies node j by i^(n(j-1)) and
+    # shifts A1_bar by πn/2. It moves the constant orbital to mode n mod 4: n = 1 and 3 keep it
+    # off the Nyquist mode 2, which the interpolant splits into cos(πx); n = 2 lands on it.
+    b = CoadjointFourierBasis((zero(T), T(4)), 4; hbar = one(T))
+    function st_n(n)
+        u = [cis(π * n * (j - 1) / 2) / 2 for j in 1:4]
+        CoadjointMaxwellState(b, reshape(Complex{T}.(u), 4, 1), T[1], T[0], T[1], [1:1],
+            zeros(T, 4), zeros(T, 4); q = one(T), A1_bar = T(π * n / 2))
+    end
+    v = _readout_v(T)
+    tol = _readout_tol(T)
+    for x in (T[0, 0.5, 1.5], T[0.3, 1.1])
+        W0 = wigner_distribution(st_n(0), x, v)
+        H0 = husimi_distribution(st_n(0), x, v)
+        for n in (1, 3, 4)
+            @test maximum(abs, wigner_distribution(st_n(n), x, v) .- W0) < tol
+        end
+        for n in (2, -2)
+            @test _relerr(wigner_distribution(st_n(n), x, v), W0) > 0.25
+        end
+        # The Husimi readout reads the nodal values alone.
+        for n in (1, 2, 3, -2)
+            @test maximum(abs, husimi_distribution(st_n(n), x, v) .- H0) < tol
+        end
     end
 end
 
@@ -355,6 +399,16 @@ end
             @test maximum(abs, sum(W_l) .- W) <= tol * maximum(abs, W)
             @test maximum(abs, sum(H_l) .- H) <= tol * maximum(abs, H)
             @test minimum(H_l[1]) >= 0
+            # Slice l is the full readout of the one-slice state of its columns.
+            for (l, cols) in enumerate(_READOUT_SLICES)
+                st_l = CoadjointMaxwellState(b, st.U[:, cols], st.Λ[cols],
+                    st.p2_nodes[l:l], st.p2_weights[l:l], [1:length(cols)],
+                    zeros(T, length(b)), zeros(T, length(b)); q = st.q, A1_bar = st.A1_bar)
+                W_ref = wigner_distribution(st_l, x, v)
+                H_ref = husimi_distribution(st_l, x, v; sigma = T(0.4))
+                @test maximum(abs, W_l[l] .- W_ref) <= tol * maximum(abs, W_ref)
+                @test maximum(abs, H_l[l] .- H_ref) <= tol * maximum(abs, H_ref)
+            end
         end
         for f in (wigner_distribution, husimi_distribution)
             for l in (0, Np2 + 1, -1)
@@ -382,6 +436,7 @@ _edge(f, phrase) = Regex("^ArgumentError: $f: " * phrase)
             @test size(f(args..., x, v)) == (2, 3)
             @test f(args..., [0, 1], [1, 2, 3]) isa Matrix{T}
             @test f(args..., Any[0.1, 0.7], Real[-0.5, 1 // 4, 1]) ≈ f(args..., x, v)
+            @test f(args..., OffsetArray(x, 0:1), OffsetArray(v, -1:1)) ≈ f(args..., x, v)
             @test_throws _edge(f, "x is empty") f(args..., T[], v)
             @test_throws _edge(f, "v1 is empty") f(args..., x, T[])
             @test_throws _edge(f, "x must hold real, non-Bool entries") f(
