@@ -222,8 +222,8 @@ end
 
 in_window(p) = ORDER_WINDOW[1] ≤ p ≤ ORDER_WINDOW[2]
 
-# the maxima of the deviation `dev` over the first half of the run, t ≤ T/2, and over the
-# second, t > T/2
+# the maxima of the deviation `dev` over the first half of the run, t ≤ t₁/2 for the final time
+# t₁, and over the second, t > t₁/2
 function halves(dev)
     k = (length(dev) - 1) ÷ 2 + 1
     return maximum(dev[1:k]), maximum(dev[(k + 1):end])
