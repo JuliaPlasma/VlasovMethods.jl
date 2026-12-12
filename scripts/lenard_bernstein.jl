@@ -63,12 +63,9 @@ sdist = SplineDistribution(1, 1, OPT.nknot, OPT.order, DOMAIN, 0, :nothing)
 model = MODEL(dist, CollisionEntropy(sdist))
 integrator = VlasovMethods.GeometricIntegrator(model, TSPAN, OPT.tstep)
 
-# The right-hand side at the initial condition, through the vector field and the parameters the
-# integrator steps, evaluated before the run writes the final state back into `dist.particles.v`.
+# The vector field and the parameters the integrator steps, through which each frame below
+# evaluates the right-hand side at its velocities.
 prob = integrator.equation
-v₀ = dist.particles.v[1, :]
-v̇₀ = zero(v₀)
-prob.equation.v(v̇₀, TSPAN[1], v₀, prob.parameters)
 
 h5file = runs_path("lenard_bernstein_" * OPT.model * ".hdf5")
 run!(integrator, h5file)
@@ -103,7 +100,8 @@ end
 initial, final = first(frames), last(frames)
 
 save_result(".png",
-    path -> save(path, plot_velocity_projections(v₀, v̇₀, [initial, final]; vdomain = DOMAIN)))
+    path -> save(path,
+        plot_velocity_projections(initial.v, initial.v̇, [initial, final]; vdomain = DOMAIN)))
 for (name, frame) in (("_initial.png", initial), ("_final.png", final))
     save_result(name,
         path -> save(path,

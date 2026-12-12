@@ -34,8 +34,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   energy (`<stem>_conservation.png`) and the entropy `S_h` (`<stem>_entropy.png`)**, with
   `<stem> = lenard_bernstein_<model>`. It prints the largest relative drift of the momentum and of
   the energy and the entropy at both ends of the run. With the defaults (`seed 2`, `dt = 0.01`,
-  `t ∈ [0, 1]`), `clb` and `rclb` hold both drifts below `1e-15`, and `lb` drifts by `0.63` in
-  the momentum and `0.060` in the energy. The combined figure `<stem>.png` is unchanged.
+  `t ∈ [0, 1]`), `clb` and `rclb` hold both drifts at round-off, of order `1e-15`, and `lb`
+  drifts by `0.63` in the momentum and `0.060` in the energy. The combined figure `<stem>.png` is
+  unchanged.
 - **`wigner_distribution` and `husimi_distribution` read out a `CoadjointMaxwellState`** in the
   mechanical velocity `v1 = p1 - q * A1_bar`, gauge invariantly: the Wigner correlation carries
   the straight-line Wilson-line (Peierls) phase `exp(-(iq/ħ) ∫ A₁)` over `[x - s/2, x + s/2]`,

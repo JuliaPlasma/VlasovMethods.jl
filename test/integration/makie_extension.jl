@@ -834,12 +834,13 @@ end
     @test_throws r"^ArgumentError: `frames` holds no frame$" animate(empty(frames))()
     @test_throws r"^ArgumentError: the `v` of a frame holds no value$" animate([(
         frames[1]..., v = T[], v̇ = T[])])()
-    @test_throws r"^DimensionMismatch: the `v̇` of a frame holds 1 values, and its `v` 4$" animate([(
+    @test_throws r"^DimensionMismatch: `v̇` is shorter than `v`: it holds 1 values, and `v` holds 4$" animate([(
         frames[1]..., v̇ = T[1])])()
     for vdomain in ((2, -2), (1, 1))
         @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" animate(
             frames; vdomain)()
     end
+    rm(file)
 end
 
 @testset "the largest bar of a histogram counts the values inside the bins" begin

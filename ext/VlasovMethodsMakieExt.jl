@@ -544,8 +544,8 @@ function _velocity_projection_animation(frames; vdomain)
     isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
     for frame in frames
         isempty(frame.v) && throw(ArgumentError("the `v` of a frame holds no value"))
-        length(frame.v̇) == length(frame.v) || throw(DimensionMismatch(
-            "the `v̇` of a frame holds $(length(frame.v̇)) values, and its `v` $(length(frame.v))"))
+        length(frame.v̇) == length(frame.v) ||
+            throw(_mismatch("v̇" => length(frame.v̇), "v" => length(frame.v), "values"))
     end
     vgrid, edges = _velocity_grids(vdomain)
 
