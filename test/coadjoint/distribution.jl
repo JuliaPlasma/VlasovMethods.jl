@@ -309,11 +309,12 @@ end
         @test d.U[1, 1] == one(Complex{T})
         @test d.Λ[1] == T(1.7)
 
-        # The array fields are const: rebinding throws, in-place writes work
-        @test_throws r"^setfield!: const field \.U of type" (d.U = copy(d.U))
-        @test_throws r"^setfield!: const field \.Λ of type" (d.Λ = copy(d.Λ))
-        d.U .= d.U
-        d.Λ .= d.Λ
+        # The basis is const; U and Λ can be rebound, as a rank-changing step does
+        @test_throws r"^setfield!: const field \.basis of type" (d.basis = d.basis)
+        U_new, Λ_new = copy(d.U), copy(d.Λ)
+        d.U = U_new
+        d.Λ = Λ_new
+        @test d.U === U_new && d.Λ === Λ_new
         @test d.U[1, 1] == one(Complex{T}) && d.Λ == T[1.7, 0.5]
 
         # Real matrix and zero weights accepted

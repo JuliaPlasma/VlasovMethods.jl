@@ -88,6 +88,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
   invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
   (K214).
+- **`CoadjointSineBasis`** adds a 1D reflecting-wall Dirichlet sine basis for the 1D1V
+  coadjoint-orbit representation on a bounded domain `(a, b)`, in `Float32` and `Float64`: `K`
+  orthonormal orbitals `√(2/L) sin(mπ(x - a)/L)` on the `K` interior DST-I nodes
+  `a + j L/(K + 1)`, exact diagonal kinetic eigenvalues `(ħ mπ/L)²/2`, and a Dirichlet Poisson
+  solve of `-∂ₓ²ϕ = n - n̄` with `ϕ(a) = ϕ(b) = 0` and the uniform background `n̄ = mass / L`,
+  both through FFTW's orthonormal DST-I (`RODFT00`). The density vanishes at both walls.
+  `CoadjointOrbitDistribution(basis, U, Λ)`, `CoadjointWorkspace`, `coadjoint_invariants` and
+  `coadjoint_step!` (Strang order 2 and Yoshida order 4, allocation-free on a warm workspace,
+  with bit-exact rollback of `d.U` on a phase overflow) accept it. The phase-space constructor
+  `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError` on this basis. The 1D
+  workspace check of `coadjoint_step!`, `CoadjointIntegrator` and `run!` compares the basis
+  types, so a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
+  `ArgumentError` before any write to `d.U` or to the output file.
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)
@@ -273,6 +286,32 @@ their own, except for what they removed and narrowed, which is listed in full be
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
   failure status cleanly if a step throws.
+- **`CoadjointLindbladCollision`** holds a linear quantum Fokker–Planck (Lindblad) collision
+  operator on a `CoadjointFourierBasis`: four thermal momentum-ladder jump operators whose heating
+  jumps carry the detailed-balance factor `exp(-ΔE / (2 T_eq))`, so that the generator vanishes on
+  the discrete Gibbs state `exp(-T_kin / T_eq)`, with collision rate `γ ≥ 0`, temperature
+  `T_eq > 0`, rank cap `rmax` (default `N`) and weight cutoff `rtol` (default `0`). The
+  constructor throws an `ArgumentError` for a negative `γ`, a non-positive `T_eq`, an `rtol`
+  outside `[0, 1]` (checked as passed, so an `rtol` just above 1 that rounds to 1 in `Float32`
+  still throws), a non-finite or `Bool` argument, a nonzero argument that underflows to zero
+  in the working precision, and an `rmax` outside `1:N`.
+- **`CoadjointCollisionWorkspace`** preallocates the Kraus operator `K0`, the dense mixed-density
+  buffers, the LAPACK `?heevr` work arrays of the partial eigendecomposition, a rollback copy of
+  the state, and the rank-`rmax` `CoadjointWorkspace` of the collisionless substep.
+- **`coadjoint_collision_step!`** applies the exact trace-preserving Kraus channel
+  `K0 = (I + γ dt Σ Lᴴ L)^(-1/2)`, `K_m = √(γ dt) L_m K0` to a `CoadjointOrbitDistribution` and
+  re-diagonalises the result to rank `rmax`, so that the weights stay non-negative, the orbitals
+  orthonormal and the mass conserved to round-off (each step rescales the weights to the mass
+  before the step) for every `dt ≥ 0` with a finite `γ dt`, from subnormal steps to
+  `floatmax(T)`; at a fixed rank a step allocates no heap memory. `γ = 0` and `dt = 0` return the
+  state untouched. A positive mass whose mixed density matrix underflows to zero in `T` throws an
+  `ErrorException` and leaves `d` unchanged, instead of committing an all-zero spectrum. A
+  Strang-split method `coadjoint_step!(d, method, coll, ws, τ)` combines two half collision steps
+  with the collisionless step; a `d` below the rank cap is first re-diagonalised to rank `rmax`
+  without applying the `rtol` cutoff, so with `γ = 0` the step is the collisionless step. An
+  explicit-Euler Lindblad update of the same state breaks positivity at the same step, which the
+  tests show. The overflow of the mixed density matrix and of the mass sum for weights near
+  `floatmax(T)` is K220.
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
   1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
   periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the
@@ -339,13 +378,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   before `iszero(τ)` and before any write when `(Y.plus.nfixed, Y.minus.nfixed) != (2, 1)` (such
   as a state left by a `:weighted` step), whereas `LowRankParitySplitting` with
   `truncation = :weighted` and `LowRankParityMidpoint` accept either `(2, 1)` or `(0, 0)`.
-- **The array fields of the coadjoint states are `const`.** `U` and `Λ` of
-  `CoadjointOrbitDistribution`, `CoadjointOrbitDistribution2D` and `CoadjointOrbitDistribution3D`,
-  `U`, `Λ`, `A2` and `E2` of `CoadjointMaxwellState`, and `U`, `Λ` and the vector potential and
-  transverse electric field components of `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D`
-  cannot be rebound: `st.U = V` throws an `ErrorException`, and `st.U .= V` writes in place. The
-  constructors copy every input array, so no two fields of a state share storage and no array of a
-  state changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay assignable.
+- **The array fields of the coadjoint states other than the 1D distribution are `const`.** `U`
+  and `Λ` of `CoadjointOrbitDistribution2D` and `CoadjointOrbitDistribution3D`, `U`, `Λ`, `A2`
+  and `E2` of `CoadjointMaxwellState`, and `U`, `Λ` and the vector potential and transverse
+  electric field components of `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D` cannot be
+  rebound: `st.U = V` throws an `ErrorException`, and `st.U .= V` writes in place. The
+  constructors copy every input array, so no two fields of a state share storage and no array of
+  these states changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay
+  assignable, and so do `U` and `Λ` of `CoadjointOrbitDistribution`, which the collisional
+  `coadjoint_step!` replaces when it changes the rank.
 - **A zero solver tolerance converges to round-off in the Newton–GMRES solves of the low-rank
   parity methods.** `LowRankParityMidpoint` with `solver_tol = 0` or `kl_solver_tol = 0`, and
   `LowRankParitySplitting` with `stage2_solver = :gmres` and `solver_tol = 0`, keep the round-off

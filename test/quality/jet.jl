@@ -272,6 +272,29 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 target_modules = (VlasovMethods,))))
         end
 
+        # test/coadjoint/sine_basis.jl: the coadjoint-orbit split-step hot path on the
+        # reflecting-wall Dirichlet sine workspace, in both `Float64` and `Float32`.
+        csnb = CoadjointSineBasis((zero(T), cL), cN; hbar = chbar)
+        csnd = CoadjointOrbitDistribution(
+            csnb, Matrix{Complex{T}}(I, cN, cr), fill(inv(T(cr)), cr))
+        csnws = CoadjointWorkspace(csnd)
+        for cm in (CoadjointSplitting(2), CoadjointSplitting(4))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(csnd), typeof(cm), typeof(csnws), T);
+                target_modules = (VlasovMethods,))))
+        end
+
+        # test/coadjoint/collisions.jl: the Kraus Lindblad collision step and its Strang-split
+        # collisional step on a Fourier workspace.
+        ccoll = CoadjointLindbladCollision(cfb; γ = one(T), T_eq = one(T), rmax = cr)
+        ccws = CoadjointCollisionWorkspace(ccoll)
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_collision_step!,
+            (typeof(cdf), typeof(ccoll), T, typeof(ccws));
+            target_modules = (VlasovMethods,))))
+        @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+            (typeof(cdf), typeof(CoadjointSplitting(2)), typeof(ccoll), typeof(ccws), T);
+            target_modules = (VlasovMethods,))))
+
         # test/coadjoint/maxwell_integrator.jl: the 1D2V coadjoint-orbit Vlasov–Maxwell
         # split-step hot path on both Fourier and periodic B-spline workspaces, in both
         # `Float64` and `Float32`, for both `diamagnetic = true` and `diamagnetic = false`.

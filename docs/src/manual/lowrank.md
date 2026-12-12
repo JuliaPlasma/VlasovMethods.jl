@@ -456,6 +456,59 @@ int = CoadjointIntegrator(d, method, (0.0, 1.0), 0.1)
 run!(int, "coadjoint_run.h5")
 ```
 
+### Reflecting-wall Dirichlet sine basis
+
+On a bounded domain ``(a, b)`` with reflecting walls, [`CoadjointSineBasis`](@ref)`((a, b), K; hbar)`
+replaces the periodic bases by the ``K`` Dirichlet sine orbitals
+``\phi_m(x) = \sqrt{2/L} \sin(m\pi(x - a)/L)``, ``L = b - a``. The orbitals `U` hold the scaled
+grid values ``\sqrt{h_x}\,\psi(x_j)`` on the interior DST-I nodes ``x_j = a + j L/(K + 1)``, so
+``U^\dagger U = I_r``, and the density vanishes at both walls. The kinetic operator is diagonal
+in the sine modes, with eigenvalues ``\tfrac{\hbar^2}{2}(m\pi/L)^2``, and the potential solves
+``-\partial_x^2 \phi = n - \bar{n}`` with ``\phi(a) = \phi(b) = 0`` and the uniform background
+``\bar{n} = \mathrm{mass}/L``; both use FFTW's orthonormal DST-I. A state on this basis is
+built from factors, and [`coadjoint_invariants`](@ref), [`CoadjointWorkspace`](@ref) and
+[`coadjoint_step!`](@ref) with `CoadjointSplitting(2)` or `CoadjointSplitting(4)` apply to it:
+
+```julia
+K = 32
+basis = CoadjointSineBasis((0.0, 1.0), K; hbar = 0.1)
+S = [sqrt(2 / (K + 1)) * sinpi(m * j / (K + 1)) for j in 1:K, m in 1:K]
+d = CoadjointOrbitDistribution(basis, ComplexF64.(S[:, 1:2]), [0.6, 0.4])
+ws = CoadjointWorkspace(d)
+coadjoint_step!(d, CoadjointSplitting(4), ws, 0.05)
+invs = coadjoint_invariants(d)
+```
+
+### Kraus Lindblad collisions on the coadjoint orbit
+
+[`CoadjointLindbladCollision`](@ref)`(basis; γ, T_eq, rmax = length(basis), rtol = 0)` adds a
+linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
+Its jump operators join neighbouring lattice momenta; the heating jumps carry the
+detailed-balance factor ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, so the Lindblad generator
+vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
+[`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies the exact trace-preserving Kraus
+channel
+
+```math
+K_0 = \Bigl(I + \gamma\,\Delta t \sum_m L_m^\dagger L_m\Bigr)^{-1/2} , \qquad
+K_m = \sqrt{\gamma\,\Delta t}\, L_m K_0 , \qquad \sum_j K_j^\dagger K_j = I ,
+```
+
+and re-diagonalises ``\rho' = \sum_j K_j \rho K_j^\dagger`` to rank `rmax`. The weights stay
+non-negative and the mass is conserved to round-off for every `dt ≥ 0` with a finite `γ dt`. An
+explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` also conserves the mass,
+because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`. The
+fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
+[`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
+collisionless step in a Strang splitting:
+
+```julia
+coll = CoadjointLindbladCollision(basis; γ = 1.0, T_eq = 1.0)
+ws = CoadjointCollisionWorkspace(coll)
+coadjoint_collision_step!(d, coll, 0.1, ws)
+coadjoint_step!(d, CoadjointSplitting(), coll, ws, 0.1)
+```
+
 ### 1D2V coadjoint-orbit Vlasov–Maxwell state, fields, and invariants
 
 For 1D2V Coulomb-gauge Vlasov–Maxwell, canonical transverse momentum ``p_2 = v_2 + q A_2(x, t)`` is
