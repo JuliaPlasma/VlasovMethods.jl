@@ -15,9 +15,10 @@
 #     τ, 2τ and 4τ, τ = 0.025. The method does not keep the L² norm hx hv Σ f²; the deviation
 #     of the norm is of order τ² and stays bounded. Checks: both log₂ ratios of the maximal
 #     relative deviation of the L² norm between successive steps lie in [1.8, 2.2]; the
-#     deviation is bounded, its maximum over t > 10 at most 1.5 times its maximum over t ≤ 10;
-#     the energy H and the mass drift by at most 100 times the solve tolerance `tol` of the
-#     method, relative.
+#     deviation is bounded, its maximum over t > 10 at most 1.5 times its maximum over t ≤ 10,
+#     which fails a linear drift of the finest run only once the drift reaches about 2.1 times
+#     its maximal deviation at t = 20; the energy H and the mass drift by at most 100 times the
+#     solve tolerance `tol` of the method, relative.
 #  3. Reversibility of `ParityMidpoint` on the same grid, from the state of 2. plus the odd part
 #     0.05 v sin(x/2) e^{-v²/2}/√(2π), so that f⁻ ≠ 0: a step of τ = 0.1, then a step of -τ,
 #     written as the reflection R: f⁻ ↦ -f⁻, a step of +τ and R again, since the constructor
@@ -44,7 +45,8 @@
 #       [--results-dir dir]
 #
 # It writes no file unless it gets `--results-dir`; it then writes the measured numbers to
-# `coadjoint_ehrenfest_bea_benchmarks.toml` in that directory.
+# `coadjoint_ehrenfest_bea_benchmarks.toml` in that directory. It takes no `--runs-dir`, because
+# it keeps no run data beside that record.
 
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential, solve
@@ -415,4 +417,4 @@ function main(args)
     return record
 end
 
-main(ARGS)
+abspath(PROGRAM_FILE) == @__FILE__() && main(ARGS)
