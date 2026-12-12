@@ -1445,12 +1445,14 @@ _maxwell_krylov_floor_rtol(::Type{T}) where {T <: AbstractFloat} = T(16) * eps(T
 # cycles end when the Givens estimate is ≤ rtol ‖b‖. The solve ends when the true residual is
 # ≤ rtol ‖b‖. The true residual can stall at the round-off floor while the estimate falls: after
 # a call whose estimate converged, a true residual ≤ floor_rtol ‖b‖ is accepted (the floor rule);
-# otherwise the next call starts from the true residual. b = 0 gives x = 0. The budget
-# `imp.krylov_budget` counts the Arnoldi products of the calls; the products that form the true
-# residuals and the restart residuals inside a call are not counted. Returns the Arnoldi
-# products, and updates the counters of `imp`. Throws `ErrorException` naming the basis `label`
-# when b or its norm is not finite, when a true residual is not finite, or when the Arnoldi
-# products reach the budget before convergence.
+# otherwise the next call starts from the true residual. b = 0 gives x = 0. When rtol ‖b‖ is
+# below floatmin(T), so that the stopping threshold has lost its relative precision, the solve
+# scales b and x by the power of 2 that brings ‖b‖ into [1/2, 1), exactly, and scales both back
+# on return. The budget `imp.krylov_budget` counts the Arnoldi products of the calls; the
+# products that form the true residuals and the restart residuals inside a call are not counted.
+# Returns the Arnoldi products, and updates the counters of `imp`. Throws `ErrorException`
+# naming the basis `label` when b or its norm is not finite, when a true residual is not finite,
+# or when the Arnoldi products reach the budget before convergence.
 function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
         imp::_MaxwellImplicitBuffers{T}, b::AbstractVector{Complex{T}}, ia::Complex{T},
         st::CoadjointMaxwellState{T}, data, rtol::T, floor_rtol::T,
@@ -1460,6 +1462,12 @@ function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
     if iszero(bn)
         fill!(x, zero(Complex{T}))
         return 0
+    end
+    e = rtol * bn < floatmin(T) ? exponent(bn) + 1 : 0
+    if e != 0
+        _maxwell_ldexp!(b, -e)
+        _maxwell_ldexp!(x, -e)
+        bn = norm(b)
     end
     op = _MaxwellCayleyOperator(imp, ia, st.basis, data)
     ws = imp.kws
@@ -1487,7 +1495,19 @@ function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
     imp.krylov_max_products = max(imp.krylov_max_products, products)
     imp.krylov_floor_solves += floor_solve
     imp.krylov_max_relres = max(imp.krylov_max_relres, β / bn)
+    if e != 0
+        _maxwell_ldexp!(b, e)
+        _maxwell_ldexp!(x, e)
+    end
     return products
+end
+
+# v .*= 2^e, componentwise, exact where no component overflows or becomes subnormal.
+function _maxwell_ldexp!(v::AbstractVector{Complex{T}}, e::Int) where {T <: AbstractFloat}
+    @inbounds for i in eachindex(v)
+        v[i] = Complex{T}(ldexp(real(v[i]), e), ldexp(imag(v[i]), e))
+    end
+    return v
 end
 
 # r = b - S x with the operator `op`, one product; returns ‖r‖ and throws `ErrorException`

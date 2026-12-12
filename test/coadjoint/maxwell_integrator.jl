@@ -1777,6 +1777,64 @@ end
     end
 end
 
+@testset "Krylov solve of a right-hand side of subnormal norm, $T" for T in (
+    Float64, Float32)
+    # With ‖b‖ subnormal, rtol ‖b‖ loses its relative precision (in Float64 it is 0 below about
+    # 3e-309), so no residual meets it unless the solve rescales b. With the rescaling, the
+    # solution for s b, s a power of 2 below floatmin(T), is s times the solution for b up to
+    # the rounding of its subnormal components; without it the solve throws on the budget.
+    rt = VlasovMethods._maxwell_krylov_rtol
+    ft = VlasovMethods._maxwell_krylov_floor_rtol
+    s = ldexp(one(T), exponent(floatmin(T)) - 8)
+    for spline in (false, true)
+        st = _k196_state(T, spline, :orbital; ε = T(1e-3))
+        data = CoadjointMaxwellWorkspace(st).data
+        imp = data.imp
+        ωp2, ωp = VlasovMethods._maxwell_plasma_freq(st)
+        a, _ = VlasovMethods._maxwell_implicit_coefficients!(st, data, T(3.5) / ωp, ωp2)
+        ia = Complex{T}(zero(T), a)
+        VlasovMethods._maxwell_implicit_potential!(imp.ϕ0, st, data, st.U)
+        VlasovMethods._maxwell_implicit_fill_potential!(st, data, imp.ϕ0, st.p2_nodes[1])
+        N = size(st.U, 1)
+        label = spline ? "spline" : "Fourier"
+        b = Complex{T}[cis(T(0.3) * k) / (1 + k) for k in 1:N]
+        x1 = zeros(Complex{T}, N)
+        VlasovMethods._maxwell_krylov_solve!(x1, imp, b, ia, st, data, rt(T), ft(T), label)
+        bs = s .* b
+        bs0 = copy(bs)
+        xs = zeros(Complex{T}, N)
+        VlasovMethods._maxwell_krylov_solve!(xs, imp, bs, ia, st, data, rt(T), ft(T), label)
+        @test bs == bs0
+        # Each subnormal component of xs carries an absolute rounding error ≤ nextfloat(0) / 2.
+        @test norm(xs ./ s .- x1) <=
+              8 * eps(T) * norm(x1) + sqrt(T(N)) * nextfloat(zero(T)) / s
+        @test imp.krylov_max_relres <= ft(T)
+    end
+
+    # Through the public API: the direct constructor does not normalise the orbitals, so a
+    # column of subnormal norm reaches the implicit substep at any N.
+    L = T(4π)
+    N = 16
+    hbar = coadjoint_hbar(L, T(0.8), 4)
+    for basis in (CoadjointFourierBasis((zero(T), L), N; hbar),
+        CoadjointSplineBasis((zero(T), L), N, 3; hbar))
+        xg = [L * (i - 1) / N for i in 1:N]
+        U = zeros(Complex{T}, N, 2)
+        U[:, 1] .= 1 .+ T(0.1) .* cos.(xg)
+        U[:, 2] .= cis.(xg)
+        G = basis isa CoadjointSplineBasis ? U' * (basis.M * U) : U' * U
+        U = U / cholesky(Hermitian(G)).U
+        U[:, 2] .*= s
+        st = CoadjointMaxwellState(basis, U, T[L, L / 10], T[0.1], T[1], [1:2],
+            fill(T(0.05), N), fill(T(0.03), N); q = T(-2))
+        U0 = copy(st.U)
+        dt = T(1.2) / sqrt(st.q^2 * sum(st.Λ) / L)
+        coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2; diamagnetic = true), dt)
+        @test all(isfinite, st.U)
+        @test st.U != U0
+    end
+end
+
 @testset "Krylov solve: budget, floor rule, starts and counters, $T" for T in (
     Float64, Float32)
     rt = VlasovMethods._maxwell_krylov_rtol

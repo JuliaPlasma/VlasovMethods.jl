@@ -515,12 +515,12 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     that step. The Picard iteration converges only up to a step that depends on the state;
     beyond it, the step throws `ErrorException` and rolls back the state (K211 of
     `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
-    matrix-free: the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
-    by the kinetic diagonal of the system, applies the potential through the 1D FFT plans, so the
-    workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each solve has a budget of
-    600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall where a dense solve
-    would succeed, and the step then also throws `ErrorException` and rolls back (K219 of
-    `KNOWN_ISSUES.md`).
+    matrix-free, by the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
+    by the kinetic diagonal of the system, on an operator that applies the potential through the
+    1D FFT plans, so the workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each
+    solve has a budget of 600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall
+    where a dense solve would succeed, and the step then also throws `ErrorException` and rolls
+    back (K219 of `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
     condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
