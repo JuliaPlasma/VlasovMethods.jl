@@ -162,10 +162,11 @@ function _build_workspace_data(basis::CoadjointSineBasis{T}, r::Int) where {T}
     return _SineWorkspaceData(n, ϕ, U_backup, plan_dst_U, plan_dst_1d)
 end
 
-# Node value q_j = (x_j - a)(b - x_j) / 2 of the Dirichlet solution of -q'' = 1, with
-# x_j - a = j hx and b - x_j = (K + 1 - j) hx.
-function _sine_background_profile(hx::T, K::Int, j::Int) where {T}
-    ((T(j) * hx) / T(2)) * (T(K + 1 - j) * hx)
+# Node value n̄ q_j of the background potential, with q_j = (x_j - a)(b - x_j) / 2 the Dirichlet
+# solution of -q'' = 1, x_j - a = j hx and b - x_j = (K + 1 - j) hx. The factor n̄ goes into
+# the first product, so no intermediate exceeds n̄ q_j or the mass.
+function _sine_background(n_bar::T, hx::T, K::Int, j::Int) where {T}
+    ((n_bar * (T(j) * hx)) / T(2)) * (T(K + 1 - j) * hx)
 end
 
 # Density on the nodes and the Dirichlet potential of -∂ₓ²ϕ = n - n̄, n̄ = mass / L. The potential
@@ -201,7 +202,7 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
     end
     data.plan_dst_1d * ϕ
     @inbounds for j in 1:K
-        ϕ[j] -= n_bar * _sine_background_profile(hx, K, j)
+        ϕ[j] -= _sine_background(n_bar, hx, K, j)
     end
     return n, ϕ
 end
@@ -217,7 +218,7 @@ function _sine_energy_potential(basis::CoadjointSineBasis{T}, n::Vector{T}, ϕ::
     L = basis.L
     energy = zero(T)
     @inbounds for j in 1:K
-        energy += n[j] * ϕ[j] - n_bar * _sine_background_profile(hx, K, j) * n[j]
+        energy += n[j] * ϕ[j] - _sine_background(n_bar, hx, K, j) * n[j]
     end
     mass = n_bar * L
     return T(0.5) * hx * energy + mass * (mass * (L / T(24)))

@@ -474,6 +474,17 @@ end
         E = coadjoint_invariants(d).energy_potential
         @test E ≈ L * (1 / T(π)^2 - T(1) / 12) rtol = 32 * eps(T)
 
+        # q = L² / 8 overflows for L > √8 sqrt(floatmax), although n̄ q = L / 8, ϕ and the
+        # potential energy are finite.
+        L3 = T(3) * sqrt(floatmax(T))
+        b3 = CoadjointSineBasis((zero(T), L3), 1; hbar = L3 / 3)
+        d3 = CoadjointOrbitDistribution(b3, ones(Complex{T}, 1, 1), T[1])
+        _, ϕ3 = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d3).data, b3, d3.U, d3.Λ)
+        @test ϕ3[1] ≈ L3 * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+        E3 = coadjoint_invariants(d3).energy_potential
+        @test E3 ≈ L3 * (1 / T(π)^2 - T(1) / 12) rtol = 32 * eps(T)
+
         # The unnormalised DST-I of n = 2Λ overflows, although ϕ is finite.
         Λ = floatmax(T) / 3
         b2 = CoadjointSineBasis((zero(T), one(T)), 1; hbar = one(T))
