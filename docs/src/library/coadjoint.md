@@ -42,7 +42,7 @@ Pages = ["coadjoint/maxwell_integrator.jl"]
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["coadjoint/distribution_2d.jl"]
+Pages = ["coadjoint/magnetic.jl", "coadjoint/distribution_2d.jl"]
 ```
 
 ## 2D2V Vlasov–Maxwell state, fields, invariants, and split-step integration
@@ -57,6 +57,13 @@ Pages = ["coadjoint/maxwell_2d.jl"]
 ```@autodocs
 Modules = [VlasovMethods]
 Pages = ["coadjoint/distribution_3d.jl"]
+```
+
+## 2D2V and 3D3V adiabatic electrons, guiding-center equilibria, and density seeding
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["coadjoint/adiabatic.jl"]
 ```
 
 ## 3D3V Vlasov–Maxwell state, fields, invariants, and split-step integration

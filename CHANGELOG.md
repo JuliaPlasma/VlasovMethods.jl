@@ -19,6 +19,56 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and
+  3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (the
+  standard adiabatic closure for `zonal = :adiabatic` (the default), and for `zonal = :zero` a
+  variant that sets the Green multiplier of every zonal mode to zero, which removes the electron
+  response to the zonal density and keeps the zonal potential at zero; it is not the
+  flux-surface-averaged modified closure, because it does not determine the zonal potential from
+  the ion constraint, so there are no zonal flows; any other `zonal` value throws; optional
+  symmetric spectral low-pass cutoffs `mx_max`, `my_max`, `mz_max`). The closure writes
+  `basis.G_hat`, which every distribution, workspace and Vlasov–Maxwell state on that basis reads,
+  so a Poisson or Vlasov–Maxwell run needs a separate basis. Also exports
+  `coadjoint_guiding_center_distribution` (discrete magnetic-torus guiding-center Maxwellian
+  equilibria with per-column truncation and optional per-column density normalisation for
+  inhomogeneous ``n(R_x)``, ``T_\perp(R_x)``, and ``T_\parallel(R_x)``). The guiding-center basis
+  is exact only when the flux quantum number ``N_\Phi = |q B_0| L_x L_y / (2\pi \hbar)`` divides
+  `Ny`, so the function throws an `ArgumentError` otherwise, and also when `rmax < N_Φ`, because
+  each guiding-center column needs one mode. The construction is a dense `Float64`
+  eigendecomposition, with cost ``O((N_x N_y)^3)``. Its state is stationary under
+  `coadjoint_step!` only with `zonal = :zero` adiabatic electrons, and then up to the
+  second-order splitting error of the magnetic substep (K210). Its charge `q` defaults to
+  `+one(T)`, because the kinetic species of an adiabatic-electron model is the ions. Finally exports
+  `coadjoint_seed_density!` (exact thin-QR and ``R \times R`` SVD density modulation preserving
+  ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial velocity kick), all supporting
+  `Float32` and `Float64`.
+- **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
+  and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
+  `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
+  `CoadjointMaxwellWorkspace`): adds `B0::T` (default `zero(T)`). A nonzero `B0` must satisfy
+  periodic Dirac flux quantisation `q * B0 * Lx * Ly / (2π * ħ) ∈ ℤ \ {0}`; `B0 = 0` is accepted
+  without it. The validators refuse a nonzero `B0` that rounds to zero in `T`, a half-integer flux
+  at large flux counts (the tolerance is capped at a quarter flux quantum, K213), and a flux too
+  large to verify in `T` (`16 eps(T) |flux| ≥ 1/4`, that is above `2^17` in `Float32` and `2^46`
+  in `Float64`). Exports `coadjoint_magnetic_hbar`, which refuses a flux count too large to verify
+  in `T` and a result below `floatmin(T)`, the smallest `hbar` the Fourier bases accept,
+  `coadjoint_landau_distribution`, and
+  `coadjoint_landau_maxwell_state` for magnetic-periodic Landau–Fourier initial states (the 3D3V
+  `coadjoint_landau_distribution` with a nonuniform `g_xyz` applies `rtol` to the spectrum after
+  the spatial modulation). The 2D2V/3D3V Vlasov–Poisson solvers use the symmetric `mp(2)` 3-shear
+  Landau kinetic propagator (with subcycling for large cyclotron steps), and the 2D2V/3D3V
+  Vlasov–Maxwell solvers use Landau-gauge Peierls substeps (with symmetric cyclotron subcycling,
+  total `Bz = Bz_self + B0`, and gauge-covariant Weyl currents and kinetic invariants), with 0 B
+  warm step allocation in `Float32` and `Float64`. With `B0 ≠ 0`, `Jx` and `Jy` of the 3D3V
+  `coadjoint_maxwell_fields` use the wrapped kinetic velocity of the magnetic substeps (Peierls
+  transform, with the external and dynamical shifts wrapped together into the Brillouin zone). On
+  the finite grid the 3-shear map approximates `exp(-iτ H_mag/ħ)` of the discrete magnetic
+  Hamiltonian with a local error `O(τ³)`: the Strang and Yoshida orders hold, but a discrete
+  Landau eigenstate is not exactly stationary (K210). The Landau gauge factor `G_xy` is
+  evaluated in `Float64` with a compensated phase and exact reduction, so its error does not grow
+  with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
+  invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
+  (K214).
 - **`CoadjointSineBasis`** adds a 1D reflecting-wall Dirichlet sine basis for the 1D1V
   coadjoint-orbit representation on a bounded domain `(a, b)`, in `Float32` and `Float64`: `K`
   orthonormal orbitals `√(2/L) sin(mπ(x - a)/L)` on the `K` interior DST-I nodes
@@ -32,7 +82,6 @@ their own, except for what they removed and narrowed, which is listed in full be
   workspace check of `coadjoint_step!`, `CoadjointIntegrator` and `run!` compares the basis
   types, so a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
   `ArgumentError` before any write to `d.U` or to the output file.
-
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)
@@ -926,6 +975,18 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The 3D3V Vlasov–Maxwell operators share one kernel for x, y and z (K206).** The three kinetic
+  substeps, the three Peierls decompositions, and the per-axis Weyl currents, longitudinal fields
+  and kinetic energies were copies that differed in the axis. Each is now one function that takes
+  the axis as `Val(1)`, `Val(2)` or `Val(3)`, modelled on the 2D2V kernel. The Leray projection of
+  the axis current takes its axis as a `Val` instead of a runtime `axis::Int` branch and drops its
+  `label` argument. `src/coadjoint/maxwell_3d.jl` shrinks from 1941 to 1550 lines. The results
+  are unchanged: on a 32³ grid with 4 orbitals, `coadjoint_maxwell_step!` with
+  `CoadjointMaxwellSplitting(2)` takes 13.1 ms before and 13.4 ms after in `Float64` and 9.2 ms
+  before and 9.4 ms after in `Float32`, allocates 0 bytes in both, and gives the same energy to
+  every printed digit. Measured on `origin/main` (`431d4f9`) against this change, one cold
+  process each, minimum of 7 steps, Julia 1.13.5. The internal helpers `_maxwell_3d_step_x!`,
+  `_maxwell_3d_step_y!` and `_maxwell_3d_step_z!` are replaced by `_maxwell_3d_step_axis!`.
 - **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker
   products.** `dual_parity_modes` returned `kron(Ψ⁻, Φ) / B` with `B = -K_v ⊗ D_x`, a dense LU
   of size `(mv mx)²`; it now returns `kron(-(Ψ⁻ / K_v), Φ / D_x)`, by

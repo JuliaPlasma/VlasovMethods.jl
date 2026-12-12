@@ -271,15 +271,16 @@ abstract type AbstractCoadjointBasis3D{T <: AbstractFloat} end
 @doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
-    CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T))
+    CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T), B0 = zero(T))
     CoadjointWorkspace(d::CoadjointOrbitDistribution2D)
-    CoadjointWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
+    CoadjointWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
     CoadjointWorkspace(d::CoadjointOrbitDistribution3D)
 
 Preallocated workspace for [`coadjoint_step!`](@ref) on `basis` and coadjoint-orbit rank `rank`.
 
 Stores preallocated scratch arrays and FFTW plans for orbital and Poisson transforms, plus the
-particle charge `q` for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson) and
+particle charge `q` and the external magnetic field `B0` (validated as in
+[`CoadjointOrbitDistribution2D`](@ref)) for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson) and
 [`CoadjointFourierBasis3D`](@ref) (3D3V Vlasov–Poisson, together with preallocated 1D kinetic phase
 vectors). For [`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly
 quadrature table (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices
@@ -287,7 +288,7 @@ quadrature table (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse mat
 factorisation objects.
 
 Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D and 3D, `q` is finite and
-nonzero in `eltype(basis)`).
+nonzero in `eltype(basis)` and `B0` satisfies periodic Dirac flux quantisation or is zero).
 """
 struct CoadjointWorkspace{T <: AbstractFloat,
     BT <: Union{
@@ -714,7 +715,8 @@ by one step of length `τ` using `method` and preallocated `workspace`, and retu
 three-argument convenience methods allocate a temporary [`CoadjointWorkspace`](@ref).
 
 Before any write to `d.U`, validates that `workspace` matches `d.basis` (kind, element type,
-grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` in 2D and 3D) and rank, that
+grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` and magnetic field `B0` in 2D
+and 3D) and rank, that
 `τ` converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol`
 converts to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and
 for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U`
