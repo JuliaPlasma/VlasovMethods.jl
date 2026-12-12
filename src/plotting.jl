@@ -104,9 +104,10 @@ per element of `series`, in the same order, whose `string` is drawn as a legend 
 or `log10`, to read a decaying error or values that span orders of magnitude.
 
 The `x` axis spans `t[1]` to `t[end]` exactly, with no padding, so that a run's figure starts at
-its initial time and ends at its final time. Where `t` is not sorted, `t[1]` or `t[end]` is not
-finite, or `t[1] < t[end]` does not hold, Makie chooses the limits, so that an abscissa in any
-order, such as the parameters of a sweep, hides no point.
+its initial time and ends at its final time. Where `t` is not sorted, `t` holds a time that is
+not finite, such as a `NaN` whose pair is dropped from a line, or `t[1] < t[end]` does not hold,
+Makie chooses the limits, so that an abscissa in any order, such as the parameters of a sweep,
+hides no point.
 
 # Throws
 
@@ -173,8 +174,11 @@ its line. Run `i` is drawn in `colors[i]`. `reference` has the fields `t`, `y` a
 drawn black and dashed, such as the textbook rate laid through a peak, so that its slope compares
 with the peaks of each run. The legend is in the axis' bottom left corner. `title` is the axis'
 title. The `t` axis spans the runs exactly, with no padding: from the smallest first time of a run
-to the largest last time, so that a reference line beyond them is cut at their ends. Where either
-end is not finite, or the first is not below the last, Makie chooses the limits.
+to the largest last time. A reference line that reaches beyond them is cut at their ends, and the
+`y` axis fits only what is drawn within them. Where the `t` of a run is not sorted or holds a
+time that is not finite, or the first time is not below the last, Makie chooses the limits. The
+reference line is drawn whole there, and where its own `t` is not sorted or holds a time that is
+not finite.
 
 # Throws
 

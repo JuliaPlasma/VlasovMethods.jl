@@ -410,13 +410,18 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **A time axis spans the whole run, from its first to its last time, with no padding.**
   `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
-  their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the first and the last time of its
-  runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on each side, so a
-  run's figure started before its initial time. `plot_drift` and `plot_error`, which drop the zero
-  drift or error at `t[1]` from a logarithmic axis, fitted their axis to the times from `t[2]`, so
-  it started before or after `t[1]` with the number of times: after it for fewer than 22 evenly
-  spaced times. Where `t` is not sorted, `t[1]` or `t[end]` is not finite, or `t[1] < t[end]` does
-  not hold, as for one time, Makie still chooses the limits.
+  their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
+  last time of its runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on
+  each side, so a run's figure started before its initial time. `plot_drift` and `plot_error`,
+  which drop the zero drift or error at `t[1]` from a logarithmic axis, fitted their axis to the
+  times from `t[2]`, so it started before or after `t[1]` with the number of times: after it for
+  fewer than 22 evenly spaced times. `plot_damping` cuts its dashed `reference` line at that span
+  before it draws it, keeping the points inside the span and the line's values at the two ends, so
+  its `y` axis fits only what is drawn within the span. Where `t` is not sorted, `t` holds a time
+  that is not finite, such as a `NaN` whose pair is dropped from a line, or `t[1] < t[end]` does
+  not hold, as for one time, Makie still chooses the limits. `plot_damping` applies the same rule to
+  the `t` of every run, and sets no span unless all of them are sorted and finite. It draws the
+  reference whole where its own `t` is not sorted or holds a time that is not finite.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
