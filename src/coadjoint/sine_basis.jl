@@ -165,7 +165,7 @@ end
 # Node value q_j = (x_j - a)(b - x_j) / 2 of the Dirichlet solution of -q'' = 1, with
 # x_j - a = j hx and b - x_j = (K + 1 - j) hx.
 function _sine_background_profile(hx::T, K::Int, j::Int) where {T}
-    T(j) * T(K + 1 - j) * hx^2 / T(2)
+    ((T(j) * hx) / T(2)) * (T(K + 1 - j) * hx)
 end
 
 # Density on the nodes and the Dirichlet potential of -∂ₓ²ϕ = n - n̄, n̄ = mass / L. The potential
@@ -188,12 +188,16 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
         mass += s
     end
     n_bar = mass / basis.L
-    copyto!(ϕ, n)
-    data.plan_dst_1d * ϕ
+    # The scaling 1 / (2(K + 1)) of the transform pair goes before the first unnormalised
+    # DST-I, whose output then stays below max n.
     scale = inv(T(2) * T(K + 1))
+    @inbounds for j in 1:K
+        ϕ[j] = n[j] * scale
+    end
+    data.plan_dst_1d * ϕ
     G_hat = basis.G_hat
     @inbounds for m in 1:K
-        ϕ[m] = (ϕ[m] * scale) * G_hat[m]
+        ϕ[m] *= G_hat[m]
     end
     data.plan_dst_1d * ϕ
     @inbounds for j in 1:K

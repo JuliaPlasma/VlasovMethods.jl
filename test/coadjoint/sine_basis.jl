@@ -454,6 +454,32 @@ end
     @test potential_error(Float32, 16) < 1e-4
 end
 
+@testset "CoadjointSineBasis Poisson solve near floatmax" begin
+    # K = 1: the orthonormal DST-I is the identity, so one orbital U = [1] of weight Λ on (0, L)
+    # has n = 2Λ / L, n̄ = Λ / L, q = L² / 8 and ϕ = (L / π)² n - n̄ q = Λ L (2 / π² - 1 / 8).
+    # The reference rounds a few times and the difference cancels about 3× (ϕ) and 5× (energy).
+    for T in (Float32, Float64)
+        # hx² overflows, although q = hx² / 2, ϕ and the potential energy are finite.
+        L = T(2.2) * sqrt(floatmax(T))
+        b = CoadjointSineBasis((zero(T), L), 1; hbar = L / 3)
+        d = CoadjointOrbitDistribution(b, ones(Complex{T}, 1, 1), T[1])
+        _, ϕ = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d).data, b, d.U, d.Λ)
+        @test ϕ[1] ≈ L * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+        # ½ hx [n ϕ - n̄ q (n - n̄)] = L (1 / π² - 3 / 32).
+        E = coadjoint_invariants(d).energy_potential
+        @test E ≈ L * (1 / T(π)^2 - T(3) / 32) rtol = 32 * eps(T)
+
+        # The unnormalised DST-I of n = 2Λ overflows, although ϕ is finite.
+        Λ = floatmax(T) / 3
+        b2 = CoadjointSineBasis((zero(T), one(T)), 1; hbar = one(T))
+        d2 = CoadjointOrbitDistribution(b2, ones(Complex{T}, 1, 1), T[Λ])
+        _, ϕ2 = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d2).data, b2, d2.U, d2.Λ)
+        @test ϕ2[1] ≈ Λ * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+    end
+end
+
 @testset "CoadjointSineBasis potential kick is the gradient of the potential energy" begin
     # The kick phase is -τϕ_j/ħ with hx ϕ_j the derivative of E_pot with respect to the node
     # density up to a constant. The scaling U_j ↦ (1 + ε c_j) U_j with Σ_j n_j c_j = 0 changes
