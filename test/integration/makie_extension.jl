@@ -1485,4 +1485,8 @@ end
         gif1, run1, NamedTuple[]; case = "bimaxwellian")
     @test_throws r"^ArgumentError: `frames` holds no frame$" animate_landau_comparison(
         gif2, run1, run2, NamedTuple[]; case = "bkw")
+    @test_throws r"^DimensionMismatch: entropy holds 1 values; t holds 11$" animate_landau_evolution(
+        gif1, merge(run1, (entropy = T[-1.0],)), evo_frames; case = "bimaxwellian")
+    @test_throws r"^ArgumentError: the two Landau runs share no overlapping time interval$" plot_landau_entropy(
+        (run1, merge(run2, (t = t .+ T(10.0),))))
 end

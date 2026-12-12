@@ -20,14 +20,17 @@
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
-using LinearAlgebra
-
 const LANDAU_ORDER = 3
 const CASE_NAMES = ("bimaxwellian", "double-maxwellian", "bkw")
 const METHOD_NAMES = ("pairwise", "spline")
 
 const CASE_CHOICES = Dict("all" => "all", (c => c for c in CASE_NAMES)...)
 const METHOD_CHOICES = Dict("all" => "all", (m => m for m in METHOD_NAMES)...)
+
+function _flag_value(args, flag::AbstractString, default::AbstractString)
+    i = findfirst(==(flag), args)
+    return i === nothing || i == length(args) ? default : args[i + 1]
+end
 
 """
     landau_experiment_options(args) -> (quick, plot_only, no_anim, options)
@@ -43,6 +46,9 @@ function landau_experiment_options(args)
     plot_only = "--plot-only" in args
     no_anim = "--no-anim" in args
     rest = filter(a -> !(a in bool_flags), args)
+
+    choose(CASE_CHOICES, "--case", _flag_value(rest, "--case", "all"))
+    choose(METHOD_CHOICES, "--method", _flag_value(rest, "--method", "all"))
 
     quick, options = pd_lb_options(rest;
         paper = (
@@ -63,8 +69,6 @@ function landau_experiment_options(args)
             fps = 12
         ),
         quick = (lattice = 16, ncell = 8, nsteps = 20, frames = 10))
-    choose(CASE_CHOICES, "--case", options.case)
-    choose(METHOD_CHOICES, "--method", options.method)
     return quick, plot_only, no_anim, options
 end
 
@@ -280,11 +284,10 @@ function run_simulation(case::AbstractString, method::AbstractString, options)
         v_last .= dist.particles.v
         try
             iters, res = step!(k)
-            projection(dist.particles.v, dist, sdist)
+            record_state!(k + 1, dist.particles.v)
             iterations[k] = iters
             residual[k] = res
             reached = k
-            record_state!(k + 1, dist.particles.v)
         catch e
             e isa Union{DomainError, ErrorException} || rethrow()
             dist.particles.v .= v_last

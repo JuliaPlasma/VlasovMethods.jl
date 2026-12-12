@@ -12,8 +12,9 @@ using VlasovMethods, CairoMakie
 ```
 
 Each function returns a `Figure` and writes no file, except
-[`animate_velocity_projections`](@ref), which writes its animation into a file and returns the
-file's path. A driver in `scripts/` calls these functions
+[`animate_velocity_projections`](@ref), [`animate_landau_evolution`](@ref) and
+[`animate_landau_comparison`](@ref), which write an animation into a file and return the file's
+path. A driver in `scripts/` calls these functions
 and saves each `Figure` under a name of its own. The figures of the papers are drawn by them, and
 the examples of this manual use them too.
 

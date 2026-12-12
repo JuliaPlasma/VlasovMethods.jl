@@ -44,6 +44,25 @@ function _landau_validate_conservation(run)
     return nothing
 end
 
+function _landau_validate_full_run(run)
+    _landau_validate_conservation(run)
+    n = length(run.t)
+    length(run.entropy) == n ||
+        throw(DimensionMismatch("entropy holds $(length(run.entropy)) values; t holds $n"))
+    length(run.T11) == n ||
+        throw(DimensionMismatch("T11 holds $(length(run.T11)); t holds $n"))
+    length(run.T22) == n ||
+        throw(DimensionMismatch("T22 holds $(length(run.T22)); t holds $n"))
+    length(run.M4) == n ||
+        throw(DimensionMismatch("M4 holds $(length(run.M4)); t holds $n"))
+    dom = Float64(run.domain)
+    isfinite(dom) && dom > 0 ||
+        throw(ArgumentError("domain must be positive and finite, got $dom"))
+    length(run.grid_v) ≥ 2 || throw(ArgumentError("grid_v must hold at least two points"))
+    length(run.edges) ≥ 2 || throw(ArgumentError("edges must hold at least two points"))
+    return nothing
+end
+
 function _landau_drifts(run)
     m0 = Float64(run.mass[1])
     e0 = Float64(run.energy[1])
@@ -91,13 +110,17 @@ function _landau_contour_levels(fmax::Real, nlevels::Integer)
 end
 
 function _landau_interp_common(t1, y1, t2, y2)
+    t_start = max(Float64(first(t1)), Float64(first(t2)))
     t_end = min(Float64(last(t1)), Float64(last(t2)))
-    n1 = count(x -> Float64(x) ≤ t_end + 1e-12, t1)
-    n2 = count(x -> Float64(x) ≤ t_end + 1e-12, t2)
-    t_sub = Float64.(t1[1:n1])
-    y1_sub = Float64.(y1[1:n1])
-    t2_sub = Float64.(t2[1:n2])
-    y2_sub = Float64.(y2[1:n2])
+    idx1 = findall(x -> t_start - 1e-12 ≤ Float64(x) ≤ t_end + 1e-12, t1)
+    idx2 = findall(x -> t_start - 1e-12 ≤ Float64(x) ≤ t_end + 1e-12, t2)
+    !isempty(idx1) && !isempty(idx2) ||
+        throw(ArgumentError("the two Landau runs share no overlapping time interval"))
+    t_sub = Float64.(t1[idx1])
+    y1_sub = Float64.(y1[idx1])
+    t2_sub = Float64.(t2[idx2])
+    y2_sub = Float64.(y2[idx2])
+    n2 = length(t2_sub)
     y2_interp = similar(y1_sub)
     j = 1
     for i in eachindex(t_sub)
@@ -194,7 +217,7 @@ function VlasovMethods.plot_landau_distribution(
         LineElement(color = :white, linewidth = 1.5),
         LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
     ]
-    labels = ["fₛ contours", "fₛ = 0 (K8)"]
+    labels = ["fₛ contours", "fₛ = 0"]
     if ref_init !== nothing || ref_final !== nothing
         push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
         push!(labels, String(ref_label))
@@ -472,14 +495,11 @@ function VlasovMethods.animate_landau_evolution(
         framerate::Integer = 12)
     isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
     framerate ≥ 1 || throw(ArgumentError("framerate must be at least 1, got $framerate"))
-    _landau_validate_conservation(run)
+    _landau_validate_full_run(run)
     dom = Float64(run.domain)
-    isfinite(dom) && dom > 0 ||
-        throw(ArgumentError("domain must be positive and finite, got $dom"))
     gv = Float64.(run.grid_v)
     ed = Float64.(run.edges)
     ng = length(gv)
-    ng ≥ 2 || throw(ArgumentError("grid_v must hold at least two points"))
 
     frame_vec = collect(frames)
     H_frames = Vector{Matrix{Float64}}(undef, length(frame_vec))
@@ -656,15 +676,12 @@ function VlasovMethods.animate_landau_comparison(path::AbstractString,
         framerate::Integer = 12)
     isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
     framerate ≥ 1 || throw(ArgumentError("framerate must be at least 1, got $framerate"))
-    _landau_validate_conservation(run1)
-    _landau_validate_conservation(run2)
+    _landau_validate_full_run(run1)
+    _landau_validate_full_run(run2)
     dom = Float64(run1.domain)
-    isfinite(dom) && dom > 0 ||
-        throw(ArgumentError("domain must be positive and finite, got $dom"))
     gv = Float64.(run1.grid_v)
     ed = Float64.(run1.edges)
     ng = length(gv)
-    ng ≥ 2 || throw(ArgumentError("grid_v must hold at least two points"))
 
     frame_vec = collect(frames)
     H1_frames = Vector{Matrix{Float64}}(undef, length(frame_vec))

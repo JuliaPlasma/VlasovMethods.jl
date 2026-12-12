@@ -50,6 +50,8 @@ end
     @test isnan(anisotropy_decay_rate(t, fill(T_eq, length(t)), fill(T_eq, length(t))))
     # Single point returns NaN
     @test isnan(anisotropy_decay_rate(T[0], T[0.5], T[0.3]))
+    # Equal timestamps return NaN even when mean(t) misses t by an ulp (e.g. 0.1 + 0.1 + 0.1)
+    @test isnan(anisotropy_decay_rate(fill(T(0.1), 3), T[0.5, 0.4, 0.3], T[0.1, 0.1, 0.1]))
 
     # Error guards
     @test_throws r"^DimensionMismatch: t, T11, and T22 must have equal lengths" anisotropy_decay_rate(
@@ -107,8 +109,12 @@ end
 end
 
 @testset "bkw_fourth_moment, $T" for T in (Float64, Float32)
+    # Default keyword arguments preserve the element type of t
+    m_def = bkw_fourth_moment(zero(T))
+    @test m_def isa T
     m0 = bkw_fourth_moment(zero(T); t0 = T(0.2), ν = one(T))
     @test m0 isa T
+    @test m_def ≈ m0
     K0 = T(VlasovMethods.bkw_parameter(T(0.2)))
     @test m0 ≈ T(8) * K0 * (T(2) - K0)
     # Approaches Maxwellian limit 8 as t -> ∞

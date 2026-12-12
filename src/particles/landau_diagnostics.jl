@@ -26,6 +26,7 @@ fields are:
 - `ArgumentError` when `w` is empty or the total mass ``\\sum w_\\alpha`` is not positive and finite.
 """
 function velocity_moments_2d(v::AbstractMatrix{<:Real}, w::AbstractVector{<:Real})
+    Base.require_one_based_indexing(v, w)
     size(v, 1) == 2 || throw(DimensionMismatch(
         "velocity_moments_2d requires 2 velocity rows, got $(size(v, 1))"))
     size(v, 2) == length(w) || throw(DimensionMismatch(
@@ -108,6 +109,8 @@ function anisotropy_decay_rate(t::AbstractVector{<:Real}, T11::AbstractVector{<:
     cutoff = T(threshold) * g0
 
     n = 0
+    t_first = zero(T)
+    has_spread = false
     t_sum = zero(T)
     y_sum = zero(T)
     @inbounds for (ti, a, b) in zip(t, T11, T22)
@@ -115,11 +118,16 @@ function anisotropy_decay_rate(t::AbstractVector{<:Real}, T11::AbstractVector{<:
         g = abs(T(a) - T(b))
         if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
             n += 1
+            if n == 1
+                t_first = τ
+            elseif τ != t_first
+                has_spread = true
+            end
             t_sum += τ
             y_sum += log(g)
         end
     end
-    n ≥ 2 || return T(NaN)
+    n ≥ 2 && has_spread || return T(NaN)
 
     t_mean = t_sum / T(n)
     y_mean = y_sum / T(n)
@@ -187,6 +195,7 @@ the histogram integrates to the total weight of particles inside the grid.
 """
 function weighted_histogram_2d(v::AbstractMatrix{<:Real}, w::AbstractVector{<:Real},
         edges1::AbstractVector{<:Real}, edges2::AbstractVector{<:Real})
+    Base.require_one_based_indexing(v, w, edges1, edges2)
     size(v, 1) == 2 || throw(DimensionMismatch(
         "weighted_histogram_2d requires 2 velocity rows, got $(size(v, 1))"))
     size(v, 2) == length(w) || throw(DimensionMismatch(
@@ -238,7 +247,8 @@ of the 2D Maxwell-molecule (``\\gamma = 0``) BKW solution at time `t`, starting 
 
 - `ArgumentError` when `t`, `t0`, or `ν` is not finite, when `ν < 0`, or when `ν * t + t0 < 0`.
 """
-function bkw_fourth_moment(t::Real; t0::Real = 0.2, ν::Real = 1.0)
+function bkw_fourth_moment(t::Real; t0::Real = oftype(float(t), 0.2),
+        ν::Real = one(float(t)))
     isfinite(t) && isfinite(t0) && isfinite(ν) || throw(ArgumentError(
         "t, t0, and ν must be finite"))
     ν ≥ 0 || throw(ArgumentError("collision frequency ν must be non-negative, got $ν"))
