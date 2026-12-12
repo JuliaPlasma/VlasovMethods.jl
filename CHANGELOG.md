@@ -1076,6 +1076,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
+  (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
+  `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
+  about `840 eps(Float32)`, where it shared the single-step bound `1.0f-5`; the run reached
+  `3.64e-5` on x86_64 CI, so the old bound failed on round-off accumulated over the steps. The
+  single-step bounds and the `Float64` bounds are unchanged. No API and no result changes.
 - **The implicit plasma substep of `CoadjointMaxwellSplitting` with `diamagnetic = true` solves
   its Cayley system matrix-free, and its workspace grows as `O(N R)` (K219).** The 1D2V
   `coadjoint_maxwell_step!` formed, per p2 slice and per Picard iterate, the dense
