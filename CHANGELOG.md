@@ -52,9 +52,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   flags `--model`, `--nknot` and `--order` are gone. **The normal case moves from the basis of 41
   knots, 43 cubic functions, onto the shared basis of 41 functions on 38 cells, so its numbers
   shift slightly** against the former `lenard_bernstein.jl`; at its defaults, `clb` and `rclb`
-  hold both drifts at round-off, `NORMAL_CONSERVATIVE`, and `lb` drifts by `NORMAL_LB_MOMENTUM` in
-  the momentum and `NORMAL_LB_ENERGY` in the energy, where the former basis gave `0.63` and
-  `0.060`. `scripts/gate.jl` runs all twenty pairs with `--quick`, where it ran the six
+  hold both drifts at round-off, of order `1e-15`, and `lb` drifts by `0.632` in the momentum and
+  `0.0612` in the energy, where the former basis gave `0.63` and `0.060`. `scripts/gate.jl` runs all twenty pairs with `--quick`, where it ran the six
   metriplectic ones, and its time limit rises from 900 s to 1500 s: a whole gate run now takes
   about 660 s.
 - **`scripts/lenard_bernstein.jl` writes the same diagnostics for every case and method**,

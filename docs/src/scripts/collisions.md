@@ -275,6 +275,12 @@ julia --project=scripts scripts/lenard_bernstein.jl --case uniform --method jeya
 At these parameters and the default seed 1, all six runs reach their final time and exit 0
 (1250 steps for the shifted normal, 6250 for the double Maxwellian, and 10000 for the uniform
 case). Over the seeds 1 to 20, the shifted normal completes at all 20 seeds with both brackets.
+With the integrator methods on the same three cases, `lb`, `clb` and `rclb` complete the uniform
+case and `lb` the double Maxwellian, and five runs stop with the `DomainError` of the projection
+(K8, K94): the shifted normal under `lb` at `t = 0.0032`, where a particle leaves `[−10, 10]`, and
+under `clb` and `rclb` at the first step, `t = 0.0016`; the double Maxwellian under `clb` at
+`t = 1.4144` and under `rclb` at `t = 0.2664`, each on `f_s ≤ 0`. The case `normal` completes
+under all five methods.
 
 `--quick` takes 200 particles and `t = 0.05` for the shifted normal, 1000 particles and
 `t = 0.05` for the double Maxwellian, and `h = 1e-3` and `t = 0.05` for the uniform case, as the
