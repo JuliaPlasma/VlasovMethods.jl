@@ -1082,6 +1082,35 @@ end
                 end
             end
 
+            # A rebound U or a resized Λ that no longer fits the basis
+            U0, Λ0 = d.U, d.Λ
+            r = size(U0, 2)
+            for fn in (wigner_distribution, husimi_distribution)
+                for rows in (N - 1, N + 1), x in (T[zero(T)], T[])
+
+                    d.U = zeros(Complex{T}, rows, r)
+                    @test_throws Regex("^DimensionMismatch: $fn: d.U has $rows rows, expected $N") fn(
+                        d, x, b.v)
+                end
+                d.U = U0
+                for len in (r - 1, r + 1), x in (T[zero(T)], T[])
+
+                    d.Λ = ones(T, len)
+                    @test_throws Regex("^DimensionMismatch: $fn: d.Λ has length $len, expected $r") fn(
+                        d, x, b.v)
+                end
+                d.Λ = Λ0
+            end
+            # A rebound pair of matching shape reads out as a fresh distribution of it.
+            U1 = U0[:, 1:1]
+            Λ1 = T[T(0.7)]
+            d.U, d.Λ = U1, Λ1
+            d1 = CoadjointOrbitDistribution(b, U1, Λ1)
+            x1 = T[T(0.3) * L, T(0.71) * L]
+            @test wigner_distribution(d, x1, b.v) ≈ wigner_distribution(d1, x1, b.v)
+            @test husimi_distribution(d, x1, b.v) ≈ husimi_distribution(d1, x1, b.v)
+            d.U, d.Λ = U0, Λ0
+
             # Invalid sigma
             @test_throws r"^ArgumentError: husimi_distribution: sigma must be finite and positive" husimi_distribution(
                 d, T[zero(T)], b.v; sigma = zero(T))
