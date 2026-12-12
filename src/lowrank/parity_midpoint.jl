@@ -319,7 +319,7 @@ function _coupled_schur_solve(residual!, jvp!, x₀::Vector{T}, scale::T, name::
     residual!(r₀, x₀, nothing)
     all(isfinite, r₀) || return fill(T(NaN), length(x₀)), false
     eff_scale = max(scale, norm(r₀))
-    f_abstol = iszero(tol) ? zero(T) : tol * eff_scale + abs_floor
+    f_abstol = tol * eff_scale + abs_floor
     isfinite(eff_scale) && isfinite(f_abstol) || error(
         "the $name-substep Newton–GMRES solve of LowRankParityMidpoint has non-finite " *
         "residual scale (scale = $eff_scale, f_abstol = $f_abstol)")

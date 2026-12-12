@@ -321,7 +321,9 @@ end
 # the exact affine Jacobian–vector product `w ↦ w - (τ / 2) R_lin(w)`. Non-finite inputs or
 # Euler predictors return without throwing so truncation sets `status = false`; finite inputs
 # whose residual scale `max(norm(y₀), norm(τ * R(y₀)))` or `tol * scale` overflows throw an
-# `ErrorException`, as does any solve that does not return `GeometricSolvers.SUCCESS`.
+# `ErrorException`, as does any solve that does not return `GeometricSolvers.SUCCESS`. The
+# residual tolerance `tol * scale` carries the round-off floor of the fixed-point path,
+# `4 * eps(T) * norm(y₀)`, so that `tol = 0` converges to round-off.
 function _midpoint_gmres(R, R_lin, y₀, τ, name; tol, max_iterations)
     all(isfinite, y₀) || return copy(y₀)
     T = eltype(y₀)
@@ -331,7 +333,7 @@ function _midpoint_gmres(R, R_lin, y₀, τ, name; tol, max_iterations)
     pred = y₀ .+ τ_T .* r₀
     all(isfinite, pred) || return pred
     scale = max(norm(y₀), norm(τ_T .* r₀))
-    f_abstol = tol_T * scale
+    f_abstol = tol_T * scale + _parity_roundoff_floor(T, y₀)
     isfinite(scale) && isfinite(f_abstol) || error(
         "the $name-substep Newton–GMRES solve of LowRankParitySplitting has non-finite residual " *
         "scale (scale = $scale, f_abstol = $f_abstol)")
