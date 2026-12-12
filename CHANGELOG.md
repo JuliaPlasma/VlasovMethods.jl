@@ -410,7 +410,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Bug Fixes
 
 - **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
-  0 B, and the spline steps run faster (K226).** Each Picard iteration refactorises two
+  0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
   Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
   steps factorised them with UMFPACK in `ComplexF64`, whose `lu!` allocates, and copied every
   right-hand side into a `ComplexF64` buffer and back. They now use SimpleSplines'

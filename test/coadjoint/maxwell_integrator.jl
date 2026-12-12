@@ -1061,7 +1061,8 @@ end
         # for diamagnetic = false: it allocates as much as a step on an explicit workspace built
         # by hand, to less than one N × N complex matrix. Both run on copies of one state, and
         # both counts are taken with the collector disabled, so that a collection inside a call
-        # does not add to its count. A warm step allocates nothing on either basis.
+        # does not add to its count. A warm step allocates nothing on either basis, at either
+        # order.
         a3 = _allocations_without_gc(
             coadjoint_maxwell_step!, _copy_maxwell_state(st), m_exp, T(0.6))
         a4 = _allocations_without_gc(
@@ -1070,7 +1071,10 @@ end
             _copy_maxwell_state(st), m_exp, T(0.6))
         @test abs(a3 - a4) < 16 * sizeof(Complex{T}) * 16
         if Base.JLOptions().check_bounds != 1
-            @test _allocations(coadjoint_maxwell_step!, st, m_exp, ws_exp, T(0.6)) == 0
+            for ord in (2, 4)
+                m_ord = CoadjointMaxwellSplitting(ord; diamagnetic = false)
+                @test _allocations(coadjoint_maxwell_step!, st, m_ord, ws_exp, T(0.6)) == 0
+            end
         end
     end
 
