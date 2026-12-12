@@ -278,7 +278,7 @@ case). Over the seeds 1 to 20, the shifted normal completes at all 20 seeds with
 With the integrator methods on the same three cases, `lb`, `clb` and `rclb` complete the uniform
 case and `lb` the double Maxwellian, and five runs stop with the `DomainError` of the projection
 (K8, K94): the shifted normal under `lb` at `t = 0.0032`, where a particle leaves `[−10, 10]`, and
-under `clb` and `rclb` at the first step, `t = 0.0016`; the double Maxwellian under `clb` at
+under `clb` and `rclb` in the second step, `t = 0.0016`; the double Maxwellian under `clb` at
 `t = 1.4144` and under `rclb` at `t = 0.2664`, each on `f_s ≤ 0`. The case `normal` completes
 under all five methods.
 
