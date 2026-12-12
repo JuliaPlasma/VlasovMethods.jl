@@ -8,7 +8,8 @@ using VlasovMethods
 
 # The solver of the implicit midpoint rule of the `GeometricIntegrator` of the three
 # Lenard–Bernstein models of a 1D velocity space: GeometricSolvers' matrix-free Newton–GMRES by
-# default, and SimpleSolvers' dense Newton with `solver = nothing`.
+# default, and with `solver = nothing` the method's default of GeometricIntegratorsBase,
+# GeometricSolvers' Newton with a dense LU factorisation of the Jacobian.
 
 const LB_MODELS = (LenardBernstein, ConservativeLenardBernstein,
     RescaledConservativeLenardBernstein)
@@ -33,30 +34,32 @@ function midpoint(model, tspan, tstep; kwargs...)
         GeometricIntegrators.ImplicitMidpoint(); kwargs...)
 end
 
-# `n` steps of `method` from its initial condition: the states, the largest count of inner GMRES
-# iterations of each step where the solver is GeometricSolvers', and the residual of the implicit
-# midpoint rule of each step relative to the largest velocity.
+# `n` steps of `method` from its initial condition: the states, the status that each step returns,
+# the largest count of inner GMRES iterations of each step where the method has a solver whose
+# linear method is a `GMRES`, and the residual of the implicit midpoint rule of each step relative
+# to the largest velocity.
 function steps(method, n)
     problem = method.equation
     int = method.integrator
     h = VlasovMethods.GeometricEquations.timestep(problem)
     q = [collect(problem.ics.q)]
+    status = Any[]
     inner = Int[]
     step = GeometricIntegrators.GeometricIntegratorsBase.solutionstep(
         int, VlasovMethods.GeometricEquations.initialstate(problem))
     for k in 1:n
         GeometricIntegrators.reset!(step, k * h)
-        GeometricIntegrators.integrate!(step, int)
+        push!(status, GeometricIntegrators.integrate!(step, int))
         push!(q, collect(step.q))
-        hasproperty(int.solver, :held) &&
-            push!(inner, GeometricSolvers.max_inner_iterations(int.solver.held[]))
+        int.solver !== nothing && int.solver.method.linsolve isa GeometricSolvers.GMRES &&
+            push!(inner, GeometricSolvers.max_inner_iterations(int.solver))
     end
     v̇ = similar(q[1])
     residual = map(1:n) do k
         problem.equation.v(v̇, zero(h), (q[k] .+ q[k + 1]) ./ 2, problem.parameters)
         maximum(abs, q[k + 1] .- q[k] .- h .* v̇) / maximum(abs, q[k + 1])
     end
-    return (; q, inner, residual)
+    return (; q, status, inner, residual)
 end
 
 @testset "the solver of GeometricIntegrator(::$(nameof(M)), …, ImplicitMidpoint()), $T" for M in LB_MODELS,
@@ -79,15 +82,20 @@ end
     @test VlasovMethods._lb_solver(GeometricIntegrators.ImplicitMidpoint(), wide).linsolve.maxiter ==
           45
 
-    # `solver = nothing` takes the method's own dense Newton, with the integrator's default options
+    # `solver = nothing` takes the method's default of GeometricIntegratorsBase, Newton with a dense
+    # LU factorisation of the Jacobian, with the integrator's default options
     dense = midpoint(model, (zero(T), h), h; solver = nothing).integrator
+    @test dense.solver.method.linsolve isa GeometricSolvers.LUFactorization
     @test !(dense.solver isa typeof(int.solver))
-    @test !hasproperty(dense.solver, :held)
 
-    # a given solver passes on, with the absolute residual test
+    # a given solver passes on, with the absolute residual test. The solver holds the method
+    # adapted to the real type of the iterate, so in `Float32` it is another object than `given`:
+    # its fields are compared instead.
     given = GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; maxiter = 50))
     custom = midpoint(model, (zero(T), h), h; solver = given).integrator
-    @test custom.solver.method === given
+    @test custom.solver.method.linsolve.maxiter == 50
+    @test custom.solver.method.linsolve.forcing isa
+          GeometricSolvers.EisenstatWalkerChoice2{T}
     @test custom.solver.options.f_reltol == 0
 
     # every other method has no default solver
@@ -107,10 +115,11 @@ end
     maxiter = int.integrator.solver.method.linsolve.maxiter
     @test Base.summarysize(int.integrator) ≤ (2maxiter + 128) * N * sizeof(T)
 
-    # the control, at the small N only: SimpleSolvers' Newton holds four dense N × N matrices
+    # the control, at the small N only: the dense Newton of `solver = nothing` holds the N × N
+    # Jacobian
     if N ≤ 200
         dense = midpoint(model, (zero(T), h), h; solver = nothing)
-        @test Base.summarysize(dense.integrator) ≥ 4 * N^2 * sizeof(T)
+        @test Base.summarysize(dense.integrator) ≥ N^2 * sizeof(T)
     end
 end
 
@@ -125,10 +134,18 @@ end
     mf = steps(matrix_free, nsteps)
     de = steps(dense, nsteps)
 
-    # no Newton step reaches the cap of its inner GMRES iterations
+    # each step returns its status, in the element type of the state, and succeeds
+    @test all(s -> s isa GeometricSolvers.SolverStatus{T}, mf.status)
+    @test all(s -> s isa GeometricSolvers.SolverStatus{T}, de.status)
+    @test all(s -> s.code == GeometricSolvers.SUCCESS, mf.status)
+    @test all(s -> s.code == GeometricSolvers.SUCCESS, de.status)
+    @test length(mf.status) == length(de.status) == nsteps
+
+    # no Newton step reaches the cap of its inner GMRES iterations; the dense run has none
     maxiter = matrix_free.integrator.solver.method.linsolve.maxiter
     @test length(mf.inner) == nsteps
     @test all(<(maxiter), mf.inner)
+    @test isempty(de.inner)
 
     # each step solves the implicit midpoint rule to round-off: the residual `q₁ - q₀ - h f`
     # carries the roundings of `q₁`, `q₀` and their difference, and `h` times the error of `f`,
