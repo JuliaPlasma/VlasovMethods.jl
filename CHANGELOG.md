@@ -573,11 +573,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   (see Bug Fixes and K223). `coadjoint_maxwell_step!` throws `ArgumentError` on a `Bool` step,
   and `CoadjointMaxwellIntegrator` on a `Bool` step or span time; `promote` turned them into
   `1.0` and `0.0` before. `CoadjointMaxwellWorkspace(st; implicit = true)` takes a new keyword:
-  with `implicit = false` the workspace holds none of the implicit buffers, among them two dense
-  `N × N` complex matrices (`32 N²` bytes in `Float64`), and a `diamagnetic = true` step on it
-  throws `ArgumentError` before any write. The three-argument `coadjoint_maxwell_step!` and
-  `CoadjointMaxwellIntegrator` without a workspace build one with
+  with `implicit = false` the workspace holds none of the implicit buffers, among them the
+  `N × (min(N, 64) + 1)` complex Arnoldi basis of the Krylov solve, and a `diamagnetic = true`
+  step on it throws `ArgumentError` before any write. The three-argument
+  `coadjoint_maxwell_step!` and `CoadjointMaxwellIntegrator` without a workspace build one with
   `implicit = method.diamagnetic`.
+- **A `diamagnetic = true` step above `N = 64` can throw where the dense solve completed
+  (K219).** The implicit plasma substep solves its Cayley system by restarted GMRES with a budget
+  of 600 Arnoldi products per solve (see Internal). At `ωp·dt = 5.16` on the state of K219 the
+  budget runs out at step 13 or 14 with `N = 128` and `N = 256`, and the step throws
+  `ErrorException` and rolls back, where the dense LU solve completed 15 steps.
 - **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
   silent acceptance (K137, K149, K151, K164).** `lowrank_step!` for `BUG`/`AugmentedBUG`/
   `MidpointBUG` and `LowRankParitySplitting` now accepts `Union{LowRankFields1D1V,
@@ -902,6 +907,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/maxwell_matrix_free_benchmark.jl`** measures the workspace bytes, the step time,
+  the warm-step allocation and the Krylov counters of `CoadjointMaxwellSplitting(2;
+  diamagnetic = true)` on both 1D bases and both element types, at N = 256 and 1024 by default,
+  and writes `scripts/maxwell_matrix_free_results.md` with the commit, the Julia version and the
+  load.
 - **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the manuscript's uniform knots, on
   knots at the quantiles of the initial sample and on two knot vectors that are coarser in the
   tails (`tails2`, `tails8`), and examines the state at which the runs on the uniform knots stop**
@@ -1008,6 +1018,27 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The implicit plasma substep of `CoadjointMaxwellSplitting` with `diamagnetic = true` solves
+  its Cayley system matrix-free, and its workspace grows as `O(N R)` (K219).** The 1D2V
+  `coadjoint_maxwell_step!` formed, per p2 slice and per Picard iterate, the dense
+  Fourier-space Cayley matrix `S = diag(eph) + i a diag(cfac) F G F⁻¹` and factorised it by LU,
+  so a `CoadjointMaxwellWorkspace` with the implicit buffers held two `N × N` complex matrices
+  (32 N² bytes in Float64, 512 MiB at N = 4096) and a step cost `O(N³)`. Each orbital column is
+  now solved by the GMRES of GeometricSolvers (`gmres_solve!`, modified Gram–Schmidt) with
+  restart `min(N, 64)`, right-preconditioned by `diag(eph)`, on an operator that applies `G`
+  (the potential on the Fourier grid, or its banded Galerkin matrix on the spline basis)
+  through the 1D FFT plans. A solve stops at a true relative residual of `4 eps(T)`, or at
+  `16 eps(T)` after a GMRES call whose Givens estimate has converged, in both element types and
+  independent of `tol`, so the Cayley transform stays unitary to rounding at every `tol`; each
+  Picard iterate after the first starts from the last solution of its column. On the 8-column
+  state of `scripts/maxwell_matrix_free_benchmark.jl` (commit `3a2c44c`, Julia 1.13.5) the
+  workspace takes 2.4 MiB (Fourier) and 8.6 MiB (spline) at N = 1024 in Float64, and a step
+  13.7–34.7 ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the
+  same system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES
+  restarts and can stall where the dense solve succeeded: each solve has a budget of 600
+  Arnoldi products, and a solve that exhausts it, or that produces a non-finite iterate, throws
+  `ErrorException` naming the basis and rolls back all five state fields, as a Picard failure
+  does.
 - **The 3D3V Vlasov–Maxwell operators share one kernel for x, y and z (K206).** The three kinetic
   substeps, the three Peierls decompositions, and the per-axis Weyl currents, longitudinal fields
   and kinetic energies were copies that differed in the axis. Each is now one function that takes
