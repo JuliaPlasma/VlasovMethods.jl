@@ -176,7 +176,6 @@ mutable struct _MaxwellImplicitBuffers{T <: AbstractFloat, W}
     const kzh::Vector{Complex{T}}
     const kb::Vector{Complex{T}}
     const kr::Vector{Complex{T}}
-    const kw::Vector{Complex{T}}
     const kX::Matrix{Complex{T}}
     const kP::_MaxwellEphPreconditioner{T}
     const kws::W
@@ -221,7 +220,7 @@ function _build_maxwell_implicit_buffers(
         zeros(T, N), zeros(T, N), zeros(T, N),
         zeros(T, N, m), zeros(T, N, m), zeros(T, N, m), zeros(T, m, m), zeros(T, m),
         zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
-        zeros(T, N), cv(), cv(), cv(), cv(), cv(), cv(), cv(), zeros(Complex{T}, N, R_tot),
+        zeros(T, N), cv(), cv(), cv(), cv(), cv(), cv(), zeros(Complex{T}, N, R_tot),
         P, kws, _MAXWELL_KRYLOV_BUDGET, 0, 0, 0, zero(T))
 end
 

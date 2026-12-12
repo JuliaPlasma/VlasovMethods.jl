@@ -1988,11 +1988,11 @@ end
 
 @testset "Krylov solve keeps unitarity at a loose Picard tolerance, $T" for T in (
     Float64, Float32)
-    # tol = 1e-2 sets only the Picard iteration: the Krylov solve still stops at 4 eps(T), so
-    # orthonormality and purity hold to rounding. Measured over 20 steps at ωp dt = 1.2:
-    # orthonormality at most 26.5 eps(T) and purity drift at most 6.1 eps(T); a Krylov target
-    # tied to tol, max(tol/16, 4 eps(T)), gives 9.1e12 to 9.6e12 eps (Float64) and 1.69e4 to
-    # 1.78e4 eps (Float32) of orthonormality error.
+    # tol = 1e-2 sets only the Picard iteration: each Krylov solve still ends at a relative
+    # residual ≤ 16 eps(T), so orthonormality and purity hold to rounding. Measured over 20
+    # steps at ωp dt = 1.2: orthonormality at most 26.5 eps(T) and purity drift at most
+    # 6.1 eps(T); a Krylov target tied to tol, max(tol/16, 4 eps(T)), gives 9.1e12 to
+    # 9.6e12 eps (Float64) and 1.69e4 to 1.78e4 eps (Float32) of orthonormality error.
     L = T(4π)
     hbar = coadjoint_hbar(L, T(4), 4)
     for basis in (CoadjointFourierBasis((zero(T), L), 32; hbar),
