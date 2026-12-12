@@ -92,18 +92,23 @@ Fields:
 
   - `basis::CoadjointFourierBasis2D{T}` (`const`): 2D periodic Fourier spectral basis;
   - `q::T` (`const`): particle charge (finite and nonzero, default `-one(T)`);
+  - `B0::T` (`const`): uniform external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``
+    (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
+    ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
+    [`coadjoint_magnetic_hbar`](@ref));
   - `U::Array{Complex{T}, 3}`: `Nx × Ny × R` orbital tensor;
   - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights;
   - `Ax::Matrix{T}`, `Ay::Matrix{T}`: `Nx × Ny` Coulomb-gauge vector potential components;
   - `Ex_perp::Matrix{T}`, `Ey_perp::Matrix{T}`: `Nx × Ny` solenoidal transverse electric field
     components.
 
-    CoadjointMaxwellState2D(basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = -one(T))
+    CoadjointMaxwellState2D(basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = -one(T), B0 = zero(T))
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
 `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`. It does not check or
+`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, or a `B0` that is `Bool`,
+non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in `T`. It does not check or
 enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) or
 Coulomb-gauge solenoidality (``\nabla \cdot A = \nabla \cdot E_\perp = 0``): supply orthonormal
 columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields without an
@@ -134,6 +139,7 @@ underflow or overflow (K194).
 mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
     const q::T
+    const B0::T
     U::Array{Complex{T}, 3}
     Λ::Vector{T}
     Ax::Matrix{T}
@@ -145,10 +151,12 @@ mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real},
             Ax::AbstractMatrix{<:Real}, Ay::AbstractMatrix{<:Real},
             Ex_perp::AbstractMatrix{<:Real}, Ey_perp::AbstractMatrix{<:Real};
-            q::Real = -one(T)) where {T <: Union{Float32, Float64}}
+            q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T = _validate_maxwell_2d_state(
             basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, q)
-        return new{T}(basis, q_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T)
+        B0_T = _validate_magnetic_field_2d(
+            T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState2D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T)
     end
 end
 
@@ -371,6 +379,43 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     return CoadjointMaxwellState2D(basis, U_sel, Λ_sel, Ax, Ay, Ex_perp, Ey_perp; q = q_T)
 end
 
+@doc raw"""
+    coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
+        Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
+        q = -one(T), B0 = zero(T), drift = (zero(T), zero(T)),
+        rmax = length(basis), rtol = T(1e-10), rescale_mass = true,
+        project_coulomb = true)
+
+Construct a positive rank-`R` 2D2V [`CoadjointMaxwellState2D`](@ref) in the exact discrete
+Landau eigenbasis (via [`coadjoint_landau_distribution`](@ref)) coupled to initial
+Coulomb-gauge electromagnetic fields `(Ax_init, Ay_init, Ex_perp_init, Ey_perp_init)` under
+a uniform external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``.
+"""
+function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
+        g_xy, F_perp, Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
+        q::Real = -one(T), B0::Real = zero(T),
+        drift::Tuple{Real, Real} = (zero(T), zero(T)),
+        rmax::Integer = length(basis), rtol::Real = T(1e-10),
+        rescale_mass::Bool = true,
+        project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
+    d = coadjoint_landau_distribution(basis, g_xy, F_perp;
+        q, B0, drift, rmax, rtol, rescale_mass)
+    Ax = _init_maxwell_2d_field(basis, Ax_init, "Ax_init")
+    Ay = _init_maxwell_2d_field(basis, Ay_init, "Ay_init")
+    Ex_perp = _init_maxwell_2d_field(basis, Ex_perp_init, "Ex_perp_init")
+    Ey_perp = _init_maxwell_2d_field(basis, Ey_perp_init, "Ey_perp_init")
+    if project_coulomb
+        Ax, Ay = _leray_project_2d(basis, Ax, Ay)
+        Ex_perp, Ey_perp = _leray_project_2d(basis, Ex_perp, Ey_perp)
+        (all(isfinite, Ax) && all(isfinite, Ay) &&
+         all(isfinite, Ex_perp) && all(isfinite, Ey_perp)) ||
+            throw(ArgumentError(
+                "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
+    end
+    return CoadjointMaxwellState2D(
+        basis, d.U, d.Λ, Ax, Ay, Ex_perp, Ey_perp; q = d.q, B0 = d.B0)
+end
+
 # Peierls gauge phase q Λ / ħ of the gauge function Λ.
 @inline function _peierls_gauge_phase_2d(
         q::T, Λ_val::T, hbar::T) where {T <: Union{Float32, Float64}}
@@ -510,8 +555,8 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
     modes without a Nyquist index; a charge mode at a Nyquist index has no potential;
   - `Ex`, `Ey`: total electric field ``E = -\nabla \phi + E_\perp`` (using `basis.kx_d1`,
     `basis.ky_d1`);
-  - `Bz`: scalar magnetic field ``B_z = \partial_x A_y - \partial_y A_x`` (using `basis.kx_d1`,
-    `basis.ky_d1`);
+  - `Bz`: total scalar magnetic field ``B_z = \partial_x A_y - \partial_y A_x + B_0`` (using
+    `basis.kx_d1`, `basis.ky_d1`);
   - `Ax`, `Ay`, `Ex_perp`, `Ey_perp`: independent copies of the state's Coulomb-gauge fields.
 
 Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
@@ -561,7 +606,7 @@ function coadjoint_maxwell_fields(
         end
     end
     ifft!(Ahx)
-    Bz = real.(Ahx)
+    Bz = iszero(st.B0) ? real.(Ahx) : real.(Ahx) .+ st.B0
 
     return (; n, ϕ, Ex, Ey, Bz, Ax = copy(st.Ax), Ay = copy(st.Ay),
         Ex_perp = copy(st.Ex_perp), Ey_perp = copy(st.Ey_perp))
@@ -634,6 +679,16 @@ function coadjoint_maxwell_invariants(
     # Exact Peierls gauge-covariant kinetic energies along x and y
     Ax_bar, Gx = _peierls_decompose_2d(basis, q, st.Ax, Val(1))
     Ay_bar, Gy = _peierls_decompose_2d(basis, q, st.Ay, Val(2))
+    has_B0 = !iszero(st.B0)
+    ax_dom = first(basis.x_domain)
+    ay_dom = first(basis.y_domain)
+    qB0 = q * st.B0
+    Vmax_x = (T(π) * basis.hbar) / basis.hx
+    Vmax_y = (T(π) * basis.hbar) / basis.hy
+    G_xy = has_B0 ?
+           _build_landau_gauge_xy(
+        T, basis.x, basis.y, ax_dom, ay_dom, q, st.B0, basis.hbar) :
+           Matrix{Complex{T}}(undef, 0, 0)
     invNx = inv(T(Nx))
     invNy = inv(T(Ny))
     energy_kinetic_x = zero(T)
@@ -646,24 +701,47 @@ function coadjoint_maxwell_invariants(
     for a in 1:R
         la = Λ[a]
         iszero(la) && continue
-        @inbounds for j in 1:Ny, i in 1:Nx
+        if has_B0
+            @inbounds for j in 1:Ny, i in 1:Nx
 
-            u_ija = U[i, j, a]
-            Ux_tilde[i, j] = conj(Gx[i, j]) * u_ija
-            Uy_tilde[i, j] = conj(Gy[i, j]) * u_ija
+                u_ija = U[i, j, a]
+                Ux_tilde[i, j] = (conj(Gx[i, j]) * G_xy[i, j]) * u_ija
+                Uy_tilde[i, j] = conj(Gy[i, j]) * u_ija
+            end
+        else
+            @inbounds for j in 1:Ny, i in 1:Nx
+
+                u_ija = U[i, j, a]
+                Ux_tilde[i, j] = conj(Gx[i, j]) * u_ija
+                Uy_tilde[i, j] = conj(Gy[i, j]) * u_ija
+            end
         end
         mul!(Ux_tilde, plan_fx, Ux_tilde)
         mul!(Uy_tilde, plan_fy, Uy_tilde)
         wx = (T(0.5) * la) * invNx
         wy = (T(0.5) * la) * invNy
-        @inbounds for j in 1:Ny
-            qAxb = q * Ax_bar[j]
-            vyj = vy_grid[j]
-            for i in 1:Nx
-                vx = vx_grid[i] - qAxb
-                vy = vyj - q * Ay_bar[i]
-                energy_kinetic_x += wx * (vx * vx) * abs2(Ux_tilde[i, j])
-                energy_kinetic_y += wy * (vy * vy) * abs2(Uy_tilde[i, j])
+        if has_B0
+            @inbounds for j in 1:Ny
+                qAxb = q * Ax_bar[j] - qB0 * (basis.y[j] - ay_dom)
+                vyj = vy_grid[j]
+                for i in 1:Nx
+                    vx = _wrap_brillouin(vx_grid[i] - qAxb, Vmax_x)
+                    vy = _wrap_brillouin(
+                        vyj - (q * Ay_bar[i] + qB0 * (basis.x[i] - ax_dom)), Vmax_y)
+                    energy_kinetic_x += wx * (vx * vx) * abs2(Ux_tilde[i, j])
+                    energy_kinetic_y += wy * (vy * vy) * abs2(Uy_tilde[i, j])
+                end
+            end
+        else
+            @inbounds for j in 1:Ny
+                qAxb = q * Ax_bar[j]
+                vyj = vy_grid[j]
+                for i in 1:Nx
+                    vx = vx_grid[i] - qAxb
+                    vy = vyj - q * Ay_bar[i]
+                    energy_kinetic_x += wx * (vx * vx) * abs2(Ux_tilde[i, j])
+                    energy_kinetic_y += wy * (vy * vy) * abs2(Uy_tilde[i, j])
+                end
             end
         end
     end
@@ -699,6 +777,8 @@ end
 struct _MaxwellFourier2DWorkspaceData{
     T <: Union{Float32, Float64}, PFX, PBX, PFY, PBY, PF2, PB2, PFX2, PBX2, PFY2, PBY2
 }
+    B0::T
+    G_xy::Matrix{Complex{T}}
     U_tmp::Array{Complex{T}, 3}
     n0::Matrix{T}
     Ax_bar::Vector{T}
@@ -732,8 +812,12 @@ struct _MaxwellFourier2DWorkspaceData{
 end
 
 function _build_maxwell_2d_workspace_data(
-        basis::CoadjointFourierBasis2D{T}, R::Int) where {T <: Union{Float32, Float64}}
+        basis::CoadjointFourierBasis2D{T}, R::Int,
+        q::T, B0::T) where {T <: Union{Float32, Float64}}
     Nx, Ny = basis.Nx, basis.Ny
+    G_xy = _build_landau_gauge_xy(
+        T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
+        q, B0, basis.hbar)
     U_tmp = zeros(Complex{T}, Nx, Ny, R)
     n0 = Matrix{T}(undef, Nx, Ny)
     Ax_bar = Vector{T}(undef, Ny)
@@ -767,7 +851,7 @@ function _build_maxwell_2d_workspace_data(
     plan_by_2d = plan_ifft(hat1, 2)
 
     return _MaxwellFourier2DWorkspaceData(
-        U_tmp, n0, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
+        B0, G_xy, U_tmp, n0, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
@@ -778,7 +862,7 @@ function CoadjointMaxwellWorkspace(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
     _check_maxwell_2d_shape(st, "CoadjointMaxwellWorkspace")
     R = size(st.U, 3)
-    data = _build_maxwell_2d_workspace_data(st.basis, R)
+    data = _build_maxwell_2d_workspace_data(st.basis, R, st.q, st.B0)
     return CoadjointMaxwellWorkspace(st.basis, st.q, R, data)
 end
 
@@ -808,6 +892,8 @@ function _check_maxwell_workspace_2d(st::CoadjointMaxwellState2D{TS},
         "state hbar $(st.basis.hbar)"))
     ws.q == st.q || throw(ArgumentError(
         "$context: workspace charge q = $(ws.q) does not match state charge q = $(st.q)"))
+    ws.data.B0 == st.B0 || throw(ArgumentError(
+        "$context: workspace magnetic field B0 = $(ws.data.B0) does not match state magnetic field B0 = $(st.B0)"))
     R = size(st.U, 3)
     ws.n_cols == R || throw(ArgumentError(
         "$context: workspace rank $(ws.n_cols) does not match state rank $R"))
@@ -1020,29 +1106,59 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     end
 
     # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
-    @inbounds for j in 1:Ny, i in 1:Nx
+    #    (with Landau-x gauge factor G_xy along x when B0 != 0)
+    has_B0 = !iszero(data.B0)
+    G_xy = data.G_xy
+    if has_B0 && axis === Val(1)
+        @inbounds for j in 1:Ny, i in 1:Nx
 
-        g_conj = conj(G_phase[i, j])
-        s = zero(T)
-        for a in 1:R
-            u = U[i, j, a]
-            s += Λ[a] * abs2(u)
-            U_tmp[i, j, a] = g_conj * u
+            g_conj = conj(G_phase[i, j]) * G_xy[i, j]
+            s = zero(T)
+            for a in 1:R
+                u = U[i, j, a]
+                s += Λ[a] * abs2(u)
+                U_tmp[i, j, a] = g_conj * u
+            end
+            n0[i, j] = s * inv_hxhy
         end
-        n0[i, j] = s * inv_hxhy
+    else
+        @inbounds for j in 1:Ny, i in 1:Nx
+
+            g_conj = conj(G_phase[i, j])
+            s = zero(T)
+            for a in 1:R
+                u = U[i, j, a]
+                s += Λ[a] * abs2(u)
+                U_tmp[i, j, a] = g_conj * u
+            end
+            n0[i, j] = s * inv_hxhy
+        end
     end
 
     # 3. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
     mul!(U_tmp, plan_f_U, U_tmp)
     v_grid = _axis_v(basis, axis)
     fac_J0 = q / _axis_strip(basis, axis)
+    qB0 = q * data.B0
+    Vmax_axis = (T(π) * hbar) / (axis === Val(1) ? basis.hx : basis.hy)
+    across_grid = axis === Val(1) ? basis.y : basis.x
+    across_a = axis === Val(1) ? first(basis.y_domain) : first(basis.x_domain)
 
     @inbounds for t in 1:N_across
-        qAb = q * A_bar[t]
+        qAb = if has_B0
+            if axis === Val(1)
+                q * A_bar[t] - qB0 * (across_grid[t] - across_a)
+            else
+                q * A_bar[t] + qB0 * (across_grid[t] - across_a)
+            end
+        else
+            q * A_bar[t]
+        end
         s_t = zero(T)
         for l in 1:N_along
             i, j = _along(axis, l, t)
-            v1 = v_grid[l] - qAb
+            v_raw = v_grid[l] - qAb
+            v1 = has_B0 ? _wrap_brillouin(v_raw, Vmax_axis) : v_raw
             isfinite(v1) || _throw_maxwell_phase_overflow("2D Fourier kinetic $name", T)
             iszero(v1) && continue
             θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar
@@ -1061,19 +1177,36 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
 
     # 4. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
     mul!(U_tmp, plan_b_U, U_tmp)
-    @inbounds for j in 1:Ny, i in 1:Nx
+    if has_B0 && axis === Val(1)
+        @inbounds for j in 1:Ny, i in 1:Nx
 
-        g_ij = G_phase[i, j]
-        s = zero(T)
-        for a in 1:R
-            u = U_tmp[i, j, a]
-            s += Λ[a] * abs2(u)
-            U[i, j, a] = g_ij * u
+            g_ij = G_phase[i, j] * conj(G_xy[i, j])
+            s = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, a]
+                s += Λ[a] * abs2(u)
+                U[i, j, a] = g_ij * u
+            end
+            n1_ij = s * inv_hxhy
+            isfinite(n1_ij) ||
+                _throw_maxwell_overflow("2D Fourier post-step density $name", T)
+            buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
         end
-        n1_ij = s * inv_hxhy
-        isfinite(n1_ij) ||
-            _throw_maxwell_overflow("2D Fourier post-step density $name", T)
-        buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
+    else
+        @inbounds for j in 1:Ny, i in 1:Nx
+
+            g_ij = G_phase[i, j]
+            s = zero(T)
+            for a in 1:R
+                u = U_tmp[i, j, a]
+                s += Λ[a] * abs2(u)
+                U[i, j, a] = g_ij * u
+            end
+            n1_ij = s * inv_hxhy
+            isfinite(n1_ij) ||
+                _throw_maxwell_overflow("2D Fourier post-step density $name", T)
+            buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
+        end
     end
 
     # 5. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
@@ -1132,6 +1265,8 @@ end
 
 # Symmetric 4-piece Peierls–Coulomb Strang substep:
 # Φ_EM(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_EM(τ/2).
+# With B0 ≠ 0, Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) runs as n = max(1, ⌈2 |q B0| τ⌉) cyclotron subcycles
+# Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / n.
 function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
@@ -1139,9 +1274,25 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
     half_τ = T(0.5) * τ_sub
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     _maxwell_2d_step_phi!(st, data, half_τ)
-    _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
-    _maxwell_2d_step_axis!(st, data, τ_sub, ωp2, diamagnetic, Val(2))
-    _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
+    if iszero(data.B0)
+        _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
+        _maxwell_2d_step_axis!(st, data, τ_sub, ωp2, diamagnetic, Val(2))
+        _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
+    else
+        θ_cyc = abs((st.q * data.B0) * τ_sub)
+        isfinite(θ_cyc) || _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
+        n_cyc_f = ceil(θ_cyc / T(0.5))
+        (isfinite(n_cyc_f) && n_cyc_f < T(typemax(Int))) ||
+            _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
+        n_cyc = max(1, Int(n_cyc_f))
+        δ = τ_sub / T(n_cyc)
+        half_δ = T(0.5) * δ
+        for _ in 1:n_cyc
+            _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
+            _maxwell_2d_step_axis!(st, data, δ, ωp2, diamagnetic, Val(2))
+            _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
+        end
+    end
     _maxwell_2d_step_phi!(st, data, half_τ)
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
@@ -1192,7 +1343,8 @@ returning `st`. The three-argument convenience form allocates a temporary
 [`CoadjointMaxwellWorkspace`](@ref).
 
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-grid size, domains, `hbar`, charge `q`, and rank), finiteness and non-`Bool` type of `τ`,
+grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and rank), finiteness and
+non-`Bool` type of `τ`,
 finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`,
 `st.Ex_perp`, `st.Ey_perp`, non-negativity of `st.Λ`, and that no two of `st.Ax`, `st.Ay`,
 `st.Ex_perp` and `st.Ey_perp` share storage. Throws `DimensionMismatch` on array
@@ -1208,6 +1360,10 @@ without these modes and without the x-Nyquist mode of `Ax` and the y-Nyquist mod
 none of them. If any phase evaluation, field update, or orbital transform
 overflows, rolls back all five mutable fields (`U`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`) to their
 exact pre-step values and throws `ErrorException`.
+
+With `B0 ≠ 0`, each Strang substep of length `τ_s` runs its x and y sweeps as
+`max(1, ⌈2 |q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
+`|q B0| τ`, without a bound (K218).
 
 Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
 phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
