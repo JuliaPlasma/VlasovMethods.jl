@@ -472,7 +472,7 @@ _edge(f, phrase) = Regex("^ArgumentError: $f: " * phrase)
         @test st.U == U0 && st.Λ == Λ0 && st.A1_bar == A10
 
         st_bad = _readout_state(b, U; A1_bar = T(0.3))
-        st_bad.A2 = zeros(T, length(b) + 1)
+        push!(st_bad.A2, zero(T))
         for f in (wigner_distribution, husimi_distribution)
             @test_throws Regex("^DimensionMismatch: $f: st.A2 has length") f(st_bad, x, v)
             @test_throws Regex("^DimensionMismatch: $f: st.A2 has length") f(st_bad, 1, x, v)

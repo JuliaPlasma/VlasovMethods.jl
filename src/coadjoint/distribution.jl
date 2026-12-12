@@ -338,8 +338,10 @@ coefficient vectors (``U^\dagger M U = I_r``) on a [`CoadjointSplineBasis`](@ref
 Fields:
 
   - `basis::BT` (`const`): spatial basis;
-  - `U::Matrix{Complex{T}}`: ``N \times r`` orbital matrix;
-  - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights.
+  - `U::Matrix{Complex{T}}` (`const`): ``N \times r`` orbital matrix;
+  - `Λ::Vector{T}` (`const`): length-``r`` vector of non-negative orbital weights.
+
+`U` and `Λ` cannot be rebound and are updated in place.
 
     CoadjointOrbitDistribution(basis, U, Λ)
 
@@ -363,8 +365,8 @@ mass when `rescale_mass` is `true`.
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
     const basis::BT
-    U::Matrix{Complex{T}}
-    Λ::Vector{T}
+    const U::Matrix{Complex{T}}
+    const Λ::Vector{T}
 
     function CoadjointOrbitDistribution(basis::BT, U::AbstractMatrix{<:Number},
             Λ::AbstractVector{<:Real}) where {

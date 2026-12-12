@@ -309,6 +309,13 @@ end
         @test d.U[1, 1] == one(Complex{T})
         @test d.Λ[1] == T(1.7)
 
+        # The array fields are const: rebinding throws, in-place writes work
+        @test_throws r"^setfield!: const field \.U of type" (d.U = copy(d.U))
+        @test_throws r"^setfield!: const field \.Λ of type" (d.Λ = copy(d.Λ))
+        d.U .= d.U
+        d.Λ .= d.Λ
+        @test d.U[1, 1] == one(Complex{T}) && d.Λ == T[1.7, 0.5]
+
         # Real matrix and zero weights accepted
         U_real = zeros(T, N, 1)
         U_real[1, 1] = one(T)

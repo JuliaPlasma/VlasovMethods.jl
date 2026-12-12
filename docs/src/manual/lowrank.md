@@ -473,8 +473,7 @@ evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref)
 operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
 energy, purity Casimir
 ``\sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``,
-longitudinal and canonical/physical transverse momenta, discrete Poisson Gauss's law residual, and
-maximum slice orthonormality error.
+longitudinal and canonical/physical transverse momenta, and maximum slice orthonormality error.
 
 ```julia
 hbar = coadjoint_hbar(4π, 5.0, 12)
@@ -586,10 +585,9 @@ density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` wi
 `f0(x, y, vx, vy)`, or by separable ``O(N_x^3 + N_y^3)`` factorisation from `(gx, gy, Fvx, Fvy)`.
 
 [`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
-momentum_x, momentum_y, purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)`
+momentum_x, momentum_y, purity_casimir, cubic_casimir, max_orthonormality_error)`
 with purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
-and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``. Its
-`gauss_error` is a structural identity that measures round-off only.
+and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
 (`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
 Yoshida triple jump) and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm
@@ -624,11 +622,8 @@ at zero.
 independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
-`purity_casimir` and `cubic_casimir`, and discrete Gauss, divergence, and orthonormality
-residuals. The Gauss residual `gauss_error` is a structural identity: it multiplies the
-potential by the same `k2` whose inverse produced it, so it measures round-off only, for every
-state, and detects no Gauss-law violation. It does not read the transverse fields, whose
-divergence `div_E_perp_error` measures. The Poisson Green multipliers `G_hat` are zero at every
+`purity_casimir` and `cubic_casimir`, and divergence and orthonormality residuals. The Poisson
+Green multipliers `G_hat` are zero at every
 mode with an x- or y-Nyquist index, where the Nyquist-zeroed first derivative drops one field
 component and keeps the other, so a charge mode there has no potential, no
 longitudinal field and no share of `energy_E_long`, and `Ex`, `Ey` and `energy_E_long` agree for
@@ -672,11 +667,10 @@ density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` wi
 square-root factorisation from `(fx, fy, fz)`.
 
 [`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
-momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir, gauss_error,
+momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir,
 max_orthonormality_error)` with purity Casimir
 ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(16\pi^3\hbar^3)`` and cubic Casimir
-``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``. Its `gauss_error` is a
-structural identity that measures round-off only.
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
 symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
 and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
@@ -719,11 +713,10 @@ wrapped together into the Brillouin zone. [`coadjoint_maxwell_invariants`](@ref)
 exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
 `energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
 Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
-`purity_casimir` (``16\pi^3\hbar^3``) and `cubic_casimir` (``192\pi^6\hbar^6``), and discrete
-Gauss, `div_B_error`, `div_A_error`, `div_E_perp_error`, and orthonormality residuals.
-`gauss_error` and `div_B_error` are structural identities that measure round-off only: the
-potential comes from the charge through the Poisson solve, and ``B`` is the spectral curl of
-``A``, so neither residual can detect a Gauss-law violation or a nonzero ``\nabla \cdot B``. As in
+`purity_casimir` (``16\pi^3\hbar^3``) and `cubic_casimir` (``192\pi^6\hbar^6``), and the
+`div_B_error`, `div_A_error`, `div_E_perp_error`, and orthonormality residuals. `div_B_error` is
+a structural identity that measures round-off only: ``B`` is the spectral curl of ``A``, so the
+residual cannot detect a nonzero ``\nabla \cdot B``. As in
 2D, `G_hat` is zero at every mode with a Nyquist index, so a charge mode there has no potential
 and no longitudinal field.
 [`coadjoint_maxwell_step!`](@ref) advances `st` in place with [`CoadjointMaxwellSplitting`](@ref)

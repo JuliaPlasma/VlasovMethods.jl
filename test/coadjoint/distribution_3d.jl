@@ -355,14 +355,13 @@ end
     expected_keys = (
         :mass, :energy_kinetic, :energy_potential, :energy,
         :momentum_x, :momentum_y, :momentum_z,
-        :purity_casimir, :cubic_casimir, :gauss_error, :max_orthonormality_error)
+        :purity_casimir, :cubic_casimir, :max_orthonormality_error)
     @test keys(invs) == expected_keys
     for val in values(invs)
         @test typeof(val) === T
         @test isfinite(val)
     end
     @test invs.energy === invs.energy_kinetic + invs.energy_potential
-    @test invs.gauss_error < (T === Float64 ? 1e-12 : 1e-4)
     @test invs.max_orthonormality_error < (T === Float64 ? 1e-12 : 5e-5)
     @test invs.energy_potential > zero(T)
 
@@ -407,7 +406,6 @@ end
     epot_exact = (q_custom^2 * amp^2 * V_tot) / (T(4) * k2_mode)
     @test isapprox(invs_mode.energy_potential, epot_exact;
         rtol = (T === Float64 ? 1e-12 : 1e-4))
-    @test invs_mode.gauss_error < (T === Float64 ? 1e-12 : 1e-4)
     @test invs_mode.max_orthonormality_error < (T === Float64 ? 1e-12 : 5e-5)
 
     # Analytic 3D plane-wave kinetic energy and momenta (verifies Tz[l] contribution)
@@ -658,7 +656,6 @@ end
         @test invs_z.energy === zero(T)
         @test invs_z.purity_casimir === zero(T)
         @test invs_z.cubic_casimir === zero(T)
-        @test invs_z.gauss_error === zero(T)
         @test invs_z.max_orthonormality_error === zero(T)
     end
     # Product underflow of three tiny positive factors -> rank 1 with Λ == [0]
@@ -701,21 +698,17 @@ end
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
         basis, ok_f, ok_f, ok_f; q = zero(T))
 
-    # Rebound wrong-shape or out-of-range rank fields throw in coadjoint_invariants
+    # The array fields are const: rebinding throws, in-place writes work
     d_mut = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
-    d_mut.Λ = T[one(T)]
+    @test_throws r"^setfield!: const field \.U of type" (d_mut.U = copy(d_mut.U))
+    @test_throws r"^setfield!: const field \.Λ of type" (d_mut.Λ = copy(d_mut.Λ))
+    d_mut.U .= d_mut.U
+    d_mut.Λ .= d_mut.Λ
+    @test d_mut.U == U_ok && d_mut.Λ == Λ_ok
+
+    # A resized d.Λ throws DimensionMismatch in coadjoint_invariants
+    resize!(d_mut.Λ, 1)
     @test_throws r"^DimensionMismatch: coadjoint_invariants: d\.Λ has length" coadjoint_invariants(d_mut)
-    d_mut2 = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
-    d_mut2.U = zeros(Complex{T}, Nx, Ny, Nz + 1, 2)
-    @test_throws r"^DimensionMismatch: coadjoint_invariants: d\.U has spatial size" coadjoint_invariants(d_mut2)
-    d_mut_r0 = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
-    d_mut_r0.U = zeros(Complex{T}, Nx, Ny, Nz, 0)
-    d_mut_r0.Λ = T[]
-    @test_throws r"^ArgumentError: coadjoint_invariants: rank R = 0 must lie in 1:" coadjoint_invariants(d_mut_r0)
-    d_mut_rhi = CoadjointOrbitDistribution3D(basis, U_ok, Λ_ok)
-    d_mut_rhi.U = zeros(Complex{T}, Nx, Ny, Nz, length(basis) + 1)
-    d_mut_rhi.Λ = ones(T, length(basis) + 1)
-    @test_throws r"^ArgumentError: coadjoint_invariants: rank R = .* must lie in 1:" coadjoint_invariants(d_mut_rhi)
 end
 
 @testset "CoadjointWorkspace 3D and step-time validation guards, $T" for T in (Float64, Float32)
@@ -870,7 +863,7 @@ end
         @test d.U == U_before
     end
 
-    # Non-finite d.U, non-finite or negative d.Λ, rebound wrong shape
+    # Non-finite d.U, non-finite or negative d.Λ, resized d.Λ
     d_bad_U = CoadjointOrbitDistribution3D(basis, d.U, d.Λ; q)
     d_bad_U.U[1, 1, 1, 1] = Complex{T}(T(NaN), zero(T))
     @test_throws r"^ArgumentError: coadjoint_step!: d\.U" coadjoint_step!(
@@ -885,15 +878,10 @@ end
         d_bad_Λ, method, ws, T(0.1))
 
     d_bad_sh = CoadjointOrbitDistribution3D(basis, d.U, d.Λ; q)
-    d_bad_sh.U = zeros(Complex{T}, Nx + 1, Ny, Nz, R)
-    @test_throws r"^DimensionMismatch: coadjoint_step!: d\.U has spatial size" coadjoint_step!(
+    push!(d_bad_sh.Λ, zero(T))
+    @test_throws r"^DimensionMismatch: CoadjointWorkspace: d\.Λ has length" CoadjointWorkspace(d_bad_sh)
+    @test_throws r"^DimensionMismatch: coadjoint_step!: d\.Λ has length" coadjoint_step!(
         d_bad_sh, method, ws, T(0.1))
-    d_bad_r0 = CoadjointOrbitDistribution3D(basis, d.U, d.Λ; q)
-    d_bad_r0.U = zeros(Complex{T}, Nx, Ny, Nz, 0)
-    d_bad_r0.Λ = T[]
-    @test_throws r"^ArgumentError: CoadjointWorkspace: rank R = 0 must lie in 1:" CoadjointWorkspace(d_bad_r0)
-    @test_throws r"^ArgumentError: coadjoint_step!: rank R = 0 must lie in 1:" coadjoint_step!(
-        d_bad_r0, method, ws, T(0.1))
 
     # Zero step is a no-op returning d
     for zτ in (zero(T), -zero(T))
@@ -931,7 +919,6 @@ end
 
     tol_cons = T === Float64 ? 1e-12 : 5e-4
     tol_rev = T === Float64 ? 1e-11 : 5e-4
-    tol_gauss = T === Float64 ? 1e-12 : 5e-4
 
     # Pure z-mode plane-wave free propagation acquires exact phase cis(-τ * Tz[2] / hbar)
     # Verifies the z-axis kinetic phase phz[l] in both precisions
@@ -977,7 +964,6 @@ end
         @test isapprox(invs_end.purity_casimir, invs0.purity_casimir; rtol = tol_cons)
         @test isapprox(invs_end.cubic_casimir, invs0.cubic_casimir; rtol = tol_cons)
         @test invs_end.max_orthonormality_error < tol_cons
-        @test invs_end.gauss_error < tol_gauss
         @test abs(invs_end.energy - invs0.energy) / abs(invs0.energy) <
               (ord == 2 ? T(5e-2) : T(5e-3))
 

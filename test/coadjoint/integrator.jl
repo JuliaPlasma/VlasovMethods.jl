@@ -245,14 +245,9 @@ end
             d_bad_l, method, ws, T(0.1))
         @test d_bad_l.U == U_bad_l
 
-        # Mutated invalid shapes on d.U and d.Λ
-        d_bad_shape_u = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
-        d_bad_shape_u.U = zeros(Complex{T}, N + 1, size(d.U, 2))
-        @test_throws r"^DimensionMismatch: coadjoint_step!: d\.U has" coadjoint_step!(
-            d_bad_shape_u, method, ws, T(0.1))
-
+        # A resized d.Λ
         d_bad_shape_l = CoadjointOrbitDistribution(d.basis, copy(d.U), copy(d.Λ))
-        d_bad_shape_l.Λ = zeros(T, size(d.U, 2) + 1)
+        push!(d_bad_shape_l.Λ, zero(T))
         @test_throws r"^DimensionMismatch: coadjoint_step!: d\.Λ has length" coadjoint_step!(
             d_bad_shape_l, method, ws, T(0.1))
 
