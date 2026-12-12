@@ -387,11 +387,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   sine expansion of a constant converges slowly at the walls. For a smooth mode-1 state (`Float64`)
   the relative max error of `ϕ` is `6.2e-3 → 4.8e-5` at `K = 16`, `4.2e-4 → 2.2e-7` at `K = 64`
   and `2.7e-5 → 9.0e-10` at `K = 256`. The `energy_potential` of `coadjoint_invariants` on this
-  basis is now `½ hx Σ[n ϕ - n̄ q (n - n̄)]` with `q = (x - a)(b - x)/2`, the functional whose
-  gradient is the kick, so the kick stays a gradient of the reported energy. Its value is accurate
-  to `K⁻²` and differs from the previous value by that order: at `K = 16` for the mode-1 state it
-  is 2.3% below the exact `L/(16π²)`. Results computed with this basis since #218 change in the
-  `ϕ` and potential-energy digits accordingly.
+  basis is now `½ hx Σ_j (n_j ϕ_j - n̄ q_j n_j) + mass² L / 24` with `q = (x - a)(b - x)/2`. The
+  last term is the background energy `½ n̄² ∫ q dx = ½ n̄² L³ / 12`, evaluated exactly instead of by
+  the node sum `hx Σ q_j`, which carried a `K⁻²` error. It depends on the mass alone, so the
+  gradient of the reported energy with respect to `n_j` is still `hx ϕ_j` up to a constant, and
+  the kick stays a gradient of the reported energy. For the mode-1 state on `(0, 2)` with
+  `ħ = 0.3` (`Float64`) the relative error of `energy_potential` against the exact `L/(16π²)` is
+  `+1.19e-3 → 9.1e-8` at `K = 16` and `+2.11e-5 → 7.5e-12` at `K = 64`. Results computed with this
+  basis since #218 change in the `ϕ` and potential-energy digits accordingly.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the

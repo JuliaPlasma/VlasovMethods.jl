@@ -197,8 +197,7 @@ end
         @test inv_d.purity_casimir ≈ inv(4 * T(π) * hbar) rtol = 16 * eps(T)
 
         # A real orbital carries no momentum; the potential energy of the mode-1 state is
-        # ½ ∫ (n - n̄) ϕ dx = L / (16 π²). The energy whose gradient is the kick is accurate in
-        # value to K⁻² while the kick is accurate to K⁻⁴, so the value is compared at K = 64.
+        # ½ ∫ (n - n̄) ϕ dx = L / (16 π²).
         K1 = 64
         basis1 = CoadjointSineBasis((zero(T), L), K1; hbar)
         C1 = zeros(ComplexF64, K1, 1)
@@ -208,6 +207,11 @@ end
         @test abs(inv1.momentum) <= 16 * eps(T)
         @test inv1.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 rtol = 64 * eps(T)
         @test inv1.energy_potential ≈ L / (16 * T(π)^2) rtol = 1e-2
+        # The background term ½ n̄² ∫ q dx is exact, so at K = 16 the value carries the K⁻⁴ error
+        # of the solve (9e-8 in Float64) and rounding, not the K⁻² error of the node sum of q.
+        d16 = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C1[1:K, :]), T[1])
+        E16 = coadjoint_invariants(d16).energy_potential
+        @test E16 ≈ L / (16 * T(π)^2) rtol = 1e-6 + 64 * eps(T)
 
         # The mass is Σ_a Λ_a ‖U_a‖², finite where the node density Λ / hx overflows.
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
@@ -457,7 +461,7 @@ end
 @testset "CoadjointSineBasis Poisson solve near floatmax" begin
     # K = 1: the orthonormal DST-I is the identity, so one orbital U = [1] of weight Λ on (0, L)
     # has n = 2Λ / L, n̄ = Λ / L, q = L² / 8 and ϕ = (L / π)² n - n̄ q = Λ L (2 / π² - 1 / 8).
-    # The reference rounds a few times and the difference cancels about 3× (ϕ) and 5× (energy).
+    # The reference rounds a few times and the difference cancels about 3× (ϕ) and 6× (energy).
     for T in (Float32, Float64)
         # hx² overflows, although q = hx² / 2, ϕ and the potential energy are finite.
         L = T(2.2) * sqrt(floatmax(T))
@@ -466,9 +470,9 @@ end
         _, ϕ = VlasovMethods._coadjoint_density_potential!(
             CoadjointWorkspace(d).data, b, d.U, d.Λ)
         @test ϕ[1] ≈ L * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
-        # ½ hx [n ϕ - n̄ q (n - n̄)] = L (1 / π² - 3 / 32).
+        # ½ hx (n ϕ - n̄ q n) + mass² L / 24 = L (1 / π² - 1 / 12).
         E = coadjoint_invariants(d).energy_potential
-        @test E ≈ L * (1 / T(π)^2 - T(3) / 32) rtol = 32 * eps(T)
+        @test E ≈ L * (1 / T(π)^2 - T(1) / 12) rtol = 32 * eps(T)
 
         # The unnormalised DST-I of n = 2Λ overflows, although ϕ is finite.
         Λ = floatmax(T) / 3

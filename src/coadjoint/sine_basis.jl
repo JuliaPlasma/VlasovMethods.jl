@@ -34,9 +34,9 @@ kick; `order = 4` applies the Yoshida triple jump. [`coadjoint_invariants`](@ref
 `mass` ``h_x \sum_j n_j``, the `momentum` ``\hbar \sum_a \Lambda_a \operatorname{Im}
 \langle \psi_a, \partial_x \psi_a \rangle`` from the exact sine-mode matrix of ``\partial_x``, the
 `energy_kinetic` ``\sum_a \Lambda_a \sum_m T_m |c_{ma}|^2`` from the sine coefficients
-``c_{ma}``, the `energy_potential` ``\tfrac12 h_x \sum_j [n_j \phi_j - \bar{n} q_j (n_j -
-\bar{n})]`` with ``q_j = (x_j - a)(b - x_j) / 2``, whose gradient with respect to ``n_j`` is
-``h_x \phi_j`` up to a constant, so the potential kick is a flow of this energy, their sum
+``c_{ma}``, the `energy_potential` ``\tfrac12 h_x \sum_j (n_j \phi_j - \bar{n} q_j n_j) +
+\mathrm{mass}^2 L / 24`` with ``q_j = (x_j - a)(b - x_j) / 2``, whose gradient with respect to
+``n_j`` is ``h_x \phi_j`` up to a constant, so the potential kick is a flow of this energy, their sum
 `energy`, and the `purity_casimir` ``\operatorname{Tr}(\rho^2) / (4 \pi \hbar)``.
 
 A distribution on this basis is constructed from factors only, as
@@ -206,18 +206,21 @@ function _coadjoint_density_potential!(data::_SineWorkspaceData{T},
     return n, ϕ
 end
 
-# Potential energy ½ hx Σ_j (n_j ϕ_j - n̄ q_j (n_j - n̄)). Its derivative with respect to n_j is
-# hx ϕ_j up to a constant, so the potential kick is a Hamiltonian flow of this energy; it differs
-# from ½ hx Σ_j (n_j - n̄) ϕ_j by the DST-I error of the background.
+# Potential energy ½ hx Σ_j (n_j ϕ_j - n̄ q_j n_j) + ½ n̄² ∫ q dx, with the background term exact,
+# ½ n̄² L³ / 12 = mass² L / 24. Its derivative with respect to n_j is hx ϕ_j up to a constant, so
+# the potential kick is a Hamiltonian flow of this energy. The background term depends on the
+# mass alone; evaluated exactly, it leaves out the K⁻² error of the node sum hx Σ_j q_j.
 function _sine_energy_potential(basis::CoadjointSineBasis{T}, n::Vector{T}, ϕ::Vector{T},
         n_bar::T) where {T}
     K = length(n)
     hx = basis.hx
+    L = basis.L
     energy = zero(T)
     @inbounds for j in 1:K
-        energy += n[j] * ϕ[j] - n_bar * _sine_background_profile(hx, K, j) * (n[j] - n_bar)
+        energy += n[j] * ϕ[j] - n_bar * _sine_background_profile(hx, K, j) * n[j]
     end
-    return T(0.5) * hx * energy
+    mass = n_bar * L
+    return T(0.5) * hx * energy + mass * (mass * (L / T(24)))
 end
 
 function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
