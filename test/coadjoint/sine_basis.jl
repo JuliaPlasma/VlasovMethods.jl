@@ -198,13 +198,20 @@ end
 
         # A real orbital carries no momentum; the potential energy of the mode-1 state is
         # ½ ∫ (n - n̄) ϕ dx = L / (16 π²).
-        C1 = zeros(ComplexF64, K, 1)
+        K1 = 64
+        basis1 = CoadjointSineBasis((zero(T), L), K1; hbar)
+        C1 = zeros(ComplexF64, K1, 1)
         C1[1, 1] = 1
-        d1 = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C1), T[1])
+        d1 = CoadjointOrbitDistribution(basis1, _sine_orbitals(T, K1, C1), T[1])
         inv1 = coadjoint_invariants(d1)
         @test abs(inv1.momentum) <= 16 * eps(T)
         @test inv1.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 rtol = 64 * eps(T)
         @test inv1.energy_potential ≈ L / (16 * T(π)^2) rtol = 1e-2
+        # The background term ½ n̄² ∫ q dx is exact, so at K = 16 the value carries the K⁻⁴ error
+        # of the solve (9e-8 in Float64) and rounding, not the K⁻² error of the node sum of q.
+        d16 = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C1[1:K, :]), T[1])
+        E16 = coadjoint_invariants(d16).energy_potential
+        @test E16 ≈ L / (16 * T(π)^2) rtol = 1e-6 + 64 * eps(T)
 
         # The mass is Σ_a Λ_a ‖U_a‖², finite where the node density Λ / hx overflows.
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
@@ -425,6 +432,94 @@ end
             d, CoadjointSplitting(2), CoadjointWorkspace(spline, 2), (0.0, 0.1), 0.05)
         @test_throws integrator_kind CoadjointIntegrator(
             ds, CoadjointSplitting(2), CoadjointWorkspace(d), (0.0, 0.1), 0.05)
+    end
+end
+
+@testset "CoadjointSineBasis Poisson solve convergence in K" begin
+    # Mode-1 state U = √hx φ₁(x_j), Λ = [1]: n - n̄ = -(1/L) cos(2π(x - a)/L) and the exact
+    # potential ϕ(x) = (L / (2π²)) sin²(π(x - a)/L). The neutralising background is solved in
+    # closed form, so the relative maximum error of ϕ on the nodes falls as K⁻⁴, from 4.8e-5 at
+    # K = 16 to 2.2e-7 at K = 64 and 9.0e-10 at K = 256 in Float64.
+    function potential_error(::Type{T}, K) where {T}
+        basis = CoadjointSineBasis((zero(T), one(T)), K; hbar = T(0.2))
+        U = reshape(Complex{T}.(sqrt(basis.hx) .* _sine_mode_matrix(basis)[:, 1]), K, 1)
+        d = CoadjointOrbitDistribution(basis, U, T[1])
+        ws = CoadjointWorkspace(d)
+        _, ϕ = VlasovMethods._coadjoint_density_potential!(ws.data, basis, d.U, d.Λ)
+        ϕ_exact = (basis.L / (2 * π^2)) .*
+                  sinpi.(Float64.(basis.x) ./ Float64(basis.L)) .^ 2
+        return maximum(abs.(Float64.(ϕ) .- ϕ_exact)) / maximum(abs.(ϕ_exact))
+    end
+    e = [potential_error(Float64, K) for K in (16, 64, 256)]
+    @test e[1] < 1e-4
+    @test e[1] / e[2] >= 100
+    @test e[2] / e[3] >= 100
+    # Float32 rounds ϕ at 6e-8 relative, so only the coarse error is asserted.
+    @test potential_error(Float32, 16) < 1e-4
+end
+
+@testset "CoadjointSineBasis Poisson solve near floatmax" begin
+    # K = 1: the orthonormal DST-I is the identity, so one orbital U = [1] of weight Λ on (0, L)
+    # has n = 2Λ / L, n̄ = Λ / L, q = L² / 8 and ϕ = (L / π)² n - n̄ q = Λ L (2 / π² - 1 / 8).
+    # The reference rounds a few times and the difference cancels about 3× (ϕ) and 6× (energy).
+    for T in (Float32, Float64)
+        # hx² overflows, although q = hx² / 2, ϕ and the potential energy are finite.
+        L = T(2.2) * sqrt(floatmax(T))
+        b = CoadjointSineBasis((zero(T), L), 1; hbar = L / 3)
+        d = CoadjointOrbitDistribution(b, ones(Complex{T}, 1, 1), T[1])
+        _, ϕ = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d).data, b, d.U, d.Λ)
+        @test ϕ[1] ≈ L * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+        # ½ hx (n ϕ - n̄ q n) + mass² L / 24 = L (1 / π² - 1 / 12).
+        E = coadjoint_invariants(d).energy_potential
+        @test E ≈ L * (1 / T(π)^2 - T(1) / 12) rtol = 32 * eps(T)
+
+        # q = L² / 8 overflows for L > √8 sqrt(floatmax), although n̄ q = L / 8, ϕ and the
+        # potential energy are finite.
+        L3 = T(3) * sqrt(floatmax(T))
+        b3 = CoadjointSineBasis((zero(T), L3), 1; hbar = L3 / 3)
+        d3 = CoadjointOrbitDistribution(b3, ones(Complex{T}, 1, 1), T[1])
+        _, ϕ3 = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d3).data, b3, d3.U, d3.Λ)
+        @test ϕ3[1] ≈ L3 * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+        E3 = coadjoint_invariants(d3).energy_potential
+        @test E3 ≈ L3 * (1 / T(π)^2 - T(1) / 12) rtol = 32 * eps(T)
+
+        # The unnormalised DST-I of n = 2Λ overflows, although ϕ is finite.
+        Λ = floatmax(T) / 3
+        b2 = CoadjointSineBasis((zero(T), one(T)), 1; hbar = one(T))
+        d2 = CoadjointOrbitDistribution(b2, ones(Complex{T}, 1, 1), T[Λ])
+        _, ϕ2 = VlasovMethods._coadjoint_density_potential!(
+            CoadjointWorkspace(d2).data, b2, d2.U, d2.Λ)
+        @test ϕ2[1] ≈ Λ * (2 / T(π)^2 - T(1) / 8) rtol = 32 * eps(T)
+    end
+end
+
+@testset "CoadjointSineBasis potential kick is the gradient of the potential energy" begin
+    # The kick phase is -τϕ_j/ħ with hx ϕ_j the derivative of E_pot with respect to the node
+    # density up to a constant. The scaling U_j ↦ (1 + ε c_j) U_j with Σ_j n_j c_j = 0 changes
+    # the mass at order ε² only, so E_pot(ε) - E_pot(-ε) = 4 ε hx Σ_j ϕ_j n_j c_j up to O(ε²)
+    # relative, whatever the constant. K = 4 keeps the DST-I error of the background large
+    # enough that an energy built from another solve of the background differs by more than
+    # the tolerance.
+    for T in (Float32, Float64)
+        K = 4
+        ε = T == Float32 ? T(1e-2) : T(1e-4)
+        d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+        d = CoadjointOrbitDistribution(d.basis, d.U, T[6, 4])
+        ws = CoadjointWorkspace(d)
+        n, ϕ = VlasovMethods._coadjoint_density_potential!(ws.data, d.basis, d.U, d.Λ)
+        n, ϕ = copy(n), copy(ϕ)
+        c = T[1, -2, 3, -1]
+        c .-= sum(n .* c) / sum(n)
+        c ./= maximum(abs, c)
+        function energy_at(ε)
+            Uε = d.U .* (1 .+ ε .* c)
+            return coadjoint_invariants(
+                CoadjointOrbitDistribution(d.basis, Uε, d.Λ)).energy_potential
+        end
+        fd = (energy_at(ε) - energy_at(-ε)) / (2 * ε)
+        @test fd ≈ 2 * d.basis.hx * sum(ϕ .* n .* c) rtol = 10 * (ε^2 + eps(T) / ε)
     end
 end
 
