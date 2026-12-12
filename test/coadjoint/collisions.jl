@@ -535,13 +535,48 @@ end
             T[nextfloat(zero(T))])
         U = d_tiny.U
         Λ = d_tiny.Λ
-        @test_throws r"^coadjoint_collision_step!: the mixed density matrix underflowed to zero" coadjoint_collision_step!(
+        @test_throws r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed" coadjoint_collision_step!(
             d_tiny, c, T(0.1), w)
         @test d_tiny.U === U && d_tiny.Λ === Λ
-        @test_throws r"^coadjoint_collision_step!: the mixed density matrix underflowed to zero" coadjoint_step!(
+        @test_throws r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed" coadjoint_step!(
             d_tiny, CoadjointSplitting(), c, w, T(0.1))
         @test d_tiny.U === U && d_tiny.Λ === Λ
         @test isequal(Λ, T[nextfloat(zero(T))])
+    end
+
+    # On N = 4 modes, F has the entries ±1/2 and ±i/2, so a subnormal step and the identity
+    # channel (γ = 0 in the split, below the rank cap) keep a diagonal ρ exact.
+    basis4 = CoadjointFourierBasis((zero(T), T(COLL_L)), 4; hbar = T(0.2))
+    E4 = Matrix{Complex{T}}(I, 4, 4)
+    function _throws_unchanged(pattern, d, step!)
+        U = d.U
+        Λ = d.Λ
+        U0 = copy(U)
+        Λ0 = copy(Λ)
+        @test_throws pattern step!(d)
+        @test d.U === U && d.Λ === Λ
+        @test isequal(d.U, U0) && isequal(d.Λ, Λ0)
+    end
+    # Finite weights of mass floatmax(T), on three position unit vectors: the sum of the
+    # retained eigenvalues, in their descending order, overflows.
+    a = floatmax(T) / 32
+    w_big = T[a, a, floatmax(T) - (a + a)]
+    # Four subnormal weights nextfloat(0) at rank cap 3: the rescaled weights 4/3 nextfloat(0)
+    # round back to nextfloat(0) and lose a quarter of the mass.
+    w_sub = fill(nextfloat(zero(T)), 4)
+    overflow = r"^coadjoint_collision_step!: the eigendecomposition overflowed"
+    underflow = r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed"
+    for (pattern, w, rmax) in ((overflow, w_big, 4), (underflow, w_sub, 3))
+        c = CoadjointLindbladCollision(basis4; γ = T(1), T_eq = T(1), rmax)
+        c0 = CoadjointLindbladCollision(basis4; γ = zero(T), T_eq = T(1), rmax)
+        ws_c = CoadjointCollisionWorkspace(c)
+        ws_c0 = CoadjointCollisionWorkspace(c0)
+        _throws_unchanged(
+            pattern, CoadjointOrbitDistribution(basis4, E4[:, 1:length(w)], w),
+            d -> coadjoint_collision_step!(d, c, nextfloat(zero(T)), ws_c))
+        _throws_unchanged(
+            pattern, CoadjointOrbitDistribution(basis4, E4[:, 1:length(w)], w),
+            d -> coadjoint_step!(d, CoadjointSplitting(), c0, ws_c0, T(1e-3)))
     end
 end
 
@@ -638,6 +673,23 @@ end
     U0 = copy(U)
     @test coadjoint_step!(d, method, coll, ws, zero(T)) === d
     @test d.U === U && d.U == U0
+
+    # τ = nextfloat(0) at the rank cap, where τ / 2 rounds to zero: like the standalone collision
+    # steps of length τ / 2, the split applies no collision half. Here a collision half would
+    # throw, because ρ' of the subnormal weight on a flat orbital underflows to zero. With γ = 4,
+    # γ τ / 2 is nonzero and γ (τ / 2) is zero.
+    for γ in (1, 4)
+        coll_1 = CoadjointLindbladCollision(basis; γ = T(γ), T_eq = T(1), rmax = 1)
+        τ_min = nextfloat(zero(T))
+        d_s = CoadjointOrbitDistribution(basis, fill(Complex{T}(1 / 4), COLL_N, 1),
+            T[nextfloat(zero(T))])
+        d_m = CoadjointOrbitDistribution(basis, copy(d_s.U), copy(d_s.Λ))
+        @test coadjoint_step!(d_s, method, coll_1, CoadjointCollisionWorkspace(coll_1),
+            τ_min) === d_s
+        coadjoint_step!(d_m, method, CoadjointWorkspace(d_m), τ_min)
+        @test isequal(d_s.Λ, T[nextfloat(zero(T))])
+        @test isapprox(d_s.U, d_m.U; rtol = 8 * eps(T))
+    end
 
     # A collisionless substep that overflows its phase restores the state and rethrows.
     coll_slow = CoadjointLindbladCollision(basis; γ = floatmin(T), T_eq = T(1))

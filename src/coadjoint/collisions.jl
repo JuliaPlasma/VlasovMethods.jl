@@ -314,9 +314,13 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     end
     # Rescale to the mass before the step, against truncation and the round-off of each step.
     kept = sum(Λ_new)
-    # A positive mass whose ρ' underflowed to zero would otherwise commit an all-zero spectrum.
-    iszero(kept) && mass0 > zero(T) &&
-        _throw_collision_failure("the mixed density matrix underflowed to zero in $T")
+    # A sum that overflows would make the scale zero and commit an all-zero spectrum.
+    isfinite(kept) || _throw_collision_failure("the eigendecomposition overflowed in $T")
+    # Below floatmin(T) the retained weights are subnormal, and their rounding after the rescaling
+    # loses mass; at zero the step would commit an all-zero spectrum.
+    kept < floatmin(T) && mass0 > zero(T) &&
+        _throw_collision_failure(
+            "the retained weights of a positive mass underflowed below floatmin($T)")
     if kept > zero(T)
         scale = mass0 / kept
         Λ_new .*= scale
@@ -371,9 +375,10 @@ overflows, for a basis of `coll` or `ws` that differs from `d.basis` in `N`, dom
 a workspace of another rank cap, and for non-finite entries of `d.U` or `d.Λ` or a negative
 `d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows, for a `d.U` with
 more than `length(d.basis)` columns, and for a `d.Λ` whose length is not the column count of
-`d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix or its
-eigendecomposition overflows, or the mixed density matrix of a positive mass underflows to zero,
-it throws `ErrorException` and leaves `d` unchanged.
+`d.U`. Evaluates in plain `T` arithmetic: where the mixed density matrix, its
+eigendecomposition or the sum of the retained weights overflows, or the retained weights of a
+positive mass sum to less than `floatmin(T)`, it throws `ErrorException` and leaves `d`
+unchanged.
 """
 function coadjoint_collision_step!(
         d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
@@ -405,7 +410,7 @@ back into `d.U` and `d.Λ`, with their values before the call, and rethrows.
 function coadjoint_step!(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
         method::CoadjointSplitting, coll::CoadjointLindbladCollision{T},
         ws::CoadjointCollisionWorkspace{T}, τ::Real) where {T <: AbstractFloat}
-    τ_T, h = _check_collision_args(d, coll, ws, τ, "coadjoint_step!")
+    τ_T, _ = _check_collision_args(d, coll, ws, τ, "coadjoint_step!")
     iszero(τ_T) && return d
     U_in = d.U
     Λ_in = d.Λ
@@ -417,10 +422,13 @@ function coadjoint_step!(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasi
         # The re-diagonalisation writes new arrays into d and leaves U_in and Λ_in untouched.
         _kraus_recompress!(d, coll, zero(T), ws)
     end
+    # The h of coadjoint_collision_step!(d, coll, τ / 2, ws), which is zero where τ / 2 rounds to
+    # zero.
+    h_half = coll.γ * (τ_T / 2)
     try
-        iszero(h) || _kraus_recompress!(d, coll, h / 2, ws)
+        iszero(h_half) || _kraus_recompress!(d, coll, h_half, ws)
         coadjoint_step!(d, method, ws.unitary, τ_T)
-        iszero(h) || _kraus_recompress!(d, coll, h / 2, ws)
+        iszero(h_half) || _kraus_recompress!(d, coll, h_half, ws)
     catch
         d.U = U_in
         d.Λ = Λ_in
