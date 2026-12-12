@@ -1,19 +1,21 @@
 
 """
-    UniformDistribution(xdomain = (0.0, 1.0), vdomain = (-2.0, 2.0))
+    UniformDistribution(xdomain = (0.0, 1.0), vdomain = (-2.0, 2.0); seed = 20261107)
 
 The uniform distribution on `xdomain × vdomain`.
 
 `initialize!` draws the first position component uniform on `xdomain` and every velocity
-component uniform on `vdomain`, from the global random number generator. Each particle has the
-weight `1/N`.
+component uniform on `vdomain`, from `Random.MersenneTwister(seed)`, so that the same seed gives
+the same sample within one Julia version. Each particle has the weight `1/N`.
 """
 struct UniformDistribution{XT, VT} <: VlasovExample
     xdomain::XT
     vdomain::VT
+    seed::Int
     function UniformDistribution(xdomain::XT = (0.0, 1.0),
-            vdomain::VT = (-2.0, 2.0)) where {XT <: Tuple, VT <: Tuple}
-        new{XT, VT}(xdomain, vdomain)
+            vdomain::VT = (-2.0, 2.0); seed::Integer = 20261107) where {
+            XT <: Tuple, VT <: Tuple}
+        new{XT, VT}(xdomain, vdomain, seed)
     end
 end
 
@@ -22,8 +24,9 @@ function initialize!(dist::ParticleDistribution, params::UniformDistribution, ::
     vdim, npart = size(dist.particles.v)
 
     # random initial conditions
-    x₀ = rand(npart)
-    v₀ = rand(vdim, npart)
+    rng = MersenneTwister(params.seed)
+    x₀ = rand(rng, npart)
+    v₀ = rand(rng, vdim, npart)
 
     # shift x₀ to domain
     x₀ .*= params.xdomain[end] - params.xdomain[begin]

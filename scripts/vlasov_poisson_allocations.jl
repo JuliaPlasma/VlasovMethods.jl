@@ -12,7 +12,6 @@ include(joinpath(@__DIR__, "options.jl"))
 using Printf
 
 using PoissonSolvers
-using Random
 using VlasovMethods
 using VlasovMethods: SAcceleration, VAcceleration
 
@@ -27,8 +26,7 @@ function measure(::Type{T}; npart = NPART, ncells = NCELLS, order = ORDER) where
     z = zeros(T, 3, npart)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
     dist = ParticleDistribution(1, 1, VlasovMethods.ParticleList(z; variables = vars))
-    Random.seed!(1234)
-    initialize!(dist, NormalDistribution((T(0), T(1))))
+    initialize!(dist, NormalDistribution((T(0), T(1)); seed = 1234))
 
     potential = Potential(PeriodicBasisSpline((T(0), T(1)), order, ncells))
     method = SplittingMethod(VlasovPoisson(dist, potential), (T(0), T(1)), T(0.1))
