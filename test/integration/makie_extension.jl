@@ -785,7 +785,8 @@ end
     df(x) = -x / 2
     # the first frame's histogram has two values in one bin of width 0.05 among four values, so
     # its largest bar is 2 / (4 * 0.05) = 10; the second's bars are 1 / (3 * 0.05) ≈ 6.7, and its
-    # `df` reaches -2 at v = 2; the right-hand side of the second frame is 100 times smaller
+    # `df` reaches -2 at v = 2; the right-hand side of the second frame is 100 times smaller, so
+    # limits fitted to it would differ from those of all frames
     frames = [(v = T[-1, 0.01, 0.02, 1.5], v̇ = T[3, 0, -3, 1], f, df, title = "t = 0.00"),
         (v = T[0.5, 1, 1.5], v̇ = T[0.01, 0, -0.02], f = x -> 2f(x), df = x -> 2df(x),
             title = "t = 1.00")]
@@ -799,8 +800,9 @@ end
     @test count(c -> c isa Legend, fig.content) == 1
     # zero to 10 and -2, widened by 5 % of the width 12 on both sides, for every frame
     limits = ((T(-2), T(2)), (-2.6, 10.6))
-    @test ax.limits[][1] == limits[1]
-    @test all(ax.limits[][2] .≈ limits[2])
+    # the right-hand side panel: v from -1 to 1.5, widened by 0.125, and v̇ from -3 to 3, widened
+    # by 0.3, over both frames
+    rhs_limits = ((-1.125, 1.625), (-3.3, 3.3))
 
     for i in (2, 1, 2)
         frame = frames[i]
@@ -817,13 +819,15 @@ end
         @test last.(projection[1][]) ≈ frame.f.(vgrid)
         @test last.(derivative[1][]) ≈ frame.df.(vgrid)
         @test derivative.linestyle[] == Makie.to_linestyle(:dash)
-        # the right-hand side panel fits the frame it shows
-        lo, hi = extrema(frame.v̇)
-        ylo, yhi = rhs.finallimits[].origin[2],
-        rhs.finallimits[].origin[2] + rhs.finallimits[].widths[2]
-        @test ylo ≤ lo && hi ≤ yhi
-        @test yhi - ylo < 2 * (hi - lo)
-        @test all(ax.limits[][2] .≈ limits[2])
+        # both panels draw the limits of all frames, whichever frame they show
+        for (panel, (xlimits, ylimits)) in ((rhs, rhs_limits), (ax, limits))
+            drawn = panel.finallimits[]
+            @test all(isapprox.(drawn.origin, (first(xlimits), first(ylimits)); atol = 1e-5))
+            @test all(isapprox.(drawn.widths,
+                (last(xlimits) - first(xlimits),
+                    last(ylimits) - first(ylimits));
+                atol = 1e-5))
+        end
     end
 
     file = tempname() * ".gif"

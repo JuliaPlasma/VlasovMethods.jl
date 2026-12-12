@@ -276,12 +276,13 @@ histogram of `v` on 80 equal bins of `vdomain`, normalised as a probability dens
 `df` on 201 points of `vdomain`, `df` dashed, with the legend in its top left corner. The animation
 shows `framerate` frames per second.
 
-The left panel fits its limits to each frame, because the right-hand side of a relaxing
-distribution shrinks by orders of magnitude. The limits of the right panel are fixed over the
-animation, so that a frame can be compared with the others: `vdomain` horizontally, and
-vertically the range of every value of the histograms, `f` and `df` of all frames, zero
-included, widened on both sides by 5 % of its width, or, where all its values are zero, by 0.05.
-A non-finite value has no place on an axis and does not count.
+The limits of both panels are fixed over the animation, so that a frame can be compared with the
+others. The left panel spans the range of every `v` of all frames horizontally and of every `v̇`
+vertically; the right panel spans `vdomain` horizontally and the range of every value of the
+histograms, `f` and `df` of all frames vertically. Each range includes zero and is widened on
+both sides by 5 % of its width, or, where all its values are zero, by 0.05. A non-finite value
+has no place on an axis and does not count. The right-hand side of a relaxing distribution can
+shrink by orders of magnitude, so its later frames can lie close to zero on the left panel.
 
 # Throws
 

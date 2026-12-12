@@ -1,7 +1,7 @@
 module VlasovMethodsMakieExt
 
 using CairoMakie: CairoMakie, Axis, Figure, LineElement, Observable, Point2, axislegend,
-                  autolimits!, contour!, heatmap!, hist!, lift, lines!, record, scatter!,
+                  contour!, heatmap!, hist!, lift, lines!, record, scatter!,
                   series, xlims!,
                   ylims!
 using VlasovMethods: VlasovMethods, GridDistribution, ParticleDistribution, Snapshots
@@ -557,24 +557,21 @@ function _velocity_projection_animation(frames; vdomain)
     densities = (_largest_density(frame.v, edges) for frame in data)
     projection_limits = _padded_limits(Iterators.flatten((densities,
         (y for frame in data for y in frame.f), (y for frame in data for y in frame.df))))
+    rhs_limits = (_padded_limits(v for frame in frames for v in frame.v),
+        _padded_limits(v̇ for frame in frames for v̇ in frame.v̇))
 
     current = Observable(1)
     frame = lift(i -> data[i], current)
     fig = Figure(size = (1200, 450))
     rhs = Axis(fig[1, 1]; xlabel = "v", ylabel = "v̇",
-        title = lift(d -> "right-hand side at " * d.title, frame))
+        title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
     scatter!(rhs, lift(d -> d.points, frame); markersize = 2)
     ax = Axis(fig[1, 2]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
         limits = ((first(vgrid), last(vgrid)), projection_limits))
     _projection_panel!(ax, lift(d -> d.v, frame), lift(d -> d.f, frame),
         lift(d -> d.df, frame), vgrid, edges; legend = true)
 
-    show!(i) = begin
-        current[] = i
-        # the right-hand side shrinks by orders of magnitude as the cloud relaxes, so its panel
-        # fits each frame
-        autolimits!(rhs)
-    end
+    show!(i) = (current[] = i)
     return fig, eachindex(data), show!
 end
 

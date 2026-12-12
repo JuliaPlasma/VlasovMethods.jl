@@ -241,13 +241,18 @@ MP-LB, or `jeyakumar` for [`JeyakumarBracket`](@ref). A case or a bracket that i
 stops the driver with an `ArgumentError` that names the flag and the value, before any run. Each
 step is the model's implicit midpoint step, solved by `Picard_iterate_over_particles!`.
 
-A run writes `lenard_bernstein_metriplectic_<case>_<bracket>.hdf5` and three figures with the same
-stem: `_initial_final_distribution.pdf`, `_conservation.pdf`, the relative drift of the mass, the
-momentum and the energy, and `_entropy_log.pdf`, the relative change `|S_h(t) − S_h(0)| / |S_h(0)|`
-of the entropy on a logarithmic axis. A step that throws, the `DomainError` of the projection or
-the error of a Picard solve that does not converge, stops the run as a single run of PD-LB stops:
-the HDF5 file carries `stopped_at`, the steps reached and, with the shifted normal, the times and
-temperatures of the rate check, no figure is written, and the driver exits non-zero.
+A run writes `lenard_bernstein_metriplectic_<case>_<bracket>.hdf5` and, with the same stem, the
+figures and the animation that `scripts/lenard_bernstein.jl` writes too:
+`_initial_final_distribution.pdf`; `_projections_initial_final.pdf`, `_projections_initial.pdf` and
+`_projections_final.pdf`, the right-hand side and the spline projection at the first and the last
+time ([`plot_velocity_projections`](@ref)); `_projections.gif`, their animation over `--frames`
+evenly spaced times, `101` by default ([`animate_velocity_projections`](@ref)); `_conservation.pdf`,
+the relative drift of the mass, the momentum and the energy; `_entropy.pdf`, the entropy `S_h`; and
+`_entropy_log.pdf`, its relative change `|S_h(t) − S_h(0)| / |S_h(0)|` on a logarithmic axis. A step
+that throws, the `DomainError` of the projection or the error of a Picard solve that does not
+converge, stops the run as a single run of PD-LB stops: the HDF5 file carries `stopped_at`, the
+steps reached and, with the shifted normal, the times and temperatures of the rate check, no figure
+is written, and the driver exits non-zero.
 
 ### The six commands
 
