@@ -2067,3 +2067,43 @@ has left the file, or that lived only on a merged branch, stays taken.
   not return `SUCCESS`) and K184 (the norms, exponents and cell widths of the seed 1).
 - **kind:** defect
 - **found:** 2026-12-12; branch fix/audit-correctness
+
+### K242 · With a zero solver tolerance, a Newton–GMRES substep of the low-rank parity methods can throw `MAXITERS` where the norm of its increment `τ R(y₀)` is orders of magnitude above the norm of its state, because its round-off floor does not grow with that increment.
+
+- **location:** `src/lowrank/parity_midpoint.jl` `function _coupled_schur_solve(`
+- **evidence:** with `tol = 0` a substep stops only at its round-off floor: `4 eps(T)` times the
+  norm of the background term `f0` of the substep in `LowRankParityMidpoint`
+  (`src/lowrank/parity_midpoint.jl` `abs_floor = 4 * eps(T) * bg_K)`,
+  `src/lowrank/parity_midpoint.jl` `abs_floor = 4 * eps(T) * bg_L)`,
+  `src/lowrank/parity_midpoint.jl` `abs_floor = 4 * eps(T) * bg_S)`), and times the norm of the
+  substep state `y₀` in `LowRankParitySplitting` with `stage2_solver = :gmres`
+  (`src/lowrank/parity.jl` `f_abstol = tol_T * scale + _parity_roundoff_floor(T, y₀)`). The
+  residual that the solve reaches grows with `‖τ R(y₀)‖`. The fixture of
+  `test/lowrank/parity_midpoint.jl` (12 × 24 nodes, rank (4, 4), one step of τ = 0.1), with its
+  spatial factor `1 + 0.15cos(x/2)` replaced by `exp(8cos(x/2))`, has state norms of 1360 to 1930
+  and `‖τ R(y₀)‖` of 1.8e6 to 9.3e6. With `solver_tol = kl_solver_tol = 0`, Float64 (Julia 1.13.5,
+  Linux aarch64, at `42e345e`):
+
+  ```
+  method     substep  floor     ‖F‖ reached  status
+  Midpoint   K        6.05e-13  1.16e-10     MAXITERS after 20
+  Midpoint   L        8.58e-13  7.23e-10     MAXITERS after 20
+  Midpoint   S        6.20e-13  9.99e-10     MAXITERS after 20
+  Splitting  K        1.21e-12  8.98e-15     SUCCESS after 3
+  Splitting  L        1.71e-12  6.63e-8      MAXITERS after 10
+  Splitting  S        1.24e-12  1.47e-23     SUCCESS after 3
+  ```
+
+  The step itself throws at the first such substep: `LowRankParityMidpoint` with `solver_tol = 0`
+  at the S-substep with `‖F‖ = 2.49e-9`, with `kl_solver_tol = 0` at the K-substep with
+  `1.16e-10`, and `LowRankParitySplitting` with `:gmres` and `solver_tol = 0` at the L-substep
+  with `6.63e-8`; in Float32 at `1.10`, `0.169` and, at the K-substep, `7.81e-3`. The default
+  tolerances pass, and so does `LowRankParityMidpoint` with `solver_tol = kl_solver_tol = 4eps(T)`
+  in both types, whose stop `tol * max(scale, ‖r₀‖)` grows with the increment. A floor relative to
+  the state alone, `4 eps(T) * 1390 ≈ 3e-13` for the S-substep, lies below the reached residual
+  too. With `1 + 0.15cos(x/2)` and `exp(3cos(x/2))`, where `‖τ R(y₀)‖` is at most the state norm,
+  `tol = 0` reaches the floor on both methods in both types. `LowRankParitySplitting` with
+  `:fixedpoint` and `solver_tol = 0` stops on `exp(8cos(x/2))` too, at its iteration limit of 10
+  (`‖r‖/‖y − y₀‖ = 3.9e-14` in Float64, `4.1e-5` in Float32).
+- **kind:** defect
+- **found:** PR #219, review finding 1
