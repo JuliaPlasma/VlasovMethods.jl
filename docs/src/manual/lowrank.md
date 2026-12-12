@@ -456,6 +456,29 @@ int = CoadjointIntegrator(d, method, (0.0, 1.0), 0.1)
 run!(int, "coadjoint_run.h5")
 ```
 
+### Reflecting-wall Dirichlet sine basis
+
+On a bounded domain ``(a, b)`` with reflecting walls, [`CoadjointSineBasis`](@ref)`((a, b), K; hbar)`
+replaces the periodic bases by the ``K`` Dirichlet sine orbitals
+``\phi_m(x) = \sqrt{2/L} \sin(m\pi(x - a)/L)``, ``L = b - a``. The orbitals `U` hold the scaled
+grid values ``\sqrt{h_x}\,\psi(x_j)`` on the interior DST-I nodes ``x_j = a + j L/(K + 1)``, so
+``U^\dagger U = I_r``, and the density vanishes at both walls. The kinetic operator is diagonal
+in the sine modes, with eigenvalues ``\tfrac{\hbar^2}{2}(m\pi/L)^2``, and the potential solves
+``-\partial_x^2 \phi = n - \bar{n}`` with ``\phi(a) = \phi(b) = 0`` and the uniform background
+``\bar{n} = \mathrm{mass}/L``; both use FFTW's orthonormal DST-I. A state on this basis is
+built from factors, and [`coadjoint_invariants`](@ref), [`CoadjointWorkspace`](@ref) and
+[`coadjoint_step!`](@ref) with `CoadjointSplitting(2)` or `CoadjointSplitting(4)` apply to it:
+
+```julia
+K = 32
+basis = CoadjointSineBasis((0.0, 1.0), K; hbar = 0.1)
+S = [sqrt(2 / (K + 1)) * sinpi(m * j / (K + 1)) for j in 1:K, m in 1:K]
+d = CoadjointOrbitDistribution(basis, ComplexF64.(S[:, 1:2]), [0.6, 0.4])
+ws = CoadjointWorkspace(d)
+coadjoint_step!(d, CoadjointSplitting(4), ws, 0.05)
+invs = coadjoint_invariants(d)
+```
+
 ### Kraus Lindblad collisions on the coadjoint orbit
 
 [`CoadjointLindbladCollision`](@ref)`(basis; γ, T_eq, rmax = length(basis), rtol = 0)` adds a

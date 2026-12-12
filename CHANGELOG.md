@@ -88,6 +88,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
   invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
   (K214).
+- **`CoadjointSineBasis`** adds a 1D reflecting-wall Dirichlet sine basis for the 1D1V
+  coadjoint-orbit representation on a bounded domain `(a, b)`, in `Float32` and `Float64`: `K`
+  orthonormal orbitals `√(2/L) sin(mπ(x - a)/L)` on the `K` interior DST-I nodes
+  `a + j L/(K + 1)`, exact diagonal kinetic eigenvalues `(ħ mπ/L)²/2`, and a Dirichlet Poisson
+  solve of `-∂ₓ²ϕ = n - n̄` with `ϕ(a) = ϕ(b) = 0` and the uniform background `n̄ = mass / L`,
+  both through FFTW's orthonormal DST-I (`RODFT00`). The density vanishes at both walls.
+  `CoadjointOrbitDistribution(basis, U, Λ)`, `CoadjointWorkspace`, `coadjoint_invariants` and
+  `coadjoint_step!` (Strang order 2 and Yoshida order 4, allocation-free on a warm workspace,
+  with bit-exact rollback of `d.U` on a phase overflow) accept it. The phase-space constructor
+  `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError` on this basis. The 1D
+  workspace check of `coadjoint_step!`, `CoadjointIntegrator` and `run!` compares the basis
+  types, so a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
+  `ArgumentError` before any write to `d.U` or to the output file.
 - **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
   Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
   `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)

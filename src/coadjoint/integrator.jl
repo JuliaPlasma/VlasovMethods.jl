@@ -23,6 +23,8 @@ composition of Strang substeps with weights ``w_1 = (2 - 2^{1/3})^{-1}`` and
 
   - On [`CoadjointFourierBasis`](@ref), each Strang substep composes exact unitary potential kicks
     and exact unitary Fourier kinetic drift ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)``.
+  - On [`CoadjointSineBasis`](@ref), each Strang substep composes the same exact unitary
+    potential kicks with exact unitary DST-I kinetic drift.
   - On [`CoadjointSplineBasis`](@ref), each Strang substep composes an exact-``M``-unitary
     midpoint Padé-[2/2] potential substep with an exact circulant FFT kinetic exponential
     ``V_{\mathrm{Padé}[2/2]}(\tau/2) \circ T_{\exp}(\tau) \circ V_{\mathrm{Padé}[2/2]}(\tau/2)``.
@@ -333,8 +335,7 @@ function _check_coadjoint_workspace(d::CoadjointOrbitDistribution{TD},
         "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
     length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
-    if !(ws.basis isa AbstractCoadjointBasis) ||
-       (d.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
+    if nameof(typeof(ws.basis)) !== nameof(typeof(d.basis))
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind ($(nameof(typeof(d.basis))))"))
@@ -398,14 +399,16 @@ end
     throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
 end
 
-function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
-        hbar::T, τ_kick::T) where {T}
+# Potential kick U_ja ↦ exp(-i τ_kick ϕ_j / ħ) U_ja on the grid of a 1D Fourier or sine basis;
+# `kind` names the kick in the overflow message.
+function _potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
+        hbar::T, τ_kick::T, kind::String) where {T}
     N, r = size(U)
     @inbounds for j in 1:N
         ϕj = ϕ[j]
         iszero(ϕj) && continue
         θ = -(τ_kick * ϕj) / hbar
-        isfinite(θ) || _throw_phase_overflow("Fourier potential kick", T)
+        isfinite(θ) || _throw_phase_overflow(kind, T)
         p = cis(θ)
         for a in 1:r
             U[j, a] *= p
@@ -414,7 +417,7 @@ function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
     return nothing
 end
 
-function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
         τ_sub::T) where {T}
     N, r = size(U)
@@ -422,7 +425,7 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
     hbar = basis.hbar
 
     ϕ = _fourier_density_potential!(data, basis, U, Λ)
-    _fourier_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
 
     mul!(U, data.plan_fft_U, U)
     T_kin = basis.T_kin
@@ -439,7 +442,7 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
     mul!(U, data.plan_ifft_U, U)
 
     ϕ = _fourier_density_potential!(data, basis, U, Λ)
-    _fourier_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
     return nothing
 end
 
@@ -641,10 +644,12 @@ function _yoshida_weights(::Type{T}) where {T <: AbstractFloat}
     return w1, w0
 end
 
+# Strang or Yoshida step on a 1D Fourier or sine basis; `_strang_substep!` dispatches on the
+# basis. The spline basis has its own method below.
 function _coadjoint_step_impl!(
-        d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
+        d::CoadjointOrbitDistribution{T},
         method::CoadjointSplitting,
-        workspace::CoadjointWorkspace{T, <:CoadjointFourierBasis{T}},
+        workspace::CoadjointWorkspace{T},
         τ_T::T, ::T) where {T <: AbstractFloat}
     U = d.U
     Λ = d.Λ
@@ -654,12 +659,12 @@ function _coadjoint_step_impl!(
     copyto!(data.U_backup, U)
     try
         if method.order == 2
-            _fourier_strang_substep!(U, Λ, basis, data, τ_T)
+            _strang_substep!(U, Λ, basis, data, τ_T)
         else
             w1, w0 = _yoshida_weights(T)
-            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w0 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
         end
     catch
         copyto!(U, data.U_backup)
@@ -723,8 +728,8 @@ substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` compos
 applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
-[`CoadjointSplineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref), or
-[`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
+[`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
+or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
 overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
 converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
 exact pre-step state and throws `ErrorException`.

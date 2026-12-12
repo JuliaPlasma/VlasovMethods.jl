@@ -246,6 +246,10 @@ include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
 include("coadjoint/integrator.jl")
 
+# 1D1V coadjoint-orbit reflecting-wall Dirichlet sine basis, its density and potential,
+# invariants, and split-step integrators.
+include("coadjoint/sine_basis.jl")
+
 # CPTP Kraus Lindblad (linear quantum Fokker–Planck) collisions on the 1D1V Fourier orbit.
 include("coadjoint/collisions.jl")
 
@@ -279,6 +283,7 @@ export CoadjointMaxwellSplitting, CoadjointMaxwellWorkspace, coadjoint_maxwell_s
 export CoadjointFourierBasis2D, CoadjointOrbitDistribution2D
 export CoadjointMaxwellState2D
 export CoadjointFourierBasis3D, CoadjointOrbitDistribution3D, CoadjointMaxwellState3D
+export CoadjointSineBasis
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so

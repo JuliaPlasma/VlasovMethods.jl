@@ -651,6 +651,20 @@ end
         @test d_bigL.U == U_before
     end
 
+    # The first half kick is skipped (uniform density, zero potential) and the second half
+    # kick overflows: the message names the Fourier kick, and d.U rolls back bit-exact.
+    bf = CoadjointFourierBasis((zero(T), one(T)), 8; hbar = T(1e-3))
+    v = Complex{T}[1 + im, 1 - im, -1 + im, 1 + im, -1 - im, 1 + im, 1 - im, 1 + im] ./ 4
+    d_second = CoadjointOrbitDistribution(bf, reshape(v, 8, 1), T[floatmax(T) / 16])
+    ws_second = CoadjointWorkspace(d_second)
+    U_second = copy(d_second.U)
+    @test all(iszero,
+        VlasovMethods._fourier_density_potential!(
+            ws_second.data, bf, copy(d_second.U), d_second.Λ))
+    @test_throws r"^coadjoint_step!: Fourier potential kick phase overflowed" coadjoint_step!(
+        d_second, CoadjointSplitting(2), ws_second, T(64))
+    @test d_second.U == U_second
+
     # Zero-weight state skips potential kick and hits Fourier kinetic phase overflow guard
     d_zeroL = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
     U_before_z = copy(d_zeroL.U)
@@ -1068,4 +1082,27 @@ end
             @test complex.(read(h5, "U_real")[:, :, 1], read(h5, "U_imag")[:, :, 1]) == U0_f
         end
     end
+end
+
+function _alloc_fourier_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
+    coadjoint_step!(d, method, ws, τ)
+    return @allocated coadjoint_step!(d, method, ws, τ)
+end
+
+function _alloc_fourier_control(a::A) where {A}
+    collect(a)
+    return @allocated collect(a)
+end
+
+@testset "Fourier warm-step allocation, $T" for T in (Float64, Float32)
+    # Orbitals localised on two grid points give a nonzero potential, so the kicks run.
+    basis = CoadjointFourierBasis((zero(T), one(T)), 16; hbar = T(0.1))
+    d = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, 16, 2), T[0.6, 0.4])
+    ws = CoadjointWorkspace(d)
+    U0 = copy(d.U)
+    @test _alloc_fourier_control(d.Λ) > 0
+    for order in (2, 4)
+        @test _alloc_fourier_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+    end
+    @test d.U != U0
 end

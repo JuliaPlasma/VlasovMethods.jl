@@ -272,6 +272,18 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
                 target_modules = (VlasovMethods,))))
         end
 
+        # test/coadjoint/sine_basis.jl: the coadjoint-orbit split-step hot path on the
+        # reflecting-wall Dirichlet sine workspace, in both `Float64` and `Float32`.
+        csnb = CoadjointSineBasis((zero(T), cL), cN; hbar = chbar)
+        csnd = CoadjointOrbitDistribution(
+            csnb, Matrix{Complex{T}}(I, cN, cr), fill(inv(T(cr)), cr))
+        csnws = CoadjointWorkspace(csnd)
+        for cm in (CoadjointSplitting(2), CoadjointSplitting(4))
+            @test isempty(JET.get_reports(JET.report_opt(coadjoint_step!,
+                (typeof(csnd), typeof(cm), typeof(csnws), T);
+                target_modules = (VlasovMethods,))))
+        end
+
         # test/coadjoint/collisions.jl: the Kraus Lindblad collision step and its Strang-split
         # collisional step on a Fourier workspace.
         ccoll = CoadjointLindbladCollision(cfb; γ = one(T), T_eq = one(T), rmax = cr)

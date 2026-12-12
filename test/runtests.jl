@@ -37,6 +37,7 @@ const TESTS = [
         "Low-Rank Parity Midpoint" => "lowrank/parity_midpoint.jl",
         "Coadjoint-Orbit Distribution" => "coadjoint/distribution.jl",
         "Coadjoint-Orbit Integrator" => "coadjoint/integrator.jl",
+        "Coadjoint-Orbit Sine Basis" => "coadjoint/sine_basis.jl",
         "Coadjoint-Orbit Lindblad Collisions" => "coadjoint/collisions.jl",
         "Coadjoint-Orbit Readouts" => "coadjoint/readout.jl",
         "Coadjoint-Orbit Vlasov–Maxwell Distribution" => "coadjoint/maxwell_distribution.jl",

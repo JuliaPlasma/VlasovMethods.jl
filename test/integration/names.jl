@@ -143,6 +143,7 @@ const NEW_EXPORTS = Symbol[
     :CoadjointOrbitDistribution,
     :CoadjointOrbitDistribution2D,
     :CoadjointOrbitDistribution3D,
+    :CoadjointSineBasis,
     :CoadjointSplineBasis,
     :CoadjointSplitting,
     :CoadjointWorkspace,
