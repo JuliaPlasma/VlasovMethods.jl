@@ -665,7 +665,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   GeometricIntegratorsBase 0.8 drops its GeometricSolvers extension: the `solver` field of the
   integrator of a `GeometricIntegrator` is GeometricSolvers' own `NonlinearSolver`, whose public
   fields `method` and `options` replace those of the extension's wrapper, and which has no field
-  `held`; `GeometricSolvers.max_inner_iterations(int.solver)` reads the inner GMRES iterations.
+  `held`; `GeometricSolvers.max_inner_iterations(int.solver)`, which GeometricSolvers 0.1.8 does
+  not declare public, reads the inner GMRES iterations.
   The solver holds the given method adapted to the real type of the iterate, so in `Float32` it
   is another object than a `Float64` method passed as `solver`. `solver = nothing` with
   `ImplicitMidpoint()` takes GeometricIntegratorsBase's default, GeometricSolvers' `Newton()` with
@@ -682,8 +683,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   completes with no warning and writes states that no step finished. The tests read the new
   solver: `test/models/lenard_bernstein_solver.jl` asserts the status `SUCCESS` of type
   `SolverStatus{T}` for each step, the dense LU of `solver = nothing` and, as the storage
-  control, one dense matrix of `T`; `test/gridbased/vlasov_poisson_1d1v.jl` asserts the same for
-  the grid model and runs `run!` from a state with one `NaN` node; and
+  control, one dense matrix of `T`; `test/gridbased/vlasov_poisson_1d1v.jl` asserts the dense LU
+  and the storage control for the grid model and runs `run!` from a state with one `NaN` node; and
   `test/methods/geometric_integrator.jl` runs `run!` with one Newton iteration per step and reads
   each return code. K100 names the free parameter of the GeometricSolvers solver.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` (the default) takes an implicit plasma

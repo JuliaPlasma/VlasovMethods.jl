@@ -149,8 +149,8 @@ end
 
     # each step solves the implicit midpoint rule to round-off: the residual `q₁ - q₀ - h f`
     # carries the roundings of `q₁`, `q₀` and their difference, and `h` times the error of `f`,
-    # below `4eps(T)` relative to the largest velocity. With GeometricIntegrators' relative
-    # residual test, `f_reltol = √eps`, a `Float64` step stops at 11 to 904 eps.
+    # below `4eps(T)` relative to the largest velocity. With the relative residual test of
+    # GeometricSolvers' default, `f_reltol = √eps`, a `Float64` step stops at 11 to 904 eps.
     @test maximum(mf.residual) ≤ 4eps(T)
     @test maximum(de.residual) ≤ 4eps(T)
 
