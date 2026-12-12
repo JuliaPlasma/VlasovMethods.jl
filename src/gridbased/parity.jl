@@ -205,37 +205,83 @@ function _parity_field(m::ParitySplitting, g)
     return repeat(m.model.work * ρ, a.nv)
 end
 
+# The bracket term `_parity_bracket(a, g, h)`, written into `out`, which shares memory with
+# neither `g` nor `h`.
+function _parity_bracket!(out, a::Arakawa, g, h)
+    poisson_apply!(out, a, g, h)
+    out ./= a.hx * a.hv
+    return out
+end
+
+# The field part `G ρ(g) ⊗ 1` of the Hamiltonian, plus the kinetic part `kinetic` where it is
+# given, written into `h`; `ρ` and `ϕ` are buffers of `nx` values, and `g` and `h` hold `nx * nv`.
+function _parity_field!(h, ρ, ϕ, a::Arakawa, G, g, kinetic = nothing)
+    nx, nv = a.nx, a.nv
+    fill!(ρ, zero(eltype(ρ)))
+    for j in 1:nv, i in 1:nx
+
+        ρ[i] += g[(j - 1) * nx + i]
+    end
+    ρ .*= a.hv
+    mul!(ϕ, G, ρ)
+    for j in 1:nv, i in 1:nx
+
+        k = (j - 1) * nx + i
+        h[k] = kinetic === nothing ? ϕ[i] : ϕ[i] + kinetic[k]
+    end
+    return h
+end
+
+# The buffers of the steps of the grid `ParitySplitting` `m`: `ρ` and `ϕ` over x, and `g`, `h`
+# and `P` over the state.
+function _parity_buffers(m::ParitySplitting{T}) where {T}
+    nx, nv = m.work.nx, m.work.nv
+    return (
+        ρ = Vector{T}(undef, nx), ϕ = Vector{T}(undef, nx), g = Vector{T}(undef, nx * nv),
+        h = Vector{T}(undef, nx * nv), P = Vector{T}(undef, nx * nv))
+end
+
 # the half step of f⁻: f⁻ + τ/2 P(F0 + f⁺, h(F0 + f⁺)), with the kinetic part `kinetic` of h
-function _parity_fminus_step(m::ParitySplitting, kinetic, F0, fp, fm, τ)
-    g = F0 .+ fp
-    return fm .+ (τ / 2) .* _parity_bracket(m.work, g, _parity_field(m, g) .+ kinetic)
+function _parity_fminus_step(m::ParitySplitting, kinetic, F0, fp, fm, τ,
+        buffers = _parity_buffers(m))
+    (; ρ, ϕ, g, h, P) = buffers
+    g .= F0 .+ fp
+    _parity_field!(h, ρ, ϕ, m.work, m.model.work, g, kinetic)
+    return fm .+ (τ / 2) .* _parity_bracket!(P, m.work, g, h)
 end
 
 # The residual F(y) = y - f⁺ - τ P(f⁻, h(F0 + (f⁺ + y)/2)) of the implicit midpoint step of f⁺
 # with f⁻ frozen, written into `r`.
-function _parity_fplus_residual!(r, y, m::ParitySplitting, kinetic, F0, fp, fm, τ)
-    g = F0 .+ (fp .+ y) ./ 2
-    r .= y .- fp .- τ .* _parity_bracket(m.work, fm, _parity_field(m, g) .+ kinetic)
+function _parity_fplus_residual!(r, y, m::ParitySplitting, kinetic, F0, fp, fm, τ,
+        buffers = _parity_buffers(m))
+    (; ρ, ϕ, g, h, P) = buffers
+    g .= F0 .+ (fp .+ y) ./ 2
+    _parity_field!(h, ρ, ϕ, m.work, m.model.work, g, kinetic)
+    r .= y .- fp .- τ .* _parity_bracket!(P, m.work, fm, h)
     return r
 end
 
 # The derivative w ↦ w - τ/2 P(f⁻, G ρ(w) ⊗ 1) of the residual, which is affine in y, written
 # into `Jv`.
-function _parity_fplus_jvp!(Jv, w, m::ParitySplitting, fm, τ)
-    Jv .= w .- (τ / 2) .* _parity_bracket(m.work, fm, _parity_field(m, w))
+function _parity_fplus_jvp!(Jv, w, m::ParitySplitting, fm, τ, buffers = _parity_buffers(m))
+    (; ρ, ϕ, h, P) = buffers
+    _parity_field!(h, ρ, ϕ, m.work, m.model.work, w)
+    Jv .= w .- (τ / 2) .* _parity_bracket!(P, m.work, fm, h)
     return Jv
 end
 
 # The implicit midpoint step of f⁺ with f⁻ frozen: the solution y of
 # `_parity_fplus_residual!` = 0.
-function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ) where {T}
-    residual!(r, y, p) = _parity_fplus_residual!(r, y, m, kinetic, F0, fp, fm, τ)
-    jvp!(Jv, y, w, p) = _parity_fplus_jvp!(Jv, w, m, fm, τ)
+function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
+        buffers = _parity_buffers(m)) where {T}
+    residual!(r, y, p) = _parity_fplus_residual!(r, y, m, kinetic, F0, fp, fm, τ, buffers)
+    jvp!(Jv, y, w, p) = _parity_fplus_jvp!(Jv, w, m, fm, τ, buffers)
     method = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(; forcing = GeometricSolvers.FixedForcing(1e-3)),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
+    buffers.g .= F0 .+ fp .+ fm
     options = GeometricSolvers.Options(
-        T; f_abstol = m.tol * norm(F0 .+ fp .+ fm), f_reltol = 0,
+        T; f_abstol = m.tol * norm(buffers.g), f_reltol = 0,
         x_reltol = 0, max_iterations = m.max_iterations)
     y, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), copy(fp),
@@ -247,10 +293,11 @@ function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ) wher
 end
 
 # one step of τ: the half step of f⁻, the implicit midpoint step of f⁺, the half step of f⁻
-function _parity_step(m::ParitySplitting, kinetic, F0, fp, fm, τ)
-    fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ)
-    fp = _parity_fplus_step(m, kinetic, F0, fp, fm, τ)
-    fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ)
+function _parity_step(
+        m::ParitySplitting, kinetic, F0, fp, fm, τ, buffers = _parity_buffers(m))
+    fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)
+    fp = _parity_fplus_step(m, kinetic, F0, fp, fm, τ, buffers)
+    fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)
     return fp, fm
 end
 
@@ -280,6 +327,7 @@ function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistributio
     fp, fm = vec(fp), vec(fm)
     # the state of the parts `fp` and `fm`, as a vector of `nx * nv` values
     state(fp, fm) = vec(parity_merge(background, reshape(fp, nx, nv), reshape(fm, nx, nv)))
+    buffers = _parity_buffers(method)
 
     h5 = h5open(h5file, "w")
     try
@@ -290,7 +338,7 @@ function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistributio
         h5t[1] = tspan[1]
 
         @showprogress 5 for n in 1:(length(times) - 1)
-            fp, fm = _parity_step(method, kinetic, F0, fp, fm, tstep)
+            fp, fm = _parity_step(method, kinetic, F0, fp, fm, tstep, buffers)
             h5z[:, n + 1] = state(fp, fm)
             h5t[n + 1] = times[n]
         end
