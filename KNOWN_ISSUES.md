@@ -558,17 +558,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-11-07
 
-### K100 · Inference does not give a concrete type for `GeometricIntegrator(model, tspan, tstep[, method])` of `LenardBernstein`, `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, because the `ODEProblem` constructor of GeometricEquations and the Newton solver of SimpleSolvers infer free type parameters.
+### K100 · Inference does not give a concrete type for `GeometricIntegrator(model, tspan, tstep[, method])` of `LenardBernstein`, `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, because the `ODEProblem` constructor of GeometricEquations and the Newton solver of GeometricSolvers infer free type parameters.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:257`
-- **evidence:** For each of the three models, `Base.return_types` of the constructor is a
-  `UnionAll` over `ET <: EquationProblem` and `IT <: GeometricIntegrator`, or a `Union`, with or
-  without the method argument and on `main` as on the branch; the object that the call returns
-  has a concrete type. The constructors (`src/models/lenard_bernstein.jl:115`,
-  `src/models/lenard_bernstein_conservative.jl:251`,
-  `src/models/rescaled_lenard_bernstein_conservative.jl:167`) only call `ODEProblem` and
-  `Integrators.GeometricIntegrator`, and both calls infer free parameters on a toy problem, with
-  GeometricEquations 0.21.6, GeometricIntegrators 0.18.7 and SimpleSolvers 0.14.3:
+- **location:** `src/models/lenard_bernstein_conservative.jl` `function GeometricIntegrator(`
+- **evidence:** For each of the three models, `Base.return_types` of the constructor is not
+  concrete, a `UnionAll` over `ET <: EquationProblem` or a `Union`, with or without the method
+  argument; the object that the call returns has a concrete type. The constructors
+  (`src/models/lenard_bernstein.jl` `function GeometricIntegrator(`,
+  `src/models/lenard_bernstein_conservative.jl` `function GeometricIntegrator(`,
+  `src/models/rescaled_lenard_bernstein_conservative.jl` `function GeometricIntegrator(`) only
+  call `ODEProblem` and `Integrators.GeometricIntegrator`, and both calls infer free parameters on
+  a toy problem, with GeometricEquations 0.21.9, GeometricIntegrators 0.21.0,
+  GeometricIntegratorsBase 0.8.1 and GeometricSolvers 0.1.8:
   ```julia
   using GeometricEquations: ODEProblem
   using GeometricIntegrators: ImplicitMidpoint, Integrators
@@ -579,12 +580,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   it = only(Base.return_types(Integrators.GeometricIntegrator, (typeof(equ), ImplicitMidpoint)))
   println(isconcretetype(typeof(equ)), " ", pt.var, " ", it.var)
   ```
-  prints `true _A<:GeometricEquations.GeometricEquation ST<:(SimpleSolvers.NewtonSolver{…, JT,
-  …, LiSeT, …} where {JT<:(SimpleSolvers.JacobianAutodiff{Float64, …,
-  ForwardDiff.JacobianConfig{Nothing, Float64, _A, …}, …} where {_A, …}), LiSeT<:…})`: the
-  problem's equation parameter is free with or without the keyword `parameters`, and the solver's
-  is free through the chunk size of `ForwardDiff.JacobianConfig(nothing, y, x)`
-  (`SimpleSolvers/src/base/jacobian.jl:153`), which depends on the length of `x` at run time.
+  prints `true _A<:GeometricEquations.GeometricEquation ST<:(GeometricSolvers.NonlinearSolver{…,
+  S, …} where {S<:(GeometricSolvers.NewtonState{JP, VP, …} where
+  {JP<:(GeometricSolvers.ChunkedForwardDiff{_A, …} where {_A, …}), …})})`: the problem's
+  equation parameter is free with or without the keyword `parameters`, and the solver's is free
+  through the chunk size `N` of `GeometricSolvers.ChunkedForwardDiff`, which
+  `ForwardDiff.pickchunksize(n)` takes from the length `n` of the iterate at run time
+  (GeometricSolvers 0.1.8, `src/ad/chunked.jl:48`).
 - **kind:** upstream
 - **found:** #129
 

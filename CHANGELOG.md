@@ -621,13 +621,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; maxiter = max(30, M + 3),
   forcing = GeometricSolvers.FixedForcing(64eps(T))))`, for the `M` basis functions of the spline
   of the entropy and the element type `T` of the particle velocities; for every other method it
-  is `nothing`, and `solver = nothing` with `ImplicitMidpoint()` restores SimpleSolvers' dense
-  Newton. The Jacobian of each right-hand side is a diagonal plus a matrix of rank at most
-  `M + 2`; GMRES without a preconditioner takes at most 12 inner iterations per Newton step at
-  `M = 41` and at most 15 on every run measured, below the cap, and a Jacobi preconditioner,
-  measured on the dense Jacobians, saves 0 to 3 of 7 to 16 iterations (2 of 12 at the setup of
-  `scripts/pd_lb_fig11.jl`), so none is used; GeometricSolvers has no built-in one. With a
-  `solver`, the integrator's residual test is absolute, `f_reltol = 0`: GeometricIntegrators'
+  is `nothing`, and `solver = nothing` with `ImplicitMidpoint()` takes the method's default of
+  GeometricIntegratorsBase, GeometricSolvers' dense `Newton()`. The Jacobian of each right-hand
+  side is a diagonal plus a matrix of rank at most `M + 2`; GMRES without a preconditioner takes
+  at most 12 inner iterations per Newton step at `M = 41` and at most 15 on every run measured,
+  below the cap, and a Jacobi preconditioner, measured on the dense Jacobians, saves 0 to 3 of 7
+  to 16 iterations (2 of 12 at the setup of `scripts/pd_lb_fig11.jl`), so none is used;
+  GeometricSolvers has no built-in one. With a `solver`, the integrator's residual test is
+  absolute, `f_reltol = 0`: GeometricIntegrators'
   relative test `√eps ‖F(x₀)‖` ended a matrix-free step after a quadratic Newton step at a
   midpoint residual of up to 3110 eps in `Float64`, where the dense Newton reaches round-off. With
   `f_reltol = 0` every step ends at round-off, at the residual of the dense Newton. At the setup
@@ -652,6 +653,39 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
+  reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
+  `GeometricIntegratorsBase` by `"0.8"`, `GeometricSolvers` by `"0.1.8"`, `GeometricBase` by
+  `"0.15.5"` and `GeometricEquations` by `"0.21.9"`, and `test/Project.toml` bounds
+  `GeometricSolutions` by `"0.7.4"`; these raise the floors that the entry of
+  GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that GeometricIntegrators
+  0.21 and GeometricIntegratorsBase 0.8 require (GeometricSolvers 0.1.8 makes
+  `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator
+  calls). An environment on GeometricIntegrators 0.19 or 0.20 does not resolve this version.
+  GeometricIntegratorsBase 0.8 drops its GeometricSolvers extension: the `solver` field of the
+  integrator of a `GeometricIntegrator` is GeometricSolvers' own `NonlinearSolver`, whose public
+  fields `method` and `options` replace those of the extension's wrapper, and which has no field
+  `held`; `GeometricSolvers.max_inner_iterations(int.solver)` reads the inner GMRES iterations.
+  The solver holds the given method adapted to the real type of the iterate, so in `Float32` it
+  is another object than a `Float64` method passed as `solver`. `solver = nothing` with
+  `ImplicitMidpoint()` takes GeometricIntegratorsBase's default, GeometricSolvers' `Newton()` with
+  a dense LU factorisation of the Jacobian, which holds the dense ``N \times N`` Jacobian where
+  SimpleSolvers' Newton held four dense ``N \times N`` matrices, and every solver takes the
+  absolute residual test `f_reltol = 0`, the default of GeometricIntegratorsBase 0.8. A step of
+  GeometricIntegratorsBase 0.8 returns its `GeometricSolvers.SolverStatus` instead of throwing, so
+  `run!(::GeometricIntegrator, h5file)` reads it: a step whose status is `NONFINITE` or
+  `SINGULAR` ends the run with an `ErrorException` that names the code and the step, before that
+  step's state is written and with the model not written back, where GeometricIntegratorsBase 0.7
+  threw its `NonlinearSolverException`; any other failed status is counted, warned by
+  VlasovMethods at the failures 1, 2, 4, 8, … of the run with the code and the step, and the run
+  goes on. Without it a run whose steps all end `MAXITERS`, or whose first step is `NONFINITE`,
+  completes with no warning and writes states that no step finished. The tests read the new
+  solver: `test/models/lenard_bernstein_solver.jl` asserts the status `SUCCESS` of type
+  `SolverStatus{T}` for each step, the dense LU of `solver = nothing` and, as the storage
+  control, one dense matrix of `T`; `test/gridbased/vlasov_poisson_1d1v.jl` asserts the same for
+  the grid model and runs `run!` from a state with one `NaN` node; and
+  `test/methods/geometric_integrator.jl` runs `run!` with one Newton iteration per step and reads
+  each return code. K100 names the free parameter of the GeometricSolvers solver.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` (the default) takes an implicit plasma
   substep in 1D2V, a `Bool` step throws, and a workspace can leave out the implicit buffers
   (K190, K223, #196).** With `ωp ≠ 0`, a 1D2V step of the default method now gives other results
