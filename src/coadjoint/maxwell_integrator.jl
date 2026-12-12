@@ -55,17 +55,49 @@ When `diamagnetic = true` (default), the exact Casimir diamagnetic terms
 (with ``\omega_p^2 = q^2 \sum \Lambda / L`` in 1D2V, ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)``
 in 2D2V, and ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` in 3D3V) are moved into
 ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by trigonometric rotation.
-This removes the light-speed CFL limit and, on [`CoadjointFourierBasis`](@ref),
-[`CoadjointFourierBasis2D`](@ref), and [`CoadjointFourierBasis3D`](@ref), the plasma-frequency step
-limit of the spatially uniform (``k = 0``) plasma oscillation. It does not remove the step limit of
-non-uniform modes: their plasma response stays split between the potential/kinetic substeps, and
-their limit depends on the grid and can lie below ``\omega_p \Delta t = 1``. On
-[`CoadjointSplineBasis`](@ref), a uniform state keeps that limit too, because its rounding-level
-non-uniform content grows. Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation
-in ``\mathcal{H}_{\mathrm{EM}}``.
+This removes the light-speed CFL limit and the plasma-frequency step limit of the spatially uniform
+(``k = 0``) plasma oscillation. In 2D2V and 3D3V, non-uniform modes keep a step limit: their plasma
+response stays split between the potential and kinetic substeps. In 1D2V with ``\omega_p \ne 0``,
+the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit plasma substep ``P``:
+the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1`` and ``A_2``,
+with the potential of the mean of the old and new density, unitary in the metric of the basis to
+rounding: each Krylov solve ends at a relative residual ≤ `16 eps(T)`, independent of `tol`. Its
+linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and the
+non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
+``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
+potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
+depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
+Each Picard iterate solves the Cayley system matrix-free, by the GMRES of GeometricSolvers with
+restart ``\min(N, 64)``, right-preconditioned by its kinetic diagonal, with operators applied by
+FFT, so the workspace grows as ``O(N R)``. `tol` sets only the Picard iteration. Each solve has a
+budget of 600 Arnoldi products; above ``N = 64`` the GMRES restarts and can stall, and the step
+then also throws `ErrorException` and rolls back.
+
+The implicit plasma substep removes the plasma *stability* limit and adds a kinetic *accuracy*
+condition. Its Cayley transform reproduces the exact kinetic phase of an occupied Fourier mode
+``m`` only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+``\lambda_m = (v_m - q \bar A_1)^2 / (2\hbar)`` at the frozen ``\bar A_1`` of that substep and the
+mode velocity ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its
+kinetic phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each
+of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied modes,
+``\lambda_{\min}`` the smallest over all modes, ``w = 1`` for `order = 2` and
+``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70`` for `order = 4`. The half of ``\Phi_{\mathrm{EM}}``
+before a plasma substep can move ``\bar A_1``, so the frequencies at the start of the step do not
+settle the condition. Beyond it an occupied mode gets an
+``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
+``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact
+explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state, in the
+asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
+`diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49 times
+on the spline basis; at order 4 the ratio grows at larger steps.
+
+Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
+``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
+\circ \Phi_V(\tau/2)``, which keeps the plasma-frequency step limit; a 1D2V state with
+``\omega_p = 0`` takes the explicit split too.
 
 Supports `order = 2` (symmetric Strang splitting
-``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
+``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ P(\tau) \circ \Phi_{\mathrm{EM}}(\tau/2)``
 in 1D2V,
 ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_x(\tau/2) \circ \Phi_y(\tau) \circ \Phi_x(\tau/2) \circ \Phi_\phi(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``
 in 2D2V, and
@@ -73,10 +105,11 @@ in 2D2V, and
 in 3D3V) and `order = 4` (symmetric Yoshida triple-jump composition
 ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``).
 
-On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact:
-its Picard iteration uses tolerance `tol` (default `nothing`, resolving to `64 * eps(T)` in
-`T = eltype(st)`) and budget `max_iterations`. Throws `ArgumentError` unless `order ∈ (2, 4)`,
-`tol === nothing` or finite non-`Bool` `tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
+On [`CoadjointSplineBasis`](@ref), ``\Phi_V`` is a midpoint Padé-[2/2] approximation, not exact.
+Its Picard iteration, and that of the 1D2V implicit plasma substep, use tolerance `tol` (default
+`nothing`, resolving to `64 * eps(T)` in `T = eltype(st)`) and budget `max_iterations`. Throws
+`ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite non-`Bool` `tol ≥ 0`, and
+non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
 """
 struct CoadjointMaxwellSplitting{TT <: Union{Nothing, Real}}
     order::Int
@@ -101,7 +134,194 @@ function CoadjointMaxwellSplitting(order::Integer; diamagnetic::Bool = true,
     return CoadjointMaxwellSplitting(order, diamagnetic, tol, max_iterations)
 end
 
-struct _MaxwellFourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
+# The right preconditioner D = diag(eph) of the GMRES solve of the implicit Cayley system: it
+# holds the `eph` vector of the implicit buffers, so it follows each update of the coefficients.
+struct _MaxwellEphPreconditioner{T <: AbstractFloat}
+    eph::Vector{Complex{T}}
+end
+
+# Buffers of the implicit plasma substep of `diamagnetic = true`: Fourier coefficients of the
+# orbitals at the start (`Uhat0`) and of the candidate (`Uhat1`), the candidate in position or
+# spline-coefficient space (`U1`), the coefficients `eph` and `cfac` of the Cayley system, the
+# potentials of the Picard iteration with their Anderson buffers, and the buffers of the Krylov
+# solve of `_maxwell_krylov_solve!`: the potential `Vd` on the Fourier grid, the work vectors, the
+# last solution `kX` of each column, the `diag(eph)` preconditioner `kP`, and the workspace `kws`
+# of `GeometricSolvers.gmres_solve!`, whose Arnoldi basis is N × (m + 1) for the restart
+# m = min(N, 64). The mutable fields hold the budget of Arnoldi products per solve and four
+# counters over all solves: the total and the largest Arnoldi product count of a solve, the
+# number of solves that the floor rule ended, and the largest accepted true relative residual.
+mutable struct _MaxwellImplicitBuffers{T <: AbstractFloat, W}
+    const Uhat0::Matrix{Complex{T}}
+    const Uhat1::Matrix{Complex{T}}
+    const U1::Matrix{Complex{T}}
+    const eph::Vector{Complex{T}}
+    const cfac::Vector{T}
+    const gain::Vector{T}
+    const λ::Vector{T}
+    const ϕ0::Vector{T}
+    const ϕ1::Vector{T}
+    const ϕbar::Vector{T}
+    const ϕres::Vector{T}
+    const J2_0::Vector{T}
+    const J2_1::Vector{T}
+    const aa_dF::Matrix{T}
+    const aa_dG::Matrix{T}
+    const aa_Q::Matrix{T}
+    const aa_R::Matrix{T}
+    const aa_γ::Vector{T}
+    const aa_f::Vector{T}
+    const aa_g::Vector{T}
+    const aa_f_prev::Vector{T}
+    const aa_g_prev::Vector{T}
+    const Vd::Vector{T}
+    const kt::Vector{Complex{T}}
+    const kz::Vector{Complex{T}}
+    const kz2::Vector{Complex{T}}
+    const kzh::Vector{Complex{T}}
+    const kb::Vector{Complex{T}}
+    const kr::Vector{Complex{T}}
+    const kX::Matrix{Complex{T}}
+    const kP::_MaxwellEphPreconditioner{T}
+    const kws::W
+    krylov_budget::Int
+    krylov_total_products::Int
+    krylov_max_products::Int
+    krylov_floor_solves::Int
+    krylov_max_relres::T
+end
+
+# Depth (number of stored differences) of the Anderson acceleration of the Picard iteration.
+const _MAXWELL_ANDERSON_DEPTH = 8
+
+# Largest restart length of the GMRES solve of the implicit Cayley system, and its budget of
+# Arnoldi products per solve.
+const _MAXWELL_KRYLOV_RESTART = 64
+const _MAXWELL_KRYLOV_BUDGET = 600
+
+# z = D⁻¹ v for the preconditioner D = diag(eph).
+function GeometricSolvers.apply_preconditioner!(
+        z, P::_MaxwellEphPreconditioner, v)
+    eph = P.eph
+    @inbounds for m in eachindex(z, v, eph)
+        z[m] = v[m] / eph[m]
+    end
+    return z
+end
+
+function _build_maxwell_implicit_buffers(
+        ::Type{T}, N::Int, R_tot::Int) where {T <: AbstractFloat}
+    m = min(N, _MAXWELL_ANDERSON_DEPTH)
+    k = min(N, _MAXWELL_KRYLOV_RESTART)
+    cv() = zeros(Complex{T}, N)
+    eph = cv()
+    P = _MaxwellEphPreconditioner{T}(eph)
+    kws = GeometricSolvers.init_gmres_workspace(
+        GeometricSolvers.GMRES(; maxiter = _MAXWELL_KRYLOV_BUDGET, restart = k, mgs = true,
+            preconditioner = P), cv())
+    return _MaxwellImplicitBuffers{T, typeof(kws)}(
+        zeros(Complex{T}, N, R_tot), zeros(Complex{T}, N, R_tot), zeros(Complex{T}, N, R_tot),
+        eph, zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
+        zeros(T, N), zeros(T, N), zeros(T, N),
+        zeros(T, N, m), zeros(T, N, m), zeros(T, N, m), zeros(T, m, m), zeros(T, m),
+        zeros(T, N), zeros(T, N), zeros(T, N), zeros(T, N),
+        zeros(T, N), cv(), cv(), cv(), cv(), cv(), cv(), zeros(Complex{T}, N, R_tot),
+        P, kws, _MAXWELL_KRYLOV_BUDGET, 0, 0, 0, zero(T))
+end
+
+# One Anderson-accelerated update of x from the preconditioned residual f = imp.aa_f at
+# iteration `it`: stores the differences of f and of g = x + f in circular buffers of depth m,
+# solves min ‖f - ΔF γ‖ by modified Gram–Schmidt, dropping each column whose orthogonal part
+# falls below √eps(T) of its norm, and sets x = g - ΔG γ.
+function _maxwell_anderson_update!(x::Vector{T}, imp::_MaxwellImplicitBuffers{T},
+        it::Int) where {T <: AbstractFloat}
+    f = imp.aa_f
+    g = imp.aa_g
+    dF = imp.aa_dF
+    dG = imp.aa_dG
+    Q = imp.aa_Q
+    R = imp.aa_R
+    γ = imp.aa_γ
+    N, m = size(dF)
+    @inbounds for i in 1:N
+        g[i] = x[i] + f[i]
+    end
+    if it > 1
+        col = mod(it - 2, m) + 1
+        @inbounds for i in 1:N
+            dF[i, col] = f[i] - imp.aa_f_prev[i]
+            dG[i, col] = g[i] - imp.aa_g_prev[i]
+        end
+    end
+    copyto!(imp.aa_f_prev, f)
+    copyto!(imp.aa_g_prev, g)
+    n_cols = min(it - 1, m)
+    copyto!(x, g)
+    iszero(n_cols) && return x
+
+    δ = sqrt(eps(T))
+    @inbounds for j in 1:n_cols
+        nrm0 = zero(T)
+        for i in 1:N
+            Q[i, j] = dF[i, j]
+            nrm0 += dF[i, j] * dF[i, j]
+        end
+        nrm0 = sqrt(nrm0)
+        for k in 1:(j - 1)
+            rkj = zero(T)
+            for i in 1:N
+                rkj += Q[i, k] * Q[i, j]
+            end
+            R[k, j] = rkj
+            for i in 1:N
+                Q[i, j] -= rkj * Q[i, k]
+            end
+        end
+        nrm = zero(T)
+        for i in 1:N
+            nrm += Q[i, j] * Q[i, j]
+        end
+        nrm = sqrt(nrm)
+        if nrm > δ * nrm0 && nrm > zero(T)
+            R[j, j] = nrm
+            for i in 1:N
+                Q[i, j] /= nrm
+            end
+        else
+            R[j, j] = zero(T)
+            for i in 1:N
+                Q[i, j] = zero(T)
+            end
+        end
+    end
+    @inbounds for j in 1:n_cols
+        s = zero(T)
+        for i in 1:N
+            s += Q[i, j] * f[i]
+        end
+        γ[j] = s
+    end
+    @inbounds for j in n_cols:-1:1
+        if iszero(R[j, j])
+            γ[j] = zero(T)
+        else
+            s = γ[j]
+            for k in (j + 1):n_cols
+                s -= R[j, k] * γ[k]
+            end
+            γ[j] = s / R[j, j]
+        end
+    end
+    @inbounds for j in 1:n_cols
+        γj = γ[j]
+        iszero(γj) && continue
+        for i in 1:N
+            x[i] -= γj * dG[i, j]
+        end
+    end
+    return x
+end
+
+struct _MaxwellFourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, IB}
     ω_em::Vector{T}
     n::Vector{T}
     ϕ::Vector{T}
@@ -117,9 +337,10 @@ struct _MaxwellFourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     plan_ifft_U::PBU
     plan_fft_1d::PF1
     plan_ifft_1d::PB1
+    imp::IB
 end
 
-struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL}
+struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL, IB}
     D_imag::Vector{T}
     ω_em::Vector{T}
     Ψ_q::Matrix{Complex{T}}
@@ -161,6 +382,7 @@ struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL}
     plan_ifft_U::PBU
     plan_fft_1d::PF1
     plan_ifft_1d::PB1
+    imp::IB
 end
 
 function _build_maxwell_backup_and_plans(
@@ -178,8 +400,13 @@ function _build_maxwell_backup_and_plans(
     plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d
 end
 
+function _build_maxwell_implicit_buffers_if(implicit::Bool,
+        ::Type{T}, N::Int, R_tot::Int) where {T <: AbstractFloat}
+    return implicit ? _build_maxwell_implicit_buffers(T, N, R_tot) : nothing
+end
+
 function _build_maxwell_workspace_data(
-        basis::CoadjointFourierBasis{T}, R_tot::Int, ::Int) where {T}
+        basis::CoadjointFourierBasis{T}, R_tot::Int, ::Int, implicit::Bool) where {T}
     N = basis.N
     ω_em = abs.(basis.k)
     n = Vector{T}(undef, N)
@@ -195,11 +422,12 @@ function _build_maxwell_workspace_data(
     return _MaxwellFourierWorkspaceData(
         ω_em, n, ϕ, J2, buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup,
-        plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
+        plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
+        _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot))
 end
 
 function _build_maxwell_workspace_data(
-        basis::CoadjointSplineBasis{T}, R_tot::Int, r_max::Int) where {T}
+        basis::CoadjointSplineBasis{T}, R_tot::Int, r_max::Int, implicit::Bool) where {T}
     N = basis.N
     Nq = length(basis.xq)
     M = basis.M
@@ -254,7 +482,8 @@ function _build_maxwell_workspace_data(
         buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup, C_next, C_tmp, RHS, RHS_lu, C_lu,
         q_nz_ptr, q_nz_idx, q_nz_wt, V_nz, A1, A2, B1, B2, F1, F2,
-        plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
+        plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
+        _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot))
 end
 
 function _check_maxwell_state_shapes(
@@ -269,7 +498,7 @@ function _check_maxwell_state_shapes(
 end
 
 @doc raw"""
-    CoadjointMaxwellWorkspace(st::CoadjointMaxwellState)
+    CoadjointMaxwellWorkspace(st::CoadjointMaxwellState; implicit = true)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
     CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
@@ -286,6 +515,12 @@ the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion f
 sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
 sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve
 buffers for `Float32` compatibility.
+
+For 1D2V, `implicit = true` (default) also allocates the buffers of the implicit plasma substep of
+`CoadjointMaxwellSplitting(; diamagnetic = true)`, among them the ``N \times (\min(N, 64) + 1)``
+complex Arnoldi basis of its Krylov solve; above ``N = 64`` their size grows linearly in ``N`` at
+fixed rank. A workspace built with `implicit = false` holds none of them and serves only
+`diamagnetic = false`; a `diamagnetic = true` step on it throws `ArgumentError` before any write.
 """
 struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
     BT <: Union{
@@ -301,12 +536,12 @@ struct CoadjointMaxwellWorkspace{T <: AbstractFloat,
 
     function CoadjointMaxwellWorkspace(
             st::CoadjointMaxwellState{
-            T, BT}) where {
+                T, BT}; implicit::Bool = true) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         _check_maxwell_state_shapes(st, "CoadjointMaxwellWorkspace")
         R_tot = size(st.U, 2)
         r_max = maximum(length, st.slice_ranges)
-        data = _build_maxwell_workspace_data(st.basis, R_tot, r_max)
+        data = _build_maxwell_workspace_data(st.basis, R_tot, r_max, implicit)
         return new{T, BT, typeof(data)}(
             st.basis, st.q, copy(st.p2_nodes), copy(st.p2_weights),
             copy(st.slice_ranges), R_tot, data)
@@ -356,6 +591,16 @@ function _check_maxwell_workspace(st::CoadjointMaxwellState{TS},
         "$context: workspace column count $(ws.n_cols) does not match state column count $(size(st.U, 2))"))
     ws.slice_ranges == st.slice_ranges || throw(ArgumentError(
         "$context: workspace slice_ranges do not match state slice_ranges"))
+    return nothing
+end
+
+function _check_maxwell_implicit_buffers(method::CoadjointMaxwellSplitting,
+        ws::CoadjointMaxwellWorkspace, context::AbstractString)
+    if method.diamagnetic && ws.data.imp === nothing
+        throw(ArgumentError(
+            "$context: diamagnetic = true needs a workspace with the implicit buffers; " *
+            "build it with CoadjointMaxwellWorkspace(st; implicit = true)"))
+    end
     return nothing
 end
 
@@ -484,8 +729,7 @@ end
 # Exact Fourier potential and transverse-current kick Φ_V(τ).
 function _maxwell_fourier_step_V!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
-        data::_MaxwellFourierWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: AbstractFloat}
+        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T) where {T <: AbstractFloat}
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -533,9 +777,6 @@ function _maxwell_fourier_step_V!(
 
     @inbounds for j in 1:N
         e2_new = E2[j] - τ_sub * J2[j]
-        if diamagnetic
-            e2_new -= τ_sub * ωp2 * A2[j]
-        end
         isfinite(e2_new) || _throw_maxwell_overflow("Fourier E2 update", T)
         E2[j] = e2_new
     end
@@ -561,8 +802,7 @@ end
 # Exact Fourier longitudinal kinetic drift and E1_bar update Φ_T1(τ).
 function _maxwell_fourier_step_T1!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
-        data::_MaxwellFourierWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: AbstractFloat}
+        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T) where {T <: AbstractFloat}
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -603,24 +843,19 @@ function _maxwell_fourier_step_T1!(
     mul!(U, data.plan_ifft_U, U)
 
     e1_new = st.E1_bar - τ_sub * (q / basis.L) * P_kin_x
-    if diamagnetic
-        e1_new -= τ_sub * ωp2 * st.A1_bar
-    end
     isfinite(e1_new) || _throw_maxwell_overflow("Fourier E1_bar update", T)
     st.E1_bar = e1_new
     return nothing
 end
 
-function _maxwell_strang_substep!(
+function _maxwell_explicit_plasma_step!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
-        data::_MaxwellFourierWorkspaceData{T},
-        τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, ::T, ::Int) where {T <: AbstractFloat}
+        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T, ::T, ::Int) where {T <:
+                                                                            AbstractFloat}
     half_τ = T(0.5) * τ_sub
-    _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
-    _maxwell_fourier_step_V!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_fourier_step_T1!(st, data, τ_sub, ωp2, diamagnetic)
-    _maxwell_fourier_step_V!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
+    _maxwell_fourier_step_V!(st, data, half_τ)
+    _maxwell_fourier_step_T1!(st, data, τ_sub)
+    _maxwell_fourier_step_V!(st, data, half_τ)
     return nothing
 end
 
@@ -706,8 +941,7 @@ end
 function _maxwell_spline_step_V!(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
         data::_MaxwellSplineWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool, tol_T::T,
-        max_iterations::Int) where {T <: AbstractFloat}
+        τ_sub::T, tol_T::T, max_iterations::Int) where {T <: AbstractFloat}
     basis = st.basis
     C = st.U
     Λ = st.Λ
@@ -864,9 +1098,6 @@ function _maxwell_spline_step_V!(
             mul!(buf1_c, data.plan_ifft_1d, hat1)
             @inbounds for i in 1:N
                 e2_new = E2[i] - τ_sub * real(buf1_c[i])
-                if diamagnetic
-                    e2_new -= τ_sub * ωp2 * A2[i]
-                end
                 isfinite(e2_new) || _throw_maxwell_overflow("spline E2 update", T)
                 E2[i] = e2_new
             end
@@ -885,8 +1116,7 @@ end
 # Exact circulant FFT longitudinal kinetic exponential and E1_bar update Φ_T1(τ) on Spline.
 function _maxwell_spline_step_T1!(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
-        data::_MaxwellSplineWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: AbstractFloat}
+        data::_MaxwellSplineWorkspaceData{T}, τ_sub::T) where {T <: AbstractFloat}
     basis = st.basis
     C = st.U
     Λ = st.Λ
@@ -921,24 +1151,605 @@ function _maxwell_spline_step_T1!(
     mul!(C, data.plan_ifft_U, C)
 
     e1_new = st.E1_bar - τ_sub * (q / basis.L) * P_kin_x
-    if diamagnetic
-        e1_new -= τ_sub * ωp2 * st.A1_bar
-    end
     isfinite(e1_new) || _throw_maxwell_overflow("spline E1_bar update", T)
     st.E1_bar = e1_new
     return nothing
 end
 
-function _maxwell_strang_substep!(
+function _maxwell_explicit_plasma_step!(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
         data::_MaxwellSplineWorkspaceData{T},
+        τ_sub::T, tol_T::T, max_iterations::Int) where {T <: AbstractFloat}
+    half_τ = T(0.5) * τ_sub
+    _maxwell_spline_step_V!(st, data, half_τ, tol_T, max_iterations)
+    _maxwell_spline_step_T1!(st, data, τ_sub)
+    _maxwell_spline_step_V!(st, data, half_τ, tol_T, max_iterations)
+    return nothing
+end
+
+# Basis hooks of the implicit plasma substep.
+
+_maxwell_basis_label(::_MaxwellFourierWorkspaceData) = "Fourier"
+_maxwell_basis_label(::_MaxwellSplineWorkspaceData) = "spline"
+
+# Kinetic frequencies λ (of `M⁻¹ H_kin / hbar`, with the Doppler shift of A1_bar), the
+# A1_bar-free frequencies ε of the preconditioner, and the Fourier symbol μ of the metric.
+function _maxwell_kinetic_frequencies!(λ::Vector{T}, ε::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
+        ::_MaxwellFourierWorkspaceData{T}) where {T <: AbstractFloat}
+    basis = st.basis
+    hbar = basis.hbar
+    qA1 = st.q * st.A1_bar
+    @inbounds for m in eachindex(λ)
+        vm = basis.v[m] - qA1
+        λ[m] = ((vm * T(0.5)) * vm) / hbar
+        ε[m] = basis.T_kin[m] / hbar
+    end
+    return nothing
+end
+
+function _maxwell_kinetic_frequencies!(λ::Vector{T}, ε::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
+        data::_MaxwellSplineWorkspaceData{T}) where {T <: AbstractFloat}
+    basis = st.basis
+    qA1 = st.q * st.A1_bar
+    c_shift = iszero(qA1) ? zero(T) : ((qA1 * T(0.5)) * qA1) / basis.hbar
+    @inbounds for m in eachindex(λ)
+        λ[m] = basis.T_eig[m] - qA1 * (data.D_imag[m] / basis.M_eig[m]) + c_shift
+        ε[m] = basis.T_eig[m]
+    end
+    return nothing
+end
+
+_maxwell_metric_symbol(::CoadjointFourierBasis{T}, ::Int) where {T} = one(T)
+_maxwell_metric_symbol(basis::CoadjointSplineBasis, m::Int) = basis.M_eig[m]
+
+# Longitudinal kinetic momentum Σ_m w_m Σ_c Λ_c |Û_mc|² from the Fourier coefficients Û.
+function _maxwell_kinetic_momentum(st::CoadjointMaxwellState{T}, Uhat::Matrix{Complex{T}},
+        data) where {T <: AbstractFloat}
+    basis = st.basis
+    Λ = st.Λ
+    qA1 = st.q * st.A1_bar
+    N, R_tot = size(Uhat)
+    invN = inv(T(N))
+    P = zero(T)
+    @inbounds for m in 1:N
+        w_m = basis isa CoadjointFourierBasis ? (basis.v[m] - qA1) * invN :
+              (basis.hbar * data.D_imag[m] - qA1 * basis.M_eig[m]) * invN
+        s_m = zero(T)
+        for c in 1:R_tot
+            s_m += Λ[c] * abs2(Uhat[m, c])
+        end
+        P += w_m * s_m
+    end
+    return P
+end
+
+# Fourier: Poisson potential ϕ of the density of U on the grid.
+function _maxwell_implicit_potential!(ϕ_out::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
+        data::_MaxwellFourierWorkspaceData{T}, U::Matrix{Complex{T}}) where {T <:
+                                                                             AbstractFloat}
+    basis = st.basis
+    Λ = st.Λ
+    q = st.q
+    N, R_tot = size(U)
+    inv_hx = inv(basis.hx)
+    buf1_c = data.buf1_c
+    hat1 = data.hat1
+    @inbounds for j in 1:N
+        s = zero(T)
+        for c in 1:R_tot
+            s += Λ[c] * abs2(U[j, c])
+        end
+        buf1_c[j] = Complex{T}(s * inv_hx)
+    end
+    mul!(hat1, data.plan_fft_1d, buf1_c)
+    G_hat = basis.G_hat
+    @inbounds for m in 1:N
+        hat1[m] = (q * hat1[m]) * G_hat[m]
+    end
+    mul!(buf1_c, data.plan_ifft_1d, hat1)
+    @inbounds for j in 1:N
+        ϕ_out[j] = real(buf1_c[j])
+    end
+    all(isfinite, ϕ_out) || _throw_maxwell_overflow("Fourier implicit potential", T)
+    return ϕ_out
+end
+
+function _maxwell_implicit_potential!(ϕ_out::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
+        data::_MaxwellSplineWorkspaceData{T}, U::Matrix{Complex{T}}) where {T <:
+                                                                            AbstractFloat}
+    _maxwell_spline_density_potential!(ϕ_out, data, st.basis, U, st.Λ, st.q)
+    all(isfinite, ϕ_out) || _throw_maxwell_overflow("spline implicit potential", T)
+    return ϕ_out
+end
+
+# Fourier: transverse current J2 of U on the grid at fixed A2.
+function _maxwell_implicit_current!(J2::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
+        ::_MaxwellFourierWorkspaceData{T}, U::Matrix{Complex{T}}) where {T <: AbstractFloat}
+    Λ = st.Λ
+    p2_col = st.p2_col
+    A2 = st.A2
+    q = st.q
+    N, R_tot = size(U)
+    q_inv_hx = q * inv(st.basis.hx)
+    @inbounds for j in 1:N
+        qA2j = q * A2[j]
+        sj = zero(T)
+        for c in 1:R_tot
+            sj += (Λ[c] * abs2(U[j, c])) * (p2_col[c] - qA2j)
+        end
+        J2[j] = q_inv_hx * sj
+    end
+    all(isfinite, J2) || _throw_maxwell_overflow("Fourier implicit current", T)
+    return J2
+end
+
+# Spline: M-projected transverse current coefficients of the orbitals whose quadrature values
+# the last `_maxwell_implicit_potential!` call left in `data.Ψ_q`, at fixed A2.
+function _maxwell_implicit_current!(J2::Vector{T},
+        st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
+        data::_MaxwellSplineWorkspaceData{T}, ::Matrix{Complex{T}}) where {T <:
+                                                                           AbstractFloat}
+    basis = st.basis
+    mul!(data.A2_q, basis.B0T, st.A2)
+    _maxwell_spline_weighted_j2!(data.w_j2, data, basis, st.Λ, st.p2_col, st.q)
+    mul!(data.b_load, basis.B0, data.w_j2)
+    buf1_c = data.buf1_c
+    hat1 = data.hat1
+    @inbounds for i in eachindex(J2)
+        buf1_c[i] = Complex{T}(data.b_load[i])
+    end
+    mul!(hat1, data.plan_fft_1d, buf1_c)
+    @inbounds for i in eachindex(J2)
+        hat1[i] /= basis.M_eig[i]
+    end
+    mul!(buf1_c, data.plan_ifft_1d, hat1)
+    @inbounds for i in eachindex(J2)
+        J2[i] = real(buf1_c[i])
+    end
+    all(isfinite, J2) || _throw_maxwell_overflow("spline implicit current", T)
+    return J2
+end
+
+# Fourier: the potential V - V̄ of slice p2l on the grid, in data.imp.Vd; returns the spatial
+# mean V̄.
+function _maxwell_implicit_fill_potential!(
+        st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
+        data::_MaxwellFourierWorkspaceData{T}, ϕ::Vector{T}, p2l::T) where {T <:
+                                                                            AbstractFloat}
+    q = st.q
+    A2 = st.A2
+    Vd = data.imp.Vd
+    N = length(ϕ)
+    V̄ = zero(T)
+    @inbounds for j in 1:N
+        v2 = p2l - q * A2[j]
+        Vj = q * ϕ[j] + (v2 * T(0.5)) * v2
+        isfinite(Vj) || _throw_maxwell_overflow("Fourier implicit potential energy", T)
+        Vd[j] = Vj
+        V̄ += Vj
+    end
+    V̄ /= T(N)
+    isfinite(V̄) || _throw_maxwell_overflow("Fourier implicit potential energy", T)
+    @inbounds for j in 1:N
+        Vd[j] -= V̄
+    end
+    return V̄
+end
+
+# Spline: the Galerkin entries of V - V̄ of slice p2l, on the sparsity of M, in data.V_nz;
+# returns the spatial mean V̄ = ∫ V dx / L.
+function _maxwell_implicit_fill_potential!(
+        st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
+        data::_MaxwellSplineWorkspaceData{T}, ϕ::Vector{T}, p2l::T) where {T <:
+                                                                           AbstractFloat}
+    basis = st.basis
+    q = st.q
+    A2_q = data.A2_q
+    ϕ_q = data.ϕ_q
+    V_q = data.V_q
+    wq = basis.wq
+    mul!(A2_q, basis.B0T, st.A2)
+    mul!(ϕ_q, basis.B0T, ϕ)
+    V̄ = zero(T)
+    @inbounds for i in eachindex(V_q)
+        v2 = p2l - q * A2_q[i]
+        vq = q * ϕ_q[i] + (v2 * T(0.5)) * v2
+        isfinite(vq) || _throw_maxwell_overflow("spline implicit potential energy", T)
+        V_q[i] = vq
+        V̄ += wq[i] * vq
+    end
+    V̄ /= basis.L
+    isfinite(V̄) || _throw_maxwell_overflow("spline implicit potential energy", T)
+    @inbounds for i in eachindex(V_q)
+        V_q[i] -= V̄
+    end
+    _assemble_maxwell_spline_potential!(data)
+    return V̄
+end
+
+# G z in place on imp.kz, with G the potential V - V̄: diagonal on the Fourier grid.
+function _maxwell_krylov_apply_potential!(imp::_MaxwellImplicitBuffers{T},
+        ::CoadjointFourierBasis{T}, ::_MaxwellFourierWorkspaceData{T}) where {T <:
+                                                                              AbstractFloat}
+    z = imp.kz
+    Vd = imp.Vd
+    @inbounds for j in eachindex(z)
+        z[j] *= Vd[j]
+    end
+    return z
+end
+
+# Spline: the Galerkin matrix of V - V̄, with the entries data.V_nz on the sparsity of M.
+function _maxwell_krylov_apply_potential!(imp::_MaxwellImplicitBuffers{T},
+        basis::CoadjointSplineBasis{T},
+        data::_MaxwellSplineWorkspaceData{T}) where {T <: AbstractFloat}
+    M = basis.M
+    rv = rowvals(M)
+    V_nz = data.V_nz
+    z = imp.kz
+    z2 = imp.kz2
+    fill!(z2, zero(Complex{T}))
+    @inbounds for j in axes(M, 2)
+        zj = z[j]
+        for k in nzrange(M, j)
+            z2[rv[k]] += V_nz[k] * zj
+        end
+    end
+    copyto!(z, z2)
+    return z
+end
+
+# imp.kzh = F G F⁻¹ imp.kt, with F the FFT, through the 1D plans of the workspace.
+function _maxwell_krylov_potential_product!(imp::_MaxwellImplicitBuffers, basis, data)
+    mul!(imp.kz, data.plan_ifft_1d, imp.kt)
+    _maxwell_krylov_apply_potential!(imp, basis, data)
+    mul!(imp.kzh, data.plan_fft_1d, imp.kz)
+    return imp.kzh
+end
+
+# The Cayley matrix S = diag(eph) + i a diag(cfac) F G F⁻¹ of one p2 slice as the operator of
+# the GMRES solve, with ia = i a: `op(out, v)` writes S v into `out`.
+struct _MaxwellCayleyOperator{T <: AbstractFloat, IB, B, D}
+    imp::IB
+    ia::Complex{T}
+    basis::B
+    data::D
+end
+
+function (op::_MaxwellCayleyOperator{T})(out::AbstractVector{Complex{T}},
+        v::AbstractVector{Complex{T}}) where {T <: AbstractFloat}
+    imp = op.imp
+    ia = op.ia
+    eph = imp.eph
+    cfac = imp.cfac
+    t = imp.kt
+    copyto!(t, v)
+    zh = _maxwell_krylov_potential_product!(imp, op.basis, op.data)
+    @inbounds for m in eachindex(out)
+        out[m] = eph[m] * t[m] + (ia * cfac[m]) * zh[m]
+    end
+    return out
+end
+
+# Relative residual tolerances of the Krylov solve in T, independent of the Picard tolerance:
+# the target 4 eps(T), and the floor 16 eps(T) that the floor rule accepts.
+_maxwell_krylov_rtol(::Type{T}) where {T <: AbstractFloat} = T(4) * eps(T)
+
+_maxwell_krylov_floor_rtol(::Type{T}) where {T <: AbstractFloat} = T(16) * eps(T)
+
+# Solves S x = b from x, overwriting it, by the restarted GMRES of
+# `GeometricSolvers.gmres_solve!`: restart m = min(N, 64), modified Gram–Schmidt,
+# right-preconditioned by D = diag(eph), in the Euclidean inner product of the Fourier
+# coefficients. Each call solves S d = r for the true residual r = b - S x and adds d to x; its
+# cycles end when the Givens estimate is ≤ rtol ‖b‖. The solve ends when the true residual is
+# ≤ rtol ‖b‖. The true residual can stall at the round-off floor while the estimate falls: after
+# a call whose estimate converged, a true residual ≤ floor_rtol ‖b‖ is accepted (the floor rule);
+# otherwise the next call starts from the true residual. b = 0 gives x = 0. When rtol ‖b‖ is
+# below floatmin(T), so that the stopping threshold has lost its relative precision, the solve
+# scales b and x by the power of 2 that brings ‖b‖ into [1/2, 1), exactly, and scales both back
+# on return. The budget `imp.krylov_budget` counts the Arnoldi products of the calls; the
+# products that form the true residuals and the restart residuals inside a call are not counted.
+# Returns the Arnoldi products, and updates the counters of `imp`. Throws `ErrorException`
+# naming the basis `label` when b or its norm is not finite, when a true residual is not finite,
+# or when the Arnoldi products reach the budget before convergence.
+function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
+        imp::_MaxwellImplicitBuffers{T}, b::AbstractVector{Complex{T}}, ia::Complex{T},
+        st::CoadjointMaxwellState{T}, data, rtol::T, floor_rtol::T,
+        label::AbstractString) where {T <: AbstractFloat}
+    bn = norm(b)
+    isfinite(bn) || _throw_maxwell_overflow("$label implicit Cayley right-hand side", T)
+    if iszero(bn)
+        fill!(x, zero(Complex{T}))
+        return 0
+    end
+    e = rtol * bn < floatmin(T) ? exponent(bn) + 1 : 0
+    if e != 0
+        _maxwell_ldexp!(b, -e)
+        _maxwell_ldexp!(x, -e)
+        bn = norm(b)
+    end
+    op = _MaxwellCayleyOperator(imp, ia, st.basis, data)
+    ws = imp.kws
+    m = min(length(x), _MAXWELL_KRYLOV_RESTART)
+    budget = imp.krylov_budget
+    r = imp.kr
+    products = 0
+    β = _maxwell_krylov_residual!(r, op, x, b, label)
+    floor_solve = false
+    while β > rtol * bn
+        products >= budget && throw(ErrorException(
+            "coadjoint_maxwell_step!: $label Krylov solve failed to converge in $budget " *
+            "Arnoldi products (relative residual = $(β / bn), tol = $rtol)"))
+        d, info = GeometricSolvers.gmres_solve!(ws, op, imp.kP, r, β, rtol * bn / β,
+            budget - products, m; mgs = true)
+        products += Int(info.iterations)
+        x .+= d
+        β = _maxwell_krylov_residual!(r, op, x, b, label)
+        if info.converged && rtol * bn < β <= floor_rtol * bn
+            floor_solve = true
+            break
+        end
+    end
+    imp.krylov_total_products += products
+    imp.krylov_max_products = max(imp.krylov_max_products, products)
+    imp.krylov_floor_solves += floor_solve
+    imp.krylov_max_relres = max(imp.krylov_max_relres, β / bn)
+    if e != 0
+        _maxwell_ldexp!(b, e)
+        _maxwell_ldexp!(x, e)
+    end
+    return products
+end
+
+# v .*= 2^e, componentwise, exact where no component overflows or becomes subnormal.
+function _maxwell_ldexp!(v::AbstractVector{Complex{T}}, e::Int) where {T <: AbstractFloat}
+    @inbounds for i in eachindex(v)
+        v[i] = Complex{T}(ldexp(real(v[i]), e), ldexp(imag(v[i]), e))
+    end
+    return v
+end
+
+# r = b - S x with the operator `op`, one product; returns ‖r‖ and throws `ErrorException`
+# naming the basis `label` when it is not finite.
+function _maxwell_krylov_residual!(
+        r::AbstractVector{Complex{T}}, op::_MaxwellCayleyOperator{T},
+        x::AbstractVector{Complex{T}}, b::AbstractVector{Complex{T}},
+        label::AbstractString) where {T <: AbstractFloat}
+    op(r, x)
+    @inbounds for i in eachindex(r, b)
+        r[i] = b[i] - r[i]
+    end
+    β = norm(r)
+    isfinite(β) || throw(ErrorException(
+        "coadjoint_maxwell_step!: $label Krylov solve produced a non-finite iterate in $T"))
+    return β
+end
+
+# One column of the implicit Cayley system: b = conj(eph) ⊙ û - i a cfac ⊙ F G F⁻¹ û from the
+# Fourier coefficients û = u0, then the Krylov solve of S x = b from x, or, with `cold_start`,
+# from the solution conj(eph) ⊙ û / eph of the kinetic part alone. Returns the Arnoldi products.
+function _maxwell_krylov_column!(x::AbstractVector{Complex{T}},
+        imp::_MaxwellImplicitBuffers{T}, u0::AbstractVector{Complex{T}}, ia::Complex{T},
+        st::CoadjointMaxwellState{T}, data, cold_start::Bool, rtol::T, floor_rtol::T,
+        label::AbstractString) where {T <: AbstractFloat}
+    eph = imp.eph
+    cfac = imp.cfac
+    b = imp.kb
+    copyto!(imp.kt, u0)
+    zh = _maxwell_krylov_potential_product!(imp, st.basis, data)
+    @inbounds for m in eachindex(b)
+        b[m] = conj(eph[m]) * u0[m] - (ia * cfac[m]) * zh[m]
+    end
+    if cold_start
+        @inbounds for m in eachindex(x)
+            x[m] = (conj(eph[m]) * u0[m]) / eph[m]
+        end
+    end
+    return _maxwell_krylov_solve!(x, imp, b, ia, st, data, rtol, floor_rtol, label)
+end
+
+# Cayley argument of a kinetic phase θ: tan(θ/2) for |θ| ≤ π/2, so that the Cayley transform
+# reproduces the exact phase e^{-iθ}, and its tangent line 1 + (|θ| - π/2) beyond, so that the
+# argument grows monotonically, never falls below θ/2, and stays finite.
+function _maxwell_cayley_argument(θ::T) where {T <: AbstractFloat}
+    a = abs(θ)
+    θ_c = T(π) / T(2)
+    x = a <= θ_c ? tan(a / T(2)) : one(T) + (a - θ_c)
+    return copysign(x, θ)
+end
+
+# Implicit plasma substep of `diamagnetic = true` over τ_sub at frozen A1_bar and A2: the
+# orbitals advance by the Cayley transform of `H = H_kin + V(ϕ̄)`, where `ϕ̄ = (ϕ(Uⁿ) + ϕ(Uⁿ⁺¹))/2`
+# is the trapezoid potential, found by Picard iteration. The system is solved for the Fourier
+# coefficients, where H_kin is diagonal with the kinetic frequencies λ_m, V acts as
+# Ŵ = F G F⁻¹ with G the potential on the grid (Fourier) or its Galerkin matrix (spline), and μ_m
+# is the metric symbol: S = diag(1 + i x_m) + i a Ŵ / μ with a = τ / (2 hbar). Each slice's
+# reference energy, λ_min plus the mean V̄ of its potential energy, is taken out of the system and
+# applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of the remaining
+# kinetic phase τ (λ_m - λ_min). Each column of S x = b is solved matrix-free by the GMRES of
+# `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is unitary in
+# the basis metric to rounding: each Krylov solve ends at ≤ 16 eps(T), independent of `tol`, which
+# sets only the Picard iteration of the trapezoid potential. Its linearisation about a
+# uniform plasma has unit-modulus eigenvalues for every τ, so the non-uniform plasma response
+# sets no stability step limit (the Picard iteration still converges only up to a
+# state-dependent step); an exact kinetic phase would alias and bring back resonance bands.
+# E1_bar and E2 advance with the trapezoid kinetic momentum and transverse current, minus
+# the uniform diamagnetic term `ωp² A` that Φ_EM integrates. The Picard update
+# divides each Fourier mode of the residual by `1 + g0 (2 x / θ) / (1 + x²)` with
+# g0 = (ωp τ / 2)², θ = τ ε_m and x its Cayley argument, the linear gain of a cold uniform
+# plasma under this transform, and then takes an Anderson step over the last iterates.
+function _maxwell_implicit_plasma_step!(st::CoadjointMaxwellState{T},
+        data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
+        τ_sub::T, ωp2::T, tol_T::T, max_iterations::Int) where {T <: AbstractFloat}
+    imp = data.imp
+    basis = st.basis
+    U = st.U
+    Λ = st.Λ
+    q = st.q
+    N = size(U, 1)
+    label = _maxwell_basis_label(data)
+    a, λ_min = _maxwell_implicit_coefficients!(st, data, τ_sub, ωp2)
+
+    Uhat0 = imp.Uhat0
+    Uhat1 = imp.Uhat1
+    U1 = imp.U1
+    copyto!(Uhat0, U)
+    mul!(Uhat0, data.plan_fft_U, Uhat0)
+    P0 = _maxwell_kinetic_momentum(st, Uhat0, data)
+    ϕ0 = imp.ϕ0
+    ϕ1 = imp.ϕ1
+    ϕbar = imp.ϕbar
+    ϕres = imp.ϕres
+    gain = imp.gain
+    _maxwell_implicit_potential!(ϕ0, st, data, U)
+    _maxwell_implicit_current!(imp.J2_0, st, data, U)
+    copyto!(ϕbar, ϕ0)
+
+    c_floor = sqrt(T(N)) / (T(4) * T(π) * T(π))
+    phi_floor = ((abs(q) * abs(sum(Λ))) * basis.L) * c_floor
+    isfinite(phi_floor) || _throw_maxwell_overflow("$label Picard floor", T)
+
+    ia = Complex{T}(zero(T), a)
+    rtol_K = _maxwell_krylov_rtol(T)
+    floor_rtol_K = _maxwell_krylov_floor_rtol(T)
+    X = imp.kX
+    last_res = T(Inf)
+    for it in 1:max_iterations
+        for (l, rng) in enumerate(st.slice_ranges)
+            V̄ = _maxwell_implicit_fill_potential!(st, data, ϕbar, st.p2_nodes[l])
+            θ_ref = τ_sub * λ_min + (T(2) * a) * V̄
+            isfinite(θ_ref) || _throw_maxwell_phase_overflow("$label implicit reference", T)
+            p_ref = cis(-θ_ref)
+            # Each column starts from its solution of the last Picard iterate; the first
+            # iterate starts from the solution of the kinetic part alone.
+            for c in rng
+                x = view(X, :, c)
+                _maxwell_krylov_column!(x, imp, view(Uhat0, :, c), ia, st, data, it == 1,
+                    rtol_K, floor_rtol_K, label)
+                @inbounds for m in 1:N
+                    Uhat1[m, c] = p_ref * x[m]
+                end
+            end
+        end
+        all(isfinite, Uhat1) || throw(ErrorException(
+            "coadjoint_maxwell_step!: $label Picard iteration produced non-finite orbitals"))
+        copyto!(U1, Uhat1)
+        mul!(U1, data.plan_ifft_U, U1)
+
+        _maxwell_implicit_potential!(ϕ1, st, data, U1)
+        @inbounds for i in 1:N
+            ϕres[i] = (T(0.5) * (ϕ0[i] + ϕ1[i])) - ϕbar[i]
+        end
+        res = norm(ϕres)
+        scale = max(norm(ϕbar), phi_floor)
+        last_res = res
+        if isfinite(res) && isfinite(scale) && (iszero(res) || res / scale <= tol_T)
+            _maxwell_implicit_fields!(st, data, τ_sub, ωp2, P0)
+            copyto!(U, U1)
+            return nothing
+        end
+
+        # Preconditioned residual, mode by mode, then the Anderson update of ϕ̄.
+        buf1_c = data.buf1_c
+        hat1 = data.hat1
+        @inbounds for i in 1:N
+            buf1_c[i] = Complex{T}(ϕres[i])
+        end
+        mul!(hat1, data.plan_fft_1d, buf1_c)
+        @inbounds for m in 1:N
+            hat1[m] /= gain[m]
+        end
+        mul!(buf1_c, data.plan_ifft_1d, hat1)
+        @inbounds for i in 1:N
+            imp.aa_f[i] = real(buf1_c[i])
+        end
+        _maxwell_anderson_update!(ϕbar, imp, it)
+        all(isfinite, ϕbar) || throw(ErrorException(
+            "coadjoint_maxwell_step!: $label Picard iteration produced non-finite potential"))
+    end
+    throw(ErrorException(
+        "coadjoint_maxwell_step!: $label Picard iteration failed to converge in " *
+        "$max_iterations iterations (residual = $last_res, tol = $tol_T)"))
+end
+
+# The coefficients of the implicit Cayley system over τ_sub in data.imp: the kinetic frequencies
+# λ, the diagonal eph = 1 + i x_m with x_m the Cayley argument of τ_sub (λ_m - λ_min), the inverse
+# metric symbol cfac, and the Picard preconditioner gain. Returns a = τ_sub / (2 hbar) and λ_min.
+function _maxwell_implicit_coefficients!(st::CoadjointMaxwellState{T},
+        data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
+        τ_sub::T, ωp2::T) where {T <: AbstractFloat}
+    imp = data.imp
+    basis = st.basis
+    hbar = basis.hbar
+    N = size(st.U, 1)
+    label = _maxwell_basis_label(data)
+
+    a = τ_sub / (T(2) * hbar)
+    isfinite(a) || _throw_maxwell_overflow("$label implicit scaled substep τ/hbar", T)
+    λ = imp.λ
+    gain = imp.gain
+    _maxwell_kinetic_frequencies!(λ, gain, st, data)
+    g0 = (ωp2 * (T(0.5) * τ_sub)) * (T(0.5) * τ_sub)
+    isfinite(g0) || _throw_maxwell_overflow("$label implicit plasma gain", T)
+    λ_min = minimum(λ)
+    eph = imp.eph
+    cfac = imp.cfac
+    @inbounds for m in 1:N
+        θ = τ_sub * (λ[m] - λ_min)
+        isfinite(θ) || _throw_maxwell_phase_overflow("$label implicit kinetic", T)
+        eph[m] = Complex{T}(one(T), _maxwell_cayley_argument(θ))
+        cfac[m] = inv(_maxwell_metric_symbol(basis, m))
+        θ_ε = τ_sub * gain[m]
+        isfinite(θ_ε) || _throw_maxwell_phase_overflow("$label implicit kinetic", T)
+        x_ε = _maxwell_cayley_argument(θ_ε)
+        r_ε = iszero(θ_ε) ? one(T) : (T(2) * x_ε) / θ_ε
+        gain[m] = one(T) + (g0 * r_ε) / (one(T) + x_ε * x_ε)
+    end
+    return a, λ_min
+end
+
+# Trapezoid E1_bar and E2 updates of the implicit plasma substep, from the moments of the start
+# orbitals (P0, imp.J2_0) and of the accepted candidate (imp.Uhat1, imp.U1).
+function _maxwell_implicit_fields!(st::CoadjointMaxwellState{T}, data, τ_sub::T, ωp2::T,
+        P0::T) where {T <: AbstractFloat}
+    imp = data.imp
+    label = _maxwell_basis_label(data)
+    P1 = _maxwell_kinetic_momentum(st, imp.Uhat1, data)
+    e1_new = st.E1_bar - (τ_sub * (st.q / st.basis.L)) * (T(0.5) * (P0 + P1)) -
+             (τ_sub * ωp2) * st.A1_bar
+    isfinite(e1_new) || _throw_maxwell_overflow("$label E1_bar update", T)
+    J2_1 = _maxwell_implicit_current!(imp.J2_1, st, data, imp.U1)
+    J2_0 = imp.J2_0
+    E2 = st.E2
+    A2 = st.A2
+    @inbounds for i in eachindex(E2)
+        e2_new = E2[i] - τ_sub * (T(0.5) * (J2_0[i] + J2_1[i])) - (τ_sub * ωp2) * A2[i]
+        isfinite(e2_new) || _throw_maxwell_overflow("$label E2 update", T)
+        J2_1[i] = e2_new
+    end
+    copyto!(E2, J2_1)
+    st.E1_bar = e1_new
+    return nothing
+end
+
+function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
+        data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
         τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, tol_T::T,
         max_iterations::Int) where {T <: AbstractFloat}
     half_τ = T(0.5) * τ_sub
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
-    _maxwell_spline_step_V!(st, data, half_τ, ωp2, diamagnetic, tol_T, max_iterations)
-    _maxwell_spline_step_T1!(st, data, τ_sub, ωp2, diamagnetic)
-    _maxwell_spline_step_V!(st, data, half_τ, ωp2, diamagnetic, tol_T, max_iterations)
+    # With ωp = 0 (q = 0 or Λ = 0) there is no self-consistent coupling, and the exact split
+    # gives exact free streaming.
+    if diamagnetic && !iszero(ωp2)
+        _maxwell_implicit_plasma_step!(st, data, τ_sub, ωp2, tol_T, max_iterations)
+    else
+        _maxwell_explicit_plasma_step!(st, data, τ_sub, tol_T, max_iterations)
+    end
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     return nothing
 end
@@ -983,19 +1794,22 @@ end
 
 Advance the 1D2V coadjoint-orbit Vlasov–Maxwell state `st` in place by one step of length `τ`
 using `method` and preallocated workspace `ws`, and return `st`. The three-argument convenience
-form allocates a temporary [`CoadjointMaxwellWorkspace`](@ref).
+form allocates a temporary [`CoadjointMaxwellWorkspace`](@ref) with
+`implicit = method.diamagnetic`.
 
 Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
 length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weights`, `slice_ranges`, and column
-count), finiteness of `τ` and `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`,
-`st.A1_bar`, `st.E1_bar`, `st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws
-`DimensionMismatch` on array shape mismatches and `ArgumentError` on all other invalid inputs. A
-zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
+count), the implicit buffers of the workspace when `method.diamagnetic`, finiteness of `τ` and
+`method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.A1_bar`, `st.E1_bar`,
+`st.A2`, `st.E2`, and non-negativity of `st.Λ`. Throws `DimensionMismatch` on array shape
+mismatches and `ArgumentError` on all other invalid inputs, including a `Bool` step `τ`. A zero
+step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
-phase evaluation or field update overflows or the spline Padé-[2/2] Picard iteration fails to
-converge within `method.max_iterations`, rolls back all five mutable fields (`U`, `A1_bar`,
-`E1_bar`, `A2`, `E2`) to their exact pre-step values and throws `ErrorException`.
+phase evaluation or field update overflows, or the Picard iteration of the spline Padé-[2/2]
+substep or of the implicit plasma substep fails to converge within `method.max_iterations`, rolls
+back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
+and throws `ErrorException`.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
@@ -1006,6 +1820,9 @@ function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,
         τ::Real) where {T <: AbstractFloat}
     _check_maxwell_workspace(st, ws, "coadjoint_maxwell_step!")
+    _check_maxwell_implicit_buffers(method, ws, "coadjoint_maxwell_step!")
+    τ isa Bool && throw(ArgumentError(
+        "coadjoint_maxwell_step!: the step τ must not be a Bool, got τ = $τ"))
     τ_T = _finite_step(τ, T)
     tol_T = _resolve_coadjoint_tol(method.tol, T, "coadjoint_maxwell_step!")
     _check_maxwell_state_finite(st, "coadjoint_maxwell_step!")
@@ -1015,12 +1832,17 @@ end
 
 function coadjoint_maxwell_step!(
         st::CoadjointMaxwellState, method::CoadjointMaxwellSplitting, τ::Real)
-    return coadjoint_maxwell_step!(st, method, CoadjointMaxwellWorkspace(st), τ)
+    return coadjoint_maxwell_step!(st, method,
+        CoadjointMaxwellWorkspace(st; implicit = method.diamagnetic), τ)
 end
 
 function _validate_maxwell_integrator_args(st::CoadjointMaxwellState,
-        ws::CoadjointMaxwellWorkspace, tspan::Tuple{Real, Real}, tstep::Real)
+        method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,
+        tspan::Tuple{Real, Real}, tstep::Real)
     _check_maxwell_workspace(st, ws, "CoadjointMaxwellIntegrator")
+    _check_maxwell_implicit_buffers(method, ws, "CoadjointMaxwellIntegrator")
+    (tstep isa Bool || tspan[1] isa Bool || tspan[2] isa Bool) && throw(ArgumentError(
+        "CoadjointMaxwellIntegrator takes no Bool step or span; got $tspan and the step $tstep"))
     t₀, t₁, Δt = promote(tspan..., tstep)
     isfinite(Δt) && Δt > 0 || throw(ArgumentError(
         "CoadjointMaxwellIntegrator takes a finite and positive step; got $tstep"))
@@ -1048,8 +1870,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointMaxwellState`](@ref) `st` 
 `tspan = (t₀, t₁)` with time step `tstep`. Calling [`run!`](@ref)`(int, h5file)` advances
 `int.state` in place and writes the 1D2V trajectory snapshots to `h5file`.
 
+Without `ws`, builds a [`CoadjointMaxwellWorkspace`](@ref) with `implicit = method.diamagnetic`.
 Throws `DimensionMismatch` on invalid state array shapes and `ArgumentError` for an incompatible
-workspace, a non-finite or non-positive step, a non-finite or reversed span, a span of
+workspace, a workspace without the implicit buffers for `diamagnetic = true`, a `Bool` step or
+span time, a non-finite or non-positive step, a non-finite or reversed span, a span of
 `typemax(Int)` steps or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in
 `eltype(st)`.
 """
@@ -1069,7 +1893,7 @@ struct CoadjointMaxwellIntegrator{
             tspan::Tuple{Real, Real}, tstep::Real) where {
             ST <: CoadjointMaxwellState, MT <: CoadjointMaxwellSplitting,
             WT <: CoadjointMaxwellWorkspace}
-        t₀, t₁, Δt = _validate_maxwell_integrator_args(st, workspace, tspan, tstep)
+        t₀, t₁, Δt = _validate_maxwell_integrator_args(st, method, workspace, tspan, tstep)
         return new{ST, MT, WT, typeof(Δt)}(st, method, workspace, (t₀, t₁), Δt)
     end
 end
@@ -1077,7 +1901,7 @@ end
 function CoadjointMaxwellIntegrator(st::CoadjointMaxwellState,
         method::CoadjointMaxwellSplitting, tspan::Tuple{Real, Real}, tstep::Real)
     return CoadjointMaxwellIntegrator(
-        st, method, CoadjointMaxwellWorkspace(st), tspan, tstep)
+        st, method, CoadjointMaxwellWorkspace(st; implicit = method.diamagnetic), tspan, tstep)
 end
 
 @doc raw"""
