@@ -7,7 +7,7 @@
 #   julia --project=scripts scripts/lenard_bernstein_metriplectic.jl [--quick] \
 #       [--case shifted-normal|double-maxwellian|uniform] [--bracket dougherty|jeyakumar] \
 #       [--npart n] [--nbasis 41] [--tstep h] [--final-time t] [--nu 1.0] [--tolerance 0.05] \
-#       [--maxiters 1000] [--seed 1] [--runs-dir dir] [--results-dir dir]
+#       [--maxiters 1000] [--seed 1] [--frames 101] [--runs-dir dir] [--results-dir dir]
 #
 # `--case` picks the initial condition and its defaults, those of the PD-LB driver of the same
 # distribution: `shifted-normal` draws 1000 velocities from the normal distribution of mean 2 and
@@ -26,14 +26,16 @@
 #
 # A run writes, with the file stem `lenard_bernstein_metriplectic_<case>_<bracket>`, the record
 # `<stem>.hdf5` into `--runs-dir`, with the times `t`, the velocities `z`, one column per time,
-# and the mass, the momentum, the energy and the entropy `S_h`, and three figures into
-# `--results-dir`: `<stem>_initial_final_distribution.pdf` (`plot_collision_distribution`),
-# `<stem>_conservation.pdf`, the relative drift of the mass, the momentum and the energy
-# (`plot_drift`), and `<stem>_entropy_log.pdf`, the relative change `|S_h(t) − S_h(0)| / |S_h(0)|`
-# of the entropy on a logarithmic axis (`plot_drift`). Where a step throws — the `DomainError` of
-# the projection or the `ErrorException` of a Picard solve that does not converge — the run stops:
-# the record is written with the attribute `stopped_at`, the time of that step, the steps reached
-# and, after a rate check, its datasets, no figure is written, and the script exits non-zero.
+# and the mass, the momentum, the energy and the entropy `S_h`, and into `--results-dir` the
+# figures and the animation of `save_collision_diagnostics` in `collision_diagnostics.jl`, the
+# figures as PDF: the initial and the final distribution, the right-hand side and the projection
+# at the first and the last time, their animation over `--frames` evenly spaced times, the
+# relative drift of the mass, the momentum and the energy, and the entropy on a linear and its
+# relative change on a logarithmic axis. `lenard_bernstein.jl` writes the same set. Where a step
+# throws — the `DomainError` of the projection or the `ErrorException` of a Picard solve that does
+# not converge — the run stops: the record is written with the attribute `stopped_at`, the time of
+# that step, the steps reached and, after a rate check, its datasets, no figure is written, and the
+# script exits non-zero.
 #
 # The rate check runs with `--case shifted-normal`, before the run itself. Its bracket keeps the
 # density `n₀` and the mean `u₀` of the initial particles and the temperature `T₀ = 2` in place of
@@ -117,7 +119,8 @@ The run of `MetriplecticLenardBernstein` with `bracket` from `options.npart` par
 `case.example`, drawn with the seed `options.seed` where `options` holds one and with the seed of
 `case.example` otherwise, on the cubic spline of `options.nbasis` functions, for
 `nsteps(options.final_time, options.tstep)` steps. Returns the initial and the final particles,
-the times `t`, the velocities `z` and the `diagnostics`.
+the times `t`, the velocities `z`, the `model`, the spline distribution `sdist` of its projection
+and the `diagnostics`.
 
 Where a step throws a `DomainError` or an `ErrorException`, the record `record` is written with
 the attribute `stopped_at`, the time of that step, the times and the velocities of the steps
@@ -157,7 +160,7 @@ function march(case, bracket, options; record, data = (;))
         rethrow()
     end
     dist.particles.v[1, :] .= z[:, end]
-    return (initial, final = dist, t = collect(0:n) .* options.tstep, z,
+    return (initial, final = dist, t = collect(0:n) .* options.tstep, z, model, sdist,
         diagnostics = diagnostics(z, dist, sdist))
 end
 
@@ -347,7 +350,7 @@ function main(args)
     bracket = choose(BRACKETS, "--bracket", bracket_name)
     quick, options = pd_lb_options(args;
         paper = (; case = "shifted-normal", bracket = "dougherty",
-            maxiters = 1000, case.paper...),
+            maxiters = 1000, frames = 101, case.paper...),
         quick = case.quick)
 
     @printf("%s: %s run, case %s, bracket %s, %d particles, M = %d, h = %g, t = %g, seed %d\n",
@@ -379,11 +382,10 @@ function main(args)
     relaxed = march(case, bracket, attributes; record = stem * ".hdf5", data = rate_data)
     d = relaxed.diagnostics
     write_record(stem * ".hdf5", attributes; relaxed.t, relaxed.z, d..., rate_data...)
-    save_distribution(stem * "_initial_final_distribution.pdf", relaxed, case.xdomain)
-    save_figure(stem * "_conservation.pdf", plot_drift(relaxed.t, (
-        d.mass, d.momentum, d.energy)))
-    save_figure(stem * "_entropy_log.pdf",
-        plot_drift(relaxed.t, (d.entropy,); labels = ("entropy",)))
+    save_collision_diagnostics(stem, "pdf", relaxed;
+        rhs! = (v̇, t, v) -> VlasovMethods.collisional_vectorfield!(v̇, v, nothing,
+            relaxed.model),
+        xdomain = case.xdomain, vdomain = VELOCITY_DOMAIN, nframes = options.frames)
 
     report_time()
 

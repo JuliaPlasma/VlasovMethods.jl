@@ -771,6 +771,123 @@ end
         @test_throws ArgumentError draw(v, v̇, panels; vdomain)()
         @test occursin("`vdomain` is empty or reversed", message_of(draw(v, v̇, panels; vdomain)))
     end
+
+    # a right-hand side at another time names that time
+    titled = plot_velocity_projections(v, v̇, panels[2:2]; vdomain = (T(-2), T(2)),
+        rhs_title = "right-hand side at t = 1.00")
+    @test [ax.title[] for ax in titled.content if ax isa Axis] ==
+          ["right-hand side at t = 1.00", "t = 1.00"]
+end
+
+@testset "animate_velocity_projections shows one frame at a time, $T" for T in (Float64, Float32)
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    f(x) = 1 - x^2 / 4
+    df(x) = -x / 2
+    # the first frame's histogram has two values in one bin of width 0.05 among four values, so
+    # its largest bar is 2 / (4 * 0.05) = 10; the second's bars are 1 / (3 * 0.05) ≈ 6.7, and its
+    # `df` reaches -2 at v = 2; the right-hand side of the second frame is 100 times smaller, so
+    # limits fitted to it would differ from those of all frames
+    frames = [(v = T[-1, 0.01, 0.02, 1.5], v̇ = T[3, 0, -3, 1], f, df, title = "t = 0.00"),
+        (v = T[0.5, 1, 1.5], v̇ = T[0.01, 0, -0.02], f = x -> 2f(x), df = x -> 2df(x),
+            title = "t = 1.00")]
+    vdomain = (T(-2), T(2))
+    vgrid = range(T(-2), T(2); length = 201)
+
+    fig, indices, show! = ext._velocity_projection_animation(frames; vdomain)
+    @test indices == 1:2
+    @test fig.scene.viewport[].widths == [1200, 450]
+    rhs, ax = filter(c -> c isa Axis, fig.content)
+    @test count(c -> c isa Legend, fig.content) == 1
+    # zero to 10 and -2, widened by 5 % of the width 12 on both sides, for every frame
+    limits = ((T(-2), T(2)), (-2.6, 10.6))
+    # the right-hand side panel: v from -1 to 1.5, widened by 0.125, and v̇ from -3 to 3, widened
+    # by 0.3, over both frames
+    rhs_limits = ((-1.125, 1.625), (-3.3, 3.3))
+
+    for i in (2, 1, 2)
+        frame = frames[i]
+        show!(i)
+        @test rhs.title[] == "right-hand side at " * frame.title
+        @test ax.title[] == frame.title
+        points = only(rhs.scene.plots)
+        @test points isa Scatter
+        @test first.(points[1][]) == frame.v
+        @test last.(points[1][]) == frame.v̇
+        histogram, projection, derivative = ax.scene.plots
+        @test histogram[1][] == frame.v
+        @test histogram[1][] isa Vector{T}
+        @test histogram.bins[] == range(T(-2), T(2); length = 81)
+        @test last.(projection[1][]) ≈ frame.f.(vgrid)
+        @test last.(derivative[1][]) ≈ frame.df.(vgrid)
+        @test derivative.linestyle[] == Makie.to_linestyle(:dash)
+        # both panels draw the limits of all frames, whichever frame they show
+        for (panel, (xlimits, ylimits)) in ((rhs, rhs_limits), (ax, limits))
+            drawn = panel.finallimits[]
+            @test all(isapprox.(drawn.origin, (first(xlimits), first(ylimits)); atol = 1e-5))
+            @test all(isapprox.(drawn.widths,
+                (last(xlimits) - first(xlimits),
+                    last(ylimits) - first(ylimits));
+                atol = 1e-5))
+        end
+    end
+
+    file = tempname() * ".gif"
+    @test animate_velocity_projections(file, frames; vdomain, framerate = 2) == file
+    @test filesize(file) > 0
+
+    animate(frames; vdomain = vdomain) = () -> animate_velocity_projections(file, frames; vdomain)
+    @test_throws r"^ArgumentError: `frames` holds no frame$" animate(empty(frames))()
+    @test_throws r"^ArgumentError: the `v` of a frame holds no value$" animate([(
+        frames[1]..., v = T[], v̇ = T[])])()
+    @test_throws r"^DimensionMismatch: `v̇` is shorter than `v`: it holds 1 values, and `v` holds 4$" animate([(
+        frames[1]..., v̇ = T[1])])()
+    for vdomain in ((2, -2), (1, 1))
+        @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" animate(
+            frames; vdomain)()
+    end
+    rm(file)
+end
+
+@testset "animate_velocity_projections shows frames whose series differ in type" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    # the first frame's `v` is a view and its `v̇`, `f` and `df` take integer values; the second
+    # frame's are vectors of fractional values, which do not convert to the types of the first
+    z = [-1.0 0.5; 0.01 1.0; 0.02 1.5]
+    frames = [
+        (v = view(z, :, 1), v̇ = [3, 0, -3], f = x -> 1, df = x -> 0, title = "t = 0.00"),
+        (v = z[:, 2], v̇ = [0.01, 0.0, -0.02], f = x -> 0.5, df = x -> 0.25,
+            title = "t = 1.00")]
+    vdomain = (-2.0, 2.0)
+
+    fig, _, show! = ext._velocity_projection_animation(frames; vdomain)
+    rhs, ax = filter(c -> c isa Axis, fig.content)
+    for i in (2, 1, 2)
+        frame = frames[i]
+        show!(i)
+        points = only(rhs.scene.plots)
+        @test first.(points[1][]) == frame.v
+        @test last.(points[1][]) == frame.v̇
+        histogram, projection, derivative = ax.scene.plots
+        @test histogram[1][] == frame.v
+        @test all(==(frame.f(0)), last.(projection[1][]))
+        @test all(==(frame.df(0)), last.(derivative[1][]))
+    end
+
+    file = tempname() * ".gif"
+    @test animate_velocity_projections(file, frames; vdomain) == file
+    @test filesize(file) > 0
+    rm(file)
+end
+
+@testset "the largest bar of a histogram counts the values inside the bins" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    edges = range(0.0, 2.0; length = 5)
+    # the value on the last edge and the one outside are not counted, as `hist!` counts them
+    @test ext._largest_density([0.0, 0.1, 1.0, 2.0, 3.0], edges) ≈ 2 / (3 * 0.5)
+    @test ext._largest_density([2.0, -1.0], edges) == 0
+    # zero is inside the limits, and a range of zero width is widened by 0.05
+    @test all(ext._padded_limits([1.0, 3.0, Inf]) .≈ (-0.15, 3.15))
+    @test all(ext._padded_limits([0.0, 0.0]) .≈ (-0.05, 0.05))
 end
 
 @testset "plot_particles draws a saved state of the snapshots, $T" for T in (Float64, Float32)

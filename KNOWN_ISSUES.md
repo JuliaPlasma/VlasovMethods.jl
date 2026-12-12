@@ -809,7 +809,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K129 · The `f⁺` solve of `ParitySplitting` stalls above its residual bound on a state scaled by 10² or more, and in Float32 on 64 × 128 nodes at τ = 0.2; the cause is not located.
 
-- **location:** `src/gridbased/parity.jl:234`
+- **location:** `src/gridbased/parity.jl` `function _parity_fplus_step(`
 - **evidence:** 40 steps of `τ = 0.05` from `s (1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)` on 16 × 32 nodes of
   [0, 4π) × [−7.5, 7.5] with the default `tol` and `max_iterations` keep the energy to `3.4e-7`
   (Float32) and `1.0e-15` (Float64) at `s = 10`, and throw `MAXITERS` at `s = 10²`, with
@@ -890,10 +890,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K136 · No test of `ParitySplitting` passes a background with negative values, so a mutant of the evenness bound that drops the absolute value survives the tests of `ParitySplitting`.
 
-- **location:** `src/gridbased/parity.jl:163`
+- **location:** `src/gridbased/parity.jl` `f0bound = 10 * eps(T) * maximum(abs, f0)`
 - **evidence:** `_parity_checks` tests the evenness of `f0` against `10 eps(T) maximum(abs, f0)`,
   for `ParitySplitting` and `LowRankParityDistribution`. The mutant `maximum(abs, f0)` →
-  `maximum(f0)` passes all 302 tests of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
+  `maximum(f0)` passes every test of `test/gridbased/parity.jl`; `test/lowrank/parity.jl`
   catches it with 2 errors, through its construction with `background = -M`. On 16 × 32 nodes
   of [0, 4π) × [−7.5, 7.5], from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π)`, the background
   `-e^{-v²/2}/√(2π)` constructs and is stored as given, in Float32 and Float64; the mutant's
@@ -2036,6 +2036,10 @@ has left the file, or that lived only on a merged branch, stays taken.
     `N = 316` and the exponents `3.58` and `1.02`.
   - `scripts/lenard_bernstein.jl` `the first seed from 1 at which all three models complete`: the
     seed 2 as the first seed at which all three models reach `t = 1`, and 12 of the seeds 1 to 20.
+  - `CHANGELOG.md` `40 times from`: the decay of the right-hand side of
+    `lenard_bernstein.jl --model lb` from `t = 0` to `t = 0.5`; `CHANGELOG.md`
+    `hold both drifts at round-off`: the drifts of `clb` and `rclb` at round-off and the drifts
+    `0.63` of the momentum and `0.060` of the energy of `lb`, at the default seed 2.
   - `scripts/profile.jl` `first seed from 1 at which the conservative runs stay positive`: the
     seed 2 as the first seed at which the conservative runs stay positive.
   - `docs/src/scripts/collisions.md`

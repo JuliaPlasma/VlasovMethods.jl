@@ -2,7 +2,8 @@
 # `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`, and the driver of
 # the metriplectic manuscript's tests, `lenard_bernstein_metriplectic.jl`. Each driver includes
 # this file first. It holds the command line with `--quick`, the spline basis of `M` basis
-# functions, the time stepping, the HDF5 record and the saving of a figure.
+# functions, the time stepping, the HDF5 record and the saving of a figure, and includes the
+# diagnostics of `collision_diagnostics.jl`.
 #
 # The knots of the basis are the option `--knots` of the five figure drivers (`DRIVER_KNOTS`).
 # The default of `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`,
@@ -23,6 +24,7 @@
 const STARTED = time()
 
 include(joinpath(@__DIR__, "options.jl"))
+include(joinpath(@__DIR__, "collision_diagnostics.jl"))
 
 using Printf
 
@@ -243,24 +245,6 @@ function integrate!(stopped, method::GeometricIntegrator, final_time, tstep)
     end
     method.model.dist.particles.v[1, :] .= z[:, end]
     return collect(0:n) .* tstep, z
-end
-
-"""
-    diagnostics(z, dist, sdist) -> NamedTuple
-
-The mass `Σ w`, the momentum `Σ w v`, the energy `Σ w v² / 2` and the entropy
-`S_h = ∫ f_s log|f_s| dv` of the projection onto `sdist`, at each column of `z`. `dist` gives the
-weights, which no step changes; the projection overwrites the coefficients of `sdist`.
-"""
-function diagnostics(z, dist, sdist)
-    w = dist.particles.w[1, :]
-    entropy = CollisionEntropy(sdist)
-    S = map(eachcol(z)) do v
-        projection(collect(v), dist, sdist)
-        entropy()
-    end
-    return (mass = fill(sum(w), size(z, 2)), momentum = vec(sum(w .* z; dims = 1)),
-        energy = vec(sum(w .* z .^ 2; dims = 1)) ./ 2, entropy = S)
 end
 
 """
