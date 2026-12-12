@@ -72,8 +72,9 @@
 # record's `rate_temperature` starts at `1`, that the fitted rate lies within a relative `5 %` of
 # the closed form, and that it lies more than `5 %` from the control. The other runs must print no
 # rate check and write no `_rate.md`. The records of the Dougherty bracket must start from the
-# velocities that `NormalDistribution` draws after `Random.seed!(2)`, and `DoubleMaxwellian` and
-# `ShiftedNormalV` after `Random.seed!(1)`. Eight more runs check its edges:
+# velocities that `NormalDistribution` draws after `Random.seed!(2)`, and `DoubleMaxwellian`,
+# `ShiftedNormalV` and `UniformDistribution` after `Random.seed!(1)`. Eight more runs check its
+# edges:
 #
 # - `--case uniform --method dougherty` with `--frames 1`, an animation of one frame: it exits 0,
 #   prints its wall-clock time and writes its figures and its animation (`MPLB_FIGURES`);

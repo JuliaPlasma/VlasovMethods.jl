@@ -13,10 +13,9 @@ parameters gives.
 
 The other scripts are examples of their own: `vlasov_poisson.jl` and the case `normal` of
 `lenard_bernstein.jl` run the models of [Getting started](../manual/getting_started.md) from the
-command line,
-`landau_damping_1d1v.jl` fits the damping rate of the grid model, and `verify_conservation.jl`
-measures the conservation properties of the conservative Lenard–Bernstein operator on the three
-boundary conditions of the spline basis.
+command line, `landau_damping_1d1v.jl` fits the damping rate of the grid model, and
+`verify_conservation.jl` measures the conservation properties of the conservative Lenard–Bernstein
+operator on the three boundary conditions of the spline basis.
 
 ## The scripts environment
 

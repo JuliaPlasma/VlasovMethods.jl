@@ -1105,9 +1105,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
   `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
   docstring (GeometricSolvers 0.1.0, `src/nonlinear/solver.jl:412-414`) documents only `x` and
-  `p`. The bound
-  `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read because `solve!`
-  takes no options for one call, and each step sets its own tolerance and budget.
+  `p`. The bound `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read
+  because `solve!` takes no options for one call, and each step sets its own tolerance and budget.
   JuliaGNI/GeometricSolvers.jl#161 ("Per-call options for solve! and a public needs_jacobian",
   open) is the upstream change that would let these steps drop the field reads.
 - **kind:** upstream

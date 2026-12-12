@@ -15,7 +15,7 @@ include(joinpath(@__DIR__, "lenard_bernstein.jl"))
 end
 
 using LinearAlgebra, Printf
-using .MPLB: CASES, BRACKETS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
+using .MPLB: CASES, METHODS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
              RATE_SOLVER_TOLERANCE, frozen_rhs!, temperature,
              relax_frozen, initial_distribution, spline_distribution, nsteps,
              MetriplecticLenardBernstein, CollisionEntropy
@@ -65,7 +65,7 @@ function probe(initial, bracket, options)
 end
 
 for name in ("dougherty", "jeyakumar")
-    bracket = BRACKETS[name]
+    bracket = METHODS[name]
     initial = initial_distribution(CASE.example, OPTIONS.npart; seed = OPTIONS.seed)
     println(name)
     p = probe(initial, bracket, OPTIONS)

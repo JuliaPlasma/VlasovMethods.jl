@@ -223,10 +223,10 @@ takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_
 
 ## Metriplectic particle methods for the Lenard–Bernstein operator
 
-The driver `scripts/lenard_bernstein.jl` runs the three tests of the metriplectic
-Lenard–Bernstein manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of
-the PD-LB figures of the same distribution, since MP-LB states none: 41 cubic basis functions on
-the uniform knots of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
+The driver `scripts/lenard_bernstein.jl` runs the three tests of the metriplectic Lenard–Bernstein
+manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of the PD-LB figures
+of the same distribution, since MP-LB states none: 41 cubic basis functions on the uniform knots
+of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
 
 - `--case shifted-normal`: 1000 velocities from the normal distribution of mean 2 and variance 1,
   `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a shifted normal
@@ -236,9 +236,8 @@ the uniform knots of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` thr
 - `--case uniform`: 200 velocities from the uniform distribution on `[−2, 2]`, `h = 1e-4`, to
   `t = 1`, seeded with `--seed 1`, as in the relaxation of a uniform distribution.
 
-Its fourth case, `--case normal`, the default, is the example of
-[Getting started](../manual/getting_started.md): 1000 velocities from `NormalDistribution()`,
-`h = 1e-2`, to `t = 1`, seeded with `--seed 2`, on the same basis.
+Its fourth case, `--case normal`, the default, is an example outside MP-LB: 1000 velocities from
+`NormalDistribution()`, `h = 1e-2`, to `t = 1`, seeded with `--seed 2`, on the same basis.
 
 `--method` takes `dougherty` for [`DoughertyBracket`](@ref), the bracket of MP-LB, or `jeyakumar`
 for [`JeyakumarBracket`](@ref); each step is then the model's implicit midpoint step, solved by
@@ -324,8 +323,8 @@ closed forms by up to `1.1e-1` and `1.5e-1`, and 6 seeds miss 5 % with one brack
 of `KNOWN_ISSUES.md`); with 1000 particles to `t = 1`, every seed meets 5 %. The quick runs of
 both brackets reach `t = 0.05` at all 20 seeds.
 
-The check runs on the shifted normal only, because the closed form is not met
-at the stated tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the
+The check runs on the shifted normal only, because the closed form is not met at the stated
+tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the
 rate check's solver, the fits differ from their closed forms by:
 
 | case | parameters | Dougherty | Jeyakumar |
