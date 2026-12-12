@@ -215,12 +215,12 @@ end
         U0 = d.U
         for rows in (K - 1, K + 1)
             d.U = zeros(Complex{T}, rows, 1)
-            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.U has $rows rows, expected $K") coadjoint_invariants(d)
+            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d\\.U has $rows rows, expected $K\$") coadjoint_invariants(d)
         end
         d.U = U0
         for len in (0, 2)
             d.Λ = ones(T, len)
-            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.Λ has length $len, expected 1") coadjoint_invariants(d)
+            @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d\\.Λ has length $len, expected 1\$") coadjoint_invariants(d)
         end
         d.Λ = T[1]
         @test all(map(≈, values(coadjoint_invariants(d)), values(inv_d)))

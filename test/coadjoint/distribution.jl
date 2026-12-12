@@ -1089,26 +1089,26 @@ end
                 for rows in (N - 1, N + 1), x in (T[zero(T)], T[])
 
                     d.U = zeros(Complex{T}, rows, r)
-                    @test_throws Regex("^DimensionMismatch: $fn: d.U has $rows rows, expected $N") fn(
+                    @test_throws Regex("^DimensionMismatch: $fn: d\\.U has $rows rows, expected $N\$") fn(
                         d, x, b.v)
                 end
                 d.U = U0
                 for len in (r - 1, r + 1), x in (T[zero(T)], T[])
 
                     d.Λ = ones(T, len)
-                    @test_throws Regex("^DimensionMismatch: $fn: d.Λ has length $len, expected $r") fn(
+                    @test_throws Regex("^DimensionMismatch: $fn: d\\.Λ has length $len, expected $r\$") fn(
                         d, x, b.v)
                 end
                 d.Λ = Λ0
             end
             for rows in (N - 1, N + 1)
                 d.U = zeros(Complex{T}, rows, r)
-                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.U has $rows rows, expected $N") coadjoint_invariants(d)
+                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d\\.U has $rows rows, expected $N\$") coadjoint_invariants(d)
             end
             d.U = U0
             for len in (r - 1, r + 1)
                 d.Λ = ones(T, len)
-                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d.Λ has length $len, expected $r") coadjoint_invariants(d)
+                @test_throws Regex("^DimensionMismatch: coadjoint_invariants: d\\.Λ has length $len, expected $r\$") coadjoint_invariants(d)
             end
             d.Λ = Λ0
             # A rebound pair of matching shape reads out as a fresh distribution of it.
