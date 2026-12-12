@@ -799,6 +799,18 @@ end
             d_fl, CoadjointSplitting(2), ws_fl, T(0.1))
         @test d_fl.U == U_before_fl
     end
+
+    # c V beyond floatmax(T) while τ/hbar and the Picard floor stay finite -> overflow error
+    # before any factorisation, and d.U restored
+    let sb_pd = CoadjointSplineBasis((zero(T), T(4π)), 16, 3; hbar = T(0.1))
+        d_pd = CoadjointOrbitDistribution(
+            sb_pd, Matrix{Complex{T}}(I, 16, 2), T[6000, 4000])
+        ws_pd = CoadjointWorkspace(d_pd)
+        U_before_pd = copy(d_pd.U)
+        @test_throws r"^coadjoint_step!: spline Padé matrix overflowed" coadjoint_step!(
+            d_pd, CoadjointSplitting(2), ws_pd, T(0.05) * floatmax(T))
+        @test d_pd.U == U_before_pd
+    end
 end
 
 @testset "Forward-time analytical free streaming and basis cross-check, $T" for T in (

@@ -551,10 +551,18 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
         @inbounds for k in 1:nnz_M
             mk = Complex{T}(M_nz[k])
             vk = V_nz[k]
-            A1_nz[k] = mk + c_a1 * vk
-            B1_nz[k] = mk + c_b1 * vk
-            A2_nz[k] = mk + c_a2 * vk
-            B2_nz[k] = mk + c_b2 * vk
+            a1 = mk + c_a1 * vk
+            b1 = mk + c_b1 * vk
+            a2 = mk + c_a2 * vk
+            b2 = mk + c_b2 * vk
+            if !(isfinite(vk) && isfinite(a1) && isfinite(b1) &&
+                 isfinite(a2) && isfinite(b2))
+                throw(ErrorException("coadjoint_step!: spline Padé matrix overflowed in $T"))
+            end
+            A1_nz[k] = a1
+            B1_nz[k] = b1
+            A2_nz[k] = a2
+            B2_nz[k] = b2
         end
 
         mul!(C_tmp, B1, C)
@@ -716,8 +724,8 @@ applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
 [`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
-or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
-overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
+or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor or
+an entry of a spline Padé matrix overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
 converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
 exact pre-step state and throws `ErrorException`.
 
