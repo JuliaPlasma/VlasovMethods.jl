@@ -17,7 +17,7 @@ end
 using LinearAlgebra, Printf
 using .MPLB: CASES, BRACKETS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
              RATE_SOLVER_TOLERANCE, frozen_rhs!, temperature,
-             relax_frozen, initial_distribution, spline_distribution, nsteps,
+             relax_frozen, initial_distribution, with_seed, spline_distribution, nsteps,
              MetriplecticLenardBernstein, CollisionEntropy
 
 const CASE = CASES["shifted-normal"]
@@ -66,7 +66,7 @@ end
 
 for name in ("dougherty", "jeyakumar")
     bracket = BRACKETS[name]
-    initial = initial_distribution(CASE.example, OPTIONS.npart; seed = OPTIONS.seed)
+    initial = initial_distribution(with_seed(CASE.example, OPTIONS.seed), OPTIONS.npart)
     println(name)
     p = probe(initial, bracket, OPTIONS)
     d = relax_frozen(initial, bracket, OPTIONS)

@@ -25,7 +25,6 @@ const STARTED = time()
 include(joinpath(@__DIR__, "options.jl"))
 
 using Printf
-using Random
 
 using CairoMakie
 using HDF5
@@ -172,14 +171,29 @@ throws the `ArgumentError` of `choose`.
 velocity_distribution(knots, v, nbasis) = choose(DRIVER_KNOTS, "--knots", knots)(v, nbasis)
 
 """
-    initial_distribution(example, npart; seed = nothing)
+    initial_distribution(example, npart)
 
-`npart` particles of one position and one velocity dimension, drawn from `example`. With a
-`seed`, the global random number generator is seeded with it first.
+`npart` particles of one position and one velocity dimension, drawn from `example` with the seed
+that `example` holds.
 """
-function initial_distribution(example, npart::Integer; seed = nothing)
-    seed === nothing || Random.seed!(seed)
+function initial_distribution(example, npart::Integer)
     return initialize!(ParticleDistribution(1, 1, npart), example)
+end
+
+"""
+    with_seed(example, seed)
+
+The example of the same parameters as `example`, with the seed `seed`: the example of a constant
+table, drawn at the seed of a run's options.
+"""
+function with_seed(example::ShiftedNormalV, seed)
+    return ShiftedNormalV(example.domain, example.shift; seed)
+end
+function with_seed(example::DoubleMaxwellian, seed)
+    return DoubleMaxwellian(; domain = example.domain, shift = example.shift, seed)
+end
+function with_seed(example::UniformDistribution, seed)
+    return UniformDistribution(example.xdomain, example.vdomain; seed)
 end
 
 """
@@ -250,25 +264,25 @@ function diagnostics(z, dist, sdist)
 end
 
 """
-    relax(example, npart, options; record, seed = nothing, model = ConservativeLenardBernstein,
+    relax(example, npart, options; record, model = ConservativeLenardBernstein,
         integrator = GeometricIntegrator) -> NamedTuple
 
-One run of a collision operator from `npart` particles of `example`: the cubic spline of
-`options.nbasis` functions on the knots `options.knots` of `DRIVER_KNOTS`, built from the initial
-velocities and fixed for the run, the collision frequency `options.nu`, and the integrator
-`integrator(model, (0, options.final_time), options.tstep)`, by default the model's own, the
-implicit midpoint rule for `ConservativeLenardBernstein`. Returns the initial and the final
-particles, the times `t`, the velocities `z` and the `diagnostics`; the driver writes the record
-`record` of a run that completes.
+One run of a collision operator from `npart` particles of `example`, drawn with the seed that
+`example` holds: the cubic spline of `options.nbasis` functions on the knots `options.knots` of
+`DRIVER_KNOTS`, built from the initial velocities and fixed for the run, the collision frequency
+`options.nu`, and the integrator `integrator(model, (0, options.final_time), options.tstep)`, by
+default the model's own, the implicit midpoint rule for `ConservativeLenardBernstein`. Returns
+the initial and the final particles, the times `t`, the velocities `z` and the `diagnostics`; the
+driver writes the record `record` of a run that completes.
 
 A projection that throws, on `f_s ≤ 0` at a particle or on a particle that left the velocity
 domain, stops the run with its error. The record `record` is then written with the attribute
 `stopped_at`, the time of the step that threw, and the datasets `t` and `z` of the steps reached,
 before the error is rethrown, so that the driver writes no figure and exits non-zero.
 """
-function relax(example, npart::Integer, options; record, seed = nothing,
+function relax(example, npart::Integer, options; record,
         model = ConservativeLenardBernstein, integrator = GeometricIntegrator)
-    dist = initial_distribution(example, npart; seed)
+    dist = initial_distribution(example, npart)
     initial = deepcopy(dist)
     sdist = velocity_distribution(options.knots, dist.particles.v[1, :], options.nbasis)
     collisions = model(dist, CollisionEntropy(sdist); ν = options.nu)

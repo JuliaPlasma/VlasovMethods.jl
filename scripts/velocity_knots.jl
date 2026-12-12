@@ -169,7 +169,7 @@ basis `knots` built from the sample, the minimum of `f_s` at the particles and i
 the stop of `compute_coefficients`, or `nothing`.
 """
 function figure1(seed, knots)
-    dist = initial_distribution(NormalDistribution(), FIG1.npart; seed)
+    dist = initial_distribution(NormalDistribution(; seed), FIG1.npart)
     v = dist.particles.v[1, :]
     sdist = KNOTS[knots](v, FIG1.nbasis)
     moments = check_moments(dist, sdist)
@@ -194,7 +194,7 @@ on the basis `knots`, built from each sample of `N` velocities.
 """
 function figure2(seed, knots)
     return filter(FIG2.npart) do N
-        sample = initial_distribution(NormalDistribution(), N; seed)
+        sample = initial_distribution(NormalDistribution(; seed), N)
         u = sample.particles.v[1, :]
         sdist = KNOTS[knots](u, FIG2.nbasis)
         projection(u, sample, sdist)
@@ -211,12 +211,13 @@ end
 """
     relax_with(example, npart, parameters, knots; seed, final_time) -> NamedTuple
 
-One run of `ConservativeLenardBernstein` as `relax` of `pd_lb_common.jl` runs it, on the basis
-`knots` built from the initial velocities, to `final_time`, and its numbers.
+One run of `ConservativeLenardBernstein` as `relax` of `pd_lb_common.jl` runs it, from `npart`
+particles of `example` with the seed `seed`, on the basis `knots` built from the initial
+velocities, to `final_time`, and its numbers.
 """
 function relax_with(example, npart, parameters, knots; seed,
         final_time = parameters.final_time)
-    dist = initial_distribution(example, npart; seed)
+    dist = initial_distribution(with_seed(example, seed), npart)
     v₀ = dist.particles.v[1, :]
     sdist = KNOTS[knots](v₀, parameters.nbasis)
     condition = mass_condition(sdist)
@@ -440,7 +441,7 @@ The step at which the run on the uniform knots stops, examined in three parts:
 """
 function stop_state(example, npart, parameters, seed)
     function build(rhs!)
-        dist = initial_distribution(example, npart; seed)
+        dist = initial_distribution(with_seed(example, seed), npart)
         sdist = spline_distribution(parameters.nbasis)
         model = ConservativeLenardBernstein(dist, CollisionEntropy(sdist); ν = parameters.nu)
         return dist,

@@ -19,9 +19,9 @@
 # print the relative error of the fourth cumulant at each of the first three steps, each below
 # `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
-# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws after
-# `Random.seed!(1)`, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
-# after `Random.seed!(1)`, its default seed.
+# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws with the seed 1,
+# and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws with the seed 1,
+# the default of `--seed`, which each driver passes to the constructor.
 #
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
@@ -71,7 +71,7 @@
 # these two, that the record's `rate_temperature` starts at `1`, that the fitted rate lies within a
 # relative `5 %` of the closed form, and that it lies more than `5 %` from the control. The records
 # of the double Maxwellian and of the shifted normal with the Dougherty bracket must start from the
-# velocities that `DoubleMaxwellian` and `ShiftedNormalV` draw after `Random.seed!(1)`. Six more
+# velocities that `DoubleMaxwellian` and `ShiftedNormalV` draw with the seed 1. Six more
 # runs check its edges:
 #
 # - `--case maxwellian` and `--bracket landau`: each exits non-zero with the `ArgumentError` that
@@ -742,17 +742,15 @@ for job in jobs
         end
     elseif job.script == "pd_lb_fig7_8.jl" &&
            isfile(joinpath(job.runs, "pd_lb_fig7_8.hdf5"))
-        Random.seed!(1)
         drawn = initialize!(ParticleDistribution(1, 1, 200),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         z = h5read(joinpath(job.runs, "pd_lb_fig7_8.hdf5"), "z")
         check(z[:, 1] == drawn.particles.v[1, :],
             "pd_lb_fig7_8.jl starts from the velocities of the seed 1")
     elseif job.script == "pd_lb_fig3_6.jl"
         for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
             isfile(joinpath(job.runs, record)) || continue
-            Random.seed!(1)
-            example = ShiftedNormalV((-5.0, 5.0), 2.0)
+            example = ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1)
             drawn = initialize!(ParticleDistribution(1, 1, 200), example)
             z = h5read(joinpath(job.runs, record), "z")
             check(z[:, 1] == drawn.particles.v[1, :],
@@ -834,9 +832,8 @@ let record = joinpath(halt.runs, "pd_lb_fig7_8.hdf5"),
     n = check_stopped_steps(record, 0.03, QUICK["pd_lb_fig7_8.jl"].records[1][2].final_time)
 
     if n ≥ 1
-        Random.seed!(4)
         drawn = initialize!(ParticleDistribution(1, 1, 60),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 4))
         z = h5read(record, "z")
         check(size(z) == (60, n), "it records the velocities of each step: z of size $(size(z))")
         check(z[:, 1] == drawn.particles.v[1, :], "it records the velocities of the seed 4 first")
@@ -861,17 +858,15 @@ for job in mplb
     check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
         "$(run_stem).hdf5 records no stopped_at")
     if case == "double-maxwellian" && bracket == "dougherty"
-        Random.seed!(1)
         local drawn = initialize!(ParticleDistribution(1, 1, 1000),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         check(h5read(run_record, "z")[:, 1] == drawn.particles.v[1, :],
             "$(run_stem).hdf5 starts from the velocities of the seed 1")
     end
     case == "shifted-normal" || continue
     if bracket == "dougherty"
-        Random.seed!(1)
         local drawn = initialize!(ParticleDistribution(1, 1, 200),
-            ShiftedNormalV((-5.0, 5.0), 2.0))
+            ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1))
         check(h5read(run_record, "z")[:, 1] == drawn.particles.v[1, :],
             "$(run_stem).hdf5 starts from the velocities of the seed 1")
     end

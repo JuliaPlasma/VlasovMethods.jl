@@ -4,7 +4,6 @@ using GeometricSolutions: compute_invariant
 using HDF5: h5open, h5read
 using ParticleMethods: ParticleList
 using PoissonSolvers
-using Random
 using SimpleSplines: SplineQuadrature, quadrature_nodes, quadrature_weights
 using Test
 using VlasovMethods
@@ -18,11 +17,11 @@ function particle_distribution(::Type{T}, npart) where {T}
     return ParticleDistribution(1, 1, ParticleList(z; variables = vars))
 end
 
-# A member of element type `T`. The generator is seeded before `initialize!`, or the particles
-# differ on every run: `NormalDistribution` draws them from the global generator.
+# A member of element type `T`, drawn by `NormalDistribution` from `seed`: one seed gives the same
+# particles, two seeds give different ones.
 function sample(::Type{T}, seed::Integer; npart = 100) where {T}
-    Random.seed!(seed)
-    return initialize!(particle_distribution(T, npart), NormalDistribution((T(0), T(1))))
+    return initialize!(particle_distribution(T, npart),
+        NormalDistribution((T(0), T(1)); seed = seed))
 end
 
 function vlasov_poisson(::Type{T}; npart = 100, ncells = 16, order = 3) where {T}

@@ -60,12 +60,12 @@ run of the shifted normal distribution takes 63 steps of `8e-4` and ends at `t =
 julia --project=scripts scripts/pd_lb_fig1_2.jl
 ```
 
-Figure 1 is the norm `‖v̇‖₂` of the right-hand side at `10⁵` normal velocities, drawn after
-seeding the random number generator with `--seed 1`, which are never projected, with the
-Maxwellian projected onto `M = 24, …, 78` basis functions, against the cell width. Figure 2 is
-the sample variance `Σ v̇² / N` of `N` projected normal velocities on 41 basis functions, against
-`1 / N`, for `N` from `10²` to `10⁵` in steps of a quarter decade, each sample drawn after seeding
-the generator with `--seed` again. Files: `pd_lb_fig1.pdf`, `pd_lb_fig2.pdf`, `pd_lb_fig1.hdf5`,
+Figure 1 is the norm `‖v̇‖₂` of the right-hand side at `10⁵` normal velocities, drawn by
+`NormalDistribution` with the seed `--seed 1`, which goes to its constructor, and never projected,
+with the Maxwellian projected onto `M = 24, …, 78` basis functions, against the cell width.
+Figure 2 is the sample variance `Σ v̇² / N` of `N` projected normal velocities on 41 basis
+functions, against `1 / N`, for `N` from `10²` to `10⁵` in steps of a quarter decade, each sample
+drawn with the same seed. Files: `pd_lb_fig1.pdf`, `pd_lb_fig2.pdf`, `pd_lb_fig1.hdf5`,
 `pd_lb_fig2.hdf5`. Both figures depart from the PD-LB manuscript's, which draws `‖v̇‖₂` against
 `M` with the reference curve `M⁻⁴` and the sample variance against `N` with the reference curve
 `1 / N`, where these draw them against
@@ -111,11 +111,11 @@ julia --project=scripts scripts/pd_lb_fig3_6.jl
 ```
 
 The relaxation of the normal distribution of mean 2 under `ConservativeLenardBernstein` and its
-implicit midpoint rule: 1000 particles, 41 basis functions, `h = 8e-4`, `ν = 1`, to `t = 1`, the
-random number generator seeded with `--seed 1` before each of its two runs. Figure 3 is the
-initial and the final distribution, figure 4 the relative drift of the mass, the momentum and the
-energy, figure 5 the entropy `S_h`, and figure 6 the initial and the final distribution of the
-same run with 200 particles. Files: `pd_lb_fig3.pdf` to `pd_lb_fig6.pdf`,
+implicit midpoint rule: 1000 particles, 41 basis functions, `h = 8e-4`, `ν = 1`, to `t = 1`, both
+runs drawn by `ShiftedNormalV` with the seed `--seed 1`, which goes to its constructor. Figure 3
+is the initial and the final distribution, figure 4 the relative drift of the mass, the momentum
+and the energy, figure 5 the entropy `S_h`, and figure 6 the initial and the final distribution
+of the same run with 200 particles. Files: `pd_lb_fig3.pdf` to `pd_lb_fig6.pdf`,
 `pd_lb_fig3_5.hdf5`, `pd_lb_fig6.hdf5`. The figures depart from the PD-LB manuscript's: there,
 figures 3 and 6 are histograms over `v` with the projected spline `f_s`, here histograms over
 `(x, v)` with the contour of the Maxwellian of the initial moments; figure 4 there is the signed
@@ -143,8 +143,8 @@ julia --project=scripts scripts/pd_lb_fig7_8.jl
 ```
 
 The relaxation of the bi-Maxwellian of the two normal distributions of mean `±2` under
-`ConservativeLenardBernstein`: 1000 particles, `h = 8e-4`, to `t = 5`, the random number generator
-seeded with `--seed 1`. Figure 7 is the initial and the final distribution, and figure 8 the
+`ConservativeLenardBernstein`: 1000 particles, `h = 8e-4`, to `t = 5`, drawn by
+`DoubleMaxwellian` with the seed `--seed 1`, which goes to its constructor. Figure 7 is the initial and the final distribution, and figure 8 the
 entropy. Files: `pd_lb_fig7.pdf`, `pd_lb_fig8.pdf`, `pd_lb_fig7_8.hdf5`. Both figures depart from
 the PD-LB manuscript's: there, figure 7 is a histogram over `v` with the projected spline `f_s`,
 here a histogram over `(x, v)` with the contour of the Maxwellian of the initial moments, and
