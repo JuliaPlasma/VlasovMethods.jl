@@ -126,7 +126,7 @@ end
 # unknowns `x`, written into `r`, with y the even state of x, g = F0 + y, h = h(g) and
 # m = f⁻ + τ/2 P(g, h). `F0`, `fp` and `fm` are vectors of `nx * nv` values.
 function _grid_parity_midpoint_residual!(r, x, m::ParityMidpoint, kinetic, F0, fp, fm, τ,
-        buffers)
+        buffers = _grid_parity_midpoint_buffers(m))
     (; ρ, ϕ, y, g, h, q, P) = buffers
     a = m.work
     _unpack_even_vec!(y, x, a.nx, a.nv)
@@ -143,7 +143,8 @@ end
 # The derivative of `_grid_parity_midpoint_residual!` at `x` in the direction `w`, written into
 # `Jv`. g, h and m at `x` are cached in `g_c`, `h_c` and `m_c` of `buffers`, keyed on `x_c`.
 function _grid_parity_midpoint_jvp!(
-        Jv, x, w, m::ParityMidpoint, kinetic, F0, fm, τ, buffers)
+        Jv, x, w, m::ParityMidpoint, kinetic, F0, fm, τ,
+        buffers = _grid_parity_midpoint_buffers(m))
     (; ρ, ϕ, x_c, y, g_c, h_c, m_c, W, δϕ, t1, t2) = buffers
     a = m.work
     G = m.model.work

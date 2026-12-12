@@ -101,6 +101,18 @@ end
     ε = T(0.1)
     roundoff = eps(T) * (norm(R(x .+ ε .* w)) + norm(R(x .- ε .* w))) / ε
     @test norm(Jw .- (4 .* D(ε / 2) .- D(ε)) ./ 3) ≤ 10 * roundoff
+
+    # A step reads no Jacobian cache of an earlier step: buffers whose cache holds g, h and m at
+    # the initial iterate of this step, but for another f⁻, give the step of fresh buffers.
+    fpm, fmm, F0m = reshape(fp, nx, nv), reshape(fm, nx, nv), reshape(F0, nx, nv)
+    x0 = vec(VlasovMethods._pack_even_mat(fpm))
+    stale = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    VlasovMethods._grid_parity_midpoint_jvp!(
+        similar(x0), x0, w, pm, kinetic, F0, 3 .* fm, τ, stale)
+    step_stale = VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0m, fpm, fmm, τ, stale)
+    step_fresh = VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0m, fpm, fmm, τ)
+    @test all(isapprox.(step_stale, step_fresh; rtol = 8 * eps(T)))
 end
 
 @testset "Grid ParityMidpoint conservation, reversibility, order, and run! ($T)" for T in (

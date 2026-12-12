@@ -196,13 +196,13 @@ end
 
 # The bracket term `P(g, h) = poisson_apply(Arakawa(nx, nv, hx, hv), g, h) / (hx hv)` of the grid
 # model, on states stored as vectors of `nx * nv` values, x fastest.
-_parity_bracket(a::Arakawa, g, h) = poisson_apply(a, g, h) ./ (a.hx * a.hv)
+_parity_bracket(a::Arakawa, g, h) = _parity_bracket!(similar(g), a, g, h)
 
 # The field part `G ρ(g) ⊗ 1` of the Hamiltonian, with `ρ(g) = hv Σⱼ g`, as a vector.
 function _parity_field(m::ParitySplitting, g)
     a = m.work
-    ρ = a.hv .* vec(sum(reshape(g, a.nx, a.nv); dims = 2))
-    return repeat(m.model.work * ρ, a.nv)
+    return _parity_field!(
+        similar(g), similar(g, a.nx), similar(g, a.nx), a, m.model.work, g)
 end
 
 # The bracket term `_parity_bracket(a, g, h)`, written into `out`, which shares memory with
