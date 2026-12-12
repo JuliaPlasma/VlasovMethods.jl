@@ -346,13 +346,25 @@ their own, except for what they removed and narrowed, which is listed in full be
   cannot be rebound: `st.U = V` throws an `ErrorException`, and `st.U .= V` writes in place. The
   constructors copy every input array, so no two fields of a state share storage and no array of a
   state changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay assignable.
-- **A zero solver tolerance converges to round-off in the Newton–GMRES solves of the low-rank
-  parity methods.** `LowRankParityMidpoint` with `solver_tol = 0` or `kl_solver_tol = 0`, and
-  `LowRankParitySplitting` with `stage2_solver = :gmres` and `solver_tol = 0`, keep the round-off
-  floor `4 * eps(T)` times a norm of the substep in the residual tolerance, as the `:fixedpoint`
-  path does, and give the step of the default tolerances. The norm is that of the substep state
-  in `LowRankParitySplitting`, and that of the background term `f0` of each coupled K-, L- or
-  S-step in `LowRankParityMidpoint`.
+- **A zero solver tolerance stops at a round-off floor in the Newton–GMRES solves of the low-rank
+  parity methods, rather than failing every step.** `LowRankParityMidpoint` with `solver_tol = 0`
+  or `kl_solver_tol = 0`, and `LowRankParitySplitting` with `stage2_solver = :gmres` and
+  `solver_tol = 0`, keep the round-off floor `4 * eps(T)` times a norm of the substep in the
+  residual tolerance, as the `:fixedpoint` path does. The norm is that of the substep state in
+  `LowRankParitySplitting`, and that of the background term `f0` of each coupled K-, L- or S-step
+  in `LowRankParityMidpoint`. The residual a solve can reach grows with the norm of the substep's
+  increment `τ R(y₀)`, which the floor does not see. Where that increment is of the order of the
+  substep state or smaller, `tol = 0` reaches the floor: on the fixture of
+  `test/lowrank/parity_midpoint.jl` (12 × 24 nodes, rank (4, 4), one step of τ = 0.1) with the
+  spatial factor `1 + 0.15cos(x/2)` and with `exp(3cos(x/2))`, in `Float64` and `Float32`, on both
+  methods. Where the increment is orders of magnitude larger, the floor can lie below the reachable
+  residual, and the step then throws `MAXITERS`: with the spatial factor `exp(8cos(x/2))`,
+  `‖τ R(y₀)‖` is 1.8e6 to 9.3e6 against a state norm of 1.4e3 to 1.9e3, and in `Float64`
+  `LowRankParityMidpoint` stops its S-substep with `solver_tol = 0` at `‖F‖ = 2.49e-9` and its
+  K-substep with `kl_solver_tol = 0` at `1.16e-10`, and `LowRankParitySplitting` with `:gmres` and
+  `solver_tol = 0` stops its L-substep at `6.63e-8`, while the default tolerances pass. A tolerance
+  relative to the solve's scale, such as `solver_tol = kl_solver_tol = 4eps(T)` in
+  `LowRankParityMidpoint`, passes on that state in `Float64` and `Float32` (K242).
 
 ### Bug Fixes
 
