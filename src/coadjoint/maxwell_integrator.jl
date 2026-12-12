@@ -272,10 +272,10 @@ end
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
-    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T))
+    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
 
 Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatial basis, charge
-`q`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
+`q`, external magnetic field `B0`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
 and `slice_ranges` for 1D2V [`CoadjointMaxwellState`](@ref)).
 
 Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backups (`U_backup`,
