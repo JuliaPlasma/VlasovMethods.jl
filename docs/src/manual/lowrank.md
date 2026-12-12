@@ -516,12 +516,15 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     `KNOWN_ISSUES.md`).
   - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
     condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
-    only while ``\tau_{\mathrm{sub}} (\lambda_m - \lambda_{\min}) \le \pi/2``, so a step is exact in
-    its kinetic phase when ``\Delta t \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2``, with
-    ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied modes, ``\lambda_{\min}`` the
-    smallest over all modes, ``w = 1`` for `order = 2`, ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70``
-    for `order = 4`, and ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` with
-    ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). Beyond it an occupied mode gets an
+    only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+    ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` at the frozen ``\bar{A}_1`` of that substep
+    and ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its kinetic
+    phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each
+    of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied
+    modes, ``\lambda_{\min}`` the smallest over all modes, ``w = 1`` for `order = 2` and
+    ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70`` for `order = 4`. The half of
+    ``\Phi_{\mathrm{EM}}`` before a plasma substep can move ``\bar{A}_1``, so the frequencies at
+    the start of the step do not settle the condition. Beyond it an occupied mode gets an
     ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
     ``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
     exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state,

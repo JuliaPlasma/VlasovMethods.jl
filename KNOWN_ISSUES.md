@@ -1812,7 +1812,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `diamagnetic = true` errs by `3.88`, `3.16`, `2.18`, `1.17`, `8.9e-3` and `2.3e-3` at 8, 16,
   32, 64, 128 and 256 steps, and with `diamagnetic = false` by `5.8e-2`, `1.8e-2`, `1.9e-3`,
   `4.5e-4`, `1.1e-4` and `2.8e-5` (Julia 1.13.5). The docstring of `CoadjointMaxwellSplitting`
-  and `docs/src/manual/lowrank.md` state the condition `Δt w (λ_max - λ_min) ≤ π/2`. Open
+  and `docs/src/manual/lowrank.md` state the condition `|Δt| w (λ_max - λ_min) ≤ π/2` at each
+  plasma substep, with `λ_m` at that substep's frozen `A1_bar`. Open
   follow-up: a resonance-free hybrid of the exact and the Cayley phase.
 - **kind:** defect
 - **found:** 2026-12-11; a limit of the form decided for the part: the implicit substep is one

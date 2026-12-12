@@ -1161,8 +1161,8 @@ end
         end
 
         # 8. Λ = [1e-30] takes the implicit plasma substep with a negligible coupling. At τ = 1
-        # every occupied kinetic phase per substep, τ_sub (λ_m - λ_min), is at most 1.37 < π/2
-        # (order 4: τ_sub = 1.70 τ), where the Cayley argument tan(θ / 2) reproduces the exact
+        # every occupied kinetic phase per substep, |τ_sub| (λ_m - λ_min), is at most 1.37 < π/2
+        # (order 4: |τ_sub| = 1.70 τ), where the Cayley argument tan(θ / 2) reproduces the exact
         # phase, so the substep streams exactly. Measured: 2.3 to 3.6 eps(T); the Cayley
         # argument θ / 2 gives 2.4e-2 (order 2) and 8.3e-3 (order 4).
         τ1 = one(T)
