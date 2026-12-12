@@ -1237,6 +1237,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
   result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
   `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
+  was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
+  each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
+  default implicit midpoint of the three Lenard–Bernstein models at Float32, N = 200, then
+  measures 163748 bytes in `Base.summarysize` against the bound of 150400 in
+  `test/models/lenard_bernstein_solver.jl`; with ParticleMethods 0.2.0 and every other package
+  at its floor it measures 130964. No API and no result of this package changes.
 
 ## [0.5.1] — 2026-11-25
 
