@@ -38,6 +38,7 @@ const TESTS = [
         "Coadjoint-Orbit Distribution" => "coadjoint/distribution.jl",
         "Coadjoint-Orbit Integrator" => "coadjoint/integrator.jl",
         "Coadjoint-Orbit Lindblad Collisions" => "coadjoint/collisions.jl",
+        "Coadjoint-Orbit Readouts" => "coadjoint/readout.jl",
         "Coadjoint-Orbit Vlasov–Maxwell Distribution" => "coadjoint/maxwell_distribution.jl",
         "Coadjoint-Orbit Vlasov–Maxwell Integrator" => "coadjoint/maxwell_integrator.jl",
         "Coadjoint-Orbit 2D2V Vlasov–Poisson" => "coadjoint/distribution_2d.jl",

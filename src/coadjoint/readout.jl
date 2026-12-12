@@ -91,8 +91,83 @@ function _upsample_fourier_2N!(psi_out::Matrix{Complex{T}}, c2_buf::Vector{Compl
     return psi_out
 end
 
+# ∫_{x0}^{x0+d} A₁(ξ) dξ of a uniform longitudinal vector potential A₁ ≡ A.
+_peierls_integral(A::AbstractFloat, x0, d) = A * d
+
+# Trigonometric interpolant of nodal values of A₁ on a CoadjointFourierBasis, stored as its mean
+# and the periodic antiderivative of its other modes: the coefficients Â_m / (i k_m) of the modes
+# 0 < k_m below Nyquist (each paired with its conjugate mode -k_m), and Â_{N/2} / k_N of the split
+# Nyquist mode Â_{N/2} cos(k_N (x - a)).
+struct _FourierPeierlsField{T <: AbstractFloat}
+    mean::T
+    a::T
+    L::T
+    k::Vector{T}
+    c::Vector{Complex{T}}
+    k_nyq::T
+    c_nyq::T
+end
+
+function _FourierPeierlsField(
+        basis::CoadjointFourierBasis{T}, A1::AbstractVector{T}) where {T <: AbstractFloat}
+    N = basis.N
+    length(A1) == N || throw(DimensionMismatch(
+        "_FourierPeierlsField: A1 has length $(length(A1)), expected $N"))
+    half_N = N ÷ 2
+    Â = fft(Complex{T}.(A1)) ./ T(N)
+    # The FFT sums before it divides by N, so it can overflow where the true coefficients are
+    # finite, as for A1 = fill(floatmax(T), N); the guard rejects such fields too.
+    all(isfinite, Â) || throw(ArgumentError(
+        "_FourierPeierlsField: the Fourier coefficients of A1 are not finite in $T"))
+    k = basis.k[2:half_N]
+    c = Â[2:half_N] ./ (im .* k)
+    k_nyq = abs(basis.k[half_N + 1])
+    c_nyq = real(Â[half_N + 1]) / k_nyq
+    # Dividing by k_m < 1 can overflow finite coefficients.
+    all(isfinite, c) && isfinite(c_nyq) || throw(ArgumentError(
+        "_FourierPeierlsField: the antiderivative coefficients of A1 are not finite in $T"))
+    return _FourierPeierlsField{T}(
+        real(Â[1]), first(basis.domain), basis.L, k, c, k_nyq, c_nyq)
+end
+
+function _peierls_antiderivative(f::_FourierPeierlsField{T}, x::T) where {T}
+    ξ = _mod_offset(x, f.a, f.L)
+    P = f.c_nyq * sin(f.k_nyq * ξ)
+    @inbounds for m in eachindex(f.k)
+        P += T(2) * real(f.c[m] * cis(f.k[m] * ξ))
+    end
+    return P
+end
+
+# ∫_{x0}^{x0+d} of the trigonometric interpolant: the mean times d plus the increment of the
+# periodic antiderivative, exact for every interval length.
+function _peierls_integral(f::_FourierPeierlsField{T}, x0::T, d::T) where {T}
+    return f.mean * d +
+           (_peierls_antiderivative(f, x0 + d) - _peierls_antiderivative(f, x0))
+end
+
+# Wilson-line Peierls phases exp(-(iq/ħ) ∫_{x-s hx/2}^{x+s hx/2} A₁ dξ) of the Wigner correlation,
+# one row per evaluation point and one column per lag s in FFT order.
+function _wigner_peierls_phases(field, x_e::Vector{T}, a::T, L::T, hx::T, hbar::T, q::T,
+        N::Int) where {T <: AbstractFloat}
+    half_N = N ÷ 2
+    h2 = T(0.5) * hx
+    Φ = Matrix{Complex{T}}(undef, length(x_e), N)
+    for i in eachindex(x_e)
+        xi = a + _mod_offset(x_e[i], a, L)
+        for idx in 1:N
+            s = idx <= half_N ? idx - 1 : idx - 1 - N
+            h = T(s) * h2
+            I = _peierls_integral(field, xi, h) - _peierls_integral(field, xi, -h)
+            Φ[i, idx] = cis(-(q * I) / hbar)
+        end
+    end
+    return Φ
+end
+
 function _wigner_from_psi2N(psi_2N::Matrix{Complex{T}}, Λ::Vector{T},
-        j2_idx::Vector{Int}, E_v::Matrix{Complex{T}}) where {T}
+        j2_idx::Vector{Int}, E_v::Matrix{Complex{T}},
+        Φ::Union{Nothing, Matrix{Complex{T}}} = nothing) where {T}
     N2, r = size(psi_2N)
     N = N2 ÷ 2
     half_N = N ÷ 2
@@ -111,6 +186,7 @@ function _wigner_from_psi2N(psi_2N::Matrix{Complex{T}}, Λ::Vector{T},
             Corr[i, idx] = val
         end
     end
+    Φ === nothing || (Corr .*= Φ)
     W_c = Corr * E_v
     return real.(W_c)
 end
@@ -156,19 +232,26 @@ Throws an `ArgumentError` if `x_eval` or `v_eval` contains any non-finite entry 
 that overflows in `T`). Empty `x_eval` or `v_eval` returns an empty `Matrix{T}` of the
 corresponding shape.
 """
-function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
+function wigner_distribution(d::CoadjointOrbitDistribution{T},
         x_eval::AbstractVector{<:Real}, v_eval::AbstractVector{<:Real}) where {T}
     x_e, v_e = _validate_eval_vectors(T, x_eval, v_eval, "wigner_distribution")
     nx_e, nv_e = length(x_e), length(v_e)
     (nx_e == 0 || nv_e == 0) && return Matrix{T}(undef, nx_e, nv_e)
+    return _wigner_impl(d.basis, d.U, d.Λ, x_e, v_e, zero(T), nothing)
+end
 
-    basis = d.basis
-    N, r = size(d.U)
+# Wigner readout of ρ = U diag(Λ) U† with the Peierls phases of `field` (`nothing`: no phase).
+function _wigner_impl(basis::CoadjointFourierBasis{T}, U::Matrix{Complex{T}},
+        Λ::Vector{T}, x_e::Vector{T}, v_e::Vector{T}, q::T, field) where {T}
+    nx_e = length(x_e)
+    N, r = size(U)
     N2 = 2 * N
     half_N = N ÷ 2
     a_dom, b_dom = basis.domain
     E_v = _wigner_vel_matrix(N, basis.hx, basis.hv, basis.hbar, v_e)
-    Uk = fft(d.U, 1)
+    Φ = field === nothing ? nothing :
+        _wigner_peierls_phases(field, x_e, a_dom, basis.L, basis.hx, basis.hbar, q, N)
+    Uk = fft(U, 1)
     inv_sqrt_hx = inv(sqrt(basis.hx))
 
     c2_buf = zeros(Complex{T}, N2)
@@ -178,7 +261,7 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointFourier
     if j2_idx !== nothing
         psi_2N = Matrix{Complex{T}}(undef, N2, r)
         _upsample_fourier_2N!(psi_2N, c2_buf, plan_2N_b, Uk, inv_sqrt_hx)
-        return _wigner_from_psi2N(psi_2N, d.Λ, j2_idx, E_v)
+        return _wigner_from_psi2N(psi_2N, Λ, j2_idx, E_v, Φ)
     end
 
     # Arbitrary off-grid x_eval: exact shifted 2N split-Nyquist trigonometric evaluation.
@@ -201,34 +284,33 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointFourier
             jm = mod1(1 - s, N2)
             val = zero(Complex{T})
             for col in 1:r
-                val += d.Λ[col] * psi_shift[jp, col] * conj(psi_shift[jm, col])
+                val += Λ[col] * psi_shift[jp, col] * conj(psi_shift[jm, col])
             end
             Corr[i, idx] = val
         end
     end
+    Φ === nothing || (Corr .*= Φ)
     return real.(Corr * E_v)
 end
 
-function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointSplineBasis{T}},
-        x_eval::AbstractVector{<:Real}, v_eval::AbstractVector{<:Real}) where {T}
-    x_e, v_e = _validate_eval_vectors(T, x_eval, v_eval, "wigner_distribution")
-    nx_e, nv_e = length(x_e), length(v_e)
-    (nx_e == 0 || nv_e == 0) && return Matrix{T}(undef, nx_e, nv_e)
-
-    basis = d.basis
-    N, r = size(d.U)
+function _wigner_impl(basis::CoadjointSplineBasis{T}, U::Matrix{Complex{T}},
+        Λ::Vector{T}, x_e::Vector{T}, v_e::Vector{T}, q::T, field) where {T}
+    nx_e = length(x_e)
+    N, r = size(U)
     N2 = 2 * N
     half_N = N ÷ 2
     a_dom, b_dom = basis.domain
     h2 = T(0.5) * basis.hx
     E_v = _wigner_vel_matrix(N, basis.hx, basis.hv, basis.hbar, v_e)
+    Φ = field === nothing ? nothing :
+        _wigner_peierls_phases(field, x_e, a_dom, basis.L, basis.hx, basis.hbar, q, N)
 
     j2_idx = _check_on_2N_grid(x_e, a_dom, b_dom, basis.L, basis.hx, N)
     if j2_idx !== nothing
         x_2N = T[a_dom + T(j - 1) * h2 for j in 1:N2]
         B_2N = _eval_periodic_bspline_sparse(basis.xbasis, x_2N)
-        psi_2N = B_2N * d.U
-        return _wigner_from_psi2N(psi_2N, d.Λ, j2_idx, E_v)
+        psi_2N = B_2N * U
+        return _wigner_from_psi2N(psi_2N, Λ, j2_idx, E_v, Φ)
     end
 
     # Arbitrary off-grid x_eval: evaluate periodic B-splines directly at x_i ± s * hx / 2.
@@ -239,8 +321,7 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointSplineB
     psi_p = Vector{Complex{T}}(undef, r)
     psi_m = Vector{Complex{T}}(undef, r)
     Corr = Matrix{Complex{T}}(undef, nx_e, N)
-    C = d.U
-    Λ = d.Λ
+    C = U
     for i in 1:nx_e
         xi = a_dom + _mod_offset(x_e[i], a_dom, basis.L)
         for idx in 1:N
@@ -267,6 +348,7 @@ function wigner_distribution(d::CoadjointOrbitDistribution{T, <:CoadjointSplineB
             Corr[i, idx] = val
         end
     end
+    Φ === nothing || (Corr .*= Φ)
     return real.(Corr * E_v)
 end
 
@@ -343,13 +425,16 @@ function husimi_distribution(d::CoadjointOrbitDistribution{T},
         "husimi_distribution: sigma must be finite and positive in $T, got $sigma (converted to $σ)"))
     nx_e, nv_e = length(x_e), length(v_e)
     (nx_e == 0 || nv_e == 0) && return Matrix{T}(undef, nx_e, nv_e)
-    return _husimi_impl(d, x_e, v_e, σ)
+    return _husimi_impl(d.basis, d.U, d.Λ, x_e, v_e, σ, zero(T), nothing)
 end
 
+# Husimi readout with Gabor wavepackets dressed by the Peierls phase
+# exp((iq/ħ) ∫_x^{x+d} A₁ dξ) of `field` along the shortest periodic displacement d to each node
+# (`nothing`: undressed wavepackets).
 function _husimi_core!(H_out::Matrix{T}, x_nodes::Vector{T},
         weights::Union{Nothing, Vector{T}}, Ψ::Matrix{Complex{T}},
         Λ::Vector{T}, L::T, hbar::T, x_e::Vector{T}, v_e::Vector{T},
-        σ::T) where {T <: AbstractFloat}
+        σ::T, a_dom::T, q::T, field) where {T <: AbstractFloat}
     M, r = size(Ψ)
     nx_e, nv_e = length(x_e), length(v_e)
     G_win = Vector{T}(undef, M)
@@ -370,11 +455,19 @@ function _husimi_core!(H_out::Matrix{T}, x_nodes::Vector{T},
             end
             inv_nrm = inv(sqrt(nrm2))
         end
+        xi = a_dom + _mod_offset(x_e[i], a_dom, L)
         @inbounds for l in 1:M
             gl = (weights === nothing ? G_win[l] : weights[l] * G_win[l]) * inv_nrm
             dl = D_wrap[l] * inv_hbar
-            for j in 1:nv_e
-                F_i[j, l] = gl * cis(-v_e[j] * dl)
+            if field === nothing
+                for j in 1:nv_e
+                    F_i[j, l] = gl * cis(-v_e[j] * dl)
+                end
+            else
+                gφ = gl * cis(-(q * _peierls_integral(field, xi, D_wrap[l])) / hbar)
+                for j in 1:nv_e
+                    F_i[j, l] = gφ * cis(-v_e[j] * dl)
+                end
             end
         end
         mul!(Z, F_i, Ψ)
@@ -389,17 +482,185 @@ function _husimi_core!(H_out::Matrix{T}, x_nodes::Vector{T},
     return H_out
 end
 
-function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
-        x_e::Vector{T}, v_e::Vector{T}, σ::T) where {T}
+function _husimi_impl(basis::CoadjointFourierBasis{T}, U::Matrix{Complex{T}}, Λ::Vector{T},
+        x_e::Vector{T}, v_e::Vector{T}, σ::T, q::T, field) where {T}
     H_out = Matrix{T}(undef, length(x_e), length(v_e))
-    return _husimi_core!(
-        H_out, d.basis.x, nothing, d.U, d.Λ, d.basis.L, d.basis.hbar, x_e, v_e, σ)
+    return _husimi_core!(H_out, basis.x, nothing, U, Λ, basis.L, basis.hbar, x_e, v_e, σ,
+        first(basis.domain), q, field)
 end
 
-function _husimi_impl(d::CoadjointOrbitDistribution{T, <:CoadjointSplineBasis{T}},
-        x_e::Vector{T}, v_e::Vector{T}, σ::T) where {T}
+function _husimi_impl(basis::CoadjointSplineBasis{T}, U::Matrix{Complex{T}}, Λ::Vector{T},
+        x_e::Vector{T}, v_e::Vector{T}, σ::T, q::T, field) where {T}
     H_out = Matrix{T}(undef, length(x_e), length(v_e))
-    Ψ_q = d.basis.B0T * d.U
+    Ψ_q = basis.B0T * U
     return _husimi_core!(
-        H_out, d.basis.xq, d.basis.wq, Ψ_q, d.Λ, d.basis.L, d.basis.hbar, x_e, v_e, σ)
+        H_out, basis.xq, basis.wq, Ψ_q, Λ, basis.L, basis.hbar, x_e, v_e, σ,
+        first(basis.domain), q, field)
+end
+
+# Internal Peierls kernels on a CoadjointFourierBasis: the Wigner and Husimi readouts of
+# ρ = U diag(Λ) U† in the presence of the field A₁ given by its nodal values on `basis.x`, whose
+# trigonometric interpolant enters the Wilson lines exactly. `q = 0` gives the canonical readouts.
+function _peierls_wigner(basis::CoadjointFourierBasis{T}, U::Matrix{Complex{T}},
+        Λ::Vector{T}, q::T, A1::Vector{T}, x::AbstractVector{<:Real},
+        v::AbstractVector{<:Real}) where {T}
+    x_e, v_e = _validate_eval_vectors(T, x, v, "_peierls_wigner")
+    (isempty(x_e) || isempty(v_e)) && return Matrix{T}(undef, length(x_e), length(v_e))
+    return _wigner_impl(basis, U, Λ, x_e, v_e, q, _FourierPeierlsField(basis, A1))
+end
+
+function _peierls_husimi(basis::CoadjointFourierBasis{T}, U::Matrix{Complex{T}},
+        Λ::Vector{T}, q::T, A1::Vector{T}, x::AbstractVector{<:Real},
+        v::AbstractVector{<:Real}, σ::T) where {T}
+    x_e, v_e = _validate_eval_vectors(T, x, v, "_peierls_husimi")
+    return _husimi_impl(basis, U, Λ, x_e, v_e, σ, q, _FourierPeierlsField(basis, A1))
+end
+
+function _validate_maxwell_eval_vector(::Type{T}, x::AbstractVector, name::AbstractString,
+        caller::AbstractString) where {T <: AbstractFloat}
+    isempty(x) && throw(ArgumentError("$caller: $name is empty"))
+    for e in x
+        e isa Real && !(e isa Bool) || throw(ArgumentError(
+            "$caller: $name must hold real, non-Bool entries, got an entry of type $(typeof(e))"))
+        isfinite(e) || throw(ArgumentError("$caller: $name contains non-finite entries"))
+    end
+    out = Vector{T}(undef, length(x))
+    for (i, e) in enumerate(x)
+        out[i] = convert(T, e)
+    end
+    all(isfinite, out) ||
+        throw(ArgumentError("$caller: $name contains entries that overflow in $T"))
+    return out
+end
+
+# Validated evaluation points and the uniform A1_bar field of a CoadjointMaxwellState readout.
+function _maxwell_readout_inputs(state::CoadjointMaxwellState{T}, x::AbstractVector,
+        v1::AbstractVector, caller::AbstractString) where {T}
+    _check_maxwell_shape(state, caller)
+    x_e = _validate_maxwell_eval_vector(T, x, "x", caller)
+    v_e = _validate_maxwell_eval_vector(T, v1, "v1", caller)
+    basis = state.basis
+    phase = state.q * state.A1_bar * basis.L / basis.hbar
+    isfinite(phase) || throw(ArgumentError(
+        "$caller: q * A1_bar * L / hbar is not finite in $T for A1_bar = $(state.A1_bar)"))
+    # The kernels form A1_bar * d, |d| ≤ L, before they multiply by q.
+    isfinite(state.A1_bar * basis.L) || throw(ArgumentError(
+        "$caller: A1_bar * L is not finite in $T for A1_bar = $(state.A1_bar)"))
+    return x_e, v_e, state.A1_bar
+end
+
+function _maxwell_slice_columns(state::CoadjointMaxwellState, l::Integer,
+        caller::AbstractString)
+    l isa Bool && throw(ArgumentError("$caller: slice index l must not be a Bool, got $l"))
+    Np2 = length(state.p2_nodes)
+    1 <= l <= Np2 ||
+        throw(ArgumentError("$caller: slice index l = $l is outside 1:$Np2"))
+    return state.slice_ranges[l]
+end
+
+function _maxwell_sigma(::Type{T}, sigma, hbar::T, caller::AbstractString) where {T}
+    sigma isa Bool && throw(ArgumentError("$caller: sigma must not be a Bool, got $sigma"))
+    σ = sigma === nothing ? sqrt(hbar) : convert(T, sigma)
+    isfinite(σ) && σ > zero(T) || throw(ArgumentError(
+        "$caller: sigma must be finite and positive in $T, got $sigma (converted to $σ)"))
+    return σ
+end
+
+@doc raw"""
+    wigner_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector, v1::AbstractVector) -> Matrix{T}
+    wigner_distribution(state::CoadjointMaxwellState{T}, l::Integer, x::AbstractVector, v1::AbstractVector) -> Matrix{T}
+
+Evaluate the gauge-invariant Wigner distribution of `state` in the mechanical velocity
+``v_1 = p_1 - q \bar{A}_1`` on the tensor-product grid `(x, v1)`, returning a `Matrix{T}` of size
+`(length(x), length(v1))`. The correlation of ``\rho`` at separation ``s`` carries the
+straight-line Wilson-line (Peierls) phase
+
+```math
+\exp\Bigl(-\frac{i q}{\hbar} \int_{x - s/2}^{x + s/2} A_1(\xi) \, \mathrm{d}\xi\Bigr) ,
+```
+
+with ``A_1 \equiv \bar{A}_1`` read from `state.A1_bar`. On [`CoadjointFourierBasis`](@ref) the
+readout is invariant under a large gauge transform ``\bar{A}_1 \mapsto \bar{A}_1 + 2\pi\hbar n/(qL)``,
+``\psi \mapsto e^{2\pi i n x/L} \psi``, when neither the orbitals nor the transformed orbitals
+have a component in the Nyquist mode. The trigonometric interpolant splits that mode into a
+cosine, so a transform that moves a component onto or off the Nyquist mode changes the readout.
+Apart from the phase, it evaluates as
+`wigner_distribution(::CoadjointOrbitDistribution, x, v1)` on the orbitals `state.U` with weights
+`state.Λ`, summed over every ``p_2`` slice; at `A1_bar = 0` it reproduces that readout.
+
+The second method returns the contribution of slice `l` alone,
+``\sum_{a \in \mathtt{slice\_ranges}[l]}``, with no division by `p2_weights[l]`, so the slices sum to
+the full readout. It is ``w_l f(x, v_1, p_{2,l})``, with ``p_2`` the canonical momentum.
+
+Converts `x` and `v1` to `T` and does not mutate `state`. Throws an `ArgumentError` if `x` or `v1`
+is empty, holds a `Bool` or a non-real entry, or holds an entry that is not finite or overflows in
+`T`; if ``q \bar{A}_1 L / \hbar`` or ``\bar{A}_1 L`` is not finite in `T`; or if `l` is a `Bool`
+or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.U`, `state.Λ`,
+`state.A2` or `state.E2` no longer has the shape of the state.
+"""
+function wigner_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector,
+        v1::AbstractVector) where {T}
+    x_e, v_e, field = _maxwell_readout_inputs(state, x, v1, "wigner_distribution")
+    return _wigner_impl(state.basis, state.U, state.Λ, x_e, v_e, state.q, field)
+end
+
+function wigner_distribution(
+        state::CoadjointMaxwellState{T}, l::Integer, x::AbstractVector,
+        v1::AbstractVector) where {T}
+    cols = _maxwell_slice_columns(state, l, "wigner_distribution")
+    x_e, v_e, field = _maxwell_readout_inputs(state, x, v1, "wigner_distribution")
+    return _wigner_impl(
+        state.basis, state.U[:, cols], state.Λ[cols], x_e, v_e, state.q, field)
+end
+
+@doc raw"""
+    husimi_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector, v1::AbstractVector; sigma::Union{Nothing, Real} = nothing) -> Matrix{T}
+    husimi_distribution(state::CoadjointMaxwellState{T}, l::Integer, x::AbstractVector, v1::AbstractVector; sigma::Union{Nothing, Real} = nothing) -> Matrix{T}
+
+Evaluate the gauge-invariant Husimi distribution of `state` in the mechanical velocity
+``v_1 = p_1 - q \bar{A}_1`` on `(x, v1)`, returning a `Matrix{T}`. The Gabor wavepackets
+``g_{x, v_1}`` of `husimi_distribution(::CoadjointOrbitDistribution, x, v1)` are dressed by the
+Peierls phase along the unwrapped shortest periodic displacement from ``x`` to ``y``,
+
+```math
+g^A_{x, v_1}(y) = \exp\Bigl(\frac{i q}{\hbar} \int_x^y A_1(\xi) \, \mathrm{d}\xi\Bigr)
+g_{x, v_1}(y) ,
+```
+
+with ``A_1 \equiv \bar{A}_1`` read from `state.A1_bar`. The readout is
+``\frac{1}{2\pi\hbar} \sum_a \Lambda_a |\langle g^A_{x, v_1}, \psi_a \rangle|^2``, summed over every
+``p_2`` slice, and is non-negative for `Λ ≥ 0`; at `A1_bar = 0` it reproduces the electrostatic
+readout.
+
+`sigma` is the width of the window amplitude ``\exp(-d^2 / (2\sigma^2))`` and defaults to
+``\sqrt{\hbar}``. For a window that the grid resolves and that decays well inside the period,
+``h_x \ll \sigma \ll L``, the Husimi kinetic energy exceeds that of the state by approximately
+``\frac{\hbar^2}{4\sigma^2} M``, ``M`` the mass, which is ``\frac{\hbar}{4} M`` at the default. A
+window written as ``\exp(-d^2 / (4\sigma_{\mathrm{ref}}^2))`` has
+``\sigma_{\mathrm{ref}} = \sigma / \sqrt{2}`` and the shift ``\frac{\hbar^2}{8\sigma_{\mathrm{ref}}^2} M``.
+A window comparable to ``L`` or wider is periodised and does not give this shift.
+
+The second method returns the contribution of slice `l` alone,
+``\sum_{a \in \mathtt{slice\_ranges}[l]}``, with no division by `p2_weights[l]`, so the slices sum to
+the full readout. It is ``w_l f(x, v_1, p_{2,l})``, with ``p_2`` the canonical momentum.
+
+Converts `x` and `v1` to `T` and does not mutate `state`. Throws the errors of
+[`wigner_distribution`](@ref) for the same inputs, and an `ArgumentError` if `sigma` is a `Bool` or
+not finite and strictly positive in `T`.
+"""
+function husimi_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector,
+        v1::AbstractVector; sigma::Union{Nothing, Real} = nothing) where {T}
+    x_e, v_e, field = _maxwell_readout_inputs(state, x, v1, "husimi_distribution")
+    σ = _maxwell_sigma(T, sigma, state.basis.hbar, "husimi_distribution")
+    return _husimi_impl(state.basis, state.U, state.Λ, x_e, v_e, σ, state.q, field)
+end
+
+function husimi_distribution(
+        state::CoadjointMaxwellState{T}, l::Integer, x::AbstractVector,
+        v1::AbstractVector; sigma::Union{Nothing, Real} = nothing) where {T}
+    cols = _maxwell_slice_columns(state, l, "husimi_distribution")
+    x_e, v_e, field = _maxwell_readout_inputs(state, x, v1, "husimi_distribution")
+    σ = _maxwell_sigma(T, sigma, state.basis.hbar, "husimi_distribution")
+    return _husimi_impl(
+        state.basis, state.U[:, cols], state.Λ[cols], x_e, v_e, σ, state.q, field)
 end
