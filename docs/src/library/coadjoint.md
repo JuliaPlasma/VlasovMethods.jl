@@ -18,6 +18,12 @@ Modules = [VlasovMethods]
 Pages = ["coadjoint/integrator.jl"]
 ```
 
+## Reflecting-wall Dirichlet sine basis
+
+```@docs
+CoadjointSineBasis
+```
+
 ## Kraus Lindblad collisions
 
 ```@autodocs

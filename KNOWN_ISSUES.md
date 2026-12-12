@@ -1418,11 +1418,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K191 · The phases and the Picard floor of `coadjoint_step!`, and the product in `coadjoint_hbar`, overflow for steps, states or domains near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/integrator.jl:406`
-- **evidence:** the Fourier potential kick (`integrator.jl:406`) and the Fourier kinetic substep
-  (`:431`) evaluate `τ * ϕ` and `τ * T_kin` before the division by `hbar`, the spline Picard
-  floor `phi_floor` (`:548`) evaluates `abs(mass) * L * c_floor`, and `coadjoint_hbar`
-  (`distribution.jl:47`) evaluates `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
+- **location:** `src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`
+- **evidence:** the potential kick of the Fourier and the sine basis
+  (`src/coadjoint/integrator.jl` `θ = -(τ_kick * ϕj) / hbar`), the Fourier kinetic substep
+  (`src/coadjoint/integrator.jl` `θ = -(τ_sub * tm) / hbar`) and the sine kinetic substep
+  (`src/coadjoint/sine_basis.jl` `θ = -(τ_sub * T_kin[m]) / hbar`) evaluate `τ * ϕ` and
+  `τ * T_kin` before the division by `hbar`,
+  the spline Picard floor (`src/coadjoint/integrator.jl`
+  `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
+  `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
+  `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
   overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
   `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
@@ -1470,13 +1475,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K195 · `CoadjointFourierBasis` accepts a grid whose rounded nodes are materially nonuniform, and the node-based phases `cis(k[m] * (x[j] - a))` of its factorisation then mix the Fourier modes.
 
-- **location:** `src/coadjoint/distribution.jl:80`
-- **evidence:** `_check_coadjoint_grid` (`distribution.jl:80`) checks only that the nodes
-  `a + j * hx` increase, and `_build_positive_factor` (`:397`) builds the phases from
-  the rounded nodes. In `Float32`, `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)`
-  has the node offsets `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the
-  Nyquist velocity `v[3]` and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)`
-  puts the fractions `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
+- **location:** `src/coadjoint/distribution.jl` `all(j -> a + T(j) * hx > a + T(j - 1) * hx`
+- **evidence:** `_check_coadjoint_grid` (`src/coadjoint/distribution.jl`
+  `all(j -> a + T(j) * hx > a + T(j - 1) * hx`) checks only that the nodes `a + j * hx`
+  increase, and `_build_positive_factor` (`src/coadjoint/distribution.jl`
+  `cis(km * (x[j] - a))`) builds the phases from the rounded nodes. In `Float32`,
+  `CoadjointFourierBasis((16777216f0, 16777226f0), 4; hbar = 1f0)` has the node offsets
+  `x .- a = [0, 2, 4, 8]` for `hx = 2.5`. For an `f0` that is 1 at the Nyquist velocity `v[3]`
+  and 0 elsewhere, `CoadjointOrbitDistribution(basis, f0; rmax = 1)` puts the fractions
+  `[0.0625, 0.0712, 0.592, 0.274]` of `abs2.(fft(U[:, 1]))` into the four
   modes, so 59 % is in the Nyquist mode, where a uniform grid puts all of it. On the same x
   domain, `CoadjointFourierBasis2D` throws `ArgumentError: CoadjointFourierBasis2D: x grid is
   materially nonuniform in Float32`.
@@ -1916,3 +1923,71 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-11; present at `431d4f9`, where a warm step allocates 227392 B (order 2) and
   682176 B (order 4) at `τ = 0.15` in both element types, for either `diamagnetic` value
+
+### K230 · `CoadjointSineBasis` accepts `Bool` values for `hbar` and for the domain endpoints.
+
+- **location:** `src/coadjoint/sine_basis.jl` `hbar_T = convert(T, hbar)`
+- **evidence:** the constructor refuses a `Bool` for `K` only. `CoadjointSineBasis((0.0, 1.0), 4;
+  hbar = true)` returns a `CoadjointSineBasis{Float64}` with `hbar = 1.0`, and
+  `CoadjointSineBasis((false, true), 4; hbar = 0.1)` returns one on the domain `(0.0, 1.0)`. This
+  is the class of K189.
+- **kind:** found late
+- **found:** 2026-12-11; the decided edges of the part name `Bool` for `K` only
+
+### K231 · The phase-space readouts `d(x, v)`, `husimi_distribution` and `wigner_distribution` throw `MethodError` on a `CoadjointSineBasis` distribution.
+
+- **location:** `src/coadjoint/readout.jl` `function husimi_distribution(d::CoadjointOrbitDistribution`
+- **evidence:** on `CoadjointOrbitDistribution(CoadjointSineBasis((0.0, 1.0), 4; hbar = 0.1),
+  ComplexF64[1 0 0 0]', [1.0])`, `d(0.5, 0.1)` and `wigner_distribution(d, [0.5], [0.1])` throw
+  `MethodError: no method matching _wigner_impl(::CoadjointSineBasis{Float64}, …)`, and
+  `husimi_distribution(d, [0.5], [0.1])` throws `MethodError: no method matching
+  _husimi_impl(::CoadjointSineBasis{Float64}, …)`. The readouts have methods for the Fourier and
+  spline bases only.
+- **kind:** found late
+- **found:** 2026-12-11; the readouts are outside the part
+
+### K232 · The nonzero half of the sine-basis wall negative control evaluates a cosine closure of the test file, so no change to the package can make it fail.
+
+- **location:** `test/coadjoint/sine_basis.jl` `cosine_mode(x) = sqrt(T(2) / L) * cospi((x - a) / L)`
+- **evidence:** the testset "CoadjointSineBasis wall negative control" asserts
+  `abs(cosine_mode(a)) > 1` and `abs(cosine_mode(b)) > 1` on a function that it defines itself.
+  Only its two assertions that the sine expansion of the same grid function vanishes at the walls
+  call the package.
+- **kind:** missing test
+- **found:** 2026-12-11; a limit of the form that the part's decision on the wall density
+  prescribes for its negative control
+
+### K233 · The drift of `UᴴU - I`, mass and purity under `coadjoint_step!` on the 1D Fourier and sine bases grows linearly in the step count, so a fixed bound on it holds only for a limited number of steps.
+
+- **location:** `src/coadjoint/integrator.jl` `Strang or Yoshida step on a 1D Fourier or sine basis`
+- **evidence:** on the rank-2 state of the testset "CoadjointSineBasis conservation and wall
+  density" (`Λ = [0.6, 0.4]`, `hbar = 0.1`, steps of `0.05`, `CoadjointSplitting(4)`), the
+  largest of `opnorm(UᴴU - I)` and the relative mass and purity drifts is, per step, `8.4 eps(T)`
+  after 200 steps and `8.5 eps(T)` after 2000 steps on `CoadjointSineBasis` with `K = 8` in
+  `Float64` (`3.78e-12` after 2000 steps), and `1.3`, `1.0` and `1.0 eps(T)` per step after 200,
+  2000 and 8000 steps on a `CoadjointFourierBasis` state of the same coefficients with `N = 8`
+  (`1.81e-12` after 8000 steps). At the sine rate the `Float64` bound `1e-12` holds for about 500
+  steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the
+  drift is `1.62e-5` with `K = 513` and `7.78e-6` with `K = 64`. The test file asserts the
+  bounds over 20 steps at `K ∈ {8, 64}`, and a bound of `32 n eps(T)` over `n = 200` steps at
+  `K ∈ {8, 64, 513}`.
+- **kind:** found late
+- **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
+  step count
+
+### K234 · `CoadjointMaxwellState` accepts a `CoadjointSineBasis`, and the 1D Vlasov–Maxwell path then throws `MethodError` instead of `ArgumentError`.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl` `function CoadjointMaxwellState(basis::BT, U::AbstractMatrix`
+- **evidence:** with `b = CoadjointSineBasis((0.0, 1.0), 4; hbar = 0.1)`, the direct constructor
+  `CoadjointMaxwellState(b, ComplexF64[1 0 0 0]', [1.0], [0.0], [1.0], [1:1], zeros(4), zeros(4))`
+  returns a `CoadjointMaxwellState{Float64, CoadjointSineBasis{Float64}}`, and
+  `CoadjointMaxwellWorkspace(st)` then throws `MethodError: no method matching
+  _build_maxwell_workspace_data(::CoadjointSineBasis{Float64}, ::Int64, ::Int64)`. The phase-space
+  constructor throws `MethodError: no method matching
+  _init_maxwell_field_callable(::CoadjointSineBasis{Float64}, …)`. Both constructors take any
+  `AbstractCoadjointBasis`, and the Maxwell workspace, step and invariants have methods for the
+  Fourier and spline bases only; `src/coadjoint/maxwell_integrator.jl`
+  `function _check_maxwell_workspace(` still compares the basis kinds by `isa
+  CoadjointFourierBasis`.
+- **kind:** found late
+- **found:** #218; the Maxwell files are outside the part
