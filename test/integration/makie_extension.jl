@@ -1490,3 +1490,25 @@ end
     @test_throws r"^ArgumentError: the two Landau runs share no overlapping time interval$" plot_landau_entropy(
         (run1, merge(run2, (t = t .+ T(10.0),))))
 end
+
+@testset "the exact anisotropy curves of plot_landau_moments start at the run's first time" begin
+    # A run on t ∈ [0.5, 1] that follows the closed law T₁₁ − T₂₂ = 0.2 e^{−8t} at ν = 1: each
+    # exact curve must lie on that law, which a curve decaying from t = 0 misses by e^{−4}.
+    t = collect(range(0.5, 1.0; length = 11))
+    run = (t = t, T11 = 0.4 .+ 0.1 .* exp.(-8 .* t), T22 = 0.4 .- 0.1 .* exp.(-8 .* t),
+        M4 = ones(11))
+    fig = plot_landau_moments(run; case = "bimaxwellian", gamma = 0.0)
+    labelled(ax, prefix) = only(p
+    for p in ax.scene.plots
+    if haskey(p.attributes, :label) && p.label[] isa AbstractString &&
+           startswith(p.label[], prefix))
+    ax_T, ax_gap = [c for c in fig.content if c isa Axis]
+    for (τ, y) in labelled(ax_T, "exact")[1][]
+        @test isapprox(y, 0.4 + 0.1 * exp(-8τ); rtol = 16 * eps())
+    end
+    # The run's gap at t = 0.5 is the difference of two values near 0.4, which carries an absolute
+    # rounding error of a few `eps(0.4)`; the curve inherits it relative to that gap.
+    for (τ, y) in labelled(ax_gap, "exact")[1][]
+        @test isapprox(y, 0.2 * exp(-8τ); rtol = 8 * eps(0.4) / (0.2 * exp(-4)))
+    end
+end

@@ -593,6 +593,10 @@ For anisotropic cases such as `"bimaxwellian"` and `"double-maxwellian"`, the le
 the right panel draws ``|T_{11} - T_{22}|`` on a logarithmic axis together with the exponential
 decay rate from [`anisotropy_decay_rate`](@ref).
 
+The exact curves hold for the Maxwell molecules at density one, a run whose mass is one. The
+anisotropy decays as ``e^{-8\nu (t - t_1)}`` from the first time ``t_1`` of the first run, and the
+exact BKW curve takes `t = 0` as the BKW time `bkw_t0`.
+
 # Throws
 
 - `ArgumentError` when `runs` is empty or when a run holds fewer than two time steps.

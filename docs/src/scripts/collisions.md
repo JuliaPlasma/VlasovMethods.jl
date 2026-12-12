@@ -489,9 +489,10 @@ stops on the two rows of `N = 144` at `M = 289` and `324` and on no other row.
 `double-maxwellian`, `bkw`) under both `PairwiseLandau` (`discrete_gradient_step!`) and `Landau`
 (`Picard_iterate_Landau_nls!`) on identical deterministic weighted `n × n` velocity lattices
 (`--lattice 20`, `--ncell 8`, quadratic splines) with tight domain margins (`extent / domain ≈ 0.90`).
-The driver supports both Maxwell molecules (`--gamma 0`, target `T = 1`) and Coulomb collisions
-(`--gamma -3`, target `T = 5`), handles early boundary-exit stops by writing `stopped_at` and
-`stop_reason` alongside all reached states to HDF5, and generates static PDFs
+The driver supports both Maxwell molecules (`--gamma 0`, to the final time `t = 1` by default)
+and Coulomb collisions (`--gamma -3`, to `t = 5`), handles early boundary-exit stops by writing
+`stopped_at` and `stop_reason` alongside all reached states to HDF5 and exiting 1 after all its
+files, and generates, with the file stem `landau_experiment_<case>_<method>_gamma<γ>`, static PDFs
 ([`plot_landau_distribution`](@ref), [`plot_landau_conservation`](@ref),
 [`plot_landau_entropy`](@ref), [`plot_landau_moments`](@ref)), combined multi-panel animations
 ([`animate_landau_evolution`](@ref), [`animate_landau_comparison`](@ref)), and a summary table

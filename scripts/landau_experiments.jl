@@ -14,9 +14,18 @@
 # Each case uses a deterministic `n × n` lattice on `[-extent, extent]^2` weighted by the exact
 # initial density `f₀(v)` and normalised to unit mass, so both methods start from identical
 # particles and share the same quadratic spline basis (`order = 3`) on `[-domain, domain]^2`.
+#
+# A run writes the record `<stem>.hdf5` into `--runs-dir`, with the stem
+# `landau_experiment_<case>_<method>_gamma<γ>`, and its figures `<stem>_*.pdf` and the animation
+# `<stem>_evolution.gif` into `--results-dir`; the comparison of the two methods of a case takes
+# the stem `landau_experiment_<case>_compare_gamma<γ>`, and the table of all runs is
+# `landau_summary.md`. The record holds one attribute per option, with `case`, `method`,
+# `extent`, `domain` and `tstep` those of the run, and the outcome of the run.
+#
 # Where a step stops early (`DomainError` or non-convergence), the reached steps and diagnostics
 # are saved to HDF5 with `stopped_at` and `stop_reason` attributes, and plots are rendered for
-# the reached portion of the trajectory.
+# the reached portion of the trajectory; a run that reaches no step writes no figure. After all
+# its files, the script names the runs that stopped and exits 1.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
@@ -162,11 +171,11 @@ function gamma_tag(gamma::Real)
 end
 
 function run_stem(case::AbstractString, method::AbstractString, gamma::Real)
-    return "landau_$(case)_$(method)_gamma$(gamma_tag(gamma))"
+    return "landau_experiment_$(case)_$(method)_gamma$(gamma_tag(gamma))"
 end
 
 function compare_stem(case::AbstractString, gamma::Real)
-    return "landau_$(case)_compare_gamma$(gamma_tag(gamma))"
+    return "landau_experiment_$(case)_compare_gamma$(gamma_tag(gamma))"
 end
 
 function eval_spline_grid(sdist::SplineDistribution, grid_v::AbstractVector)
@@ -335,30 +344,33 @@ function run_simulation(case::AbstractString, method::AbstractString, options)
     )
 
     stem = run_stem(case, method, options.gamma)
-    save_landau_hdf5(stem * ".hdf5", data)
+    save_landau_hdf5(stem * ".hdf5", data, options)
     print_run_summary(data)
     return data
 end
 
-function save_landau_hdf5(name::AbstractString, data)
-    attrs = (
-        case = data.case,
-        method = data.method,
-        gamma = data.gamma,
-        nu = data.nu,
-        lattice = data.lattice,
-        ncell = data.ncell,
-        extent = data.extent,
-        domain = data.domain,
-        tstep = data.tstep,
-        nsteps_target = data.nsteps_target,
-        nsteps_reached = data.nsteps_reached,
-        abstol = data.abstol,
-        maxiters = data.maxiters,
-        wall_seconds = data.wall_seconds,
-        stopped_at = data.stopped_at,
-        stop_reason = data.stop_reason
-    )
+# The record of a run: one attribute per option, with `case`, `method`, `extent`, `domain` and
+# `tstep` replaced by the values of the run, and the outcome of the run as further attributes.
+function save_landau_hdf5(name::AbstractString, data, options)
+    attrs = merge(options,
+        (
+            case = data.case,
+            method = data.method,
+            gamma = data.gamma,
+            nu = data.nu,
+            lattice = data.lattice,
+            ncell = data.ncell,
+            extent = data.extent,
+            domain = data.domain,
+            tstep = data.tstep,
+            nsteps_target = data.nsteps_target,
+            nsteps_reached = data.nsteps_reached,
+            abstol = data.abstol,
+            maxiters = data.maxiters,
+            wall_seconds = data.wall_seconds,
+            stopped_at = data.stopped_at,
+            stop_reason = data.stop_reason
+        ))
     return write_record(name, attrs;
         t = data.t,
         v = data.v,
@@ -474,8 +486,11 @@ function frame_indices(n::Int, nframes::Int)
 end
 
 function generate_single_outputs(d, options; no_anim::Bool)
-    length(d.t) ≥ 2 || return nothing
     stem = run_stem(d.case, d.method, d.gamma)
+    if length(d.t) < 2
+        @printf("  %s: no step reached, no figure written\n", stem)
+        return nothing
+    end
     grid_v = collect(range(-d.domain, d.domain; length = 65))
     edges = commensurate_bin_edges(d.extent, d.domain, d.lattice)
     dist = ParticleDistribution(1, 2, size(d.v, 2))
@@ -538,8 +553,11 @@ function generate_single_outputs(d, options; no_anim::Bool)
 end
 
 function generate_comparison_outputs(d_pw, d_sp, options; no_anim::Bool)
-    length(d_pw.t) ≥ 2 && length(d_sp.t) ≥ 2 || return nothing
     stem = compare_stem(d_pw.case, d_pw.gamma)
+    if length(d_pw.t) < 2 || length(d_sp.t) < 2
+        @printf("  %s: a run reached no step, no comparison written\n", stem)
+        return nothing
+    end
     grid_v = collect(range(-d_pw.domain, d_pw.domain; length = 65))
     edges = commensurate_bin_edges(d_pw.extent, d_pw.domain, d_pw.lattice)
 
@@ -690,6 +708,15 @@ function main(args)
 
     write_summary_markdown(ordered_runs)
     report_time()
+
+    stopped = filter(d -> !isnan(d.stopped_at), ordered_runs)
+    if !isempty(stopped)
+        @printf("%s: %d of %d runs stopped early: %s\n", SCRIPT, length(stopped),
+            length(ordered_runs),
+            join((run_stem(d.case, d.method, d.gamma) for d in stopped),
+                ", "))
+        exit(1)
+    end
     return ordered_runs
 end
 

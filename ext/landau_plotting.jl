@@ -450,10 +450,11 @@ function VlasovMethods.plot_landau_moments(runs; case::AbstractString,
             T_eq = 0.5 * (Float64(r0.T11[1]) + Float64(r0.T22[1]))
             Δ0 = 0.5 * (Float64(r0.T11[1]) - Float64(r0.T22[1]))
             t_ref = collect(range(t_lo, t_hi; length = 200))
-            λ_ex = 8.0 * νf
-            lines!(ax1, t_ref, T_eq .+ Δ0 .* exp.(-λ_ex .* t_ref); color = :black,
-                linestyle = :solid, linewidth = 1.1, label = "exact (λ = $(_landau_fmt(λ_ex; digits = 1)))")
-            lines!(ax1, t_ref, T_eq .- Δ0 .* exp.(-λ_ex .* t_ref); color = :black,
+            decay = exp.(-8.0 * νf .* (t_ref .- Float64(r0.t[1])))
+            lines!(ax1, t_ref, T_eq .+ Δ0 .* decay; color = :black,
+                linestyle = :solid, linewidth = 1.1,
+                label = "exact (λ = $(_landau_fmt(8.0 * νf; digits = 1)))")
+            lines!(ax1, t_ref, T_eq .- Δ0 .* decay; color = :black,
                 linestyle = :solid, linewidth = 1.1)
         end
         xlims!(ax1, t_lo, t_hi)
@@ -478,7 +479,8 @@ function VlasovMethods.plot_landau_moments(runs; case::AbstractString,
             gap0 = max(gap_series[1][1], gfloor)
             t_ref = collect(range(t_lo, t_hi; length = 200))
             λ_ex = 8.0 * νf
-            lines!(ax2, t_ref, max.(gap0 .* exp.(-λ_ex .* t_ref), gfloor);
+            lines!(ax2, t_ref,
+                max.(gap0 .* exp.(-λ_ex .* (t_ref .- Float64(run_list[1].t[1]))), gfloor);
                 color = :black, linestyle = :dot, linewidth = 1.6,
                 label = "exact exp(−$(_landau_fmt(λ_ex; digits = 1))t)")
         end
@@ -647,10 +649,10 @@ function VlasovMethods.animate_landau_evolution(
             T_eq = 0.5 * (T11_all[1] + T22_all[1])
             Δ0 = 0.5 * (T11_all[1] - T22_all[1])
             t_ref = collect(range(t_lo, t_hi; length = 200))
-            λ_ex = 8.0 * νf
-            lines!(ax_mom, t_ref, T_eq .+ Δ0 .* exp.(-λ_ex .* t_ref);
+            decay = exp.(-8.0 * νf .* (t_ref .- t_lo))
+            lines!(ax_mom, t_ref, T_eq .+ Δ0 .* decay;
                 color = :black, linestyle = :dot, linewidth = 1.3, label = "exact")
-            lines!(ax_mom, t_ref, T_eq .- Δ0 .* exp.(-λ_ex .* t_ref);
+            lines!(ax_mom, t_ref, T_eq .- Δ0 .* decay;
                 color = :black, linestyle = :dot, linewidth = 1.3)
         end
         lines!(ax_mom, t_all, T11_all; color = (:steelblue, 0.25), linewidth = 1.1)

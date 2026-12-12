@@ -127,3 +127,65 @@ end
         T(0.5); t0 = T(0.2), ν = -one(T))
     @test_throws r"^ArgumentError: t, t0, and ν must be finite$" bkw_fourth_moment(T(NaN))
 end
+
+@testset "velocity_moments_2d weights each particle, $T" for T in (Float64, Float32)
+    # Unequal weights of total mass 2 on an asymmetric set; the reference is the matrix form of
+    # the moments in BigFloat.
+    v = T[1.0 -2.0 0.5 3.0;
+          0.5 1.0 -1.5 -0.25]
+    w = T[0.2, 0.8, 0.4, 0.6]
+    m = velocity_moments_2d(v, w)
+
+    vb, wb = big.(v), big.(w)
+    M = sum(wb)
+    c = vb .- (vb * wb) ./ M
+    r2 = c[1, :] .^ 2 .+ c[2, :] .^ 2
+    expected = (mass = M, P1 = sum(wb .* vb[1, :]), P2 = sum(wb .* vb[2, :]),
+        energy = sum(wb .* (vb[1, :] .^ 2 .+ vb[2, :] .^ 2)) / 2,
+        T11 = sum(wb .* c[1, :] .^ 2) / M, T22 = sum(wb .* c[2, :] .^ 2) / M,
+        T12 = sum(wb .* c[1, :] .* c[2, :]) / M, M4 = sum(wb .* r2 .^ 2) / M)
+    for key in keys(expected)
+        @test isapprox(getproperty(m, key), T(expected[key]); rtol = 32 * eps(T))
+    end
+end
+
+@testset "anisotropy_decay_rate drops the samples below the threshold, $T" for T in (Float64, Float32)
+    # The gap follows 0.2 e^{−8t} for six samples and then sits at 1e-20, below
+    # `threshold * g₀ = 2e-13`; a fit that kept those samples would not return 8.
+    t = collect(range(zero(T), one(T); length = 11))
+    gap = [k ≤ 6 ? T(0.2) * exp(-T(8) * t[k]) : T(1e-20) for k in eachindex(t)]
+    λ = anisotropy_decay_rate(t, gap, zeros(T, length(t)))
+    @test isapprox(λ, T(8); rtol = T == Float64 ? 1e-12 : 1e-5)
+end
+
+@testset "weighted_histogram_2d on two different axes, $T" for T in (Float64, Float32)
+    # Cells of the widths 1, 1, 2 along v₁ and 0.5, 1.5 along v₂. The particle at v₁ = 3 lies on
+    # the last edge of the first axis and the one at v₂ = 0 on the last edge of the second axis;
+    # both belong to the last cell of that axis.
+    edges1 = T[-1.0, 0.0, 1.0, 3.0]
+    edges2 = T[-2.0, -1.5, 0.0]
+    v = T[0.5 2.0 3.0 -0.5;
+          -1.75 -0.5 -1.0 0.0]
+    w = T[0.3, 0.7, 0.2, 0.1]
+    expected = T[0.0 0.1/1.5;
+                 0.3/0.5 0.0;
+                 0.0 0.9/3.0]
+    H = weighted_histogram_2d(v, w, edges1, edges2)
+    @test size(H) == (3, 2)
+    @test isapprox(H, expected; rtol = 8 * eps(T))
+end
+
+@testset "bkw_fourth_moment at the BKW time ν t + t0, $T" for T in (Float64, Float32)
+    # K(τ) = 1 − e^{−2τ}/2 gives K = 1/2 and M₄ = 6 at τ = 0, and K = 3/4 and M₄ = 15/2 at
+    # τ = log(2)/2, reached here through t0 alone, through t and t0, and through t and ν.
+    @test isapprox(bkw_fourth_moment(zero(T); t0 = zero(T), ν = T(3)), T(6); rtol = 8 *
+                                                                                    eps(T))
+    τ = log(T(2)) / 2
+    @test isapprox(bkw_fourth_moment(zero(T); t0 = τ, ν = T(3)), T(7.5); rtol = 16 * eps(T))
+    @test isapprox(bkw_fourth_moment(τ / 2; t0 = τ / 2, ν = one(T)), T(7.5); rtol = 16 *
+                                                                                    eps(T))
+    @test isapprox(bkw_fourth_moment(τ / 4; t0 = zero(T), ν = T(4)), T(7.5); rtol = 16 *
+                                                                                    eps(T))
+    # ν = 0 freezes the moment at t0.
+    @test isapprox(bkw_fourth_moment(T(5); t0 = τ, ν = zero(T)), T(7.5); rtol = 16 * eps(T))
+end
