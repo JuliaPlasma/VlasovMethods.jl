@@ -526,27 +526,65 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2``
     (``\omega_p^2 = q^2 \sum \Lambda / L``, recomputed dynamically from `st.Λ` on each step) are
     grouped into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
-    trigonometric rotation. This removes the light-speed CFL limit and, on
-    [`CoadjointFourierBasis`](@ref), the plasma-frequency step limit of the spatially uniform
-    (``k = 0``) plasma oscillation.
-  - Non-uniform modes keep a step limit: their plasma response stays split between ``\Phi_V``
-    and ``\Phi_{T_1}``. The limit depends on the grid and comes in bands. With ``L = 4\pi``,
-    ``\omega_p = 2`` and ``N = 16`` (the fixture of the tests), a perturbation of amplitude
-    ``10^{-10}`` in ``A_2`` or in the density stays bounded over 500 steps for
-    ``\omega_p \Delta t \le 0.8`` on both bases and both orders, and grows at
-    ``\omega_p \Delta t = 0.9``. On the Fourier basis with ``N = 32`` it also grows at ``0.9``,
-    and with ``N = 8`` it stays bounded up to ``1.5``. On [`CoadjointSplineBasis`](@ref), a uniform state keeps the
-    limit too, because its rounding-level non-uniform content grows. Removing this limit is
-    [issue #196](https://github.com/JuliaPlasma/VlasovMethods.jl/issues/196).
+    trigonometric rotation. This removes the light-speed CFL limit and the plasma-frequency
+    step limit of the spatially uniform (``k = 0``) plasma oscillation.
+  - With `diamagnetic = true` and ``\omega_p \ne 0``, the non-uniform plasma response is
+    integrated implicitly: between the two halves of ``\Phi_{\mathrm{EM}}``, one plasma substep
+    applies the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1``
+    and ``A_2``, with the potential of the mean of the old and new density. A Picard iteration
+    with a per-mode linear-response preconditioner and Anderson acceleration solves for that
+    potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
+    the metric of the basis to rounding: each Krylov solve ends at a relative residual
+    ≤ `16 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
+    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
+    kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
+    beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and
+    ``N = 16`` (the fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2``
+    or in the orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on
+    both bases and both orders: the non-uniform plasma response sets no stability step limit up to
+    that step. The Picard iteration converges only up to a step that depends on the state;
+    beyond it, the step throws `ErrorException` and rolls back the state (K222 of
+    `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
+    matrix-free, by the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
+    by the kinetic diagonal of the system, on an operator that applies the potential through the
+    1D FFT plans, so the workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each
+    solve has a budget of 600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall
+    where a dense solve would succeed, and the step then also throws `ErrorException` and rolls
+    back (K219 of `KNOWN_ISSUES.md`).
+    `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
+  - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
+    condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
+    only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+    ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` at the frozen ``\bar{A}_1`` of that substep
+    and ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its kinetic
+    phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each
+    of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied
+    modes, ``\lambda_{\min}`` the smallest over all modes, ``w = 1`` for `order = 2` and
+    ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70`` for `order = 4`. The half of
+    ``\Phi_{\mathrm{EM}}`` before a plasma substep can move ``\bar{A}_1``, so the frequencies at
+    the start of the step do not settle the condition. Beyond it an occupied mode gets an
+    ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
+    ``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
+    exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state,
+    in the asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
+    `diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49
+    times on the spline basis; at order 4 the ratio grows at larger steps.
+  - A [`CoadjointMaxwellWorkspace`](@ref)`(st; implicit = false)` holds none of the buffers of
+    the implicit substep, among them the Arnoldi basis of its Krylov solve, and serves only
+    `diamagnetic = false`.
+  - With `diamagnetic = false`, or with ``\omega_p = 0``, the plasma substep is the explicit
+    split ``\Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2)``, and non-uniform modes
+    keep a plasma-frequency step limit.
   - `order = 2` applies the symmetric Strang composition
-    ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``;
-    `order = 4` applies the symmetric Yoshida triple jump
+    ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ P(\tau) \circ \Phi_{\mathrm{EM}}(\tau/2)``,
+    with the plasma substep ``P``; `order = 4` applies the symmetric Yoshida triple jump
     ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``.
-  - On [`CoadjointFourierBasis`](@ref), all three substeps are explicit, exact, and zero-allocation
-    when reusing a preallocated [`CoadjointMaxwellWorkspace`](@ref)`(st)`. On
-    [`CoadjointSplineBasis`](@ref), ``\Phi_V`` uses an exact-``M``-unitary midpoint Padé-[2/2]
-    Picard iteration paired with the midpoint trapezoidal transverse current, and ``\Phi_{T_1}``
-    applies the exact circulant FFT kinetic exponential.
+  - On [`CoadjointFourierBasis`](@ref), the explicit substeps are exact. On
+    [`CoadjointSplineBasis`](@ref), the explicit ``\Phi_V`` uses an exact-``M``-unitary midpoint
+    Padé-[2/2] Picard iteration paired with the midpoint trapezoidal transverse current, and
+    ``\Phi_{T_1}`` applies the exact circulant FFT kinetic exponential. With a preallocated
+    [`CoadjointMaxwellWorkspace`](@ref)`(st)`, a warm step allocates nothing on the Fourier basis,
+    and nothing on the spline basis with `diamagnetic = true`.
 
 Advance in place with [`coadjoint_maxwell_step!`](@ref)`(st, method, ws, τ)` or write full HDF5
 trajectories (`t`, `Lambda`, `p2_nodes`, `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`,
