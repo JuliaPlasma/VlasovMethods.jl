@@ -103,6 +103,10 @@ per element of `series`, in the same order, whose `string` is drawn as a legend 
 `xlabel` and `ylabel` label the axes. `yscale` is the scale of the `y` axis: `identity`, linear,
 or `log10`, to read a decaying error or values that span orders of magnitude.
 
+The `x` axis spans `t[1]` to `t[end]` exactly, with no padding, so that a run's figure starts at
+its initial time and ends at its final time. Where `t[1]` or `t[end]` is not finite, or
+`t[1] < t[end]` does not hold, Makie chooses the limits.
+
 # Throws
 
 - `ArgumentError` when `series` holds no line, or a line holds no value, and when `yscale` is
@@ -133,8 +137,8 @@ order numbers the groups, and `series` any collection of vectors of `length(t)` 
 field energy of every sample of a sweep for one model. Group `i` draws each of its lines in
 `colors[i]` at the opacity `0.5`, so that the lines of one group read as a band, and
 `string(name)` is the label of a legend entry of that colour in the axis' top right corner.
-`xlabel` and `ylabel` label the axes, and `yscale` is the scale of the `y` axis, as for
-[`plot_series`](@ref).
+`xlabel` and `ylabel` label the axes, `yscale` is the scale of the `y` axis, and the `x` axis
+spans `t[1]` to `t[end]` exactly, as for [`plot_series`](@ref).
 
 # Throws
 
@@ -167,7 +171,9 @@ Each element of `runs` has the fields `t` and `y`, the series drawn as a line, `
 its line. Run `i` is drawn in `colors[i]`. `reference` has the fields `t`, `y` and `label`, a line
 drawn black and dashed, such as the textbook rate laid through a peak, so that its slope compares
 with the peaks of each run. The legend is in the axis' bottom left corner. `title` is the axis'
-title.
+title. The `t` axis spans the runs exactly, with no padding: from the smallest first time of a run
+to the largest last time, so that a reference line beyond them is cut at their ends. Where either
+end is not finite, or the first is not below the last, Makie chooses the limits.
 
 # Throws
 
@@ -362,6 +368,9 @@ one value has the single drift zero, and is refused. Where every value on the ax
 within the positive finite `Float64`s. Makie's own limits would span the decades between `c²` and
 one, and `c²` is zero for `floatmin` of `Float64`, so the figure would not save.
 
+The `t` axis spans `t[1]` to `t[end]` exactly, with no padding, so that it starts at the initial
+time, although the drift there is dropped, as for [`plot_series`](@ref).
+
 # Throws
 
 - `ArgumentError` when the second argument holds no quantity, when `t` or a quantity holds no
@@ -386,7 +395,8 @@ fig = plot_entropy(t, S)
 ```
 
 A pair whose time or entropy is `NaN` or `Inf` is dropped, and the rest of the line is drawn. A
-series of one value is drawn as a marker.
+series of one value is drawn as a marker. The `t` axis spans `t[1]` to `t[end]` exactly, as for
+[`plot_series`](@ref).
 
 # Throws
 
@@ -413,7 +423,8 @@ is dropped from a series that has a positive value; a series that is zero at eve
 one decade below the smallest positive value on the axis, or at `floatmin` of its element type
 where no value is positive, as [`plot_drift`](@ref) describes. A series of one value is drawn as
 a marker. Where every value on the axis is the same, as where both series are zero, the axis
-spans a decade on each side of it.
+spans a decade on each side of it. The `t` axis spans `t[1]` to `t[end]` exactly, as for
+[`plot_series`](@ref).
 
 # Throws
 

@@ -116,6 +116,14 @@ function VlasovMethods.plot_particles(SS::Snapshots, ts::Integer, p::Integer;
     return fig
 end
 
+# The `t` axis of a figure over a whole run: it spans the first to the last time, `t₀` to `t₁`,
+# with no padding. Where the two are not finite, or `t₀ < t₁` does not hold, such as for a series
+# of one value, no span is set and Makie keeps its own limits.
+function _time_limits!(ax, t₀, t₁)
+    isfinite(t₀) && isfinite(t₁) && t₀ < t₁ && xlims!(ax, t₀, t₁)
+    return nothing
+end
+
 # The series of `plot_series` and of each group of `plot_groups`, and the labels of `plot_series`,
 # checked before anything is drawn: an empty collection has no line to draw, an empty line holds
 # no value, a line of another length would pair its values with the wrong abscissae, and a label
@@ -160,6 +168,7 @@ function VlasovMethods.plot_series(t::AbstractVector, series;
         end
     end
     isnothing(labels) || axislegend(ax)
+    _time_limits!(ax, first(t), last(t))
     return fig
 end
 
@@ -306,6 +315,7 @@ function VlasovMethods.plot_drift(t::AbstractVector, quantities;
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, first(t), last(t))
     axislegend(ax)
     return fig
 end
@@ -316,6 +326,7 @@ function VlasovMethods.plot_entropy(t::AbstractVector, S::AbstractVector)
     fig = Figure()
     ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h")
     _series!(ax, _finite_pairs(t, S, "t", "S")...)
+    _time_limits!(ax, first(t), last(t))
     return fig
 end
 
@@ -335,6 +346,7 @@ function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, first(t), last(t))
     axislegend(ax)
     return fig
 end
@@ -410,6 +422,7 @@ function VlasovMethods.plot_groups(t::AbstractVector, groups; xlabel = "t", ylab
     end
     axislegend(ax, [LineElement(color = shade) for shade in shades],
         [string(name) for (name, _) in groups])
+    _time_limits!(ax, first(t), last(t))
     return fig
 end
 
@@ -434,6 +447,8 @@ function VlasovMethods.plot_damping(runs, reference; title = "",
     lines!(ax, reference.t, reference.y; color = :black, linestyle = :dash,
         label = string(reference.label))
     axislegend(ax; position = :lb)
+    # the runs are the simulation, and the reference line is drawn within their span
+    _time_limits!(ax, minimum(run -> first(run.t), runs), maximum(run -> last(run.t), runs))
     return fig
 end
 
