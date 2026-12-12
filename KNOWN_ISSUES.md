@@ -1800,6 +1800,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out
 
+### K221 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
+
+- **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
+- **evidence:** the Wigner velocity matrix (`E_v[idx, jv] = inv_scale * cis(-vj * (T(s) * hx) * inv_hbar)`)
+  and the Husimi wavepackets (`F_i[j, l] = gl * cis(-v_e[j] * dl)`) form the velocity phase in
+  plain `T`, and the evaluation guards check only that each `v` is finite. On
+  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.25)` with one constant orbital, the electrostatic
+  `wigner_distribution(d, T[0.5], T[floatmax(T) / 2])` and `husimi_distribution` of a
+  `CoadjointOrbitDistribution`, and both readouts of a `CoadjointMaxwellState` in the mechanical
+  velocity `v1`, throw `DomainError with -Inf: sincos(x) is only defined for finite x.`, in
+  `Float64` and `Float32`. No decided edge names a finite velocity whose phase overflows.
+- **kind:** defect
+- **found:** 2026-12-11; both velocity phases are unchanged since 431d4f9, and the
+  `CoadjointMaxwellState` readouts share them with the electrostatic readouts
+
 ### K222 · With `diamagnetic = true`, the Picard iteration of the implicit plasma substep of `coadjoint_maxwell_step!` does not converge beyond a step that depends on the state.
 
 - **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`

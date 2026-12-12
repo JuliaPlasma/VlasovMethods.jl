@@ -240,16 +240,18 @@ include("lowrank/parity_midpoint.jl")
 export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
 
 # The 1D1V coadjoint-orbit low-rank representation: periodic Fourier and B-spline bases,
-# positive density-operator distribution, exact operator invariants, Wigner/Husimi readouts,
-# and CFL-free exact-Lie–Poisson split-step time integrators.
+# positive density-operator distribution, exact operator invariants, and CFL-free
+# exact-Lie–Poisson split-step time integrators.
 include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
-include("coadjoint/readout.jl")
 include("coadjoint/integrator.jl")
 
 # 1D2V Coulomb-gauge coadjoint-orbit Vlasov–Maxwell state, fields, invariants, and integrators.
 include("coadjoint/maxwell_distribution.jl")
 include("coadjoint/maxwell_integrator.jl")
+
+# Wigner and Husimi readouts of the 1D1V distribution and the 1D2V Vlasov–Maxwell state.
+include("coadjoint/readout.jl")
 
 # 2D2V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
 include("coadjoint/magnetic.jl")
