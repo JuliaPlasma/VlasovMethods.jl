@@ -1436,4 +1436,10 @@ end
     @test isnothing(set)
     set, _ = time_limits(plot_series(T[2, 1, 0], (T[1, 2, 3],)))
     @test isnothing(set)
+
+    # an abscissa in any order, such as the parameters of a sweep, with `t[1] < t[end]`: a span
+    # from `t[1]` to `t[end]` would hide the point at `t = 0`
+    set, drawn = time_limits(plot_series(T[1, 0, 2], (T[1, 2, 3],)))
+    @test isnothing(set)
+    @test first(drawn) < 0
 end

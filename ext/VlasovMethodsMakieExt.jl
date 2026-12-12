@@ -124,6 +124,14 @@ function _time_limits!(ax, t₀, t₁)
     return nothing
 end
 
+# The span of the times `t` alone. Only a sorted `t` runs from `first(t)` to `last(t)`: on other
+# abscissae, such as the parameters of a sweep in any order, the span would hide points, so Makie
+# keeps its own limits.
+function _time_limits!(ax, t::AbstractVector)
+    issorted(t) && _time_limits!(ax, first(t), last(t))
+    return nothing
+end
+
 # The series of `plot_series` and of each group of `plot_groups`, and the labels of `plot_series`,
 # checked before anything is drawn: an empty collection has no line to draw, an empty line holds
 # no value, a line of another length would pair its values with the wrong abscissae, and a label
@@ -168,7 +176,7 @@ function VlasovMethods.plot_series(t::AbstractVector, series;
         end
     end
     isnothing(labels) || axislegend(ax)
-    _time_limits!(ax, first(t), last(t))
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -315,7 +323,7 @@ function VlasovMethods.plot_drift(t::AbstractVector, quantities;
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
-    _time_limits!(ax, first(t), last(t))
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -326,7 +334,7 @@ function VlasovMethods.plot_entropy(t::AbstractVector, S::AbstractVector)
     fig = Figure()
     ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h")
     _series!(ax, _finite_pairs(t, S, "t", "S")...)
-    _time_limits!(ax, first(t), last(t))
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -346,7 +354,7 @@ function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
-    _time_limits!(ax, first(t), last(t))
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -422,7 +430,7 @@ function VlasovMethods.plot_groups(t::AbstractVector, groups; xlabel = "t", ylab
     end
     axislegend(ax, [LineElement(color = shade) for shade in shades],
         [string(name) for (name, _) in groups])
-    _time_limits!(ax, first(t), last(t))
+    _time_limits!(ax, t)
     return fig
 end
 

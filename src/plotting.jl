@@ -104,8 +104,9 @@ per element of `series`, in the same order, whose `string` is drawn as a legend 
 or `log10`, to read a decaying error or values that span orders of magnitude.
 
 The `x` axis spans `t[1]` to `t[end]` exactly, with no padding, so that a run's figure starts at
-its initial time and ends at its final time. Where `t[1]` or `t[end]` is not finite, or
-`t[1] < t[end]` does not hold, Makie chooses the limits.
+its initial time and ends at its final time. Where `t` is not sorted, `t[1]` or `t[end]` is not
+finite, or `t[1] < t[end]` does not hold, Makie chooses the limits, so that an abscissa in any
+order, such as the parameters of a sweep, hides no point.
 
 # Throws
 

@@ -412,11 +412,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
   their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the first and the last time of its
   runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on each side, so a
-  run's figure started before its initial time; and `plot_drift` and `plot_error`, which drop the
-  zero drift or error at `t[1]` from a logarithmic axis, started their axis at `t[2]`, so the
-  conservation figures of `scripts/collision_diagnostics.jl` did not show the start of the run.
-  Where `t[1]` or `t[end]` is not finite, or `t[1] < t[end]` does not hold, as for one time,
-  Makie still chooses the limits.
+  run's figure started before its initial time. `plot_drift` and `plot_error`, which drop the zero
+  drift or error at `t[1]` from a logarithmic axis, fitted their axis to the times from `t[2]`, so
+  it started before or after `t[1]` with the number of times: after it for fewer than 22 evenly
+  spaced times. Where `t` is not sorted, `t[1]` or `t[end]` is not finite, or `t[1] < t[end]` does
+  not hold, as for one time, Makie still chooses the limits.
 - **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
   stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
   `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
