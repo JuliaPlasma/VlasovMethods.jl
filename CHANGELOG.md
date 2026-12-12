@@ -19,6 +19,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the right-hand
+  side and the spline projection of a collision run as an animation**, one frame per element of
+  `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. Each frame has the
+  fields of a panel of `plot_velocity_projections` and the right-hand side `v̇` at its `v`. The
+  projection panel keeps one set of limits over the whole animation; the right-hand-side panel
+  fits each frame, because the right-hand side of a relaxing cloud shrinks by orders of magnitude
+  (about 40 times from `t = 0` to `t = 0.5` in `scripts/lenard_bernstein.jl --model lb`).
+- **`plot_velocity_projections` takes `rhs_title`**, by default the former fixed title
+  `"right-hand side at t = 0"`, so that a right-hand side evaluated at another time names it.
+- **`scripts/lenard_bernstein.jl` draws the right-hand side and the projection at the first and at
+  the last time (`<stem>_initial.png`, `<stem>_final.png`), animates them over the run
+  (`<stem>_projections.gif`), and draws the relative drift of the mass, the momentum and the
+  energy (`<stem>_conservation.png`) and the entropy `S_h` (`<stem>_entropy.png`)**, with
+  `<stem> = lenard_bernstein_<model>`. It prints the largest relative drift of the momentum and of
+  the energy and the entropy at both ends of the run. With the defaults (`seed 2`, `dt = 0.01`,
+  `t ∈ [0, 1]`), `clb` and `rclb` hold both drifts below `1e-15`, and `lb` drifts by `0.63` in
+  the momentum and `0.060` in the energy. The combined figure `<stem>.png` is unchanged.
 - **`wigner_distribution` and `husimi_distribution` read out a `CoadjointMaxwellState`** in the
   mechanical velocity `v1 = p1 - q * A1_bar`, gauge invariantly: the Wigner correlation carries
   the straight-line Wilson-line (Peierls) phase `exp(-(iq/ħ) ∫ A₁)` over `[x - s/2, x + s/2]`,
