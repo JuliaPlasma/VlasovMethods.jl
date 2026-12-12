@@ -96,59 +96,93 @@ function ParityMidpoint(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan::T
         Int(max_iterations), arakawa)
 end
 
-function _grid_parity_midpoint_phi(m::ParityMidpoint, g_mat::AbstractMatrix)
+# Writes into `y`, of `nx * nv` values, the velocity-even state whose first `cld(nv, 2)` columns
+# are the values of `x`, x fastest.
+function _unpack_even_vec!(y, x, nx, nv)
+    for j in 1:cld(nv, 2), i in 1:nx
+
+        val = x[(j - 1) * nx + i]
+        y[(j - 1) * nx + i] = val
+        y[(nv - j) * nx + i] = val
+    end
+    return y
+end
+
+# The buffers of the step of the grid `ParityMidpoint` `m`: `ρ` and `ϕ` over x, `x_c` over the
+# half-velocity unknowns, and the others over the state. `x_c` holds NaN, which no iterate
+# equals, here and again at the start of every `_grid_parity_midpoint_step`, because the buffers
+# outlive a step and f⁻ changes between steps; the first Jacobian–vector product of a step then
+# fills the cache of the iterate.
+function _grid_parity_midpoint_buffers(m::ParityMidpoint{T}) where {T}
+    nx, nv = m.work.nx, m.work.nv
+    state() = Vector{T}(undef, nx * nv)
+    return (ρ = Vector{T}(undef, nx), ϕ = Vector{T}(undef, nx),
+        x_c = fill(T(NaN), nx * cld(nv, 2)), y = state(), g = state(), h = state(),
+        q = state(), P = state(), g_c = state(), h_c = state(), m_c = state(), W = state(),
+        δϕ = state(), t1 = state(), t2 = state())
+end
+
+# The residual R(x) = 2 (y - f⁺) - τ P(m, h) of the Schur midpoint system on the half-velocity
+# unknowns `x`, written into `r`, with y the even state of x, g = F0 + y, h = h(g) and
+# m = f⁻ + τ/2 P(g, h). `F0`, `fp` and `fm` are vectors of `nx * nv` values.
+function _grid_parity_midpoint_residual!(r, x, m::ParityMidpoint, kinetic, F0, fp, fm, τ,
+        buffers = _grid_parity_midpoint_buffers(m))
+    (; ρ, ϕ, y, g, h, q, P) = buffers
     a = m.work
-    ρ = a.hv .* vec(sum(g_mat; dims = 2))
-    return repeat(m.model.work * ρ, a.nv)
+    _unpack_even_vec!(y, x, a.nx, a.nv)
+    g .= F0 .+ y
+    _parity_field!(h, ρ, ϕ, a, m.model.work, g, kinetic)
+    _parity_bracket!(q, a, g, h)
+    q .= fm .+ (τ / 2) .* q
+    _parity_bracket!(P, a, q, h)
+    n = length(r)
+    r .= 2 .* (view(y, 1:n) .- view(fp, 1:n)) .- τ .* view(P, 1:n)
+    return r
 end
 
-function _grid_parity_midpoint_field(m::ParityMidpoint, a_mat::AbstractMatrix, h_vec::AbstractVector)
-    return reshape(_parity_bracket(m.work, vec(a_mat), h_vec), m.work.nx, m.work.nv)
+# The derivative of `_grid_parity_midpoint_residual!` at `x` in the direction `w`, written into
+# `Jv`. g, h and m at `x` are cached in `g_c`, `h_c` and `m_c` of `buffers`, keyed on `x_c`.
+function _grid_parity_midpoint_jvp!(
+        Jv, x, w, m::ParityMidpoint, kinetic, F0, fm, τ,
+        buffers = _grid_parity_midpoint_buffers(m))
+    (; ρ, ϕ, x_c, y, g_c, h_c, m_c, W, δϕ, t1, t2) = buffers
+    a = m.work
+    G = m.model.work
+    if x != x_c
+        x_c .= x
+        _unpack_even_vec!(y, x, a.nx, a.nv)
+        g_c .= F0 .+ y
+        _parity_field!(h_c, ρ, ϕ, a, G, g_c, kinetic)
+        _parity_bracket!(m_c, a, g_c, h_c)
+        m_c .= fm .+ (τ / 2) .* m_c
+    end
+    _unpack_even_vec!(W, w, a.nx, a.nv)
+    _parity_field!(δϕ, ρ, ϕ, a, G, W)
+    _parity_bracket!(t1, a, W, h_c)
+    _parity_bracket!(t2, a, g_c, δϕ)
+    t1 .= (τ / 2) .* (t1 .+ t2)
+    _parity_bracket!(t2, a, m_c, δϕ)
+    _parity_bracket!(δϕ, a, t1, h_c)
+    n = length(Jv)
+    Jv .= 2 .* view(W, 1:n) .- τ .* (view(t2, 1:n) .+ view(δϕ, 1:n))
+    return Jv
 end
 
-function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, τ) where {T}
+function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, τ,
+        buffers = _grid_parity_midpoint_buffers(m)) where {T}
     nx, nv = size(fp)
-    nh = cld(nv, 2)
-    scale = norm(F0 .+ fp .+ fm)
-
-    x_cache = fill(T(NaN), nx * nh)
-    y_buf = similar(fp)
-    W_buf = similar(fp)
-    g_cache = similar(fp)
-    h_cache = Vector{T}(undef, nx * nv)
-    m_cache = similar(fm)
-
-    function residual!(r, x, p)
-        _unpack_even_mat!(y_buf, reshape(x, nx, nh))
-        g = F0 .+ y_buf
-        h = _grid_parity_midpoint_phi(m, g) .+ kinetic
-        q = _grid_parity_midpoint_field(m, g, h)
-        mm = fm .+ (τ / 2) .* q
-        R = 2 .* (y_buf .- fp) .- τ .* _grid_parity_midpoint_field(m, mm, h)
-        r .= vec(view(R, :, 1:nh))
-        return r
-    end
-
-    function jvp!(Jv, x, w, p)
-        if x != x_cache
-            x_cache .= x
-            _unpack_even_mat!(y_buf, reshape(x, nx, nh))
-            g_cache .= F0 .+ y_buf
-            h_cache .= _grid_parity_midpoint_phi(m, g_cache) .+ kinetic
-            q = _grid_parity_midpoint_field(m, g_cache, h_cache)
-            m_cache .= fm .+ (τ / 2) .* q
-        end
-        _unpack_even_mat!(W_buf, reshape(w, nx, nh))
-        δϕ = _grid_parity_midpoint_phi(m, W_buf)
-        δq = _grid_parity_midpoint_field(m, W_buf, h_cache) .+
-             _grid_parity_midpoint_field(m, g_cache, δϕ)
-        δm = (τ / 2) .* δq
-        JR = 2 .* W_buf .-
-             τ .* (_grid_parity_midpoint_field(m, m_cache, δϕ) .+
-              _grid_parity_midpoint_field(m, δm, h_cache))
-        Jv .= vec(view(JR, :, 1:nh))
-        return Jv
-    end
+    a = m.work
+    G = m.model.work
+    F0v, fpv, fmv = vec(F0), vec(fp), vec(fm)
+    (; ρ, ϕ, x_c, y, g, h, q) = buffers
+    fill!(x_c, T(NaN))
+    g .= F0v .+ fpv .+ fmv
+    scale = norm(g)
+    residual!(r, x, p) = _grid_parity_midpoint_residual!(
+        r, x, m, kinetic, F0v, fpv, fmv, τ,
+        buffers)
+    jvp!(Jv, x, w, p) = _grid_parity_midpoint_jvp!(
+        Jv, x, w, m, kinetic, F0v, fmv, τ, buffers)
 
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
@@ -163,11 +197,12 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
         "the Schur midpoint solve of grid ParityMidpoint returned $(status.code), with " *
         "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
 
-    y_sol = _unpack_even_mat(reshape(x, nx, nh), nv)
-    g_sol = F0 .+ y_sol
-    h_sol = _grid_parity_midpoint_phi(m, g_sol) .+ kinetic
-    fp_new = 2 .* y_sol .- fp
-    fm_new = fm .+ τ .* _grid_parity_midpoint_field(m, g_sol, h_sol)
+    _unpack_even_vec!(y, x, nx, nv)
+    g .= F0v .+ y
+    _parity_field!(h, ρ, ϕ, a, G, g, kinetic)
+    _parity_bracket!(q, a, g, h)
+    fp_new = 2 .* reshape(y, nx, nv) .- fp
+    fm_new = fm .+ τ .* reshape(q, nx, nv)
     fp_new .= (fp_new .+ fp_new[:, end:-1:1]) ./ 2
     fm_new .= (fm_new .- fm_new[:, end:-1:1]) ./ 2
     return fp_new, fm_new
@@ -191,6 +226,7 @@ function run!(method::ParityMidpoint{T, <:VlasovPoisson{1, 1, <:GridDistribution
     F0 = repeat(permutedims(background), nx, 1)
     fp, fm = parity_split(method.initial, background)
     state(fp, fm) = vec(parity_merge(background, fp, fm))
+    buffers = _grid_parity_midpoint_buffers(method)
 
     h5 = h5open(h5file, "w")
     try
@@ -201,7 +237,7 @@ function run!(method::ParityMidpoint{T, <:VlasovPoisson{1, 1, <:GridDistribution
         h5t[1] = tspan[1]
 
         @showprogress 5 for n in 1:(length(times) - 1)
-            fp, fm = _grid_parity_midpoint_step(method, kinetic, F0, fp, fm, tstep)
+            fp, fm = _grid_parity_midpoint_step(method, kinetic, F0, fp, fm, tstep, buffers)
             h5z[:, n + 1] = state(fp, fm)
             h5t[n + 1] = times[n]
         end
