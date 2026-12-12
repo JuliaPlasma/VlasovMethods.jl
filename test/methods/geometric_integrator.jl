@@ -1,6 +1,7 @@
 using GeometricIntegrators: GeometricIntegrators
 using GeometricEquations: ntime
 using GeometricSolutions: GeometricSolutions
+using GeometricSolvers: GeometricSolvers
 using HDF5: h5read
 using Random
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis, (..)
@@ -43,6 +44,60 @@ end
         VlasovMethods.GeometricIntegrator(lenard_bernstein(M), tspan, tstep).integrator)
     @test ntime(sol) + 1 == length(times)
     @test all(z[:, n + 1] == sol.q[n] for n in 0:ntime(sol))
+end
+
+# One Newton iteration and no absolute residual bound end every step of the implicit midpoint rule
+# with `MAXITERS`: `run!` warns at the failures 1, 2 and 4 of the 5 steps, names the code and the
+# step, and writes every state.
+@testset "run! of a GeometricIntegrator warns at a capped step and goes on" begin
+    tspan = (0.0, 5e-3)
+    tstep = 1e-3
+    method = GeometricIntegrators.ImplicitMidpoint()
+
+    model = lenard_bernstein(LenardBernstein)
+    v₀ = copy(model.dist.particles.v[1, :])
+    equation = VlasovMethods.GeometricIntegrator(model, tspan, tstep, method).equation
+    integrator = GeometricIntegrators.Integrators.GeometricIntegrator(equation, method;
+        solver = VlasovMethods._lb_solver(method, model), max_iterations = 1, f_abstol = 0.0)
+    capped = VlasovMethods.GeometricIntegrator(model, equation, integrator)
+    h5file = joinpath(mktempdir(), "geometric_integrator_capped.hdf5")
+
+    dist = @test_logs (:warn, r"MAXITERS.* n=1\b", VlasovMethods) (:warn,
+        r"MAXITERS.* n=2\b", VlasovMethods) (:warn, r"MAXITERS.* n=4\b", VlasovMethods) run!(
+        capped, h5file)
+    @test dist === model.dist
+
+    z = h5read(h5file, "z")
+    @test size(z) == (length(v₀), 6)
+    @test z[:, 1] == v₀
+    @test z[:, 2] != z[:, 1]
+    @test z[:, end] == model.dist.particles.v[1, :]
+end
+
+# Each return code of a step, as `run!` reads it: `nothing` and `SUCCESS` change nothing,
+# `NONFINITE` and `SINGULAR` throw, and every other failure is counted and warned at the failures
+# 1, 2, 4, 8, … of the run. No fixture of the package makes a step return `SINGULAR`, `STALLED` or
+# `LINESEARCH_FAILED`, so the statuses are built here.
+@testset "run! reads the status of each step" begin
+    GS = GeometricSolvers
+    status(code) = GS.SolverStatus{Float64}(
+        code, Int32(3), 0.5, 0.25, Int32(0), false, false)
+
+    @test @test_logs(VlasovMethods._check_status(nothing, 7, 2)) == 2
+    @test @test_logs(VlasovMethods._check_status(status(GS.SUCCESS), 7, 2)) == 2
+
+    for code in (GS.NONFINITE, GS.SINGULAR)
+        @test_throws ErrorException("GeometricSolvers returned $(code) at step n=7 after 3 " *
+                                    "iterations, with residual norm 0.5") VlasovMethods._check_status(
+            status(code), 7, 2)
+    end
+
+    for code in (GS.MAXITERS, GS.STALLED, GS.LINESEARCH_FAILED)
+        warning = Regex("^GeometricSolvers returned $(code) at step n=7, failure 4 of this run")
+        @test @test_logs((:warn, warning, VlasovMethods),
+            VlasovMethods._check_status(status(code), 7, 3)) == 4
+        @test @test_logs(VlasovMethods._check_status(status(code), 7, 4)) == 5
+    end
 end
 
 @testset "the method argument of GeometricIntegrator(::LenardBernstein, …)" begin

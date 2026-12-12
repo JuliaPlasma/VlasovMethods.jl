@@ -29,6 +29,14 @@ The file holds the dataset `z` of the size `(n, ntime)`, one column per state, a
 `t` of the `ntime` times of the solution that `GeometricIntegrators.integrate` returns for the same
 problem, the initial time included. The file is created, or overwritten, and closed on return, also
 when a step throws. A progress bar is shown for a run of more than five seconds.
+
+A step of a method that solves a nonlinear system returns the `GeometricSolvers.SolverStatus` of
+its solve. A step whose status is `NONFINITE` or `SINGULAR` ends the run with an `ErrorException`
+that names the code and the step `n`: the columns of `z` before that step hold their states, the
+state of that step is not written, and the model is not changed. Any other failed status, such as
+`MAXITERS`, `STALLED` or `LINESEARCH_FAILED`, counts as a failure of the run and is logged by a
+warning that names the code and the step at the failures 1, 2, 4, 8, … of the run; the run goes
+on and writes the state.
 """
 function run!(int::GeometricIntegrator, h5file)
     # initial conditions
@@ -59,10 +67,12 @@ function run!(int::GeometricIntegrator, h5file)
         int.integrator, GeometricEquations.initialstate(prob))
 
     # loop over time steps showing progress bar
+    failures = 0
     try
         @showprogress 5 for n in 1:(length(times) - 1)
             GeometricIntegrators.reset!(solstep, times[n])
-            GeometricIntegrators.integrate!(solstep, int.integrator)
+            status = GeometricIntegrators.integrate!(solstep, int.integrator)
+            failures = _check_status(status, n, failures)
             h5z[:, n + 1] = solstep.q
             h5t[n + 1] = times[n]
         end
@@ -72,6 +82,25 @@ function run!(int::GeometricIntegrator, h5file)
     end
 
     return _write_back!(int.model, solstep.q)
+end
+
+# The status of step `n` of `run!`, and the count `failures` of the failed steps before it; returns
+# the count after step `n`. A method that solves no nonlinear system returns `nothing`. `NONFINITE`
+# and `SINGULAR` leave no state to write and throw; every other failed code is counted and warned
+# at the failures 1, 2, 4, 8, … of the run, so a long run of failed steps logs a few lines.
+_check_status(::Nothing, n, failures) = failures
+
+function _check_status(status::GeometricSolvers.SolverStatus, n, failures)
+    code = status.code
+    code == GeometricSolvers.SUCCESS && return failures
+    if code == GeometricSolvers.NONFINITE || code == GeometricSolvers.SINGULAR
+        error("GeometricSolvers returned $(code) at step n=$(n) after $(status.iterations) " *
+              "iterations, with residual norm $(status.fnorm)")
+    end
+    failures += 1
+    ispow2(failures) &&
+        @warn "GeometricSolvers returned $(code) at step n=$(n), failure $(failures) of this run; the run goes on" status.iterations status.fnorm
+    return failures
 end
 
 # The default `solver` of a `GeometricIntegrator` in the element type `T` of its state:
