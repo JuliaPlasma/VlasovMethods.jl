@@ -595,8 +595,8 @@ the full readout. It is ``w_l f(x, v_1, p_{2,l})``, with ``p_2`` the canonical m
 Converts `x` and `v1` to `T` and does not mutate `state`. Throws an `ArgumentError` if `x` or `v1`
 is empty, holds a `Bool` or a non-real entry, or holds an entry that is not finite or overflows in
 `T`; if ``q \bar{A}_1 L / \hbar`` or ``\bar{A}_1 L`` is not finite in `T`; or if `l` is a `Bool`
-or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.U`, `state.Λ`,
-`state.A2` or `state.E2` no longer has the shape of the state.
+or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.Λ`,
+`state.A2` or `state.E2` has been resized.
 """
 function wigner_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector,
         v1::AbstractVector) where {T}

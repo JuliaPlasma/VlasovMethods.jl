@@ -320,8 +320,10 @@ Fields:
     (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
-  - `U::Array{Complex{T}, 4}`: `Nx × Ny × Nz × R` orbital tensor;
-  - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights.
+  - `U::Array{Complex{T}, 4}` (`const`): `Nx × Ny × Nz × R` orbital tensor;
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights.
+
+`U` and `Λ` cannot be rebound and are updated in place.
 
     CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T), B0 = zero(T))
 
@@ -350,16 +352,14 @@ orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass &
 
 [`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, momentum_z,
-purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type
-`T`:
+purity_casimir, cubic_casimir, max_orthonormality_error)` with every field of type `T`:
 
   - exact 3D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
     Nyquist index, `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`;
-  - the structural Gauss residual `gauss_error`, which measures round-off only, and elementwise
-    `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
+  - elementwise `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
 intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so
@@ -369,8 +369,8 @@ mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
     const q::T
     const B0::T
-    U::Array{Complex{T}, 4}
-    Λ::Vector{T}
+    const U::Array{Complex{T}, 4}
+    const Λ::Vector{T}
 
     function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
             U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real};
@@ -680,17 +680,9 @@ Base.size(d::CoadjointOrbitDistribution3D, dim::Integer) = size(d.U, dim)
 
 function _check_distribution_3d_shape(
         d::CoadjointOrbitDistribution3D, context::AbstractString)
-    Nx, Ny, Nz = d.basis.Nx, d.basis.Ny, d.basis.Nz
-    (size(d.U, 1) == Nx && size(d.U, 2) == Ny && size(d.U, 3) == Nz) ||
-        throw(DimensionMismatch(
-            "$context: d.U has spatial size ($(size(d.U, 1)), $(size(d.U, 2)), $(size(d.U, 3))), " *
-            "expected ($Nx, $Ny, $Nz)"))
     R = size(d.U, 4)
     length(d.Λ) == R || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $R"))
-    N_tot = length(d.basis)
-    1 <= R <= N_tot || throw(ArgumentError(
-        "$context: rank R = $R must lie in 1:$N_tot"))
     return nothing
 end
 
@@ -742,23 +734,16 @@ end
 
 Compute the exact 3D3V operator invariants of `d` in precision `T`, returning a `NamedTuple` with
 fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `momentum_y`,
-`momentum_z`, `purity_casimir`, `cubic_casimir`, `gauss_error`, and `max_orthonormality_error`,
-each of type `T`.
+`momentum_z`, `purity_casimir`, `cubic_casimir`, and `max_orthonormality_error`, each of type `T`.
 
 Solves the zero-mean 3D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
 using `d.basis.G_hat` on the modes without a Nyquist index, with
 `energy_potential = T(0.5) * q * dV * sum((n - n_bar) * ϕ)`, exact
-`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is
-`n` without its mean and its Nyquist modes, which `G_hat` gives no potential,
+`energy == energy_kinetic + energy_potential`,
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`.
 
-`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
-applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
-for every state and detects no Gauss-law violation.
-
-Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions, and
-`ArgumentError` if the rebound rank lies outside `1:length(d.basis)`. Every
+Throws `DimensionMismatch` if `d.Λ` has been resized away from the rank of `d.U`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 3D
 FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach `floatmin(T)` or
 `floatmax(T)` can underflow or overflow (K204).
@@ -787,24 +772,16 @@ function coadjoint_invariants(
 
     n_hat = fft!(n_c)
     ϕ_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
-    res_hat = Array{Complex{T}, 3}(undef, Nx, Ny, Nz)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        G_ijl = basis.G_hat[i, j, l]
-        ph = (q * G_ijl) * n_hat[i, j, l]
-        ϕ_hat[i, j, l] = ph
-        res_hat[i, j, l] = iszero(G_ijl) ? zero(Complex{T}) :
-                           basis.k2[i, j, l] * ph - q * n_hat[i, j, l]
+        ϕ_hat[i, j, l] = (q * basis.G_hat[i, j, l]) * n_hat[i, j, l]
     end
     ϕ_c = ifft!(ϕ_hat)
-    res_c = ifft!(res_hat)
 
     mass = basis.dV * sum(n)
     n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
     s_ep = zero(T)
-    gauss_error = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         s_ep += (n[i, j, l] - n_bar) * real(ϕ_c[i, j, l])
-        gauss_error = max(gauss_error, abs(real(res_c[i, j, l])))
     end
     energy_potential = (T(0.5) * q) * basis.dV * s_ep
 
@@ -914,7 +891,7 @@ function coadjoint_invariants(
 
     return (; mass, energy_kinetic, energy_potential, energy,
         momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir,
-        gauss_error, max_orthonormality_error)
+        max_orthonormality_error)
 end
 
 struct _Fourier3DWorkspaceData{

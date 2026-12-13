@@ -1,6 +1,6 @@
 
 @doc raw"""
-    Bump(; a = 10.0, b = 0.5)
+    Bump(; a = 10.0, b = 0.5, seed = 20261107)
 
 The smooth top hat of the half width `b` and the steepness `a` in the velocity,
 
@@ -11,14 +11,18 @@ f(v) = \frac{1}{4b} \bigl( \tanh(a (v + b)) - \tanh(a (v - b)) \bigr) ,
 which integrates to one. `initialize!` fills the velocities of a 1D1V distribution by
 accept–reject sampling of proposals in ``[-b, b]``, as `draw!` describes, and does not write the
 positions. The sample therefore follows ``f`` conditioned on ``[-b, b]``, without the tails of
-``f`` beyond ``\pm b``.
+``f`` beyond ``\pm b``. The proposals and the accept–reject tests draw from
+`Random.MersenneTwister(seed)`, so that the same seed gives the same sample within one Julia
+version. The two parameters are promoted to one type.
 """
 struct Bump{T} <: VlasovExample
     a::T # steepness of bump
     b::T # width parameters
+    seed::Int
 
-    function Bump(; a::T = 10.0, b::T = 0.5) where {T}
-        new{T}(a, b)
+    function Bump(; a = 10.0, b = 0.5, seed::Integer = 20261107)
+        T = promote_type(typeof(a), typeof(b))
+        new{T}(T(a), T(b), seed)
     end
 end
 
@@ -30,38 +34,32 @@ end
 
 function initialize!(dist::ParticleDistribution, params::Bump,
         sampling::SamplingMethod = AcceptRejectSampling())
-    draw!(dist, fᵥ, params, sampling)
+    rng = MersenneTwister(params.seed)
+    draw!(dist, fᵥ, params, sampling, rng)
 end
 
 """
-    draw!(dist, fᵥ, params::Bump, ::AcceptRejectSampling)
+    draw!(dist, fᵥ, params::Bump, ::AcceptRejectSampling, rng)
 
 Fill the velocities of the 1D1V distribution `dist` with the bump of `params`, and return it.
 Each velocity is a uniform proposal on `[-b, b]`, accepted with the probability
-`2b fᵥ(v) / 1.5`, and each particle has the weight `1/N`. The positions keep their values.
+`2b fᵥ(v) / 1.5`, and each particle has the weight `1/N`. The positions keep their values. The
+proposals and the accept–reject tests draw from `rng`.
 """
 function draw!(dist::ParticleDistribution{<:Any, 1, 1}, fᵥ::Base.Callable, params::Bump,
-        ::AcceptRejectSampling)
+        ::AcceptRejectSampling, rng::AbstractRNG)
     @unpack a, b = params
 
     # number of particles
     N = length(dist.particles)
 
-    # # Sobol sampling
-    # s = SobolSeq(2); skip(s, 2N)
-
     n = 1
     while n < N+1
-        y = (rand(1)[1] - 0.5) * 2 * b
-
-        ###
-        # y = Sobol.next!(s)
-        # x₀ = y[1] - b  # proposal, uniform
-        # x₀ = y  # proposal, uniform shifted to center around zero
+        y = (rand(rng) - 0.5) * 2 * b
 
         # accept-reject in v
         M = 1.5
-        if rand(1)[1] > ((fᵥ(y, params))/(M / (2*b)))
+        if rand(rng) > ((fᵥ(y, params))/(M / (2*b)))
             continue                            # reject
         end
         dist.particles.v[1, n] = y                             # accept
