@@ -1340,7 +1340,7 @@ end
 
     # exactly conserved quantities: every drift is zero, drawn at `floatmin`
     xlims, ylims = saved_log_limits(plot_drift(t, (T[2, 2, 2],); labels = ["mass"]))
-    @test isnothing(xlims)
+    @test xlims == (first(t), last(t))
     test_flat_limits(ylims, tiny)
     _, ylims = saved_log_limits(plot_drift(t, (T[2, 2, 2], T[1, 1, 1], T[4, 4, 4])))
     test_flat_limits(ylims, tiny)
@@ -1511,4 +1511,86 @@ end
     for (τ, y) in labelled(ax_gap, "exact")[1][]
         @test isapprox(y, 0.2 * exp(-8τ); rtol = 8 * eps(0.4) / (0.2 * exp(-4)))
     end
+end
+
+# The `x` limits that are set on the first axis of `fig`, and the span that is drawn once `fig` is
+# saved, as `(lo, hi)`.
+function time_limits(fig)
+    ax = fig.content[1]
+    file = tempname() * ".png"
+    save(file, fig)
+    @test filesize(file) > 0
+    drawn = ax.finallimits[]
+    return first(ax.limits[]), (drawn.origin[1], drawn.origin[1] + drawn.widths[1])
+end
+
+@testset "a time axis spans the first to the last time, with no padding, $T" for T in (Float64, Float32)
+    # a run that starts at another time than zero, so that a span from zero fails
+    t = collect(T, 0.5:0.25:3)
+    t₀, t₁ = first(t), last(t)
+    y = exp.(-t)
+    drift = T(2) .+ T(0.1) .* sin.(t)
+
+    figures = [
+        "plot_series" => plot_series(t, (y,)),
+        "plot_groups" => plot_groups(t, ["a" => [y], "b" => [2 .* y]]),
+        # the drift and the error at `t₀` are zero and dropped, so the lines start at `t[2]`
+        "plot_drift" => plot_drift(t, (drift,); labels = ["mass"]),
+        "plot_entropy" => plot_entropy(t, y),
+        "plot_error" => plot_error(t, abs.(drift .- first(drift)), y)
+    ]
+    @testset "$name" for (name, fig) in figures
+        set, drawn = time_limits(fig)
+        @test set == (t₀, t₁)
+        # the drawn span is the set one; Makie draws the limits in `Float32`
+        @test all(isapprox.(drawn, (t₀, t₁); rtol = 8 * eps(Float32)))
+    end
+
+    # the damping figure spans the runs, and cuts a reference line that reaches beyond them
+    run1 = (t = t, y = -T(0.15) .* t, peak_t = T[1], peak_y = T[-0.15], label = "a")
+    run2 = (t = t[3:end], y = -T(0.16) .* t[3:end], peak_t = T[2], peak_y = T[-0.32],
+        label = "b")
+    reference = (t = T[0, 4], y = T[0, -0.6], label = "reference")
+    fig = plot_damping([run1, run2], reference)
+    set, drawn = time_limits(fig)
+    @test set == (t₀, t₁)
+    @test all(isapprox.(drawn, (t₀, t₁); rtol = 8 * eps(Float32)))
+    # the `y` axis fits what is drawn within the span, from `run2` at `t₁` to `run1` and the
+    # reference at `t₀`, and leaves no room for the reference's ends at `t = 0` and `t = 4`
+    ylo, yhi = -T(0.16) * t₁, -T(0.15) * t₀
+    drawn = fig.content[1].finallimits[]
+    lo, hi = drawn.origin[2], drawn.origin[2] + drawn.widths[2]
+    @test lo < ylo && hi > yhi
+    @test lo > ylo - (yhi - ylo) / 10 && hi < yhi + (yhi - ylo) / 10
+    # a reference that lies beyond the runs has no part in the span
+    set, _ = time_limits(plot_damping([run1], (
+        t = T[4, 5], y = T[0, -1], label = "beyond")))
+    @test set == (t₀, t₁)
+    # a run whose times are not sorted has no first and last time: Makie chooses the limits
+    unsorted = (
+        t = T[1, 0, 2, 3], y = T[1, 2, 3, 4], peak_t = T[1], peak_y = T[1], label = "d")
+    set, drawn = time_limits(plot_damping([unsorted], reference))
+    @test isnothing(set)
+    @test first(drawn) < 0
+    late = (
+        t = t[3:end], y = -T(0.2) .* t[3:end], peak_t = T[2], peak_y = T[-0.4], label = "c")
+    set, _ = time_limits(plot_damping([late, run1], reference))
+    @test set == (t₀, t₁)
+
+    # one time has no span, a time that is not finite has no place on the axis, and a reversed
+    # series has no first and last time: Makie chooses the limits
+    set, _ = time_limits(plot_entropy(T[1], T[2]))
+    @test isnothing(set)
+    set, _ = time_limits(plot_series(T[0, 1, Inf], (T[1, 2, 3],)))
+    @test isnothing(set)
+    set, _ = time_limits(plot_entropy(T[0, NaN, 2, 3], T[1, 2, 3, 4]))
+    @test isnothing(set)
+    set, _ = time_limits(plot_series(T[2, 1, 0], (T[1, 2, 3],)))
+    @test isnothing(set)
+
+    # an abscissa in any order, such as the parameters of a sweep, with `t[1] < t[end]`: a span
+    # from `t[1]` to `t[end]` would hide the point at `t = 0`
+    set, drawn = time_limits(plot_series(T[1, 0, 2], (T[1, 2, 3],)))
+    @test isnothing(set)
+    @test first(drawn) < 0
 end
