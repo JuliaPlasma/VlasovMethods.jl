@@ -764,14 +764,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
   reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
-  `GeometricIntegratorsBase` by `"0.8"`, `GeometricSolvers` by `"0.1.8"`, `GeometricBase` by
-  `"0.15.5"`, `GeometricEquations` by `"0.21.9"` and `ReducedComplexityModeling` by `"0.6.1"`
-  (the first that admits GeometricSolutions 0.7), and `test/Project.toml` bounds
-  `GeometricSolutions` by `"0.7.4"`; these raise the floors that the entry of
-  GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that GeometricIntegrators
-  0.21 and GeometricIntegratorsBase 0.8 require (GeometricSolvers 0.1.8 makes
-  `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator
-  calls). An environment on GeometricIntegrators 0.19 or 0.20 does not resolve this version.
+  `GeometricIntegratorsBase` by `"0.8"`, `GeometricBase` by `"0.15.5"`, `GeometricEquations` by
+  `"0.21.9"` and `ReducedComplexityModeling` by `"0.6.1"` (the first that admits GeometricSolutions
+  0.7), and `test/Project.toml` bounds `GeometricSolutions` by `"0.7.4"`; these raise the floors
+  that the entry of GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that
+  GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8 require. GeometricSolvers stays at
+  `"0.1.8"` (the entry on `[compat] julia` below), above the 0.1.5 that GeometricIntegrators 0.21
+  requires. An environment on GeometricIntegrators 0.19 or 0.20 does not resolve this version.
   GeometricIntegratorsBase 0.8 drops its GeometricSolvers extension: the `solver` field of the
   integrator of a `GeometricIntegrator` is GeometricSolvers' own `NonlinearSolver`, whose public
   fields `method` and `options` replace those of the extension's wrapper, and which has no field
