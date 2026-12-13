@@ -103,6 +103,12 @@ per element of `series`, in the same order, whose `string` is drawn as a legend 
 `xlabel` and `ylabel` label the axes. `yscale` is the scale of the `y` axis: `identity`, linear,
 or `log10`, to read a decaying error or values that span orders of magnitude.
 
+The `x` axis spans `t[1]` to `t[end]` exactly, with no padding, so that a run's figure starts at
+its initial time and ends at its final time. Where `t` is not sorted, `t` holds a time that is
+not finite, such as a `NaN` whose pair is dropped from a line, or `t[1] < t[end]` does not hold,
+Makie chooses the limits, so that an abscissa in any order, such as the parameters of a sweep,
+hides no point.
+
 # Throws
 
 - `ArgumentError` when `series` holds no line, or a line holds no value, and when `yscale` is
@@ -133,8 +139,8 @@ order numbers the groups, and `series` any collection of vectors of `length(t)` 
 field energy of every sample of a sweep for one model. Group `i` draws each of its lines in
 `colors[i]` at the opacity `0.5`, so that the lines of one group read as a band, and
 `string(name)` is the label of a legend entry of that colour in the axis' top right corner.
-`xlabel` and `ylabel` label the axes, and `yscale` is the scale of the `y` axis, as for
-[`plot_series`](@ref).
+`xlabel` and `ylabel` label the axes, `yscale` is the scale of the `y` axis, and the `x` axis
+spans `t[1]` to `t[end]` exactly, as for [`plot_series`](@ref).
 
 # Throws
 
@@ -167,7 +173,12 @@ Each element of `runs` has the fields `t` and `y`, the series drawn as a line, `
 its line. Run `i` is drawn in `colors[i]`. `reference` has the fields `t`, `y` and `label`, a line
 drawn black and dashed, such as the textbook rate laid through a peak, so that its slope compares
 with the peaks of each run. The legend is in the axis' bottom left corner. `title` is the axis'
-title.
+title. The `t` axis spans the runs exactly, with no padding: from the smallest first time of a run
+to the largest last time. A reference line that reaches beyond them is cut at their ends, and the
+`y` axis fits only what is drawn within them. Where the `t` of a run is not sorted or holds a
+time that is not finite, or the first time is not below the last, Makie chooses the limits. The
+reference line is drawn whole there, and where its own `t` is not sorted or holds a time that is
+not finite.
 
 # Throws
 
@@ -213,7 +224,8 @@ axis. A non-finite velocity draws no marker.
 function plot_phase_space end
 
 @doc raw"""
-    plot_velocity_projections(v, v̇, panels; vdomain) -> Figure
+    plot_velocity_projections(v, v̇, panels; vdomain,
+        rhs_title = "right-hand side at t = 0") -> Figure
 
 The right-hand side `v̇` of a velocity-only collision model at the velocities `v` as a scatter,
 then one panel per element of `panels` with the particles' histogram, the spline projection and
@@ -233,12 +245,12 @@ fig = plot_velocity_projections(v₀, v̇₀, panels; vdomain = (-10.0, 10.0))
 `projection` writes into `sdist` and returns its spline, so a panel keeps a copy: without the
 `deepcopy`, every panel draws the last projection.
 
-The first panel, titled "right-hand side at t = 0", draws `v̇` against `v` with markers of size
-2. Each element of `panels` has the fields `v`, the particle velocities, `f` and `df`, two
-callables such as a spline projection and its `derivative`, and `title`. Its panel draws the
-histogram of `v` on 80 equal bins of `vdomain`, normalised as a probability density, and `f` and
-`df` on 201 points of `vdomain`, `df` dashed; the first of these panels carries the legend in its
-top left corner.
+The first panel, titled `rhs_title`, draws `v̇` against `v` with markers of size 2; a `v̇`
+evaluated at another time than `t = 0` takes a title that names that time. Each element of
+`panels` has the fields `v`, the particle velocities, `f` and `df`, two callables such as a spline
+projection and its `derivative`, and `title`. Its panel draws the histogram of `v` on 80 equal
+bins of `vdomain`, normalised as a probability density, and `f` and `df` on 201 points of
+`vdomain`, `df` dashed; the first of these panels carries the legend in its top left corner.
 
 # Throws
 
@@ -247,6 +259,49 @@ top left corner.
 - `DimensionMismatch` when `v̇` is not as long as `v`.
 """
 function plot_velocity_projections end
+
+@doc raw"""
+    animate_velocity_projections(path, frames; vdomain, framerate = 10) -> path
+
+The frames of a collision run as an animation in the file `path`: in each frame, the right-hand
+side of the model as a scatter and the particles' histogram, the spline projection and its
+derivative, the two panels of [`plot_velocity_projections`](@ref), in a `Figure` of
+`1200 × 450` pixels. The extension of `path`, such as `.gif` or `.mp4`, selects the format.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+frames = map(eachindex(t)) do s
+    f = deepcopy(projection(z[:, s], dist, sdist))
+    (v = z[:, s], v̇ = v̇[:, s], f = f, df = derivative(f), title = "t = $(t[s])")
+end
+animate_velocity_projections("projections.gif", frames; vdomain = (-10.0, 10.0))
+```
+
+Each element of `frames` has the fields `v`, the particle velocities, `v̇`, the right-hand side
+at `v`, `f` and `df`, two callables such as a spline projection and its `derivative`, and
+`title`, such as the time of the frame. The left panel, titled "right-hand side at " followed by
+`title`, draws `v̇` against `v` with markers of size 2; the right panel, titled `title`, draws the
+histogram of `v` on 80 equal bins of `vdomain`, normalised as a probability density, and `f` and
+`df` on 201 points of `vdomain`, `df` dashed, with the legend in its top left corner. The animation
+shows `framerate` frames per second.
+
+The limits of both panels are fixed over the animation, so that a frame can be compared with the
+others. The left panel spans the range of every `v` of all frames horizontally and of every `v̇`
+vertically; the right panel spans `vdomain` horizontally and the range of every value of the
+histograms, `f` and `df` of all frames vertically. Each range includes zero and is widened on
+both sides by 5 % of its width, or, where all its values are zero, by 0.05. A non-finite value
+has no place on an axis and does not count. The right-hand side of a relaxing distribution can
+shrink by orders of magnitude, so its later frames can lie close to zero on the left panel.
+
+# Throws
+
+- `ArgumentError` when `frames` holds no frame, when the `v` of a frame holds no value, and when
+  `vdomain` is empty or reversed.
+- `DimensionMismatch` when the `v̇` of a frame is not as long as its `v`.
+"""
+function animate_velocity_projections end
 
 @doc raw"""
     plot_collision_distribution(f, g; xdomain, vdomain, nx = 100, nv = 100) -> Figure
@@ -318,6 +373,9 @@ one value has the single drift zero, and is refused. Where every value on the ax
 within the positive finite `Float64`s. Makie's own limits would span the decades between `c²` and
 one, and `c²` is zero for `floatmin` of `Float64`, so the figure would not save.
 
+The `t` axis spans `t[1]` to `t[end]` exactly, with no padding, so that it starts at the initial
+time, although the drift there is dropped, as for [`plot_series`](@ref).
+
 # Throws
 
 - `ArgumentError` when the second argument holds no quantity, when `t` or a quantity holds no
@@ -342,7 +400,8 @@ fig = plot_entropy(t, S)
 ```
 
 A pair whose time or entropy is `NaN` or `Inf` is dropped, and the rest of the line is drawn. A
-series of one value is drawn as a marker.
+series of one value is drawn as a marker. The `t` axis spans `t[1]` to `t[end]` exactly, as for
+[`plot_series`](@ref).
 
 # Throws
 
@@ -369,7 +428,8 @@ is dropped from a series that has a positive value; a series that is zero at eve
 one decade below the smallest positive value on the axis, or at `floatmin` of its element type
 where no value is positive, as [`plot_drift`](@ref) describes. A series of one value is drawn as
 a marker. Where every value on the axis is the same, as where both series are zero, the axis
-spans a decade on each side of it.
+spans a decade on each side of it. The `t` axis spans `t[1]` to `t[end]` exactly, as for
+[`plot_series`](@ref).
 
 # Throws
 

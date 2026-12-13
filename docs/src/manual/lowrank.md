@@ -456,6 +456,59 @@ int = CoadjointIntegrator(d, method, (0.0, 1.0), 0.1)
 run!(int, "coadjoint_run.h5")
 ```
 
+### Reflecting-wall Dirichlet sine basis
+
+On a bounded domain ``(a, b)`` with reflecting walls, [`CoadjointSineBasis`](@ref)`((a, b), K; hbar)`
+replaces the periodic bases by the ``K`` Dirichlet sine orbitals
+``\phi_m(x) = \sqrt{2/L} \sin(m\pi(x - a)/L)``, ``L = b - a``. The orbitals `U` hold the scaled
+grid values ``\sqrt{h_x}\,\psi(x_j)`` on the interior DST-I nodes ``x_j = a + j L/(K + 1)``, so
+``U^\dagger U = I_r``, and the density vanishes at both walls. The kinetic operator is diagonal
+in the sine modes, with eigenvalues ``\tfrac{\hbar^2}{2}(m\pi/L)^2``, and the potential solves
+``-\partial_x^2 \phi = n - \bar{n}`` with ``\phi(a) = \phi(b) = 0`` and the uniform background
+``\bar{n} = \mathrm{mass}/L``; both use FFTW's orthonormal DST-I. A state on this basis is
+built from factors, and [`coadjoint_invariants`](@ref), [`CoadjointWorkspace`](@ref) and
+[`coadjoint_step!`](@ref) with `CoadjointSplitting(2)` or `CoadjointSplitting(4)` apply to it:
+
+```julia
+K = 32
+basis = CoadjointSineBasis((0.0, 1.0), K; hbar = 0.1)
+S = [sqrt(2 / (K + 1)) * sinpi(m * j / (K + 1)) for j in 1:K, m in 1:K]
+d = CoadjointOrbitDistribution(basis, ComplexF64.(S[:, 1:2]), [0.6, 0.4])
+ws = CoadjointWorkspace(d)
+coadjoint_step!(d, CoadjointSplitting(4), ws, 0.05)
+invs = coadjoint_invariants(d)
+```
+
+### Kraus Lindblad collisions on the coadjoint orbit
+
+[`CoadjointLindbladCollision`](@ref)`(basis; γ, T_eq, rmax = length(basis), rtol = 0)` adds a
+linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
+Its jump operators join neighbouring lattice momenta; the heating jumps carry the
+detailed-balance factor ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, so the Lindblad generator
+vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
+[`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies the exact trace-preserving Kraus
+channel
+
+```math
+K_0 = \Bigl(I + \gamma\,\Delta t \sum_m L_m^\dagger L_m\Bigr)^{-1/2} , \qquad
+K_m = \sqrt{\gamma\,\Delta t}\, L_m K_0 , \qquad \sum_j K_j^\dagger K_j = I ,
+```
+
+and re-diagonalises ``\rho' = \sum_j K_j \rho K_j^\dagger`` to rank `rmax`. The weights stay
+non-negative and the mass is conserved to round-off for every `dt ≥ 0` with a finite `γ dt`. An
+explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` also conserves the mass,
+because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`. The
+fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
+[`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
+collisionless step in a Strang splitting:
+
+```julia
+coll = CoadjointLindbladCollision(basis; γ = 1.0, T_eq = 1.0)
+ws = CoadjointCollisionWorkspace(coll)
+coadjoint_collision_step!(d, coll, 0.1, ws)
+coadjoint_step!(d, CoadjointSplitting(), coll, ws, 0.1)
+```
+
 ### 1D2V coadjoint-orbit Vlasov–Maxwell state, fields, and invariants
 
 For 1D2V Coulomb-gauge Vlasov–Maxwell, canonical transverse momentum ``p_2 = v_2 + q A_2(x, t)`` is
@@ -473,8 +526,7 @@ evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref)
 operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
 energy, purity Casimir
 ``\sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``,
-longitudinal and canonical/physical transverse momenta, discrete Poisson Gauss's law residual, and
-maximum slice orthonormality error.
+longitudinal and canonical/physical transverse momenta, and maximum slice orthonormality error.
 
 ```julia
 hbar = coadjoint_hbar(4π, 5.0, 12)
@@ -496,27 +548,65 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2``
     (``\omega_p^2 = q^2 \sum \Lambda / L``, recomputed dynamically from `st.Λ` on each step) are
     grouped into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
-    trigonometric rotation. This removes the light-speed CFL limit and, on
-    [`CoadjointFourierBasis`](@ref), the plasma-frequency step limit of the spatially uniform
-    (``k = 0``) plasma oscillation.
-  - Non-uniform modes keep a step limit: their plasma response stays split between ``\Phi_V``
-    and ``\Phi_{T_1}``. The limit depends on the grid and comes in bands. With ``L = 4\pi``,
-    ``\omega_p = 2`` and ``N = 16`` (the fixture of the tests), a perturbation of amplitude
-    ``10^{-10}`` in ``A_2`` or in the density stays bounded over 500 steps for
-    ``\omega_p \Delta t \le 0.8`` on both bases and both orders, and grows at
-    ``\omega_p \Delta t = 0.9``. On the Fourier basis with ``N = 32`` it also grows at ``0.9``,
-    and with ``N = 8`` it stays bounded up to ``1.5``. On [`CoadjointSplineBasis`](@ref), a uniform state keeps the
-    limit too, because its rounding-level non-uniform content grows. Removing this limit is
-    [issue #196](https://github.com/JuliaPlasma/VlasovMethods.jl/issues/196).
+    trigonometric rotation. This removes the light-speed CFL limit and the plasma-frequency
+    step limit of the spatially uniform (``k = 0``) plasma oscillation.
+  - With `diamagnetic = true` and ``\omega_p \ne 0``, the non-uniform plasma response is
+    integrated implicitly: between the two halves of ``\Phi_{\mathrm{EM}}``, one plasma substep
+    applies the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1``
+    and ``A_2``, with the potential of the mean of the old and new density. A Picard iteration
+    with a per-mode linear-response preconditioner and Anderson acceleration solves for that
+    potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
+    the metric of the basis to rounding: each Krylov solve ends at a relative residual
+    ≤ `16 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
+    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
+    kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
+    beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and
+    ``N = 16`` (the fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2``
+    or in the orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on
+    both bases and both orders: the non-uniform plasma response sets no stability step limit up to
+    that step. The Picard iteration converges only up to a step that depends on the state;
+    beyond it, the step throws `ErrorException` and rolls back the state (K222 of
+    `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
+    matrix-free, by the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
+    by the kinetic diagonal of the system, on an operator that applies the potential through the
+    1D FFT plans, so the workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each
+    solve has a budget of 600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall
+    where a dense solve would succeed, and the step then also throws `ErrorException` and rolls
+    back (K219 of `KNOWN_ISSUES.md`).
+    `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
+  - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
+    condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
+    only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+    ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` at the frozen ``\bar{A}_1`` of that substep
+    and ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its kinetic
+    phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each
+    of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over the occupied
+    modes, ``\lambda_{\min}`` the smallest over all modes, ``w = 1`` for `order = 2` and
+    ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70`` for `order = 4`. The half of
+    ``\Phi_{\mathrm{EM}}`` before a plasma substep can move ``\bar{A}_1``, so the frequencies at
+    the start of the step do not settle the condition. Beyond it an occupied mode gets an
+    ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
+    ``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
+    exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state,
+    in the asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
+    `diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49
+    times on the spline basis; at order 4 the ratio grows at larger steps.
+  - A [`CoadjointMaxwellWorkspace`](@ref)`(st; implicit = false)` holds none of the buffers of
+    the implicit substep, among them the Arnoldi basis of its Krylov solve, and serves only
+    `diamagnetic = false`.
+  - With `diamagnetic = false`, or with ``\omega_p = 0``, the plasma substep is the explicit
+    split ``\Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2)``, and non-uniform modes
+    keep a plasma-frequency step limit.
   - `order = 2` applies the symmetric Strang composition
-    ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau) \circ \Phi_V(\tau/2) \circ \Phi_{\mathrm{EM}}(\tau/2)``;
-    `order = 4` applies the symmetric Yoshida triple jump
+    ``S_2(\tau) = \Phi_{\mathrm{EM}}(\tau/2) \circ P(\tau) \circ \Phi_{\mathrm{EM}}(\tau/2)``,
+    with the plasma substep ``P``; `order = 4` applies the symmetric Yoshida triple jump
     ``S_2(w_1 \tau) \circ S_2(w_0 \tau) \circ S_2(w_1 \tau)``.
-  - On [`CoadjointFourierBasis`](@ref), all three substeps are explicit, exact, and zero-allocation
-    when reusing a preallocated [`CoadjointMaxwellWorkspace`](@ref)`(st)`. On
-    [`CoadjointSplineBasis`](@ref), ``\Phi_V`` uses an exact-``M``-unitary midpoint Padé-[2/2]
-    Picard iteration paired with the midpoint trapezoidal transverse current, and ``\Phi_{T_1}``
-    applies the exact circulant FFT kinetic exponential.
+  - On [`CoadjointFourierBasis`](@ref), the explicit substeps are exact. On
+    [`CoadjointSplineBasis`](@ref), the explicit ``\Phi_V`` uses an exact-``M``-unitary midpoint
+    Padé-[2/2] Picard iteration paired with the midpoint trapezoidal transverse current, and
+    ``\Phi_{T_1}`` applies the exact circulant FFT kinetic exponential. With a preallocated
+    [`CoadjointMaxwellWorkspace`](@ref)`(st)`, a warm step allocates nothing on the Fourier basis,
+    and nothing on the spline basis with `diamagnetic = true`.
 
 Advance in place with [`coadjoint_maxwell_step!`](@ref)`(st, method, ws, τ)` or write full HDF5
 trajectories (`t`, `Lambda`, `p2_nodes`, `p2_weights`, `U_real`, `U_imag`, `A1_bar`, `E1_bar`,
@@ -536,7 +626,8 @@ run!(int, "coadjoint_maxwell_run.h5")
 
 [`CoadjointFourierBasis2D`](@ref) defines a uniform 2D periodic Fourier spectral basis on
 ``[a_x, b_x) \times [a_y, b_y)`` with even mode counts ``N_x, N_y \ge 2``, velocity lattices
-``v_x = \hbar k_x``, ``v_y = \hbar k_y``, 2D periodic Poisson Green multipliers `G_hat`,
+``v_x = \hbar k_x``, ``v_y = \hbar k_y``, 2D periodic Poisson Green multipliers `G_hat` (zero at
+the mean and at the x- and y-Nyquist indices),
 Nyquist-zeroed first-derivative wavenumbers `kx_d1` and `ky_d1`, and orthogonal Leray
 projection matrices `Pxx`, `Pxy`, `Pyy`.
 
@@ -547,7 +638,7 @@ density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` wi
 `f0(x, y, vx, vy)`, or by separable ``O(N_x^3 + N_y^3)`` factorisation from `(gx, gy, Fvx, Fvy)`.
 
 [`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
-momentum_x, momentum_y, purity_casimir, cubic_casimir, gauss_error, max_orthonormality_error)`
+momentum_x, momentum_y, purity_casimir, cubic_casimir, max_orthonormality_error)`
 with purity Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(8\pi^2\hbar^2)``
 and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^4)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
@@ -620,4 +711,144 @@ tk = CoadjointTuckerDistribution2D(d, 8, 8)
 coadjoint_step!(tk, CoadjointTuckerSplitting(; variant = :df, order = 2), 0.1)
 invs_tk = coadjoint_invariants(tk)
 U_rec = reconstruct_orbitals(tk)
+```
+
+### 2D2V coadjoint-orbit Vlasov–Maxwell
+
+[`CoadjointMaxwellState2D`](@ref) couples a full-2D positive coadjoint-orbit density operator
+``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis2D`](@ref)
+to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\perp,y})``
+(``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
+``E = -\nabla\phi + E_\perp``, ``B_z = \partial_x A_y - \partial_y A_x + B_0`` with the uniform
+external field `B0`, zero by default) in `Float32` or
+`Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
+`project_coulomb = true` (default) and performs positive square-root factorisation with the exact
+canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
+the x-Nyquist mode of ``A_x`` and ``E_{\perp,x}`` and the y-Nyquist mode of ``A_y`` and
+``E_{\perp,y}``: the Nyquist-zeroed first derivative cannot see these modes, so they would not
+couple to the orbitals, and the step, which projects its currents in the same way, keeps them
+at zero.
+
+[`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex, Ey, Bz, Ax, Ay, Ex_perp, Ey_perp)` as
+independent `Matrix{T}` arrays, and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
+Peierls gauge-covariant kinetic energies, electrostatic and transverse electric energies,
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
+`purity_casimir` and `cubic_casimir`, and divergence and orthonormality residuals. The Poisson
+Green multipliers `G_hat` are zero at every
+mode with an x- or y-Nyquist index, where the Nyquist-zeroed first derivative drops one field
+component and keeps the other, so a charge mode there has no potential, no
+longitudinal field and no share of `energy_E_long`, and `Ex`, `Ey` and `energy_E_long` agree for
+every charge. On every other mode, the change of the charge density across a kinetic substep and
+the continuity current that the substep deposits satisfy the discrete continuity equation
+exactly, up to round-off.
+[`coadjoint_maxwell_step!`](@ref) advances `st` in place with
+[`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
+`diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
+``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
+the exact closed-form continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)``, and rolling
+back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
+quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
+sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
+
+```julia
+st2 = CoadjointMaxwellState2D(basis, f0,
+    (x, y) -> 0.05 * cos(0.5 * y), (x, y) -> -0.05 * sin(0.5 * x),
+    (x, y) -> 0.0, (x, y) -> 0.0; rmax = 12)
+ws2 = CoadjointMaxwellWorkspace(st2)
+coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
+fields2 = coadjoint_maxwell_fields(st2)
+invs2 = coadjoint_maxwell_invariants(st2)
+```
+
+### 3D3V coadjoint-orbit Vlasov–Poisson
+
+[`CoadjointFourierBasis3D`](@ref) defines a uniform 3D periodic Fourier spectral basis on
+``[a_x, b_x) \times [a_y, b_y) \times [a_z, b_z)`` with even mode counts ``N_x, N_y, N_z \ge 2``,
+cell volume ``dV = h_x h_y h_z``, velocity lattices ``v_x = \hbar k_x``, ``v_y = \hbar k_y``,
+``v_z = \hbar k_z``, 3D periodic Poisson Green multipliers `G_hat` (zero at the mean and at every
+mode with a Nyquist index), Nyquist-zeroed first-derivative
+wavenumbers `kx_d1`, `ky_d1`, `kz_d1`, and `k2_d1`.
+
+[`CoadjointOrbitDistribution3D`](@ref) represents the exact full-3D rank-``R`` positive
+density operator ``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` with
+``N_x \times N_y \times N_z \times R`` orbitals `U`, weights `Λ ≥ 0`, and particle charge `q`
+(default `-one(T)`), constructed directly or by separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive
+square-root factorisation from `(fx, fy, fz)`.
+
+[`coadjoint_invariants`](@ref) returns `(; mass, energy_kinetic, energy_potential, energy,
+momentum_x, momentum_y, momentum_z, purity_casimir, cubic_casimir,
+max_orthonormality_error)` with purity Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^2)/(16\pi^3\hbar^3)`` and cubic Casimir
+``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
+[`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
+symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
+and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
+rollback of `d.U` on phase or orbital overflow:
+
+```julia
+basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
+fx(x, vx) = (1 + 0.2 * cos(0.5 * x)) * exp(-vx^2 / 2) / sqrt(2π)
+fy(y, vy) = (1 + 0.15 * sin(2π * y / 3π)) * exp(-vy^2 / 2) / sqrt(2π)
+fz(z, vz) = (1 + 0.1 * cos(2π * z / 2.5π)) * exp(-vz^2 / 2) / sqrt(2π)
+d3 = CoadjointOrbitDistribution3D(basis3, fx, fy, fz; rmax = 8)
+ws3 = CoadjointWorkspace(d3)
+coadjoint_step!(d3, CoadjointSplitting(4), ws3, 0.1)
+invs3 = coadjoint_invariants(d3)
+```
+
+### 3D3V coadjoint-orbit Vlasov–Maxwell
+
+[`CoadjointMaxwellState3D`](@ref) couples a full-3D positive coadjoint-orbit density operator
+``\rho = U_{\mathrm{mat}} \Lambda U_{\mathrm{mat}}^\dagger`` over [`CoadjointFourierBasis3D`](@ref)
+to the 3D Coulomb-gauge electromagnetic fields
+``(A_x, A_y, A_z, E_{\perp,x}, E_{\perp,y}, E_{\perp,z})``
+(``\nabla \cdot A = \nabla \cdot E_\perp = 0``, ``-\Delta \phi = q(n - \bar{n})``,
+``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` with the uniform
+external field `B0`, zero by default, and ``\nabla \cdot B = 0``) in `Float32`
+or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
+and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
+`(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
+samples the factors at the canonical momenta ``p`` with no shift by ``q A``. The
+projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and
+`Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative
+of the Peierls substeps cannot see; the step applies the same projection to its currents.
+
+[`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
+as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
+currents `(Jx, Jy, Jz)`. With `B0 == 0` all three are exact Weyl minimal-coupling currents. With
+`B0 ≠ 0`, `Jz` stays one, and `Jx` and `Jy` use the kinetic velocity of the magnetic substeps
+instead: after the Peierls and Landau gauge transforms, the external and the dynamical shift are
+wrapped together into the Brillouin zone. [`coadjoint_maxwell_invariants`](@ref) evaluates the
+exact 3D Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`,
+`energy_kinetic_z`, and `energy_kinetic`, electrostatic and transverse electric energies,
+Nyquist-consistent magnetic energy ``E_B`` (using full `basis.k2`), total energy,
+`purity_casimir` (``16\pi^3\hbar^3``) and `cubic_casimir` (``192\pi^6\hbar^6``), and the
+`div_B_error`, `div_A_error`, `div_E_perp_error`, and orthonormality residuals. `div_B_error` is
+a structural identity that measures round-off only: ``B`` is the spectral curl of ``A``, so the
+residual cannot detect a nonzero ``\nabla \cdot B``. As in
+2D, `G_hat` is zero at every mode with a Nyquist index, so a charge mode there has no potential
+and no longitudinal field.
+[`coadjoint_maxwell_step!`](@ref) advances `st` in place with [`CoadjointMaxwellSplitting`](@ref)
+(`order = 2` Strang or `order = 4` Yoshida, `diamagnetic ∈ (true, false)`) via the five-piece
+Peierls–Coulomb exact Hamiltonian splitting
+``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} + \mathcal{H}_z^{\mathrm{dia}}``,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically on each step, applying
+the exact 3D Leray projection to the discrete continuity currents, allocating 0 B on warm calls
+with a preallocated [`CoadjointMaxwellWorkspace`](@ref), and restoring all seven mutable fields
+`(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact on overflow. The state, fields, invariants,
+and step evaluate in plain `T` arithmetic without rescaling intermediate quantities, so values near
+`floatmin(T)` or `floatmax(T)` can underflow or overflow:
+
+```julia
+st3 = CoadjointMaxwellState3D(basis3, fx, fy, fz,
+    (x, y, z) -> 0.05 * cos(2π * y / 3π),
+    (x, y, z) -> -0.05 * sin(0.5 * x),
+    (x, y, z) -> 0.04 * cos(0.5 * x + 2π * y / 3π),
+    (x, y, z) -> 0.0, (x, y, z) -> 0.0, (x, y, z) -> 0.0; rmax = 8)
+ws_vm3 = CoadjointMaxwellWorkspace(st3)
+coadjoint_maxwell_step!(st3, CoadjointMaxwellSplitting(4), ws_vm3, 0.1)
+fields3 = coadjoint_maxwell_fields(st3)
+invs_vm3 = coadjoint_maxwell_invariants(st3)
 ```

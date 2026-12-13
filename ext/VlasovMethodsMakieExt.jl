@@ -1,7 +1,9 @@
 module VlasovMethodsMakieExt
 
-using CairoMakie: CairoMakie, Axis, Figure, LineElement, axislegend, contour!, heatmap!,
-                  hist!, lines!, scatter!, series, xlims!, ylims!
+using CairoMakie: CairoMakie, Axis, Figure, LineElement, Observable, Point2, axislegend,
+                  contour!, heatmap!, hist!, lift, lines!, record, scatter!,
+                  series, xlims!,
+                  ylims!
 using VlasovMethods: VlasovMethods, GridDistribution, ParticleDistribution, Snapshots
 
 # `x` is periodic on `xdomain`, which is any object with a `first` and a `last`.
@@ -114,6 +116,36 @@ function VlasovMethods.plot_particles(SS::Snapshots, ts::Integer, p::Integer;
     return fig
 end
 
+# The `t` axis of a figure over a whole run: it spans the first to the last time, `t₀` to `t₁`,
+# with no padding. Where the two are not finite, or `t₀ < t₁` does not hold, such as for a series
+# of one value, no span is set and Makie keeps its own limits. Returns whether the span is set.
+function _time_limits!(ax, t₀, t₁)
+    spanned = isfinite(t₀) && isfinite(t₁) && t₀ < t₁
+    spanned && xlims!(ax, t₀, t₁)
+    return spanned
+end
+
+# The span of the times `t` alone. Only a sorted `t` runs from `first(t)` to `last(t)`: on other
+# abscissae, such as the parameters of a sweep in any order, the span would hide points, so Makie
+# keeps its own limits. `issorted` orders a `NaN` after every number, and a sorted `t` between two
+# finite ends holds only finite times, so a `t` that holds a time that is not finite has no span.
+_time_limits!(ax, t::AbstractVector) = issorted(t) && _time_limits!(ax, first(t), last(t))
+
+# The part of the line through the pairs of `t` and `y` within `t₀ ≤ t ≤ t₁`, for a sorted `t` of
+# finite times: the pairs inside, and the values of the line at `t₀` and `t₁` where it reaches
+# them. A line outside the span has no part in it.
+function _clip_line(t, y, t₀, t₁)
+    function value(s)
+        i = searchsortedlast(t, s)
+        t[i] == s && return y[i]
+        return y[i] + (y[i + 1] - y[i]) * (s - t[i]) / (t[i + 1] - t[i])
+    end
+    pairs = vcat([(s, value(s)) for s in (t₀, t₁) if first(t) ≤ s ≤ last(t)],
+        [(t[i], y[i]) for i in eachindex(t) if t₀ < t[i] < t₁])
+    sort!(pairs; by = first)
+    return first.(pairs), last.(pairs)
+end
+
 # The series of `plot_series` and of each group of `plot_groups`, and the labels of `plot_series`,
 # checked before anything is drawn: an empty collection has no line to draw, an empty line holds
 # no value, a line of another length would pair its values with the wrong abscissae, and a label
@@ -158,6 +190,7 @@ function VlasovMethods.plot_series(t::AbstractVector, series;
         end
     end
     isnothing(labels) || axislegend(ax)
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -304,6 +337,7 @@ function VlasovMethods.plot_drift(t::AbstractVector, quantities;
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -314,6 +348,7 @@ function VlasovMethods.plot_entropy(t::AbstractVector, S::AbstractVector)
     fig = Figure()
     ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h")
     _series!(ax, _finite_pairs(t, S, "t", "S")...)
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -333,6 +368,7 @@ function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -408,6 +444,7 @@ function VlasovMethods.plot_groups(t::AbstractVector, groups; xlabel = "t", ylab
     end
     axislegend(ax, [LineElement(color = shade) for shade in shades],
         [string(name) for (name, _) in groups])
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -429,8 +466,15 @@ function VlasovMethods.plot_damping(runs, reference; title = "",
         lines!(ax, run.t, run.y; color = colour, label = string(run.label))
         scatter!(ax, run.peak_t, run.peak_y; color = colour, markersize = 8)
     end
-    lines!(ax, reference.t, reference.y; color = :black, linestyle = :dash,
-        label = string(reference.label))
+    # the runs are the simulation, and the reference line is cut at their span, so that the `y`
+    # axis fits only what is drawn; a reference whose times are not sorted and finite is drawn whole
+    t₀, t₁ = minimum(run -> first(run.t), runs), maximum(run -> last(run.t), runs)
+    spanned = all(run -> issorted(run.t), runs) && _time_limits!(ax, t₀, t₁)
+    t, y = reference.t, reference.y
+    if spanned && issorted(t) && isfinite(first(t)) && isfinite(last(t))
+        t, y = _clip_line(t, y, t₀, t₁)
+    end
+    lines!(ax, t, y; color = :black, linestyle = :dash, label = string(reference.label))
     axislegend(ax; position = :lb)
     return fig
 end
@@ -475,32 +519,117 @@ function VlasovMethods.plot_phase_space(z::AbstractArray{<:Real, 3}, slices; xdo
     return fig
 end
 
+# The 201 points on which a projection panel draws `f` and `df`, and the 81 edges of its 80 bins.
+function _velocity_grids(vdomain)
+    va, vb = first(vdomain), last(vdomain)
+    va < vb || throw(ArgumentError("`vdomain` is empty or reversed: $vdomain"))
+    return range(va, vb; length = 201), range(va, vb; length = 81)
+end
+
+# The histogram of `v` and the lines of `f` and `df` of one projection panel, with the legend in
+# its top left corner where `legend` holds. `v`, `fvalues` and `dfvalues` are vectors, or
+# observables of vectors for a panel of an animation.
+function _projection_panel!(ax, v, fvalues, dfvalues, vgrid, edges; legend)
+    hist!(ax, v; bins = edges, normalization = :pdf, color = (:steelblue, 0.5),
+        label = "particles")
+    lines!(ax, vgrid, fvalues; color = :firebrick, label = "spline projection")
+    lines!(ax, vgrid, dfvalues; color = :black, linestyle = :dash, label = "derivative")
+    legend && axislegend(ax; position = :lt)
+    return nothing
+end
+
 function VlasovMethods.plot_velocity_projections(
         v::AbstractVector, v̇::AbstractVector, panels;
-        vdomain)
+        vdomain, rhs_title = "right-hand side at t = 0")
     _check_lengths("v" => v, "v̇" => v̇)
     isempty(panels) && throw(ArgumentError("`panels` holds no panel"))
     for panel in panels
         isempty(panel.v) && throw(ArgumentError("the `v` of a panel holds no value"))
     end
-    va, vb = first(vdomain), last(vdomain)
-    va < vb || throw(ArgumentError("`vdomain` is empty or reversed: $vdomain"))
-    vgrid = range(va, vb; length = 201)
-    edges = range(va, vb; length = 81)
+    vgrid, edges = _velocity_grids(vdomain)
 
     fig = Figure(size = (1600, 450))
-    ax = Axis(fig[1, 1]; xlabel = "v", ylabel = "v̇", title = "right-hand side at t = 0")
+    ax = Axis(fig[1, 1]; xlabel = "v", ylabel = "v̇", title = rhs_title)
     scatter!(ax, v, v̇; markersize = 2)
     for (i, panel) in enumerate(panels)
         ax = Axis(fig[1, i + 1]; xlabel = "v", ylabel = "f", title = panel.title)
-        hist!(ax, panel.v; bins = edges, normalization = :pdf, color = (:steelblue, 0.5),
-            label = "particles")
-        lines!(ax, vgrid, panel.f.(vgrid); color = :firebrick, label = "spline projection")
-        lines!(ax, vgrid, panel.df.(vgrid); color = :black, linestyle = :dash,
-            label = "derivative")
-        i == 1 && axislegend(ax; position = :lt)
+        _projection_panel!(ax, panel.v, panel.f.(vgrid), panel.df.(vgrid), vgrid, edges;
+            legend = i == 1)
     end
     return fig
+end
+
+# The limits `(lo, hi)` of zero and the finite values of `values`, widened on both sides by 5 %
+# of their width, or by 0.05 where every value is zero.
+function _padded_limits(values)
+    lo, hi = extrema(Iterators.filter(isfinite, values); init = (0.0, 0.0))
+    pad = (hi > lo ? hi - lo : 1.0) / 20
+    return (lo - pad, hi + pad)
+end
+
+# The largest bar of the histogram of `v` on `edges`, normalised as a probability density as
+# `hist!` normalises it: each bin is closed on the left and open on the right, and the values
+# outside the bins, the last edge included, are not counted.
+function _largest_density(v, edges)
+    counts = zeros(Int, length(edges) - 1)
+    for x in v
+        bin = searchsortedlast(edges, x)
+        1 ≤ bin < length(edges) && (counts[bin] += 1)
+    end
+    total = sum(counts)
+    return total == 0 ? zero(step(edges)) : maximum(counts) / (total * step(edges))
+end
+
+# The figure of `animate_velocity_projections`, the indices of its frames, and a function that
+# shows the frame of index `i` in the figure.
+function _velocity_projection_animation(frames; vdomain)
+    isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
+    for frame in frames
+        isempty(frame.v) && throw(ArgumentError("the `v` of a frame holds no value"))
+        length(frame.v̇) == length(frame.v) ||
+            throw(_mismatch("v̇" => length(frame.v̇), "v" => length(frame.v), "values"))
+    end
+    vgrid, edges = _velocity_grids(vdomain)
+
+    # every frame is evaluated before the first is drawn, so that the limits hold all of them
+    evaluated = map(collect(frames)) do frame
+        (v = frame.v, v̇ = frame.v̇, f = frame.f.(vgrid), df = frame.df.(vgrid),
+            title = string(frame.title))
+    end
+    # each series is a `Vector` of one element type over all frames: an observable keeps the type
+    # of the first frame it shows and converts every later frame to it
+    common(key) = mapreduce(d -> eltype(d[key]), promote_type, evaluated)
+    Tv, Tv̇, Tf, Tdf = common(:v), common(:v̇), common(:f), common(:df)
+    data = map(evaluated) do d
+        (v = Vector{Tv}(d.v), points = Point2{promote_type(Tv, Tv̇)}.(d.v, d.v̇),
+            f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), title = d.title)
+    end
+    densities = (_largest_density(frame.v, edges) for frame in data)
+    projection_limits = _padded_limits(Iterators.flatten((densities,
+        (y for frame in data for y in frame.f), (y for frame in data for y in frame.df))))
+    rhs_limits = (_padded_limits(v for frame in frames for v in frame.v),
+        _padded_limits(v̇ for frame in frames for v̇ in frame.v̇))
+
+    current = Observable(1)
+    frame = lift(i -> data[i], current)
+    fig = Figure(size = (1200, 450))
+    rhs = Axis(fig[1, 1]; xlabel = "v", ylabel = "v̇",
+        title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
+    scatter!(rhs, lift(d -> d.points, frame); markersize = 2)
+    ax = Axis(fig[1, 2]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
+        limits = ((first(vgrid), last(vgrid)), projection_limits))
+    _projection_panel!(ax, lift(d -> d.v, frame), lift(d -> d.f, frame),
+        lift(d -> d.df, frame), vgrid, edges; legend = true)
+
+    show!(i) = (current[] = i)
+    return fig, eachindex(data), show!
+end
+
+function VlasovMethods.animate_velocity_projections(path::AbstractString, frames;
+        vdomain, framerate = 10)
+    fig, indices, show! = _velocity_projection_animation(frames; vdomain)
+    record(show!, fig, path, indices; framerate)
+    return path
 end
 
 end

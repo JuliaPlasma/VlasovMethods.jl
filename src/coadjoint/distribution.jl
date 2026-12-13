@@ -1,13 +1,14 @@
 @doc raw"""
     AbstractCoadjointBasis{T <: AbstractFloat}
 
-Abstract supertype of 1D periodic spatial bases for the 1D1V coadjoint-orbit density-operator
+Abstract supertype of 1D spatial bases for the 1D1V coadjoint-orbit density-operator
 representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
 
-Concrete subtypes are [`CoadjointFourierBasis`](@ref) and [`CoadjointSplineBasis`](@ref).
+Concrete subtypes are the periodic [`CoadjointFourierBasis`](@ref) and
+[`CoadjointSplineBasis`](@ref), and the reflecting-wall [`CoadjointSineBasis`](@ref).
 Callers access the basis precision via `eltype(b)`, the number of degrees of freedom via
-`length(b)` (or `b.N`), the periodic domain via `b.domain`, the period via `b.L`, and the
-semiclassical parameter via `b.hbar`.
+`length(b)` (or `b.N`), the domain via `b.domain`, its length (the period of a periodic basis)
+via `b.L`, and the semiclassical parameter via `b.hbar`.
 """
 abstract type AbstractCoadjointBasis{T <: AbstractFloat} end
 
@@ -332,8 +333,9 @@ Low-rank positive phase-space density operator on a rank-``r`` coadjoint orbit o
 ```
 
 where the ``N \times r`` matrix `U` holds discrete Euclidean-orthonormal orbitals
-(``U^\dagger U = I_r``) on a [`CoadjointFourierBasis`](@ref) or ``M``-orthonormal spline
-coefficient vectors (``U^\dagger M U = I_r``) on a [`CoadjointSplineBasis`](@ref).
+(``U^\dagger U = I_r``) on a [`CoadjointFourierBasis`](@ref) or a [`CoadjointSineBasis`](@ref),
+or ``M``-orthonormal spline coefficient vectors (``U^\dagger M U = I_r``) on a
+[`CoadjointSplineBasis`](@ref).
 
 Fields:
 
@@ -341,14 +343,17 @@ Fields:
   - `U::Matrix{Complex{T}}`: ``N \times r`` orbital matrix;
   - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights.
 
+`U` and `Λ` can be rebound, because a step that changes the rank, such as
+[`coadjoint_collision_step!`](@ref), replaces them by arrays of another shape.
+
     CoadjointOrbitDistribution(basis, U, Λ)
 
 Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a fresh `Vector{T}`.
 Throws `DimensionMismatch` if `size(U, 1) != length(basis)` or `length(Λ) != size(U, 2)`, and
 `ArgumentError` if `size(U, 2)` is outside `1:length(basis)`, if converted `U` or `Λ` contains
 any non-finite entry, or if any entry of `Λ` is negative. It does not check or enforce the
-orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier basis or ``U^\dagger M U = I_r``
-on a spline basis when `Λ` is to hold the spectrum of ``\rho``.
+orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier or sine basis or
+``U^\dagger M U = I_r`` on a spline basis when `Λ` is to hold the spectrum of ``\rho``.
 
     CoadjointOrbitDistribution(basis, f0; rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
@@ -358,7 +363,7 @@ any non-finite value throws `ArgumentError`. When `f0` is identically zero (or n
 everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
 Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
 and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
-mass when `rescale_mass` is `true`.
+mass when `rescale_mass` is `true`. Throws an `ArgumentError` on a [`CoadjointSineBasis`](@ref).
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
@@ -372,6 +377,15 @@ mutable struct CoadjointOrbitDistribution{
         U_T, Λ_T = _validate_orbit_factors(basis, U, Λ)
         return new{T, BT}(basis, U_T, Λ_T)
     end
+end
+
+# `U` and `Λ` are assignable, so a kernel that indexes them `@inbounds` checks their shape first.
+function _check_distribution_shape(d::CoadjointOrbitDistribution, context::AbstractString)
+    size(d.U, 1) == length(d.basis) || throw(DimensionMismatch(
+        "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
+    length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
+        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
+    return nothing
 end
 
 function _build_positive_factor(basis::CoadjointFourierBasis{T}, f0) where {T <:

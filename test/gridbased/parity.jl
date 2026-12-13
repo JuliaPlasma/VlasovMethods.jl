@@ -339,6 +339,33 @@ end
     @test norm(Jw .- (F(y .+ w) .- F(y))) ≤ 16 * eps(T) * (norm(F(y .+ w)) + norm(F(y)))
 end
 
+@testset "f⁺ solve: the residual and the JVP allocate nothing on the step buffers, $T" for T in (
+    Float32, Float64)
+    model = grid_model(T; shape = (x, v) -> (1 + T(0.2) * cos(x / 2)) *
+                                            exp(-(v - 1)^2 / 2) / sqrt(T(2π)))
+    nx, nv = size(model.distribution.values)
+    τ = T(0.1)
+    m = ParitySplitting(model, (0, 1), τ)
+    kinetic = repeat(collect(model.distribution.v) .^ 2 ./ 2; inner = nx)
+    F0 = repeat(m.background; inner = nx)
+    fp, fm = vec.(parity_split(m.initial, m.background))
+    buffers = VlasovMethods._parity_buffers(m)
+    rng = Xoshiro(7)
+    y, w = draw(rng, T, nx * nv), draw(rng, T, nx * nv)
+    r, Jw = similar(y), similar(w)
+    residual!() = VlasovMethods._parity_fplus_residual!(
+        r, y, m, kinetic, F0, fp, fm, τ, buffers)
+    jvp!() = VlasovMethods._parity_fplus_jvp!(Jw, w, m, fm, τ, buffers)
+    residual!()
+    jvp!()
+    @test @allocated(residual!()) == 0
+    @test @allocated(jvp!()) == 0
+    # the shared buffers give the values of fresh ones
+    @test r ==
+          VlasovMethods._parity_fplus_residual!(similar(y), y, m, kinetic, F0, fp, fm, τ)
+    @test Jw == VlasovMethods._parity_fplus_jvp!(similar(w), w, m, fm, τ)
+end
+
 @testset "stationary: a homogeneous state, $T" for T in (Float32, Float64)
     model = grid_model(T; shape = (x, v) -> exp(-v^2 / 2) / sqrt(T(2π)))
     f = copy(model.distribution.values)

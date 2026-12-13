@@ -25,13 +25,15 @@ copies the final state back into the distribution of the model.
 | method | built by | problem | state | models |
 |:--|:--|:--|:--|:--|
 | [`SplittingMethod`](@ref) | `SplittingMethod(model, tspan, tstep)` | `SODEProblem` | `dist.particles.z`, positions and velocities | particle [`VlasovPoisson`](@ref), [`VlasovWithExternalFields`](@ref) |
-| [`GeometricIntegrator`](@ref) | `GeometricIntegrator(model, tspan, tstep[, method])` | `ODEProblem` | `dist.particles.v[1, :]` or `vec(dist.values)` | [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref), grid [`VlasovPoisson`](@ref) |
+| [`GeometricIntegrator`](@ref) | `GeometricIntegrator(model, tspan, tstep[, method]; solver)` | `ODEProblem` | `dist.particles.v[1, :]` or `vec(dist.values)` | [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref), grid [`VlasovPoisson`](@ref) |
 
 A `SplittingMethod` composes the exact flows of the parts of a split vector field with the Strang
 composition of GeometricIntegrators. A `GeometricIntegrator` takes the vector field of the model as
 one `ODEProblem` and solves it with any ODE method of GeometricIntegrators: the default is
 `RK438()` for [`LenardBernstein`](@ref) and `ImplicitMidpoint()` for the conservative collision
-operators and the grid Vlasov–Poisson model.
+operators and the grid Vlasov–Poisson model. The keyword `solver` sets the nonlinear solver of an
+implicit method: with `ImplicitMidpoint()` its default is GeometricSolvers' matrix-free
+Newton–GMRES, and `solver = nothing` takes the dense Newton method of GeometricIntegrators.
 
 !!! note "Two functions of the same name"
     `GeometricIntegrators` exports a function `GeometricIntegrator` as well. Where both packages

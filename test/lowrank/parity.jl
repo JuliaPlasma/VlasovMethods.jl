@@ -1062,6 +1062,16 @@ end
         @test eltype(b.Y.plus.S) == eltype(b.Y.minus.S) == T
     end
 
+    # `solver_tol = 0`, which the constructor accepts, converges to the round-off floor of the
+    # :fixedpoint path rather than to a zero residual, and gives the :fixedpoint step
+    a0 = fixture(T; rank = (6, 6))
+    b0 = fixture(T; rank = (6, 6))
+    lowrank_step!(a0.Y, LowRankParitySplitting((6, 6); stage2_solver = :fixedpoint),
+        a0.field, 0, 0.05)
+    m_gm0 = LowRankParitySplitting((6, 6); solver_tol = 0, stage2_solver = :gmres)
+    @test lowrank_step!(b0.Y, m_gm0, b0.field, 0, 0.05) === b0.Y
+    @test rel(values_of(b0.Y), values_of(a0.Y)) ≤ bound
+
     # y₀ == 0: homogeneous (f⁺ = f⁻ = 0) and odd-only (f⁺ = 0, f⁻ ≠ 0)
     h = fixture(T; f₀ = (x, v) -> maxwellian(v))
     M = maximum(maxwellian.(collect(h.dist.v)))

@@ -66,6 +66,223 @@ their own, except for what they removed and narrowed, which is listed in full be
   state or basis near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in the
   step throws an `ErrorException` and restores `(Phi, Xi, C)` exactly (K197). Unscaled plain-`T`
   density contractions, FFTs, SVDs, eigendecompositions and `exp` have the same limit (K193).
+- **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the right-hand
+  side and the spline projection of a collision run as an animation**, one frame per element of
+  `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. Each frame has the
+  fields of a panel of `plot_velocity_projections` and the right-hand side `v̇` at its `v`. Both
+  panels keep one set of limits over the whole animation, taken from all frames, so that the
+  frames compare. The right-hand side of a relaxing cloud shrinks by orders of magnitude (about
+  40 times from `t = 0` to `t = 0.5` under `LenardBernstein` from the normal distribution of
+  `scripts/lenard_bernstein.jl`, on its former basis of 41 knots), so its later frames lie close
+  to zero.
+- **`plot_velocity_projections` takes `rhs_title`**, by default the former fixed title
+  `"right-hand side at t = 0"`, so that a right-hand side evaluated at another time names it.
+- **`scripts/lenard_bernstein.jl` is the one Lenard–Bernstein driver: it absorbs
+  `scripts/lenard_bernstein_metriplectic.jl`, which is removed, and runs every pair of
+  `--case normal|shifted-normal|double-maxwellian|uniform` and
+  `--method lb|clb|rclb|dougherty|jeyakumar`.** `normal`, the default case, is the former example
+  of `lenard_bernstein.jl`, `NormalDistribution()` at `seed 2`, `dt = 0.01`, `t ∈ [0, 1]`; the
+  other three are the MP-LB cases of the metriplectic driver with their manuscript defaults
+  (`seed 1`, `ν = 1`). Every case takes the shared basis of the collision manuscripts, `--nbasis`
+  cubic basis functions, `41` by default, on the uniform knots of `[−10, 10]`. `lb`, `clb` (the
+  default) and `rclb` are `LenardBernstein`, `ConservativeLenardBernstein` and
+  `RescaledConservativeLenardBernstein`, each stepped by its `GeometricIntegrator` through
+  `integrate!` of `scripts/pd_lb_common.jl`; `dougherty` and `jeyakumar` are
+  `MetriplecticLenardBernstein` with that bracket, stepped by the Picard solve of the former
+  metriplectic driver, and take `--maxiters`. The rate check of the temperature runs, as before,
+  with `--case shifted-normal` and a metriplectic method, and only there is `--tolerance` taken.
+  The six MP-LB commands are now
+  `lenard_bernstein.jl --case shifted-normal|double-maxwellian|uniform --method dougherty|jeyakumar`.
+  A run writes `lenard_bernstein_<case>_<method>.hdf5`, where the metriplectic driver wrote
+  `lenard_bernstein_metriplectic_<case>_<bracket>.hdf5` and `lenard_bernstein.jl` wrote
+  `lenard_bernstein_<model>.hdf5`; `--bracket` is now `--method`, and the `lenard_bernstein.jl`
+  flags `--model`, `--nknot` and `--order` are gone. **The normal case moves from the basis of 41
+  knots, 43 cubic functions, onto the shared basis of 41 functions on 38 cells, so its numbers
+  shift slightly** against the former `lenard_bernstein.jl`; at its defaults, `clb` and `rclb`
+  hold both drifts at round-off, of order `1e-15`, and `lb` drifts by `0.632` in the momentum and
+  `0.0612` in the energy, where the former basis gave `0.63` and `0.060`. `scripts/gate.jl` runs all
+  twenty pairs with `--quick`, where it ran the six metriplectic ones, and its time limit rises
+  from 900 s to 1500 s: a whole gate run now takes about 660 s.
+- **`scripts/lenard_bernstein.jl` writes the same diagnostics for every case and method**,
+  through `save_collision_diagnostics` of the new `scripts/collision_diagnostics.jl`, all figures
+  as PDF, with the stem `<stem>` of each run: `<stem>_initial_final_distribution`, the initial and
+  the final particles in phase space; `<stem>_projections_initial_final`,
+  `<stem>_projections_initial` and `<stem>_projections_final`, the right-hand side and the
+  projections at the first and the last time; `<stem>_projections.gif`, their animation over
+  `--frames` evenly spaced times, `101` by default; `<stem>_conservation`, the relative drift of
+  the mass, the momentum and the energy; and `<stem>_entropy` and `<stem>_entropy_log`, the
+  entropy `S_h` and its relative change. A run prints the largest relative drift of the momentum
+  and of the energy and the entropy at both ends of the run, and records the mass, the momentum,
+  the energy and `S_h` in its HDF5 file. The former `lenard_bernstein.jl` wrote `<stem>.png`
+  alone, the right-hand side at `t = 0` and the projections at both ends; that figure is now
+  `<stem>_projections_initial_final.pdf`. The former metriplectic driver wrote the distribution,
+  the conservation and the logarithmic entropy figures alone. `diagnostics` moves from
+  `scripts/pd_lb_common.jl` into the new file, which `pd_lb_common.jl` includes.
+- **`wigner_distribution` and `husimi_distribution` read out a `CoadjointMaxwellState`** in the
+  mechanical velocity `v1 = p1 - q * A1_bar`, gauge invariantly: the Wigner correlation carries
+  the straight-line Wilson-line (Peierls) phase `exp(-(iq/ħ) ∫ A₁)` over `[x - s/2, x + s/2]`,
+  and the Husimi Gabor wavepackets are dressed by `exp((iq/ħ) ∫_x^y A₁)` along the unwrapped
+  shortest periodic displacement. `A₁` is the uniform `state.A1_bar`; on a
+  `CoadjointFourierBasis` a large gauge transform `A1_bar ↦ A1_bar + 2πħn/(qL)`,
+  `ψ ↦ e^{2πinx/L} ψ` leaves the Husimi readout unchanged for every `n`, and the Wigner readout
+  unchanged when neither the orbitals nor the transformed orbitals have a component in the
+  Nyquist mode (the trigonometric interpolant splits that mode into a cosine, so a transform
+  that moves a component onto or off it changes the Wigner readout). At `A1_bar = 0` they
+  reproduce the electrostatic readouts of the same orbitals. Both methods
+  accept `x` and `v1` as vectors of reals (no `Bool`, no empty vector), return a `Matrix{T}` in
+  the state precision, and take a slice index `l` to return the contribution of one `p2` slice,
+  so the slices sum to the full readout. The Husimi `sigma` keeps the package window
+  `exp(-d²/(2σ²))`; for a window that the grid resolves and that decays well inside the period,
+  `hx ≪ σ ≪ L`, its kinetic energy exceeds that of the state by approximately `ħ²/(4σ²) · M`,
+  and for a window comparable to `L` or wider this does not hold.
+  Internal Fourier-basis kernels take nodal values of a non-uniform `A₁` and integrate its
+  trigonometric interpolant exactly, with the Nyquist mode split.
+- **Adiabatic-electron closure, guiding-center equilibria, and pure density seeding** for 2D2V and
+  3D3V coadjoint-orbit Vlasov–Poisson solvers: exports `coadjoint_adiabatic_electrons!` (the
+  standard adiabatic closure for `zonal = :adiabatic` (the default), and for `zonal = :zero` a
+  variant that sets the Green multiplier of every zonal mode to zero, which removes the electron
+  response to the zonal density and keeps the zonal potential at zero; it is not the
+  flux-surface-averaged modified closure, because it does not determine the zonal potential from
+  the ion constraint, so there are no zonal flows; any other `zonal` value throws; optional
+  symmetric spectral low-pass cutoffs `mx_max`, `my_max`, `mz_max`). The closure writes
+  `basis.G_hat`, which every distribution, workspace and Vlasov–Maxwell state on that basis reads,
+  so a Poisson or Vlasov–Maxwell run needs a separate basis. Also exports
+  `coadjoint_guiding_center_distribution` (discrete magnetic-torus guiding-center Maxwellian
+  equilibria with per-column truncation and optional per-column density normalisation for
+  inhomogeneous ``n(R_x)``, ``T_\perp(R_x)``, and ``T_\parallel(R_x)``). The guiding-center basis
+  is exact only when the flux quantum number ``N_\Phi = |q B_0| L_x L_y / (2\pi \hbar)`` divides
+  `Ny`, so the function throws an `ArgumentError` otherwise, and also when `rmax < N_Φ`, because
+  each guiding-center column needs one mode. The construction is a dense `Float64`
+  eigendecomposition, with cost ``O((N_x N_y)^3)``. Its state is stationary under
+  `coadjoint_step!` only with `zonal = :zero` adiabatic electrons, and then up to the
+  second-order splitting error of the magnetic substep (K210). Its charge `q` defaults to
+  `+one(T)`, because the kinetic species of an adiabatic-electron model is the ions. Finally exports
+  `coadjoint_seed_density!` (exact thin-QR and ``R \times R`` SVD density modulation preserving
+  ``U^\dagger U = I`` and ``\Lambda \ge 0`` with zero initial velocity kick), all supporting
+  `Float32` and `Float64`.
+- **Uniform external magnetic field `B0`** across the 2D2V and 3D3V coadjoint-orbit Vlasov–Poisson
+  and Vlasov–Maxwell solvers (`CoadjointOrbitDistribution2D`, `CoadjointMaxwellState2D`,
+  `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState3D`, `CoadjointWorkspace`, and
+  `CoadjointMaxwellWorkspace`): adds `B0::T` (default `zero(T)`). A nonzero `B0` must satisfy
+  periodic Dirac flux quantisation `q * B0 * Lx * Ly / (2π * ħ) ∈ ℤ \ {0}`; `B0 = 0` is accepted
+  without it. The validators refuse a nonzero `B0` that rounds to zero in `T`, a half-integer flux
+  at large flux counts (the tolerance is capped at a quarter flux quantum, K213), and a flux too
+  large to verify in `T` (`16 eps(T) |flux| ≥ 1/4`, that is above `2^17` in `Float32` and `2^46`
+  in `Float64`). Exports `coadjoint_magnetic_hbar`, which refuses a flux count too large to verify
+  in `T` and a result below `floatmin(T)`, the smallest `hbar` the Fourier bases accept,
+  `coadjoint_landau_distribution`, and
+  `coadjoint_landau_maxwell_state` for magnetic-periodic Landau–Fourier initial states (the 3D3V
+  `coadjoint_landau_distribution` with a nonuniform `g_xyz` applies `rtol` to the spectrum after
+  the spatial modulation). The 2D2V/3D3V Vlasov–Poisson solvers use the symmetric `mp(2)` 3-shear
+  Landau kinetic propagator (with subcycling for large cyclotron steps), and the 2D2V/3D3V
+  Vlasov–Maxwell solvers use Landau-gauge Peierls substeps (with symmetric cyclotron subcycling,
+  total `Bz = Bz_self + B0`, and gauge-covariant Weyl currents and kinetic invariants), with 0 B
+  warm step allocation in `Float32` and `Float64`. With `B0 ≠ 0`, `Jx` and `Jy` of the 3D3V
+  `coadjoint_maxwell_fields` use the wrapped kinetic velocity of the magnetic substeps (Peierls
+  transform, with the external and dynamical shifts wrapped together into the Brillouin zone). On
+  the finite grid the 3-shear map approximates `exp(-iτ H_mag/ħ)` of the discrete magnetic
+  Hamiltonian with a local error `O(τ³)`: the Strang and Yoshida orders hold, but a discrete
+  Landau eigenstate is not exactly stationary (K210). The Landau gauge factor `G_xy` is
+  evaluated in `Float64` with a compensated phase and exact reduction, so its error does not grow
+  with the flux number in `Float32` or `Float64` (K212). Known limits: the 2D2V `B0 ≠ 0`
+  invariants are untested (K211), and the magnetic Maxwell substeps repeat the `G_xy` loops
+  (K214).
+- **`CoadjointSineBasis`** adds a 1D reflecting-wall Dirichlet sine basis for the 1D1V
+  coadjoint-orbit representation on a bounded domain `(a, b)`, in `Float32` and `Float64`: `K`
+  orthonormal orbitals `√(2/L) sin(mπ(x - a)/L)` on the `K` interior DST-I nodes
+  `a + j L/(K + 1)`, exact diagonal kinetic eigenvalues `(ħ mπ/L)²/2`, and a Dirichlet Poisson
+  solve of `-∂ₓ²ϕ = n - n̄` with `ϕ(a) = ϕ(b) = 0` and the uniform background `n̄ = mass / L`,
+  both through FFTW's orthonormal DST-I (`RODFT00`). The density vanishes at both walls.
+  `CoadjointOrbitDistribution(basis, U, Λ)`, `CoadjointWorkspace`, `coadjoint_invariants` and
+  `coadjoint_step!` (Strang order 2 and Yoshida order 4, allocation-free on a warm workspace,
+  with bit-exact rollback of `d.U` on a phase overflow) accept it. The phase-space constructor
+  `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError` on this basis. The 1D
+  workspace check of `coadjoint_step!`, `CoadjointIntegrator` and `run!` compares the basis
+  types, so a sine-basis distribution with a spline-basis workspace, or the reverse, throws an
+  `ArgumentError` before any write to `d.U` or to the output file.
+- **`CoadjointMaxwellState3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
+  Vlasov–Maxwell state in Coulomb gauge (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`,
+  `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, nonzero charge `q` defaulting to `-one(T)`)
+  over `CoadjointFourierBasis3D` in `Float32` and `Float64`, with a copying direct constructor
+  (optional `project_coulomb = false`) and an `O(Nx^3 + Ny^3 + Nz^3)` separable positive
+  square-root factorisation constructor accepting array or callable initial fields (defaulting to
+  `project_coulomb = true`, which also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the
+  y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, consistent
+  with the Nyquist-zeroed first derivative). Extends `coadjoint_maxwell_fields` (`n`, `ϕ`,
+  `Ex_long`, `Ey_long`, `Ez_long`, `Ex`, `Ey`, `Ez`, exact 3D spectral curl `Bx`, `By`, `Bz`,
+  independent copies of `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`, and exact Weyl currents
+  `Jx`, `Jy`, `Jz`),
+  `coadjoint_maxwell_invariants` (exact 3D Peierls kinetic energies `energy_kinetic_x`,
+  `energy_kinetic_y`, `energy_kinetic_z`, `energy_kinetic`, Nyquist-consistent `energy_B` via full
+  `basis.k2`, `purity_casimir` and `cubic_casimir`, and `div_B_error`,
+  `div_A_error`, `div_E_perp_error`, and orthonormality residuals), `CoadjointMaxwellWorkspace`
+  (basis parameter bound extended to `AbstractCoadjointBasis3D` alongside the 1D and 2D abstract
+  bases, accepting either `CoadjointMaxwellState3D` or `(basis, rank; q)` with batched 1D/3D FFTW
+  plans and seven-field rollback buffers), and `coadjoint_maxwell_step!` (five-piece
+  Peierls–Coulomb exact Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia + H_z^dia` at
+  orders `2` and `4` with `diamagnetic ∈ (true, false)`, dynamic
+  `ωp² = q² sum(Λ) / (Lx * Ly * Lz)`, exact 3D Leray-projected continuity currents of the x, y and
+  z substeps, which remove the same Nyquist modes, 0 B warm allocation, and bit-exact seven-field
+  rollback of `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` with unchanged `rethrow()` on any
+  exception). The state, fields, invariants, and step evaluate in plain `T` arithmetic without
+  rescaling intermediate quantities, so values near `floatmin(T)` or `floatmax(T)` can underflow or
+  overflow; an overflow in the step throws an `ErrorException` and restores all seven fields
+  bit-exact (K203). `div_B_error` is the round-off of `k_d1 · (k_d1 × Â)` and cannot detect a
+  nonzero divergence of `B`, so it checks neither the state nor the step; it is documented as a
+  structural identity, and a discrete continuity test checks the step.
+- **`CoadjointFourierBasis3D`** defines a uniform 3D periodic Fourier spectral basis on
+  `x_domain × y_domain × z_domain` (or `(0, Lx) × (0, Ly) × (0, Lz)`) in `Float32` and `Float64`
+  with even `Nx, Ny, Nz ≥ 2`, cell volume `dV`, FFTW-ordered wavenumbers `kx`/`ky`/`kz`,
+  Nyquist-zeroed first-derivative wavenumbers `kx_d1`/`ky_d1`/`kz_d1`, velocity lattices
+  `vx`/`vy`/`vz`, kinetic eigenvalues `Tx`/`Ty`/`Tz`, 3D Laplacian multipliers `k2` and `k2_d1`,
+  and zero-mean 3D periodic Poisson Green multipliers `G_hat`.
+- **`CoadjointOrbitDistribution3D`** represents an exact full-3D rank-`R` positive coadjoint-orbit
+  Vlasov–Poisson state (`Nx × Ny × Nz × R` orbitals `U`, weights `Λ ≥ 0`, nonzero charge `q`
+  defaulting to `-one(T)`) in `Float32` and `Float64`, with a copying direct constructor and a
+  separable positive square-root factorisation constructor from `(fx, fy, fz)` that factorises each
+  axis in `O(Nx^3 + Ny^3 + Nz^3)` and fills the `R` product orbitals in `O(Nx Ny Nz R)`. Extends
+  `coadjoint_invariants` (exact 3D periodic Poisson solve, 3D momenta,
+  `purity_casimir = Tr((G_ov Λ)^2) / (16π^3 ħ^3)`,
+  `cubic_casimir = Tr((G_ov Λ)^3) / (192π^6 ħ^6)`, and `max_orthonormality_error`),
+  `CoadjointWorkspace` (basis type parameter extended with unexported `AbstractCoadjointBasis3D`
+  alongside the 1D and 2D abstract bases; concretely typed with batched 3D FFTW plans, 1D kinetic
+  phase vectors `(phx, phy, phz)`, and `U_backup`), and `coadjoint_step!` (symmetric Strang
+  `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order Yoshida triple jump with 0 B warm allocation and
+  bit-exact rollback of `d.U` on any exception, which it rethrows unchanged). The state, invariants,
+  and step evaluate in plain `T` arithmetic without rescaling intermediates (`τ * T / hbar`,
+  `τ * (q * ϕ) / hbar`, Yoshida weights, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`, FFTs, SVDs, and density
+  sums), so values near `floatmax(T)` or `floatmin(T)` can underflow or overflow; an overflow in
+  the step throws an `ErrorException` and restores `d.U` bit-exact (K204).
+- **`CoadjointMaxwellState2D`** represents an exact full-2D rank-`R` positive coadjoint-orbit
+  Vlasov–Maxwell state in Coulomb gauge (`U`, `Λ ≥ 0`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`, nonzero
+  charge `q` defaulting to `-one(T)`) over `CoadjointFourierBasis2D` in `Float32` and `Float64`,
+  with a copying direct constructor and a positive square-root kinetic factorisation constructor
+  supporting matrix or callable initial fields, optional Leray projection (`project_coulomb =
+  true`, which also removes the x-Nyquist mode of `Ax` and `Ex_perp` and the y-Nyquist mode of
+  `Ay` and `Ey_perp`, consistent with the Nyquist-zeroed first derivative), index-based `cispi` DFT phases, and the exact canonical shift `(vx, vy) = (px - q Ax,
+  py - q Ay)`. Extends `coadjoint_maxwell_fields` (`n`, `ϕ`, `Ex`, `Ey`, `Bz`, and copied `Ax`,
+  `Ay`, `Ex_perp`, `Ey_perp`), `coadjoint_maxwell_invariants` (exact Peierls kinetic energies,
+  Nyquist-consistent `energy_B` via full `basis.k2`, `purity_casimir` and `cubic_casimir`, and
+  discrete Gauss, Coulomb-divergence, and orthonormality residuals; the Gauss residual is
+  round-off for every state and detects no Gauss-law violation, a structural identity),
+  `CoadjointMaxwellWorkspace` (now also accepts a `CoadjointMaxwellState2D` or
+  `CoadjointMaxwellState3D`; concretely typed with batched 1D/2D FFTW plans and five-field
+  rollback buffers in 2D; its basis parameter is bounded by
+  `Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`,
+  and the data-carrying constructor takes only a
+  `Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}`, so a vector or a 1D basis
+  there is a `MethodError`), and `coadjoint_maxwell_step!` (four-piece Peierls–Coulomb exact
+  Hamiltonian splitting `H_EM^dia + H_phi + H_x^dia + H_y^dia` at orders `2` and `4` with
+  `diamagnetic ∈ (true, false)`, dynamic `ωp² = q² sum(Λ) / (Lx * Ly)`, Leray-projected exact
+  continuity currents, zero warm allocations, exact five-field rollback on overflow, and an
+  `ArgumentError` before any write when two of `Ax`, `Ay`, `Ex_perp` and `Ey_perp` share
+  storage). The state, fields, invariants and step evaluate in plain `T` arithmetic without
+  rescaling: each phase is `θ = -(τ * value) / hbar` with the Yoshida weight multiplied into
+  `τ`, and `ωp²`, the Poisson product `q * G_hat`, the current products and the two Casimirs are
+  plain `T` products, so a step, state or basis near `floatmax(T)` or `floatmin(T)` can underflow
+  or overflow. An overflow in the step throws an `ErrorException` and restores all five fields
+  `(U, Ax, Ay, Ex_perp, Ey_perp)` exactly (K198). The plain-`T` FFTs, SVDs, density sums and
+  field squares have the same limit (K194).
 - **`CoadjointFourierBasis2D`** defines a uniform 2D periodic Fourier spectral basis on
   `x_domain × y_domain` (or `(0, Lx) × (0, Ly)`) in `Float32` and `Float64` with even
   `Nx, Ny ≥ 2`, FFTW-ordered wavenumbers `kx`/`ky`, Nyquist-zeroed first-derivative wavenumbers
@@ -76,10 +293,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   to `-one(T)`) in `Float32` and `Float64`, with direct (copying), general 2D positive
   square-root factorisation, and `O(Nx^3 + Ny^3)` separable factorisation constructors. Extends
   `coadjoint_invariants` (exact 2D Poisson solve, `purity_casimir` and `cubic_casimir`,
-  `gauss_error`, and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
-  type bounded to the 1D bases and the unexported `AbstractCoadjointBasis2D`, so 2D workspaces are
-  concretely typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument
-  constructor accepts only a 2D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
+  and `max_orthonormality_error`), `CoadjointWorkspace` (parameterised on a basis
+  type bounded to the 1D, 2D, and 3D abstract coadjoint bases, so 2D workspaces are concretely
+  typed with batched 2D FFTW plans and `U_backup`; the data-carrying three-argument constructor
+  accepts only a 2D or 3D basis, so `CoadjointWorkspace([1.0, 2.0], 5, nothing)` throws a
   `MethodError`), and `coadjoint_step!` (symmetric Strang `T(τ/2) ∘ V(τ) ∘ T(τ/2)` and 4th-order
   Yoshida triple jump with 0 B warm allocation and exact rollback of `d.U` on phase overflow). The
   step computes each phase `θ = -(τ_sub * value) / hbar` in plain `T` arithmetic, with the Yoshida
@@ -93,9 +310,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   `max_iterations = 20`) of a 1D2V `CoadjointMaxwellState` on both `CoadjointFourierBasis` and
   `CoadjointSplineBasis`, moving the Casimir diamagnetic terms `(L / 2) ω_p² A1_bar²` and
   `(1 / 2) ω_p² ‖A2‖²` into the exact trigonometric electromagnetic substep when
-  `diamagnetic = true`. This lifts the plasma-frequency step limit of the spatially uniform
-  (k = 0) oscillation on `CoadjointFourierBasis` only; non-uniform modes keep a grid-dependent
-  step limit, and a uniform state on `CoadjointSplineBasis` keeps it too (K190, #196).
+  `diamagnetic = true`. With `diamagnetic = true` the non-uniform plasma response is integrated
+  by an implicit, exactly unitary Cayley plasma substep, so neither the uniform nor the
+  non-uniform plasma oscillation sets a stability step limit on either basis up to the tested
+  `ωp·dt = 3.5`; the substep's Picard iteration converges only up to a step that depends on the
+  state, and beyond it the step throws and rolls back (K222). With `diamagnetic = false` the
+  explicit split keeps a plasma-frequency step limit.
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
@@ -125,19 +345,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`coadjoint_maxwell_fields`** evaluates the typed (`Vector{T}`) electromagnetic fields and
   moments `(; n, ϕ, E1, E2, B3, J2)` of a `CoadjointMaxwellState` on both Fourier spectral and
   periodic B-spline Galerkin bases, solving periodic Poisson Gauss's law `-∂_x² ϕ = q (n - n̄)`
-  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `U`, `Λ`, `A2` or `E2`
-  has been rebound to an array of another shape throws a `DimensionMismatch`; the Fourier Nyquist
+  and computing `B3 = ∂_x A2` and transverse current `J2`. A state whose `Λ`, `A2` or `E2` has
+  been resized in place throws a `DimensionMismatch`; the Fourier Nyquist
   mode contributes nothing to the nodal `E1` and `B3`, because its derivative vanishes at every
   node.
 - **`coadjoint_maxwell_invariants`** evaluates the exact operator invariants `(; mass,
   energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3, energy, purity_casimir,
-  momentum_x, momentum_y_canonical, momentum_y_physical, gauss_error, max_orthonormality_error)`
-  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, discrete Poisson Gauss's law
-  residual, exact canonical-`p₂` momentum relation, and slicewise purity Casimir normalisation by
-  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3`, `gauss_error` and `momentum_y_physical`
+  momentum_x, momentum_y_canonical, momentum_y_physical, max_orthonormality_error)`
+  of a `CoadjointMaxwellState` in `T`, with exact energy additivity, exact canonical-`p₂` momentum
+  relation, and slicewise purity Casimir normalisation by
+  `1 / (4π ħ p2_weights[l])`. `energy_E1`, `energy_B3` and `momentum_y_physical`
   include the Fourier Nyquist mode with its full `k_N²` weight, the form that an exact per-mode
   rotation at frequency `|k_m|` conserves; the Nyquist mode contributes nothing to `momentum_x`.
-  Like the fields, the function throws a `DimensionMismatch` for a state rebound to another shape.
+  Like the fields, the function throws a `DimensionMismatch` for a `Λ`, `A2` or `E2` resized in
+  place.
   Both functions evaluate in plain `T` arithmetic without rescaling, so a state whose orbitals,
   weights or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in `Float16`) can
   underflow or overflow (K186, K187).
@@ -164,6 +385,32 @@ their own, except for what they removed and narrowed, which is listed in full be
   coadjoint-orbit trajectories into HDF5 files (`t`, `Lambda`, `U_real`, `U_imag`, and attributes
   `hbar` and `status`), validating HDF5 datatype support before opening the file and recording
   failure status cleanly if a step throws.
+- **`CoadjointLindbladCollision`** holds a linear quantum Fokker–Planck (Lindblad) collision
+  operator on a `CoadjointFourierBasis`: four thermal momentum-ladder jump operators whose heating
+  jumps carry the detailed-balance factor `exp(-ΔE / (2 T_eq))`, so that the generator vanishes on
+  the discrete Gibbs state `exp(-T_kin / T_eq)`, with collision rate `γ ≥ 0`, temperature
+  `T_eq > 0`, rank cap `rmax` (default `N`) and weight cutoff `rtol` (default `0`). The
+  constructor throws an `ArgumentError` for a negative `γ`, a non-positive `T_eq`, an `rtol`
+  outside `[0, 1]` (checked as passed, so an `rtol` just above 1 that rounds to 1 in `Float32`
+  still throws), a non-finite or `Bool` argument, a nonzero argument that underflows to zero
+  in the working precision, and an `rmax` outside `1:N`.
+- **`CoadjointCollisionWorkspace`** preallocates the Kraus operator `K0`, the dense mixed-density
+  buffers, the LAPACK `?heevr` work arrays of the partial eigendecomposition, a rollback copy of
+  the state, and the rank-`rmax` `CoadjointWorkspace` of the collisionless substep.
+- **`coadjoint_collision_step!`** applies the exact trace-preserving Kraus channel
+  `K0 = (I + γ dt Σ Lᴴ L)^(-1/2)`, `K_m = √(γ dt) L_m K0` to a `CoadjointOrbitDistribution` and
+  re-diagonalises the result to rank `rmax`, so that the weights stay non-negative, the orbitals
+  orthonormal and the mass conserved to round-off (each step rescales the weights to the mass
+  before the step) for every `dt ≥ 0` with a finite `γ dt`, from subnormal steps to
+  `floatmax(T)`; at a fixed rank a step allocates no heap memory. `γ = 0` and `dt = 0` return the
+  state untouched. A positive mass whose mixed density matrix underflows to zero in `T` throws an
+  `ErrorException` and leaves `d` unchanged, instead of committing an all-zero spectrum. A
+  Strang-split method `coadjoint_step!(d, method, coll, ws, τ)` combines two half collision steps
+  with the collisionless step; a `d` below the rank cap is first re-diagonalised to rank `rmax`
+  without applying the `rtol` cutoff, so with `γ = 0` the step is the collisionless step. An
+  explicit-Euler Lindblad update of the same state breaks positivity at the same step, which the
+  tests show. The overflow of the mixed density matrix and of the mass sum for weights near
+  `floatmax(T)` is K220.
 - **`CoadjointFourierBasis`** provides a 1D periodic Fourier spectral spatial basis for the
   1D1V coadjoint-orbit density-operator representation in `Float32` and `Float64` on a finite
   periodic domain `(a, b)` whose grid nodes stay distinct in the working precision (the
@@ -230,9 +477,151 @@ their own, except for what they removed and narrowed, which is listed in full be
   before `iszero(τ)` and before any write when `(Y.plus.nfixed, Y.minus.nfixed) != (2, 1)` (such
   as a state left by a `:weighted` step), whereas `LowRankParitySplitting` with
   `truncation = :weighted` and `LowRankParityMidpoint` accept either `(2, 1)` or `(0, 0)`.
+- **The array fields of the coadjoint states other than the 1D distribution are `const`.** `U`
+  and `Λ` of `CoadjointOrbitDistribution2D` and `CoadjointOrbitDistribution3D`, `U`, `Λ`, `A2`
+  and `E2` of `CoadjointMaxwellState`, and `U`, `Λ` and the vector potential and transverse
+  electric field components of `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D` cannot be
+  rebound: `st.U = V` throws an `ErrorException`, and `st.U .= V` writes in place. The
+  constructors copy every input array, so no two fields of a state share storage and no array of
+  these states changes its shape. `A1_bar` and `E1_bar` of `CoadjointMaxwellState` stay
+  assignable, and so do `U` and `Λ` of `CoadjointOrbitDistribution`, which the collisional
+  `coadjoint_step!` replaces when it changes the rank.
+- **A zero solver tolerance stops at a round-off floor in the Newton–GMRES solves of the low-rank
+  parity methods, rather than failing every step.** `LowRankParityMidpoint` with `solver_tol = 0`
+  or `kl_solver_tol = 0`, and `LowRankParitySplitting` with `stage2_solver = :gmres` and
+  `solver_tol = 0`, keep the round-off floor `4 * eps(T)` times a norm of the substep in the
+  residual tolerance, as the `:fixedpoint` path does. The norm is that of the substep state in
+  `LowRankParitySplitting`, and that of the background term `f0` of each coupled K-, L- or S-step
+  in `LowRankParityMidpoint`. The residual a solve can reach grows with the norm of the substep's
+  increment `τ R(y₀)`, which the floor does not see. Where that increment is of the order of the
+  substep state or smaller, `tol = 0` reaches the floor: on the fixture of
+  `test/lowrank/parity_midpoint.jl` (12 × 24 nodes, rank (4, 4), one step of τ = 0.1) with the
+  spatial factor `1 + 0.15cos(x/2)` and with `exp(3cos(x/2))`, in `Float64` and `Float32`, on both
+  methods. Where the increment is orders of magnitude larger, the floor can lie below the reachable
+  residual, and the step then throws `MAXITERS`: with the spatial factor `exp(8cos(x/2))`,
+  `‖τ R(y₀)‖` is 1.8e6 to 9.3e6 against a state norm of 1.4e3 to 1.9e3, and in `Float64`
+  `LowRankParityMidpoint` stops its S-substep with `solver_tol = 0` at `‖F‖ = 2.49e-9` and its
+  K-substep with `kl_solver_tol = 0` at `1.16e-10`, and `LowRankParitySplitting` with `:gmres` and
+  `solver_tol = 0` stops its L-substep at `6.63e-8`, while the default tolerances pass. A tolerance
+  relative to the solve's scale, such as `solver_tol = kl_solver_tol = 4eps(T)` in
+  `LowRankParityMidpoint`, passes on that state in `Float64` and `Float32` (K242).
 
 ### Bug Fixes
 
+- **`wigner_distribution`, `husimi_distribution` and `coadjoint_invariants` of a
+  `CoadjointOrbitDistribution` check the shape of `d.U` and `d.Λ`.** Both fields are assignable,
+  and the kernels index them `@inbounds`, so a `U` with other than `length(d.basis)` rows or a `Λ`
+  of other than `size(d.U, 2)` entries gave a wrong result or read and wrote out of bounds, up to
+  a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
+  check of `coadjoint_step!`.
+- **A time axis spans the whole run, from its first to its last time, with no padding.**
+  `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
+  their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
+  last time of its runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on
+  each side, so a run's figure started before its initial time. `plot_drift` and `plot_error`,
+  which drop the zero drift or error at `t[1]` from a logarithmic axis, fitted their axis to the
+  times from `t[2]`, so it started before or after `t[1]` with the number of times: after it for
+  fewer than 22 evenly spaced times. `plot_damping` cuts its dashed `reference` line at that span
+  before it draws it, keeping the points inside the span and the line's values at the two ends, so
+  its `y` axis fits only what is drawn within the span. Where `t` is not sorted, `t` holds a time
+  that is not finite, such as a `NaN` whose pair is dropped from a line, or `t[1] < t[end]` does
+  not hold, as for one time, Makie still chooses the limits. `plot_damping` applies the same rule to
+  the `t` of every run, and sets no span unless all of them are sorted and finite. It draws the
+  reference whole where its own `t` is not sorted or holds a time that is not finite.
+- **The Dirichlet potential of `CoadjointSineBasis` converges as `K⁻⁴` instead of `K⁻²`, and
+  `energy_potential` is the functional whose gradient is the kick (#218).** The uniform
+  neutralising background is now solved in closed form,
+  `ϕ = DST-solve(n) - n̄ (x - a)(b - x)/2`, instead of being pushed through the DST-I, whose
+  sine expansion of a constant converges slowly at the walls. For a smooth mode-1 state (`Float64`)
+  the relative max error of `ϕ` is `6.2e-3 → 4.8e-5` at `K = 16`, `4.2e-4 → 2.2e-7` at `K = 64`
+  and `2.7e-5 → 9.0e-10` at `K = 256`. The `energy_potential` of `coadjoint_invariants` on this
+  basis is now `½ hx Σ_j (n_j ϕ_j - n̄ q_j n_j) + mass² L / 24` with `q = (x - a)(b - x)/2`. The
+  last term is the background energy `½ n̄² ∫ q dx = ½ n̄² L³ / 12`, evaluated exactly instead of by
+  the node sum `hx Σ q_j`, which carried a `K⁻²` error. It depends on the mass alone, so the
+  gradient of the reported energy with respect to `n_j` is still `hx ϕ_j` up to a constant, and
+  the kick stays a gradient of the reported energy. For the mode-1 state on `(0, 2)` with
+  `ħ = 0.3` (`Float64`) the relative error of `energy_potential` against the exact `L/(16π²)` is
+  `+1.19e-3 → 9.1e-8` at `K = 16` and `+2.11e-5 → 7.5e-12` at `K = 64`. Results computed with this
+  basis since #218 change in the `ϕ` and potential-energy digits accordingly.
+- **`using VlasovMethods` leaves the global logger alone, and Logging and TerminalLoggers are no
+  dependencies.** The module body called `global_logger(TerminalLogger())`, which ran when the
+  package precompiled and never in the session that loads it, so the logger of a session was a
+  `ConsoleLogger` before and after `using VlasovMethods`. The call and the two dependencies are
+  removed; no behaviour changes.
+- **`IntegratorParameters` that compare equal hash equally.** `==` compared the fields, and
+  `hash` was the default identity hash, so equal parameters were two keys of a `Dict` or a `Set`.
+- **`reduced_integrate_vp` refuses `χ = Inf`**, with the `ArgumentError` of `integrate_vp`: both
+  marches take a finite, positive timestep scale.
+- **`Bump`, `BumpOnTail` and `SumMaxwellian` promote their parameters to one type.** A `Float32`
+  or an integer keyword of `Bump` or `BumpOnTail` threw a `MethodError`, and
+  `SumMaxwellian(mean_one = 0, var_two = 2.5)` an `InexactError`, because the element type was
+  that of the defaults or of `mean_one` alone.
+- **The Landau step starts from a third-order guess.** From the fourth step on,
+  `Picard_iterate_Landau_nls!` extrapolates the guess by Hermite interpolation, and took the
+  midpoint vector fields of the last two steps as the derivatives at their end points, which made
+  the guess second order in `Δt`. It takes the linear extrapolations of the two midpoint fields to
+  the end points, `(3s₁ - s₂)/2` and `(s₁ + s₂)/2`, at no extra vector-field evaluation, and the
+  guess is third order. On the 256-particle fixture of `test/integration/landau_solver.jl`
+  (`ν = 0.7`, `abstol = 1e-12`), the default method takes 6 instead of 8 evaluations per step at
+  `Δt = 1e-3` from the fourth step on. Over 20 steps, the states agree with those of the old guess
+  to `4e-14`.
+- **`CoadjointMaxwellSplitting` with `diamagnetic = true` has no non-uniform plasma-frequency
+  stability step limit up to the tested `ωp·dt = 3.5` (K190, #196).** The 1D2V
+  `coadjoint_maxwell_step!` split the non-uniform plasma response between the potential and the
+  kinetic substeps, so a non-uniform perturbation grew from `ωp·dt = 0.9` on (on `L = 4π`,
+  `N = 16`, `ωp = 2`), and on `CoadjointSplineBasis` a uniform state grew from its rounding-level
+  content. With `diamagnetic = true` and `ωp ≠ 0`, the substep between the two halves of the
+  electromagnetic rotation is now one implicit plasma substep: the Cayley transform of the kinetic
+  and potential Hamiltonian at frozen `A1_bar` and `A2`, with the potential of the mean of the old
+  and new density, solved by a preconditioned Picard iteration with Anderson acceleration. It is
+  exactly unitary in the metric of the basis, so orthonormality and the purity Casimir stay at
+  round-off, and keeps order 2 and order 4 in the Strang and Yoshida compositions. On the issue's
+  fixture, a `1e-10` seed in `A2` or in the orbital stays below `1e-6` over 500 steps up to
+  `ωp·dt = 3.5`, on both bases and both orders.
+  The step is not the same as before. It removes the plasma *stability* limit and adds a kinetic
+  *accuracy* condition: its Cayley transform reproduces the exact kinetic phase of an occupied
+  Fourier mode only up to a phase of `π/2` per substep, so a state with a wide spread of kinetic
+  frequencies can need a smaller step than with `diamagnetic = false`, also at small `ωp·dt`
+  (the state of K223 errs by `1.17` at 64 steps, against `4.5e-4`), and the result jumps as
+  `ωp → 0`, where the step takes the exact explicit split (K223). Its error constant is larger
+  than that of the explicit split at both orders (on a smooth perturbed state, in the asymptotic
+  range of both methods, the error of `diamagnetic = true` is about 1.5 times that of
+  `diamagnetic = false` at order 2 and about 20 times at order 4 on the Fourier basis, and 2.3 and
+  49 times on the spline basis; at order 4 the ratio grows at larger steps), and `tol` and
+  `max_iterations` now also bound a Picard iteration on `CoadjointFourierBasis`, which throws
+  `ErrorException` and rolls back all five state fields when it does not converge. The Picard
+  iteration converges only up to a step that depends on the state: on a perturbed state with 32
+  cubic spline elements, order 4 throws at `ωp·dt = 5.16` (K222). A warm step allocates 0 B on
+  both bases; on `CoadjointSplineBasis` it allocated before (K226 records the remaining allocation
+  of `diamagnetic = false`). A `Bool` step now throws `ArgumentError`. `diamagnetic = false`, and a
+  state with `ωp = 0`, keep the explicit split. Order 4 grows on the issue's fixture at
+  `ωp·dt = 20` (K224).
+- **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
+  documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
+  `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode
+  with a Nyquist index `N ÷ 2 + 1` along any axis (closing K208). The Nyquist-zeroed first
+  derivative drops only the field component along a Nyquist axis, and the Leray projection only
+  the own-axis Nyquist plane of each transverse component, so this filter is an additional one:
+  it removes every charge mode whose field would carry only part of its potential energy. This changes behaviour
+  for a charge at a Nyquist index: it now has no potential, no longitudinal field and no share of
+  `energy_E_long` or `energy_potential`, so the potential kick of `coadjoint_step!` and
+  `coadjoint_maxwell_step!` no longer acts on it. Before, `energy_E_long` counted the Nyquist
+  modes that `Ex`, `Ey` (and `Ez`) dropped: for a 2D charge with x-, y- and mixed Nyquist modes,
+  the field energy of the returned `Ex`, `Ey` was 40 % of `energy_E_long`, and 25 % in 3D; it now
+  equals it to round-off, in both 2D and 3D. `coadjoint_invariants` and
+  `coadjoint_maxwell_invariants` return no Gauss's law residual in 1D, 2D or 3D: `-Δϕ` of the
+  potential that the same Poisson solve returns measures round-off only and detects no Gauss-law
+  violation (closing K200). The docstrings and the manual state that the 3D `div_B_error` is a
+  structural identity that measures round-off only and detects no nonzero `∇ · B`; it stays in
+  the returned `NamedTuple` (closing K205), and its test assertions in `test/coadjoint/` say that
+  they are round-off checks.
+  New tests check what the residuals cannot: a charge at a Nyquist index gives `Ex`, `Ey` (`Ez`)
+  whose field energy equals `energy_E_long`, and each kinetic substep of the 2D and 3D
+  Vlasov–Maxwell step satisfies the discrete continuity equation
+  `q (n1 - n0) + ∂ ΔQ = 0` between the change of the density and the current that it deposits,
+  on every mode off the Nyquist plane of its axis, at 0.7–2.1 `eps(T) · |q| max n` in `Float32`
+  and `Float64`. A current off by 1 % gives a residual of 1e-2, a current of the wrong sign one of
+  2.5 to 13, against a bound of `64 eps(T) · |q| max n`.
 - **Unified parity midpoint iteration, finite-overflow guard, and shifted-gauge low-rank parity
   coverage (K163, K165, K166).** Full-order spline `ParitySplitting` (`:fixedpoint` Stage 2) and
   `LowRankParitySplitting` (`_midpoint`) now share one implicit-midpoint fixed-point helper
@@ -341,9 +730,110 @@ their own, except for what they removed and narrowed, which is listed in full be
   `test/lowrank/spline_midpoint.jl` take a step of the states scaled by `1e8` on both workspaces,
   by `1e6` on the grid and by `3e2` on the grid in Float64 and Float32, which keeps the L² norm
   and the energy to `3 tol`, and five steps at `tol = eps(T)` on both workspaces.
+- **The default `ImplicitMidpoint()` of the grid 1D1V `GeometricIntegrator` holds no dense
+  `(nx nv) × (nx nv)` matrix (K202).** It built SimpleSolvers' Newton, which holds four of them:
+  4.003 GiB in `Float32` and 8.006 GiB in `Float64` at 64 × 256 nodes, and 105 s per step in
+  `Float64`. `GeometricIntegrator(model::VlasovPoisson{1,1,<:GridDistribution}, tspan, tstep,
+  method = ImplicitMidpoint(); closure, solver)` takes the new keyword `solver`, which it passes
+  on to the `GeometricIntegrator` of GeometricIntegrators. For `ImplicitMidpoint()` it defaults to
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; forcing =
+  GeometricSolvers.FixedForcing(64eps(T))))`, with `T` the element type of
+  `model.distribution.values`, which solves each Newton step by GMRES on the forward-mode
+  Jacobian–vector product of the residual, so the integrator holds about `66 nx nv` values
+  (0.0038 GiB and 0.0076 GiB at 64 × 256 after one step, which builds the GMRES workspace). The
+  solver's storage grows linearly in `nx nv`; the dense `nx × nx` Green's matrix of the model
+  comes on top. A step takes 0.0181 s at 64 × 256 and 0.0006 s at
+  16 × 64 in `Float64`, against 105 s and 0.053 s, and 11.7 ms at the Landau grid 64 × 1025 with
+  a step of 0.05. The forcing is fixed because GMRES's default, the Eisenstat–Walker forcing,
+  leaves each step short of round-off. In `Float64` GeometricSolvers' relative stop `√eps` ends
+  a step at a residual of about `1e-10`: on the bounded-velocity-closure run of
+  `test/verification/bounded_closure.jl` (16 × 32, `10⁴` steps of 0.05) the energy drift reaches
+  `5.44e-11` and the per-step mass balance `86.8 eps`, and with the fixed forcing `1.33e-15` and
+  `5.2 eps`, the dense Newton's level. In `Float32` the absolute residual bound `1024 eps` is met
+  after one loose inexact Newton step (forcing 0.5), which leaves an error over every entry: the
+  columns next to the velocity edges of the 16 × 64 run (40 steps) reach `33 eps` relative to
+  the maximum, and `4.8e-4 eps` with the fixed forcing. The edge columns stay exactly zero. For
+  every other method the default is `nothing`, the method's own solver; `solver = nothing` with
+  `ImplicitMidpoint()` restores the dense Newton. A caller's results change by round-off only:
+  on the 16 × 64 conservation runs of `test/gridbased/vlasov_poisson_1d1v.jl` (`Float64`, 40
+  steps of 0.05; `Float32`, 14 steps of 0.2) the energy drift is `3.1e-15` relative in `Float64`
+  (`2.8e-15` with the dense Newton) and `1.7e-6` in `Float32`, the dense Newton's, and the final
+  states agree with it to `33 eps(Float64)` and `2.6 eps(Float32)` relative to the largest value.
+  Julia 1.13.4, GeometricIntegrators 0.19.1, GeometricSolvers 0.1.6, one BLAS thread. The testsets
+  "the matrix-free implicit midpoint agrees with the dense Newton" (final states agree with
+  `solver = nothing` to `nsteps · 2eps(T)` relative to the largest value) and "the default implicit
+  midpoint holds no dense matrix" (at most `128 nx nv` values, with `solver = nothing` as the
+  control) check both, and `seeded_problem` builds its problem with the default method; the
+  file passes 337/337 and the verification group 4712/4712. The peak resident memory of the file
+  falls from 11.76 GiB to 1.08 GiB, and that of `runtests.jl core --jobs=2` from 12.50 GiB to
+  2.38 GiB. The manual page `docs/src/manual/vlasov_poisson.md` no longer recommends `RK4()` on
+  fine grids.
+- **The implicit midpoint rule of the 1D Lenard–Bernstein particle models holds no dense
+  `N × N` matrix.** The `GeometricIntegrator` of `LenardBernstein{1, 1}`,
+  `ConservativeLenardBernstein{<:Any, 1}` and `RescaledConservativeLenardBernstein{<:Any, 1}`
+  takes the keyword `solver`, passed on to the `GeometricIntegrator` of GeometricIntegrators, as
+  for the grid 1D1V model. With `ImplicitMidpoint()`, the default of the two conservative models
+  and the method that `scripts/pd_lb_fig11.jl` passes to `LenardBernstein`, it defaults to
+  `GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; maxiter = max(30, M + 3),
+  forcing = GeometricSolvers.FixedForcing(64eps(T))))`, for the `M` basis functions of the spline
+  of the entropy and the element type `T` of the particle velocities; for every other method it
+  is `nothing`, and `solver = nothing` with `ImplicitMidpoint()` restores SimpleSolvers' dense
+  Newton. The Jacobian of each right-hand side is a diagonal plus a matrix of rank at most
+  `M + 2`; GMRES without a preconditioner takes at most 12 inner iterations per Newton step at
+  `M = 41` and at most 15 on every run measured, below the cap, and a Jacobi preconditioner,
+  measured on the dense Jacobians, saves 0 to 3 of 7 to 16 iterations (2 of 12 at the setup of
+  `scripts/pd_lb_fig11.jl`), so none is used; GeometricSolvers has no built-in one. With a
+  `solver`, the integrator's residual test is absolute, `f_reltol = 0`: GeometricIntegrators'
+  relative test `√eps ‖F(x₀)‖` ended a matrix-free step after a quadratic Newton step at a
+  midpoint residual of up to 3110 eps in `Float64`, where the dense Newton reaches round-off. With
+  `f_reltol = 0` every step ends at round-off, at the residual of the dense Newton. At the setup
+  of `scripts/pd_lb_fig11.jl` (1000 particles, `M = 41`, 200 steps of 0.005) a step of
+  `LenardBernstein` takes 0.0048 s against
+  0.134 s with the dense Newton, and one of `ConservativeLenardBernstein` 0.0079 s against
+  0.213 s; the integrator holds 0.93 MiB against 31.5 MiB, and the states are those of the dense
+  Newton, bit for bit. `scripts/pd_lb_fig11.jl` runs in 32.3 s instead of 56.0 s, with the same
+  errors of the fourth cumulant. At 200 particles the integrator holds 0.28 MiB against 1.49 MiB.
+  The new script `scripts/pd_lb_solver.jl` measures the times per step, the storage, the
+  iteration counts, the residuals with `f_reltol = 0` and the states; `scripts/Project.toml` adds
+  `ForwardDiff` for its dense Jacobians. Julia 1.13.4, GeometricIntegrators 0.19.1,
+  GeometricSolvers 0.1.6, one thread. The testsets of
+  `test/models/lenard_bernstein_solver.jl`, in the `collisions` group, check the default solver,
+  its storage (at most `(2 maxiter + 128) N` values, with `solver = nothing` as the control), a
+  midpoint residual below `4eps(T)` and the agreement with the dense Newton in `Float32` and
+  `Float64`, and the conservation of the momentum and the energy and the decrease of the entropy
+  of the two conservative models, with the explicit Euler rule as the control. The helper that
+  builds the default solver is shared with the grid 1D1V model, whose solver does not change. The
+  manual pages `docs/src/manual/lenard_bernstein.md` and `docs/src/manual/methods.md` name the
+  keyword.
 
 ### Breaking Changes
 
+- **The 1D example distributions draw from their own seeded generator.** `NormalDistribution`,
+  `UniformDistribution`, `ShiftedNormalV`, `ShiftedUniformDistribution`, `DoubleMaxwellian`,
+  `SumMaxwellian`, `Bump` and `BumpOnTail` take a keyword `seed` (default `20261107`), and
+  `initialize!` draws from `Random.MersenneTwister(seed)`, as the 2D reference cases do. A sample
+  depends on the seed alone: `Random.seed!` before `initialize!` does not change it, and the sample
+  of an existing call is another one. Pass `seed = …` to the constructor to choose a sample. The
+  `draw!` methods of `Bump` and `BumpOnTail` take the generator as their last argument. The
+  scripts pass their `--seed` to the constructor; the figures they record were measured on the
+  samples of the global generator and need a re-run (K241).
+- **`CoadjointMaxwellSplitting` with `diamagnetic = true` (the default) takes an implicit plasma
+  substep in 1D2V, a `Bool` step throws, and a workspace can leave out the implicit buffers
+  (K190, K223, #196).** With `ωp ≠ 0`, a 1D2V step of the default method now gives other results
+  than before: it trades the plasma-frequency stability limit for a kinetic accuracy condition
+  (see Bug Fixes and K223). `coadjoint_maxwell_step!` throws `ArgumentError` on a `Bool` step,
+  and `CoadjointMaxwellIntegrator` on a `Bool` step or span time; `promote` turned them into
+  `1.0` and `0.0` before. `CoadjointMaxwellWorkspace(st; implicit = true)` takes a new keyword:
+  with `implicit = false` the workspace holds none of the implicit buffers, among them the
+  `N × (min(N, 64) + 1)` complex Arnoldi basis of the Krylov solve, and a `diamagnetic = true`
+  step on it throws `ArgumentError` before any write. The three-argument
+  `coadjoint_maxwell_step!` and `CoadjointMaxwellIntegrator` without a workspace build one with
+  `implicit = method.diamagnetic`.
+- **A `diamagnetic = true` step above `N = 64` can throw where the dense solve completed
+  (K219).** The implicit plasma substep solves its Cayley system by restarted GMRES with a budget
+  of 600 Arnoldi products per solve (see Internal). At `ωp·dt = 5.16` on the state of K219 the
+  budget runs out at step 13 or 14 with `N = 128` and `N = 256`, and the step throws
+  `ErrorException` and rolls back, where the dense LU solve completed 15 steps.
 - **Mismatched built-in low-rank workspaces throw `ArgumentError` instead of `MethodError` or
   silent acceptance (K137, K149, K151, K164).** `lowrank_step!` for `BUG`/`AugmentedBUG`/
   `MidpointBUG` and `LowRankParitySplitting` now accepts `Union{LowRankFields1D1V,
@@ -360,11 +850,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   Newton–GMRES solve, `MetriplecticLenardBernstein` for `Picard_iterate_over_particles!`,
   `Landau` for `Picard_iterate_Landau_nls!`, and `PairwiseLandau` for `discrete_gradient_step!`.
   GeometricSolvers 0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install
-  this release. GeometricSolvers is bounded by `"0.1"` from the General registry, with `[sources]`
-  removed. `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
+  this release. GeometricSolvers is bounded by `"0.1.8"` from the General registry, with
+  `[sources]` removed. 0.1.8 is the first release that declares `GMRESWorkspace`, `GMRESInfo`,
+  `init_gmres_workspace` and `gmres_solve!` public, which the GMRES solve of the implicit Cayley
+  system of the coadjoint Maxwell integrator uses; with it,
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names no GeometricSolvers name. The
+  GeometricSolvers extension of GeometricIntegratorsBase 0.7.3 to 0.7.7 admits 0.1.8, and an
+  environment that holds GeometricSolvers below 0.1.8 does not resolve this version.
+  `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
   `KNOWN_ISSUES.md`).
 - **Particle collision nonlinear solvers move to `GeometricSolvers` with Anderson acceleration.**
-  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein_metriplectic.jl`'s
+  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein.jl`'s
     `relax_frozen` replace `SimpleSolvers.FixedPointSolver` and damped Picard with
     `GeometricSolvers.solve!!`, defaulting to
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
@@ -377,8 +873,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     with `fld(maxiters - 1, m)` iterations, so no member's share falls as `maxiters` grows, and a
     small budget gives each member few or no iterations. The default `maxiters = 1000` gives each
     of the two members of the default method 499 iterations, and a single method `maxiters - 1`.
-    All six manuscript runs of
-    `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
+    All six manuscript runs of the metriplectic methods of
+    `scripts/lenard_bernstein.jl`, all 20 shifted-normal seeds, and all 1250 steps of
     `relax_frozen` now converge (closing K95 and updating K106). `relax_frozen` gives each member
     of the fallback the whole `RATE_SOLVER_ITERATIONS = 1000`, not a share of it, and over the
     seeds 1 to 20 one step of the rate check still does not return `SUCCESS` in three of the 40
@@ -411,8 +907,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     product, such as a `Newton` (matrix-free with `GMRES` or not) or a `Fallback` with a `Newton`
     member, because the steps evaluate no Jacobian.
     `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
-    K91. `scripts/lenard_bernstein_metriplectic.jl` and `scripts/landau_cases.jl` add a
-    `--maxiters` flag.
+    K91. `scripts/lenard_bernstein.jl`, for its metriplectic methods, and
+    `scripts/landau_cases.jl` add a `--maxiters` flag.
 - **`Landau` has a new last type parameter `LST` and a field `solver`.** The type is
   `Landau{D, G, XD, VD, DT, ET, CT, LST}`, so code that writes `Landau{…}` with all seven
   positional parameters needs an eighth; the earlier parameters keep their places. `solver` is the
@@ -668,6 +1164,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/coadjoint_ehrenfest_bea_benchmarks.jl`** checks `CoadjointOrbitDistribution` past
+  the Ehrenfest time and the backward error of `ParitySplitting` and `ParityMidpoint`, each check
+  a `@test` of one top-level testset, so a failed check exits nonzero. The sweep runs the
+  nonlinear Landau state at N = 24, 48, 72, 96 (ħ = L V / (π N)) against N = 128 and checks that
+  the field error over t ≤ 4 falls strictly with N, that the Wigner error at t = 16 is smaller at
+  N = 96 than at N = 24, and that the mass and the purity Casimir drift by at most 1e-10. On the
+  grid model it checks that the L² deviation of `ParitySplitting` is of order 2 in τ and bounded,
+  with the energy and the mass kept to 100 times the solve tolerance, and that a step of
+  `ParityMidpoint` followed by its reflected step returns the initial state to 1e-10. The script
+  also runs four negative controls, which must fail these checks: a Lie composition, the coarsest
+  run as the sweep reference, two forward steps and a drifted deviation. It writes a TOML record
+  only with `--results-dir`; `src/` is unchanged.
+- **`scripts/maxwell_matrix_free_benchmark.jl`** measures the workspace bytes, the step time,
+  the warm-step allocation and the Krylov counters of `CoadjointMaxwellSplitting(2;
+  diamagnetic = true)` on both 1D bases and both element types, at N = 256 and 1024 by default,
+  and writes `scripts/maxwell_matrix_free_results.md` with the commit, the Julia version and the
+  load.
 - **`scripts/velocity_knots.jl` runs the stopping cases of K94 on the manuscript's uniform knots, on
   knots at the quantiles of the initial sample and on two knot vectors that are coarser in the
   tails (`tails2`, `tails8`), and examines the state at which the runs on the uniform knots stop**
@@ -739,19 +1252,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   grid factorisation (K154), and the fixed-mode projection that the scaling of the spline
   factorisation loses (K155). It runs with
   `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`.
-- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`.** Both
-  scripts seed the global random number generator with `Random.seed!(OPT.seed)` before
-  `NormalDistribution` draws the particles — in `scripts/profile.jl`, inside `step_clb`, so both
-  the warm call and the profiled `--model clb` call draw the same sample. Without seeding,
-  `NormalDistribution` draws from the unseeded global generator (K104), so runs of
-  `scripts/lenard_bernstein.jl` under `--model clb` (the default) and `--model rclb` can draw a
-  sample whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
-  `npart = 1000`, `nknot = 41`, `order = 4` and velocity domain `(-10.0, 10.0)`, 12 of the seeds 1
-  to 20 (`2, 3, 5, 6, 10, 11, 12, 15, 16, 17, 18, 20`) complete all three models of
-  `scripts/lenard_bernstein.jl` (`lb`, `clb`, `rclb` to `t = 1.0`, `dt = 0.01`) and
-  `scripts/profile.jl --model clb` (`dt = 0.001`, `t = 0.001`); `2` is the first such seed from
-  1. `scripts/lenard_bernstein.jl` prints the seed in its status line, and `scripts/profile.jl`
-  writes `--seed` in its report.
+- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`**; the
+  three MP-LB cases of `scripts/lenard_bernstein.jl` default to `1`. `scripts/lenard_bernstein.jl`
+  calls `Random.seed!(seed)` before `initial_distribution` of `scripts/pd_lb_common.jl` draws the
+  particles, and `scripts/profile.jl` calls `Random.seed!(OPT.seed)` inside `step_clb`, so both the
+  warm call and the profiled `--model clb` call draw the same sample. Without seeding,
+  `NormalDistribution` draws from the unseeded global generator (K104), so a run can draw a sample
+  whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
+  `--case normal`, with 1000 particles, 41 basis functions, `h = 0.01` and `t = 1`, `lb` completes
+  at 19 of the seeds 1 to 20 (all but `8`), and `clb` and `rclb` each complete at 14 of them
+  (`2, 3, 4, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`), the same 14 for both, so all three
+  methods complete at those 14. The `clb` step of `scripts/profile.jl`, on its own basis
+  (`nknot = 41`, `order = 4`) with `dt = 0.001` and `t = 0.001`, completes at 13 of the seeds 1 to
+  20 (`2, 3, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`). Those 13 seeds are the ones at which both
+  scripts complete, and `2` is the first such seed from 1. `scripts/lenard_bernstein.jl` prints
+  the seed in its status line, and `scripts/profile.jl` writes `--seed` in its report.
 - **Spline parity benchmark and structural probe scripts (`scripts/spline_parity_benchmark.jl`,
   `scripts/spline_parity_probes.jl`).** `scripts/spline_parity_benchmark.jl` pins BLAS to one
   thread and measures wall-clock time per step, allocations per step, energy drift and L² drift
@@ -766,9 +1281,82 @@ their own, except for what they removed and narrowed, which is listed in full be
   and compares the discrete momentum self-force of the `C²` cubic spline Poisson solver against
   the 1D de Rham compatible triple on a warped periodic x-mesh, writing `spline_parity_probes.toml`
   to `--results-dir`. `scripts/Project.toml` adds `SimpleSplines` to `[deps]`.
+- **`scripts/landau_damping_1d1v.jl` steps with `ImplicitMidpoint()` and the default matrix-free
+  solver instead of `RK4()` (K202).** The fitted rates are `γ = -0.153347` (`nv = 1025`,
+  `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
+  `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
+  moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
 
 ### Internal
 
+- **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
+  (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
+  `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
+  about `840 eps(Float32)`, where it shared the single-step bound `1.0f-5`; the run reached
+  `3.64e-5` on x86_64 CI, so the old bound failed on round-off accumulated over the steps. The
+  single-step bounds and the `Float64` bounds are unchanged. No API and no result changes.
+- **The Newton–GMRES residuals and Jacobian–vector products of the grid `ParitySplitting` and
+  `ParityMidpoint` allocate nothing.** They evaluate the Arakawa bracket by `poisson_apply!` and
+  the field `G ρ ⊗ 1` by `mul!` into buffers that `run!` allocates once per run, where every
+  call allocated three to twelve state-sized arrays. On a 64 × 128 grid in Float64, at
+  `tstep = 0.05`, a `ParityMidpoint` step allocates 1.7 instead of 10.2 MB, and a
+  `ParitySplitting` step 2.9 instead of 4.7 MB, against the base commit `b35c9b63`, with
+  `scripts/grid_parity_allocations.jl`. Both steps are faster, by a factor that depends on the
+  machine. The states agree bit for bit. Most of the allocation that remains is the Krylov basis,
+  which each solve builds.
+- **The implicit plasma substep of `CoadjointMaxwellSplitting` with `diamagnetic = true` solves
+  its Cayley system matrix-free, and its workspace grows as `O(N R)` (K219).** The 1D2V
+  `coadjoint_maxwell_step!` formed, per p2 slice and per Picard iterate, the dense
+  Fourier-space Cayley matrix `S = diag(eph) + i a diag(cfac) F G F⁻¹` and factorised it by LU,
+  so a `CoadjointMaxwellWorkspace` with the implicit buffers held two `N × N` complex matrices
+  (32 N² bytes in Float64, 512 MiB at N = 4096) and a step cost `O(N³)`. Each orbital column is
+  now solved by the GMRES of GeometricSolvers (`gmres_solve!`, modified Gram–Schmidt) with
+  restart `min(N, 64)`, right-preconditioned by `diag(eph)`, on an operator that applies `G`
+  (the potential on the Fourier grid, or its banded Galerkin matrix on the spline basis)
+  through the 1D FFT plans. A solve stops at a true relative residual of `4 eps(T)`, or at
+  `16 eps(T)` after a GMRES call whose Givens estimate has converged, in both element types and
+  independent of `tol`, so the Cayley transform stays unitary to rounding at every `tol`; each
+  Picard iterate after the first starts from the last solution of its column. On the 8-column
+  state of `scripts/maxwell_matrix_free_benchmark.jl` (commit `3a2c44c`, Julia 1.13.5) the
+  workspace takes 2.4 MiB (Fourier) and 8.6 MiB (spline) at N = 1024 in Float64, and a step
+  13.7–34.7 ms; a warm step still allocates 0 B. The substep agrees with a dense solve of the
+  same system to within 13 eps(T) on the fixtures of the tests. Above N = 64 the GMRES
+  restarts and can stall where the dense solve succeeded: each solve has a budget of 600
+  Arnoldi products, and a solve that exhausts it, or that produces a non-finite iterate, throws
+  `ErrorException` naming the basis and rolls back all five state fields, as a Picard failure
+  does.
+- **The 3D3V Vlasov–Maxwell operators share one kernel for x, y and z (K206).** The three kinetic
+  substeps, the three Peierls decompositions, and the per-axis Weyl currents, longitudinal fields
+  and kinetic energies were copies that differed in the axis. Each is now one function that takes
+  the axis as `Val(1)`, `Val(2)` or `Val(3)`, modelled on the 2D2V kernel. The Leray projection of
+  the axis current takes its axis as a `Val` instead of a runtime `axis::Int` branch and drops its
+  `label` argument. `src/coadjoint/maxwell_3d.jl` shrinks from 1941 to 1550 lines. The results
+  are unchanged: on a 32³ grid with 4 orbitals, `coadjoint_maxwell_step!` with
+  `CoadjointMaxwellSplitting(2)` takes 13.1 ms before and 13.4 ms after in `Float64` and 9.2 ms
+  before and 9.4 ms after in `Float32`, allocates 0 bytes in both, and gives the same energy to
+  every printed digit. Measured on `origin/main` (`431d4f9`) against this change, one cold
+  process each, minimum of 7 steps, Julia 1.13.5. The internal helpers `_maxwell_3d_step_x!`,
+  `_maxwell_3d_step_y!` and `_maxwell_3d_step_z!` are replaced by `_maxwell_3d_step_axis!`.
+- **`dual_parity_modes` and `klimontovich_deposition` solve with the factors of their Kronecker
+  products.** `dual_parity_modes` returned `kron(Ψ⁻, Φ) / B` with `B = -K_v ⊗ D_x`, a dense LU
+  of size `(mv mx)²`; it now returns `kron(-(Ψ⁻ / K_v), Φ / D_x)`, by
+  `(A ⊗ C)(E ⊗ F)⁻¹ = A E⁻¹ ⊗ C F⁻¹`, with the solves of size `mv` and `mx`. The deposition
+  layer held the dense Cholesky factors of the two spline mass matrices and returned
+  `(M_x \ c) / M_v`; it now holds the `KroneckerMass` of SimpleSplines, circulant in `x` on a
+  uniform mesh and banded in `v`, and solves in place in the moment matrix. The results agree
+  with the dense solves to `10 eps(T)` times the condition numbers of the factors, in `Float32`
+  and `Float64`.
+  Measured on `origin/main` (`e259780`) against this change with BenchmarkTools, one BLAS
+  thread, Julia 1.13.4: at `mx = mv = 32` modes on 64 × 131 cubic splines, with the Fourier
+  modes `k = 1, …, 16` in `x` and the velocity modes `Λ_k ± Λ_{n+1-k}`, `dual_parity_modes`
+  takes 24 ms and 75 MiB instead of 400 ms and 230 MiB. A forward pass of the deposition of
+  10⁵ particles on 64 × 131 cubic splines takes 5.2 ms either way and allocates 69 KiB instead of
+  197 KiB; its mass solve alone takes 182 µs instead of 126 µs there, 2.97 ms instead of
+  4.42 ms on 256 × 515: its time grows linearly in the number of coefficients, and that of the
+  dense solve grows faster. Zygote still cannot differentiate the bridge loss, and the
+  structured solve has no AD rule (K207); ForwardDiff in the parameters of the spline frontend
+  gives the gradient of the dense solve. The circulant mass operator writes a scratch buffer of
+  its own on every solve, so a deposition layer belongs to one task, as its docstring now says.
 - **The known issue of the two fixed-point iterations of `LowRankParitySplitting` on the grid is
   K185.** It was filed as K157, an ID that the branch of #170 had already taken for an entry that
   it removed before its merge. `KNOWN_ISSUES.md` never reuses an ID, so the entry takes the next
@@ -845,6 +1433,39 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.10 and 0.11 admit Julia 1.12 only, below the package floor of 1.13. The advisory Downgrade
   job could not resolve the old floors. Both are test-only dependencies: no
   environment that installs the package changes, and no API and no result does.
+- **`[compat]` drops GeometricIntegrators 0.18 and bounds `GeometricIntegratorsBase` at `0.7.3`
+  (compat only; K202).** `GeometricIntegrators` reads `"0.19"`, where it read `"0.18.6, 0.19"`,
+  because 0.18 needs GeometricIntegratorsBase 0.6. `GeometricIntegratorsBase` joins `[deps]` as a
+  direct dependency with `"0.7.3"`, the first release whose GeometricSolvers extension takes a
+  GeometricSolvers method as the `solver` of a `GeometricIntegrator`, which the default solver of
+  the grid 1D1V `ImplicitMidpoint()` above is. GeometricIntegratorsBase 0.7.2 has no such
+  extension and types the solver method as `SolverMethod`, so that default raises a `MethodError`
+  there. No package is installed that was not already: GeometricIntegrators brings in
+  GeometricIntegratorsBase, and the bound only narrows resolution. An environment that holds
+  GeometricIntegrators 0.18 or GeometricIntegratorsBase below 0.7.3 does not resolve this version.
+  The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
+  GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
+  0.1.6. The floor of GeometricBase rises with it, from `0.15.1` to `0.15.4`, the lowest version
+  that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
+  resolves.
+- **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
+  `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
+  PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the
+  1D call methods of `Potential` to a vector coefficient type, which every 1D potential has.
+  PoissonSolvers 0.9 makes `PoissonSolverSpline` one type for every dimension, with the dimension
+  as its second type parameter; the bound `PT <: PoissonSolverSpline{T}` of
+  `SplineLowRankFields1D1V` keeps its meaning, and the spline Vlasov–Poisson model still refuses a
+  2D potential, by its basis check. PoissonSolvers 0.9 also deflates a periodic 1D spline solve on
+  a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
+  result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
+  `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
+  was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
+  each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
+  default implicit midpoint of the three Lenard–Bernstein models at Float32, N = 200, then
+  measures 163748 bytes in `Base.summarysize` against the bound of 150400 in
+  `test/models/lenard_bernstein_solver.jl`; with ParticleMethods 0.2.0 and every other package
+  at its floor it measures 130964. No API and no result of this package changes.
 
 ## [0.5.1] — 2026-11-25
 

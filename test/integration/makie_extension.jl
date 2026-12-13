@@ -771,6 +771,123 @@ end
         @test_throws ArgumentError draw(v, v̇, panels; vdomain)()
         @test occursin("`vdomain` is empty or reversed", message_of(draw(v, v̇, panels; vdomain)))
     end
+
+    # a right-hand side at another time names that time
+    titled = plot_velocity_projections(v, v̇, panels[2:2]; vdomain = (T(-2), T(2)),
+        rhs_title = "right-hand side at t = 1.00")
+    @test [ax.title[] for ax in titled.content if ax isa Axis] ==
+          ["right-hand side at t = 1.00", "t = 1.00"]
+end
+
+@testset "animate_velocity_projections shows one frame at a time, $T" for T in (Float64, Float32)
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    f(x) = 1 - x^2 / 4
+    df(x) = -x / 2
+    # the first frame's histogram has two values in one bin of width 0.05 among four values, so
+    # its largest bar is 2 / (4 * 0.05) = 10; the second's bars are 1 / (3 * 0.05) ≈ 6.7, and its
+    # `df` reaches -2 at v = 2; the right-hand side of the second frame is 100 times smaller, so
+    # limits fitted to it would differ from those of all frames
+    frames = [(v = T[-1, 0.01, 0.02, 1.5], v̇ = T[3, 0, -3, 1], f, df, title = "t = 0.00"),
+        (v = T[0.5, 1, 1.5], v̇ = T[0.01, 0, -0.02], f = x -> 2f(x), df = x -> 2df(x),
+            title = "t = 1.00")]
+    vdomain = (T(-2), T(2))
+    vgrid = range(T(-2), T(2); length = 201)
+
+    fig, indices, show! = ext._velocity_projection_animation(frames; vdomain)
+    @test indices == 1:2
+    @test fig.scene.viewport[].widths == [1200, 450]
+    rhs, ax = filter(c -> c isa Axis, fig.content)
+    @test count(c -> c isa Legend, fig.content) == 1
+    # zero to 10 and -2, widened by 5 % of the width 12 on both sides, for every frame
+    limits = ((T(-2), T(2)), (-2.6, 10.6))
+    # the right-hand side panel: v from -1 to 1.5, widened by 0.125, and v̇ from -3 to 3, widened
+    # by 0.3, over both frames
+    rhs_limits = ((-1.125, 1.625), (-3.3, 3.3))
+
+    for i in (2, 1, 2)
+        frame = frames[i]
+        show!(i)
+        @test rhs.title[] == "right-hand side at " * frame.title
+        @test ax.title[] == frame.title
+        points = only(rhs.scene.plots)
+        @test points isa Scatter
+        @test first.(points[1][]) == frame.v
+        @test last.(points[1][]) == frame.v̇
+        histogram, projection, derivative = ax.scene.plots
+        @test histogram[1][] == frame.v
+        @test histogram[1][] isa Vector{T}
+        @test histogram.bins[] == range(T(-2), T(2); length = 81)
+        @test last.(projection[1][]) ≈ frame.f.(vgrid)
+        @test last.(derivative[1][]) ≈ frame.df.(vgrid)
+        @test derivative.linestyle[] == Makie.to_linestyle(:dash)
+        # both panels draw the limits of all frames, whichever frame they show
+        for (panel, (xlimits, ylimits)) in ((rhs, rhs_limits), (ax, limits))
+            drawn = panel.finallimits[]
+            @test all(isapprox.(drawn.origin, (first(xlimits), first(ylimits)); atol = 1e-5))
+            @test all(isapprox.(drawn.widths,
+                (last(xlimits) - first(xlimits),
+                    last(ylimits) - first(ylimits));
+                atol = 1e-5))
+        end
+    end
+
+    file = tempname() * ".gif"
+    @test animate_velocity_projections(file, frames; vdomain, framerate = 2) == file
+    @test filesize(file) > 0
+
+    animate(frames; vdomain = vdomain) = () -> animate_velocity_projections(file, frames; vdomain)
+    @test_throws r"^ArgumentError: `frames` holds no frame$" animate(empty(frames))()
+    @test_throws r"^ArgumentError: the `v` of a frame holds no value$" animate([(
+        frames[1]..., v = T[], v̇ = T[])])()
+    @test_throws r"^DimensionMismatch: `v̇` is shorter than `v`: it holds 1 values, and `v` holds 4$" animate([(
+        frames[1]..., v̇ = T[1])])()
+    for vdomain in ((2, -2), (1, 1))
+        @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" animate(
+            frames; vdomain)()
+    end
+    rm(file)
+end
+
+@testset "animate_velocity_projections shows frames whose series differ in type" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    # the first frame's `v` is a view and its `v̇`, `f` and `df` take integer values; the second
+    # frame's are vectors of fractional values, which do not convert to the types of the first
+    z = [-1.0 0.5; 0.01 1.0; 0.02 1.5]
+    frames = [
+        (v = view(z, :, 1), v̇ = [3, 0, -3], f = x -> 1, df = x -> 0, title = "t = 0.00"),
+        (v = z[:, 2], v̇ = [0.01, 0.0, -0.02], f = x -> 0.5, df = x -> 0.25,
+            title = "t = 1.00")]
+    vdomain = (-2.0, 2.0)
+
+    fig, _, show! = ext._velocity_projection_animation(frames; vdomain)
+    rhs, ax = filter(c -> c isa Axis, fig.content)
+    for i in (2, 1, 2)
+        frame = frames[i]
+        show!(i)
+        points = only(rhs.scene.plots)
+        @test first.(points[1][]) == frame.v
+        @test last.(points[1][]) == frame.v̇
+        histogram, projection, derivative = ax.scene.plots
+        @test histogram[1][] == frame.v
+        @test all(==(frame.f(0)), last.(projection[1][]))
+        @test all(==(frame.df(0)), last.(derivative[1][]))
+    end
+
+    file = tempname() * ".gif"
+    @test animate_velocity_projections(file, frames; vdomain) == file
+    @test filesize(file) > 0
+    rm(file)
+end
+
+@testset "the largest bar of a histogram counts the values inside the bins" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    edges = range(0.0, 2.0; length = 5)
+    # the value on the last edge and the one outside are not counted, as `hist!` counts them
+    @test ext._largest_density([0.0, 0.1, 1.0, 2.0, 3.0], edges) ≈ 2 / (3 * 0.5)
+    @test ext._largest_density([2.0, -1.0], edges) == 0
+    # zero is inside the limits, and a range of zero width is widened by 0.05
+    @test all(ext._padded_limits([1.0, 3.0, Inf]) .≈ (-0.15, 3.15))
+    @test all(ext._padded_limits([0.0, 0.0]) .≈ (-0.05, 0.05))
 end
 
 @testset "plot_particles draws a saved state of the snapshots, $T" for T in (Float64, Float32)
@@ -1223,7 +1340,7 @@ end
 
     # exactly conserved quantities: every drift is zero, drawn at `floatmin`
     xlims, ylims = saved_log_limits(plot_drift(t, (T[2, 2, 2],); labels = ["mass"]))
-    @test isnothing(xlims)
+    @test xlims == (first(t), last(t))
     test_flat_limits(ylims, tiny)
     _, ylims = saved_log_limits(plot_drift(t, (T[2, 2, 2], T[1, 1, 1], T[4, 4, 4])))
     test_flat_limits(ylims, tiny)
@@ -1263,4 +1380,86 @@ end
     @test isnothing(ylims)
     _, ylims = saved_log_limits(plot_convergence(T[0.4, 0.2, 0.1], T[0.1, 0.02, 0.005]))
     @test isnothing(ylims)
+end
+
+# The `x` limits that are set on the first axis of `fig`, and the span that is drawn once `fig` is
+# saved, as `(lo, hi)`.
+function time_limits(fig)
+    ax = fig.content[1]
+    file = tempname() * ".png"
+    save(file, fig)
+    @test filesize(file) > 0
+    drawn = ax.finallimits[]
+    return first(ax.limits[]), (drawn.origin[1], drawn.origin[1] + drawn.widths[1])
+end
+
+@testset "a time axis spans the first to the last time, with no padding, $T" for T in (Float64, Float32)
+    # a run that starts at another time than zero, so that a span from zero fails
+    t = collect(T, 0.5:0.25:3)
+    t₀, t₁ = first(t), last(t)
+    y = exp.(-t)
+    drift = T(2) .+ T(0.1) .* sin.(t)
+
+    figures = [
+        "plot_series" => plot_series(t, (y,)),
+        "plot_groups" => plot_groups(t, ["a" => [y], "b" => [2 .* y]]),
+        # the drift and the error at `t₀` are zero and dropped, so the lines start at `t[2]`
+        "plot_drift" => plot_drift(t, (drift,); labels = ["mass"]),
+        "plot_entropy" => plot_entropy(t, y),
+        "plot_error" => plot_error(t, abs.(drift .- first(drift)), y)
+    ]
+    @testset "$name" for (name, fig) in figures
+        set, drawn = time_limits(fig)
+        @test set == (t₀, t₁)
+        # the drawn span is the set one; Makie draws the limits in `Float32`
+        @test all(isapprox.(drawn, (t₀, t₁); rtol = 8 * eps(Float32)))
+    end
+
+    # the damping figure spans the runs, and cuts a reference line that reaches beyond them
+    run1 = (t = t, y = -T(0.15) .* t, peak_t = T[1], peak_y = T[-0.15], label = "a")
+    run2 = (t = t[3:end], y = -T(0.16) .* t[3:end], peak_t = T[2], peak_y = T[-0.32],
+        label = "b")
+    reference = (t = T[0, 4], y = T[0, -0.6], label = "reference")
+    fig = plot_damping([run1, run2], reference)
+    set, drawn = time_limits(fig)
+    @test set == (t₀, t₁)
+    @test all(isapprox.(drawn, (t₀, t₁); rtol = 8 * eps(Float32)))
+    # the `y` axis fits what is drawn within the span, from `run2` at `t₁` to `run1` and the
+    # reference at `t₀`, and leaves no room for the reference's ends at `t = 0` and `t = 4`
+    ylo, yhi = -T(0.16) * t₁, -T(0.15) * t₀
+    drawn = fig.content[1].finallimits[]
+    lo, hi = drawn.origin[2], drawn.origin[2] + drawn.widths[2]
+    @test lo < ylo && hi > yhi
+    @test lo > ylo - (yhi - ylo) / 10 && hi < yhi + (yhi - ylo) / 10
+    # a reference that lies beyond the runs has no part in the span
+    set, _ = time_limits(plot_damping([run1], (
+        t = T[4, 5], y = T[0, -1], label = "beyond")))
+    @test set == (t₀, t₁)
+    # a run whose times are not sorted has no first and last time: Makie chooses the limits
+    unsorted = (
+        t = T[1, 0, 2, 3], y = T[1, 2, 3, 4], peak_t = T[1], peak_y = T[1], label = "d")
+    set, drawn = time_limits(plot_damping([unsorted], reference))
+    @test isnothing(set)
+    @test first(drawn) < 0
+    late = (
+        t = t[3:end], y = -T(0.2) .* t[3:end], peak_t = T[2], peak_y = T[-0.4], label = "c")
+    set, _ = time_limits(plot_damping([late, run1], reference))
+    @test set == (t₀, t₁)
+
+    # one time has no span, a time that is not finite has no place on the axis, and a reversed
+    # series has no first and last time: Makie chooses the limits
+    set, _ = time_limits(plot_entropy(T[1], T[2]))
+    @test isnothing(set)
+    set, _ = time_limits(plot_series(T[0, 1, Inf], (T[1, 2, 3],)))
+    @test isnothing(set)
+    set, _ = time_limits(plot_entropy(T[0, NaN, 2, 3], T[1, 2, 3, 4]))
+    @test isnothing(set)
+    set, _ = time_limits(plot_series(T[2, 1, 0], (T[1, 2, 3],)))
+    @test isnothing(set)
+
+    # an abscissa in any order, such as the parameters of a sweep, with `t[1] < t[end]`: a span
+    # from `t[1]` to `t[end]` would hide the point at `t = 0`
+    set, drawn = time_limits(plot_series(T[1, 0, 2], (T[1, 2, 3],)))
+    @test isnothing(set)
+    @test first(drawn) < 0
 end

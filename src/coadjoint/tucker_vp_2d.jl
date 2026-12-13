@@ -1,22 +1,3 @@
-function _has_bool_numeric_entry(A::AbstractArray)
-    ET = eltype(A)
-    (ET === Bool || ET <: Complex{Bool}) && return true
-    if ET <: Complex
-        isconcretetype(real(ET)) && return false
-        return any(x -> real(x) isa Bool || imag(x) isa Bool, A)
-    end
-    isconcretetype(ET) && return false
-    return any(
-        x -> x isa Bool || (x isa Complex && (real(x) isa Bool || imag(x) isa Bool)), A)
-end
-
-function _has_bool_real_entry(A::AbstractArray)
-    ET = eltype(A)
-    ET === Bool && return true
-    isconcretetype(ET) && return false
-    return any(x -> x isa Bool, A)
-end
-
 function _check_tucker_dims_2d(basis::CoadjointFourierBasis2D,
         Phi::AbstractMatrix, Xi::AbstractMatrix, C::AbstractArray{<:Any, 3},
         Λ::AbstractVector, context::AbstractString, prefix::AbstractString)
@@ -325,8 +306,8 @@ Returns a `NamedTuple` with fields `mass`, `energy_kinetic`, `energy_potential`,
 `momentum_x`, `momentum_y`, `purity_casimir`, `cubic_casimir`, `gauss_error`, `orth_Phi`,
 `orth_Xi`, `orth_C`, and `max_orthonormality_error`, each of type `T`:
 
-  - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` matching
-    [`CoadjointOrbitDistribution2D`](@ref), with
+  - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
+    Nyquist index, matching [`CoadjointOrbitDistribution2D`](@ref), with
     `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)` and exact
     `energy == energy_kinetic + energy_potential`;
   - kinetic energy and momenta computed from 1D FFTs of `Phi` and `Xi` contracted with the
@@ -357,22 +338,23 @@ function coadjoint_invariants(
     n = _tucker_density_2d(basis, Phi, Xi, C, Λ)
     ϕ, ϕ_hat = _tucker_poisson_2d(basis, q, n)
 
-    lap_hat = Matrix{Complex{T}}(undef, Nx, Ny)
+    # The residual compares -Δϕ with the charge without its mean and its Nyquist modes, which
+    # `G_hat` gives no potential
+    n_hat = fft(n)
+    res_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        lap_hat[i, j] = basis.k2[i, j] * ϕ_hat[i, j]
+        res_hat[i, j] = iszero(basis.G_hat[i, j]) ? zero(Complex{T}) :
+                        basis.k2[i, j] * ϕ_hat[i, j] - q * n_hat[i, j]
     end
-    neg_lap_ϕ = real.(ifft(lap_hat))
+    res = ifft(res_hat)
 
     mass = (basis.hx * basis.hy) * sum(n)
-    n_bar = (mass / basis.Lx) / basis.Ly
     energy_potential = (T(0.5) * q) * (basis.hx * basis.hy) * dot(n, ϕ)
 
     gauss_error = zero(T)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        err_ij = abs(neg_lap_ϕ[i, j] - q * (n[i, j] - n_bar))
-        gauss_error = max(gauss_error, err_ij)
+    @inbounds for r in res
+        gauss_error = max(gauss_error, abs(real(r)))
     end
 
     G_Phi = Matrix{Complex{T}}(adjoint(Phi) * Phi)

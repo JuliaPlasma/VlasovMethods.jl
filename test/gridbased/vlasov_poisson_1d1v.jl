@@ -2,6 +2,7 @@ using ForwardDiff: ForwardDiff
 using GeometricBrackets: poisson_apply
 using GeometricEquations: ntime
 using GeometricIntegrators: GeometricIntegrators
+using GeometricSolvers: GeometricSolvers
 using HDF5: h5read
 using LinearAlgebra: dot, issymmetric, norm
 using PoissonSolvers: FFTWBasis, FiniteDifferenceBasis, PeriodicBasisSpline, Potential,
@@ -73,7 +74,8 @@ function rhs_allocations(rhs!::R, ḟ::D, t::T, f::F, params::P) where {R, D, T,
     return @allocated rhs!(ḟ, t, f, params)
 end
 
-# A `Dual{Nothing, T, 12}` copy of `q`, the chunk of the Jacobian of `ImplicitMidpoint`.
+# A `Dual{Nothing, T, 12}` copy of `q`, the chunk of the dense Jacobian of `ImplicitMidpoint` with
+# `solver = nothing`.
 function dual12(q::AbstractVector{T}) where {T}
     ForwardDiff.Dual{Nothing}.(q, ntuple(_ -> one(T), 12)...)
 end
@@ -333,6 +335,51 @@ end
         @info "checks 1 to 3" T diagnostics
     end
 
+    @testset "the matrix-free implicit midpoint agrees with the dense Newton, $T" for (T, vlim,
+        α, dt, nsteps) in ((Float64, 10.0, 0.01, 0.05, 40), (Float32, 7.5, 0.5, 0.2, 14))
+        # the runs of the conservation checks, with the default solver, GeometricSolvers' Newton
+        # with GMRES, and with `solver = nothing`, SimpleSolvers' Newton on the dense Jacobian.
+        # Both solve each step to their residual tolerance, so the states differ by round-off,
+        # bounded by two roundings per step relative to the largest value.
+        nx, nv = 16, 64
+        dist = maxwellian_grid(T, nx, nv, vlim, α)
+        model = VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), nx)))
+        tspan = (zero(T), T(nsteps) * T(dt))
+
+        matrix_free = GeometricIntegrator(model, tspan, T(dt))
+        dense = GeometricIntegrator(model, tspan, T(dt); solver = nothing)
+        @test matrix_free.integrator.solver.method isa
+              GeometricSolvers.Newton{<:GeometricSolvers.GMRES}
+        @test !(dense.integrator.solver isa typeof(matrix_free.integrator.solver))
+
+        q = GeometricIntegrators.integrate(matrix_free.integrator).q[end]
+        qd = GeometricIntegrators.integrate(dense.integrator).q[end]
+        @test maximum(abs, q .- qd) ≤ nsteps * 2eps(T) * maximum(abs, qd)
+        @test q != matrix_free.equation.ics.q
+    end
+
+    @testset "the default implicit midpoint holds no dense matrix, $T, $nx × $nv" for T in (
+            Float32, Float64),
+        (nx, nv) in ((16, 64), (64, 256))
+        # after one step, which builds the GMRES workspace, the integrator holds about
+        # 66 nx nv values; the bound of 128 nx nv values is below one dense (nx nv)² matrix by
+        # the factor nx nv / 128
+        dist = maxwellian_grid(T, nx, nv, 7.5, 0.5)
+        model = VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), nx)))
+        dt = T(0.1)
+        bound = 128 * nx * nv * sizeof(T)
+
+        int = GeometricIntegrator(model, (zero(T), dt), dt)
+        GeometricIntegrators.integrate(int.integrator)
+        @test Base.summarysize(int.integrator) ≤ bound
+
+        # the control, on the small grid only: SimpleSolvers' Newton holds four dense matrices
+        if nx * nv ≤ 1024
+            dense = GeometricIntegrator(model, (zero(T), dt), dt; solver = nothing)
+            @test Base.summarysize(dense.integrator) ≥ 4 * (nx * nv)^2 * sizeof(T)
+        end
+    end
+
     @testset "the buffers of the right-hand side, $T" for T in (Float32, Float64)
         model, prob = seeded_problem(T)
         dist, params = model.distribution, prob.parameters
@@ -399,8 +446,8 @@ end
     end
 
     @testset "a Dual state takes the buffers of its own cache" begin
-        # the Jacobian of `ImplicitMidpoint`'s Newton solver passes `ForwardDiff.Dual` states,
-        # which the `Float64` buffers cannot hold
+        # the Jacobian–vector product of `ImplicitMidpoint`'s Newton solver passes
+        # `ForwardDiff.Dual` states, which the `Float64` buffers cannot hold
         model, prob = seeded_problem(Float64)
         params = prob.parameters
         nv = size(model.distribution.values, 2)

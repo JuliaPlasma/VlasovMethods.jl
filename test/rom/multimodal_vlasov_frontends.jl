@@ -517,6 +517,77 @@ end
     end
 end
 
+# The extension solves with the factors of the Kronecker products; the oracles below solve with
+# the assembled matrices, in the element type of the case: an LU solve with B = -K_v ⊗ D_x and a
+# Cholesky solve with each dense mass matrix. Both errors are bounded by eps(T) times the
+# condition numbers of the factors, which are at most 30 here.
+@testset "Structured solves against the dense solves" begin
+    for T in REAL_ELTYPES, df0 in (dmaxwellian, dtwo_stream)
+
+        bx, bv = space_basis(T, 16, 3), velocity_basis(T, 20, 3; V = 10)
+        qx, qv = SplineQuadrature(bx), SplineQuadrature(bv; nq = 24)
+        xm = [Spline(bx, l2_projection(qx, f))
+              for f in (cos, sin, x -> cos(2x), x -> sin(2x))]
+        ev = [Spline(bv, l2_projection(qv, hermite(n))) for n in (0, 2, 4)]
+        od = [Spline(bv, l2_projection(qv, hermite(n))) for n in (1, 3, 5)]
+        X = reduce(hcat, coefficients.(xm))
+        Ψp, Ψm = reduce(hcat, coefficients.(ev)), reduce(hcat, coefficients.(od))
+        Dx = X' * derivative_matrix(qx)' * X
+        Kv = Ψp' * weighted_matrix(qv, v -> T(df0(v)), 0, 0) * Ψm
+        dense = kron(Ψm, X) / (-kron(Kv, Dx))
+        H = dual_parity_modes(xm, ev, od, df0)
+        @test eltype(dense) === T
+        @test H isa Matrix{T}
+        @test H ≈ dense rtol = 10 * eps(T) * cond(Kv) * cond(Dx)
+    end
+
+    for T in REAL_ELTYPES, p in 1:3
+
+        x, v, w = particles(StableRNG(7), T, 2000)
+        bx, bv = space_basis(T, 16, p), velocity_basis(T, 20, p; V = 6)
+        Mx = Matrix(mass_matrix(SplineQuadrature(bx)))
+        Mv = Matrix(mass_matrix(SplineQuadrature(bv)))
+        c = evaluation_matrix(bx, x)' * Diagonal(w) * evaluation_matrix(bv, v)
+        dense = (cholesky(Symmetric(Mx)) \ c) / cholesky(Symmetric(Mv))
+        ct = klimontovich_deposition(bx, bv, w)(x, v)
+        @test eltype(dense) === T
+        @test ct isa Matrix{T}
+        @test ct ≈ dense rtol = 10 * eps(T) * cond(Mx) * cond(Mv)
+    end
+
+    # ForwardDiff through the bridge loss in the parameters of the spline frontend: the
+    # deposition is constant in them, so the gradient equals the one with the dense
+    # coefficients in its place. The particles are Float64 or Float32 numbers, never `Dual`s,
+    # so no derivative passes through the mass solve.
+    for T in REAL_ELTYPES
+        bx, bv = space_basis(T, 12, 2), velocity_basis(T, 12, 2; V = 6)
+        x, v, w = particles(StableRNG(8), T, 500)
+        layer = build_spline_parity_factors(bx, bv, 3, 2)
+        loss = klimontovich_bridge_loss(klimontovich_deposition(bx, bv, w), layer)
+        rng = StableRNG(9)
+        A = Matrix(stiefel(rng, T, nbasis(bx), 3))
+        C = Matrix(stiefel(rng, T, nbasis(bv) ÷ 2, 2))
+        params(θ) = (Φx = reshape(θ[1:length(A)], size(A)),
+            Φv = reshape(θ[(length(A) + 1):end], size(C)))
+        θ = [vec(A); vec(C)]
+        z = (q = randn(rng, T, 6), p = randn(rng, T, 6))
+        Mx = Matrix(mass_matrix(SplineQuadrature(bx)))
+        Mv = Matrix(mass_matrix(SplineQuadrature(bv)))
+        c = evaluation_matrix(bx, x)' * Diagonal(w) * evaluation_matrix(bv, v)
+        cd = (cholesky(Symmetric(Mx)) \ c) / cholesky(Symmetric(Mv))
+        function dense_loss(θ)
+            zs = layer(cd, params(θ))
+            num = sum(abs2, z.q - zs.q) + sum(abs2, z.p - zs.p)
+            return num / (sum(abs2, zs.q) + sum(abs2, zs.p) + eps(T))
+        end
+        g = ForwardDiff.gradient(θ -> loss(z, x, v, params(θ)), θ)
+        gd = ForwardDiff.gradient(dense_loss, θ)
+        @test g isa Vector{T}
+        @test all(isfinite, g) && norm(g) > 0
+        @test g ≈ gd rtol = 10 * eps(T) * cond(Mx) * cond(Mv)
+    end
+end
+
 # The linearised Vlasov–Poisson right-hand side -v ∂ₓδf + f₀' ∂ₓΦ, -∂ₓ²Φ = ρ, the free energy
 # by quadrature in x, on the modes cos kx/√π, sin kx/√π and the nodes `vs` of width Δv.
 function vlasov_poisson_reference(C, vs, ks, df0; nx = 64)

@@ -11,7 +11,9 @@ extension `VlasovMethodsMakieExt`, which loading `CairoMakie` activates:
 using VlasovMethods, CairoMakie
 ```
 
-Each function returns a `Figure` and writes no file. A driver in `scripts/` calls these functions
+Each function returns a `Figure` and writes no file, except
+[`animate_velocity_projections`](@ref), which writes its animation into a file and returns the
+file's path. A driver in `scripts/` calls these functions
 and saves each `Figure` under a name of its own. The figures of the papers are drawn by them, and
 the examples of this manual use them too.
 
@@ -26,6 +28,7 @@ the examples of this manual use them too.
 | [`plot_damping`](@ref) | the peaks of ``\log \lvert E_1 \rvert`` of damping runs with their fitted rates |
 | [`plot_phase_space`](@ref) | the particles of a trajectory at several time slices, one panel each |
 | [`plot_velocity_projections`](@ref) | the right-hand side of a collision model and the spline projections of the particles |
+| [`animate_velocity_projections`](@ref) | the right-hand side and the spline projection at every frame of a collision run, as an animation |
 
 ## The collision figures
 

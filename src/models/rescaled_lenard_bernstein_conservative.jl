@@ -155,7 +155,8 @@ end
 # The velocity space is 1D, in any spatial dimension: a scalar velocity and one weight per particle.
 @doc raw"""
     GeometricIntegrator(model::RescaledConservativeLenardBernstein{<:Any, 1}, tspan, tstep,
-                        method = Integrators.ImplicitMidpoint())
+                        method = Integrators.ImplicitMidpoint();
+                        solver = _lb_solver(method, model))
 
 The `GeometricIntegrator` that steps the particle velocities of the rescaled conservative
 Lenard–Bernstein model `model` over `tspan` with step `tstep`, in the state
@@ -163,10 +164,17 @@ Lenard–Bernstein model `model` over `tspan` with step `tstep`, in the state
 
 `method` is any `GeometricIntegrators` method for an `ODEProblem`, given in the same position as
 in the constructor of `LenardBernstein`.
+
+`solver` is the nonlinear solver of an implicit `method`, as for the `GeometricIntegrator` of
+[`ConservativeLenardBernstein`](@ref): for `ImplicitMidpoint()`, the default, GeometricSolvers'
+matrix-free Newton–GMRES with `maxiter = max(30, M + 3)` for the `M` basis functions of the
+spline of `model.ent` and the forcing fixed at `64eps(T)`; for every other method `nothing`.
+With any `solver` other than `nothing`, the residual test of a step is absolute, `f_reltol = 0`.
+`solver = nothing` with `ImplicitMidpoint()` takes SimpleSolvers' dense Newton.
 """
 function GeometricIntegrator(
         model::RescaledConservativeLenardBernstein{<:Any, 1}, tspan::Tuple, tstep::Real,
-        method = Integrators.ImplicitMidpoint())
+        method = Integrators.ImplicitMidpoint(); solver = _lb_solver(method, model))
     # collect parameters
     params = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
     # create geometric problem
@@ -175,8 +183,5 @@ function GeometricIntegrator(
         tspan, tstep, copy(model.dist.particles.v[1, :]);
         parameters = params)
 
-    # create integrator
-    int = Integrators.GeometricIntegrator(equ, method)
-
-    GeometricIntegrator(model, equ, int)
+    GeometricIntegrator(model, equ, _lb_integrator(equ, method, solver))
 end

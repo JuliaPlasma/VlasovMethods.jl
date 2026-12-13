@@ -1,9 +1,5 @@
 module VlasovMethods
 
-using Logging: global_logger
-using TerminalLoggers: TerminalLogger
-global_logger(TerminalLogger())
-
 using FFTW
 using HDF5
 using LinearAlgebra
@@ -122,7 +118,7 @@ export check_conservation_basis, project_function, project_Maxwellian
 include("plotting.jl")
 
 export plot_distribution, plot_particles, plot_series, plot_groups, plot_damping,
-       plot_phase_space, plot_velocity_projections
+       plot_phase_space, plot_velocity_projections, animate_velocity_projections
 export plot_collision_distribution, plot_drift, plot_entropy, plot_error, plot_convergence,
        plot_cost
 
@@ -240,29 +236,52 @@ include("lowrank/parity_midpoint.jl")
 export LowRankParityDistribution, LowRankParitySplitting, LowRankParityMidpoint
 
 # The 1D1V coadjoint-orbit low-rank representation: periodic Fourier and B-spline bases,
-# positive density-operator distribution, exact operator invariants, Wigner/Husimi readouts,
-# and CFL-free exact-Lie–Poisson split-step time integrators.
+# positive density-operator distribution, exact operator invariants, and CFL-free
+# exact-Lie–Poisson split-step time integrators.
 include("coadjoint/distribution.jl")
 include("coadjoint/invariants.jl")
-include("coadjoint/readout.jl")
 include("coadjoint/integrator.jl")
+
+# 1D1V coadjoint-orbit reflecting-wall Dirichlet sine basis, its density and potential,
+# invariants, and split-step integrators.
+include("coadjoint/sine_basis.jl")
+
+# CPTP Kraus Lindblad (linear quantum Fokker–Planck) collisions on the 1D1V Fourier orbit.
+include("coadjoint/collisions.jl")
 
 # 1D2V Coulomb-gauge coadjoint-orbit Vlasov–Maxwell state, fields, invariants, and integrators.
 include("coadjoint/maxwell_distribution.jl")
 include("coadjoint/maxwell_integrator.jl")
 
-# 2D2V periodic Fourier coadjoint-orbit Vlasov–Poisson basis, state, invariants, and split-step integrator.
+# Wigner and Husimi readouts of the 1D1V distribution and the 1D2V Vlasov–Maxwell state.
+include("coadjoint/readout.jl")
+
+# 2D2V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
+include("coadjoint/magnetic.jl")
 include("coadjoint/distribution_2d.jl")
 include("coadjoint/tucker_vp_2d.jl")
+include("coadjoint/maxwell_2d.jl")
+
+# 3D3V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
+include("coadjoint/distribution_3d.jl")
+include("coadjoint/maxwell_3d.jl")
+include("coadjoint/adiabatic.jl")
 
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
-       coadjoint_hbar, coadjoint_invariants, wigner_distribution, husimi_distribution
+       coadjoint_hbar, coadjoint_magnetic_hbar, coadjoint_landau_distribution,
+       coadjoint_landau_maxwell_state, coadjoint_adiabatic_electrons!,
+       coadjoint_guiding_center_distribution, coadjoint_seed_density!,
+       coadjoint_invariants, wigner_distribution, husimi_distribution
 export CoadjointSplitting, CoadjointWorkspace, coadjoint_step!, CoadjointIntegrator
+export CoadjointLindbladCollision, CoadjointCollisionWorkspace, coadjoint_collision_step!
 export CoadjointMaxwellState, coadjoint_maxwell_fields, coadjoint_maxwell_invariants
 export CoadjointMaxwellSplitting, CoadjointMaxwellWorkspace, coadjoint_maxwell_step!,
        CoadjointMaxwellIntegrator
 export CoadjointFourierBasis2D, CoadjointOrbitDistribution2D
 export CoadjointTuckerDistribution2D, CoadjointTuckerSplitting, reconstruct_orbitals
+export CoadjointMaxwellState2D
+export CoadjointFourierBasis3D, CoadjointOrbitDistribution3D, CoadjointMaxwellState3D
+export CoadjointSineBasis
 
 # The spline 1D1V Vlasov–Poisson model on a `TensorSplineDistribution`, its implicit midpoint
 # step and its parity methods name `VlasovPoisson` and `VlasovMethod` in their signatures, so

@@ -49,11 +49,9 @@ symmetric Strang composition, which is of second order.
 ```@example vp-particles
 using HDF5
 using PoissonSolvers
-using Random
 using VlasovMethods
 
-Random.seed!(42)
-dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution())
+dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution(seed = 42))
 potential = Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16))
 model = VlasovPoisson(dist, potential)
 
@@ -122,9 +120,10 @@ an FFT solver or a matrix-free solver of PoissonSolvers, and symmetrises it. The
 is then quadratic in ``f``, and the implicit midpoint rule conserves it.
 
 [`GeometricIntegrator`](@ref)`(model, tspan, tstep, method)` takes any ODE method of
-GeometricIntegrators. The default `ImplicitMidpoint()` conserves the energy, but its Newton
-solver forms a dense Jacobian of ``(n_x n_v)^2`` entries. On a fine grid, an explicit method such
-as `RK4()` is the practical choice.
+GeometricIntegrators. The default `ImplicitMidpoint()` conserves the energy. Its default solver is
+the Newton method of GeometricSolvers with GMRES on Jacobian–vector products, which holds no
+Jacobian matrix, so the solver's storage grows linearly in ``n_x n_v``; the integrator also holds
+the ``n_x \times n_x`` Green's matrix. The keyword `solver` selects another solver.
 
 !!! warning "The grid is periodic in the velocity"
     The Arakawa bracket wraps both directions of the grid. The scheme is valid only while ``f``

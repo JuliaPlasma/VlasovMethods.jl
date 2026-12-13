@@ -74,6 +74,20 @@ function run!(int::GeometricIntegrator, h5file)
     return _write_back!(int.model, solstep.q)
 end
 
+# The default `solver` of a `GeometricIntegrator` in the element type `T` of its state:
+# GeometricSolvers' Newton with GMRES on the forward-mode Jacobian–vector product of the residual
+# for `ImplicitMidpoint`, which holds no Jacobian matrix, and `nothing`, the method's own default,
+# for every other method. `maxiter` caps the inner GMRES iterations of one Newton step. The forcing
+# is fixed at `64eps(T)`. With the Eisenstat–Walker default, the relative stop `√eps` of
+# GeometricSolvers ends a `Float64` step short of round-off, which drifts the conserved quantities
+# over many steps, and in `Float32` the first loose step meets the absolute residual bound with an
+# error spread over every entry.
+function _matrix_free_solver(::Integrators.ImplicitMidpoint, ::Type{T}, maxiter = 30) where {T}
+    forcing = GeometricSolvers.FixedForcing(64eps(T))
+    return GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES(; maxiter, forcing))
+end
+_matrix_free_solver(method, ::Type, maxiter = 30) = nothing
+
 # The particle models step the first row of `dist.particles.v`; a grid model keeps the whole
 # state in `distribution.values` and has its own method, in
 # `src/gridbased/vlasov_poisson_1d1v.jl`. Both return the distribution.

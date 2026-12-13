@@ -124,10 +124,12 @@ the budget is exhausted, and the minimum-norm solve throws a `DomainError` where
 rank of the stacked `K` of an iterate is below `M − 1`.
 
 `ti` counts the steps from 1, and `t` is the time of the new velocities. From the fourth step on,
-the guess is the Hermite extrapolation from `v_prev_2` and `v_prev` with the vector fields in
-`rhs_prev[:, :, 2]` and `rhs_prev[:, :, 1]`; the first three steps (`ti < 4`) take it from a
-midpoint extrapolation of the vector field. On return, `rhs_prev[:, :, 1]` holds the accepted
-vector field `f_k` and `rhs_prev[:, :, 2]` the one it held before.
+the guess is the Hermite extrapolation from `v_prev_2` and `v_prev`. Its derivatives at the two
+times are the linear extrapolations of the midpoint vector fields `s₁ = rhs_prev[:, :, 1]` and
+`s₂ = rhs_prev[:, :, 2]` of the last two steps, `(3s₁ - s₂)/2` at `t - Δt` and `(s₁ + s₂)/2` at
+`t - 2Δt`, so that the guess is third order in `Δt`; the first three steps (`ti < 4`) take it
+from a midpoint extrapolation of the vector field. On return, `rhs_prev[:, :, 1]` holds the
+accepted midpoint vector field `f_k` and `rhs_prev[:, :, 2]` the one it held before.
 
 The residual ``\\|r_k\\|_∞`` of each iterate is sent as the `@debug` message
 "Landau Picard residual" with the keyword `iteration = k`; nothing is written to `stdout`.
@@ -153,7 +155,8 @@ function Picard_iterate_Landau_nls!(
     # ti is the time index at which v_new is being computed, i.e. for t = ti * Δt
     # v_prev is v at the previous timestep
     # v_prev_2 is v at two timesteps prior to t
-    # rhs_prev[:,:,1] is the rhs at t - Δt, and rhs_prev[:,:,2] is the rhs at t - 2Δt
+    # rhs_prev[:,:,1] is the midpoint rhs of the step from t - 2Δt to t - Δt, and rhs_prev[:,:,2]
+    # that of the step before
 
     dist = landau.dist
     ent = landau.entropy
@@ -168,11 +171,21 @@ function Picard_iterate_Landau_nls!(
 
     # use Hermite extrapolation to get an initial guess
     if ti ≥ 4
+        # `rhs_prev` holds the midpoint vector fields of the last two steps, the slopes `s₁` of
+        # `[t - 2Δt, t - Δt]` and `s₂` of the interval before. The derivatives at the two ends
+        # of the last step are their linear extrapolations in time, `(3s₁ - s₂)/2` at `t - Δt`
+        # and `(s₁ + s₂)/2` at `t - 2Δt`. They are written into the midpoint buffers, which the
+        # residual overwrites before it reads them.
+        s₁ = view(rhs_prev, :, :, 1)
+        s₂ = view(rhs_prev, :, :, 2)
+        ẋ₁ = cache.v
+        ẋ₂ = cache.v̇
+        @. ẋ₁ = (3s₁ - s₂) / 2
+        @. ẋ₂ = (s₁ + s₂) / 2
         # the extrapolation takes its three times in one type
         tp, Δtp = promote(t, Δt)
-        extrapolate!(
-            tp - 2Δtp, v_prev_2, view(rhs_prev, :, :, 2), tp - Δtp, v_prev,
-            view(rhs_prev, :, :, 1), tp, v_guess, HermiteExtrapolation())
+        extrapolate!(tp - 2Δtp, v_prev_2, ẋ₂, tp - Δtp, v_prev, ẋ₁, tp, v_guess,
+            HermiteExtrapolation())
     else
         _landau_startup_guess!(v_guess, v_prev, t, Δt, vf_params, landau)
     end

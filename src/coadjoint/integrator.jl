@@ -23,6 +23,8 @@ composition of Strang substeps with weights ``w_1 = (2 - 2^{1/3})^{-1}`` and
 
   - On [`CoadjointFourierBasis`](@ref), each Strang substep composes exact unitary potential kicks
     and exact unitary Fourier kinetic drift ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)``.
+  - On [`CoadjointSineBasis`](@ref), each Strang substep composes the same exact unitary
+    potential kicks with exact unitary DST-I kinetic drift.
   - On [`CoadjointSplineBasis`](@ref), each Strang substep composes an exact-``M``-unitary
     midpoint Padé-[2/2] potential substep with an exact circulant FFT kinetic exponential
     ``V_{\mathrm{Padé}[2/2]}(\tau/2) \circ T_{\exp}(\tau) \circ V_{\mathrm{Padé}[2/2]}(\tau/2)``.
@@ -249,29 +251,49 @@ Abstract supertype of 2D periodic spatial bases for the 2D2V coadjoint-orbit den
 representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
 
 The concrete subtype is [`CoadjointFourierBasis2D`](@ref). It bounds the basis parameter of
-[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref).
+[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref) and
+[`AbstractCoadjointBasis3D`](@ref).
 """
 abstract type AbstractCoadjointBasis2D{T <: AbstractFloat} end
 
 @doc raw"""
+    AbstractCoadjointBasis3D{T <: AbstractFloat}
+
+Abstract supertype of 3D periodic spatial bases for the 3D3V coadjoint-orbit density-operator
+representation ``\rho = U \Lambda U^\dagger`` in floating-point precision `T`.
+
+The concrete subtype is [`CoadjointFourierBasis3D`](@ref). It bounds the basis parameter of
+[`CoadjointWorkspace`](@ref) together with [`AbstractCoadjointBasis`](@ref) and
+[`AbstractCoadjointBasis2D`](@ref).
+"""
+abstract type AbstractCoadjointBasis3D{T <: AbstractFloat} end
+
+@doc raw"""
     CoadjointWorkspace(basis::AbstractCoadjointBasis, rank::Integer)
     CoadjointWorkspace(d::CoadjointOrbitDistribution)
-    CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T))
+    CoadjointWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T), B0 = zero(T))
     CoadjointWorkspace(d::CoadjointOrbitDistribution2D)
+    CoadjointWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
+    CoadjointWorkspace(d::CoadjointOrbitDistribution3D)
 
 Preallocated workspace for [`coadjoint_step!`](@ref) on `basis` and coadjoint-orbit rank `rank`.
 
 Stores preallocated scratch arrays and FFTW plans for orbital and Poisson transforms, plus the
-particle charge `q` for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson). For
-[`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly quadrature table
-(`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
-sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK factorisation objects.
+particle charge `q` and the external magnetic field `B0` (validated as in
+[`CoadjointOrbitDistribution2D`](@ref)) for [`CoadjointFourierBasis2D`](@ref) (2D2V Vlasov–Poisson) and
+[`CoadjointFourierBasis3D`](@ref) (3D3V Vlasov–Poisson, together with preallocated 1D kinetic phase
+vectors). For [`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly
+quadrature table (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices
+(`A1`, `A2`, `B1`, `B2`) sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK
+factorisation objects.
 
-Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D, `q` is finite and
-nonzero in `eltype(basis)`).
+Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D and 3D, `q` is finite and
+nonzero in `eltype(basis)` and `B0` satisfies periodic Dirac flux quantisation or is zero).
 """
 struct CoadjointWorkspace{T <: AbstractFloat,
-    BT <: Union{AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}}, DT}
+    BT <: Union{
+        AbstractCoadjointBasis{T}, AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}},
+    DT}
     basis::BT
     rank::Int
     data::DT
@@ -286,7 +308,8 @@ struct CoadjointWorkspace{T <: AbstractFloat,
 
     function CoadjointWorkspace(basis::BT, rank::Int,
             data::DT) where {
-            T <: AbstractFloat, BT <: AbstractCoadjointBasis2D{T}, DT}
+            T <: AbstractFloat,
+            BT <: Union{AbstractCoadjointBasis2D{T}, AbstractCoadjointBasis3D{T}}, DT}
         return new{T, BT, DT}(basis, rank, data)
     end
 end
@@ -308,12 +331,8 @@ end
 function _check_coadjoint_workspace(d::CoadjointOrbitDistribution{TD},
         ws::CoadjointWorkspace{TW},
         context::AbstractString = "coadjoint_step!") where {TD, TW}
-    size(d.U, 1) == length(d.basis) || throw(DimensionMismatch(
-        "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
-    length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
-        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
-    if !(ws.basis isa AbstractCoadjointBasis) ||
-       (d.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
+    _check_distribution_shape(d, context)
+    if nameof(typeof(ws.basis)) !== nameof(typeof(d.basis))
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind ($(nameof(typeof(d.basis))))"))
@@ -377,14 +396,16 @@ end
     throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
 end
 
-function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
-        hbar::T, τ_kick::T) where {T}
+# Potential kick U_ja ↦ exp(-i τ_kick ϕ_j / ħ) U_ja on the grid of a 1D Fourier or sine basis;
+# `kind` names the kick in the overflow message.
+function _potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
+        hbar::T, τ_kick::T, kind::String) where {T}
     N, r = size(U)
     @inbounds for j in 1:N
         ϕj = ϕ[j]
         iszero(ϕj) && continue
         θ = -(τ_kick * ϕj) / hbar
-        isfinite(θ) || _throw_phase_overflow("Fourier potential kick", T)
+        isfinite(θ) || _throw_phase_overflow(kind, T)
         p = cis(θ)
         for a in 1:r
             U[j, a] *= p
@@ -393,7 +414,7 @@ function _fourier_potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
     return nothing
 end
 
-function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
         τ_sub::T) where {T}
     N, r = size(U)
@@ -401,7 +422,7 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
     hbar = basis.hbar
 
     ϕ = _fourier_density_potential!(data, basis, U, Λ)
-    _fourier_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
 
     mul!(U, data.plan_fft_U, U)
     T_kin = basis.T_kin
@@ -418,7 +439,7 @@ function _fourier_strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
     mul!(U, data.plan_ifft_U, U)
 
     ϕ = _fourier_density_potential!(data, basis, U, Λ)
-    _fourier_potential_kick!(U, ϕ, hbar, half_τ)
+    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
     return nothing
 end
 
@@ -620,10 +641,12 @@ function _yoshida_weights(::Type{T}) where {T <: AbstractFloat}
     return w1, w0
 end
 
+# Strang or Yoshida step on a 1D Fourier or sine basis; `_strang_substep!` dispatches on the
+# basis. The spline basis has its own method below.
 function _coadjoint_step_impl!(
-        d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
+        d::CoadjointOrbitDistribution{T},
         method::CoadjointSplitting,
-        workspace::CoadjointWorkspace{T, <:CoadjointFourierBasis{T}},
+        workspace::CoadjointWorkspace{T},
         τ_T::T, ::T) where {T <: AbstractFloat}
     U = d.U
     Λ = d.Λ
@@ -633,12 +656,12 @@ function _coadjoint_step_impl!(
     copyto!(data.U_backup, U)
     try
         if method.order == 2
-            _fourier_strang_substep!(U, Λ, basis, data, τ_T)
+            _strang_substep!(U, Λ, basis, data, τ_T)
         else
             w1, w0 = _yoshida_weights(T)
-            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w0 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
         end
     catch
         copyto!(U, data.U_backup)
@@ -680,34 +703,41 @@ end
     coadjoint_step!(d::CoadjointOrbitDistribution, method::CoadjointSplitting, τ::Real) -> d
     coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
     coadjoint_step!(d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution3D, method::CoadjointSplitting, workspace::CoadjointWorkspace, τ::Real) -> d
+    coadjoint_step!(d::CoadjointOrbitDistribution3D, method::CoadjointSplitting, τ::Real) -> d
 
-Advance the coadjoint-orbit distribution `d` (1D1V [`CoadjointOrbitDistribution`](@ref) or 2D2V
-[`CoadjointOrbitDistribution2D`](@ref)) in place by one step of length `τ` using `method` and
-preallocated `workspace`, and return `d`. The three-argument convenience methods allocate a
-temporary [`CoadjointWorkspace`](@ref).
+Advance the coadjoint-orbit distribution `d` (1D1V [`CoadjointOrbitDistribution`](@ref), 2D2V
+[`CoadjointOrbitDistribution2D`](@ref), or 3D3V [`CoadjointOrbitDistribution3D`](@ref)) in place
+by one step of length `τ` using `method` and preallocated `workspace`, and return `d`. The
+three-argument convenience methods allocate a temporary [`CoadjointWorkspace`](@ref).
 
 Before any write to `d.U`, validates that `workspace` matches `d.basis` (kind, element type,
-grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` in 2D) and rank, that `τ`
-converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol` converts
-to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and for 2D,
-that `d.Λ` is non-negative). Throws `DimensionMismatch` when the shapes of `d.U` and `d.Λ`
-disagree with `d.basis` and with each other, and `ArgumentError` for every other failed check. A
-zero step (`τ == 0`) returns `d` unchanged; negative `τ` steps backward in time.
+grid size, domain(s), `hbar`, spline degree in 1D, and charge `q` and magnetic field `B0` in 2D
+and 3D) and rank, that
+`τ` converts to a finite value in `T = eltype(d)` (printing `τ` as given), that `method.tol`
+converts to a finite non-negative `T`, and that all entries of `d.U` and `d.Λ` are finite (and
+for 2D and 3D, that `d.Λ` is non-negative). Throws `DimensionMismatch` when a rebound 1D `d.U`
+does not have `length(d.basis)` rows, or when `d.Λ` does not have the rank of `d.U`, and
+`ArgumentError` for every other failed check. A zero step (`τ == 0`) returns `d` unchanged;
+negative `τ` steps backward in time.
 
-On [`CoadjointOrbitDistribution2D`](@ref), each Strang substep applies the symmetric
-``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4` applies the symmetric
-Yoshida triple jump.
+On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@ref), each Strang
+substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`
+applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
-[`CoadjointSplineBasis`](@ref), or [`CoadjointFourierBasis2D`](@ref)), the Picard floor overflows,
-or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to converge
-within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact
-pre-step state and throws `ErrorException`.
+[`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
+or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
+overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
+converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
+exact pre-step state and throws `ErrorException`.
 
-Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
+Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, except
+the Padé-[2/2] solves on [`CoadjointSplineBasis`](@ref), which UMFPACK factorises and solves in
+`ComplexF64` for every `T` and rounds back to `Complex{T}`. So a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
-`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D); an
-overflow throws and restores `d.U` as above.
+`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D, and
+K204 in 3D); an overflow throws and restores `d.U` as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}
@@ -757,10 +787,10 @@ Driver (`<: VlasovMethod`) for advancing a [`CoadjointOrbitDistribution`](@ref) 
 `method` over `tspan = (t₀, t₁)` with time step `tstep`. Calling [`run!`](@ref)`(int, h5file)`
 advances `d` in place and writes the trajectory snapshots to `h5file`.
 
-Throws a `DimensionMismatch` when the shapes of `d.U` and `d.Λ` disagree with `d.basis` and with
-each other. Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not
-finite and positive, a span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps
-or more, or a time grid `t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
+Throws a `DimensionMismatch` when `d.U` does not have `length(d.basis)` rows, or when `d.Λ` does
+not have the rank of `d.U`. Throws an `ArgumentError` for a workspace incompatible with `d`, a step that is not finite and positive, a
+span that is not finite or has `t₁ < t₀`, a span of `typemax(Int)` steps or more, or a time grid
+`t₀:tstep:t₁` that does not increase strictly in `eltype(d)`.
 """
 struct CoadjointIntegrator{
     DT <: CoadjointOrbitDistribution,
