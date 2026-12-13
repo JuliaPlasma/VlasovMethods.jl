@@ -409,11 +409,11 @@ end
         model = M(pdist, CollisionEntropy(sdist))
         q = copy(pdist.particles.v[1, :])
         v̇_bad = fill(99.0, 63)
-        @test_throws r"DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
+        @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
             v̇_bad, q, model)
         @test all(==(99.0), v̇_bad)
         # Empty v against non-empty model throws DomainError
-        @test_throws r"collisional_vectorfield!: velocity array must not be empty" VM.collisional_vectorfield!(
+        @test_throws r"^DomainError with .*:\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
             Float64[], Float64[], model)
         # NaN and Inf throw DomainError in projection
         for bad in (NaN, Inf, -Inf)

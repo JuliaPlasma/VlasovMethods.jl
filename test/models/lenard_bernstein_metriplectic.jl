@@ -471,48 +471,48 @@ end
         mlb2, 1e200 .* v2, dS2)
 
     # Empty velocity arrays throw DomainError before division by zero
-    @test_throws r"metriplectic_rhs!: velocity array must not be empty" VM.metriplectic_rhs!(
+    @test_throws r"^DomainError with .*:\nmetriplectic_rhs!: velocity array must not be empty$" VM.metriplectic_rhs!(
         Float64[], Float64[], Float64[], mlb1)
-    @test_throws r"collisional_vectorfield!: velocity array must not be empty" VM.collisional_vectorfield!(
+    @test_throws r"^DomainError with .*:\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
         Float64[], Float64[], mlb1)
-    @test_throws r"metriplectic_rhs!: velocity array must not be empty" VM.metriplectic_rhs!(
+    @test_throws r"^DomainError with .*:\nmetriplectic_rhs!: velocity array must not be empty$" VM.metriplectic_rhs!(
         zeros(2, 0), zeros(2, 0), zeros(2, 0), mlb2)
-    @test_throws r"collisional_vectorfield!: velocity array must not be empty" VM.collisional_vectorfield!(
+    @test_throws r"^DomainError with .*:\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
         zeros(2, 0), zeros(2, 0), mlb2)
 
     # Mismatched arrays throw DimensionMismatch before mutating v̇
     v̇1_short = fill(42.0, length(v1) - 1)
-    @test_throws r"DimensionMismatch: metriplectic_rhs!: v̇ has size" VM.metriplectic_rhs!(
+    @test_throws r"^DimensionMismatch: metriplectic_rhs!: v̇ has size" VM.metriplectic_rhs!(
         v̇1_short, v1, dS1, mlb1)
     @test all(==(42.0), v̇1_short)
-    @test_throws r"DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
         v̇1_short, v1, mlb1)
     @test all(==(42.0), v̇1_short)
     v̇1_ok = fill(42.0, length(v1))
-    @test_throws r"DimensionMismatch: metriplectic_rhs!: dS has size" VM.metriplectic_rhs!(
+    @test_throws r"^DimensionMismatch: metriplectic_rhs!: dS has size" VM.metriplectic_rhs!(
         v̇1_ok, v1, dS1[1:(end - 1)], mlb1)
     @test all(==(42.0), v̇1_ok)
 
     v̇2_bad = fill(42.0, 2, size(v2, 2) - 1)
-    @test_throws r"DimensionMismatch: metriplectic_rhs!: v̇ has size" VM.metriplectic_rhs!(
+    @test_throws r"^DimensionMismatch: metriplectic_rhs!: v̇ has size" VM.metriplectic_rhs!(
         v̇2_bad, v2, dS2, mlb2)
     @test all(==(42.0), v̇2_bad)
-    @test_throws r"DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
         v̇2_bad, v2, mlb2)
     @test all(==(42.0), v̇2_bad)
     v̇2_rows = fill(42.0, 3, size(v2, 2))
-    @test_throws r"DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
         v̇2_rows, zeros(3, size(v2, 2)), mlb2)
     @test all(==(42.0), v̇2_rows)
     # Matching v, v̇, dS of wrong particle count against model throws DimensionMismatch
     v2_wrongN = v2[:, 1:(end - 1)]
     v̇2_wrongN = fill(42.0, size(v2_wrongN))
-    @test_throws r"DimensionMismatch: metriplectic_rhs!: v has size" VM.metriplectic_rhs!(
+    @test_throws r"^DimensionMismatch: metriplectic_rhs!: v has size" VM.metriplectic_rhs!(
         v̇2_wrongN, v2_wrongN, dS2[:, 1:(end - 1)], mlb2)
     @test all(==(42.0), v̇2_wrongN)
     v1_wrongN = v1[1:(end - 1)]
     v̇1_wrongN = fill(42.0, size(v1_wrongN))
-    @test_throws r"DimensionMismatch: metriplectic_rhs!: v has size" VM.metriplectic_rhs!(
+    @test_throws r"^DimensionMismatch: metriplectic_rhs!: v has size" VM.metriplectic_rhs!(
         v̇1_wrongN, v1_wrongN, dS1[1:(end - 1)], mlb1)
     @test all(==(42.0), v̇1_wrongN)
 

@@ -126,20 +126,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:528`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `xsol, status = if cached`
 - **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`:528-532`). The residual returns `NaN` there and keeps the error, both
-  members of the default `Fallback` stop `NONFINITE`, and the step throws that `DomainError`
-  (`:536`), so the caller sees it and not the residual-and-count `ErrorException` the author
-  decided for a solve that does not converge or meets a `NaN`. The error is loud, so the solve
-  never returns in silence.
+  from inside the solve (`src/models/lenard_bernstein_metriplectic.jl` `xsol, status = if cached`).
+  The residual returns `NaN` there and keeps the error, both members of the default `Fallback` stop
+  `NONFINITE`, and the step throws that `DomainError`
+  (`src/models/lenard_bernstein_metriplectic.jl` `domain_error[] === nothing || throw(domain_error[])`),
+  so the caller sees it and not the residual-and-count `ErrorException` the author decided for a
+  solve that does not converge or meets a `NaN`. The error is loud, so the solve never returns in
+  silence.
 - **kind:** found late
 - **found:** 2026-10-04
 
 ### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:563`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function Picard_iterate_over_particles(dv::AbstractArray{ST}`
 - **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
   to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
   `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
@@ -149,10 +151,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K48 · The collision test and its reference generator define the same fixture twice.
 
-- **location:** `test/integration/collision_operators.jl:24`
-- **evidence:** `setup_1d1v` (`:24-33`), `lb_params` (`:35`) and `setup_1d2v` (`:37-48`) of the
-  test repeat `setup_1d1v` (`:32-41`), `lb_params` (`:43`) and `setup_1d2v` (`:76-87`) of
-  `test/helpers/generate_collision_reference.jl`, and both files define `SEED`, `N` and `N1`. A
+- **location:** `test/integration/collision_operators.jl` `function setup_1d1v(::Type{T})`
+- **evidence:** `setup_1d1v` (`test/integration/collision_operators.jl` `function setup_1d1v(::Type{T})`)
+  and `setup_1d2v` (`test/integration/collision_operators.jl` `function setup_1d2v(::Type{T})`) of
+  the test repeat `setup_1d1v` (`test/helpers/generate_collision_reference.jl` `function setup_1d1v(::Type{T})`)
+  and `setup_1d2v` (`test/helpers/generate_collision_reference.jl` `function setup_1d2v(::Type{T})`)
+  of `test/helpers/generate_collision_reference.jl`, and both files define `SEED`, `N` and `N1`. A
   change to one copy that is not made in the other makes the test compare against references
   from a different input. A shared file is not a simple fix: the generator runs on the tree
   whose arithmetic is the reference, which can be a tree without the shared file.
@@ -161,12 +165,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
 
-- **location:** `test/integration/collision_operators.jl:95`
-- **evidence:** `f!` has one method, `src/models/lenard_bernstein_metriplectic.jl:415`, and its
-  last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)` at
-  `:95-97` either returns that method, and the `@test` at `:98` passes, or throws a
-  `MethodError`. The value pin at `:91` already runs `f!` through the Picard step. Whether to
-  keep the assertion is open.
+- **location:** `test/integration/collision_operators.jl` `m = which(VlasovMethods.f!,`
+- **evidence:** `f!` has one method (`src/models/lenard_bernstein_metriplectic.jl` `function f!(f::AbstractArray{T},`),
+  and its last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)`
+  either returns that method, and the `@test` passes, or throws a `MethodError`. The value pin
+  above it already runs `f!` through the Picard step. Whether to keep the assertion is open.
 - **kind:** missing test
 - **found:** #69
 
@@ -436,9 +439,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K94 · The figure drivers of the Lenard–Bernstein manuscript stop where the projection is not positive at a particle: figures 1, 2, 7 and 8 at the manuscript's parameters, figures 3 to 6 at some seeds, and figure 11 with the seed 1234, where the right-hand side of `LenardBernstein` divides by `f_s` without checking its sign.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:173`
+- **location:** `src/models/lenard_bernstein_conservative.jl` `fα > 0 || throw(DomainError(fα,`
 - **evidence:** `compute_coefficients` of `ConservativeLenardBernstein` throws a `DomainError`
-  where `f_s ≤ 0` at a particle (`:173`), and the manuscripts' parameters reach it:
+  where `f_s ≤ 0` at a particle (`src/models/lenard_bernstein_conservative.jl` `fα > 0 || throw(DomainError(fα,`),
+  and the manuscripts' parameters reach it:
   one run of `julia --project=scripts scripts/pd_lb_fig1_2.jl --knots uniform` at its default
   `--seed 1`, with Julia 1.13.4 on 2026-11-20, prints `nbasis =     25: the operator stops: the
   projected distribution is non-positive at v = 3.9517739700081314`, and the same for
@@ -459,8 +463,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `1.14e-10` (K8); the stop of figures 3 to 5 at the seed 1 occurs at an iterate of a Newton
   solve that does not converge (the `stop_state` case below).
   `collisional_vectorfield!` of `LenardBernstein` evaluates `f_s'/f_s + v` at each particle
-  (`src/models/lenard_bernstein.jl:67`) and does not refuse `f_s ≤ 0`. Where an iterate of the
-  Newton solve of the implicit midpoint
+  (`src/models/lenard_bernstein.jl` `v̇[α] = -ν * (evaluate!(values, fs, vα, 1) / evaluate!(values, fs, vα) + vα)`)
+  and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
   and the projection throws its `DomainError` naming the domain rather than the sign of `f_s`.
   `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234 --knots uniform` stops at step 7
@@ -620,20 +624,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K103 · The field `caches` of `CacheDict` has the abstract value type `Cache`.
 
-- **location:** `src/cache.jl:8`
+- **location:** `src/cache.jl` `caches::Dict{DataType, Cache}`
 - **evidence:** `caches::Dict{DataType, Cache}` holds the caches of one model, keyed by element
-  type, on `1e60db3`. The constructor (`:10-14`) stores the model's own cache under its
-  `eltype`, and the models build it as `CacheDict(LBCache(dist, ent.dist))`
-  (`src/models/lenard_bernstein.jl:58`, and the same in the other collision models and
-  `src/gridbased/vlasov_poisson_1d1v.jl:160`). `getindex` (`:19-25`) builds a missing cache with
+  type, on `1e60db3`. The constructor (`src/cache.jl` `function CacheDict(p)`) stores the model's
+  own cache under its `eltype`, and the models build it as
+  `CacheDict(LenardBernsteinCache(dist, ent.distribution))`
+  (`src/models/lenard_bernstein.jl` `cache = CacheDict(LenardBernsteinCache(dist, ent.distribution))`,
+  and the same in the other collision models and
+  `src/gridbased/vlasov_poisson_1d1v.jl` `cache = CacheDict(buffers)`). `getindex`
+  (`src/cache.jl` `Base.getindex(c::CacheDict, T::DataType)`) builds a missing cache with
   `Cache(T, parent(c))` and asserts the result `::CacheType(T, parent(c))`, so a read such as
-  `params.model.cache[ST]` (`src/models/lenard_bernstein.jl:94`) infers the concrete cache type
-  from that assertion and not from the field. Each read still takes a `Dict` lookup of an abstract
-  value and a type check. `fieldtype(VlasovMethods.CacheDict, :caches)` returns
-  `Dict{DataType, VlasovMethods.Cache}`, and `isabstracttype(VlasovMethods.Cache)` returns `true`.
-  A check of concrete field types, such as `concrete-fields.jl`, flags such a cache by design: it
-  reports `VlasovMethods.CacheDict.caches::Dict{DataType, VlasovMethods.Cache}`. The `CacheDict`
-  of GeometricIntegratorsBase has the same pattern. The fix is a design decision: for
+  `model.cache[ST]` (`src/models/lenard_bernstein.jl` `(; sdist, rhs, values) = model.cache[ST]`)
+  infers the concrete cache type from that assertion and not from the field. Each read still takes
+  a `Dict` lookup of an abstract value and a type check. `fieldtype(VlasovMethods.CacheDict, :caches)`
+  returns `Dict{DataType, VlasovMethods.Cache}`, and `isabstracttype(VlasovMethods.Cache)` returns
+  `true`. A check of concrete field types, such as `concrete-fields.jl`, flags such a cache by
+  design: it reports `VlasovMethods.CacheDict.caches::Dict{DataType, VlasovMethods.Cache}`. The
+  `CacheDict` of GeometricIntegratorsBase has the same pattern. The fix is a design decision: for
   example, a structure with one concrete field per element type that the model uses, in place of
   the `Dict`, decided together with GeometricIntegratorsBase.
 - **kind:** defect
@@ -1205,12 +1212,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K172 · The testset "the stored derivative is the field at the solved iterate" checks the field at the returned `v`, which the metriplectic step takes one fixed-point update past the solved iterate `v_k`.
 
-- **location:** `test/integration/metriplectic_solve.jl:197`
+- **location:** `test/integration/metriplectic_solve.jl` `@testset "the stored derivative is the field at the solved iterate"`
 - **evidence:** `Picard_iterate_over_particles!` returns `v = vn + Δt v̇((vn + v_k)/2)`
-  (`src/models/lenard_bernstein_metriplectic.jl:549`) and stores the field at that `v` in column
-  1 of `dv_history` (`:550`). The testset compares column 1 with the field at the returned `v`
-  (`test/integration/metriplectic_solve.jl:205-207`), which is right; its name and its comment
-  (`:195-197`) say "solved iterate".
+  (`src/models/lenard_bernstein_metriplectic.jl` `v .= vn .+ Δt .* v̇_midpoint`) and stores the
+  field at that `v` in column 1 of `dv_history`
+  (`src/models/lenard_bernstein_metriplectic.jl` `collisional_vectorfield!(v̇_midpoint, v, mlb)`).
+  The testset compares column 1 with the field at the returned `v`, which is right; its name and
+  its comment say "solved iterate".
 - **kind:** docs
 - **found:** #177
 
@@ -1227,7 +1235,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K174 · The exit update of the metriplectic Lenard–Bernstein step can leave a residual above `abstol` in a stiff step.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl:549`
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `v .= vn .+ Δt .* v̇_midpoint`
 - **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and returns
   `v = vn + Δt v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
   order `(Δt/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
