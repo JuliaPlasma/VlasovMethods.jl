@@ -498,7 +498,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `τ = 0.05`, rank 8 in 1D1V and 4 ranks × 4 `p₂` slices with `diamagnetic = false` in 1D2V, one
   BLAS thread, Julia 1.13.5, median of 15 warm steps, the first of two cold runs per tree; the
   second agrees within 7 %, and its bytes are equal). The base is `cb64e2ea` with SimpleSplines
-  0.5.0; the change runs with SimpleSplines 0.6.1:
+  0.5.0; the change was measured with SimpleSplines 0.6.1, whose `CyclicBandedLU` 0.6.4 leaves
+  unchanged:
 
   | step | `T` | `N` | base bytes | base ms | bytes | ms |
   |:--|:--|--:|--:|--:|--:|--:|
@@ -515,10 +516,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
   The `[compat]` floors rise to `SimpleSplines = "0.6.4"`, `GeometricBrackets = "0.4.2"` and
   `PoissonSolvers = "0.9.1"`. The last two are the first versions that admit SimpleSplines 0.6.
-  SimpleSplines 0.6.1 is the first with `CyclicBandedLU`, and 0.6.4 the first whose circulance
-  defect bound on the mass matrix does not overflow on a domain of very wide cells (K244): with
-  0.6.2, `CoadjointSplineBasis((-floatmax(T) / 64, 0), 16, 3; hbar = 1)` threw an `ArgumentError`
-  ("has a zero eigenvalue") in `Float64` and `Float32`, although the mass matrix is invertible.
+  SimpleSplines 0.6.1 is the first with `CyclicBandedLU`; 0.6.2 and 0.6.3 refuse the invertible mass
+  matrix on a domain of very wide cells because their circulance defect bound overflows, and 0.6.4
+  bounds it without overflow (K244): with 0.6.2, `CoadjointSplineBasis((-floatmax(T) / 64, 0), 16,
+  3; hbar = 1)` threw an `ArgumentError` ("has a zero eigenvalue") in `Float64` and `Float32`,
+  although the mass matrix is invertible.
 - **A 1D1V spline step whose Padé matrix entries overflow throws `ErrorException`, as its
   docstring states.** `coadjoint_step!` on `CoadjointSplineBasis` wrote `M + c V` without a
   finiteness check, so with `c V` beyond `floatmax(T)` the factorisation threw instead: UMFPACK's
@@ -1473,7 +1475,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
   resolves.
 - **`[compat]` bounds PoissonSolvers at 0.9.1 (compat only).** The bound is
-  `PoissonSolvers = "0.9.1"`, where it was `"0.6.2, 0.7"`; PoissonSolvers 0.6.2, 0.7 and 0.8 are no
+  `PoissonSolvers = "0.9.1"`, where it was `"0.6.2, 0.7"`; PoissonSolvers 0.6.2 and 0.7 are no
   longer admitted, and the reason for the floor is in the K226 entry under Bug Fixes. No code
   changes for 0.9, which carries the changes of 0.8. PoissonSolvers 0.8 adds the 2D tensor-product
   and the Helmholtz spline solvers and restricts the 1D call methods of `Potential` to a vector

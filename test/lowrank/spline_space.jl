@@ -716,7 +716,7 @@ end
         @test_throws MethodError _kfield!(
             zeros(Float64, nx, r), Float64.(K), Float64.(V), w)
         # at 4096 cells the smallest nonconstant mode of the stiffness matrix is below the
-        # cutoff of PoissonSolvers' deflated solve in SimpleSplines 0.6.1 and 0.6.2
+        # cutoff of PoissonSolvers' deflated solve
         xb, vb = bases(T, 4096, 97)
         @test_throws r"^ArgumentError: the matrix is singular beyond the constants" SplineLowRankFields1D1V(
             SplineFactorSpace(xb, vb))
