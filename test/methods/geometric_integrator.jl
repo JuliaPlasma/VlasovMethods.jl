@@ -47,8 +47,8 @@ end
 # One Newton iteration and no absolute residual bound end every step of the implicit midpoint rule
 # with `MAXITERS`: `run!` warns at the failures 1, 2 and 4 of the 5 steps, names the code and the
 # step, and writes every state. Only the records of VlasovMethods are compared: under
-# `--depwarn=yes`, as `Pkg.test()` runs, the first progress bar of a process logs a deprecation
-# warning of ProgressMeter (K243), in whichever test builds it.
+# `--depwarn=yes`, as `Pkg.test()` runs, the progress bar of `run!` logs a deprecation warning of
+# ProgressMeter (K243), which each new test logger records.
 @testset "run! of a GeometricIntegrator warns at a capped step and goes on" begin
     tspan = (0.0, 5e-3)
     tstep = 1e-3

@@ -2119,9 +2119,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/methods/geometric_integrator.jl` `@showprogress 5 for n in 1:(length(times) - 1)`
 - **evidence:** ProgressMeter 1.13.0 expands `@showprogress 5 for …` to the positional
   `Progress(n, 5, …)`, which its `src/deprecated.jl:1` deprecates in favour of
-  `Progress(n; dt = dt, …)`. Under `julia --depwarn=yes`, as `Pkg.test()` runs, the first
-  `run!` of a process logs "`Progress(n::Integer, dt::Real, desc::AbstractString = "Progress: ",
-  …)` is deprecated", and a `@test_logs` around the first `run!` of a process records it. The same
+  `Progress(n; dt = dt, …)`. Under `julia --depwarn=yes`, as `Pkg.test()` runs, `run!` logs
+  "`Progress(n::Integer, dt::Real, desc::AbstractString = "Progress: ", …)` is deprecated", and a
+  `@test_logs` around any `run!` records it: each new test logger records the warning again, also
+  after an earlier call of the same loop. The same
   loop is in `src/gridbased/parity.jl`, `src/gridbased/parity_midpoint.jl`,
   `src/splinebased/parity.jl` and `src/splinebased/parity_midpoint.jl`. Whether ProgressMeter
   1.5, the floor of `Project.toml`, accepts the keyword form `@showprogress dt = 5 for …` is not
