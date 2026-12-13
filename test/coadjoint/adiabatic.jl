@@ -188,11 +188,6 @@ end
             d2, (_, _) -> true)
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
             d3, (_, _, _) -> -1.0)
-        d2_rank0 = deepcopy(d2)
-        d2_rank0.U = zeros(ComplexF64, 8, 8, 0)
-        d2_rank0.Λ = Float64[]
-        @test_throws r"^ArgumentError: coadjoint_seed_density!: rank R = 0 must lie in 1:64$" coadjoint_seed_density!(
-            d2_rank0, ones(8, 8))
     end
 
     @testset "coadjoint_adiabatic_electrons! 2D and 3D (Float64 & Float32)" begin

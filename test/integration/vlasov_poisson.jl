@@ -3,7 +3,6 @@ using GeometricEquations: ntime
 using HDF5: h5read
 using ParticleMethods: ParticleList
 using PoissonSolvers
-using Random
 using Test
 using VlasovMethods
 using VlasovMethods: SAcceleration, VAcceleration, projection!, update_potential!,
@@ -17,11 +16,11 @@ function particle_distribution(::Type{T}, npart) where {T}
     ParticleDistribution(1, 1, ParticleList(z; variables = vars))
 end
 
-# `NormalDistribution` draws from the global generator, so it is seeded here, before
-# `initialize!`, or the particles differ on every run.
+# The particles are drawn by `NormalDistribution` from the seed 1234, so they are the same on
+# every run.
 function vlasov_poisson(::Type{T}; npart = 1000, ncells = 16, order = 3) where {T}
-    Random.seed!(1234)
-    dist = initialize!(particle_distribution(T, npart), NormalDistribution((T(0), T(1))))
+    dist = initialize!(particle_distribution(T, npart),
+        NormalDistribution((T(0), T(1)); seed = 1234))
     potential = Potential(PeriodicBasisSpline((T(0), T(1)), order, ncells))
     VlasovPoisson(dist, potential)
 end

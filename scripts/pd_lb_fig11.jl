@@ -14,7 +14,7 @@
 # 0.0048 s per step against 0.134 s with the dense Newton of `solver = nothing`, on the same
 # states, as `pd_lb_solver.jl` measures with Julia 1.13.4 on 2026-12-09. The velocities
 # are those of `pd_lb_fig7_8.jl`, half drawn from the normal distribution of mean 2 and half from
-# that of mean −2, after seeding the random number generator with `--seed`, and the spline has
+# that of mean −2, with the seed `--seed`, which goes to the constructor, and the spline has
 # `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`.
 #
 # The default knots, `tails8` of `pd_lb_common.jl`, differ from the setup that the manuscript
@@ -46,7 +46,7 @@ const QUICK, OPT = pd_lb_options(ARGS;
         tolerance = 0.05, knots = "tails8"),
     quick = (npart = 200, tstep = 1e-2, final_time = 0.1))
 
-const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0)
+const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = OPT.seed)
 
 # The implicit midpoint rule on the right-hand side of `LenardBernstein`.
 function implicit_midpoint(model::LenardBernstein, tspan, tstep)
@@ -67,7 +67,7 @@ end
     QUICK ? "quick" : "paper", OPT.npart, OPT.nbasis, OPT.tstep, OPT.final_time, OPT.seed,
     OPT.knots)
 
-relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig11.hdf5", seed = OPT.seed,
+relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig11.hdf5",
     model = LenardBernstein, integrator = implicit_midpoint)
 w = relaxed.initial.particles.w[1, :]
 κ₄ = [fourth_cumulant(v, w) for v in eachcol(relaxed.z)]

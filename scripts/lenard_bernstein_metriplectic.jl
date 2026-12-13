@@ -15,8 +15,8 @@
 # half from the normal distribution of mean 2 and half from that of mean −2 (`DoubleMaxwellian`),
 # and runs to `t = 5`; both step with `h = 8e-4`. `uniform` draws 200 velocities from the uniform
 # distribution on [−2, 2] (`UniformDistribution`) and runs to `t = 1` with `h = 1e-4`. Each case
-# seeds the global random number generator with `--seed` first. Every case takes 41 cubic basis
-# functions on [−10, 10] and `ν = 1`. `--bracket` picks the metric bracket,
+# draws with the seed `--seed`, which goes to the example's constructor. Every case takes 41
+# cubic basis functions on [−10, 10] and `ν = 1`. `--bracket` picks the metric bracket,
 # `DoughertyBracket` (the default) or `JeyakumarBracket`. A case or a bracket that is not one of
 # these throws an `ArgumentError` that names the flag and the value, before any run.
 #
@@ -116,17 +116,20 @@ end
     march(case, bracket, options; record, data = (;)) -> NamedTuple
 
 The run of `MetriplecticLenardBernstein` with `bracket` from `options.npart` particles of
-`case.example`, seeded with `options.seed` where `options` holds one, on the cubic spline of
-`options.nbasis` functions, for `nsteps(options.final_time, options.tstep)` steps. Returns the
-initial and the final particles, the times `t`, the velocities `z`, the `model`, the spline
-distribution `sdist` of its projection and the `diagnostics`.
+`case.example`, drawn with the seed `options.seed` where `options` holds one and with the seed of
+`case.example` otherwise, on the cubic spline of `options.nbasis` functions, for
+`nsteps(options.final_time, options.tstep)` steps. Returns the initial and the final particles,
+the times `t`, the velocities `z`, the `model`, the spline distribution `sdist` of its projection
+and the `diagnostics`.
 
 Where a step throws a `DomainError` or an `ErrorException`, the record `record` is written with
 the attribute `stopped_at`, the time of that step, the times and the velocities of the steps
 reached, and the datasets `data`, and the error is rethrown.
 """
 function march(case, bracket, options; record, data = (;))
-    dist = initial_distribution(case.example, options.npart; seed = get(options, :seed, nothing))
+    example = hasproperty(options, :seed) ? with_seed(case.example, options.seed) :
+              case.example
+    dist = initial_distribution(example, options.npart)
     initial = deepcopy(dist)
     sdist = spline_distribution(options.nbasis)
     model = MetriplecticLenardBernstein(dist, CollisionEntropy(sdist); ν = options.nu, bracket)
@@ -359,7 +362,7 @@ function main(args)
     rate = nothing
     attributes = options
     if case_name == RATE_CASE
-        initial = initial_distribution(case.example, options.npart; seed = options.seed)
+        initial = initial_distribution(with_seed(case.example, options.seed), options.npart)
         rate = rate_check(initial, bracket, options)
         @printf("  rate check: fitted λ = %.6f, closed form %.6f, relative difference %.3e\n",
             rate.fitted, rate.closed, rate.difference)
