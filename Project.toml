@@ -95,7 +95,7 @@ ReducedBasisMethods = "0.5"
 ReducedComplexityModeling = "0.6"
 # 0.4 is the first SimpleSplines with the caller-buffer `evaluate!` and an evaluation that returns
 # the precision of the point.
-SimpleSplines = "0.4, 0.5"
+SimpleSplines = "0.4, 0.5, 0.6"
 Sobol = "1.5"
 SparseArrays = "1"
 # 2.2 is the first SpecialFunctions that admits IrrationalConstants 0.2. GeometricSolvers 0.1
