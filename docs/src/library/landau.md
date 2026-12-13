@@ -7,5 +7,5 @@ CurrentModule = VlasovMethods
 ```@autodocs
 Modules = [VlasovMethods]
 Pages = ["models/landau.jl", "models/landau_pairwise.jl", "methods/discrete_gradient.jl",
-    "methods/Landau_solver.jl"]
+    "methods/Landau_solver.jl", "particles/landau_diagnostics.jl"]
 ```

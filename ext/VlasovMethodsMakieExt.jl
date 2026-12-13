@@ -1,10 +1,10 @@
 module VlasovMethodsMakieExt
 
-using CairoMakie: CairoMakie, Axis, Figure, LineElement, Observable, Point2, axislegend,
-                  contour!, heatmap!, hist!, lift, lines!, record, scatter!,
-                  series, xlims!,
-                  ylims!
-using VlasovMethods: VlasovMethods, GridDistribution, ParticleDistribution, Snapshots
+using CairoMakie: CairoMakie, Axis, Colorbar, Figure, Label, LineElement, Observable,
+                  Point2, axislegend, contour!, heatmap!, hist!, hlines!, lift, lines!,
+                  record, scatter!, series, vlines!, xlims!, ylims!
+using VlasovMethods: VlasovMethods, GridDistribution, ParticleDistribution, Snapshots,
+                     anisotropy_decay_rate, bkw_fourth_moment, weighted_histogram_2d
 
 # `x` is periodic on `xdomain`, which is any object with a `first` and a `last`.
 @inline function _wrap(x, xdomain)
@@ -631,5 +631,7 @@ function VlasovMethods.animate_velocity_projections(path::AbstractString, frames
     record(show!, fig, path, indices; framerate)
     return path
 end
+
+include("landau_plotting.jl")
 
 end

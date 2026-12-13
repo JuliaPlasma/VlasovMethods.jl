@@ -497,3 +497,181 @@ every run, spans a decade on each side of it, as [`plot_drift`](@ref) describes.
 - `DimensionMismatch` when `cost` and `err` differ in length; the message names the shorter one.
 """
 function plot_cost end
+
+@doc raw"""
+    plot_landau_distribution(v_init, v_final, w, f_init, f_final, grid_v, edges;
+        domain, title = "", subtitle_init = "Initial", subtitle_final = "Final",
+        ref_init = nothing, ref_final = nothing, ref_label = "eq. Maxwellian",
+        nlevels = 6) -> Figure
+
+The initial and final 2D velocity distributions of a Landau collision run, drawn side by side on
+`[-domain, domain]^2` with a shared colourbar (`Density f(v₁, v₂)`).
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+fig = plot_landau_distribution(v_init, v_final, w, f_init, f_final, grid_v, edges; domain = 3.2)
+```
+
+Each panel draws the weighted 2D particle histogram of [`weighted_histogram_2d`](@ref) on `edges`,
+overlaid with solid white contours of the spline projection (`f_init`, `f_final`) sampled on
+`grid_v × grid_v`, a dashed magenta ``f_s = 0`` contour where the spline projection takes negative
+values, and optional dotted orange analytical contours (`ref_init`, `ref_final`) labelled
+`ref_label`.
+
+# Throws
+
+- `ArgumentError` when `domain` is not positive and finite, when `nlevels < 1`, or when `grid_v`
+  or `edges` has fewer than two points.
+- `DimensionMismatch` when `v_init` or `v_final` does not match `2 × length(w)`, or when `f_init`,
+  `f_final`, or a provided reference array does not match `length(grid_v) × length(grid_v)`.
+"""
+function plot_landau_distribution end
+
+@doc raw"""
+    plot_landau_conservation(runs; title = "") -> Figure
+
+The conservation drifts of one or more 2D Landau runs against time `t` on a logarithmic `y` axis:
+relative kinetic energy drift ``|\Delta E| / E_0``, Euclidean momentum drift ``\|\Delta P\|_2``,
+and relative mass drift ``|\Delta M| / M_0``.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+fig = plot_landau_conservation((t = t, mass = mass, momentum = momentum, energy = energy,
+    label = "Pairwise Landau"))
+```
+
+`runs` is either a single `NamedTuple` or a non-empty collection of `NamedTuple`s, each carrying
+`t`, `mass`, `momentum` (`2 × n`), `energy`, and an optional `label`. The horizontal axis spans
+the full time range `[min(t), max(t)]` with zero horizontal margin. Quantities whose drift is zero
+at every time are drawn one decade below the smallest positive drift on the axis.
+
+# Throws
+
+- `ArgumentError` when `runs` is empty, when any run holds fewer than two time steps, or when an
+  initial mass or energy is zero or non-finite.
+- `DimensionMismatch` when the diagnostic arrays of a run do not match `length(t)` or `momentum`
+  does not have two rows.
+"""
+function plot_landau_conservation end
+
+@doc raw"""
+    plot_landau_entropy(runs; title = "") -> Figure
+
+Two-panel discrete collision entropy diagnostics for one or two 2D Landau runs against time `t`:
+the left panel draws ``S_h(t)``; the right panel draws single-step entropy increments
+``\Delta S_h = S_h(t_k) - S_h(t_{k-1})`` for a single run, or the method difference
+``S_h^{(1)} - S_h^{(2)}`` on the common time grid when two runs are passed.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+fig = plot_landau_entropy((t = t, entropy = S, label = "Pairwise Landau"))
+```
+
+`runs` is either a single `NamedTuple` or a non-empty collection of `NamedTuple`s, each carrying
+`t`, `entropy`, and an optional `label`. Each time axis spans `[min(t), max(t)]` with zero
+horizontal margin.
+
+# Throws
+
+- `ArgumentError` when `runs` is empty or when a run holds fewer than two time steps.
+- `DimensionMismatch` when `t` and `entropy` of a run differ in length.
+"""
+function plot_landau_entropy end
+
+@doc raw"""
+    plot_landau_moments(runs; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2, title = "") -> Figure
+
+Two-panel velocity-moment diagnostics for one or more 2D Landau runs against time `t`, spanning
+`[min(t), max(t)]` with zero horizontal margin.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+fig = plot_landau_moments((t = t, T11 = T11, T22 = T22, M4 = M4, label = "Pairwise Landau");
+    case = "bimaxwellian", gamma = 0.0)
+```
+
+For `case == "bkw"`, the left panel draws the fourth moment ``M_4(t)`` against the analytical
+Maxwell-molecule curve [`bkw_fourth_moment`](@ref) (when `gamma == 0`) and the Maxwellian limit
+``8 T_{\mathrm{eq}}^2``; the right panel draws the relative error against the exact curve (when
+`gamma == 0`), the method difference ``M_4^{(1)} - M_4^{(2)}`` (when comparing two runs at
+`gamma != 0`), or ``T_{11}(t)`` and ``T_{22}(t)`` (for a single run at `gamma != 0`).
+
+For anisotropic cases such as `"bimaxwellian"` and `"double-maxwellian"`, the left panel draws
+``T_{11}(t)`` and ``T_{22}(t)`` (with the exact ``\lambda = 8\nu`` curves when `gamma == 0`), and
+the right panel draws ``|T_{11} - T_{22}|`` on a logarithmic axis together with the exponential
+decay rate from [`anisotropy_decay_rate`](@ref).
+
+The exact curves hold for the Maxwell molecules at density one, a run whose mass is one. The
+anisotropy decays as ``e^{-8\nu (t - t_1)}`` from the first time ``t_1`` of the first run, and the
+exact BKW curve takes `t = 0` as the BKW time `bkw_t0`.
+
+# Throws
+
+- `ArgumentError` when `runs` is empty or when a run holds fewer than two time steps.
+- `DimensionMismatch` when `T11`, `T22`, or `M4` of a run differs in length from `t`.
+"""
+function plot_landau_moments end
+
+@doc raw"""
+    animate_landau_evolution(path, run, frames; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2,
+        title = "", ref_label = "eq. Maxwellian", framerate = 12) -> path
+
+Records a combined four-panel animation of a single 2D Landau run into `path` (`.gif` or `.mp4`):
+the 2D weighted particle histogram with spline projection contours and fixed colourbar (top left),
+live conservation drifts (top right), live discrete entropy ``S_h(t)`` (bottom left), and live
+velocity moments (bottom right).
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+animate_landau_evolution("landau.gif", run, frames; case = "bkw", gamma = -3.0)
+```
+
+`run` is a `NamedTuple` carrying `t`, `mass`, `momentum`, `energy`, `entropy`, `T11`, `T22`,
+`M4`, `domain`, `edges`, `grid_v`, and optional `label`. Each element of `frames` carries `index`,
+`t`, `v` (`2 × N`), `w` (`N`), `fs` (`length(grid_v) × length(grid_v)`), and optional `ref`
+(matrix of the same size or `nothing`).
+
+# Throws
+
+- `ArgumentError` when `frames` is empty, when `run.t` has fewer than two entries, when `domain`
+  is not positive and finite, or when `framerate < 1`.
+- `DimensionMismatch` when a frame array does not match the grid or weight dimensions.
+"""
+function animate_landau_evolution end
+
+@doc raw"""
+    animate_landau_comparison(path, run1, run2, frames; case, gamma = 0.0, nu = 1.0,
+        bkw_t0 = 0.2, title = "", ref_label = "eq. Maxwellian", framerate = 12) -> path
+
+Records a combined six-panel comparison animation of two 2D Landau runs into `path` (`.gif` or
+`.mp4`): the 2D velocity distributions of `run1` and `run2` with a shared colourbar and contours,
+the spline difference ``f_{s,1} - f_{s,2}`` on a symmetric diverging colourbar, and synchronized
+live panels for conservation drifts, discrete entropy ``S_h(t)``, and velocity moments.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+animate_landau_comparison("compare.gif", run1, run2, frames; case = "bkw", gamma = -3.0)
+```
+
+`run1` and `run2` have the fields of [`animate_landau_evolution`](@ref). Each element of `frames`
+carries `t`, `idx1`, `idx2`, `v1`, `w1`, `fs1`, `v2`, `w2`, `fs2`, and optional `ref`.
+
+# Throws
+
+- `ArgumentError` when `frames` is empty, when `run1.t` or `run2.t` has fewer than two entries,
+  when `domain` is not positive and finite, or when `framerate < 1`.
+- `DimensionMismatch` when a frame array does not match the grid or weight dimensions.
+"""
+function animate_landau_comparison end

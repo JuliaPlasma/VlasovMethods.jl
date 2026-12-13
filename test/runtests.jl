@@ -64,6 +64,7 @@ const TESTS = [
         "Reduced Electric Field" => "particles/electric_field.jl",
         "Reduced March" => "particles/time_marching.jl",
         "Diagnostics" => "particles/diagnostics.jl",
+        "Landau Diagnostics" => "particles/landau_diagnostics.jl",
         "Reduced Equations" => "particles/reduced_equations.jl",
         "Bump-on-tail Scripts" => "integration/bump_on_tail_scripts.jl",
         "Spline Parity Scripts" => "integration/spline_parity_scripts.jl"
