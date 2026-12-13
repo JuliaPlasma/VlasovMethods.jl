@@ -22,11 +22,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`MetriplecticLenardBernstein` supports arbitrary velocity dimensions (`VD ≥ 1`, tested in 1D
   and 2D) via the covariant Gram-determinant Dougherty and Jeyakumar brackets.** Both
   `DoughertyBracket()` and `JeyakumarBracket()` conserve momentum and kinetic energy to round-off
-  for arbitrary non-uniform weights and anisotropic velocities in `Float32` and `Float64`, with a
+  for non-uniform weights and anisotropic velocities in `Float32` and `Float64`, with a
   symmetric positive semi-definite bracket operator, zero allocations in `collisional_vectorfield!`
-  and `compute_J!`, exact `ForwardDiff.Dual` derivatives, and two-pass compensated centred
-  temperature `θ_h = (1 / (d * n_h)) Σ w_γ |v_γ - u_h|²` that avoids catastrophic cancellation at
-  large drift velocities and extreme velocity scales.
+  and `compute_J!`, exact `ForwardDiff.Dual` derivatives, and a two-pass compensated centred
+  temperature `θ_h = (1 / (d * n_h)) Σ w_γ |v_γ - u_h|²`, whose computation avoids catastrophic
+  cancellation at large drift velocities. The spread guard still throws a `DomainError` where
+  `θ_h ≤ eps(T) ε`, with `ε` the mean square speed, even where `θ_h` itself is computed accurately
+  (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`), and so does a cloud of velocities whose
+  squares underflow or overflow (K246).
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -850,8 +853,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   `MetriplecticLenardBernstein`, are removed. Empty velocity arrays throw `DomainError`,
   mismatched `v`, `v̇`, `dS`, `J`, or evaluation buffers throw `DimensionMismatch`, and
   non-1-based arrays, aliased output/input buffers, or multi-dimensional calls on the 1D-only
-  Lenard–Bernstein operators throw `ArgumentError` before mutating output buffers; `compute_J!`
-  restricts its cache argument to `EntropyCache` (which `MLBCache` subtypes).
+  Lenard–Bernstein operators throw `ArgumentError` before mutating output buffers. The aliasing
+  check of `MetriplecticLenardBernstein` covers `compute_dS!`, where `dS` aliasing `v` or `J`, or
+  an evaluation buffer (`buf`, `vals[k]`, `ders[k]`) aliasing `dS`, `v`, `J` or another evaluation
+  buffer throws, and `collisional_vectorfield!`, where an output `v̇` that aliases the entropy
+  gradient `cache.dS` throws before any write. `compute_J!` restricts its cache argument to
+  `EntropyCache` (which `MLBCache` subtypes).
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6

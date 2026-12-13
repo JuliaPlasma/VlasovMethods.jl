@@ -663,6 +663,57 @@ end
         c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
     @test all(==(77.0), dS2_guard)
 
+    # Evaluation buffers that alias `dS`, `v`, `J` or one another throw before compute_dS! writes
+    lw1 = length(c1.values)
+    shared1 = fill(77.0, N1)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `buf` must not alias `dS`$" VM.compute_dS!(
+        shared1, view(shared1, 1:lw1), c1.J, v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), shared1)
+    v1_shared = copy(v1)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `buf` must not alias `v`$" VM.compute_dS!(
+        dS1_guard, view(v1_shared, 1:lw1), c1.J, v1_shared, c1.sdist, mlb1.distribution)
+    @test v1_shared == v1 && all(==(77.0), dS1_guard)
+    J1_shared = copy(c1.J)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `buf` must not alias `J`$" VM.compute_dS!(
+        dS1_guard, view(J1_shared, 1:lw1), J1_shared, v1, c1.sdist, mlb1.distribution)
+    @test J1_shared == c1.J && all(==(77.0), dS1_guard)
+
+    lw2 = length(c2.values[1])
+    shared2 = fill(77.0, 2 * N2)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[1\]` must not alias `dS`$" VM.compute_dS!(
+        reshape(shared2, 2, N2), (view(shared2, 1:lw2), c2.values[2]), c2.ders, c2.J, v2,
+        c2.sdist, mlb2.distribution)
+    @test all(==(77.0), shared2)
+    v2_shared = copy(v2)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `ders\[2\]` must not alias `v`$" VM.compute_dS!(
+        dS2_guard, c2.values, (c2.ders[1], view(vec(v2_shared), 1:lw2)), c2.J, v2_shared,
+        c2.sdist, mlb2.distribution)
+    @test v2_shared == v2 && all(==(77.0), dS2_guard)
+    J2_shared = copy(c2.J)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[2\]` must not alias `J`$" VM.compute_dS!(
+        dS2_guard, (c2.values[1], view(J2_shared, 1:lw2)), c2.ders, J2_shared, v2,
+        c2.sdist, mlb2.distribution)
+    @test J2_shared == c2.J && all(==(77.0), dS2_guard)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[1\]` must not alias `ders\[1\]`$" VM.compute_dS!(
+        dS2_guard, (c2.ders[1], c2.values[2]), c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[2\]` must not alias `ders\[1\]`$" VM.compute_dS!(
+        dS2_guard, (c2.values[1], c2.ders[1]), c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[1\]` must not alias `vals\[2\]`$" VM.compute_dS!(
+        dS2_guard, (c2.values[1], c2.values[1]), c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `ders\[1\]` must not alias `ders\[2\]`$" VM.compute_dS!(
+        dS2_guard, c2.values, (c2.ders[1], c2.ders[1]), c2.J, v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+
+    # An output that aliases the cache's entropy gradient throws before the gradient is computed
+    fill!(c1.dS, 77.0)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache$" VM.collisional_vectorfield!(
+        c1.dS, v1, mlb1)
+    @test all(==(77.0), c1.dS)
+    fill!(c2.dS, 77.0)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache$" VM.collisional_vectorfield!(
+        c2.dS, v2, mlb2)
+    @test all(==(77.0), c2.dS)
+
     # ForwardDiff.Dual exact derivatives for metriplectic_rhs! and 2D collisional_vectorfield!
     for bracket in (DoughertyBracket(), JeyakumarBracket())
         mlb_d = model_2d(Float64, w2; ν = 0.7, bracket = bracket)
