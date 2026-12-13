@@ -485,6 +485,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **A `Float32` Newton–GMRES step solves with a `Float32` forcing (audit finding T4).** The seven
+  Newton–GMRES solves of the grid and spline `ParitySplitting` and `ParityMidpoint`, of
+  `LowRankParitySplitting` and `LowRankParityMidpoint`, and of the spline `GalerkinMidpoint` built
+  their forcing as `GeometricSolvers.FixedForcing(1e-3)`, a `FixedForcing{Float64}` whatever the
+  element type of the state. They build `FixedForcing(T(1e-3))`, with `T` the element type of the
+  state. In `Float64` the forcing has the same value, so the results do not change. A testset of
+  `test/gridbased/parity.jl` parses `src/` and refuses a `FixedForcing` of a floating-point
+  literal.
+- **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
+  allocates its coefficients in the floating-point type of its mesh (audit finding T3).** It
+  allocated them with `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on
+  a `Float32` basis. The coefficients take `float(eltype(mesh))`: the type of `domain`, promoted
+  with `length_big_cell` where that is positive, and `Float64` for an integer `domain`, as before.
 - **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
   0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
   Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
@@ -828,6 +841,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` on a `Float32` `domain` returns
+  a `SplineDistribution{Float32}`**, with `Float32` coefficients, where it returned a
+  `SplineDistribution{Float64}` (see Bug Fixes). A `Float64` `domain`, or a `Float64`
+  `length_big_cell > 0`, gives the `Float64` coefficients.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6
