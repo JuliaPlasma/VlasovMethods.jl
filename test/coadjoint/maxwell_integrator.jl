@@ -156,13 +156,9 @@ end
         @test ws.p2_weights == st.p2_weights && ws.p2_weights !== st.p2_weights
         @test ws.slice_ranges == st.slice_ranges && ws.slice_ranges !== st.slice_ranges
 
-        # Mutated invalid state shapes are refused by CoadjointMaxwellWorkspace
-        st_bad_u = _copy_maxwell_state(st)
-        st_bad_u.U = zeros(Complex{T}, N + 1, size(st.U, 2))
-        @test_throws r"^DimensionMismatch: CoadjointMaxwellWorkspace: st\.U has" CoadjointMaxwellWorkspace(st_bad_u)
-
+        # A resized state vector is refused by CoadjointMaxwellWorkspace
         st_bad_a2 = _copy_maxwell_state(st)
-        st_bad_a2.A2 = zeros(T, N + 1)
+        push!(st_bad_a2.A2, zero(T))
         @test_throws r"^DimensionMismatch: CoadjointMaxwellWorkspace: st\.A2 has length" CoadjointMaxwellWorkspace(st_bad_a2)
     end
 end
@@ -375,24 +371,19 @@ end
               st_bad_e2.E1_bar === snap.E1_bar && st_bad_e2.A2 == snap.A2 &&
               isnan(st_bad_e2.E2[1]) && st_bad_e2.E2[2:end] == snap.E2[2:end]
 
-        # Mutated invalid array shapes -> DimensionMismatch
-        st_sh_u = _copy_maxwell_state(st)
-        st_sh_u.U = zeros(Complex{T}, N + 1, size(st.U, 2))
-        @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.U has" coadjoint_maxwell_step!(
-            st_sh_u, method, ws, T(0.1))
-
+        # Resized state vectors -> DimensionMismatch
         st_sh_l = _copy_maxwell_state(st)
-        st_sh_l.Λ = zeros(T, size(st.U, 2) + 1)
+        push!(st_sh_l.Λ, zero(T))
         @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.Λ has length" coadjoint_maxwell_step!(
             st_sh_l, method, ws, T(0.1))
 
         st_sh_a2 = _copy_maxwell_state(st)
-        st_sh_a2.A2 = zeros(T, N + 1)
+        push!(st_sh_a2.A2, zero(T))
         @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.A2 has length" coadjoint_maxwell_step!(
             st_sh_a2, method, ws, T(0.1))
 
         st_sh_e2 = _copy_maxwell_state(st)
-        st_sh_e2.E2 = zeros(T, N + 1)
+        push!(st_sh_e2.E2, zero(T))
         @test_throws r"^DimensionMismatch: coadjoint_maxwell_step!: st\.E2 has length" coadjoint_maxwell_step!(
             st_sh_e2, method, ws, T(0.1))
 
@@ -546,7 +537,6 @@ end
             @test abs(inv1.momentum_y_canonical - inv0.momentum_y_canonical) <=
                   tol_inv * max(abs(inv0.momentum_y_canonical), inv0.mass)
             @test inv1.max_orthonormality_error <= tol_inv
-            @test inv1.gauss_error <= tol_inv * max(one(T), inv0.mass)
 
             # Time-reversibility: forward 3 steps +dt then backward 3 steps -dt
             st_rev = _copy_maxwell_state(st0)
@@ -821,7 +811,6 @@ end
     @test abs(inv_end.mass - inv0.mass) / inv0.mass < 1e-12
     @test abs(inv_end.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir < 1e-12
     @test inv_end.max_orthonormality_error < 1e-12
-    @test inv_end.gauss_error < 1e-12
     @test abs(inv_end.energy - inv0.energy) / inv0.energy < 1e-4
 end
 
@@ -852,7 +841,6 @@ end
         @test abs(inv1.mass - inv0.mass) / inv0.mass <= tol_inv
         @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <=
               tol_inv
-        @test inv1.gauss_error <= tol_inv * max(one(T), inv0.mass)
         @test inv1.max_orthonormality_error <= tol_inv
     end
 
@@ -884,7 +872,6 @@ end
     @test abs(inv1_p.mass - inv0_p.mass) / inv0_p.mass <= tol_inv
     @test abs(inv1_p.purity_casimir - inv0_p.purity_casimir) / inv0_p.purity_casimir <=
           tol_inv
-    @test inv1_p.gauss_error <= tol_inv * max(one(T), inv0_p.mass)
     @test abs(inv1_p.energy - inv0_p.energy) / inv0_p.energy <= tol_inv
 
     # With diamagnetic = false at ωp * dt = 3.5: bare plasma oscillation blows up (control)

@@ -343,6 +343,9 @@ Fields:
   - `U::Matrix{Complex{T}}`: ``N \times r`` orbital matrix;
   - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights.
 
+`U` and `Λ` can be rebound, because a step that changes the rank, such as
+[`coadjoint_collision_step!`](@ref), replaces them by arrays of another shape.
+
     CoadjointOrbitDistribution(basis, U, Λ)
 
 Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a fresh `Vector{T}`.

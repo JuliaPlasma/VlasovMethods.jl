@@ -11,13 +11,12 @@ using VlasovMethods: ImportanceSampling
 # the time, and there are 120 of them across the uniform and shifted-uniform testsets. That is
 # roughly a one-in-four chance that some assertion fails on any given run.
 #
-# Seeding fixes the stream, so the outcome is deterministic and a failure is reproducible rather
-# than intermittent. The seed is set here rather than left to the caller because this file runs
-# as part of the suite, after other testsets have already consumed from the global RNG.
+# Each example draws from `MersenneTwister(seed)` of its constructor's default seed, not from the
+# global RNG, so the outcome is deterministic and a failure is reproducible rather than
+# intermittent, whatever other testsets of the suite drew before this file.
 #
 # The 3σ tolerance is deliberate. Widening it to 5/sqrt(np) would make the tests robust rather
 # than merely reproducible, but that is a change to what they assert.
-Random.seed!(0x5c1f2a08)
 
 npart_list = [10, 100, 1000, 10000, 100000]
 domainx = (-5.0, 5.0)
@@ -35,32 +34,38 @@ domainx = (-5.0, 5.0)
     end
 end
 
-# K104: `initialize!` of `NormalDistribution` draws the positions and the velocities from one
-# stream, with no reseed between them. A `Random.seed!(1234)` there would make them the same normal
-# draws after a caller's seed of 1234, so that the correlation of `x` and `v` is one, and would make
-# every call return the same velocities. Under independent draws the sample correlation has the
-# standard error 1/√N, and two calls share no velocity.
+# K104: `initialize!` of `NormalDistribution` draws the positions and then the velocities from one
+# stream, `MersenneTwister(seed)`, so that the two are independent draws. A reseed between them
+# would make them the same normal draws, so that the correlation of `x` and `v` is one. Under
+# independent draws the sample correlation has the standard error 1/√N. The seed of the
+# constructor alone fixes the velocities: two seeds give different ones, and one seed gives the
+# same ones whatever the global generator drew in between.
 @testset "NormalDistribution draws independent positions and velocities" begin
     np = 10_000
-    Random.seed!(1234)
-    first_draw = initialize!(ParticleDistribution(1, 1, np), NormalDistribution())
-    second_draw = initialize!(ParticleDistribution(1, 1, np), NormalDistribution())
+    first_draw = initialize!(ParticleDistribution(1, 1, np), NormalDistribution(seed = 1))
+    other_seed = initialize!(ParticleDistribution(1, 1, np), NormalDistribution(seed = 2))
+    rand()
+    same_seed = initialize!(ParticleDistribution(1, 1, np), NormalDistribution(seed = 1))
 
     x = vec(first_draw.particles.x)
     v = vec(first_draw.particles.v)
     @test abs(cor(x, v)) < 4 / sqrt(np)
-    @test vec(second_draw.particles.v) != v
+    @test vec(other_seed.particles.v) != v
+    @test vec(same_seed.particles.v) == v
 end
 
-# K105: `initialize!` of `ShiftedNormalV` draws its velocities from the stream of the caller. A
-# `Random.seed!(1234)` between the positions and the velocities would make every call return the
-# same velocities, whatever the caller seeded.
-@testset "ShiftedNormalV draws its velocities from the caller's stream" begin
+# K105: `initialize!` of `ShiftedNormalV` draws its velocities from `MersenneTwister(seed)` of the
+# constructor's seed, not from the global generator. A seed of the global generator before the
+# call does not change the velocities; a seed of the constructor does.
+@testset "ShiftedNormalV draws its velocities from the constructor's seed" begin
     Random.seed!(1)
-    first_draw = initialize!(ParticleDistribution(1, 1, 100), ShiftedNormalV())
+    first_draw = initialize!(ParticleDistribution(1, 1, 100), ShiftedNormalV(seed = 1))
     Random.seed!(2)
-    second_draw = initialize!(ParticleDistribution(1, 1, 100), ShiftedNormalV())
-    @test second_draw.particles.v != first_draw.particles.v
+    second_draw = initialize!(ParticleDistribution(1, 1, 100), ShiftedNormalV(seed = 1))
+    @test second_draw.particles.v == first_draw.particles.v
+
+    other_seed = initialize!(ParticleDistribution(1, 1, 100), ShiftedNormalV(seed = 2))
+    @test other_seed.particles.v != first_draw.particles.v
 end
 
 @testset "1D Particle Distribution Tests - Shifted Normal" begin
@@ -138,14 +143,13 @@ function particle_distribution(::Type{T}, np) where {T}
 end
 
 @testset "1D Particle Distribution Tests - Bump on Tail" begin
-    params = BumpOnTail()
+    params = BumpOnTail(seed = 1234)
     L = 2π / params.κ
 
     # The accept–reject draw, on a `Float64` and on a `Float32` distribution: every particle is
     # drawn inside the periodic domain with the equal weight `L / np`, and about the share `α` of
     # them is in the tail at `v₀ = 4.5`. In the bulk, `v > 3` is a share of about `1e-3`.
     for dist in (ParticleDistribution(1, 1, 1000), particle_distribution(Float32, 1000))
-        Random.seed!(1234)
         @test initialize!(dist, params) === dist
         x, v = vec(dist.particles.x), vec(dist.particles.v)
         @test all(!iszero, x)
@@ -156,7 +160,6 @@ end
 
     # The importance-sampling draw takes every uniform proposal and weights it by the `x`-marginal
     # `1 - ε cos(κx)`, whose integral over the domain is `L`.
-    Random.seed!(1234)
     dist = ParticleDistribution(1, 1, 1000)
     @test initialize!(dist, params, ImportanceSampling()) === dist
     x, w = vec(dist.particles.x), vec(dist.particles.w)
@@ -169,8 +172,7 @@ end
 @testset "1D Particle Distribution Tests - Bump" begin
     # The accept–reject draw of the bump: every velocity lies in the proposal interval `[-b, b]`
     # and every particle has the weight `1 / np`.
-    params = Bump()
-    Random.seed!(1234)
+    params = Bump(seed = 1234)
     dist = ParticleDistribution(1, 1, 100)
     @test initialize!(dist, params) === dist
     @test all(==(1 / 100), dist.particles.w)

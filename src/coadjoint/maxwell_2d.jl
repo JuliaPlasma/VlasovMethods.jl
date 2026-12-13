@@ -2,22 +2,21 @@ function _check_maxwell_2d_dims(basis::CoadjointFourierBasis2D,
         U::AbstractArray{<:Any, 3}, Λ::AbstractVector,
         Ax::AbstractMatrix, Ay::AbstractMatrix,
         Ex_perp::AbstractMatrix, Ey_perp::AbstractMatrix,
-        context::AbstractString, prefix::AbstractString)
+        context::AbstractString)
     Nx, Ny = basis.Nx, basis.Ny
     (size(U, 1) == Nx && size(U, 2) == Ny) || throw(DimensionMismatch(
-        "$context: $(prefix)U has spatial size ($(size(U, 1)), $(size(U, 2))), " *
-        "expected ($Nx, $Ny)"))
+        "$context: U has spatial size ($(size(U, 1)), $(size(U, 2))), expected ($Nx, $Ny)"))
     R = size(U, 3)
     length(Λ) == R || throw(DimensionMismatch(
-        "$context: $(prefix)Λ has length $(length(Λ)), expected $R"))
+        "$context: Λ has length $(length(Λ)), expected $R"))
     size(Ax) == (Nx, Ny) || throw(DimensionMismatch(
-        "$context: $(prefix)Ax has size $(size(Ax)), expected ($Nx, $Ny)"))
+        "$context: Ax has size $(size(Ax)), expected ($Nx, $Ny)"))
     size(Ay) == (Nx, Ny) || throw(DimensionMismatch(
-        "$context: $(prefix)Ay has size $(size(Ay)), expected ($Nx, $Ny)"))
+        "$context: Ay has size $(size(Ay)), expected ($Nx, $Ny)"))
     size(Ex_perp) == (Nx, Ny) || throw(DimensionMismatch(
-        "$context: $(prefix)Ex_perp has size $(size(Ex_perp)), expected ($Nx, $Ny)"))
+        "$context: Ex_perp has size $(size(Ex_perp)), expected ($Nx, $Ny)"))
     size(Ey_perp) == (Nx, Ny) || throw(DimensionMismatch(
-        "$context: $(prefix)Ey_perp has size $(size(Ey_perp)), expected ($Nx, $Ny)"))
+        "$context: Ey_perp has size $(size(Ey_perp)), expected ($Nx, $Ny)"))
     N_tot = length(basis)
     1 <= R <= N_tot || throw(ArgumentError(
         "$context: rank R = $R must lie in 1:$N_tot"))
@@ -31,7 +30,7 @@ function _validate_maxwell_2d_state(basis::CoadjointFourierBasis2D{T},
         q::Real) where {T <: Union{Float32, Float64}}
     Base.require_one_based_indexing(U, Λ, Ax, Ay, Ex_perp, Ey_perp)
     _check_maxwell_2d_dims(
-        basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, "CoadjointMaxwellState2D", "")
+        basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, "CoadjointMaxwellState2D")
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState2D")
     !_has_bool_numeric_entry(U) || throw(ArgumentError(
         "CoadjointMaxwellState2D: U entries must be numeric, not Bool"))
@@ -96,11 +95,14 @@ Fields:
     (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
-  - `U::Array{Complex{T}, 3}`: `Nx × Ny × R` orbital tensor;
-  - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights;
-  - `Ax::Matrix{T}`, `Ay::Matrix{T}`: `Nx × Ny` Coulomb-gauge vector potential components;
-  - `Ex_perp::Matrix{T}`, `Ey_perp::Matrix{T}`: `Nx × Ny` solenoidal transverse electric field
-    components.
+  - `U::Array{Complex{T}, 3}` (`const`): `Nx × Ny × R` orbital tensor;
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights;
+  - `Ax::Matrix{T}`, `Ay::Matrix{T}` (`const`): `Nx × Ny` Coulomb-gauge vector potential
+    components;
+  - `Ex_perp::Matrix{T}`, `Ey_perp::Matrix{T}` (`const`): `Nx × Ny` solenoidal transverse electric
+    field components.
+
+The array fields cannot be rebound and are updated in place; each holds its own storage.
 
     CoadjointMaxwellState2D(basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = -one(T), B0 = zero(T))
 
@@ -140,12 +142,12 @@ mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
     const q::T
     const B0::T
-    U::Array{Complex{T}, 3}
-    Λ::Vector{T}
-    Ax::Matrix{T}
-    Ay::Matrix{T}
-    Ex_perp::Matrix{T}
-    Ey_perp::Matrix{T}
+    const U::Array{Complex{T}, 3}
+    const Λ::Vector{T}
+    const Ax::Matrix{T}
+    const Ay::Matrix{T}
+    const Ex_perp::Matrix{T}
+    const Ey_perp::Matrix{T}
 
     function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T},
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real},
@@ -167,8 +169,10 @@ Base.size(st::CoadjointMaxwellState2D, dim::Integer) = size(st.U, dim)
 
 function _check_maxwell_2d_shape(
         st::CoadjointMaxwellState2D, context::AbstractString)
-    return _check_maxwell_2d_dims(
-        st.basis, st.U, st.Λ, st.Ax, st.Ay, st.Ex_perp, st.Ey_perp, context, "st.")
+    R = size(st.U, 3)
+    length(st.Λ) == R || throw(DimensionMismatch(
+        "$context: st.Λ has length $(length(st.Λ)), expected $R"))
+    return nothing
 end
 
 function _init_maxwell_2d_field(basis::CoadjointFourierBasis2D{T},
@@ -559,8 +563,8 @@ Evaluate the 2D2V Coulomb-gauge electromagnetic fields and spatial density of `s
     `basis.kx_d1`, `basis.ky_d1`);
   - `Ax`, `Ay`, `Ex_perp`, `Ey_perp`: independent copies of the state's Coulomb-gauge fields.
 
-Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Every field evaluates in plain `T` arithmetic without rescaling intermediates
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every field
+evaluates in plain `T` arithmetic without rescaling intermediates
 (density sums, FFTs, the Poisson product `q * G_hat`, derivative products), so a state or basis
 whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K194, K198).
 """
@@ -617,8 +621,8 @@ end
 
 Compute the exact 2D2V operator and electromagnetic invariants of `st` in precision `T`, returning
 a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `energy_E_long`,
-`energy_E_perp`, `energy_B`, `energy`, `purity_casimir`, `cubic_casimir`, `gauss_error`,
-`div_A_error`, `div_E_perp_error`, and `max_orthonormality_error`, each of type `T`:
+`energy_E_perp`, `energy_B`, `energy`, `purity_casimir`, `cubic_casimir`, `div_A_error`,
+`div_E_perp_error`, and `max_orthonormality_error`, each of type `T`:
 
   - exact Peierls gauge-covariant kinetic energies `energy_kinetic_x`, `energy_kinetic_y`;
   - exact 2D periodic Poisson electrostatic energy
@@ -631,22 +635,16 @@ a `NamedTuple` with fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `ener
   - exact additivity `energy == energy_kinetic_x + energy_kinetic_y + energy_E_long + energy_E_perp + energy_B`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
-  - discrete Gauss residual `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is `n` without its
-    mean and its Nyquist modes, which `basis.G_hat` gives no potential, Coulomb-gauge divergence
-    residuals `div_A_error`, `div_E_perp_error`, and orbital overlap residual
-    `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
+  - Coulomb-gauge divergence residuals `div_A_error`, `div_E_perp_error`, and orbital overlap
+    residual `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
-`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
-applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
-for every state and detects no Gauss-law violation. It does not read `Ex_perp` and `Ey_perp`;
-their divergence is `div_E_perp_error`. A charge mode at a Nyquist index has no potential, no
-longitudinal field and no share of `energy_E_long`.
+A charge mode at a Nyquist index has no potential, no longitudinal field and no share of
+`energy_E_long`.
 
-Throws `DimensionMismatch` or `ArgumentError` if any mutable field of `st` has been rebound to an
-incompatible shape. Every quantity evaluates in plain `T` arithmetic without rescaling
-intermediates (density sums, FFTs, field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`,
-`ħ^4`), so a state or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or
-overflow (K194, K198).
+Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every
+quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, FFTs,
+field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose
+values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K194, K198).
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState2D{T}) where {T <: Union{Float32, Float64}}
@@ -659,22 +657,9 @@ function coadjoint_maxwell_invariants(
     hxy = basis.hx * basis.hy
     invN = inv(T(Nx) * T(Ny))
 
-    n, ϕ, ϕ_hat = _maxwell_2d_density_poisson(st)
-    n_hat = fft(Matrix{Complex{T}}(n))
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        G_ij = basis.G_hat[i, j]
-        ϕ_hat[i, j] = iszero(G_ij) ? zero(Complex{T}) :
-                      basis.k2[i, j] * ϕ_hat[i, j] - q * n_hat[i, j]
-    end
-    ifft!(ϕ_hat)
+    n, ϕ, _ = _maxwell_2d_density_poisson(st)
 
     mass = hxy * sum(n)
-
-    gauss_error = zero(T)
-    @inbounds for r in ϕ_hat
-        gauss_error = max(gauss_error, abs(real(r)))
-    end
 
     # Exact Peierls gauge-covariant kinetic energies along x and y
     Ax_bar, Gx = _peierls_decompose_2d(basis, q, st.Ax, Val(1))
@@ -770,8 +755,8 @@ function coadjoint_maxwell_invariants(
     div_E_perp_error = _div_2d_max(basis, st.Ex_perp, st.Ey_perp)
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_E_long, energy_E_perp,
-        energy_B, energy, purity_casimir, cubic_casimir, gauss_error, div_A_error,
-        div_E_perp_error, max_orthonormality_error)
+        energy_B, energy, purity_casimir, cubic_casimir, div_A_error, div_E_perp_error,
+        max_orthonormality_error)
 end
 
 struct _MaxwellFourier2DWorkspaceData{
@@ -916,20 +901,6 @@ function _check_maxwell_2d_state_finite(
         "$context: st.Ex_perp contains non-finite entries"))
     all(isfinite, st.Ey_perp) || throw(ArgumentError(
         "$context: st.Ey_perp contains non-finite entries"))
-    return nothing
-end
-
-# The step writes each field component in turn, so two components that share storage overwrite
-# each other's update. The constructor copies its inputs; a caller can still rebind a field.
-function _check_maxwell_2d_fields_distinct(
-        st::CoadjointMaxwellState2D, context::AbstractString)
-    names = (:Ax, :Ay, :Ex_perp, :Ey_perp)
-    fields = (st.Ax, st.Ay, st.Ex_perp, st.Ey_perp)
-    for i in eachindex(fields), j in (i + 1):lastindex(fields)
-
-        Base.mightalias(fields[i], fields[j]) &&
-            throw(ArgumentError("$context: st.$(names[i]) and st.$(names[j]) share storage"))
-    end
     return nothing
 end
 
@@ -1342,14 +1313,12 @@ using the 4-piece exact-Lie–Poisson Peierls–Coulomb splitting
 returning `st`. The three-argument convenience form allocates a temporary
 [`CoadjointMaxwellWorkspace`](@ref).
 
-Before any write, validates state array shapes, workspace compatibility (basis kind, element type,
-grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and rank), finiteness and
-non-`Bool` type of `τ`,
-finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`, `st.Λ`, `st.Ax`, `st.Ay`,
-`st.Ex_perp`, `st.Ey_perp`, non-negativity of `st.Λ`, and that no two of `st.Ax`, `st.Ay`,
-`st.Ex_perp` and `st.Ey_perp` share storage. Throws `DimensionMismatch` on array
-shape mismatches and `ArgumentError` on all other invalid inputs. A zero step (`τ == 0`) returns
-`st` unchanged; negative `τ` steps backward in time.
+Before any write, validates the length of `st.Λ`, workspace compatibility (basis kind, element
+type, grid size, domains, `hbar`, charge `q`, external magnetic field `B0`, and rank), finiteness
+and non-`Bool` type of `τ`, finiteness of `method.tol` in `T = eltype(st)`, finiteness of `st.U`,
+`st.Λ`, `st.Ax`, `st.Ay`, `st.Ex_perp`, `st.Ey_perp`, and non-negativity of `st.Λ`. Throws
+`DimensionMismatch` if `st.Λ` has been resized and `ArgumentError` on all other invalid inputs.
+A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and Leray-projects
@@ -1380,7 +1349,6 @@ function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},
     τ_T = _finite_step(τ, T)
     _resolve_coadjoint_tol(method.tol, T, "coadjoint_maxwell_step!")
     _check_maxwell_2d_state_finite(st, "coadjoint_maxwell_step!")
-    _check_maxwell_2d_fields_distinct(st, "coadjoint_maxwell_step!")
     iszero(τ_T) && return st
     return _coadjoint_maxwell_step_2d_impl!(st, method, ws, τ_T)
 end
