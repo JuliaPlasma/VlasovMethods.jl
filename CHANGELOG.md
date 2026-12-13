@@ -934,6 +934,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   that compares the type with `===` or `==`, keys a collection on it, or dispatches on the exact
   `Type{ProjectorSplitting{:lie}}` now needs `ProjectorSplitting{:lie, Nothing}`, or `<:` to
   cover every `B`.
+- **`SplineFactorSpace` has a new last type parameter `ET` and the fields `Eplus`, `Eminus`,
+  `Uplus` and `Uminus`.** The type is `SplineFactorSpace{T, XB, VB, XQ, VQ, MT, UT, ET}`. Code
+  that writes all seven earlier parameters needs an eighth. The earlier parameters keep their
+  places, and both constructors are unchanged.
 - **`VlasovPoisson{XD, VD, DT, PT, WT}` is no longer a concrete type.** `VlasovPoisson` gains a
   sixth type parameter `GT <: KineticEnergyGauge` and field `energy_gauge::GT`, defaulting to
   `UnshiftedKineticEnergy()`. All existing 2-argument constructors keep `energy_gauge =
@@ -1309,8 +1313,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
   `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
   subspace and the upper Cholesky factors `Uplus` and `Uminus` of their mass matrices
-  `Eᵀ Mv E`, built once by its constructor, with a new last type parameter for the half maps;
-  each parity basis of a spline state factorised `Eᵀ Mv E` again. Each step of `BUG`,
+  `Eᵀ Mv E`, built once by its constructor (the type change is under Breaking Changes); each
+  parity basis of a spline state factorised `Eᵀ Mv E` again. Each step of `BUG`,
   `AugmentedBUG`, `MidpointBUG` and `ProjectorSplitting` with RK4 substeps takes the four stages
   and the stage input of its substeps from one set of arrays per state shape, where every
   substep allocated them; each substep still writes its result into an array of its own. The
