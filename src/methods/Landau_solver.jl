@@ -18,7 +18,7 @@ function _landau_residual!(y, x, p)
     N = size(p.v_prev, 2)
     v_guess = reshape(x, 2, N)
     p.v_mid .= (v_guess .+ p.v_prev) ./ 2
-    collisional_vectorfield!(p.v̇_mid, p.v_mid, p.vf_params, p.landau)
+    collisional_vectorfield!(p.v̇_mid, p.v_mid, p.landau)
     T = eltype(y)
     vp_v = vec(p.v_prev)
     v̇_v = vec(p.v̇_mid)
@@ -68,14 +68,14 @@ end
 # `GeometricEquations` sets the first type parameter of the problem with `eval`, so the
 # assertion `::GeometricEquations.ODEProblem` states it, and the `extrapolate!` call dispatches
 # statically.
-function _landau_startup_guess!(v, vn, t, Δt, params, landau)
+function _landau_startup_guess!(v, vn, t, Δt, landau)
     # the extrapolation takes its times in one type
     tp, Δtp = promote(t, Δt)
     problemGNI = GeometricEquations.ODEProblem(
-        (v̇, t, v, params) -> collisional_vectorfield!(v̇, v, params, landau),
+        (v̇, t, v, _) -> collisional_vectorfield!(v̇, v, landau),
         # a copy, because the `StateVariable` of `GeometricBase` takes no view
         # (JuliaGNI/GeometricBase.jl#41)
-        (tp, tp+Δtp), Δtp, copy(vn); parameters = params)::GeometricEquations.ODEProblem
+        (tp, tp + Δtp), Δtp, copy(vn))::GeometricEquations.ODEProblem
     extrapolate!(tp - Δtp, vn, tp, v, problemGNI, MidpointExtrapolation(5))
 end
 
@@ -85,7 +85,7 @@ end
 
 Take one implicit-midpoint step of the Landau model from the velocities `v_prev` with
 `GeometricSolvers` to the max-norm tolerance `abstol`, write the accepted velocities into the
-particles of `landau.dist`, and return `(iterations = …, residual = …)`.
+particles of `landau.distribution`, and return `(iterations = …, residual = …)`.
 
 The implicit midpoint rule with the entropy gradient at the midpoint is the appendix's choice
 (`eq:particle_ode_midpoint`). It is not a discrete gradient, so no discrete H-theorem holds for
@@ -158,16 +158,13 @@ function Picard_iterate_Landau_nls!(
     # rhs_prev[:,:,1] is the midpoint rhs of the step from t - 2Δt to t - Δt, and rhs_prev[:,:,2]
     # that of the step before
 
-    dist = landau.dist
-    ent = landau.entropy
+    dist = landau.distribution
     T = eltype(dist.particles.v)
 
     # the iterate, in the cache of the particles' element type; both extrapolations below
     # overwrite it
     cache = landau.cache[T]
     v_guess = cache.guess
-
-    vf_params = (dist = dist, ent = ent)
 
     # use Hermite extrapolation to get an initial guess
     if ti ≥ 4
@@ -187,13 +184,13 @@ function Picard_iterate_Landau_nls!(
         extrapolate!(tp - 2Δtp, v_prev_2, ẋ₂, tp - Δtp, v_prev, ẋ₁, tp, v_guess,
             HermiteExtrapolation())
     else
-        _landau_startup_guess!(v_guess, v_prev, t, Δt, vf_params, landau)
+        _landau_startup_guess!(v_guess, v_prev, t, Δt, landau)
     end
 
     # An empty particle list has no spline projection: raise the model's `DomainError` before
     # building a length-0 solver.
     if isempty(v_guess)
-        collisional_vectorfield!(cache.v̇, v_guess, vf_params, landau)
+        collisional_vectorfield!(cache.v̇, v_guess, landau)
     end
 
     options = _landau_options(T, abstol, _member_iterations(method, max_iters))
@@ -203,7 +200,6 @@ function Picard_iterate_Landau_nls!(
         v_prev = v_prev,
         v_mid = cache.v,
         v̇_mid = cache.v̇,
-        vf_params = vf_params,
         landau = landau,
         Δt = T(Δt),
         evals = evals,

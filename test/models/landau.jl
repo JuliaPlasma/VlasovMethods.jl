@@ -1,5 +1,6 @@
 using LinearAlgebra
 import GeometricSolvers
+using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
 using Random
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
@@ -32,9 +33,37 @@ function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) wh
 end
 
 # The controls: calls of each arity that allocate.
+copy_first(a, b, c) = copy(a)
 copy_first(a, b, c, d) = copy(a)
 copy_first(a, b, c, d, e) = copy(a)
 copy_first(a, b, c, d, e, g) = copy(a)
+
+@testset "Landau hierarchy, fields, accessors, and cache" begin
+    @test Landau <: VM.CollisionOperator
+    @test VM.LandauCache <: VM.EntropyCache
+    @test !hasfield(Landau, :dist)
+    @test hasfield(Landau, :distribution)
+    @test hasfield(Landau, :entropy)
+    for T in (Float32, Float64)
+        landau, pdist = landau_setup(T, 16; γ = 0, ν = 0.7)
+        @test landau.distribution === pdist
+        @test VM.distribution(landau) === pdist
+        @test VM.entropy(landau) === landau.entropy
+        @test landau.γ == 0
+        @test landau.ν == 0.7
+        @test parent(landau.cache) isa VM.LandauCache{T}
+        @test parent(landau.cache) isa VM.EntropyCache{T}
+    end
+    # GeometricSolvers SVD supports Float32 and Float64 only: Float16 and BigFloat are refused.
+    for T in (Float16, BigFloat)
+        vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+        pd = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, 4); variables = vars))
+        axis = BSplineBasis(UniformMesh(4, T(-2) .. T(2)), 2, Free())
+        B = TensorProductBasis((axis, axis))
+        sd = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+        @test_throws r"^MethodError: no method matching " Landau(pd, CollisionEntropy(sd))
+    end
+end
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
     n1 in (16, 24), γ in (-3, 0)
@@ -47,15 +76,17 @@ copy_first(a, b, c, d, e, g) = copy(a)
     v = copy(pdist.particles.v)
     v̇ = similar(v)
 
-    vf = _alloc4(VM.collisional_vectorfield!, v̇, v, nothing, landau)
+    vf = _alloc_efield(VM.collisional_vectorfield!, v̇, v, landau)
 
-    @test @inferred(VM.collisional_vectorfield!(v̇, v, nothing, landau)) === nothing
+    @test @inferred(VM.collisional_vectorfield!(v̇, v, landau)) === v̇
+    @test eltype(v̇) === T
     @test @inferred(VM.compute_L!(cache.L, sdist, landau)) === cache.L
     @test @inferred(VM.compute_J!(cache.J, sdist, landau)) === cache.J
+    @test @inferred(VM.compute_J!(cache.J, sdist, cache)) === cache.J
     @test @inferred(VM.compute_K!(cache.K1, cache.K2, v, sdist, landau)) ==
           (cache.K1, cache.K2)
     @test @inferred(VM._projection!(
-        cache.rhs, cache.vals, cache.mwork, v, pdist, sdist)) ===
+        cache.rhs, cache.values, cache.mwork, v, pdist, sdist)) ===
           sdist.spline
 
     # the vector field `v̇ = −ν K⁺ L J` of the stacked `K = [K1 K2]`, `M × 2N`: it solves
@@ -88,17 +119,127 @@ copy_first(a, b, c, d, e, g) = copy(a)
     if Base.JLOptions().code_coverage == 0
         @test _alloc_efield(VM.compute_L!, cache.L, sdist, landau) == 0
         @test _alloc_efield(VM.compute_J!, cache.J, sdist, landau) == 0
+        @test _alloc_efield(VM.compute_J!, cache.J, sdist, cache) == 0
         @test _alloc5(VM.compute_K!, cache.K1, cache.K2, v, sdist, landau) == 0
         @test _alloc6(
-            VM._projection!, cache.rhs, cache.vals, cache.mwork, v, pdist, sdist) ==
+            VM._projection!, cache.rhs, cache.values, cache.mwork, v, pdist, sdist) ==
               0
         @test vf == 0
     end
     # the controls: each barrier sees an allocation
     @test _alloc_efield(projection, v, pdist, sdist) > 0
+    @test _alloc_efield(copy_first, v, v, v) > 0
     @test _alloc4(copy_first, v, v, v, v) > 0
     @test _alloc5(copy_first, v, v, v, v, v) > 0
     @test _alloc6(copy_first, v, v, v, v, v, v) > 0
+end
+
+@testset "Landau shape, indexing, aliasing, and empty guards, $T" for T in (Float32, Float64)
+    landau, pdist = landau_setup(T, 16; γ = -3, ν = 0.7)
+    cache = landau.cache[T]
+    sdist = cache.sdist
+    v = copy(pdist.particles.v)
+    N = size(v, 2)
+    M = length(sdist)
+    ref = VM.collisional_vectorfield!(similar(v), v, landau)
+
+    # Shape mismatches in collisional_vectorfield! do not mutate v̇
+    v̇_short = fill(T(42), 2, N - 1)
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
+        v̇_short, v, landau)
+    @test all(==(T(42)), v̇_short)
+    v̇_rows = fill(T(42), 3, N)
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+        v̇_rows, zeros(T, 3, N), landau)
+    @test all(==(T(42)), v̇_rows)
+    v̇_wrongN = fill(T(42), 2, N - 1)
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+        v̇_wrongN, v[:, 1:(N - 1)], landau)
+    @test all(==(T(42)), v̇_wrongN)
+
+    # Empty velocities throw DomainError
+    @test_throws r"^DomainError with \(2, 0\):\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
+        zeros(T, 2, 0), zeros(T, 2, 0), landau)
+
+    # Non-1-based OffsetArray inputs throw ArgumentError without mutating v̇
+    v̇_off = OffsetArray(fill(T(42), 2, N), 0:1, 0:(N - 1))
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇_off, v, landau)
+    @test all(==(T(42)), v̇_off)
+    v̇_ok = fill(T(42), 2, N)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇_ok, OffsetArray(copy(v), 0:1, 0:(N - 1)), landau)
+    @test all(==(T(42)), v̇_ok)
+
+    # Overlapping views and identical arrays throw ArgumentError without mutating buffers
+    buf = hcat(copy(v), fill(T(99), 2))
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+        view(buf, :, 2:(N + 1)), view(buf, :, 1:N), landau)
+    @test buf[:, 1:N] == v && buf[:, N + 1] == fill(T(99), 2)
+    v_same = copy(v)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+        v_same, v_same, landau)
+    @test v_same == v
+    # Control: disjoint views into the same backing buffer succeed and match ref
+    disjoint = hcat(copy(v), zeros(T, 2, N))
+    VM.collisional_vectorfield!(view(disjoint, :, (N + 1):(2N)), view(disjoint, :, 1:N), landau)
+    @test view(disjoint, :, (N + 1):(2N)) == ref
+
+    # compute_K! shape, OffsetArray, and aliasing guards do not mutate K1/K2
+    K1_guard = fill(T(7), M, N)
+    K2_guard = fill(T(8), M, N)
+    @test_throws r"^DimensionMismatch: compute_K!: K1 has size" VM.compute_K!(
+        fill(T(7), M - 1, N), K2_guard, v, sdist, landau)
+    @test all(==(T(8)), K2_guard)
+    @test_throws r"^DimensionMismatch: compute_K!: K2 has size" VM.compute_K!(
+        K1_guard, fill(T(8), M, N - 1), v, sdist, landau)
+    @test all(==(T(7)), K1_guard)
+    @test_throws r"^DimensionMismatch: compute_K!: v_array has size" VM.compute_K!(
+        K1_guard, K2_guard, zeros(T, 3, N), sdist, landau)
+    @test all(==(T(7)), K1_guard) && all(==(T(8)), K2_guard)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_K!(
+        OffsetArray(copy(K1_guard), 0:(M - 1), 0:(N - 1)), K2_guard, v, sdist, landau)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_K!(
+        K1_guard, K2_guard, OffsetArray(copy(v), 0:1, 0:(N - 1)), sdist, landau)
+    @test all(==(T(7)), K1_guard) && all(==(T(8)), K2_guard)
+    @test_throws r"^ArgumentError: compute_K!: output `K1` must not alias `K2`$" VM.compute_K!(
+        K1_guard, K1_guard, v, sdist, landau)
+    @test all(==(T(7)), K1_guard)
+    alias_buf = zeros(T, M * N)
+    v_alias = reshape(view(alias_buf, 1:(2N)), 2, N)
+    v_alias .= v
+    K_alias = reshape(view(alias_buf, 1:(M * N)), M, N)
+    @test_throws r"^ArgumentError: compute_K!: output `K1` must not alias `v_array`$" VM.compute_K!(
+        K_alias, K2_guard, v_alias, sdist, landau)
+    @test v_alias == v && all(==(T(8)), K2_guard)
+    @test_throws r"^ArgumentError: compute_K!: output `K2` must not alias `v_array`$" VM.compute_K!(
+        K1_guard, K_alias, v_alias, sdist, landau)
+    @test v_alias == v && all(==(T(7)), K1_guard)
+    # Different basis order than cache's local buffers throws DimensionMismatch
+    axis_lin = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 1, Free())
+    B_lin = TensorProductBasis((axis_lin, axis_lin))
+    sd_lin = SplineDistribution(
+        1, 2, B_lin, TensorProductQuadrature(B_lin), zeros(T, size(B_lin)...))
+    @test_throws r"^DimensionMismatch: compute_K!: values has size" VM.compute_K!(
+        zeros(T, length(sd_lin), N), zeros(T, length(sd_lin), N), v, sd_lin, landau)
+
+    # compute_L! and compute_J! shape and OffsetArray guards
+    L_bad = fill(T(5), M - 1, M)
+    @test_throws r"^DimensionMismatch: compute_L!: L has size" VM.compute_L!(
+        L_bad, sdist, landau)
+    @test all(==(T(5)), L_bad)
+    L_off = OffsetArray(fill(T(5), M, M), 0:(M - 1), 0:(M - 1))
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_L!(
+        L_off, sdist, landau)
+    @test all(==(T(5)), L_off)
+    J_bad = fill(T(5), M - 1)
+    @test_throws r"^DimensionMismatch: compute_J!: J has size" VM.compute_J!(
+        J_bad, sdist, landau)
+    @test all(==(T(5)), J_bad)
+    J_off = OffsetArray(fill(T(5), M), 0:(M - 1))
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_J!(
+        J_off, sdist, landau)
+    @test all(==(T(5)), J_off)
 end
 
 @testset "a stacked K below the rank M − 1 throws, $T" for T in (Float32, Float64)
@@ -109,7 +250,7 @@ end
     @test size(pdist.particles.v, 2) == 16^2 - 4
     v = copy(pdist.particles.v)
     err = try
-        VM.collisional_vectorfield!(similar(v), v, nothing, landau)
+        VM.collisional_vectorfield!(similar(v), v, landau)
         nothing
     catch e
         e
@@ -150,7 +291,7 @@ end
     landau = Landau(pdist, CollisionEntropy(sdist); γ = 0, ν)
     v = copy(pdist.particles.v)
     v̇ = similar(v)
-    VM.collisional_vectorfield!(v̇, v, nothing, landau)
+    VM.collisional_vectorfield!(v̇, v, landau)
 
     w = vec(pdist.particles.w)
     c = v .- (v * w)
@@ -167,10 +308,10 @@ end
     projection(v, pdist, cache.sdist)
     expected = copy(cache.sdist.coefficients)
     fill!(cache.sdist.coefficients, 0)
-    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, pdist, cache.sdist)
+    VM._projection!(cache.rhs, cache.values, cache.mwork, v, pdist, cache.sdist)
     @test cache.sdist.coefficients == expected
     # the load array is cleared on each call, so a second call gives the same coefficients
-    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, pdist, cache.sdist)
+    VM._projection!(cache.rhs, cache.values, cache.mwork, v, pdist, cache.sdist)
     @test cache.sdist.coefficients == expected
 end
 

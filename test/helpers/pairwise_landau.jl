@@ -39,7 +39,7 @@ function fixture_particles(::Type{T}) where {T}
 end
 fixture(::Type{T} = Float64; kw...) where {T} = build(fixture_particles(T)...; kw...)
 
-weights(model) = collect(vec(model.landau.dist.particles.w))
+weights(model) = collect(vec(model.distribution.particles.w))
 momentum(v, w) = v * w
 energy(v, w) = sum(w .* vec(sum(abs2, v; dims = 1))) / 2
 function anisotropy(v, w)
@@ -47,26 +47,25 @@ function anisotropy(v, w)
     return sum(w .* (v[1, :] .- u[1]) .^ 2) / sum(w .* (v[2, :] .- u[2]) .^ 2)
 end
 
-# ∂S_h/∂v_{c,α} = Σ_k K_c[k, α] J_k (eq:entropy_derivative), and S_h, from the pieces of the
-# appendix model that the pairwise model holds.
+# ∂S_h/∂v_{c,α} = Σ_k K_c[k, α] J_k (eq:entropy_derivative), and S_h, from the model's
+# decoupled cache and shared `compute_K!` / `compute_J!`.
 function gradS(v::AbstractMatrix{T}, model) where {T}
-    landau = model.landau
-    cache = landau.cache[T]
+    cache = model.cache[T]
     sd = cache.sdist
-    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, landau.dist, sd)
-    VM.compute_K!(cache.K1, cache.K2, v, sd, landau)
-    VM.compute_J!(cache.J, sd, landau)
+    VM._projection!(cache.rhs, cache.values, cache.mwork, v, model.distribution, sd)
+    VM.compute_K!(cache.K1, cache.K2, v, sd, model)
+    VM.compute_J!(cache.J, sd, cache)
     return permutedims(hcat(transpose(cache.K1) * cache.J, transpose(cache.K2) * cache.J))
 end
 function Sh(v::AbstractMatrix{T}, model) where {T}
-    landau = model.landau
-    cache = landau.cache[T]
-    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, landau.dist, cache.sdist)
+    cache = model.cache[T]
+    VM._projection!(
+        cache.rhs, cache.values, cache.mwork, v, model.distribution, cache.sdist)
     return CollisionEntropy(cache.sdist)()
 end
 
 function kernelof(model)
-    (a, b) -> VM.kernel(SVector(a[1], a[2]), SVector(b[1], b[2]), model.landau)
+    (a, b) -> VM.kernel(SVector(a[1], a[2]), SVector(b[1], b[2]), model)
 end
 
 # eq:G_semi-disc, written out: (𝔾 x)_γ = −Σ_{β≠γ} U(v_γ, v_β) (w_β/w_γ x_γ − x_β); with
@@ -93,7 +92,7 @@ function eom_line3(v, model)
         α == γ && continue
         out[:, γ] .-= w[α] .* (U(v[:, γ], v[:, α]) * (ψ[:, γ] .- ψ[:, α]))
     end
-    return model.landau.ν .* out
+    return model.ν .* out
 end
 
 # One step of eq:disc_grad_update_rule, written out with either discrete gradient: from
@@ -117,7 +116,7 @@ function written_step(model, vn, Δt, abstol;
             n2 = sum(abs2, Δ)
             iszero(n2) ? gm : gm .+ Δ .* ((Sh(vk, model) - S0 - dot(Δ, gm)) / n2)
         end
-        f = model.landau.ν .* G_written(G_at_old ? vn : vm, g, w, kernelof(model))
+        f = model.ν .* G_written(G_at_old ? vn : vm, g, w, kernelof(model))
         vnew = vn .+ Δt .* f
         maximum(abs, vk .- vnew) ≤ abstol && return accept_iterate ? vk : vnew
         vk = vnew

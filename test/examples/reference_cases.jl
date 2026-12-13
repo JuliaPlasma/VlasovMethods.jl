@@ -67,18 +67,18 @@ end
 # The rate `-d ln|T₁₁ - T₂₂|/dt` of the anisotropy gap of `model` over `nsteps` steps of `Δt`, as
 # the slope of `ln|T₁₁ - T₂₂|` against `t`, with the drift of the trace over the same run.
 function fitted_rate(model, Δt, nsteps; abstol = 1e-7)
-    w = collect(vec(model.landau.dist.particles.w))
-    first_moment = moments(model.landau.dist.particles.v, w)
+    w = collect(vec(model.distribution.particles.w))
+    first_moment = moments(model.distribution.particles.v, w)
     trace = first_moment.T11 + first_moment.T22
     ts = Float64[0.0]
     gaps = Float64[first_moment.T11 - first_moment.T22]
     for k in 1:nsteps
         discrete_gradient_step!(model, Δt; abstol)
-        m = moments(model.landau.dist.particles.v, w)
+        m = moments(model.distribution.particles.v, w)
         push!(ts, k * Δt)
         push!(gaps, m.T11 - m.T22)
     end
-    last_moment = moments(model.landau.dist.particles.v, w)
+    last_moment = moments(model.distribution.particles.v, w)
     ordinates = log.(abs.(gaps))
     mean_t = sum(ts) / length(ts)
     mean_ln = sum(ordinates) / length(ordinates)
