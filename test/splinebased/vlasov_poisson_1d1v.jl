@@ -324,6 +324,98 @@ end
     @test norm(Jw .- w) ≥ 1e-4 * norm(w)
 end
 
+@testset "stored midpoint potential ($T)" for T in (Float64, Float32)
+    model, _ = spline_model(T, pedestal_state(T))
+    A = model.distribution.coefficients
+    τ = T(0.05)
+    y = vec(A .+ T(0.1) .* randn(Xoshiro(4), T, 16, 100) .* A)
+    z = vec(A .- T(0.1) .* randn(Xoshiro(6), T, 16, 100) .* A)
+    w = vec(randn(Xoshiro(5), T, 16, 100) .* A)
+    F(v) = VlasovMethods._midpoint_residual!(similar(v), model, A, τ, v)
+    J(v, cache) = VlasovMethods._midpoint_jvp!(similar(w), model, A, τ, v, w, cache)
+    J(v) = VlasovMethods._midpoint_jvp!(similar(w), model, A, τ, v, w)
+
+    # nothing is stored before the first residual, so no iterate matches the stored one
+    cache = VlasovMethods._midpoint_cache(model, A)
+    @test eltype(cache.y) === T && length(cache.y) == length(A)
+    @test all(isnan, cache.y)
+
+    # the residual stores a copy of its iterate, and its value is that of the plain residual
+    r = VlasovMethods._midpoint_residual!(similar(y), model, A, τ, y, cache)
+    @test eltype(r) === T
+    @test r == F(y)
+    @test cache.y == y && cache.y !== y
+
+    # at the stored iterate the derivative is that of the plain path, bit for bit
+    Jy = J(y, cache)
+    @test eltype(Jy) === T
+    @test Jy == J(y)
+
+    # at the stored iterate the derivative takes the stored values and solves no potential: with
+    # the values of the midpoint of z put in their place, it is no longer the plain derivative
+    other = VlasovMethods._midpoint_cache(model, A)
+    VlasovMethods._midpoint_residual!(similar(z), model, A, τ, z, other)
+    h̄ = cache.h̄[]
+    cache.h̄[] = other.h̄[]
+    @test J(y, cache) != Jy
+    cache.h̄[] = h̄
+    @test J(y, cache) == Jy
+
+    # at another iterate the derivative is the central difference of the residual there, within
+    # the bound of "residual and its derivative", and the stored iterate stays
+    Jz = J(z, cache)
+    @test eltype(Jz) === T
+    difference = (F(z .+ w) .- F(z .- w)) ./ 2
+    @test norm(Jz .- difference) ≤ 64eps(T) * (norm(F(z .+ w)) + norm(F(z .- w)))
+    @test Jz == J(z)
+    @test cache.y == y
+
+    # an iterate that differs from the stored one in one element computes the potential again
+    y₁ = copy(y)
+    y₁[17] += T(0.5) * abs(A[17]) + T(0.01)
+    @test J(y₁, cache) == J(y₁)
+
+    # an iterate with a NaN never matches the stored copy, and gives the plain derivative
+    yₙ = copy(y)
+    yₙ[3] = T(NaN)
+    VlasovMethods._midpoint_residual!(similar(y), model, A, τ, yₙ, cache)
+    @test isequal(J(yₙ, cache), J(yₙ))
+end
+
+@testset "midpoint steps with the stored potential ($T)" for T in (Float64, Float32)
+    τ = T(0.05)
+    model, _ = spline_model(T, landau_state(T))
+    method = GalerkinMidpoint(model, (0, 3τ), τ; tol = 64eps(T))
+    _, z, _ = run_states(method)
+    @test size(z, 2) == 4
+
+    # three steps with the stored potential equal three steps of the plain residual and
+    # derivative, bit for bit, and equal the states that run! writes
+    A = B = copy(method.initial)
+    for s in 1:3
+        A₀ = A
+        A = VlasovMethods._midpoint_step(method, A, s)
+        B = VlasovMethods._midpoint_step(method, B, s, nothing)
+        @test eltype(A) === T && eltype(B) === T
+        @test A != A₀
+        @test A == B
+        @test vec(A) == z[:, s + 1]
+    end
+
+    # a step skips the potential of the midpoint in every derivative at the iterate of the last
+    # residual, so it allocates less than the plain step, which needs no store. The skipped
+    # potentials exceed the store by more than 100 kB in either precision, and a step that never
+    # reuses the store allocates more than the plain step by the store itself, so the assertion
+    # is the sign of the difference; coverage instrumentation allocates on every counted line, so
+    # under it the assertion does not run
+    if Base.JLOptions().code_coverage == 0
+        A₀ = copy(method.initial)
+        stored = @allocated VlasovMethods._midpoint_step(method, A₀, 1)
+        plain = @allocated VlasovMethods._midpoint_step(method, A₀, 1, nothing)
+        @test stored < plain
+    end
+end
+
 @testset "step ($T)" for T in (Float64, Float32)
     τ = T(0.05)
     bound = T === Float64 ? 1e-12 : 1e-4
