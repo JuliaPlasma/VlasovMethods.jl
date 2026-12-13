@@ -25,28 +25,52 @@ their own, except for what they removed and narrowed, which is listed in full be
   fields of a panel of `plot_velocity_projections` and the right-hand side `v̇` at its `v`. Both
   panels keep one set of limits over the whole animation, taken from all frames, so that the
   frames compare. The right-hand side of a relaxing cloud shrinks by orders of magnitude (about
-  40 times from `t = 0` to `t = 0.5` in `scripts/lenard_bernstein.jl --model lb`), so its later
-  frames lie close to zero.
+  40 times from `t = 0` to `t = 0.5` under `LenardBernstein` from the normal distribution of
+  `scripts/lenard_bernstein.jl`, on its former basis of 41 knots), so its later frames lie close
+  to zero.
 - **`plot_velocity_projections` takes `rhs_title`**, by default the former fixed title
   `"right-hand side at t = 0"`, so that a right-hand side evaluated at another time names it.
-- **`scripts/lenard_bernstein.jl` and `scripts/lenard_bernstein_metriplectic.jl` write the same
-  diagnostics**, through `save_collision_diagnostics` of the new `scripts/collision_diagnostics.jl`,
-  as PNG and as PDF figures, with the stem `<stem>` of each run:
-  `<stem>_initial_final_distribution`, the initial and the final particles in phase space;
-  `<stem>_projections_initial_final`, `<stem>_projections_initial` and
-  `<stem>_projections_final`, the right-hand side and the projections at the first and the last
-  time; `<stem>_projections.gif`, their animation over `--frames` evenly spaced times, `101` by
-  default; `<stem>_conservation`, the relative drift of the mass, the momentum and the energy;
-  and `<stem>_entropy` and `<stem>_entropy_log`, the entropy `S_h` and its relative change. Both
-  print the largest relative drift of the momentum and of the energy and the entropy at both ends
-  of the run, and both record the mass, the momentum, the energy and `S_h` in their HDF5 file.
-  `lenard_bernstein.jl` wrote `<stem>.png` alone, the right-hand side at `t = 0` and the
-  projections at both ends; that figure is now `<stem>_projections_initial_final.png`.
-  `lenard_bernstein_metriplectic.jl` wrote the distribution, the conservation and the logarithmic
-  entropy figures alone. `diagnostics` moves from `scripts/pd_lb_common.jl` into the new file,
-  which `pd_lb_common.jl` includes. With the defaults of `lenard_bernstein.jl` (`seed 2`,
-  `dt = 0.01`, `t ∈ [0, 1]`), `clb` and `rclb` hold both drifts at round-off, of order `1e-15`,
-  and `lb` drifts by `0.63` in the momentum and `0.060` in the energy.
+- **`scripts/lenard_bernstein.jl` is the one Lenard–Bernstein driver: it absorbs
+  `scripts/lenard_bernstein_metriplectic.jl`, which is removed, and runs every pair of
+  `--case normal|shifted-normal|double-maxwellian|uniform` and
+  `--method lb|clb|rclb|dougherty|jeyakumar`.** `normal`, the default case, is the former example
+  of `lenard_bernstein.jl`, `NormalDistribution()` at `seed 2`, `dt = 0.01`, `t ∈ [0, 1]`; the
+  other three are the MP-LB cases of the metriplectic driver with their manuscript defaults
+  (`seed 1`, `ν = 1`). Every case takes the shared basis of the collision manuscripts, `--nbasis`
+  cubic basis functions, `41` by default, on the uniform knots of `[−10, 10]`. `lb`, `clb` (the
+  default) and `rclb` are `LenardBernstein`, `ConservativeLenardBernstein` and
+  `RescaledConservativeLenardBernstein`, each stepped by its `GeometricIntegrator` through
+  `integrate!` of `scripts/pd_lb_common.jl`; `dougherty` and `jeyakumar` are
+  `MetriplecticLenardBernstein` with that bracket, stepped by the Picard solve of the former
+  metriplectic driver, and take `--maxiters`. The rate check of the temperature runs, as before,
+  with `--case shifted-normal` and a metriplectic method, and only there is `--tolerance` taken.
+  The six MP-LB commands are now
+  `lenard_bernstein.jl --case shifted-normal|double-maxwellian|uniform --method dougherty|jeyakumar`.
+  A run writes `lenard_bernstein_<case>_<method>.hdf5`, where the metriplectic driver wrote
+  `lenard_bernstein_metriplectic_<case>_<bracket>.hdf5` and `lenard_bernstein.jl` wrote
+  `lenard_bernstein_<model>.hdf5`; `--bracket` is now `--method`, and the `lenard_bernstein.jl`
+  flags `--model`, `--nknot` and `--order` are gone. **The normal case moves from the basis of 41
+  knots, 43 cubic functions, onto the shared basis of 41 functions on 38 cells, so its numbers
+  shift slightly** against the former `lenard_bernstein.jl`; at its defaults, `clb` and `rclb`
+  hold both drifts at round-off, of order `1e-15`, and `lb` drifts by `0.632` in the momentum and
+  `0.0612` in the energy, where the former basis gave `0.63` and `0.060`. `scripts/gate.jl` runs all
+  twenty pairs with `--quick`, where it ran the six metriplectic ones, and its time limit rises
+  from 900 s to 1500 s: a whole gate run now takes about 660 s.
+- **`scripts/lenard_bernstein.jl` writes the same diagnostics for every case and method**,
+  through `save_collision_diagnostics` of the new `scripts/collision_diagnostics.jl`, all figures
+  as PDF, with the stem `<stem>` of each run: `<stem>_initial_final_distribution`, the initial and
+  the final particles in phase space; `<stem>_projections_initial_final`,
+  `<stem>_projections_initial` and `<stem>_projections_final`, the right-hand side and the
+  projections at the first and the last time; `<stem>_projections.gif`, their animation over
+  `--frames` evenly spaced times, `101` by default; `<stem>_conservation`, the relative drift of
+  the mass, the momentum and the energy; and `<stem>_entropy` and `<stem>_entropy_log`, the
+  entropy `S_h` and its relative change. A run prints the largest relative drift of the momentum
+  and of the energy and the entropy at both ends of the run, and records the mass, the momentum,
+  the energy and `S_h` in its HDF5 file. The former `lenard_bernstein.jl` wrote `<stem>.png`
+  alone, the right-hand side at `t = 0` and the projections at both ends; that figure is now
+  `<stem>_projections_initial_final.pdf`. The former metriplectic driver wrote the distribution,
+  the conservation and the logarithmic entropy figures alone. `diagnostics` moves from
+  `scripts/pd_lb_common.jl` into the new file, which `pd_lb_common.jl` includes.
 - **`wigner_distribution` and `husimi_distribution` read out a `CoadjointMaxwellState`** in the
   mechanical velocity `v1 = p1 - q * A1_bar`, gauge invariantly: the Wigner correlation carries
   the straight-line Wilson-line (Peierls) phase `exp(-(iq/ħ) ∫ A₁)` over `[x - s/2, x + s/2]`,
@@ -443,6 +467,35 @@ their own, except for what they removed and narrowed, which is listed in full be
   of other than `size(d.U, 2)` entries gave a wrong result or read and wrote out of bounds, up to
   a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
   check of `coadjoint_step!`.
+- **A time axis spans the whole run, from its first to its last time, with no padding.**
+  `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
+  their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
+  last time of its runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on
+  each side, so a run's figure started before its initial time. `plot_drift` and `plot_error`,
+  which drop the zero drift or error at `t[1]` from a logarithmic axis, fitted their axis to the
+  times from `t[2]`, so it started before or after `t[1]` with the number of times: after it for
+  fewer than 22 evenly spaced times. `plot_damping` cuts its dashed `reference` line at that span
+  before it draws it, keeping the points inside the span and the line's values at the two ends, so
+  its `y` axis fits only what is drawn within the span. Where `t` is not sorted, `t` holds a time
+  that is not finite, such as a `NaN` whose pair is dropped from a line, or `t[1] < t[end]` does
+  not hold, as for one time, Makie still chooses the limits. `plot_damping` applies the same rule to
+  the `t` of every run, and sets no span unless all of them are sorted and finite. It draws the
+  reference whole where its own `t` is not sorted or holds a time that is not finite.
+- **The Dirichlet potential of `CoadjointSineBasis` converges as `K⁻⁴` instead of `K⁻²`, and
+  `energy_potential` is the functional whose gradient is the kick (#218).** The uniform
+  neutralising background is now solved in closed form,
+  `ϕ = DST-solve(n) - n̄ (x - a)(b - x)/2`, instead of being pushed through the DST-I, whose
+  sine expansion of a constant converges slowly at the walls. For a smooth mode-1 state (`Float64`)
+  the relative max error of `ϕ` is `6.2e-3 → 4.8e-5` at `K = 16`, `4.2e-4 → 2.2e-7` at `K = 64`
+  and `2.7e-5 → 9.0e-10` at `K = 256`. The `energy_potential` of `coadjoint_invariants` on this
+  basis is now `½ hx Σ_j (n_j ϕ_j - n̄ q_j n_j) + mass² L / 24` with `q = (x - a)(b - x)/2`. The
+  last term is the background energy `½ n̄² ∫ q dx = ½ n̄² L³ / 12`, evaluated exactly instead of by
+  the node sum `hx Σ q_j`, which carried a `K⁻²` error. It depends on the mass alone, so the
+  gradient of the reported energy with respect to `n_j` is still `hx ϕ_j` up to a constant, and
+  the kick stays a gradient of the reported energy. For the mode-1 state on `(0, 2)` with
+  `ħ = 0.3` (`Float64`) the relative error of `energy_potential` against the exact `L/(16π²)` is
+  `+1.19e-3 → 9.1e-8` at `K = 16` and `+2.11e-5 → 7.5e-12` at `K = 64`. Results computed with this
+  basis since #218 change in the `ϕ` and potential-energy digits accordingly.
 - **`using VlasovMethods` leaves the global logger alone, and Logging and TerminalLoggers are no
   dependencies.** The module body called `global_logger(TerminalLogger())`, which ran when the
   package precompiled and never in the session that loads it, so the logger of a session was a
@@ -750,11 +803,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   Newton–GMRES solve, `MetriplecticLenardBernstein` for `Picard_iterate_over_particles!`,
   `Landau` for `Picard_iterate_Landau_nls!`, and `PairwiseLandau` for `discrete_gradient_step!`.
   GeometricSolvers 0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install
-  this release. GeometricSolvers is bounded by `"0.1"` from the General registry, with `[sources]`
-  removed. `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
+  this release. GeometricSolvers is bounded by `"0.1.8"` from the General registry, with
+  `[sources]` removed. 0.1.8 is the first release that declares `GMRESWorkspace`, `GMRESInfo`,
+  `init_gmres_workspace` and `gmres_solve!` public, which the GMRES solve of the implicit Cayley
+  system of the coadjoint Maxwell integrator uses; with it,
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names no GeometricSolvers name. The
+  GeometricSolvers extension of GeometricIntegratorsBase 0.7.3 to 0.7.7 admits 0.1.8, and an
+  environment that holds GeometricSolvers below 0.1.8 does not resolve this version.
+  `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
   `KNOWN_ISSUES.md`).
 - **Particle collision nonlinear solvers move to `GeometricSolvers` with Anderson acceleration.**
-  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein_metriplectic.jl`'s
+  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein.jl`'s
     `relax_frozen` replace `SimpleSolvers.FixedPointSolver` and damped Picard with
     `GeometricSolvers.solve!!`, defaulting to
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
@@ -767,8 +826,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     with `fld(maxiters - 1, m)` iterations, so no member's share falls as `maxiters` grows, and a
     small budget gives each member few or no iterations. The default `maxiters = 1000` gives each
     of the two members of the default method 499 iterations, and a single method `maxiters - 1`.
-    All six manuscript runs of
-    `scripts/lenard_bernstein_metriplectic.jl`, all 20 shifted-normal seeds, and all 1250 steps of
+    All six manuscript runs of the metriplectic methods of
+    `scripts/lenard_bernstein.jl`, all 20 shifted-normal seeds, and all 1250 steps of
     `relax_frozen` now converge (closing K95 and updating K106). `relax_frozen` gives each member
     of the fallback the whole `RATE_SOLVER_ITERATIONS = 1000`, not a share of it, and over the
     seeds 1 to 20 one step of the rate check still does not return `SUCCESS` in three of the 40
@@ -801,8 +860,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     product, such as a `Newton` (matrix-free with `GMRES` or not) or a `Fallback` with a `Newton`
     member, because the steps evaluate no Jacobian.
     `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
-    K91. `scripts/lenard_bernstein_metriplectic.jl` and `scripts/landau_cases.jl` add a
-    `--maxiters` flag.
+    K91. `scripts/lenard_bernstein.jl`, for its metriplectic methods, and
+    `scripts/landau_cases.jl` add a `--maxiters` flag.
 - **`Landau` has a new last type parameter `LST` and a field `solver`.** The type is
   `Landau{D, G, XD, VD, DT, ET, CT, LST}`, so code that writes `Landau{…}` with all seven
   positional parameters needs an eighth; the earlier parameters keep their places. `solver` is the
@@ -1146,19 +1205,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   grid factorisation (K154), and the fixed-mode projection that the scaling of the spline
   factorisation loses (K155). It runs with
   `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`.
-- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`.** Both
-  scripts seed the global random number generator with `Random.seed!(OPT.seed)` before
-  `NormalDistribution` draws the particles — in `scripts/profile.jl`, inside `step_clb`, so both
-  the warm call and the profiled `--model clb` call draw the same sample. Without seeding,
-  `NormalDistribution` draws from the unseeded global generator (K104), so runs of
-  `scripts/lenard_bernstein.jl` under `--model clb` (the default) and `--model rclb` can draw a
-  sample whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
-  `npart = 1000`, `nknot = 41`, `order = 4` and velocity domain `(-10.0, 10.0)`, 12 of the seeds 1
-  to 20 (`2, 3, 5, 6, 10, 11, 12, 15, 16, 17, 18, 20`) complete all three models of
-  `scripts/lenard_bernstein.jl` (`lb`, `clb`, `rclb` to `t = 1.0`, `dt = 0.01`) and
-  `scripts/profile.jl --model clb` (`dt = 0.001`, `t = 0.001`); `2` is the first such seed from
-  1. `scripts/lenard_bernstein.jl` prints the seed in its status line, and `scripts/profile.jl`
-  writes `--seed` in its report.
+- **`scripts/lenard_bernstein.jl` and `scripts/profile.jl` take `--seed`, by default `2`**; the
+  three MP-LB cases of `scripts/lenard_bernstein.jl` default to `1`. `scripts/lenard_bernstein.jl`
+  calls `Random.seed!(seed)` before `initial_distribution` of `scripts/pd_lb_common.jl` draws the
+  particles, and `scripts/profile.jl` calls `Random.seed!(OPT.seed)` inside `step_clb`, so both the
+  warm call and the profiled `--model clb` call draw the same sample. Without seeding,
+  `NormalDistribution` draws from the unseeded global generator (K104), so a run can draw a sample
+  whose `L²` spline projection undershoots below zero and throws a `DomainError` (K8). At
+  `--case normal`, with 1000 particles, 41 basis functions, `h = 0.01` and `t = 1`, `lb` completes
+  at 19 of the seeds 1 to 20 (all but `8`), and `clb` and `rclb` each complete at 14 of them
+  (`2, 3, 4, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`), the same 14 for both, so all three
+  methods complete at those 14. The `clb` step of `scripts/profile.jl`, on its own basis
+  (`nknot = 41`, `order = 4`) with `dt = 0.001` and `t = 0.001`, completes at 13 of the seeds 1 to
+  20 (`2, 3, 5, 6, 10, 11, 12, 13, 15, 16, 17, 18, 20`). Those 13 seeds are the ones at which both
+  scripts complete, and `2` is the first such seed from 1. `scripts/lenard_bernstein.jl` prints
+  the seed in its status line, and `scripts/profile.jl` writes `--seed` in its report.
 - **Spline parity benchmark and structural probe scripts (`scripts/spline_parity_benchmark.jl`,
   `scripts/spline_parity_probes.jl`).** `scripts/spline_parity_benchmark.jl` pins BLAS to one
   thread and measures wall-clock time per step, allocations per step, energy drift and L² drift
@@ -1337,9 +1398,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   GeometricIntegrators 0.18 or GeometricIntegratorsBase below 0.7.3 does not resolve this version.
   The grid tests pass on GeometricIntegrators 0.19.0 with GeometricIntegratorsBase 0.7.3 and
   GeometricSolvers 0.1.1, the lowest GeometricSolvers that 0.7.3 admits, and on GeometricSolvers
-  0.1.6. The floors of GeometricBase and GeometricSolvers rise with it, from `0.15.1` to `0.15.4`
-  and from `0.1` to `0.1.1`, the lowest versions that GeometricIntegratorsBase 0.7.3 admits, so
-  that each `[compat]` floor names a version that resolves.
+  0.1.6. The floor of GeometricBase rises with it, from `0.15.1` to `0.15.4`, the lowest version
+  that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
+  resolves.
 - **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
   `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
   PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the
@@ -1351,6 +1412,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
   result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
   `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
+  was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
+  each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
+  default implicit midpoint of the three Lenard–Bernstein models at Float32, N = 200, then
+  measures 163748 bytes in `Base.summarysize` against the bound of 150400 in
+  `test/models/lenard_bernstein_solver.jl`; with ParticleMethods 0.2.0 and every other package
+  at its floor it measures 130964. No API and no result of this package changes.
 
 ## [0.5.1] — 2026-11-25
 
