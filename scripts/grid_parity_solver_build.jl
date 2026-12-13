@@ -17,8 +17,8 @@
 # median of 20 more calls, after `GC.gc()`, for its time. The bytes are the firm number; the
 # times depend on the load of the machine. The two paths must do the same work: the script
 # throws where their Newton iterations or Jacobian–vector products differ, or where their
-# solutions differ by more than the step's tolerance, so a saving is never reported for two
-# different solves. The residuals capture the data of one fixed step and ignore `p`, so the
+# solutions differ by more than the step's tolerance times the norm of the solution, so a saving
+# is never reported for two different solves. The residuals capture the data of one fixed step and ignore `p`, so the
 # `solve!` path solves that one problem again in every call.
 
 import GeometricSolvers
