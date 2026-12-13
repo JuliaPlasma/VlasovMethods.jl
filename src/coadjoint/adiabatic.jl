@@ -53,10 +53,7 @@ while preserving full velocity-space resolution. Nyquist modes remain zeroed.
 
 The resulting coadjoint dynamics stays strictly Hamiltonian with potential energy
 ``\mathcal{E}_{\mathrm{pot}} = \frac{1}{2} q \int (n - \bar{n})\,\phi\,d\mathbf{x}`` and
-exact mass, orthonormality, and Casimir conservation under [`coadjoint_step!`](@ref). Because
-`basis.G_hat` holds the adiabatic multiplier rather than the inverse Laplacian, the
-Poisson-specific `gauss_error` field of [`coadjoint_invariants`](@ref) is nonzero on active
-modes.
+exact mass, orthonormality, and Casimir conservation under [`coadjoint_step!`](@ref).
 """
 function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
         C_Te::Real = one(T), zonal::Symbol = :adiabatic,
@@ -601,8 +598,6 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
     basis = d.basis
     Nx, Ny, R = size(d.U)
     N_tot = Nx * Ny
-    1 <= R <= N_tot || throw(ArgumentError(
-        "$caller: rank R = $R must lie in 1:$N_tot"))
     sg = Vector{T}(undef, N_tot)
     if g isa AbstractArray
         Base.require_one_based_indexing(g)

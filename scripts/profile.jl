@@ -11,8 +11,8 @@
 #
 #   clb      a `ConservativeLenardBernstein` run through `GeometricIntegrator`, one step at the
 #            defaults, so the profile is the whole collision step: the projection, the two
-#            coefficient solves and the time step. `--seed` seeds the global random number
-#            generator before drawing the particles from `NormalDistribution` (default 2, the
+#            coefficient solves and the time step. `--seed` is the seed of
+#            `NormalDistribution`, which draws the particles (default 2, the
 #            first seed from 1 at which the conservative runs stay positive). The trajectory goes
 #            to `--runs-dir` beside the dump.
 #   landau   one `Picard_iterate_Landau_nls!` step of the two-dimensional Landau operator, to the
@@ -22,7 +22,6 @@
 include(joinpath(@__DIR__, "options.jl"))
 
 using Printf
-using Random
 
 using Profile
 using VlasovMethods
@@ -48,8 +47,7 @@ One `ConservativeLenardBernstein` run over `tspan`, through the model's `Geometr
 with the trajectory written to `h5file`.
 """
 function step_clb(h5file, tspan = TSPAN)
-    Random.seed!(OPT.seed)
-    dist = initialize!(ParticleDistribution(1, 1, OPT.npart), NormalDistribution())
+    dist = initialize!(ParticleDistribution(1, 1, OPT.npart), NormalDistribution(seed = OPT.seed))
     sdist = SplineDistribution(1, 1, OPT.nknot, OPT.order, DOMAINV, 0, :nothing)
     model = ConservativeLenardBernstein(dist, CollisionEntropy(sdist))
     integrator = GeometricIntegrator(model, tspan, TSTEP)

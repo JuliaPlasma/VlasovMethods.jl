@@ -1,5 +1,5 @@
 """
-    ShiftedNormalV(domain = (-5.0, 5.0), shift = 2.0)
+    ShiftedNormalV(domain = (-5.0, 5.0), shift = 2.0; seed = 20261107)
 
 The normal distribution of the mean `shift` and the variance one in the first velocity component,
 on positions uniform in `domain`.
@@ -8,15 +8,16 @@ on positions uniform in `domain`.
 component from the normal distribution of the mean `shift`. Each particle has the weight `1/N`.
 The other components are not written.
 
-The draws use the global random number generator, so a caller seeds it with `Random.seed!` to
-repeat a sample. The positions and the velocities are independent draws.
+The draws come from `Random.MersenneTwister(seed)`, so that the same seed gives the same sample
+within one Julia version. The positions and the velocities are independent draws.
 """
 struct ShiftedNormalV{DT, ST} <: VlasovExample
     domain::DT      # domain for x-dist
     shift::ST       # shift for v-dist
-    function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0) where {
-            DT <: Tuple, ST}
-        new{DT, ST}(domain, shift)
+    seed::Int
+    function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;
+            seed::Integer = 20261107) where {DT <: Tuple, ST}
+        new{DT, ST}(domain, shift, seed)
     end
 end
 
@@ -25,19 +26,15 @@ function initialize!(dist::ParticleDistribution, params::ShiftedNormalV, ::Sampl
     npart = length(dist.particles)
 
     # random initial conditions
-    x₀ = rand(npart)    # sample uniform dist for x₀
-    v₀ = randn(npart)   # sample normal dist for v₀
-
-    # # shift x₀ to the interval [0,1]
-    # xmax = ceil(maximum(abs.(x₀)))
-    # x₀ .+= xmax
-    # x₀ ./= 2*xmax
+    rng = MersenneTwister(params.seed)
+    x₀ = rand(rng, npart)    # sample uniform dist for x₀
+    v₀ = randn(rng, npart)   # sample normal dist for v₀
 
     # shift x₀ to domain
     x₀ .*= params.domain[end] - params.domain[begin]
     x₀ .+= params.domain[begin]
 
-    # shift v₀ to the interval (domain[1] + shift, domain[2] + shift)
+    # shift the mean of v₀ to shift
     v₀ .+= params.shift
 
     # write to particle distribution

@@ -6,8 +6,8 @@
 #       [--runs-dir dir] [--results-dir dir]
 #
 # Half of the velocities are drawn from the normal distribution of mean 2 and variance 1, and half
-# from that of mean −2 (`DoubleMaxwellian`), after seeding the random number generator with
-# `--seed`. The spline has `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`,
+# from that of mean −2 (`DoubleMaxwellian`), with the seed `--seed`, which goes to its
+# constructor. The spline has `--nbasis` cubic basis functions on [−10, 10] on the knots `--knots`,
 # and `ConservativeLenardBernstein` is integrated with its implicit midpoint rule
 # (`sec:time_discretisation`) at the step `--tstep` to `--final-time`.
 #
@@ -36,13 +36,13 @@ const QUICK, OPT = pd_lb_options(ARGS;
         knots = "tails8"),
     quick = (npart = 200, final_time = 0.2))
 
-const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0)
+const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = OPT.seed)
 
 @printf("pd_lb_fig7_8: %s run, %d particles, M = %d, h = %g, t = %g, seed %d, %s knots\n",
     QUICK ? "quick" : "paper", OPT.npart, OPT.nbasis, OPT.tstep, OPT.final_time, OPT.seed,
     OPT.knots)
 
-relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig7_8.hdf5", seed = OPT.seed)
+relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig7_8.hdf5")
 write_run("pd_lb_fig7_8.hdf5", OPT, relaxed)
 save_distribution("pd_lb_fig7.pdf", relaxed, EXAMPLE.domain)
 save_figure("pd_lb_fig8.pdf", plot_entropy(relaxed.t, relaxed.diagnostics.entropy))

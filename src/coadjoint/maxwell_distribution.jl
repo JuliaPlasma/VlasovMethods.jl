@@ -104,19 +104,20 @@ Fields:
   - `q::T` (`const`): particle charge (nonzero, finite; defaults to `-one(T)`);
   - `p2_nodes::Vector{T}` (`const`): length-``N_{p_2}`` canonical-``p_2`` quadrature nodes;
   - `p2_weights::Vector{T}` (`const`): length-``N_{p_2}`` positive quadrature weights;
-  - `U::Matrix{Complex{T}}`: ``N \times R_{\mathrm{tot}}`` horizontally concatenated orbital blocks;
-  - `Λ::Vector{T}`: length-``R_{\mathrm{tot}}`` vector of non-negative orbital weights;
+  - `U::Matrix{Complex{T}}` (`const`): ``N \times R_{\mathrm{tot}}`` horizontally concatenated
+    orbital blocks;
+  - `Λ::Vector{T}` (`const`): length-``R_{\mathrm{tot}}`` vector of non-negative orbital weights;
   - `p2_col::Vector{T}` (`const`): length-``R_{\mathrm{tot}}`` column-to-``p_2`` map;
   - `slice_ranges::Vector{UnitRange{Int}}` (`const`): contiguous column ranges per ``p_2`` slice;
   - `A1_bar::T`, `E1_bar::T`: uniform longitudinal vector potential and electric field;
-  - `A2::Vector{T}`, `E2::Vector{T}`: length-``N`` transverse fields (nodal on Fourier, B-spline
-    coefficients on Spline).
+  - `A2::Vector{T}`, `E2::Vector{T}` (`const`): length-``N`` transverse fields (nodal on Fourier,
+    B-spline coefficients on Spline).
 
 The `const` vector fields `p2_nodes`, `p2_weights`, `p2_col`, and `slice_ranges` are read-only
 structural metadata (with `p2_col` cached from `p2_nodes` and `slice_ranges`) and must not be
-mutated in place after construction. `U`, `Λ`, `A2`, and `E2` may be updated in place or rebound
-to arrays of the same shape; [`coadjoint_maxwell_fields`](@ref) and
-[`coadjoint_maxwell_invariants`](@ref) throw `DimensionMismatch` for any other shape.
+mutated in place after construction. `U`, `Λ`, `A2`, and `E2` cannot be rebound and are updated
+in place; [`coadjoint_maxwell_fields`](@ref) and [`coadjoint_maxwell_invariants`](@ref) throw
+`DimensionMismatch` if `Λ`, `A2`, or `E2` has been resized.
 
     CoadjointMaxwellState(basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
         q = -one(T), A1_bar = zero(T), E1_bar = zero(T))
@@ -147,14 +148,14 @@ mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjoint
     const q::T
     const p2_nodes::Vector{T}
     const p2_weights::Vector{T}
-    U::Matrix{Complex{T}}
-    Λ::Vector{T}
+    const U::Matrix{Complex{T}}
+    const Λ::Vector{T}
     const p2_col::Vector{T}
     const slice_ranges::Vector{UnitRange{Int}}
     A1_bar::T
     E1_bar::T
-    A2::Vector{T}
-    E2::Vector{T}
+    const A2::Vector{T}
+    const E2::Vector{T}
 
     function CoadjointMaxwellState(basis::BT, U::AbstractMatrix{<:Number},
             Λ::AbstractVector{<:Real}, p2_nodes::AbstractVector{<:Real},
@@ -179,8 +180,6 @@ Base.size(st::CoadjointMaxwellState, dim::Integer) = size(st.U, dim)
 function _check_maxwell_shape(st::CoadjointMaxwellState, context::AbstractString)
     N = length(st.basis)
     R_tot = length(st.p2_col)
-    size(st.U) == (N, R_tot) || throw(DimensionMismatch(
-        "$context: st.U has size $(size(st.U)), expected ($N, $R_tot)"))
     length(st.Λ) == R_tot || throw(DimensionMismatch(
         "$context: st.Λ has length $(length(st.Λ)), expected $R_tot"))
     length(st.A2) == N || throw(DimensionMismatch(
@@ -574,19 +573,19 @@ end
 
 Compute the exact operator invariants of `st` in precision `T`, returning a `NamedTuple` with
 fields `mass`, `energy_kinetic_x`, `energy_kinetic_y`, `energy_E1`, `energy_E2`, `energy_B3`,
-`energy`, `purity_casimir`, `momentum_x`, `momentum_y_canonical`, `momentum_y_physical`,
-`gauss_error`, and `max_orthonormality_error`, each of type `T`.
+`energy`, `purity_casimir`, `momentum_x`, `momentum_y_canonical`, `momentum_y_physical`, and
+`max_orthonormality_error`, each of type `T`.
 
 Satisfies `energy == energy_kinetic_x + energy_kinetic_y + energy_E1 + energy_E2 + energy_B3`,
-and returns the exact discrete Poisson Gauss's law residual `gauss_error` and
-`purity_casimir` ``= \sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``.
+and returns `purity_casimir`
+``= \sum_\ell \operatorname{Tr}((G_{\mathrm{ov},\ell}\operatorname{diag}(\Lambda_\ell))^2) / (4\pi\hbar w_\ell)``.
 
 On [`CoadjointFourierBasis`](@ref), each Fourier mode ``m`` of the transverse pair, the Nyquist
 mode included, contributes
 ``\frac{h_x}{2N}\left(|\hat{E}_{2,m}|^2 + k_m^2 |\hat{A}_{2,m}|^2\right)`` to
 `energy_E2 + energy_B3`, with ``k_m`` from `basis.k`. This is the quadratic form that an exact
 rotation of each mode ``(\hat{A}_{2,m}, \hat{E}_{2,m})`` at frequency ``|k_m|`` conserves.
-`energy_E1`, `gauss_error`, and `momentum_y_physical` use the same `basis.k` and `basis.G_hat`, so
+`energy_E1` and `momentum_y_physical` use the same `basis.k` and `basis.G_hat`, so
 they include the Nyquist mode too; it contributes nothing to `momentum_x`. The nodal `E1` and `B3`
 of [`coadjoint_maxwell_fields`](@ref) cannot represent the Nyquist mode, so `energy_B3` can exceed
 ``\frac{h_x}{2}\sum_j B_{3,j}^2``.
@@ -608,15 +607,6 @@ function coadjoint_maxwell_invariants(
     n, ϕ_hat, ϕ, _, kA2, B3 = _coadjoint_maxwell_fourier_core(st)
 
     mass = basis.hx * sum(n)
-    n_bar = mass / basis.L
-
-    # Discrete Poisson Gauss's law residual: max|-∂_x^2 ϕ - q (n - n_bar)|
-    neg_d2ϕ = real.(ifft(Complex{T}[basis.k[m] * (basis.k[m] * ϕ_hat[m]) for m in 1:N]))
-    gauss_error = zero(T)
-    @inbounds for j in 1:N
-        r_j = abs(neg_d2ϕ[j] - st.q * (n[j] - n_bar))
-        gauss_error = max(gauss_error, r_j)
-    end
 
     # Field energies
     energy_E1 = T(0.5) * st.q * basis.hx * dot(n, ϕ) + T(0.5) * basis.L * st.E1_bar^2
@@ -660,7 +650,7 @@ function coadjoint_maxwell_invariants(
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3,
         energy, purity_casimir, momentum_x, momentum_y_canonical, momentum_y_physical,
-        gauss_error, max_orthonormality_error)
+        max_orthonormality_error)
 end
 
 function _spline_kinetic_x(basis::CoadjointSplineBasis{T},
@@ -703,7 +693,6 @@ function coadjoint_maxwell_invariants(
 
     Ψ_q, A2_q, b_load, rhs_pois, ϕ_hat = _coadjoint_maxwell_spline_core(st)
     mass = sum(b_load)
-    gauss_error = norm(basis.K * ϕ_hat - rhs_pois, Inf)
 
     # Field energies
     energy_E1 = T(0.5) * dot(ϕ_hat, rhs_pois) + T(0.5) * basis.L * st.E1_bar^2
@@ -738,5 +727,5 @@ function coadjoint_maxwell_invariants(
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_E1, energy_E2, energy_B3,
         energy, purity_casimir, momentum_x, momentum_y_canonical, momentum_y_physical,
-        gauss_error, max_orthonormality_error)
+        max_orthonormality_error)
 end
