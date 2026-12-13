@@ -2095,3 +2095,37 @@ has left the file, or that lived only on a merged branch, stays taken.
   (`‖r‖/‖y − y₀‖ = 3.9e-14` in Float64, `4.1e-5` in Float32).
 - **kind:** defect
 - **found:** PR #219, review finding 1
+
+### K244 · With SimpleSplines 0.6.2, `CoadjointSplineBasis` refuses an invertible mass matrix on a domain of very wide cells, such as `(-floatmax(T) / 64, 0)` on 16 cells, because the circulance defect of SimpleSplines' mass matrix overflows to `Inf` and its eigenvalue cutoff with it.
+
+- **location:** `src/coadjoint/distribution.jl` `quad = SplineQuadrature(xbasis; nq = max(5, quadrature_order(p)))`
+- **evidence:** `test/coadjoint/distribution.jl`
+  `sb_huge = CoadjointSplineBasis((a_huge, zero(T)), 16, 3; hbar = one(T))` errors in Float64 and
+  Float32 with `ArgumentError: the mass matrix assembled with nq = 5 points per cell is not usable
+  for a degree-3 basis on 16 cells: the circulant mass matrix has a zero eigenvalue and is not
+  invertible` (PR #230, run 49043700745). The mass matrix is invertible: with SimpleSplines 0.5.0,
+  0.6.0 and 0.6.1 the same basis builds, and its circulant eigenvalues `M_eig` lie in
+  `[9.47e303, 1.76e305]` in Float64 and `[1.79f34, 3.32f35]` in Float32. SimpleSplines 0.6.2
+  bounds how far a sparse mass matrix lies from the circulant of its first column by
+  `sqrt(colmax * max(maximum(rowsum), zero(T)))` (`src/mass.jl:550` of SimpleSplines 0.6.2, and
+  `sqrt(colmax * maximum(rowsum))` for a dense matrix at `:504`), and takes the larger of that bound and
+  `2 log₂(2n) eps(T)` of the largest eigenvalue as the cutoff below which an eigenvalue counts as
+  zero (`src/mass.jl:448`). On this mesh the entries differ from the circulant by rounding, at
+  most `9.75e288` in Float64 and `1.98e28` in Float32, so the product of the two sums exceeds
+  `floatmax(T)`, the defect is `Inf`, and every eigenvalue is below the cutoff. The quadrature
+  order does not enter: the failure is in the cutoff, not in the matrix. A cubic periodic basis
+  on 16 or 32 cells of `(a, 0)`, `nq = 5`, Julia 1.13.5:
+
+  ```
+  a                     SimpleSplines 0.5.0, 0.6.0, 0.6.1   SimpleSplines 0.6.2
+  -floatmax(Float64)/64  builds                              ArgumentError
+  -1e20 (Float64)        builds                              builds
+  -floatmax(Float32)/64  builds                              ArgumentError
+  -1e20 (Float32)        builds                              builds
+  ```
+
+  The overflow sets in once a column sum of the entry errors reaches about `sqrt(floatmax(T))`;
+  `sqrt(colmax) * sqrt(maximum(rowsum))` gives the same bound without it. The entry leaves this
+  file when a SimpleSplines release with that bound is the version that CI resolves.
+- **kind:** upstream
+- **found:** PR #230, CI run 49043700745
