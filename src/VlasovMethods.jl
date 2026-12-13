@@ -365,4 +365,43 @@ export build_spline_parity_factors, build_grid_parity_factors, tie_continuum_fro
        dual_parity_modes, klimontovich_deposition, klimontovich_bridge_loss,
        kruskal_oberman_free_energy
 
+# The functions above that have no methods until a package extension loads, each group with its
+# extension and the packages that load it. A call of one of them while its extension is not
+# loaded raises a `MethodError`, and the error hint below names the packages to load.
+const _EXTENSION_FUNCTIONS = (
+    (:VlasovMethodsMakieExt, ("CairoMakie",),
+        (plot_distribution, plot_particles, plot_series, plot_groups, plot_damping,
+            plot_phase_space, plot_velocity_projections, animate_velocity_projections,
+            plot_collision_distribution, plot_drift, plot_entropy, plot_error,
+            plot_convergence, plot_cost, plot_landau_distribution, plot_landau_conservation,
+            plot_landau_entropy, plot_landau_moments, animate_landau_evolution,
+            animate_landau_comparison)),
+    (:VlasovMethodsHNNExt, ("AbstractNeuralNetworks", "GeometricOptimizers"), (train_hnn,)),
+    (:MultiModalAutoEncoderExt, ("GeometricMachineLearning",),
+        (build_spline_parity_factors, build_grid_parity_factors,
+            tie_continuum_frontends!, dual_parity_modes, klimontovich_deposition,
+            klimontovich_bridge_loss, kruskal_oberman_free_energy)))
+
+# Print the hint of a `MethodError` of a function of `_EXTENSION_FUNCTIONS` whose extension is not
+# loaded; print nothing for another function, or where the extension is loaded and the arguments
+# match none of its methods.
+function _extension_hint(io::IO, exception::MethodError)
+    for (extension, packages, functions) in _EXTENSION_FUNCTIONS
+        if any(f -> f === exception.f, functions) &&
+           Base.get_extension(VlasovMethods, extension) === nothing
+            name = nameof(exception.f)
+            print(io, "\n\n`", name, "` is defined in the package extension `", extension,
+                "`, which loads with ", join(packages, " and "), ": run `using ",
+                join(packages, ", "), "` first.")
+        end
+    end
+    return nothing
+end
+
+function __init__()
+    Base.Experimental.register_error_hint(MethodError) do io, exception, argtypes, kwargs
+        _extension_hint(io, exception)
+    end
+end
+
 end
