@@ -513,8 +513,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   | `coadjoint_maxwell_step!` | Float32 | 64 | 2240768 | 1.03 | 0 | 0.53 |
   | `coadjoint_maxwell_step!` | Float32 | 256 | 6668544 | 2.13 | 0 | 1.18 |
 
-  The `[compat]` floors rise to `SimpleSplines = "0.6.1"`, `GeometricBrackets = "0.4.2"` and
-  `PoissonSolvers = "0.9.1"`, the first versions that admit SimpleSplines 0.6.
+  The `[compat]` floors rise to `SimpleSplines = "0.6.4"`, `GeometricBrackets = "0.4.2"` and
+  `PoissonSolvers = "0.9.1"`. The last two are the first versions that admit SimpleSplines 0.6.
+  SimpleSplines 0.6.1 is the first with `CyclicBandedLU`, and 0.6.4 the first whose circulance
+  defect bound on the mass matrix does not overflow on a domain of very wide cells (K244): with
+  0.6.2, `CoadjointSplineBasis((-floatmax(T) / 64, 0), 16, 3; hbar = 1)` threw an `ArgumentError`
+  ("has a zero eigenvalue") in `Float64` and `Float32`, although the mass matrix is invertible.
 - **A 1D1V spline step whose Padé matrix entries overflow throws `ErrorException`, as its
   docstring states.** `coadjoint_step!` on `CoadjointSplineBasis` wrote `M + c V` without a
   finiteness check, so with `c V` beyond `floatmax(T)` the factorisation threw instead: UMFPACK's
@@ -821,8 +825,9 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
-- **The re-exported B-spline bases are those of SimpleSplines 0.6.1.** The `[compat]` floor rises
-  from SimpleSplines 0.4 to 0.6.1 for its `CyclicBandedLU` (see Bug Fixes). In SimpleSplines 0.6
+- **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
+  from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
+  defect bound (see Bug Fixes). In SimpleSplines 0.6
   `BSplineBasis`, `PeriodicBSplineBasis` and `RecombinedBSplineBasis`, which VlasovMethods
   re-exports, subtype SimpleSplines' `AbstractSplineBasis` and no longer
   `CompactBasisFunctions.Basis` or `QuasiArrays.AbstractQuasiMatrix`: code that dispatches on

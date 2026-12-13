@@ -94,8 +94,9 @@ ReducedBasisMethods = "0.5"
 # the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9.
 ReducedComplexityModeling = "0.6"
 # 0.6.1 is the first SimpleSplines with `CyclicBandedLU`, which the coadjoint spline steps factorise
-# with.
-SimpleSplines = "0.6.1"
+# with. 0.6.4 is the first whose circulance bound on the mass matrix does not overflow on a domain
+# of very wide cells, which `CoadjointSplineBasis` on `(-floatmax(T) / 64, 0)` needs.
+SimpleSplines = "0.6.4"
 Sobol = "1.5"
 SparseArrays = "1"
 # 2.2 is the first SpecialFunctions that admits IrrationalConstants 0.2. GeometricSolvers 0.1
