@@ -847,8 +847,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   `compute_J!(J, sdist, cache)` moves into `src/entropies/collision_entropy.jl`. The obsolete
   helpers `LB_rhs!` (K24), `LB_rhs_GI!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`, `compute_entropy`, and
   `compute_dS_discrete_gradient!`, along with the 4-argument `collisional_vectorfield!` method on
-  `MetriplecticLenardBernstein`, are removed. Empty velocity arrays throw `DomainError` and
-  mismatched `v`/`v̇` or `dS` arrays throw `DimensionMismatch` before mutating output buffers.
+  `MetriplecticLenardBernstein`, are removed. Empty velocity arrays throw `DomainError`,
+  mismatched `v`, `v̇`, `dS`, `J`, or evaluation buffers throw `DimensionMismatch`, and
+  non-1-based arrays, aliased output/input buffers, or multi-dimensional calls on the 1D-only
+  Lenard–Bernstein operators throw `ArgumentError` before mutating output buffers; `compute_J!`
+  restricts its cache argument to `EntropyCache` (which `MLBCache` subtypes).
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6

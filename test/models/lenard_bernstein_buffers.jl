@@ -1,4 +1,5 @@
 using ForwardDiff: ForwardDiff
+using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis,
                      TensorProductBasis, TensorProductQuadrature, evaluate!
@@ -199,6 +200,35 @@ end
             1, 2, B2_other, TensorProductQuadrature(B2_other), zeros(T, size(B2_other)...))
         @test_throws r"^ArgumentError: compute_J!: `sdist` does not share the quadrature" VM.compute_J!(
             cache2.J, sdist2_other, cache2)
+
+        # Size mismatches, non-1-based indexing, and wrong cache type throw before mutating J
+        for (c, sd) in ((cache, cache.sdist), (cache2, cache2.sdist))
+            M = length(c.J)
+            J_long = fill(T(77), M + 1)
+            @test_throws r"^DimensionMismatch: compute_J!: J has size" VM.compute_J!(
+                J_long, sd, c)
+            @test all(==(T(77)), J_long)
+
+            J_short = fill(T(77), M - 1)
+            @test_throws r"^DimensionMismatch: compute_J!: J has size" VM.compute_J!(
+                J_short, sd, c)
+            @test all(==(T(77)), J_short)
+
+            J_mat = fill(T(77), 1, M)
+            @test_throws r"^DimensionMismatch: compute_J!: J has size" VM.compute_J!(
+                J_mat, sd, c)
+            @test all(==(T(77)), J_mat)
+
+            J_off = OffsetArray(fill(T(77), M), 0:(M - 1))
+            @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_J!(
+                J_off, sd, c)
+            @test all(==(T(77)), J_off)
+        end
+
+        @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?compute_J!\(" VM.compute_J!(
+            zeros(T, length(cache.J)), cache.sdist, VM.LenardBernsteinCache(pdist, sdist))
+        @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?compute_J!\(" VM.compute_J!(
+            zeros(T, length(cache2.J)), cache2.sdist, VM.LenardBernsteinCache(pdist2, sdist2))
     end
 
     @testset "$(nameof(f)) allocates nothing, $T, N = $N" for (M, f) in COEFFICIENTS,
@@ -367,6 +397,13 @@ end
         @test cache.values isa NTuple{2, Vector{T}}
         @test length.(cache.values) == ntuple(_ -> local_width(axis), 2)
         @test length(cache.rhs) == nbasis(B)
+
+        # Calling collisional_vectorfield! on a 2D non-metriplectic model throws ArgumentError at entry
+        v2 = zeros(T, 2, 16)
+        v̇2 = fill(T(99), 2, 16)
+        @test_throws r"^ArgumentError: collisional_vectorfield!: .* supports only 1D velocity spaces, got VD = 2$" VM.collisional_vectorfield!(
+            v̇2, v2, model)
+        @test all(==(T(99)), v̇2)
     end
 
     @testset "edge cases: empty, one particle, mismatch, NaN, Inf for $(nameof(M))" for M in ALL_LB_MODELS
@@ -412,6 +449,41 @@ end
         @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size" VM.collisional_vectorfield!(
             v̇_bad, q, model)
         @test all(==(99.0), v̇_bad)
+        # Matching (v̇, v) with wrong particle count or wrong ndims throws DimensionMismatch on v
+        q_short = q[1:63]
+        v̇_short = fill(99.0, 63)
+        @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+            v̇_short, q_short, model)
+        @test all(==(99.0), v̇_short)
+        q_mat = reshape(copy(q), 1, 64)
+        v̇_mat = fill(99.0, 1, 64)
+        @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+            v̇_mat, q_mat, model)
+        @test all(==(99.0), v̇_mat)
+        # Non-1-based OffsetArray inputs throw ArgumentError before mutating v̇
+        v̇_off = OffsetArray(fill(99.0, 64), 0:63)
+        @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+            v̇_off, q, model)
+        @test all(==(99.0), v̇_off)
+        q_off = OffsetArray(copy(q), 0:63)
+        v̇_ok = fill(99.0, 64)
+        @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+            v̇_ok, q_off, model)
+        @test all(==(99.0), v̇_ok)
+        # Overlapping views and identical arrays throw ArgumentError without mutating either
+        buf = vcat(copy(q), 99.0)
+        @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+            view(buf, 2:65), view(buf, 1:64), model)
+        @test buf[1:64] == q && buf[65] == 99.0
+        q_same = copy(q)
+        @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+            q_same, q_same, model)
+        @test q_same == q
+        # Disjoint views into the same backing buffer succeed and match separate arrays
+        ref = VM.collisional_vectorfield!(similar(q), q, model)
+        disjoint = vcat(copy(q), zeros(64))
+        VM.collisional_vectorfield!(view(disjoint, 65:128), view(disjoint, 1:64), model)
+        @test view(disjoint, 65:128) == ref
         # Empty v against non-empty model throws DomainError
         @test_throws r"^DomainError with .*:\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
             Float64[], Float64[], model)

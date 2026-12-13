@@ -39,7 +39,17 @@ end
     throw(DomainError(sz, "collisional_vectorfield!: velocity array must not be empty"))
 end
 
-# Validate output and input shapes before any projection or mutation of `v̇`.
+@noinline function _throw_vf_alias()
+    throw(ArgumentError("collisional_vectorfield!: output `v̇` must not alias input `v`"))
+end
+
+@noinline function _throw_vf_unsupported_vdim(model)
+    throw(ArgumentError(
+        "collisional_vectorfield!: $(nameof(typeof(model))) supports only 1D velocity " *
+        "spaces, got VD = $(vdim(model.distribution))"))
+end
+
+# Validate output and input shapes, indexing, and aliasing before any projection or mutation of `v̇`.
 function _check_vectorfield_dims(v̇, v, model::CollisionOperator)
     size(v̇) == size(v) || _throw_vf_size_mismatch(:v̇, size(v̇), size(v))
     isempty(v) && _throw_vf_empty(size(v))
@@ -48,6 +58,7 @@ function _check_vectorfield_dims(v̇, v, model::CollisionOperator)
     expected = VD == 1 ? (N,) : (VD, N)
     size(v) == expected || _throw_vf_size_mismatch(:v, size(v), expected)
     Base.require_one_based_indexing(v̇, v)
+    Base.mightalias(v̇, v) && _throw_vf_alias()
     return nothing
 end
 

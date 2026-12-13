@@ -89,13 +89,22 @@ function _spline_value!(values, b, c, x)
     return s
 end
 
+# Caches that hold the `compute_J!` quadrature buffers (`sdist`, `g`, `values`, and `rhs` in 1D or
+# `Jc`/`work` in `VD > 1`). Subtyping `EntropyCache` lets `compute_J!` reject caches that lack
+# those buffers at dispatch instead of throwing `FieldError` mid-call.
+abstract type EntropyCache{T} <: Cache{T} end
+
 @noinline function _throw_foreign_cache_quadrature(f::Symbol)
     throw(ArgumentError("$(f): `sdist` does not share the quadrature of the cache's spline " *
                         "distribution"))
 end
 
+@noinline function _throw_compute_J_size_mismatch(got, expected)
+    throw(DimensionMismatch("compute_J!: J has size $(got), expected $(expected)"))
+end
+
 @doc raw"""
-    compute_J!(J, sdist, cache::Cache)
+    compute_J!(J, sdist, cache::EntropyCache)
 
 The vector
 ``\mathbb{L}_k = \sum_i \mathbb{M}^{-1}_{ik} \int \varphi_i \, (1 + \log |f_s|) \, dv`` of
@@ -108,11 +117,17 @@ distribution undershoots below zero. A quadrature node where ``f_s`` is zero or 
 a `DomainError`.
 
 Uses the work arrays of `cache` so that a call allocates nothing. Throws an `ArgumentError` when
-`sdist` does not share the quadrature of `cache.sdist`.
+`sdist` does not share the quadrature of `cache.sdist` or when `J` is not 1-based indexed, and a
+`DimensionMismatch` when `size(J) != (nbasis(sdist.basis),)`.
 """
-function compute_J!(J, sdist::SplineDistribution{T, XD, 1}, cache::Cache) where {T, XD}
+function compute_J!(
+        J::AbstractArray, sdist::SplineDistribution{T, XD, 1}, cache::EntropyCache) where {
+        T, XD}
     sdist.quadrature === cache.sdist.quadrature ||
         _throw_foreign_cache_quadrature(:compute_J!)
+    expected = (nbasis(sdist.basis),)
+    size(J) == expected || _throw_compute_J_size_mismatch(size(J), expected)
+    Base.require_one_based_indexing(J)
     q = sdist.quadrature
     fs = sdist.spline
     x = quadrature_nodes(q)
@@ -132,9 +147,14 @@ function compute_J!(J, sdist::SplineDistribution{T, XD, 1}, cache::Cache) where 
     return J
 end
 
-function compute_J!(J, sdist::SplineDistribution{T, XD, VD}, cache::Cache) where {T, XD, VD}
+function compute_J!(
+        J::AbstractArray, sdist::SplineDistribution{T, XD, VD}, cache::EntropyCache) where {
+        T, XD, VD}
     sdist.quadrature === cache.sdist.quadrature ||
         _throw_foreign_cache_quadrature(:compute_J!)
+    expected = (length(cache.Jc),)
+    size(J) == expected || _throw_compute_J_size_mismatch(size(J), expected)
+    Base.require_one_based_indexing(J)
     q = sdist.quadrature
     fs = sdist.spline
     X = quadrature_nodes(q)

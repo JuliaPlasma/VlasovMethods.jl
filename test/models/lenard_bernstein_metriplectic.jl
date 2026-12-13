@@ -1,5 +1,6 @@
 using ForwardDiff: ForwardDiff
 using LinearAlgebra
+using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis,
                      TensorProductBasis, TensorProductQuadrature
@@ -516,6 +517,152 @@ end
         v̇1_wrongN, v1_wrongN, dS1[1:(end - 1)], mlb1)
     @test all(==(42.0), v̇1_wrongN)
 
+    # Non-1-based OffsetArray inputs throw ArgumentError in 1D & 2D collisional_vectorfield! and metriplectic_rhs!
+    N1 = length(v1)
+    N2 = size(v2, 2)
+    v̇1_off = OffsetArray(fill(42.0, N1), 0:(N1 - 1))
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇1_off, v1, mlb1)
+    @test all(==(42.0), v̇1_off)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇1_off, v1, dS1, mlb1)
+    @test all(==(42.0), v̇1_off)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇1_ok, OffsetArray(copy(v1), 0:(N1 - 1)), mlb1)
+    @test all(==(42.0), v̇1_ok)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇1_ok, OffsetArray(copy(v1), 0:(N1 - 1)), dS1, mlb1)
+    @test all(==(42.0), v̇1_ok)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇1_ok, v1, OffsetArray(copy(dS1), 0:(N1 - 1)), mlb1)
+    @test all(==(42.0), v̇1_ok)
+
+    v̇2_ok = fill(42.0, 2, N2)
+    v̇2_off = OffsetArray(fill(42.0, 2, N2), 0:1, 0:(N2 - 1))
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇2_off, v2, mlb2)
+    @test all(==(42.0), v̇2_off)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇2_off, v2, dS2, mlb2)
+    @test all(==(42.0), v̇2_off)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.collisional_vectorfield!(
+        v̇2_ok, OffsetArray(copy(v2), 0:1, 0:(N2 - 1)), mlb2)
+    @test all(==(42.0), v̇2_ok)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇2_ok, OffsetArray(copy(v2), 0:1, 0:(N2 - 1)), dS2, mlb2)
+    @test all(==(42.0), v̇2_ok)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.metriplectic_rhs!(
+        v̇2_ok, v2, OffsetArray(copy(dS2), 0:1, 0:(N2 - 1)), mlb2)
+    @test all(==(42.0), v̇2_ok)
+
+    # Overlapping views throw ArgumentError without mutating either buffer (1D & 2D)
+    buf1_v = vcat(copy(v1), 99.0)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+        view(buf1_v, 2:(N1 + 1)), view(buf1_v, 1:N1), mlb1)
+    @test buf1_v[1:N1] == v1 && buf1_v[N1 + 1] == 99.0
+    @test_throws r"^ArgumentError: metriplectic_rhs!: output `v̇` must not alias input `v`$" VM.metriplectic_rhs!(
+        view(buf1_v, 2:(N1 + 1)), view(buf1_v, 1:N1), dS1, mlb1)
+    @test buf1_v[1:N1] == v1 && buf1_v[N1 + 1] == 99.0
+    buf1_dS = vcat(copy(dS1), 99.0)
+    @test_throws r"^ArgumentError: metriplectic_rhs!: output `v̇` must not alias input `dS`$" VM.metriplectic_rhs!(
+        view(buf1_dS, 2:(N1 + 1)), v1, view(buf1_dS, 1:N1), mlb1)
+    @test buf1_dS[1:N1] == dS1 && buf1_dS[N1 + 1] == 99.0
+
+    buf2_v = hcat(copy(v2), fill(99.0, 2))
+    @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias input `v`$" VM.collisional_vectorfield!(
+        view(buf2_v, :, 2:(N2 + 1)), view(buf2_v, :, 1:N2), mlb2)
+    @test buf2_v[:, 1:N2] == v2 && buf2_v[:, N2 + 1] == [99.0, 99.0]
+    @test_throws r"^ArgumentError: metriplectic_rhs!: output `v̇` must not alias input `v`$" VM.metriplectic_rhs!(
+        view(buf2_v, :, 2:(N2 + 1)), view(buf2_v, :, 1:N2), dS2, mlb2)
+    @test buf2_v[:, 1:N2] == v2 && buf2_v[:, N2 + 1] == [99.0, 99.0]
+    buf2_dS = hcat(copy(dS2), fill(99.0, 2))
+    @test_throws r"^ArgumentError: metriplectic_rhs!: output `v̇` must not alias input `dS`$" VM.metriplectic_rhs!(
+        view(buf2_dS, :, 2:(N2 + 1)), v2, view(buf2_dS, :, 1:N2), mlb2)
+    @test buf2_dS[:, 1:N2] == dS2 && buf2_dS[:, N2 + 1] == [99.0, 99.0]
+
+    # compute_dS! full-shape, OffsetArray, and aliasing guards (1D & 2D) without mutating dS
+    c1 = mlb1.cache[Float64]
+    c2 = mlb2.cache[Float64]
+    dS1_guard = fill(77.0, N1)
+    @test_throws r"^DimensionMismatch: compute_dS!: J has size" VM.compute_dS!(
+        dS1_guard, c1.values, ones(length(c1.J) - 1), v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+    dS1_long = fill(77.0, N1 + 1)
+    @test_throws r"^DimensionMismatch: compute_dS!: dS has size" VM.compute_dS!(
+        dS1_long, c1.values, c1.J, v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_long)
+    @test_throws r"^DimensionMismatch: compute_dS!: v has size" VM.compute_dS!(
+        dS1_guard, c1.values, c1.J, v1[1:(end - 1)], c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+    @test_throws r"^DimensionMismatch: compute_dS!: buf has size" VM.compute_dS!(
+        dS1_guard, zeros(length(c1.values) + 1), c1.J, v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        OffsetArray(copy(dS1_guard), 0:(N1 - 1)), c1.values, c1.J, v1, c1.sdist, mlb1.distribution)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS1_guard, c1.values, OffsetArray(copy(c1.J), 0:(length(c1.J) - 1)),
+        v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS1_guard, c1.values, c1.J, OffsetArray(copy(v1), 0:(N1 - 1)), c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `v`$" VM.compute_dS!(
+        view(buf1_v, 2:(N1 + 1)), c1.values, c1.J, view(buf1_v, 1:N1), c1.sdist, mlb1.distribution)
+    @test buf1_v[1:N1] == v1 && buf1_v[N1 + 1] == 99.0
+    buf1_J = fill(77.0, max(N1, length(c1.J)))
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `J`$" VM.compute_dS!(
+        view(buf1_J, 1:N1), c1.values, view(buf1_J, 1:length(c1.J)), v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), buf1_J)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS1_guard, OffsetArray(copy(c1.values), 0:(length(c1.values) - 1)),
+        c1.J, v1, c1.sdist, mlb1.distribution)
+    @test all(==(77.0), dS1_guard)
+
+    dS2_guard = fill(77.0, 2, N2)
+    @test_throws r"^DimensionMismatch: compute_dS!: dS has size" VM.compute_dS!(
+        fill(77.0, 2, N2 + 1), c2.values, c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^DimensionMismatch: compute_dS!: dS has size" VM.compute_dS!(
+        fill(77.0, 3, N2), c2.values, c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^DimensionMismatch: compute_dS!: dS has size" VM.compute_dS!(
+        fill(77.0, 2, N2 - 1), c2.values, c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^DimensionMismatch: compute_dS!: J has size" VM.compute_dS!(
+        dS2_guard, c2.values, c2.ders, ones(length(c2.J) - 1), v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^DimensionMismatch: compute_dS!: v has size" VM.compute_dS!(
+        dS2_guard, c2.values, c2.ders, c2.J, v2[:, 1:(end - 1)], c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^DimensionMismatch: compute_dS!: vals has size" VM.compute_dS!(
+        dS2_guard, (zeros(length(c2.values[1]) + 1), c2.values[2]),
+        c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^DimensionMismatch: compute_dS!: ders has size" VM.compute_dS!(
+        dS2_guard, c2.values, (c2.ders[1], zeros(length(c2.ders[2]) - 1)),
+        c2.J, v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        OffsetArray(copy(dS2_guard), 0:1, 0:(N2 - 1)), c2.values, c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS2_guard, c2.values, c2.ders, OffsetArray(copy(c2.J), 0:(length(c2.J) - 1)),
+        v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS2_guard, c2.values, c2.ders, c2.J, OffsetArray(copy(v2), 0:1, 0:(N2 - 1)),
+        c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `v`$" VM.compute_dS!(
+        view(buf2_v, :, 2:(N2 + 1)), c2.values, c2.ders, c2.J, view(buf2_v, :, 1:N2), c2.sdist, mlb2.distribution)
+    @test buf2_v[:, 1:N2] == v2 && buf2_v[:, N2 + 1] == [99.0, 99.0]
+    buf2_J = fill(77.0, max(2 * N2, length(c2.J)))
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `J`$" VM.compute_dS!(
+        reshape(view(buf2_J, 1:(2 * N2)), 2, N2), c2.values, c2.ders,
+        view(buf2_J, 1:length(c2.J)), v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), buf2_J)
+    @test_throws r"^ArgumentError: offset arrays are not supported" VM.compute_dS!(
+        dS2_guard, (
+            OffsetArray(copy(c2.values[1]), 0:(length(c2.values[1]) - 1)), c2.values[2]),
+        c2.ders, c2.J, v2, c2.sdist, mlb2.distribution)
+    @test all(==(77.0), dS2_guard)
+
     # ForwardDiff.Dual exact derivatives for metriplectic_rhs! and 2D collisional_vectorfield!
     for bracket in (DoughertyBracket(), JeyakumarBracket())
         mlb_d = model_2d(Float64, w2; ν = 0.7, bracket = bracket)
@@ -540,13 +687,15 @@ end
     end
 end
 
-@testset "2D MetriplecticLenardBernstein full collisional_vectorfield! ($T)" for T in (
-    Float32, Float64)
+@testset "2D MetriplecticLenardBernstein full collisional_vectorfield! ($T, $(nameof(typeof(bracket))))" for T in (
+        Float32, Float64),
+    bracket in (DoughertyBracket(), JeyakumarBracket())
+
     rng = StableRNG(20261213)
     N = 144
     w = fixture_weights(T, N)
     mlb = model_2d(
-        T, w; ncells = 4, domain_bound = 2, ν = T(0.8), bracket = DoughertyBracket())
+        T, w; ncells = 4, domain_bound = 2, ν = T(0.8), bracket = bracket)
     v = T.(3.6 .* rand(rng, 2, N) .- 1.8)
     v̇ = similar(v)
     @test @inferred(VM.collisional_vectorfield!(v̇, v, mlb)) === v̇
@@ -570,8 +719,36 @@ end
     @test vf_bytes((out, inp, m) -> VM.collisional_vectorfield!(out, copy(inp), m), v̇, v, mlb) >
           0
 
-    # 2D compute_dS! matches central differences of CollisionEntropy (in Float64)
+    # ForwardDiff.Dual directional derivative of full 2D collisional_vectorfield! in both Float32 and Float64
+    f_full(x) = begin
+        vx = reshape(x, 2, N)
+        v̇x = similar(vx)
+        VM.collisional_vectorfield!(v̇x, vx, mlb)
+        return vec(v̇x)
+    end
+    dir = T[sin(0.3 * i) for i in 1:(2N)]
+    x0 = vec(v)
+    xd = ForwardDiff.Dual{Nothing}.(x0, dir)
+    yd = f_full(xd)
+    @test isapprox(ForwardDiff.value.(yd), vec(v̇); rtol = 64 * eps(T))
     if T === Float64
+        h = 1e-6
+        fd_dir = (f_full(x0 .+ h .* dir) .- f_full(x0 .- h .* dir)) ./ (2h)
+        @test isapprox(ForwardDiff.partials.(yd, 1), fd_dir; rtol = 1e-5, atol = 1e-7)
+    else
+        # Compare Float32 Dual directional derivative against the exact Float64 Dual reference
+        mlb64 = model_2d(
+            Float64, Float64.(w); ncells = 4, domain_bound = 2, ν = Float64(T(0.8)),
+            bracket = bracket)
+        xd64 = ForwardDiff.Dual{Nothing}.(Float64.(x0), Float64.(dir))
+        v̇d64 = similar(reshape(xd64, 2, N))
+        VM.collisional_vectorfield!(v̇d64, reshape(xd64, 2, N), mlb64)
+        @test isapprox(ForwardDiff.partials.(yd, 1),
+            Float32.(ForwardDiff.partials.(vec(v̇d64), 1)); rtol = 5e-3, atol = 1e-4)
+    end
+
+    # 2D compute_dS! matches central differences of CollisionEntropy (in Float64, once)
+    if T === Float64 && bracket isa DoughertyBracket
         cache = mlb.cache[T]
         dS = copy(cache.dS)
         sdist = cache.sdist
@@ -612,19 +789,5 @@ end
             fm = evaluate(B_d, J_mat, (vm[1], vm[2]))
             @test isapprox(dS_d[c, α], pd_d.particles.w[1, α] * (fp - fm) / (2h); rtol = 1e-6, atol = 1e-9)
         end
-        f_full(x) = begin
-            vx = reshape(x, 2, N)
-            v̇x = similar(vx)
-            VM.collisional_vectorfield!(v̇x, vx, mlb)
-            return vec(v̇x)
-        end
-        # Directional derivative along a deterministic perturbation (fast & exact)
-        dir = [sin(0.3 * i) for i in 1:(2N)]
-        x0 = vec(v)
-        xd = ForwardDiff.Dual{Nothing}.(x0, dir)
-        yd = f_full(xd)
-        @test isapprox(ForwardDiff.value.(yd), vec(v̇); rtol = 64 * eps(Float64))
-        fd_dir = (f_full(x0 .+ h .* dir) .- f_full(x0 .- h .* dir)) ./ (2h)
-        @test isapprox(ForwardDiff.partials.(yd, 1), fd_dir; rtol = 1e-5, atol = 1e-7)
     end
 end

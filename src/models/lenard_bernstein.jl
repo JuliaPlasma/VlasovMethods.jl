@@ -56,6 +56,7 @@ cache exists. This is the conservative operator of `eq:cons_LB` with the coeffic
 """
 function collisional_vectorfield!(
         v̇::AbstractArray, v::AbstractArray{ST}, model::LenardBernstein) where {ST}
+    vdim(model.distribution) == 1 || _throw_vf_unsupported_vdim(model)
     _check_vectorfield_dims(v̇, v, model)
     (; sdist, rhs, values) = model.cache[ST]
 

@@ -205,6 +205,7 @@ of `model.cache[eltype(v)]`.
 function collisional_vectorfield!(
         v̇::AbstractArray, v::AbstractArray{ST},
         model::ConservativeLenardBernstein) where {ST}
+    vdim(model.distribution) == 1 || _throw_vf_unsupported_vdim(model)
     _check_vectorfield_dims(v̇, v, model)
     (; sdist, rhs, values) = model.cache[ST]
 

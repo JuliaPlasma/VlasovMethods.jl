@@ -77,7 +77,7 @@ end
 # velocity dimensions and element type `T`. Every array is concrete and typed in `T` so that
 # `CacheDict` lookup stays inferable and vector-field evaluations allocate nothing.
 struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
-    VT, RT, GT, BT, WT, MWT} <: Cache{T}
+    VT, RT, GT, BT, WT, MWT} <: EntropyCache{T}
     pdist::PT
     sdist::ST
 
@@ -249,6 +249,14 @@ struct MetriplecticLenardBernstein{
     end
 end
 
+@noinline function _throw_dS_size_mismatch(name, got, expected)
+    throw(DimensionMismatch("compute_dS!: $(name) has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_dS_alias(name)
+    throw(ArgumentError("compute_dS!: output `dS` must not alias input `$(name)`"))
+end
+
 @doc raw"""
     compute_dS!(dS, buf, J, v, sdist::SplineDistribution{<:Any, XD, 1}, pdist)
     compute_dS!(dS, vals, ders, J, v, sdist::SplineDistribution{<:Any, XD, VD}, pdist)
@@ -258,14 +266,25 @@ the entropy gradient with respect to particle velocities in one or several veloc
 
 The weight ``w_\alpha`` is read from row 1 of `pdist.particles.w`. The evaluation buffers have
 the local width of the spline basis along each velocity axis so that a call allocates nothing.
+Throws a `DimensionMismatch` on wrong array or buffer sizes, and an `ArgumentError` on
+non-1-based indexing or when `dS` aliases `v` or `J`, before writing to `dS`.
 """
 function compute_dS!(
         dS::AbstractVector, buf::AbstractVector, J::AbstractVector,
         v::AbstractVector, sdist::SplineDistribution{<:Any, XD, 1},
         pdist::ParticleDistribution) where {XD}
     b = sdist.basis
-    N = nbasis(b)
+    M = nbasis(b)
     w = pdist.particles.w
+    N = size(w, 2)
+    size(v) == (N,) || _throw_dS_size_mismatch(:v, size(v), (N,))
+    size(dS) == (N,) || _throw_dS_size_mismatch(:dS, size(dS), (N,))
+    size(J) == (M,) || _throw_dS_size_mismatch(:J, size(J), (M,))
+    lw = local_width(b)
+    size(buf) == (lw,) || _throw_dS_size_mismatch(:buf, size(buf), (lw,))
+    Base.require_one_based_indexing(dS, buf, J, v)
+    Base.mightalias(dS, v) && _throw_dS_alias(:v)
+    Base.mightalias(dS, J) && _throw_dS_alias(:J)
     PT = typeof(eps(zero(eltype(dS))))
 
     fill!(dS, zero(eltype(dS)))
@@ -275,7 +294,7 @@ function compute_dS!(
         acc = zero(eltype(dS))
         for t in eachindex(buf)
             j = basis_index(b, j₀ + t - 1)
-            1 ≤ j ≤ N || continue
+            1 ≤ j ≤ M || continue
             acc += J[j] * buf[t]
         end
         dS[i] = wᵢ * acc
@@ -290,8 +309,22 @@ function compute_dS!(
         pdist::ParticleDistribution) where {XD, VD}
     B = sdist.basis
     bs = bases(B)
-    lin = LinearIndices(B)
+    M = nbasis(B)
     w = pdist.particles.w
+    N = size(w, 2)
+    size(v) == (VD, N) || _throw_dS_size_mismatch(:v, size(v), (VD, N))
+    size(dS) == (VD, N) || _throw_dS_size_mismatch(:dS, size(dS), (VD, N))
+    size(J) == (M,) || _throw_dS_size_mismatch(:J, size(J), (M,))
+    for k in 1:VD
+        lw = local_width(bs[k])
+        size(vals[k]) == (lw,) || _throw_dS_size_mismatch(:vals, size(vals[k]), (lw,))
+        size(ders[k]) == (lw,) || _throw_dS_size_mismatch(:ders, size(ders[k]), (lw,))
+        Base.require_one_based_indexing(vals[k], ders[k])
+    end
+    Base.require_one_based_indexing(dS, J, v)
+    Base.mightalias(dS, v) && _throw_dS_alias(:v)
+    Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    lin = LinearIndices(B)
     PT = typeof(eps(zero(eltype(dS))))
 
     fill!(dS, zero(eltype(dS)))
@@ -479,6 +512,10 @@ end
     throw(DomainError(sz, "metriplectic_rhs!: velocity array must not be empty"))
 end
 
+@noinline function _throw_mlb_alias(name)
+    throw(ArgumentError("metriplectic_rhs!: output `v̇` must not alias input `$(name)`"))
+end
+
 function _check_metriplectic_dims(
         v̇, v, dS, mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {VD}
     size(v̇) == size(v) || _throw_mlb_size_mismatch(:v̇, size(v̇), size(v))
@@ -488,6 +525,8 @@ function _check_metriplectic_dims(
     expected = VD == 1 ? (N,) : (VD, N)
     size(v) == expected || _throw_mlb_size_mismatch(:v, size(v), expected)
     Base.require_one_based_indexing(v̇, v, dS)
+    Base.mightalias(v̇, v) && _throw_mlb_alias(:v)
+    Base.mightalias(v̇, dS) && _throw_mlb_alias(:dS)
     return nothing
 end
 

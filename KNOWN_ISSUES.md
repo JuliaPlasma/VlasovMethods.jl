@@ -2108,3 +2108,69 @@ has left the file, or that lived only on a merged branch, stays taken.
   checked.
 - **kind:** defect
 - **found:** 2026-12-12
+
+### K245 · `compute_coefficients` and `compute_coefficients_rclb` form the uncentered determinant `Δ = n * neps - nu^2`, so constant non-zero velocities can leave `O(eps(T))` cancellation noise and return finite coefficients instead of throwing `ArgumentError`.
+
+- **location:** `src/models/lenard_bernstein_conservative.jl` `Δ = n * neps - nu^2`
+- **evidence:** With 7 particles of weight `1/7` at constant velocity `v = fill(T(0.3), 7)` on a
+  cubic `Free()` basis over `[-2, 2]` with `project_function(x -> one(T) + T(0.1) * x, sdist)`,
+  the exact velocity spread is zero, yet `Δ = n * neps - nu^2`
+  (`src/models/lenard_bernstein_conservative.jl` `Δ = n * neps - nu^2`) and the rescaled system
+  (`src/models/rescaled_lenard_bernstein_conservative.jl` `A1 = (n * neps - nu^2) / den`) leave
+  round-off noise and pass the `!isfinite` singularity guard: `compute_coefficients` returns
+  `(-0.0625, -0.125)` in `Float64` and `(-0.083333336f0, -0.083333336f0)` in `Float32`, and
+  `compute_coefficients_rclb` returns `(-8.0, 0.5)` in `Float64` and `(-12.0f0, 1.0f0)` in
+  `Float32`.
+- **kind:** defect
+- **found:** 2026-12-13
+
+### K246 · `compute_moments` squares unscaled velocities `vα` and centred velocities `cα`, so normal extreme velocities whose squares underflow or overflow throw `DomainError` in `_check_velocity_spread` even under the scale-invariant `JeyakumarBracket`.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function compute_moments(v::AbstractMatrix{ST}`
+- **evidence:** Both the 1D (`src/models/lenard_bernstein_metriplectic.jl`
+  `function compute_moments(v::AbstractVector{ST}`) and multi-dimensional
+  (`src/models/lenard_bernstein_metriplectic.jl` `function compute_moments(v::AbstractMatrix{ST}`)
+  moment routines accumulate `vα * vα` and `cα * cα` without power-of-two scaling. On a 2D
+  32-particle `Float32` fixture scaled by `1f-25`, `vα^2` underflows to `0.0f0` and
+  `metriplectic_rhs!` throws `DomainError` in `_check_velocity_spread`; scaled by `1f-22`,
+  `cα^2 ~ 1f-44` is subnormal in `Float32` (though for `DoughertyBracket` the exact `BigFloat`
+  output rounded to `Float32` is itself `O(1f-43)` subnormal with relative momentum drift
+  `0.0192`). At the upper end (`1e200` in `Float64`), `test/models/lenard_bernstein_metriplectic.jl`
+  explicitly pins the 1D base `DomainError` on finite overflow.
+- **kind:** found late
+- **found:** 2026-12-13; matches the 1D base finite-overflow contract
+
+### K247 · `bracket_rhs!` divides `dS / wα` without guarding non-positive particle weights, so a zero weight produces `±Inf` or `NaN` silently.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `v̇[α] = -θ * (dS[α] / wα)`
+- **evidence:** Calling `metriplectic_rhs!` on an 8-particle `Float64` 1D fixture with
+  `pdist.particles.w[1, 1] = 0.0`, `v = collect(range(-1.0, 1.0; length = 8))`, and
+  `dS = ones(8)` returns `v̇[1] = -Inf` without throwing. The same unguarded division `dS / wα`
+  appears in the 1D and multi-dimensional `DoughertyBracket` and `JeyakumarBracket` methods of
+  `bracket_rhs!`, whose documented domain assumes positive finite weights.
+- **kind:** found late
+- **found:** 2026-12-13; pre-existing in 1D and carried to multi-dimensional `bracket_rhs!`
+
+### K248 · `setup_1d1v` and `setup_1d2v` in `test/integration/collision_operators.jl` draw typed seeded random numbers `rand(rng, T, …)` instead of untyped `Float64` draws rounded to `T`.
+
+- **location:** `test/integration/collision_operators.jl` `pdist.particles.v[1, :] .= (T(4) .* rand(rng, T, N)) .- T(2)`
+- **evidence:** Both `setup_1d1v` (`test/integration/collision_operators.jl`
+  `pdist.particles.v[1, :] .= (T(4) .* rand(rng, T, N)) .- T(2)`) and `setup_1d2v`
+  (`test/integration/collision_operators.jl`
+  `pdist.particles.v .= (T(4) .* rand(rng, T, 2, npart)) .- T(2)`) pass `T` directly to `rand`,
+  which consumes a different stream for `Float32` than for `Float64`. Both fixtures currently run
+  only in `Float64` against the pinned reference files in `test/data/`, and changing the draw
+  requires regenerating those references.
+- **kind:** defect
+- **found:** 2026-12-13
+
+### K249 · `test/helpers/generate_collision_reference.jl` still calls the removed pre-unification Lenard–Bernstein entry points and field names.
+
+- **location:** `test/helpers/generate_collision_reference.jl` `VlasovMethods.LB_rhs!(v̇, v,`
+- **evidence:** The manual reference generator calls `LB_rhs!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`,
+  the 4-argument `collisional_vectorfield!(v̇, v, nothing, mlb)`, and `model.dist` /
+  `model.ent.dist`, which were removed when the Lenard–Bernstein operators unified onto
+  `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`. Updating scripts
+  and reference helpers is deferred to the follow-up scripts and documentation pass.
+- **kind:** not verified
+- **found:** 2026-12-13; deferred by the collision unification plan scope split
