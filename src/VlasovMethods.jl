@@ -121,6 +121,8 @@ export plot_distribution, plot_particles, plot_series, plot_groups, plot_damping
        plot_phase_space, plot_velocity_projections, animate_velocity_projections
 export plot_collision_distribution, plot_drift, plot_entropy, plot_error, plot_convergence,
        plot_cost
+export plot_landau_distribution, plot_landau_conservation, plot_landau_entropy,
+       plot_landau_moments, animate_landau_evolution, animate_landau_comparison
 
 # entropy models
 
@@ -320,9 +322,12 @@ export IntegratorParameters, ReducedIntegratorCache, integrate_vp, reduced_integ
 # The diagnostics of a sweep. Each takes arrays rather than the `Snapshots` a march writes, so a
 # caller whose data is no `Snapshots` uses the same functions.
 include("particles/diagnostics.jl")
+include("particles/landau_diagnostics.jl")
 
 export best_and_worst, energy_drift, field_energy_error, growth_rate, potential_error,
        saved_indices, trajectory_errors
+export velocity_moments_2d, anisotropy_decay_rate, commensurate_bin_edges,
+       weighted_histogram_2d, bkw_fourth_moment
 
 # The Hamiltonian of the analytic quadratic model, which the reduced ODE and PODE forms of
 # `ReducedBasisMethods` take as `∇H!`, and the lift of one of their solutions back to `(q, p)`.
