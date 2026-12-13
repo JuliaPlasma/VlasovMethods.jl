@@ -63,7 +63,7 @@ GeometricEquations = "0.21.5"
 # GeometricIntegratorsBase whose GeometricSolvers extension takes a GeometricSolvers method as the
 # `solver` of a `GeometricIntegrator`, which the default solver of the grid 1D1V implicit midpoint
 # is.
-GeometricIntegrators = "0.19"
+GeometricIntegrators = "0.19, 0.20"
 GeometricIntegratorsBase = "0.7.3"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
 # of the 0.10 line, against which it is tested.
