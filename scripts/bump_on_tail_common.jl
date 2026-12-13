@@ -98,12 +98,11 @@ end
     initial_particles(o)
 
 The bump-on-tail particles of the options `o`: `o.particles` particles drawn by accept–reject at
-`κ₀` after `Random.seed!(o.seed)`. Every sample of a sweep starts from them.
+`κ₀` from `BumpOnTail(κ = κ₀, seed = o.seed)`. Every sample of a sweep starts from them.
 """
 function initial_particles(o)
-    Random.seed!(o.seed)
     dist = ParticleDistribution(1, 1, o.particles)
-    initialize!(dist, BumpOnTail(κ = KAPPA_REFERENCE))
+    initialize!(dist, BumpOnTail(κ = KAPPA_REFERENCE, seed = o.seed))
     return dist.particles
 end
 

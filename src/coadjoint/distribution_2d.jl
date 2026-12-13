@@ -294,8 +294,10 @@ Fields:
     (finite; default `zero(T)`); nonzero `B0` requires periodic Dirac flux quantisation
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
-  - `U::Array{Complex{T}, 3}`: `Nx × Ny × R` orbital tensor;
-  - `Λ::Vector{T}`: length-`R` vector of non-negative orbital weights.
+  - `U::Array{Complex{T}, 3}` (`const`): `Nx × Ny × R` orbital tensor;
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights.
+
+`U` and `Λ` cannot be rebound and are updated in place.
 
     CoadjointOrbitDistribution2D(basis, U, Λ; q = -one(T), B0 = zero(T))
 
@@ -327,15 +329,14 @@ matching the general `f0` constructor whenever ``g_x(x) F_{v_x}(v_x) \ge 0`` and
 
 [`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, purity_casimir,
-cubic_casimir, gauss_error, max_orthonormality_error)` with every field of type `T`:
+cubic_casimir, max_orthonormality_error)` with every field of type `T`:
 
   - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
     Nyquist index, `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
-  - the structural Gauss residual `gauss_error`, which measures round-off only, and elementwise
-    `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
+  - elementwise `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`.
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
 intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so
@@ -345,8 +346,8 @@ mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
     const q::T
     const B0::T
-    U::Array{Complex{T}, 3}
-    Λ::Vector{T}
+    const U::Array{Complex{T}, 3}
+    const Λ::Vector{T}
 
     function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real};
@@ -687,9 +688,6 @@ Base.size(d::CoadjointOrbitDistribution2D, dim::Integer) = size(d.U, dim)
 
 function _check_distribution_2d_shape(
         d::CoadjointOrbitDistribution2D, context::AbstractString)
-    Nx, Ny = d.basis.Nx, d.basis.Ny
-    (size(d.U, 1) == Nx && size(d.U, 2) == Ny) || throw(DimensionMismatch(
-        "$context: d.U has spatial size ($(size(d.U, 1)), $(size(d.U, 2))), expected ($Nx, $Ny)"))
     length(d.Λ) == size(d.U, 3) || throw(DimensionMismatch(
         "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 3))"))
     return nothing
@@ -741,21 +739,16 @@ end
 
 Compute the exact 2D2V operator invariants of `d` in precision `T`, returning a `NamedTuple` with
 fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `momentum_y`,
-`purity_casimir`, `cubic_casimir`, `gauss_error`, and `max_orthonormality_error`, each of type `T`.
+`purity_casimir`, `cubic_casimir`, and `max_orthonormality_error`, each of type `T`.
 
 Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
 using `d.basis.G_hat` on the modes without a Nyquist index, with
 `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
-`energy == energy_kinetic + energy_potential`, `gauss_error = max|-Δ ϕ - q n_G|`, where `n_G` is
-`n` without its mean and its Nyquist modes, which `G_hat` gives no potential, and
+`energy == energy_kinetic + energy_potential`,
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`.
 
-`gauss_error` is a structural identity: `ϕ` is the Poisson solve of `q n_G`, and the residual
-applies the same `k2` whose inverse gives `ϕ`, so it measures the round-off of `k2 * inv(k2)`
-for every state and detects no Gauss-law violation.
-
-Throws `DimensionMismatch` if `d.U` or `d.Λ` has been rebound to incompatible dimensions. Every
+Throws `DimensionMismatch` if `d.Λ` has been resized away from the rank of `d.U`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 2D
 FFTs, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose values approach `floatmin(T)` or
 `floatmax(T)` can underflow or overflow (K192, K196).
@@ -785,25 +778,14 @@ function coadjoint_invariants(
 
     n_hat = fft(n_c)
     ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
-    res_hat = Matrix{Complex{T}}(undef, Nx, Ny)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        G_ij = basis.G_hat[i, j]
-        ph = (q * G_ij) * n_hat[i, j]
-        ϕ_hat[i, j] = ph
-        res_hat[i, j] = iszero(G_ij) ? zero(Complex{T}) :
-                        basis.k2[i, j] * ph - q * n_hat[i, j]
+        ϕ_hat[i, j] = (q * basis.G_hat[i, j]) * n_hat[i, j]
     end
     ϕ = real.(ifft(ϕ_hat))
-    res = ifft(res_hat)
 
     mass = (basis.hx * basis.hy) * sum(n)
     energy_potential = (T(0.5) * q) * (basis.hx * basis.hy) * dot(n, ϕ)
-
-    gauss_error = zero(T)
-    @inbounds for r in res
-        gauss_error = max(gauss_error, abs(real(r)))
-    end
 
     energy_kinetic = zero(T)
     momentum_x = zero(T)
@@ -877,8 +859,7 @@ function coadjoint_invariants(
     energy = energy_kinetic + energy_potential
 
     return (; mass, energy_kinetic, energy_potential, energy,
-        momentum_x, momentum_y, purity_casimir, cubic_casimir,
-        gauss_error, max_orthonormality_error)
+        momentum_x, momentum_y, purity_casimir, cubic_casimir, max_orthonormality_error)
 end
 
 struct _Fourier2DWorkspaceData{

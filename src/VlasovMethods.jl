@@ -1,9 +1,5 @@
 module VlasovMethods
 
-using Logging: global_logger
-using TerminalLoggers: TerminalLogger
-global_logger(TerminalLogger())
-
 using FFTW
 using HDF5
 using LinearAlgebra
@@ -122,7 +118,7 @@ export check_conservation_basis, project_function, project_Maxwellian
 include("plotting.jl")
 
 export plot_distribution, plot_particles, plot_series, plot_groups, plot_damping,
-       plot_phase_space, plot_velocity_projections
+       plot_phase_space, plot_velocity_projections, animate_velocity_projections
 export plot_collision_distribution, plot_drift, plot_entropy, plot_error, plot_convergence,
        plot_cost
 

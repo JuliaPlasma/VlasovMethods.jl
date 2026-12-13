@@ -10,7 +10,6 @@
 include(joinpath(@__DIR__, "options.jl"))
 
 using Printf
-using Random
 
 using CairoMakie
 using HDF5
@@ -28,10 +27,8 @@ const DOMAIN = (0.0, 1.0)
 function main(o)
     tspan = (0.0, o.final_time)
 
-    # create and initialize particle distribution function; `NormalDistribution` draws from the
-    # global generator, so it is seeded here
-    Random.seed!(o.seed)
-    dist = initialize!(ParticleDistribution(1, 1, o.npart), NormalDistribution())
+    # create and initialize particle distribution function, drawn with the seed of the options
+    dist = initialize!(ParticleDistribution(1, 1, o.npart), NormalDistribution(seed = o.seed))
 
     # create electrostatic potential
     potential = Potential(PeriodicBasisSpline(DOMAIN, o.order, o.ncells))

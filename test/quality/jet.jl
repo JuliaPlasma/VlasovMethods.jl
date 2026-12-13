@@ -210,6 +210,34 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
         end
     end
 
+    # test/gridbased/parity.jl and test/gridbased/parity_midpoint.jl: the residual and the JVP of
+    # the f⁺ solve of `ParitySplitting` and of the Schur midpoint solve of `ParityMidpoint`, on
+    # their `@allocated` calls with the step buffers, at the `Float64` and `Float32` argument
+    # types of those tests.
+    for T in (Float64, Float32)
+        xd = (zero(T), T(4π))
+        pgdist = GridDistribution(ones(T, 16, 32), xd, (T(-7.5), T(7.5)))
+        pgmodel = VlasovPoisson(pgdist, Potential(FFTWBasis(xd, 16)))
+        V = Vector{T}
+        ps = ParitySplitting(pgmodel, (0, 1), T(0.1))
+        psbuffers = VlasovMethods._parity_buffers(ps)
+        @test isempty(JET.get_reports(JET.report_opt(VlasovMethods._parity_fplus_residual!,
+            (V, V, typeof(ps), V, V, V, V, T, typeof(psbuffers));
+            target_modules = (VlasovMethods,))))
+        @test isempty(JET.get_reports(JET.report_opt(VlasovMethods._parity_fplus_jvp!,
+            (V, V, typeof(ps), V, T, typeof(psbuffers)); target_modules = (VlasovMethods,))))
+        pmid = ParityMidpoint(pgmodel, (zero(T), one(T)), T(0.1))
+        pmbuffers = VlasovMethods._grid_parity_midpoint_buffers(pmid)
+        @test isempty(JET.get_reports(JET.report_opt(
+            VlasovMethods._grid_parity_midpoint_residual!,
+            (V, V, typeof(pmid), V, V, V, V, T, typeof(pmbuffers));
+            target_modules = (VlasovMethods,))))
+        @test isempty(JET.get_reports(JET.report_opt(
+            VlasovMethods._grid_parity_midpoint_jvp!,
+            (V, V, V, typeof(pmid), V, V, V, T, typeof(pmbuffers));
+            target_modules = (VlasovMethods,))))
+    end
+
     # test/integration/metriplectic_solve.jl: the in-place metriplectic Picard step, on its
     # `@allocated` call, at the `Float32` and `Float64` argument types of that test, with the
     # `Float64` tolerances it passes in both precisions.

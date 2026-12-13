@@ -68,6 +68,11 @@ _unitarity_error(d) = opnorm(adjoint(d.U) * d.U - I)
 
 _mass_tol(::Type{Float64}) = 1e-13
 _mass_tol(::Type{Float32}) = 1.0f-5
+# The mass error of the long relaxation run accumulates over thousands of steps. Float32: the
+# bound is about 840 eps(Float32). The error reaches 3.64e-5 on x86_64 CI, and 1.06e-5 to 1.29e-5
+# elsewhere.
+_long_run_mass_tol(::Type{Float64}) = _mass_tol(Float64)
+_long_run_mass_tol(::Type{Float32}) = 1.0f-4
 _unitary_tol(::Type{Float64}) = 1e-12
 # Float32: the eps multiple that the Float64 bound allows, 4096 eps. LAPACK's ?heevr loses
 # orthogonality on the cluster of near-zero eigenvalues of ρ', measured up to 593 eps at N = 16.
@@ -397,7 +402,7 @@ end
             min_Λ = min(min_Λ, minimum(d.Λ))
         end
         @test max_increase <= tol_D
-        @test max_mass_err < _mass_tol(T)
+        @test max_mass_err < _long_run_mass_tol(T)
         @test max_unitary_err < _unitary_tol(T)
         @test min_Λ >= zero(T)
         @test D isa T && max_mass_err isa T && max_unitary_err isa T
