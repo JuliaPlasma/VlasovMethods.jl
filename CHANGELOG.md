@@ -1490,6 +1490,19 @@ their own, except for what they removed and narrowed, which is listed in full be
   round-off: it converged in the Julia 1 and Julia min core jobs of CI and refused on macOS arm64
   with Julia 1.13.5. After one iteration ‖F‖ is 8e-4 to 3e-2 in every substep and both
   precisions, and the step refuses with `MAXITERS`. Only the test changes.
+- **The Jacobian–vector product of `GalerkinMidpoint` reuses the potential of the midpoint that
+  the residual solved at the same Newton iterate (audit finding P8).** Each GMRES matvec solved
+  the Poisson equation of the midpoint `(A + Y)/2` once more, although it depends only on the
+  iterate. The residual now stores a copy of its iterate and the Hamiltonian values of its
+  midpoint in a store that each step creates once; the product takes them when its iterate
+  equals the stored one in every element, and solves the potential again otherwise, so a solver
+  that calls the product at another iterate gets the same result. The states agree bit for bit.
+- **The combined call `f(E, X, w, t)` of a `ReducedElectricField` whose evaluation basis is its
+  position basis lifts `Ψ X` once (audit finding P9).** It deposited at `Ψₓ X` and lifted `X`
+  again by `Ψₚ` into a second buffer, though the three-argument constructor passes one `Ψ` as
+  both; it now evaluates the field at the one lift. A field with another `Ψₚ`, such as a
+  `DEIMElectricField`, keeps both lifts, and so do separate `update!` and `efield!` calls, which
+  may get different `X`. The field agrees bit for bit.
 
 ## [0.5.1] — 2026-11-25
 

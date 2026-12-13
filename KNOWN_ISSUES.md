@@ -862,9 +862,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K133 · The element-type assertions of the run, step and stopping testsets of the spline Galerkin model cannot fail, and the step testset asserts none.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:442`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl`
+  `eltype(z) === T && eltype(times) === T`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:376-377`), and
+  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl`
+  `h5z = create_dataset(` and `h5t = create_dataset(`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
   type a step computes. A step that promoted would raise no error there: it would be rounded on
