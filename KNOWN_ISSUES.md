@@ -2174,3 +2174,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   and reference helpers is deferred to the follow-up scripts and documentation pass.
 - **kind:** not verified
 - **found:** 2026-12-13; deferred by the collision unification plan scope split
+
+### K250 · Direct calls to `compute_dS!` do not check `Base.mightalias` on the mutated workspace buffers `buf`, `vals[k]`, and `ders[k]`.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `dS::AbstractVector, buf::AbstractVector, J::AbstractVector,`
+- **evidence:** Both the 1D (`src/models/lenard_bernstein_metriplectic.jl`
+  `dS::AbstractVector, buf::AbstractVector, J::AbstractVector,`) and multi-dimensional
+  (`src/models/lenard_bernstein_metriplectic.jl`
+  `dS::AbstractMatrix, vals::NTuple{VD, AbstractVector},`) methods of `compute_dS!` guard `dS`
+  against aliasing `v` and `J` and check `buf`/`vals[k]`/`ders[k]` sizes and 1-based indexing,
+  but do not check `Base.mightalias` between those mutated workspace arrays and `dS`, `v`, `J`, or
+  other `vals`/`ders` slots on direct calls outside `collisional_vectorfield!`/`metriplectic_rhs!`:
+  1D `buf === dS` gives `max_err = 0.857`, 1D `buf === v` mutates `v`, and 2D
+  `vals[1] === ders[1]` gives `max_err = 0.292`.
+- **kind:** found late
+- **found:** 2026-12-13
