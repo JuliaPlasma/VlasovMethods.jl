@@ -1,26 +1,40 @@
 module VlasovMethods
 
-using FFTW
-using HDF5
-using LinearAlgebra
+using FFTW: FFTW, fft, fft!, ifft, ifft!, plan_fft, plan_fft!, plan_ifft, plan_ifft!
+using HDF5: HDF5, attributes, attrs, create_dataset, create_group, h5open
+using LinearAlgebra: LinearAlgebra, Diagonal, Hermitian, I, Symmetric, UpperTriangular,
+                     cholesky, dot, eigen, issuccess, ldiv!, lmul!, lu, lu!, mul!, norm, qr,
+                     qr!, rank, rmul!, schur, svd, svd!, svdvals, transpose!, ×, ⋅
 using MultiIndexArrays: multiindex, linearindex, GridTensor, MultiIndexAxis,
                         MultiIndexLazyArray
-using Parameters
-using ParticleMethods
-using PoissonSolvers
-using ProgressMeter
-using Random
+using Parameters: Parameters, @unpack
+using ParticleMethods: ParticleMethods, ParticleList, charge, mass
+using PoissonSolvers: PoissonSolvers, PoissonSolver, PoissonSolverFFT,
+                      PoissonSolverMatrixFree, PoissonSolverSpline, Potential
+using ProgressMeter: ProgressMeter, @showprogress
+using Random: Random, AbstractRNG, MersenneTwister, randexp
 using ReducedBasisMethods: ReducedTensor
-using Sobol
+using Sobol: Sobol, SobolSeq
 using SparseArrays: SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse
-using SpecialFunctions
-using StaticArrays
+using SpecialFunctions: SpecialFunctions, erfinv
+using StaticArrays: StaticArrays, @SMatrix, SVector
 
 # The particle sums of the Lenard-Bernstein coefficients add one term at a time to a running sum
 # and its error, which keeps the sum in the type of the state to a few ulp.
 using GeometricBase.Utils: compensated_summation
 
-using SimpleSplines
+using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Constraint,
+                     CyclicBandedLU, Dirichlet, Free, GeneralMesh, GradedMesh,
+                     KroneckerMass, Natural, Neumann, Periodic, PeriodicBSplineBasis,
+                     RandomMesh, RecombinedBSplineBasis, Robin, Spline, SplineQuadrature,
+                     TensorProductBasis, TensorProductQuadrature, UniformMesh, bases,
+                     basis_index, basis_integrals, basis_values, breakpoints,
+                     contract_workspace, degree, derivative_matrix, domain, evaluate!,
+                     evaluate_all, evaluate_all!, grid, l2_projection, l2_projection!,
+                     leftendpoint, local_width, mass_solve!, mass_workspace, meshwidth,
+                     nbasis, ncells, nodes, order, polynomial_reproduction,
+                     quadrature_grid_size, quadrature_nodes, quadrature_order,
+                     quadrature_weights, quadratures, rightendpoint, stiffness_matrix, ⊗
 import SimpleSplines: basis, coefficients, derivative, evaluate, mass_matrix, mass_operator
 
 # The reduced bases of a snapshot sweep are `ReducedBasisMethods`', and the parameter samples that
