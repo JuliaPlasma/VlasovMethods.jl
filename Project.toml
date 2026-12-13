@@ -89,8 +89,9 @@ Random = "1"
 # VlasovMethods; 0.5 is the first that binds ReducedComplexityModeling 0.6.
 ReducedBasisMethods = "0.5"
 # ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6 is
-# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9.
-ReducedComplexityModeling = "0.6"
+# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9. 0.6.1 is the
+# first that admits GeometricSolutions 0.7, which GeometricIntegratorsBase 0.8 requires.
+ReducedComplexityModeling = "0.6.1"
 # 0.4 is the first SimpleSplines with the caller-buffer `evaluate!` and an evaluation that returns
 # the precision of the point.
 SimpleSplines = "0.4, 0.5"

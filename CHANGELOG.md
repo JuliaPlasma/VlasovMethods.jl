@@ -706,7 +706,8 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
   reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
   `GeometricIntegratorsBase` by `"0.8"`, `GeometricSolvers` by `"0.1.8"`, `GeometricBase` by
-  `"0.15.5"` and `GeometricEquations` by `"0.21.9"`, and `test/Project.toml` bounds
+  `"0.15.5"`, `GeometricEquations` by `"0.21.9"` and `ReducedComplexityModeling` by `"0.6.1"`
+  (the first that admits GeometricSolutions 0.7), and `test/Project.toml` bounds
   `GeometricSolutions` by `"0.7.4"`; these raise the floors that the entry of
   GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that GeometricIntegrators
   0.21 and GeometricIntegratorsBase 0.8 require (GeometricSolvers 0.1.8 makes
