@@ -19,6 +19,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`MetriplecticLenardBernstein` supports arbitrary velocity dimensions (`VD ≥ 1`, tested in 1D
+  and 2D) via the covariant Gram-determinant Dougherty and Jeyakumar brackets.** Both
+  `DoughertyBracket()` and `JeyakumarBracket()` conserve momentum and kinetic energy to round-off
+  for arbitrary non-uniform weights and anisotropic velocities in `Float32` and `Float64`, with a
+  symmetric positive semi-definite bracket operator, zero allocations in `collisional_vectorfield!`
+  and `compute_J!`, exact `ForwardDiff.Dual` derivatives, and two-pass compensated centred
+  temperature `θ_h = (1 / (d * n_h)) Σ w_γ |v_γ - u_h|²` that avoids catastrophic cancellation at
+  large drift velocities and extreme velocity scales.
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -828,6 +836,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Lenard–Bernstein collision operators share `CollisionOperator <: VlasovModel`, unified fields
+  `distribution` and `entropy`, unified cache `LenardBernsteinCache`, and 3-argument
+  `collisional_vectorfield!(v̇, v, model)` (closes K24).** `LenardBernstein`,
+  `ConservativeLenardBernstein`, `RescaledConservativeLenardBernstein`, and
+  `MetriplecticLenardBernstein` all subtype `CollisionOperator`, rename their `dist` and `ent`
+  fields to `distribution` and `entropy` (with accessors `distribution(m)` and `entropy(m)` and no
+  deprecated aliases), and `CollisionEntropy` renames `dist` to `distribution`.
+  `LenardBernsteinCache` replaces `LBCache`, `CLBCache`, and `RCLBCache`, and dimension-agnostic
+  `compute_J!(J, sdist, cache)` moves into `src/entropies/collision_entropy.jl`. The obsolete
+  helpers `LB_rhs!` (K24), `LB_rhs_GI!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`, `compute_entropy`, and
+  `compute_dS_discrete_gradient!`, along with the 4-argument `collisional_vectorfield!` method on
+  `MetriplecticLenardBernstein`, are removed. Empty velocity arrays throw `DomainError` and
+  mismatched `v`/`v̇` or `dS` arrays throw `DimensionMismatch` before mutating output buffers.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6

@@ -1,38 +1,16 @@
-# The particles, the spline and the work arrays of a conservative Lenard–Bernstein right-hand
-# side in the element type `T` of a state, as `LBCache` holds them. A cache belongs to one task.
-struct CLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}, VT} <: Cache{T}
-    pdist::PT
-    sdist::ST
-
-    rhs::Vector{T}
-    values::VT
-
-    function CLBCache{T}(pdist, sdist) where {T}
-        values = _local_buffers(sdist.basis, T)
-        new{T, typeof(pdist), typeof(sdist), typeof(values)}(
-            pdist, sdist, zeros(T, nbasis(sdist.basis)), values)
-    end
-end
-
-function CLBCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) where {T}
-    CLBCache{T}(pdist, sdist)
-end
-
-@collision_cache CLBCache buffers
-
 @doc raw"""
-    ConservativeLenardBernstein(dist, ent; ν = 1.0)
+    ConservativeLenardBernstein(distribution, entropy; ν = 1.0)
 
 The conservative Lenard–Bernstein collision operator of the PD-LB manuscript on the particles of
-`dist`, with the entropy `ent`, a [`CollisionEntropy`](@ref) of a `SplineDistribution`, and the
-collision frequency `ν`. The particle velocities move with
+`distribution`, with the entropy `entropy`, a [`CollisionEntropy`](@ref) of a `SplineDistribution`,
+and the collision frequency `ν`. The particle velocities move with
 
 ```math
 \dot{v}_\alpha = - \nu \left( \frac{f_s'(v_\alpha)}{f_s(v_\alpha)} + A_1 + A_2 v_\alpha \right) ,
 ```
 
 `eq:velocity_ode` of the manuscript, where ``f_s`` is the projection of the particles onto the
-spline distribution of `ent`, and the coefficients ``A_1`` and ``A_2`` of
+spline distribution of `entropy`, and the coefficients ``A_1`` and ``A_2`` of
 [`compute_coefficients`](@ref) are solved at every evaluation from the conservation of the
 momentum and the energy. Every Maxwellian is an equilibrium.
 
@@ -51,9 +29,9 @@ projection is not positive at a particle.
 struct ConservativeLenardBernstein{
     XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, T, CT <: CacheDict} <:
        CollisionOperator
-    dist::DT    # distribution function
-    ent::ET     # entropy 
-    ν::T        # collision frequency 
+    distribution::DT    # distribution function
+    entropy::ET         # entropy
+    ν::T                # collision frequency
 
     cache::CT
 
@@ -76,7 +54,7 @@ struct ConservativeLenardBernstein{
         # a bad basis the diagnostics computed from f_s disagree with the particles', and the
         # H-theorem — which is a statement about f_s — rests on a distribution whose moments are
         # not the ones being conserved.
-        m = polynomial_reproduction(ent.dist.basis)
+        m = polynomial_reproduction(ent.distribution.basis)
         if m < 2
             @warn """
             ConservativeLenardBernstein built on a basis that reproduces polynomials only up \
@@ -88,7 +66,7 @@ struct ConservativeLenardBernstein{
             Periodic() gives 0 because v is not periodic, Dirichlet() gives -1 because every \
             basis function vanishes at the ends.""" maxlog=1
         end
-        cache = CacheDict(CLBCache(dist, ent.dist))
+        cache = CacheDict(LenardBernsteinCache(dist, ent.distribution))
         new{XD, VD, typeof(dist), typeof(ent), T, typeof(cache)}(dist, ent, ν, cache)
     end
 end
@@ -204,13 +182,16 @@ function compute_coefficients(
 end
 
 @doc raw"""
-The conservative Lenard-Bernstein right-hand side,
+    collisional_vectorfield!(v̇, v, model::ConservativeLenardBernstein)
+
+The conservative Lenard–Bernstein right-hand side,
 
 ```math
 \dot{v}_\alpha = - \nu \left( \frac{f_s'(v_\alpha)}{f_s(v_\alpha)} + A_1 + A_2 v_\alpha \right) ,
 ```
 
-which is `eq:velocity_ode` of the Lenard-Bernstein manuscript.
+which is `eq:velocity_ode` of the Lenard–Bernstein manuscript, written into `v̇` using the buffers
+of `model.cache[eltype(v)]`.
 
 !!! note "The sign"
     The particles move with the transport velocity
@@ -221,19 +202,23 @@ which is `eq:velocity_ode` of the Lenard-Bernstein manuscript.
     centred Maxwellian of any width ``\sigma`` gives ``A_1 = 0`` and ``A_2 = \sigma^{-2}``, so
     ``a = 0``: the operator conserves the energy, and every Maxwellian is an equilibrium.
 """
-function CLB_rhs_GI!(v, t, q::AbstractArray{ST}, params) where {ST}
-    (; sdist, rhs, values) = params.model.cache[ST]
+function collisional_vectorfield!(
+        v̇::AbstractArray, v::AbstractArray{ST},
+        model::ConservativeLenardBernstein) where {ST}
+    _check_vectorfield_dims(v̇, v, model)
+    (; sdist, rhs, values) = model.cache[ST]
 
-    fs = _projection!(rhs, values, q, params.idist, sdist)
+    fs = _projection!(rhs, values, v, model.distribution, sdist)
 
-    A1, A2 = compute_coefficients(sdist, params.idist, q, values)
+    A1, A2 = compute_coefficients(sdist, model.distribution, v, values)
+    ν = model.ν
 
-    for α in eachindex(v, q)
-        qα = q[α]
-        v[α] = -params.ν *
-               (evaluate!(values, fs, qα, 1) / evaluate!(values, fs, qα) + (A1 + A2 * qα))
+    for α in eachindex(v̇, v)
+        vα = v[α]
+        v̇[α] = -ν *
+               (evaluate!(values, fs, vα, 1) / evaluate!(values, fs, vα) + (A1 + A2 * vα))
     end
-    return v
+    return v̇
 end
 
 # The velocity space is 1D, in any spatial dimension: a scalar velocity and one weight per particle.
@@ -244,7 +229,7 @@ end
 
 The `GeometricIntegrator` that steps the particle velocities of the conservative
 Lenard–Bernstein model `model` over `tspan` with step `tstep`, in the state
-`copy(model.dist.particles.v[1, :])`.
+`copy(model.distribution.particles.v[1, :])`.
 
 `method` is any `GeometricIntegrators` method for an `ODEProblem`, given in the same position as
 in the constructor of `LenardBernstein`.
@@ -252,7 +237,7 @@ in the constructor of `LenardBernstein`.
 `solver` is the nonlinear solver of an implicit `method`, as for the `GeometricIntegrator` of
 [`LenardBernstein`](@ref): for `ImplicitMidpoint()`, the default, it is GeometricSolvers' Newton
 with GMRES on the forward-mode Jacobian–vector product of the residual, with
-`maxiter = max(30, M + 3)` for the `M` basis functions of the spline of `model.ent` and the
+`maxiter = max(30, M + 3)` for the `M` basis functions of the spline of `model.entropy` and the
 forcing fixed at `64eps(T)` in the element type `T` of the particle velocities, which holds no
 ``N \times N`` matrix for ``N`` particles. The Jacobian of the right-hand side is a diagonal plus
 a matrix of rank at most ``M + 2``, through the spline coefficients and ``A_1``, ``A_2``. With
@@ -264,12 +249,10 @@ LU factorisation of the Jacobian.
 function GeometricIntegrator(
         model::ConservativeLenardBernstein{<:Any, 1}, tspan::Tuple, tstep::Real,
         method = Integrators.ImplicitMidpoint(); solver = _lb_solver(method, model))
-    # collect parameters
-    params = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
-    # create geometric problem
+    params = (model = model,)
     equ = GeometricEquations.ODEProblem(
-        CLB_rhs_GI!,
-        tspan, tstep, copy(model.dist.particles.v[1, :]);
+        _collision_ode_rhs!,
+        tspan, tstep, copy(model.distribution.particles.v[1, :]);
         parameters = params)
 
     GeometricIntegrator(model, equ, _lb_integrator(equ, method, solver))

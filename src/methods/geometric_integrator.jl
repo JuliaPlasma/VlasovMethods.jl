@@ -117,11 +117,11 @@ function _matrix_free_solver(::Integrators.ImplicitMidpoint, ::Type{T}, maxiter 
 end
 _matrix_free_solver(method, ::Type, maxiter = 30) = nothing
 
-# The particle models step the first row of `dist.particles.v`; a grid model keeps the whole
-# state in `distribution.values` and has its own method, in
+# The particle models step the first row of `distribution.particles.v`; a grid model keeps the
+# whole state in `distribution.values` and has its own method, in
 # `src/gridbased/vlasov_poisson_1d1v.jl`. Both return the distribution.
 function _write_back!(model, q)
-    model.dist.particles.v[1, :] .= q
+    model.distribution.particles.v[1, :] .= q
 
-    return model.dist
+    return model.distribution
 end

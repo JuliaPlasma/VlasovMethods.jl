@@ -1,11 +1,12 @@
 struct CollisionEntropy{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}} <: Entropy
-    dist::DT
-    # entropy::ET 
+    distribution::DT
 
     function CollisionEntropy(dist::DistributionFunction{<:Any, XD, VD}) where {XD, VD}
         new{XD, VD, typeof(dist)}(dist)
     end
 end
+
+distribution(ent::CollisionEntropy) = ent.distribution
 
 # One method per velocity dimensionality, because the two quadratures report their grid
 # differently and must not be conflated: a `SplineQuadrature` returns the nodes as a plain
@@ -30,7 +31,7 @@ where ``f_s`` is zero or not finite throws a `DomainError`, because ``\log |f_s|
 there.
 """
 function (ent::CollisionEntropy{XD, 1})() where {XD}
-    sdist = ent.dist
+    sdist = ent.distribution
     q = sdist.quadrature
     fs = sdist.spline
     x = quadrature_nodes(q)
@@ -46,7 +47,7 @@ function (ent::CollisionEntropy{XD, 1})() where {XD}
 end
 
 function (ent::CollisionEntropy{XD, VD})() where {XD, VD}
-    sdist = ent.dist
+    sdist = ent.distribution
     q = sdist.quadrature
     fs = sdist.spline
     X = quadrature_nodes(q)
@@ -63,11 +64,91 @@ function (ent::CollisionEntropy{XD, VD})() where {XD, VD}
 end
 
 # log|f| is -Inf where f is zero and undefined where f is not finite; every other value, a
-# negative one included, has a finite logarithm. The entropy, `compute_J!` of both metriplectic
-# models and `compute_entropy` sample log|f_s| at the quadrature nodes and refuse such a node.
+# negative one included, has a finite logarithm. `CollisionEntropy` and `compute_J!` sample
+# log|f_s| at the quadrature nodes and refuse such a node.
 function _check_log_defined(f, v)
     (f != 0 && isfinite(f)) || throw(DomainError(f,
         "the projected distribution is zero or not finite at v = $(v), so " *
         "log|f_s| is undefined there"))
     return nothing
+end
+
+# The value at `x` of the spline `c` on the basis `b`, with the buffer `values`: the sum of
+# `SimpleSplines._evaluate_block!` in the same order, so the same value to the last bit, without
+# the buffer that the point evaluation allocates. On a `Dirichlet` or `Neumann` basis the block
+# of an end cell reaches past the basis, and those terms are skipped.
+function _spline_value!(values, b, c, x)
+    PT = typeof(eps(zero(eltype(values))))
+    j₀ = evaluate_all!(values, b, PT(x), 0)
+    s = zero(eltype(values))
+    for t in eachindex(values)
+        j = basis_index(b, j₀ + t - 1)
+        1 ≤ j ≤ nbasis(b) || continue
+        s += values[t] * c[j]
+    end
+    return s
+end
+
+@noinline function _throw_foreign_cache_quadrature(f::Symbol)
+    throw(ArgumentError("$(f): `sdist` does not share the quadrature of the cache's spline " *
+                        "distribution"))
+end
+
+@doc raw"""
+    compute_J!(J, sdist, cache::Cache)
+
+The vector
+``\mathbb{L}_k = \sum_i \mathbb{M}^{-1}_{ik} \int \varphi_i \, (1 + \log |f_s|) \, dv`` of
+`eq:defn_Lk` of the Landau and Lenard-Bernstein metriplectic manuscripts, which is the ``L^2``
+projection of ``1 + \log |f_s|`` onto the spline basis of `sdist`, in one or several velocity
+dimensions.
+
+``\log |f_s| = \frac{1}{2} \log (f_s^2)`` stays defined where the ``L^2`` projection of a particle
+distribution undershoots below zero. A quadrature node where ``f_s`` is zero or not finite throws
+a `DomainError`.
+
+Uses the work arrays of `cache` so that a call allocates nothing. Throws an `ArgumentError` when
+`sdist` does not share the quadrature of `cache.sdist`.
+"""
+function compute_J!(J, sdist::SplineDistribution{T, XD, 1}, cache::Cache) where {T, XD}
+    sdist.quadrature === cache.sdist.quadrature ||
+        _throw_foreign_cache_quadrature(:compute_J!)
+    q = sdist.quadrature
+    fs = sdist.spline
+    x = quadrature_nodes(q)
+    w = quadrature_weights(q)
+    g = cache.g
+    values = cache.values
+    PT = typeof(eps(zero(T)))
+
+    for r in eachindex(x, w)
+        f = _spline_value!(values, fs.basis, fs.coefficients, x[r])
+        _check_log_defined(f, x[r])
+        g[r] = PT(w[r]) * (one(f) + log(abs(f)))
+    end
+
+    mul!(cache.rhs, basis_values(q, 0), g)
+    mass_solve!(J, mass_operator(sdist), cache.rhs)
+    return J
+end
+
+function compute_J!(J, sdist::SplineDistribution{T, XD, VD}, cache::Cache) where {T, XD, VD}
+    sdist.quadrature === cache.sdist.quadrature ||
+        _throw_foreign_cache_quadrature(:compute_J!)
+    q = sdist.quadrature
+    fs = sdist.spline
+    X = quadrature_nodes(q)
+    g = cache.g
+    values = cache.values
+    PT = typeof(eps(zero(T)))
+
+    for (r, pt) in enumerate(Iterators.product(X...))
+        f = evaluate!(values, fs.basis, fs.coefficients, map(PT, pt))
+        _check_log_defined(f, pt)
+        g[r] = one(f) + log(abs(f))
+    end
+
+    l2_projection!(cache.Jc, q, g, cache.work)
+    copyto!(J, cache.Jc)
+    return J
 end

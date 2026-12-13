@@ -78,7 +78,7 @@ end
 
     # beyond `M = 27` the cap is `M + 3`: 45 for the 42 functions on 40 cells
     wide = weighted_lenard_bernstein(M, T, 200; ncells = 40)
-    @test nbasis(wide.ent.dist.basis) == 42
+    @test nbasis(wide.entropy.distribution.basis) == 42
     @test VlasovMethods._lb_solver(GeometricIntegrators.ImplicitMidpoint(), wide).linsolve.maxiter ==
           45
 
@@ -172,7 +172,7 @@ end
         VlasovMethods.GeometricIntegrator(weighted_lenard_bernstein(M, T, N),
             (zero(T), nsteps * h), h, method), nsteps)
     model = weighted_lenard_bernstein(M, T, N)
-    w = model.dist.particles.w[1, :]
+    w = model.distribution.particles.w[1, :]
     res = run()
 
     # the midpoint rule conserves the particle momentum `Σ w v` and energy `Σ w v²`, both invariants
@@ -195,9 +195,9 @@ end
     @test abs(sum(w .* explicit.q[end] .^ 2) - E[1]) ≥ 10boundE
 
     # the entropy `S_h` of the projection decreases from step to step
-    sdist = model.ent.dist
+    sdist = model.entropy.distribution
     S = map(res.q) do q
-        projection(q, model.dist, sdist)
+        projection(q, model.distribution, sdist)
         CollisionEntropy(sdist)()
     end
     @test all(diff(S) .< 0)

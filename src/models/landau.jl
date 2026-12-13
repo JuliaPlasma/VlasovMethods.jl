@@ -178,7 +178,7 @@ struct Landau{
     function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ)
-        cache = CacheDict(LandauCache(dist, ent.dist))
+        cache = CacheDict(LandauCache(dist, ent.distribution))
         solver = _landau_solver(eltype(dist.particles.v), length(dist.particles.v))
         new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver)}(
             dist, ent, ν, γ, cache, solver)

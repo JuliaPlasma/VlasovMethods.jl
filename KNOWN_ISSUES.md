@@ -10,9 +10,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** —
 - **evidence:** The metriplectic paths run where the L² projection of a particle distribution
-  changes sign, as the manuscripts do. `CollisionEntropy`, `compute_J!` of `Landau` and of
-  `MetriplecticLenardBernstein` and `compute_entropy` take `log|f_s|`, and throw a `DomainError`
-  only where `f_s` is zero or not finite at a quadrature node. `compute_L!` of `Landau` takes the
+  changes sign, as the manuscripts do. `CollisionEntropy` and `compute_J!`
+  (`src/entropies/collision_entropy.jl` and `src/models/landau.jl`) take `log|f_s|`, and throw a
+  `DomainError` only where `f_s` is zero or not finite at a quadrature node. `compute_L!` of
+  `Landau` takes the
   mobility `|f_s|` and checks no node: a zero contributes zero mobility, and a non-finite value
   enters the matrix. `compute_coefficients` of `ConservativeLenardBernstein` and
   `compute_coefficients_rclb` of `RescaledConservativeLenardBernstein` throw a `DomainError` where
@@ -60,16 +61,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   bases.
 - **kind:** defect
 - **found:** #60
-
-### K24 · The Lenard-Bernstein right-hand sides keep an uncalled `LB_rhs!`.
-
-- **location:** `src/models/lenard_bernstein.jl:80`
-- **evidence:** `LB_rhs!(v̇, v, params, t)` keeps the argument order of an ODE solver that the
-  package does not use, and nothing in `src/` calls it: `LB_rhs_GI!` (`:93`) computes the same
-  right-hand side on the buffers of the model's cache. Outside `src/`, the tests and the reference
-  generator call `LB_rhs!` as an oracle for `LB_rhs_GI!`, so it stays until they have another.
-- **kind:** dead code
-- **found:** #61
 
 ### K27 · The collision stencils wrap the bounded `v`-grid periodically.
 
@@ -393,29 +384,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K87 · The entropy paths refuse `f_s = 0`, although `f log|f|` has a limit there.
 
 - **location:** `src/entropies/collision_entropy.jl`
-- **evidence:** `CollisionEntropy` and `compute_entropy` of `MetriplecticLenardBernstein`
-  (`src/models/lenard_bernstein_metriplectic.jl`) call `_check_log_defined` at every quadrature
-  node, which throws a `DomainError` where `f_s` is zero. The integrand `f log|f|` tends to `0` as
-  `f → 0`, so both could take the value `0` at such a node by continuity and accept it.
-  `compute_J!` of `Landau` and of `MetriplecticLenardBernstein` projects `1 + log|f_s|` itself,
-  which has no finite value at `f_s = 0`, so its refusal stays. The testsets "a zero projection
-  throws" of `test/distributions/spline_distribution.jl` and
+- **evidence:** `CollisionEntropy` calls `_check_log_defined` at every quadrature node, which
+  throws a `DomainError` where `f_s` is zero. The integrand `f log|f|` tends to `0` as `f → 0`,
+  so it could take the value `0` at such a node by continuity and accept it. `compute_J!`
+  (`src/entropies/collision_entropy.jl` and `src/models/landau.jl`) projects `1 + log|f_s|`
+  itself, which has no finite value at `f_s = 0`, so its refusal stays. The testsets "a zero
+  projection throws" of `test/distributions/spline_distribution.jl` and
   `test/models/lenard_bernstein_buffers.jl` assert the current behaviour of the entropy paths.
 - **kind:** defect
 - **found:** #111
 
-### K88 · The right-hand side of `MetriplecticLenardBernstein` throws under the Dougherty bracket where the computed `ε − u²` is not positive, as for all particles at one velocity, where its exact value is a finite zero.
+### K88 · The right-hand side of `MetriplecticLenardBernstein` throws under the Dougherty bracket where the centred temperature `θ` is not positive, as for all particles at one velocity, where its exact value is a finite zero.
 
 - **location:** `src/models/lenard_bernstein_metriplectic.jl`
 - **evidence:** `metriplectic_rhs!` calls `_check_velocity_spread` before `bracket_rhs!` for
-  either bracket, and the check throws a `DomainError` where the computed `ε − u²` is at most
-  zero or the variance is at most `eps(T) ε`. Under `DoughertyBracket`, the terms of
-  `bracket_rhs!` carry the factors `ε − u²`, `ε − u v` and `v − u`, which for particles at one
-  velocity `v = u` are all zero in exact arithmetic, so the exact right-hand side is a finite
-  zero and the throw is stricter than the form needs. Under `JeyakumarBracket` the factor
-  `n/(ε − u²)` is undefined there, so the throw is needed. The testsets "a degenerate velocity
-  set throws" and "a computed ε − u² ≤ 0 throws" of
-  `test/models/lenard_bernstein_metriplectic.jl` assert the throw for both brackets.
+  either bracket, and the check throws a `DomainError` where the centred temperature `θ` is at
+  most zero or at most `eps(T) ε`. Under `DoughertyBracket`, the terms of `bracket_rhs!` carry
+  the factors `θ` and `v - u`, which for particles at one velocity `v = u` are all zero in exact
+  arithmetic, so the exact right-hand side is a finite zero and the throw is stricter than the
+  form needs. Under `JeyakumarBracket` the factor `1 / θ` is undefined there, so the throw is
+  needed. The testset "a degenerate velocity set throws" of
+  `test/models/lenard_bernstein_metriplectic.jl` asserts the throw for both brackets.
 - **kind:** defect
 - **found:** #112
 
@@ -469,8 +458,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   of figures 7 and 8 occurs at the end state of a Newton solve that returns at the residual
   `1.14e-10` (K8); the stop of figures 3 to 5 at the seed 1 occurs at an iterate of a Newton
   solve that does not converge (the `stop_state` case below).
-  `LB_rhs_GI!` evaluates `f_s'/f_s + v` at each particle (`src/models/lenard_bernstein.jl:100`)
-  and does not refuse `f_s ≤ 0`. Where an iterate of the Newton solve of the implicit midpoint
+  `collisional_vectorfield!` of `LenardBernstein` evaluates `f_s'/f_s + v` at each particle
+  (`src/models/lenard_bernstein.jl:67`) and does not refuse `f_s ≤ 0`. Where an iterate of the
+  Newton solve of the implicit midpoint
   rule meets a small or negative `f_s` in the tail, the ratio sends a particle out of `[−10, 10]`,
   and the projection throws its `DomainError` naming the domain rather than the sign of `f_s`.
   `julia --project=scripts scripts/pd_lb_fig11.jl --seed 1234 --knots uniform` stops at step 7
