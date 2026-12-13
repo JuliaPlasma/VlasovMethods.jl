@@ -229,11 +229,13 @@ evaluates the periodic B-spline orbitals via `evaluate_all!`. Both paths finish 
 continuous discrete Fourier transform in `v_eval`.
 
 Throws an `ArgumentError` if `x_eval` or `v_eval` contains any non-finite entry (or an entry
-that overflows in `T`). Empty `x_eval` or `v_eval` returns an empty `Matrix{T}` of the
-corresponding shape.
+that overflows in `T`), and a `DimensionMismatch` if `d.U` does not have `length(d.basis)` rows
+or `d.Λ` does not have `size(d.U, 2)` entries. Empty `x_eval` or `v_eval` returns an empty
+`Matrix{T}` of the corresponding shape.
 """
 function wigner_distribution(d::CoadjointOrbitDistribution{T},
         x_eval::AbstractVector{<:Real}, v_eval::AbstractVector{<:Real}) where {T}
+    _check_distribution_shape(d, "wigner_distribution")
     x_e, v_e = _validate_eval_vectors(T, x_eval, v_eval, "wigner_distribution")
     nx_e, nv_e = length(x_e), length(v_e)
     (nx_e == 0 || nv_e == 0) && return Matrix{T}(undef, nx_e, nv_e)
@@ -413,12 +415,14 @@ quadrature ``L^2`` norm on [`CoadjointSplineBasis`](@ref). Defaults to the isotr
 `sigma = sqrt(d.basis.hbar)`.
 
 Throws an `ArgumentError` if `x_eval` or `v_eval` contains any non-finite entry (or overflows
-in `T`), or if `sigma` is not finite and strictly positive in `T`. Empty `x_eval` or `v_eval`
-returns an empty `Matrix{T}` of the corresponding shape.
+in `T`), or if `sigma` is not finite and strictly positive in `T`, and a `DimensionMismatch` if
+`d.U` does not have `length(d.basis)` rows or `d.Λ` does not have `size(d.U, 2)` entries. Empty
+`x_eval` or `v_eval` returns an empty `Matrix{T}` of the corresponding shape.
 """
 function husimi_distribution(d::CoadjointOrbitDistribution{T},
         x_eval::AbstractVector{<:Real}, v_eval::AbstractVector{<:Real};
         sigma::Union{Nothing, Real} = nothing) where {T}
+    _check_distribution_shape(d, "husimi_distribution")
     x_e, v_e = _validate_eval_vectors(T, x_eval, v_eval, "husimi_distribution")
     σ = sigma === nothing ? sqrt(d.basis.hbar) : convert(T, sigma)
     isfinite(σ) && σ > zero(T) || throw(ArgumentError(

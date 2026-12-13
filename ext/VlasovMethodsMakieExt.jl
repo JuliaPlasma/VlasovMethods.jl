@@ -116,6 +116,36 @@ function VlasovMethods.plot_particles(SS::Snapshots, ts::Integer, p::Integer;
     return fig
 end
 
+# The `t` axis of a figure over a whole run: it spans the first to the last time, `t₀` to `t₁`,
+# with no padding. Where the two are not finite, or `t₀ < t₁` does not hold, such as for a series
+# of one value, no span is set and Makie keeps its own limits. Returns whether the span is set.
+function _time_limits!(ax, t₀, t₁)
+    spanned = isfinite(t₀) && isfinite(t₁) && t₀ < t₁
+    spanned && xlims!(ax, t₀, t₁)
+    return spanned
+end
+
+# The span of the times `t` alone. Only a sorted `t` runs from `first(t)` to `last(t)`: on other
+# abscissae, such as the parameters of a sweep in any order, the span would hide points, so Makie
+# keeps its own limits. `issorted` orders a `NaN` after every number, and a sorted `t` between two
+# finite ends holds only finite times, so a `t` that holds a time that is not finite has no span.
+_time_limits!(ax, t::AbstractVector) = issorted(t) && _time_limits!(ax, first(t), last(t))
+
+# The part of the line through the pairs of `t` and `y` within `t₀ ≤ t ≤ t₁`, for a sorted `t` of
+# finite times: the pairs inside, and the values of the line at `t₀` and `t₁` where it reaches
+# them. A line outside the span has no part in it.
+function _clip_line(t, y, t₀, t₁)
+    function value(s)
+        i = searchsortedlast(t, s)
+        t[i] == s && return y[i]
+        return y[i] + (y[i + 1] - y[i]) * (s - t[i]) / (t[i + 1] - t[i])
+    end
+    pairs = vcat([(s, value(s)) for s in (t₀, t₁) if first(t) ≤ s ≤ last(t)],
+        [(t[i], y[i]) for i in eachindex(t) if t₀ < t[i] < t₁])
+    sort!(pairs; by = first)
+    return first.(pairs), last.(pairs)
+end
+
 # The series of `plot_series` and of each group of `plot_groups`, and the labels of `plot_series`,
 # checked before anything is drawn: an empty collection has no line to draw, an empty line holds
 # no value, a line of another length would pair its values with the wrong abscissae, and a label
@@ -160,6 +190,7 @@ function VlasovMethods.plot_series(t::AbstractVector, series;
         end
     end
     isnothing(labels) || axislegend(ax)
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -306,6 +337,7 @@ function VlasovMethods.plot_drift(t::AbstractVector, quantities;
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -316,6 +348,7 @@ function VlasovMethods.plot_entropy(t::AbstractVector, S::AbstractVector)
     fig = Figure()
     ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h")
     _series!(ax, _finite_pairs(t, S, "t", "S")...)
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -335,6 +368,7 @@ function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
         y[keep]
     end
     _flat_log_limits!(ylims!, ax, plotted)
+    _time_limits!(ax, t)
     axislegend(ax)
     return fig
 end
@@ -410,6 +444,7 @@ function VlasovMethods.plot_groups(t::AbstractVector, groups; xlabel = "t", ylab
     end
     axislegend(ax, [LineElement(color = shade) for shade in shades],
         [string(name) for (name, _) in groups])
+    _time_limits!(ax, t)
     return fig
 end
 
@@ -431,8 +466,15 @@ function VlasovMethods.plot_damping(runs, reference; title = "",
         lines!(ax, run.t, run.y; color = colour, label = string(run.label))
         scatter!(ax, run.peak_t, run.peak_y; color = colour, markersize = 8)
     end
-    lines!(ax, reference.t, reference.y; color = :black, linestyle = :dash,
-        label = string(reference.label))
+    # the runs are the simulation, and the reference line is cut at their span, so that the `y`
+    # axis fits only what is drawn; a reference whose times are not sorted and finite is drawn whole
+    t₀, t₁ = minimum(run -> first(run.t), runs), maximum(run -> last(run.t), runs)
+    spanned = all(run -> issorted(run.t), runs) && _time_limits!(ax, t₀, t₁)
+    t, y = reference.t, reference.y
+    if spanned && issorted(t) && isfinite(first(t)) && isfinite(last(t))
+        t, y = _clip_line(t, y, t₀, t₁)
+    end
+    lines!(ax, t, y; color = :black, linestyle = :dash, label = string(reference.label))
     axislegend(ax; position = :lb)
     return fig
 end
