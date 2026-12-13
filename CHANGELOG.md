@@ -1472,17 +1472,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.1.6. The floor of GeometricBase rises with it, from `0.15.1` to `0.15.4`, the lowest version
   that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
   resolves.
-- **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
-  `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
-  PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the
-  1D call methods of `Potential` to a vector coefficient type, which every 1D potential has.
-  PoissonSolvers 0.9 makes `PoissonSolverSpline` one type for every dimension, with the dimension
-  as its second type parameter; the bound `PT <: PoissonSolverSpline{T}` of
-  `SplineLowRankFields1D1V` keeps its meaning, and the spline Vlasov–Poisson model still refuses a
-  2D potential, by its basis check. PoissonSolvers 0.9 also deflates a periodic 1D spline solve on
-  a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
-  result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
-  `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **`[compat]` bounds PoissonSolvers at 0.9.1 (compat only).** The bound is
+  `PoissonSolvers = "0.9.1"`, where it was `"0.6.2, 0.7"`; PoissonSolvers 0.6.2, 0.7 and 0.8 are no
+  longer admitted, and the reason for the floor is in the K226 entry under Bug Fixes. No code
+  changes for 0.9, which carries the changes of 0.8. PoissonSolvers 0.8 adds the 2D tensor-product
+  and the Helmholtz spline solvers and restricts the 1D call methods of `Potential` to a vector
+  coefficient type, which every 1D potential has. PoissonSolvers 0.9 makes `PoissonSolverSpline` one
+  type for every dimension, with the dimension as its second type parameter; the bound
+  `PT <: PoissonSolverSpline{T}` of `SplineLowRankFields1D1V` keeps its meaning, and the spline
+  Vlasov–Poisson model still refuses a 2D potential, by its basis check. PoissonSolvers 0.9 also
+  deflates a periodic 1D spline solve on a non-uniform mesh with the mass; the spline models solve a
+  load of zero mean and shift the result to `∫φ dx = 0` themselves, so their potential changes by
+  round-off only. The test groups `core` and `quality` passed with PoissonSolvers 0.6.2, 0.7.1,
+  0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them; only 0.9.1 and later 0.9
+  releases remain admitted.
 - **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
   was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
   each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
