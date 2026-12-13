@@ -348,16 +348,17 @@ end
 function _midpoint_step(method::GalerkinMidpoint, A::AbstractMatrix, s::Integer,
         cache = _midpoint_cache(method.model, A))
     model, τ = method.model, method.tstep
+    T = eltype(A)
     a = vec(A)
     residual!(r, y, p) = _midpoint_residual!(r, model, A, τ, y, cache)
     jvp!(Jv, y, w, p) = _midpoint_jvp!(Jv, model, A, τ, y, w, cache)
 
     newton = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
+            maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     target = method.tol * norm(A)
-    options = GeometricSolvers.Options(eltype(A); f_abstol = target, f_reltol = 0,
+    options = GeometricSolvers.Options(T; f_abstol = target, f_reltol = 0,
         x_reltol = 0, max_iterations = method.max_iterations)
     y, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), copy(a), newton; options)
