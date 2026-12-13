@@ -1305,7 +1305,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`scripts/grid_parity_solver_build.jl`** measures what one GeometricSolvers solver per run
   would save in a step of the grid `ParityMidpoint` and `ParitySplitting`, on a 64 × 128 grid in
   Float64 at `tstep = 0.05`. For the one Newton–GMRES solve of each step, on the step's own
-  residual, method and `Options`, it measures the bytes and the median time of 20 calls of
+  residual, method and `Options`, it measures the bytes and the lower median time of 20 calls of
   `GeometricSolvers.solve`, which builds the solver state in every call, and of `solve!` on one
   solver from `init`, and prints the difference per step and as a share of the step. It throws
   where the two paths take different Newton iterations or Jacobian–vector products, or reach

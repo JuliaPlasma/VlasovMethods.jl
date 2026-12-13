@@ -8,18 +8,18 @@
 # script measures
 #
 #   1. the step itself, with the buffers that `run!` shares across its steps;
-#   2. the first nonlinear solve of the step, on the step's own residual, Jacobian–vector product,
+#   2. the one nonlinear solve of the step, on the step's own residual, Jacobian–vector product,
 #      method and `Options`, along two paths: `solve(prob, x₀, method; options)`, which builds
 #      the solver state in every call, and `solve!(solver, x)` on one solver from `init`, which
 #      reuses it.
 #
 # Each measured call runs once to compile it; the second call is measured for its bytes, and the
-# median of 20 more calls, after `GC.gc()`, for its time. The bytes are the firm number; the
+# lower median of 20 more calls, after `GC.gc()`, for its time. The bytes are the firm number; the
 # times depend on the load of the machine. The two paths must do the same work: the script
 # throws where their Newton iterations or Jacobian–vector products differ, or where their
 # solutions differ by more than the step's tolerance times the norm of the solution, so a saving
-# is never reported for two different solves. The residuals capture the data of one fixed step and ignore `p`, so the
-# `solve!` path solves that one problem again in every call.
+# is never reported for two different solves. The residuals capture the data of one fixed step
+# and ignore `p`, so the `solve!` path solves that one problem again in every call.
 
 import GeometricSolvers
 using LinearAlgebra: norm
@@ -44,7 +44,7 @@ function make_grid_model(::Type{T}; nx, nv, vmax = T(6)) where {T}
     return dist, VlasovPoisson(dist, Potential(basis))
 end
 
-# the bytes of the second call of `f()`, the median time of 20 more, and its result
+# the bytes of the second call of `f()`, the lower median time of 20 more, and its result
 function measure_call(f)
     f()
     bytes = @allocated result = f()
