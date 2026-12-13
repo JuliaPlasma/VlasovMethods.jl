@@ -72,7 +72,7 @@ struct _FourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     plan_ifft_1d::PB1
 end
 
-struct _SplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL}
+struct _SplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     Ψ_q::Matrix{Complex{T}}
     w_n::Vector{T}
     b_load::Vector{T}
@@ -88,19 +88,16 @@ struct _SplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL}
     C_backup::Matrix{Complex{T}}
     C_tmp::Matrix{Complex{T}}
     C_next::Matrix{Complex{T}}
-    RHS::Matrix{Complex{T}}
-    RHS_lu::Matrix{ComplexF64}
-    C_lu::Matrix{ComplexF64}
     q_nz_ptr::Vector{Int}
     q_nz_idx::Vector{Int}
     q_nz_wt::Vector{T}
     V_nz::Vector{T}
-    A1::SparseMatrixCSC{ComplexF64, Int}
-    A2::SparseMatrixCSC{ComplexF64, Int}
+    A1::SparseMatrixCSC{Complex{T}, Int}
+    A2::SparseMatrixCSC{Complex{T}, Int}
     B1::SparseMatrixCSC{Complex{T}, Int}
     B2::SparseMatrixCSC{Complex{T}, Int}
-    F1::FL
-    F2::FL
+    F1::CyclicBandedLU{Complex{T}}
+    F2::CyclicBandedLU{Complex{T}}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_1d::PF1
@@ -210,20 +207,17 @@ function _build_workspace_data(basis::CoadjointSplineBasis{T}, r::Int) where {T}
     C_backup = Matrix{Complex{T}}(undef, N, r)
     C_tmp = Matrix{Complex{T}}(undef, N, r)
     C_next = Matrix{Complex{T}}(undef, N, r)
-    RHS = Matrix{Complex{T}}(undef, N, r)
-    RHS_lu = Matrix{ComplexF64}(undef, N, r)
-    C_lu = Matrix{ComplexF64}(undef, N, r)
 
     q_nz_ptr, q_nz_idx, q_nz_wt = _build_spline_potential_table(basis)
     V_nz = zeros(T, nnz_M)
 
     # Preserve M's exact structural sparsity pattern (never broadcast over zeroed sparse matrices).
-    A1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), ComplexF64.(nonzeros(M)))
-    A2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), ComplexF64.(nonzeros(M)))
+    A1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), Complex{T}.(nonzeros(M)))
+    A2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), Complex{T}.(nonzeros(M)))
     B1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), zeros(Complex{T}, nnz_M))
     B2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), zeros(Complex{T}, nnz_M))
-    F1 = lu(A1)
-    F2 = lu(A2)
+    F1 = CyclicBandedLU(A1)
+    F2 = CyclicBandedLU(A2)
 
     U_plan = zeros(Complex{T}, N, r)
     plan_fft_U = plan_fft!(U_plan, 1)
@@ -233,7 +227,7 @@ function _build_workspace_data(basis::CoadjointSplineBasis{T}, r::Int) where {T}
 
     return _SplineWorkspaceData(
         Ψ_q, w_n, b_load, rhs_pois, ϕ_n, ϕ_next, ϕ_bar, ϕ_prev, ϕ_q,
-        buf_fft, f_rhs, ϕ_c, C_backup, C_tmp, C_next, RHS, RHS_lu, C_lu,
+        buf_fft, f_rhs, ϕ_c, C_backup, C_tmp, C_next,
         q_nz_ptr, q_nz_idx, q_nz_wt, V_nz, A1, A2, B1, B2, F1, F2,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
 end
@@ -284,8 +278,8 @@ particle charge `q` and the external magnetic field `B0` (validated as in
 [`CoadjointFourierBasis3D`](@ref) (3D3V Vlasov–Poisson, together with preallocated 1D kinetic phase
 vectors). For [`CoadjointSplineBasis`](@ref), also precomputes the sparse potential assembly
 quadrature table (`q_nz_ptr`, `q_nz_idx`, `q_nz_wt`), the Padé-[2/2] sparse matrices
-(`A1`, `A2`, `B1`, `B2`) sharing the exact sparsity pattern of `basis.M`, and reusable UMFPACK
-factorisation objects.
+(`A1`, `A2`, `B1`, `B2`) sharing the exact sparsity pattern of `basis.M`, and two reusable
+`SimpleSplines.CyclicBandedLU` factorisations in `Complex{T}`.
 
 Throws an `ArgumentError` unless `1 ≤ rank ≤ length(basis)` (and for 2D and 3D, `q` is finite and
 nonzero in `eltype(basis)` and `B0` satisfies periodic Dirac flux quantisation or is zero).
@@ -525,9 +519,6 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
     ϕ_prev = data.ϕ_prev
     C_tmp = data.C_tmp
     C_next = data.C_next
-    RHS = data.RHS
-    RHS_lu = data.RHS_lu
-    C_lu = data.C_lu
 
     M_nz = nonzeros(basis.M)
     A1 = data.A1
@@ -557,23 +548,27 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
         @inbounds for k in 1:nnz_M
             mk = Complex{T}(M_nz[k])
             vk = V_nz[k]
-            A1_nz[k] = ComplexF64(mk + c_a1 * vk)
-            B1_nz[k] = mk + c_b1 * vk
-            A2_nz[k] = ComplexF64(mk + c_a2 * vk)
-            B2_nz[k] = mk + c_b2 * vk
+            a1 = mk + c_a1 * vk
+            b1 = mk + c_b1 * vk
+            a2 = mk + c_a2 * vk
+            b2 = mk + c_b2 * vk
+            if !(isfinite(vk) && isfinite(a1) && isfinite(b1) &&
+                 isfinite(a2) && isfinite(b2))
+                throw(ErrorException("coadjoint_step!: spline Padé matrix overflowed in $T"))
+            end
+            A1_nz[k] = a1
+            B1_nz[k] = b1
+            A2_nz[k] = a2
+            B2_nz[k] = b2
         end
 
-        mul!(RHS, B1, C)
-        copyto!(RHS_lu, RHS)
+        mul!(C_tmp, B1, C)
         lu!(F1, A1)
-        ldiv!(C_lu, F1, RHS_lu)
-        copyto!(C_tmp, C_lu)
+        ldiv!(F1, C_tmp)
 
-        mul!(RHS, B2, C_tmp)
-        copyto!(RHS_lu, RHS)
+        mul!(C_next, B2, C_tmp)
         lu!(F2, A2)
-        ldiv!(C_lu, F2, RHS_lu)
-        copyto!(C_next, C_lu)
+        ldiv!(F2, C_next)
 
         all(isfinite, C_next) || throw(ErrorException(
             "coadjoint_step!: spline Picard iteration produced non-finite orbitals"))
@@ -727,14 +722,12 @@ applies the symmetric Yoshida triple jump.
 
 If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
 [`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
-or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor
-overflows, or the midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) fails to
-converge within `method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its
-exact pre-step state and throws `ErrorException`.
+or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor or
+an entry of a spline Padé matrix overflows, or the midpoint potential Picard iteration on
+[`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on any Strang or
+Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorException`.
 
-Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, except
-the Padé-[2/2] solves on [`CoadjointSplineBasis`](@ref), which UMFPACK factorises and solves in
-`ComplexF64` for every `T` and rounds back to `Complex{T}`. So a
+Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
 `floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D, and
 K204 in 3D); an overflow throws and restores `d.U` as above.

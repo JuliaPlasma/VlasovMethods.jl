@@ -340,7 +340,7 @@ struct _MaxwellFourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, IB}
     imp::IB
 end
 
-struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL, IB}
+struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, IB}
     D_imag::Vector{T}
     ω_em::Vector{T}
     Ψ_q::Matrix{Complex{T}}
@@ -365,19 +365,16 @@ struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, FL, I
     E2_backup::Vector{T}
     C_next::Matrix{Complex{T}}
     C_tmp::Matrix{Complex{T}}
-    RHS::Matrix{Complex{T}}
-    RHS_lu::Matrix{ComplexF64}
-    C_lu::Matrix{ComplexF64}
     q_nz_ptr::Vector{Int}
     q_nz_idx::Vector{Int}
     q_nz_wt::Vector{T}
     V_nz::Vector{T}
-    A1::SparseMatrixCSC{ComplexF64, Int}
-    A2::SparseMatrixCSC{ComplexF64, Int}
+    A1::SparseMatrixCSC{Complex{T}, Int}
+    A2::SparseMatrixCSC{Complex{T}, Int}
     B1::SparseMatrixCSC{Complex{T}, Int}
     B2::SparseMatrixCSC{Complex{T}, Int}
-    F1::FL
-    F2::FL
+    F1::CyclicBandedLU{Complex{T}}
+    F2::CyclicBandedLU{Complex{T}}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_1d::PF1
@@ -462,25 +459,22 @@ function _build_maxwell_workspace_data(
         T, N, R_tot, buf1_c, hat1)
     C_next = Matrix{Complex{T}}(undef, N, R_tot)
     C_tmp = Matrix{Complex{T}}(undef, N, r_max)
-    RHS = Matrix{Complex{T}}(undef, N, r_max)
-    RHS_lu = Matrix{ComplexF64}(undef, N, r_max)
-    C_lu = Matrix{ComplexF64}(undef, N, r_max)
 
     q_nz_ptr, q_nz_idx, q_nz_wt = _build_spline_potential_table(basis)
     V_nz = zeros(T, nnz_M)
 
-    A1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), ComplexF64.(nonzeros(M)))
-    A2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), ComplexF64.(nonzeros(M)))
+    A1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), Complex{T}.(nonzeros(M)))
+    A2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), Complex{T}.(nonzeros(M)))
     B1 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), zeros(Complex{T}, nnz_M))
     B2 = SparseMatrixCSC(N, N, copy(M.colptr), copy(M.rowval), zeros(Complex{T}, nnz_M))
-    F1 = lu(A1)
-    F2 = lu(A2)
+    F1 = CyclicBandedLU(A1)
+    F2 = CyclicBandedLU(A2)
 
     return _MaxwellSplineWorkspaceData(
         D_imag, ω_em, Ψ_q, A2_q, w_n, w_j2, j2_n, b_load, rhs_pois,
         ϕ_n, ϕ_next, ϕ_bar, ϕ_prev, ϕ_q, V_q,
         buf1_c, buf2_c, hat1, hat2,
-        U_backup, A2_backup, E2_backup, C_next, C_tmp, RHS, RHS_lu, C_lu,
+        U_backup, A2_backup, E2_backup, C_next, C_tmp,
         q_nz_ptr, q_nz_idx, q_nz_wt, V_nz, A1, A2, B1, B2, F1, F2,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
         _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot))
@@ -513,8 +507,8 @@ Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backu
 `Ey_perp_backup`, `Ez_perp_backup` in 3D3V). On [`CoadjointSplineBasis`](@ref), also precomputes
 the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion frequencies `ω_em`,
 sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
-sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisations with `ComplexF64` solve
-buffers for `Float32` compatibility.
+sharing `basis.M`'s sparsity pattern, and two reusable `SimpleSplines.CyclicBandedLU`
+factorisations in `Complex{T}`.
 
 For 1D2V, `implicit = true` (default) also allocates the buffers of the implicit plasma substep of
 `CoadjointMaxwellSplitting(; diamagnetic = true)`, among them the ``N \times (\min(N, 64) + 1)``
@@ -978,9 +972,6 @@ function _maxwell_spline_step_V!(
     w_j2 = data.w_j2
     C_next = data.C_next
     C_tmp = data.C_tmp
-    RHS = data.RHS
-    RHS_lu = data.RHS_lu
-    C_lu = data.C_lu
 
     M_nz = nonzeros(basis.M)
     A1_sp = data.A1
@@ -1032,30 +1023,23 @@ function _maxwell_spline_step_V!(
                      isfinite(a2) && isfinite(b2))
                     _throw_maxwell_overflow("spline Padé matrix", T)
                 end
-                A1_nz[k] = ComplexF64(a1)
+                A1_nz[k] = a1
                 B1_nz[k] = b1
-                A2_nz[k] = ComplexF64(a2)
+                A2_nz[k] = a2
                 B2_nz[k] = b2
             end
 
             C_l = view(C, :, rng)
             C_next_l = view(C_next, :, rng)
             C_tmp_l = view(C_tmp, :, 1:r_l)
-            RHS_l = view(RHS, :, 1:r_l)
-            RHS_lu_l = view(RHS_lu, :, 1:r_l)
-            C_lu_l = view(C_lu, :, 1:r_l)
 
-            mul!(RHS_l, B1_sp, C_l)
-            copyto!(RHS_lu_l, RHS_l)
+            mul!(C_tmp_l, B1_sp, C_l)
             lu!(F1, A1_sp)
-            ldiv!(C_lu_l, F1, RHS_lu_l)
-            copyto!(C_tmp_l, C_lu_l)
+            ldiv!(F1, C_tmp_l)
 
-            mul!(RHS_l, B2_sp, C_tmp_l)
-            copyto!(RHS_lu_l, RHS_l)
+            mul!(C_next_l, B2_sp, C_tmp_l)
             lu!(F2, A2_sp)
-            ldiv!(C_lu_l, F2, RHS_lu_l)
-            copyto!(C_next_l, C_lu_l)
+            ldiv!(F2, C_next_l)
         end
 
         all(isfinite, C_next) || throw(ErrorException(
@@ -1812,9 +1796,7 @@ substep or of the implicit plasma substep fails to converge within `method.max_i
 back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
 and throws `ErrorException`.
 
-Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, except the
-Padé-[2/2] solves on [`CoadjointSplineBasis`](@ref), which UMFPACK factorises and solves in
-`ComplexF64` for every `T` and rounds back to `Complex{T}`. So a step, state,
+Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
 `floatmax(T)` (reached easily in `Float16`) can underflow or overflow; an overflow throws and rolls
 back as above.
