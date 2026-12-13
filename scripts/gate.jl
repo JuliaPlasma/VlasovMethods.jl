@@ -19,9 +19,9 @@
 # print the relative error of the fourth cumulant at each of the first three steps, each below
 # `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
-# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws after
-# `Random.seed!(1)`, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
-# after `Random.seed!(1)`, its default seed.
+# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws with the seed 1,
+# and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws with the seed 1,
+# the default of `--seed`, which each driver passes to the constructor.
 #
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep
@@ -72,9 +72,8 @@
 # record's `rate_temperature` starts at `1`, that the fitted rate lies within a relative `5 %` of
 # the closed form, and that it lies more than `5 %` from the control. The other runs must print no
 # rate check and write no `_rate.md`. The records of the Dougherty bracket must start from the
-# velocities that `NormalDistribution` draws after `Random.seed!(2)`, and `DoubleMaxwellian`,
-# `ShiftedNormalV` and `UniformDistribution` after `Random.seed!(1)`. Ten more runs check its
-# edges:
+# velocities that `NormalDistribution` draws with the seed 2, and `DoubleMaxwellian`,
+# `ShiftedNormalV` and `UniformDistribution` with the seed 1. Ten more runs check its edges:
 #
 # - `--case uniform --method dougherty` with `--frames 1`, an animation of one frame: it exits 0,
 #   prints its wall-clock time and writes its figures and its animation (`MPLB_FIGURES`);
@@ -347,12 +346,13 @@ const MPLB_QUICK = Dict(
     "double-maxwellian" => (npart = 1000, final_time = 0.05),
     "uniform" => (npart = 200, tstep = 1e-3, final_time = 0.05))
 const MPLB_METHODS = ("lb", "clb", "rclb", "dougherty", "jeyakumar")
-# The example of each case and its default seed, from which the records start.
+# The example of each case at its default seed, from which the records start, and that seed.
 const MPLB_EXAMPLES = Dict(
-    "normal" => (NormalDistribution(), 2),
-    "shifted-normal" => (ShiftedNormalV((-5.0, 5.0), 2.0), 1),
-    "double-maxwellian" => (DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0), 1),
-    "uniform" => (UniformDistribution((0.0, 1.0), (-2.0, 2.0)), 1))
+    "normal" => (NormalDistribution(; seed = 2), 2),
+    "shifted-normal" => (ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1), 1),
+    "double-maxwellian" =>
+        (DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1), 1),
+    "uniform" => (UniformDistribution((0.0, 1.0), (-2.0, 2.0); seed = 1), 1))
 # The files of `save_collision_diagnostics`, after the stem and an underscore.
 const MPLB_FIGURES = ("initial_final_distribution.pdf", "projections_initial_final.pdf",
     "projections_initial.pdf", "projections_final.pdf", "projections.gif", "conservation.pdf",
@@ -790,17 +790,15 @@ for job in jobs
         end
     elseif job.script == "pd_lb_fig7_8.jl" &&
            isfile(joinpath(job.runs, "pd_lb_fig7_8.hdf5"))
-        Random.seed!(1)
         drawn = initialize!(ParticleDistribution(1, 1, 200),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         z = h5read(joinpath(job.runs, "pd_lb_fig7_8.hdf5"), "z")
         check(z[:, 1] == drawn.particles.v[1, :],
             "pd_lb_fig7_8.jl starts from the velocities of the seed 1")
     elseif job.script == "pd_lb_fig3_6.jl"
         for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
             isfile(joinpath(job.runs, record)) || continue
-            Random.seed!(1)
-            example = ShiftedNormalV((-5.0, 5.0), 2.0)
+            example = ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1)
             drawn = initialize!(ParticleDistribution(1, 1, 200), example)
             z = h5read(joinpath(job.runs, record), "z")
             check(z[:, 1] == drawn.particles.v[1, :],
@@ -882,9 +880,8 @@ let record = joinpath(halt.runs, "pd_lb_fig7_8.hdf5"),
     n = check_stopped_steps(record, 0.03, QUICK["pd_lb_fig7_8.jl"].records[1][2].final_time)
 
     if n ≥ 1
-        Random.seed!(4)
         drawn = initialize!(ParticleDistribution(1, 1, 60),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0))
+            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 4))
         z = h5read(record, "z")
         check(size(z) == (60, n), "it records the velocities of each step: z of size $(size(z))")
         check(z[:, 1] == drawn.particles.v[1, :], "it records the velocities of the seed 4 first")
@@ -911,7 +908,6 @@ for job in mplb
     if method == "dougherty"
         local example, seed = MPLB_EXAMPLES[case]
         local z = h5read(run_record, "z")
-        Random.seed!(seed)
         local drawn = initialize!(ParticleDistribution(1, 1, size(z, 1)), example)
         check(z[:, 1] == drawn.particles.v[1, :],
             "$(run_stem).hdf5 starts from the velocities of the seed $(seed)")

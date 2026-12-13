@@ -80,8 +80,9 @@ fields `mass`, `momentum`, `energy_kinetic`, `energy_potential`, `energy`, and
 `purity_casimir`. Every field has type `T`, with `energy == energy_kinetic + energy_potential`
 and `purity_casimir = Tr(ρ²) / (4π ħ)`.
 
-Uses exact Fourier spectral operators on [`CoadjointFourierBasis`](@ref) and exact periodic
-B-spline Galerkin matrices (`M`, `K`, `D`, `B0`) on [`CoadjointSplineBasis`](@ref).
+Uses exact Fourier spectral operators on [`CoadjointFourierBasis`](@ref), exact periodic
+B-spline Galerkin matrices (`M`, `K`, `D`, `B0`) on [`CoadjointSplineBasis`](@ref), and exact
+Dirichlet sine-mode operators on [`CoadjointSineBasis`](@ref).
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}}) where {T}

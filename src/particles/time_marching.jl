@@ -80,6 +80,13 @@ function Base.:(==)(ip1::IntegratorParameters{T1}, ip2::IntegratorParameters{T2}
         ip1.t == ip2.t
 end
 
+# `t` follows from the other fields, and `+ zero(T)` takes a `dt` of `-0.0`, which `==` does not
+# tell from `0.0`, to `0.0`, so that parameters that compare equal hash equally.
+function Base.hash(ip::IntegratorParameters{T}, h::UInt) where {T}
+    hash((T, ip.dt + zero(T), ip.nₜ, ip.nₛ, ip.nₕ, ip.nₚ, ip.nparam),
+        hash(:IntegratorParameters, h))
+end
+
 function h5save(h5::HDF5.H5DataStore, IP::IntegratorParameters; path = "/")
     group = haskey(h5, path) ? h5[path] : create_group(h5, path)
     attributes(group)["dt"] = IP.dt
@@ -167,10 +174,18 @@ function save_solution(
     return nothing
 end
 
+# The timestep scale of both marches is finite and positive, as `ScaledField` requires; the test is
+# written so that `NaN` is refused too.
+function _check_scale(params)
+    isfinite(params.χ) && params.χ > 0 || throw(ArgumentError(
+        "the χ scale is a finite, positive timestep scale, got χ = $(params.χ)"))
+    return nothing
+end
+
 # The guards of the march, each raised before the loop; the counts of `IP` are checked by its
 # constructor. The first keeps the saves inside the snapshots; the second is what `M = dot(w, v)`
-# needs; the third refuses a zero-width basis, whose reduced state is empty; and the last is written
-# so that `NaN` is refused too.
+# needs; the third refuses a zero-width basis, whose reduced state is empty; and the last is the
+# timestep scale.
 function _check_march(SS::Snapshots, Ψ::AbstractMatrix, IP::IntegratorParameters, params)
     size(SS.X, 3) == IP.nₛ || throw(DimensionMismatch(
         "the snapshots hold $(size(SS.X, 3)) saved times; the parameters ask for $(IP.nₛ)"))
@@ -181,8 +196,7 @@ function _check_march(SS::Snapshots, Ψ::AbstractMatrix, IP::IntegratorParameter
     1 ≤ k ≤ size(Ψ, 1) || throw(ArgumentError(
         "the basis is $(size(Ψ, 1)) × $(size(Ψ, 2)); a reduced state is between 1 and " *
         "$(size(Ψ, 1)) long"))
-    params.χ > 0 || throw(ArgumentError(
-        "the χ scale is a positive timestep scale, got χ = $(params.χ)"))
+    _check_scale(params)
     return nothing
 end
 
@@ -212,10 +226,10 @@ It returns `nothing`; the states are in `SS`, and the integration parameters hol
 # Throws
 
 - `ArgumentError` when the snapshots carry another number of components than one; when the basis
-  has a zero column count or more columns than rows; when `params.χ` is not `> 0`, which
-  refuses `0`, a negative and `NaN` alike; when `efield` is over a `ScaledField` built with
-  another `χ` than `params.χ`, naming both; and when `efield` is over a `ScaledField` over a
-  `ScaledField`, at any `χ`. The counts of `IP` are checked by
+  has a zero column count or more columns than rows; when `params.χ` is not finite and `> 0`,
+  which refuses `0`, a negative, `Inf` and `NaN` alike; when `efield` is over a `ScaledField`
+  built with another `χ` than `params.χ`, naming both; and when `efield` is over a `ScaledField`
+  over a `ScaledField`, at any `χ`. The counts of `IP` are checked by
   [`IntegratorParameters`](@ref) itself.
 - `DimensionMismatch` when the snapshots do not hold `IP.nₛ` saved times.
 - The `NamedTuple`'s own error when `params` holds no `χ`. There is no default.
@@ -314,9 +328,8 @@ function save_full_solution(
     return nothing
 end
 
-# The guards of the full-order march: the three of `_check_march` that name no basis, with `χ` also
-# required to be finite, as `ScaledField` requires, and the particle count of the list, which the
-# snapshots must hold room for.
+# The guards of the full-order march: the three of `_check_march` that name no basis, and the
+# particle count of the list, which the snapshots must hold room for.
 function _check_full_march(SS::Snapshots, P₀, IP::IntegratorParameters, params)
     size(SS.X, 3) == IP.nₛ || throw(DimensionMismatch(
         "the snapshots hold $(size(SS.X, 3)) saved times; the parameters ask for $(IP.nₛ)"))
@@ -326,8 +339,7 @@ function _check_full_march(SS::Snapshots, P₀, IP::IntegratorParameters, params
     length(P₀) == size(SS.X, 2) || throw(DimensionMismatch(
         "the particle list holds $(length(P₀)) particles; the snapshots hold " *
         "$(size(SS.X, 2))"))
-    isfinite(params.χ) && params.χ > 0 || throw(ArgumentError(
-        "the χ scale is a finite, positive timestep scale, got χ = $(params.χ)"))
+    _check_scale(params)
     return nothing
 end
 
@@ -352,10 +364,10 @@ product, and the times handed to the field are unscaled: the kick of step `it` i
 `(it - ½)·IP.dt`, and the save of step `it` at `it·IP.dt`. So a time-independent field marched
 with `(dt, χ = 2)` equals the same field marched with `(2dt, χ = 1)` state for state.
 
-**`params.χ` is the one source of the scale.** When `efield` is a [`ScaledField`](@ref), or a
-`ReducedElectricField` over one, the `χ` the `ScaledField` was built with must equal `params.χ`,
-and the field and its energy are divided by the `χ²` of the step. Any other field is marched as it
-is.
+**`params.χ` is the one source of the scale.** When `efield` is a [`ScaledField`](@ref), the `χ`
+it was built with must equal `params.χ`, and the field and its energy are divided by the `χ²` of
+the step. Any other full-order field is marched as it is. A [`ReducedElectricField`](@ref) acts on
+reduced coordinates and is marched by [`reduced_integrate_vp`](@ref).
 
 It returns `nothing`; the states are in `SS`, and the integration parameters hold the times.
 
@@ -363,10 +375,9 @@ It returns `nothing`; the states are in `SS`, and the integration parameters hol
 
 - `ArgumentError` when the snapshots carry another number of components than one; when
   `params.χ` is not finite and `> 0`, which refuses `0`, a negative, `Inf` and `NaN` alike, as
-  [`ScaledField`](@ref) does; when `efield` is a `ScaledField`, or a `ReducedElectricField`
-  over one, built with another `χ` than `params.χ`, naming both; and when that `ScaledField` is
-  over a `ScaledField`, at any `χ`. The counts of `IP` are checked by
-  [`IntegratorParameters`](@ref) itself.
+  [`ScaledField`](@ref) does; when `efield` is a `ScaledField` built with another `χ` than
+  `params.χ`, naming both; and when that `ScaledField` is over a `ScaledField`, at any `χ`. The
+  counts of `IP` are checked by [`IntegratorParameters`](@ref) itself.
 - `DimensionMismatch` when the snapshots do not hold `IP.nₛ` saved times, and when the particle
   list holds another number of particles than the snapshots do.
 - The `NamedTuple`'s own error when `params` holds no `χ`. There is no default.

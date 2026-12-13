@@ -1,0 +1,440 @@
+using LinearAlgebra
+using Test
+using VlasovMethods
+using VlasovMethods: AbstractCoadjointBasis
+
+# Orthonormal sine-mode matrix Φ[j, m] = φ_m(x_j) on the nodes of `basis`, from the package's
+# own mode evaluator.
+function _sine_mode_matrix(basis::CoadjointSineBasis{T}) where {T}
+    K = length(basis)
+    return T[VlasovMethods._sine_mode(basis, m, basis.x[j]) for j in 1:K, m in 1:K]
+end
+
+# Orbitals U = √hx Φ C for sine coefficients C, in closed form from sinpi, without the package.
+function _sine_orbitals(::Type{T}, K::Int, C::AbstractMatrix) where {T}
+    S = [sqrt(2 / (K + 1)) * sinpi(m * j / (K + 1)) for j in 1:K, m in 1:K]
+    return Matrix{Complex{T}}(S * C)
+end
+
+# Smooth rank-2 state on the first four sine modes, with orthonormal coefficient columns.
+function _sine_state(::Type{T}, domain, K::Int; hbar) where {T}
+    basis = CoadjointSineBasis((T(domain[1]), T(domain[2])), K; hbar = T(hbar))
+    C = zeros(ComplexF64, K, 2)
+    C[1:4, 1] = [1.0, 0.5im, 0.3, -0.2im]
+    C[1:4, 2] = [0.2, -0.4, 0.8im, 0.3]
+    C = Matrix(qr(C).Q)[:, 1:2]
+    return CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[0.6, 0.4])
+end
+
+function _sine_evolve(::Type{T}, order::Int, nsteps::Int; K = 8, hbar = 0.1,
+        tend = 1.0) where {T}
+    d = _sine_state(T, (0.0, 1.0), K; hbar)
+    ws = CoadjointWorkspace(d)
+    method = CoadjointSplitting(order)
+    τ = T(tend / nsteps)
+    for _ in 1:nsteps
+        coadjoint_step!(d, method, ws, τ)
+    end
+    return d
+end
+
+# tr(ρ^m) for m = 1, 2, 3 through the r × r matrix Λ Uᴴ U, which has the nonzero spectrum of
+# ρ = U Λ Uᴴ.
+function _casimir_traces(d::CoadjointOrbitDistribution)
+    A = Diagonal(d.Λ) * (adjoint(d.U) * d.U)
+    return [real(tr(A^m)) for m in 1:3]
+end
+
+function _alloc_sine_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
+    coadjoint_step!(d, method, ws, τ)
+    return @allocated coadjoint_step!(d, method, ws, τ)
+end
+
+function _alloc_sine_control(a::A) where {A}
+    collect(a)
+    return @allocated collect(a)
+end
+
+@testset "CoadjointSineBasis construction and orthonormality" begin
+    for T in (Float32, Float64)
+        basis = CoadjointSineBasis((zero(T), T(2)), 6; hbar = T(0.2))
+        @test basis isa CoadjointSineBasis{T}
+        @test basis isa AbstractCoadjointBasis{T}
+        @test eltype(basis) === T
+        @test length(basis) == 6
+        @test basis.domain === (zero(T), T(2))
+        @test basis.L === T(2)
+        @test basis.hx === T(2) / T(7)
+        @test basis.hbar === T(0.2)
+        for v in (basis.x, basis.k, basis.T_kin, basis.G_hat)
+            @test v isa Vector{T}
+            @test length(v) == 6
+        end
+        # Exact diagonal kinetic eigenvalues and Dirichlet multipliers, against closed forms.
+        for m in 1:6
+            km = T(π) * T(m) / T(2)
+            @test basis.T_kin[m] ≈ T(0.2)^2 / 2 * km^2 rtol = 4 * eps(T)
+            @test basis.G_hat[m] ≈ inv(km)^2 rtol = 4 * eps(T)
+        end
+        @test basis.x ≈ T[j * T(2) / 7 for j in 1:6] rtol = 4 * eps(T)
+
+        # Promotion from the domain endpoints.
+        @test CoadjointSineBasis((0, 1), 3; hbar = 0.5) isa CoadjointSineBasis{Float64}
+        @test CoadjointSineBasis((0.0f0, 1.0f0), 3; hbar = 0.5) isa
+              CoadjointSineBasis{Float32}
+
+        # Φᵀ Φ hx = I_K to machine precision, 4 K eps(T), on the DST-I nodes.
+        for (a, b) in ((0, 1), (0.1, 0.7), (0, 3e-8), (0, 3e8), (-3e-8, 7e-8)),
+            K in (1, 2, 64, 513)
+
+            bs = CoadjointSineBasis((T(a), T(b)), K; hbar = T(0.2))
+            Φ = _sine_mode_matrix(bs)
+            @test opnorm(Φ' * Φ * bs.hx - I) <= 4 * K * eps(T)
+            # A shifted domain uses the nodes a + j L / (K + 1).
+            @test bs.x[1] ≈ T(a) + bs.L / T(K + 1) rtol = 4 * eps(T)
+        end
+        # For K = 1 the orthonormal DST-I is the identity.
+        b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar = T(0.2))
+        U1 = Complex{T}[T(0.6) + T(0.8) * im;;]
+        @test VlasovMethods._sine_coefficients(b1, U1) isa Matrix{Complex{T}}
+        @test VlasovMethods._sine_coefficients(b1, U1) == U1
+    end
+end
+
+@testset "CoadjointSineBasis decided edges" begin
+    for T in (Float32, Float64)
+        dom = (zero(T), one(T))
+        bad_K = r"^ArgumentError: CoadjointSineBasis requires K ≥ 1"
+        bad_bool = r"^ArgumentError: CoadjointSineBasis requires an integer K ≥ 1, got the Bool"
+        bad_dom = r"^ArgumentError: CoadjointSineBasis requires a finite domain"
+        bad_hbar = r"^ArgumentError: CoadjointSineBasis requires finite hbar > 0"
+        bad_ops = r"^ArgumentError: CoadjointSineBasis spectral operators are not finite"
+        bad_T = r"^ArgumentError: CoadjointSineBasis requires T = Float32 or Float64"
+        @test_throws bad_K CoadjointSineBasis(dom, 0; hbar = one(T))
+        @test_throws bad_K CoadjointSineBasis(dom, -1; hbar = one(T))
+        @test_throws bad_bool CoadjointSineBasis(dom, true; hbar = one(T))
+        @test_throws bad_bool CoadjointSineBasis(dom, false; hbar = one(T))
+        # A K whose K + 1 nodes and spacing are not representable in Int.
+        bad_K_big = r"^ArgumentError: CoadjointSineBasis requires K < typemax\(Int\)"
+        @test_throws bad_K_big CoadjointSineBasis(dom, big(10)^30; hbar = one(T))
+        @test_throws bad_K_big CoadjointSineBasis(dom, typemax(Int); hbar = one(T))
+        @test_throws bad_dom CoadjointSineBasis((one(T), one(T)), 4; hbar = one(T))
+        @test_throws bad_dom CoadjointSineBasis((one(T), zero(T)), 4; hbar = one(T))
+        for h in (zero(T), -zero(T), -one(T), T(Inf), T(NaN))
+            @test_throws bad_hbar CoadjointSineBasis(dom, 4; hbar = h)
+        end
+        for e in (T(Inf), -T(Inf), T(NaN))
+            @test_throws bad_dom CoadjointSineBasis((zero(T), e), 4; hbar = one(T))
+            @test_throws bad_dom CoadjointSineBasis((e, one(T)), 4; hbar = one(T))
+        end
+        # L = b - a overflows to Inf from finite endpoints.
+        @test_throws bad_dom CoadjointSineBasis((-floatmax(T), floatmax(T)), 4; hbar = one(T))
+        # T_kin or G_hat that overflow.
+        @test_throws bad_ops CoadjointSineBasis(dom, 4; hbar = floatmax(T))
+        @test_throws bad_ops CoadjointSineBasis((zero(T), floatmax(T) / 2), 1; hbar = one(T))
+        @test_throws bad_ops CoadjointSineBasis(
+            (zero(T), nextfloat(zero(T))), 4; hbar = one(T))
+        # G_hat that overflows, with a finite and positive T_kin.
+        L_big, h_big = T === Float32 ? (T(1e30), T(1e12)) : (T(1e200), T(1e100))
+        @test_throws bad_ops CoadjointSineBasis((zero(T), L_big), 1; hbar = h_big)
+        # T_kin that underflows to zero, with a finite G_hat.
+        @test_throws bad_ops CoadjointSineBasis(dom, 4; hbar = floatmin(T))
+        # G_hat that underflows to zero, with a finite and positive T_kin.
+        h_small = T === Float32 ? T(1e-20) : T(1e-160)
+        @test_throws bad_ops CoadjointSineBasis((zero(T), floatmin(T)), 1; hbar = h_small)
+        # Element types that FFTW's DST-I does not transform.
+        @test_throws bad_T CoadjointSineBasis{BigFloat}((0, 1), 4; hbar = 1)
+        @test_throws bad_T CoadjointSineBasis{Float16}((0, 1), 4; hbar = 1)
+
+        # The phase-space constructor is not supported on a sine basis.
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution: CoadjointSineBasis has no phase-space constructor" CoadjointOrbitDistribution(
+            CoadjointSineBasis((zero(T), one(T)), 8; hbar = T(0.2)), (x, v) -> one(T))
+    end
+end
+
+@testset "CoadjointSineBasis Dirichlet Poisson solve" begin
+    # Rank-1 state U = √hx φ₁(x_j), Λ = [1]: n - n̄ = -(1/L) cos(2π(x - a)/L) and the exact
+    # Dirichlet solution ϕ(x) = (L / (2π²)) sin²(π(x - a)/L).
+    for T in (Float32, Float64), (a, b) in ((0, 1), (0.1, 0.7), (0, 3e-8), (0, 3e8))
+
+        K = 64
+        basis = CoadjointSineBasis((T(a), T(b)), K; hbar = T(0.2))
+        U = reshape(Complex{T}.(sqrt(basis.hx) .* _sine_mode_matrix(basis)[:, 1]), K, 1)
+        d = CoadjointOrbitDistribution(basis, U, T[1])
+        ws = CoadjointWorkspace(d)
+        n, ϕ = VlasovMethods._coadjoint_density_potential!(ws.data, basis, d.U, d.Λ)
+        @test n isa Vector{T}
+        @test ϕ isa Vector{T}
+        L = basis.L
+        ϕ_exact = (L / (2 * T(π)^2)) .* sinpi.((basis.x .- basis.domain[1]) ./ L) .^ 2
+        @test maximum(abs.(ϕ .- ϕ_exact)) / maximum(abs.(ϕ_exact)) < 1e-3
+    end
+end
+
+@testset "CoadjointSineBasis invariants" begin
+    for T in (Float32, Float64)
+        L = T(2)
+        K = 16
+        hbar = T(0.3)
+        basis = CoadjointSineBasis((zero(T), L), K; hbar)
+
+        # ψ = (φ₁ + i φ₂) / √2: mass 1, ⟨p⟩ = -8ħ / (3L), kinetic energy ħ²/2 (π/L)² (1 + 4)/2.
+        C = zeros(ComplexF64, K, 1)
+        C[1, 1] = 1 / sqrt(2)
+        C[2, 1] = im / sqrt(2)
+        d = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[1])
+        inv_d = coadjoint_invariants(d)
+        @test keys(inv_d) ==
+              (
+            :mass, :momentum, :energy_kinetic, :energy_potential, :energy, :purity_casimir)
+        for v in values(inv_d)
+            @test v isa T
+        end
+        @test inv_d.mass ≈ one(T) rtol = 16 * eps(T)
+        @test inv_d.momentum ≈ -8 * hbar / (3 * L) rtol = 64 * eps(T)
+        @test inv_d.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 * T(5) / 2 rtol = 64 * eps(T)
+        @test inv_d.energy == inv_d.energy_kinetic + inv_d.energy_potential
+        @test inv_d.purity_casimir ≈ inv(4 * T(π) * hbar) rtol = 16 * eps(T)
+
+        # A real orbital carries no momentum; the potential energy of the mode-1 state is
+        # ½ ∫ (n - n̄) ϕ dx = L / (16 π²).
+        C1 = zeros(ComplexF64, K, 1)
+        C1[1, 1] = 1
+        d1 = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C1), T[1])
+        inv1 = coadjoint_invariants(d1)
+        @test abs(inv1.momentum) <= 16 * eps(T)
+        @test inv1.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 rtol = 64 * eps(T)
+        @test inv1.energy_potential ≈ L / (16 * T(π)^2) rtol = 1e-2
+
+        # The mass is Σ_a Λ_a ‖U_a‖², finite where the node density Λ / hx overflows.
+        b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
+        d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
+        @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
+    end
+end
+
+@testset "CoadjointSineBasis free-particle standing wave" begin
+    # With Λ = [0] the potential vanishes and one step is the exact free evolution
+    # ψ(t) = Σ c_m exp(-i E_m t / ħ) φ_m with E_m = ħ²/2 (mπ/L)².
+    for T in (Float32, Float64), order in (2, 4)
+
+        K = 12
+        L = 1.5
+        hbar = 0.3
+        τ = 0.7
+        basis = CoadjointSineBasis((zero(T), T(L)), K; hbar = T(hbar))
+        C = zeros(ComplexF64, K, 1)
+        C[1, 1] = 1 / sqrt(2)
+        C[2, 1] = 1 / sqrt(2)
+        d = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[0])
+        coadjoint_step!(d, CoadjointSplitting(order), τ)
+        E = [hbar^2 / 2 * (m * π / L)^2 for m in 1:K]
+        C_t = C .* cis.(-τ .* E ./ hbar)
+        @test d.U isa Matrix{Complex{T}}
+        @test opnorm(ComplexF64.(d.U) - _sine_orbitals(Float64, K, C_t)) <= 64 * K * eps(T)
+    end
+end
+
+@testset "CoadjointSineBasis conservation and wall density" begin
+    for T in (Float32, Float64), order in (2, 4), K in (8, 64)
+        tol = T === Float64 ? 1e-12 : 1e-5
+        d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+        ws = CoadjointWorkspace(d)
+        method = CoadjointSplitting(order)
+        inv0 = coadjoint_invariants(d)
+        cas0 = _casimir_traces(d)
+        U_start = copy(d.U)
+        for _ in 1:20
+            coadjoint_step!(d, method, ws, T(0.05))
+        end
+        inv1 = coadjoint_invariants(d)
+        @test d.U isa Matrix{Complex{T}}
+        @test opnorm(d.U - U_start) > 0.1
+        @test d.Λ == T[0.6, 0.4]
+        e_U = opnorm(d.U' * d.U - I)
+        @test e_U < tol
+        @test abs(inv1.mass - inv0.mass) / inv0.mass < tol
+        @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir < tol
+        # tr((Λ G)^m) with G = I + E changes by at most m ‖E‖ relative, to first order.
+        rel = abs.(_casimir_traces(d) .- cas0) ./ cas0
+        @test all(m -> rel[m] <= m * e_U + 8 * eps(T), 1:3)
+        ρ = Hermitian(d.U * Diagonal(d.Λ) * adjoint(d.U))
+        @test minimum(eigvals(ρ)) >= -tol
+        a, b = d.basis.domain
+        @test VlasovMethods._sine_density_at(d, a) == 0
+        @test VlasovMethods._sine_density_at(d, b) == 0
+        @test VlasovMethods._sine_density_at(d, (a + b) / 2) > 0
+    end
+
+    # The drift of ‖UᴴU - I‖, mass and purity grows linearly in the step count, by up to about
+    # 8.5 eps(T) per step: over n = 200 steps each stays within 32 n eps(T).
+    nsteps = 200
+    for T in (Float32, Float64), order in (2, 4), K in (8, 64, 513)
+        d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+        ws = CoadjointWorkspace(d)
+        method = CoadjointSplitting(order)
+        inv0 = coadjoint_invariants(d)
+        for _ in 1:nsteps
+            coadjoint_step!(d, method, ws, T(0.05))
+        end
+        inv1 = coadjoint_invariants(d)
+        bound = 32 * nsteps * eps(T)
+        @test opnorm(d.U' * d.U - I) <= bound
+        @test abs(inv1.mass - inv0.mass) / inv0.mass <= bound
+        @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <= bound
+    end
+
+    # Domains on which L * inv(L) != 1: the wall density stays exactly zero after two
+    # Strang steps.
+    for (T, b) in ((Float32, 0.21), (Float64, 0.09))
+        d = _sine_state(T, (0.0, b), 16; hbar = 0.1)
+        @test d.basis.L * inv(d.basis.L) != 1
+        coadjoint_step!(d, CoadjointSplitting(2), T(0.01))
+        coadjoint_step!(d, CoadjointSplitting(2), T(0.01))
+        n_a = VlasovMethods._sine_density_at(d, zero(T))
+        n_b = VlasovMethods._sine_density_at(d, T(b))
+        @test n_a isa T
+        @test n_a == 0
+        @test n_b == 0
+    end
+end
+
+@testset "CoadjointSineBasis wall negative control" begin
+    # A cosine mode √(2/L) cos(π(x - a)/L) does not vanish at the walls; the same grid
+    # function, expanded in the sine basis, does.
+    for T in (Float32, Float64)
+        K = 16
+        basis = CoadjointSineBasis((T(0.1), T(0.7)), K; hbar = T(0.2))
+        a, b = basis.domain
+        L = basis.L
+        cosine_mode(x) = sqrt(T(2) / L) * cospi((x - a) / L)
+        @test abs(cosine_mode(a)) > 1
+        @test abs(cosine_mode(b)) > 1
+        U = Complex{T}.(sqrt(basis.hx) .* cosine_mode.(basis.x))
+        U ./= norm(U)
+        d = CoadjointOrbitDistribution(basis, reshape(U, K, 1), T[1])
+        @test VlasovMethods._sine_density_at(d, a) == 0
+        @test VlasovMethods._sine_density_at(d, b) == 0
+    end
+end
+
+@testset "CoadjointSineBasis temporal convergence order" begin
+    ref = _sine_evolve(Float64, 4, 2048).U
+    slope(e1, e2) = log2(e1 / e2)
+    for T in (Float32, Float64)
+        @test _sine_evolve(T, 2, 8).U isa Matrix{Complex{T}}
+        e2 = [opnorm(ComplexF64.(_sine_evolve(T, 2, n).U) - ref) for n in (8, 16, 32)]
+        @test all(s -> abs(s - 2) <= 0.1, (slope(e2[1], e2[2]), slope(e2[2], e2[3])))
+        e4 = [opnorm(ComplexF64.(_sine_evolve(T, 4, n).U) - ref) for n in (8, 16)]
+        @test abs(slope(e4[1], e4[2]) - 4) <= 0.15
+    end
+end
+
+@testset "CoadjointSineBasis energy conservation under the potential kick" begin
+    # The step conserves the energy H = E_kin + ½ ∫ (n - n̄) ϕ up to the splitting error only
+    # when the kick has the phase -τϕ/ħ: a kick of the other sign or of twice the strength
+    # integrates another Hamiltonian, and the energy drift then stays above 0.02 whatever the
+    # step. Mass 10 makes E_pot / E_kin ≈ 0.13.
+    function energy_drift(::Type{T}, order, n) where {T}
+        d = _sine_state(T, (0.0, 1.0), 8; hbar = 0.1)
+        d = CoadjointOrbitDistribution(d.basis, d.U, T[6, 4])
+        E0 = coadjoint_invariants(d).energy
+        ws = CoadjointWorkspace(d)
+        for _ in 1:n
+            coadjoint_step!(d, CoadjointSplitting(order), ws, T(1 / n))
+        end
+        E1 = coadjoint_invariants(d).energy
+        @test E1 isa T
+        return Float64(abs(E1 - E0) / abs(E0))
+    end
+    for T in (Float32, Float64)
+        e16, e32 = energy_drift(T, 2, 16), energy_drift(T, 2, 32)
+        @test e32 < 1e-3
+        @test e16 / e32 >= 3.5
+        # In Float32 the rounding of the energy, up to about 1e-5 over 64 steps, hides the
+        # order-4 drift, so the order-4 rate is asserted in Float64 only.
+        @test energy_drift(T, 4, 16) < 1e-4
+    end
+    @test energy_drift(Float64, 4, 32) / energy_drift(Float64, 4, 64) >= 12
+end
+
+@testset "CoadjointSineBasis step edges and rollback" begin
+    for T in (Float32, Float64)
+        d = _sine_state(T, (0.0, 1.0), 8; hbar = 0.1)
+        ws = CoadjointWorkspace(d)
+        U0 = copy(d.U)
+
+        # dt = 0 is a no-op.
+        @test coadjoint_step!(d, CoadjointSplitting(2), ws, zero(T)) === d
+        @test d.U == U0
+
+        # A non-finite step throws and leaves d.U untouched.
+        for τ in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
+                d, CoadjointSplitting(2), ws, τ)
+            @test d.U == U0
+        end
+
+        # A kinetic phase overflow after the first potential kick rolls d.U back bit-exact.
+        for order in (2, 4)
+            @test_throws r"^coadjoint_step!: sine kinetic phase overflowed" coadjoint_step!(
+                d, CoadjointSplitting(order), ws, floatmax(T) / 4)
+            @test d.U == U0
+        end
+        # A potential-kick phase overflow rolls d.U back bit-exact too: with a large τ and a
+        # tiny hbar the kick phase of the first substep overflows.
+        dk = _sine_state(T, (0.0, 1.0), 8; hbar = 1e-12)
+        Uk = copy(dk.U)
+        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
+            dk, CoadjointSplitting(2), floatmax(T) / 4)
+        @test dk.U == Uk
+        # The second half kick of an order-2 step overflows after a finite first kick: the
+        # message names the sine kick, and d.U rolls back bit-exact.
+        b2 = CoadjointSineBasis((zero(T), one(T)), 4; hbar = T(1e-3))
+        U2 = zeros(Complex{T}, 4, 2)
+        U2[1, 1] = 1
+        U2[4, 2] = 1
+        d2 = CoadjointOrbitDistribution(b2, U2, fill(floatmax(T) / 1800, 2))
+        ws2 = CoadjointWorkspace(d2)
+        U20 = copy(d2.U)
+        _, ϕ0 = VlasovMethods._coadjoint_density_potential!(ws2.data, b2, copy(d2.U), d2.Λ)
+        @test all(isfinite, (T(0.5) * T(64)) .* ϕ0 ./ b2.hbar)
+        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
+            d2, CoadjointSplitting(2), ws2, T(64))
+        @test d2.U == U20
+
+        # A workspace of another basis kind throws before any write.
+        kind = r"^ArgumentError: coadjoint_step!: workspace basis kind"
+        spline = CoadjointSplineBasis((zero(T), one(T)), 8, 3; hbar = T(0.1))
+        @test_throws kind coadjoint_step!(
+            d, CoadjointSplitting(2), CoadjointWorkspace(spline, 2), T(0.01))
+        @test d.U == U0
+        fourier = CoadjointFourierBasis((zero(T), one(T)), 8; hbar = T(0.1))
+        @test_throws kind coadjoint_step!(
+            d, CoadjointSplitting(2), CoadjointWorkspace(fourier, 2), T(0.01))
+        ds = CoadjointOrbitDistribution(spline, Matrix{Complex{T}}(I, 8, 2), T[0.5, 0.5])
+        Us = copy(ds.U)
+        @test_throws kind coadjoint_step!(
+            ds, CoadjointSplitting(2), CoadjointWorkspace(d), T(0.01))
+        @test ds.U == Us
+        @test d.U == U0
+
+        # CoadjointIntegrator refuses a sine/spline pair of the same size, domain and hbar.
+        integrator_kind = r"^ArgumentError: CoadjointIntegrator: workspace basis kind"
+        @test_throws integrator_kind CoadjointIntegrator(
+            d, CoadjointSplitting(2), CoadjointWorkspace(spline, 2), (0.0, 0.1), 0.05)
+        @test_throws integrator_kind CoadjointIntegrator(
+            ds, CoadjointSplitting(2), CoadjointWorkspace(d), (0.0, 0.1), 0.05)
+    end
+end
+
+@testset "CoadjointSineBasis warm-step allocation" begin
+    for T in (Float32, Float64)
+        d = _sine_state(T, (0.0, 1.0), 32; hbar = 0.1)
+        ws = CoadjointWorkspace(d)
+        @test _alloc_sine_control(d.Λ) > 0
+        for order in (2, 4)
+            @test _alloc_sine_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+        end
+    end
+end

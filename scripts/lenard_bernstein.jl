@@ -18,9 +18,9 @@
 # `double-maxwellian` draws 1000 velocities, half from the normal distribution of mean 2 and half
 # from that of mean −2 (`DoubleMaxwellian`), and runs to `t = 5`; both step with `h = 8e-4`.
 # `uniform` draws 200 velocities from the uniform distribution on [−2, 2] (`UniformDistribution`)
-# and runs to `t = 1` with `h = 1e-4`. Each case seeds the global random number generator with
-# `--seed` first. Every case takes `--nbasis 41` cubic basis functions on the uniform knots of
-# [−10, 10], unconstrained at the ends (`Free()`), the one condition under which the moments of
+# and runs to `t = 1` with `h = 1e-4`. Each case draws with the seed `--seed`, which goes to the
+# example's constructor. Every case takes `--nbasis 41` cubic basis functions on the uniform knots
+# of [−10, 10], unconstrained at the ends (`Free()`), the one condition under which the moments of
 # the spline representation equal the particles', and `ν = 1`.
 #
 # `--method` picks the collision operator and its time stepping. `lb` is `LenardBernstein`, `clb`
@@ -146,17 +146,17 @@ end
     integrate_model(model, case, options; record) -> NamedTuple
 
 The run of the collision operator `model`, a type of `METHODS`, from `options.npart` particles of
-`case.example`, seeded with `options.seed`, on the cubic spline of `options.nbasis` functions,
-stepped by its `GeometricIntegrator` through `integrate!`. Returns the initial and the final
-particles, the times `t`, the velocities `z`, the spline distribution `sdist` of its projection,
-the `diagnostics` and `rhs!(v̇, t, v)`, the right-hand side that the integrator steps.
+`case.example`, drawn with the seed `options.seed`, on the cubic spline of `options.nbasis`
+functions, stepped by its `GeometricIntegrator` through `integrate!`. Returns the initial and the
+final particles, the times `t`, the velocities `z`, the spline distribution `sdist` of its
+projection, the `diagnostics` and `rhs!(v̇, t, v)`, the right-hand side that the integrator steps.
 
 Where a step throws a `DomainError`, the record `record` is written with the attribute
 `stopped_at`, the time of that step, and the times and the velocities of the steps reached, and
 the error is rethrown.
 """
 function integrate_model(model, case, options; record)
-    dist = initial_distribution(case.example, options.npart; seed = options.seed)
+    dist = initial_distribution(with_seed(case.example, options.seed), options.npart)
     initial = deepcopy(dist)
     sdist = spline_distribution(options.nbasis)
     collisions = model(dist, CollisionEntropy(sdist); ν = options.nu)
@@ -174,18 +174,20 @@ end
     march(case, bracket, options; record, data = (;)) -> NamedTuple
 
 The run of `MetriplecticLenardBernstein` with `bracket` from `options.npart` particles of
-`case.example`, seeded with `options.seed` where `options` holds one, on the cubic spline of
-`options.nbasis` functions, for `nsteps(options.final_time, options.tstep)` steps. Returns the
-initial and the final particles, the times `t`, the velocities `z`, the `model`, the spline
-distribution `sdist` of its projection, the `diagnostics` and `rhs!(v̇, t, v)`, the model's
-collisional vector field.
+`case.example`, drawn with the seed `options.seed` where `options` holds one and with the seed of
+`case.example` otherwise, on the cubic spline of `options.nbasis` functions, for
+`nsteps(options.final_time, options.tstep)` steps. Returns the initial and the final particles,
+the times `t`, the velocities `z`, the `model`, the spline distribution `sdist` of its projection,
+the `diagnostics` and `rhs!(v̇, t, v)`, the model's collisional vector field.
 
 Where a step throws a `DomainError` or an `ErrorException`, the record `record` is written with
 the attribute `stopped_at`, the time of that step, the times and the velocities of the steps
 reached, and the datasets `data`, and the error is rethrown.
 """
 function march(case, bracket, options; record, data = (;))
-    dist = initial_distribution(case.example, options.npart; seed = get(options, :seed, nothing))
+    example = hasproperty(options, :seed) ? with_seed(case.example, options.seed) :
+              case.example
+    dist = initial_distribution(example, options.npart)
     initial = deepcopy(dist)
     sdist = spline_distribution(options.nbasis)
     model = MetriplecticLenardBernstein(dist, CollisionEntropy(sdist); ν = options.nu, bracket)
@@ -420,7 +422,7 @@ function main(args)
     rate = nothing
     attributes = options
     if rated
-        initial = initial_distribution(case.example, options.npart; seed = options.seed)
+        initial = initial_distribution(with_seed(case.example, options.seed), options.npart)
         rate = rate_check(initial, method, options)
         @printf("  rate check: fitted λ = %.6f, closed form %.6f, relative difference %.3e\n",
             rate.fitted, rate.closed, rate.difference)

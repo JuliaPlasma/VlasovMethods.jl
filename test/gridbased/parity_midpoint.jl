@@ -1,6 +1,7 @@
 using HDF5: h5open
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential
+using Random: Xoshiro
 using Test
 using VlasovMethods
 
@@ -57,6 +58,61 @@ end
     bad_bg = collect(range(-1.0, 1.0; length = 24))
     @test_throws r"^ArgumentError: the background f0 of the parity midpoint integrator is not even" ParityMidpoint(
         model, (0.0, 1.0), 0.1; background = bad_bg)
+end
+
+@testset "Grid ParityMidpoint residual and JVP on the step buffers ($T)" for T in (
+    Float32, Float64)
+    dist, model = make_grid_model(T)
+    nx, nv = size(dist.values)
+    n = nx * cld(nv, 2)
+    τ = T(0.1)
+    pm = ParityMidpoint(model, (zero(T), one(T)), τ)
+    kinetic = repeat(collect(T, dist.v) .^ 2 ./ 2; inner = nx)
+    F0 = vec(repeat(permutedims(pm.background), nx, 1))
+    fp, fm = vec.(parity_split(pm.initial, pm.background))
+    buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    rng = Xoshiro(5)
+    x = fp[1:n] .+ T(0.2) .* maximum(abs, fp) .* T.(randn(rng, n))
+    w = T.(randn(rng, n))
+    w .*= norm(x) / norm(w)
+    r, Jw = Vector{T}(undef, n), Vector{T}(undef, n)
+    residual!() = VlasovMethods._grid_parity_midpoint_residual!(
+        r, x, pm, kinetic, F0, fp, fm, τ, buffers)
+    jvp!() = VlasovMethods._grid_parity_midpoint_jvp!(
+        Jw, x, w, pm, kinetic, F0, fm, τ, buffers)
+    residual!()
+    jvp!()
+    @test @allocated(residual!()) == 0
+    # the second product at x reads g, h and m at x from the cache
+    @test @allocated(jvp!()) == 0
+    Jw_cached = copy(Jw)
+    # a new iterate fills the cache again, without allocating, to the same derivative
+    buffers.x_c .= T(NaN)
+    @test @allocated(jvp!()) == 0
+    @test Jw == Jw_cached
+
+    # The residual is a cubic polynomial in x, so the Richardson extrapolation of two central
+    # differences is its derivative up to round-off. Each of the four bracket terms of the
+    # derivative is at least 3e-4 here, far above the bound.
+    R(x) = VlasovMethods._grid_parity_midpoint_residual!(
+        Vector{T}(undef, n), x, pm, kinetic, F0, fp, fm,
+        τ, VlasovMethods._grid_parity_midpoint_buffers(pm))
+    D(ε) = (R(x .+ ε .* w) .- R(x .- ε .* w)) ./ (2ε)
+    ε = T(0.1)
+    roundoff = eps(T) * (norm(R(x .+ ε .* w)) + norm(R(x .- ε .* w))) / ε
+    @test norm(Jw .- (4 .* D(ε / 2) .- D(ε)) ./ 3) ≤ 10 * roundoff
+
+    # A step reads no Jacobian cache of an earlier step: buffers whose cache holds g, h and m at
+    # the initial iterate of this step, but for another f⁻, give the step of fresh buffers.
+    fpm, fmm, F0m = reshape(fp, nx, nv), reshape(fm, nx, nv), reshape(F0, nx, nv)
+    x0 = vec(VlasovMethods._pack_even_mat(fpm))
+    stale = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    VlasovMethods._grid_parity_midpoint_jvp!(
+        similar(x0), x0, w, pm, kinetic, F0, 3 .* fm, τ, stale)
+    step_stale = VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0m, fpm, fmm, τ, stale)
+    step_fresh = VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0m, fpm, fmm, τ)
+    @test all(isapprox.(step_stale, step_fresh; rtol = 8 * eps(T)))
 end
 
 @testset "Grid ParityMidpoint conservation, reversibility, order, and run! ($T)" for T in (
