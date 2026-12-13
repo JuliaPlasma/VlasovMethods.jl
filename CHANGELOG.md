@@ -19,6 +19,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **A call of a function of a package extension that is not loaded names the packages to load.**
+  The 20 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
+  their methods in `VlasovMethodsMakieExt`, `VlasovMethodsHNNExt` and `MultiModalAutoEncoderExt`.
+  Where such a call raises a `MethodError` and its extension is not loaded, the printed error ends
+  with a hint that names the extension and its packages: for `train_hnn`, "which loads with
+  AbstractNeuralNetworks and GeometricOptimizers: run `using AbstractNeuralNetworks,
+  GeometricOptimizers` first." The plotting functions name `CairoMakie`, the frontends
+  `GeometricMachineLearning`. Once the extension is loaded, a call that matches none of its
+  methods prints the plain `MethodError`.
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -828,6 +837,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`_apply_∫dv!` is no longer exported.** It is the internal rectangle-rule stencil behind
+  `velocity_moments`, and the only exported name with a leading underscore. Code that calls it
+  imports it by name, `using VlasovMethods: _apply_∫dv!`, or qualifies it as
+  `VlasovMethods._apply_∫dv!`. It is not declared `public` either.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6
@@ -1355,6 +1368,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The package module imports every name explicitly (K82, in part).** Each bare `using` of
+  `src/VlasovMethods.jl` — `FFTW`, `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`,
+  `PoissonSolvers`, `ProgressMeter`, `Random`, `Sobol`, `SpecialFunctions`, `StaticArrays` and
+  `SimpleSplines` — names the bindings that the package takes from it, and
+  `test/quality/explicit_imports.jl` asserts `check_no_implicit_imports(VlasovMethods)`. The
+  public checks of the package stay out, and K82 keeps them.
 - **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
   (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
   `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
