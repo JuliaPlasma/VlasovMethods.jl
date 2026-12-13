@@ -941,10 +941,12 @@ end
         P = fixture_A3(T)
         Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
 
-        # K, L, S refusal at max_iterations = 0 and at solver_tol = 0, max_iterations = 5
+        # K, L, S refusal at max_iterations = 0 and at solver_tol = 0, max_iterations = 1:
+        # solver_tol = 0 stops at the round-off floor 4 eps(T) ‖y₀‖, which five iterations can
+        # reach, while after one iteration ‖F‖ is 8e-4 to 3e-2 in every substep and precision
         for (k, l, name) in ((1, 1, "K"), (0, 1, "L"), (0, 0, "S"))
             sf = ScaledRates(P.w, T(k), T(l))
-            for (stol, maxit) in ((nothing, 0), (zero(T), 5))
+            for (stol, maxit) in ((nothing, 0), (zero(T), 1))
                 Y = copy_state(Y₀)
                 before = snapshot(Y)
                 m_fail = LowRankParitySplitting((6, 6);

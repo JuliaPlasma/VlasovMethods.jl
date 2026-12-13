@@ -557,17 +557,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-11-07
 
-### K100 · Inference does not give a concrete type for `GeometricIntegrator(model, tspan, tstep[, method])` of `LenardBernstein`, `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, because the `ODEProblem` constructor of GeometricEquations and the Newton solver of SimpleSolvers infer free type parameters.
+### K100 · Inference does not give a concrete type for `GeometricIntegrator(model, tspan, tstep[, method])` of `LenardBernstein`, `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, because the `ODEProblem` constructor of GeometricEquations and the Newton solver of GeometricSolvers infer free type parameters.
 
-- **location:** `src/models/lenard_bernstein_conservative.jl:257`
-- **evidence:** For each of the three models, `Base.return_types` of the constructor is a
-  `UnionAll` over `ET <: EquationProblem` and `IT <: GeometricIntegrator`, or a `Union`, with or
-  without the method argument and on `main` as on the branch; the object that the call returns
-  has a concrete type. The constructors (`src/models/lenard_bernstein.jl:115`,
-  `src/models/lenard_bernstein_conservative.jl:251`,
-  `src/models/rescaled_lenard_bernstein_conservative.jl:167`) only call `ODEProblem` and
-  `Integrators.GeometricIntegrator`, and both calls infer free parameters on a toy problem, with
-  GeometricEquations 0.21.6, GeometricIntegrators 0.18.7 and SimpleSolvers 0.14.3:
+- **location:** `src/models/lenard_bernstein_conservative.jl` `function GeometricIntegrator(`
+- **evidence:** For each of the three models, `Base.return_types` of the constructor is not
+  concrete, a `UnionAll` over `ET <: EquationProblem` or a `Union`, with or without the method
+  argument; the object that the call returns has a concrete type. The constructors
+  (`src/models/lenard_bernstein.jl` `function GeometricIntegrator(`,
+  `src/models/lenard_bernstein_conservative.jl` `function GeometricIntegrator(`,
+  `src/models/rescaled_lenard_bernstein_conservative.jl` `function GeometricIntegrator(`) only
+  call `ODEProblem` and `Integrators.GeometricIntegrator`, and both calls infer free parameters on
+  a toy problem, with GeometricEquations 0.21.9, GeometricIntegrators 0.21.0,
+  GeometricIntegratorsBase 0.8.1 and GeometricSolvers 0.1.8:
   ```julia
   using GeometricEquations: ODEProblem
   using GeometricIntegrators: ImplicitMidpoint, Integrators
@@ -578,12 +579,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   it = only(Base.return_types(Integrators.GeometricIntegrator, (typeof(equ), ImplicitMidpoint)))
   println(isconcretetype(typeof(equ)), " ", pt.var, " ", it.var)
   ```
-  prints `true _A<:GeometricEquations.GeometricEquation ST<:(SimpleSolvers.NewtonSolver{…, JT,
-  …, LiSeT, …} where {JT<:(SimpleSolvers.JacobianAutodiff{Float64, …,
-  ForwardDiff.JacobianConfig{Nothing, Float64, _A, …}, …} where {_A, …}), LiSeT<:…})`: the
-  problem's equation parameter is free with or without the keyword `parameters`, and the solver's
-  is free through the chunk size of `ForwardDiff.JacobianConfig(nothing, y, x)`
-  (`SimpleSolvers/src/base/jacobian.jl:153`), which depends on the length of `x` at run time.
+  prints `true _A<:GeometricEquations.GeometricEquation ST<:(GeometricSolvers.NonlinearSolver{…,
+  S, …} where {S<:(GeometricSolvers.NewtonState{JP, VP, …} where
+  {JP<:(GeometricSolvers.ChunkedForwardDiff{_A, …} where {_A, …}), …})})`: the problem's
+  equation parameter is free with or without the keyword `parameters`, and the solver's is free
+  through the chunk size `N` of `GeometricSolvers.ChunkedForwardDiff`, which
+  `ForwardDiff.pickchunksize(n)` takes from the length `n` of the iterate at run time
+  (GeometricSolvers 0.1.8, `src/ad/chunked.jl:48`).
 - **kind:** upstream
 - **found:** #129
 
@@ -2092,3 +2094,19 @@ has left the file, or that lived only on a merged branch, stays taken.
   (`‖r‖/‖y − y₀‖ = 3.9e-14` in Float64, `4.1e-5` in Float32).
 - **kind:** defect
 - **found:** PR #219, review finding 1
+
+### K243 · Each `@showprogress 5 for` loop of `src/` calls the deprecated `Progress(n, dt, desc)` of ProgressMeter, which logs a deprecation warning under `--depwarn=yes`.
+
+- **location:** `src/methods/geometric_integrator.jl` `@showprogress 5 for n in 1:(length(times) - 1)`
+- **evidence:** ProgressMeter 1.13.0 expands `@showprogress 5 for …` to the positional
+  `Progress(n, 5, …)`, which its `src/deprecated.jl:1` deprecates in favour of
+  `Progress(n; dt = dt, …)`. Under `julia --depwarn=yes`, as `Pkg.test()` runs, `run!` logs
+  "`Progress(n::Integer, dt::Real, desc::AbstractString = "Progress: ", …)` is deprecated", and a
+  `@test_logs` around any `run!` records it: each new test logger records the warning again, also
+  after an earlier call of the same loop. The same
+  loop is in `src/gridbased/parity.jl`, `src/gridbased/parity_midpoint.jl`,
+  `src/splinebased/parity.jl` and `src/splinebased/parity_midpoint.jl`. Whether ProgressMeter
+  1.5, the floor of `Project.toml`, accepts the keyword form `@showprogress dt = 5 for …` is not
+  checked.
+- **kind:** defect
+- **found:** 2026-12-12

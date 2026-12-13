@@ -338,7 +338,8 @@ end
     @testset "the matrix-free implicit midpoint agrees with the dense Newton, $T" for (T, vlim,
         α, dt, nsteps) in ((Float64, 10.0, 0.01, 0.05, 40), (Float32, 7.5, 0.5, 0.2, 14))
         # the runs of the conservation checks, with the default solver, GeometricSolvers' Newton
-        # with GMRES, and with `solver = nothing`, SimpleSolvers' Newton on the dense Jacobian.
+        # with GMRES, and with `solver = nothing`, the method's default of GeometricIntegratorsBase,
+        # GeometricSolvers' Newton with a dense LU factorisation of the Jacobian.
         # Both solve each step to their residual tolerance, so the states differ by round-off,
         # bounded by two roundings per step relative to the largest value.
         nx, nv = 16, 64
@@ -350,6 +351,7 @@ end
         dense = GeometricIntegrator(model, tspan, T(dt); solver = nothing)
         @test matrix_free.integrator.solver.method isa
               GeometricSolvers.Newton{<:GeometricSolvers.GMRES}
+        @test dense.integrator.solver.method.linsolve isa GeometricSolvers.LUFactorization
         @test !(dense.integrator.solver isa typeof(matrix_free.integrator.solver))
 
         q = GeometricIntegrators.integrate(matrix_free.integrator).q[end]
@@ -373,10 +375,13 @@ end
         GeometricIntegrators.integrate(int.integrator)
         @test Base.summarysize(int.integrator) ≤ bound
 
-        # the control, on the small grid only: SimpleSolvers' Newton holds four dense matrices
+        # the control, on the small grid only: the dense Newton of `solver = nothing` holds the
+        # nx nv × nx nv Jacobian
         if nx * nv ≤ 1024
             dense = GeometricIntegrator(model, (zero(T), dt), dt; solver = nothing)
-            @test Base.summarysize(dense.integrator) ≥ 4 * (nx * nv)^2 * sizeof(T)
+            @test dense.integrator.solver.method.linsolve isa
+                  GeometricSolvers.LUFactorization
+            @test Base.summarysize(dense.integrator) ≥ (nx * nv)^2 * sizeof(T)
         end
     end
 
@@ -564,6 +569,33 @@ end
         @test z[:, 1] == f₀
         @test z[:, end] != z[:, 1]
         @test model.distribution.values == reshape(z[:, end], nx, nv)
+    end
+
+    @testset "run! ends at a non-finite step" begin
+        # one `NaN` node makes the residual of the first step non-finite: the solver returns
+        # `NONFINITE`, and `run!` throws before it writes that step, closes the file and leaves
+        # the model's distribution as it was
+        nx, nv = 16, 64
+        dist = maxwellian_grid(Float64, nx, nv, 7.5, 0.5)
+        dist.values[5, 17] = NaN
+        values_before = copy(dist.values)
+        model = VlasovPoisson(dist, Potential(FFTWBasis((0.0, 4π), nx)))
+
+        method = GeometricIntegrator(model, (0.0, 0.3), 0.1)
+        h5file = joinpath(mktempdir(), "grid_vlasov_poisson_nonfinite.hdf5")
+        e = try
+            run!(method, h5file)
+            nothing
+        catch err
+            err
+        end
+        @test e isa ErrorException
+        @test occursin("NONFINITE", e.msg)
+        @test occursin(r"\bn=1\b", e.msg)
+
+        z = h5read(h5file, "z")
+        @test isequal(z[:, 1], vec(values_before))
+        @test isequal(model.distribution.values, values_before)
     end
 
     @testset "the closure keyword, $T" for T in (Float32, Float64)

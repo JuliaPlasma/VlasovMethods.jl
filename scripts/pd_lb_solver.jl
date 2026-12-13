@@ -1,7 +1,7 @@
 # The solver of the implicit midpoint rule of the 1D Lenard–Bernstein models at the setup of
 # `pd_lb_fig11.jl`: GeometricSolvers' matrix-free Newton–GMRES, the default of
-# `GeometricIntegrator(model, tspan, tstep, ImplicitMidpoint())`, against SimpleSolvers' dense
-# Newton of `solver = nothing`.
+# `GeometricIntegrator(model, tspan, tstep, ImplicitMidpoint())`, against the dense Newton of
+# `solver = nothing`, GeometricSolvers' Newton with a dense LU factorisation of the Jacobian.
 #
 #   julia --project=scripts scripts/pd_lb_solver.jl [--quick] [--npart 1000] [--nbasis 41] \
 #       [--tstep 5e-3] [--final-time 1.0] [--nu 1.0] [--seed 1] [--knots tails8]
@@ -60,8 +60,8 @@ function march(method)
         GeometricIntegrators.reset!(step, k * OPT.tstep)
         GeometricIntegrators.integrate!(step, method.integrator)
         z[:, k + 1] = step.q
-        hasproperty(solver, :held) &&
-            push!(inner, GeometricSolvers.max_inner_iterations(solver.held[]))
+        solver.method.linsolve isa GeometricSolvers.GMRES &&
+            push!(inner, GeometricSolvers.max_inner_iterations(solver))
     end
     return (; z, inner, elapsed, n)
 end

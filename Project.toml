@@ -53,24 +53,25 @@ ElectromagneticFields = "0.9.1"
 # 1.10 is the first FFTW whose `providers.jl` `ccall` forms precompile on Julia 1.13.
 FFTW = "1.10"
 # 0.15.1 is the first GeometricBase whose `State` keeps the vector field of an empty state
-# variable, which the vacuum run of `VlasovWithExternalFields` needs. GeometricIntegratorsBase 0.7.3
-# requires 0.15.4.
-GeometricBase = "0.15.4"
+# variable, which the vacuum run of `VlasovWithExternalFields` needs. GeometricIntegrators 0.21
+# requires 0.15.5.
+GeometricBase = "0.15.5"
 # 0.4.2 is the first GeometricBrackets that admits SimpleSplines 0.6.
 GeometricBrackets = "0.4.2"
-GeometricEquations = "0.21.5"
-# 0.19 is the first GeometricIntegrators on GeometricIntegratorsBase 0.7. 0.7.3 is the first
-# GeometricIntegratorsBase whose GeometricSolvers extension takes a GeometricSolvers method as the
-# `solver` of a `GeometricIntegrator`, which the default solver of the grid 1D1V implicit midpoint
-# is.
-GeometricIntegrators = "0.19"
-GeometricIntegratorsBase = "0.7.3"
+# GeometricIntegratorsBase 0.8 requires 0.21.9.
+GeometricEquations = "0.21.9"
+# 0.21 is the first GeometricIntegrators on GeometricIntegratorsBase 0.8, whose `solver` of a
+# `GeometricIntegrator` is a GeometricSolvers `NonlinearSolver` and whose step returns its
+# `GeometricSolvers.SolverStatus`, which `run!` reads.
+GeometricIntegrators = "0.21"
+GeometricIntegratorsBase = "0.8"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
 GeometricOptimizers = "0.10"
 # 0.1.8 is the first GeometricSolvers that declares `GMRESWorkspace`, `GMRESInfo`,
 # `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator uses.
+# GeometricIntegrators 0.21 requires 0.1.5.
 GeometricSolvers = "0.1.8"
 HDF5 = "0.17"
 LinearAlgebra = "1"
@@ -91,8 +92,9 @@ Random = "1"
 # VlasovMethods; 0.5 is the first that binds ReducedComplexityModeling 0.6.
 ReducedBasisMethods = "0.5"
 # ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6 is
-# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9.
-ReducedComplexityModeling = "0.6"
+# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9. 0.6.1 is the
+# first that admits GeometricSolutions 0.7, which GeometricIntegratorsBase 0.8 requires.
+ReducedComplexityModeling = "0.6.1"
 # 0.6.1 is the first SimpleSplines with `CyclicBandedLU`, which the coadjoint spline steps factorise
 # with. 0.6.2 and 0.6.3 refuse the invertible mass matrix of a `CoadjointSplineBasis` on a domain of
 # very wide cells, such as `(-floatmax(T) / 64, 0)`, because their circulance bound overflows; 0.6.4

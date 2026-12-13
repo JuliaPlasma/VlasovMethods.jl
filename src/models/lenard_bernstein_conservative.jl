@@ -256,9 +256,10 @@ with GMRES on the forward-mode Jacobian–vector product of the residual, with
 forcing fixed at `64eps(T)` in the element type `T` of the particle velocities, which holds no
 ``N \times N`` matrix for ``N`` particles. The Jacobian of the right-hand side is a diagonal plus
 a matrix of rank at most ``M + 2``, through the spline coefficients and ``A_1``, ``A_2``. With
-any `solver` other than `nothing`, the residual test of a step is absolute, `f_reltol = 0`. For
+every `solver`, `nothing` included, the residual test of a step is absolute, `f_reltol = 0`. For
 every other method the default is `nothing`, and `solver = nothing` with `ImplicitMidpoint()`
-takes SimpleSolvers' dense Newton.
+takes the method's default of GeometricIntegratorsBase, GeometricSolvers' `Newton()` with a dense
+LU factorisation of the Jacobian.
 """
 function GeometricIntegrator(
         model::ConservativeLenardBernstein{<:Any, 1}, tspan::Tuple, tstep::Real,

@@ -169,8 +169,10 @@ in the constructor of `LenardBernstein`.
 [`ConservativeLenardBernstein`](@ref): for `ImplicitMidpoint()`, the default, GeometricSolvers'
 matrix-free Newton–GMRES with `maxiter = max(30, M + 3)` for the `M` basis functions of the
 spline of `model.ent` and the forcing fixed at `64eps(T)`; for every other method `nothing`.
-With any `solver` other than `nothing`, the residual test of a step is absolute, `f_reltol = 0`.
-`solver = nothing` with `ImplicitMidpoint()` takes SimpleSolvers' dense Newton.
+With every `solver`, `nothing` included, the residual test of a step is absolute,
+`f_reltol = 0`. `solver = nothing` with `ImplicitMidpoint()` takes the method's default of
+GeometricIntegratorsBase, GeometricSolvers' `Newton()` with a dense LU factorisation of the
+Jacobian.
 """
 function GeometricIntegrator(
         model::RescaledConservativeLenardBernstein{<:Any, 1}, tspan::Tuple, tstep::Real,
