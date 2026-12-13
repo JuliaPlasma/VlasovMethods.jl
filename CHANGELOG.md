@@ -1482,6 +1482,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   measures 163748 bytes in `Base.summarysize` against the bound of 150400 in
   `test/models/lenard_bernstein_solver.jl`; with ParticleMethods 0.2.0 and every other package
   at its floor it measures 130964. No API and no result of this package changes.
+- **The spline `:gmres` refusal test of `LowRankParitySplitting` takes its strict-stopping case
+  at one iteration.** With the round-off floor of the Newton–GMRES solve, `solver_tol = 0` stops
+  at `4 * eps(T)` times the norm of the substep state, and five iterations bring ‖F‖ within a
+  small multiple of that floor on the fixture of `test/lowrank/spline_parity.jl` (Float64
+  K-substep: 1.3e-15 against a floor of 2.7e-16), so whether the case refuses depends on
+  round-off: it converged in the Julia 1 and Julia min core jobs of CI and refused on macOS arm64
+  with Julia 1.13.5. After one iteration ‖F‖ is 8e-4 to 3e-2 in every substep and both
+  precisions, and the step refuses with `MAXITERS`. Only the test changes.
 
 ## [0.5.1] — 2026-11-25
 
