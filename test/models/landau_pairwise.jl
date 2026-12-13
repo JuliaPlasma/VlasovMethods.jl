@@ -55,7 +55,7 @@ copy_first(a, b, c, d) = copy(a)
     @test_throws r"^MethodError: no method matching " PairwiseLandau(
         pdist1, CollisionEntropy(sdist1))
 
-    # Memory footprint decoupling (K168 / MU3): on 16 × 16 quadratic cells (M = 324) and
+    # Memory footprint: on 16 × 16 quadratic cells (M = 324) and
     # N = 100 particles, PairwiseLandau uses at least 5× less memory than Landau.
     for T in (Float32, Float64)
         N = 100

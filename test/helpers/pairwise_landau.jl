@@ -48,7 +48,7 @@ function anisotropy(v, w)
 end
 
 # ∂S_h/∂v_{c,α} = Σ_k K_c[k, α] J_k (eq:entropy_derivative), and S_h, from the model's
-# decoupled cache and shared `compute_K!` / `compute_J!`.
+# cache and `compute_K!` / `compute_J!`.
 function gradS(v::AbstractMatrix{T}, model) where {T}
     cache = model.cache[T]
     sd = cache.sdist

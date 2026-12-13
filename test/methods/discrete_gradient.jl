@@ -707,7 +707,7 @@ end
     @test model.solver !== nothing
     @test model.solver.x isa Vector{T}
 
-    # Warm steady-state step with AVFGradient(3) and default method allocates ≤ 1 KiB (K159 / MU2 / MU5)
+    # Warm steady-state step with AVFGradient(3) and default method allocates ≤ 1 KiB
     bytes = dg_step_bytes(model, Δt, abstol, rule, VM._LANDAU_DEFAULT_METHOD)
     if Base.JLOptions().code_coverage == 0
         @test bytes ≤ 1024

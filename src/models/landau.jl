@@ -154,7 +154,7 @@ for which `2N ≥ M − 1` and a particle in the support of every basis function
 `collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
 functions with no particle in their support.
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
-[`PairwiseLandau`](@ref) is the decoupled particle-pair scheme of the manuscript's main text,
+[`PairwiseLandau`](@ref) is the particle-pair scheme of the manuscript's main text,
 sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
 [`compute_J!`](@ref).
 
