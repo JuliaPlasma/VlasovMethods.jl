@@ -379,6 +379,15 @@ mutable struct CoadjointOrbitDistribution{
     end
 end
 
+# `U` and `Λ` are assignable, so a kernel that indexes them `@inbounds` checks their shape first.
+function _check_distribution_shape(d::CoadjointOrbitDistribution, context::AbstractString)
+    size(d.U, 1) == length(d.basis) || throw(DimensionMismatch(
+        "$context: d.U has $(size(d.U, 1)) rows, expected $(length(d.basis))"))
+    length(d.Λ) == size(d.U, 2) || throw(DimensionMismatch(
+        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 2))"))
+    return nothing
+end
+
 function _build_positive_factor(basis::CoadjointFourierBasis{T}, f0) where {T <:
                                                                             AbstractFloat}
     N = basis.N

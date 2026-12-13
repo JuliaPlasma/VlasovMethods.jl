@@ -461,6 +461,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **`wigner_distribution`, `husimi_distribution` and `coadjoint_invariants` of a
+  `CoadjointOrbitDistribution` check the shape of `d.U` and `d.Λ`.** Both fields are assignable,
+  and the kernels index them `@inbounds`, so a `U` with other than `length(d.basis)` rows or a `Λ`
+  of other than `size(d.U, 2)` entries gave a wrong result or read and wrote out of bounds, up to
+  a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
+  check of `coadjoint_step!`.
 - **A time axis spans the whole run, from its first to its last time, with no padding.**
   `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
   their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
