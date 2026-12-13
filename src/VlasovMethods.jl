@@ -223,8 +223,6 @@ export AnisotropicBiMaxwellian, DoubleMaxwellian2D, BKWDistribution
 
 include("gridbased/moments.jl")
 
-export _apply_∫dv!
-
 include("gridbased/reduced_tensors.jl")
 
 export bracket_tensor, PotentialReducedTensor, VelocityReducedMatrix, FullyReducedTensor
