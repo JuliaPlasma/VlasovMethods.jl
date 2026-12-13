@@ -18,7 +18,7 @@ const S = Scaling
 
 const PACKAGES = ["VlasovMethods", "GeometricIntegrators", "GeometricIntegratorsBase",
     "GeometricBase", "GeometricEquations", "GeometricBrackets", "PoissonSolvers",
-    "SimpleSolvers", "RungeKutta"]
+    "GeometricSolvers", "RungeKutta"]
 
 @testset "the verdict at and around the ratio limit" begin
     @test S.RATIO_LIMIT == 1.2

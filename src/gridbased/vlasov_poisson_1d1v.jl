@@ -299,8 +299,9 @@ also holds the dense ``n_x \times n_x`` Green's matrix of `model`. The fixed for
 Newton step to round-off, as a dense LU does, so the energy and the mass balance drift only at
 round-off. In the bounded-closure tests, whose initial data have a negligible tail, the columns
 next to the edges also stay at round-off. For every other method the default is `nothing`. `solver = nothing` with
-`ImplicitMidpoint()` takes SimpleSolvers' Newton, which holds four dense
-``n_x n_v \times n_x n_v`` matrices.
+`ImplicitMidpoint()` takes the method's default of GeometricIntegratorsBase, GeometricSolvers'
+`Newton()` with a dense LU factorisation of the Jacobian, which holds an
+``n_x n_v \times n_x n_v`` matrix.
 
 `closure` is the closure of the velocity grid. With [`PeriodicVelocityClosure`](@ref), the
 default, the vector field is [`_grid_1d1v_rhs!`](@ref). With
