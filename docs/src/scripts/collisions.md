@@ -499,3 +499,24 @@ weights and with uniform weights alike, so `dN ≥ M − 1` and a particle in ev
 suffice there. `--quick` takes the lattices `12` and `20` and the cells `8`, `15` and `16`, and
 the gate checks the verdict of every row of it against `dN ≥ M − 1`, and that the spline method
 stops on the two rows of `N = 144` at `M = 289` and `324` and on no other row.
+
+### Combined relaxation experiments and visualisations
+
+`scripts/landau_experiments.jl` runs all three 2D reference cases (`bimaxwellian`,
+`double-maxwellian`, `bkw`) under both `PairwiseLandau` (`discrete_gradient_step!`) and `Landau`
+(`Picard_iterate_Landau_nls!`) on identical deterministic weighted `n × n` velocity lattices
+(`--lattice 20`, `--ncell 8`, quadratic splines) with tight domain margins (`extent / domain ≈ 0.90`).
+The driver supports both Maxwell molecules (`--gamma 0`, to the final time `t = 1` by default)
+and Coulomb collisions (`--gamma -3`, to `t = 5`), handles early boundary-exit stops by writing
+`stopped_at` and `stop_reason` alongside all reached states to HDF5 and exiting 1 after all its
+files, and generates, with the file stem `landau_experiment_<case>_<method>_gamma<γ>`, static PDFs
+([`plot_landau_distribution`](@ref), [`plot_landau_conservation`](@ref),
+[`plot_landau_entropy`](@ref), [`plot_landau_moments`](@ref)), combined multi-panel animations
+([`animate_landau_evolution`](@ref), [`animate_landau_comparison`](@ref)), and a summary table
+(`landau_summary.md`). `--plot-only` regenerates figures from existing HDF5 records, `--no-anim`
+skips GIF generation, and `--quick` runs a reduced lattice and step count.
+
+```
+julia --project=scripts scripts/landau_experiments.jl --gamma 0
+julia --project=scripts scripts/landau_experiments.jl --gamma -3
+```
