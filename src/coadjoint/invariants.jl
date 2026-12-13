@@ -83,9 +83,13 @@ and `purity_casimir = Tr(ρ²) / (4π ħ)`.
 Uses exact Fourier spectral operators on [`CoadjointFourierBasis`](@ref), exact periodic
 B-spline Galerkin matrices (`M`, `K`, `D`, `B0`) on [`CoadjointSplineBasis`](@ref), and exact
 Dirichlet sine-mode operators on [`CoadjointSineBasis`](@ref).
+
+Throws a `DimensionMismatch` if `d.U` does not have `length(d.basis)` rows or `d.Λ` does not have
+`size(d.U, 2)` entries.
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}}) where {T}
+    _check_distribution_shape(d, "coadjoint_invariants")
     basis = d.basis
     U = d.U
     Λ = d.Λ
@@ -123,6 +127,7 @@ end
 
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution{T, <:CoadjointSplineBasis{T}}) where {T}
+    _check_distribution_shape(d, "coadjoint_invariants")
     basis = d.basis
     C = d.U
     Λ = d.Λ

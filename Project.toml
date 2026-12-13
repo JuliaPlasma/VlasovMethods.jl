@@ -69,8 +69,9 @@ GeometricIntegratorsBase = "0.8"
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
 GeometricOptimizers = "0.10"
-# 0.1.8 is the first GeometricSolvers that makes `init_gmres_workspace` and `gmres_solve!` public,
-# which the coadjoint Maxwell integrator calls. GeometricIntegrators 0.21 requires 0.1.5.
+# 0.1.8 is the first GeometricSolvers that declares `GMRESWorkspace`, `GMRESInfo`,
+# `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator uses.
+# GeometricIntegrators 0.21 requires 0.1.5.
 GeometricSolvers = "0.1.8"
 HDF5 = "0.17"
 LinearAlgebra = "1"
@@ -78,7 +79,9 @@ LinearAlgebra = "1"
 # 0.1.2 is the floor ReducedBasisMethods 0.5 needs; the Downgrade job cannot resolve 0.1.1.
 MultiIndexArrays = "0.1.2"
 Parameters = "0.12, 0.13"
-ParticleMethods = "0.1.2, 0.2"
+# 0.2 stores each variable of a `ParticleList` as a lazy `eachslice`; 0.1.2 holds one view per
+# particle, which the Lenard–Bernstein integrator's memory bound does not admit at Float32, N = 200.
+ParticleMethods = "0.2"
 # 0.6.2 is the first PoissonSolvers that admits SimpleSplines 0.4.
 PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"
 # 1.5.0 is the floor GeometricMachineLearning 0.10 needs, which the tests load; the Downgrade job
@@ -89,8 +92,9 @@ Random = "1"
 # VlasovMethods; 0.5 is the first that binds ReducedComplexityModeling 0.6.
 ReducedBasisMethods = "0.5"
 # ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6 is
-# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9.
-ReducedComplexityModeling = "0.6"
+# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9. 0.6.1 is the
+# first that admits GeometricSolutions 0.7, which GeometricIntegratorsBase 0.8 requires.
+ReducedComplexityModeling = "0.6.1"
 # 0.4 is the first SimpleSplines with the caller-buffer `evaluate!` and an evaluation that returns
 # the precision of the point.
 SimpleSplines = "0.4, 0.5"
