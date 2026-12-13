@@ -1,11 +1,11 @@
 # The reference code path of three kernels of the low-rank steps, which the steps must match bit
 # for bit: `_parity_basis` on a spline space factorises the half mass matrix Eᵀ Mv E on every
-# call, `_rk4!` allocates its stages, its stage inputs and its result, and the residual of `_midpoint_gmres`
-# forms its midpoint by broadcast. `with_reference_path(f)` adds each kernel as a more specific
-# method of the package's function, runs `f` in the latest world, and deletes the methods again,
-# so a step that runs inside `f` takes the reference kernels and every other line of the
-# package's step. `REFERENCE_CALLS` counts the calls of each kernel, so that a test can show that
-# the step reached them.
+# call, `_rk4!` allocates its stages, its stage inputs and its result, and the residual of
+# `_midpoint_gmres` forms its midpoint by broadcast. `with_reference_path(f)` adds each kernel as
+# a more specific method of the package's function, runs `f` in the latest world, and deletes the
+# methods again, so a step that runs inside `f` takes the reference kernels and every other line
+# of the package's step. `REFERENCE_CALLS` counts the calls of each kernel, so that a test can
+# show that the step reached them.
 
 using LinearAlgebra: UpperTriangular, norm, qr
 using VlasovMethods: VlasovMethods

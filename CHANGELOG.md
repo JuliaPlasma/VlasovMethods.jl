@@ -1305,6 +1305,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The low-rank parity and RK4 steps allocate less: the parity bases factorise no mass matrix,
+  the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
+  `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
+  subspace and the upper Cholesky factors `Uplus` and `Uminus` of their mass matrices
+  `Eᵀ Mv E`, built once by its constructor, with a new last type parameter for the half maps;
+  each parity basis of a spline state factorised `Eᵀ Mv E` again. Each step of `BUG`,
+  `AugmentedBUG`, `MidpointBUG` and `ProjectorSplitting` with RK4 substeps takes the four stages
+  and the stage input of its substeps from one set of arrays per state shape, where every
+  substep allocated them; each substep still writes its result into an array of its own. The
+  residual of the `:gmres` stage-2 solve of `LowRankParitySplitting` forms its midpoint in one
+  buffer per solve.
+  The states agree bit for bit. With `scripts/lowrank_parity_cost.jl`, in Float64, a
+  `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6)
+  allocates 3 831 424 instead of 3 914 176 bytes with `:unweighted` and 4 114 272 instead of
+  4 533 280 bytes with `:weighted` truncation, and a `BUG` step on the 64 × 64 grid at rank 64
+  2 289 152 instead of 2 813 632 bytes, against the base commit `ab7e2d87`. The times depend on
+  the load of the machine.
 - **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
   (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
   `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
