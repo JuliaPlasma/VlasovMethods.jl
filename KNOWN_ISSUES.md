@@ -356,15 +356,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/VlasovMethods.jl`
 - **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
-  (GeometricSolvers 0.1.8), each with the file it occurs in: `Base.Callable`, `Base.RefValue`,
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names 18 qualified accesses
+  (GeometricSolvers 0.1.8), each with the file it occurs in: `Base.Callable`,
+  `Base.Experimental`, `Base.Experimental.register_error_hint`, `Base.RefValue`,
   `Base.liblapack_name`, `Base.mightalias`, `Base.mul_with_overflow`, `LinearAlgebra.BlasInt`,
   `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`,
   `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`, `PoissonSolvers.rhs`,
   `PoissonSolvers.update!`, `SimpleSplines.ContractWorkspace` and
-  `SimpleSplines.KroneckerMassWorkspace`.
+  `SimpleSplines.KroneckerMassWorkspace`. The two accesses of `Base.Experimental` register the
+  error hint of `__init__`, which is the route that Julia documents for an error hint.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
-  `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
+  `ext/VlasovMethodsHNNExt.jl`, and `multiindex` and `linearindex` of `MultiIndexArrays` in
+  `src/VlasovMethods.jl`. `test/quality/explicit_imports.jl` checks
   the implicit imports, the stale imports and the owners of the package, the implicit, stale,
   owner and public checks of `MultiModalAutoEncoderExt` and the implicit and stale checks of
   `VlasovMethodsMakieExt`, and leaves the public checks of the package out, with a comment that
