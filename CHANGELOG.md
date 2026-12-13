@@ -1152,6 +1152,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
+  of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
+  GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and
+  loads only through GeometricBrackets, so its version described no solver that the script
+  measures. `test/integration/geometric_integrators_scaling.jl` asserts the same package list.
 - **`scripts/coadjoint_ehrenfest_bea_benchmarks.jl`** checks `CoadjointOrbitDistribution` past
   the Ehrenfest time and the backward error of `ParitySplitting` and `ParityMidpoint`, each check
   a `@test` of one top-level testset, so a failed check exits nonzero. The sweep runs the

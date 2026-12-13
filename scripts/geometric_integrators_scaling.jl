@@ -45,7 +45,7 @@ const RECORD = "geometric_integrators_scaling.toml"
 # The packages whose code a step runs, by the names the record gives their versions under.
 const PACKAGES = ["VlasovMethods", "GeometricIntegrators", "GeometricIntegratorsBase",
     "GeometricBase", "GeometricEquations", "GeometricBrackets", "PoissonSolvers",
-    "SimpleSolvers", "RungeKutta"]
+    "GeometricSolvers", "RungeKutta"]
 
 # The Landau problem of `scripts/landau_damping_1d1v.jl`.
 const K = 0.5
