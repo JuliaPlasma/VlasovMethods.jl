@@ -131,6 +131,17 @@ const GRIDS = ((8, 10, 3), (16, 97, 4), (12, 98, 6), (17, 37, 1))
             @test istriu(Ud)
             @test maximum(abs, Ud' * Ud - M) ≤ 64 * eps(T) * maximum(abs, M)
         end
+        # the half maps and the Cholesky factors of Eᵀ Mv E of the two parities, in T, equal to
+        # those that `_half_map` and `_upper_cholesky` build from the mass matrix
+        nv = size(space)[2]
+        for (parity, E, U) in ((+1, space.Eplus, space.Uplus), (
+            -1, space.Eminus, space.Uminus))
+            E₀ = VM._half_map(T, nv, parity)
+            @test eltype(E) === eltype(U) === T
+            @test size(E) == (nv, parity > 0 ? cld(nv, 2) : fld(nv, 2))
+            @test isequal(E, E₀)
+            @test isequal(U, VM._upper_cholesky(E₀' * (Mv * E₀)))
+        end
     end
 
     xb, vb = bases(T, 16, 97)
