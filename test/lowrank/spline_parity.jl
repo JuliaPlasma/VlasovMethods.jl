@@ -182,7 +182,7 @@ end
         :fixedpoint, :gmres))
         method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
         function three_steps()
-            Y = copy_state(Y₀)
+            local Y = copy_state(Y₀)
             for s in 1:3
                 lowrank_step!(Y, method, P.w, (s - 1) * τ, τ)
             end
@@ -192,6 +192,7 @@ end
         calls = copy(REFERENCE_CALLS)
         Y_ref = with_reference_path(three_steps)
         @test REFERENCE_CALLS[:parity_basis] > calls[:parity_basis]
+        @test Y !== Y_ref
         @test (REFERENCE_CALLS[:midpoint_gmres] > calls[:midpoint_gmres]) ==
               (solver === :gmres)
         @test status(Y) && eltypes_are(Y, T)

@@ -393,7 +393,7 @@ end
         for c in COMPOSITIONS
             method = ProjectorSplitting(c)
             function three_steps()
-                Y = LowRankDistribution(P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
+                local Y = LowRankDistribution(P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
                 for s in 1:3
                     lowrank_step!(Y, method, P.w, (s - 1) * T(0.01), T(0.01))
                 end
@@ -403,6 +403,7 @@ end
             calls = REFERENCE_CALLS[:rk4]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] > calls
+            @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))
             @test isequal((Y.X, Y.S, Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))

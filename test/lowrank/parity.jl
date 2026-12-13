@@ -1176,7 +1176,7 @@ end
     for truncation in (:unweighted, :weighted)
         method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
         function three_steps()
-            Z = LowRankParityDistribution(copy(Y.f0),
+            local Z = LowRankParityDistribution(copy(Y.f0),
                 (LowRankDistribution(p.space, copy(p.X), copy(p.S), copy(p.V);
                      nfixed = p.nfixed) for p in (Y.plus, Y.minus))...)
             for s in 1:3
@@ -1188,6 +1188,7 @@ end
         calls = REFERENCE_CALLS[:midpoint_gmres]
         Z_ref = with_reference_path(three_steps)
         @test REFERENCE_CALLS[:midpoint_gmres] > calls
+        @test Z !== Z_ref
         @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
         @test !isequal(factors(Z), factors(Y))
         @test isequal(factors(Z), factors(Z_ref))

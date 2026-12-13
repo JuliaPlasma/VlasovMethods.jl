@@ -231,7 +231,7 @@ end
         for method in (BUG(), AugmentedBUG(), AugmentedBUG(1e-6; rmin = 2, rmax = r + 2),
             MidpointBUG())
             function three_steps()
-                Y = copy_state(fx.Y)
+                local Y = copy_state(fx.Y)
                 for s in 1:3
                     lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
                 end
@@ -241,6 +241,7 @@ end
             calls = REFERENCE_CALLS[:rk4]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] > calls
+            @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal(factors(Y), factors(fx.Y))
             @test isequal(factors(Y), factors(Y_ref))
