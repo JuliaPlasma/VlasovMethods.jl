@@ -18,7 +18,7 @@ const MULTIMODAL = (:build_spline_parity_factors, :build_grid_parity_factors,
 const STUBS = (PLOTTING..., HNN..., MULTIMODAL...)
 
 # The phrase that the hint writes and no other text of a `MethodError` holds.
-const HINT = "is defined in the package extension"
+const HINT = "has its methods in the package extension"
 
 # The printed error of `f()`, which no function of `STUBS` and not `velocity_moments` has a method
 # for, whether its extension is loaded or not.
@@ -37,11 +37,19 @@ end
     # The environment of this file holds the packages of every extension, and a runner may have
     # loaded them in an earlier file, so the calls run in a new process that loads only the
     # package. The process takes the stub names in `ARGS`, and prints each printed error, which
-    # extensions are loaded and which of their packages are loaded as TOML.
+    # extensions are loaded and which functions of the package have no methods as TOML.
     program = """
         using TOML
         using VlasovMethods
 
+        nomethods = String[]
+        for name in names(VlasovMethods; all = true)
+            startswith(string(name), '#') && continue
+            f = getfield(VlasovMethods, name)
+            if f isa Function && parentmodule(f) === VlasovMethods && isempty(methods(f))
+                push!(nomethods, string(name))
+            end
+        end
         errors = Dict{String, String}()
         for name in ARGS
             exception = try
@@ -56,10 +64,7 @@ end
         loaded = Dict(string(extension) => Base.get_extension(VlasovMethods, extension) !== nothing
                       for extension in (:VlasovMethodsMakieExt, :VlasovMethodsHNNExt,
                           :MultiModalAutoEncoderExt))
-        packages = Dict(string(package) => any(m -> nameof(m) === package, Base.loaded_modules_array())
-                        for package in (:CairoMakie, :AbstractNeuralNetworks, :GeometricOptimizers,
-                            :GeometricMachineLearning))
-        TOML.print(Dict("errors" => errors, "loaded" => loaded, "packages" => packages))
+        TOML.print(Dict("errors" => errors, "loaded" => loaded, "nomethods" => nomethods))
         """
     command = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $program $(string.([STUBS..., :velocity_moments]))`
     output = IOBuffer()
@@ -68,13 +73,18 @@ end
     result = TOML.parse(String(take!(output)))
     errors = result["errors"]
 
-    # The process loads no extension, so each call meets a function with no methods. Of the
-    # packages of the extensions, it loads `AbstractNeuralNetworks` alone.
+    # The process loads no extension, so each call meets a function with no methods.
     @test result["loaded"] == Dict("VlasovMethodsMakieExt" => false,
         "VlasovMethodsHNNExt" => false, "MultiModalAutoEncoderExt" => false)
-    @test result["packages"] == Dict(
-        "CairoMakie" => false, "AbstractNeuralNetworks" => true,
-        "GeometricOptimizers" => false, "GeometricMachineLearning" => false)
+
+    # The functions of the package with no methods are those of `STUBS`, so a function that
+    # waits for an extension and has no entry in `_EXTENSION_FUNCTIONS` fails here. The names
+    # that start with `#` are the package's anonymous functions.
+    @test sort(result["nomethods"]) == sort(string.(collect(STUBS)))
+    @test sort([string(nameof(f))
+                for (_, _, functions) in VlasovMethods._EXTENSION_FUNCTIONS
+                for f in functions]) ==
+          sort(string.(collect(STUBS)))
 
     @testset "plotting" begin
         for name in PLOTTING
@@ -89,9 +99,7 @@ end
     end
 
     @testset "train_hnn" begin
-        # `ReducedComplexityModeling`, a dependency of the package, loads `AbstractNeuralNetworks`;
-        # the extension also needs `GeometricOptimizers`, so it is not loaded, and the hint names
-        # both packages.
+        # The extension loads with two packages, and the hint names both.
         message = errors["train_hnn"]
         @test startswith(message, "MethodError: no method matching train_hnn()")
         hint = "`train_hnn` $HINT `VlasovMethodsHNNExt`, which loads with " *

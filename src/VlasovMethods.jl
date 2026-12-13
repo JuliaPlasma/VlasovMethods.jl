@@ -387,10 +387,11 @@ const _EXTENSION_FUNCTIONS = (
 # match none of its methods.
 function _extension_hint(io::IO, exception::MethodError)
     for (extension, packages, functions) in _EXTENSION_FUNCTIONS
-        if any(f -> f === exception.f, functions) &&
+        if exception.f in functions &&
            Base.get_extension(VlasovMethods, extension) === nothing
             name = nameof(exception.f)
-            print(io, "\n\n`", name, "` is defined in the package extension `", extension,
+            print(io, "\n\n`", name,
+                "` has its methods in the package extension `", extension,
                 "`, which loads with ", join(packages, " and "), ": run `using ",
                 join(packages, ", "), "` first.")
         end
