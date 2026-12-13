@@ -695,12 +695,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K110 · The edge, rank-guard and run-driver testsets of the BUG tests run on 16, 24 or 32 nodes of `v ∈ [−10, 10]`, where f at `±10` does not stay below `1e-14` of its largest value.
 
-- **location:** `test/lowrank/bug.jl:252`
-- **evidence:** the fixtures of "a rank outside the bounds, $T" (`:178`), "the edges of the step,
-  $T" (`:252`, `:321`, `:343`, `:372`, `:381`, `:394`) and "the run driver, $T" (`:452`). After
+- **location:** `test/lowrank/bug.jl` `@testset "the edges of the step, $T"`
+- **evidence:** the fixture of `test/lowrank/bug.jl` `@testset "a rank outside the bounds, $T"`,
+  the six fixtures of `test/lowrank/bug.jl` `@testset "the edges of the step, $T"` and the fixture
+  of `test/lowrank/bug.jl` `@testset "the run driver, $T"`. After
   5 steps of `τ = 0.05` from the rank-3 factorisation `LowRankDistribution(dist, 3)` of
   `(1 + 0.3 cos(x/2)) M(v)` on `16 × 24` nodes of `[0, 4π) × [−10, 10]` with the model's Green's
-  matrix (the fixture of `:252` and `:452`), f at `±10` is `8.1e-14` (`BUG()`), `7.9e-14`
+  matrix (the first fixture of the edge testset and the fixture of the run driver), f at `±10` is
+  `8.1e-14` (`BUG()`), `7.9e-14`
   (`AugmentedBUG()`) and `4.2e-12` (`MidpointBUG()`) of its largest value in Float64, and
   `8.3e-9`, `4.4e-6` and `1.2e-6` in Float32; at `t = 0` it is `2.1e-22`. The plan's velocity-domain rule asks for round-off, and
   its spec names `1e-14`; the fixtures of the numerical bounds run on 64 velocity nodes for this
@@ -710,9 +712,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K112 · The element-type assertions on the factors of a `LowRankDistribution` after a step cannot fail, so a promotion inside `lowrank_step!` is not seen there.
 
-- **location:** `test/lowrank/projector_splitting.jl:115`
-- **evidence:** `@test eltype(Y.X) === eltype(Y.S) === eltype(Y.V) === T` at lines 115 and 161,
-  and the same assertion on `Ya` against `Float32` at line 428. The exactness testset at line 226 asserts no element type, and an assertion on `Y` there
+- **location:** `test/lowrank/projector_splitting.jl` `function check_factors(Y, P, r)`
+- **evidence:** `@test eltype(Y.X) === eltype(Y.S) === eltype(Y.V) === T` in
+  `test/lowrank/projector_splitting.jl` `function check_factors(Y, P, r)` and in
+  `test/lowrank/projector_splitting.jl` `@testset "Full rank reproduces the full-order model`,
+  and the same assertion on `Ya` against `Float32`,
+  `test/lowrank/projector_splitting.jl` `@test eltype(Ya.X) === eltype(Ya.S) === eltype(Ya.V) === Float32`.
+  The exactness testset, `test/lowrank/projector_splitting.jl` `@testset "Exactness of Lie on a rank-$r path`,
+  asserts no element type, and an assertion on `Y` there
   could not fail either. `LowRankDistribution` is a mutable struct whose factor fields have the
   concrete types of its parameters, so the assignment `Y.X, Y.S, Y.V, Y.nfixed = …` in the step
   converts a `Float64` matrix to the field's type. A `Float32` state fails on a promoted `τ` only
@@ -986,23 +993,29 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K146 · The messages of `_parity_background` name "the parity splitting" also when `LowRankParityDistribution` calls it.
 
-- **location:** `src/gridbased/parity.jl:179`
+- **location:** `src/gridbased/parity.jl` `"the background of the parity splitting takes nv = $(size(values, 2)) values; got "`
 - **evidence:** `_parity_checks` puts the subject phrase of each constructor into its own three
   messages, but `_parity_background`, which it calls, takes no subject. Its `DimensionMismatch`
-  for a background of another length (`:179`) and its `ArgumentError` for a matrix background
-  (`:186`) and for a background of another type (`:193`) name "the parity splitting" for both
-  constructors. On 16 × 32 nodes,
+  for a background of another length
+  (`src/gridbased/parity.jl` `"the background of the parity splitting takes nv = $(size(values, 2)) values; got "`)
+  and its `ArgumentError` for a matrix background
+  (`src/gridbased/parity.jl` `"the background f0 of the parity splitting is a function of v alone`)
+  and for a background of another type
+  (`src/gridbased/parity.jl` `"the background of the parity splitting is nothing or a vector of nv values`)
+  name "the parity splitting" for both constructors. On 16 × 32 nodes,
   `LowRankParityDistribution(dist, (4, 3); background = M[1:(nv - 1)])` throws
   `DimensionMismatch: the background of the parity splitting takes nv = 32 values; got 31`;
-  `test/lowrank/parity.jl:137` pins this message, and `test/lowrank/parity.jl:135` pins the
-  message of the matrix background. `main` has the same wording. A fix passes the subject to
+  `test/lowrank/parity.jl` `@test_throws r"^DimensionMismatch: the background of the parity splitting takes nv`
+  pins this message, and
+  `test/lowrank/parity.jl` `@test_throws r"^ArgumentError: the background f0 of the parity splitting is a function of v alone`
+  pins the message of the matrix background. `main` has the same wording. A fix passes the subject to
   `_parity_background` and changes the two patterns.
 - **kind:** defect
 - **found:** PR #164
 
 ### K147 · No test or script reproduces the measurements of K145, and no test catches MU2 or MU3 through the energy.
 
-- **location:** `test/lowrank/parity.jl:441`
+- **location:** `test/lowrank/parity.jl` `@testset "an odd number of velocity nodes and the least ranks: energy over 400 steps`
 - **evidence:** K145 rests on a sweep of 33 states with `G X̂` (MU2) or the constant (MU3) left
   out of `_closed_space`, and on the L² error of `f` against the full-rank `ParitySplitting` at
   the ranks (4, 4) to (12, 12). No file under `test/` or `scripts/` holds this sweep or names MU2
@@ -1010,7 +1023,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   passes both mutants: their largest drift is 5.0e-6 and 7.9e-6 (MU2) and 4.0e-6 and 6.8e-6 (MU3)
   in Float32, 1.3e-14 and 3.1e-14 (MU2) and 9.6e-15 and 3.1e-14 (MU3) in Float64, at the level of
   the unchanged step, against the bounds 4.8e-5 and 8.9e-14. The testset "the closed space holds X̂,
-  1 and G X̂" (`test/lowrank/parity.jl:425`) catches them through the span of `Xa`.
+  1 and G X̂" (`test/lowrank/parity.jl` `@testset "the closed space holds X̂, 1 and G X̂`) catches
+  them through the span of `Xa`.
 - **kind:** missing test
 - **found:** PR #164, from the measurement of K145
 
@@ -1031,14 +1045,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K152 · The bases `_basis_x` and `_basis_v` of a finite matrix with entries near `floatmax(T)` can be NaN, on the grid and on the spline space, in Float64 and Float32, because the Householder QR that they take overflows.
 
-- **location:** `src/lowrank/bug.jl:90`
+- **location:** `src/lowrank/bug.jl` `_basis(A, h) = Matrix(qr(sqrt(h) .* A).Q) ./ sqrt(h)`
 - **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 1, on
   Julia 1.13.4, on the grid of 24 × 40 nodes of [0, 4π) × [−10, 10] and on the space of 16
   periodic cubic x-splines of [0, 4π) and 97 clamped cubic v-cells of [−25, 25]. For a
   two-column `B` of entries `±floatmax(T) / 2` (8.98847e307 in Float64, 1.70141e38 in Float32),
   every entry of the basis is NaN on both axes of both spaces: 48 of 48 and 80 of 80 on the grid,
   32 of 32 and 200 of 200 on the spline space. The matrix that the QR takes, `sqrt(h) .* B` in
-  `_basis` and `U * B` in `_cholesky_qr` (`src/lowrank/spline_space.jl:89`), is finite in each
+  `_basis` and `U * B` in `_cholesky_qr` (`src/lowrank/spline_space.jl` `F = qr(convert(Matrix, U * A))`), is finite in each
   case, and its column norms are not; the NaN comes from the Householder QR of that matrix. A
   draw `A` of the same largest entry gives a finite basis where those column norms are finite
   and a NaN basis where they are not (the v-axis of the spline space). The bases check no
@@ -1053,13 +1067,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K153 · `LowRankDistribution(space::SplineFactorSpace, F, r)` returns a non-finite `S` with no error for a finite `F` whose largest singular value in the L² norm is above `floatmax(T)`.
 
-- **location:** `src/lowrank/spline_space.jl:264`
+- **location:** `src/lowrank/spline_space.jl` `return LowRankDistribution(space, X, rmul!(S, s), V; nfixed = m)`
 - **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 2, on
   Julia 1.13.4, on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
   v-cells of [−25, 25], at `r = 1`. For `F` constant at `floatmax(T)` and at `floatmax(T) / 16`,
   whose largest L² singular values are 25.07 and 1.567 times `floatmax(T)`, `S` is `[Inf;;]`
   and `X` and `V` are finite, in Float64 and Float32. The factorisation scales `f` by a power of
-  two where its L² norm overflows (`src/lowrank/spline_space.jl:250`), and `rmul!(S, s)` scales
+  two where its L² norm overflows
+  (`src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`), and `rmul!(S, s)` scales
   the core back to a value that `T` does not hold; no line checks the result.
 - **kind:** defect
 - **found:** PR #166, its verifier
@@ -1080,7 +1095,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K155 · Where the L² norm of `F` overflows, the spline factorisation scales `F` by the power of two of its largest entry, so a fixed-mode column far below that entry rounds to zero and its projection `F Mv V` is lost.
 
-- **location:** `src/lowrank/spline_space.jl:250`
+- **location:** `src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`
 - **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 4, on
   Julia 1.13.4, in Float32, on the space of 16 periodic cubic x-splines of [0, 4π) and 97
   clamped cubic v-cells of [−25, 25]: `F = zeros(Float32, 16, 100)`,

@@ -8,6 +8,8 @@ using VlasovMethods: LowRankFields1D1V
 
 const VM = VlasovMethods
 
+include("../helpers/reference_lowrank_path.jl")
+
 # The oracles of the step: the full-order RK4 step of `_grid_1d1v_rhs!` (Lie at full rank), the
 # full-order step of the frozen-field composition of Einkemmer–Lubich's Algorithm 1 (Strang at full
 # rank), the exactness theorem of Lubich–Oseledets on an analytic path of rank r (Lie), and the
@@ -378,6 +380,34 @@ end
         @test Y1.X == X
         @test Y1.S == S
         @test Y1.V == V
+    end
+end
+
+@testset "Three steps on the RK4 workspaces, bit for bit ($T)" for T in (Float64, Float32)
+    # The reference takes the RK4 substeps with a new array for each stage, each stage input and
+    # the result (`test/helpers/reference_lowrank_path.jl`). At nx = r the S-substep has the
+    # shape of the K-substep, and Strang's two L-substeps start from one L₀.
+    for (nx, nv, r) in ((16, 32, 16), (16, 32, 4))
+        P = cached_problem(T, nx, nv)
+        Y₀ = state(P, landau_f0(P, 0.5), r)
+        for c in COMPOSITIONS
+            method = ProjectorSplitting(c)
+            function three_steps()
+                local Y = LowRankDistribution(P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
+                for s in 1:3
+                    lowrank_step!(Y, method, P.w, (s - 1) * T(0.01), T(0.01))
+                end
+                return Y
+            end
+            Y = three_steps()
+            calls = REFERENCE_CALLS[:rk4]
+            Y_ref = with_reference_path(three_steps)
+            @test REFERENCE_CALLS[:rk4] > calls
+            @test Y !== Y_ref
+            @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
+            @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))
+            @test isequal((Y.X, Y.S, Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
+        end
     end
 end
 

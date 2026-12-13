@@ -11,6 +11,7 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V, _basis_x
 const VM = VlasovMethods
 
 include("../helpers/dense_spline_parity.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # The low-rank parity splitting on a state of a spline factor space. The oracles are the dense
 # transcription of the algorithm in `test/helpers/dense_spline_parity.jl`, which forms the
@@ -156,6 +157,47 @@ end
         @test P33.nv == 33
         @test parity_bits(Y)
         @test all(iszero, Y.minus.V[17, :])
+    end
+end
+
+@testset "the bases and three steps on the parity factors of the space, bit for bit, $T" for T in PRECISIONS
+    # The references factorise Eᵀ Mv E in every call of the parity basis and form the midpoint of
+    # the Newton–GMRES residual by broadcast (`test/helpers/reference_lowrank_path.jl`).
+    for P in (fixture_A(T), fixture_A33(T))
+        A = T.(randn(Xoshiro(4), P.nv, 7))
+        for parity in (+1, -1)
+            for V₀ in (zeros(T, P.nv, 0), VM._parity_fixed_modes(P.space, parity))
+                V = VM._parity_basis(P.space, V₀, A, parity)
+                @test eltype(V) === T
+                @test size(V, 2) == size(V₀, 2) + 7
+                @test isequal(V, reference_parity_basis(P.space, V₀, A, parity))
+            end
+        end
+    end
+
+    P = fixture_A(T)
+    τ = T(1e-3)
+    Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+    for (truncation, solver) in Iterators.product((:unweighted, :weighted), (
+        :fixedpoint, :gmres))
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
+        function three_steps()
+            local Y = copy_state(Y₀)
+            for s in 1:3
+                lowrank_step!(Y, method, P.w, (s - 1) * τ, τ)
+            end
+            return Y
+        end
+        Y = three_steps()
+        calls = copy(REFERENCE_CALLS)
+        Y_ref = with_reference_path(three_steps)
+        @test REFERENCE_CALLS[:parity_basis] > calls[:parity_basis]
+        @test Y !== Y_ref
+        @test (REFERENCE_CALLS[:midpoint_gmres] > calls[:midpoint_gmres]) ==
+              (solver === :gmres)
+        @test status(Y) && eltypes_are(Y, T)
+        @test !isequal(snapshot(Y), snapshot(Y₀))
+        @test isequal(snapshot(Y), snapshot(Y_ref))
     end
 end
 
@@ -933,6 +975,25 @@ end
                   Y_sgm
             @test status(Y_sgm) && eltypes_are(Y_sgm, T)
         end
+    end
+end
+
+@testset "a stiff :gmres step on the midpoint buffer, bit for bit, $T" for T in PRECISIONS
+    # At τ = 1e-3 the Float32 solves stop after one Newton iteration, whose residual reads the
+    # midpoint at y₀ only; the stiff step at τ = 0.2 iterates, so each residual reads its own
+    # midpoint. The reference forms it by broadcast (`test/helpers/reference_lowrank_path.jl`).
+    P = fixture_A3(T)
+    Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
+    for truncation in (:unweighted, :weighted)
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+        stiff_step() = lowrank_step!(copy_state(Y₀), method, P.w, 0, T(0.2))
+        Y = stiff_step()
+        calls = REFERENCE_CALLS[:midpoint_gmres]
+        Y_ref = with_reference_path(stiff_step)
+        @test REFERENCE_CALLS[:midpoint_gmres] > calls
+        @test status(Y) && eltypes_are(Y, T)
+        @test rel(coefficients(Y), coefficients(Y₀)) > T(1e-2)
+        @test isequal(snapshot(Y), snapshot(Y_ref))
     end
 end
 

@@ -7,6 +7,7 @@ using VlasovMethods
 using VlasovMethods: LowRankFields1D1V, orthonormalize_v, orthonormalize_x
 
 include("../helpers/dense_parity.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # Every fixture lies on x ∈ [0, 4π), v ∈ [-7.5, 7.5], with `G` the Green's matrix of the model's
 # FFT backend. The expected values come from the dense transcription of the algorithm in
@@ -1165,4 +1166,31 @@ end
     @test_throws r"^the L-substep Newton–GMRES solve of LowRankParitySplitting has non-finite residual scale" VlasovMethods._midpoint_gmres(
         z -> fill(T(0.6) * floatmax(T), size(z)), z -> zeros(T, size(z)),
         zeros(T, 4, 2), one(T), "L"; tol = 64 * eps(T), max_iterations = 10)
+end
+
+@testset "grid :gmres, three steps on the midpoint buffer, bit for bit, $T" for T in (
+    Float64, Float32)
+    # The reference forms the midpoint of the Newton–GMRES residual by broadcast in every
+    # residual call (`test/helpers/reference_lowrank_path.jl`).
+    (; Y, field) = fixture(T)
+    for truncation in (:unweighted, :weighted)
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+        function three_steps()
+            local Z = LowRankParityDistribution(copy(Y.f0),
+                (LowRankDistribution(p.space, copy(p.X), copy(p.S), copy(p.V);
+                     nfixed = p.nfixed) for p in (Y.plus, Y.minus))...)
+            for s in 1:3
+                lowrank_step!(Z, method, field, (s - 1) * 0.05, 0.05)
+            end
+            return Z
+        end
+        Z = three_steps()
+        calls = REFERENCE_CALLS[:midpoint_gmres]
+        Z_ref = with_reference_path(three_steps)
+        @test REFERENCE_CALLS[:midpoint_gmres] > calls
+        @test Z !== Z_ref
+        @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
+        @test !isequal(factors(Z), factors(Y))
+        @test isequal(factors(Z), factors(Z_ref))
+    end
 end
