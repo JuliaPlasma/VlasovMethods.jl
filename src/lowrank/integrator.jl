@@ -96,13 +96,30 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
 end
 
 # One step of the classical RK4 tableau, b = (1, 2, 2, 1)/6, of ẏ = rhs(y, s) over [t, t + τ],
-# with `rhs!(ẏ, y, s)` writing ẏ and returning it: every substep of the low-rank steps.
-function _rk4(rhs!, y, t, τ)
-    k1 = rhs!(similar(y), y, t)
-    k2 = rhs!(similar(y), y .+ (τ / 2) .* k1, t + τ / 2)
-    k3 = rhs!(similar(y), y .+ (τ / 2) .* k2, t + τ / 2)
-    k4 = rhs!(similar(y), y .+ τ .* k3, t + τ)
-    return y .+ (τ / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+# with `rhs!(ẏ, y, s)` writing ẏ and returning it: every substep of the low-rank steps. The four
+# stages and the stage input are the five arrays of `stages`, from `_rk4_stages!`, and the result
+# is written into `y₁`, which aliases neither `y` nor `stages`, and returned.
+function _rk4!(rhs!, y₁, y, t, τ, stages)
+    s1, s2, s3, s4, yₛ = stages
+    k1 = rhs!(s1, y, t)
+    yₛ .= y .+ (τ / 2) .* k1
+    k2 = rhs!(s2, yₛ, t + τ / 2)
+    yₛ .= y .+ (τ / 2) .* k2
+    k3 = rhs!(s3, yₛ, t + τ / 2)
+    yₛ .= y .+ τ .* k3
+    k4 = rhs!(s4, yₛ, t + τ)
+    y₁ .= y .+ (τ / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+    return y₁
+end
+
+# The RK4 stages of one low-rank step, one set of five arrays per shape of state, which every
+# `_rk4!` call of the step on a state of that shape reuses: the stages of one call are dead once
+# it returns, and each result goes to an array of its caller.
+_rk4_workspace(::Type{T}) where {T} = Dict{NTuple{2, Int}, NTuple{5, Matrix{T}}}()
+
+function _rk4_stages!(workspace::Dict{NTuple{2, Int}, NTuple{5, Matrix{T}}},
+        y::AbstractMatrix{T}) where {T}
+    get!(() -> ntuple(_ -> Matrix{T}(undef, size(y)), 5), workspace, size(y))
 end
 
 """
