@@ -285,12 +285,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K76 · A numeric flag of `scripts/options.jl` is taken as given, so a bad value fails inside the run.
 
-- **location:** `scripts/options.jl:48`
+- **location:** `scripts/options.jl` `parse_value(::T, value) where {T <: Number}`
 - **evidence:** a numeric default is read with `parse(T, value)` and never range-checked, so
   `julia --project=scripts scripts/vlasov_poisson.jl --tstep 0` exits 1 on `ArgumentError: range
-  step cannot be zero`, raised by `Base`'s `(::Colon)` from `src/methods/splitting.jl:75`, and the
+  step cannot be zero`, raised by `Base`'s `(::Colon)` from `src/methods/splitting.jl`, and the
   message names neither the flag nor the value. The drivers that parse a `--tstep` are
-  `lenard_bernstein.jl`, `lenard_bernstein_metriplectic.jl`, `profile.jl` and `vlasov_poisson.jl`.
+  `lenard_bernstein.jl`, `profile.jl` and `vlasov_poisson.jl`.
 - **kind:** defect
 - **found:** 2026-10-26
 
@@ -360,14 +360,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `explicit_imports(VlasovMethods)` lists 79 names for the package module: those of the `using`
   lines of `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`, `PoissonSolvers`,
   `ProgressMeter`, `Random`, `SimpleSplines`, `Sobol`, `SpecialFunctions` and `StaticArrays`.
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names `Base.Callable`
-  (`src/examples/bump.jl`), `SimpleSplines.ContractWorkspace` (`src/models/landau.jl`),
-  `HDF5.H5DataStore`, `GeometricSolvers.init_gmres_workspace` and
-  `GeometricSolvers.gmres_solve!` (`src/coadjoint/maxwell_integrator.jl`, GeometricSolvers
-  0.1.4). The same file also relies on the internal `GeometricSolvers.GMRESWorkspace` and
-  `GeometricSolvers.GMRESInfo`, which it reads through the values of those two functions and
-  does not name. JuliaGNI/GeometricSolvers.jl#192 declares the four names public; a raise of
-  `[compat] GeometricSolvers` to its release removes them here.
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
+  (GeometricSolvers 0.1.8), each with the file it occurs in: `Base.Callable`, `Base.RefValue`,
+  `Base.liblapack_name`, `Base.mightalias`, `Base.mul_with_overflow`, `LinearAlgebra.BlasInt`,
+  `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`,
+  `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`, `PoissonSolvers.rhs`,
+  `PoissonSolvers.update!`, `SimpleSplines.ContractWorkspace` and
+  `SimpleSplines.KroneckerMassWorkspace`.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
   `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
   the stale imports and the owners of the package, the implicit, stale, owner and public checks
@@ -650,8 +649,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K106 · `scripts/gate.jl` requires the quick run of `pd_lb_fig3_6.jl` to reach its final time, which it does at the default seed but not at every seed, so a change that only changes the sample can fail the gate.
 
-- **location:** `scripts/gate.jl:527`
-- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` (`:527`) and checks that it exits 0. The
+- **location:** `scripts/gate.jl` `jobs = [start(script, ["--quick"])`
+- **evidence:** the gate runs `pd_lb_fig3_6.jl --quick` and checks that it exits 0. The
   quick run takes 200 particles to `t = 0.05`, and where the projection is not positive at a
   particle (K94), the run stops and exits non-zero. Over the seeds 1 to 20, a run of 200
   particles of `pd_lb_fig3_6.jl` on the uniform knots stops before `t = 0.05` at 4 seeds (4, 9,
@@ -1100,11 +1099,11 @@ has left the file, or that lived only on a merged branch, stays taken.
   `src/methods/Landau_solver.jl` `landau.solver.x`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
-  `scripts/lenard_bernstein_metriplectic.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
+  `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
   `fieldnames(NonlinearSolver) == (:prob, :method, :options, :n, :state, :x, :p)`, and its
-  docstring (`src/nonlinear/solver.jl:412-414`) documents only `x` and `p`. The bound
-  `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read because `solve!`
-  takes no options for one call, and each step sets its own tolerance and budget.
+  docstring (GeometricSolvers 0.1.0, `src/nonlinear/solver.jl:412-414`) documents only `x` and
+  `p`. The bound `GeometricSolvers = "0.1"` admits every 0.1.x release. The fields are read
+  because `solve!` takes no options for one call, and each step sets its own tolerance and budget.
   JuliaGNI/GeometricSolvers.jl#161 ("Per-call options for solve! and a public needs_jacobian",
   open) is the upstream change that would let these steps drop the field reads.
 - **kind:** upstream
@@ -1146,11 +1145,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** #171
 
-### K162 · `relax_frozen` of the metriplectic driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
+### K162 · `relax_frozen` of the Lenard–Bernstein driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
 
-- **location:** `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._MLB_DEFAULT_METHOD`
-- **evidence:** the function reads `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._MLB_DEFAULT_METHOD`,
-  `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._mlb_no_jacobian!` and `scripts/lenard_bernstein_metriplectic.jl` `VlasovMethods._run_solve!`. It builds
+- **location:** `scripts/lenard_bernstein.jl` `VlasovMethods._MLB_DEFAULT_METHOD`
+- **evidence:** the function reads `scripts/lenard_bernstein.jl` `VlasovMethods._MLB_DEFAULT_METHOD`,
+  `scripts/lenard_bernstein.jl` `VlasovMethods._mlb_no_jacobian!` and `scripts/lenard_bernstein.jl` `VlasovMethods._run_solve!`. It builds
   its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
   each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
   With the shared budget, `fld(999, 2) = 499` iterations for each member,
@@ -2013,7 +2012,7 @@ has left the file, or that lived only on a merged branch, stays taken.
     (`scripts/gate.jl` `halt = start("pd_lb_fig7_8.jl",`,
     `scripts/gate.jl` `println("pd_lb_fig7_8.jl with a run that the projection stops")`) depends,
     and which may not hold on the sample of `MersenneTwister(4)`;
-    `scripts/gate.jl` `below the relative difference of the quick fit to`: the difference
+    `scripts/gate.jl` `which one quick run measures at`: the difference
     `2.5e-2` of the quick fit and the difference `0.95` of its control;
     `scripts/gate.jl` `The checks of the quick shifted normal hold at the default seeds`: the seed
     sets of K106 and K107.
@@ -2034,8 +2033,6 @@ has left the file, or that lived only on a merged branch, stays taken.
     stops at `M = 24`, `N = 316` and `N = 56234`, the exponents `0.071` and `1.11` and the norms
     `1.1` to `2.3`; the quick exponents `3.35` and `0.38`, and on `tails8` the quick stop at
     `N = 316` and the exponents `3.58` and `1.02`.
-  - `scripts/lenard_bernstein.jl` `the first seed from 1 at which all three models complete`: the
-    seed 2 as the first seed at which all three models reach `t = 1`, and 12 of the seeds 1 to 20.
   - `CHANGELOG.md` `40 times from`: the decay of the right-hand side of
     `lenard_bernstein.jl --model lb` from `t = 0` to `t = 0.5`; `CHANGELOG.md`
     `hold both drifts at round-off`: the drifts of `clb` and `rclb` at round-off and the drifts
