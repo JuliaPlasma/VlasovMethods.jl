@@ -246,7 +246,7 @@ function integrate!(stopped, method::GeometricIntegrator, final_time, tstep)
         e isa DomainError && stopped(times, z[:, 1:(reached + 1)], (reached + 1) * tstep)
         rethrow()
     end
-    method.model.dist.particles.v[1, :] .= z[:, end]
+    method.model.distribution.particles.v[1, :] .= z[:, end]
     return collect(0:n) .* tstep, z
 end
 

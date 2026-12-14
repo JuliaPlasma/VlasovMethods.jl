@@ -38,7 +38,7 @@ end
 # The step that keeps the accepted iterate: the guess and the solve of the package's step, then
 # `v = v_k` and the field at `v` in column 1 of the history.
 function step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
-    params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb,
+    params = (dist = mlb.distribution, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb,
         domain_error = mlb.picard.domain_error)
     if ti ≥ 4
         VM.extrapolate!(t - 2ΔT, vm, view(H, :, 2), t - ΔT, vn, view(H, :, 1), t, v,
@@ -52,13 +52,13 @@ function step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
     status.code === VM.GeometricSolvers.SUCCESS || error("the solve did not converge")
     xsol === v || copyto!(v, xsol)
     H[:, 2] .= H[:, 1]
-    VM.collisional_vectorfield!(view(H, :, 1), v, params, mlb)
+    VM.collisional_vectorfield!(view(H, :, 1), v, mlb)
     return v
 end
 
 function run(bracket, abstol; update::Bool)
     mlb, v0 = setup(bracket)
-    w = vec(mlb.dist.particles.w)
+    w = vec(mlb.distribution.particles.w)
     vn, vm, H, v = copy(v0), copy(v0), zeros(N, 2), similar(v0)
     E0, P0 = dot(w, v0 .^ 2) / 2, dot(w, v0)
     dE, dP = 0.0, 0.0

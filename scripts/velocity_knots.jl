@@ -331,16 +331,17 @@ end
 """
     rhs_without_check!(v, t, q, params)
 
-`CLB_rhs_GI!` of `ConservativeLenardBernstein` with `coefficients_without_check` in place of
-`compute_coefficients`, so that it evaluates where `f_s ≤ 0` at a particle.
+`collisional_vectorfield!` of `ConservativeLenardBernstein` with `coefficients_without_check`
+in place of `compute_coefficients`, so that it evaluates where `f_s ≤ 0` at a particle.
 """
 function rhs_without_check!(v, t, q::AbstractArray{ST}, params) where {ST}
-    (; sdist, rhs, values) = params.model.cache[ST]
-    fs = VlasovMethods._projection!(rhs, values, q, params.idist, sdist)
-    A1, A2 = coefficients_without_check(sdist, params.idist, q, values)
+    model = params.model
+    (; sdist, rhs, values) = model.cache[ST]
+    fs = VlasovMethods._projection!(rhs, values, q, model.distribution, sdist)
+    A1, A2 = coefficients_without_check(sdist, model.distribution, q, values)
     for α in eachindex(v, q)
         qα = q[α]
-        v[α] = -params.ν * (VlasovMethods.evaluate!(values, fs, qα, 1) /
+        v[α] = -model.ν * (VlasovMethods.evaluate!(values, fs, qα, 1) /
                 VlasovMethods.evaluate!(values, fs, qα) + (A1 + A2 * qα))
     end
     return v
@@ -371,13 +372,13 @@ end
 
 The `ODEProblem`, the implicit midpoint integrator and the parameters that `GeometricIntegrator`
 builds for `ConservativeLenardBernstein`, with the right-hand side `rhs!` in place of
-`CLB_rhs_GI!`: the same parameters, the same `ImplicitMidpoint()` and its default `Newton()`
-solver.
+`_collision_ode_rhs!`: the same parameters, the same `ImplicitMidpoint()` and its default
+`Newton()` solver.
 """
 function midpoint_integrator(model, rhs!, final_time, tstep)
-    params = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
+    params = (model = model,)
     problem = VlasovMethods.GeometricEquations.ODEProblem(rhs!, (0.0, final_time), tstep,
-        copy(model.dist.particles.v[1, :]); parameters = params)
+        copy(model.distribution.particles.v[1, :]); parameters = params)
     integrator = GeometricIntegrators.Integrators.GeometricIntegrator(problem,
         GeometricIntegrators.Integrators.ImplicitMidpoint())
     return problem, integrator, params
@@ -426,18 +427,18 @@ end
 
 The step at which the run on the uniform knots stops, examined in three parts:
 
-  - the run through a logging copy of the package's right-hand side `CLB_rhs_GI!`: the step that
-    throws, the kind of each evaluation in that step (`R` a residual evaluation at a midpoint,
-    `J` an evaluation in `Dual` numbers for the Jacobian, `E` the evaluation at the end state
-    `q_{n+1}` after the solve), the evaluation that throws, and the residual norm
-    `‖v(Q) − x‖₂` of each midpoint `Q = q_n + h x / 2`, with `v` of `rhs_without_check!`;
+  - the run through a logging copy of the package's right-hand side `_collision_ode_rhs!`, which
+    calls `collisional_vectorfield!`: the step that throws, the kind of each evaluation in that
+    step (`R` a residual evaluation at a midpoint, `J` an evaluation in `Dual` numbers for the
+    Jacobian, `E` the evaluation at the end state `q_{n+1}` after the solve), the evaluation that
+    throws, and the residual norm `‖v(Q) − x‖₂` of each midpoint `Q = q_n + h x / 2`, with `v` of `rhs_without_check!`;
   - the same run through `rhs_without_check!`, which reaches the same state `q_n` and solves the
     same step with the same solver and the same initial guess: where the solve returns, `f_s`
     at the particles of its end state `q_{n+1}` and of its last midpoint `Q`; where it throws,
     `f_s` at its last midpoint with every particle inside the domain;
   - the control: on `q_n`, where `f_s > 0` at every particle, `rhs_without_check!` and
-    `CLB_rhs_GI!` agree within `8 eps` of the largest velocity; the script throws where they do
-    not, or where `f_s > 0` does not hold at `q_n`.
+    `collisional_vectorfield!` agree within `8 eps` of the largest velocity; the script throws
+    where they do not, or where `f_s > 0` does not hold at `q_n`.
 """
 function stop_state(example, npart, parameters, seed)
     function build(rhs!)
@@ -450,7 +451,7 @@ function stop_state(example, npart, parameters, seed)
     end
     h = parameters.tstep
     nmax = nsteps(parameters.final_time, h)
-    dist, problem, integrator, params = build(VlasovMethods.CLB_rhs_GI!)
+    dist, problem, integrator, params = build(VlasovMethods._collision_ode_rhs!)
     stopped = step_to(integrator, problem, h, nmax)
     stopped.threw || error("the run on the uniform knots reaches its final time")
     k = stopped.k
@@ -460,11 +461,12 @@ function stop_state(example, npart, parameters, seed)
     sdist = spline_distribution(parameters.nbasis)
     all(>(0), values_at_particles(qₙ, dist, sdist)) ||
         error("f_s ≤ 0 at a particle of the state before the stopping step")
-    v_package = VlasovMethods.CLB_rhs_GI!(similar(qₙ), (k - 1) * h, qₙ, params)
+    v_package = VlasovMethods.collisional_vectorfield!(similar(qₙ), qₙ, params.model)
     v_copy = rhs_without_check!(similar(qₙ), (k - 1) * h, qₙ, params)
     control = maximum(abs.(v_package .- v_copy)) / maximum(abs.(v_package))
-    control ≤ 8 * eps() || error("rhs_without_check! differs from CLB_rhs_GI! on q_n by " *
-          "$(control) of the largest velocity")
+    control ≤ 8 * eps() ||
+        error("rhs_without_check! differs from collisional_vectorfield! on q_n by " *
+              "$(control) of the largest velocity")
 
     # The kind and the residual of each evaluation of the stopping step. A midpoint with a
     # particle outside the velocity domain has no projection, so its residual is `NaN` and
