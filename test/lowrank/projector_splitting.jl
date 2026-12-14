@@ -402,8 +402,10 @@ end
             end
             Y = three_steps()
             calls = REFERENCE_CALLS[:rk4]
+            fields = REFERENCE_CALLS[:fields]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] - calls == 3 * (c === :strang ? 6 : 3)
+            @test REFERENCE_CALLS[:fields] > fields
             @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))
