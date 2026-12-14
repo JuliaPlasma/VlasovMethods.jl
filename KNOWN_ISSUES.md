@@ -352,27 +352,28 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** #101
 
-### K82 · The package module relies on 79 implicit imports, and imports names that their modules do not declare public.
+### K82 · The package module imports names that their modules do not declare public.
 
 - **location:** `src/VlasovMethods.jl`
 - **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_no_implicit_imports(VlasovMethods)` raises an `ImplicitImportsException`, and
-  `explicit_imports(VlasovMethods)` lists 79 names for the package module: those of the `using`
-  lines of `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`, `PoissonSolvers`,
-  `ProgressMeter`, `Random`, `SimpleSplines`, `Sobol`, `SpecialFunctions` and `StaticArrays`.
   `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
-  (GeometricSolvers 0.1.8), each with the file it occurs in: `Base.Callable`, `Base.RefValue`,
-  `Base.liblapack_name`, `Base.mightalias`, `Base.mul_with_overflow`, `LinearAlgebra.BlasInt`,
-  `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`,
-  `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`, `PoissonSolvers.rhs`,
-  `PoissonSolvers.update!`, `SimpleSplines.ContractWorkspace` and
-  `SimpleSplines.KroneckerMassWorkspace`.
+  (Julia 1.13.5, SimpleSplines 0.6.6, GeometricSolvers 0.1.9), each with the file it occurs in:
+  `Base.Callable`, `Base.Experimental`, `Base.Experimental.register_error_hint`,
+  `Base.RefValue`, `Base.liblapack_name`, `Base.mightalias`, `Base.Checked.mul_with_overflow`,
+  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`,
+  `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`,
+  `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the resolved versions:
+  with an earlier SimpleSplines that does not declare them public, it also names
+  `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 18 in all. The
+  two accesses of `Base.Experimental` register the error hint of `__init__`, which is the route
+  that Julia documents for an error hint.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
-  `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
-  the stale imports and the owners of the package, the implicit, stale, owner and public checks
-  of `MultiModalAutoEncoderExt` and the implicit and stale checks of `VlasovMethodsMakieExt`, and
-  leaves the implicit and public checks of the package
-  out, with a comment that names this entry.
+  `ext/VlasovMethodsHNNExt.jl`, and `multiindex` and `linearindex` of `MultiIndexArrays` in
+  `src/VlasovMethods.jl`. `test/quality/explicit_imports.jl` checks
+  the implicit imports, the stale imports and the owners of the package, the implicit, stale,
+  owner and public checks of `MultiModalAutoEncoderExt` and the implicit and stale checks of
+  `VlasovMethodsMakieExt`, and leaves the public checks of the package out, with a comment that
+  names this entry.
 - **kind:** defect
 - **found:** 2026-11-03
 
@@ -697,7 +698,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `test/lowrank/bug.jl` `@testset "the edges of the step, $T"`
 - **evidence:** the fixture of `test/lowrank/bug.jl` `@testset "a rank outside the bounds, $T"`,
-  the six fixtures of `test/lowrank/bug.jl` `@testset "the edges of the step, $T"` and the fixture
+  the seven fixtures of `test/lowrank/bug.jl` `@testset "the edges of the step, $T"` and the fixture
   of `test/lowrank/bug.jl` `@testset "the run driver, $T"`. After
   5 steps of `τ = 0.05` from the rank-3 factorisation `LowRankDistribution(dist, 3)` of
   `(1 + 0.3 cos(x/2)) M(v)` on `16 × 24` nodes of `[0, 4π) × [−10, 10]` with the model's Green's
@@ -2128,6 +2129,38 @@ has left the file, or that lived only on a merged branch, stays taken.
   checked.
 - **kind:** defect
 - **found:** 2026-12-12
+
+### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.
+
+- **location:** `test/helpers/poisson_field.jl` `q = T(0.2) .+ T(0.6) .* rand(T, n)`
+- **evidence:** `poisson_field(T)` calls `Random.seed!(1234)` and then `rand(T, n)`, and
+  `orthogonal(T, n, k; seed)` calls `Random.seed!(seed)` and then `randn(T, n, k)`, in two copies:
+  `test/particles/electric_field.jl` `return Matrix(qr(randn(T, n, k)).Q)` and
+  `test/particles/time_marching.jl` `return Matrix(qr(randn(T, n, k)).Q)`. A typed draw takes
+  another stream than the untyped draw, so the `Float32` and the `Float64` testsets of
+  `test/electric_field.jl`, `test/particles/electric_field.jl`, `test/particles/time_marching.jl`
+  and `test/quality/jet.jl` run on different samples, and a difference between the two precisions
+  mixes sampling noise with rounding. The fix draws untyped and rounds on assignment, as the
+  testset "stored midpoint potential" does: `T.(randn(Xoshiro(6), 16, 100))`. A script that calls
+  both fixtures as shipped and compares each `Float32` result with the rounded `Float64` result
+  prints:
+
+  ```
+  (fixture = "poisson_field", n = 20, max_abs_diff = 0.5713403869962024, rounded_equal = false)
+  (fixture = "poisson_field", n = 40, max_abs_diff = 0.5713403869962024, rounded_equal = false)
+  (fixture = "poisson_field", n = 1000, max_abs_diff = 0.5882805793908317, rounded_equal = false)
+  (fixture = "orthogonal", n = 20, k = 4, max_abs_diff = 0.6145802285122164, rounded_equal = false)
+  (fixture = "orthogonal", n = 1000, k = 8, max_abs_diff = 0.1765164147375881, rounded_equal = false)
+  ```
+
+  The same typed draws are in `test/quality/jet.jl` `Ψₓ = Matrix(qr(randn(T, 200, 20)).Q)` and
+  `Ψ = Matrix(qr(randn(T, 200, 20)).Q)`, and in the older testsets of
+  `test/splinebased/vlasov_poisson_1d1v.jl`: the line
+  `a, b, c = (randn(rng, T, 16, 100) for _ in 1:3)` of two testsets, `Ψ = randn(Xoshiro(s), T, 16, nv)`, `randn(Xoshiro(9), T, 16, nv)`,
+  `randn(Xoshiro(4), T, 16, 100)`, `randn(Xoshiro(5), T, 16, 100)`,
+  `randn(Xoshiro(14), T, size(A)...)` and `randn(Xoshiro(15), T, size(A)...)`.
+- **kind:** defect
+- **found:** #239
 
 ### K259 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
 

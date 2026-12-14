@@ -9,15 +9,17 @@
 #   julia --startup-file=no --project=. -e 'using TestEnv; TestEnv.activate();
 #       include("scripts/lowrank_parity_cost.jl")'
 #
-# Run it in a fresh process. Each step runs once to compile it; the next step is measured for its
-# bytes, and the median of 20 more steps, after `GC.gc()`, for its time. Every step starts from a
-# copy of the same state, made outside the measurement. The bytes are the firm number; the time
-# depends on the load of the machine, which the last line prints with the commit of VlasovMethods.
+# Run it in a fresh process. Each step runs once to compile it; the least bytes of the next 5 steps
+# are its bytes, and the median of 20 more steps, after `GC.gc()`, its time. Every step starts from
+# a copy of the same state, made outside the measurement. The bytes are the firm number; the time
+# depends on the load of the machine, which the last line prints with the commit of VlasovMethods
+# and the versions of Julia, SimpleSplines and PoissonSolvers.
 
 using LinearAlgebra: BLAS
-using PoissonSolvers: FFTWBasis, Potential
+using PoissonSolvers: PoissonSolvers, FFTWBasis, Potential
 using Random: Xoshiro, randn
-using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free, (..),
+using SimpleSplines: SimpleSplines, BSplineBasis, PeriodicBSplineBasis, UniformMesh, Free,
+                     (..),
                      basis_values,
                      quadrature_nodes, quadrature_weights
 using VlasovMethods
@@ -67,12 +69,14 @@ function copy_state(Y::LowRankParityDistribution)
     LowRankParityDistribution(copy(Y.f0), copy_part(Y.plus), copy_part(Y.minus))
 end
 
-# the bytes of one step from a copy of Y₀ after a step that compiles it, and the median time of 20
-# more, each from a copy of Y₀
+# the least bytes of 5 steps and the median time of 20 more, after a step that compiles it, each
+# step from a copy of Y₀
 function measure(Y₀, method, field, τ)
     lowrank_step!(copy_state(Y₀), method, field, 0, τ)
-    Y = copy_state(Y₀)
-    bytes = @allocated lowrank_step!(Y, method, field, 0, τ)
+    bytes = typemax(Int)
+    for Y in [copy_state(Y₀) for _ in 1:5]
+        bytes = min(bytes, @allocated(lowrank_step!(Y, method, field, 0, τ)))
+    end
     copies = [copy_state(Y₀) for _ in 1:20]
     GC.gc()
     times = sort([@elapsed(lowrank_step!(Z, method, field, 0, τ)) for Z in copies])
@@ -98,4 +102,5 @@ commit = ispath(joinpath(root, ".git")) ? readchomp(`git -C $root rev-parse --sh
          "of no git checkout, at $root"
 println("VlasovMethods ", commit, ", VERSION = ", VERSION, ", check_bounds = ",
     Base.JLOptions().check_bounds, ", BLAS threads = ", BLAS.get_num_threads(),
-    ", load average = ", round.(Sys.loadavg(); digits = 1))
+    ", SimpleSplines ", pkgversion(SimpleSplines), ", PoissonSolvers ",
+    pkgversion(PoissonSolvers), ", load average = ", round.(Sys.loadavg(); digits = 1))

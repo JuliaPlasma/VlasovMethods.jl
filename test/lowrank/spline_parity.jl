@@ -160,9 +160,12 @@ end
     end
 end
 
-@testset "the bases and three steps on the parity factors of the space, bit for bit, $T" for T in PRECISIONS
+@testset "the bases and three steps on the parity factors of the space against the reference, $T" for T in PRECISIONS
     # The references factorise Eᵀ Mv E in every call of the parity basis and form the midpoint of
-    # the Newton–GMRES residual by broadcast (`test/helpers/reference_lowrank_path.jl`).
+    # the Newton–GMRES residual by broadcast (`test/helpers/reference_lowrank_path.jl`). A step
+    # makes the parity bases of two f⁻ substeps and one f⁺ step, 3 with :unweighted; :weighted
+    # adds those of the three fixed modes and of the three truncations, 15 in all. A :gmres step
+    # solves three midpoints, those of the K-, the L- and the S-step of f⁺.
     for P in (fixture_A(T), fixture_A33(T))
         A = T.(randn(Xoshiro(4), P.nv, 7))
         for parity in (+1, -1)
@@ -170,7 +173,7 @@ end
                 V = VM._parity_basis(P.space, V₀, A, parity)
                 @test eltype(V) === T
                 @test size(V, 2) == size(V₀, 2) + 7
-                @test isequal(V, reference_parity_basis(P.space, V₀, A, parity))
+                @test agree(V, reference_parity_basis(P.space, V₀, A, parity))
             end
         end
     end
@@ -191,13 +194,14 @@ end
         Y = three_steps()
         calls = copy(REFERENCE_CALLS)
         Y_ref = with_reference_path(three_steps)
-        @test REFERENCE_CALLS[:parity_basis] > calls[:parity_basis]
+        @test REFERENCE_CALLS[:parity_basis] - calls[:parity_basis] ==
+              3 * (truncation === :weighted ? 15 : 3)
         @test Y !== Y_ref
-        @test (REFERENCE_CALLS[:midpoint_gmres] > calls[:midpoint_gmres]) ==
-              (solver === :gmres)
+        @test REFERENCE_CALLS[:midpoint_gmres] - calls[:midpoint_gmres] ==
+              (solver === :gmres ? 3 * 3 : 0)
         @test status(Y) && eltypes_are(Y, T)
         @test !isequal(snapshot(Y), snapshot(Y₀))
-        @test isequal(snapshot(Y), snapshot(Y_ref))
+        @test agree(snapshot(Y), snapshot(Y_ref))
     end
 end
 
@@ -978,7 +982,7 @@ end
     end
 end
 
-@testset "a stiff :gmres step on the midpoint buffer, bit for bit, $T" for T in PRECISIONS
+@testset "a stiff :gmres step on the midpoint buffer against the reference, $T" for T in PRECISIONS
     # At τ = 1e-3 the Float32 solves stop after one Newton iteration, whose residual reads the
     # midpoint at y₀ only; the stiff step at τ = 0.2 iterates, so each residual reads its own
     # midpoint. The reference forms it by broadcast (`test/helpers/reference_lowrank_path.jl`).
@@ -990,10 +994,10 @@ end
         Y = stiff_step()
         calls = REFERENCE_CALLS[:midpoint_gmres]
         Y_ref = with_reference_path(stiff_step)
-        @test REFERENCE_CALLS[:midpoint_gmres] > calls
+        @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3
         @test status(Y) && eltypes_are(Y, T)
         @test rel(coefficients(Y), coefficients(Y₀)) > T(1e-2)
-        @test isequal(snapshot(Y), snapshot(Y_ref))
+        @test agree(snapshot(Y), snapshot(Y_ref))
     end
 end
 

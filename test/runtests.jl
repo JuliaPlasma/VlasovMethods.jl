@@ -35,6 +35,7 @@ const TESTS = [
         "ElectromagneticFields Extension" => "integration/electromagnetic_fields_ext.jl",
         "SODE Ensemble" => "integration/sodeensemble.jl",
         "Names" => "integration/names.jl",
+        "Extension Hints" => "integration/extension_hints.jl",
         "Moments" => "gridbased/moments.jl",
         "Vlasov–Poisson Advection" => "models/vlasov_poisson.jl",
         "Grid 1D1V Vlasov–Poisson" => "gridbased/vlasov_poisson_1d1v.jl",

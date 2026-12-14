@@ -1,5 +1,5 @@
-# The reference code path of three kernels of the low-rank steps, which the steps must match bit
-# for bit: `_parity_basis` on a spline space factorises the half mass matrix Eᵀ Mv E on every
+# The reference code path of three kernels of the low-rank steps, which the steps must match to a
+# few ulp: `_parity_basis` on a spline space factorises the half mass matrix Eᵀ Mv E on every
 # call, `_rk4!` allocates its stages, its stage inputs and its result, and the residual of
 # `_midpoint_gmres` forms its midpoint by broadcast. `with_reference_path(f)` adds each kernel as
 # a more specific method of the package's function, runs `f` in the latest world, and deletes the
@@ -11,6 +11,15 @@ using LinearAlgebra: UpperTriangular, norm, qr
 using VlasovMethods: VlasovMethods
 
 const REFERENCE_CALLS = Dict(:parity_basis => 0, :rk4 => 0, :midpoint_gmres => 0)
+
+# The step and the reference compile apart, so FMA contraction and the order of a sum may differ
+# between them by a few ulp. `agree` compares two tuples of factors entry by entry: an array to
+# `8 * eps(T)` in norm, an integer exactly.
+agree(a::Tuple, b::Tuple) = length(a) == length(b) && all(map(agree, a, b))
+agree(a::Integer, b::Integer) = a == b
+function agree(a::AbstractArray{T}, b::AbstractArray{T}) where {T <: AbstractFloat}
+    return size(a) == size(b) && isapprox(a, b; rtol = 8 * eps(T))
+end
 
 # one step of the classical RK4 tableau, b = (1, 2, 2, 1)/6, with a new array for each stage,
 # each stage input and the result
