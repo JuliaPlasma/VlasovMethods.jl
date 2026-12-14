@@ -6,8 +6,6 @@
 # of one state, and the marches. The steps and the saves are internal; `IntegratorParameters`,
 # `ReducedIntegratorCache`, `integrate_vp` and `reduced_integrate_vp` are not.
 
-using ParticleMethods: ParticleList
-
 """
     IntegratorParameters(dt, nₜ, nₛ, nₕ, nₚ, nparam)
 

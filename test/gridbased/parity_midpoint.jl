@@ -5,19 +5,9 @@ using Random: Xoshiro
 using Test
 using VlasovMethods
 
-function make_grid_model(::Type{T}; nx = 12, nv = 24, vmax = T(6)) where {T}
-    L = T(4π)
-    basis = FFTWBasis((zero(T), L), nx)
-    x = basis.xgrid[1:nx]
-    v = collect(range(-vmax, vmax; length = nv))
-    vals = [(one(T) + T(0.15) * cos(T(0.5) * xi)) *
-            (vj^2 * exp(-vj^2 / 2) / sqrt(T(2π))) *
-            (one(T) + T(0.1) * vj * sin(T(0.5) * xi))
-            for xi in x, vj in v]
-    dist = GridDistribution(vals, (zero(T), L), (-vmax, vmax))
-    model = VlasovPoisson(dist, Potential(basis))
-    return dist, model
-end
+# `make_grid_model`, the grid model that the scripts `grid_parity_allocations.jl` and
+# `grid_parity_solver_build.jl` measure
+include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
 
 function grid_invariants(model, F)
     dist = model.distribution

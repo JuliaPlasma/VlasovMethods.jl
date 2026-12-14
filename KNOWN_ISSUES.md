@@ -352,27 +352,28 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** #101
 
-### K82 · The package module relies on 79 implicit imports, and imports names that their modules do not declare public.
+### K82 · The package module imports names that their modules do not declare public.
 
 - **location:** `src/VlasovMethods.jl`
 - **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_no_implicit_imports(VlasovMethods)` raises an `ImplicitImportsException`, and
-  `explicit_imports(VlasovMethods)` lists 79 names for the package module: those of the `using`
-  lines of `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`, `PoissonSolvers`,
-  `ProgressMeter`, `Random`, `SimpleSplines`, `Sobol`, `SpecialFunctions` and `StaticArrays`.
   `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
-  (GeometricSolvers 0.1.8), each with the file it occurs in: `Base.Callable`, `Base.RefValue`,
-  `Base.liblapack_name`, `Base.mightalias`, `Base.mul_with_overflow`, `LinearAlgebra.BlasInt`,
-  `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`,
-  `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`, `PoissonSolvers.rhs`,
-  `PoissonSolvers.update!`, `SimpleSplines.ContractWorkspace` and
-  `SimpleSplines.KroneckerMassWorkspace`.
+  (Julia 1.13.5, SimpleSplines 0.6.6, GeometricSolvers 0.1.9), each with the file it occurs in:
+  `Base.Callable`, `Base.Experimental`, `Base.Experimental.register_error_hint`,
+  `Base.RefValue`, `Base.liblapack_name`, `Base.mightalias`, `Base.Checked.mul_with_overflow`,
+  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`,
+  `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`,
+  `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the resolved versions:
+  with an earlier SimpleSplines that does not declare them public, it also names
+  `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 18 in all. The
+  two accesses of `Base.Experimental` register the error hint of `__init__`, which is the route
+  that Julia documents for an error hint.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
-  `ext/VlasovMethodsHNNExt.jl`. `test/quality/explicit_imports.jl` checks
-  the stale imports and the owners of the package, the implicit, stale, owner and public checks
-  of `MultiModalAutoEncoderExt` and the implicit and stale checks of `VlasovMethodsMakieExt`, and
-  leaves the implicit and public checks of the package
-  out, with a comment that names this entry.
+  `ext/VlasovMethodsHNNExt.jl`, and `multiindex` and `linearindex` of `MultiIndexArrays` in
+  `src/VlasovMethods.jl`. `test/quality/explicit_imports.jl` checks
+  the implicit imports, the stale imports and the owners of the package, the implicit, stale,
+  owner and public checks of `MultiModalAutoEncoderExt` and the implicit and stale checks of
+  `VlasovMethodsMakieExt`, and leaves the public checks of the package out, with a comment that
+  names this entry.
 - **kind:** defect
 - **found:** 2026-11-03
 
