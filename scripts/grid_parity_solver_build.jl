@@ -25,38 +25,15 @@
 
 import GeometricSolvers
 using LinearAlgebra: norm
-using PoissonSolvers: FFTWBasis, Potential
 using Printf
 using VlasovMethods
 using VlasovMethods: _grid_parity_midpoint_step, _grid_parity_midpoint_buffers,
                      _grid_parity_midpoint_residual!, _grid_parity_midpoint_jvp!,
                      _pack_even_mat, _unpack_even_mat, _parity_step, _parity_buffers,
-                     _parity_fminus_step, _parity_fplus_residual!, _parity_fplus_jvp!,
-                     parity_split
+                     _parity_fminus_step, _parity_fplus_residual!, _parity_fplus_jvp!
 
-function make_grid_model(::Type{T}; nx, nv, vmax = T(6)) where {T}
-    L = T(4π)
-    basis = FFTWBasis((zero(T), L), nx)
-    x = basis.xgrid[1:nx]
-    v = collect(range(-vmax, vmax; length = nv))
-    vals = [(one(T) + T(0.15) * cos(T(0.5) * xi)) *
-            (vj^2 * exp(-vj^2 / 2) / sqrt(T(2π))) *
-            (one(T) + T(0.1) * vj * sin(T(0.5) * xi))
-            for xi in x, vj in v]
-    dist = GridDistribution(vals, (zero(T), L), (-vmax, vmax))
-    return dist, VlasovPoisson(dist, Potential(basis))
-end
-
-# the minimum bytes of three calls of `f()` after the first, the result of a fifth call, and the
-# lower median time of 20 more
-function measure_call(f)
-    f()
-    bytes = minimum(_ -> @allocated(f()), 1:3)
-    result = f()
-    GC.gc()
-    times = sort([@elapsed(f()) for _ in 1:20])
-    return (; bytes, ms = 1000 * times[10], result)
-end
+# `make_grid_model`, `grid_midpoint_step_args`, `grid_splitting_step_args` and `measure_call`
+include(joinpath(@__DIR__, "grid_parity_common.jl"))
 
 # Measure the solve of `prob` from `x₀` along the `solve` and the `solve!` paths, with `reset!()`
 # before every call, and check that both paths do the same work.
@@ -103,13 +80,10 @@ end
 # the step of the grid `ParityMidpoint` and its one Schur midpoint solve
 function measure_midpoint(model, τ, nx)
     T = Float64
-    pm = ParityMidpoint(model, (zero(T), one(T)), τ)
-    kinetic = repeat(collect(T, model.distribution.v) .^ 2 ./ 2; inner = nx)
-    F0 = repeat(permutedims(pm.background), nx, 1)
-    fp, fm = parity_split(pm.initial, pm.background)
+    args = grid_midpoint_step_args(model, τ)
+    pm, kinetic, F0, fp, fm = args
     buffers = _grid_parity_midpoint_buffers(pm)
-    step = measure_call(() -> _grid_parity_midpoint_step(
-        pm, kinetic, F0, fp, fm, τ, buffers))
+    step = measure_call(() -> _grid_parity_midpoint_step(args..., buffers))
 
     F0v, fpv, fmv = vec(F0), vec(fp), vec(fm)
     scale = norm(F0v .+ fpv .+ fmv)
@@ -138,14 +112,12 @@ end
 
 # the step of the grid `ParitySplitting` and its one implicit midpoint solve of f⁺, after the
 # first half step of f⁻
-function measure_splitting(model, τ, nx)
+function measure_splitting(model, τ)
     T = Float64
-    ps = ParitySplitting(model, (zero(T), one(T)), τ)
-    kinetic = repeat(collect(T, model.distribution.v) .^ 2 ./ 2; inner = nx)
-    F0 = repeat(ps.background; inner = nx)
-    fp, fm = vec.(parity_split(ps.initial, ps.background))
+    args = grid_splitting_step_args(model, τ)
+    ps, kinetic, F0, fp, fm = args
     buffers = _parity_buffers(ps)
-    step = measure_call(() -> _parity_step(ps, kinetic, F0, fp, fm, τ, buffers))
+    step = measure_call(() -> _parity_step(args..., buffers))
 
     fmh = _parity_fminus_step(ps, kinetic, F0, fp, fm, τ, buffers)
     scale = norm(F0 .+ fp .+ fmh)
@@ -171,7 +143,7 @@ function main()
     nx, nv, τ = 64, 128, 0.05
     _, model = make_grid_model(Float64; nx, nv)
     results = [("ParityMidpoint", measure_midpoint(model, τ, nx)),
-        ("ParitySplitting", measure_splitting(model, τ, nx))]
+        ("ParitySplitting", measure_splitting(model, τ))]
     for (name, r) in results
         (; step, solves) = r
         Δbytes = solves.solve.bytes - solves.solve!.bytes
