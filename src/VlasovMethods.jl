@@ -162,7 +162,8 @@ include("models/lenard_bernstein_metriplectic.jl")
 include("models/rescaled_lenard_bernstein_conservative.jl")
 include("models/vlasov_poisson.jl")
 
-# The pairwise Landau scheme shares the Landau kernel and exponent check, and its time step names `PairwiseLandau`.
+# The pairwise Landau scheme shares the Landau kernel and exponent check, and its time step
+# names `PairwiseLandau`.
 include("models/landau_pairwise.jl")
 include("methods/discrete_gradient.jl")
 

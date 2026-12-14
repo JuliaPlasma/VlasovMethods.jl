@@ -1094,9 +1094,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/methods/method.jl` `function _run_solve!(`
 - **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
-  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau and discrete-gradient
-  steps read `src/methods/Landau_solver.jl` `landau.solver.x` and
-  `src/methods/discrete_gradient.jl` `model.solver.x`. `_needs_jacobian` reads
+  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
+  `src/methods/Landau_solver.jl` `landau.solver.x`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -2143,15 +2142,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-13
 
-### K249 · `test/helpers/generate_collision_reference.jl` and seven scripts in `scripts/` still call the removed pre-unification collision entry points and field names, so they stop with an error.
+### K249 · `test/helpers/generate_collision_reference.jl` and four scripts in `scripts/` still call the removed pre-unification Lenard–Bernstein entry points and field names, so they stop with an error.
 
 - **location:** `test/helpers/generate_collision_reference.jl` `VlasovMethods.LB_rhs!(v̇, v,`
 - **evidence:** The manual reference generator calls `LB_rhs!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`,
-  the 4-argument `collisional_vectorfield!(v̇, v, nothing, mlb)` and
-  `test/helpers/generate_collision_reference.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, landau)`,
-  and `model.dist` / `model.ent.dist`, which were removed when the Lenard–Bernstein and Landau
-  operators unified onto `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`.
-  The same removed names are in seven scripts:
+  the 4-argument `collisional_vectorfield!(v̇, v, nothing, mlb)`, and `model.dist` /
+  `model.ent.dist`, which were removed when the Lenard–Bernstein operators unified onto
+  `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`. The same removed
+  names are in four scripts:
   - `scripts/pd_lb_common.jl` `method.model.dist.particles.v[1, :] .= z[:, end]` ends
     `integrate!`, so each `scripts/pd_lb_fig*.jl` driver that includes it stops after its last
     step;
@@ -2162,43 +2160,30 @@ has left the file, or that lived only on a merged branch, stays taken.
   - `scripts/velocity_knots.jl` `dist, problem, integrator, params = build(VlasovMethods.CLB_rhs_GI!)`
     and the `model.dist` / `model.ent.dist` of its `midpoint_integrator`;
   - `scripts/lenard_bernstein_metriplectic_exit_update.jl` `params = (dist = mlb.dist,` and
-    `scripts/lenard_bernstein_metriplectic_exit_update.jl` `w = vec(mlb.dist.particles.w)`;
-  - `scripts/landau_cases.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)`;
-  - `scripts/landau_compare.jl` `@elapsed VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)`;
-  - `scripts/landau_rank_cutoff.jl` `VM.collisional_vectorfield!(v̇, v, nothing, landau)`.
+    `scripts/lenard_bernstein_metriplectic_exit_update.jl` `w = vec(mlb.dist.particles.w)`.
 
   Updating the scripts, `docs/src/` and the reference generator is deferred to the follow-up
   scripts and documentation part.
 - **kind:** defect
 - **found:** 2026-12-13; deferred by the collision unification plan scope split; the four
-  Lenard–Bernstein scripts found in the review of #236 and the three Landau scripts updated
-  2026-12-14
+  scripts found in the review of #236
 
-### K251 · `_check_vectorfield_dims` compares `size(v̇)` with `size(v)` before checking `size(v)` against the model's expected shape, so a valid `v̇` paired with a wrong-sized `v` misblames `:v̇`.
-
-- **location:** `src/models/collision_operator.jl` `function _check_vectorfield_dims(`
-- **evidence:** In `_check_vectorfield_dims` (`src/models/collision_operator.jl`
-  `size(v̇) == size(v) || _throw_vf_size_mismatch(:v̇, size(v̇), size(v))`), checking
-  `size(v̇) == size(v)` first means calling `collisional_vectorfield!(v̇, v_bad, model)` on a
-  49-particle 2V model with a valid `v̇` of size `(2, 49)` and a wrong-sized `v_bad` of size
-  `(2, 10)` throws `DimensionMismatch: collisional_vectorfield!: v̇ has size (2, 49), expected
-  (2, 10)` instead of blaming `:v` against `(2, 49)`.
-- **kind:** found late
-- **found:** 2026-12-14
-
-### K252 · `discrete_gradient_step!` validates `isfinite(abstol) && abstol > 0` before converting `abstol` to the velocity element type `T`, so values that underflow or overflow in `Float32` are accepted silently.
+### K254 · `discrete_gradient_step!` validates `isfinite(abstol) && abstol > 0` before converting `abstol` to the velocity element type `T`, so a value that overflows in `Float32` passes the guard and accepts the first iterate.
 
 - **location:** `src/methods/discrete_gradient.jl` `isfinite(abstol) && abstol > 0 ||`
 - **evidence:** `discrete_gradient_step!` converts `Δt` to `T` before its finiteness and
   positivity check, but checks `abstol` in its input type (`src/methods/discrete_gradient.jl`
   `isfinite(abstol) && abstol > 0 ||`) before `_landau_options(T, abstol, ...)` converts it to
-  `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e-50` passes the guard and
-  silently runs with `f_abstol = 0.0f0`, and `abstol = 1e300` overflows to `f_abstol = Inf32`
-  and accepts iteration 1.
+  `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e300` overflows to
+  `f_abstol = Inf32` and returns `(iterations = 1, …)` whatever the residual, at `γ = -3` and
+  at `γ = 0`. `abstol = 1e-50` also passes the guard and underflows to `f_abstol = 0.0f0`: the
+  step then returns only on a residual of exactly zero (5 iterations at `γ = -3`,
+  `Δt = 0.001`, `AVFGradient(3)`), and otherwise throws "did not converge in 110 evaluations
+  (MAXITERS)" (`γ = 0`) instead of the guard's `ArgumentError`.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K253 · `compute_L!` constructs quadrature points `SVector(X[1][a1], X[2][a2])` without converting node coordinates to the element type of `sdist`, so cross-precision `collisional_vectorfield!` calls fail in `evaluate!`.
+### K255 · `compute_L!` constructs quadrature points `SVector(X[1][a1], X[2][a2])` without converting node coordinates to the element type of `sdist`, so cross-precision `collisional_vectorfield!` calls fail in `evaluate!`.
 
 - **location:** `src/models/landau.jl` `p = SVector(X[1][a1], X[2][a2])`
 - **evidence:** Unlike `compute_J!`, which converts each quadrature node via
@@ -2211,7 +2196,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K254 · `kernel` forms unscaled `n2 = u1 * u1 + u2 * u2` and `nd^e`, and `apply_G!` divides `w[1, β] / wγ` without overflow guarding, producing `NaN`, `Inf`, or `0` at extreme finite scales and weight ratios.
+### K256 · `kernel` forms unscaled `n2 = u1 * u1 + u2 * u2` and `nd^e`, and `apply_G!` divides `w[1, β] / wγ` without overflow guarding, producing `NaN`, `Inf`, or `0` at extreme finite scales and weight ratios.
 
 - **location:** `src/models/landau.jl` `n2 = u1 * u1 + u2 * u2`
 - **evidence:** In the Coulomb branch of `kernel` (`src/models/landau.jl`
@@ -2225,7 +2210,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K255 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
+### K257 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
 
 - **location:** `src/models/landau.jl` `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`
 - **evidence:** `Landau` (`src/models/landau.jl`

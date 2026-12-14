@@ -847,8 +847,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `entropy(m)` and no deprecated aliases). Both `LandauCache` and the new lightweight
   `PairwiseLandauCache` subtype `EntropyCache` (renaming `vals` to `values`), sharing the single
   `compute_J!(J, sdist, cache::EntropyCache)` implementation, the Landau `kernel(v_α, v_β, γ)`,
-  `_check_landau_exponent`, and `compute_K!` without duplication. `PairwiseLandauCache` omits
-  `LandauCache`'s `L`, `U11`/`U12`/`U22`, `X`, `XU`/`XUt`, `Kc`, and SVD solver buffers (K168): on
+  `_check_landau_exponent`, and `compute_K!` without duplication. `PairwiseLandau` rejects a kernel
+  exponent `γ` that is not finite or not above `-6` with an `ArgumentError` that starts
+  `PairwiseLandau:`, where it started `Landau:` while `PairwiseLandau` wrapped a `Landau`.
+  `PairwiseLandauCache` omits `LandauCache`'s `L`, `U11`/`U12`/`U22`, `X`, `XU`/`XUt`, `Kc`, and SVD solver buffers (K168): on
   16 × 16 quadratic cells (`M = 324`) and `N = 100` particles, `Base.summarysize(PairwiseLandau)`
   drops from 31.5 MB to 754 KB in `Float64` (41.8× smaller) and from 16.2 MB to 402 KB in `Float32`
   (40.2× smaller). `discrete_gradient_step!` reuses `PairwiseLandau`'s preallocated
