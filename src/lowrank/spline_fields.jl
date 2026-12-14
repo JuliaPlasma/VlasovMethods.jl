@@ -32,10 +32,10 @@ in `Float32`, such as 4096 cells of ``[0, 4\pi)``.
 
 The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
 by name and size, `buffers`, arrays by name and size for a step that takes the workspace, and
-`cache`, values by key for such a step. The use of one workspace from two tasks at once is therefore unsupported: each
-task takes its own. A warm in-place evaluation of a field allocates nothing at every rank the
-workspace has seen on a uniform periodic x-mesh; on a non-uniform one, the solve of
-PoissonSolvers allocates in its sparse Cholesky factor.
+`cache`, values by key for such a step. The use of one workspace from two tasks at once is
+therefore unsupported: each task takes its own. A warm in-place evaluation of a field allocates
+nothing at every rank the workspace has seen on a uniform periodic x-mesh; on a non-uniform one,
+the solve of PoissonSolvers allocates in its sparse Cholesky factor.
 """
 struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolverSpline{T},
     BT <: AbstractMatrix{T}, GT}

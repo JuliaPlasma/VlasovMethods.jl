@@ -51,8 +51,8 @@ The functions [`_kfield!`](@ref), [`_lfield!`](@ref), [`_sfield!`](@ref) and
 The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
 by name and size, so that a warm in-place evaluation allocates nothing at every rank it has
 seen; `buffers`, arrays by name and size for a step that takes the workspace; and `cache`,
-values by key for such a step. The use of one workspace from two tasks at once is therefore unsupported: each task takes
-its own.
+values by key for such a step. The use of one workspace from two tasks at once is therefore
+unsupported: each task takes its own.
 """
 struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
     arakawa::Arakawa{T}
