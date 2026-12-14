@@ -490,8 +490,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   and `LowRankParityMidpoint`, and of the spline `GalerkinMidpoint` built their forcing as
   `GeometricSolvers.FixedForcing(1e-3)`, a `FixedForcing{Float64}` whatever the element type of the
   state. They build `FixedForcing(T(1e-3))`, with `T` the element type of the state. In `Float64`
-  the forcing has the same value, so the results do not change. A testset of
-  `test/gridbased/parity.jl` parses `src/` and refuses a `FixedForcing` of a floating-point
+  the forcing has the same value, so the results do not change. The quality test
+  `test/quality/source_scan.jl` parses `src/` and refuses a `FixedForcing` of a floating-point
   literal.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
   allocates its coefficients in the floating-point type of its mesh.** It allocated them with

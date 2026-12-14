@@ -73,6 +73,7 @@ const TESTS = [
         "Aqua" => "quality/aqua.jl",
         "JET" => "quality/jet.jl",
         "ExplicitImports" => "quality/explicit_imports.jl",
+        "Source Scan" => "quality/source_scan.jl",
         "Plotting" => "plotting.jl",
         "Plotting extension" => "integration/makie_extension.jl"
     ],

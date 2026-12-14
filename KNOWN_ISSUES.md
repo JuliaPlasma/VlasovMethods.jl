@@ -2127,3 +2127,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   checked.
 - **kind:** defect
 - **found:** 2026-12-12
+
+### K256 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
+
+- **location:** `src/splinebased/parity.jl` `the f⁺ solve of the spline parity splitting returned`
+- **evidence:** from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on a periodic cubic basis
+  of 16 cells of [0, 4π) and a cubic `Free()` basis of 29 cells of [−7.5, 7.5], with the default
+  `tol` and `max_iterations`, 10 steps of `τ = 0.025` in Float32 throw "the f⁺ solve of the spline
+  parity splitting returned MAXITERS, with ‖F‖ = 7219.4272 after 10 iterations", and the Float64
+  run converges; 10 steps of `τ = 0.01` converge in both types. VlasovMethods at `37858770` gives
+  the same message, so the GMRES forcing in the element type of the state does not cause it. A
+  run at `τ = 0.1` gives `‖F‖ = 0.0688` in Float32 and `1.53e-12` in Float64, also `MAXITERS`.
+  Whether the round-off of the residual or the convergence of `GMRES` sets the stop is not
+  measured.
+- **kind:** found late
+- **found:** 2026-12-14
