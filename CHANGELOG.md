@@ -1007,6 +1007,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   UnshiftedKineticEnergy()`, and methods dispatching on up to five type parameters still match.
   Code that names all five previous type parameters as a concrete type now needs the sixth
   parameter `UnshiftedKineticEnergy` (or `<:`).
+- **`LowRankFields1D1V` has the new fields `scratch`, `buffers` and `cache`.** They hold the
+  arrays that the field evaluations write, and arrays and values by key for a step that takes
+  the workspace.
+  The type parameters and the constructors are unchanged. The object holds mutable scratch, so one
+  workspace serves one task at a time.
+- **`SplineLowRankFields1D1V` has the new fields `scratch`, `buffers` and `cache`**, as
+  `LowRankFields1D1V` has. The type parameters and the constructor are unchanged, and one
+  workspace serves one task at a time.
 
 ### New Features
 
@@ -1603,6 +1611,26 @@ their own, except for what they removed and narrowed, which is listed in full be
   round-off: it converged in the Julia 1 and Julia min core jobs of CI and refused on macOS arm64
   with Julia 1.13.5. After one iteration ‖F‖ is 8e-4 to 3e-2 in every substep and both
   precisions, and the step refuses with `MAXITERS`. Only the test changes.
+- **The low-rank K-, L- and S-fields allocate nothing once warm.** Each field of
+  `LowRankFields1D1V` and `SplineLowRankFields1D1V`, with and without a given potential, takes its
+  scratch from its workspace, one array per key and size, so a warm call allocates 0 bytes at
+  every rank that the workspace has seen: on the grid with both velocity closures, and on the
+  spline space on a uniform periodic x-mesh. On a non-uniform periodic x-mesh the Poisson solve
+  of PoissonSolvers still allocates. Each workspace also gains block methods of its fields at a
+  frozen potential — the columns `cols` of the K- and the L-field, and the rows `rows` of the
+  columns `cols` of the S-field — which evaluate the whole field and copy the block, and both
+  factor spaces gain in-place forms of `inner_x` and `inner_v`. The tests compare the fields and
+  the steps of `BUG`, `AugmentedBUG`, `MidpointBUG`, `ProjectorSplitting` and
+  `LowRankParitySplitting` with the code of the base commit `2930dab2`, to `8 * eps(T)` in norm.
+  With Julia 1.13.5, `--check-bounds=auto`, 2 BLAS threads, SimpleSplines 0.6.6 and
+  PoissonSolvers 0.9.2, in Float64 on macOS on Apple silicon, `scripts/lowrank_parity_cost.jl`
+  reports for a `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks
+  (6, 6) 719 200 bytes instead of 3 831 424 at `2930dab2` with `:unweighted` truncation, and
+  1 002 000 instead of 4 114 272 with `:weighted`; a `BUG` step on the 64 × 64 grid at rank 64
+  allocates 1 068 672 instead of 2 289 152 bytes. Each tree gave the same bytes in two cold
+  processes. The medians of the step times, in those two processes each, were 0.72–0.74 ms
+  instead of 0.90–0.96 ms (`:unweighted`), 0.82–0.83 ms instead of 0.87–0.90 ms (`:weighted`)
+  and 56.9–57.0 ms instead of 57.0–57.2 ms (`BUG`), at a load average between 8 and 13.
 
 ## [0.5.1] — 2026-11-25
 
