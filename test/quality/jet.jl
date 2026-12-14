@@ -238,40 +238,40 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             target_modules = (VlasovMethods,))))
     end
 
-    # test/integration/metriplectic_solve.jl: the in-place metriplectic Picard step, on its
-    # `@allocated` call, at the `Float32` and `Float64` argument types of that test, with the
-    # `Float64` tolerances it passes in both precisions.
+    # test/integration/metriplectic_solve.jl: `step!` of `CollisionIntegrator` on a
+    # `MetriplecticLenardBernstein` model, in both `Float64` and `Float32`, for both
+    # `MidpointScheme` and `DiscreteGradientScheme(AVFGradient(3))`.
     for T in (Float64, Float32)
         mpdist = ParticleDistribution(1, 1,
             ParticleList(zeros(T, 3, 64); variables = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)))
+        mpdist.particles.w[1, :] .= one(T) / 64
         maxis = BSplineBasis(UniformMesh(16, T(-2) .. T(2)), 3, Free())
         msdist = SplineDistribution(1, 1, maxis, SplineQuadrature(maxis),
             zeros(T, nbasis(maxis)))
         mlb = MetriplecticLenardBernstein(mpdist, CollisionEntropy(msdist))
-        @test isempty(JET.get_reports(JET.report_opt(Picard_iterate_over_particles!,
-            (Vector{T}, Vector{T}, Vector{T}, Matrix{T}, Int, T, T, Float64, Float64,
-                typeof(mlb)); target_modules = (VlasovMethods,))))
+        for scheme in (MidpointScheme(), DiscreteGradientScheme(AVFGradient(3)))
+            mint = CollisionIntegrator(mlb, T(1e-3); scheme, abstol = T(1e-4))
+            @test isempty(JET.get_reports(JET.report_opt(step!,
+                (typeof(mint),); target_modules = (VlasovMethods,))))
+        end
     end
 
-    # test/integration/landau_solver.jl: the Landau Picard step, at the `Float32` and `Float64`
-    # argument types of its `@allocated` call, with the `Float64` tolerance it passes in both.
-    # The keyword call is probed through `Core.kwcall`. `ti` is an `Int`, so one analysis covers
-    # both branches of the guess, `ti < 4` and `ti ≥ 4`.
+    # test/integration/landau_solver.jl: `step!` of `CollisionIntegrator` on a `Landau` model,
+    # in both `Float64` and `Float32`.
     for T in (Float64, Float32)
         npart = 16
         lpdist = ParticleDistribution(1, 2,
             ParticleList(zeros(T, 4, npart); variables = (
                 x = 1:1, v = 2:3, z = 1:3, w = 4:4)))
+        lpdist.particles.w[1, :] .= one(T) / npart
         laxis = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 3, Free())
         lB = TensorProductBasis((laxis, laxis))
         lsdist = SplineDistribution(
             1, 2, lB, TensorProductQuadrature(lB), zeros(T, size(lB)...))
         landau = Landau(lpdist, CollisionEntropy(lsdist))
-        @test isempty(JET.get_reports(JET.report_opt(Core.kwcall,
-            (@NamedTuple{abstol::Float64},
-                typeof(VlasovMethods.Picard_iterate_Landau_nls!),
-                typeof(landau), T, Int, T, Matrix{T}, Matrix{T}, Array{T, 3});
-            target_modules = (VlasovMethods,))))
+        lint = CollisionIntegrator(landau, T(1e-6); scheme = MidpointScheme(), abstol = T(1e-4))
+        @test isempty(JET.get_reports(JET.report_opt(step!,
+            (typeof(lint),); target_modules = (VlasovMethods,))))
     end
 
     # test/coadjoint/integrator.jl: the coadjoint-orbit split-step hot path on both Fourier

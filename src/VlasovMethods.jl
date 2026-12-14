@@ -142,13 +142,10 @@ export projection
 
 include("methods/splitting.jl")
 include("methods/geometric_integrator.jl")
-include("methods/Landau_solver.jl")
 
 export run!
 export SplittingMethod
 export GeometricIntegrator
-export Picard_iterate_over_particles
-export Picard_iterate_over_particles!
 
 # Vlasov models
 
@@ -165,6 +162,7 @@ include("models/vlasov_poisson.jl")
 # The pairwise Landau scheme shares the Landau kernel and exponent check, and its time step names `PairwiseLandau`.
 include("models/landau_pairwise.jl")
 include("methods/discrete_gradient.jl")
+include("methods/collision_integrator.jl")
 
 # The `ElectromagneticFields` adapter lives in `ext/VlasovMethodsElectromagneticFieldsExt.jl`
 # and loads when both packages are loaded. The field interface is defined by the included model.
@@ -180,6 +178,7 @@ export MetriplecticLenardBernstein
 export DoughertyBracket, JeyakumarBracket, LenardBernsteinBracket
 export Landau
 export PairwiseLandau, GonzalezGradient, AVFGradient, discrete_gradient_step!
+export CollisionIntegrator, DiscreteGradientScheme, MidpointScheme, step!
 
 # Example Problems
 

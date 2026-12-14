@@ -33,7 +33,7 @@ end
 # A call of five arguments: the advection solution `s_advection!(z, t, z̄, t̄, params)`, the
 # discrete gradient `discrete_gradient!(∇̄S, v0, v1, model, rule)`, the Landau matrices
 # `compute_K!(K1, K2, v, sdist, model)`, and the guess
-# `_landau_startup_guess!(v, vn, t, Δt, landau)` of the Landau solver.
+# `_collision_startup_guess!(v, vn, t, Δt, landau)` of the collision integrator.
 function _alloc5(f::F, a::A, b::B, c::C, d::D, e::E) where {F, A, B, C, D, E}
     (f(a, b, c, d, e); @allocated f(a, b, c, d, e))
 end

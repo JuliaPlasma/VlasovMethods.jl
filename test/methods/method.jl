@@ -1,4 +1,6 @@
 import GeometricSolvers
+using ParticleMethods: ParticleList
+using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis
 using Test
 using VlasovMethods
 
@@ -40,4 +42,66 @@ end
         GS.Fallback(GS.Anderson(4), GS.Newton()))
         @test VM._needs_jacobian(method)
     end
+end
+
+@testset "CollisionIntegrator and discrete_gradient_step! split Fallback budgets via _member_iterations" begin
+    npart = 64
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    pdist = ParticleDistribution(1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+    pdist.particles.v[1, :] .= collect(range(-2.0, 2.0; length = npart))
+    pdist.particles.w[1, :] .= 1.0 / npart
+    axis = BSplineBasis(UniformMesh(16, -2.0 .. 2.0), 3, Free())
+    sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
+    mlb = MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist); bracket = JeyakumarBracket())
+
+    two = GS.Fallback(GS.Picard(; damping = 1e-3), GS.Anderson(4))
+    three = GS.Fallback(GS.Picard(; damping = 1e-3), GS.Picard(; damping = 1e-3), GS.Anderson(4))
+    for scheme in (MidpointScheme(), DiscreteGradientScheme(GonzalezGradient()))
+        for (m, budget) in ((GS.Picard(), 10), (two, 11), (three, 13))
+            int = CollisionIntegrator(
+                mlb, 1e-3; scheme, abstol = 1e-12, max_iters = budget,
+                method = m)
+            @test int.options.max_iterations == VM._member_iterations(m, budget)
+        end
+    end
+
+    # Live budget enforcement: a slow first member fails, and the fast second member converges
+    # only when `fld(max_iters - 1, 2)` reaches the budget `k - 1` it needs alone.
+    slow = GS.Picard(; damping = 1e-3)
+    fast = GS.Anderson(GS.Picard(; damping = 0.5), 3)
+    fallback = GS.Fallback(slow, fast)
+    abstol = 3.0e-16 * sqrt(npart)
+    function converges(method, max_iters; dg = false)
+        pd = ParticleDistribution(1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+        pd.particles.v[1, :] .= collect(range(-2.0, 2.0; length = npart))
+        pd.particles.w[1, :] .= 1.0 / npart
+        sd = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
+        m = MetriplecticLenardBernstein(pd, CollisionEntropy(sd); bracket = JeyakumarBracket())
+        try
+            if dg
+                discrete_gradient_step!(m, 1e-3; abstol = 1e-12, max_iters, method)
+            else
+                int = CollisionIntegrator(
+                    m, 1e-3; scheme = MidpointScheme(), abstol, max_iters,
+                    method, extrapolate = false)
+                step!(int)
+            end
+            return true
+        catch e
+            e isa ErrorException || rethrow()
+            return false
+        end
+    end
+
+    k_mp = findfirst(n -> converges(fast, n; dg = false), 1:60)
+    @test k_mp !== nothing && k_mp ≥ 3
+    @test !converges(slow, k_mp; dg = false)
+    @test !converges(fallback, 2 * (k_mp - 1); dg = false)
+    @test converges(fallback, 2 * (k_mp - 1) + 1; dg = false)
+
+    k_dg = findfirst(n -> converges(fast, n; dg = true), 1:60)
+    @test k_dg !== nothing && k_dg ≥ 3
+    @test !converges(slow, k_dg; dg = true)
+    @test !converges(fallback, 2 * (k_dg - 1); dg = true)
+    @test converges(fallback, 2 * (k_dg - 1) + 1; dg = true)
 end

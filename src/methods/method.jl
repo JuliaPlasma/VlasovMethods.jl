@@ -3,6 +3,22 @@ abstract type VlasovMethod end
 
 abstract type ParticleMethod <: VlasovMethod end
 
+# Default nonlinear solver for the Landau midpoint and discrete-gradient collision steps:
+# Type-II Anderson acceleration of depth 4 over undamped Picard, falling back to damped
+# Anderson acceleration of depth 6 with relaxed Pollock–Rebholz filters on stiff steps.
+const _LANDAU_DEFAULT_METHOD = GeometricSolvers.Fallback(
+    GeometricSolvers.Anderson(4),
+    GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6;
+        c_s = 0.01, M_alpha = 1e4))
+
+# Default nonlinear solver for the metriplectic Lenard–Bernstein implicit midpoint step:
+# Type-II Anderson acceleration of depth 4 over undamped Picard, falling back to damped
+# Anderson acceleration of depth 8 with relaxed Pollock–Rebholz filters on stiff tail steps.
+const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(
+    GeometricSolvers.Anderson(4),
+    GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8;
+        c_s = 0.01, M_alpha = 1e4))
+
 # Whether a `GeometricSolvers` nonlinear method reads a Jacobian or Jacobian–vector product.
 # Fixed-point and multisecant methods with `Static` globalization do not, so their
 # `NonlinearProblem` carries a stub Jacobian and `init` skips ForwardDiff buffer preparation.
@@ -20,6 +36,20 @@ _needs_jacobian(_) = true
 _member_iterations(method, max_iters::Integer) = fld(max_iters - 1, _member_count(method))
 _member_count(m::GeometricSolvers.Fallback) = length(m.members)
 _member_count(_) = 1
+
+function _collision_options(::Type{T}, abstol, reltol, max_iterations,
+        norm = GeometricSolvers.MaxNorm()) where {T}
+    GeometricSolvers.Options(T;
+        f_abstol = T(abstol),
+        f_reltol = T(reltol),
+        x_abstol = zero(T),
+        x_reltol = zero(T),
+        max_iterations = max_iterations,
+        max_stalls = 10,
+        norm = norm,
+        rate_test = false,
+        roundoff = false)
+end
 
 # One solve of the `GeometricSolvers` solver `solver` from `x` with the options of this step,
 # which keeps the state that the solve returns.
