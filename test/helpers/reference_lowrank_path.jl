@@ -222,8 +222,8 @@ function reference_sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
 end
 
-# The bounded fields restrict their velocity sums to the unknowns j = 2 … nv-1 by these loops over
-# a range of rows, with no wrap: the j in 2:(n - 1) with j + s and j + t in 2:(n - 1) too
+# The bounded reference fields restrict their velocity sums to the unknowns j = 2 … nv-1 by these
+# loops over a range of rows, with no wrap: the j in 2:(n - 1) with j + s and j + t in 2:(n - 1)
 reference_unknowns(n, s, t = 0) = max(2, 2 - s, 2 - t):min(n - 1, n - 1 - s, n - 1 - t)
 
 # M[a, b] = Σ_{j ∈ js} Y[j + s, a] Y[j, b]

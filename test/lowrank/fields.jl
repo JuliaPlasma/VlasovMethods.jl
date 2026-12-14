@@ -736,12 +736,12 @@ end
     end
 end
 
-# At r = 1 the S-fields vanish up to round-off, by the antisymmetry of Arakawa's form, and the
-# L-field of the bounded closure cancels to a hundredth of its terms on some draws, where `agree`
-# would compare a few ulp of the terms with a result far below them: the bounded L-field and its
-# reference sum the kinetic term in another order. At r = 1 the L- and S-fields therefore agree
-# with their references to 8 eps(T) of the size of their terms, `terms`; at every other rank, and
-# for the K-fields, by `agree`.
+# At r = 1 the S-fields and the potential-only K-field vanish up to round-off, by the antisymmetry
+# of Arakawa's form, and the L-field of the bounded closure cancels far below its terms on some
+# draws. There `agree` would compare a few ulp of the terms with a result far below them, and the
+# bounded L-field and the potential-only K-field multiply the factors of a term in another order
+# than their references. `agree_terms` therefore compares at r = 1 to 8 eps(T) of the size of the
+# terms, `terms`, and at every other rank by `agree`.
 function agree_terms(a, b, r, terms)
     r == 1 || return agree(a, b)
     return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
@@ -823,9 +823,8 @@ end
 @testset "the potential-only fields agree with their references, $T" for T in (Float64, Float32)
     nx, nv = 16, 24
     w = cached_problem(T, nx, nv).w
-    # the twins sum their terms in another order than their references, and at r = 1 the
-    # projections onto V cancel: each twin is compared in the size of its terms, |factor| hv |K|
-    # |V|² max |ϕ| for the K-field, as `agree_terms` says
+    # each twin is compared by `agree_terms`, with the size of the terms |factor| hv |K| |V|²
+    # max |ϕ| for the K-field
     zero_kinetic = zeros(T, nv)
     kterms(K, V, ϕ) = abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 *
                       maximum(abs, ϕ)

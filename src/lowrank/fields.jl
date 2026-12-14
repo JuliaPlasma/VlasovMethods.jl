@@ -186,7 +186,7 @@ end
 # sum to the j whose neighbour j + dv is an unknown. The term of k keeps the stencil sum of the cut
 # kinetic energy. The sums run on the periodic helpers, over copies of the velocity factors whose
 # rows 1 and nv are zero: a term with j or j + ev outside the unknowns is then zero, and the wrap
-# reaches only those zero rows. A row of a factor outside the unknowns is never read.
+# reaches only those zero rows. No entry of a factor outside the unknowns enters a sum.
 
 # the coefficients of ϕ[i + dx], dx in -1:1, for the offset dv of h and the offset (ex, ev) of f
 _ϕ_coefficients(A, ex, ev, dv) = ntuple(m -> A[m, dv + 2, ex + 2, ev + 2], 3)
