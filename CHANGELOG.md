@@ -1365,6 +1365,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
   `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
   moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
+- **`scripts/grid_parity_solver_build.jl`** measures what one GeometricSolvers solver per run
+  would save in a step of the grid `ParityMidpoint` and `ParitySplitting`, on a 64 × 128 grid in
+  Float64 at `tstep = 0.05`. For the one Newton–GMRES solve of each step, on the step's own
+  residual, method and `Options`, it measures the bytes (the minimum over three calls after a
+  warm-up call) and the lower median time of 20 calls of `GeometricSolvers.solve`, which builds
+  the solver state in every call, and of `solve!` on one solver from `init`, and prints the
+  difference per step and as a share of the step. It throws where the two paths take different
+  Newton iterations or Jacobian–vector products, or reach solutions that differ by more than the
+  step's tolerance times the norm of the solution. It also throws where the new f⁺ of the step in
+  `src/` and the one that the solution of the `solve` path gives differ by more than the step's
+  tolerance times the norm of f⁺, so the measured solve is the step's own. With
+  GeometricSolvers 0.1.9 on Julia 1.13.5, at base commit `ab7e2d87`, the `solve` path allocates
+  1 366 704 bytes in a `ParityMidpoint` step of 1 662 240 bytes (82 %) and 2 709 248 bytes in a
+  `ParitySplitting` step of 2 906 048 bytes (93 %); the `solve!` path allocates 0 bytes. The
+  times vary with the load of the machine and the script reports them only. `src/` is unchanged.
 
 ### Internal
 
