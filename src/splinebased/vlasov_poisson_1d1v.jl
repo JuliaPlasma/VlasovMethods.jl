@@ -298,13 +298,11 @@ end
 
 # The store of one implicit midpoint step from A: the last iterate `y` of the residual, and the
 # Hamiltonian values `h̄` of its midpoint, which the derivative at the same iterate reuses instead
-# of solving the potential again. `y` starts as NaN, which equals no iterate.
-function _midpoint_cache(model, A)
-    dist = model.distribution
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
-    φ̂ = zeros(eltype(A), size(A, 1))
-    return (y = fill(eltype(A)(NaN), length(A)),
-        h̄ = Ref(_hamiltonian_values(dist, φ̂, true, shift)))
+# of solving the potential again. `y` starts as NaN, which equals no iterate, so the derivative
+# reads `h̄`, unset before, only after a residual has set both.
+function _midpoint_cache(A)
+    T = eltype(A)
+    return (y = fill(T(NaN), length(A)), h̄ = Ref{Tuple{Matrix{T}, Vector{T}, Matrix{T}}}())
 end
 
 # The residual F(y) = y − a − τ Mx⁻¹ r(f̄) Mv⁻¹ of the implicit midpoint step of τ from the
@@ -346,7 +344,7 @@ end
 # solve ends with SUCCESS. The residual and the derivative share `cache`, which this step owns;
 # `nothing` solves the potential of the midpoint in every derivative.
 function _midpoint_step(method::GalerkinMidpoint, A::AbstractMatrix, s::Integer,
-        cache = _midpoint_cache(method.model, A))
+        cache = _midpoint_cache(A))
     model, τ = method.model, method.tstep
     a = vec(A)
     residual!(r, y, p) = _midpoint_residual!(r, model, A, τ, y, cache)
