@@ -1,3 +1,4 @@
+import ForwardDiff
 import GeometricSolvers
 using LinearAlgebra
 using Logging: NullLogger, with_logger
@@ -879,7 +880,7 @@ end
         end
 
         # Float32 single-step conservation check for 2D spline Landau
-        sdist32 = _make_sdist_2d(Float32, 4, 4, -3.2, 3.2, 2)
+        sdist32 = _make_sdist_2d(Float32, 5, 5, -3.2, 3.2, 2)
         _project_l2!(sdist32, f_2d)
         qt32 = _quad_tables(sdist32)
         m32 = Landau(sdist32, CollisionEntropy(sdist32);
@@ -900,9 +901,9 @@ end
         @test S1_32 < S0_32
 
         # :dense Landau discrete-gradient step agrees with :sparsified
-        sdist_d = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
+        sdist_d = _make_sdist_2d(Float64, 5, 5, -3.2, 3.2, 2)
         _project_l2!(sdist_d, f_2d)
-        sdist_s = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
+        sdist_s = _make_sdist_2d(Float64, 5, 5, -3.2, 3.2, 2)
         sdist_s.coefficients .= sdist_d.coefficients
         m_d = Landau(
             sdist_d, CollisionEntropy(sdist_d); γ = 0, ν = 0.8, formulation = :dense)
@@ -1066,6 +1067,370 @@ end
                     domain_error = Ref{Union{Nothing, DomainError}}(nothing),
                     evals = Ref(0), last_res = Ref(zero(T)), last_x = c2.last_x)
                 @test _warm_dg_residual_alloc(y2, x2, p2) == 0
+
+                # 2D M > 128 (12×12, M = 196) GMRES warm step and preconditioner allocations
+                function _warm_precond_alloc(z::V, P::PT, v::V) where {V, PT}
+                    GeometricSolvers.apply_preconditioner!(z, P, v)
+                    return @allocated GeometricSolvers.apply_preconditioner!(z, P, v)
+                end
+                abstol_big = T === Float64 ? 1e-10 : T(1e-4)
+                dt_big = T(0.1)
+                sd2m_big = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                _project_l2!(sd2m_big, v -> _shifted_rot_bimax(v; floor = 0.05))
+                mlb2_big = MetriplecticLenardBernstein(
+                    sd2m_big, CollisionEntropy(sd2m_big))
+                P_big = mlb2_big.solver.method.members[2].linsolve.preconditioner
+                v_big = ones(T, length(sd2m_big))
+                z_big = similar(v_big)
+                @test _warm_precond_alloc(z_big, P_big, v_big) == 0
+                @test _warm_dg_step_alloc(mlb2_big, dt_big, abstol_big) ≤ 1024
+                sd2m_big_i = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                _project_l2!(sd2m_big_i, v -> _shifted_rot_bimax(v; floor = 0.05))
+                integ2m_big = CollisionIntegrator(
+                    MetriplecticLenardBernstein(sd2m_big_i, CollisionEntropy(sd2m_big_i)),
+                    dt_big; abstol = abstol_big)
+                @test _warm_integ_step_alloc(integ2m_big) ≤ 1024
+
+                sd2l_big = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                _project_l2!(sd2l_big, v -> _shifted_rot_bimax(v; floor = 0.05))
+                lan2_big = Landau(sd2l_big, CollisionEntropy(sd2l_big); γ = -3)
+                @test _warm_dg_step_alloc(lan2_big, dt_big, abstol_big) ≤ 1024
+                sd2l_big_i = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                _project_l2!(sd2l_big_i, v -> _shifted_rot_bimax(v; floor = 0.05))
+                integ2l_big = CollisionIntegrator(
+                    Landau(sd2l_big_i, CollisionEntropy(sd2l_big_i); γ = -3),
+                    dt_big; abstol = abstol_big)
+                @test _warm_integ_step_alloc(integ2l_big) ≤ 1024
+                # Control: allocation barrier detects an allocating call
+                _alloc_ctrl(a::A) where {A} = (collect(a); @allocated collect(a))
+                @test _alloc_ctrl(v_big) > 0
+            end
+        end
+    end
+
+    @testset "Preconditioner view, overflow guard, and extreme-scale stepping (Float32 & Float64)" begin
+        # Preconditioner overflow probe: ν = 1f36, h = 1f5 (Float32, M > 128)
+        sd_ov_m = _make_sdist_2d(Float32, 12, 12, -5, 5, 2)
+        _project_l2!(sd_ov_m, v -> _shifted_rot_bimax(v; floor = 0.05))
+        mlb_ov = MetriplecticLenardBernstein(
+            sd_ov_m, CollisionEntropy(sd_ov_m); ν = 1.0f36)
+        P_ov_m = mlb_ov.solver.method.members[2].linsolve.preconditioner
+        x_ov = vec(copy(sd_ov_m.coefficients))
+        p_ov_m = (model = mlb_ov, h = 1.0f5, vn = sd_ov_m.coefficients)
+        GeometricSolvers.refresh!(P_ov_m, nothing, x_ov, x_ov, p_ov_m)
+        @test all(isfinite, P_ov_m.α)
+        z_ov = similar(x_ov)
+        GeometricSolvers.apply_preconditioner!(z_ov, P_ov_m, ones(Float32, length(x_ov)))
+        @test all(isfinite, z_ov)
+        @test !any(isnan, z_ov)
+
+        sd_ov_l = _make_sdist_2d(Float32, 12, 12, -5, 5, 2)
+        _project_l2!(sd_ov_l, v -> _shifted_rot_bimax(v; floor = 0.05))
+        lan_ov = Landau(sd_ov_l, CollisionEntropy(sd_ov_l); γ = -3, ν = 1.0f36)
+        P_ov_l = lan_ov.solver.method.members[2].linsolve.preconditioner
+        VM.apply_bracket!(similar(sd_ov_l.coefficients), sd_ov_l.coefficients,
+            sd_ov_l.coefficients, lan_ov)
+        p_ov_l = (model = lan_ov, h = 1.0f5, vn = sd_ov_l.coefficients)
+        GeometricSolvers.refresh!(P_ov_l, nothing, x_ov, x_ov, p_ov_l)
+        @test all(isfinite, P_ov_l.α)
+        GeometricSolvers.apply_preconditioner!(z_ov, P_ov_l, ones(Float32, length(x_ov)))
+        @test all(isfinite, z_ov)
+        @test !any(isnan, z_ov)
+
+        function _step_1d_mlb(::Type{S}, sc::S, bracket, grad, mode::Symbol;
+                bc = Free(), dt::S = S(0.01), atol::S = S(1e-4) * sc) where {S}
+            sd = _make_sdist_1d(S, 6, -3.5, 3.5, 2; bc = bc)
+            sd.coefficients .= sc
+            sd.coefficients[1] *= S(2)
+            mlb = MetriplecticLenardBernstein(sd, CollisionEntropy(sd); bracket = bracket)
+            dt_eff = bracket isa DoughertyBracket ? dt : dt / sc
+            if mode === :dg
+                res = discrete_gradient_step!(mlb, dt_eff; abstol = atol, gradient = grad)
+            elseif mode === :integ_dg
+                integ = CollisionIntegrator(mlb, dt_eff;
+                    scheme = DiscreteGradientScheme(grad), abstol = atol)
+                res = step!(integ)
+            else
+                integ = CollisionIntegrator(mlb, dt_eff;
+                    scheme = MidpointScheme(), abstol = atol)
+                res = step!(integ)
+            end
+            return res, copy(sd.coefficients), mlb
+        end
+
+        for T in (Float32, Float64)
+            atol_base = T === Float64 ? 1e-10 : T(1e-4)
+
+            # 2D M > 128 IndexCartesian view-backed SplineDistribution (discrete_gradient_step! & CollisionIntegrator)
+            bx = BSplineBasis(UniformMesh(12, T(-5) .. T(5)), 2, Free())
+            tp = TensorProductBasis((bx, bx))
+            q_tp = TensorProductQuadrature(tp)
+            buf1 = [T(exp(-0.5 * ((i - 7)^2 + (j - 7)^2)) + 0.1) for i in 1:20, j in 1:20]
+            vview1 = view(buf1, 2:15, 2:15)
+            @test IndexStyle(vview1) === IndexCartesian()
+            sd_v1 = SplineDistribution(1, 2, tp, q_tp, vview1)
+            mlb_v1 = MetriplecticLenardBernstein(sd_v1, CollisionEntropy(sd_v1))
+            res_v1 = discrete_gradient_step!(mlb_v1, T(0.1); abstol = atol_base)
+            @test res_v1.residual ≤ atol_base
+            @test all(isfinite, sd_v1.coefficients)
+
+            buf2 = copy(buf1)
+            vview2 = view(buf2, 2:15, 2:15)
+            @test IndexStyle(vview2) === IndexCartesian()
+            sd_v2 = SplineDistribution(1, 2, tp, q_tp, vview2)
+            integ_v2 = CollisionIntegrator(
+                MetriplecticLenardBernstein(sd_v2, CollisionEntropy(sd_v2)),
+                T(0.1); abstol = atol_base)
+            res_v2 = step!(integ_v2)
+            @test res_v2.residual ≤ atol_base
+            @test all(isfinite, sd_v2.coefficients)
+
+            # Minimal basis ncells = 1, p = 2 passes
+            sd_min = _make_sdist_1d(T, 1, -2, 2, 2)
+            sd_min.coefficients .= T[1.2, 0.8, 1.0]
+            mlb_min = MetriplecticLenardBernstein(sd_min, CollisionEntropy(sd_min))
+            res_min = discrete_gradient_step!(mlb_min, T(0.01); abstol = atol_base)
+            @test res_min.residual ≤ atol_base
+            @test all(isfinite, sd_min.coefficients)
+            integ_min = CollisionIntegrator(mlb_min, T(0.01); abstol = atol_base)
+            res_min2 = step!(integ_min)
+            @test res_min2.residual ≤ atol_base
+
+            # Direct ForwardDiff.Dual scaling in _spline_mlb_moments! and _spline_landau_weights!
+            sd_d1 = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+            sd_d1.coefficients .= fill(one(T), length(sd_d1))
+            sd_d1.coefficients[1] = T(2)
+            mlb_d1 = MetriplecticLenardBernstein(sd_d1, CollisionEntropy(sd_d1))
+            for sc_d in (T(100) * floatmin(T), T(3.7) *
+                                               (T === Float32 ? T(1.0f-20) : T(1e-160)),
+                T(3.7) * (T === Float32 ? T(1.0f20) : T(1e160)))
+                f_dual = [ForwardDiff.Dual(sc_d * sd_d1.coefficients[i],
+                              i == 1 ? one(T) : zero(T), i == 2 ? one(T) : zero(T))
+                          for i in eachindex(sd_d1.coefficients)]
+                DualT = eltype(f_dual)
+                n_d, θ_d = VM._spline_mlb_moments!(mlb_d1.cache[DualT], f_dual)
+                @test isfinite(ForwardDiff.value(n_d)) && ForwardDiff.value(n_d) > zero(T)
+                @test all(isfinite, ForwardDiff.partials(n_d))
+                @test isfinite(ForwardDiff.value(θ_d)) && ForwardDiff.value(θ_d) > zero(T)
+                @test all(isfinite, ForwardDiff.partials(θ_d))
+            end
+
+            sd_d2 = _make_sdist_2d(T, 3, 3, -3, 3, 2)
+            _project_l2!(sd_d2, v -> _shifted_rot_bimax(v; floor = 0.05))
+            for form in (:sparsified, :dense)
+                lan_d2 = Landau(
+                    sd_d2, CollisionEntropy(sd_d2); γ = -3, formulation = form)
+                for sc_d in (T === Float32 ? (T(1.0f-25), T(1.0f22)) :
+                             (T(1e-170), T(1e160)))
+                    inv_sc = inv(sc_d)
+                    x_d2 = [ForwardDiff.Dual(inv_sc * sd_d2.coefficients[i, j], zero(T), zero(T))
+                            for i in axes(sd_d2.coefficients, 1),
+                    j in axes(sd_d2.coefficients, 2)]
+                    f_dual2 = [ForwardDiff.Dual(sc_d * sd_d2.coefficients[i, j],
+                                   i == 1 && j == 1 ? sc_d : zero(T),
+                                   i == 2 && j == 1 ? sc_d : zero(T))
+                               for i in axes(sd_d2.coefficients, 1),
+                    j in axes(sd_d2.coefficients, 2)]
+                    out_d2 = similar(f_dual2)
+                    VM.apply_bracket!(out_d2, f_dual2, x_d2, lan_d2)
+                    @test all(
+                        x -> isfinite(ForwardDiff.value(x)) &&
+                             all(isfinite, ForwardDiff.partials(x)),
+                        out_d2)
+                    @test maximum(abs ∘ ForwardDiff.value, out_d2) > zero(T)
+                    @test maximum(x -> maximum(abs, ForwardDiff.partials(x)), out_d2) >
+                          zero(T)
+                end
+            end
+
+            # Reference 1D MLB step at sc = 1 for scale-invariance checks
+            c1_unit = fill(one(T), 8)
+            c1_unit[1] = T(2)
+            atol_rel = T(1e-4)
+
+            sc_ext_lo = T(3.7) * (T === Float32 ? T(1.0f-20) : T(1e-160))
+            sc_ext_hi = T(3.7) * (T === Float32 ? T(1.0f20) : T(1e160))
+            nonpow2_scales = (T(3.7) * T(1e-8), T(3.7) * T(1e8), sc_ext_lo, sc_ext_hi)
+
+            # 1D MLB across Dougherty & Jeyakumar, AVFGradient(5) & GonzalezGradient(), DG & Midpoint
+            for bracket in (DoughertyBracket(), JeyakumarBracket())
+                for grad in (AVFGradient(5), GonzalezGradient())
+                    scale_tol = grad isa AVFGradient ? 64 * eps(T) :
+                                max(64 * eps(T), 2 * atol_base)
+                    for mode in (:dg, :integ_dg)
+                        _, c_ref, _ = _step_1d_mlb(T, one(T), bracket, grad, mode;
+                            atol = atol_base)
+                        max_ref = maximum(abs, c_ref)
+                        for sc in nonpow2_scales
+                            res, c_sc, _ = _step_1d_mlb(T, sc, bracket, grad, mode;
+                                atol = atol_base * sc)
+                            @test res.residual ≤ atol_base * sc
+                            @test all(isfinite, c_sc)
+                            @test abs(maximum(abs, c_sc) / sc - max_ref) / max_ref ≤
+                                  scale_tol
+                        end
+                    end
+                end
+                # MidpointScheme in CollisionIntegrator
+                _, c_ref_mp, _ = _step_1d_mlb(
+                    T, one(T), bracket, AVFGradient(5), :integ_mp;
+                    atol = atol_base)
+                max_ref_mp = maximum(abs, c_ref_mp)
+                for sc in nonpow2_scales
+                    res, c_sc, _ = _step_1d_mlb(T, sc, bracket, AVFGradient(5), :integ_mp;
+                        atol = atol_base * sc)
+                    @test res.residual ≤ atol_base * sc
+                    @test all(isfinite, c_sc)
+                    @test abs(maximum(abs, c_sc) / sc - max_ref_mp) / max_ref_mp ≤
+                          64 * eps(T)
+                end
+            end
+
+            # Dirichlet basis extreme-scale entropy shift exactness (AVF, Gonzalez, & Midpoint)
+            sc_dir = ldexp(one(T), -35)
+            atol_dir = atol_base * sc_dir
+            dt_dir = T(0.001)
+            for grad in (AVFGradient(5), GonzalezGradient())
+                sd_dir = _make_sdist_1d(T, 6, -3.5, 3.5, 2; bc = Dirichlet())
+                sd_dir.coefficients .= sc_dir
+                sd_dir.coefficients[1] *= T(2)
+                f0_dir = copy(sd_dir.coefficients)
+                mlb_dir = with_logger(NullLogger()) do
+                    MetriplecticLenardBernstein(sd_dir, CollisionEntropy(sd_dir))
+                end
+                res_dir = discrete_gradient_step!(
+                    mlb_dir, dt_dir; abstol = atol_dir, gradient = grad)
+                @test res_dir.residual ≤ atol_dir
+                f1_dir = copy(sd_dir.coefficients)
+                ∇̄S_dir = similar(f0_dir)
+                VM.discrete_gradient!(∇̄S_dir, f0_dir, f1_dir, mlb_dir, grad)
+                rhs_dir = similar(f0_dir)
+                VM._apply_dg_rhs!(
+                    rhs_dir, (f0_dir .+ f1_dir) ./ 2, ∇̄S_dir, T(mlb_dir.ν), mlb_dir)
+                @test maximum(abs, f1_dir .- (f0_dir .+ dt_dir .* rhs_dir)) ≤ 4 * atol_dir
+            end
+            sd_dir_mp = _make_sdist_1d(T, 6, -3.5, 3.5, 2; bc = Dirichlet())
+            sd_dir_mp.coefficients .= sc_dir
+            sd_dir_mp.coefficients[1] *= T(2)
+            f0_dir_mp = copy(sd_dir_mp.coefficients)
+            mlb_dir_mp = with_logger(NullLogger()) do
+                MetriplecticLenardBernstein(sd_dir_mp, CollisionEntropy(sd_dir_mp))
+            end
+            integ_dir_mp = CollisionIntegrator(
+                mlb_dir_mp, dt_dir; scheme = MidpointScheme(), abstol = atol_dir)
+            res_dir_mp = step!(integ_dir_mp)
+            @test res_dir_mp.residual ≤ atol_dir
+            f1_dir_mp = copy(sd_dir_mp.coefficients)
+            rhs_dir_mp = similar(f0_dir_mp)
+            VM.collisional_vectorfield!(rhs_dir_mp, (f0_dir_mp .+ f1_dir_mp) ./ 2, mlb_dir_mp)
+            @test maximum(abs, f1_dir_mp .- (f0_dir_mp .+ dt_dir .* rhs_dir_mp)) ≤
+                  4 * atol_dir
+
+            # Extreme boundary scales: floatmin(T), floatmax(T)/4, floatmin(T)/4, 100*nextfloat(0)
+            _, c_ref_lo, _ = _step_1d_mlb(
+                T, one(T), DoughertyBracket(), AVFGradient(5), :dg;
+                atol = atol_rel)
+            max_ref_lo = maximum(abs, c_ref_lo)
+            for sc in (floatmin(T), floatmax(T) / 4, floatmin(T) / 4)
+                atol_s = atol_rel * sc
+                res, c_sc, _ = _step_1d_mlb(T, sc, DoughertyBracket(), AVFGradient(5), :dg;
+                    atol = atol_s)
+                @test res.residual ≤ atol_s
+                @test all(isfinite, c_sc)
+                @test abs(maximum(abs, c_sc) / sc - max_ref_lo) / max_ref_lo ≤ 64 * eps(T)
+            end
+
+            # Deep subnormal 100 * nextfloat(zero(T))
+            sc_tiny = T(100) * nextfloat(zero(T))
+            atol_tiny = T(10) * nextfloat(zero(T))
+            res_tiny, c_tiny, _ = _step_1d_mlb(
+                T, sc_tiny, DoughertyBracket(), AVFGradient(5), :dg; atol = atol_tiny)
+            @test res_tiny.residual ≤ atol_tiny
+            @test all(isfinite, c_tiny)
+            @test abs(maximum(abs, c_tiny) / sc_tiny - max_ref_lo) / max_ref_lo ≤ T(0.05)
+
+            # Overflowing abstol_g guard: ldexp(abstol, -e) == Inf falls back to one(T)
+            atol_ov = T === Float64 ? 1e-12 : T(1.0f-4)
+            sd_e2 = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+            sd_e2.coefficients .= sc_tiny .* c1_unit
+            e_e2 = exponent(maximum(abs, sd_e2.coefficients))
+            @test !isfinite(ldexp(atol_ov, -e_e2))
+            mlb_e2 = MetriplecticLenardBernstein(sd_e2, CollisionEntropy(sd_e2))
+            res_e2 = discrete_gradient_step!(mlb_e2, T(0.1); abstol = atol_ov)
+            @test res_e2.residual ≤ ldexp(one(T), e_e2)
+            @test res_e2.iterations > 1
+            @test all(isfinite, sd_e2.coefficients)
+            if T === Float64
+                sc_sub = floatmin(Float64) / 4
+                res_e2a, c_e2a, _ = _step_1d_mlb(
+                    Float64, sc_sub, DoughertyBracket(), AVFGradient(5), :dg;
+                    dt = 0.01, atol = 1e-12)
+                @test res_e2a.residual ≤ 1e-12
+                @test all(isfinite, c_e2a)
+            end
+
+            # 2D MLB (M = 196 GMRES) at non-power-of-2 scales
+            # Inexact Newton-GMRES stops at absolute residual `atol_base * sc`, so two solves
+            # agree within `max(64 * eps(T) * max_ref, 2 * atol_base)` in `c / sc`.
+            sd2m_ref = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+            _project_l2!(sd2m_ref, v -> _shifted_rot_bimax(v; floor = 0.05))
+            c2_unit = copy(sd2m_ref.coefficients)
+            mlb2_ref = MetriplecticLenardBernstein(sd2m_ref, CollisionEntropy(sd2m_ref))
+            res2m_ref = discrete_gradient_step!(mlb2_ref, T(0.1); abstol = atol_base)
+            @test res2m_ref.residual ≤ atol_base
+            max2m_ref = maximum(abs, sd2m_ref.coefficients)
+            gmres_tol_2m = max(64 * eps(T) * max2m_ref, 2 * atol_base)
+
+            for sc in nonpow2_scales
+                sd2m_s = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                sd2m_s.coefficients .= sc .* c2_unit
+                mlb2_s = MetriplecticLenardBernstein(sd2m_s, CollisionEntropy(sd2m_s))
+                res2m_s = discrete_gradient_step!(mlb2_s, T(0.1); abstol = atol_base * sc)
+                @test res2m_s.residual ≤ atol_base * sc
+                @test abs(maximum(abs, sd2m_s.coefficients) / sc - max2m_ref) ≤
+                      gmres_tol_2m
+            end
+            # 2D MLB (M = 196) CollisionIntegrator MidpointScheme at extreme scale
+            sd2m_mp = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+            sd2m_mp.coefficients .= sc_ext_lo .* c2_unit
+            integ2m_mp = CollisionIntegrator(
+                MetriplecticLenardBernstein(sd2m_mp, CollisionEntropy(sd2m_mp)),
+                T(0.1); scheme = MidpointScheme(), abstol = atol_base * sc_ext_lo)
+            res2m_mp = step!(integ2m_mp)
+            @test res2m_mp.residual ≤ atol_base * sc_ext_lo
+            @test all(isfinite, sd2m_mp.coefficients)
+
+            # 2D Landau (γ = -3, M = 196 GMRES, dt = 0.1 / sc) at non-power-of-2 scales
+            sd2l_ref = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+            sd2l_ref.coefficients .= c2_unit
+            lan2_ref = Landau(sd2l_ref, CollisionEntropy(sd2l_ref); γ = -3)
+            res2l_ref = discrete_gradient_step!(lan2_ref, T(0.1); abstol = atol_base)
+            @test res2l_ref.residual ≤ atol_base
+            max2l_ref = maximum(abs, sd2l_ref.coefficients)
+            gmres_tol_2l = max(64 * eps(T) * max2l_ref, 2 * atol_base)
+
+            for sc in nonpow2_scales
+                sd2l_s = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                sd2l_s.coefficients .= sc .* c2_unit
+                lan2_s = Landau(sd2l_s, CollisionEntropy(sd2l_s); γ = -3)
+                res2l_s = discrete_gradient_step!(lan2_s, T(0.1) / sc;
+                    abstol = atol_base * sc)
+                @test res2l_s.residual ≤ atol_base * sc
+                @test abs(maximum(abs, sd2l_s.coefficients) / sc - max2l_ref) ≤
+                      gmres_tol_2l
+            end
+            # 2D Landau (M = 196) CollisionIntegrator (DiscreteGradientScheme & MidpointScheme) at extreme scale
+            for (sc_l, sch_l) in (
+                (sc_ext_lo, DiscreteGradientScheme(AVFGradient(5))),
+                (sc_ext_hi, MidpointScheme()))
+                sd2l_i = _make_sdist_2d(T, 12, 12, -5, 5, 2)
+                sd2l_i.coefficients .= sc_l .* c2_unit
+                integ2l_i = CollisionIntegrator(
+                    Landau(sd2l_i, CollisionEntropy(sd2l_i); γ = -3),
+                    T(0.1) / sc_l; scheme = sch_l, abstol = atol_base * sc_l)
+                res2l_i = step!(integ2l_i)
+                @test res2l_i.residual ≤ atol_base * sc_l
+                @test all(isfinite, sd2l_i.coefficients)
             end
         end
     end
@@ -1249,9 +1614,6 @@ end
             sdist3, CollisionEntropy(sdist3))
 
         # Default Newton linear solver selects LUFactorization for M ≤ 128 and preconditioned GMRES for M > 128
-        @test VM._spline_default_newton(64).members[1].linsolve isa
-              GeometricSolvers.LUFactorization
-        @test VM._spline_default_newton(196).members[1].linsolve isa GeometricSolvers.GMRES
         @test VM._spline_default_newton(sdist1).members[1].linsolve isa
               GeometricSolvers.LUFactorization
         sdist_gm = _make_sdist_1d(T, 130, -4, 4, 2)
@@ -1481,14 +1843,26 @@ end
         @test integ_nc.step_count == 0
         @test integ_nc.t == zero(T)
 
+        # Empty array and zero / non-finite initial states throw DimensionMismatch / DomainError
+        @test_throws r"^DimensionMismatch: apply_bracket!: f̂ has size" VM.apply_bracket!(
+            out1, T[], sdist1.coefficients, mlb1)
+        sdist_zero = _make_sdist_1d(T, 6, -4, 4, 2)
+        mlb_zero = MetriplecticLenardBernstein(sdist_zero, CollisionEntropy(sdist_zero))
+        saved_zero = copy(sdist_zero.coefficients)
+        @test_throws r"^DomainError with .*:.*log\|f_s\| is undefined"s discrete_gradient_step!(
+            mlb_zero, T(0.1); abstol = T(1e-5))
+        @test sdist_zero.coefficients == saved_zero
+
         # Non-finite initial state in distribution.coefficients throws DomainError without mutating
-        sdist_nan = _make_sdist_1d(T, 6, -4, 4, 2)
-        _project_l2!(sdist_nan, _bimodal_1d)
-        sdist_nan.coefficients[1] = T(NaN)
-        mlb_nan = MetriplecticLenardBernstein(sdist_nan, CollisionEntropy(sdist_nan))
-        saved_nan = copy(sdist_nan.coefficients)
-        @test_throws r"^DomainError with .*:.*spline coefficient array contains non-finite"s discrete_gradient_step!(
-            mlb_nan, T(0.1); abstol = T(1e-5))
-        @test isequal(sdist_nan.coefficients, saved_nan)
+        for bad_init in (T(NaN), T(Inf), -T(Inf))
+            sdist_nan = _make_sdist_1d(T, 6, -4, 4, 2)
+            _project_l2!(sdist_nan, _bimodal_1d)
+            sdist_nan.coefficients[1] = bad_init
+            mlb_nan = MetriplecticLenardBernstein(sdist_nan, CollisionEntropy(sdist_nan))
+            saved_nan = copy(sdist_nan.coefficients)
+            @test_throws r"^DomainError with .*:.*spline coefficient array contains non-finite"s discrete_gradient_step!(
+                mlb_nan, T(0.1); abstol = T(1e-5))
+            @test isequal(sdist_nan.coefficients, saved_nan)
+        end
     end
 end

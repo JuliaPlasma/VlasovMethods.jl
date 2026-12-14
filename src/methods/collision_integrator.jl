@@ -101,6 +101,19 @@ function _residual_norm(y, ::GeometricSolvers.MaxNorm)
     return res
 end
 
+function _eval_midpoint_rhs!(v̇, v_mid, p)
+    T = eltype(p.vn)
+    shift = _solve_entropy_shift(p, T)
+    if iszero(shift)
+        return collisional_vectorfield!(v̇, v_mid, p.model)
+    end
+    ST = eltype(v_mid)
+    cache = p.model.cache[ST]
+    _spline_entropy_gradient_core!(cache.dS, v_mid, cache)
+    _add_entropy_shift!(cache.dS, shift, _solve_phi_w(p))
+    return _apply_dg_rhs!(v̇, v_mid, cache.dS, p.model.ν, p.model)
+end
+
 # Midpoint residual `F(x) = x - (vn + h * f((x + vn)/2))` on the flattened state vector `x`.
 # When `eltype(x)` differs from the primal element type (e.g. `ForwardDiff.Dual` during a
 # Jacobian evaluation), the midpoint is formed in `model.cache[ST].v` and `y` is written
@@ -117,7 +130,7 @@ function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) wh
     if ST === T
         if p.catch_domain_error
             try
-                collisional_vectorfield!(p.v̇_mid, v_mid, p.model)
+                _eval_midpoint_rhs!(p.v̇_mid, v_mid, p)
             catch e
                 e isa DomainError || rethrow()
                 p.domain_error[] = e
@@ -129,7 +142,7 @@ function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) wh
                 return y
             end
         else
-            collisional_vectorfield!(p.v̇_mid, v_mid, p.model)
+            _eval_midpoint_rhs!(p.v̇_mid, v_mid, p)
         end
 
         k_idx = 0
@@ -148,7 +161,7 @@ function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) wh
         y_mat = reshape(y, size(p.vn))
         if p.catch_domain_error
             try
-                collisional_vectorfield!(y_mat, v_mid, p.model)
+                _eval_midpoint_rhs!(y_mat, v_mid, p)
             catch e
                 e isa DomainError || rethrow()
                 p.domain_error[] = e
@@ -156,7 +169,7 @@ function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) wh
                 return y
             end
         else
-            collisional_vectorfield!(y_mat, v_mid, p.model)
+            _eval_midpoint_rhs!(y_mat, v_mid, p)
         end
         k_idx = 0
         @inbounds for idx in eachindex(p.vn)
@@ -403,8 +416,31 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     model = integrator.model
     _check_step_model(model)
     vn = state_array(model)
-    _validate_initial_state!(vn, model)
     h = integrator.Δt
+    e = _spline_step_scale_exponent(vn, model)
+    if e != 0
+        _validate_unscaled_spline_state!(vn, model)
+        scaled_vn = _spline_scaled_vn(vn, model, T)
+        @inbounds for idx in eachindex(scaled_vn, vn)
+            scaled_vn[idx] = ldexp(vn[idx], -e)
+        end
+        _validate_initial_state!(scaled_vn, model)
+        solve_vn = scaled_vn
+        h_g = _spline_is_deg2(model) ? ldexp(h, e) : h
+        abstol_g = ldexp(integrator.abstol, -e)
+        use_abstol_g = isfinite(abstol_g) ? abstol_g : one(T)
+        solve_options = _collision_options(
+            T, use_abstol_g, integrator.reltol, integrator.options.max_iterations,
+            integrator.options.norm)
+        entropy_shift = _spline_entropy_shift(e, model, T)
+    else
+        _validate_initial_state!(vn, model)
+        solve_vn = vn
+        h_g = h
+        solve_options = integrator.options
+        entropy_shift = zero(T)
+    end
+    Φw = _spline_phi_w(model, T)
     t = integrator.t
     ti = integrator.step_count + 1
     guess = integrator.guess
@@ -432,8 +468,13 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
         else
             _collision_startup_guess!(guess, vn, t, h, model)
         end
+        if e != 0
+            @inbounds for idx in eachindex(guess)
+                guess[idx] = ldexp(guess[idx], -e)
+            end
+        end
     else
-        copyto!(guess, vn)
+        copyto!(guess, solve_vn)
     end
 
     catch_de = _catch_trial_domain_error(model)
@@ -441,25 +482,28 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     evals = Ref(0)
     last_res = Ref(zero(T))
     solve_params = (
-        vn = vn,
+        vn = solve_vn,
         v_mid = integrator.state_work,
         v̇_mid = integrator.rhs_work,
         model = model,
-        h = h,
+        h = h_g,
         norm = integrator.options.norm,
         catch_domain_error = catch_de,
         domain_error = integrator.domain_error,
         evals = evals,
         last_res = last_res,
-        last_x = integrator.last_x)
+        last_x = integrator.last_x,
+        entropy_shift = entropy_shift,
+        Φw = Φw)
 
     copyto!(integrator.x0, guess)
-    xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)
+    xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)
 
     if status.code !== GeometricSolvers.SUCCESS
         if catch_de && integrator.domain_error[] !== nothing
             throw(integrator.domain_error[])
         end
+        e != 0 && (last_res[] = ldexp(last_res[], e))
         error(
             "the collision midpoint iteration did not converge in $(evals[]) evaluations ",
             "($(status.code)): the last residual is $(last_res[]), above ",
@@ -472,11 +516,25 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     end
 
     # Compute and validate the accepted state before mutating `vn` or history buffers.
-    integrator.state_work .= vn .+ h .* integrator.rhs_work
-    if _endpoint_rhs_history(model)
-        collisional_vectorfield!(integrator.rhs_work, integrator.state_work, model)
-    else
+    integrator.state_work .= solve_vn .+ h_g .* integrator.rhs_work
+    if e != 0
         _validate_accepted_state!(integrator.state_work, model)
+        @inbounds for idx in eachindex(integrator.state_work)
+            integrator.state_work[idx] = ldexp(integrator.state_work[idx], e)
+        end
+        _validate_unscaled_spline_state!(integrator.state_work, model)
+        is_deg2 = _spline_is_deg2(model)
+        @inbounds for idx in eachindex(integrator.rhs_work)
+            r = ldexp(integrator.rhs_work[idx], e)
+            integrator.rhs_work[idx] = is_deg2 ? ldexp(r, e) : r
+        end
+        last_res[] = ldexp(last_res[], e)
+    else
+        if _endpoint_rhs_history(model)
+            collisional_vectorfield!(integrator.rhs_work, integrator.state_work, model)
+        else
+            _validate_accepted_state!(integrator.state_work, model)
+        end
     end
 
     copyto!(integrator.state_prev, vn)

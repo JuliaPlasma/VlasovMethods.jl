@@ -252,8 +252,10 @@ function _update_spline_preconditioner!(
         x::AbstractVector, h, vn::AbstractArray) where {T, VD}
     cache = model.cache[T]
     vbuf = cache.v
-    @inbounds for i in eachindex(vbuf, vn)
-        vbuf[i] = (vn[i] + x[i]) / 2
+    k = 0
+    @inbounds for idx in eachindex(vbuf, vn)
+        k += 1
+        vbuf[idx] = (vn[idx] + x[k]) / 2
     end
     _spmat_t_mul!(cache.fv, cache.Φ, vbuf)
     fv = cache.fv
@@ -302,8 +304,8 @@ function _update_spline_preconditioner!(
     θ /= (T(VD) * n_sc)
     n_μ = ldexp(n_sc, e)
     c_eff = model.bracket isa DoughertyBracket ? θ : n_μ
-    ν = T(model.ν)
-    α = (isfinite(c_eff) && c_eff > zero(T)) ? T(0.5) * T(h) * ν * c_eff : zero(T)
+    α_raw = T(0.5 * Float64(h) * Float64(model.ν) * Float64(c_eff))
+    α = (c_eff > zero(T) && isfinite(α_raw) && α_raw > zero(T)) ? α_raw : zero(T)
     @inbounds for d in 1:VD
         P.α[d] = α
     end
@@ -325,7 +327,8 @@ end
 function GeometricSolvers.apply_preconditioner!(
         z, P::_SplineStiffnessPreconditioner{T, 2}, v) where {T}
     n1, n2 = size(P.tmp)
-    mul!(P.tmp, P.Vinv[1], reshape(v, n1, n2))
+    copyto!(P.tmp2, v)
+    mul!(P.tmp, P.Vinv[1], P.tmp2)
     mul!(P.tmp2, P.tmp, transpose(P.Vinv[2]))
     α1 = P.α[1]
     α2 = P.α[2]
@@ -336,18 +339,9 @@ function GeometricSolvers.apply_preconditioner!(
         P.tmp2[i, j] /= (one(T) + α1 * λ1[i] + α2 * λ2[j])
     end
     mul!(P.tmp, P.V[1], P.tmp2)
-    mul!(reshape(z, n1, n2), P.tmp, transpose(P.V[2]))
+    mul!(P.tmp2, P.tmp, transpose(P.V[2]))
+    copyto!(z, P.tmp2)
     return z
-end
-
-function _spline_default_newton(M::Int)
-    linsolve = M ≤ 128 ? GeometricSolvers.LUFactorization() :
-               GeometricSolvers.GMRES(; maxiter = 100, restart = 50)
-    return GeometricSolvers.Fallback(
-        GeometricSolvers.Newton(;
-            linsolve = linsolve, globalization = GeometricSolvers.Backtracking()),
-        GeometricSolvers.Newton(;
-            linsolve = linsolve, globalization = GeometricSolvers.Static()))
 end
 
 function _spline_default_newton(sdist::SplineDistribution{T}) where {T}
@@ -384,6 +378,7 @@ struct SplineMLBCache{T, PT, VD, ST <: SplineDistribution{<:Any, <:Any, VD}, MT,
     D::NTuple{VD, SparseMatrixCSC{PT, Int}}
     pts::Vector{SVector{VD, PT}}
     w::Vector{PT}
+    Φw::Vector{PT}
 
     fv::Vector{T}
     s::Vector{T}
@@ -400,6 +395,7 @@ struct SplineMLBCache{T, PT, VD, ST <: SplineDistribution{<:Any, <:Any, VD}, MT,
     m::ARR
     ∇̄S::ARR
     f::ARR
+    scaled_vn::ARR
     x0::Vector{T}
     last_x::Vector{T}
     mwork::MWT
@@ -408,18 +404,19 @@ end
 function SplineMLBCache{T}(
         sdist::SplineDistribution{<:Any, <:Any, VD}, mobility::MT,
         Φ::SparseMatrixCSC{PT, Int}, D::NTuple{VD, SparseMatrixCSC{PT, Int}},
-        pts::Vector{SVector{VD, PT}}, w::Vector{PT}) where {T, PT, VD, MT}
+        pts::Vector{SVector{VD, PT}}, w::Vector{PT},
+        Φw::Vector{PT} = Φ * w) where {T, PT, VD, MT}
     M = length(sdist)
     Q = length(w)
     sz = size(sdist)
     mwork = _spline_mass_workspace(sdist, T)
     return SplineMLBCache{T, PT, VD, typeof(sdist), MT, Array{T, VD}, typeof(mwork)}(
-        sdist, mobility, Φ, D, pts, w,
+        sdist, mobility, Φ, D, pts, w, Φw,
         Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
         ntuple(_ -> Vector{T}(undef, M), Val(VD)), Vector{T}(undef, M),
         ntuple(_ -> Vector{T}(undef, Q), Val(VD)),
         zeros(T, sz), zeros(T, sz),
-        zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
+        zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
         Vector{T}(undef, M), Vector{T}(undef, M), mwork)
 end
 
@@ -440,7 +437,7 @@ Base.eltype(::Type{<:SplineMLBCache{T}}) where {T} = T
 function Cache(AT::Type, c::SplineMLBCache{<:Any, PT}) where {PT}
     APT = typeof(eps(zero(AT)))
     if APT === PT
-        return SplineMLBCache{AT}(c.sdist, c.mobility, c.Φ, c.D, c.pts, c.w)
+        return SplineMLBCache{AT}(c.sdist, c.mobility, c.Φ, c.D, c.pts, c.w, c.Φw)
     else
         return SplineMLBCache{AT}(c.sdist, c.mobility)
     end
@@ -513,20 +510,19 @@ function _spline_mlb_moments!(
     pts = cache.pts
     mob = cache.mobility
 
-    max_s = zero(PT)
+    max_s = zero(T)
     @inbounds for a in eachindex(fv, w, s)
         sa = w[a] * mob(fv[a])
         s[a] = sa
-        if T === PT
-            asa = abs(sa)
-            if isnan(asa) || asa > max_s
-                max_s = asa
-            end
+        asa = abs(sa)
+        if isnan(asa) || asa > max_s
+            max_s = asa
         end
     end
 
+    (isfinite(max_s) && max_s > zero(PT)) || _throw_spline_mobility_mass(max_s)
+    u_μ = zero(SVector{VD, T})
     if T === PT
-        (isfinite(max_s) && max_s > zero(PT)) || _throw_spline_mobility_mass(max_s)
         e = exponent(max_s)
         n_scaled = zero(T)
         @inbounds for a in eachindex(s)
@@ -539,20 +535,30 @@ function _spline_mlb_moments!(
         n_μ = ldexp(n_scaled, e)
         isfinite(n_μ) || _throw_spline_mobility_mass(n_μ)
         inv_n = inv(n_scaled)
-    else
-        n_μ = zero(T)
-        @inbounds for a in eachindex(s)
-            n_μ += s[a]
+        @inbounds for a in eachindex(s, pts)
+            sa = s[a] * inv_n
+            s[a] = sa
+            u_μ += sa * pts[a]
         end
-        (isfinite(n_μ) && n_μ > zero(PT)) || _throw_spline_mobility_mass(n_μ)
-        inv_n = inv(n_μ)
-    end
-
-    u_μ = zero(SVector{VD, T})
-    @inbounds for a in eachindex(s, pts)
-        sa = s[a] * inv_n
-        s[a] = sa
-        u_μ += sa * pts[a]
+    else
+        emax = exponent(floatmax(PT))
+        e_safe = clamp(exponent(max_s), -(emax - 16), emax - 16)
+        sf = ldexp(one(PT), -e_safe)
+        n_scaled = zero(T)
+        @inbounds for a in eachindex(s)
+            sa = s[a] * sf
+            s[a] = sa
+            n_scaled += sa
+        end
+        (isfinite(n_scaled) && n_scaled > zero(PT)) ||
+            _throw_spline_mobility_mass(n_scaled * ldexp(one(PT), e_safe))
+        n_μ = n_scaled * ldexp(one(PT), e_safe)
+        isfinite(n_μ) || _throw_spline_mobility_mass(n_μ)
+        @inbounds for a in eachindex(s, pts)
+            sa = s[a] / n_scaled
+            s[a] = sa
+            u_μ += sa * pts[a]
+        end
     end
 
     δu_μ = zero(SVector{VD, T})

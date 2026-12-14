@@ -237,6 +237,33 @@ function _is_default_dg_method(model::CollisionOperator, method)
     (method == _default_dg_method(model))
 end
 _validate_initial_state!(state, ::CollisionOperator) = nothing
+_spline_step_scale_exponent(vn, ::CollisionOperator) = 0
+_spline_is_deg2(::CollisionOperator) = false
+_spline_scaled_vn(vn, ::CollisionOperator, ::Type{T}) where {T} = vn
+_spline_phi_w(::CollisionOperator, ::Type{T}) where {T} = nothing
+_spline_entropy_shift(e::Int, ::CollisionOperator, ::Type{T}) where {T} = zero(T)
+_validate_unscaled_spline_state!(state, ::CollisionOperator) = nothing
+
+@inline function _solve_entropy_shift(p::P, ::Type{PT}) where {P, PT}
+    return hasfield(P, :entropy_shift) ? p.entropy_shift : zero(PT)
+end
+
+@inline function _solve_phi_w(p::P) where {P}
+    return hasfield(P, :Φw) ? p.Φw : nothing
+end
+
+@inline function _add_entropy_shift!(∇S::AbstractArray, shift, Φw::AbstractVector)
+    iszero(shift) && return ∇S
+    k = 0
+    @inbounds for idx in eachindex(∇S)
+        k += 1
+        ∇S[idx] += shift * Φw[k]
+    end
+    return ∇S
+end
+
+@inline _add_entropy_shift!(∇S::AbstractArray, shift, ::Nothing) = ∇S
+
 function _apply_dg_rhs!(f, m, ∇̄S, ν, model::CollisionOperator)
     apply_bracket!(f, m, ∇̄S, model)
     f .*= ν
@@ -254,11 +281,14 @@ end
 # work arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
 function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
     T = eltype(p.vn)
+    shift = _solve_entropy_shift(p, T)
+    Φw = _solve_phi_w(p)
     if ST === T
         copyto!(p.m, x)
         if p.catch_domain_error
             try
                 discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+                _add_entropy_shift!(p.∇̄S, shift, Φw)
                 p.m .= (p.vn .+ p.m) ./ 2
                 _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
             catch e
@@ -272,6 +302,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
             end
         else
             discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+            _add_entropy_shift!(p.∇̄S, shift, Φw)
             p.m .= (p.vn .+ p.m) ./ 2
             _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
         end
@@ -299,6 +330,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
         if p.catch_domain_error
             try
                 discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+                _add_entropy_shift!(∇̄S_d, shift, Φw)
                 m_d .= (p.vn .+ m_d) ./ 2
                 _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
             catch e
@@ -309,6 +341,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
             end
         else
             discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+            _add_entropy_shift!(∇̄S_d, shift, Φw)
             m_d .= (p.vn .+ m_d) ./ 2
             _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
         end
@@ -342,29 +375,53 @@ end
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
         reltol = zero(T), domain_error = Ref{Union{Nothing, DomainError}}(nothing)) where {T}
-    _validate_initial_state!(vn, model)
+    e = _spline_step_scale_exponent(vn, model)
+    if e != 0
+        _validate_unscaled_spline_state!(vn, model)
+        scaled_vn = _spline_scaled_vn(vn, model, T)
+        @inbounds for idx in eachindex(scaled_vn, vn)
+            scaled_vn[idx] = ldexp(vn[idx], -e)
+        end
+        _validate_initial_state!(scaled_vn, model)
+        solve_vn = scaled_vn
+        h_g = _spline_is_deg2(model) ? ldexp(h, e) : h
+        abstol_g = ldexp(T(abstol), -e)
+        use_abstol_g = isfinite(abstol_g) ? abstol_g : one(T)
+        solve_options = _collision_options(
+            T, use_abstol_g, T(reltol), options.max_iterations, options.norm)
+        entropy_shift = _spline_entropy_shift(e, model, T)
+    else
+        _validate_initial_state!(vn, model)
+        solve_vn = vn
+        h_g = h
+        solve_options = options
+        entropy_shift = zero(T)
+    end
+    Φw = _spline_phi_w(model, T)
     catch_de = _catch_trial_domain_error(model)
     domain_error[] = nothing
     ν = T(model.ν)
     evals = Ref(0)
     last_res = Ref(zero(T))
     solve_params = (
-        vn = vn,
+        vn = solve_vn,
         m = m,
         ∇̄S = ∇̄S,
         f = f,
         model = model,
         gradient = gradient,
-        h = h,
+        h = h_g,
         ν = ν,
         catch_domain_error = catch_de,
         domain_error = domain_error,
         evals = evals,
         last_res = last_res,
-        last_x = last_x)
+        last_x = last_x,
+        entropy_shift = entropy_shift,
+        Φw = Φw)
 
-    copyto!(x0, vn)
-    xsol, status = _run_solve!(solver, x0, solve_params, options)
+    copyto!(x0, solve_vn)
+    xsol, status = _run_solve!(solver, x0, solve_params, solve_options)
 
     if status.code === GeometricSolvers.SUCCESS
         if xsol != last_x
@@ -374,14 +431,24 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         # The accepted state is validated before the distribution takes it: the `AVFGradient`'s
         # nodes lie strictly inside the segment, and the state they accept can leave the valid
         # domain where none of them does.
-        m .= vn .+ h .* f
-        _validate_accepted_state!(m, model)
+        m .= solve_vn .+ h_g .* f
+        if e != 0
+            _validate_accepted_state!(m, model)
+            @inbounds for idx in eachindex(m)
+                m[idx] = ldexp(m[idx], e)
+            end
+            _validate_unscaled_spline_state!(m, model)
+            last_res[] = ldexp(last_res[], e)
+        else
+            _validate_accepted_state!(m, model)
+        end
         return (iterations = evals[], residual = last_res[])
     end
 
     if status.code === GeometricSolvers.NONFINITE && catch_de && domain_error[] !== nothing
         throw(domain_error[])
     end
+    e != 0 && (last_res[] = ldexp(last_res[], e))
     error("the discrete gradient iteration did not converge in $(evals[]) evaluations ",
         "($(status.code)): the last residual is $(last_res[]), above ",
         _tolerance_description(abstol, reltol))
@@ -494,40 +561,31 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     cached_solver = _model_dg_solver(model)
     if method === nothing
         if cached_solver !== nothing && cached_solver.x isa Vector{T}
+            solver = cached_solver
             options = _collision_options(
                 T, abstol, zero(T), _member_iterations(cached_solver.method, max_iters),
                 GeometricSolvers.MaxNorm())
-            res = _dg_solve_step!(
-                vn, m, ∇̄S, f, cache.x0, cache.last_x, cached_solver, options,
-                model, gradient, h, abstol)
-            vn .= m
-            return res
+        else
+            resolved_method = _default_dg_method(model)
+            solver = _dg_solver(T, length(vn), resolved_method)
+            options = _collision_options(
+                T, abstol, zero(T), _member_iterations(resolved_method, max_iters),
+                GeometricSolvers.MaxNorm())
         end
-        resolved_method = _default_dg_method(model)
-        options = _collision_options(
-            T, abstol, zero(T), _member_iterations(resolved_method, max_iters),
-            GeometricSolvers.MaxNorm())
-        solver = _dg_solver(T, length(vn), resolved_method)
-        res = _dg_solve_step!(
-            vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
-            model, gradient, h, abstol)
-        vn .= m
-        return res
-    end
-
-    options = _collision_options(
-        T, abstol, zero(T), _member_iterations(method, max_iters), GeometricSolvers.MaxNorm())
-    if cached_solver !== nothing && cached_solver.x isa Vector{T} &&
-       (method == cached_solver.method || _is_default_dg_method(model, method))
-        res = _dg_solve_step!(
-            vn, m, ∇̄S, f, cache.x0, cache.last_x, cached_solver, options,
-            model, gradient, h, abstol)
     else
-        solver = _dg_solver(T, length(vn), method)
-        res = _dg_solve_step!(
-            vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
-            model, gradient, h, abstol)
+        options = _collision_options(
+            T, abstol, zero(T), _member_iterations(method, max_iters),
+            GeometricSolvers.MaxNorm())
+        solver = if cached_solver !== nothing && cached_solver.x isa Vector{T} &&
+                    (method == cached_solver.method || _is_default_dg_method(model, method))
+            cached_solver
+        else
+            _dg_solver(T, length(vn), method)
+        end
     end
+    res = _dg_solve_step!(
+        vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
+        model, gradient, h, abstol)
     vn .= m
     return res
 end
