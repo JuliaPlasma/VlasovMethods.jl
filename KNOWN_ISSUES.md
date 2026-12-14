@@ -2129,7 +2129,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-12
 
-### K256 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
+### K259 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
 
 - **location:** `src/splinebased/parity.jl` `the f⁺ solve of the spline parity splitting returned`
 - **evidence:** from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on a periodic cubic basis
