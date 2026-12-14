@@ -485,19 +485,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
-- **A `Float32` Newton–GMRES step solves with a `Float32` forcing (audit finding T4).** The seven
-  Newton–GMRES solves of the grid and spline `ParitySplitting` and `ParityMidpoint`, of
-  `LowRankParitySplitting` and `LowRankParityMidpoint`, and of the spline `GalerkinMidpoint` built
-  their forcing as `GeometricSolvers.FixedForcing(1e-3)`, a `FixedForcing{Float64}` whatever the
-  element type of the state. They build `FixedForcing(T(1e-3))`, with `T` the element type of the
-  state. In `Float64` the forcing has the same value, so the results do not change. A testset of
+- **A `Float32` Newton–GMRES step solves with a `Float32` forcing.** The seven Newton–GMRES
+  solves of the grid and spline `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting`
+  and `LowRankParityMidpoint`, and of the spline `GalerkinMidpoint` built their forcing as
+  `GeometricSolvers.FixedForcing(1e-3)`, a `FixedForcing{Float64}` whatever the element type of the
+  state. They build `FixedForcing(T(1e-3))`, with `T` the element type of the state. In `Float64`
+  the forcing has the same value, so the results do not change. A testset of
   `test/gridbased/parity.jl` parses `src/` and refuses a `FixedForcing` of a floating-point
   literal.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
-  allocates its coefficients in the floating-point type of its mesh (audit finding T3).** It
-  allocated them with `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on
-  a `Float32` basis. The coefficients take `float(eltype(mesh))`: the type of `domain`, promoted
-  with `length_big_cell` where that is positive, and `Float64` for an integer `domain`, as before.
+  allocates its coefficients in the floating-point type of its mesh.** It allocated them with
+  `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.
+  The coefficients take `float(eltype(mesh))`: the type of `domain`, promoted with
+  `length_big_cell` where that is positive, and `Float64` for an integer `domain`, as before.
 - **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
   0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
   Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
