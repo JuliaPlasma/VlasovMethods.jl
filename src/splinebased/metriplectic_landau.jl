@@ -65,6 +65,7 @@ struct SplineLandauCache{T, PT, ST <: SplineDistribution{<:Any, <:Any, 2}, F, MT
     last_x::Vector{T}
     mwork::SimpleSplines.KroneckerMassWorkspace{T, 2}
     dense::DENSE
+    last_s_exp::Base.RefValue{Int}
 end
 
 function SplineLandauCache{T}(
@@ -80,11 +81,11 @@ function SplineLandauCache{T}(
         sdist, mobility, Φ, D, pts, w,
         Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
         Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
-        Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
+        zeros(T, Q), zeros(T, Q), zeros(T, Q),
         Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
         zeros(T, sz), zeros(T, sz),
         zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
-        Vector{T}(undef, M), Vector{T}(undef, M), mwork, dense)
+        Vector{T}(undef, M), Vector{T}(undef, M), mwork, dense, Ref(0))
 end
 
 function SplineLandauCache{T}(
@@ -150,9 +151,12 @@ function Landau(
         mobility::MT = abs) where {T, XD, VD, G <: Real, D, MT}
     VD == 2 || throw(ArgumentError(
         "Landau: pure spline Landau requires 2D velocity space (VD == 2), got VD = $(VD)"))
+    γ isa Bool && throw(ArgumentError(
+        "Landau: the kernel exponent γ must not be Bool, got γ = $(γ)"))
     _check_landau_exponent(γ, :Landau)
     isfinite(T(γ)) && T(γ) > -6 || throw(ArgumentError(
         "Landau: the kernel exponent must be finite and γ > -6 in $(T), got γ = $(γ)"))
+    _check_spline_ν(:Landau, ν, T)
     formulation in (:dense, :sparsified) || throw(ArgumentError(
         "Landau: formulation must be :dense or :sparsified, got :$(formulation)"))
     ent.distribution isa SplineDistribution &&
@@ -160,12 +164,13 @@ function Landau(
         _throw_spline_entropy_mismatch(:Landau)
     _warn_conservation_basis(:Landau, dist.basis)
     cache = CacheDict(SplineLandauCache(dist, Val(formulation), mobility))
-    return Landau(dist, ent, ν, γ, cache)
+    solver = _dg_solver(T, length(dist), _spline_default_newton(dist))
+    return Landau(dist, ent, ν, γ, cache, solver)
 end
 
-# Populate `cache.s[a] = w[a] * mobility(f_h(v_a))` and return a power-of-two rescaling factor
-# `s_scale` so `cache.s` is O(1) when `T === PT` (avoiding s_a * s_b overflow/underflow on
-# scaled inputs without introducing rounding error).
+# Populate `cache.s[a] = ldexp(w[a] * mobility(f_h(v_a)), -e)` and return the power-of-two
+# exponent `e` so `cache.s` is O(1) when `T === PT` (avoiding s_a * s_b overflow/underflow
+# and subnormal `inv` overflow on extreme-scale inputs without introducing rounding error).
 function _spline_landau_weights!(
         cache::SplineLandauCache{T, PT}, f̂::AbstractArray) where {T, PT}
     _spmat_t_mul!(cache.fv, cache.Φ, f̂)
@@ -180,20 +185,21 @@ function _spline_landau_weights!(
         s[a] = sa
         if T === PT
             asa = abs(sa)
-            if asa > max_s
+            if isnan(asa) || asa > max_s
                 max_s = asa
             end
         end
     end
     if T === PT && isfinite(max_s) && max_s > zero(PT)
-        s_scale = ldexp(one(PT), exponent(max_s))
-        inv_s = inv(s_scale)
+        e = exponent(max_s)
         @inbounds for a in eachindex(s)
-            s[a] *= inv_s
+            s[a] = ldexp(s[a], -e)
         end
-        return s_scale
+        cache.last_s_exp[] = e
+        return e
     end
-    return one(PT)
+    cache.last_s_exp[] = 0
+    return 0
 end
 
 # Sparsified matrix-free application `out = L_L(f̂) * x` using one symmetric O(Q²) sweep for
@@ -201,7 +207,7 @@ end
 function _apply_spline_landau_sparsified!(
         out::AbstractArray, cache::SplineLandauCache{T, PT}, f̂::AbstractArray,
         x::AbstractArray, γ) where {T, PT}
-    s_scale = _spline_landau_weights!(cache, f̂)
+    s_exp = _spline_landau_weights!(cache, f̂)
     D1, D2 = cache.D
     pts = cache.pts
     s = cache.s
@@ -278,20 +284,21 @@ function _apply_spline_landau_sparsified!(
 
     _spmat_mul!(out, D1, flux1)
     _spmat_mul!(out, D2, flux2; add = true)
-    if s_scale != one(PT)
+    if T === PT && s_exp != 0
         @inbounds for i in eachindex(out)
-            out[i] = (out[i] * s_scale) * s_scale
+            out[i] = ldexp(ldexp(out[i], s_exp), s_exp)
         end
     end
     return out
 end
 
-# Chunked `_LANDAU_CHUNK` assembly of the symmetric `M × M` matrix `L = L_L(f̂)` using the
-# buffers in `dbufs`, never allocating a `Q × Q` kernel matrix.
-function _assemble_spline_landau_L!(
+# Chunked `_LANDAU_CHUNK` assembly of the symmetric `M × M` matrix `L = L_L(f̂)` scaled by
+# `ldexp(1, -2 * s_exp)`, returning `s_exp::Int` so `:dense` `apply_bracket!` can multiply by
+# `x` before unscaling without intermediate overflow/underflow.
+function _assemble_spline_landau_L_scaled!(
         L::AbstractMatrix, cache::SplineLandauCache{T, PT},
         dbufs::SplineLandauDenseBuffers{T, PT}, f̂::AbstractArray, γ) where {T, PT}
-    s_scale = _spline_landau_weights!(cache, f̂)
+    s_exp = _spline_landau_weights!(cache, f̂)
     D = cache.D
     pts = cache.pts
     s = cache.s
@@ -419,17 +426,25 @@ function _assemble_spline_landau_L!(
         end
     end
 
-    if s_scale != one(PT)
-        @inbounds for j in 1:M, i in 1:M
-
-            L[i, j] = (L[i, j] * s_scale) * s_scale
-        end
-    end
     @inbounds for i in 1:M, j in 1:(i - 1)
 
         m = (L[i, j] + L[j, i]) / 2
         L[i, j] = m
         L[j, i] = m
+    end
+    return s_exp
+end
+
+function _assemble_spline_landau_L!(
+        L::AbstractMatrix, cache::SplineLandauCache{T, PT},
+        dbufs::SplineLandauDenseBuffers{T, PT}, f̂::AbstractArray, γ) where {T, PT}
+    s_exp = _assemble_spline_landau_L_scaled!(L, cache, dbufs, f̂, γ)
+    if T === PT && s_exp != 0
+        M = size(L, 1)
+        @inbounds for j in 1:M, i in 1:M
+
+            L[i, j] = ldexp(ldexp(L[i, j], s_exp), s_exp)
+        end
     end
     return L
 end
@@ -444,7 +459,7 @@ function _apply_spline_landau_dispatch!(
         out::AbstractArray, cache::SplineLandauCache{T, PT, <:Any, :dense},
         f̂::AbstractArray, x::AbstractArray, γ) where {T, PT}
     L = cache.dense.L
-    _assemble_spline_landau_L!(L, cache, cache.dense, f̂, γ)
+    s_exp = _assemble_spline_landau_L_scaled!(L, cache, cache.dense, f̂, γ)
     M = size(L, 1)
     @inbounds for i in 1:M
         acc = zero(eltype(out))
@@ -452,6 +467,11 @@ function _apply_spline_landau_dispatch!(
             acc += L[i, j] * x[j]
         end
         out[i] = acc
+    end
+    if T === PT && s_exp != 0
+        @inbounds for i in eachindex(out)
+            out[i] = ldexp(ldexp(out[i], s_exp), s_exp)
+        end
     end
     return out
 end
@@ -468,16 +488,17 @@ Validates array shapes, 1-based indexing, non-aliasing, and finite `f̂` before 
 function apply_bracket!(out::AbstractArray, f̂::AbstractArray{Tf}, x::AbstractArray{Tx},
         model::_SplineLandau) where {Tf, Tx}
     sdist = model.distribution
+    T = promote_type(Tf, Tx)
     _check_spline_shape(:apply_bracket!, :out, out, sdist)
     _check_spline_shape(:apply_bracket!, :f̂, f̂, sdist)
     _check_spline_shape(:apply_bracket!, :x, x, sdist)
     size(out) == size(x) ||
         _throw_spline_shape_pair(:apply_bracket!, :out, :x, size(out), size(x))
+    _check_spline_eltype(:apply_bracket!, :out, out, T)
     Base.mightalias(out, f̂) && _throw_spline_alias(:apply_bracket!, :out, :f̂)
     Base.mightalias(out, x) && _throw_spline_alias(:apply_bracket!, :out, :x)
     _check_spline_coeffs_finite(:apply_bracket!, f̂)
 
-    T = promote_type(Tf, Tx)
     cache = model.cache[T]
     return _apply_spline_landau_dispatch!(out, cache, f̂, x, model.γ)
 end
@@ -496,6 +517,7 @@ function assemble_bracket_matrix!(
     size(L) == (M, M) ||
         _throw_spline_matrix_size(:assemble_bracket_matrix!, size(L), (M, M))
     Base.require_one_based_indexing(L)
+    _check_spline_eltype(:assemble_bracket_matrix!, :L, L, T)
     Base.mightalias(L, f̂) && _throw_spline_alias(:assemble_bracket_matrix!, :L, :f̂)
     _check_spline_coeffs_finite(:assemble_bracket_matrix!, f̂)
 
@@ -504,15 +526,6 @@ function assemble_bracket_matrix!(
     dbufs = cache.dense === nothing ?
             SplineLandauDenseBuffers{T, PT}(cache.D, M, length(cache.w)) : cache.dense
     return _assemble_spline_landau_L!(L, cache, dbufs, f̂, model.γ)
-end
-
-function entropy_value(f̂::AbstractArray{T}, model::_SplineLandau) where {T}
-    return _spline_entropy_value(f̂, model.distribution, model.cache[T])
-end
-
-function entropy_gradient!(
-        ∇S::AbstractArray, f̂::AbstractArray{T}, model::_SplineLandau) where {T}
-    return _spline_entropy_gradient!(∇S, f̂, model.distribution, model.cache[T])
 end
 
 function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::AbstractArray{Tg},
@@ -544,6 +557,7 @@ function collisional_vectorfield!(
     _check_spline_shape(:collisional_vectorfield!, :f̂, f̂, sdist)
     size(f̂̇) == size(f̂) ||
         _throw_spline_shape_pair(:collisional_vectorfield!, :f̂̇, :f̂, size(f̂̇), size(f̂))
+    _check_spline_eltype(:collisional_vectorfield!, :f̂̇, f̂̇, T)
     Base.mightalias(f̂̇, f̂) && _throw_spline_alias(:collisional_vectorfield!, :f̂̇, :f̂)
     _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
 
@@ -553,15 +567,27 @@ function collisional_vectorfield!(
     return _apply_dg_rhs!(f̂̇, f̂, cache.dS, model.ν, model)
 end
 
-# Discrete-gradient and `CollisionIntegrator` hooks for pure spline 2D `Landau`.
-_supports_discrete_gradient(::_SplineLandau) = true
-_allows_dg_jacobian(::_SplineLandau) = true
-_default_dg_gradient(::_SplineLandau) = AVFGradient(5)
-_default_dg_method(m::_SplineLandau) = _spline_default_newton(length(m.distribution))
-_dg_node_buffer(m::_SplineLandau, ::Type{T}) where {T} = m.cache[T].v
-_dg_grad_buffer(m::_SplineLandau, ::Type{T}) where {T} = m.cache[T].dS
-_model_dg_solver(::_SplineLandau) = nothing
-_check_step_model(::_SplineLandau) = nothing
+function _update_spline_preconditioner!(
+        P::_SplineStiffnessPreconditioner{T, 2}, model::_SplineLandau,
+        x::AbstractVector, h, vn::AbstractArray) where {T}
+    cache = model.cache[T]
+    e = cache.last_s_exp[]
+    A11 = cache.A11
+    A22 = cache.A22
+    Q = length(A11)
+    a1 = zero(T)
+    a2 = zero(T)
+    @inbounds for i in 1:Q
+        a1 += A11[i]
+        a2 += A22[i]
+    end
+    a1 = ldexp(a1 / T(Q), e)
+    a2 = ldexp(a2 / T(Q), e)
+    c = T(0.5) * T(h) * T(model.ν)
+    P.α[1] = (isfinite(a1) && a1 > zero(T)) ? c * a1 : zero(T)
+    P.α[2] = (isfinite(a2) && a2 > zero(T)) ? c * a2 : zero(T)
+    return nothing
+end
 
 function _validate_spline_landau_state!(f̂::AbstractArray{T}, model::_SplineLandau) where {T}
     _check_spline_coeffs_finite(:discrete_gradient_step!, f̂)
@@ -577,16 +603,41 @@ function _validate_accepted_state!(f̂::AbstractArray{T}, model::_SplineLandau) 
     return _validate_spline_landau_state!(f̂, model)
 end
 
-_default_scheme(::_SplineLandau, ::Nothing) = DiscreteGradientScheme(AVFGradient(5))
-function _default_scheme(::_SplineLandau, gradient::DiscreteGradient)
+# Shared entropy, discrete-gradient, and `CollisionIntegrator` hooks for pure B-spline
+# metriplectic collision operators (`MetriplecticLenardBernstein` and `Landau`).
+const _AbstractSplineMetriplectic = Union{_AnySplineMLB, _SplineLandau}
+
+function entropy_value(f̂::AbstractArray{T}, model::_AbstractSplineMetriplectic) where {T}
+    return _spline_entropy_value(f̂, model.distribution, model.cache[T])
+end
+
+function entropy_gradient!(
+        ∇S::AbstractArray, f̂::AbstractArray{T}, model::_AbstractSplineMetriplectic) where {T}
+    return _spline_entropy_gradient!(∇S, f̂, model.distribution, model.cache[T])
+end
+
+_supports_discrete_gradient(::_AbstractSplineMetriplectic) = true
+_allows_dg_jacobian(::_AbstractSplineMetriplectic) = true
+_default_dg_gradient(::_AbstractSplineMetriplectic) = AVFGradient(5)
+_default_dg_method(m::_AbstractSplineMetriplectic) = _spline_default_newton(m.distribution)
+_is_default_dg_method(::_AbstractSplineMetriplectic, method) = false
+_dg_node_buffer(m::_AbstractSplineMetriplectic, ::Type{T}) where {T} = m.cache[T].v
+_dg_grad_buffer(m::_AbstractSplineMetriplectic, ::Type{T}) where {T} = m.cache[T].dS
+_model_dg_solver(m::_AbstractSplineMetriplectic) = m.solver
+_check_step_model(::_AbstractSplineMetriplectic) = nothing
+
+function _default_scheme(::_AbstractSplineMetriplectic, ::Nothing)
+    DiscreteGradientScheme(AVFGradient(5))
+end
+function _default_scheme(::_AbstractSplineMetriplectic, gradient::DiscreteGradient)
     return DiscreteGradientScheme(gradient)
 end
-function _default_method(m::_SplineLandau, ::CollisionScheme)
-    _spline_default_newton(length(m.distribution))
+function _default_method(m::_AbstractSplineMetriplectic, ::CollisionScheme)
+    return _spline_default_newton(m.distribution)
 end
-_default_max_iters(::_SplineLandau, ::CollisionScheme) = 100
-_default_solver_norm(::_SplineLandau) = GeometricSolvers.MaxNorm()
-_allows_jacobian(::_SplineLandau, ::CollisionScheme) = true
-_catch_trial_domain_error(::_SplineLandau) = true
-_endpoint_rhs_history(::_SplineLandau) = false
-_default_extrapolate(::_SplineLandau, ::MidpointScheme) = false
+_default_max_iters(::_AbstractSplineMetriplectic, ::CollisionScheme) = 100
+_default_solver_norm(::_AbstractSplineMetriplectic) = GeometricSolvers.MaxNorm()
+_allows_jacobian(::_AbstractSplineMetriplectic, ::CollisionScheme) = true
+_catch_trial_domain_error(::_AbstractSplineMetriplectic) = true
+_endpoint_rhs_history(::_AbstractSplineMetriplectic) = false
+_default_extrapolate(::_AbstractSplineMetriplectic, ::MidpointScheme) = false

@@ -161,26 +161,27 @@ The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
-    CT <: CacheDict} <: CollisionOperator
+    CT <: CacheDict, ST} <: CollisionOperator
     distribution::DT # distribution function
     entropy::ET      # entropy
     ν::D             # collision frequency
     γ::G             # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
 
     cache::CT
+    solver::ST
 
     function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
-        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache)}(
-            dist, ent, ν, γ, cache)
+        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), Nothing}(
+            dist, ent, ν, γ, cache, nothing)
     end
 
     function Landau(dist::DT, ent::ET, ν::D, γ::G,
-            cache::CT) where {D, G <: Real, XD, VD,
-            DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict}
-        new{D, G, XD, VD, DT, ET, CT}(dist, ent, ν, γ, cache)
+            cache::CT, solver::ST) where {D, G <: Real, XD, VD,
+            DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict, ST}
+        new{D, G, XD, VD, DT, ET, CT, ST}(dist, ent, ν, γ, cache, solver)
     end
 end
 

@@ -297,6 +297,22 @@ end
                 @test norm(ḟ_sc - sc .* ḟ_D) ≤ 4 * tol * norm(sc .* ḟ_D)
             end
 
+            # Subnormal positive densities stay finite without inv(n_μ) overflow
+            if p == 2
+                for sc in (T(0.01) * floatmin(T), nextfloat(zero(T)) * T(10))
+                    f̂_sub = sc .* f̂
+                    y_sub = similar(x)
+                    VM.apply_bracket!(y_sub, f̂_sub, x, mlb_D)
+                    @test all(isfinite, y_sub)
+                    f̂_uni = fill(sc, size(sdist))
+                    ḟ_sub = similar(f̂)
+                    VM.apply_bracket!(y_sub, f̂_uni, x, mlb_D)
+                    VM.collisional_vectorfield!(ḟ_sub, f̂_uni, mlb_D)
+                    @test all(isfinite, y_sub)
+                    @test all(isfinite, ḟ_sub)
+                end
+            end
+
             # Zero-allocation invariant (skipped where a run forces --check-bounds=yes)
             if p == 2 && Base.JLOptions().check_bounds != 1
                 @test _alloc_energy(collect, x) > 0
@@ -304,7 +320,47 @@ end
                 @test _alloc_efield(VM.entropy_gradient!, ∇S, f̂, mlb_D) == 0
                 @test _alloc_energy(a -> VM.entropy_value(a, mlb_D), f̂) == 0
                 @test _alloc_efield(VM.collisional_vectorfield!, ḟ_D, f̂, mlb_D) == 0
+                f̂1 = f̂ .+ T(0.01) .* x
+                @test _alloc5(
+                    VM.discrete_gradient!, ∇S, f̂, f̂1, mlb_D, GonzalezGradient()) == 0
+                @test _alloc5(VM.discrete_gradient!, ∇S, f̂, f̂1, mlb_D, AVFGradient(5)) == 0
             end
+        end
+
+        @testset "Large-drift compensated spread ($T)" begin
+            # Narrow shifted domain where first-pass mean rounding error δu_μ inflates
+            # uncompensated θ_μ = ∑ s_a (pa - u_μ)² well beyond 48 * eps(T) * θ_ref in Float32.
+            u_shift = T === Float32 ? T(200) : T(2e6)
+            half_w = T(0.2)
+            sdist_sh = _make_sdist_1d(T, 256, u_shift - half_w, u_shift + half_w, 2)
+            qt_sh = _quad_tables(sdist_sh)
+            pc_sh = _poly_coords(qt_sh, T)
+            # Skewed bimodal weights maximize left-to-right first-pass mean rounding error δu_μ
+            f_sh(v) = begin
+                ξ = (Float64(v) - Float64(u_shift)) / Float64(half_w)
+                0.9 * exp(-((ξ + 0.7) / 0.15)^2) + 0.1 * exp(-((ξ - 0.7) / 0.15)^2) + 0.01
+            end
+            _project_l2!(sdist_sh, f_sh)
+            mlb_sh = MetriplecticLenardBernstein(sdist_sh, CollisionEntropy(sdist_sh))
+            cache_sh = mlb_sh.cache[T]
+            _, θ_sh = VM._spline_mlb_moments!(cache_sh, sdist_sh.coefficients)
+            # High-precision reference for θ_μ from the exact same quadrature nodes & weights
+            s_ref = BigFloat.(cache_sh.w) .*
+                    abs.(BigFloat.(transpose(cache_sh.Φ) * sdist_sh.coefficients))
+            s_ref ./= sum(s_ref)
+            u_ref = sum(s_ref[a] * BigFloat(cache_sh.pts[a][1]) for a in eachindex(s_ref))
+            θ_ref = sum(
+                s_ref[a] * (BigFloat(cache_sh.pts[a][1]) - u_ref)^2
+            for a in eachindex(s_ref))
+            @test abs(BigFloat(θ_sh) - θ_ref) ≤ 48 * BigFloat(eps(T)) * abs(θ_ref)
+            # Verify energy nullspace residual on the shifted mesh
+            y_c2 = similar(pc_sh.c2)
+            VM.apply_bracket!(y_c2, sdist_sh.coefficients, pc_sh.c2, mlb_sh)
+            y_test = similar(pc_sh.c2)
+            VM.apply_bracket!(
+                y_test, sdist_sh.coefficients, fill(one(T), size(sdist_sh)), mlb_sh)
+            @test norm(y_test) ≤ tol * norm(sdist_sh.coefficients)
+            @test all(isfinite, y_c2)
         end
 
         @testset "2D clamped bases ($T, p = $p)" for p in (2, 3)
@@ -521,7 +577,7 @@ end
             VM.assemble_bracket_matrix!(L_id, f̂_sign, m_id)
             @test minimum(eigvals(Symmetric(Float64.(L_id)))) < -1e-4
 
-            # Scale safety on 10^±8 (γ = 0)
+            # Scale safety on 10^±8, extreme scales (1f±20 / 1e±100, 1e±160), and subnormals (γ = 0)
             if γ == 0
                 for k in (-8, -4, 4, 8)
                     sc = T(10)^k
@@ -532,6 +588,56 @@ end
                     @test norm(vec(ys_sc) - (sc * sc) .* vec(y_sparse)) ≤
                           2 * tol * norm((sc * sc) .* vec(y_sparse))
                 end
+
+                # Extreme scales where unscaled s_a * s_b overflows/underflows without ldexp
+                extreme_pairs = T === Float32 ?
+                                ((1.0f20, 1.0f-35, 1.0f5), (1.0f-20, 1.0f35, 1.0f-5)) :
+                                ((1e100, 1e-200, 1.0), (1e-100, 1e200, 1.0),
+                    (1e160, 1e-300, 1e20), (1e-160, 1e300, 1e-20))
+                for (sc, xsc, out_sc) in extreme_pairs
+                    f̂_ext = sc .* f̂_mat
+                    x_ext = xsc .* x_mat
+                    ys_ext = similar(x_mat)
+                    yd_ext = similar(x_mat)
+                    VM.apply_bracket!(ys_ext, f̂_ext, x_ext, m_sparse)
+                    VM.apply_bracket!(yd_ext, f̂_ext, x_ext, m_dense)
+                    @test all(isfinite, ys_ext)
+                    @test all(isfinite, yd_ext)
+                    @test norm(vec(ys_ext) - out_sc .* vec(y_sparse)) ≤
+                          4 * tol * norm(out_sc .* vec(y_sparse))
+                    @test norm(vec(yd_ext) - out_sc .* vec(y_dense)) ≤
+                          4 * tol * norm(out_sc .* vec(y_dense))
+                end
+
+                # Subnormal positive densities stay finite without inv(s_scale) overflow
+                for sc in (floatmin(T) / 4, nextfloat(zero(T)) * T(100),
+                    T(0.1) * floatmin(T))
+                    f̂_sub = sc .* f̂_mat
+                    ys_sub = similar(x_mat)
+                    yd_sub = similar(x_mat)
+                    VM.apply_bracket!(ys_sub, f̂_sub, x_mat, m_sparse)
+                    VM.apply_bracket!(yd_sub, f̂_sub, x_mat, m_dense)
+                    @test all(isfinite, ys_sub)
+                    @test all(isfinite, yd_sub)
+                    f̂_uni = fill(sc, size(sdist))
+                    VM.apply_bracket!(ys_sub, f̂_uni, x_mat, m_sparse)
+                    VM.apply_bracket!(yd_sub, f̂_uni, x_mat, m_dense)
+                    @test all(isfinite, ys_sub)
+                    @test all(isfinite, yd_sub)
+                    VM.collisional_vectorfield!(ys_sub, f̂_uni, m_sparse)
+                    VM.collisional_vectorfield!(yd_sub, f̂_uni, m_dense)
+                    @test all(isfinite, ys_sub)
+                    @test all(isfinite, yd_sub)
+                end
+
+                # Normal floatmin(T) on a small domain [-0.05, 0.05]^2 where w_a * f_h is subnormal
+                sdist_sm = _make_sdist_2d(T, 4, 4, T(-0.05), T(0.05), 2)
+                sdist_sm.coefficients .= floatmin(T)
+                m_sm = Landau(sdist_sm, CollisionEntropy(sdist_sm);
+                    γ = 0, ν = one(T), formulation = :sparsified)
+                out_sm = similar(sdist_sm.coefficients)
+                VM.collisional_vectorfield!(out_sm, sdist_sm.coefficients, m_sm)
+                @test all(isfinite, out_sm)
             end
 
             # Zero-allocation check (skipped where a run forces --check-bounds=yes)
@@ -544,6 +650,12 @@ end
                     VM.collisional_vectorfield!, ḟ_sparse_vec, f̂_vec, m_sparse) == 0
                 @test _alloc_efield(
                     VM.collisional_vectorfield!, ḟ_dense, f̂_mat, m_dense) == 0
+                f̂1_mat = f̂_mat .+ T(0.01) .* x_mat
+                @test _alloc5(
+                    VM.discrete_gradient!, ∇S, f̂_mat, f̂1_mat, m_sparse, GonzalezGradient()) ==
+                      0
+                @test _alloc5(
+                    VM.discrete_gradient!, ∇S, f̂_mat, f̂1_mat, m_sparse, AVFGradient(5)) == 0
             end
         end
 
@@ -786,6 +898,176 @@ end
         @test abs(m1_32.P[2] - m0_32.P[2]) / max(abs(m0_32.P[2]), 1.0f0) ≤ 1.0f-5
         @test abs(m1_32.E - m0_32.E) / max(abs(m0_32.E), 1.0f0) ≤ 1.0f-5
         @test S1_32 < S0_32
+
+        # :dense Landau discrete-gradient step agrees with :sparsified
+        sdist_d = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
+        _project_l2!(sdist_d, f_2d)
+        sdist_s = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
+        sdist_s.coefficients .= sdist_d.coefficients
+        m_d = Landau(
+            sdist_d, CollisionEntropy(sdist_d); γ = 0, ν = 0.8, formulation = :dense)
+        m_s = Landau(
+            sdist_s, CollisionEntropy(sdist_s); γ = 0, ν = 0.8, formulation = :sparsified)
+        res_d = discrete_gradient_step!(m_d, 0.04; abstol = 1e-12)
+        res_s = discrete_gradient_step!(m_s, 0.04; abstol = 1e-12)
+        @test res_d.residual ≤ 1e-12
+        @test res_s.residual ≤ 1e-12
+        @test norm(sdist_d.coefficients - sdist_s.coefficients) ≤
+              1e-11 * norm(sdist_s.coefficients)
+
+        # 2D MidpointScheme CollisionIntegrator for both 2D spline MLB and 2D spline Landau
+        for mk_model in (
+            sd -> MetriplecticLenardBernstein(sd, CollisionEntropy(sd); ν = 0.8),
+            sd -> Landau(
+            sd, CollisionEntropy(sd); γ = 0, ν = 0.8, formulation = :sparsified))
+            sd_m2 = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
+            _project_l2!(sd_m2, f_2d)
+            qt_m2 = _quad_tables(sd_m2)
+            mod_m2 = mk_model(sd_m2)
+            m0_m2 = _spline_moments(qt_m2, sd_m2.coefficients)
+            S0_m2 = VM.entropy_value(sd_m2.coefficients, mod_m2)
+            integ_m2 = CollisionIntegrator(mod_m2, 0.04; scheme = MidpointScheme(), abstol = 1e-12)
+            run!(integ_m2, 2)
+            @test integ_m2.step_count == 2
+            m1_m2 = _spline_moments(qt_m2, sd_m2.coefficients)
+            @test abs(m1_m2.mass - m0_m2.mass) / max(abs(m0_m2.mass), 1.0) ≤ 1e-12
+            @test abs(m1_m2.P[1] - m0_m2.P[1]) / max(abs(m0_m2.P[1]), 1.0) ≤ 1e-12
+            @test abs(m1_m2.P[2] - m0_m2.P[2]) / max(abs(m0_m2.P[2]), 1.0) ≤ 1e-12
+            @test abs(m1_m2.E - m0_m2.E) / max(abs(m0_m2.E), 1.0) ≤ 1e-12
+            @test VM.entropy_value(sd_m2.coefficients, mod_m2) < S0_m2
+        end
+    end
+
+    @testset "Preconditioned GMRES stepping on M > 128 meshes (1D MLB, 2D MLB, 2D Landau)" begin
+        # 1D MLB M = 152 (> 128) with stiff dt = 0.1
+        sd1_big = _make_sdist_1d(Float64, 150, -5, 5, 2)
+        @test length(sd1_big) == 152
+        _project_l2!(sd1_big, v -> exp(-0.5 * (v - 1)^2) + 0.5 * exp(-0.5 * (v + 1)^2) +
+                                   0.02)
+        qt1_big = _quad_tables(sd1_big)
+        mlb1_big = MetriplecticLenardBernstein(sd1_big, CollisionEntropy(sd1_big); ν = 1.0)
+        @test mlb1_big.solver.method.members[2].linsolve isa GeometricSolvers.GMRES
+        @test mlb1_big.solver.method.members[2].linsolve.preconditioner isa
+              VM._SplineStiffnessPreconditioner
+        m0_1 = _spline_moments(qt1_big, sd1_big.coefficients)
+        S0_1 = VM.entropy_value(sd1_big.coefficients, mlb1_big)
+        integ1_big = CollisionIntegrator(mlb1_big, 0.1; abstol = 1e-11)
+        res1_big = step!(integ1_big)
+        @test res1_big.residual ≤ 1e-11
+        m1_1 = _spline_moments(qt1_big, sd1_big.coefficients)
+        @test abs(m1_1.mass - m0_1.mass) / max(abs(m0_1.mass), 1.0) ≤ 1e-11
+        @test abs(m1_1.P[1] - m0_1.P[1]) / max(abs(m0_1.P[1]), 1.0) ≤ 1e-11
+        @test abs(m1_1.E - m0_1.E) / max(abs(m0_1.E), 1.0) ≤ 1e-11
+        @test VM.entropy_value(sd1_big.coefficients, mlb1_big) < S0_1
+
+        # 2D MLB 12×12 (M = 196 > 128) with dt = 0.1
+        sd2_big = _make_sdist_2d(Float64, 12, 12, -5, 5, 2)
+        @test length(sd2_big) == 196
+        _project_l2!(sd2_big,
+            v -> exp(-0.5 * ((v[1] - 1)^2 + v[2]^2) / 0.5) +
+                 exp(-0.5 * ((v[1] + 1)^2 + v[2]^2) / 0.5) + 0.02)
+        qt2_big = _quad_tables(sd2_big)
+        mlb2_big = MetriplecticLenardBernstein(sd2_big, CollisionEntropy(sd2_big); ν = 1.0)
+        m0_2 = _spline_moments(qt2_big, sd2_big.coefficients)
+        S0_2 = VM.entropy_value(sd2_big.coefficients, mlb2_big)
+        res2_big = discrete_gradient_step!(mlb2_big, 0.1; abstol = 1e-10)
+        @test res2_big.residual ≤ 1e-10
+        m1_2 = _spline_moments(qt2_big, sd2_big.coefficients)
+        @test abs(m1_2.mass - m0_2.mass) / max(abs(m0_2.mass), 1.0) ≤ 1e-10
+        @test abs(m1_2.P[1] - m0_2.P[1]) / max(abs(m0_2.P[1]), 1.0) ≤ 1e-10
+        @test abs(m1_2.P[2] - m0_2.P[2]) / max(abs(m0_2.P[2]), 1.0) ≤ 1e-10
+        @test abs(m1_2.E - m0_2.E) / max(abs(m0_2.E), 1.0) ≤ 1e-10
+        @test VM.entropy_value(sd2_big.coefficients, mlb2_big) < S0_2
+
+        # 2D Landau 12×12 (M = 196 > 128) with γ = -3 (dt = 0.1) and γ = 0 (dt = 0.01)
+        for (γ_big, dt_big) in ((-3, 0.1), (0, 0.01))
+            sdL_big = _make_sdist_2d(Float64, 12, 12, -5, 5, 2)
+            _project_l2!(sdL_big,
+                v -> exp(-0.5 * (v[1]^2 + v[2]^2)) +
+                     0.3 * exp(-((v[1] - 1.2)^2 + v[2]^2)) + 0.02)
+            qtL_big = _quad_tables(sdL_big)
+            lan_big = Landau(sdL_big, CollisionEntropy(sdL_big);
+                γ = γ_big, ν = 1.0, formulation = :sparsified)
+            @test lan_big.solver.method.members[2].linsolve isa GeometricSolvers.GMRES
+            @test lan_big.solver.method.members[2].linsolve.preconditioner isa
+                  VM._SplineStiffnessPreconditioner
+            m0_L = _spline_moments(qtL_big, sdL_big.coefficients)
+            S0_L = VM.entropy_value(sdL_big.coefficients, lan_big)
+            integL = CollisionIntegrator(lan_big, dt_big)
+            resL = step!(integL)
+            @test resL.residual ≤ integL.abstol
+            m1_L = _spline_moments(qtL_big, sdL_big.coefficients)
+            @test abs(m1_L.mass - m0_L.mass) / max(abs(m0_L.mass), 1.0) ≤ 1e-11
+            @test abs(m1_L.P[1] - m0_L.P[1]) / max(abs(m0_L.P[1]), 1.0) ≤ 1e-11
+            @test abs(m1_L.P[2] - m0_L.P[2]) / max(abs(m0_L.P[2]), 1.0) ≤ 1e-11
+            @test abs(m1_L.E - m0_L.E) / max(abs(m0_L.E), 1.0) ≤ 1e-11
+            @test VM.entropy_value(sdL_big.coefficients, lan_big) < S0_L
+        end
+    end
+
+    @testset "Warm step and residual allocation bounds (Float32 & Float64)" begin
+        if Base.JLOptions().check_bounds != 1
+            function _warm_dg_step_alloc(model::M, dt::T, abstol::T) where {M, T}
+                discrete_gradient_step!(model, dt; abstol = abstol, gradient = AVFGradient(5))
+                return @allocated discrete_gradient_step!(
+                    model, dt; abstol = abstol, gradient = AVFGradient(5))
+            end
+            function _warm_integ_step_alloc(integ::IT) where {IT}
+                step!(integ)
+                return @allocated step!(integ)
+            end
+            function _warm_dg_residual_alloc(y::Y, x::X, p::P) where {Y, X, P}
+                VM._dg_residual!(y, x, p)
+                return @allocated VM._dg_residual!(y, x, p)
+            end
+
+            for T in (Float32, Float64)
+                abstol = T === Float64 ? 1e-12 : T(1e-4)
+                dt = T(0.02)
+
+                # 1D spline MLB
+                sd1 = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                _project_l2!(sd1, v -> exp(-0.5 * (v - 0.3)^2) + 0.05)
+                mlb1 = MetriplecticLenardBernstein(sd1, CollisionEntropy(sd1))
+                @test _warm_dg_step_alloc(mlb1, dt, abstol) ≤ 1024
+                integ1 = CollisionIntegrator(mlb1, dt; abstol = abstol)
+                @test _warm_integ_step_alloc(integ1) ≤ 1024
+                c1 = mlb1.cache[T]
+                x1 = copy(sd1.coefficients)
+                y1 = similar(x1)
+                p1 = (vn = sd1.coefficients, m = c1.m, ∇̄S = c1.∇̄S, f = c1.f,
+                    model = mlb1, gradient = AVFGradient(5), h = dt, ν = T(mlb1.ν),
+                    catch_domain_error = true,
+                    domain_error = Ref{Union{Nothing, DomainError}}(nothing),
+                    evals = Ref(0), last_res = Ref(zero(T)), last_x = c1.last_x)
+                @test _warm_dg_residual_alloc(y1, x1, p1) == 0
+
+                # 2D spline MLB
+                sd2m = _make_sdist_2d(T, 4, 4, -3.5, 3.5, 2)
+                _project_l2!(sd2m, v -> _shifted_rot_bimax(v; floor = 0.05))
+                mlb2 = MetriplecticLenardBernstein(sd2m, CollisionEntropy(sd2m))
+                @test _warm_dg_step_alloc(mlb2, dt, abstol) ≤ 1024
+                integ2m = CollisionIntegrator(mlb2, dt; abstol = abstol)
+                @test _warm_integ_step_alloc(integ2m) ≤ 1024
+
+                # 2D spline Landau
+                sd2l = _make_sdist_2d(T, 4, 4, -3.5, 3.5, 2)
+                _project_l2!(sd2l, v -> _shifted_rot_bimax(v; floor = 0.05))
+                lan2 = Landau(sd2l, CollisionEntropy(sd2l); γ = -3)
+                @test _warm_dg_step_alloc(lan2, dt, abstol) ≤ 1024
+                integ2l = CollisionIntegrator(lan2, dt; abstol = abstol)
+                @test _warm_integ_step_alloc(integ2l) ≤ 1024
+                c2 = lan2.cache[T]
+                x2 = vec(copy(sd2l.coefficients))
+                y2 = similar(x2)
+                p2 = (vn = sd2l.coefficients, m = c2.m, ∇̄S = c2.∇̄S, f = c2.f,
+                    model = lan2, gradient = AVFGradient(5), h = dt, ν = T(lan2.ν),
+                    catch_domain_error = true,
+                    domain_error = Ref{Union{Nothing, DomainError}}(nothing),
+                    evals = Ref(0), last_res = Ref(zero(T)), last_x = c2.last_x)
+                @test _warm_dg_residual_alloc(y2, x2, p2) == 0
+            end
+        end
     end
 
     @testset "Large-Δt discrete H-theorem identity & midpoint failure control" begin
@@ -935,9 +1217,23 @@ end
             @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6" Landau(
                 sdist2, CollisionEntropy(sdist2); γ = bad_γ)
         end
+        for bad_γ_bool in (true, false)
+            @test_throws r"^ArgumentError: Landau: the kernel exponent γ must not be Bool" Landau(
+                sdist2, CollisionEntropy(sdist2); γ = bad_γ_bool)
+        end
         if T === Float32
             @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6 in Float32" Landau(
                 sdist2, CollisionEntropy(sdist2); γ = -5.999999999)
+            @test_throws r"^ArgumentError: MetriplecticLenardBernstein: collision frequency ν" MetriplecticLenardBernstein(
+                sdist1, CollisionEntropy(sdist1); ν = 1e100)
+            @test_throws r"^ArgumentError: Landau: collision frequency ν" Landau(
+                sdist2, CollisionEntropy(sdist2); ν = 1e100)
+        end
+        for bad_ν in (T(NaN), T(Inf), -T(Inf), true, false)
+            @test_throws r"^ArgumentError: MetriplecticLenardBernstein: collision frequency ν" MetriplecticLenardBernstein(
+                sdist1, CollisionEntropy(sdist1); ν = bad_ν)
+            @test_throws r"^ArgumentError: Landau: collision frequency ν" Landau(
+                sdist2, CollisionEntropy(sdist2); ν = bad_ν)
         end
         @test_throws r"^ArgumentError: Landau: formulation must be :dense or :sparsified" Landau(
             sdist2, CollisionEntropy(sdist2); formulation = :unknown)
@@ -952,10 +1248,16 @@ end
         @test_throws r"^ArgumentError: MetriplecticLenardBernstein: pure spline operator supports VD" MetriplecticLenardBernstein(
             sdist3, CollisionEntropy(sdist3))
 
-        # Default Newton linear solver selects LUFactorization for M ≤ 128 and GMRES for M > 128
+        # Default Newton linear solver selects LUFactorization for M ≤ 128 and preconditioned GMRES for M > 128
         @test VM._spline_default_newton(64).members[1].linsolve isa
               GeometricSolvers.LUFactorization
         @test VM._spline_default_newton(196).members[1].linsolve isa GeometricSolvers.GMRES
+        @test VM._spline_default_newton(sdist1).members[1].linsolve isa
+              GeometricSolvers.LUFactorization
+        sdist_gm = _make_sdist_1d(T, 130, -4, 4, 2)
+        m_gm = VM._spline_default_newton(sdist_gm)
+        @test m_gm.members[2].linsolve isa GeometricSolvers.GMRES
+        @test m_gm.members[2].linsolve.preconditioner isa VM._SplineStiffnessPreconditioner
 
         sdist1_other = _make_sdist_1d(T, 6, -4, 4, 2)
         @test_throws r"^ArgumentError: MetriplecticLenardBernstein: `entropy\.distribution` must be a SplineDistribution" MetriplecticLenardBernstein(
@@ -1091,6 +1393,65 @@ end
         L_alias2 = zeros(T, length(sdist2), length(sdist2))
         @test_throws r"^ArgumentError: assemble_bracket_matrix!: output `L` must not alias input `f̂`" VM.assemble_bracket_matrix!(
             L_alias2, view(L_alias2, :, 1), landau2)
+
+        # Narrowing outputs are refused before mutating out
+        if T === Float64
+            out1_narrow = fill(3.0f0, size(sdist1))
+            out1_narrow_ref = copy(out1_narrow)
+            L1_narrow = fill(3.0f0, length(sdist1), length(sdist1))
+            L1_narrow_ref = copy(L1_narrow)
+            @test_throws r"^ArgumentError: apply_bracket!: output `out` of element type Float32 cannot hold Float64" VM.apply_bracket!(
+                out1_narrow, sdist1.coefficients, sdist1.coefficients, mlb1)
+            @test out1_narrow == out1_narrow_ref
+            @test_throws r"^ArgumentError: assemble_bracket_matrix!: output `L` of element type Float32 cannot hold Float64" VM.assemble_bracket_matrix!(
+                L1_narrow, sdist1.coefficients, mlb1)
+            @test L1_narrow == L1_narrow_ref
+            @test_throws r"^ArgumentError: entropy_gradient!: output `∇S` of element type Float32 cannot hold Float64" VM.entropy_gradient!(
+                out1_narrow, sdist1.coefficients, mlb1)
+            @test out1_narrow == out1_narrow_ref
+            @test_throws r"^ArgumentError: collisional_vectorfield!: output `f̂̇` of element type Float32 cannot hold Float64" VM.collisional_vectorfield!(
+                out1_narrow, sdist1.coefficients, mlb1)
+            @test out1_narrow == out1_narrow_ref
+
+            out2_narrow = fill(3.0f0, size(sdist2))
+            out2_narrow_ref = copy(out2_narrow)
+            L2_narrow = fill(3.0f0, length(sdist2), length(sdist2))
+            L2_narrow_ref = copy(L2_narrow)
+            @test_throws r"^ArgumentError: apply_bracket!: output `out` of element type Float32 cannot hold Float64" VM.apply_bracket!(
+                out2_narrow, sdist2.coefficients, sdist2.coefficients, landau2)
+            @test out2_narrow == out2_narrow_ref
+            @test_throws r"^ArgumentError: assemble_bracket_matrix!: output `L` of element type Float32 cannot hold Float64" VM.assemble_bracket_matrix!(
+                L2_narrow, sdist2.coefficients, landau2)
+            @test L2_narrow == L2_narrow_ref
+            @test_throws r"^ArgumentError: entropy_gradient!: output `∇S` of element type Float32 cannot hold Float64" VM.entropy_gradient!(
+                out2_narrow, sdist2.coefficients, landau2)
+            @test out2_narrow == out2_narrow_ref
+            @test_throws r"^ArgumentError: collisional_vectorfield!: output `f̂̇` of element type Float32 cannot hold Float64" VM.collisional_vectorfield!(
+                out2_narrow, sdist2.coefficients, landau2)
+            @test out2_narrow == out2_narrow_ref
+        end
+
+        # Accepted-state validation rejects an accepted invalid state without mutating coefficients
+        sdist_acc = _make_sdist_1d(T, 8, -4, 4, 2)
+        _project_l2!(sdist_acc, _bimodal_1d)
+        qt_acc = _quad_tables(sdist_acc)
+        fv_acc = vec(transpose(qt_acc.Φ) * sdist_acc.coefficients)
+        cap_acc = T(2) * maximum(abs, fv_acc)
+        mob_cap(y) = abs(y) < cap_acc ? abs(y) : zero(y)
+        mlb_acc = MetriplecticLenardBernstein(
+            sdist_acc, CollisionEntropy(sdist_acc); mobility = mob_cap)
+        ḟ_acc = similar(sdist_acc.coefficients)
+        VM.collisional_vectorfield!(ḟ_acc, sdist_acc.coefficients, mlb_acc)
+        ḟv_acc = vec(transpose(qt_acc.Φ) * ḟ_acc)
+        # Pick h so every quadrature node of vn + h * ḟ exceeds cap_acc, making n_μ(m) == 0
+        h_acc = T(10) * cap_acc / minimum(abs, ḟv_acc)
+        saved_acc = copy(sdist_acc.coefficients)
+        abstol_acc = T(2) * h_acc * max(norm(ḟ_acc, Inf), one(T))
+        @test_throws r"^DomainError with .*:.*mobility-weighted mass n_μ"s discrete_gradient_step!(
+            mlb_acc, h_acc; abstol = abstol_acc, gradient = AVFGradient(5))
+        @test sdist_acc.coefficients == saved_acc
+        @test_throws r"^DomainError with .*:.*log\|f_s\| is undefined"s VM._validate_accepted_state!(
+            zeros(T, size(sdist2)), landau2)
 
         # Invalid Δt, abstol, reltol, max_iters refuse without mutating distribution.coefficients
         saved1 = copy(sdist1.coefficients)

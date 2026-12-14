@@ -219,8 +219,8 @@ Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work
   otherwise.
 - `method`: Anderson(4) with damped Anderson fallback (`_MLB_DEFAULT_METHOD` for particle
   `MetriplecticLenardBernstein` midpoint, `_LANDAU_DEFAULT_METHOD` for other particle models),
-  and a `GeometricSolvers.Newton` fallback (`LUFactorization` for `M ≤ 128`, `GMRES` for larger
-  `M`) for pure B-spline models.
+  and a `GeometricSolvers.Newton` fallback (`LUFactorization` for `M ≤ 128`, Kronecker
+  frozen-stiffness preconditioned `GMRES` for larger `M`) for pure B-spline models.
 - `extrapolate`: `true` for particle models under `MidpointScheme()` (startup midpoint
   extrapolation on steps 1–3, cubic Hermite extrapolation from step 4 onward), `false` for
   `DiscreteGradientScheme` and pure B-spline models.

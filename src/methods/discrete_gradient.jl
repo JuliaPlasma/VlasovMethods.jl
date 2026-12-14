@@ -233,6 +233,9 @@ end
 _allows_dg_jacobian(::CollisionOperator) = false
 _default_dg_gradient(::CollisionOperator) = GonzalezGradient()
 _default_dg_method(::CollisionOperator) = _LANDAU_DEFAULT_METHOD
+function _is_default_dg_method(model::CollisionOperator, method)
+    (method == _default_dg_method(model))
+end
 _validate_initial_state!(state, ::CollisionOperator) = nothing
 function _apply_dg_rhs!(f, m, ∇̄S, ν, model::CollisionOperator)
     apply_bracket!(f, m, ∇̄S, model)
@@ -386,7 +389,7 @@ end
 
 @doc raw"""
     discrete_gradient_step!(model::CollisionOperator, Δt; abstol, max_iters = 100,
-        gradient = _default_dg_gradient(model), method = _default_dg_method(model))
+        gradient = _default_dg_gradient(model), method = nothing)
 
 Take one step of the discrete gradient scheme
 
@@ -407,13 +410,14 @@ From ``z_0 = z^n``, the `GeometricSolvers` nonlinear solver drives the residual
 ``z^n + \Delta t \, f(z_k)`` at the accepted iterate ``z_k``, and the step returns
 `iterations`, the number of evaluations of ``f``, and `residual` ``= \|r_k\|_\infty``.
 
-For particle models, `gradient` defaults to [`GonzalezGradient`](@ref) and `method` is any
-Jacobian-free `GeometricSolvers` nonlinear method (default:
-`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`);
+For particle models, `gradient` defaults to [`GonzalezGradient`](@ref) and `method` (when
+`nothing`, the default) selects a Jacobian-free `GeometricSolvers` nonlinear method
+(`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`);
 a Jacobian-requiring method such as `Newton` is refused with an `ArgumentError` before any
 evaluation. For pure B-spline models, `gradient` defaults to [`AVFGradient`](@ref)`(5)` and
-`method` defaults to a `GeometricSolvers.Newton` fallback (`Backtracking` then `Static`, using
-`LUFactorization` for ``M \le 128`` and `GMRES` for larger ``M``).
+`method` defaults to a `GeometricSolvers.Newton` fallback (`LUFactorization` with `Backtracking`
+then `Static` for ``M \le 128``, and Kronecker frozen-stiffness preconditioned `GMRES` with a
+damped-`Static`-to-`Backtracking` `Switch` and `Backtracking` fallback for larger ``M``).
 
 # Structure
 
@@ -456,7 +460,7 @@ solver without mutating the cached one.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),
-        method = _default_dg_method(model))
+        method = nothing)
     _supports_discrete_gradient(model) || throw(ArgumentError(
         "$(nameof(typeof(model))) does not support discrete gradient stepping"))
     vn = state_array(model)
@@ -469,10 +473,11 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
     max_iters ≤ typemax(Int) ||
         throw(ArgumentError("max_iters exceeds typemax(Int), got $max_iters"))
-    !_allows_dg_jacobian(model) && _needs_jacobian(method) &&
+    if method !== nothing && !_allows_dg_jacobian(model) && _needs_jacobian(method)
         throw(ArgumentError(
             "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
             "$(nameof(typeof(method))) needs one"))
+    end
     _check_step_model(model)
 
     cache = model.cache[T]
@@ -486,19 +491,43 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         discrete_gradient!(∇̄S, vn, vn, model, gradient)
     end
 
-    options = _collision_options(
-        T, abstol, zero(T), _member_iterations(method, max_iters), GeometricSolvers.MaxNorm())
     cached_solver = _model_dg_solver(model)
-    default_method = _default_dg_method(model)
-    solver = if method == default_method && cached_solver !== nothing &&
-                cached_solver.x isa Vector{T}
-        cached_solver
-    else
-        _dg_solver(T, length(vn), method)
+    if method === nothing
+        if cached_solver !== nothing && cached_solver.x isa Vector{T}
+            options = _collision_options(
+                T, abstol, zero(T), _member_iterations(cached_solver.method, max_iters),
+                GeometricSolvers.MaxNorm())
+            res = _dg_solve_step!(
+                vn, m, ∇̄S, f, cache.x0, cache.last_x, cached_solver, options,
+                model, gradient, h, abstol)
+            vn .= m
+            return res
+        end
+        resolved_method = _default_dg_method(model)
+        options = _collision_options(
+            T, abstol, zero(T), _member_iterations(resolved_method, max_iters),
+            GeometricSolvers.MaxNorm())
+        solver = _dg_solver(T, length(vn), resolved_method)
+        res = _dg_solve_step!(
+            vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
+            model, gradient, h, abstol)
+        vn .= m
+        return res
     end
 
-    res = _dg_solve_step!(
-        vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options, model, gradient, h, abstol)
+    options = _collision_options(
+        T, abstol, zero(T), _member_iterations(method, max_iters), GeometricSolvers.MaxNorm())
+    if cached_solver !== nothing && cached_solver.x isa Vector{T} &&
+       (method == cached_solver.method || _is_default_dg_method(model, method))
+        res = _dg_solve_step!(
+            vn, m, ∇̄S, f, cache.x0, cache.last_x, cached_solver, options,
+            model, gradient, h, abstol)
+    else
+        solver = _dg_solver(T, length(vn), method)
+        res = _dg_solve_step!(
+            vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
+            model, gradient, h, abstol)
+    end
     vn .= m
     return res
 end

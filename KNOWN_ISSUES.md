@@ -2197,3 +2197,16 @@ has left the file, or that lived only on a merged branch, stays taken.
   `collisional_vectorfield!` runs.
 - **kind:** found late
 - **found:** 2026-12-14
+
+### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+
+- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
+- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
+  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
+  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
+  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
+  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
+  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
+  resolved above eps * ε_μ`.
+- **kind:** found late
+- **found:** 2026-12-14

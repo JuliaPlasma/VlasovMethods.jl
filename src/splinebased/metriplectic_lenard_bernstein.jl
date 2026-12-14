@@ -139,6 +139,11 @@ end
     throw(ArgumentError("$(fn): output `$(out)` must not alias input `$(inp)`"))
 end
 
+@noinline function _throw_spline_narrowing(fn::Symbol, out::Symbol, outT, inT)
+    throw(ArgumentError(
+        "$(fn): output `$(out)` of element type $(outT) cannot hold $(inT) values without narrowing"))
+end
+
 @noinline function _throw_spline_matrix_size(fn::Symbol, got, expected)
     throw(DimensionMismatch("$(fn): L has size $(got), expected $(expected)"))
 end
@@ -151,6 +156,20 @@ end
 @noinline function _throw_spline_spread(θ_μ)
     throw(DomainError(θ_μ,
         "spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not resolved above eps * ε_μ"))
+end
+
+function _check_spline_eltype(
+        fn::Symbol, out::Symbol, arr::AbstractArray, ::Type{T}) where {T}
+    promote_type(eltype(arr), T) === eltype(arr) ||
+        _throw_spline_narrowing(fn, out, eltype(arr), T)
+    return nothing
+end
+
+function _check_spline_ν(name::Symbol, ν, ::Type{T}) where {T}
+    (ν isa Real && !(ν isa Bool) && isfinite(ν) && isfinite(T(ν))) ||
+        throw(ArgumentError(
+            "$(name): collision frequency ν must be a finite real number in $(T), got ν = $(ν)"))
+    return nothing
 end
 
 function _check_spline_shape(
@@ -176,14 +195,182 @@ end
     return nothing
 end
 
+# Frozen-stiffness Kronecker fast-diagonalization right preconditioner for matrix-free
+# Newton–GMRES on pure B-spline collision systems with `M > 128`. Inverts
+# `I + ∑_c α_c M_c⁻¹ K_c` in O(M^(1 + 1/VD)) operations with zero allocations using the
+# per-axis generalized eigendecompositions `K_c V_c = M_c V_c Λ_c`.
+struct _SplineStiffnessPreconditioner{T, VD, MT <: AbstractArray{T, VD}}
+    V::NTuple{VD, Matrix{T}}
+    Vinv::NTuple{VD, Matrix{T}}
+    λ::NTuple{VD, Vector{T}}
+    tmp::MT
+    tmp2::MT
+    α::MVector{VD, T}
+end
+
+function Base.show(io::IO, P::_SplineStiffnessPreconditioner{T, VD}) where {T, VD}
+    print(io, "_SplineStiffnessPreconditioner{", T, ", ", VD, "}(", size(P.tmp), ")")
+end
+
+function _build_1d_stiffness_eig(q, ::Type{T}) where {T}
+    M1 = Symmetric(Matrix{Float64}(mass_matrix(q)))
+    D1 = basis_values(q, 1)
+    w = Float64.(quadrature_weights(q))
+    K1 = Symmetric(Matrix{Float64}(D1 * Diagonal(w) * transpose(D1)))
+    F = eigen(K1, M1)
+    λ = T.(max.(F.values, 0.0))
+    V = T.(F.vectors)
+    Vinv = T.(transpose(F.vectors) * Matrix(M1))
+    return V, Vinv, λ
+end
+
+function _SplineStiffnessPreconditioner(sdist::SplineDistribution{T, <:Any, 1}) where {T}
+    V1, Vinv1, λ1 = _build_1d_stiffness_eig(sdist.quadrature, T)
+    n = length(λ1)
+    return _SplineStiffnessPreconditioner{T, 1, Vector{T}}(
+        (V1,), (Vinv1,), (λ1,), Vector{T}(undef, n), Vector{T}(undef, n),
+        MVector{1, T}(zero(T)))
+end
+
+function _SplineStiffnessPreconditioner(sdist::SplineDistribution{T, <:Any, 2}) where {T}
+    q1, q2 = quadratures(sdist.quadrature)
+    V1, Vinv1, λ1 = _build_1d_stiffness_eig(q1, T)
+    V2, Vinv2, λ2 = _build_1d_stiffness_eig(q2, T)
+    n1, n2 = length(λ1), length(λ2)
+    return _SplineStiffnessPreconditioner{T, 2, Matrix{T}}(
+        (V1, V2), (Vinv1, Vinv2), (λ1, λ2),
+        Matrix{T}(undef, n1, n2), Matrix{T}(undef, n1, n2),
+        MVector{2, T}(zero(T), zero(T)))
+end
+
+function GeometricSolvers.refresh!(P::_SplineStiffnessPreconditioner, prob, x, Fx, p)
+    return _update_spline_preconditioner!(P, p.model, x, p.h, p.vn)
+end
+
+function _update_spline_preconditioner!(
+        P::_SplineStiffnessPreconditioner{T, VD}, model::_AnySplineMLB,
+        x::AbstractVector, h, vn::AbstractArray) where {T, VD}
+    cache = model.cache[T]
+    vbuf = cache.v
+    @inbounds for i in eachindex(vbuf, vn)
+        vbuf[i] = (vn[i] + x[i]) / 2
+    end
+    _spmat_t_mul!(cache.fv, cache.Φ, vbuf)
+    fv = cache.fv
+    w = cache.w
+    pts = cache.pts
+    mob = cache.mobility
+
+    max_s = zero(T)
+    @inbounds for a in eachindex(fv, w)
+        asa = abs(w[a] * mob(fv[a]))
+        if isnan(asa) || asa > max_s
+            max_s = asa
+        end
+    end
+    if !(isfinite(max_s) && max_s > zero(T))
+        @inbounds for d in 1:VD
+            P.α[d] = zero(T)
+        end
+        return nothing
+    end
+    e = exponent(max_s)
+    n_sc = zero(T)
+    u = zero(SVector{VD, T})
+    @inbounds for a in eachindex(fv, w, pts)
+        sa = ldexp(w[a] * mob(fv[a]), -e)
+        n_sc += sa
+        u += sa * pts[a]
+    end
+    if !(isfinite(n_sc) && n_sc > zero(T))
+        @inbounds for d in 1:VD
+            P.α[d] = zero(T)
+        end
+        return nothing
+    end
+    u /= n_sc
+    θ = zero(T)
+    @inbounds for a in eachindex(fv, w, pts)
+        sa = ldexp(w[a] * mob(fv[a]), -e)
+        ca = pts[a] - u
+        c2 = zero(T)
+        for c in 1:VD
+            c2 += ca[c] * ca[c]
+        end
+        θ += sa * c2
+    end
+    θ /= (T(VD) * n_sc)
+    n_μ = ldexp(n_sc, e)
+    c_eff = model.bracket isa DoughertyBracket ? θ : n_μ
+    ν = T(model.ν)
+    α = (isfinite(c_eff) && c_eff > zero(T)) ? T(0.5) * T(h) * ν * c_eff : zero(T)
+    @inbounds for d in 1:VD
+        P.α[d] = α
+    end
+    return nothing
+end
+
+function GeometricSolvers.apply_preconditioner!(
+        z, P::_SplineStiffnessPreconditioner{T, 1}, v) where {T}
+    mul!(P.tmp, P.Vinv[1], v)
+    α = P.α[1]
+    λ = P.λ[1]
+    @inbounds for i in eachindex(P.tmp, λ)
+        P.tmp[i] /= (one(T) + α * λ[i])
+    end
+    mul!(z, P.V[1], P.tmp)
+    return z
+end
+
+function GeometricSolvers.apply_preconditioner!(
+        z, P::_SplineStiffnessPreconditioner{T, 2}, v) where {T}
+    n1, n2 = size(P.tmp)
+    mul!(P.tmp, P.Vinv[1], reshape(v, n1, n2))
+    mul!(P.tmp2, P.tmp, transpose(P.Vinv[2]))
+    α1 = P.α[1]
+    α2 = P.α[2]
+    λ1 = P.λ[1]
+    λ2 = P.λ[2]
+    @inbounds for j in 1:n2, i in 1:n1
+
+        P.tmp2[i, j] /= (one(T) + α1 * λ1[i] + α2 * λ2[j])
+    end
+    mul!(P.tmp, P.V[1], P.tmp2)
+    mul!(reshape(z, n1, n2), P.tmp, transpose(P.V[2]))
+    return z
+end
+
 function _spline_default_newton(M::Int)
     linsolve = M ≤ 128 ? GeometricSolvers.LUFactorization() :
-               GeometricSolvers.GMRES(; maxiter = 60, restart = 30)
+               GeometricSolvers.GMRES(; maxiter = 100, restart = 50)
     return GeometricSolvers.Fallback(
         GeometricSolvers.Newton(;
             linsolve = linsolve, globalization = GeometricSolvers.Backtracking()),
         GeometricSolvers.Newton(;
             linsolve = linsolve, globalization = GeometricSolvers.Static()))
+end
+
+function _spline_default_newton(sdist::SplineDistribution{T}) where {T}
+    if length(sdist) ≤ 128
+        return GeometricSolvers.Fallback(
+            GeometricSolvers.Newton(; linsolve = GeometricSolvers.LUFactorization(),
+                globalization = GeometricSolvers.Backtracking()),
+            GeometricSolvers.Newton(; linsolve = GeometricSolvers.LUFactorization(),
+                globalization = GeometricSolvers.Static()))
+    end
+    P = _SplineStiffnessPreconditioner(sdist)
+    linsolve = GeometricSolvers.GMRES(; maxiter = 100, restart = 50,
+        preconditioner = P,
+        forcing = GeometricSolvers.EisenstatWalkerChoice2(T; η₀ = T(0.1), η_max = T(0.2)))
+    return GeometricSolvers.Fallback(
+        GeometricSolvers.Switch(
+            GeometricSolvers.Newton(;
+                linsolve = linsolve, globalization = GeometricSolvers.Static(T(0.5))),
+            GeometricSolvers.Newton(;
+                linsolve = linsolve, globalization = GeometricSolvers.Backtracking());
+            threshold = T(0.05)),
+        GeometricSolvers.Newton(;
+            linsolve = linsolve, globalization = GeometricSolvers.Backtracking()))
 end
 
 # Work arrays for pure B-spline `MetriplecticLenardBernstein` in element type `T` (with primal
@@ -304,12 +491,13 @@ function MetriplecticLenardBernstein(
         mobility::MT = abs) where {T, XD, VD, D, MT}
     VD in (1, 2) || throw(ArgumentError(
         "MetriplecticLenardBernstein: pure spline operator supports VD ∈ (1, 2), got VD = $(VD)"))
+    _check_spline_ν(:MetriplecticLenardBernstein, ν, T)
     ent.distribution isa SplineDistribution &&
     ent.distribution.quadrature === dist.quadrature ||
         _throw_spline_entropy_mismatch(:MetriplecticLenardBernstein)
     _warn_conservation_basis(:MetriplecticLenardBernstein, dist.basis)
     cache = CacheDict(SplineMLBCache(dist, mobility))
-    solver = _dg_solver(T, length(dist), _spline_default_newton(length(dist)))
+    solver = _dg_solver(T, length(dist), _spline_default_newton(dist))
     return MetriplecticLenardBernstein(dist, ent, ν, cache, solver, bracket)
 end
 
@@ -325,15 +513,41 @@ function _spline_mlb_moments!(
     pts = cache.pts
     mob = cache.mobility
 
-    n_μ = zero(T)
+    max_s = zero(PT)
     @inbounds for a in eachindex(fv, w, s)
         sa = w[a] * mob(fv[a])
         s[a] = sa
-        n_μ += sa
+        if T === PT
+            asa = abs(sa)
+            if isnan(asa) || asa > max_s
+                max_s = asa
+            end
+        end
     end
-    (isfinite(n_μ) && n_μ > zero(PT)) || _throw_spline_mobility_mass(n_μ)
 
-    inv_n = inv(n_μ)
+    if T === PT
+        (isfinite(max_s) && max_s > zero(PT)) || _throw_spline_mobility_mass(max_s)
+        e = exponent(max_s)
+        n_scaled = zero(T)
+        @inbounds for a in eachindex(s)
+            sa = ldexp(s[a], -e)
+            s[a] = sa
+            n_scaled += sa
+        end
+        (isfinite(n_scaled) && n_scaled > zero(PT)) ||
+            _throw_spline_mobility_mass(ldexp(n_scaled, e))
+        n_μ = ldexp(n_scaled, e)
+        isfinite(n_μ) || _throw_spline_mobility_mass(n_μ)
+        inv_n = inv(n_scaled)
+    else
+        n_μ = zero(T)
+        @inbounds for a in eachindex(s)
+            n_μ += s[a]
+        end
+        (isfinite(n_μ) && n_μ > zero(PT)) || _throw_spline_mobility_mass(n_μ)
+        inv_n = inv(n_μ)
+    end
+
     u_μ = zero(SVector{VD, T})
     @inbounds for a in eachindex(s, pts)
         sa = s[a] * inv_n
@@ -444,16 +658,17 @@ Validates array shapes, 1-based indexing, non-aliasing, finite `f̂`, positive m
 function apply_bracket!(out::AbstractArray, f̂::AbstractArray{Tf}, x::AbstractArray{Tx},
         model::_SplineMLB{VD}) where {Tf, Tx, VD}
     sdist = model.distribution
+    T = promote_type(Tf, Tx)
     _check_spline_shape(:apply_bracket!, :out, out, sdist)
     _check_spline_shape(:apply_bracket!, :f̂, f̂, sdist)
     _check_spline_shape(:apply_bracket!, :x, x, sdist)
     size(out) == size(x) ||
         _throw_spline_shape_pair(:apply_bracket!, :out, :x, size(out), size(x))
+    _check_spline_eltype(:apply_bracket!, :out, out, T)
     Base.mightalias(out, f̂) && _throw_spline_alias(:apply_bracket!, :out, :f̂)
     Base.mightalias(out, x) && _throw_spline_alias(:apply_bracket!, :out, :x)
     _check_spline_coeffs_finite(:apply_bracket!, f̂)
 
-    T = promote_type(Tf, Tx)
     cache = model.cache[T]
     n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
     _apply_normalized_lb!(out, cache, x, θ_μ)
@@ -479,6 +694,7 @@ function assemble_bracket_matrix!(
     size(L) == (M, M) ||
         _throw_spline_matrix_size(:assemble_bracket_matrix!, size(L), (M, M))
     Base.require_one_based_indexing(L)
+    _check_spline_eltype(:assemble_bracket_matrix!, :L, L, T)
     Base.mightalias(L, f̂) && _throw_spline_alias(:assemble_bracket_matrix!, :L, :f̂)
     _check_spline_coeffs_finite(:assemble_bracket_matrix!, f̂)
 
@@ -578,18 +794,10 @@ function _spline_entropy_gradient!(
     _check_spline_shape(:entropy_gradient!, :f̂, f̂, sdist)
     size(∇S) == size(f̂) ||
         _throw_spline_shape_pair(:entropy_gradient!, :∇S, :f̂, size(∇S), size(f̂))
+    _check_spline_eltype(:entropy_gradient!, :∇S, ∇S, T)
     Base.mightalias(∇S, f̂) && _throw_spline_alias(:entropy_gradient!, :∇S, :f̂)
     _check_spline_coeffs_finite(:entropy_gradient!, f̂)
     return _spline_entropy_gradient_core!(∇S, f̂, cache)
-end
-
-function entropy_value(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
-    return _spline_entropy_value(f̂, model.distribution, model.cache[T])
-end
-
-function entropy_gradient!(
-        ∇S::AbstractArray, f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
-    return _spline_entropy_gradient!(∇S, f̂, model.distribution, model.cache[T])
 end
 
 function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::AbstractArray{Tg},
@@ -622,6 +830,7 @@ function collisional_vectorfield!(
     _check_spline_shape(:collisional_vectorfield!, :f̂, f̂, sdist)
     size(f̂̇) == size(f̂) ||
         _throw_spline_shape_pair(:collisional_vectorfield!, :f̂̇, :f̂, size(f̂̇), size(f̂))
+    _check_spline_eltype(:collisional_vectorfield!, :f̂̇, f̂̇, T)
     Base.mightalias(f̂̇, f̂) && _throw_spline_alias(:collisional_vectorfield!, :f̂̇, :f̂)
     _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
 
@@ -630,16 +839,6 @@ function collisional_vectorfield!(
     _spline_entropy_gradient_core!(cache.dS, f̂, cache)
     return _apply_dg_rhs!(f̂̇, f̂, cache.dS, model.ν, model)
 end
-
-# Discrete-gradient and `CollisionIntegrator` hooks for pure spline `MetriplecticLenardBernstein`.
-_supports_discrete_gradient(::_AnySplineMLB) = true
-_allows_dg_jacobian(::_AnySplineMLB) = true
-_default_dg_gradient(::_AnySplineMLB) = AVFGradient(5)
-_default_dg_method(m::_AnySplineMLB) = _spline_default_newton(length(m.distribution))
-_dg_node_buffer(m::_AnySplineMLB, ::Type{T}) where {T} = m.cache[T].v
-_dg_grad_buffer(m::_AnySplineMLB, ::Type{T}) where {T} = m.cache[T].dS
-_model_dg_solver(m::_AnySplineMLB) = m.solver
-_check_step_model(::_AnySplineMLB) = nothing
 
 function _validate_spline_mlb_state!(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
     _check_spline_coeffs_finite(:discrete_gradient_step!, f̂)
@@ -656,17 +855,3 @@ end
 function _validate_accepted_state!(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
     return _validate_spline_mlb_state!(f̂, model)
 end
-
-_default_scheme(::_AnySplineMLB, ::Nothing) = DiscreteGradientScheme(AVFGradient(5))
-function _default_scheme(::_AnySplineMLB, gradient::DiscreteGradient)
-    return DiscreteGradientScheme(gradient)
-end
-function _default_method(m::_AnySplineMLB, ::CollisionScheme)
-    _spline_default_newton(length(m.distribution))
-end
-_default_max_iters(::_AnySplineMLB, ::CollisionScheme) = 100
-_default_solver_norm(::_AnySplineMLB) = GeometricSolvers.MaxNorm()
-_allows_jacobian(::_AnySplineMLB, ::CollisionScheme) = true
-_catch_trial_domain_error(::_AnySplineMLB) = true
-_endpoint_rhs_history(::_AnySplineMLB) = false
-_default_extrapolate(::_AnySplineMLB, ::MidpointScheme) = false

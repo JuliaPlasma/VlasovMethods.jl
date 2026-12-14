@@ -37,8 +37,10 @@ their own, except for what they removed and narrowed, which is listed in full be
     sign-changing $f_h$ and `mobility = identity` providing the signed Kraus–Hirvijoki mobility.
   - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` advance pure
     spline models with `GeometricSolvers.Newton` (default `AVFGradient(5)`, dense `LUFactorization`
-    for $M \le 128$ and `GMRES` for larger $M$), conserving mass, momentum, and kinetic energy
-    and satisfying the discrete H-theorem in `Float32` and `Float64`.
+    for $M \le 128$ and Kronecker frozen-stiffness preconditioned `GMRES` for larger $M$),
+    reusing each model's cached solver workspace with ≤ 1 KiB warm step allocations while
+    conserving mass, momentum, and kinetic energy and satisfying the discrete H-theorem in
+    `Float32` and `Float64`.
 - **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
   (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
   working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching
