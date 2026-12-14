@@ -1413,6 +1413,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   `Float32` and in `Float64`. What changes is the type of the forcing object, and a check: the
   quality test `test/quality/source_scan.jl` parses `src/` and refuses a `FixedForcing` of a
   floating-point literal.
+- **The 20-step conservation test of `CoadjointSineBasis` bounds the drift by the step count
+  (K233, test-only).** The testset "CoadjointSineBasis conservation and wall density" asserted the
+  fixed bounds `1e-5` in `Float32` and `1e-12` in `Float64` on `opnorm(UᴴU - I)` and on the
+  relative mass and purity drifts after 20 steps. The drift grows by up to about `8.5 eps(T)` per
+  step, and the `Float32` purity drift reached `1.0442985f-5` on Apple silicon and on macOS CI, so
+  the test failed on correct code. It now asserts `32 n eps(T)` with `n = 20`, the bound that the
+  same testset asserts over 200 steps: `7.6e-5` in `Float32`, looser than before, and `1.4e-13`
+  in `Float64`, tighter than before. A sine kinetic phase that is not unitary by `1 + 4 eps(T)`
+  still fails it.
 - **The low-rank parity and RK4 steps allocate less: the parity bases factorise no mass matrix,
   the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
   `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
