@@ -799,6 +799,18 @@ end
             d_fl, CoadjointSplitting(2), ws_fl, T(0.1))
         @test d_fl.U == U_before_fl
     end
+
+    # c V beyond floatmax(T) while τ/hbar and the Picard floor stay finite -> overflow error
+    # before any factorisation, and d.U restored
+    let sb_pd = CoadjointSplineBasis((zero(T), T(4π)), 16, 3; hbar = T(0.1))
+        d_pd = CoadjointOrbitDistribution(
+            sb_pd, Matrix{Complex{T}}(I, 16, 2), T[6000, 4000])
+        ws_pd = CoadjointWorkspace(d_pd)
+        U_before_pd = copy(d_pd.U)
+        @test_throws r"^coadjoint_step!: spline Padé matrix overflowed" coadjoint_step!(
+            d_pd, CoadjointSplitting(2), ws_pd, T(0.05) * floatmax(T))
+        @test d_pd.U == U_before_pd
+    end
 end
 
 @testset "Forward-time analytical free streaming and basis cross-check, $T" for T in (
@@ -1084,25 +1096,28 @@ end
     end
 end
 
-function _alloc_fourier_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
+function _alloc_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
     coadjoint_step!(d, method, ws, τ)
     return @allocated coadjoint_step!(d, method, ws, τ)
 end
 
-function _alloc_fourier_control(a::A) where {A}
+function _alloc_control(a::A) where {A}
     collect(a)
     return @allocated collect(a)
 end
 
-@testset "Fourier warm-step allocation, $T" for T in (Float64, Float32)
-    # Orbitals localised on two grid points give a nonzero potential, so the kicks run.
-    basis = CoadjointFourierBasis((zero(T), one(T)), 16; hbar = T(0.1))
-    d = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, 16, 2), T[0.6, 0.4])
-    ws = CoadjointWorkspace(d)
-    U0 = copy(d.U)
-    @test _alloc_fourier_control(d.Λ) > 0
-    for order in (2, 4)
-        @test _alloc_fourier_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+@testset "Fourier and spline warm-step allocation, $T" for T in (Float64, Float32)
+    # Orbitals localised on two grid points or two B-splines give a nonzero potential, so the
+    # kicks run; on the spline basis each Picard iteration refactorises both Padé matrices.
+    for basis in (CoadjointFourierBasis((zero(T), one(T)), 16; hbar = T(0.1)),
+        CoadjointSplineBasis((zero(T), one(T)), 16, 3; hbar = T(0.1)))
+        d = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, 16, 2), T[0.6, 0.4])
+        ws = CoadjointWorkspace(d)
+        U0 = copy(d.U)
+        @test _alloc_control(d.Λ) > 0
+        for order in (2, 4)
+            @test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+        end
+        @test d.U != U0
     end
-    @test d.U != U0
 end

@@ -28,7 +28,7 @@ The constructor throws a `TypeError` for an `energy_gauge` other than
 [`UnshiftedKineticEnergy`](@ref) and [`ShiftedKineticEnergy`](@ref), an `ArgumentError` if
 `ShiftedKineticEnergy()` is passed on an asymmetric velocity domain, and lets the `ArgumentError`
 of `PoissonSolverSpline` propagate where PoissonSolvers refuses the basis: a fine periodic grid
-in `Float32`, such as 768 cells of ``[0, 4\pi)``.
+in `Float32`, such as 4096 cells of ``[0, 4\pi)``.
 """
 struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolverSpline{T},
     BT <: AbstractMatrix{T}, GT}
