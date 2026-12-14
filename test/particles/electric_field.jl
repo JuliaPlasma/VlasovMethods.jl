@@ -211,6 +211,50 @@ end
         @test isequal(E_index, E_matrix)
     end
 
+    @testset "the combined call lifts once where the position and evaluation bases agree" begin
+        # `f.y` is filled with `NaN` before the call: the three-argument field evaluates the
+        # field at its one lift `f.x` and leaves `f.y` alone, while the DEIM field, whose
+        # evaluation basis `Ψₓ[p, :]` is another matrix, lifts into `f.y` as well
+        field, q, w = poisson_field(T; n = 200)
+        n, k, kₑ = 200, 20, 8
+        Ψₓ = orthogonal(T, n, k; seed = 3)
+        Ψₑ = orthogonal(T, n, kₑ; seed = 4)
+        X = Ψₓ' * q
+        t = zero(T)
+
+        rfield = ReducedElectricField(field, Ψₓ, X)
+        dfield = DEIMElectricField(field, Ψₓ, Ψₑ, get_DEIM_indices(Ψₑ), X)
+        # an evaluation basis equal to the position basis in value only is another object
+        vfield = ReducedElectricField(field, Ψₓ, copy(Ψₓ), Ψₓ', X)
+        @test rfield.Ψₚ === rfield.Ψₓ
+        @test dfield.Ψₚ !== dfield.Ψₓ
+        @test vfield.Ψₚ == vfield.Ψₓ && vfield.Ψₚ !== vfield.Ψₓ
+
+        for (f, onelift) in ((rfield, true), (dfield, false), (vfield, false))
+            update!(f, X, w, t)
+            E_ref = efield!(f, similar(X), X)
+            @test norm(E_ref) > zero(T)
+
+            fill!(f.y, T(NaN))
+            E = similar(X)
+            @test f(E, X, w, t) === E
+            @test eltype(E) === T
+            @test isequal(E, E_ref)
+            @test isequal(f.x, mul!(similar(f.x), f.Ψₓ, X))
+            if onelift
+                @test all(isnan, f.y)
+            else
+                @test isequal(f.y, mul!(similar(f.y), f.Ψₚ, X))
+            end
+        end
+
+        # the field of the three-argument path is evaluated once, at every lifted position
+        counting = CountingField(field, Int[])
+        cfield = ReducedElectricField(counting, Ψₓ, X)
+        cfield(similar(X), X, w, t)
+        @test counting.counts == [n]
+    end
+
     @testset "the diagnostics are the full-order field's" begin
         field, q, w = poisson_field(T; n = 20)
         Ψ = orthogonal(T, 20, 4)
