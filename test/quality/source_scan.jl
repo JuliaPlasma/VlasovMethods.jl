@@ -7,8 +7,12 @@ using VlasovMethods
 # `FixedForcing{R}(…)` in the parsed expression `ex`, and those of them with a floating-point
 # literal as an argument. A literal is a Float64 or a Float32 whatever the element type of the
 # state, so the forcing of a GMRES solve is built from the element type instead, as
-# `FixedForcing(T(1e-3))`. Docstrings parse as strings, so the value that a docstring states is
-# no call.
+# `FixedForcing(T(1e-3))`. This keeps the type of the forcing that of the state; the value does
+# not depend on it, because the Newton solve of GeometricSolvers converts the forcing to the real
+# type of the state. The scan sees a literal argument only: an expression such as `1e-3 * a` or
+# `Float64(1e-3)`, a name bound to a literal, an alias of `FixedForcing` and the default forcing
+# of `GMRES()` pass it. Docstrings parse as strings, so the value that a docstring states is no
+# call.
 function forcing_calls(ex, calls = Expr[], literal = Expr[])
     if ex isa Expr
         if ex.head === :call && !isempty(ex.args)

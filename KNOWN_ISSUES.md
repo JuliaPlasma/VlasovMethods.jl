@@ -2137,9 +2137,25 @@ has left the file, or that lived only on a merged branch, stays taken.
   `tol` and `max_iterations`, 10 steps of `τ = 0.025` in Float32 throw "the f⁺ solve of the spline
   parity splitting returned MAXITERS, with ‖F‖ = 7219.4272 after 10 iterations", and the Float64
   run converges; 10 steps of `τ = 0.01` converge in both types. VlasovMethods at `37858770` gives
-  the same message, so the GMRES forcing in the element type of the state does not cause it. A
-  run at `τ = 0.1` gives `‖F‖ = 0.0688` in Float32 and `1.53e-12` in Float64, also `MAXITERS`.
-  Whether the round-off of the residual or the convergence of `GMRES` sets the stop is not
-  measured.
+  the same message, so the GMRES forcing in the element type of the state does not cause it. The
+  stop is `‖F‖ ≤ tol ‖F₀ + f⁺ + f⁻‖` with `tol = 64 eps(T)`, and the norm of the initial
+  coefficients is 3.1303751 in Float32; a residual of 7219 is more than 2000 times that norm, so
+  the Newton iterate moves away from the solution, and the round-off of the residual does not set
+  this stop. At `τ = 0.1` both types throw `MAXITERS`, with `‖F‖ = 0.068839096` in Float32 and
+  `1.5344325e-12` in Float64; whether that run shares the cause of the `τ = 0.025` run is not
+  measured. Julia 1.13.5, `--check-bounds=auto`, GeometricSolvers 0.1.9.
 - **kind:** found late
 - **found:** 2026-12-14
+
+### K260 · The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` throws an `InexactError` for a `Rational` `domain` with `length_big_cell = 0`.
+
+- **location:** `src/distributions/spline_distribution.jl` `q = SplineQuadrature(axis)`
+- **evidence:** `SplineDistribution(1, 1, 9, 4, (-5 // 1, 5 // 1))`, and the same call with
+  `vdim = 2`, throw "InexactError: Rational(0.0469100770306680…)". The `UniformMesh` of a
+  `Rational` `domain` is `Rational{Int64}`, and `SplineQuadrature` of SimpleSplines 0.6.6
+  (`src/quadrature.jl:215`) asks `gauss_legendre_nodes` of QuadratureRules 0.2.3 for its nodes in
+  `Rational{Int64}`. With `length_big_cell = 1 // 1` both calls return `Float64` coefficients.
+  The constructor with `zeros(Float64, …)` coefficients throws the same error, so the
+  floating-point type of the coefficients does not cause it. Julia 1.13.5.
+- **kind:** defect
+- **found:** PR #242, review

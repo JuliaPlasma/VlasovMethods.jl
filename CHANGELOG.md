@@ -485,14 +485,6 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
-- **A `Float32` Newton–GMRES step solves with a `Float32` forcing.** The seven Newton–GMRES
-  solves of the grid and spline `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting`
-  and `LowRankParityMidpoint`, and of the spline `GalerkinMidpoint` built their forcing as
-  `GeometricSolvers.FixedForcing(1e-3)`, a `FixedForcing{Float64}` whatever the element type of the
-  state. They build `FixedForcing(T(1e-3))`, with `T` the element type of the state. In `Float64`
-  the forcing has the same value, so the results do not change. The quality test
-  `test/quality/source_scan.jl` parses `src/` and refuses a `FixedForcing` of a floating-point
-  literal.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
   allocates its coefficients in the floating-point type of its mesh.** It allocated them with
   `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.
@@ -841,10 +833,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
-- **`SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` on a `Float32` `domain` returns
-  a `SplineDistribution{Float32}`**, with `Float32` coefficients, where it returned a
-  `SplineDistribution{Float64}` (see Bug Fixes). A `Float64` `domain`, or a `Float64`
-  `length_big_cell > 0`, gives the `Float64` coefficients.
+- **`SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` returns a distribution whose
+  coefficients, and whose `SplineDistribution` type parameter, are `float(eltype(mesh))`**, where
+  it returned `Float64` coefficients for every `domain` (see Bug Fixes). A `Float32`, `Float16` or
+  `BigFloat` `domain` gives a `SplineDistribution{Float32}`, `SplineDistribution{Float16}` or
+  `SplineDistribution{BigFloat}`, where it returned a `SplineDistribution{Float64}`, for `vdim`
+  1 and 2. A `Float32` `domain` with an integer or `Float32` `length_big_cell > 0` gives
+  `Float32`; with a `Float64` `length_big_cell > 0` the mesh promotes to `Float64`. An integer or
+  `Float64` `domain` gives `Float64`, as before.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6
@@ -1376,6 +1372,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The seven Newton–GMRES solves build their forcing in the element type of the state, and the
+  results do not change in `Float64` or in `Float32`.** The solves of the grid and spline
+  `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting` and `LowRankParityMidpoint`,
+  and of the spline `GalerkinMidpoint` built `GeometricSolvers.FixedForcing(1e-3)`, a
+  `FixedForcing{Float64}` whatever the element type of the state. They build
+  `FixedForcing(T(1e-3))`, a `FixedForcing{T}`, with `T` the element type of the state. The value
+  that reaches the solve is the same: GeometricSolvers (0.1.8, the `[compat]` floor, and 0.1.9)
+  converts the forcing to the real type `R` of the state in its Newton solve,
+  `η = R(compute_forcing(...))`, and `compute_forcing(::FixedForcing{R})` returns
+  `max(f.η, 2eps(R))`. So `FixedForcing(1e-3)` and `FixedForcing(T(1e-3))` give the same `η` in
+  `Float32` and in `Float64`. What changes is the type of the forcing object, and a check: the
+  quality test `test/quality/source_scan.jl` parses `src/` and refuses a `FixedForcing` of a
+  floating-point literal.
 - **The low-rank parity and RK4 steps allocate less: the parity bases factorise no mass matrix,
   the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
   `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
