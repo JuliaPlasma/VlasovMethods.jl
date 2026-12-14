@@ -159,8 +159,8 @@ end
 # the workspace takes a square core, so the narrower factor and S₀ get zero columns and rows up
 # to n = max(p, q): for finite entries they add exact zeros to the field and stay zero, and a new
 # array of the p × q block is returned. The fields are autonomous, so the substeps do not read the
-# time. `ws` is the RK4 workspace of the step: the field `w` itself, whose store holds the stages
-# and the padded arrays across steps, or one from `_rk4_workspace`.
+# time. `ws` is the RK4 workspace of the step, the field `w` itself, whose store holds the stages
+# and the padded arrays across steps.
 function _sstep(X, S₀, V, w, t, τ, ws)
     p, q = size(S₀)
     n = max(p, q)

@@ -53,12 +53,12 @@ struct ProjectorSplitting{C, B}
     end
 end
 
-# The substeps of the projector splitting, each one RK4 step over [t, t + τ] into the array `key`
-# of the RK4 workspace `ws` of the step, which holds the stages too; the backward S-substep
-# integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
-function _backward_sstep(X, S, V, field, t, τ, ws, key = :S)
+# The substeps of the projector splitting, each one RK4 step over [t, t + τ] into the array `:S`,
+# `:K` or `:L` of the RK4 workspace `ws` of the step, which holds the stages too; the backward
+# S-substep integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
+function _backward_sstep(X, S, V, field, t, τ, ws)
     _rk4!((Ṡ, S, s) -> (_lowrank_sfield!(Ṡ, X, S, V, field, s); Ṡ .= .-Ṡ),
-        _step_buffer!(ws, key, size(S)...), S, t, τ, _rk4_stages!(ws, S))
+        _step_buffer!(ws, :S, size(S)...), S, t, τ, _rk4_stages!(ws, S))
 end
 
 function _kstep(K, V, field, t, τ, ws)
@@ -73,9 +73,9 @@ function _lstep(X, L, field, t, τ, ws)
         L, t, τ, _rk4_stages!(ws, L))
 end
 
-function _lstep(X, L, field, t, τ, ϕ, ws, key = :L)
+function _lstep(X, L, field, t, τ, ϕ, ws)
     _rk4!((L̇, L, s) -> _lowrank_lfield!(L̇, X, L, field, s, ϕ),
-        _step_buffer!(ws, key, size(L)...), L, t, τ, _rk4_stages!(ws, L))
+        _step_buffer!(ws, :L, size(L)...), L, t, τ, _rk4_stages!(ws, L))
 end
 
 # The RK4 workspace of a projector step: the store of a built-in field workspace, kept across
@@ -168,8 +168,8 @@ function lowrank_step!(
     S₂ = _backward_sstep(X₁, S₁, V₀, field, t, τ½, ws)
     L₀ = mul!(_step_buffer!(ws, :L₀, size(V₀, 1), size(S₂, 1)), V₀, S₂')
     ϕ₀ = _lowrank_potential(X₁, S₂, V₀, field, t)
-    # both L-substeps start from L₀, so the predictor L½ and L₁ go into arrays of their own
-    L½ = _lstep(X₁, L₀, field, t, τ½, ϕ₀, ws, :L½)
+    # the predictor L½ is read only by ϕ½, before L₁ takes its array
+    L½ = _lstep(X₁, L₀, field, t, τ½, ϕ₀, ws)
     ϕ½ = _lowrank_potential(X₁, L½, field, t½)
     L₁ = _lstep(X₁, L₀, field, t, τ, ϕ½, ws)
     V₁, R = orthonormalize_v(Y.space, L₁)
