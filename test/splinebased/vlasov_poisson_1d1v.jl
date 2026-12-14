@@ -336,7 +336,7 @@ end
     J(v) = VlasovMethods._midpoint_jvp!(similar(w), model, A, τ, v, w)
 
     # nothing is stored before the first residual, so no iterate matches the stored one
-    cache = VlasovMethods._midpoint_cache(model, A)
+    cache = VlasovMethods._midpoint_cache(A)
     @test eltype(cache.y) === T && length(cache.y) == length(A)
     @test all(isnan, cache.y)
 
@@ -353,7 +353,7 @@ end
 
     # at the stored iterate the derivative takes the stored values and solves no potential: with
     # the values of the midpoint of z put in their place, it is no longer the plain derivative
-    other = VlasovMethods._midpoint_cache(model, A)
+    other = VlasovMethods._midpoint_cache(A)
     VlasovMethods._midpoint_residual!(similar(z), model, A, τ, z, other)
     h̄ = cache.h̄[]
     cache.h̄[] = other.h̄[]
@@ -403,11 +403,11 @@ end
     end
 
     # a step skips the potential of the midpoint in every derivative at the iterate of the last
-    # residual, so it allocates less than the plain step, which needs no store. The skipped
-    # potentials exceed the store by more than 100 kB in either precision, and a step that never
-    # reuses the store allocates more than the plain step by the store itself, so the assertion
-    # is the sign of the difference; coverage instrumentation allocates on every counted line, so
-    # under it the assertion does not run
+    # residual, so it allocates less than the plain step, which needs no store. The store holds a
+    # copy of one iterate, less than one skipped potential with its Hamiltonian values, and a step
+    # that never reuses the store allocates more than the plain step by the store itself, so the
+    # assertion is the sign of the difference; coverage instrumentation allocates on every
+    # counted line, so under it the assertion does not run
     if Base.JLOptions().code_coverage == 0
         A₀ = copy(method.initial)
         stored = @allocated VlasovMethods._midpoint_step(method, A₀, 1)

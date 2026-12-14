@@ -878,8 +878,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
   type a step computes. A step that promoted would raise no error there: it would be rounded on
   the write. The step testset asserts no element type; the field, residual and Jacobian-vector
-  testsets of the same file assert the element type of the computed matrices. The critic's probe
-  of `_midpoint_step` on a Float32 model gives `Float32`, so no step promotes on the branch.
+  testsets of the same file assert the element type of the computed matrices, and the testset
+  "midpoint steps with the stored potential" asserts `eltype(A) === T` on the matrix that
+  `_midpoint_step` returns, which no write rounds, so a step that promotes fails there.
 - **kind:** missing test
 - **found:** 2026-11-26
 
