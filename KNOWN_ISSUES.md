@@ -2121,7 +2121,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K252 · On #236, `scripts/lenard_bernstein.jl --quick --case shifted-normal --method dougherty` stops at step 15 with the `ErrorException` of a Picard solve that ends `MAXITERS`, where `main` completes all 63 steps.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
+- **location:** `src/methods/method.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
 - **evidence:** The run stops with "the Picard solve of the metriplectic Lenard–Bernstein step did
   not converge (MAXITERS): residual = 1.2591811688541521e-5, iterations = 998"; the same command
   on `main` (`127567fa`) completes, and its rate check gives the same fitted rate on both trees

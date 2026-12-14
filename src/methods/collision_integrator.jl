@@ -220,9 +220,10 @@ Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work
 # Errors
 
 Throws `ArgumentError` before allocating a solver if `Δt` is non-positive or non-finite in the
-state element type `T`, if `abstol` or `reltol` is negative or non-finite, if both tolerances
-are zero in `T`, if `max_iters < 1`, if `scheme`/`gradient`/`extrapolate` options conflict, or
-if a Jacobian-requiring `method` is passed to a fixed-point scheme. Throws `DomainError` if the
+state element type `T`, if `abstol` or `reltol` is negative, non-finite in `T`, or positive
+while underflowing to zero in `T`, if both tolerances are zero in `T`, if `max_iters < 1` or
+`max_iters > typemax(Int)`, if `scheme`/`gradient`/`extrapolate` options conflict, or if a
+Jacobian-requiring `method` is passed to a fixed-point scheme. Throws `DomainError` if the
 model's state array is empty.
 """
 mutable struct CollisionIntegrator{
