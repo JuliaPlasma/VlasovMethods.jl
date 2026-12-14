@@ -19,6 +19,15 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **A call of a function of a package extension that is not loaded names the packages to load.**
+  The 20 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
+  their methods in `VlasovMethodsMakieExt`, `VlasovMethodsHNNExt` and `MultiModalAutoEncoderExt`.
+  Where such a call raises a `MethodError` and its extension is not loaded, the printed error ends
+  with a hint that names the extension and its packages: for `train_hnn`, "which loads with
+  AbstractNeuralNetworks and GeometricOptimizers: run `using AbstractNeuralNetworks,
+  GeometricOptimizers` first." The plotting functions name `CairoMakie`, the frontends
+  `GeometricMachineLearning`. Once the extension is loaded, a call that matches none of its
+  methods prints the plain `MethodError`.
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -828,6 +837,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`_apply_∫dv!` is no longer exported.** It is the internal rectangle-rule stencil behind
+  `velocity_moments`, and the only exported name with a leading underscore. Code that calls it
+  imports it by name, `using VlasovMethods: _apply_∫dv!`, or qualifies it as
+  `VlasovMethods._apply_∫dv!`. It is not declared `public` either.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6
@@ -1356,6 +1369,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
   `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
   moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
+- **`scripts/grid_parity_solver_build.jl`** measures what one GeometricSolvers solver per run
+  would save in a step of the grid `ParityMidpoint` and `ParitySplitting`, on a 64 × 128 grid in
+  Float64 at `tstep = 0.05`. For the one Newton–GMRES solve of each step, on the step's own
+  residual, method and `Options`, it measures the bytes (the minimum over three calls after a
+  warm-up call) and the lower median time of 20 calls of `GeometricSolvers.solve`, which builds
+  the solver state in every call, and of `solve!` on one solver from `init`, and prints the
+  difference per step and as a share of the step. It throws where the two paths take different
+  Newton iterations or Jacobian–vector products, or reach solutions that differ by more than the
+  step's tolerance times the norm of the solution. It also throws where the new f⁺ of the step in
+  `src/` and the one that the solution of the `solve` path gives differ by more than the step's
+  tolerance times the norm of f⁺, so the measured solve is the step's own. With
+  GeometricSolvers 0.1.9 on Julia 1.13.5, at base commit `ab7e2d87`, the `solve` path allocates
+  1 366 704 bytes in a `ParityMidpoint` step of 1 662 240 bytes (82 %) and 2 709 248 bytes in a
+  `ParitySplitting` step of 2 906 048 bytes (93 %); the `solve!` path allocates 0 bytes. The
+  times vary with the load of the machine and the script reports them only. `src/` is unchanged.
 
 ### Internal
 
@@ -1381,6 +1409,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   step on the 64 × 64 grid at rank 64 allocates 2 289 152 instead of 2 813 632 bytes. Each tree
   gave the same bytes in both of its two cold processes. The times depend on the load of the
   machine.
+- **The package module imports every name explicitly (K82, in part).** Each bare `using` of
+  `src/VlasovMethods.jl` — `FFTW`, `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`,
+  `PoissonSolvers`, `ProgressMeter`, `Random`, `Sobol`, `SpecialFunctions`, `StaticArrays` and
+  `SimpleSplines` — names the bindings that the package takes from it, and
+  `test/quality/explicit_imports.jl` asserts `check_no_implicit_imports(VlasovMethods)`. The
+  public checks of the package stay out, and K82 keeps them.
 - **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
   (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
   `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
