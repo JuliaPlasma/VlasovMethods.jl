@@ -325,7 +325,7 @@ function _coupled_schur_solve(residual!, jvp!, x₀::Vector{T}, scale::T, name::
         "residual scale (scale = $eff_scale, f_abstol = $f_abstol)")
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(1e-3)),
+            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T;
         f_abstol, f_reltol = 0, x_reltol = 0, rate_test = false, max_iterations)

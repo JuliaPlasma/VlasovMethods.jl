@@ -1966,24 +1966,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form that the part's decision on the wall density
   prescribes for its negative control
 
-### K233 · The drift of `UᴴU - I`, mass and purity under `coadjoint_step!` on the 1D Fourier and sine bases grows linearly in the step count, so a fixed bound on it holds only for a limited number of steps.
-
-- **location:** `src/coadjoint/integrator.jl` `Strang or Yoshida step on a 1D Fourier or sine basis`
-- **evidence:** on the rank-2 state of the testset "CoadjointSineBasis conservation and wall
-  density" (`Λ = [0.6, 0.4]`, `hbar = 0.1`, steps of `0.05`, `CoadjointSplitting(4)`), the
-  largest of `opnorm(UᴴU - I)` and the relative mass and purity drifts is, per step, `8.4 eps(T)`
-  after 200 steps and `8.5 eps(T)` after 2000 steps on `CoadjointSineBasis` with `K = 8` in
-  `Float64` (`3.78e-12` after 2000 steps), and `1.3`, `1.0` and `1.0 eps(T)` per step after 200,
-  2000 and 8000 steps on a `CoadjointFourierBasis` state of the same coefficients with `N = 8`
-  (`1.81e-12` after 8000 steps). At the sine rate the `Float64` bound `1e-12` holds for about 500
-  steps, and the `Float32` bound `1e-5` for about 10 to 20: in `Float32` after 20 steps the
-  drift is `1.62e-5` with `K = 513` and `7.78e-6` with `K = 64`. The test file asserts the
-  bounds over 20 steps at `K ∈ {8, 64}`, and a bound of `32 n eps(T)` over `n = 200` steps at
-  `K ∈ {8, 64, 513}`.
-- **kind:** found late
-- **found:** 2026-12-11; the part's conservation clause gives the bounds `1e-12` and `1e-5` and no
-  step count
-
 ### K234 · `CoadjointMaxwellState` accepts a `CoadjointSineBasis`, and the 1D Vlasov–Maxwell path then throws `MethodError` instead of `ArgumentError`.
 
 - **location:** `src/coadjoint/maxwell_distribution.jl` `function CoadjointMaxwellState(basis::BT, U::AbstractMatrix`
@@ -2166,6 +2148,37 @@ has left the file, or that lived only on a merged branch, stays taken.
   `randn(Xoshiro(14), T, size(A)...)` and `randn(Xoshiro(15), T, size(A)...)`.
 - **kind:** defect
 - **found:** #239
+
+### K259 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
+
+- **location:** `src/splinebased/parity.jl` `the f⁺ solve of the spline parity splitting returned`
+- **evidence:** from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on a periodic cubic basis
+  of 16 cells of [0, 4π) and a cubic `Free()` basis of 29 cells of [−7.5, 7.5], with the default
+  `tol` and `max_iterations`, 10 steps of `τ = 0.025` in Float32 throw "the f⁺ solve of the spline
+  parity splitting returned MAXITERS, with ‖F‖ = 7219.4272 after 10 iterations", and the Float64
+  run converges; 10 steps of `τ = 0.01` converge in both types. VlasovMethods at `37858770` gives
+  the same message, so the GMRES forcing in the element type of the state does not cause it. The
+  stop is `‖F‖ ≤ tol ‖F₀ + f⁺ + f⁻‖` with `tol = 64 eps(T)`, and the norm of the initial
+  coefficients is 3.1303751 in Float32; a residual of 7219 is more than 2000 times that norm, so
+  the Newton iterate moves away from the solution, and the round-off of the residual does not set
+  this stop. At `τ = 0.1` both types throw `MAXITERS`, with `‖F‖ = 0.068839096` in Float32 and
+  `1.5344325e-12` in Float64; whether that run shares the cause of the `τ = 0.025` run is not
+  measured. Julia 1.13.5, `--check-bounds=auto`, GeometricSolvers 0.1.9.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K260 · The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` throws an `InexactError` for a `Rational` `domain` with `length_big_cell = 0`.
+
+- **location:** `src/distributions/spline_distribution.jl` `q = SplineQuadrature(axis)`
+- **evidence:** `SplineDistribution(1, 1, 9, 4, (-5 // 1, 5 // 1))`, and the same call with
+  `vdim = 2`, throw "InexactError: Rational(0.0469100770306680…)". The `UniformMesh` of a
+  `Rational` `domain` is `Rational{Int64}`, and `SplineQuadrature` of SimpleSplines 0.6.6
+  (`src/quadrature.jl:215`) asks `gauss_legendre_nodes` of QuadratureRules 0.2.3 for its nodes in
+  `Rational{Int64}`. With `length_big_cell = 1 // 1` both calls return `Float64` coefficients.
+  The constructor with `zeros(Float64, …)` coefficients throws the same error, so the
+  floating-point type of the coefficients does not cause it. Julia 1.13.5.
+- **kind:** defect
+- **found:** PR #242, review
 
 ### K261 · `test/lowrank/spline_parity.jl` is in the group `core` and runs for more than 60 s cold.
 
