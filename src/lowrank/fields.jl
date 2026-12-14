@@ -324,22 +324,86 @@ function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T}, w::LowRankFields1D
     _check_kfield(K̇, K, V, w, ϕ)
     _check_alias("_kfield!", "K̇", K̇, (K = K, V = V, ϕ = ϕ))
     _bounded(w) && return _bounded_kfield!(K̇, K, V, w, ϕ)
-    (; arakawa, kinetic) = w
+    return _periodic_kfield!(K̇, K, V, w, ϕ, true)
+end
+
+# The K-, L- and S-fields of the periodic closure, after the checks of `_kfield!`, `_lfield!` and
+# `_sfield!` or of their potential-only twins: with `kinetic`, the fields of
+# h = ϕ ⊗ 1 + 1 ⊗ v²/2; without, those of h = ϕ ⊗ 1, whose sums take the zero matrix `Z` in place
+# of the r × r matrix of the kinetic energy, or leave out the kinetic product.
+function _periodic_kfield!(K̇, K, V, w, ϕ, kinetic::Bool)
+    (; arakawa) = w
     A = arakawa.A
     r = size(K, 2)
+    T = eltype(K̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
-    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
+    M0 = _scratch!(w, :M0, r, r)
+    Mk = kinetic ? _scratch!(w, :Mk, r, r) : fill!(_scratch!(w, :Z, r, r), zero(T))
 
     fill!(K̇, zero(T))
     for ex in -1:1, ev in -1:1
 
         _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
         _shifted_gram!(M0, V, ev)
-        _shifted_gram!(Mk, V, ev, k̃)
+        if kinetic
+            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+            _shifted_gram!(Mk, V, ev, k̃)
+        end
         _shifted_apply!(K̇, K, ex, ϕ̃, M0, Mk)
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
+end
+
+function _periodic_lfield!(L̇, X, L, w, ϕ, kinetic::Bool)
+    (; arakawa) = w
+    A = arakawa.A
+    r = size(L, 2)
+    T = eltype(L̇)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ = _scratch!(w, :Nϕ, r, r)
+    N0 = kinetic ? _scratch!(w, :N0, r, r) : fill!(_scratch!(w, :Z, r, r), zero(T))
+    kinetic || fill!(k̃, zero(T))
+
+    fill!(L̇, zero(T))
+    for ex in -1:1, ev in -1:1
+
+        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+        _shifted_gram!(Nϕ, X, ex, ϕ̃)
+        if kinetic
+            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+            _shifted_gram!(N0, X, ex)
+        end
+        _shifted_apply!(L̇, L, ev, k̃, N0, Nϕ)
+    end
+    return rmul!(L̇, arakawa.factor * arakawa.hx)
+end
+
+function _periodic_sfield!(Ṡ, X, S, V, w, ϕ, kinetic::Bool)
+    (; arakawa) = w
+    A = arakawa.A
+    r = size(S, 1)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
+    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
+    B = _scratch!(w, :B, r, r)
+
+    fill!(Ṡ, zero(eltype(Ṡ)))
+    for ex in -1:1, ev in -1:1
+
+        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+        _shifted_gram!(Nϕ, X, ex, ϕ̃)
+        _shifted_gram!(M0, V, ev)
+        mul!(B, S, M0)
+        mul!(Ṡ, Nϕ', B, true, true)
+        if kinetic
+            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+            _shifted_gram!(N0, X, ex)
+            _shifted_gram!(Mk, V, ev, k̃)
+            mul!(B, S, Mk)
+            mul!(Ṡ, N0', B, true, true)
+        end
+    end
+    return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
 end
 
 @doc raw"""
@@ -375,22 +439,7 @@ function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T}, w::LowRankFields1D
     _check_lfield(L̇, X, L, w, ϕ)
     _check_alias("_lfield!", "L̇", L̇, (X = X, L = L, ϕ = ϕ))
     _bounded(w) && return _bounded_lfield!(L̇, X, L, w, ϕ)
-    (; arakawa, kinetic) = w
-    A = arakawa.A
-    r = size(L, 2)
-    ϕ̃, k̃ = _stencil_scratch!(w)
-    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
-
-    fill!(L̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
-        _shifted_gram!(N0, X, ex)
-        _shifted_apply!(L̇, L, ev, k̃, N0, Nϕ)
-    end
-    return rmul!(L̇, arakawa.factor * arakawa.hx)
+    return _periodic_lfield!(L̇, X, L, w, ϕ, true)
 end
 
 @doc raw"""
@@ -426,29 +475,7 @@ function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
     _check_sfield(Ṡ, X, S, V, w, ϕ)
     _check_alias("_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V, ϕ = ϕ))
     _bounded(w) && return _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
-    (; arakawa, kinetic) = w
-    A = arakawa.A
-    r = size(S, 1)
-    ϕ̃, k̃ = _stencil_scratch!(w)
-    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
-    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
-    B = _scratch!(w, :B, r, r)
-
-    fill!(Ṡ, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
-        _shifted_gram!(N0, X, ex)
-        _shifted_gram!(M0, V, ev)
-        _shifted_gram!(Mk, V, ev, k̃)
-        mul!(B, S, M0)
-        mul!(Ṡ, Nϕ', B, true, true)
-        mul!(B, S, Mk)
-        mul!(Ṡ, N0', B, true, true)
-    end
-    return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
+    return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, true)
 end
 
 # The K-, L- and S-fields of the bounded closure, after the checks of `_kfield!`, `_lfield!` and
@@ -594,33 +621,15 @@ end
 # Potential-only K-, L- and S-fields for the periodic velocity closure: the `ϕ ⊗ 1` part of
 # `_kfield!`, `_lfield!` and `_sfield!` without the state-independent kinetic-energy term `1 ⊗ k`.
 # Used by the exact affine Jacobian–vector products of `LowRankParitySplitting` under `:gmres`.
-# Their blocks, with `cols` and with `rows, cols`, are those of the fields, below.
+# Each evaluates the body of its field without the kinetic term. Their blocks, with `cols` and
+# with `rows, cols`, are those of the fields, below.
 function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
     _check_kfield(K̇, K, V, w, ϕ)
     _check_alias("_kfield_potential!", "K̇", K̇, (K = K, V = V, ϕ = ϕ))
     _bounded(w) && throw(ArgumentError(
         "_kfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
-    (; arakawa) = w
-    A = arakawa.A
-    nx, r = size(K)
-    ϕ̃ = _scratch!(w, :ϕ̃, nx)
-    M0 = _scratch!(w, :M0, r, r)
-
-    fill!(K̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(M0, V, ev)
-        for b in axes(K̇, 2), a in axes(K, 2)
-
-            mab = M0[a, b]
-            for i in 1:nx
-                K̇[i, b] += K[_wrap(i + ex, nx), a] * ϕ̃[i] * mab
-            end
-        end
-    end
-    return rmul!(K̇, arakawa.factor * arakawa.hv)
+    return _periodic_kfield!(K̇, K, V, w, ϕ, false)
 end
 
 function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
@@ -629,26 +638,7 @@ function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
     _check_alias("_lfield_potential!", "L̇", L̇, (X = X, L = L, ϕ = ϕ))
     _bounded(w) && throw(ArgumentError(
         "_lfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
-    (; arakawa) = w
-    A = arakawa.A
-    nv, r = size(L)
-    ϕ̃ = _scratch!(w, :ϕ̃, arakawa.nx)
-    Nϕ = _scratch!(w, :Nϕ, r, r)
-
-    fill!(L̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
-        for b in axes(L̇, 2), a in axes(L, 2)
-
-            nab = Nϕ[a, b]
-            for j in 1:nv
-                L̇[j, b] += L[_wrap(j + ev, nv), a] * nab
-            end
-        end
-    end
-    return rmul!(L̇, arakawa.factor * arakawa.hx)
+    return _periodic_lfield!(L̇, X, L, w, ϕ, false)
 end
 
 function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
@@ -657,22 +647,7 @@ function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matri
     _check_alias("_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V, ϕ = ϕ))
     _bounded(w) && throw(ArgumentError(
         "_sfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
-    (; arakawa) = w
-    A = arakawa.A
-    r = size(S, 1)
-    ϕ̃ = _scratch!(w, :ϕ̃, arakawa.nx)
-    Nϕ, M0, B = _scratch!(w, :Nϕ, r, r), _scratch!(w, :M0, r, r), _scratch!(w, :B, r, r)
-
-    fill!(Ṡ, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
-        _shifted_gram!(M0, V, ev)
-        mul!(B, S, M0)
-        mul!(Ṡ, Nϕ', B, true, true)
-    end
-    return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
+    return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, false)
 end
 
 # The blocks of the fields at a frozen ϕ, for the grid and the spline workspace: the columns `cols`
