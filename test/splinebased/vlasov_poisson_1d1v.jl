@@ -328,9 +328,9 @@ end
     model, _ = spline_model(T, pedestal_state(T))
     A = model.distribution.coefficients
     τ = T(0.05)
-    y = vec(A .+ T(0.1) .* randn(Xoshiro(4), T, 16, 100) .* A)
-    z = vec(A .- T(0.1) .* randn(Xoshiro(6), T, 16, 100) .* A)
-    w = vec(randn(Xoshiro(5), T, 16, 100) .* A)
+    y = vec(A .+ T(0.1) .* T.(randn(Xoshiro(4), 16, 100)) .* A)
+    z = vec(A .- T(0.1) .* T.(randn(Xoshiro(6), 16, 100)) .* A)
+    w = vec(T.(randn(Xoshiro(5), 16, 100)) .* A)
     F(v) = VlasovMethods._midpoint_residual!(similar(v), model, A, τ, v)
     J(v, cache) = VlasovMethods._midpoint_jvp!(similar(w), model, A, τ, v, w, cache)
     J(v) = VlasovMethods._midpoint_jvp!(similar(w), model, A, τ, v, w)
