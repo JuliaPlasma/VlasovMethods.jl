@@ -257,15 +257,18 @@ end
 end
 
 @testset "CoadjointSineBasis conservation and wall density" begin
+    # The drift of ‖UᴴU - I‖, mass and purity grows linearly in the step count, by up to about
+    # 8.5 eps(T) per step: over n steps each stays within 32 n eps(T).
     for T in (Float32, Float64), order in (2, 4), K in (8, 64)
-        tol = T === Float64 ? 1e-12 : 1e-5
+        nsteps = 20
+        tol = 32 * nsteps * eps(T)
         d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
         ws = CoadjointWorkspace(d)
         method = CoadjointSplitting(order)
         inv0 = coadjoint_invariants(d)
         cas0 = _casimir_traces(d)
         U_start = copy(d.U)
-        for _ in 1:20
+        for _ in 1:nsteps
             coadjoint_step!(d, method, ws, T(0.05))
         end
         inv1 = coadjoint_invariants(d)
@@ -287,8 +290,7 @@ end
         @test VlasovMethods._sine_density_at(d, (a + b) / 2) > 0
     end
 
-    # The drift of ‖UᴴU - I‖, mass and purity grows linearly in the step count, by up to about
-    # 8.5 eps(T) per step: over n = 200 steps each stays within 32 n eps(T).
+    # The same bound over n = 200 steps, at the largest K too.
     nsteps = 200
     for T in (Float32, Float64), order in (2, 4), K in (8, 64, 513)
         d = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)

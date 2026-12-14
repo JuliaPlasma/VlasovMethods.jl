@@ -494,6 +494,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The 20-step conservation test of `CoadjointSineBasis` bounds the drift by the step count
+  (K233).** The testset "CoadjointSineBasis conservation and wall density" asserted the fixed bounds
+  `1e-5` in `Float32` and `1e-12` in `Float64` on `opnorm(UᴴU - I)` and on the relative mass and
+  purity drifts after 20 steps. The drift grows by up to about `8.5 eps(T)` per step, and the
+  `Float32` purity drift reached `1.0442985f-5` on Apple silicon and on macOS CI, so the test
+  failed on correct code. It now asserts `32 n eps(T)` with `n = 20`, the bound of the 200-step
+  testset beside it: `7.6e-5` in `Float32` and `1.4e-13` in `Float64`, which is tighter than
+  before. A sine kinetic phase that is not unitary by `1 + 4 eps(T)` still fails it.
 - **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
   0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
   Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
