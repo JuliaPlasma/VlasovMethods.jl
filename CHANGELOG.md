@@ -295,12 +295,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CoadjointMaxwellWorkspace`** preallocates all field/orbital scratch buffers, batched FFTW
   plans, full-state rollback backups (`U_backup`, `A2_backup`, `E2_backup`), and (on
   `CoadjointSplineBasis`) circulant derivative eigenvalues `D_imag`, bare electromagnetic
-  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and reusable
-  UMFPACK factorisations with `ComplexF64` solve buffers for `Float32` compatibility.
+  frequencies `ω_em`, sparse potential quadrature tables, Padé-[2/2] sparse matrices, and two
+  reusable SimpleSplines `CyclicBandedLU` factorisations in `Complex{T}`.
 - **`coadjoint_maxwell_step!`** advances a `CoadjointMaxwellState` in place (with preallocated
   `CoadjointMaxwellWorkspace` or a three-argument convenience form) in `Float32` and `Float64`,
   recomputing `ω_p² = q² sum(Λ) / L` dynamically from `st.Λ`, allocating 0 B per warm call
-  with a preallocated `CoadjointMaxwellWorkspace` on `CoadjointFourierBasis`, conserving slice
+  with a preallocated `CoadjointMaxwellWorkspace` on either basis, conserving slice
   orthonormality, mass, purity Casimir, canonical `p₂` momentum, and discrete Poisson Gauss's law,
   being time-reversible, and rolling back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`,
   `E2`) on overflow or spline Picard failure. The step evaluates in plain `T` arithmetic without
@@ -346,7 +346,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `64 * eps(T)` in the distribution's precision `T`.
 - **`CoadjointWorkspace`** preallocates orbital/Poisson scratch buffers, FFTW plans, and (on
   `CoadjointSplineBasis`) the sparse potential assembly quadrature tables, Padé-[2/2] sparse
-  matrices sharing `basis.M`'s sparsity pattern, and reusable UMFPACK factorisation objects.
+  matrices sharing `basis.M`'s sparsity pattern, and two reusable SimpleSplines `CyclicBandedLU`
+  factorisations in `Complex{T}`.
 - **`coadjoint_step!`** advances a `CoadjointOrbitDistribution` in place (with preallocated
   `CoadjointWorkspace` or a convenience three-argument form), validating workspace compatibility,
   step and tolerance finiteness, and state finiteness before any write, conserving orbit rank,
@@ -484,6 +485,49 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
+  0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
+  Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
+  steps factorised them with UMFPACK in `ComplexF64`, whose `lu!` allocates, and copied every
+  right-hand side into a `ComplexF64` buffer and back. They now use SimpleSplines'
+  `CyclicBandedLU`, an LU without pivoting in `Complex{T}` that refactorises and solves in place;
+  it exists for these matrices, since `Im c ≠ 0` for every nonzero step. The `RHS`, `RHS_lu` and
+  `C_lu` buffers of both workspaces are gone. In `Float64` the orbitals after 19 steps agree with
+  UMFPACK's to a relative `3e-14`. In `Float32` the solve now runs in `ComplexF32`, and they differ
+  by a relative `2e-5`. Measured with `scripts/coadjoint_spline_step_cost.jl` (cubic splines,
+  `τ = 0.05`, rank 8 in 1D1V and 4 ranks × 4 `p₂` slices with `diamagnetic = false` in 1D2V, one
+  BLAS thread, Julia 1.13.5, median of 15 warm steps, the first of two cold runs per tree; the
+  second agrees within 7 %, and its bytes are equal). The base is `cb64e2ea` with SimpleSplines
+  0.5.0; the change was measured with SimpleSplines 0.6.1, whose `CyclicBandedLU` 0.6.4 leaves
+  unchanged:
+
+  | step | `T` | `N` | base bytes | base ms | bytes | ms |
+  |:--|:--|--:|--:|--:|--:|--:|
+  | `coadjoint_step!` | Float64 | 64 | 1679808 | 0.85 | 0 | 0.50 |
+  | `coadjoint_step!` | Float64 | 256 | 3333760 | 1.32 | 0 | 0.88 |
+  | `coadjoint_step!` | Float64 | 1024 | 6160192 | 2.83 | 0 | 1.92 |
+  | `coadjoint_step!` | Float32 | 64 | 559936 | 0.35 | 0 | 0.22 |
+  | `coadjoint_step!` | Float32 | 256 | 1666880 | 0.68 | 0 | 0.47 |
+  | `coadjoint_step!` | Float32 | 1024 | 6160192 | 2.73 | 0 | 1.93 |
+  | `coadjoint_maxwell_step!` | Float64 | 64 | 6722304 | 2.47 | 0 | 1.34 |
+  | `coadjoint_maxwell_step!` | Float64 | 256 | 13337472 | 4.06 | 0 | 2.30 |
+  | `coadjoint_maxwell_step!` | Float32 | 64 | 2240768 | 1.03 | 0 | 0.53 |
+  | `coadjoint_maxwell_step!` | Float32 | 256 | 6668544 | 2.13 | 0 | 1.18 |
+
+  The `[compat]` floors rise to `SimpleSplines = "0.6.4"`, `GeometricBrackets = "0.4.2"` and
+  `PoissonSolvers = "0.9.1"`. The last two are the first versions that admit SimpleSplines 0.6.
+  SimpleSplines 0.6.1 is the first with `CyclicBandedLU`; 0.6.2 and 0.6.3 refuse the invertible mass
+  matrix on a domain of very wide cells because their circulance defect bound overflows, and 0.6.4
+  bounds it without overflow (K244): with 0.6.2, `CoadjointSplineBasis((-floatmax(T) / 64, 0), 16,
+  3; hbar = 1)` threw an `ArgumentError` ("has a zero eigenvalue") in `Float64` and `Float32`,
+  although the mass matrix is invertible.
+- **A 1D1V spline step whose Padé matrix entries overflow throws `ErrorException`, as its
+  docstring states.** `coadjoint_step!` on `CoadjointSplineBasis` wrote `M + c V` without a
+  finiteness check, so with `c V` beyond `floatmax(T)` the factorisation threw instead: UMFPACK's
+  `SingularException` before the switch above, `CyclicBandedLU`'s `ArgumentError` after it (on
+  `L = 4π`, 16 cubic elements, `hbar = 0.1`, `Λ = [6000, 4000]`, `τ = 0.05 floatmax(T)`). It now
+  checks the entries as the 1D2V step does, and throws `ErrorException("coadjoint_step!: spline
+  Padé matrix overflowed in T")`; `d.U` is restored in every case.
 - **`wigner_distribution`, `husimi_distribution` and `coadjoint_invariants` of a
   `CoadjointOrbitDistribution` check the shape of `d.U` and `d.Λ`.** Both fields are assignable,
   and the kernels index them `@inbounds`, so a `U` with other than `length(d.basis)` rows or a `Λ`
@@ -568,10 +612,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ErrorException` and rolls back all five state fields when it does not converge. The Picard
   iteration converges only up to a step that depends on the state: on a perturbed state with 32
   cubic spline elements, order 4 throws at `ωp·dt = 5.16` (K222). A warm step allocates 0 B on
-  both bases; on `CoadjointSplineBasis` it allocated before (K226 records the remaining allocation
-  of `diamagnetic = false`). A `Bool` step now throws `ArgumentError`. `diamagnetic = false`, and a
-  state with `ωp = 0`, keep the explicit split. Order 4 grows on the issue's fixture at
-  `ωp·dt = 20` (K224).
+  both bases; on `CoadjointSplineBasis` it allocated before. A `Bool` step now throws
+  `ArgumentError`. `diamagnetic = false`, and a state with `ωp = 0`, keep the explicit split.
+  Order 4 grows on the issue's fixture at `ωp·dt = 20` (K224).
 - **One Nyquist convention for the 2D and 3D coadjoint Poisson solve, structural residuals
   documented, and a discrete continuity test (K200, K205, K208).** The Poisson Green multipliers
   `G_hat` of `CoadjointFourierBasis2D` and `CoadjointFourierBasis3D` are now zero at every mode
@@ -785,6 +828,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
+  from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
+  defect bound (see Bug Fixes). In SimpleSplines 0.6
+  `BSplineBasis`, `PeriodicBSplineBasis` and `RecombinedBSplineBasis`, which VlasovMethods
+  re-exports, subtype SimpleSplines' `AbstractSplineBasis` and no longer
+  `CompactBasisFunctions.Basis` or `QuasiArrays.AbstractQuasiMatrix`: code that dispatches on
+  those supertypes for these bases dispatches on `SimpleSplines.AbstractBSplineBasis` instead.
 - **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
   reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
   `GeometricIntegratorsBase` by `"0.8"`, `GeometricBase` by `"0.15.5"`, `GeometricEquations` by
@@ -1464,17 +1514,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.1.6. The floor of GeometricBase rises with it, from `0.15.1` to `0.15.4`, the lowest version
   that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
   resolves.
-- **`[compat]` admits PoissonSolvers 0.8 and 0.9 (compat only).** The bound is
-  `PoissonSolvers = "0.6.2, 0.7, 0.8, 0.9"`; the floor stays at 0.6.2. No code changes for them.
-  PoissonSolvers 0.8 adds the 2D tensor-product and the Helmholtz spline solvers and restricts the
-  1D call methods of `Potential` to a vector coefficient type, which every 1D potential has.
-  PoissonSolvers 0.9 makes `PoissonSolverSpline` one type for every dimension, with the dimension
-  as its second type parameter; the bound `PT <: PoissonSolverSpline{T}` of
-  `SplineLowRankFields1D1V` keeps its meaning, and the spline Vlasov–Poisson model still refuses a
-  2D potential, by its basis check. PoissonSolvers 0.9 also deflates a periodic 1D spline solve on
-  a non-uniform mesh with the mass; the spline models solve a load of zero mean and shift the
-  result to `∫φ dx = 0` themselves, so their potential changes by round-off only. The test groups
-  `core` and `quality` pass with PoissonSolvers 0.6.2, 0.7.1, 0.8.0 and 0.9.1 on Julia 1.13.4.
+- **`[compat]` bounds PoissonSolvers at 0.9.1 (compat only).** The bound is
+  `PoissonSolvers = "0.9.1"`, where it was `"0.6.2, 0.7"`; PoissonSolvers 0.6.2 and 0.7 are no
+  longer admitted, and the reason for the floor is in the K226 entry under Bug Fixes. No code
+  changes for 0.9, which carries the changes of 0.8. PoissonSolvers 0.8 adds the 2D tensor-product
+  and the Helmholtz spline solvers and restricts the 1D call methods of `Potential` to a vector
+  coefficient type, which every 1D potential has. PoissonSolvers 0.9 makes `PoissonSolverSpline` one
+  type for every dimension, with the dimension as its second type parameter; the bound
+  `PT <: PoissonSolverSpline{T}` of `SplineLowRankFields1D1V` keeps its meaning, and the spline
+  Vlasov–Poisson model still refuses a 2D potential, by its basis check. PoissonSolvers 0.9 also
+  deflates a periodic 1D spline solve on a non-uniform mesh with the mass; the spline models solve a
+  load of zero mean and shift the result to `∫φ dx = 0` themselves, so their potential changes by
+  round-off only. The test groups `core` and `quality` passed with PoissonSolvers 0.6.2, 0.7.1,
+  0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them; only 0.9.1 and later 0.9
+  releases remain admitted.
 - **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
   was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
   each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
