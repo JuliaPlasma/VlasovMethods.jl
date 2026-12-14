@@ -180,66 +180,36 @@ function _shifted_apply!(out, Y, s, p, P, Q)
 end
 
 # The bounded closure reads f and h as zero on and beyond the end nodes, so the velocity sums run
-# over the unknowns j = 2 … nv-1 only, without a wrap, and Ph = ϕ ⊗ χ + 1 ⊗ (χ ∘ v²/2) has rank 2
-# too. The term of ϕ then no longer sums A over the v offset dv of h alone: for each dv, the
-# coefficient of ϕ[i + dx] is A[dx, dv, e] and the weight of the velocity sum is χ[j + dv], which
-# restricts the sum to the j whose neighbour j + dv is an unknown. The term of k keeps the stencil
-# sum of the cut kinetic energy. A row of a factor outside the unknowns is never read.
-
-# the j in 2:(n - 1) with j + s and j + t in 2:(n - 1) too
-_unknowns(n, s, t = 0) = max(2, 2 - s, 2 - t):min(n - 1, n - 1 - s, n - 1 - t)
+# over the unknowns j = 2 … nv-1 only, and Ph = ϕ ⊗ χ + 1 ⊗ (χ ∘ v²/2) has rank 2 too. The term
+# of ϕ then no longer sums A over the v offset dv of h alone: for each dv, the coefficient of
+# ϕ[i + dx] is A[dx, dv, e] and the weight of the velocity sum is χ[j + dv], which restricts the
+# sum to the j whose neighbour j + dv is an unknown. The term of k keeps the stencil sum of the cut
+# kinetic energy. The sums run on the periodic helpers, over copies of the velocity factors whose
+# rows 1 and nv are zero: a term with j or j + ev outside the unknowns is then zero, and the wrap
+# reaches only those zero rows. A row of a factor outside the unknowns is never read.
 
 # the coefficients of ϕ[i + dx], dx in -1:1, for the offset dv of h and the offset (ex, ev) of f
 _ϕ_coefficients(A, ex, ev, dv) = ntuple(m -> A[m, dv + 2, ex + 2, ev + 2], 3)
 
-# M[a, b] = Σ_{j ∈ js} Y[j + s, a] Y[j, b]
-function _cut_gram!(M, Y, s, js)
-    for b in axes(M, 2), a in axes(M, 1)
-
-        m = zero(eltype(M))
-        for j in js
-            m += Y[j + s, a] * Y[j, b]
-        end
-        M[a, b] = m
+# rows 1 and n of the n × r matrix Y set to zero
+function _zero_end_rows!(Y)
+    n = size(Y, 1)
+    for b in axes(Y, 2)
+        Y[1, b] = Y[n, b] = zero(eltype(Y))
     end
-    return M
+    return Y
 end
 
-# M[a, b] = Σ_{j ∈ js} Y[j + s, a] u[j] Y[j, b]
-function _cut_gram!(M, Y, s, js, u)
-    for b in axes(M, 2), a in axes(M, 1)
+# the copy of Y with zero rows 1 and n, in the scratch of `w` under `key`
+_end_cut_copy!(w, key, Y) = _zero_end_rows!(copyto!(_scratch!(w, key, size(Y)...), Y))
 
-        m = zero(eltype(M))
-        for j in js
-            m += Y[j + s, a] * u[j] * Y[j, b]
-        end
-        M[a, b] = m
+# u[j] = χ[j + dv], periodic in j, with χ the indicator of the unknowns 2:(n - 1)
+function _shifted_indicator!(u, dv)
+    n = length(u)
+    for j in 1:n
+        u[j] = 1 < _wrap(j + dv, n) < n
     end
-    return M
-end
-
-# out[j, b] += Σ_a Y[j + s, a] P[a, b], for j ∈ js
-function _cut_apply!(out, Y, s, js, P)
-    for b in axes(out, 2), a in axes(Y, 2)
-
-        pab = P[a, b]
-        for j in js
-            out[j, b] += Y[j + s, a] * pab
-        end
-    end
-    return out
-end
-
-# out[j, b] += Σ_a Y[j + s, a] u[j] P[a, b], for j ∈ js
-function _cut_apply!(out, Y, s, js, u, P)
-    for b in axes(out, 2), a in axes(Y, 2)
-
-        pab = P[a, b]
-        for j in js
-            out[j, b] += Y[j + s, a] * u[j] * pab
-        end
-    end
-    return out
+    return u
 end
 
 # the sum of the rows of V that the density reads, all rows or the unknowns of the bounded
@@ -483,13 +453,15 @@ end
 
 # The K-, L- and S-fields of the bounded closure, after the checks of `_kfield!`, `_lfield!` and
 # `_sfield!`: the sums of those fields with the velocity sums over the unknowns, the weight
-# χ[j + dv] of the term of ϕ for each offset dv of h, and the cut kinetic energy of `w`.
+# χ[j + dv] of the term of ϕ for each offset dv of h, and the cut kinetic energy of `w`. The copies
+# V̄ of V and L̄ of L with zero end rows and the weight χ[j + dv] are arrays of the scratch of `w`.
 function _bounded_kfield!(K̇, K, V, w, ϕ)
     (; arakawa, kinetic) = w
     A, nv = arakawa.A, arakawa.nv
     r = size(K, 2)
     T = eltype(K̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
+    V̄, χ = _end_cut_copy!(w, :V̄, V), _scratch!(w, :χ, nv)
     M, Mk = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r)
     Z = fill!(_scratch!(w, :Z, r, r), zero(T))
 
@@ -497,36 +469,41 @@ function _bounded_kfield!(K̇, K, V, w, ϕ)
     for ex in -1:1, ev in -1:1
 
         _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _cut_gram!(Mk, V, ev, _unknowns(nv, ev), k̃)
+        _shifted_gram!(Mk, V̄, ev, k̃)
         for dv in -1:1
             _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
-            _cut_gram!(M, V, ev, _unknowns(nv, ev, dv))
+            _shifted_gram!(M, V̄, ev, _shifted_indicator!(χ, dv))
             _shifted_apply!(K̇, K, ex, ϕ̃, M, dv == 0 ? Mk : Z)
         end
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
 end
 
+# Rows 1 and nv of the sums of `_shifted_apply!` hold terms of the end nodes, so they are set to
+# zero after the sums.
 function _bounded_lfield!(L̇, X, L, w, ϕ)
     (; arakawa, kinetic) = w
     A, nv = arakawa.A, arakawa.nv
     r = size(L, 2)
     T = eltype(L̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
+    L̄, χ = _end_cut_copy!(w, :L̄, L), _scratch!(w, :χ, nv)
     Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
+    Z = fill!(_scratch!(w, :Z, r, r), zero(T))
 
     fill!(L̇, zero(T))
     for ex in -1:1, ev in -1:1
 
         _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
         _shifted_gram!(N0, X, ex)
-        _cut_apply!(L̇, L, ev, _unknowns(nv, ev), k̃, N0)
+        _shifted_apply!(L̇, L̄, ev, k̃, N0, Z)
         for dv in -1:1
             _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
             _shifted_gram!(Nϕ, X, ex, ϕ̃)
-            _cut_apply!(L̇, L, ev, _unknowns(nv, ev, dv), Nϕ)
+            _shifted_apply!(L̇, L̄, ev, _shifted_indicator!(χ, dv), Nϕ, Z)
         end
     end
+    _zero_end_rows!(L̇)
     return rmul!(L̇, arakawa.factor * arakawa.hx)
 end
 
@@ -535,6 +512,7 @@ function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
     A, nv = arakawa.A, arakawa.nv
     r = size(S, 1)
     ϕ̃, k̃ = _stencil_scratch!(w)
+    V̄, χ = _end_cut_copy!(w, :V̄, V), _scratch!(w, :χ, nv)
     Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
     M, Mk, B = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r), _scratch!(w, :B, r, r)
 
@@ -543,13 +521,13 @@ function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
 
         _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
         _shifted_gram!(N0, X, ex)
-        _cut_gram!(Mk, V, ev, _unknowns(nv, ev), k̃)
+        _shifted_gram!(Mk, V̄, ev, k̃)
         mul!(B, S, Mk)
         mul!(Ṡ, N0', B, true, true)
         for dv in -1:1
             _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
             _shifted_gram!(Nϕ, X, ex, ϕ̃)
-            _cut_gram!(M, V, ev, _unknowns(nv, ev, dv))
+            _shifted_gram!(M, V̄, ev, _shifted_indicator!(χ, dv))
             mul!(B, S, M)
             mul!(Ṡ, Nϕ', B, true, true)
         end
