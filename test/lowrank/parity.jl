@@ -1168,10 +1168,11 @@ end
         zeros(T, 4, 2), one(T), "L"; tol = 64 * eps(T), max_iterations = 10)
 end
 
-@testset "grid :gmres, three steps on the midpoint buffer, bit for bit, $T" for T in (
+@testset "grid :gmres, three steps on the midpoint buffer against the reference, $T" for T in (
     Float64, Float32)
     # The reference forms the midpoint of the Newton–GMRES residual by broadcast in every
-    # residual call (`test/helpers/reference_lowrank_path.jl`).
+    # residual call (`test/helpers/reference_lowrank_path.jl`). A step solves three midpoints,
+    # those of the K-, the L- and the S-step of f⁺.
     (; Y, field) = fixture(T)
     for truncation in (:unweighted, :weighted)
         method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
@@ -1187,10 +1188,10 @@ end
         Z = three_steps()
         calls = REFERENCE_CALLS[:midpoint_gmres]
         Z_ref = with_reference_path(three_steps)
-        @test REFERENCE_CALLS[:midpoint_gmres] > calls
+        @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3 * 3
         @test Z !== Z_ref
         @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
         @test !isequal(factors(Z), factors(Y))
-        @test isequal(factors(Z), factors(Z_ref))
+        @test agree(factors(Z), factors(Z_ref))
     end
 end

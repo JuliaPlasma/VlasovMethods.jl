@@ -697,7 +697,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `test/lowrank/bug.jl` `@testset "the edges of the step, $T"`
 - **evidence:** the fixture of `test/lowrank/bug.jl` `@testset "a rank outside the bounds, $T"`,
-  the six fixtures of `test/lowrank/bug.jl` `@testset "the edges of the step, $T"` and the fixture
+  the seven fixtures of `test/lowrank/bug.jl` `@testset "the edges of the step, $T"` and the fixture
   of `test/lowrank/bug.jl` `@testset "the run driver, $T"`. After
   5 steps of `τ = 0.05` from the rank-3 factorisation `LowRankDistribution(dist, 3)` of
   `(1 + 0.3 cos(x/2)) M(v)` on `16 × 24` nodes of `[0, 4π) × [−10, 10]` with the model's Green's

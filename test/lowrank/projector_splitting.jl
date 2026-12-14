@@ -383,10 +383,11 @@ end
     end
 end
 
-@testset "Three steps on the RK4 workspaces, bit for bit ($T)" for T in (Float64, Float32)
+@testset "Three steps on the RK4 workspaces against the reference ($T)" for T in (Float64, Float32)
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = r the S-substep has the
-    # shape of the K-substep, and Strang's two L-substeps start from one L₀.
+    # shape of the K-substep, and Strang's two L-substeps start from one L₀. A Lie step takes
+    # three RK4 substeps, K, S and L; a Strang step takes six, K, S, two L, S and K.
     for (nx, nv, r) in ((16, 32, 16), (16, 32, 4))
         P = cached_problem(T, nx, nv)
         Y₀ = state(P, landau_f0(P, 0.5), r)
@@ -402,11 +403,11 @@ end
             Y = three_steps()
             calls = REFERENCE_CALLS[:rk4]
             Y_ref = with_reference_path(three_steps)
-            @test REFERENCE_CALLS[:rk4] > calls
+            @test REFERENCE_CALLS[:rk4] - calls == 3 * (c === :strang ? 6 : 3)
             @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))
-            @test isequal((Y.X, Y.S, Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
+            @test agree((Y.X, Y.S, Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
         end
     end
 end

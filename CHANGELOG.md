@@ -1320,14 +1320,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   substep allocated them; each substep still writes its result into an array of its own. The
   residual of the `:gmres` stage-2 solve of `LowRankParitySplitting` forms its midpoint in one
   buffer per solve.
-  The states agree bit for bit. With `scripts/lowrank_parity_cost.jl`, in Float64, a
+  The tests compare the steps with the reference path to `8 * eps(T)` in norm; in the runs at
+  head, on the development machine and on Ubuntu CI, the states also agreed bit for bit.
+  `scripts/lowrank_parity_cost.jl` reports the least bytes of 5 steps, each from a copy of the
+  same state, after one compiling step. With Julia 1.13.5, `--check-bounds=auto`, 2 BLAS
+  threads, SimpleSplines 0.5.0 and PoissonSolvers 0.9.1, in Float64 on macOS on Apple silicon, a
   `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6)
-  allocates 3 831 424 instead of 3 914 176 to 3 914 560 bytes with `:unweighted` and 4 114 272
-  instead of 4 528 032 to 4 533 280 bytes with `:weighted` truncation, and a `BUG` step on the
-  64 × 64 grid at rank 64 2 289 152 instead of 2 813 632 bytes, against the base commit
-  `ab7e2d87`. The base bytes of the parity step vary by a few kB from one cold run to the next,
-  and the ranges are those of six cold runs; the head bytes are the same in every run. The times
-  depend on the load of the machine.
+  allocates 3 831 424 bytes at head `693acee` instead of 3 914 176 at the base commit `ab7e2d87`
+  with `:unweighted` truncation, and 4 114 272 instead of 4 528 032 with `:weighted`; a `BUG`
+  step on the 64 × 64 grid at rank 64 allocates 2 289 152 instead of 2 813 632 bytes. Each tree
+  gave the same bytes in both of its two cold processes. The times depend on the load of the
+  machine.
 - **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
   (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
   `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
