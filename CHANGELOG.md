@@ -1682,20 +1682,20 @@ their own, except for what they removed and narrowed, which is listed in full be
   `LowRankFields1D1V` or a `SplineLowRankFields1D1V`, the steps of `BUG`, `AugmentedBUG`,
   `MidpointBUG` and `ProjectorSplitting` take their RK4 stages and the arrays of their products,
   padded factors and stacked bases from the workspace, the same arrays on every step; a field of
-  another kind under `ProjectorSplitting` takes a new RK4 workspace per step. The factors that a step assigns to the state
-  are new arrays. `LowRankParitySplitting` evaluates the f⁻ block and the K-, L- and S-rates of
-  its f⁺ step through the block methods of the fields on stacked factors in the workspace, so
-  that each of these seven evaluations allocates 0 bytes once warm, in Float32 and Float64. It
-  forms the velocity range into the workspace without a `reduce(hcat, …)`, and its weighted
-  truncation writes the moment bases, their Gram matrix and its LU pivots into the workspace on
-  every call. The fixed-point midpoint of the parity splittings keeps its midpoint and its two
-  iterates in three arrays per call. The tests compare these steps with the code of `2930dab2`, to
-  `8 * eps(T)` in norm. With the setup of the entry above, `scripts/lowrank_parity_cost.jl`
-  reports 329 184 bytes (`:unweighted`) and 596 640 bytes (`:weighted`) for the
-  `LowRankParitySplitting` step, instead of 3 831 424 and 4 114 272 at `2930dab2`, and 311 984
-  bytes for the `BUG` step, instead of 2 289 152. Two cold processes gave the same bytes. The
-  medians of the step times were 0.725–0.734 ms (`:unweighted`), 0.829–0.835 ms (`:weighted`) and
-  57.5–58.3 ms (`BUG`), at a load average between 18 and 22.
+  another kind under `ProjectorSplitting` takes a new RK4 workspace per step. The factors that a
+  step assigns to the state are new arrays. `LowRankParitySplitting` evaluates the f⁻ block and
+  the K-, L- and S-rates of its f⁺ step through the block methods of the fields on stacked factors
+  in the workspace, so that each of these seven evaluations allocates 0 bytes once warm, in Float32
+  and Float64. It forms the velocity range into the workspace without a `reduce(hcat, …)`, and its
+  weighted truncation writes the moment bases, their Gram matrix and its LU pivots into the
+  workspace on every call. The fixed-point midpoint of the parity splittings keeps its midpoint and
+  its two iterates in three arrays per call. The tests compare these steps with the code of
+  `2930dab2`, to `8 * eps(T)` in norm. With the setup of the entry above,
+  `scripts/lowrank_parity_cost.jl` reports 329 184 bytes (`:unweighted`) and 596 640 bytes
+  (`:weighted`) for the `LowRankParitySplitting` step, instead of 3 831 424 and 4 114 272 at
+  `2930dab2`, and 311 984 bytes for the `BUG` step, instead of 2 289 152. Two cold processes gave
+  the same bytes. The medians of the step times were 0.725–0.734 ms (`:unweighted`), 0.829–0.835
+  ms (`:weighted`) and 57.5–58.3 ms (`BUG`), at a load average between 18 and 22.
 
 ## [0.5.1] — 2026-11-25
 

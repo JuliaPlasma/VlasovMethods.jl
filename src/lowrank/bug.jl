@@ -90,12 +90,8 @@ const BUGMethod = Union{BUG, AugmentedBUG, MidpointBUG}
 # blocked QR runs in place on √h A, and Q is applied in place to the identity, as `qr` and
 # `Matrix` of its Q do it, so the result is that of `Matrix(qr(√h A).Q) / √h`.
 function _basis(A, h)
-    F = sqrt(h) .* A
-    k = min(size(F)...)
-    τ = similar(F, min(k, 36), k)
-    LinearAlgebra.LAPACK.geqrt!(F, τ)
-    Q = Matrix{eltype(F)}(I, size(F, 1), k)
-    LinearAlgebra.LAPACK.gemqrt!('L', 'N', F, τ, Q)
+    F = qr!(sqrt(h) .* A)
+    Q = lmul!(F.Q, Matrix{eltype(F)}(I, size(F, 1), min(size(F)...)))
     return Q ./= sqrt(h)
 end
 
