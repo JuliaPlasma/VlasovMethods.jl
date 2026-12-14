@@ -8,6 +8,7 @@ using VlasovMethods: LowRankFields1D1V
 
 include("../helpers/dense_bug.jl")
 include("../helpers/rate_fits.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # Every fixture lies on x ∈ [0, 4π), v ∈ [-10, 10], with `G` the Green's matrix of the model's FFT
 # backend. On 64 velocity nodes f at v = ±10 stays at round-off of its largest value over each run;
@@ -216,6 +217,35 @@ for T in (Float64, Float32)
                 @test size(Y.S) == (nx, nx)
                 @test err ≤ bound
             end
+        end
+    end
+end
+
+@testset "three steps on the RK4 workspaces against the reference, $T" for T in (Float64, Float32)
+    # The reference takes the RK4 substeps with a new array for each stage, each stage input and
+    # the result (`test/helpers/reference_lowrank_path.jl`). At nx = nv = r the K- and the L-step
+    # of one step have one shape, so their results must not share an array. A step takes three
+    # RK4 substeps, K, L and S; MidpointBUG takes a fourth, its second S-substep.
+    τ = T(0.05)
+    for (nx, nv, r) in ((64, 64, 64), (16, 64, 4))
+        fx = fixture(T, nx, nv; r)
+        for method in (BUG(), AugmentedBUG(), AugmentedBUG(1e-6; rmin = 2, rmax = r + 2),
+            MidpointBUG())
+            function three_steps()
+                local Y = copy_state(fx.Y)
+                for s in 1:3
+                    lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+                end
+                return Y
+            end
+            Y = three_steps()
+            calls = REFERENCE_CALLS[:rk4]
+            Y_ref = with_reference_path(three_steps)
+            @test REFERENCE_CALLS[:rk4] - calls == 3 * (method isa MidpointBUG ? 4 : 3)
+            @test Y !== Y_ref
+            @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
+            @test !isequal(factors(Y), factors(fx.Y))
+            @test agree(factors(Y), factors(Y_ref))
         end
     end
 end

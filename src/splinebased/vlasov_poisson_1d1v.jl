@@ -296,27 +296,44 @@ function GalerkinMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{
         model, (T(tspan[1]), T(tspan[2])), τ, initial, T(tol), Int(max_iterations))
 end
 
+# The store of one implicit midpoint step from A: the last iterate `y` of the residual, and the
+# Hamiltonian values `h̄` of its midpoint, which the derivative at the same iterate reuses instead
+# of solving the potential again. `y` starts as NaN, which equals no iterate, so the derivative
+# reads `h̄`, unset before, only after a residual has set both.
+function _midpoint_cache(A)
+    T = eltype(A)
+    return (y = fill(T(NaN), length(A)), h̄ = Ref{Tuple{Matrix{T}, Vector{T}, Matrix{T}}}())
+end
+
 # The residual F(y) = y − a − τ Mx⁻¹ r(f̄) Mv⁻¹ of the implicit midpoint step of τ from the
-# coefficients A, a = vec(A), at the iterate y = vec(Y), with f̄ the spline of (A + Y)/2.
-function _midpoint_residual!(r, model, A, τ, y)
+# coefficients A, a = vec(A), at the iterate y = vec(Y), with f̄ the spline of (A + Y)/2. With a
+# `cache` of `_midpoint_cache`, it stores a copy of y and the Hamiltonian values of f̄ there.
+function _midpoint_residual!(r, model, A, τ, y, cache = nothing)
     dist = model.distribution
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     f̄ = (A .+ reshape(y, size(A))) ./ 2
     h̄ = _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
+    if cache !== nothing
+        cache.y .= y
+        cache.h̄[] = h̄
+    end
     ṙ = _averaged_bracket(dist, model.work, h̄, f̄)
     r .= y .- vec(A) .- τ .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))
     return r
 end
 
 # The derivative of `_midpoint_residual!` at y in the direction w. The field is bilinear in
-# (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact.
-function _midpoint_jvp!(Jv, model, A, τ, y, w)
+# (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact. With a `cache`
+# whose stored iterate equals y in every element, it takes the stored Hamiltonian values of f̄,
+# which are those it computes otherwise; a NaN in y never equals the stored copy.
+function _midpoint_jvp!(Jv, model, A, τ, y, w, cache = nothing)
     dist = model.distribution
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     f̄ = (A .+ reshape(y, size(A))) ./ 2
     W = reshape(w, size(A))
     hW = _hamiltonian_values(dist, _spline_potential(model, W), false)
-    hf = _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
+    hf = cache !== nothing && cache.y == y ? cache.h̄[] :
+         _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
     ṙ = _averaged_bracket(dist, model.work, hW, f̄) .+
         _averaged_bracket(dist, model.work, hf, W)
     Jv .= w .- (τ / 2) .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))
@@ -324,12 +341,14 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w)
 end
 
 # One implicit midpoint step of the method from A, the step `s` of a run; an error unless the
-# solve ends with SUCCESS.
-function _midpoint_step(method::GalerkinMidpoint, A::AbstractMatrix, s::Integer)
+# solve ends with SUCCESS. The residual and the derivative share `cache`, which this step owns;
+# `nothing` solves the potential of the midpoint in every derivative.
+function _midpoint_step(method::GalerkinMidpoint, A::AbstractMatrix, s::Integer,
+        cache = _midpoint_cache(A))
     model, τ = method.model, method.tstep
     a = vec(A)
-    residual!(r, y, p) = _midpoint_residual!(r, model, A, τ, y)
-    jvp!(Jv, y, w, p) = _midpoint_jvp!(Jv, model, A, τ, y, w)
+    residual!(r, y, p) = _midpoint_residual!(r, model, A, τ, y, cache)
+    jvp!(Jv, y, w, p) = _midpoint_jvp!(Jv, model, A, τ, y, w, cache)
 
     newton = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;

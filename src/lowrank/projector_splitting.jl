@@ -53,22 +53,27 @@ struct ProjectorSplitting{C, B}
     end
 end
 
-# The substeps of the projector splitting, each one RK4 step over [t, t + τ]; the backward
-# S-substep integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
-function _backward_sstep(X, S, V, field, t, τ)
-    _rk4((Ṡ, S, s) -> (_lowrank_sfield!(Ṡ, X, S, V, field, s); Ṡ .= .-Ṡ), S, t, τ)
+# The substeps of the projector splitting, each one RK4 step over [t, t + τ] into a new array,
+# with the stages from the RK4 workspace `ws` of the step; the backward S-substep integrates
+# Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
+function _backward_sstep(X, S, V, field, t, τ, ws)
+    _rk4!((Ṡ, S, s) -> (_lowrank_sfield!(Ṡ, X, S, V, field, s); Ṡ .= .-Ṡ), similar(S), S,
+        t, τ, _rk4_stages!(ws, S))
 end
 
-function _kstep(K, V, field, t, τ)
-    _rk4((K̇, K, s) -> _lowrank_kfield!(K̇, K, V, field, s), K, t, τ)
+function _kstep(K, V, field, t, τ, ws)
+    _rk4!((K̇, K, s) -> _lowrank_kfield!(K̇, K, V, field, s), similar(K), K, t, τ,
+        _rk4_stages!(ws, K))
 end
 
-function _lstep(X, L, field, t, τ)
-    _rk4((L̇, L, s) -> _lowrank_lfield!(L̇, X, L, field, s), L, t, τ)
+function _lstep(X, L, field, t, τ, ws)
+    _rk4!((L̇, L, s) -> _lowrank_lfield!(L̇, X, L, field, s), similar(L), L, t, τ,
+        _rk4_stages!(ws, L))
 end
 
-function _lstep(X, L, field, t, τ, ϕ)
-    _rk4((L̇, L, s) -> _lowrank_lfield!(L̇, X, L, field, s, ϕ), L, t, τ)
+function _lstep(X, L, field, t, τ, ϕ, ws)
+    _rk4!((L̇, L, s) -> _lowrank_lfield!(L̇, X, L, field, s, ϕ), similar(L), L, t, τ,
+        _rk4_stages!(ws, L))
 end
 
 @doc raw"""
@@ -125,10 +130,11 @@ function lowrank_step!(
     T = eltype(Y)
     τ = _finite_step(τ, T)
     t = T(t)
-    K = _kstep(Y.X * Y.S, Y.V, field, t, τ)
+    ws = _rk4_workspace(T)
+    K = _kstep(Y.X * Y.S, Y.V, field, t, τ, ws)
     X, S₁ = orthonormalize_x(Y.space, K)
-    S₂ = _backward_sstep(X, S₁, Y.V, field, t, τ)
-    L = _lstep(X, Y.V * S₂', field, t, τ)
+    S₂ = _backward_sstep(X, S₁, Y.V, field, t, τ, ws)
+    L = _lstep(X, Y.V * S₂', field, t, τ, ws)
     V, R = orthonormalize_v(Y.space, L)
     Y.X, Y.S, Y.V, Y.nfixed = X, permutedims(R), V, 0
     return Y
@@ -143,17 +149,18 @@ function lowrank_step!(
     τ½ = τ / 2
     t½ = t + τ½
     V₀ = Y.V
-    K₁ = _kstep(Y.X * Y.S, V₀, field, t, τ½)
+    ws = _rk4_workspace(T)
+    K₁ = _kstep(Y.X * Y.S, V₀, field, t, τ½, ws)
     X₁, S₁ = orthonormalize_x(Y.space, K₁)
-    S₂ = _backward_sstep(X₁, S₁, V₀, field, t, τ½)
+    S₂ = _backward_sstep(X₁, S₁, V₀, field, t, τ½, ws)
     L₀ = V₀ * S₂'
     ϕ₀ = _lowrank_potential(X₁, S₂, V₀, field, t)
-    L½ = _lstep(X₁, L₀, field, t, τ½, ϕ₀)
+    L½ = _lstep(X₁, L₀, field, t, τ½, ϕ₀, ws)
     ϕ½ = _lowrank_potential(X₁, L½, field, t½)
-    L₁ = _lstep(X₁, L₀, field, t, τ, ϕ½)
+    L₁ = _lstep(X₁, L₀, field, t, τ, ϕ½, ws)
     V₁, R = orthonormalize_v(Y.space, L₁)
-    S₃ = _backward_sstep(X₁, permutedims(R), V₁, field, t½, τ½)
-    K₂ = _kstep(X₁ * S₃, V₁, field, t½, τ½)
+    S₃ = _backward_sstep(X₁, permutedims(R), V₁, field, t½, τ½, ws)
+    K₂ = _kstep(X₁ * S₃, V₁, field, t½, τ½, ws)
     X₂, S₄ = orthonormalize_x(Y.space, K₂)
     Y.X, Y.S, Y.V, Y.nfixed = X₂, S₄, V₁, 0
     return Y

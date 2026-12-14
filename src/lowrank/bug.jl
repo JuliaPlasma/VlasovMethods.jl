@@ -116,28 +116,34 @@ _pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
 # the workspace takes a square core, so the narrower factor and S₀ get zero columns and rows up
 # to n = max(p, q): for finite entries they add exact zeros to the field and stay zero, and the
 # p × q block is returned. The fields are autonomous, so the substeps do not read the time.
-function _sstep(X, S₀, V, w, t, τ)
+# `ws` is the RK4 workspace of the step, from `_rk4_workspace`.
+function _sstep(X, S₀, V, w, t, τ, ws)
     p, q = size(S₀)
     n = max(p, q)
     Xn, Vn = _pad(X, n), _pad(V, n)
     Sn = zeros(eltype(S₀), n, n)
     Sn[1:p, 1:q] .= S₀
-    return _rk4((Ṡ, S, s) -> _sfield!(Ṡ, Xn, S, Vn, w), Sn, t, τ)[1:p, 1:q]
+    S₁ = _rk4!((Ṡ, S, s) -> _sfield!(Ṡ, Xn, S, Vn, w), similar(Sn), Sn, t, τ,
+        _rk4_stages!(ws, Sn))
+    return S₁[1:p, 1:q]
 end
 
-# the K-step from X S and the L-step from V Sᵀ, over [t, t + τ]
-function _klsteps(X, S, V, w, t, τ)
-    K = _rk4((K̇, K, s) -> _kfield!(K̇, K, V, w), X * S, t, τ)
-    L = _rk4((L̇, L, s) -> _lfield!(L̇, X, L, w), V * S', t, τ)
+# the K-step from X S and the L-step from V Sᵀ, over [t, t + τ], each into an array of its own
+function _klsteps(X, S, V, w, t, τ, ws)
+    K₀, L₀ = X * S, V * S'
+    K = _rk4!((K̇, K, s) -> _kfield!(K̇, K, V, w), similar(K₀), K₀, t, τ,
+        _rk4_stages!(ws, K₀))
+    L = _rk4!((L̇, L, s) -> _lfield!(L̇, X, L, w), similar(L₀), L₀, t, τ,
+        _rk4_stages!(ws, L₀))
     return K, L
 end
 
 # the augmented BUG step, untruncated
-function _augmented(X, S, V, w, space, t, τ)
-    K, L = _klsteps(X, S, V, w, t, τ)
+function _augmented(X, S, V, w, space, t, τ, ws)
+    K, L = _klsteps(X, S, V, w, t, τ, ws)
     X̂, V̂ = _basis_x(space, hcat(K, X)), _basis_v(space, hcat(L, V))
     Ŝ₀ = inner_x(space, X̂, X) * S * inner_v(space, V, V̂)
-    return X̂, _sstep(X̂, Ŝ₀, V̂, w, t, τ), V̂
+    return X̂, _sstep(X̂, Ŝ₀, V̂, w, t, τ, ws), V̂
 end
 
 # the least r with ‖σ[r+1:end]‖ ≤ tol; r = k gives the empty tail, so one exists for tol ≥ 0
@@ -163,24 +169,27 @@ function _truncate(method, X̂, Ŝ, V̂, r)
 end
 
 function _bug_step(::BUG, X, S, V, w, space, t, τ)
-    K, L = _klsteps(X, S, V, w, t, τ)
+    ws = _rk4_workspace(eltype(S))
+    K, L = _klsteps(X, S, V, w, t, τ, ws)
     X₁, V₁ = _basis_x(space, K), _basis_v(space, L)
     S₀ = inner_x(space, X₁, X) * S * inner_v(space, V, V₁)
-    return X₁, _sstep(X₁, S₀, V₁, w, t, τ), V₁
+    return X₁, _sstep(X₁, S₀, V₁, w, t, τ, ws), V₁
 end
 
 function _bug_step(method::AugmentedBUG, X, S, V, w, space, t, τ)
-    return _truncate(method, _augmented(X, S, V, w, space, t, τ)..., size(S, 1))
+    ws = _rk4_workspace(eltype(S))
+    return _truncate(method, _augmented(X, S, V, w, space, t, τ, ws)..., size(S, 1))
 end
 
 function _bug_step(method::MidpointBUG, X, S, V, w, space, t, τ)
-    Û, Ŝ½, V̂ = _augmented(X, S, V, w, space, t, τ / 2)
+    ws = _rk4_workspace(eltype(S))
+    Û, Ŝ½, V̂ = _augmented(X, S, V, w, space, t, τ / 2, ws)
     K½, L½ = Û * Ŝ½, V̂ * Ŝ½'
     FV = _kfield!(similar(K½), K½, V̂, w)       # F(Ŷ½) Mv V̂
     FU = _lfield!(similar(L½), Û, L½, w)       # F(Ŷ½)ᵀ Mx Û
     Ū, V̄ = _basis_x(space, hcat(Û, τ .* FV)), _basis_v(space, hcat(V̂, τ .* FU))
     S̄₀ = inner_x(space, Ū, X) * S * inner_v(space, V, V̄)
-    return _truncate(method, Ū, _sstep(Ū, S̄₀, V̄, w, t, τ), V̄, size(S, 1))
+    return _truncate(method, Ū, _sstep(Ū, S̄₀, V̄, w, t, τ, ws), V̄, size(S, 1))
 end
 
 function _check_rank_bounds(m::AugmentedBUG{<:Real}, r)

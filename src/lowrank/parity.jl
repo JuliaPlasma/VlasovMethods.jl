@@ -339,9 +339,11 @@ function _midpoint_gmres(R, R_lin, y₀, τ, name; tol, max_iterations)
         "scale (scale = $scale, f_abstol = $f_abstol)")
     sz = size(y₀)
     x₀ = vec(y₀)
+    # the midpoint (y₀ + y)/2 of each residual, in the form y₀/2 + y/2 of the fixed-point path
+    y½ = similar(y₀)
     function residual!(r, x, p)
-        ym = reshape(x, sz)
-        r .= x .- x₀ .- τ_T .* vec(R(y₀ ./ 2 .+ ym ./ 2))
+        @. y½ = y₀ / 2 + $reshape(x, sz) / 2
+        r .= x .- x₀ .- τ_T .* vec(R(y½))
         return r
     end
     function jvp!(Jv, x, w, p)
