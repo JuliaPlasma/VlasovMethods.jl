@@ -171,7 +171,7 @@ struct Landau{
 
     function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
-        _check_landau_exponent(γ)
+        _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
         new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache)}(
             dist, ent, ν, γ, cache)
@@ -187,9 +187,9 @@ end
 # In two dimensions the integrand of 𝕃 behaves as |u|^{γ+4} near u = 0 for splines of degree at
 # least 2, where both gradient differences are of order |u|, and ∫ r^{γ+5} dr converges at
 # r = 0 exactly for γ > -6.
-function _check_landau_exponent(γ)
+function _check_landau_exponent(γ, name::Symbol)
     isfinite(γ) && γ > -6 ||
-        throw(ArgumentError("Landau: the kernel exponent must be finite and γ > -6, got γ = $γ"))
+        throw(ArgumentError("$(name): the kernel exponent must be finite and γ > -6, got γ = $γ"))
     return nothing
 end
 

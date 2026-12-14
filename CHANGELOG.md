@@ -53,8 +53,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   temperature `θ_h = (1 / (d * n_h)) Σ w_γ |v_γ - u_h|²`, whose computation avoids catastrophic
   cancellation at large drift velocities. The spread guard still throws a `DomainError` where
   `θ_h ≤ eps(T) ε`, with `ε` the mean square speed, even where `θ_h` itself is computed accurately
-  (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`), and so does a cloud of velocities whose
-  squares underflow or overflow (K246).
+  (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`, K251), and so does a cloud of velocities
+  whose squares underflow or overflow (K246).
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -101,7 +101,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `RescaledConservativeLenardBernstein`, each stepped by its `GeometricIntegrator` through
   `integrate!` of `scripts/pd_lb_common.jl`; `dougherty` and `jeyakumar` are
   `MetriplecticLenardBernstein` with that bracket, stepped by the Picard solve of the former
-  metriplectic driver, and take `--maxiters`. The rate check of the temperature runs, as before,
+  metriplectic driver, and take `--maxiters`. `--quick --case shifted-normal --method dougherty`
+  stops at step 15 on a Picard solve that ends `MAXITERS`, where `main` completes (K252). The rate
+  check of the temperature runs, as before,
   with `--case shifted-normal` and a metriplectic method, and only there is `--tolerance` taken.
   The six MP-LB commands are now
   `lenard_bernstein.jl --case shifted-normal|double-maxwellian|uniform --method dougherty|jeyakumar`.
@@ -880,8 +882,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `entropy(m)` and no deprecated aliases). Both `LandauCache` and the new lightweight
   `PairwiseLandauCache` subtype `EntropyCache` (renaming `vals` to `values`), sharing the single
   `compute_J!(J, sdist, cache::EntropyCache)` implementation, the Landau `kernel(v_α, v_β, γ)`,
-  `_check_landau_exponent`, and `compute_K!` without duplication. `PairwiseLandauCache` omits
-  `LandauCache`'s `L`, `U11`/`U12`/`U22`, `X`, `XU`/`XUt`, `Kc`, and SVD solver buffers (K168): on
+  `_check_landau_exponent`, and `compute_K!` without duplication. `PairwiseLandau` rejects a kernel
+  exponent `γ` that is not finite or not above `-6` with an `ArgumentError` that starts
+  `PairwiseLandau:`, where it started `Landau:` while `PairwiseLandau` wrapped a `Landau`.
+  `PairwiseLandauCache` omits `LandauCache`'s `L`, `U11`/`U12`/`U22`, `X`, `XU`/`XUt`, `Kc`, and SVD solver buffers (K168): on
   16 × 16 quadratic cells (`M = 324`) and `N = 100` particles, `Base.summarysize(PairwiseLandau)`
   drops from 31.5 MB to 754 KB in `Float64` (41.8× smaller) and from 16.2 MB to 402 KB in `Float32`
   (40.2× smaller). `discrete_gradient_step!` reuses `PairwiseLandau`'s preallocated

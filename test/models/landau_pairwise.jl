@@ -38,13 +38,13 @@ copy_first(a, b, c, d) = copy(a)
               model.distribution
         @test parent(model.cache) isa VM.PairwiseLandauCache{T}
         @test parent(model.cache) isa VM.EntropyCache{T}
-        @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6" build(
+        @test_throws r"^ArgumentError: PairwiseLandau: the kernel exponent must be finite and γ > -6" build(
             v, w; γ = -6)
-        @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6" build(
+        @test_throws r"^ArgumentError: PairwiseLandau: the kernel exponent must be finite and γ > -6" build(
             v, w; γ = NaN)
-        @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6" build(
+        @test_throws r"^ArgumentError: PairwiseLandau: the kernel exponent must be finite and γ > -6" build(
             v, w; γ = Inf)
-        @test_throws r"^ArgumentError: Landau: the kernel exponent must be finite and γ > -6" build(
+        @test_throws r"^ArgumentError: PairwiseLandau: the kernel exponent must be finite and γ > -6" build(
             v, w; γ = -Inf)
     end
 
@@ -290,6 +290,8 @@ end
     # the vector field names its own argument
     @test_throws r"^DimensionMismatch: collisional_vectorfield!: v̇ has size \(2, 145\)" VM.collisional_vectorfield!(
         zeros(2, 145), v, model)
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size \(2, 100\), expected \(2, 144\)$" VM.collisional_vectorfield!(
+        zeros(2, 144), v100, model)
 
     # an array of another number of rows than the two velocity components
     v3 = vcat(v, zeros(1, 144))

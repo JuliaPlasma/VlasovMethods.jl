@@ -51,12 +51,12 @@ end
 
 # Validate output and input shapes, indexing, and aliasing before any projection or mutation of `v̇`.
 function _check_vectorfield_dims(v̇, v, model::CollisionOperator)
-    size(v̇) == size(v) || _throw_vf_size_mismatch(:v̇, size(v̇), size(v))
     isempty(v) && _throw_vf_empty(size(v))
     VD = vdim(model.distribution)
     N = size(model.distribution.particles.v, 2)
     expected = VD == 1 ? (N,) : (VD, N)
     size(v) == expected || _throw_vf_size_mismatch(:v, size(v), expected)
+    size(v̇) == size(v) || _throw_vf_size_mismatch(:v̇, size(v̇), size(v))
     Base.require_one_based_indexing(v̇, v)
     Base.mightalias(v̇, v) && _throw_vf_alias()
     return nothing

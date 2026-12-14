@@ -97,7 +97,7 @@ function measure(method_name, n, ncell, repeats)
     v = copy(dist.particles.v)
     v̇ = similar(v)
     seconds = minimum(1:repeats) do _
-        @elapsed VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)
+        @elapsed VlasovMethods.collisional_vectorfield!(v̇, v, model)
     end
     return (;
         row..., measured, closed, error = abs(measured - closed) / abs(closed), seconds,
