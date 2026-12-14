@@ -773,7 +773,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   one with one more factor. In `_bounded_kfield!` (`src/lowrank/fields.jl`
   `dv == 0 ? Mk : Z`), two of the three `_shifted_apply!` calls of each offset add the zero
   matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
-  end rows, `O(nv r)` bytes inside the asserted allocation bound, passed to the weighted
+  end rows, two `nv × r` arrays of the scratch of the workspace, so that a warm call still
+  allocates nothing, passed to the weighted
   `_shifted_gram!` with the weight `χ[j + dv]` and followed by zeroing rows `1` and `nv` of `L̇`;
   or one method per name with a weight argument, which removes about 24 lines at one multiply per
   term in the unweighted calls.
@@ -2185,4 +2186,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `run-tests.jl affected`; the other routes are a group of its own in `test/ci-groups.toml`, or a
   reference helper that compiles less. Where the file belongs is the user's decision.
 - **kind:** defect
-- **found:** 2026-12-14
+- **found:** 2026-12-14, a limit of the form that the plan decided: the reference path covers
+  every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
+  stays in `core`

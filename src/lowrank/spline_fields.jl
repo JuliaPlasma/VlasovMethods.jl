@@ -86,8 +86,9 @@ end
 #   3 B = P (q − r)ᵀ + Q (r − p)ᵀ + R (p − q)ᵀ.
 # The term ϕ ⊗ 1 of h has p = 0, the term 1 ⊗ k₀ has P = 0, which leaves five products.
 
-# The integrals and the terms below are matrices of the scratch of the workspace `w`, by name and
-# size, so each is overwritten by the next evaluation of a field of `w`.
+# The integrals and the terms of `_x_integrals!`, `_v_integrals!`, `_averaged_terms!` and their
+# potential-only twins are matrices of the scratch of the workspace `w`, by name and size, so each
+# is overwritten by the next evaluation of a field of `w`.
 
 # the factor values Φ A at the quadrature nodes, into the scratch of the name `key`
 _nodes!(w, key, Φ, A) = mul!(_scratch!(w, key, size(Φ, 1), size(A, 2)), Φ, A)
@@ -441,10 +442,10 @@ function _lowrank_potential(X, L, w::SplineLowRankFields1D1V{T}, t) where {T}
     _potential!(_scratch!(w, :lowrank_ϕ, size(w.space)[1]), X, L, w)
 end
 
-# Potential-only spline integrals and K-, L- and S-fields: the three `ϕ ⊗ 1` averaged-form
-# products without the kinetic-energy term `1 ⊗ k₀`, exact under both `UnshiftedKineticEnergy`
-# and `ShiftedKineticEnergy`. Used by the exact affine JVPs of `LowRankParitySplitting` under
-# `:gmres`.
+# Potential-only spline K-, L- and S-fields, from the potential-only integrals above: the three
+# `ϕ ⊗ 1` averaged-form products without the kinetic-energy term `1 ⊗ k₀`, exact under both
+# `UnshiftedKineticEnergy` and `ShiftedKineticEnergy`. Used by the exact affine JVPs of
+# `LowRankParitySplitting` under `:gmres`.
 function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::SplineLowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
     _check_spline_kfield(K̇, K, V, w, ϕ)

@@ -386,9 +386,11 @@ end
             w = LowRankFields1D1V(a, model.work, dist.v)
             X, S, V, K, L = factors(T, nx, nv, r, 1)
             ϕ = draw(Xoshiro(2), T, nx)
-            # a call allocates at most three vectors of length nx (ϕ, ρ and ϕ̃), one of length nv
-            # (k̃), two of length r and five r × r matrices; 2048 bytes cover the array headers.
-            # One more nx × r array breaks the bound at (512, 1024), one more nv × r at (64, 128).
+            # the bound admits three vectors of length nx (ϕ, ρ and ϕ̃), one of length nv (k̃), two
+            # of length r and five r × r matrices, and 2048 bytes of array headers, far below the
+            # dense control; a warm call takes all of them from the workspace and allocates
+            # nothing ("the warm fields allocate nothing and agree with the reference"). One more
+            # nx × r array breaks the bound at (512, 1024), one more nv × r at (64, 128).
             bound = (3nx + nv + 2r + 5r^2) * sizeof(T) + 2048
 
             @test allocations(_kfield!, (similar(K), K, V, w)) ≤ bound
