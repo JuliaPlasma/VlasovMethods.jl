@@ -226,6 +226,9 @@ that the precision resolves: when
 ``\theta_h = \frac{1}{d n_h}\sum_\gamma w_\gamma |v_\gamma - u_h|^2 \le \epsilon \, \varepsilon_h``
 with ``\varepsilon_h = \frac{1}{n_h}\sum_\gamma w_\gamma |v_\gamma|^2`` and the machine epsilon
 ``\epsilon`` of the element type, as for one particle or all particles at one velocity.
+
+The vector field `collisional_vectorfield!` takes every velocity dimension. The time stepper
+[`Picard_iterate_over_particles!`](@ref) steps a model of velocity dimension 1 only.
 """
 struct MetriplecticLenardBernstein{
     D, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict,
@@ -257,6 +260,23 @@ end
     throw(ArgumentError("compute_dS!: output `dS` must not alias input `$(name)`"))
 end
 
+# The name of an argument, `:dS`, or of an evaluation buffer of one axis, `(:vals, k)`.
+_dS_slot(name::Symbol) = string(name)
+_dS_slot((name, k)::Tuple{Symbol, Int}) = "$(name)[$(k)]"
+
+@noinline function _throw_dS_workspace_alias(name, other)
+    throw(ArgumentError(
+        "compute_dS!: workspace `$(_dS_slot(name))` must not alias `$(_dS_slot(other))`"))
+end
+
+# Throws where the workspace `x`, named `name`, shares memory with `dS`, `v` or `J`.
+function _check_dS_workspace(x, name, dS, v, J)
+    Base.mightalias(x, dS) && _throw_dS_workspace_alias(name, :dS)
+    Base.mightalias(x, v) && _throw_dS_workspace_alias(name, :v)
+    Base.mightalias(x, J) && _throw_dS_workspace_alias(name, :J)
+    return nothing
+end
+
 @doc raw"""
     compute_dS!(dS, buf, J, v, sdist::SplineDistribution{<:Any, XD, 1}, pdist)
     compute_dS!(dS, vals, ders, J, v, sdist::SplineDistribution{<:Any, XD, VD}, pdist)
@@ -267,7 +287,8 @@ the entropy gradient with respect to particle velocities in one or several veloc
 The weight ``w_\alpha`` is read from row 1 of `pdist.particles.w`. The evaluation buffers have
 the local width of the spline basis along each velocity axis so that a call allocates nothing.
 Throws a `DimensionMismatch` on wrong array or buffer sizes, and an `ArgumentError` on
-non-1-based indexing or when `dS` aliases `v` or `J`, before writing to `dS`.
+non-1-based indexing, when `dS` aliases `v` or `J`, or when an evaluation buffer aliases `dS`,
+`v`, `J` or another evaluation buffer, before writing to `dS`.
 """
 function compute_dS!(
         dS::AbstractVector, buf::AbstractVector, J::AbstractVector,
@@ -285,6 +306,7 @@ function compute_dS!(
     Base.require_one_based_indexing(dS, buf, J, v)
     Base.mightalias(dS, v) && _throw_dS_alias(:v)
     Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    _check_dS_workspace(buf, :buf, dS, v, J)
     PT = typeof(eps(zero(eltype(dS))))
 
     fill!(dS, zero(eltype(dS)))
@@ -324,6 +346,19 @@ function compute_dS!(
     Base.require_one_based_indexing(dS, J, v)
     Base.mightalias(dS, v) && _throw_dS_alias(:v)
     Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    for k in 1:VD
+        _check_dS_workspace(vals[k], (:vals, k), dS, v, J)
+        _check_dS_workspace(ders[k], (:ders, k), dS, v, J)
+        for j in 1:VD
+            Base.mightalias(vals[k], ders[j]) &&
+                _throw_dS_workspace_alias((:vals, k), (:ders, j))
+            j > k || continue
+            Base.mightalias(vals[k], vals[j]) &&
+                _throw_dS_workspace_alias((:vals, k), (:vals, j))
+            Base.mightalias(ders[k], ders[j]) &&
+                _throw_dS_workspace_alias((:ders, k), (:ders, j))
+        end
+    end
     lin = LinearIndices(B)
     PT = typeof(eps(zero(eltype(dS))))
 
@@ -580,17 +615,23 @@ function metriplectic_rhs!(v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::Abstr
     return v̇
 end
 
-# Catch shape mismatches (e.g. a matrix passed to a 1D model or a vector to a 2D model) before
-# raising a MethodError.
+# Arrays of a shape that no method above takes, such as a matrix for a 1D model or a vector for a
+# 2D model, throw the `DimensionMismatch` of the dimension check in place of a `MethodError`.
 function metriplectic_rhs!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
         mlb::MetriplecticLenardBernstein)
     _check_metriplectic_dims(v̇, v, dS, mlb)
+end
+
+@noinline function _throw_vf_cache_alias()
+    throw(ArgumentError(
+        "collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache"))
 end
 
 function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
         mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
+    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
     sdist = cache.sdist
 
     _projection!(cache.rhs, cache.values, v, mlb.distribution, sdist)
@@ -604,6 +645,7 @@ function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
         mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
+    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
     sdist = cache.sdist
 
     _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, sdist)

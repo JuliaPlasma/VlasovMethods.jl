@@ -2143,28 +2143,29 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-13
 
-### K249 · `test/helpers/generate_collision_reference.jl` still calls the removed pre-unification Lenard–Bernstein entry points and field names.
+### K249 · `test/helpers/generate_collision_reference.jl` and four scripts in `scripts/` still call the removed pre-unification Lenard–Bernstein entry points and field names, so they stop with an error.
 
 - **location:** `test/helpers/generate_collision_reference.jl` `VlasovMethods.LB_rhs!(v̇, v,`
 - **evidence:** The manual reference generator calls `LB_rhs!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`,
   the 4-argument `collisional_vectorfield!(v̇, v, nothing, mlb)`, and `model.dist` /
   `model.ent.dist`, which were removed when the Lenard–Bernstein operators unified onto
-  `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`. Updating scripts
-  and reference helpers is deferred to the follow-up scripts and documentation pass.
-- **kind:** not verified
-- **found:** 2026-12-13; deferred by the collision unification plan scope split
+  `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`. The same removed
+  names are in four scripts:
+  - `scripts/pd_lb_common.jl` `method.model.dist.particles.v[1, :] .= z[:, end]` ends
+    `integrate!`, so each `scripts/pd_lb_fig*.jl` driver that includes it stops after its last
+    step;
+  - `scripts/lenard_bernstein.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model))`
+    in the diagnostics callback, and the frozen-rate helper from
+    `scripts/lenard_bernstein.jl` `VlasovMethods._projection!(cache.rhs, cache.values, v, model.dist, cache.sdist)`
+    on, which also calls the old `compute_dS!` signature;
+  - `scripts/velocity_knots.jl` `dist, problem, integrator, params = build(VlasovMethods.CLB_rhs_GI!)`
+    and the `model.dist` / `model.ent.dist` of its `midpoint_integrator`;
+  - `scripts/lenard_bernstein_metriplectic_exit_update.jl` `params = (dist = mlb.dist,` and
+    `scripts/lenard_bernstein_metriplectic_exit_update.jl` `w = vec(mlb.dist.particles.w)`.
 
-### K250 · Direct calls to `compute_dS!` do not check `Base.mightalias` on the mutated workspace buffers `buf`, `vals[k]`, and `ders[k]`.
-
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `dS::AbstractVector, buf::AbstractVector, J::AbstractVector,`
-- **evidence:** Both the 1D (`src/models/lenard_bernstein_metriplectic.jl`
-  `dS::AbstractVector, buf::AbstractVector, J::AbstractVector,`) and multi-dimensional
-  (`src/models/lenard_bernstein_metriplectic.jl`
-  `dS::AbstractMatrix, vals::NTuple{VD, AbstractVector},`) methods of `compute_dS!` guard `dS`
-  against aliasing `v` and `J` and check `buf`/`vals[k]`/`ders[k]` sizes and 1-based indexing,
-  but do not check `Base.mightalias` between those mutated workspace arrays and `dS`, `v`, `J`, or
-  other `vals`/`ders` slots on direct calls outside `collisional_vectorfield!`/`metriplectic_rhs!`:
-  1D `buf === dS` gives `max_err = 0.857`, 1D `buf === v` mutates `v`, and 2D
-  `vals[1] === ders[1]` gives `max_err = 0.292`.
-- **kind:** found late
-- **found:** 2026-12-13
+  The Landau calls `collisional_vectorfield!(v̇, v, nothing, landau)` in the generator and in
+  `scripts/` are Landau's own signature and still work. Updating the scripts, `docs/src/` and the
+  reference generator is deferred to the follow-up scripts and documentation part.
+- **kind:** defect
+- **found:** 2026-12-13; deferred by the collision unification plan scope split; the four
+  scripts found in the review of #236
