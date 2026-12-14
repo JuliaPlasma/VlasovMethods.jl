@@ -997,6 +997,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   that compares the type with `===` or `==`, keys a collection on it, or dispatches on the exact
   `Type{ProjectorSplitting{:lie}}` now needs `ProjectorSplitting{:lie, Nothing}`, or `<:` to
   cover every `B`.
+- **`SplineFactorSpace` has a new last type parameter `ET` and the fields `Eplus`, `Eminus`,
+  `Uplus` and `Uminus`.** The type is `SplineFactorSpace{T, XB, VB, XQ, VQ, MT, UT, ET}`. Code
+  that writes all seven earlier parameters needs an eighth. The earlier parameters keep their
+  places, and both constructors are unchanged.
 - **`VlasovPoisson{XD, VD, DT, PT, WT}` is no longer a concrete type.** `VlasovPoisson` gains a
   sixth type parameter `GT <: KineticEnergyGauge` and field `energy_gauge::GT`, defaulting to
   `UnshiftedKineticEnergy()`. All existing 2-argument constructors keep `energy_gauge =
@@ -1383,6 +1387,28 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The low-rank parity and RK4 steps allocate less: the parity bases factorise no mass matrix,
+  the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
+  `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
+  subspace and the upper Cholesky factors `Uplus` and `Uminus` of their mass matrices
+  `Eᵀ Mv E`, built once by its constructor (the type change is under Breaking Changes); each
+  parity basis of a spline state factorised `Eᵀ Mv E` again. Each step of `BUG`,
+  `AugmentedBUG`, `MidpointBUG` and `ProjectorSplitting` with RK4 substeps takes the four stages
+  and the stage input of its substeps from one set of arrays per state shape, where every
+  substep allocated them; each substep still writes its result into an array of its own. The
+  residual of the `:gmres` stage-2 solve of `LowRankParitySplitting` forms its midpoint in one
+  buffer per solve.
+  The tests compare the steps with the reference path to `8 * eps(T)` in norm; in the runs at
+  head, on the development machine and on Ubuntu CI, the states also agreed bit for bit.
+  `scripts/lowrank_parity_cost.jl` reports the least bytes of 5 steps, each from a copy of the
+  same state, after one compiling step. With Julia 1.13.5, `--check-bounds=auto`, 2 BLAS
+  threads, SimpleSplines 0.5.0 and PoissonSolvers 0.9.1, in Float64 on macOS on Apple silicon, a
+  `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6)
+  allocates 3 831 424 bytes at head `693acee` instead of 3 914 176 at the base commit `ab7e2d87`
+  with `:unweighted` truncation, and 4 114 272 instead of 4 528 032 with `:weighted`; a `BUG`
+  step on the 64 × 64 grid at rank 64 allocates 2 289 152 instead of 2 813 632 bytes. Each tree
+  gave the same bytes in both of its two cold processes. The times depend on the load of the
+  machine.
 - **The package module imports every name explicitly (K82, in part).** Each bare `using` of
   `src/VlasovMethods.jl` — `FFTW`, `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`,
   `PoissonSolvers`, `ProgressMeter`, `Random`, `Sobol`, `SpecialFunctions`, `StaticArrays` and

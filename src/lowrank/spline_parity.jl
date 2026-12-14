@@ -101,16 +101,16 @@ end
 # most the dimension of that subspace: V = E Q with Q = Ue⁻¹ Q̃ from the Householder QR of
 # Ue [Vfix_h A_h], Ue the upper Cholesky factor of the subspace's mass matrix Eᵀ Mv E, and A_h the
 # half rows of the parity part of A. `Vfix` is Mv-orthonormal, of that parity, and kept as it is
-# in the leading columns. E and Ue are sparse, so no nv × nv array forms.
-function _parity_basis(space::SplineFactorSpace, Vfix::AbstractMatrix{T},
+# in the leading columns. The space holds E and Ue, both sparse, so no nv × nv array forms and
+# nothing is factorised here.
+function _parity_basis(space::SplineFactorSpace{T}, Vfix::AbstractMatrix{T},
         A::AbstractMatrix{T}, parity) where {T}
     nv = size(space)[2]
-    E = _half_map(T, nv, parity)
+    E, U = _half_factors(space, parity)
     nh = size(E, 2)
     m = size(Vfix, 2)
     B = hcat(Vfix[1:nh, :], (A[1:nh, :] .+ parity .* A[nv:-1:(nv + 1 - nh), :]) ./ 2)
     n = min(nh, size(B, 2))
-    U = _upper_cholesky(E' * (space.Mv * E))
     Q = UpperTriangular(U) \ Matrix(qr(U * B).Q)[:, 1:n]
     Q[:, 1:m] .= Vfix[1:nh, :]
     return E * Q
