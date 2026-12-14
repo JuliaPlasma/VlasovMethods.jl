@@ -69,7 +69,7 @@ function _sample_ring_radius(rng::AbstractRNG, r0::Float64, σ::Float64)
     w2 = σ
     wminus = if a < 1e-2
         a2 = a * a
-        σ * a2 * (0.5 - a2 * (1.0 / 24.0 - a2 * (1.0 / 240.0 - a2 / 3360.0)))
+        σ * a2 * (0.5 - a2 * (1.0 / 24.0 - a2 * (1.0 / 240.0 - a2 / 2688.0)))
     else
         r0 * sqrt(π / 2.0) * erf(a / sqrt(2.0)) + σ * expm1(-(a * a) / 2.0)
     end
