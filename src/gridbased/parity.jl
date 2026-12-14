@@ -277,7 +277,8 @@ function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
     residual!(r, y, p) = _parity_fplus_residual!(r, y, m, kinetic, F0, fp, fm, τ, buffers)
     jvp!(Jv, y, w, p) = _parity_fplus_jvp!(Jv, w, m, fm, τ, buffers)
     method = GeometricSolvers.Newton(;
-        linsolve = GeometricSolvers.GMRES(; forcing = GeometricSolvers.FixedForcing(1e-3)),
+        linsolve = GeometricSolvers.GMRES(;
+            forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     buffers.g .= F0 .+ fp .+ fm
     options = GeometricSolvers.Options(
