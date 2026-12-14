@@ -2236,3 +2236,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   `collisional_vectorfield!` runs.
 - **kind:** found late
 - **found:** 2026-12-14
+
+### K256 · `ShiftedNormalV` leaves its `shift` parameter unconstrained, so non-`Real` shifts construct instead of throwing at entry.
+
+- **location:** `src/examples/shiftednormalv.jl` `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`
+- **evidence:** The inner constructor (`src/examples/shiftednormalv.jl`
+  `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`) places no `ST <: Real`
+  or finiteness constraint on `shift`. `ShiftedNormalV((-5.0, 5.0), (1.0f0,))` constructs
+  `ShiftedNormalV{Tuple{Float64, Float64}, Tuple{Float32}}` without error, so scalar consumers
+  such as `VlasovMethods.density` must reject non-`Real` `shift` values at call time
+  (`ArgumentError: density for ShiftedNormalV requires a Real shift, got Tuple{Float32}`).
+- **kind:** defect
+- **found:** 2026-12-14

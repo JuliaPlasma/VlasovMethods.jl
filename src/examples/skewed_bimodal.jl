@@ -63,12 +63,14 @@ end
 function density(params::SkewedBimodal{K, P}, v::Real) where {K, P}
     T = float(promote_type(P, typeof(v)))
     vt = T(v)
+    inv_sqrt_2π = inv(sqrt(T(2) * T(π)))
     total = zero(T)
     for k in 1:K
         wk = T(params.weights[k])
         mk = T(params.means[k])
-        sk2 = T(params.variances[k])
-        total += wk * exp(-(vt - mk)^2 / (T(2) * sk2)) / sqrt(T(2) * T(π) * sk2)
+        σk = sqrt(T(params.variances[k]))
+        z = (vt - mk) / σk
+        total += (wk / σk) * exp(-(z * z) / T(2)) * inv_sqrt_2π
     end
     return total
 end

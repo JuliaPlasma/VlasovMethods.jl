@@ -84,48 +84,74 @@ function velocity_moments(v::AbstractVector{<:Real}, w::AbstractVector{<:Real})
     T = float(promote_type(eltype(v), eltype(w)))
     mass = zero(T)
     εmass = zero(T)
-    P = zero(T)
-    εP = zero(T)
-    v2sum = zero(T)
-    εv2 = zero(T)
+    v_max = zero(T)
     @inbounds for k in eachindex(w)
         wk = T(w[k])
-        vk = T(v[k])
         mass, εmass = compensated_summation(mass, wk, εmass)
-        P, εP = compensated_summation(P, wk * vk, εP)
-        v2sum, εv2 = compensated_summation(v2sum, wk * vk * vk, εv2)
+        av = abs(T(v[k]))
+        if av > v_max
+            v_max = av
+        end
     end
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total weight must be positive and finite, got $mass"))
     all(isfinite, v) || throw(ArgumentError(
         "velocity_moments requires finite velocities"))
 
-    u = P / mass
-    s2 = zero(T)
-    εs2 = zero(T)
-    s3 = zero(T)
-    εs3 = zero(T)
-    s4 = zero(T)
-    εs4 = zero(T)
-    @inbounds for k in eachindex(w)
-        wk = T(w[k])
-        c = T(v[k]) - u
-        c2 = c * c
-        s2, εs2 = compensated_summation(s2, wk * c2, εs2)
-        s3, εs3 = compensated_summation(s3, wk * c2 * c, εs3)
-        s4, εs4 = compensated_summation(s4, wk * c2 * c2, εs4)
+    u = zero(T)
+    εu = zero(T)
+    s_v2 = zero(T)
+    εv2 = zero(T)
+    if v_max > zero(T)
+        @inbounds for k in eachindex(w)
+            wn = T(w[k]) / mass
+            vk = T(v[k])
+            u, εu = compensated_summation(u, wn * vk, εu)
+            sv = vk / v_max
+            s_v2, εv2 = compensated_summation(s_v2, wn * (sv * sv), εv2)
+        end
     end
-    inv_m = inv(mass)
-    temp = s2 * inv_m
-    M3 = s3 * inv_m
-    M4 = s4 * inv_m
+    P = mass * u
+    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+
+    c_scale = zero(T)
+    @inbounds for k in eachindex(w)
+        ac = abs(T(v[k]) - u)
+        if ac > c_scale
+            c_scale = ac
+        end
+    end
+    temp = zero(T)
+    M3 = zero(T)
+    M4 = zero(T)
+    kappa4 = zero(T)
+    if c_scale > zero(T)
+        m2_s = zero(T)
+        εm2 = zero(T)
+        m3_s = zero(T)
+        εm3 = zero(T)
+        m4_s = zero(T)
+        εm4 = zero(T)
+        @inbounds for k in eachindex(w)
+            wn = T(w[k]) / mass
+            sc = (T(v[k]) - u) / c_scale
+            sc2 = sc * sc
+            m2_s, εm2 = compensated_summation(m2_s, wn * sc2, εm2)
+            m3_s, εm3 = compensated_summation(m3_s, wn * sc2 * sc, εm3)
+            m4_s, εm4 = compensated_summation(m4_s, wn * sc2 * sc2, εm4)
+        end
+        temp = (m2_s * c_scale) * c_scale
+        M3 = ((m3_s * c_scale) * c_scale) * c_scale
+        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+        kappa4_s = m4_s - T(3) * m2_s * m2_s
+        kappa4 = (((kappa4_s * c_scale) * c_scale) * c_scale) * c_scale
+    end
     kappa3 = M3
-    kappa4 = M4 - T(3) * temp * temp
     return (
         mass = mass,
         momentum = P,
         mean_velocity = u,
-        energy = v2sum / T(2),
+        energy = energy,
         temperature = temp,
         M3 = M3,
         M4 = M4,
@@ -145,61 +171,89 @@ function velocity_moments(v::AbstractMatrix{<:Real}, w::AbstractVector{<:Real})
     T = float(promote_type(eltype(v), eltype(w)))
     mass = zero(T)
     εmass = zero(T)
-    P1 = zero(T)
-    εP1 = zero(T)
-    P2 = zero(T)
-    εP2 = zero(T)
-    v2sum = zero(T)
-    εv2 = zero(T)
+    v_max = zero(T)
     @inbounds for k in eachindex(w)
         wk = T(w[k])
-        v1 = T(v[1, k])
-        v2 = T(v[2, k])
         mass, εmass = compensated_summation(mass, wk, εmass)
-        P1, εP1 = compensated_summation(P1, wk * v1, εP1)
-        P2, εP2 = compensated_summation(P2, wk * v2, εP2)
-        v2sum, εv2 = compensated_summation(v2sum, wk * (v1 * v1 + v2 * v2), εv2)
+        av = max(abs(T(v[1, k])), abs(T(v[2, k])))
+        if av > v_max
+            v_max = av
+        end
     end
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total weight must be positive and finite, got $mass"))
     all(isfinite, v) || throw(ArgumentError(
         "velocity_moments requires finite velocities"))
 
-    u1 = P1 / mass
-    u2 = P2 / mass
-    s11 = zero(T)
-    εs11 = zero(T)
-    s22 = zero(T)
-    εs22 = zero(T)
-    s12 = zero(T)
-    εs12 = zero(T)
-    s4 = zero(T)
-    εs4 = zero(T)
-    @inbounds for k in eachindex(w)
-        wk = T(w[k])
-        c1 = T(v[1, k]) - u1
-        c2 = T(v[2, k]) - u2
-        r2 = c1 * c1 + c2 * c2
-        s11, εs11 = compensated_summation(s11, wk * c1 * c1, εs11)
-        s22, εs22 = compensated_summation(s22, wk * c2 * c2, εs22)
-        s12, εs12 = compensated_summation(s12, wk * c1 * c2, εs12)
-        s4, εs4 = compensated_summation(s4, wk * r2 * r2, εs4)
+    u1 = zero(T)
+    εu1 = zero(T)
+    u2 = zero(T)
+    εu2 = zero(T)
+    s_v2 = zero(T)
+    εv2 = zero(T)
+    if v_max > zero(T)
+        @inbounds for k in eachindex(w)
+            wn = T(w[k]) / mass
+            v1 = T(v[1, k])
+            v2 = T(v[2, k])
+            u1, εu1 = compensated_summation(u1, wn * v1, εu1)
+            u2, εu2 = compensated_summation(u2, wn * v2, εu2)
+            sv1 = v1 / v_max
+            sv2 = v2 / v_max
+            s_v2, εv2 = compensated_summation(s_v2, wn * (sv1 * sv1 + sv2 * sv2), εv2)
+        end
     end
-    inv_m = inv(mass)
-    T11 = s11 * inv_m
-    T22 = s22 * inv_m
+    P1 = mass * u1
+    P2 = mass * u2
+    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+
+    c_scale = zero(T)
+    @inbounds for k in eachindex(w)
+        ac = max(abs(T(v[1, k]) - u1), abs(T(v[2, k]) - u2))
+        if ac > c_scale
+            c_scale = ac
+        end
+    end
+    T11 = zero(T)
+    T22 = zero(T)
+    T12 = zero(T)
+    M4 = zero(T)
+    if c_scale > zero(T)
+        m11_s = zero(T)
+        ε11 = zero(T)
+        m22_s = zero(T)
+        ε22 = zero(T)
+        m12_s = zero(T)
+        ε12 = zero(T)
+        m4_s = zero(T)
+        εm4 = zero(T)
+        @inbounds for k in eachindex(w)
+            wn = T(w[k]) / mass
+            sc1 = (T(v[1, k]) - u1) / c_scale
+            sc2 = (T(v[2, k]) - u2) / c_scale
+            sr2 = sc1 * sc1 + sc2 * sc2
+            m11_s, ε11 = compensated_summation(m11_s, wn * (sc1 * sc1), ε11)
+            m22_s, ε22 = compensated_summation(m22_s, wn * (sc2 * sc2), ε22)
+            m12_s, ε12 = compensated_summation(m12_s, wn * (sc1 * sc2), ε12)
+            m4_s, εm4 = compensated_summation(m4_s, wn * (sr2 * sr2), εm4)
+        end
+        T11 = (m11_s * c_scale) * c_scale
+        T22 = (m22_s * c_scale) * c_scale
+        T12 = (m12_s * c_scale) * c_scale
+        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+    end
     return (
         mass = mass,
         P1 = P1,
         P2 = P2,
         momentum = SVector{2, T}(P1, P2),
         mean_velocity = SVector{2, T}(u1, u2),
-        energy = v2sum / T(2),
+        energy = energy,
         temperature = (T11 + T22) / T(2),
         T11 = T11,
         T22 = T22,
-        T12 = s12 * inv_m,
-        M4 = s4 * inv_m
+        T12 = T12,
+        M4 = M4
     )
 end
 
@@ -223,45 +277,80 @@ function velocity_moments(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
 
-    mass = zero(T)
-    P = zero(T)
-    v2sum = zero(T)
+    f_scale = zero(T)
+    v_max = zero(T)
     @inbounds for r in eachindex(x)
         f = T(fv[r])
         isfinite(f) || throw(ArgumentError(
             "velocity_moments requires finite spline values, got $f at v = $(x[r])"))
-        wf = T(w[r]) * f
-        vr = T(x[r])
-        mass += wf
-        P += wf * vr
-        v2sum += wf * vr * vr
+        af = abs(f)
+        if af > f_scale
+            f_scale = af
+        end
+        av = abs(T(x[r]))
+        if av > v_max
+            v_max = av
+        end
     end
+    mass_s = zero(T)
+    if f_scale > zero(T)
+        @inbounds for r in eachindex(x)
+            mass_s += T(w[r]) * (T(fv[r]) / f_scale)
+        end
+    end
+    mass = f_scale * mass_s
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total mass must be positive and finite, got $mass"))
 
-    u = P / mass
-    s2 = zero(T)
-    s3 = zero(T)
-    s4 = zero(T)
-    @inbounds for r in eachindex(x)
-        wf = T(w[r]) * T(fv[r])
-        c = T(x[r]) - u
-        c2 = c * c
-        s2 += wf * c2
-        s3 += wf * c2 * c
-        s4 += wf * c2 * c2
+    u = zero(T)
+    s_v2 = zero(T)
+    if v_max > zero(T)
+        @inbounds for r in eachindex(x)
+            wn = T(w[r]) * ((T(fv[r]) / f_scale) / mass_s)
+            vr = T(x[r])
+            u += wn * vr
+            sv = vr / v_max
+            s_v2 += wn * (sv * sv)
+        end
     end
-    inv_m = inv(mass)
-    temp = s2 * inv_m
-    M3 = s3 * inv_m
-    M4 = s4 * inv_m
+    P = mass * u
+    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+
+    c_scale = zero(T)
+    @inbounds for r in eachindex(x)
+        ac = abs(T(x[r]) - u)
+        if ac > c_scale
+            c_scale = ac
+        end
+    end
+    temp = zero(T)
+    M3 = zero(T)
+    M4 = zero(T)
+    kappa4 = zero(T)
+    if c_scale > zero(T)
+        m2_s = zero(T)
+        m3_s = zero(T)
+        m4_s = zero(T)
+        @inbounds for r in eachindex(x)
+            wn = T(w[r]) * ((T(fv[r]) / f_scale) / mass_s)
+            sc = (T(x[r]) - u) / c_scale
+            sc2 = sc * sc
+            m2_s += wn * sc2
+            m3_s += wn * sc2 * sc
+            m4_s += wn * sc2 * sc2
+        end
+        temp = (m2_s * c_scale) * c_scale
+        M3 = ((m3_s * c_scale) * c_scale) * c_scale
+        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+        kappa4_s = m4_s - T(3) * m2_s * m2_s
+        kappa4 = (((kappa4_s * c_scale) * c_scale) * c_scale) * c_scale
+    end
     kappa3 = M3
-    kappa4 = M4 - T(3) * temp * temp
     return (
         mass = mass,
         momentum = P,
         mean_velocity = u,
-        energy = v2sum / T(2),
+        energy = energy,
         temperature = temp,
         M3 = M3,
         M4 = M4,
@@ -277,62 +366,116 @@ function velocity_moments(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
 
-    mass = zero(T)
-    P1 = zero(T)
-    P2 = zero(T)
-    v2sum = zero(T)
+    f_scale = zero(T)
+    v_max = zero(T)
     @inbounds for j in eachindex(X2)
-        v2 = T(X2[j])
-        w2 = T(W2[j])
+        av2 = abs(T(X2[j]))
+        if av2 > v_max
+            v_max = av2
+        end
         for i in eachindex(X1)
             f = T(F[i, j])
             isfinite(f) || throw(ArgumentError(
                 "velocity_moments requires finite spline values, got $f at v = $((X1[i], X2[j]))"))
-            wf = T(W1[i]) * w2 * f
-            v1 = T(X1[i])
-            mass += wf
-            P1 += wf * v1
-            P2 += wf * v2
-            v2sum += wf * (v1 * v1 + v2 * v2)
+            af = abs(f)
+            if af > f_scale
+                f_scale = af
+            end
         end
     end
+    @inbounds for i in eachindex(X1)
+        av1 = abs(T(X1[i]))
+        if av1 > v_max
+            v_max = av1
+        end
+    end
+    mass_s = zero(T)
+    if f_scale > zero(T)
+        @inbounds for j in eachindex(X2)
+            w2 = T(W2[j])
+            for i in eachindex(X1)
+                mass_s += (T(W1[i]) * w2) * (T(F[i, j]) / f_scale)
+            end
+        end
+    end
+    mass = f_scale * mass_s
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total mass must be positive and finite, got $mass"))
 
-    u1 = P1 / mass
-    u2 = P2 / mass
-    s11 = zero(T)
-    s22 = zero(T)
-    s12 = zero(T)
-    s4 = zero(T)
-    @inbounds for j in eachindex(X2)
-        c2 = T(X2[j]) - u2
-        w2 = T(W2[j])
-        for i in eachindex(X1)
-            wf = T(W1[i]) * w2 * T(F[i, j])
-            c1 = T(X1[i]) - u1
-            r2 = c1 * c1 + c2 * c2
-            s11 += wf * c1 * c1
-            s22 += wf * c2 * c2
-            s12 += wf * c1 * c2
-            s4 += wf * r2 * r2
+    u1 = zero(T)
+    u2 = zero(T)
+    s_v2 = zero(T)
+    if v_max > zero(T)
+        @inbounds for j in eachindex(X2)
+            v2 = T(X2[j])
+            sv2 = v2 / v_max
+            w2 = T(W2[j])
+            for i in eachindex(X1)
+                wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
+                v1 = T(X1[i])
+                sv1 = v1 / v_max
+                u1 += wn * v1
+                u2 += wn * v2
+                s_v2 += wn * (sv1 * sv1 + sv2 * sv2)
+            end
         end
     end
-    inv_m = inv(mass)
-    T11 = s11 * inv_m
-    T22 = s22 * inv_m
+    P1 = mass * u1
+    P2 = mass * u2
+    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+
+    c_scale = zero(T)
+    @inbounds for i in eachindex(X1)
+        ac1 = abs(T(X1[i]) - u1)
+        if ac1 > c_scale
+            c_scale = ac1
+        end
+    end
+    @inbounds for j in eachindex(X2)
+        ac2 = abs(T(X2[j]) - u2)
+        if ac2 > c_scale
+            c_scale = ac2
+        end
+    end
+    T11 = zero(T)
+    T22 = zero(T)
+    T12 = zero(T)
+    M4 = zero(T)
+    if c_scale > zero(T)
+        m11_s = zero(T)
+        m22_s = zero(T)
+        m12_s = zero(T)
+        m4_s = zero(T)
+        @inbounds for j in eachindex(X2)
+            sc2 = (T(X2[j]) - u2) / c_scale
+            w2 = T(W2[j])
+            for i in eachindex(X1)
+                wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
+                sc1 = (T(X1[i]) - u1) / c_scale
+                sr2 = sc1 * sc1 + sc2 * sc2
+                m11_s += wn * (sc1 * sc1)
+                m22_s += wn * (sc2 * sc2)
+                m12_s += wn * (sc1 * sc2)
+                m4_s += wn * (sr2 * sr2)
+            end
+        end
+        T11 = (m11_s * c_scale) * c_scale
+        T22 = (m22_s * c_scale) * c_scale
+        T12 = (m12_s * c_scale) * c_scale
+        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+    end
     return (
         mass = mass,
         P1 = P1,
         P2 = P2,
         momentum = SVector{2, T}(P1, P2),
         mean_velocity = SVector{2, T}(u1, u2),
-        energy = v2sum / T(2),
+        energy = energy,
         temperature = (T11 + T22) / T(2),
         T11 = T11,
         T22 = T22,
-        T12 = s12 * inv_m,
-        M4 = s4 * inv_m
+        T12 = T12,
+        M4 = M4
     )
 end
 
@@ -375,37 +518,54 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
 
-    mass = zero(T)
-    P = zero(T)
+    f_scale = zero(T)
     @inbounds for r in eachindex(x)
         f = T(fv[r])
         _check_log_defined(f, x[r])
-        wf = T(w[r]) * f
-        mass += wf
-        P += wf * T(x[r])
+        af = abs(f)
+        if af > f_scale
+            f_scale = af
+        end
     end
+    mass_s = zero(T)
+    εmass = zero(T)
+    @inbounds for r in eachindex(x)
+        mass_s, εmass = compensated_summation(mass_s, T(w[r]) * (T(fv[r]) / f_scale), εmass)
+    end
+    mass = f_scale * mass_s
     isfinite(mass) && mass > zero(T) || throw(DomainError(
         mass, "relative_entropy requires positive finite total mass"))
-    u = P / mass
+
+    u = zero(T)
+    εu = zero(T)
+    @inbounds for r in eachindex(x)
+        u, εu = compensated_summation(
+            u, T(w[r]) * ((T(fv[r]) / f_scale) / mass_s) *
+               T(x[r]), εu)
+    end
     s2 = zero(T)
+    εs2 = zero(T)
     @inbounds for r in eachindex(x)
         c = T(x[r]) - u
-        s2 += T(w[r]) * T(fv[r]) * c * c
+        s2, εs2 = compensated_summation(
+            s2, T(w[r]) * ((T(fv[r]) / f_scale) / mass_s) * (c * c), εs2)
     end
-    temp = s2 / mass
+    temp = s2
     isfinite(temp) && temp > zero(T) || throw(DomainError(
         temp, "relative_entropy requires positive finite temperature"))
 
-    log_pref = log(mass) - log(T(2) * T(π) * temp) / T(2)
-    inv_2T = inv(T(2) * temp)
-    H = zero(T)
+    log_pref_norm = -(log(T(2) * T(π)) + log(temp)) / T(2)
+    inv_σ = inv(sqrt(temp))
+    H_norm = zero(T)
+    εH = zero(T)
     @inbounds for r in eachindex(x)
-        f = T(fv[r])
-        c = T(x[r]) - u
-        log_M = log_pref - c * c * inv_2T
-        H += T(w[r]) * f * (log(abs(f)) - log_M)
+        fn = (T(fv[r]) / f_scale) / mass_s
+        z = (T(x[r]) - u) * inv_σ
+        log_M_norm = log_pref_norm - (z * z) / T(2)
+        H_norm, εH = compensated_summation(
+            H_norm, T(w[r]) * fn * (log(abs(fn)) - log_M_norm), εH)
     end
-    return H
+    return mass * H_norm
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
@@ -415,52 +575,74 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
 
-    mass = zero(T)
-    P1 = zero(T)
-    P2 = zero(T)
+    f_scale = zero(T)
+    @inbounds for j in eachindex(X2)
+        for i in eachindex(X1)
+            f = T(F[i, j])
+            _check_log_defined(f, (X1[i], X2[j]))
+            af = abs(f)
+            if af > f_scale
+                f_scale = af
+            end
+        end
+    end
+    mass_s = zero(T)
+    εmass = zero(T)
+    @inbounds for j in eachindex(X2)
+        w2 = T(W2[j])
+        for i in eachindex(X1)
+            mass_s, εmass = compensated_summation(
+                mass_s, (T(W1[i]) * w2) * (T(F[i, j]) / f_scale), εmass)
+        end
+    end
+    mass = f_scale * mass_s
+    isfinite(mass) && mass > zero(T) || throw(DomainError(
+        mass, "relative_entropy requires positive finite total mass"))
+
+    u1 = zero(T)
+    εu1 = zero(T)
+    u2 = zero(T)
+    εu2 = zero(T)
     @inbounds for j in eachindex(X2)
         v2 = T(X2[j])
         w2 = T(W2[j])
         for i in eachindex(X1)
-            f = T(F[i, j])
-            _check_log_defined(f, (X1[i], X2[j]))
-            wf = T(W1[i]) * w2 * f
-            mass += wf
-            P1 += wf * T(X1[i])
-            P2 += wf * v2
+            wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
+            u1, εu1 = compensated_summation(u1, wn * T(X1[i]), εu1)
+            u2, εu2 = compensated_summation(u2, wn * v2, εu2)
         end
     end
-    isfinite(mass) && mass > zero(T) || throw(DomainError(
-        mass, "relative_entropy requires positive finite total mass"))
-    u1 = P1 / mass
-    u2 = P2 / mass
     s2 = zero(T)
+    εs2 = zero(T)
     @inbounds for j in eachindex(X2)
         c2 = T(X2[j]) - u2
         w2 = T(W2[j])
         for i in eachindex(X1)
             c1 = T(X1[i]) - u1
-            s2 += T(W1[i]) * w2 * T(F[i, j]) * (c1 * c1 + c2 * c2)
+            wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
+            s2, εs2 = compensated_summation(s2, wn * (c1 * c1 + c2 * c2), εs2)
         end
     end
-    temp = s2 / (T(2) * mass)
+    temp = s2 / T(2)
     isfinite(temp) && temp > zero(T) || throw(DomainError(
         temp, "relative_entropy requires positive finite temperature"))
 
-    log_pref = log(mass) - log(T(2) * T(π) * temp)
-    inv_2T = inv(T(2) * temp)
-    H = zero(T)
+    log_pref_norm = -(log(T(2) * T(π)) + log(temp))
+    inv_σ = inv(sqrt(temp))
+    H_norm = zero(T)
+    εH = zero(T)
     @inbounds for j in eachindex(X2)
-        c2 = T(X2[j]) - u2
+        z2 = (T(X2[j]) - u2) * inv_σ
         w2 = T(W2[j])
         for i in eachindex(X1)
-            f = T(F[i, j])
-            c1 = T(X1[i]) - u1
-            log_M = log_pref - (c1 * c1 + c2 * c2) * inv_2T
-            H += T(W1[i]) * w2 * f * (log(abs(f)) - log_M)
+            fn = (T(F[i, j]) / f_scale) / mass_s
+            z1 = (T(X1[i]) - u1) * inv_σ
+            log_M_norm = log_pref_norm - (z1 * z1 + z2 * z2) / T(2)
+            H_norm, εH = compensated_summation(
+                H_norm, (T(W1[i]) * w2) * fn * (log(abs(fn)) - log_M_norm), εH)
         end
     end
-    return H
+    return mass * H_norm
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, VD}) where {DT, XD, VD}
@@ -474,14 +656,19 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}, eq_func) where {
     w = quadrature_weights(q)
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
-    ref1 = eq_func(T(x[firstindex(x)]))
-    R = float(promote_type(T, typeof(ref1)))
+    refs = [eq_func(T(xi)) for xi in x]
+    @inbounds for r in eachindex(x)
+        f0 = T(fv[r])
+        _check_log_defined(f0, x[r])
+        refs[r] isa Real || throw(ArgumentError(
+            "reference density in relative_entropy must be Real, got $(typeof(refs[r]))"))
+    end
+    R = float(promote_type(T, _collection_eltype(refs)))
 
     H = zero(R)
     @inbounds for r in eachindex(x)
         f = R(fv[r])
-        _check_log_defined(f, x[r])
-        m = R(eq_func(T(x[r])))
+        m = R(refs[r])
         (isfinite(m) && m > zero(R)) || throw(DomainError(
             m, "reference density in relative_entropy must be positive and finite at v = $(x[r])"))
         H += R(w[r]) * f * (log(abs(f)) - log(m))
@@ -495,8 +682,17 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}, eq_func) where {
     W1, W2 = quadrature_weights(q1), quadrature_weights(q2)
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
-    ref1 = eq_func((T(X1[firstindex(X1)]), T(X2[firstindex(X2)])))
-    R = float(promote_type(T, typeof(ref1)))
+    refs = [eq_func((T(X1[i]), T(X2[j]))) for i in eachindex(X1), j in eachindex(X2)]
+    @inbounds for j in eachindex(X2)
+        v2 = T(X2[j])
+        for i in eachindex(X1)
+            pt = (T(X1[i]), v2)
+            _check_log_defined(T(F[i, j]), pt)
+            refs[i, j] isa Real || throw(ArgumentError(
+                "reference density in relative_entropy must be Real, got $(typeof(refs[i, j]))"))
+        end
+    end
+    R = float(promote_type(T, _collection_eltype(refs)))
 
     H = zero(R)
     @inbounds for j in eachindex(X2)
@@ -505,8 +701,7 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}, eq_func) where {
         for i in eachindex(X1)
             pt = (T(X1[i]), v2)
             f = R(F[i, j])
-            _check_log_defined(f, pt)
-            m = R(eq_func(pt))
+            m = R(refs[i, j])
             (isfinite(m) && m > zero(R)) || throw(DomainError(
                 m, "reference density in relative_entropy must be positive and finite at v = $pt"))
             H += R(W1[i]) * w2 * f * (log(abs(f)) - log(m))
@@ -557,7 +752,7 @@ function discrete_h_residual(S::AbstractVector{<:Real};
     return (
         increments = increments,
         max_increase = max_inc,
-        monotone = max_inc ≤ T(atol)
+        monotone = max_inc ≤ atol
     )
 end
 
@@ -593,7 +788,7 @@ function fisher_information(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
         df = T(dfv[r])
         isfinite(df) || throw(DomainError(
             df, "non-finite spline derivative in fisher_information at v = $(x[r])"))
-        I_val += T(w[r]) * (df * df) / abs(f)
+        I_val += T(w[r]) * (df * (df / abs(f)))
     end
     return I_val
 end
@@ -616,7 +811,8 @@ function fisher_information(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
             (isfinite(g1) && isfinite(g2)) || throw(DomainError(
                 (g1, g2),
                 "non-finite spline derivative in fisher_information at v = $((X1[i], X2[j]))"))
-            I_val += T(W1[i]) * w2 * (g1 * g1 + g2 * g2) / abs(f)
+            af = abs(f)
+            I_val += T(W1[i]) * w2 * (g1 * (g1 / af) + g2 * (g2 / af))
         end
     end
     return I_val
@@ -721,26 +917,40 @@ function density_errors(sdist::SplineDistribution{DT, XD, 1}, reference) where {
     w = quadrature_weights(q)
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
-    ref1 = reference(T(x[firstindex(x)]))
-    R = float(promote_type(T, typeof(ref1)))
+    refs = [reference(T(xi)) for xi in x]
+    @inbounds for r in eachindex(x)
+        refs[r] isa Real || throw(ArgumentError(
+            "density_errors requires Real reference values, got $(typeof(refs[r]))"))
+    end
+    R = float(promote_type(T, _collection_eltype(refs)))
 
     l1 = zero(R)
-    l2_sq = zero(R)
+    scale = zero(R)
+    ssq = zero(R)
     linf = zero(R)
     @inbounds for r in eachindex(x)
         f = R(fv[r])
-        ref = R(reference(T(x[r])))
+        ref = R(refs[r])
         (isfinite(f) && isfinite(ref)) || throw(ArgumentError(
             "density_errors requires finite spline and reference values at v = $(x[r])"))
         err = abs(f - ref)
         wr = R(w[r])
         l1 += wr * err
-        l2_sq += wr * err * err
+        if err > zero(R)
+            if err > scale
+                ratio = scale / err
+                ssq = ssq * (ratio * ratio) + wr
+                scale = err
+            else
+                ratio = err / scale
+                ssq += wr * (ratio * ratio)
+            end
+        end
         if err > linf
             linf = err
         end
     end
-    return (L1 = l1, L2 = sqrt(l2_sq), Linf = linf)
+    return (L1 = l1, L2 = scale * sqrt(ssq), Linf = linf)
 end
 
 function density_errors(sdist::SplineDistribution{DT, XD, 2}, reference) where {DT, XD}
@@ -749,11 +959,18 @@ function density_errors(sdist::SplineDistribution{DT, XD, 2}, reference) where {
     W1, W2 = quadrature_weights(q1), quadrature_weights(q2)
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
-    ref1 = reference((T(X1[firstindex(X1)]), T(X2[firstindex(X2)])))
-    R = float(promote_type(T, typeof(ref1)))
+    refs = [reference((T(X1[i]), T(X2[j]))) for i in eachindex(X1), j in eachindex(X2)]
+    @inbounds for j in eachindex(X2)
+        for i in eachindex(X1)
+            refs[i, j] isa Real || throw(ArgumentError(
+                "density_errors requires Real reference values, got $(typeof(refs[i, j]))"))
+        end
+    end
+    R = float(promote_type(T, _collection_eltype(refs)))
 
     l1 = zero(R)
-    l2_sq = zero(R)
+    scale = zero(R)
+    ssq = zero(R)
     linf = zero(R)
     @inbounds for j in eachindex(X2)
         v2 = T(X2[j])
@@ -761,19 +978,28 @@ function density_errors(sdist::SplineDistribution{DT, XD, 2}, reference) where {
         for i in eachindex(X1)
             pt = (T(X1[i]), v2)
             f = R(F[i, j])
-            ref = R(reference(pt))
+            ref = R(refs[i, j])
             (isfinite(f) && isfinite(ref)) || throw(ArgumentError(
                 "density_errors requires finite spline and reference values at v = $pt"))
             err = abs(f - ref)
             wij = R(W1[i]) * w2
             l1 += wij * err
-            l2_sq += wij * err * err
+            if err > zero(R)
+                if err > scale
+                    ratio = scale / err
+                    ssq = ssq * (ratio * ratio) + wij
+                    scale = err
+                else
+                    ratio = err / scale
+                    ssq += wij * (ratio * ratio)
+                end
+            end
             if err > linf
                 linf = err
             end
         end
     end
-    return (L1 = l1, L2 = sqrt(l2_sq), Linf = linf)
+    return (L1 = l1, L2 = scale * sqrt(ssq), Linf = linf)
 end
 
 function density_errors(sdist::SplineDistribution{DT, XD, VD}, reference) where {DT, XD, VD}
@@ -784,6 +1010,54 @@ end
 # ------------------------------------------------------------------------------
 # Exponential decay rates
 # ------------------------------------------------------------------------------
+
+function _log_decay_rate(::Type{T}, t, g_iter, g0::T, threshold::Real) where {T}
+    cutoff = T(threshold) * g0
+
+    n = 0
+    t_min = T(Inf)
+    t_max = T(-Inf)
+    y_sum = zero(T)
+    for (ti, g) in zip(t, g_iter)
+        τ = T(ti)
+        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+            n += 1
+            if τ < t_min
+                t_min = τ
+            end
+            if τ > t_max
+                t_max = τ
+            end
+            y_sum += log(g)
+        end
+    end
+    n ≥ 2 && t_max > t_min || return T(NaN)
+
+    t_mid = t_min / T(2) + t_max / T(2)
+    t_scale = max(t_max - t_mid, t_mid - t_min)
+    s_sum = zero(T)
+    for (ti, g) in zip(t, g_iter)
+        τ = T(ti)
+        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+            s_sum += (τ - t_mid) / t_scale
+        end
+    end
+    s_mean = s_sum / T(n)
+    y_mean = y_sum / T(n)
+
+    num = zero(T)
+    den = zero(T)
+    for (ti, g) in zip(t, g_iter)
+        τ = T(ti)
+        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+            ds = (τ - t_mid) / t_scale - s_mean
+            num += ds * (log(g) - y_mean)
+            den += ds * ds
+        end
+    end
+    den > zero(T) || return T(NaN)
+    return -(num / den) / t_scale
+end
 
 """
     decay_rate(t, series; threshold = 1e-12) -> Real
@@ -812,44 +1086,7 @@ function decay_rate(t::AbstractVector{<:Real}, series::AbstractVector{<:Real};
 
     T = float(promote_type(eltype(t), eltype(series)))
     g0 = abs(T(series[firstindex(series)]))
-    cutoff = T(threshold) * g0
-
-    n = 0
-    t_first = zero(T)
-    has_spread = false
-    t_sum = zero(T)
-    y_sum = zero(T)
-    @inbounds for (ti, yi) in zip(t, series)
-        τ = T(ti)
-        g = abs(T(yi))
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
-            n += 1
-            if n == 1
-                t_first = τ
-            elseif τ != t_first
-                has_spread = true
-            end
-            t_sum += τ
-            y_sum += log(g)
-        end
-    end
-    n ≥ 2 && has_spread || return T(NaN)
-
-    t_mean = t_sum / T(n)
-    y_mean = y_sum / T(n)
-    num = zero(T)
-    den = zero(T)
-    @inbounds for (ti, yi) in zip(t, series)
-        τ = T(ti)
-        g = abs(T(yi))
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
-            dt = τ - t_mean
-            num += dt * (log(g) - y_mean)
-            den += dt * dt
-        end
-    end
-    den > zero(T) || return T(NaN)
-    return -(num / den)
+    return _log_decay_rate(T, t, (abs(T(y)) for y in series), g0, threshold)
 end
 
 """
@@ -879,44 +1116,8 @@ function anisotropy_decay_rate(t::AbstractVector{<:Real}, T11::AbstractVector{<:
 
     T = float(promote_type(eltype(t), eltype(T11), eltype(T22)))
     g0 = abs(T(T11[firstindex(T11)]) - T(T22[firstindex(T22)]))
-    cutoff = T(threshold) * g0
-
-    n = 0
-    t_first = zero(T)
-    has_spread = false
-    t_sum = zero(T)
-    y_sum = zero(T)
-    @inbounds for (ti, a, b) in zip(t, T11, T22)
-        τ = T(ti)
-        g = abs(T(a) - T(b))
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
-            n += 1
-            if n == 1
-                t_first = τ
-            elseif τ != t_first
-                has_spread = true
-            end
-            t_sum += τ
-            y_sum += log(g)
-        end
-    end
-    n ≥ 2 && has_spread || return T(NaN)
-
-    t_mean = t_sum / T(n)
-    y_mean = y_sum / T(n)
-    num = zero(T)
-    den = zero(T)
-    @inbounds for (ti, a, b) in zip(t, T11, T22)
-        τ = T(ti)
-        g = abs(T(a) - T(b))
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
-            dt = τ - t_mean
-            num += dt * (log(g) - y_mean)
-            den += dt * dt
-        end
-    end
-    den > zero(T) || return T(NaN)
-    return -(num / den)
+    return _log_decay_rate(
+        T, t, (abs(T(a) - T(b)) for (a, b) in zip(T11, T22)), g0, threshold)
 end
 
 # ------------------------------------------------------------------------------
@@ -1016,8 +1217,13 @@ end
 # Exact analytical solutions: Mehler-kernel Dougherty & 2D BKW
 # ------------------------------------------------------------------------------
 
-@inline _collection_eltype(c::AbstractArray) = eltype(c)
-@inline _collection_eltype(c::Tuple) = mapreduce(typeof, promote_type, c)
+@inline function _collection_eltype(c::AbstractArray)
+    E = eltype(c)
+    return isconcretetype(E) ? E :
+           (isempty(c) ? Float64 : mapreduce(typeof, promote_type, c))
+end
+@inline _collection_eltype(c::Tuple) = isempty(c) ? Float64 :
+                                       mapreduce(typeof, promote_type, c)
 
 @doc raw"""
     mehler_density(v, t, weights, means, variances; ν = 1) -> Real
@@ -1045,13 +1251,15 @@ so mass, mean velocity, and variance are conserved identically while central cum
   non-finite.
 """
 function mehler_density(v::Real, t::Real, weights, means, variances;
-        ν::Real = one(float(promote_type(typeof(v), typeof(t)))))
+        ν::Union{Nothing, Real} = nothing)
     isfinite(v) || throw(ArgumentError(
         "mehler_density requires finite velocity v, got $v"))
     isfinite(t) && t ≥ 0 || throw(ArgumentError(
         "mehler_density requires finite non-negative time t, got $t"))
-    isfinite(ν) && ν ≥ 0 || throw(ArgumentError(
-        "mehler_density requires finite non-negative collision frequency ν, got $ν"))
+    if ν !== nothing
+        isfinite(ν) && ν ≥ 0 || throw(ArgumentError(
+            "mehler_density requires finite non-negative collision frequency ν, got $ν"))
+    end
     length(weights) == length(means) == length(variances) || throw(DimensionMismatch(
         "mehler_density requires equal lengths for weights, means, and variances, " *
         "got $(length(weights)), $(length(means)), $(length(variances))"))
@@ -1059,50 +1267,79 @@ function mehler_density(v::Real, t::Real, weights, means, variances;
         "mehler_density requires at least one Gaussian component"))
 
     for (α, μ, σ²) in zip(weights, means, variances)
-        (isfinite(α) && α > 0) || throw(ArgumentError(
+        (α isa Real && isfinite(α) && α > 0) || throw(ArgumentError(
             "mehler_density requires positive finite weights, got $α"))
-        isfinite(μ) || throw(ArgumentError(
+        (μ isa Real && isfinite(μ)) || throw(ArgumentError(
             "mehler_density requires finite component means, got $μ"))
-        (isfinite(σ²) && σ² > 0) || throw(ArgumentError(
+        (σ² isa Real && isfinite(σ²) && σ² > 0) || throw(ArgumentError(
             "mehler_density requires positive finite component variances, got $σ²"))
     end
 
-    T = float(promote_type(typeof(v), typeof(t), typeof(ν),
-        _collection_eltype(weights), _collection_eltype(means), _collection_eltype(variances)))
+    T_base = promote_type(typeof(v), typeof(t),
+        _collection_eltype(weights), _collection_eltype(means), _collection_eltype(variances))
+    T = float(ν === nothing ? T_base : promote_type(T_base, typeof(ν)))
+    νT = ν === nothing ? one(T) : T(ν)
     vt = T(v)
-    W = zero(T)
-    u_num = zero(T)
-    for (α, μ) in zip(weights, means)
-        W += T(α)
-        u_num += T(α) * T(μ)
+
+    w_scale = zero(T)
+    for α in weights
+        a = T(α)
+        if a > w_scale
+            w_scale = a
+        end
     end
+    W_scaled = zero(T)
+    for α in weights
+        W_scaled += T(α) / w_scale
+    end
+    W = w_scale * W_scaled
     isfinite(W) && W > zero(T) || throw(ArgumentError(
         "mehler_density requires positive finite total weight, got $W"))
-    u = u_num / W
 
-    θ_num = zero(T)
-    for (α, μ, σ²) in zip(weights, means, variances)
-        d = T(μ) - u
-        θ_num += T(α) * (T(σ²) + d * d)
+    u = zero(T)
+    for (α, μ) in zip(weights, means)
+        u += ((T(α) / w_scale) / W_scaled) * T(μ)
     end
-    θ = θ_num / W
 
-    e1 = exp(-T(ν) * T(t))
-    decay2 = -T(2) * T(ν) * T(t)
-    e2 = exp(decay2)
-    one_minus_e2 = -expm1(decay2)
+    s_θ = zero(T)
+    for (μ, σ²) in zip(means, variances)
+        m = max(abs(T(μ) - u), sqrt(T(σ²)))
+        if m > s_θ
+            s_θ = m
+        end
+    end
+    θ_scaled = zero(T)
+    for (α, μ, σ²) in zip(weights, means, variances)
+        wn = (T(α) / w_scale) / W_scaled
+        ds = (T(μ) - u) / s_θ
+        ss = sqrt(T(σ²)) / s_θ
+        θ_scaled += wn * (ss * ss + ds * ds)
+    end
+    σ_θ = s_θ * sqrt(θ_scaled)
+
+    e1 = exp(-νT * T(t))
+    decay2 = -T(2) * νT * T(t)
+    sqrt_one_minus_e2 = sqrt(-expm1(decay2))
+    inv_sqrt_2π = inv(sqrt(T(2) * T(π)))
 
     total = zero(T)
     for (α, μ, σ²) in zip(weights, means, variances)
         μ_t = u + e1 * (T(μ) - u)
-        σ2_t = one_minus_e2 * θ + e2 * T(σ²)
-        total += T(α) * exp(-(vt - μ_t)^2 / (T(2) * σ2_t)) / sqrt(T(2) * T(π) * σ2_t)
+        σ_t = hypot(sqrt_one_minus_e2 * σ_θ, e1 * sqrt(T(σ²)))
+        z = (vt - μ_t) / σ_t
+        ratio = T(α) / σ_t
+        term = if isfinite(ratio)
+            ratio * exp(-(z * z) / T(2)) * inv_sqrt_2π
+        else
+            exp(log(T(α)) - log(σ_t) - (z * z) / T(2)) * inv_sqrt_2π
+        end
+        total += term
     end
     return total
 end
 
 function mehler_density(ex::SkewedBimodal, v::Real, t::Real;
-        ν::Real = one(float(promote_type(typeof(v), typeof(t)))))
+        ν::Union{Nothing, Real} = nothing)
     return mehler_density(v, t, ex.weights, ex.means, ex.variances; ν)
 end
 
@@ -1114,6 +1351,12 @@ function _check_bkw_time(t::Real, t0::Real, ν::Real)
     τ ≥ 0 ||
         throw(ArgumentError("effective BKW time ν * t + t0 must be non-negative, got $τ"))
     return τ
+end
+
+@inline function _bkw_promoted_type(T_base::Type, t0, ν)
+    T1 = t0 === nothing ? T_base : promote_type(T_base, typeof(t0))
+    T2 = ν === nothing ? T1 : promote_type(T1, typeof(ν))
+    return float(T2)
 end
 
 """
@@ -1128,10 +1371,12 @@ of the 2D Maxwell-molecule (``\\gamma = 0``) BKW solution at time `t`, starting 
 
 - `ArgumentError` when `t`, `t0`, or `ν` is not finite, when `ν < 0`, or when `ν * t + t0 < 0`.
 """
-function bkw_fourth_moment(t::Real; t0::Real = oftype(float(t), 0.2),
-        ν::Real = one(float(t)))
-    τ = _check_bkw_time(t, t0, ν)
-    T = float(promote_type(typeof(t), typeof(t0), typeof(ν)))
+function bkw_fourth_moment(t::Real; t0::Union{Nothing, Real} = nothing,
+        ν::Union{Nothing, Real} = nothing)
+    T = _bkw_promoted_type(typeof(t), t0, ν)
+    t0_val = t0 === nothing ? T(0.2) : t0
+    ν_val = ν === nothing ? one(T) : ν
+    τ = _check_bkw_time(t, t0_val, ν_val)
     K = T(bkw_parameter(T(τ)))
     return T(8) * K * (T(2) - K)
 end
@@ -1156,21 +1401,23 @@ fourth moment [`bkw_fourth_moment`](@ref).
 - `DimensionMismatch` when `length(v) != 2`.
 - `ArgumentError` when `v`, `t`, `t0`, or `ν` is non-finite, when `ν < 0`, or when `ν * t + t0 < 0`.
 """
-function bkw_density(v, t::Real; t0::Real = oftype(float(t), 0.2),
-        ν::Real = one(float(t)))
-    length(v) == 2 || throw(DimensionMismatch(
-        "bkw_density requires a 2D velocity, got length $(length(v))"))
-    isfinite(v[1]) && isfinite(v[2]) || throw(ArgumentError(
+function bkw_density(v, t::Real; t0::Union{Nothing, Real} = nothing,
+        ν::Union{Nothing, Real} = nothing)
+    v1_raw, v2_raw = _unpack_2d_velocity(v, "bkw_density")
+    isfinite(v1_raw) && isfinite(v2_raw) || throw(ArgumentError(
         "bkw_density requires finite velocity components"))
-    τ = _check_bkw_time(t, t0, ν)
-    T = float(promote_type(typeof(v[1]), typeof(v[2]), typeof(t), typeof(t0), typeof(ν)))
+    T = _bkw_promoted_type(promote_type(typeof(v1_raw), typeof(v2_raw), typeof(t)), t0, ν)
+    t0_val = t0 === nothing ? T(0.2) : t0
+    ν_val = ν === nothing ? one(T) : ν
+    τ = _check_bkw_time(t, t0_val, ν_val)
     τT = T(τ)
     one_minus_K = exp(-T(2) * τT) / T(2)
     K = one(T) - one_minus_K
     A = -expm1(-T(2) * τT) / K
     B = one_minus_K / (T(2) * K * K)
-    v1 = T(v[1])
-    v2 = T(v[2])
+    v1 = T(v1_raw)
+    v2 = T(v2_raw)
+    max(abs(v1), abs(v2)) > sqrt(floatmax(T)) / T(2) && return zero(T)
     r2 = v1 * v1 + v2 * v2
     return exp(-r2 / (T(2) * K)) * (A + B * r2) / (T(2) * T(π) * K)
 end
@@ -1194,10 +1441,12 @@ to the Maxwellian limit ``-(1 + \log(2\pi))`` as ``t \to \infty``.
 
 - `ArgumentError` when `t`, `t0`, or `ν` is non-finite, when `ν < 0`, or when `ν * t + t0 < 0`.
 """
-function bkw_entropy(t::Real; t0::Real = oftype(float(t), 0.2),
-        ν::Real = one(float(t)))
-    τ = _check_bkw_time(t, t0, ν)
-    T = float(promote_type(typeof(t), typeof(t0), typeof(ν)))
+function bkw_entropy(t::Real; t0::Union{Nothing, Real} = nothing,
+        ν::Union{Nothing, Real} = nothing)
+    T = _bkw_promoted_type(typeof(t), t0, ν)
+    t0_val = t0 === nothing ? T(0.2) : t0
+    ν_val = ν === nothing ? one(T) : ν
+    τ = _check_bkw_time(t, t0_val, ν_val)
     τT = T(τ)
     S_M = -(one(T) + log(T(2) * T(π)))
     e = exp(-T(2) * τT) / T(2)
@@ -1240,6 +1489,8 @@ function density(::NormalDistribution, v::Real)
 end
 
 function density(::NormalDistribution, v::Union{Tuple, AbstractVector})
+    all(x -> x isa Real, v) || throw(ArgumentError(
+        "density for NormalDistribution requires Real velocity components"))
     T = float(_collection_eltype(v))
     d = length(v)
     r2 = zero(T)
@@ -1251,6 +1502,8 @@ function density(::NormalDistribution, v::Union{Tuple, AbstractVector})
 end
 
 function density(params::ShiftedNormalV, v::Real)
+    params.shift isa Real || throw(ArgumentError(
+        "density for ShiftedNormalV requires a Real shift, got $(typeof(params.shift))"))
     T = float(promote_type(typeof(params.shift), typeof(v)))
     d = T(v) - T(params.shift)
     return exp(-(d * d) / T(2)) / sqrt(T(2) * T(π))
@@ -1265,6 +1518,8 @@ function density(params::DoubleMaxwellian, v::Real)
 end
 
 function density(params::DoubleMaxwellian, v::Union{Tuple, AbstractVector})
+    all(x -> x isa Real, v) || throw(ArgumentError(
+        "density for DoubleMaxwellian requires Real velocity components"))
     T = float(promote_type(typeof(params.shift), _collection_eltype(v)))
     s = T(params.shift)
     d = length(v)

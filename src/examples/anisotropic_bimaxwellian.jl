@@ -47,13 +47,18 @@ struct AnisotropicBiMaxwellian{T <: Real} <: VlasovExample
         T0 = promote_type(typeof(variance_one), typeof(variance_two))
         m = mean === nothing ? (zero(T0), zero(T0)) : mean
         θ = angle === nothing ? zero(T0) : angle
+        m isa Union{Tuple, AbstractVector} || throw(ArgumentError(
+            "mean must be a 2-component Tuple or AbstractVector of Real numbers, got $(typeof(m))"))
         length(m) == 2 || throw(ArgumentError(
             "mean must have 2 components, got $(length(m))"))
-        _check_mean(m[1], "mean[1]")
-        _check_mean(m[2], "mean[2]")
-        isfinite(θ) || throw(ArgumentError("angle must be finite, got $θ"))
-        T = promote_type(T0, typeof(m[1]), typeof(m[2]), typeof(θ))
-        new{T}(T(variance_one), T(variance_two), (T(m[1]), T(m[2])), T(θ), seed)
+        m1, m2 = m
+        (m1 isa Real && m2 isa Real) || throw(ArgumentError(
+            "mean components must be Real, got ($(typeof(m1)), $(typeof(m2)))"))
+        _check_mean(m1, "mean[1]")
+        _check_mean(m2, "mean[2]")
+        (θ isa Real && isfinite(θ)) || throw(ArgumentError("angle must be finite, got $θ"))
+        T = promote_type(T0, typeof(m1), typeof(m2), typeof(θ))
+        new{T}(T(variance_one), T(variance_two), (T(m1), T(m2)), T(θ), seed)
     end
 end
 
@@ -84,19 +89,30 @@ function _check_mean(mean::Real, which)
     return nothing
 end
 
-function density(params::AnisotropicBiMaxwellian{P}, v) where {P}
+function _unpack_2d_velocity(v, name::AbstractString)
+    v isa Union{Tuple, AbstractVector} || throw(ArgumentError(
+        "$name requires a 2-component Tuple or AbstractVector of Real velocities, got $(typeof(v))"))
     length(v) == 2 || throw(DimensionMismatch(
-        "density for AnisotropicBiMaxwellian requires a 2D velocity, got length $(length(v))"))
-    T = float(promote_type(P, typeof(v[1]), typeof(v[2])))
-    s1 = T(params.variance_one)
-    s2 = T(params.variance_two)
-    d1 = T(v[1]) - T(params.mean[1])
-    d2 = T(v[2]) - T(params.mean[2])
+        "$name requires a 2D velocity, got length $(length(v))"))
+    v1, v2 = v
+    (v1 isa Real && v2 isa Real) || throw(ArgumentError(
+        "$name requires Real velocity components, got ($(typeof(v1)), $(typeof(v2)))"))
+    return v1, v2
+end
+
+function density(params::AnisotropicBiMaxwellian{P}, v) where {P}
+    v1_raw, v2_raw = _unpack_2d_velocity(v, "density for AnisotropicBiMaxwellian")
+    T = float(promote_type(P, typeof(v1_raw), typeof(v2_raw)))
+    σ1 = sqrt(T(params.variance_one))
+    σ2 = sqrt(T(params.variance_two))
+    d1 = T(v1_raw) - T(params.mean[1])
+    d2 = T(v2_raw) - T(params.mean[2])
     s, c = sincos(T(params.angle))
     z1 = c * d1 + s * d2
     z2 = -s * d1 + c * d2
-    return exp(-(z1 * z1) / (T(2) * s1) - (z2 * z2) / (T(2) * s2)) /
-           (T(2) * T(π) * sqrt(s1 * s2))
+    u1 = z1 / σ1
+    u2 = z2 / σ2
+    return ((exp(-(u1 * u1 + u2 * u2) / T(2)) / (T(2) * T(π))) / σ1) / σ2
 end
 
 function initialize!(dist::ParticleDistribution, params::AnisotropicBiMaxwellian,

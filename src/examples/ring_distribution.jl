@@ -40,21 +40,25 @@ struct RingDistribution{T <: Real} <: VlasovExample
     end
 end
 
-function _ring_normalization(r0::T, σ::T) where {T <: AbstractFloat}
-    a = r0 / σ
-    return T(2) * T(π) * σ *
-           (σ * exp(-(a * a) / T(2)) + r0 * sqrt(T(π) / T(2)) * erfc(-a / sqrt(T(2))))
+function _ring_unit_normalization(a::T) where {T <: AbstractFloat}
+    return exp(-(a * a) / T(2)) + a * sqrt(T(π) / T(2)) * erfc(-a / sqrt(T(2)))
+end
+
+function _ring_normalization(r0::Real, σ::Real)
+    T = float(promote_type(typeof(r0), typeof(σ)))
+    r0T, σT = T(r0), T(σ)
+    return T(2) * T(π) * σT * σT * _ring_unit_normalization(r0T / σT)
 end
 
 function density(params::RingDistribution{P}, v) where {P}
-    length(v) == 2 || throw(DimensionMismatch(
-        "density for RingDistribution requires a 2D velocity, got length $(length(v))"))
-    T = float(promote_type(P, typeof(v[1]), typeof(v[2])))
+    v1_raw, v2_raw = _unpack_2d_velocity(v, "density for RingDistribution")
+    T = float(promote_type(P, typeof(v1_raw), typeof(v2_raw)))
     r0 = T(params.radius)
     σ = T(params.width)
-    r = hypot(T(v[1]), T(v[2]))
-    Z = _ring_normalization(r0, σ)
-    return exp(-((r - r0) / σ)^2 / T(2)) / Z
+    r = hypot(T(v1_raw), T(v2_raw))
+    z_unit = _ring_unit_normalization(r0 / σ)
+    u = (r - r0) / σ
+    return ((exp(-(u * u) / T(2)) / (T(2) * T(π) * z_unit)) / σ) / σ
 end
 
 # Exact radial sampler for p(r) ∝ r * exp(-(r - r0)^2 / (2σ^2)) on r >= 0.

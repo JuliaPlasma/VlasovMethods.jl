@@ -54,7 +54,7 @@ vanishes quadratically at `v = 0`, and `K(t) → 1` is the Maxwellian.
 bkw_parameter(t) = 1 - exp(-2 * t) / 2
 
 function density(params::BKWDistribution, v)
-    return bkw_density(v, zero(params.time); t0 = params.time, ν = one(float(params.time)))
+    return bkw_density(v, zero(params.time); t0 = params.time)
 end
 
 function initialize!(dist::ParticleDistribution, params::BKWDistribution,
