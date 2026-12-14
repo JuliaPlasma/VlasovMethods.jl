@@ -1160,6 +1160,18 @@ end
     @test agree(range, reference_velocity_range(P.w, Vg))
 end
 
+@testset "the parity part in place, at an even and an odd number of rows, $T" for T in PRECISIONS
+    # the middle row of an odd number of rows is its own mirror: kept by +1, zero by −1
+    for n in (8, 9), parity in (+1, -1)
+
+        A = T.(randn(Xoshiro(n), n, 3))
+        P = VM._parity_part!(copy(A), parity)
+        @test eltype(P) === T
+        @test agree(P, (A .+ parity .* A[end:-1:1, :]) ./ 2)
+        @test P == parity .* P[end:-1:1, :]
+    end
+end
+
 @testset "one spline field under two weight widths against the reference, $T" for T in PRECISIONS
     # the moment bases of σ = 2 after a step under σ = 1, in the store of one field
     P = fixture_A(T)
