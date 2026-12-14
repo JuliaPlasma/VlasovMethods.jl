@@ -774,10 +774,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `dv == 0 ? Mk : Z`), two of the three `_shifted_apply!` calls of each offset add the zero
   matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
   end rows, two `nv × r` arrays of the scratch of the workspace, so that a warm call still
-  allocates nothing, passed to the weighted
-  `_shifted_gram!` with the weight `χ[j + dv]` and followed by zeroing rows `1` and `nv` of `L̇`;
-  or one method per name with a weight argument, which removes about 24 lines at one multiply per
-  term in the unweighted calls.
+  allocates nothing, passed to the weighted `_shifted_gram!` with the weight `χ[j + dv]` and
+  followed by zeroing rows `1` and `nv` of `L̇`; or one method per name with a weight argument,
+  which removes about 24 lines at one multiply per term in the unweighted calls.
 - **kind:** defect
 - **found:** 2026-11-23
 
