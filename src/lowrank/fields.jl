@@ -1,3 +1,27 @@
+# Arrays of the element type T by key and size: the same array for the same key and size on every
+# call, a new one on the first call, of unspecified contents. Arrays of distinct keys or sizes
+# share no memory, so a field may hold its scratch at every rank it has seen.
+struct _BufferStore{T}
+    vectors::Dict{Tuple{Symbol, Int}, Vector{T}}
+    matrices::Dict{Tuple{Symbol, Int, Int}, Matrix{T}}
+    pivots::Dict{Tuple{Symbol, Int}, Vector{Int}}
+end
+
+function _BufferStore{T}() where {T}
+    return _BufferStore{T}(Dict{Tuple{Symbol, Int}, Vector{T}}(),
+        Dict{Tuple{Symbol, Int, Int}, Matrix{T}}(), Dict{Tuple{Symbol, Int}, Vector{Int}}())
+end
+
+function _store!(s::_BufferStore{T}, key::Symbol, n::Integer) where {T}
+    return get!(() -> Vector{T}(undef, n), s.vectors, (key, Int(n)))
+end
+function _store!(s::_BufferStore{T}, key::Symbol, m::Integer, n::Integer) where {T}
+    return get!(() -> Matrix{T}(undef, m, n), s.matrices, (key, Int(m), Int(n)))
+end
+function _store_pivots!(s::_BufferStore, key::Symbol, n::Integer)
+    return get!(() -> Vector{Int}(undef, n), s.pivots, (key, Int(n)))
+end
+
 @doc raw"""
     LowRankFields1D1V(arakawa::Arakawa{T}, G::AbstractMatrix{T}, v::AbstractVector;
                       closure = PeriodicVelocityClosure())
@@ -23,12 +47,21 @@ The first method throws a `DimensionMismatch` when `size(G) != (nx, nx)` or
 
 The functions [`_kfield!`](@ref), [`_lfield!`](@ref), [`_sfield!`](@ref) and
 [`_potential!`](@ref) take the workspace.
+
+The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
+by name and size, so that a warm in-place evaluation allocates nothing at every rank it has
+seen; `buffers`, arrays by name and size for a step that takes the workspace; and `cache`,
+values by key for such a step. The use of one workspace from two tasks at once is therefore unsupported: each task takes
+its own.
 """
 struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
     arakawa::Arakawa{T}
     G::GT
     kinetic::Vector{T}
     closure::CT
+    scratch::_BufferStore{T}
+    buffers::_BufferStore{T}
+    cache::IdDict{Any, Any}
 
     function LowRankFields1D1V(
             arakawa::Arakawa{T}, G::AbstractMatrix{T}, v::AbstractVector;
@@ -45,7 +78,8 @@ struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
         if closure isa BoundedVelocityClosure
             kinetic[1] = kinetic[nv] = zero(T)
         end
-        new{T, typeof(G), typeof(closure)}(arakawa, G, kinetic, closure)
+        new{T, typeof(G), typeof(closure)}(arakawa, G, kinetic, closure, _BufferStore{T}(),
+            _BufferStore{T}(), IdDict{Any, Any}())
     end
 end
 
@@ -65,6 +99,19 @@ end
 # so the fields branch on the closure at run time; the branch is on a type parameter of the
 # workspace, and the compiler folds it.
 _bounded(w::LowRankFields1D1V) = w.closure isa BoundedVelocityClosure
+
+# The stores of a field workspace `w`, of the grid or of the spline space. `_scratch!` serves the
+# fields and the potentials of `w`. `_buffer!` and `_pivots!` serve the steps that take `w`: the
+# same array for the same key and size on every call, of unspecified contents, never one that
+# shares memory with an array of another key or size or with the scratch. `_cached!(build, w,
+# key)` returns the value stored under `key`, compared by `===`, and runs `build()` once per key,
+# on its first use; the caller does not mutate the value.
+_scratch!(w, key::Symbol, n::Integer) = _store!(w.scratch, key, n)
+_scratch!(w, key::Symbol, m::Integer, n::Integer) = _store!(w.scratch, key, m, n)
+_buffer!(w, key::Symbol, n::Integer) = _store!(w.buffers, key, n)
+_buffer!(w, key::Symbol, m::Integer, n::Integer) = _store!(w.buffers, key, m, n)
+_pivots!(w, key::Symbol, n::Integer) = _store_pivots!(w.buffers, key, n)
+_cached!(build, w, key) = get!(build, w.cache, key)
 
 # The factored form of Arakawa's Jacobian. With the offsets d (of h) and e (of f) in -1:1 per
 # direction, [h, f]_I = factor Σ_{d,e} A[d, e] h_{I+d} f_{I+e}, periodic in both directions. For
@@ -92,6 +139,9 @@ function _stencil_sum!(u, y, c)
     end
     return u
 end
+
+# the stencil sums ϕ̃ of length nx and k̃ of length nv of the scratch of `w`
+_stencil_scratch!(w) = (_scratch!(w, :ϕ̃, w.arakawa.nx), _scratch!(w, :k̃, w.arakawa.nv))
 
 # M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i
 function _shifted_gram!(M, Y, s)
@@ -197,16 +247,21 @@ function _cut_apply!(out, Y, s, js, u, P)
     return out
 end
 
-# the sum of the rows of V that the density reads: all rows, or the unknowns of the bounded closure
+# the sum of the rows of V that the density reads, all rows or the unknowns of the bounded
+# closure, as a view of a 1 × r row of the scratch: `sum!` reduces as `sum(V; dims = 1)` does
 function _velocity_sum(V, w)
-    _bounded(w) || return vec(sum(V; dims = 1))
-    return vec(sum(view(V, 2:(w.arakawa.nv - 1), :); dims = 1))
+    u = _scratch!(w, :u, 1, size(V, 2))
+    _bounded(w) ? sum!(u, view(V, 2:(w.arakawa.nv - 1), :)) : sum!(u, V)
+    return view(u, 1, :)
 end
 
+# the inputs in their order, by a `map` over the tuple, which the compiler unrolls: a loop over
+# the pairs of a named tuple boxes it
 function _check_alias(name, outname, out, inputs::NamedTuple)
-    for (label, x) in pairs(inputs)
+    map(keys(inputs), values(inputs)) do label, x
         Base.mightalias(out, x) && throw(ArgumentError(
             "$name: the output $outname shares memory with the input $label"))
+        return nothing
     end
     return nothing
 end
@@ -254,6 +309,7 @@ end
 @doc raw"""
     _kfield!(K̇, K, V, w::LowRankFields1D1V)
     _kfield!(K̇, K, V, w::LowRankFields1D1V, ϕ)
+    _kfield!(K̇, K, V, w::LowRankFields1D1V, ϕ, cols)
 
 Write the K-field of 1D1V Vlasov–Poisson into `K̇` and return it:
 
@@ -280,11 +336,21 @@ columns, at a cost of ``O((n_x + n_v) r^2)`` beyond the product with `G`.
 Throws a `DimensionMismatch` before any write when the sizes do not fit the grid of `w` and the
 rank `r = size(K, 2)`, and an `ArgumentError` when `K̇` shares memory with `K`, `V` or `ϕ`. At
 `r = 0` it returns the empty `K̇`. A non-finite entry propagates to the result, unchecked.
+
+With `cols`, a `UnitRange{Int}` within `1:r`, `K̇` of size `nx × length(cols)` receives the
+columns `cols` of the field at the frozen `ϕ`, the field of the test functions `V[:, cols]`. The
+block is the whole field, evaluated in the scratch of `w` and copied, so it equals that block of
+the whole field. An empty `cols` returns the empty `K̇`. Throws an `ArgumentError` before any
+write for a range outside `1:r` and on a workspace with the
+[`BoundedVelocityClosure`](@ref), and a `DimensionMismatch` for `K̇` of another size.
+
+The scratch of the evaluation is that of `w`, so a warm call allocates nothing at every rank that
+`w` has seen.
 """
 function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}) where {T}
     _check_kfield(K̇, K, V, w)
-    ϕ = _potential!(Vector{T}(undef, w.arakawa.nx), K, V, w)
+    ϕ = _potential!(_scratch!(w, :ϕ, w.arakawa.nx), K, V, w)
     return _kfield!(K̇, K, V, w, ϕ)
 end
 
@@ -296,8 +362,8 @@ function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T}, w::LowRankFields1D
     (; arakawa, kinetic) = w
     A = arakawa.A
     r = size(K, 2)
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    M0, Mk = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
 
     fill!(K̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -314,6 +380,7 @@ end
 @doc raw"""
     _lfield!(L̇, X, L, w::LowRankFields1D1V)
     _lfield!(L̇, X, L, w::LowRankFields1D1V, ϕ)
+    _lfield!(L̇, X, L, w::LowRankFields1D1V, ϕ, cols)
 
 Write the L-field of 1D1V Vlasov–Poisson into `L̇` and return it:
 
@@ -327,12 +394,14 @@ Without `ϕ` the potential is that of ``f = X L^\mathsf{T}``, from
 not be orthonormal. The evaluation, the closure, the edges and the errors are those of
 [`_kfield!`](@ref), with `L̇` in place of `K̇` and the rank `r = size(L, 2)`; on a workspace with
 the [`BoundedVelocityClosure`](@ref), rows ``1`` and ``n_v`` of `L` are read as zero, and rows
-``1`` and ``n_v`` of `L̇` are zero.
+``1`` and ``n_v`` of `L̇` are zero. With `cols`, `L̇` of size `nv × length(cols)` receives the
+columns `cols` of the field at the frozen `ϕ`, those of the test functions `X[:, cols]`, as the
+block of [`_kfield!`](@ref) does.
 """
 function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
         w::LowRankFields1D1V{T}) where {T}
     _check_lfield(L̇, X, L, w)
-    ϕ = _potential!(Vector{T}(undef, w.arakawa.nx), X, L, w)
+    ϕ = _potential!(_scratch!(w, :ϕ, w.arakawa.nx), X, L, w)
     return _lfield!(L̇, X, L, w, ϕ)
 end
 
@@ -344,8 +413,8 @@ function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T}, w::LowRankFields1D
     (; arakawa, kinetic) = w
     A = arakawa.A
     r = size(L, 2)
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    Nϕ, N0 = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
 
     fill!(L̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -362,6 +431,7 @@ end
 @doc raw"""
     _sfield!(Ṡ, X, S, V, w::LowRankFields1D1V)
     _sfield!(Ṡ, X, S, V, w::LowRankFields1D1V, ϕ)
+    _sfield!(Ṡ, X, S, V, w::LowRankFields1D1V, ϕ, rows, cols)
 
 Write the S-field of 1D1V Vlasov–Poisson into `Ṡ` and return it:
 
@@ -374,12 +444,15 @@ with ``F`` as in [`_kfield!`](@ref), `X` of size `nx × r`, `V` of size `nv × r
 [`_potential!`](@ref)`(ϕ, X, S, V, w)`; with `ϕ`, the potential is the given `ϕ`, frozen. `X`
 and `V` need not be orthonormal. At `r = 1` the field vanishes, up to round-off, by the
 antisymmetry of Arakawa's form. The evaluation, the closure, the edges and the errors are those
-of [`_kfield!`](@ref), with `Ṡ` in place of `K̇` and the rank `r = size(X, 2)`.
+of [`_kfield!`](@ref), with `Ṡ` in place of `K̇` and the rank `r = size(X, 2)`. With `rows` and
+`cols`, each a `UnitRange{Int}` within `1:r`, `Ṡ` of size `length(rows) × length(cols)`
+receives the block `rows × cols` of the field at the frozen `ϕ`, that of the test functions
+`X[:, rows]` and `V[:, cols]`, as the block of [`_kfield!`](@ref) does.
 """
 function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}) where {T}
     _check_sfield(Ṡ, X, S, V, w)
-    ϕ = _potential!(Vector{T}(undef, w.arakawa.nx), X, S, V, w)
+    ϕ = _potential!(_scratch!(w, :ϕ, w.arakawa.nx), X, S, V, w)
     return _sfield!(Ṡ, X, S, V, w, ϕ)
 end
 
@@ -390,9 +463,11 @@ function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
     _bounded(w) && return _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
     (; arakawa, kinetic) = w
     A = arakawa.A
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    Nϕ, N0, M0, Mk = similar(S), similar(S), similar(S), similar(S)
-    B = similar(S)
+    r = size(S, 1)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
+    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
+    B = _scratch!(w, :B, r, r)
 
     fill!(Ṡ, zero(T))
     for ex in -1:1, ev in -1:1
@@ -419,8 +494,9 @@ function _bounded_kfield!(K̇, K, V, w, ϕ)
     A, nv = arakawa.A, arakawa.nv
     r = size(K, 2)
     T = eltype(K̇)
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    M, Mk, Z = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r), zeros(T, r, r)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    M, Mk = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r)
+    Z = fill!(_scratch!(w, :Z, r, r), zero(T))
 
     fill!(K̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -441,8 +517,8 @@ function _bounded_lfield!(L̇, X, L, w, ϕ)
     A, nv = arakawa.A, arakawa.nv
     r = size(L, 2)
     T = eltype(L̇)
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    Nϕ, N0 = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
 
     fill!(L̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -462,8 +538,10 @@ end
 function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
     (; arakawa, kinetic) = w
     A, nv = arakawa.A, arakawa.nv
-    ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    Nϕ, N0, M, Mk, B = similar(S), similar(S), similar(S), similar(S), similar(S)
+    r = size(S, 1)
+    ϕ̃, k̃ = _stencil_scratch!(w)
+    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
+    M, Mk, B = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r), _scratch!(w, :B, r, r)
 
     fill!(Ṡ, zero(eltype(Ṡ)))
     for ex in -1:1, ev in -1:1
@@ -530,12 +608,12 @@ function _potential!(ϕ::Vector{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
             "$(length(ϕ)), X of size $(size(X)), S of size $(size(S)) and V of size " *
             "$(size(V))"))
     _check_alias("_potential!", "ϕ", ϕ, (X = X, S = S, V = V))
-    return _green!(ϕ, X, S * _velocity_sum(V, w), w)
+    return _green!(ϕ, X, mul!(_scratch!(w, :Su, r), S, _velocity_sum(V, w)), w)
 end
 
 # ϕ = G ρ with the density ρ = hv Y u
 function _green!(ϕ, Y, u, w)
-    ρ = Y * u
+    ρ = mul!(_scratch!(w, :ρ, size(Y, 1)), Y, u)
     ρ .*= w.arakawa.hv
     return mul!(ϕ, w.G, ρ)
 end
@@ -543,6 +621,7 @@ end
 # Potential-only K-, L- and S-fields for the periodic velocity closure: the `ϕ ⊗ 1` part of
 # `_kfield!`, `_lfield!` and `_sfield!` without the state-independent kinetic-energy term `1 ⊗ k`.
 # Used by the exact affine Jacobian–vector products of `LowRankParitySplitting` under `:gmres`.
+# Their blocks, with `cols` and with `rows, cols`, are those of the fields, below.
 function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
     _check_kfield(K̇, K, V, w, ϕ)
@@ -552,8 +631,8 @@ function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
     (; arakawa) = w
     A = arakawa.A
     nx, r = size(K)
-    ϕ̃ = similar(ϕ)
-    M0 = Matrix{T}(undef, r, r)
+    ϕ̃ = _scratch!(w, :ϕ̃, nx)
+    M0 = _scratch!(w, :M0, r, r)
 
     fill!(K̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -580,8 +659,8 @@ function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
     (; arakawa) = w
     A = arakawa.A
     nv, r = size(L)
-    ϕ̃ = similar(ϕ)
-    Nϕ = Matrix{T}(undef, r, r)
+    ϕ̃ = _scratch!(w, :ϕ̃, arakawa.nx)
+    Nϕ = _scratch!(w, :Nϕ, r, r)
 
     fill!(L̇, zero(T))
     for ex in -1:1, ev in -1:1
@@ -607,8 +686,9 @@ function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matri
         "_sfield_potential! requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
     (; arakawa) = w
     A = arakawa.A
-    ϕ̃ = similar(ϕ)
-    Nϕ, M0, B = similar(S), similar(S), similar(S)
+    r = size(S, 1)
+    ϕ̃ = _scratch!(w, :ϕ̃, arakawa.nx)
+    Nϕ, M0, B = _scratch!(w, :Nϕ, r, r), _scratch!(w, :M0, r, r), _scratch!(w, :B, r, r)
 
     fill!(Ṡ, zero(T))
     for ex in -1:1, ev in -1:1
@@ -620,4 +700,76 @@ function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matri
         mul!(Ṡ, Nϕ', B, true, true)
     end
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
+end
+
+# The blocks of the fields at a frozen ϕ, for the grid and the spline workspace: the columns `cols`
+# of the K- and the L-field and of their potential-only twins, and the rows `rows` of the columns
+# `cols` of the S-fields, each range within 1:r. A block is the whole field of the factors,
+# evaluated in the scratch of the workspace, then copied, so it equals that block of the whole
+# field and costs the whole field.
+
+function _check_block_range(name, what, range, r)
+    isempty(range) || (first(range) ≥ 1 && last(range) ≤ r) ||
+        throw(ArgumentError("$name: the $what $range lie outside 1:$r"))
+    return nothing
+end
+
+function _check_block_closure(name, w::LowRankFields1D1V)
+    _bounded(w) && throw(ArgumentError(
+        "$name of a block requires PeriodicVelocityClosure; got $(typeof(w.closure))"))
+    return nothing
+end
+
+# the block `rows × cols` of the field `f!` of the factors `args` at ϕ into `out`, with `rows = :`
+# for every row; `dims` is the size of the whole field, whose columns are the r test functions.
+# Every check runs before the write into `out`.
+function _field_block!(f!, name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
+    _check_block_closure(name, w)
+    r = dims[2]
+    _check_block_range(name, "columns", cols, r)
+    rows isa Colon || _check_block_range(name, "rows", rows, r)
+    whole = f!(_scratch!(w, :block, dims...), values(args)..., w, ϕ)
+    m = rows isa Colon ? dims[1] : length(rows)
+    size(out) == (m, length(cols)) || throw(DimensionMismatch(
+        "$name writes a block of size ($m, $(length(cols))); got an output of size " *
+        "$(size(out))"))
+    _check_alias(name, outname, out, merge(args, (ϕ = ϕ,)))
+    return copyto!(out, view(whole, rows, cols))
+end
+
+function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T}, w::LowRankFields1D1V{T},
+        ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
+    _field_block!(_kfield!, "_kfield!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+end
+
+function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T}, w::LowRankFields1D1V{T},
+        ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
+    _field_block!(_lfield!, "_lfield!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+end
+
+function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
+        cols::UnitRange{Int}) where {T}
+    _field_block!(_sfield!, "_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows,
+        cols)
+end
+
+function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
+    _field_block!(_kfield_potential!, "_kfield_potential!", "K̇", K̇, (K = K, V = V), w, ϕ,
+        size(K), :, cols)
+end
+
+function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
+    _field_block!(_lfield_potential!, "_lfield_potential!", "L̇", L̇, (X = X, L = L), w, ϕ,
+        size(L), :, cols)
+end
+
+function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
+        w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
+        cols::UnitRange{Int}) where {T}
+    _field_block!(
+        _sfield_potential!, "_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V), w,
+        ϕ, size(S), rows, cols)
 end
