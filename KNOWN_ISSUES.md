@@ -762,25 +762,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** 2026-11-23
 
-### K115 · The bounded low-rank fields add four range-restricted loops, `_cut_gram!` and `_cut_apply!` with and without a weight, that repeat `_shifted_gram!` and `_shifted_apply!`.
-
-- **location:** `src/lowrank/fields.jl` `function _cut_gram!(M, Y, s, js)`
-- **evidence:** `_cut_gram!(M, Y, s, js[, u])` (`src/lowrank/fields.jl`
-  `function _cut_gram!(M, Y, s, js)` and `function _cut_gram!(M, Y, s, js, u)`) and
-  `_cut_apply!(out, Y, s, js[, u], P)` (`function _cut_apply!(out, Y, s, js, P)` and
-  `function _cut_apply!(out, Y, s, js, u, P)`) are each the loop of the periodic helper restricted
-  to the rows `js` of `_unknowns`, about 50 lines, and each weighted method repeats its unweighted
-  one with one more factor. In `_bounded_kfield!` (`src/lowrank/fields.jl`
-  `dv == 0 ? Mk : Z`), two of the three `_shifted_apply!` calls of each offset add the zero
-  matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
-  end rows, two `nv × r` arrays of the scratch of the workspace, so that a warm call still
-  allocates nothing, passed with the weight `χ[j + dv]` to the weighted `_shifted_gram!` in the
-  K- and the S-field and to the weighted `_shifted_apply!` in the L-field, which writes the rows
-  of `L̇`, followed by zeroing rows `1` and `nv` of `L̇`; or one method per name with a weight
-  argument, which removes about 24 lines at one multiply per term in the unweighted calls.
-- **kind:** defect
-- **found:** 2026-11-23
-
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
 - **location:** `test/runtests.jl:87`

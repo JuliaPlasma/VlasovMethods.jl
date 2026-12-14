@@ -1678,6 +1678,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   processes. The medians of the step times, in those two processes each, were 0.72–0.74 ms
   instead of 0.90–0.96 ms (`:unweighted`), 0.82–0.83 ms instead of 0.87–0.90 ms (`:weighted`)
   and 56.9–57.0 ms instead of 57.0–57.2 ms (`BUG`), at a load average between 8 and 13.
+- **The periodic, bounded and potential-only grid fields of `LowRankFields1D1V` share one
+  implementation (K115).** The bounded K-, L- and S-fields run on the periodic helpers
+  `_shifted_gram!` and `_shifted_apply!`, over copies of `V` and `L` whose rows `1` and `nv` are
+  zero, with the indicator of the unknowns, shifted by the velocity offset, as the weight of the
+  term of the potential; the four range-restricted loops `_cut_gram!` and `_cut_apply!` and the
+  range `_unknowns` are gone. Each periodic field and its potential-only twin share one body, which
+  leaves out the kinetic term for the twin. The copies and the weight are arrays of the scratch of
+  the workspace, so a warm call still allocates 0 bytes. The bounded L-field and the
+  potential-only K-field multiply the factors of a term in another order, which changes their
+  results by round-off. The tests compare each field with the code of the base commit
+  `d1b0f8ee`, to `8 * eps(T)` in norm, and at rank 1, where the S-fields and the potential-only
+  K-field vanish and the bounded L-field can cancel, to `8 * eps(T)` of the size of the terms.
 
 ## [0.5.1] — 2026-11-25
 
