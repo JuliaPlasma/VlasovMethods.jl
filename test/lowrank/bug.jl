@@ -241,15 +241,63 @@ end
             Y = three_steps()
             calls = REFERENCE_CALLS[:rk4]
             fields = REFERENCE_CALLS[:fields]
+            steps = REFERENCE_CALLS[:steps]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] - calls == 3 * (method isa MidpointBUG ? 4 : 3)
             @test REFERENCE_CALLS[:fields] > fields
+            @test REFERENCE_CALLS[:steps] - steps == 3
             @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal(factors(Y), factors(fx.Y))
             @test agree(factors(Y), factors(Y_ref))
         end
     end
+end
+
+@testset "a rank that moves, held factors and warm steps on the field's arrays, $T" for T in (
+    Float64, Float32)
+    τ = T(0.05)
+    # the step arrays are keyed by their shapes: a rank that moves takes arrays of a new shape
+    fx = fixture(T, 16, 64; r = 4)
+    method = AugmentedBUG(1e-6; rmin = 2, rmax = 6)
+    function three_steps()
+        local Y = copy_state(fx.Y)
+        rs = [size(Y.S, 1)]
+        for s in 1:3
+            lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+            push!(rs, size(Y.S, 1))
+        end
+        return Y, rs
+    end
+    (Y, rs) = three_steps()
+    (Y_ref, _) = with_reference_path(three_steps)
+    @test length(unique(rs)) > 1
+    @test agree(factors(Y), factors(Y_ref))
+
+    # the factors that a step assigns to Y are its own, not arrays of the field
+    for method in (BUG(), AugmentedBUG(), MidpointBUG())
+        Y = copy_state(fx.Y)
+        lowrank_step!(Y, method, fx.w, zero(T), τ)
+        held = (Y.X, Y.S, Y.V)
+        before = map(copy, held)
+        lowrank_step!(Y, method, fx.w, τ, τ)
+        @test held == before
+        @test !isequal(factors(Y), before)
+    end
+
+    # On a new field, compiled on another one, the first step fills the field's arrays and the
+    # second step takes them: it allocates no more than the first, at nx = nv = r.
+    step!(Y, w, t) = lowrank_step!(Y, BUG(), w, t, τ)
+    warm = fixture(T, 64, 64; r = 64)
+    step!(copy_state(warm.Y), warm.w, zero(T))
+    fx = fixture(T, 64, 64; r = 64)
+    Y = copy_state(fx.Y)
+    first_step = @allocated step!(Y, fx.w, zero(T))
+    second_step = @allocated step!(Y, fx.w, τ)
+    @test second_step ≤ first_step
+    two_steps() = (
+        local Z = copy_state(fx.Y); step!(Z, fx.w, zero(T)); step!(Z, fx.w, τ); Z)
+    @test agree(factors(two_steps()), factors(with_reference_path(two_steps)))
 end
 
 @testset "orders on free streaming" begin

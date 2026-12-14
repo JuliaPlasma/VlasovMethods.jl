@@ -9,6 +9,9 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V
 
 const VM = VlasovMethods
 
+# A with zero columns up to n
+pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
+
 function make_grid_lr(::Type{T}; nx = 12, nv = 24, vmax = T(6), rank = (4, 4)) where {T}
     L = T(4π)
     basis = FFTWBasis((zero(T), L), nx)
@@ -120,8 +123,8 @@ end
     ϕ = randn(rng, T, nx)
 
     n = max(pp + pm, qp + qm)
-    Xs = VM._pad(hcat(Xp, Xm), n)
-    Vs = VM._pad(hcat(Vp, Vm), n)
+    Xs = pad(hcat(Xp, Xm), n)
+    Vs = pad(hcat(Vp, Vm), n)
     Ss_p = zeros(T, n, n)
     Ss_p[1:pp, 1:qp] .= Sp
     Ss_m = zeros(T, n, n)
@@ -151,8 +154,8 @@ end
         Xms = randn(rng, T, nxs, pm)
         Vms = randn(rng, T, nvs, qm)
         ϕs = randn(rng, T, nxs)
-        Xss = VM._pad(hcat(Xps, Xms), n)
-        Vss = VM._pad(hcat(Vps, Vms), n)
+        Xss = pad(hcat(Xps, Xms), n)
+        Vss = pad(hcat(Vps, Vms), n)
         ref_se2o = VM._sfield!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
             (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
         ref_so2e = VM._sfield!(similar(Ss_m), Xss, Ss_m, Vss, fs, ϕs)[1:pp, 1:qp]

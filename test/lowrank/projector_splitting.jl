@@ -383,6 +383,34 @@ end
     end
 end
 
+@testset "Held factors and a field of another kind ($T)" for T in (Float64, Float32)
+    # A field of another kind takes a new RK4 workspace per step: the grid field behind `TimeLog`
+    # gives the step of the grid field, whose RK4 stages are kept in its store.
+    for (nx, nv, r) in ((16, 32, 16), (16, 32, 4))
+        P = cached_problem(T, nx, nv)
+        Y₀ = state(P, landau_f0(P, 0.5), r)
+        for c in COMPOSITIONS
+            method = ProjectorSplitting(c)
+            copy_Y() = LowRankDistribution(P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
+            Y = copy_Y()
+            lowrank_step!(Y, method, P.w, zero(T), T(0.01))
+            held = (Y.X, Y.S, Y.V)
+            before = map(copy, held)
+            lowrank_step!(Y, method, P.w, T(0.01), T(0.01))
+            @test held == before
+            @test !isequal((Y.X, Y.S, Y.V), before)
+
+            logged = TimeLog(P.w)
+            Z = copy_Y()
+            lowrank_step!(Z, method, logged, zero(T), T(0.01))
+            lowrank_step!(Z, method, logged, T(0.01), T(0.01))
+            @test !isempty(logged.calls)
+            @test eltype(Z.S) === T
+            @test agree((Z.X, Z.S, Z.V), (Y.X, Y.S, Y.V))
+        end
+    end
+end
+
 @testset "Three steps on the RK4 workspaces against the reference ($T)" for T in (Float64, Float32)
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = r the S-substep has the
@@ -403,9 +431,11 @@ end
             Y = three_steps()
             calls = REFERENCE_CALLS[:rk4]
             fields = REFERENCE_CALLS[:fields]
+            steps = REFERENCE_CALLS[:steps]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] - calls == 3 * (c === :strang ? 6 : 3)
             @test REFERENCE_CALLS[:fields] > fields
+            @test REFERENCE_CALLS[:steps] - steps == 3
             @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))

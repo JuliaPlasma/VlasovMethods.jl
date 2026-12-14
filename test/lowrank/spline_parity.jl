@@ -200,6 +200,10 @@ end
         @test REFERENCE_CALLS[:midpoint_gmres] - calls[:midpoint_gmres] ==
               (solver === :gmres ? 3 * 3 : 0)
         @test REFERENCE_CALLS[:fields] > calls[:fields]
+        # two f⁻ substeps and one f⁺ step per step; a :fixedpoint step iterates three midpoints
+        @test REFERENCE_CALLS[:steps] - calls[:steps] == 3 * 3
+        @test REFERENCE_CALLS[:parity_midpoint] - calls[:parity_midpoint] ==
+              (solver === :fixedpoint ? 3 * 3 : 0)
         @test status(Y) && eltypes_are(Y, T)
         @test !isequal(snapshot(Y), snapshot(Y₀))
         @test agree(snapshot(Y), snapshot(Y_ref))
@@ -270,7 +274,7 @@ end
         Y = LowRankParityDistribution(distribution(P, rich(P)), (4, 4))
         g = ones(T, P.nx) * Y.f0' .+ dense(Y.plus)
         Fg = dense_spline_field(P.d, g, dense_spline_phi(P.d, g))
-        range = VM._velocity_range(P.w, hcat(Y.f0, Y.plus.V))
+        range = VM._velocity_range!(P.w, hcat(Y.f0, Y.plus.V))
         @test eltype(range) === T
         V = VM._parity_basis(P.space, Y.minus.V[:, 1:1], hcat(Y.minus.V[:, 2:end], range), -1)
         @test size(V, 2) < fld(P.nv, 2)
@@ -662,29 +666,34 @@ end
 
 # A spline field whose f⁺ rates of the K- and L-substeps are scaled by k and l, so that a later
 # substep is the first midpoint that can refuse: with k = 0 the K-midpoint returns its start, and
-# with l = 0 the L-midpoint too. The f⁻ rate, the S-field, the potential, the velocity range and
-# the closed space are those of the spline field.
+# with l = 0 the L-midpoint too. The f⁻ rate, the S-field, the potential, the velocity range, the
+# closed space and the store of the step's arrays are those of the spline field.
 struct ScaledRates{W, T}
     w::W
     k::T
     l::T
 end
-VM._velocity_range(f::ScaledRates, V) = VM._velocity_range(f.w, V)
-VM._kfield!(K̇, K, V, f::ScaledRates) = VM._kfield!(K̇, K, V, f.w)
-VM._kfield!(K̇, K, V, f::ScaledRates, ϕ) = f.k .* VM._kfield!(K̇, K, V, f.w, ϕ)
-VM._lfield!(L̇, X, L, f::ScaledRates, ϕ) = f.l .* VM._lfield!(L̇, X, L, f.w, ϕ)
-VM._sfield!(Ṡ, X, S, V, f::ScaledRates, ϕ) = VM._sfield!(Ṡ, X, S, V, f.w, ϕ)
-function VM._kfield_potential!(K̇, K, V, f::ScaledRates, ϕ)
-    f.k .* VM._kfield_potential!(K̇, K, V, f.w, ϕ)
+VM._buffer!(f::ScaledRates, key::Symbol, n::Integer) = VM._buffer!(f.w, key, n)
+function VM._buffer!(f::ScaledRates, key::Symbol, m::Integer, n::Integer)
+    VM._buffer!(f.w, key, m, n)
 end
-function VM._lfield_potential!(L̇, X, L, f::ScaledRates, ϕ)
-    f.l .* VM._lfield_potential!(L̇, X, L, f.w, ϕ)
+VM._velocity_range!(f::ScaledRates, V) = VM._velocity_range!(f.w, V)
+VM._fminus_block!(f::ScaledRates, f0, plus, V) = VM._fminus_block!(f.w, f0, plus, V)
+VM._kfield!(K̇, K, V, f::ScaledRates, ϕ, c) = (VM._kfield!(K̇, K, V, f.w, ϕ, c); K̇ .*= f.k)
+VM._lfield!(L̇, X, L, f::ScaledRates, ϕ, c) = (VM._lfield!(L̇, X, L, f.w, ϕ, c); L̇ .*= f.l)
+VM._sfield!(Ṡ, X, S, V, f::ScaledRates, ϕ, r, c) = VM._sfield!(Ṡ, X, S, V, f.w, ϕ, r, c)
+function VM._kfield_potential!(K̇, K, V, f::ScaledRates, ϕ, c)
+    VM._kfield_potential!(K̇, K, V, f.w, ϕ, c)
+    return K̇ .*= f.k
 end
-function VM._sfield_potential!(Ṡ, X, S, V, f::ScaledRates, ϕ)
-    VM._sfield_potential!(Ṡ, X, S, V, f.w, ϕ)
+function VM._lfield_potential!(L̇, X, L, f::ScaledRates, ϕ, c)
+    VM._lfield_potential!(L̇, X, L, f.w, ϕ, c)
+    return L̇ .*= f.l
+end
+function VM._sfield_potential!(Ṡ, X, S, V, f::ScaledRates, ϕ, r, c)
+    VM._sfield_potential!(Ṡ, X, S, V, f.w, ϕ, r, c)
 end
 VM._potential!(ϕ, K, V, f::ScaledRates) = VM._potential!(ϕ, K, V, f.w)
-VM._parity_potential(f::ScaledRates, f0, K, V) = VM._parity_potential(f.w, f0, K, V)
 function VM._closed_space(space::SplineFactorSpace, X̂, f::ScaledRates)
     VM._closed_space(space, X̂, f.w)
 end
@@ -842,7 +851,7 @@ end
             na, nb = size(Xa, 2), size(V̂, 2)
             @test na != nb
             n = max(na, nb)
-            Xs, Vs = hcat(X⁻, VM._pad(Xa, n)), hcat(V⁻, VM._pad(V̂, n))
+            Xs, Vs = hcat(X⁻, reference_pad(Xa, n)), hcat(V⁻, reference_pad(V̂, n))
             Ss = zeros(T, r⁻ + n, r⁻ + n)
             Ss[1:r⁻, 1:r⁻] .= S⁻
             Ṡ = similar(Ss)
@@ -1126,5 +1135,87 @@ end
             @test !isempty(allocs)
             @test maximum(a -> a.size ÷ sizeof(T), allocs; init = 0) < P.nx * P.nv ÷ 2
         end
+    end
+end
+
+@testset "the f⁻ block and the closures of the f⁺ step: whole-field columns and 0 bytes, $T" for T in PRECISIONS
+    @info "check_bounds = $(Base.JLOptions().check_bounds)"
+    P = fixture_A(T)
+    Y = LowRankParityDistribution(distribution(P, rich(P)), (4, 3))
+    @test eltypes_are(Y, T)
+    check_parity_blocks(Y, P.w)
+end
+
+@testset "the potential and the velocity range of the spline workspace, $T" for T in PRECISIONS
+    P = fixture_A(T)
+    Y = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+    for (K, V) in ((Y.plus.X * Y.plus.S, Y.plus.V), (Y.minus.X, Y.minus.V * Y.minus.S'))
+        ϕ = VM._parity_potential!(Vector{T}(undef, P.nx), P.w, Y.f0, K, V)
+        @test eltype(ϕ) === T
+        @test agree(ϕ, VM._parity_potential(P.w, Y.f0, K, V))
+    end
+    Vg = hcat(Y.f0, Y.plus.V)
+    range = VM._velocity_range!(P.w, Vg)
+    @test eltype(range) === T
+    @test agree(range, reference_velocity_range(P.w, Vg))
+end
+
+@testset "one spline field under two weight widths against the reference, $T" for T in PRECISIONS
+    # the moment bases of σ = 2 after a step under σ = 1, in the store of one field
+    P = fixture_A(T)
+    τ = T(1e-3)
+    Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+    one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
+    two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
+    lowrank_step!(copy_state(Y₀), one_width, P.w, 0, τ)
+    function three_steps()
+        local Y = copy_state(Y₀)
+        for s in 1:3
+            lowrank_step!(Y, two_width, P.w, (s - 1) * τ, τ)
+        end
+        return Y
+    end
+    Y = three_steps()
+    Y_ref = with_reference_path(three_steps)
+    @test Y !== Y_ref
+    @test status(Y) && eltypes_are(Y, T)
+    @test agree(snapshot(Y), snapshot(Y_ref))
+end
+
+@testset "the weighted truncation on two velocity sides of one size, one field, $T" for T in PRECISIONS
+    # the v cells of A on [−8, 8] against those on [−7.5, 7.5]: the moment bases follow the space
+    P = fixture_A(T)
+    vb₂ = BSplineBasis(UniformMesh(29, T(-8) .. T(8)), 3, Free())
+    space₂ = SplineFactorSpace(P.xb, vb₂)
+    @test size(space₂) == size(P.space)
+    Y = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+    method = LowRankParitySplitting((6, 6); truncation = :weighted)
+    for parity in (+1, -1)
+        p = parity > 0 ? Y.plus : Y.minus
+        K = p.X * p.S
+        cut = (; tol = T(1e-8), minrank = 2, rank = 6)
+        for space in (P.space, space₂)
+            t = VM._truncate_parity_part(space, K, p.V, parity, method, P.w; cut...)
+            t_ref = reference_truncate_parity_part(space, K, p.V, parity, method; cut...)
+            @test eltype(t[2]) === T
+            @test agree(map(copy, t), t_ref)
+        end
+    end
+end
+
+@testset "held spline factors survive the next step, $T" for T in PRECISIONS
+    P = fixture_A(T)
+    τ = T(1e-3)
+    Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+    for truncation in (:unweighted, :weighted), solver in (:fixedpoint, :gmres)
+
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
+        Y = copy_state(Y₀)
+        lowrank_step!(Y, method, P.w, 0, τ)
+        held = (Y.plus.X, Y.plus.S, Y.plus.V, Y.minus.X, Y.minus.S, Y.minus.V)
+        before = map(copy, held)
+        lowrank_step!(Y, method, P.w, τ, τ)
+        @test held == before
+        @test !isequal(snapshot(Y)[2:7], before)
     end
 end
