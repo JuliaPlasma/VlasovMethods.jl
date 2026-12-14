@@ -2131,3 +2131,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   checked.
 - **kind:** defect
 - **found:** 2026-12-12
+
+### K261 · `test/lowrank/spline_parity.jl` is in the group `core` and runs for more than 60 s cold.
+
+- **location:** `test/runtests.jl` `"Low-Rank Parity Splitting on Splines" => "lowrank/spline_parity.jl"`
+- **evidence:** `julia --startup-file=no run-tests.jl <tree> test/lowrank/spline_parity.jl` on a
+  tree of `2930dab2` passes 715 tests in 1m43.0s of test time, 123 s in all with 15 s of
+  precompilation (Julia 1.13.5, load average 10.2). In the `core` run of the field-workspace
+  branch the file takes 146.4 s, and a run of it alone on that branch does not end within 160 s
+  (load average 8.2). The rule for a `core` file is 60 s on this machine, cold, compilation
+  included; a slower file belongs in `slow`.
+- **kind:** defect
+- **found:** 2026-12-14

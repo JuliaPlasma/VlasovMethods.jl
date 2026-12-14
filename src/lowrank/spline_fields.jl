@@ -32,9 +32,10 @@ in `Float32`, such as 4096 cells of ``[0, 4\pi)``.
 
 The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
 by name and size, and `buffers`, arrays by name and size for a step that takes the workspace. The
-use of one workspace from two tasks at once is therefore unsupported: each task takes its own. A warm in-place evaluation of a field allocates
-nothing at every rank the workspace has seen on a uniform periodic x-mesh; on a non-uniform one,
-the solve of PoissonSolvers allocates in its sparse Cholesky factor.
+use of one workspace from two tasks at once is therefore unsupported: each task takes its own.
+A warm in-place evaluation of a field allocates nothing at every rank the workspace has seen on a
+uniform periodic x-mesh; on a non-uniform one, the solve of PoissonSolvers allocates in its
+sparse Cholesky factor.
 """
 struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolverSpline{T},
     BT <: AbstractMatrix{T}, GT}
@@ -160,11 +161,9 @@ function _averaged_terms!(w, x::NTuple{5, AbstractMatrix}, v::NTuple{5, Abstract
     P1, Q1, R1, Q2, R2 = x
     q1, r1, p2, q2, r2 = v
     m, n = size(q1)
-    D1 = _scratch!(w, :D1, m, n) .= q1 .- r1
-    D2 = _scratch!(w, :D2, m, n) .= .-q1
     D3 = _scratch!(w, :D3, m, n) .= r2 .- p2
     D4 = _scratch!(w, :D4, m, n) .= p2 .- q2
-    return ((P1, D1), (Q1, r1), (R1, D2), (Q2, D3), (R2, D4))
+    return (_averaged_terms!(w, (P1, Q1, R1), (q1, r1))..., (Q2, D3), (R2, D4))
 end
 
 function _averaged_terms!(w, x::NTuple{3, AbstractMatrix}, v::NTuple{2, AbstractMatrix})
