@@ -435,6 +435,13 @@ end
         @test isapprox(d_dm, Float32(1 / (2π * 1e20)); rtol = 1.0f-5)
     end
 
+    # Overflowing v - mean returns exact zero without 0 * Inf = NaN in sincos rotation
+    v_ext = T === Float64 ? 1.0e308 : 2.0f38
+    ex_far = AnisotropicBiMaxwellian(one(T), one(T); mean = (-v_ext, zero(T)))
+    @test VlasovMethods.density(ex_far, (v_ext, zero(T))) === zero(T)
+    @test isnan(VlasovMethods.density(ex_far, (T(NaN), zero(T))))
+    @test VlasovMethods.density(ex_far, (T(Inf), zero(T))) === zero(T)
+
     # Invalid mean and angle refusals
     @test_throws r"^ArgumentError: mean must have 2 components" AnisotropicBiMaxwellian(
         variance_one, variance_two; mean = (zero(T),))
@@ -599,6 +606,25 @@ end
         ex0, "ab")
     @test VlasovMethods._ring_normalization(1, 2) isa Float64 &&
           VlasovMethods._ring_normalization(1, 2) > 0
+
+    # Extreme large-aspect-ratio ring (r0 / σ near/above floatmax) stays finite and accurate
+    if T === Float32
+        d_r1 = VlasovMethods.density(RingDistribution(2.0f19, 1.0f-19), (2.0f19, 0.0f0))
+        @test d_r1 isa Float32 &&
+              isapprox(d_r1, Float32(1 / (2π * sqrt(2π) * 2.0)); rtol = 1.0f-5)
+        d_r2 = VlasovMethods.density(RingDistribution(1.0f38, 1.0f-30), (1.0f38, 0.0f0))
+        @test d_r2 isa Float32 &&
+              isapprox(d_r2, Float32(1 / (2π * sqrt(2π) * 1.0e8)); rtol = 1.0f-5)
+    else
+        d_r64 = VlasovMethods.density(RingDistribution(2.0e154, 1.0e-154), (2.0e154, 0.0))
+        @test d_r64 isa Float64 && isapprox(d_r64, 1 / (2π * sqrt(2π) * 2.0); rtol = 1e-12)
+    end
+    # r0 == 0 reduces to finite isotropic Gaussian peak 1 / (2π σ²) without dividing by r0
+    d_r0 = VlasovMethods.density(RingDistribution(zero(T), T(0.6)), (zero(T), zero(T)))
+    @test d_r0 isa T && isfinite(d_r0) &&
+          isapprox(d_r0, inv(T(2) * T(π) * T(0.6)^2); rtol = 16 * eps(T))
+    @test isnan(VlasovMethods.density(ex0, (T(NaN), zero(T))))
+    @test VlasovMethods.density(ex0, (T(Inf), zero(T))) === zero(T)
 
     # Reproducibility and guards
     @test initialize!(particles(T, 2, 100), ex0).particles.v ==

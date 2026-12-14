@@ -40,6 +40,70 @@ end
 end
 
 # ------------------------------------------------------------------------------
+# Scale-safe (mantissa, exponent) arithmetic helpers
+# ------------------------------------------------------------------------------
+
+@inline function _diff_frexp(a::T, b::T) where {T <: AbstractFloat}
+    d = a - b
+    if isfinite(d)
+        return frexp(d)
+    end
+    m, e = frexp(a / T(2) - b / T(2))
+    return m, e + 1
+end
+
+@inline function _norm_frexp(s::T, e_ref::Int) where {T <: AbstractFloat}
+    iszero(s) && return zero(T), 0
+    isfinite(s) || return s, 0
+    m, es = frexp(s)
+    return m, e_ref + es
+end
+
+@inline function _add_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+    iszero(m1) && return m2, e2
+    iszero(m2) && return m1, e1
+    if e1 ≥ e2
+        return _norm_frexp(m1 + ldexp(m2, e2 - e1), e1)
+    else
+        return _norm_frexp(ldexp(m1, e1 - e2) + m2, e2)
+    end
+end
+
+@inline function _div_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+    iszero(m1) && return zero(T), 0
+    return _norm_frexp(m1 / m2, e1 - e2)
+end
+
+@inline function _sumsq_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+    if iszero(m1)
+        iszero(m2) && return zero(T), 0
+        return _norm_frexp(m2 * m2, 2 * e2)
+    elseif iszero(m2)
+        return _norm_frexp(m1 * m1, 2 * e1)
+    end
+    e = max(e1, e2)
+    s1 = ldexp(m1, e1 - e)
+    s2 = ldexp(m2, e2 - e)
+    return _norm_frexp(s1 * s1 + s2 * s2, 2 * e)
+end
+
+@inline function _hypot_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+    iszero(m1) && return abs(m2), e2
+    iszero(m2) && return abs(m1), e1
+    e = max(e1, e2)
+    return _norm_frexp(hypot(ldexp(m1, e1 - e), ldexp(m2, e2 - e)), e)
+end
+
+@inline function _sqrt_frexp(m::T, e::Int) where {T <: AbstractFloat}
+    iszero(m) && return zero(T), 0
+    if iseven(e)
+        return _norm_frexp(sqrt(m), e >> 1)
+    else
+        return _norm_frexp(sqrt(ldexp(m, 1)), (e - 1) >> 1)
+    end
+end
+
+# ------------------------------------------------------------------------------
 # Velocity moments (1D and 2D: raw arrays, ParticleDistribution, SplineDistribution)
 # ------------------------------------------------------------------------------
 
@@ -82,69 +146,143 @@ function velocity_moments(v::AbstractVector{<:Real}, w::AbstractVector{<:Real})
     isempty(w) && throw(ArgumentError("velocity_moments requires at least one particle"))
 
     T = float(promote_type(eltype(v), eltype(w)))
-    mass = zero(T)
-    εmass = zero(T)
-    v_max = zero(T)
+    em_max = typemin(Int)
+    eP_max = typemin(Int)
+    eE_max = typemin(Int)
+    has_w = false
+    has_P = false
+    has_E = false
     @inbounds for k in eachindex(w)
         wk = T(w[k])
-        mass, εmass = compensated_summation(mass, wk, εmass)
-        av = abs(T(v[k]))
-        if av > v_max
-            v_max = av
+        isfinite(wk) || throw(ArgumentError(
+            "total weight must be positive and finite, got $wk"))
+        iszero(wk) && continue
+        _, ew = frexp(wk)
+        if !has_w || ew > em_max
+            em_max = ew
+            has_w = true
+        end
+        vk = T(v[k])
+        isfinite(vk) || continue
+        iszero(vk) && continue
+        _, ev = frexp(vk)
+        eP = ew + ev
+        if !has_P || eP > eP_max
+            eP_max = eP
+            has_P = true
+        end
+        eE = ew + 2 * ev
+        if !has_E || eE > eE_max
+            eE_max = eE
+            has_E = true
         end
     end
+
+    sm = zero(T)
+    εm = zero(T)
+    if has_w
+        @inbounds for k in eachindex(w)
+            wk = T(w[k])
+            iszero(wk) && continue
+            mw, ew = frexp(wk)
+            sm, εm = compensated_summation(sm, ldexp(mw, ew - em_max), εm)
+        end
+    end
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total weight must be positive and finite, got $mass"))
     all(isfinite, v) || throw(ArgumentError(
         "velocity_moments requires finite velocities"))
 
-    u = zero(T)
-    εu = zero(T)
-    s_v2 = zero(T)
-    εv2 = zero(T)
-    if v_max > zero(T)
+    sP = zero(T)
+    εP = zero(T)
+    sE = zero(T)
+    εE = zero(T)
+    if has_P || has_E
         @inbounds for k in eachindex(w)
-            wn = T(w[k]) / mass
+            wk = T(w[k])
+            iszero(wk) && continue
             vk = T(v[k])
-            u, εu = compensated_summation(u, wn * vk, εu)
-            sv = vk / v_max
-            s_v2, εv2 = compensated_summation(s_v2, wn * (sv * sv), εv2)
+            iszero(vk) && continue
+            mw, ew = frexp(wk)
+            mv, ev = frexp(vk)
+            if has_P
+                sP, εP = compensated_summation(sP, ldexp(mw * mv, (ew + ev) - eP_max), εP)
+            end
+            if has_E
+                sE, εE = compensated_summation(
+                    sE, ldexp(mw * (mv * mv), (ew + 2 * ev) - eE_max), εE)
+            end
         end
     end
-    P = mass * u
-    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+    mP, eP = has_P ? _norm_frexp(sP, eP_max) : (zero(T), 0)
+    mE, eE = has_E ? _norm_frexp(sE, eE_max) : (zero(T), 0)
+    P = ldexp(mP, eP)
+    u = iszero(mP) ? zero(T) : ldexp(mP / mm, eP - em)
+    energy = iszero(mE) ? zero(T) : ldexp(mE, eE - 1)
 
-    c_scale = zero(T)
+    e2_max = typemin(Int)
+    e3_max = typemin(Int)
+    e4_max = typemin(Int)
+    has_c = false
     @inbounds for k in eachindex(w)
-        ac = abs(T(v[k]) - u)
-        if ac > c_scale
-            c_scale = ac
+        wk = T(w[k])
+        iszero(wk) && continue
+        mc, ec = _diff_frexp(T(v[k]), u)
+        iszero(mc) && continue
+        _, ew = frexp(wk)
+        e2 = ew + 2 * ec
+        e3 = ew + 3 * ec
+        e4 = ew + 4 * ec
+        if !has_c
+            e2_max = e2
+            e3_max = e3
+            e4_max = e4
+            has_c = true
+        else
+            e2 > e2_max && (e2_max = e2)
+            e3 > e3_max && (e3_max = e3)
+            e4 > e4_max && (e4_max = e4)
         end
     end
+
     temp = zero(T)
     M3 = zero(T)
     M4 = zero(T)
     kappa4 = zero(T)
-    if c_scale > zero(T)
-        m2_s = zero(T)
-        εm2 = zero(T)
-        m3_s = zero(T)
-        εm3 = zero(T)
-        m4_s = zero(T)
-        εm4 = zero(T)
+    if has_c
+        s2 = zero(T)
+        ε2 = zero(T)
+        s3 = zero(T)
+        ε3 = zero(T)
+        s4 = zero(T)
+        ε4 = zero(T)
         @inbounds for k in eachindex(w)
-            wn = T(w[k]) / mass
-            sc = (T(v[k]) - u) / c_scale
-            sc2 = sc * sc
-            m2_s, εm2 = compensated_summation(m2_s, wn * sc2, εm2)
-            m3_s, εm3 = compensated_summation(m3_s, wn * sc2 * sc, εm3)
-            m4_s, εm4 = compensated_summation(m4_s, wn * sc2 * sc2, εm4)
+            wk = T(w[k])
+            iszero(wk) && continue
+            mc, ec = _diff_frexp(T(v[k]), u)
+            iszero(mc) && continue
+            mw, ew = frexp(wk)
+            mc2 = mc * mc
+            s2, ε2 = compensated_summation(s2, ldexp(mw * mc2, (ew + 2 * ec) - e2_max), ε2)
+            s3, ε3 = compensated_summation(
+                s3, ldexp(mw * (mc2 * mc), (ew + 3 * ec) - e3_max), ε3)
+            s4, ε4 = compensated_summation(
+                s4, ldexp(mw * (mc2 * mc2), (ew + 4 * ec) - e4_max), ε4)
         end
-        temp = (m2_s * c_scale) * c_scale
-        M3 = ((m3_s * c_scale) * c_scale) * c_scale
-        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
-        kappa4_s = m4_s - T(3) * m2_s * m2_s
-        kappa4 = (((kappa4_s * c_scale) * c_scale) * c_scale) * c_scale
+        m2, e2 = _norm_frexp(s2, e2_max)
+        m3, e3 = _norm_frexp(s3, e3_max)
+        m4, e4 = _norm_frexp(s4, e4_max)
+        mT, eT = _div_frexp(m2, e2, mm, em)
+        mM3, eM3 = _div_frexp(m3, e3, mm, em)
+        mM4, eM4 = _div_frexp(m4, e4, mm, em)
+        temp = ldexp(mT, eT)
+        M3 = ldexp(mM3, eM3)
+        M4 = ldexp(mM4, eM4)
+        m3T2, e3T2 = iszero(mT) ? (zero(T), 0) : _norm_frexp(-T(3) * (mT * mT), 2 * eT)
+        mk4, ek4 = _add_frexp(mM4, eM4, m3T2, e3T2)
+        kappa4 = ldexp(mk4, ek4)
     end
     kappa3 = M3
     return (
@@ -169,79 +307,220 @@ function velocity_moments(v::AbstractMatrix{<:Real}, w::AbstractVector{<:Real})
     isempty(w) && throw(ArgumentError("velocity_moments requires at least one particle"))
 
     T = float(promote_type(eltype(v), eltype(w)))
-    mass = zero(T)
-    εmass = zero(T)
-    v_max = zero(T)
+    em_max = typemin(Int)
+    eP1_max = typemin(Int)
+    eP2_max = typemin(Int)
+    eE_max = typemin(Int)
+    has_w = false
+    has_P1 = false
+    has_P2 = false
+    has_E = false
     @inbounds for k in eachindex(w)
         wk = T(w[k])
-        mass, εmass = compensated_summation(mass, wk, εmass)
-        av = max(abs(T(v[1, k])), abs(T(v[2, k])))
-        if av > v_max
-            v_max = av
+        isfinite(wk) || throw(ArgumentError(
+            "total weight must be positive and finite, got $wk"))
+        iszero(wk) && continue
+        _, ew = frexp(wk)
+        if !has_w || ew > em_max
+            em_max = ew
+            has_w = true
+        end
+        v1 = T(v[1, k])
+        v2 = T(v[2, k])
+        (isfinite(v1) && isfinite(v2)) || continue
+        m1, e1 = iszero(v1) ? (zero(T), 0) : frexp(v1)
+        m2, e2 = iszero(v2) ? (zero(T), 0) : frexp(v2)
+        if !iszero(m1)
+            eP1 = ew + e1
+            if !has_P1 || eP1 > eP1_max
+                eP1_max = eP1
+                has_P1 = true
+            end
+        end
+        if !iszero(m2)
+            eP2 = ew + e2
+            if !has_P2 || eP2 > eP2_max
+                eP2_max = eP2
+                has_P2 = true
+            end
+        end
+        mv2, ev2 = _sumsq_frexp(m1, e1, m2, e2)
+        if !iszero(mv2)
+            eE = ew + ev2
+            if !has_E || eE > eE_max
+                eE_max = eE
+                has_E = true
+            end
         end
     end
+
+    sm = zero(T)
+    εm = zero(T)
+    if has_w
+        @inbounds for k in eachindex(w)
+            wk = T(w[k])
+            iszero(wk) && continue
+            mw, ew = frexp(wk)
+            sm, εm = compensated_summation(sm, ldexp(mw, ew - em_max), εm)
+        end
+    end
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total weight must be positive and finite, got $mass"))
     all(isfinite, v) || throw(ArgumentError(
         "velocity_moments requires finite velocities"))
 
-    u1 = zero(T)
-    εu1 = zero(T)
-    u2 = zero(T)
-    εu2 = zero(T)
-    s_v2 = zero(T)
-    εv2 = zero(T)
-    if v_max > zero(T)
+    sP1 = zero(T)
+    εP1 = zero(T)
+    sP2 = zero(T)
+    εP2 = zero(T)
+    sE = zero(T)
+    εE = zero(T)
+    if has_P1 || has_P2 || has_E
         @inbounds for k in eachindex(w)
-            wn = T(w[k]) / mass
+            wk = T(w[k])
+            iszero(wk) && continue
+            mw, ew = frexp(wk)
             v1 = T(v[1, k])
             v2 = T(v[2, k])
-            u1, εu1 = compensated_summation(u1, wn * v1, εu1)
-            u2, εu2 = compensated_summation(u2, wn * v2, εu2)
-            sv1 = v1 / v_max
-            sv2 = v2 / v_max
-            s_v2, εv2 = compensated_summation(s_v2, wn * (sv1 * sv1 + sv2 * sv2), εv2)
+            m1, e1 = iszero(v1) ? (zero(T), 0) : frexp(v1)
+            m2, e2 = iszero(v2) ? (zero(T), 0) : frexp(v2)
+            if has_P1 && !iszero(m1)
+                sP1, εP1 = compensated_summation(
+                    sP1, ldexp(mw * m1, (ew + e1) - eP1_max), εP1)
+            end
+            if has_P2 && !iszero(m2)
+                sP2, εP2 = compensated_summation(
+                    sP2, ldexp(mw * m2, (ew + e2) - eP2_max), εP2)
+            end
+            if has_E
+                mv2, ev2 = _sumsq_frexp(m1, e1, m2, e2)
+                if !iszero(mv2)
+                    sE, εE = compensated_summation(
+                        sE, ldexp(mw * mv2, (ew + ev2) - eE_max), εE)
+                end
+            end
         end
     end
-    P1 = mass * u1
-    P2 = mass * u2
-    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+    mP1, eP1 = has_P1 ? _norm_frexp(sP1, eP1_max) : (zero(T), 0)
+    mP2, eP2 = has_P2 ? _norm_frexp(sP2, eP2_max) : (zero(T), 0)
+    mE, eE = has_E ? _norm_frexp(sE, eE_max) : (zero(T), 0)
+    P1 = ldexp(mP1, eP1)
+    P2 = ldexp(mP2, eP2)
+    u1 = iszero(mP1) ? zero(T) : ldexp(mP1 / mm, eP1 - em)
+    u2 = iszero(mP2) ? zero(T) : ldexp(mP2 / mm, eP2 - em)
+    energy = iszero(mE) ? zero(T) : ldexp(mE, eE - 1)
 
-    c_scale = zero(T)
+    e11_max = typemin(Int)
+    e22_max = typemin(Int)
+    e12_max = typemin(Int)
+    e4_max = typemin(Int)
+    has_11 = false
+    has_22 = false
+    has_12 = false
+    has_4 = false
     @inbounds for k in eachindex(w)
-        ac = max(abs(T(v[1, k]) - u1), abs(T(v[2, k]) - u2))
-        if ac > c_scale
-            c_scale = ac
+        wk = T(w[k])
+        iszero(wk) && continue
+        _, ew = frexp(wk)
+        mc1, ec1 = _diff_frexp(T(v[1, k]), u1)
+        mc2, ec2 = _diff_frexp(T(v[2, k]), u2)
+        if !iszero(mc1)
+            e11 = ew + 2 * ec1
+            if !has_11 || e11 > e11_max
+                e11_max = e11
+                has_11 = true
+            end
+        end
+        if !iszero(mc2)
+            e22 = ew + 2 * ec2
+            if !has_22 || e22 > e22_max
+                e22_max = e22
+                has_22 = true
+            end
+        end
+        if !iszero(mc1) && !iszero(mc2)
+            e12 = ew + ec1 + ec2
+            if !has_12 || e12 > e12_max
+                e12_max = e12
+                has_12 = true
+            end
+        end
+        mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+        if !iszero(mr2)
+            e4 = ew + 2 * er2
+            if !has_4 || e4 > e4_max
+                e4_max = e4
+                has_4 = true
+            end
         end
     end
+
+    mT11, eT11 = zero(T), 0
+    mT22, eT22 = zero(T), 0
     T11 = zero(T)
     T22 = zero(T)
     T12 = zero(T)
     M4 = zero(T)
-    if c_scale > zero(T)
-        m11_s = zero(T)
+    if has_11 || has_22 || has_12 || has_4
+        s11 = zero(T)
         ε11 = zero(T)
-        m22_s = zero(T)
+        s22 = zero(T)
         ε22 = zero(T)
-        m12_s = zero(T)
+        s12 = zero(T)
         ε12 = zero(T)
-        m4_s = zero(T)
-        εm4 = zero(T)
+        s4 = zero(T)
+        ε4 = zero(T)
         @inbounds for k in eachindex(w)
-            wn = T(w[k]) / mass
-            sc1 = (T(v[1, k]) - u1) / c_scale
-            sc2 = (T(v[2, k]) - u2) / c_scale
-            sr2 = sc1 * sc1 + sc2 * sc2
-            m11_s, ε11 = compensated_summation(m11_s, wn * (sc1 * sc1), ε11)
-            m22_s, ε22 = compensated_summation(m22_s, wn * (sc2 * sc2), ε22)
-            m12_s, ε12 = compensated_summation(m12_s, wn * (sc1 * sc2), ε12)
-            m4_s, εm4 = compensated_summation(m4_s, wn * (sr2 * sr2), εm4)
+            wk = T(w[k])
+            iszero(wk) && continue
+            mw, ew = frexp(wk)
+            mc1, ec1 = _diff_frexp(T(v[1, k]), u1)
+            mc2, ec2 = _diff_frexp(T(v[2, k]), u2)
+            if has_11 && !iszero(mc1)
+                s11, ε11 = compensated_summation(
+                    s11, ldexp(mw * (mc1 * mc1), (ew + 2 * ec1) - e11_max), ε11)
+            end
+            if has_22 && !iszero(mc2)
+                s22, ε22 = compensated_summation(
+                    s22, ldexp(mw * (mc2 * mc2), (ew + 2 * ec2) - e22_max), ε22)
+            end
+            if has_12 && !iszero(mc1) && !iszero(mc2)
+                s12, ε12 = compensated_summation(
+                    s12, ldexp(mw * (mc1 * mc2), (ew + ec1 + ec2) - e12_max), ε12)
+            end
+            if has_4
+                mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+                if !iszero(mr2)
+                    s4, ε4 = compensated_summation(
+                        s4, ldexp(mw * (mr2 * mr2), (ew + 2 * er2) - e4_max), ε4)
+                end
+            end
         end
-        T11 = (m11_s * c_scale) * c_scale
-        T22 = (m22_s * c_scale) * c_scale
-        T12 = (m12_s * c_scale) * c_scale
-        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+        if has_11
+            m11, e11 = _norm_frexp(s11, e11_max)
+            mT11, eT11 = _div_frexp(m11, e11, mm, em)
+            T11 = ldexp(mT11, eT11)
+        end
+        if has_22
+            m22, e22 = _norm_frexp(s22, e22_max)
+            mT22, eT22 = _div_frexp(m22, e22, mm, em)
+            T22 = ldexp(mT22, eT22)
+        end
+        if has_12
+            m12, e12 = _norm_frexp(s12, e12_max)
+            mT12, eT12 = _div_frexp(m12, e12, mm, em)
+            T12 = ldexp(mT12, eT12)
+        end
+        if has_4
+            m4, e4 = _norm_frexp(s4, e4_max)
+            mM4, eM4 = _div_frexp(m4, e4, mm, em)
+            M4 = ldexp(mM4, eM4)
+        end
     end
+    mTsum, eTsum = _add_frexp(mT11, eT11, mT22, eT22)
+    temp = iszero(mTsum) ? zero(T) : ldexp(mTsum, eTsum - 1)
     return (
         mass = mass,
         P1 = P1,
@@ -249,7 +528,7 @@ function velocity_moments(v::AbstractMatrix{<:Real}, w::AbstractVector{<:Real})
         momentum = SVector{2, T}(P1, P2),
         mean_velocity = SVector{2, T}(u1, u2),
         energy = energy,
-        temperature = (T11 + T22) / T(2),
+        temperature = temp,
         T11 = T11,
         T22 = T22,
         T12 = T12,
@@ -277,73 +556,151 @@ function velocity_moments(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
 
-    f_scale = zero(T)
-    v_max = zero(T)
+    em_max = typemin(Int)
+    eP_max = typemin(Int)
+    eE_max = typemin(Int)
+    has_w = false
+    has_P = false
+    has_E = false
     @inbounds for r in eachindex(x)
-        f = T(fv[r])
-        isfinite(f) || throw(ArgumentError(
-            "velocity_moments requires finite spline values, got $f at v = $(x[r])"))
-        af = abs(f)
-        if af > f_scale
-            f_scale = af
+        fk = T(fv[r])
+        isfinite(fk) || throw(ArgumentError(
+            "velocity_moments requires finite spline values, got $fk at v = $(x[r])"))
+        wk = T(w[r])
+        iszero(wk) && continue
+        iszero(fk) && continue
+        _, ew = frexp(wk)
+        _, ef = frexp(fk)
+        ewf = ew + ef
+        if !has_w || ewf > em_max
+            em_max = ewf
+            has_w = true
         end
-        av = abs(T(x[r]))
-        if av > v_max
-            v_max = av
+        vk = T(x[r])
+        iszero(vk) && continue
+        _, ev = frexp(vk)
+        eP = ewf + ev
+        if !has_P || eP > eP_max
+            eP_max = eP
+            has_P = true
+        end
+        eE = ewf + 2 * ev
+        if !has_E || eE > eE_max
+            eE_max = eE
+            has_E = true
         end
     end
-    mass_s = zero(T)
-    if f_scale > zero(T)
+
+    sm = zero(T)
+    εm = zero(T)
+    sP = zero(T)
+    εP = zero(T)
+    sE = zero(T)
+    εE = zero(T)
+    if has_w
         @inbounds for r in eachindex(x)
-            mass_s += T(w[r]) * (T(fv[r]) / f_scale)
+            wk = T(w[r])
+            iszero(wk) && continue
+            fk = T(fv[r])
+            iszero(fk) && continue
+            mw, ew = frexp(wk)
+            mf, ef = frexp(fk)
+            mwf = mw * mf
+            ewf = ew + ef
+            sm, εm = compensated_summation(sm, ldexp(mwf, ewf - em_max), εm)
+            vk = T(x[r])
+            iszero(vk) && continue
+            mv, ev = frexp(vk)
+            if has_P
+                sP, εP = compensated_summation(sP, ldexp(mwf * mv, (ewf + ev) - eP_max), εP)
+            end
+            if has_E
+                sE, εE = compensated_summation(
+                    sE, ldexp(mwf * (mv * mv), (ewf + 2 * ev) - eE_max), εE)
+            end
         end
     end
-    mass = f_scale * mass_s
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total mass must be positive and finite, got $mass"))
 
-    u = zero(T)
-    s_v2 = zero(T)
-    if v_max > zero(T)
-        @inbounds for r in eachindex(x)
-            wn = T(w[r]) * ((T(fv[r]) / f_scale) / mass_s)
-            vr = T(x[r])
-            u += wn * vr
-            sv = vr / v_max
-            s_v2 += wn * (sv * sv)
-        end
-    end
-    P = mass * u
-    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
+    mP, eP = has_P ? _norm_frexp(sP, eP_max) : (zero(T), 0)
+    mE, eE = has_E ? _norm_frexp(sE, eE_max) : (zero(T), 0)
+    P = ldexp(mP, eP)
+    u = iszero(mP) ? zero(T) : ldexp(mP / mm, eP - em)
+    energy = iszero(mE) ? zero(T) : ldexp(mE, eE - 1)
 
-    c_scale = zero(T)
+    e2_max = typemin(Int)
+    e3_max = typemin(Int)
+    e4_max = typemin(Int)
+    has_c = false
     @inbounds for r in eachindex(x)
-        ac = abs(T(x[r]) - u)
-        if ac > c_scale
-            c_scale = ac
+        wk = T(w[r])
+        iszero(wk) && continue
+        fk = T(fv[r])
+        iszero(fk) && continue
+        mc, ec = _diff_frexp(T(x[r]), u)
+        iszero(mc) && continue
+        _, ew = frexp(wk)
+        _, ef = frexp(fk)
+        ewf = ew + ef
+        e2 = ewf + 2 * ec
+        e3 = ewf + 3 * ec
+        e4 = ewf + 4 * ec
+        if !has_c
+            e2_max = e2
+            e3_max = e3
+            e4_max = e4
+            has_c = true
+        else
+            e2 > e2_max && (e2_max = e2)
+            e3 > e3_max && (e3_max = e3)
+            e4 > e4_max && (e4_max = e4)
         end
     end
+
     temp = zero(T)
     M3 = zero(T)
     M4 = zero(T)
     kappa4 = zero(T)
-    if c_scale > zero(T)
-        m2_s = zero(T)
-        m3_s = zero(T)
-        m4_s = zero(T)
+    if has_c
+        s2 = zero(T)
+        ε2 = zero(T)
+        s3 = zero(T)
+        ε3 = zero(T)
+        s4 = zero(T)
+        ε4 = zero(T)
         @inbounds for r in eachindex(x)
-            wn = T(w[r]) * ((T(fv[r]) / f_scale) / mass_s)
-            sc = (T(x[r]) - u) / c_scale
-            sc2 = sc * sc
-            m2_s += wn * sc2
-            m3_s += wn * sc2 * sc
-            m4_s += wn * sc2 * sc2
+            wk = T(w[r])
+            iszero(wk) && continue
+            fk = T(fv[r])
+            iszero(fk) && continue
+            mc, ec = _diff_frexp(T(x[r]), u)
+            iszero(mc) && continue
+            mw, ew = frexp(wk)
+            mf, ef = frexp(fk)
+            mwf = mw * mf
+            ewf = ew + ef
+            mc2 = mc * mc
+            s2, ε2 = compensated_summation(s2, ldexp(mwf * mc2, (ewf + 2 * ec) - e2_max), ε2)
+            s3, ε3 = compensated_summation(
+                s3, ldexp(mwf * (mc2 * mc), (ewf + 3 * ec) - e3_max), ε3)
+            s4, ε4 = compensated_summation(
+                s4, ldexp(mwf * (mc2 * mc2), (ewf + 4 * ec) - e4_max), ε4)
         end
-        temp = (m2_s * c_scale) * c_scale
-        M3 = ((m3_s * c_scale) * c_scale) * c_scale
-        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
-        kappa4_s = m4_s - T(3) * m2_s * m2_s
-        kappa4 = (((kappa4_s * c_scale) * c_scale) * c_scale) * c_scale
+        m2, e2 = _norm_frexp(s2, e2_max)
+        m3, e3 = _norm_frexp(s3, e3_max)
+        m4, e4 = _norm_frexp(s4, e4_max)
+        mT, eT = _div_frexp(m2, e2, mm, em)
+        mM3, eM3 = _div_frexp(m3, e3, mm, em)
+        mM4, eM4 = _div_frexp(m4, e4, mm, em)
+        temp = ldexp(mT, eT)
+        M3 = ldexp(mM3, eM3)
+        M4 = ldexp(mM4, eM4)
+        m3T2, e3T2 = iszero(mT) ? (zero(T), 0) : _norm_frexp(-T(3) * (mT * mT), 2 * eT)
+        mk4, ek4 = _add_frexp(mM4, eM4, m3T2, e3T2)
+        kappa4 = ldexp(mk4, ek4)
     end
     kappa3 = M3
     return (
@@ -366,104 +723,248 @@ function velocity_moments(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
 
-    f_scale = zero(T)
-    v_max = zero(T)
+    em_max = typemin(Int)
+    eP1_max = typemin(Int)
+    eP2_max = typemin(Int)
+    eE_max = typemin(Int)
+    has_w = false
+    has_P1 = false
+    has_P2 = false
+    has_E = false
     @inbounds for j in eachindex(X2)
-        av2 = abs(T(X2[j]))
-        if av2 > v_max
-            v_max = av2
-        end
+        w2 = T(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(T), 0) : frexp(w2)
+        v2 = T(X2[j])
+        mv2_1d, ev2_1d = iszero(v2) ? (zero(T), 0) : frexp(v2)
         for i in eachindex(X1)
-            f = T(F[i, j])
-            isfinite(f) || throw(ArgumentError(
-                "velocity_moments requires finite spline values, got $f at v = $((X1[i], X2[j]))"))
-            af = abs(f)
-            if af > f_scale
-                f_scale = af
+            fk = T(F[i, j])
+            isfinite(fk) || throw(ArgumentError(
+                "velocity_moments requires finite spline values, got $fk at v = $((X1[i], X2[j]))"))
+            iszero(mw2) && continue
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            iszero(fk) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(fk)
+            ewf = ew1 + ew2 + ef
+            if !has_w || ewf > em_max
+                em_max = ewf
+                has_w = true
+            end
+            v1 = T(X1[i])
+            mv1_1d, ev1_1d = iszero(v1) ? (zero(T), 0) : frexp(v1)
+            if !iszero(mv1_1d)
+                eP1 = ewf + ev1_1d
+                if !has_P1 || eP1 > eP1_max
+                    eP1_max = eP1
+                    has_P1 = true
+                end
+            end
+            if !iszero(mv2_1d)
+                eP2 = ewf + ev2_1d
+                if !has_P2 || eP2 > eP2_max
+                    eP2_max = eP2
+                    has_P2 = true
+                end
+            end
+            mv2, ev2 = _sumsq_frexp(mv1_1d, ev1_1d, mv2_1d, ev2_1d)
+            if !iszero(mv2)
+                eE = ewf + ev2
+                if !has_E || eE > eE_max
+                    eE_max = eE
+                    has_E = true
+                end
             end
         end
     end
-    @inbounds for i in eachindex(X1)
-        av1 = abs(T(X1[i]))
-        if av1 > v_max
-            v_max = av1
-        end
-    end
-    mass_s = zero(T)
-    if f_scale > zero(T)
+
+    sm = zero(T)
+    εm = zero(T)
+    sP1 = zero(T)
+    εP1 = zero(T)
+    sP2 = zero(T)
+    εP2 = zero(T)
+    sE = zero(T)
+    εE = zero(T)
+    if has_w
         @inbounds for j in eachindex(X2)
             w2 = T(W2[j])
+            iszero(w2) && continue
+            mw2, ew2 = frexp(w2)
+            v2 = T(X2[j])
+            mv2_1d, ev2_1d = iszero(v2) ? (zero(T), 0) : frexp(v2)
             for i in eachindex(X1)
-                mass_s += (T(W1[i]) * w2) * (T(F[i, j]) / f_scale)
+                w1 = T(W1[i])
+                iszero(w1) && continue
+                fk = T(F[i, j])
+                iszero(fk) && continue
+                mw1, ew1 = frexp(w1)
+                mf, ef = frexp(fk)
+                mwf = (mw1 * mw2) * mf
+                ewf = ew1 + ew2 + ef
+                sm, εm = compensated_summation(sm, ldexp(mwf, ewf - em_max), εm)
+                v1 = T(X1[i])
+                mv1_1d, ev1_1d = iszero(v1) ? (zero(T), 0) : frexp(v1)
+                if has_P1 && !iszero(mv1_1d)
+                    sP1, εP1 = compensated_summation(
+                        sP1, ldexp(mwf * mv1_1d, (ewf + ev1_1d) - eP1_max), εP1)
+                end
+                if has_P2 && !iszero(mv2_1d)
+                    sP2, εP2 = compensated_summation(
+                        sP2, ldexp(mwf * mv2_1d, (ewf + ev2_1d) - eP2_max), εP2)
+                end
+                if has_E
+                    mv2, ev2 = _sumsq_frexp(mv1_1d, ev1_1d, mv2_1d, ev2_1d)
+                    if !iszero(mv2)
+                        sE, εE = compensated_summation(
+                            sE, ldexp(mwf * mv2, (ewf + ev2) - eE_max), εE)
+                    end
+                end
             end
         end
     end
-    mass = f_scale * mass_s
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(ArgumentError(
         "total mass must be positive and finite, got $mass"))
 
-    u1 = zero(T)
-    u2 = zero(T)
-    s_v2 = zero(T)
-    if v_max > zero(T)
-        @inbounds for j in eachindex(X2)
-            v2 = T(X2[j])
-            sv2 = v2 / v_max
-            w2 = T(W2[j])
-            for i in eachindex(X1)
-                wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
-                v1 = T(X1[i])
-                sv1 = v1 / v_max
-                u1 += wn * v1
-                u2 += wn * v2
-                s_v2 += wn * (sv1 * sv1 + sv2 * sv2)
+    mP1, eP1 = has_P1 ? _norm_frexp(sP1, eP1_max) : (zero(T), 0)
+    mP2, eP2 = has_P2 ? _norm_frexp(sP2, eP2_max) : (zero(T), 0)
+    mE, eE = has_E ? _norm_frexp(sE, eE_max) : (zero(T), 0)
+    P1 = ldexp(mP1, eP1)
+    P2 = ldexp(mP2, eP2)
+    u1 = iszero(mP1) ? zero(T) : ldexp(mP1 / mm, eP1 - em)
+    u2 = iszero(mP2) ? zero(T) : ldexp(mP2 / mm, eP2 - em)
+    energy = iszero(mE) ? zero(T) : ldexp(mE, eE - 1)
+
+    e11_max = typemin(Int)
+    e22_max = typemin(Int)
+    e12_max = typemin(Int)
+    e4_max = typemin(Int)
+    has_11 = false
+    has_22 = false
+    has_12 = false
+    has_4 = false
+    @inbounds for j in eachindex(X2)
+        w2 = T(W2[j])
+        iszero(w2) && continue
+        _, ew2 = frexp(w2)
+        mc2, ec2 = _diff_frexp(T(X2[j]), u2)
+        for i in eachindex(X1)
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            fk = T(F[i, j])
+            iszero(fk) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(fk)
+            ewf = ew1 + ew2 + ef
+            mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+            if !iszero(mc1)
+                e11 = ewf + 2 * ec1
+                if !has_11 || e11 > e11_max
+                    e11_max = e11
+                    has_11 = true
+                end
+            end
+            if !iszero(mc2)
+                e22 = ewf + 2 * ec2
+                if !has_22 || e22 > e22_max
+                    e22_max = e22
+                    has_22 = true
+                end
+            end
+            if !iszero(mc1) && !iszero(mc2)
+                e12 = ewf + ec1 + ec2
+                if !has_12 || e12 > e12_max
+                    e12_max = e12
+                    has_12 = true
+                end
+            end
+            mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+            if !iszero(mr2)
+                e4 = ewf + 2 * er2
+                if !has_4 || e4 > e4_max
+                    e4_max = e4
+                    has_4 = true
+                end
             end
         end
     end
-    P1 = mass * u1
-    P2 = mass * u2
-    energy = v_max > zero(T) ? ((mass / T(2)) * v_max) * (s_v2 * v_max) : zero(T)
 
-    c_scale = zero(T)
-    @inbounds for i in eachindex(X1)
-        ac1 = abs(T(X1[i]) - u1)
-        if ac1 > c_scale
-            c_scale = ac1
-        end
-    end
-    @inbounds for j in eachindex(X2)
-        ac2 = abs(T(X2[j]) - u2)
-        if ac2 > c_scale
-            c_scale = ac2
-        end
-    end
+    mT11, eT11 = zero(T), 0
+    mT22, eT22 = zero(T), 0
     T11 = zero(T)
     T22 = zero(T)
     T12 = zero(T)
     M4 = zero(T)
-    if c_scale > zero(T)
-        m11_s = zero(T)
-        m22_s = zero(T)
-        m12_s = zero(T)
-        m4_s = zero(T)
+    if has_11 || has_22 || has_12 || has_4
+        s11 = zero(T)
+        ε11 = zero(T)
+        s22 = zero(T)
+        ε22 = zero(T)
+        s12 = zero(T)
+        ε12 = zero(T)
+        s4 = zero(T)
+        ε4 = zero(T)
         @inbounds for j in eachindex(X2)
-            sc2 = (T(X2[j]) - u2) / c_scale
             w2 = T(W2[j])
+            iszero(w2) && continue
+            mw2, ew2 = frexp(w2)
+            mc2, ec2 = _diff_frexp(T(X2[j]), u2)
             for i in eachindex(X1)
-                wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
-                sc1 = (T(X1[i]) - u1) / c_scale
-                sr2 = sc1 * sc1 + sc2 * sc2
-                m11_s += wn * (sc1 * sc1)
-                m22_s += wn * (sc2 * sc2)
-                m12_s += wn * (sc1 * sc2)
-                m4_s += wn * (sr2 * sr2)
+                w1 = T(W1[i])
+                iszero(w1) && continue
+                fk = T(F[i, j])
+                iszero(fk) && continue
+                mw1, ew1 = frexp(w1)
+                mf, ef = frexp(fk)
+                mwf = (mw1 * mw2) * mf
+                ewf = ew1 + ew2 + ef
+                mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+                if has_11 && !iszero(mc1)
+                    s11, ε11 = compensated_summation(
+                        s11, ldexp(mwf * (mc1 * mc1), (ewf + 2 * ec1) - e11_max), ε11)
+                end
+                if has_22 && !iszero(mc2)
+                    s22, ε22 = compensated_summation(
+                        s22, ldexp(mwf * (mc2 * mc2), (ewf + 2 * ec2) - e22_max), ε22)
+                end
+                if has_12 && !iszero(mc1) && !iszero(mc2)
+                    s12, ε12 = compensated_summation(
+                        s12, ldexp(mwf * (mc1 * mc2), (ewf + ec1 + ec2) - e12_max), ε12)
+                end
+                if has_4
+                    mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+                    if !iszero(mr2)
+                        s4, ε4 = compensated_summation(
+                            s4, ldexp(mwf * (mr2 * mr2), (ewf + 2 * er2) - e4_max), ε4)
+                    end
+                end
             end
         end
-        T11 = (m11_s * c_scale) * c_scale
-        T22 = (m22_s * c_scale) * c_scale
-        T12 = (m12_s * c_scale) * c_scale
-        M4 = (((m4_s * c_scale) * c_scale) * c_scale) * c_scale
+        if has_11
+            m11, e11 = _norm_frexp(s11, e11_max)
+            mT11, eT11 = _div_frexp(m11, e11, mm, em)
+            T11 = ldexp(mT11, eT11)
+        end
+        if has_22
+            m22, e22 = _norm_frexp(s22, e22_max)
+            mT22, eT22 = _div_frexp(m22, e22, mm, em)
+            T22 = ldexp(mT22, eT22)
+        end
+        if has_12
+            m12, e12 = _norm_frexp(s12, e12_max)
+            mT12, eT12 = _div_frexp(m12, e12, mm, em)
+            T12 = ldexp(mT12, eT12)
+        end
+        if has_4
+            m4, e4 = _norm_frexp(s4, e4_max)
+            mM4, eM4 = _div_frexp(m4, e4, mm, em)
+            M4 = ldexp(mM4, eM4)
+        end
     end
+    mTsum, eTsum = _add_frexp(mT11, eT11, mT22, eT22)
+    temp = iszero(mTsum) ? zero(T) : ldexp(mTsum, eTsum - 1)
     return (
         mass = mass,
         P1 = P1,
@@ -471,7 +972,7 @@ function velocity_moments(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
         momentum = SVector{2, T}(P1, P2),
         mean_velocity = SVector{2, T}(u1, u2),
         energy = energy,
-        temperature = (T11 + T22) / T(2),
+        temperature = temp,
         T11 = T11,
         T22 = T22,
         T12 = T12,
@@ -518,54 +1019,150 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     fv = _spline_values_1d(sdist)
     T = float(eltype(sdist.spline))
 
-    f_scale = zero(T)
+    em_max = typemin(Int)
+    eP_max = typemin(Int)
+    has_w = false
+    has_P = false
     @inbounds for r in eachindex(x)
-        f = T(fv[r])
-        _check_log_defined(f, x[r])
-        af = abs(f)
-        if af > f_scale
-            f_scale = af
+        fk = T(fv[r])
+        _check_log_defined(fk, x[r])
+        wk = T(w[r])
+        iszero(wk) && continue
+        _, ew = frexp(wk)
+        _, ef = frexp(fk)
+        ewf = ew + ef
+        if !has_w || ewf > em_max
+            em_max = ewf
+            has_w = true
+        end
+        vk = T(x[r])
+        iszero(vk) && continue
+        _, ev = frexp(vk)
+        eP = ewf + ev
+        if !has_P || eP > eP_max
+            eP_max = eP
+            has_P = true
         end
     end
-    mass_s = zero(T)
-    εmass = zero(T)
-    @inbounds for r in eachindex(x)
-        mass_s, εmass = compensated_summation(mass_s, T(w[r]) * (T(fv[r]) / f_scale), εmass)
+
+    sm = zero(T)
+    εm = zero(T)
+    sP = zero(T)
+    εP = zero(T)
+    if has_w
+        @inbounds for r in eachindex(x)
+            wk = T(w[r])
+            iszero(wk) && continue
+            mw, ew = frexp(wk)
+            mf, ef = frexp(T(fv[r]))
+            mwf = mw * mf
+            ewf = ew + ef
+            sm, εm = compensated_summation(sm, ldexp(mwf, ewf - em_max), εm)
+            vk = T(x[r])
+            if has_P && !iszero(vk)
+                mv, ev = frexp(vk)
+                sP, εP = compensated_summation(sP, ldexp(mwf * mv, (ewf + ev) - eP_max), εP)
+            end
+        end
     end
-    mass = f_scale * mass_s
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(DomainError(
         mass, "relative_entropy requires positive finite total mass"))
 
-    u = zero(T)
-    εu = zero(T)
+    mP, eP = has_P ? _norm_frexp(sP, eP_max) : (zero(T), 0)
+    u = iszero(mP) ? zero(T) : ldexp(mP / mm, eP - em)
+
+    e2_max = typemin(Int)
+    has_c = false
     @inbounds for r in eachindex(x)
-        u, εu = compensated_summation(
-            u, T(w[r]) * ((T(fv[r]) / f_scale) / mass_s) *
-               T(x[r]), εu)
+        wk = T(w[r])
+        iszero(wk) && continue
+        mc, ec = _diff_frexp(T(x[r]), u)
+        iszero(mc) && continue
+        _, ew = frexp(wk)
+        _, ef = frexp(T(fv[r]))
+        e2 = ew + ef + 2 * ec
+        if !has_c || e2 > e2_max
+            e2_max = e2
+            has_c = true
+        end
     end
     s2 = zero(T)
-    εs2 = zero(T)
-    @inbounds for r in eachindex(x)
-        c = T(x[r]) - u
-        s2, εs2 = compensated_summation(
-            s2, T(w[r]) * ((T(fv[r]) / f_scale) / mass_s) * (c * c), εs2)
+    ε2 = zero(T)
+    if has_c
+        @inbounds for r in eachindex(x)
+            wk = T(w[r])
+            iszero(wk) && continue
+            mc, ec = _diff_frexp(T(x[r]), u)
+            iszero(mc) && continue
+            mw, ew = frexp(wk)
+            mf, ef = frexp(T(fv[r]))
+            s2, ε2 = compensated_summation(
+                s2, ldexp((mw * mf) * (mc * mc), (ew + ef + 2 * ec) - e2_max), ε2)
+        end
     end
-    temp = s2
+    m2, e2 = has_c ? _norm_frexp(s2, e2_max) : (zero(T), 0)
+    mT, eT = _div_frexp(m2, e2, mm, em)
+    temp = ldexp(mT, eT)
     isfinite(temp) && temp > zero(T) || throw(DomainError(
         temp, "relative_entropy requires positive finite temperature"))
 
-    log_pref_norm = -(log(T(2) * T(π)) + log(temp)) / T(2)
-    inv_σ = inv(sqrt(temp))
-    H_norm = zero(T)
+    log2T = log(T(2))
+    log_pref_norm = -(log(T(2) * T(π)) + log(mT) + T(eT) * log2T) / T(2)
+    mσ, eσ = _sqrt_frexp(mT, eT)
+
+    eH_max = typemin(Int)
+    has_H = false
+    nonfinite_H = zero(T)
+    has_nonfinite = false
+    @inbounds for r in eachindex(x)
+        wk = T(w[r])
+        iszero(wk) && continue
+        fk = T(fv[r])
+        mf, ef = frexp(fk)
+        mc, ec = _diff_frexp(T(x[r]), u)
+        z = iszero(mc) ? zero(T) : ldexp(mc / mσ, ec - eσ)
+        log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
+        log_M_norm = log_pref_norm - (z * z) / T(2)
+        Δlog = log_abs_fn - log_M_norm
+        iszero(Δlog) && continue
+        if !isfinite(Δlog)
+            has_nonfinite = true
+            nonfinite_H += (wk * fk) * Δlog
+            continue
+        end
+        _, ew = frexp(wk)
+        _, eΔ = frexp(Δlog)
+        eH = ew + ef + eΔ
+        if !has_H || eH > eH_max
+            eH_max = eH
+            has_H = true
+        end
+    end
+    has_nonfinite && return nonfinite_H
+    has_H || return zero(T)
+
+    sH = zero(T)
     εH = zero(T)
     @inbounds for r in eachindex(x)
-        fn = (T(fv[r]) / f_scale) / mass_s
-        z = (T(x[r]) - u) * inv_σ
+        wk = T(w[r])
+        iszero(wk) && continue
+        fk = T(fv[r])
+        mw, ew = frexp(wk)
+        mf, ef = frexp(fk)
+        mc, ec = _diff_frexp(T(x[r]), u)
+        z = iszero(mc) ? zero(T) : ldexp(mc / mσ, ec - eσ)
+        log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
         log_M_norm = log_pref_norm - (z * z) / T(2)
-        H_norm, εH = compensated_summation(
-            H_norm, T(w[r]) * fn * (log(abs(fn)) - log_M_norm), εH)
+        Δlog = log_abs_fn - log_M_norm
+        iszero(Δlog) && continue
+        mΔ, eΔ = frexp(Δlog)
+        sH, εH = compensated_summation(
+            sH, ldexp((mw * mf) * mΔ, (ew + ef + eΔ) - eH_max), εH)
     end
-    return mass * H_norm
+    mH, eH = _norm_frexp(sH, eH_max)
+    return ldexp(mH, eH)
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
@@ -575,74 +1172,212 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     F = _spline_values_2d(sdist)
     T = float(eltype(sdist.spline))
 
-    f_scale = zero(T)
+    em_max = typemin(Int)
+    eP1_max = typemin(Int)
+    eP2_max = typemin(Int)
+    has_w = false
+    has_P1 = false
+    has_P2 = false
     @inbounds for j in eachindex(X2)
+        w2 = T(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(T), 0) : frexp(w2)
+        v2 = T(X2[j])
+        mv2_1d, ev2_1d = iszero(v2) ? (zero(T), 0) : frexp(v2)
         for i in eachindex(X1)
-            f = T(F[i, j])
-            _check_log_defined(f, (X1[i], X2[j]))
-            af = abs(f)
-            if af > f_scale
-                f_scale = af
+            fk = T(F[i, j])
+            _check_log_defined(fk, (X1[i], X2[j]))
+            iszero(mw2) && continue
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(fk)
+            ewf = ew1 + ew2 + ef
+            if !has_w || ewf > em_max
+                em_max = ewf
+                has_w = true
+            end
+            v1 = T(X1[i])
+            if !iszero(v1)
+                _, ev1 = frexp(v1)
+                eP1 = ewf + ev1
+                if !has_P1 || eP1 > eP1_max
+                    eP1_max = eP1
+                    has_P1 = true
+                end
+            end
+            if !iszero(mv2_1d)
+                eP2 = ewf + ev2_1d
+                if !has_P2 || eP2 > eP2_max
+                    eP2_max = eP2
+                    has_P2 = true
+                end
             end
         end
     end
-    mass_s = zero(T)
-    εmass = zero(T)
-    @inbounds for j in eachindex(X2)
-        w2 = T(W2[j])
-        for i in eachindex(X1)
-            mass_s, εmass = compensated_summation(
-                mass_s, (T(W1[i]) * w2) * (T(F[i, j]) / f_scale), εmass)
+
+    sm = zero(T)
+    εm = zero(T)
+    sP1 = zero(T)
+    εP1 = zero(T)
+    sP2 = zero(T)
+    εP2 = zero(T)
+    if has_w
+        @inbounds for j in eachindex(X2)
+            w2 = T(W2[j])
+            iszero(w2) && continue
+            mw2, ew2 = frexp(w2)
+            v2 = T(X2[j])
+            mv2_1d, ev2_1d = iszero(v2) ? (zero(T), 0) : frexp(v2)
+            for i in eachindex(X1)
+                w1 = T(W1[i])
+                iszero(w1) && continue
+                mw1, ew1 = frexp(w1)
+                mf, ef = frexp(T(F[i, j]))
+                mwf = (mw1 * mw2) * mf
+                ewf = ew1 + ew2 + ef
+                sm, εm = compensated_summation(sm, ldexp(mwf, ewf - em_max), εm)
+                v1 = T(X1[i])
+                if has_P1 && !iszero(v1)
+                    mv1, ev1 = frexp(v1)
+                    sP1, εP1 = compensated_summation(
+                        sP1, ldexp(mwf * mv1, (ewf + ev1) - eP1_max), εP1)
+                end
+                if has_P2 && !iszero(mv2_1d)
+                    sP2, εP2 = compensated_summation(
+                        sP2, ldexp(mwf * mv2_1d, (ewf + ev2_1d) - eP2_max), εP2)
+                end
+            end
         end
     end
-    mass = f_scale * mass_s
+    mm, em = has_w ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    mass = ldexp(mm, em)
     isfinite(mass) && mass > zero(T) || throw(DomainError(
         mass, "relative_entropy requires positive finite total mass"))
 
-    u1 = zero(T)
-    εu1 = zero(T)
-    u2 = zero(T)
-    εu2 = zero(T)
+    mP1, eP1 = has_P1 ? _norm_frexp(sP1, eP1_max) : (zero(T), 0)
+    mP2, eP2 = has_P2 ? _norm_frexp(sP2, eP2_max) : (zero(T), 0)
+    u1 = iszero(mP1) ? zero(T) : ldexp(mP1 / mm, eP1 - em)
+    u2 = iszero(mP2) ? zero(T) : ldexp(mP2 / mm, eP2 - em)
+
+    e2_max = typemin(Int)
+    has_c = false
     @inbounds for j in eachindex(X2)
-        v2 = T(X2[j])
         w2 = T(W2[j])
+        iszero(w2) && continue
+        _, ew2 = frexp(w2)
+        mc2, ec2 = _diff_frexp(T(X2[j]), u2)
         for i in eachindex(X1)
-            wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
-            u1, εu1 = compensated_summation(u1, wn * T(X1[i]), εu1)
-            u2, εu2 = compensated_summation(u2, wn * v2, εu2)
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+            mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+            iszero(mr2) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(T(F[i, j]))
+            e2 = ew1 + ew2 + ef + er2
+            if !has_c || e2 > e2_max
+                e2_max = e2
+                has_c = true
+            end
         end
     end
     s2 = zero(T)
-    εs2 = zero(T)
-    @inbounds for j in eachindex(X2)
-        c2 = T(X2[j]) - u2
-        w2 = T(W2[j])
-        for i in eachindex(X1)
-            c1 = T(X1[i]) - u1
-            wn = (T(W1[i]) * w2) * ((T(F[i, j]) / f_scale) / mass_s)
-            s2, εs2 = compensated_summation(s2, wn * (c1 * c1 + c2 * c2), εs2)
+    ε2 = zero(T)
+    if has_c
+        @inbounds for j in eachindex(X2)
+            w2 = T(W2[j])
+            iszero(w2) && continue
+            mw2, ew2 = frexp(w2)
+            mc2, ec2 = _diff_frexp(T(X2[j]), u2)
+            for i in eachindex(X1)
+                w1 = T(W1[i])
+                iszero(w1) && continue
+                mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+                mr2, er2 = _sumsq_frexp(mc1, ec1, mc2, ec2)
+                iszero(mr2) && continue
+                mw1, ew1 = frexp(w1)
+                mf, ef = frexp(T(F[i, j]))
+                s2, ε2 = compensated_summation(
+                    s2, ldexp(((mw1 * mw2) * mf) * mr2, (ew1 + ew2 + ef + er2) - e2_max), ε2)
+            end
         end
     end
-    temp = s2 / T(2)
+    m2, e2 = has_c ? _norm_frexp(s2, e2_max) : (zero(T), 0)
+    mT, eT = _div_frexp(m2, e2 - 1, mm, em)
+    temp = ldexp(mT, eT)
     isfinite(temp) && temp > zero(T) || throw(DomainError(
         temp, "relative_entropy requires positive finite temperature"))
 
-    log_pref_norm = -(log(T(2) * T(π)) + log(temp))
-    inv_σ = inv(sqrt(temp))
-    H_norm = zero(T)
-    εH = zero(T)
+    log2T = log(T(2))
+    log_pref_norm = -(log(T(2) * T(π)) + log(mT) + T(eT) * log2T)
+    mσ, eσ = _sqrt_frexp(mT, eT)
+
+    eH_max = typemin(Int)
+    has_H = false
+    nonfinite_H = zero(T)
+    has_nonfinite = false
     @inbounds for j in eachindex(X2)
-        z2 = (T(X2[j]) - u2) * inv_σ
         w2 = T(W2[j])
+        iszero(w2) && continue
+        _, ew2 = frexp(w2)
+        mc2, ec2 = _diff_frexp(T(X2[j]), u2)
+        z2 = iszero(mc2) ? zero(T) : ldexp(mc2 / mσ, ec2 - eσ)
+        z2_half = (z2 * z2) / T(2)
         for i in eachindex(X1)
-            fn = (T(F[i, j]) / f_scale) / mass_s
-            z1 = (T(X1[i]) - u1) * inv_σ
-            log_M_norm = log_pref_norm - (z1 * z1 + z2 * z2) / T(2)
-            H_norm, εH = compensated_summation(
-                H_norm, (T(W1[i]) * w2) * fn * (log(abs(fn)) - log_M_norm), εH)
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            fk = T(F[i, j])
+            mf, ef = frexp(fk)
+            mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+            z1 = iszero(mc1) ? zero(T) : ldexp(mc1 / mσ, ec1 - eσ)
+            log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
+            log_M_norm = log_pref_norm - (z1 * z1) / T(2) - z2_half
+            Δlog = log_abs_fn - log_M_norm
+            iszero(Δlog) && continue
+            if !isfinite(Δlog)
+                has_nonfinite = true
+                nonfinite_H += (w1 * w2) * fk * Δlog
+                continue
+            end
+            _, ew1 = frexp(w1)
+            _, eΔ = frexp(Δlog)
+            eH = ew1 + ew2 + ef + eΔ
+            if !has_H || eH > eH_max
+                eH_max = eH
+                has_H = true
+            end
         end
     end
-    return mass * H_norm
+    has_nonfinite && return nonfinite_H
+    has_H || return zero(T)
+
+    sH = zero(T)
+    εH = zero(T)
+    @inbounds for j in eachindex(X2)
+        w2 = T(W2[j])
+        iszero(w2) && continue
+        mw2, ew2 = frexp(w2)
+        mc2, ec2 = _diff_frexp(T(X2[j]), u2)
+        z2 = iszero(mc2) ? zero(T) : ldexp(mc2 / mσ, ec2 - eσ)
+        z2_half = (z2 * z2) / T(2)
+        for i in eachindex(X1)
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            mw1, ew1 = frexp(w1)
+            mf, ef = frexp(T(F[i, j]))
+            mc1, ec1 = _diff_frexp(T(X1[i]), u1)
+            z1 = iszero(mc1) ? zero(T) : ldexp(mc1 / mσ, ec1 - eσ)
+            log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
+            log_M_norm = log_pref_norm - (z1 * z1) / T(2) - z2_half
+            Δlog = log_abs_fn - log_M_norm
+            iszero(Δlog) && continue
+            mΔ, eΔ = frexp(Δlog)
+            sH, εH = compensated_summation(
+                sH, ldexp(((mw1 * mw2) * mf) * mΔ, (ew1 + ew2 + ef + eΔ) - eH_max), εH)
+        end
+    end
+    mH, eH = _norm_frexp(sH, eH_max)
+    return ldexp(mH, eH)
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, VD}) where {DT, XD, VD}
@@ -664,16 +1399,47 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}, eq_func) where {
             "reference density in relative_entropy must be Real, got $(typeof(refs[r]))"))
     end
     R = float(promote_type(T, _collection_eltype(refs)))
+    log2R = log(R(2))
 
-    H = zero(R)
+    eH_max = typemin(Int)
+    has_H = false
     @inbounds for r in eachindex(x)
         f = R(fv[r])
         m = R(refs[r])
         (isfinite(m) && m > zero(R)) || throw(DomainError(
             m, "reference density in relative_entropy must be positive and finite at v = $(x[r])"))
-        H += R(w[r]) * f * (log(abs(f)) - log(m))
+        wr = R(w[r])
+        iszero(wr) && continue
+        mf, ef = frexp(f)
+        mref, eref = frexp(m)
+        Δlog = log(abs(mf) / mref) + R(ef - eref) * log2R
+        iszero(Δlog) && continue
+        _, ew = frexp(wr)
+        _, eΔ = frexp(Δlog)
+        eH = ew + ef + eΔ
+        if !has_H || eH > eH_max
+            eH_max = eH
+            has_H = true
+        end
     end
-    return H
+    has_H || return zero(R)
+
+    sH = zero(R)
+    εH = zero(R)
+    @inbounds for r in eachindex(x)
+        wr = R(w[r])
+        iszero(wr) && continue
+        mw, ew = frexp(wr)
+        mf, ef = frexp(R(fv[r]))
+        mref, eref = frexp(R(refs[r]))
+        Δlog = log(abs(mf) / mref) + R(ef - eref) * log2R
+        iszero(Δlog) && continue
+        mΔ, eΔ = frexp(Δlog)
+        sH, εH = compensated_summation(
+            sH, ldexp((mw * mf) * mΔ, (ew + ef + eΔ) - eH_max), εH)
+    end
+    mH, eH = _norm_frexp(sH, eH_max)
+    return ldexp(mH, eH)
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, 2}, eq_func) where {DT, XD}
@@ -693,21 +1459,59 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}, eq_func) where {
         end
     end
     R = float(promote_type(T, _collection_eltype(refs)))
+    log2R = log(R(2))
 
-    H = zero(R)
+    eH_max = typemin(Int)
+    has_H = false
     @inbounds for j in eachindex(X2)
         v2 = T(X2[j])
         w2 = R(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(R), 0) : frexp(w2)
         for i in eachindex(X1)
             pt = (T(X1[i]), v2)
             f = R(F[i, j])
             m = R(refs[i, j])
             (isfinite(m) && m > zero(R)) || throw(DomainError(
                 m, "reference density in relative_entropy must be positive and finite at v = $pt"))
-            H += R(W1[i]) * w2 * f * (log(abs(f)) - log(m))
+            iszero(mw2) && continue
+            w1 = R(W1[i])
+            iszero(w1) && continue
+            mf, ef = frexp(f)
+            mref, eref = frexp(m)
+            Δlog = log(abs(mf) / mref) + R(ef - eref) * log2R
+            iszero(Δlog) && continue
+            _, ew1 = frexp(w1)
+            _, eΔ = frexp(Δlog)
+            eH = ew1 + ew2 + ef + eΔ
+            if !has_H || eH > eH_max
+                eH_max = eH
+                has_H = true
+            end
         end
     end
-    return H
+    has_H || return zero(R)
+
+    sH = zero(R)
+    εH = zero(R)
+    @inbounds for j in eachindex(X2)
+        w2 = R(W2[j])
+        iszero(w2) && continue
+        mw2, ew2 = frexp(w2)
+        for i in eachindex(X1)
+            w1 = R(W1[i])
+            iszero(w1) && continue
+            mw1, ew1 = frexp(w1)
+            mf, ef = frexp(R(F[i, j]))
+            mref, eref = frexp(R(refs[i, j]))
+            Δlog = log(abs(mf) / mref) + R(ef - eref) * log2R
+            iszero(Δlog) && continue
+            mΔ, eΔ = frexp(Δlog)
+            sH, εH = compensated_summation(
+                sH, ldexp(((mw1 * mw2) * mf) * mΔ, (ew1 + ew2 + ef + eΔ) - eH_max), εH)
+        end
+    end
+    mH, eH = _norm_frexp(sH, eH_max)
+    return ldexp(mH, eH)
 end
 
 function relative_entropy(sdist::SplineDistribution{DT, XD, VD}, eq_func) where {DT, XD, VD}
@@ -781,16 +1585,43 @@ function fisher_information(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     fv, dfv = _spline_values_and_deriv_1d(sdist)
     T = float(eltype(sdist.spline))
 
-    I_val = zero(T)
+    eI_max = typemin(Int)
+    has_I = false
     @inbounds for r in eachindex(x)
         f = T(fv[r])
         _check_log_defined(f, x[r])
         df = T(dfv[r])
         isfinite(df) || throw(DomainError(
             df, "non-finite spline derivative in fisher_information at v = $(x[r])"))
-        I_val += T(w[r]) * (df * (df / abs(f)))
+        wr = T(w[r])
+        iszero(wr) && continue
+        iszero(df) && continue
+        _, ew = frexp(wr)
+        _, ef = frexp(f)
+        _, edf = frexp(df)
+        eI = ew + 2 * edf - ef
+        if !has_I || eI > eI_max
+            eI_max = eI
+            has_I = true
+        end
     end
-    return I_val
+    has_I || return zero(T)
+
+    sI = zero(T)
+    εI = zero(T)
+    @inbounds for r in eachindex(x)
+        wr = T(w[r])
+        iszero(wr) && continue
+        df = T(dfv[r])
+        iszero(df) && continue
+        mw, ew = frexp(wr)
+        mf, ef = frexp(T(fv[r]))
+        mdf, edf = frexp(df)
+        sI, εI = compensated_summation(
+            sI, ldexp(mw * ((mdf * mdf) / abs(mf)), (ew + 2 * edf - ef) - eI_max), εI)
+    end
+    mI, eI = _norm_frexp(sI, eI_max)
+    return ldexp(mI, eI)
 end
 
 function fisher_information(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
@@ -800,9 +1631,11 @@ function fisher_information(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     F, D1, D2 = _spline_values_and_grads_2d(sdist)
     T = float(eltype(sdist.spline))
 
-    I_val = zero(T)
+    eI_max = typemin(Int)
+    has_I = false
     @inbounds for j in eachindex(X2)
         w2 = T(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(T), 0) : frexp(w2)
         for i in eachindex(X1)
             f = T(F[i, j])
             _check_log_defined(f, (X1[i], X2[j]))
@@ -811,11 +1644,49 @@ function fisher_information(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
             (isfinite(g1) && isfinite(g2)) || throw(DomainError(
                 (g1, g2),
                 "non-finite spline derivative in fisher_information at v = $((X1[i], X2[j]))"))
-            af = abs(f)
-            I_val += T(W1[i]) * w2 * (g1 * (g1 / af) + g2 * (g2 / af))
+            iszero(mw2) && continue
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            mg1, eg1 = iszero(g1) ? (zero(T), 0) : frexp(g1)
+            mg2, eg2 = iszero(g2) ? (zero(T), 0) : frexp(g2)
+            mg2_sum, eg2_sum = _sumsq_frexp(mg1, eg1, mg2, eg2)
+            iszero(mg2_sum) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(f)
+            eI = ew1 + ew2 + eg2_sum - ef
+            if !has_I || eI > eI_max
+                eI_max = eI
+                has_I = true
+            end
         end
     end
-    return I_val
+    has_I || return zero(T)
+
+    sI = zero(T)
+    εI = zero(T)
+    @inbounds for j in eachindex(X2)
+        w2 = T(W2[j])
+        iszero(w2) && continue
+        mw2, ew2 = frexp(w2)
+        for i in eachindex(X1)
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            g1 = T(D1[i, j])
+            g2 = T(D2[i, j])
+            mg1, eg1 = iszero(g1) ? (zero(T), 0) : frexp(g1)
+            mg2, eg2 = iszero(g2) ? (zero(T), 0) : frexp(g2)
+            mg2_sum, eg2_sum = _sumsq_frexp(mg1, eg1, mg2, eg2)
+            iszero(mg2_sum) && continue
+            mw1, ew1 = frexp(w1)
+            mf, ef = frexp(T(F[i, j]))
+            sI, εI = compensated_summation(
+                sI, ldexp((mw1 * mw2) * (mg2_sum / abs(mf)),
+                    (ew1 + ew2 + eg2_sum - ef) - eI_max),
+                εI)
+        end
+    end
+    mI, eI = _norm_frexp(sI, eI_max)
+    return ldexp(mI, eI)
 end
 
 function fisher_information(sdist::SplineDistribution{DT, XD, VD}) where {DT, XD, VD}
@@ -844,8 +1715,10 @@ function positivity_metrics(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     T = float(eltype(sdist.spline))
 
     min_val = T(Inf)
-    total_mass = zero(T)
-    neg_mass = zero(T)
+    em_max = typemin(Int)
+    eneg_max = typemin(Int)
+    has_m = false
+    has_neg = false
     @inbounds for r in eachindex(w)
         f = T(fv[r])
         isfinite(f) || throw(ArgumentError(
@@ -854,14 +1727,48 @@ function positivity_metrics(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
             min_val = f
         end
         wr = T(w[r])
-        total_mass += wr * f
-        if f < zero(T)
-            neg_mass += wr * (-f)
+        iszero(wr) && continue
+        iszero(f) && continue
+        _, ew = frexp(wr)
+        _, ef = frexp(f)
+        ewf = ew + ef
+        if !has_m || ewf > em_max
+            em_max = ewf
+            has_m = true
+        end
+        if f < zero(T) && (!has_neg || ewf > eneg_max)
+            eneg_max = ewf
+            has_neg = true
         end
     end
+
+    sm = zero(T)
+    εm = zero(T)
+    sneg = zero(T)
+    εneg = zero(T)
+    if has_m
+        @inbounds for r in eachindex(w)
+            wr = T(w[r])
+            iszero(wr) && continue
+            f = T(fv[r])
+            iszero(f) && continue
+            mw, ew = frexp(wr)
+            mf, ef = frexp(f)
+            ewf = ew + ef
+            sm, εm = compensated_summation(sm, ldexp(mw * mf, ewf - em_max), εm)
+            if has_neg && f < zero(T)
+                sneg, εneg = compensated_summation(
+                    sneg, ldexp(mw * (-mf), ewf - eneg_max), εneg)
+            end
+        end
+    end
+    mm, em = has_m ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    total_mass = ldexp(mm, em)
     isfinite(total_mass) && total_mass > zero(T) || throw(ArgumentError(
         "positivity_metrics requires positive finite total mass, got $total_mass"))
-    return (min_value = min_val, negative_mass_fraction = neg_mass / total_mass)
+    mneg, eneg = has_neg ? _norm_frexp(sneg, eneg_max) : (zero(T), 0)
+    neg_frac = iszero(mneg) ? zero(T) : ldexp(mneg / mm, eneg - em)
+    return (min_value = min_val, negative_mass_fraction = neg_frac)
 end
 
 function positivity_metrics(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
@@ -871,10 +1778,13 @@ function positivity_metrics(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
     T = float(eltype(sdist.spline))
 
     min_val = T(Inf)
-    total_mass = zero(T)
-    neg_mass = zero(T)
+    em_max = typemin(Int)
+    eneg_max = typemin(Int)
+    has_m = false
+    has_neg = false
     @inbounds for j in eachindex(W2)
         w2 = T(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(T), 0) : frexp(w2)
         for i in eachindex(W1)
             f = T(F[i, j])
             isfinite(f) || throw(ArgumentError(
@@ -882,16 +1792,57 @@ function positivity_metrics(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
             if f < min_val
                 min_val = f
             end
-            wij = T(W1[i]) * w2
-            total_mass += wij * f
-            if f < zero(T)
-                neg_mass += wij * (-f)
+            iszero(mw2) && continue
+            w1 = T(W1[i])
+            iszero(w1) && continue
+            iszero(f) && continue
+            _, ew1 = frexp(w1)
+            _, ef = frexp(f)
+            ewf = ew1 + ew2 + ef
+            if !has_m || ewf > em_max
+                em_max = ewf
+                has_m = true
+            end
+            if f < zero(T) && (!has_neg || ewf > eneg_max)
+                eneg_max = ewf
+                has_neg = true
             end
         end
     end
+
+    sm = zero(T)
+    εm = zero(T)
+    sneg = zero(T)
+    εneg = zero(T)
+    if has_m
+        @inbounds for j in eachindex(W2)
+            w2 = T(W2[j])
+            iszero(w2) && continue
+            mw2, ew2 = frexp(w2)
+            for i in eachindex(W1)
+                w1 = T(W1[i])
+                iszero(w1) && continue
+                f = T(F[i, j])
+                iszero(f) && continue
+                mw1, ew1 = frexp(w1)
+                mf, ef = frexp(f)
+                mw12 = mw1 * mw2
+                ewf = ew1 + ew2 + ef
+                sm, εm = compensated_summation(sm, ldexp(mw12 * mf, ewf - em_max), εm)
+                if has_neg && f < zero(T)
+                    sneg, εneg = compensated_summation(
+                        sneg, ldexp(mw12 * (-mf), ewf - eneg_max), εneg)
+                end
+            end
+        end
+    end
+    mm, em = has_m ? _norm_frexp(sm, em_max) : (zero(T), 0)
+    total_mass = ldexp(mm, em)
     isfinite(total_mass) && total_mass > zero(T) || throw(ArgumentError(
         "positivity_metrics requires positive finite total mass, got $total_mass"))
-    return (min_value = min_val, negative_mass_fraction = neg_mass / total_mass)
+    mneg, eneg = has_neg ? _norm_frexp(sneg, eneg_max) : (zero(T), 0)
+    neg_frac = iszero(mneg) ? zero(T) : ldexp(mneg / mm, eneg - em)
+    return (min_value = min_val, negative_mass_fraction = neg_frac)
 end
 
 function positivity_metrics(sdist::SplineDistribution{DT, XD, VD}) where {DT, XD, VD}
@@ -924,33 +1875,55 @@ function density_errors(sdist::SplineDistribution{DT, XD, 1}, reference) where {
     end
     R = float(promote_type(T, _collection_eltype(refs)))
 
-    l1 = zero(R)
-    scale = zero(R)
-    ssq = zero(R)
     linf = zero(R)
+    e1_max = typemin(Int)
+    e2_max = typemin(Int)
+    has_err = false
     @inbounds for r in eachindex(x)
         f = R(fv[r])
         ref = R(refs[r])
         (isfinite(f) && isfinite(ref)) || throw(ArgumentError(
             "density_errors requires finite spline and reference values at v = $(x[r])"))
-        err = abs(f - ref)
-        wr = R(w[r])
-        l1 += wr * err
-        if err > zero(R)
-            if err > scale
-                ratio = scale / err
-                ssq = ssq * (ratio * ratio) + wr
-                scale = err
-            else
-                ratio = err / scale
-                ssq += wr * (ratio * ratio)
-            end
-        end
+        me, ee = _diff_frexp(f, ref)
+        iszero(me) && continue
+        err = ldexp(abs(me), ee)
         if err > linf
             linf = err
         end
+        wr = R(w[r])
+        iszero(wr) && continue
+        _, ew = frexp(wr)
+        e1 = ew + ee
+        e2 = ew + 2 * ee
+        if !has_err
+            e1_max = e1
+            e2_max = e2
+            has_err = true
+        else
+            e1 > e1_max && (e1_max = e1)
+            e2 > e2_max && (e2_max = e2)
+        end
     end
-    return (L1 = l1, L2 = scale * sqrt(ssq), Linf = linf)
+    has_err || return (L1 = zero(R), L2 = zero(R), Linf = linf)
+
+    s1 = zero(R)
+    ε1 = zero(R)
+    s2 = zero(R)
+    ε2 = zero(R)
+    @inbounds for r in eachindex(x)
+        wr = R(w[r])
+        iszero(wr) && continue
+        me, ee = _diff_frexp(R(fv[r]), R(refs[r]))
+        iszero(me) && continue
+        mw, ew = frexp(wr)
+        ame = abs(me)
+        s1, ε1 = compensated_summation(s1, ldexp(mw * ame, (ew + ee) - e1_max), ε1)
+        s2, ε2 = compensated_summation(s2, ldexp(mw * (ame * ame), (ew + 2 * ee) - e2_max), ε2)
+    end
+    m1, e1 = _norm_frexp(s1, e1_max)
+    m2, e2 = _norm_frexp(s2, e2_max)
+    mL2, eL2 = _sqrt_frexp(m2, e2)
+    return (L1 = ldexp(m1, e1), L2 = ldexp(mL2, eL2), Linf = linf)
 end
 
 function density_errors(sdist::SplineDistribution{DT, XD, 2}, reference) where {DT, XD}
@@ -968,38 +1941,71 @@ function density_errors(sdist::SplineDistribution{DT, XD, 2}, reference) where {
     end
     R = float(promote_type(T, _collection_eltype(refs)))
 
-    l1 = zero(R)
-    scale = zero(R)
-    ssq = zero(R)
     linf = zero(R)
+    e1_max = typemin(Int)
+    e2_max = typemin(Int)
+    has_err = false
     @inbounds for j in eachindex(X2)
         v2 = T(X2[j])
         w2 = R(W2[j])
+        mw2, ew2 = iszero(w2) ? (zero(R), 0) : frexp(w2)
         for i in eachindex(X1)
             pt = (T(X1[i]), v2)
             f = R(F[i, j])
             ref = R(refs[i, j])
             (isfinite(f) && isfinite(ref)) || throw(ArgumentError(
                 "density_errors requires finite spline and reference values at v = $pt"))
-            err = abs(f - ref)
-            wij = R(W1[i]) * w2
-            l1 += wij * err
-            if err > zero(R)
-                if err > scale
-                    ratio = scale / err
-                    ssq = ssq * (ratio * ratio) + wij
-                    scale = err
-                else
-                    ratio = err / scale
-                    ssq += wij * (ratio * ratio)
-                end
-            end
+            me, ee = _diff_frexp(f, ref)
+            iszero(me) && continue
+            err = ldexp(abs(me), ee)
             if err > linf
                 linf = err
             end
+            iszero(mw2) && continue
+            w1 = R(W1[i])
+            iszero(w1) && continue
+            _, ew1 = frexp(w1)
+            ew12 = ew1 + ew2
+            e1 = ew12 + ee
+            e2 = ew12 + 2 * ee
+            if !has_err
+                e1_max = e1
+                e2_max = e2
+                has_err = true
+            else
+                e1 > e1_max && (e1_max = e1)
+                e2 > e2_max && (e2_max = e2)
+            end
         end
     end
-    return (L1 = l1, L2 = scale * sqrt(ssq), Linf = linf)
+    has_err || return (L1 = zero(R), L2 = zero(R), Linf = linf)
+
+    s1 = zero(R)
+    ε1 = zero(R)
+    s2 = zero(R)
+    ε2 = zero(R)
+    @inbounds for j in eachindex(X2)
+        w2 = R(W2[j])
+        iszero(w2) && continue
+        mw2, ew2 = frexp(w2)
+        for i in eachindex(X1)
+            w1 = R(W1[i])
+            iszero(w1) && continue
+            me, ee = _diff_frexp(R(F[i, j]), R(refs[i, j]))
+            iszero(me) && continue
+            mw1, ew1 = frexp(w1)
+            mw12 = mw1 * mw2
+            ew12 = ew1 + ew2
+            ame = abs(me)
+            s1, ε1 = compensated_summation(s1, ldexp(mw12 * ame, (ew12 + ee) - e1_max), ε1)
+            s2, ε2 = compensated_summation(
+                s2, ldexp(mw12 * (ame * ame), (ew12 + 2 * ee) - e2_max), ε2)
+        end
+    end
+    m1, e1 = _norm_frexp(s1, e1_max)
+    m2, e2 = _norm_frexp(s2, e2_max)
+    mL2, eL2 = _sqrt_frexp(m2, e2)
+    return (L1 = ldexp(m1, e1), L2 = ldexp(mL2, eL2), Linf = linf)
 end
 
 function density_errors(sdist::SplineDistribution{DT, XD, VD}, reference) where {DT, XD, VD}
@@ -1011,24 +2017,51 @@ end
 # Exponential decay rates
 # ------------------------------------------------------------------------------
 
-function _log_decay_rate(::Type{T}, t, g_iter, g0::T, threshold::Real) where {T}
-    cutoff = T(threshold) * g0
+@inline function _abs_frexp(::Type{T}, y) where {T <: AbstractFloat}
+    yt = abs(T(y))
+    isfinite(yt) || return yt, 0
+    return frexp(yt)
+end
+
+@inline function _abs_diff_frexp(::Type{T}, a, b) where {T <: AbstractFloat}
+    at, bt = T(a), T(b)
+    (isfinite(at) && isfinite(bt)) || return T(NaN), 0
+    m, e = _diff_frexp(at, bt)
+    return abs(m), e
+end
+
+@inline function _passes_decay_filter(
+        τ::T, m::T, e::Int, m0::T, e0::Int, thr::T) where {T <: AbstractFloat}
+    (isfinite(τ) && isfinite(m) && m > zero(T)) || return false
+    isfinite(m0) || return false
+    (iszero(m0) || iszero(thr)) && return true
+    mthr, ethr = frexp(thr)
+    return ldexp(m, e - e0 - ethr) > m0 * mthr
+end
+
+function _log_decay_rate(::Type{T}, t, g_pairs, m0::T, e0::Int, threshold::Real) where {T}
+    thr = T(threshold)
+    log2T = log(T(2))
 
     n = 0
     t_min = T(Inf)
     t_max = T(-Inf)
+    e_ref = 0
     y_sum = zero(T)
-    for (ti, g) in zip(t, g_iter)
+    for (ti, (m, e)) in zip(t, g_pairs)
         τ = T(ti)
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+        if _passes_decay_filter(τ, m, e, m0, e0, thr)
             n += 1
+            if n == 1
+                e_ref = e
+            end
             if τ < t_min
                 t_min = τ
             end
             if τ > t_max
                 t_max = τ
             end
-            y_sum += log(g)
+            y_sum += log(m) + T(e - e_ref) * log2T
         end
     end
     n ≥ 2 && t_max > t_min || return T(NaN)
@@ -1036,9 +2069,9 @@ function _log_decay_rate(::Type{T}, t, g_iter, g0::T, threshold::Real) where {T}
     t_mid = t_min / T(2) + t_max / T(2)
     t_scale = max(t_max - t_mid, t_mid - t_min)
     s_sum = zero(T)
-    for (ti, g) in zip(t, g_iter)
+    for (ti, (m, e)) in zip(t, g_pairs)
         τ = T(ti)
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+        if _passes_decay_filter(τ, m, e, m0, e0, thr)
             s_sum += (τ - t_mid) / t_scale
         end
     end
@@ -1047,11 +2080,12 @@ function _log_decay_rate(::Type{T}, t, g_iter, g0::T, threshold::Real) where {T}
 
     num = zero(T)
     den = zero(T)
-    for (ti, g) in zip(t, g_iter)
+    for (ti, (m, e)) in zip(t, g_pairs)
         τ = T(ti)
-        if isfinite(τ) && isfinite(g) && g > zero(T) && g > cutoff
+        if _passes_decay_filter(τ, m, e, m0, e0, thr)
             ds = (τ - t_mid) / t_scale - s_mean
-            num += ds * (log(g) - y_mean)
+            y_val = log(m) + T(e - e_ref) * log2T
+            num += ds * (y_val - y_mean)
             den += ds * ds
         end
     end
@@ -1085,8 +2119,8 @@ function decay_rate(t::AbstractVector{<:Real}, series::AbstractVector{<:Real};
         "threshold must be non-negative and finite, got $threshold"))
 
     T = float(promote_type(eltype(t), eltype(series)))
-    g0 = abs(T(series[firstindex(series)]))
-    return _log_decay_rate(T, t, (abs(T(y)) for y in series), g0, threshold)
+    m0, e0 = _abs_frexp(T, series[firstindex(series)])
+    return _log_decay_rate(T, t, (_abs_frexp(T, y) for y in series), m0, e0, threshold)
 end
 
 """
@@ -1115,9 +2149,9 @@ function anisotropy_decay_rate(t::AbstractVector{<:Real}, T11::AbstractVector{<:
         "threshold must be non-negative and finite, got $threshold"))
 
     T = float(promote_type(eltype(t), eltype(T11), eltype(T22)))
-    g0 = abs(T(T11[firstindex(T11)]) - T(T22[firstindex(T22)]))
+    m0, e0 = _abs_diff_frexp(T, T11[firstindex(T11)], T22[firstindex(T22)])
     return _log_decay_rate(
-        T, t, (abs(T(a) - T(b)) for (a, b) in zip(T11, T22)), g0, threshold)
+        T, t, (_abs_diff_frexp(T, a, b) for (a, b) in zip(T11, T22)), m0, e0, threshold)
 end
 
 # ------------------------------------------------------------------------------
@@ -1281,57 +2315,112 @@ function mehler_density(v::Real, t::Real, weights, means, variances;
     νT = ν === nothing ? one(T) : T(ν)
     vt = T(v)
 
-    w_scale = zero(T)
+    eW_max = typemin(Int)
     for α in weights
-        a = T(α)
-        if a > w_scale
-            w_scale = a
-        end
+        _, eα = frexp(T(α))
+        eα > eW_max && (eW_max = eα)
     end
-    W_scaled = zero(T)
+    sW = zero(T)
+    εW = zero(T)
     for α in weights
-        W_scaled += T(α) / w_scale
+        mα, eα = frexp(T(α))
+        sW, εW = compensated_summation(sW, ldexp(mα, eα - eW_max), εW)
     end
-    W = w_scale * W_scaled
-    isfinite(W) && W > zero(T) || throw(ArgumentError(
-        "mehler_density requires positive finite total weight, got $W"))
+    mW, eW = _norm_frexp(sW, eW_max)
 
-    u = zero(T)
+    eu_max = typemin(Int)
+    has_u = false
     for (α, μ) in zip(weights, means)
-        u += ((T(α) / w_scale) / W_scaled) * T(μ)
-    end
-
-    s_θ = zero(T)
-    for (μ, σ²) in zip(means, variances)
-        m = max(abs(T(μ) - u), sqrt(T(σ²)))
-        if m > s_θ
-            s_θ = m
+        μT = T(μ)
+        iszero(μT) && continue
+        _, eα = frexp(T(α))
+        _, eμ = frexp(μT)
+        eu = eα + eμ
+        if !has_u || eu > eu_max
+            eu_max = eu
+            has_u = true
         end
     end
-    θ_scaled = zero(T)
-    for (α, μ, σ²) in zip(weights, means, variances)
-        wn = (T(α) / w_scale) / W_scaled
-        ds = (T(μ) - u) / s_θ
-        ss = sqrt(T(σ²)) / s_θ
-        θ_scaled += wn * (ss * ss + ds * ds)
+    u = zero(T)
+    if has_u
+        su = zero(T)
+        εu = zero(T)
+        for (α, μ) in zip(weights, means)
+            μT = T(μ)
+            iszero(μT) && continue
+            mα, eα = frexp(T(α))
+            mμ, eμ = frexp(μT)
+            su, εu = compensated_summation(su, ldexp(mα * mμ, (eα + eμ) - eu_max), εu)
+        end
+        mu, eu = _norm_frexp(su, eu_max)
+        u = iszero(mu) ? zero(T) : clamp(ldexp(mu / mW, eu - eW), -floatmax(T), floatmax(T))
     end
-    σ_θ = s_θ * sqrt(θ_scaled)
+
+    eθ_max = typemin(Int)
+    has_θ = false
+    for (α, μ, σ²) in zip(weights, means, variances)
+        _, eα = frexp(T(α))
+        mσ2, eσ2 = frexp(T(σ²))
+        md, ed = _diff_frexp(T(μ), u)
+        _, es = if iszero(md)
+            (mσ2, eσ2)
+        else
+            md2, ed2 = _norm_frexp(md * md, 2 * ed)
+            _add_frexp(mσ2, eσ2, md2, ed2)
+        end
+        eθ = eα + es
+        if !has_θ || eθ > eθ_max
+            eθ_max = eθ
+            has_θ = true
+        end
+    end
+    sθ = zero(T)
+    εθ = zero(T)
+    for (α, μ, σ²) in zip(weights, means, variances)
+        mα, eα = frexp(T(α))
+        mσ2, eσ2 = frexp(T(σ²))
+        md, ed = _diff_frexp(T(μ), u)
+        ms, es = if iszero(md)
+            (mσ2, eσ2)
+        else
+            md2, ed2 = _norm_frexp(md * md, 2 * ed)
+            _add_frexp(mσ2, eσ2, md2, ed2)
+        end
+        sθ, εθ = compensated_summation(sθ, ldexp(mα * ms, (eα + es) - eθ_max), εθ)
+    end
+    mθ_num, eθ_num = _norm_frexp(sθ, eθ_max)
+    mθ, eθ = _div_frexp(mθ_num, eθ_num, mW, eW)
+    mσθ, eσθ = _sqrt_frexp(mθ, eθ)
 
     e1 = exp(-νT * T(t))
+    one_minus_e1 = -expm1(-νT * T(t))
     decay2 = -T(2) * νT * T(t)
     sqrt_one_minus_e2 = sqrt(-expm1(decay2))
+    ms_e2, es_e2 = iszero(sqrt_one_minus_e2) ? (zero(T), 0) : frexp(sqrt_one_minus_e2)
+    me1, ee1 = iszero(e1) ? (zero(T), 0) : frexp(e1)
     inv_sqrt_2π = inv(sqrt(T(2) * T(π)))
+    log_sqrt_2π = log(T(2) * T(π)) / T(2)
+    log2T = log(T(2))
 
     total = zero(T)
     for (α, μ, σ²) in zip(weights, means, variances)
-        μ_t = u + e1 * (T(μ) - u)
-        σ_t = hypot(sqrt_one_minus_e2 * σ_θ, e1 * sqrt(T(σ²)))
-        z = (vt - μ_t) / σ_t
-        ratio = T(α) / σ_t
-        term = if isfinite(ratio)
-            ratio * exp(-(z * z) / T(2)) * inv_sqrt_2π
+        μ_t = clamp(one_minus_e1 * u + e1 * T(μ), -floatmax(T), floatmax(T))
+        mσ2, eσ2 = frexp(T(σ²))
+        mσk, eσk = _sqrt_frexp(mσ2, eσ2)
+        ma, ea = iszero(ms_e2) || iszero(mσθ) ? (zero(T), 0) :
+                 _norm_frexp(ms_e2 * mσθ, es_e2 + eσθ)
+        mb, eb = iszero(me1) ? (zero(T), 0) : _norm_frexp(me1 * mσk, ee1 + eσk)
+        mσt, eσt = _hypot_frexp(ma, ea, mb, eb)
+        mvd, evd = _diff_frexp(vt, μ_t)
+        z = iszero(mvd) ? zero(T) : ldexp(mvd / mσt, evd - eσt)
+        mα, eα = frexp(T(α))
+        ratio = ldexp(mα / mσt, eα - eσt)
+        arg = -(z * z) / T(2)
+        e_arg = exp(arg)
+        term = if isfinite(ratio) && !(iszero(e_arg) && eα > eσt)
+            (ratio * inv_sqrt_2π) * e_arg
         else
-            exp(log(T(α)) - log(σ_t) - (z * z) / T(2)) * inv_sqrt_2π
+            exp(log(mα / mσt) + T(eα - eσt) * log2T - log_sqrt_2π + arg)
         end
         total += term
     end

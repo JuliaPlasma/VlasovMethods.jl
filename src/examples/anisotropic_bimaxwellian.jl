@@ -107,6 +107,8 @@ function density(params::AnisotropicBiMaxwellian{P}, v) where {P}
     σ2 = sqrt(T(params.variance_two))
     d1 = T(v1_raw) - T(params.mean[1])
     d2 = T(v2_raw) - T(params.mean[2])
+    (isnan(d1) || isnan(d2)) && return T(NaN)
+    (!isfinite(d1) || !isfinite(d2)) && return zero(T)
     s, c = sincos(T(params.angle))
     z1 = c * d1 + s * d2
     z2 = -s * d1 + c * d2

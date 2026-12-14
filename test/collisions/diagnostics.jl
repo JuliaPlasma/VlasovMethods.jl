@@ -88,11 +88,85 @@ end
         m1_tiny = velocity_moments(Float32[-1.0f-5, 1.0f-5], Float32[1.0f-30, 1.0f-30])
         @test isfinite(m1_tiny.M4) && isapprox(m1_tiny.M4, 1.0f-20; rtol = 1.0f-5)
         @test isfinite(m1_tiny.kappa4) && isapprox(m1_tiny.kappa4, -2.0f-20; rtol = 1.0f-5)
+
+        # Zero-weight outliers must not underflow active moments
+        m1_z12 = velocity_moments(Float32[-1.0f0, 1.0f0, 1.0f12], Float32[0.5f0, 0.5f0, 0.0f0])
+        @test isapprox(m1_z12.M4, 1.0f0; rtol = 1.0f-5)
+        @test isapprox(m1_z12.kappa4, -2.0f0; rtol = 1.0f-5)
+        m1_z23 = velocity_moments(Float32[-1.0f0, 1.0f0, 1.0f23], Float32[0.5f0, 0.5f0, 0.0f0])
+        @test isapprox(m1_z23.energy, 0.5f0; rtol = 1.0f-5)
+        @test isapprox(m1_z23.temperature, 1.0f0; rtol = 1.0f-5)
+        @test isapprox(m1_z23.M4, 1.0f0; rtol = 1.0f-5)
+
+        # Zero-velocity particles with huge weights must not poison exponent maxima
+        m1_zv = velocity_moments(
+            Float32[-1.0f-25, 1.0f-25, 0.0f0], Float32[1.0f20, 1.0f20, 1.0f20])
+        @test isapprox(m1_zv.energy, 1.0f-30; rtol = 1.0f-5)
+        m1_zc = velocity_moments(
+            Float32[0.0f0, 0.0f0, -1.0f-5, 1.0f-5], Float32[1.0f30, -1.0f30, 1.0f0, 1.0f0])
+        @test isapprox(m1_zc.mass, 2.0f0; rtol = 1.0f-5)
+        @test isapprox(m1_zc.temperature, 1.0f-10; rtol = 1.0f-5)
+        @test isapprox(m1_zc.M4, 1.0f-20; rtol = 1.0f-5)
+        @test isapprox(m1_zc.kappa4, -2.0f-20; rtol = 1.0f-5)
+
+        # Near floatmax: finite energy despite mass * v_max overflow, and non-NaN on v - u overflow
+        m1_mix = velocity_moments(Float32[0.0f0, 1.0f22], Float32[1.0f30, 1.0f-10])
+        @test isapprox(m1_mix.energy, 0.5f34; rtol = 1.0f-5)
+        @test isfinite(m1_mix.temperature) &&
+              isapprox(m1_mix.temperature, 1.0f4; rtol = 1.0f-5)
+        m1_asym = velocity_moments(Float32[-2.0f38, 2.0f38], Float32[0.9f0, 0.1f0])
+        @test !isnan(m1_asym.temperature) && !isnan(m1_asym.M4) && !isnan(m1_asym.kappa4)
+        m1_10 = velocity_moments(Float32[-1.0f10, 0.0f0, 1.0f10], Float32[0.25f0, 0.5f0, 0.25f0])
+        @test isapprox(m1_10.temperature, 0.5f20; rtol = 1.0f-5)
+        @test isinf(m1_10.M4) && m1_10.M4 > 0.0f0 && !isnan(m1_10.kappa4)
     else
         m1_big64 = velocity_moments(Float64[-1e50, 1e50], Float64[1e200, 1e200])
         @test isfinite(m1_big64.M4) && isapprox(m1_big64.M4, 1e200; rtol = 1e-12)
         @test isfinite(m1_big64.kappa4) && isapprox(m1_big64.kappa4, -2e200; rtol = 1e-12)
+
+        m1_z82 = velocity_moments(Float64[-1.0, 1.0, 1.0e82], Float64[0.5, 0.5, 0.0])
+        @test isapprox(m1_z82.M4, 1.0; rtol = 1e-12)
+        @test isapprox(m1_z82.kappa4, -2.0; rtol = 1e-12)
+
+        m1_zv64 = velocity_moments(
+            Float64[-1.0e-180, 1.0e-180, 0.0], Float64[1.0e150, 1.0e150, 1.0e150])
+        @test isapprox(m1_zv64.energy, 1.0e-210; rtol = 1e-12)
+
+        m1_mix64 = velocity_moments(Float64[0.0, 1.0e140], Float64[1.0e200, 1.0e-100])
+        @test isapprox(m1_mix64.energy, 0.5e180; rtol = 1e-12)
+        @test isapprox(m1_mix64.temperature, 1.0e-20; rtol = 1e-12)
+        @test isapprox(m1_mix64.M4, 1.0e260; rtol = 1e-12)
+
+        m1_asym64 = velocity_moments(
+            Float64[-floatmax(Float64) / 2, floatmax(Float64)], Float64[0.9, 0.1])
+        @test !isnan(m1_asym64.temperature) && !isnan(m1_asym64.M4) &&
+              !isnan(m1_asym64.kappa4)
     end
+
+    # Non-power-of-2 scale family (factor 3 at 1e±8), floatmin, subnormals, -0.0, and 1-element
+    m_lo = velocity_moments(T[-1, 1] .* T(3e-8), T[0.5, 0.5] .* T(3e-8))
+    @test m_lo.mass == T(3e-8)
+    @test isapprox(m_lo.energy, T(1.35e-23); rtol = 32 * eps(T))
+    @test isapprox(m_lo.temperature, T(9e-16); rtol = 32 * eps(T))
+    @test isapprox(m_lo.M4, T(8.1e-31); rtol = 32 * eps(T))
+    @test isapprox(m_lo.kappa4, T(-1.62e-30); rtol = 32 * eps(T))
+
+    m_hi = velocity_moments(T[-1, 1] .* T(3e8), T[0.5, 0.5] .* T(3e8))
+    @test m_hi.mass == T(3e8)
+    @test isapprox(m_hi.energy, T(1.35e25); rtol = 32 * eps(T))
+    @test isapprox(m_hi.temperature, T(9e16); rtol = 32 * eps(T))
+    @test isapprox(m_hi.M4, T(8.1e33); rtol = 32 * eps(T))
+    @test isapprox(m_hi.kappa4, T(-1.62e34); rtol = 32 * eps(T))
+
+    m_fmin = velocity_moments(T[-floatmin(T), floatmin(T)], T[floatmin(T), floatmin(T)])
+    @test m_fmin.mass == T(2) * floatmin(T) && iszero(m_fmin.mean_velocity) &&
+          isfinite(m_fmin.temperature)
+    m_sub = velocity_moments(T[-nextfloat(zero(T)), nextfloat(zero(T))],
+        T[nextfloat(zero(T)), nextfloat(zero(T))])
+    @test m_sub.mass == T(2) * nextfloat(zero(T)) && iszero(m_sub.mean_velocity)
+    m_one = velocity_moments(T[-zero(T)], T[one(T)])
+    @test m_one.mass == one(T) && iszero(m_one.energy) && iszero(m_one.temperature) &&
+          iszero(m_one.M4) && iszero(m_one.kappa4)
 
     # Error guards
     @test_throws r"^DimensionMismatch: velocity_moments: v has 5 particles, w has 4 weights$" velocity_moments(
@@ -175,10 +249,27 @@ end
         m2_both = velocity_moments(v2_ref .* 1.0f8, w2_ref .* 1.0f8)
         @test isfinite(m2_both.M4)
         @test isapprox(m2_both.M4, m2_vonly.M4; rtol = 1.0f-5)
+
+        # 2D zero-weight outlier must not underflow active M4
+        m2_z12 = velocity_moments(
+            Float32[-1.0f0 1.0f0 1.0f12; 0.0f0 0.0f0 0.0f0], Float32[0.5f0, 0.5f0, 0.0f0])
+        @test isapprox(m2_z12.M4, 1.0f0; rtol = 1.0f-5)
+
+        # 2D overflow in v1 - u1 keeps T22 == 0 and avoids NaN in T11, temperature, M4
+        m2_asym = velocity_moments(
+            Float32[-2.0f38 2.0f38; 0.0f0 0.0f0], Float32[0.9f0, 0.1f0])
+        @test m2_asym.T22 == 0.0f0
+        @test m2_asym.T12 == 0.0f0
+        @test !isnan(m2_asym.T11) && !isnan(m2_asym.temperature) && !isnan(m2_asym.M4)
     else
         m2_inf = velocity_moments(Float64[1e150 -1e150; 0.0 0.0], Float64[1e-150, 1e-150])
         @test !isnan(m2_inf.M4) && isinf(m2_inf.M4) && m2_inf.M4 > 0
         @test isfinite(m2_inf.T11) && isapprox(m2_inf.T11, 1e300; rtol = 1e-12)
+
+        m2_asym64 = velocity_moments(
+            Float64[-floatmax(Float64) / 2 floatmax(Float64); 0.0 0.0], Float64[0.9, 0.1])
+        @test m2_asym64.T22 == 0.0 && m2_asym64.T12 == 0.0
+        @test !isnan(m2_asym64.T11) && !isnan(m2_asym64.temperature) && !isnan(m2_asym64.M4)
     end
 
     # Error guards
@@ -282,6 +373,36 @@ end
     @test isfinite(m2_sc.temperature) && isfinite(m2_sc.M4)
     @test isapprox(m2_sc.temperature, m2.temperature; rtol = 64 * eps(T))
     @test isapprox(m2_sc.M4, m2.M4; rtol = 64 * eps(T))
+
+    # Zero-density spline nodes at extreme velocities must not poison active moments
+    v_far = T === Float64 ? 1.0e160 : 1.0f23
+    m_ext = GeneralMesh(T[-1, 0, 1, v_far])
+    b_ext = BSplineBasis(m_ext, 2, Free())
+    q_ext = SplineQuadrature(b_ext)
+    sd_ext = SplineDistribution(1, 1, b_ext, q_ext, T[1, 1, 0, 0, 0])
+    m_act = GeneralMesh(T[-1, 0, 1])
+    b_act = BSplineBasis(m_act, 2, Free())
+    q_act = SplineQuadrature(b_act)
+    sd_act = SplineDistribution(1, 1, b_act, q_act, T[1, 1, 0, 0])
+    me_ext = velocity_moments(sd_ext)
+    me_act = velocity_moments(sd_act)
+    @test isapprox(me_ext.energy, me_act.energy; rtol = 32 * eps(T))
+    @test isapprox(me_ext.temperature, me_act.temperature; rtol = 32 * eps(T))
+    @test isapprox(me_ext.M4, me_act.M4; rtol = 32 * eps(T))
+
+    B2_ext = TensorProductBasis((b_ext, b_ext))
+    c2_ext = zeros(T, size(B2_ext)...)
+    c2_ext[1:2, 1:2] .= one(T)
+    sd2_ext = SplineDistribution(1, 2, B2_ext, TensorProductQuadrature(B2_ext), c2_ext)
+    B2_act = TensorProductBasis((b_act, b_act))
+    c2_act = zeros(T, size(B2_act)...)
+    c2_act[1:2, 1:2] .= one(T)
+    sd2_act = SplineDistribution(1, 2, B2_act, TensorProductQuadrature(B2_act), c2_act)
+    me2_ext = velocity_moments(sd2_ext)
+    me2_act = velocity_moments(sd2_act)
+    @test isapprox(me2_ext.energy, me2_act.energy; rtol = 32 * eps(T))
+    @test isapprox(me2_ext.temperature, me2_act.temperature; rtol = 32 * eps(T))
+    @test isapprox(me2_ext.M4, me2_act.M4; rtol = 32 * eps(T))
 
     # Error guards on SplineDistribution
     s_zero = make_1d_spline(T, 8, 4.0)
@@ -460,7 +581,61 @@ end
         de2_sc = density_errors(s2_sc, v -> sc * g2_aniso(v))
         @test isfinite(de2_sc.L1) && isfinite(de2_sc.L2) && isfinite(de2_sc.Linf)
         @test de2_sc.L2 > zero(T)
+        pm2_sc = positivity_metrics(s2_sc)
+        @test isfinite(pm2_sc.min_value) && isfinite(pm2_sc.negative_mass_fraction)
     end
+
+    # Non-power-of-2 1e±8 * 3 domain scales for relative_entropy and fisher_information
+    for sc_dom in (T(3e-8), T(3e8))
+        b_d = BSplineBasis(UniformMesh(40, (-T(6) * sc_dom) .. (T(6) * sc_dom)), 3, Free())
+        s_d = SplineDistribution(1, 1, b_d, SplineQuadrature(b_d), zeros(T, nbasis(b_d)))
+        l2_projection!(s_d.coefficients, s_d.quadrature,
+            v -> exp(-(v / sc_dom)^2 / T(2)) / (sqrt(T(2) * T(π)) * sc_dom))
+        @test isfinite(relative_entropy(s_d)) &&
+              abs(relative_entropy(s_d)) ≤ (T === Float64 ? 1e-8 : 1e-3)
+        @test isapprox(fisher_information(s_d), inv(sc_dom * sc_dom);
+            rtol = T === Float64 ? 1e-5 : 1e-2)
+    end
+
+    # Extreme domain scales: relative_entropy on [-6e19, 6e19] / [-6e153, 6e153] and
+    # fisher_information on [-6e-20, 6e-20] / [-6e-154, 6e-154]
+    σ_hi = T === Float64 ? 1.0e153 : 1.0f19
+    b_hi = BSplineBasis(UniformMesh(32, (-T(6) * σ_hi) .. (T(6) * σ_hi)), 3, Free())
+    s_hi_dom = SplineDistribution(
+        1, 1, b_hi, SplineQuadrature(b_hi), zeros(T, nbasis(b_hi)))
+    l2_projection!(s_hi_dom.coefficients, s_hi_dom.quadrature,
+        v -> exp(-(v / σ_hi)^2 / T(2)) / (sqrt(T(2) * T(π)) * σ_hi))
+    H_hi_dom = relative_entropy(s_hi_dom)
+    @test H_hi_dom isa T && isfinite(H_hi_dom) &&
+          abs(H_hi_dom) ≤ (T === Float64 ? 1e-7 : 1e-3)
+    pm_hi = positivity_metrics(s_hi_dom)
+    @test isfinite(pm_hi.min_value) && isfinite(pm_hi.negative_mass_fraction)
+
+    B2_hi = TensorProductBasis((b_hi, b_hi))
+    s2_hi_dom = SplineDistribution(
+        1, 2, B2_hi, TensorProductQuadrature(B2_hi), zeros(T, size(B2_hi)...))
+    # Mass = σ_hi (so f ~ 1 / (2π σ_hi) stays normal in Float32/Float64 while W1 * W2 ~ σ_hi^2)
+    l2_projection!(s2_hi_dom.coefficients, s2_hi_dom.quadrature,
+        v -> exp(-((v[1] / σ_hi)^2 + (v[2] / σ_hi)^2) / T(2)) / (T(2) * T(π) * σ_hi))
+    H2_hi_dom = relative_entropy(s2_hi_dom)
+    @test H2_hi_dom isa T && isfinite(H2_hi_dom) &&
+          abs(H2_hi_dom) ≤ (T === Float64 ? 1e-6 * σ_hi : 1e-2 * σ_hi)
+    pm2_hi = positivity_metrics(s2_hi_dom)
+    @test isfinite(pm2_hi.min_value) && isfinite(pm2_hi.negative_mass_fraction)
+    de2_hi = density_errors(s2_hi_dom,
+        v -> exp(-((v[1] / σ_hi)^2 + (v[2] / σ_hi)^2) / T(2)) / (T(2) * T(π) * σ_hi))
+    @test isfinite(de2_hi.L1) && isfinite(de2_hi.L2) && isfinite(de2_hi.Linf)
+
+    σ_lo = T === Float64 ? 1.0e-154 : 1.0f-20
+    b_lo = BSplineBasis(UniformMesh(32, (-T(6) * σ_lo) .. (T(6) * σ_lo)), 3, Free())
+    s_lo_dom = SplineDistribution(
+        1, 1, b_lo, SplineQuadrature(b_lo), zeros(T, nbasis(b_lo)))
+    # Mass = σ_lo, f ~ O(1), df ~ O(1/σ_lo), so df^2/|f| overflows while w * df^2/|f| is finite
+    l2_projection!(s_lo_dom.coefficients, s_lo_dom.quadrature,
+        v -> exp(-(v / σ_lo)^2 / T(2)) / sqrt(T(2) * T(π)))
+    I_lo_dom = fisher_information(s_lo_dom)
+    @test I_lo_dom isa T && isfinite(I_lo_dom) &&
+          isapprox(I_lo_dom, inv(σ_lo); rtol = T === Float64 ? 1e-5 : 1e-2)
 
     # Edge refusals: zero/non-finite quadrature node, degenerate T <= 0, invalid ref
     s_zero = make_1d_spline(T, 8, 4.0)
@@ -605,6 +780,29 @@ end
             Float64[1.0, 1.0, 1.0])
         @test ra_hi64 isa Float64 && isapprox(ra_hi64, 1.0e-160; rtol = 1e-12)
     end
+
+    # Overflowing T11 - T22 stays finite and subnormal differences preserve precision
+    v_ov = T === Float64 ? 1.0e308 : 2.0f38
+    ra_ov = anisotropy_decay_rate(T[0, 1, 2], T[v_ov, v_ov / 2, v_ov / 4],
+        T[-v_ov, -v_ov / 2, -v_ov / 4])
+    @test ra_ov isa T && isapprox(ra_ov, log(T(2)); rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    sub = nextfloat(zero(T))
+    ra_sub = anisotropy_decay_rate(T[0, 1], T[T(2) * sub, sub], T[0, 0])
+    @test ra_sub isa T && isapprox(ra_sub, log(T(2)); rtol = T === Float64 ? 1e-12 : 1e-5)
+    # threshold == 0 accepts tiny positive samples even when y_k / y_1 underflows T
+    r_thr0 = decay_rate(T[0, 1], T[one(T), sub]; threshold = zero(T))
+    @test r_thr0 isa T && isapprox(r_thr0, -log(sub); rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    # Non-power-of-2 1e±8 * 3 scale and NaN sample skipped cleanly
+    for sc in (T(3e-8), T(3e8))
+        ra_sc = anisotropy_decay_rate(T[0, 1, 2] .* sc,
+            T[2, 1 + exp(-one(T)), 1 + exp(-T(2))] .* sc,
+            T[1, 1, 1] .* sc)
+        @test ra_sc isa T && isapprox(ra_sc, inv(sc); rtol = T === Float64 ? 1e-12 : 1e-5)
+    end
+    @test isapprox(decay_rate(T[0, 1, 2], T[1, NaN, 0.5]), log(T(2)) / T(2);
+        rtol = T === Float64 ? 1e-12 : 1e-5)
 
     # Error guards
     @test_throws r"^DimensionMismatch: t, T11, and T22 must have equal lengths" anisotropy_decay_rate(
@@ -764,7 +962,67 @@ end
             0.0f0, 1.0f0, (1.0f20, 1.0f20), (-1.0f20, 1.0f20), (1.0f0, 1.0f0); ν = 1.0f0)
         @test val_mean isa Float32 && isfinite(val_mean) && val_mean > 0.0f0 &&
               isapprox(val_mean, Float32(ref_mean); rtol = 1.0f-4)
+
+        # Overflowing μ - u and weights summing above floatmax(Float32) stay accurate
+        bf_asym = mehler_density(big(0.0), big(1.0), (big(1.8f38), big(0.2f38)),
+            (big(-2.0f38), big(2.0f38)), (big(1.0), big(1.0)))
+        val_asym = mehler_density(
+            0.0f0, 1.0f0, (1.8f38, 0.2f38), (-2.0f38, 2.0f38), (1.0f0, 1.0f0))
+        @test val_asym isa Float32 && isfinite(val_asym) &&
+              isapprox(val_asym, Float32(bf_asym); rtol = 1.0f-5)
+
+        bf_t01 = mehler_density(big(2.0f38), big(0.01f0), (big(1.8f38), big(0.2f38)),
+            (big(-2.0f38), big(2.0f38)), (big(1.0), big(1.0)))
+        val_t01 = mehler_density(
+            2.0f38, 0.01f0, (1.8f38, 0.2f38), (-2.0f38, 2.0f38), (1.0f0, 1.0f0))
+        @test val_t01 isa Float32 && isfinite(val_t01) &&
+              isapprox(val_t01, Float32(bf_t01); rtol = 1.0f-4)
+
+        bf_wsum = mehler_density(big(0.0), big(1.0), (big(2.0f38), big(2.0f38)),
+            (big(-2.0f38), big(2.0f38)), (big(1.0), big(1.0)))
+        val_wsum = mehler_density(
+            0.0f0, 1.0f0, (2.0f38, 2.0f38), (-2.0f38, 2.0f38), (1.0f0, 1.0f0))
+        @test val_wsum isa Float32 && isfinite(val_wsum) &&
+              isapprox(val_wsum, Float32(bf_wsum); rtol = 1.0f-5)
+
+        # Log fallback when exp(-(z^2)/2) underflows to 0 while α >> σ_t
+        bf_tail = mehler_density(
+            big(15.0f0), big(0.0f0), (big(1.0f30),), (big(0.0f0),), (big(1.0f0),))
+        val_tail = mehler_density(15.0f0, 0.0f0, (1.0f30,), (0.0f0,), (1.0f0,))
+        @test val_tail isa Float32 && isfinite(val_tail) && val_tail > 0.0f0 &&
+              isapprox(val_tail, Float32(bf_tail); rtol = 1.0f-4)
+    else
+        bf_asym64 = mehler_density(big(0.0), big(1.0), (big(9.0e307), big(1.0e307)),
+            (big(-1.0e308), big(1.0e308)), (big(1.0), big(1.0)))
+        val_asym64 = mehler_density(
+            0.0, 1.0, (9.0e307, 1.0e307), (-1.0e308, 1.0e308), (1.0, 1.0))
+        @test val_asym64 isa Float64 && isfinite(val_asym64) &&
+              isapprox(val_asym64, Float64(bf_asym64); rtol = 1e-12)
+
+        bf_wsum64 = mehler_density(big(0.0), big(1.0), (big(1.0e308), big(1.0e308)),
+            (big(-1.0e308), big(1.0e308)), (big(1.0), big(1.0)))
+        val_wsum64 = mehler_density(
+            0.0, 1.0, (1.0e308, 1.0e308), (-1.0e308, 1.0e308), (1.0, 1.0))
+        @test val_wsum64 isa Float64 && isfinite(val_wsum64) &&
+              isapprox(val_wsum64, Float64(bf_wsum64); rtol = 1e-12)
     end
+
+    # Non-power-of-2 1e±8 * 3 and subnormal inputs in both precisions
+    for sc in (T(3e-8), T(3e8))
+        bf_sc = mehler_density(big(sc * T(0.25)), big(one(T)), (big(sc), big(sc)),
+            (big(-sc), big(sc)), (big(sc * sc), big(sc * sc)))
+        val_sc = mehler_density(
+            sc * T(0.25), one(T), (sc, sc), (-sc, sc), (sc * sc, sc * sc))
+        @test val_sc isa T && isfinite(val_sc) &&
+              isapprox(val_sc, T(bf_sc); rtol = T === Float64 ? 1e-12 : 1e-5)
+    end
+    sub_m = nextfloat(zero(T))
+    bf_sub = mehler_density(big(zero(T)), big(one(T)), (big(sub_m), big(sub_m)),
+        (big(zero(T)), big(zero(T))), (big(sub_m), big(sub_m)))
+    val_sub = mehler_density(
+        zero(T), one(T), (sub_m, sub_m), (zero(T), zero(T)), (sub_m, sub_m))
+    @test val_sub isa T && isfinite(val_sub) && val_sub > zero(T) &&
+          isapprox(val_sub, T(bf_sub); rtol = T === Float64 ? 1e-12 : 1e-5)
 
     # Error guards
     @test_throws r"^ArgumentError: mehler_density requires finite velocity" mehler_density(

@@ -56,9 +56,39 @@ function density(params::RingDistribution{P}, v) where {P}
     r0 = T(params.radius)
     σ = T(params.width)
     r = hypot(T(v1_raw), T(v2_raw))
-    z_unit = _ring_unit_normalization(r0 / σ)
+    isnan(r) && return T(NaN)
+    isfinite(r) || return zero(T)
+    a = r0 / σ
     u = (r - r0) / σ
-    return ((exp(-(u * u) / T(2)) / (T(2) * T(π) * z_unit)) / σ) / σ
+    if a ≥ one(T)
+        z_over_a = exp(-(a * a) / T(2)) / a +
+                   sqrt(T(π) / T(2)) * erfc(-a / sqrt(T(2)))
+        num = exp(-(u * u) / T(2)) / (T(2) * T(π) * z_over_a)
+        mr0, er0 = frexp(r0)
+        mσ, eσ = frexp(σ)
+        if !iszero(num)
+            mnum, enum = frexp(num)
+            return ldexp(mnum / (mr0 * mσ), enum - er0 - eσ)
+        elseif isfinite(u)
+            return exp(-(u * u) / T(2) - log(T(2) * T(π) * z_over_a) -
+                       log(mr0 * mσ) - T(er0 + eσ) * log(T(2)))
+        else
+            return zero(T)
+        end
+    else
+        z_unit = _ring_unit_normalization(a)
+        num = exp(-(u * u) / T(2)) / (T(2) * T(π) * z_unit)
+        mσ, eσ = frexp(σ)
+        if !iszero(num)
+            mnum, enum = frexp(num)
+            return ldexp(mnum / (mσ * mσ), enum - 2 * eσ)
+        elseif isfinite(u)
+            return exp(-(u * u) / T(2) - log(T(2) * T(π) * z_unit) -
+                       T(2) * (log(mσ) + T(eσ) * log(T(2))))
+        else
+            return zero(T)
+        end
+    end
 end
 
 # Exact radial sampler for p(r) ∝ r * exp(-(r - r0)^2 / (2σ^2)) on r >= 0.
