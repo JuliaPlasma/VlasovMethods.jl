@@ -31,9 +31,8 @@ of `PoissonSolverSpline` propagate where PoissonSolvers refuses the basis: a fin
 in `Float32`, such as 4096 cells of ``[0, 4\pi)``.
 
 The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
-by name and size, `buffers`, arrays by name and size for a step that takes the workspace, and
-`cache`, values by key for such a step. The use of one workspace from two tasks at once is
-therefore unsupported: each task takes its own. A warm in-place evaluation of a field allocates
+by name and size, and `buffers`, arrays by name and size for a step that takes the workspace. The
+use of one workspace from two tasks at once is therefore unsupported: each task takes its own. A warm in-place evaluation of a field allocates
 nothing at every rank the workspace has seen on a uniform periodic x-mesh; on a non-uniform one,
 the solve of PoissonSolvers allocates in its sparse Cholesky factor.
 """
@@ -54,7 +53,6 @@ struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolve
     energy_gauge::GT
     scratch::_BufferStore{T}
     buffers::_BufferStore{T}
-    cache::IdDict{Any, Any}
 
     function SplineLowRankFields1D1V(space::SplineFactorSpace{T};
             energy_gauge = UnshiftedKineticEnergy()) where {T}
@@ -69,8 +67,7 @@ struct SplineLowRankFields1D1V{T, ST <: SplineFactorSpace{T}, PT <: PoissonSolve
             space, solver, tables...,
             Vector{T}(quadrature_weights(xq)), Vector{T}(quadrature_weights(vq)),
             (v .^ 2 .- shift) ./ 2, v, Vector{T}(basis_integrals(xq)),
-            Vector{T}(basis_integrals(vq)), energy_gauge, _BufferStore{T}(), _BufferStore{T}(),
-            IdDict{Any, Any}())
+            Vector{T}(basis_integrals(vq)), energy_gauge, _BufferStore{T}(), _BufferStore{T}())
     end
 end
 

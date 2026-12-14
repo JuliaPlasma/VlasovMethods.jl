@@ -1007,12 +1007,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   UnshiftedKineticEnergy()`, and methods dispatching on up to five type parameters still match.
   Code that names all five previous type parameters as a concrete type now needs the sixth
   parameter `UnshiftedKineticEnergy` (or `<:`).
-- **`LowRankFields1D1V` has the new fields `scratch`, `buffers` and `cache`.** They hold the
-  arrays that the field evaluations write, and arrays and values by key for a step that takes
-  the workspace.
+- **`LowRankFields1D1V` has the new fields `scratch` and `buffers`.** They hold the arrays that
+  the field evaluations write, and arrays by name and size for a step that takes the workspace.
   The type parameters and the constructors are unchanged. The object holds mutable scratch, so one
   workspace serves one task at a time.
-- **`SplineLowRankFields1D1V` has the new fields `scratch`, `buffers` and `cache`**, as
+- **`SplineLowRankFields1D1V` has the new fields `scratch` and `buffers`**, as
   `LowRankFields1D1V` has. The type parameters and the constructor are unchanged, and one
   workspace serves one task at a time.
 

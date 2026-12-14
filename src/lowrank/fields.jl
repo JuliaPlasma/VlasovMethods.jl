@@ -50,9 +50,8 @@ The functions [`_kfield!`](@ref), [`_lfield!`](@ref), [`_sfield!`](@ref) and
 
 The workspace also holds mutable scratch: `scratch`, the arrays of the fields and the potentials
 by name and size, so that a warm in-place evaluation allocates nothing at every rank it has
-seen; `buffers`, arrays by name and size for a step that takes the workspace; and `cache`,
-values by key for such a step. The use of one workspace from two tasks at once is therefore
-unsupported: each task takes its own.
+seen; and `buffers`, arrays by name and size for a step that takes the workspace. The use of one
+workspace from two tasks at once is therefore unsupported: each task takes its own.
 """
 struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
     arakawa::Arakawa{T}
@@ -61,7 +60,6 @@ struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
     closure::CT
     scratch::_BufferStore{T}
     buffers::_BufferStore{T}
-    cache::IdDict{Any, Any}
 
     function LowRankFields1D1V(
             arakawa::Arakawa{T}, G::AbstractMatrix{T}, v::AbstractVector;
@@ -79,7 +77,7 @@ struct LowRankFields1D1V{T, GT <: AbstractMatrix{T}, CT}
             kinetic[1] = kinetic[nv] = zero(T)
         end
         new{T, typeof(G), typeof(closure)}(arakawa, G, kinetic, closure, _BufferStore{T}(),
-            _BufferStore{T}(), IdDict{Any, Any}())
+            _BufferStore{T}())
     end
 end
 
@@ -103,15 +101,12 @@ _bounded(w::LowRankFields1D1V) = w.closure isa BoundedVelocityClosure
 # The stores of a field workspace `w`, of the grid or of the spline space. `_scratch!` serves the
 # fields and the potentials of `w`. `_buffer!` and `_pivots!` serve the steps that take `w`: the
 # same array for the same key and size on every call, of unspecified contents, never one that
-# shares memory with an array of another key or size or with the scratch. `_cached!(build, w,
-# key)` returns the value stored under `key`, compared by `===`, and runs `build()` once per key,
-# on its first use; the caller does not mutate the value.
+# shares memory with an array of another key or size or with the scratch.
 _scratch!(w, key::Symbol, n::Integer) = _store!(w.scratch, key, n)
 _scratch!(w, key::Symbol, m::Integer, n::Integer) = _store!(w.scratch, key, m, n)
 _buffer!(w, key::Symbol, n::Integer) = _store!(w.buffers, key, n)
 _buffer!(w, key::Symbol, m::Integer, n::Integer) = _store!(w.buffers, key, m, n)
 _pivots!(w, key::Symbol, n::Integer) = _store_pivots!(w.buffers, key, n)
-_cached!(build, w, key) = get!(build, w.cache, key)
 
 # The factored form of Arakawa's Jacobian. With the offsets d (of h) and e (of f) in -1:1 per
 # direction, [h, f]_I = factor Σ_{d,e} A[d, e] h_{I+d} f_{I+e}, periodic in both directions. For

@@ -976,22 +976,3 @@ end
         @test VM._buffer!(w, :a, 3, 4) === a34
     end
 end
-
-@testset "the cached values of the workspaces" begin
-    T = Float64
-    s1 = GridFactorSpace(range(zero(T), T(4π); length = 17)[1:16], range(T(-6), T(6); length = 24))
-    s2 = GridFactorSpace(range(zero(T), T(4π); length = 17)[1:16], range(T(-6), T(6); length = 24))
-    s3 = GridFactorSpace(range(zero(T), T(4π); length = 17)[1:16], range(T(-6), T(6); length = 25))
-    @test isbits(s1) && s1 === s2 && s1 !== s3
-    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
-        builds = Ref(0)
-        build() = (builds[] += 1; [builds[]])
-        ks = ((s1, :even, 1.0), (s2, :even, 1.0), (s3, :even, 1.0), (s1, :odd, 1.0),
-            (s1, :even, nextfloat(1.0)), (s1, :even, 1.0))
-        vs = [VM._cached!(build, w, k) for k in ks]
-        @test builds[] == 4
-        @test vs[2] === vs[1] && vs[6] === vs[1]
-        @test allunique(objectid.(vs[[1, 3, 4, 5]]))
-        @test vs[[1, 3, 4, 5]] == [[1], [2], [3], [4]]
-    end
-end
