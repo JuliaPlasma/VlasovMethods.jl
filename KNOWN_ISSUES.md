@@ -2135,11 +2135,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K261 · `test/lowrank/spline_parity.jl` is in the group `core` and runs for more than 60 s cold.
 
 - **location:** `test/runtests.jl` `"Low-Rank Parity Splitting on Splines" => "lowrank/spline_parity.jl"`
-- **evidence:** `julia --startup-file=no run-tests.jl <tree> test/lowrank/spline_parity.jl` on a
-  tree of `2930dab2` passes 715 tests in 1m43.0s of test time, 123 s in all with 15 s of
-  precompilation (Julia 1.13.5, load average 10.2). In the `core` run of the field-workspace
-  branch the file takes 146.4 s, and a run of it alone on that branch does not end within 160 s
-  (load average 8.2). The rule for a `core` file is 60 s on this machine, cold, compilation
-  included; a slower file belongs in `slow`.
+- **evidence:** `julia --startup-file=no run-tests.jl <tree> test/lowrank/spline_parity.jl`, each
+  tree alone and cold on one runner, Julia 1.13.5, `check_bounds` 0:
+
+  | tree | tests | testset time | in all | load average before |
+  |:--|:--|:--|:--|:--|
+  | `2930dab2` | 715 of 715 pass | 1m44.0s | 124 s | 9.36 7.48 7.04 |
+  | `d26881d1` (the field workspaces) | 727 of 727 pass | 2m42.1s | 168 s | 6.07 6.67 6.77 |
+
+  The rule for a `core` file is 60 s on this machine, cold, compilation included. The field
+  workspaces add 44 s. Their reference path overrides every field function whose body they
+  change, and `with_reference_path` adds and deletes those methods around each compared step,
+  so the steps probably compile again. A move to `slow` drops the file from
+  `run-tests.jl affected`; the other routes are a group of its own in `test/ci-groups.toml`, or a
+  reference helper that compiles less. Where the file belongs is the user's decision.
 - **kind:** defect
 - **found:** 2026-12-14
