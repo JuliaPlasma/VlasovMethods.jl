@@ -1,0 +1,664 @@
+using ParticleMethods: ParticleList
+using SimpleSplines: BSplineBasis, Free, SplineQuadrature, TensorProductBasis,
+                     TensorProductQuadrature, UniformMesh, l2_projection!,
+                     quadrature_nodes
+using StableRNGs: StableRNG
+using StaticArrays: SVector
+using Test
+using VlasovMethods
+
+function make_1d_spline(::Type{T}, ncells::Int, L::Real; p::Int = 3) where {T}
+    b = BSplineBasis(UniformMesh(ncells, T(-L) .. T(L)), p, Free())
+    q = SplineQuadrature(b)
+    return SplineDistribution(1, 1, b, q, zeros(T, nbasis(b)))
+end
+
+function make_2d_spline(::Type{T}, ncells::Int, L::Real; p::Int = 3) where {T}
+    ax = BSplineBasis(UniformMesh(ncells, T(-L) .. T(L)), p, Free())
+    B = TensorProductBasis((ax, ax))
+    q = TensorProductQuadrature(B)
+    return SplineDistribution(1, 2, B, q, zeros(T, size(B)...))
+end
+
+function make_particles(::Type{T}, v::AbstractMatrix, w::AbstractVector) where {T}
+    vdim, npart = size(v)
+    vars = (x = 1:1, v = 2:(1 + vdim), z = 1:(1 + vdim), w = (2 + vdim):(2 + vdim))
+    z = zeros(T, 2 + vdim, npart)
+    list = ParticleList(z; variables = vars)
+    dist = ParticleDistribution(1, vdim, list)
+    dist.particles.v .= T.(v)
+    dist.particles.w[1, :] .= T.(w)
+    return dist
+end
+
+@testset "velocity_moments 1D raw arrays and ParticleDistribution, $T" for T in (Float64, Float32)
+    # Asymmetric unequal-weight 1D cloud with non-unit mass and non-zero mean
+    v = T[-2.25, -0.5, 0.75, 1.5, 3.0]
+    w = T[0.2, 0.5, 0.3, 0.4, 0.1]
+    m = velocity_moments(v, w)
+    @test m.mass isa T && m.momentum isa T && m.mean_velocity isa T &&
+          m.energy isa T && m.temperature isa T && m.M3 isa T && m.M4 isa T &&
+          m.kappa3 isa T && m.kappa4 isa T
+
+    vb, wb = big.(v), big.(w)
+    M = sum(wb)
+    P = sum(wb .* vb)
+    u = P / M
+    c = vb .- u
+    E = sum(wb .* vb .^ 2) / 2
+    temp = sum(wb .* c .^ 2) / M
+    m3 = sum(wb .* c .^ 3) / M
+    m4 = sum(wb .* c .^ 4) / M
+    expected = (mass = M, momentum = P, mean_velocity = u, energy = E,
+        temperature = temp, M3 = m3, M4 = m4, kappa3 = m3, kappa4 = m4 - 3 * temp^2)
+    for key in keys(expected)
+        @test isapprox(getproperty(m, key), T(expected[key]); rtol = 32 * eps(T))
+    end
+    @test m.kappa4 != m.M4
+
+    # ParticleDistribution 1D overload matches array overload
+    pdist = make_particles(T, reshape(v, 1, :), w)
+    mp = velocity_moments(pdist)
+    for key in keys(expected)
+        @test isapprox(getproperty(mp, key), getproperty(m, key); rtol = 8 * eps(T))
+    end
+
+    # Integer inputs promote to Float64
+    if T === Float64
+        mi = velocity_moments([1, 2, 3], [1, 2, 1])
+        @test mi.mass isa Float64 && mi.temperature isa Float64
+        @test mi.mass == 4.0 && mi.mean_velocity == 2.0
+    end
+
+    # Error guards
+    @test_throws r"^DimensionMismatch: velocity_moments: v has 5 particles, w has 4 weights$" velocity_moments(
+        v, w[1:4])
+    @test_throws r"^ArgumentError: velocity_moments requires at least one particle$" velocity_moments(
+        T[], T[])
+    @test_throws r"^ArgumentError: total weight must be positive and finite" velocity_moments(
+        v, zeros(T, 5))
+    @test_throws r"^ArgumentError: total weight must be positive and finite" velocity_moments(
+        v, -w)
+    @test_throws r"^ArgumentError: total weight must be positive and finite" velocity_moments(
+        v, fill(T(NaN), 5))
+    @test_throws r"^ArgumentError: velocity_moments requires finite velocities" velocity_moments(
+        T[1.0, NaN], T[0.5, 0.5])
+    @test_throws r"^ArgumentError: velocity_moments requires finite velocities" velocity_moments(
+        T[1.0, Inf], T[0.5, 0.5])
+end
+
+@testset "velocity_moments 2D raw arrays and ParticleDistribution, $T" for T in (Float64, Float32)
+    # Four symmetric particles at (±1, 0) and (0, ±2) shifted by mean (0.5, -0.25)
+    v = T[1.5 -0.5 0.5 0.5;
+          -0.25 -0.25 1.75 -2.25]
+    w = fill(T(0.25), 4)
+    m = velocity_moments(v, w)
+
+    @test m.mass isa T && m.P1 isa T && m.P2 isa T &&
+          m.momentum isa SVector{2, T} && m.mean_velocity isa SVector{2, T} &&
+          m.energy isa T && m.temperature isa T &&
+          m.T11 isa T && m.T22 isa T && m.T12 isa T && m.M4 isa T
+    @test m.mass ≈ one(T)
+    @test m.P1 ≈ T(0.5)
+    @test m.P2 ≈ T(-0.25)
+    @test m.momentum ≈ SVector{2, T}(T(0.5), T(-0.25))
+    @test m.mean_velocity ≈ SVector{2, T}(T(0.5), T(-0.25))
+    @test m.T11 ≈ T(0.5)
+    @test m.T22 ≈ T(2.0)
+    @test m.temperature ≈ T(1.25)
+    @test abs(m.T12) ≤ 10 * eps(T)
+    @test m.energy ≈ T(0.5) * (T(0.3125) + T(0.5) + T(2.0))
+    @test m.M4 ≈ T(8.5)
+
+    # Unequal weights of total mass 2 on an asymmetric set against BigFloat reference
+    v2 = T[1.0 -2.0 0.5 3.0;
+           0.5 1.0 -1.5 -0.25]
+    w2 = T[0.2, 0.8, 0.4, 0.6]
+    m2 = velocity_moments(v2, w2)
+    vb, wb = big.(v2), big.(w2)
+    M = sum(wb)
+    P1 = sum(wb .* vb[1, :])
+    P2 = sum(wb .* vb[2, :])
+    c = vb .- [P1; P2] ./ M
+    r2 = c[1, :] .^ 2 .+ c[2, :] .^ 2
+    T11 = sum(wb .* c[1, :] .^ 2) / M
+    T22 = sum(wb .* c[2, :] .^ 2) / M
+    expected = (mass = M, P1 = P1, P2 = P2,
+        energy = sum(wb .* (vb[1, :] .^ 2 .+ vb[2, :] .^ 2)) / 2,
+        temperature = (T11 + T22) / 2,
+        T11 = T11, T22 = T22,
+        T12 = sum(wb .* c[1, :] .* c[2, :]) / M,
+        M4 = sum(wb .* r2 .^ 2) / M)
+    for key in keys(expected)
+        @test isapprox(getproperty(m2, key), T(expected[key]); rtol = 32 * eps(T))
+    end
+    @test isapprox(m2.momentum, SVector{2, T}(T(P1), T(P2)); rtol = 32 * eps(T))
+    @test isapprox(m2.mean_velocity, SVector{2, T}(T(P1 / M), T(P2 / M)); rtol = 32 *
+                                                                                 eps(T))
+
+    # ParticleDistribution 2D overload matches array overload
+    pdist = make_particles(T, v2, w2)
+    mp = velocity_moments(pdist)
+    for key in keys(expected)
+        @test isapprox(getproperty(mp, key), getproperty(m2, key); rtol = 8 * eps(T))
+    end
+
+    # Error guards
+    @test_throws r"^DimensionMismatch: velocity_moments for a velocity matrix requires 2 velocity rows" velocity_moments(
+        zeros(T, 3, 4), w)
+    @test_throws r"^DimensionMismatch: velocity_moments: v has 4 particles, w has 3 weights$" velocity_moments(
+        v, ones(T, 3))
+    @test_throws r"^ArgumentError: velocity_moments requires at least one particle$" velocity_moments(
+        zeros(T, 2, 0), T[])
+    @test_throws r"^ArgumentError: total weight must be positive and finite" velocity_moments(
+        v, zeros(T, 4))
+    @test_throws r"^ArgumentError: total weight must be positive and finite" velocity_moments(
+        v, fill(T(NaN), 4))
+    @test_throws r"^ArgumentError: velocity_moments requires finite velocities" velocity_moments(
+        T[1.0 Inf; 0.0 0.0], T[0.5, 0.5])
+    @test_throws r"^DimensionMismatch: velocity_moments supports 1D and 2D velocity spaces" velocity_moments(
+        ParticleDistribution(1, 3, 4))
+end
+
+@testset "velocity_moments SplineDistribution and particle-spline agreement, $T" for T in (
+    Float64, Float32)
+    # 1D Gaussian: exact moments and vanishing excess cumulants kappa3 == kappa4 == 0
+    s1 = make_1d_spline(T, 64, 10.0)
+    n0, u0, T0 = T(1.5), T(0.35), T(1.25)
+    g1(v) = n0 / sqrt(T(2) * T(π) * T0) * exp(-(v - u0)^2 / (T(2) * T0))
+    l2_projection!(s1.coefficients, s1.quadrature, g1)
+    m1 = velocity_moments(s1)
+    @test m1.mass isa T && m1.kappa4 isa T
+    tol_g = T === Float64 ? 1e-8 : 1e-4
+    @test isapprox(m1.mass, n0; rtol = tol_g)
+    @test isapprox(m1.momentum, n0 * u0; rtol = tol_g)
+    @test isapprox(m1.mean_velocity, u0; rtol = tol_g)
+    @test isapprox(m1.temperature, T0; rtol = tol_g)
+    @test isapprox(m1.energy, n0 * (u0^2 + T0) / T(2); rtol = tol_g)
+    @test isapprox(m1.M4, T(3) * T0^2; rtol = tol_g)
+    @test abs(m1.kappa3) ≤ tol_g
+    @test abs(m1.kappa4) ≤ tol_g
+
+    # 1D particle-spline exact moment agreement on clamped p >= 2 basis to 64 * eps(T)
+    rng = StableRNG(20261214)
+    vp1 = T.(randn(rng, 256) .* 0.8 .+ 0.3)
+    wp1 = T.(0.5 .+ rand(rng, 256))
+    wp1 ./= sum(wp1)
+    wp1 .*= T(1.3)
+    pdist1 = make_particles(T, reshape(vp1, 1, :), wp1)
+    s1_proj = make_1d_spline(T, 20, 6.0; p = 3)
+    projection(vp1, pdist1, s1_proj)
+    mp1 = velocity_moments(pdist1)
+    ms1 = velocity_moments(s1_proj)
+    @test isapprox(ms1.mass, mp1.mass; rtol = 64 * eps(T))
+    @test isapprox(ms1.momentum, mp1.momentum; rtol = 64 * eps(T))
+    @test isapprox(ms1.energy, mp1.energy; rtol = 64 * eps(T))
+
+    # 2D Gaussian: exact moments
+    s2 = make_2d_spline(T, 24, 7.0)
+    u1, u2 = T(0.25), T(-0.3)
+    σ1², σ2² = T(0.8), T(1.3)
+    g2(v) = n0 / (T(2) * T(π) * sqrt(σ1² * σ2²)) *
+            exp(-(v[1] - u1)^2 / (T(2) * σ1²) - (v[2] - u2)^2 / (T(2) * σ2²))
+    l2_projection!(s2.coefficients, s2.quadrature, g2)
+    m2 = velocity_moments(s2)
+    @test m2.mass isa T && m2.momentum isa SVector{2, T} &&
+          m2.mean_velocity isa SVector{2, T}
+    tol_2d = T === Float64 ? 1e-6 : 2e-4
+    @test isapprox(m2.mass, n0; rtol = tol_2d)
+    @test isapprox(m2.P1, n0 * u1; rtol = tol_2d)
+    @test isapprox(m2.P2, n0 * u2; rtol = tol_2d)
+    @test isapprox(m2.T11, σ1²; rtol = tol_2d)
+    @test isapprox(m2.T22, σ2²; rtol = tol_2d)
+    @test isapprox(m2.temperature, (σ1² + σ2²) / T(2); rtol = tol_2d)
+    @test abs(m2.T12) ≤ tol_2d
+    @test isapprox(m2.energy, n0 * (u1^2 + u2^2 + σ1² + σ2²) / T(2); rtol = tol_2d)
+
+    # 2D particle-spline exact moment agreement on clamped p >= 2 basis to 64 * eps(T)
+    vp2 = T.(randn(rng, 2, 200) .* 0.7 .+ [0.2; -0.15])
+    wp2 = T.(0.4 .+ rand(rng, 200))
+    wp2 ./= sum(wp2)
+    wp2 .*= T(1.2)
+    pdist2 = make_particles(T, vp2, wp2)
+    s2_proj = make_2d_spline(T, 12, 6.0; p = 2)
+    projection(vp2, pdist2, s2_proj)
+    mp2 = velocity_moments(pdist2)
+    ms2 = velocity_moments(s2_proj)
+    @test isapprox(ms2.mass, mp2.mass; rtol = 64 * eps(T))
+    @test isapprox(ms2.P1, mp2.P1; rtol = 64 * eps(T))
+    @test isapprox(ms2.P2, mp2.P2; rtol = 64 * eps(T))
+    @test isapprox(ms2.energy, mp2.energy; rtol = 64 * eps(T))
+
+    # Error guards on SplineDistribution
+    s_zero = make_1d_spline(T, 8, 4.0)
+    @test_throws r"^ArgumentError: total mass must be positive and finite" velocity_moments(s_zero)
+    s_neg = make_1d_spline(T, 8, 4.0)
+    s_neg.coefficients .= -one(T)
+    @test_throws r"^ArgumentError: total mass must be positive and finite" velocity_moments(s_neg)
+    s_nan = make_1d_spline(T, 8, 4.0)
+    s_nan.coefficients .= T(NaN)
+    @test_throws r"^ArgumentError: velocity_moments requires finite spline values" velocity_moments(s_nan)
+
+    ax3 = BSplineBasis(UniformMesh(4, T(-2) .. T(2)), 2, Free())
+    B3 = TensorProductBasis((ax3, ax3, ax3))
+    s3 = SplineDistribution(1, 3, B3, TensorProductQuadrature(B3), ones(T, size(B3)...))
+    @test_throws r"^DimensionMismatch: velocity_moments supports 1D and 2D spline distributions" velocity_moments(s3)
+end
+
+@testset "relative_entropy, fisher_information, positivity_metrics, density_errors, $T" for T in (
+    Float64, Float32)
+    # 1D Gaussian (n != 1, u != 0, T != 1)
+    s1 = make_1d_spline(T, 80, 9.0)
+    n0, u0, T0 = T(1.6), T(0.4), T(1.2)
+    g1(v) = n0 / sqrt(T(2) * T(π) * T0) * exp(-(v - u0)^2 / (T(2) * T0))
+    l2_projection!(s1.coefficients, s1.quadrature, g1)
+
+    H1 = relative_entropy(s1)
+    @test H1 isa T
+    @test abs(H1) ≤ (T === Float64 ? 1e-10 : 1e-4)
+    # Control against raw S_h (relative entropy vanishes on a Maxwellian while S_h does not)
+    @test abs(CollisionEntropy(s1)()) > T(0.5)
+
+    # 2-arg relative_entropy against shifted/scaled Gaussian matches exact KL divergence
+    u_ref, T_ref = T(-0.2), T(1.8)
+    g_ref(v) = n0 / sqrt(T(2) * T(π) * T_ref) * exp(-(v - u_ref)^2 / (T(2) * T_ref))
+    H_kl_exact = n0 * T(0.5) * (log(T_ref / T0) + (T0 + (u0 - u_ref)^2) / T_ref - one(T))
+    H1_ref = relative_entropy(s1, g_ref)
+    @test H1_ref isa T
+    @test isapprox(H1_ref, H_kl_exact; rtol = T === Float64 ? 1e-7 : 1e-3)
+
+    # 1D Fisher information I(M) = n * d / T = n / T
+    I1 = fisher_information(s1)
+    @test I1 isa T
+    @test isapprox(I1, n0 / T0; rtol = T === Float64 ? 1e-6 : 1e-3)
+
+    # Positivity on strictly positive resolved spline (no far-tail Gibbs undershoot)
+    s_pos = make_1d_spline(T, 32, 4.0)
+    l2_projection!(s_pos.coefficients, s_pos.quadrature, g1)
+    pm1 = positivity_metrics(s_pos)
+    @test pm1.min_value isa T && pm1.negative_mass_fraction isa T
+    @test pm1.min_value > zero(T)
+    @test pm1.negative_mass_fraction == zero(T)
+
+    # Exact sign-changing spline: f(v) = v + 0.5 on [-1, 1] with knot at -0.5
+    # M = ∫_{-1}^1 (v + 0.5) dv = 1, M_- = ∫_{-1}^{-0.5} -(v + 0.5) dv = 1/8 = 0.125
+    s_sign = make_1d_spline(T, 4, 1.0; p = 2)
+    l2_projection!(s_sign.coefficients, s_sign.quadrature, v -> v + T(0.5))
+    pm_sign = positivity_metrics(s_sign)
+    @test isapprox(pm_sign.negative_mass_fraction, T(0.125); rtol = 32 * eps(T))
+    x_first = first(quadrature_nodes(s_sign.quadrature))
+    @test isapprox(pm_sign.min_value, x_first + T(0.5); rtol = 32 * eps(T))
+
+    # Density errors on exact spline and constant-shifted reference
+    err_zero = density_errors(s1, v -> s1.spline(v))
+    @test err_zero.L1 isa T && err_zero.L2 isa T && err_zero.Linf isa T
+    @test err_zero.L1 ≤ 64 * eps(T) && err_zero.L2 ≤ 64 * eps(T) &&
+          err_zero.Linf ≤ 64 * eps(T)
+    shift = T(0.125)
+    err_shift = density_errors(s1, v -> s1.spline(v) + shift)
+    @test isapprox(err_shift.Linf, shift; rtol = 64 * eps(T))
+    @test isapprox(err_shift.L1, shift * T(18); rtol = 64 * eps(T))
+    @test isapprox(err_shift.L2, shift * sqrt(T(18)); rtol = 64 * eps(T))
+
+    # 2D Gaussian (isotropic + anisotropic)
+    s2 = make_2d_spline(T, 48, 7.0; p = 4)
+    T2 = T(1.0)
+    u2 = (T(0.15), T(-0.2))
+    g2_iso(v) = n0 / (T(2) * T(π) * T2) *
+                exp(-((v[1] - u2[1])^2 + (v[2] - u2[2])^2) / (T(2) * T2))
+    l2_projection!(s2.coefficients, s2.quadrature, g2_iso)
+
+    H2 = relative_entropy(s2)
+    @test H2 isa T
+    @test abs(H2) ≤ (T === Float64 ? 1e-10 : 1e-4)
+    @test abs(CollisionEntropy(s2)()) > T(1.0)
+
+    I2 = fisher_information(s2)
+    @test I2 isa T
+    @test isapprox(I2, T(2) * n0 / T2; rtol = T === Float64 ? 1e-6 : 1e-3)
+
+    # 2D anisotropic Gaussian: exact H(f | M) = n * log((σ1² + σ2²) / (2 σ1 σ2)), I = n*(1/σ1² + 1/σ2²)
+    σ1², σ2² = T(0.6), T(1.0)
+    g2_aniso(v) = n0 / (T(2) * T(π) * sqrt(σ1² * σ2²)) *
+                  exp(-v[1]^2 / (T(2) * σ1²) - v[2]^2 / (T(2) * σ2²))
+    l2_projection!(s2.coefficients, s2.quadrature, g2_aniso)
+    H2_exact = n0 * log((σ1² + σ2²) / (T(2) * sqrt(σ1² * σ2²)))
+    @test isapprox(relative_entropy(s2), H2_exact; rtol = T === Float64 ? 1e-6 : 1e-3)
+    @test isapprox(fisher_information(s2), n0 * (inv(σ1²) + inv(σ2²));
+        rtol = T === Float64 ? 1e-6 : 1e-3)
+
+    # 2D sign-changing positivity_metrics: f(v1, v2) = 0.5 * (v1 + 0.5) on [-1, 1]^2
+    s2_sign = make_2d_spline(T, 4, 1.0; p = 2)
+    l2_projection!(s2_sign.coefficients, s2_sign.quadrature, v -> T(0.5) * (v[1] + T(0.5)))
+    pm2_sign = positivity_metrics(s2_sign)
+    @test isapprox(pm2_sign.negative_mass_fraction, T(0.125); rtol = 32 * eps(T))
+
+    # 2D density_errors with constant shift on [-1, 1]^2 (area 4)
+    e2_shift = density_errors(s2_sign, v -> s2_sign.spline(v) + shift)
+    @test isapprox(e2_shift.Linf, shift; rtol = 64 * eps(T))
+    @test isapprox(e2_shift.L1, shift * T(4); rtol = 64 * eps(T))
+    @test isapprox(e2_shift.L2, shift * T(2); rtol = 64 * eps(T))
+
+    # Edge refusals: zero/non-finite quadrature node, degenerate T <= 0, invalid ref
+    s_zero = make_1d_spline(T, 8, 4.0)
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" relative_entropy(s_zero)
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" relative_entropy(
+        s_zero, v -> one(T))
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" fisher_information(s_zero)
+
+    s_nan = make_1d_spline(T, 8, 4.0)
+    s_nan.coefficients .= T(NaN)
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" fisher_information(s_nan)
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" relative_entropy(
+        s_nan, v -> one(T))
+    @test_throws r"^ArgumentError: positivity_metrics requires finite spline values" positivity_metrics(s_nan)
+    @test_throws r"^ArgumentError: density_errors requires finite spline and reference values" density_errors(
+        s_nan, v -> one(T))
+    @test_throws r"^ArgumentError: density_errors requires finite spline and reference values" density_errors(
+        s1, v -> T(NaN))
+
+    # Degenerate T <= 0 with positive mass: f(v) = 1.5 - 3 * v^2 on [-1, 1]
+    # ∫_{-1}^1 (1.5 - 3 v^2) dv = 3 - 2 = 1 > 0, ∫_{-1}^1 v^2 (1.5 - 3 v^2) dv = 1 - 6/5 = -0.2 < 0
+    s_degT = make_1d_spline(T, 4, 1.0; p = 2)
+    l2_projection!(s_degT.coefficients, s_degT.quadrature, v -> T(1.5) - T(3) * v^2)
+    @test velocity_moments(s_degT).mass > zero(T)
+    @test velocity_moments(s_degT).temperature < zero(T)
+    @test_throws r"^DomainError with .*:\nrelative_entropy requires positive finite temperature$" relative_entropy(s_degT)
+
+    # Non-positive reference in relative_entropy(sdist, eq_func)
+    @test_throws r"^DomainError with .*:\nreference density in relative_entropy must be positive and finite" relative_entropy(
+        s1, v -> zero(T))
+    @test_throws r"^DomainError with .*:\nreference density in relative_entropy must be positive and finite" relative_entropy(
+        s1, v -> -one(T))
+    @test_throws r"^DomainError with .*:\nreference density in relative_entropy must be positive and finite" relative_entropy(
+        s1, v -> T(NaN))
+end
+
+@testset "discrete_h_residual, $T" for T in (Float64, Float32)
+    S_dec = T[-1.0, -1.3, -1.5, -1.55]
+    r = discrete_h_residual(S_dec)
+    @test eltype(r.increments) === T && r.max_increase isa T && r.monotone isa Bool
+    @test r.increments ≈ T[-0.3, -0.2, -0.05]
+    @test r.max_increase == zero(T)
+    @test r.monotone
+
+    S_bad = T[-1.0, -1.5, -1.25, -1.75]
+    rb = discrete_h_residual(S_bad)
+    @test rb.increments ≈ T[-0.5, 0.25, -0.5]
+    @test isapprox(rb.max_increase, T(0.25); rtol = 8 * eps(T))
+    @test !rb.monotone
+    @test discrete_h_residual(S_bad; atol = T(0.3)).monotone
+
+    S_flat = fill(T(-2.0), 4)
+    rf = discrete_h_residual(S_flat)
+    @test all(iszero, rf.increments) && rf.max_increase == zero(T) && rf.monotone
+
+    # Error guards
+    @test_throws r"^ArgumentError: discrete_h_residual requires at least two entropy samples" discrete_h_residual(
+        T[])
+    @test_throws r"^ArgumentError: discrete_h_residual requires at least two entropy samples" discrete_h_residual(
+        T[-1.0])
+    @test_throws r"^ArgumentError: discrete_h_residual requires finite entropy values$" discrete_h_residual(
+        T[-1.0, NaN])
+    @test_throws r"^ArgumentError: atol must be non-negative and finite" discrete_h_residual(
+        S_dec; atol = -T(1e-3))
+end
+
+@testset "decay_rate and anisotropy_decay_rate, $T" for T in (Float64, Float32)
+    t = collect(range(zero(T), one(T); length = 51))
+    λ_true = T(8)
+    T_eq = T(0.4)
+    Δ0 = T(0.1)
+    T11 = T_eq .+ Δ0 .* exp.(-λ_true .* t)
+    T22 = T_eq .- Δ0 .* exp.(-λ_true .* t)
+
+    λ = anisotropy_decay_rate(t, T11, T22)
+    @test λ isa T
+    @test isapprox(λ, λ_true; rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    # decay_rate works for negative series (e.g. T12 < 0 or negative κ4) and arbitrary rates
+    λ_neg = decay_rate(t, -T(0.3) .* exp.(-T(4.5) .* t))
+    @test λ_neg isa T
+    @test isapprox(λ_neg, T(4.5); rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    # Constant, single-point, and equal-timestamp inputs return NaN
+    @test isnan(anisotropy_decay_rate(t, fill(T_eq, length(t)), fill(T_eq, length(t))))
+    @test isnan(anisotropy_decay_rate(T[0], T[0.5], T[0.3]))
+    @test isnan(anisotropy_decay_rate(fill(T(0.1), 3), T[0.5, 0.4, 0.3], T[0.1, 0.1, 0.1]))
+    @test isnan(decay_rate(t, zeros(T, length(t))))
+    @test isnan(decay_rate(T[0], T[0.5]))
+    @test isnan(decay_rate(fill(T(0.1), 3), T[0.5, 0.4, 0.3]))
+
+    # Threshold filtering drops round-off floor
+    t_short = collect(range(zero(T), one(T); length = 11))
+    gap = [k ≤ 6 ? T(0.2) * exp(-T(8) * t_short[k]) : T(1e-20) for k in eachindex(t_short)]
+    @test isapprox(anisotropy_decay_rate(t_short, gap, zeros(T, length(t_short))), T(8);
+        rtol = T === Float64 ? 1e-12 : 1e-5)
+    @test isapprox(decay_rate(t_short, gap), T(8); rtol = T === Float64 ? 1e-12 : 1e-5)
+
+    # Error guards
+    @test_throws r"^DimensionMismatch: t, T11, and T22 must have equal lengths" anisotropy_decay_rate(
+        t, T11[1:(end - 1)], T22)
+    @test_throws r"^ArgumentError: anisotropy_decay_rate requires at least one time sample$" anisotropy_decay_rate(
+        T[], T[], T[])
+    @test_throws r"^ArgumentError: threshold must be non-negative and finite" anisotropy_decay_rate(
+        t, T11, T22; threshold = -T(0.1))
+    @test_throws r"^DimensionMismatch: t and series must have equal lengths" decay_rate(
+        t, T11[1:(end - 1)])
+    @test_throws r"^ArgumentError: decay_rate requires at least one time sample$" decay_rate(
+        T[], T[])
+    @test_throws r"^ArgumentError: threshold must be non-negative and finite" decay_rate(
+        t, T11; threshold = T(NaN))
+end
+
+@testset "commensurate_bin_edges and weighted_histogram_2d, $T" for T in (Float64, Float32)
+    edges = commensurate_bin_edges(T(2.0), T(2.25), 20)
+    @test first(edges) ≈ -last(edges)
+    @test last(edges) ≥ T(2.25)
+    @test iseven(length(edges) - 1)
+
+    axis = range(-T(2.0), T(2.0); length = 20)
+    v = Matrix{T}(undef, 2, 400)
+    for (k, (x, y)) in enumerate(Iterators.product(axis, axis))
+        v[1, k] = x
+        v[2, k] = y
+    end
+    w = fill(inv(T(400)), 400)
+    H = weighted_histogram_2d(v, w, edges, edges)
+    @test H isa Matrix{T}
+    @test size(H) == (length(edges) - 1, length(edges) - 1)
+    dv = step(edges)
+    @test sum(H) * dv^2 ≈ one(T)
+    nz = filter(>(zero(T)), vec(H))
+    @test maximum(nz) ≈ minimum(nz)
+
+    v_bad = hcat(v, T[100.0 NaN; 0.0 0.0])
+    w_bad = vcat(w, T[0.5, 0.5])
+    @test weighted_histogram_2d(v_bad, w_bad, edges, edges) ≈ H
+
+    # Non-uniform axes and upper-edge inclusion
+    edges1 = T[-1.0, 0.0, 1.0, 3.0]
+    edges2 = T[-2.0, -1.5, 0.0]
+    v_ax = T[0.5 2.0 3.0 -0.5;
+             -1.75 -0.5 -1.0 0.0]
+    w_ax = T[0.3, 0.7, 0.2, 0.1]
+    expected_H = T[0.0 0.1/1.5;
+                   0.3/0.5 0.0;
+                   0.0 0.9/3.0]
+    H_ax = weighted_histogram_2d(v_ax, w_ax, edges1, edges2)
+    @test size(H_ax) == (3, 2)
+    @test isapprox(H_ax, expected_H; rtol = 8 * eps(T))
+
+    # Error guards
+    @test_throws r"^ArgumentError: extent must be positive and finite" commensurate_bin_edges(
+        T(0.0), T(2.0), 20)
+    @test_throws r"^ArgumentError: domain must be positive and finite" commensurate_bin_edges(
+        T(2.0), T(-1.0), 20)
+    @test_throws r"^ArgumentError: lattice must be at least 2" commensurate_bin_edges(
+        T(2.0), T(2.25), 1)
+    @test_throws r"^DimensionMismatch: weighted_histogram_2d requires 2 velocity rows" weighted_histogram_2d(
+        zeros(T, 3, 4), ones(T, 4), edges, edges)
+    @test_throws r"^DimensionMismatch: v has 400 particles, w has 3 weights" weighted_histogram_2d(
+        v, ones(T, 3), edges, edges)
+    @test_throws r"^ArgumentError: each edge vector must hold at least two edges$" weighted_histogram_2d(
+        v, w, T[0.0], edges)
+    @test_throws r"^ArgumentError: all bin edges must be finite$" weighted_histogram_2d(
+        v, w, T[0.0, Inf], edges)
+    @test_throws r"^ArgumentError: bin edges must be strictly increasing$" weighted_histogram_2d(
+        v, w, T[1.0, 0.0], edges)
+end
+
+@testset "mehler_density conservation and exact cumulant decay, $T" for T in (Float64, Float32)
+    # Non-unit total mass, asymmetric weights, distinct variances, non-unit ν
+    weights = (T(1.05), T(0.45))
+    means = (T(-0.8), T(1.8))
+    variances = (T(0.55), T(0.75))
+    ν = T(1.4)
+    W = weights[1] + weights[2]
+    u_ex = (weights[1] * means[1] + weights[2] * means[2]) / W
+    θ_ex = (weights[1] * (variances[1] + (means[1] - u_ex)^2) +
+            weights[2] * (variances[2] + (means[2] - u_ex)^2)) / W
+
+    s1 = make_1d_spline(T, 96, 12.0)
+    ts = T[0.0, 0.1, 0.25, 0.5, 0.9]
+    κ3s = T[]
+    κ4s = T[]
+    tol_m = T === Float64 ? 1e-8 : 1e-4
+    for t in ts
+        val0 = mehler_density(T(0.25), t, weights, means, variances; ν)
+        @test val0 isa T && isfinite(val0) && val0 > zero(T)
+        l2_projection!(s1.coefficients, s1.quadrature,
+            v -> mehler_density(v, t, weights, means, variances; ν))
+        m = velocity_moments(s1)
+        @test isapprox(m.mass, W; rtol = tol_m)
+        @test isapprox(m.mean_velocity, u_ex; rtol = tol_m)
+        @test isapprox(m.temperature, θ_ex; rtol = tol_m)
+        push!(κ3s, m.kappa3)
+        push!(κ4s, m.kappa4)
+    end
+    @test abs(κ3s[1]) > T(0.5)
+    @test abs(κ4s[1]) > T(0.5)
+    for (k, t) in enumerate(ts)
+        @test isapprox(κ3s[k], κ3s[1] * exp(-T(3) * ν * t); rtol = T === Float64 ? 1e-7 :
+                                                                   1e-3)
+        @test isapprox(κ4s[k], κ4s[1] * exp(-T(4) * ν * t); rtol = T === Float64 ? 1e-7 :
+                                                                   1e-3)
+    end
+    @test isapprox(decay_rate(ts, κ3s), T(3) * ν; rtol = T === Float64 ? 1e-6 : 1e-3)
+    @test isapprox(decay_rate(ts, κ4s), T(4) * ν; rtol = T === Float64 ? 1e-6 : 1e-3)
+
+    # Large t converges to moment-matched Maxwellian; ν = 0 freezes density
+    f_inf = mehler_density(T(0.5), T(100.0), weights, means, variances; ν)
+    M_inf = W / sqrt(T(2) * T(π) * θ_ex) * exp(-(T(0.5) - u_ex)^2 / (T(2) * θ_ex))
+    @test isapprox(f_inf, M_inf; rtol = 32 * eps(T))
+    @test isapprox(mehler_density(T(0.5), T(2.0), weights, means, variances; ν = zero(T)),
+        mehler_density(T(0.5), zero(T), weights, means, variances; ν); rtol = 16 * eps(T))
+
+    # SkewedBimodal method agrees with tuple method
+    ex = SkewedBimodal((T(0.7), T(0.3)), means, variances)
+    @test isapprox(mehler_density(ex, T(0.4), T(0.3); ν),
+        mehler_density(T(0.4), T(0.3), ex.weights, ex.means, ex.variances; ν); rtol = 8 *
+                                                                                      eps(T))
+
+    # Hostile finite inputs stay finite
+    @test isfinite(mehler_density(-zero(T), zero(T), weights, means, variances; ν))
+    @test isfinite(mehler_density(T(1e3), T(0.5), weights, means, variances; ν))
+    @test isfinite(mehler_density(T(0.0), T(1e4), weights, means, variances; ν))
+
+    # Error guards
+    @test_throws r"^ArgumentError: mehler_density requires finite velocity" mehler_density(
+        T(NaN), zero(T), weights, means, variances)
+    @test_throws r"^ArgumentError: mehler_density requires finite non-negative time" mehler_density(
+        zero(T), -T(0.1), weights, means, variances)
+    @test_throws r"^ArgumentError: mehler_density requires finite non-negative collision frequency" mehler_density(
+        zero(T), zero(T), weights, means, variances; ν = -one(T))
+    @test_throws r"^DimensionMismatch: mehler_density requires equal lengths" mehler_density(
+        zero(T), zero(T), weights, (T(0.0),), variances)
+    @test_throws r"^ArgumentError: mehler_density requires at least one Gaussian component$" mehler_density(
+        zero(T), zero(T), (), (), ())
+    @test_throws r"^ArgumentError: mehler_density requires positive finite weights" mehler_density(
+        zero(T), zero(T), (T(0.0), T(1.0)), means, variances)
+    @test_throws r"^ArgumentError: mehler_density requires positive finite component variances" mehler_density(
+        zero(T), zero(T), weights, means, (T(0.5), -T(0.1)))
+    @test_throws r"^ArgumentError: mehler_density requires finite component means" mehler_density(
+        zero(T), zero(T), weights, (T(Inf), T(0.0)), variances)
+end
+
+@testset "bkw_fourth_moment, bkw_density, and bkw_entropy, $T" for T in (Float64, Float32)
+    # bkw_fourth_moment
+    m_def = bkw_fourth_moment(zero(T))
+    @test m_def isa T
+    m0 = bkw_fourth_moment(zero(T); t0 = T(0.2), ν = one(T))
+    @test m0 isa T && m_def ≈ m0
+    K0 = T(VlasovMethods.bkw_parameter(T(0.2)))
+    @test m0 ≈ T(8) * K0 * (T(2) - K0)
+    @test bkw_fourth_moment(T(20.0); t0 = T(0.2), ν = one(T)) ≈ T(8)
+
+    τ = log(T(2)) / 2
+    @test isapprox(bkw_fourth_moment(zero(T); t0 = zero(T), ν = T(3)), T(6); rtol = 8 *
+                                                                                    eps(T))
+    @test isapprox(bkw_fourth_moment(zero(T); t0 = τ, ν = T(3)), T(7.5); rtol = 16 * eps(T))
+    @test isapprox(bkw_fourth_moment(τ / 2; t0 = τ / 2, ν = one(T)), T(7.5); rtol = 16 *
+                                                                                    eps(T))
+    @test isapprox(bkw_fourth_moment(τ / 4; t0 = zero(T), ν = T(4)), T(7.5); rtol = 16 *
+                                                                                    eps(T))
+    @test isapprox(bkw_fourth_moment(T(5); t0 = τ, ν = zero(T)), T(7.5); rtol = 16 * eps(T))
+
+    # bkw_density: mass 1, energy 1, fourth moment = bkw_fourth_moment, and vanishes at origin for τ = 0
+    @test bkw_density((zero(T), zero(T)), zero(T); t0 = zero(T), ν = one(T)) == zero(T)
+    s2 = make_2d_spline(T, 28, 7.0)
+    tol_bkw = T === Float64 ? 1e-6 : 3e-4
+    for (t, t0, ν) in ((zero(T), T(0.2), one(T)), (T(0.3), T(0.1), T(1.5)), (
+        T(1.0), T(0.2), one(T)))
+        fval = bkw_density((T(0.5), T(-0.25)), t; t0, ν)
+        @test fval isa T && isfinite(fval) && fval > zero(T)
+        l2_projection!(s2.coefficients, s2.quadrature, v -> bkw_density(v, t; t0, ν))
+        mb = velocity_moments(s2)
+        @test isapprox(mb.mass, one(T); rtol = tol_bkw)
+        @test isapprox(mb.energy, one(T); rtol = tol_bkw)
+        @test isapprox(mb.temperature, one(T); rtol = tol_bkw)
+        @test isapprox(mb.M4, bkw_fourth_moment(t; t0, ν); rtol = tol_bkw)
+
+        # bkw_entropy matches quadrature of projected BKW density
+        Sb = bkw_entropy(t; t0, ν)
+        @test Sb isa T && isfinite(Sb)
+        @test isapprox(Sb, CollisionEntropy(s2)(); rtol = T === Float64 ? 1e-6 : 3e-4)
+    end
+
+    # bkw_entropy exact limits and monotone decrease across hostile time scales
+    S_maxw = -(one(T) + log(T(2) * T(π)))
+    S_zero = -(one(T) + log(T(π)) + T(MathConstants.eulergamma))
+    @test isapprox(bkw_entropy(zero(T); t0 = zero(T), ν = one(T)), S_zero; rtol = 16 *
+                                                                                  eps(T))
+    @test isapprox(bkw_entropy(T(50.0); t0 = T(0.2), ν = one(T)), S_maxw; rtol = 16 *
+                                                                                 eps(T))
+    ts_ent = T[0.0, 1e-5, 1e-2, 0.1, 0.3, 0.8, 2.0, 10.0, 100.0]
+    Ss = [bkw_entropy(t; t0 = zero(T), ν = one(T)) for t in ts_ent]
+    @test all(isfinite, Ss)
+    @test discrete_h_residual(Ss).monotone
+    @test Ss[1] > Ss[end]
+
+    # Error guards for all three BKW functions
+    @test_throws r"^ArgumentError: effective BKW time ν \* t \+ t0 must be non-negative" bkw_fourth_moment(
+        T(-1.0); t0 = T(0.2), ν = one(T))
+    @test_throws r"^ArgumentError: collision frequency ν must be non-negative" bkw_fourth_moment(
+        T(0.5); t0 = T(0.2), ν = -one(T))
+    @test_throws r"^ArgumentError: t, t0, and ν must be finite$" bkw_fourth_moment(T(NaN))
+
+    @test_throws r"^DimensionMismatch: bkw_density requires a 2D velocity" bkw_density(
+        (one(T),), zero(T))
+    @test_throws r"^ArgumentError: bkw_density requires finite velocity components$" bkw_density(
+        (T(NaN), zero(T)), zero(T))
+    @test_throws r"^ArgumentError: effective BKW time ν \* t \+ t0 must be non-negative" bkw_density(
+        (zero(T), zero(T)), T(-1.0); t0 = T(0.2), ν = one(T))
+    @test_throws r"^ArgumentError: collision frequency ν must be non-negative" bkw_density(
+        (zero(T), zero(T)), T(0.5); t0 = T(0.2), ν = -one(T))
+    @test_throws r"^ArgumentError: t, t0, and ν must be finite$" bkw_density(
+        (zero(T), zero(T)), T(Inf))
+
+    @test_throws r"^ArgumentError: effective BKW time ν \* t \+ t0 must be non-negative" bkw_entropy(
+        T(-1.0); t0 = T(0.2), ν = one(T))
+    @test_throws r"^ArgumentError: collision frequency ν must be non-negative" bkw_entropy(
+        T(0.5); t0 = T(0.2), ν = -one(T))
+    @test_throws r"^ArgumentError: t, t0, and ν must be finite$" bkw_entropy(T(NaN))
+end

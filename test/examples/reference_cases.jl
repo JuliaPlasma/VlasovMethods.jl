@@ -15,8 +15,8 @@
 
 using ParticleMethods: ParticleList
 using Random: randn
-using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
-                     TensorProductQuadrature
+using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature,
+                     TensorProductBasis, TensorProductQuadrature
 using StableRNGs: StableRNG
 using Test
 using VlasovMethods
@@ -359,4 +359,265 @@ end
     # is refined: K91 of KNOWN_ISSUES.md
     coarse = fitted_rate(reference_model(v, w; ncell = 8, L = 3.0), 1e-5, 30)
     @test abs(coarse.rate - 8) > 0.05 * 8
+end
+
+@testset "shifted and rotated AnisotropicBiMaxwellian" begin
+    variance_one, variance_two = 0.8, 0.25
+    μ = (0.6, -0.35)
+    θ = 0.55
+    ex = AnisotropicBiMaxwellian(
+        variance_one, variance_two; mean = μ, angle = θ, seed = SEED)
+    @test ex.mean == μ
+    @test ex.angle == θ
+
+    # Exact rotated covariance R(θ) diag(σ1², σ2²) R(θ)ᵀ
+    s, c = sincos(θ)
+    T11_ex = variance_one * c^2 + variance_two * s^2
+    T22_ex = variance_one * s^2 + variance_two * c^2
+    T12_ex = 0.5 * (variance_one - variance_two) * sin(2 * θ)
+    @test abs(T12_ex) > 0.2
+
+    dist = initialize!(particles(NPARTICLES), ex)
+    m = velocity_moments(dist)
+    @test abs(m.mean_velocity[1] - μ[1]) ≤ 4 * sqrt(T11_ex / NPARTICLES)
+    @test abs(m.mean_velocity[2] - μ[2]) ≤ 4 * sqrt(T22_ex / NPARTICLES)
+    @test abs(m.T11 - T11_ex) ≤ 4 * T11_ex * √(2 / NPARTICLES)
+    @test abs(m.T22 - T22_ex) ≤ 4 * T22_ex * √(2 / NPARTICLES)
+    @test abs(m.T12 - T12_ex) ≤ 4 * sqrt((T11_ex * T22_ex + T12_ex^2) / NPARTICLES)
+    # Control: an unrotated sample (T12 = 0) fails the off-diagonal covariance bound
+    @test abs(0.0 - T12_ex) > 4 * sqrt((T11_ex * T22_ex + T12_ex^2) / NPARTICLES)
+
+    # Analytical density matches exact rotated moments on 2D spline projection
+    ax = BSplineBasis(UniformMesh(24, -6.0 .. 6.0), 3, Free())
+    B = TensorProductBasis((ax, ax))
+    sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(size(B)...))
+    initialize!(sdist, ex)
+    ms = velocity_moments(sdist)
+    @test isapprox(ms.mass, 1.0; rtol = 1e-6)
+    @test isapprox(ms.mean_velocity[1], μ[1]; rtol = 1e-6)
+    @test isapprox(ms.mean_velocity[2], μ[2]; rtol = 1e-6)
+    @test isapprox(ms.T11, T11_ex; rtol = 1e-6)
+    @test isapprox(ms.T22, T22_ex; rtol = 1e-6)
+    @test isapprox(ms.T12, T12_ex; rtol = 1e-6)
+
+    # Invalid mean and angle refusals
+    @test_throws r"^ArgumentError: mean must have 2 components" AnisotropicBiMaxwellian(
+        variance_one, variance_two; mean = (0.0,))
+    @test_throws r"^ArgumentError: mean\[1\] must be finite" AnisotropicBiMaxwellian(
+        variance_one, variance_two; mean = (NaN, 0.0))
+    @test_throws r"^ArgumentError: mean\[2\] must be finite" AnisotropicBiMaxwellian(
+        variance_one, variance_two; mean = (0.0, Inf))
+    @test_throws r"^ArgumentError: angle must be finite" AnisotropicBiMaxwellian(
+        variance_one, variance_two; angle = NaN)
+    @test_throws r"^ArgumentError: angle must be finite" AnisotropicBiMaxwellian(
+        variance_one, variance_two; angle = -Inf)
+end
+
+@testset "SkewedBimodal, $T" for T in (Float64, Float32)
+    ex = SkewedBimodal((T(0.7), T(0.3)), (T(-0.8), T(1.8)), (T(0.55), T(0.75)); seed = SEED)
+    @test ex isa SkewedBimodal{2, T}
+    # Default constructor builds the canonical Float64 benchmark
+    if T === Float64
+        ex_def = SkewedBimodal()
+        @test ex_def.weights == (0.7, 0.3)
+        @test ex_def.means == (-0.8, 1.8)
+        @test ex_def.variances == (0.55, 0.75)
+    end
+
+    # Analytical moments of the Gaussian mixture
+    w1, w2 = ex.weights
+    μ1, μ2 = ex.means
+    σ1², σ2² = ex.variances
+    u_ex = w1 * μ1 + w2 * μ2
+    T_ex = w1 * (σ1² + (μ1 - u_ex)^2) + w2 * (σ2² + (μ2 - u_ex)^2)
+    κ3_ex = w1 * (T(3) * σ1² * (μ1 - u_ex) + (μ1 - u_ex)^3) +
+            w2 * (T(3) * σ2² * (μ2 - u_ex) + (μ2 - u_ex)^3)
+    M4_ex = w1 * (T(3) * σ1²^2 + T(6) * σ1² * (μ1 - u_ex)^2 + (μ1 - u_ex)^4) +
+            w2 * (T(3) * σ2²^2 + T(6) * σ2² * (μ2 - u_ex)^2 + (μ2 - u_ex)^4)
+    κ4_ex = M4_ex - T(3) * T_ex^2
+    @test abs(κ3_ex) > T(0.5)
+    @test abs(κ4_ex) > T(0.5)
+
+    # Density integrates to 1 and matches exact moments and mehler_density at t = 0
+    b = BSplineBasis(UniformMesh(48, T(-8) .. T(8)), 3, Free())
+    s1 = SplineDistribution(1, 1, b, SplineQuadrature(b), zeros(T, nbasis(b)))
+    initialize!(s1, ex)
+    ms = velocity_moments(s1)
+    tol = T === Float64 ? 1e-7 : 2e-4
+    @test isapprox(ms.mass, one(T); rtol = tol)
+    @test isapprox(ms.mean_velocity, u_ex; rtol = tol)
+    @test isapprox(ms.temperature, T_ex; rtol = tol)
+    @test isapprox(ms.kappa3, κ3_ex; rtol = tol)
+    @test isapprox(ms.kappa4, κ4_ex; rtol = tol)
+    @test isapprox(
+        VlasovMethods.density(ex, T(0.35)), mehler_density(ex, T(0.35), zero(T));
+        rtol = 8 * eps(T))
+
+    # Particle sampling matches analytical moments within 4 standard errors and is reproducible
+    if T === Float64
+        pdist = ParticleDistribution(1, 1, NPARTICLES)
+        initialize!(pdist, ex)
+        mp = velocity_moments(pdist)
+        @test isapprox(mp.mass, 1.0; rtol = 1e-12)
+        @test abs(mp.mean_velocity - u_ex) ≤ 4 * sqrt(T_ex / NPARTICLES)
+        @test abs(mp.temperature - T_ex) ≤ 4 * sqrt(M4_ex / NPARTICLES)
+        @test abs(mp.kappa3 - κ3_ex) ≤ 0.15
+
+        pdist2 = initialize!(ParticleDistribution(1, 1, 100), ex)
+        @test pdist2.particles.v ==
+              initialize!(ParticleDistribution(1, 1, 100), ex).particles.v
+        @test pdist2.particles.v !=
+              initialize!(ParticleDistribution(1, 1, 100),
+            SkewedBimodal(ex.weights, ex.means, ex.variances; seed = SEED + 1)).particles.v
+
+        # Positive weights normalize cleanly so integral is 1
+        ex_unnorm = SkewedBimodal((7.0, 3.0), (-0.8, 1.8), (0.55, 0.75))
+        @test isapprox(sum(ex_unnorm.weights), 1.0; rtol = 16 * eps(Float64))
+    end
+
+    # Dimension and invalid-parameter guards
+    @test_throws r"^DimensionMismatch: SkewedBimodal fills one velocity component" initialize!(
+        ParticleDistribution(1, 2, 10), ex)
+    @test_throws r"^ArgumentError: SkewedBimodal requires at least one Gaussian component$" SkewedBimodal(
+        (), (), ())
+    @test_throws r"^ArgumentError: SkewedBimodal requires equal tuple lengths" SkewedBimodal(
+        (T(0.5), T(0.5)), (T(0.0),), (T(1.0), T(1.0)))
+    @test_throws r"^ArgumentError: weights\[1\] must be positive and finite" SkewedBimodal(
+        (T(0.0), T(1.0)), (T(-0.5), T(0.5)), (T(1.0), T(1.0)))
+    @test_throws r"^ArgumentError: weights\[1\] must be positive and finite" SkewedBimodal(
+        (T(-0.2), T(1.2)), (T(-0.5), T(0.5)), (T(1.0), T(1.0)))
+    @test_throws r"^ArgumentError: weights\[1\] must be positive and finite" SkewedBimodal(
+        (T(NaN), T(1.0)), (T(-0.5), T(0.5)), (T(1.0), T(1.0)))
+    @test_throws r"^ArgumentError: means\[1\] must be finite" SkewedBimodal(
+        (T(0.5), T(0.5)), (T(Inf), T(0.5)), (T(1.0), T(1.0)))
+    @test_throws r"^ArgumentError: variances\[1\] must be positive and finite" SkewedBimodal(
+        (T(0.5), T(0.5)), (T(-0.5), T(0.5)), (T(0.0), T(1.0)))
+    @test_throws r"^ArgumentError: variances\[2\] must be positive and finite" SkewedBimodal(
+        (T(0.5), T(0.5)), (T(-0.5), T(0.5)), (T(1.0), -T(0.5)))
+end
+
+@testset "RingDistribution, $T" for T in (Float64, Float32)
+    for (r0, σ) in ((zero(T), T(0.6)), (T(0.15), T(0.4)), (T(1.5), T(0.35)))
+        ex = RingDistribution(r0, σ; seed = SEED)
+        @test ex isa RingDistribution{T}
+
+        # Density integrates to 1 on 2D spline projection and is hollow when r0 > σ
+        ax = BSplineBasis(UniformMesh(28, T(-5) .. T(5)), 3, Free())
+        B = TensorProductBasis((ax, ax))
+        s2 = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+        initialize!(s2, ex)
+        ms = velocity_moments(s2)
+        tol = T === Float64 ? 1e-5 : 5e-4
+        @test isapprox(ms.mass, one(T); rtol = tol)
+        @test abs(ms.mean_velocity[1]) ≤ tol
+        @test abs(ms.mean_velocity[2]) ≤ tol
+        @test isapprox(ms.T11, ms.T22; rtol = tol)
+        @test abs(ms.T12) ≤ tol
+        if r0 == zero(T)
+            # r0 = 0 is the exact 2D isotropic Gaussian of variance σ²
+            @test isapprox(ms.temperature, σ^2; rtol = tol)
+        elseif r0 > T(3) * σ
+            @test VlasovMethods.density(ex, (zero(T), zero(T))) <
+                  T(1e-3) * VlasovMethods.density(ex, (r0, zero(T)))
+        end
+
+        # Particle sampling matches spline-integrated second moment within 4 standard errors
+        if T === Float64
+            pdist = initialize!(particles(NPARTICLES), ex)
+            mp = velocity_moments(pdist)
+            @test isapprox(mp.mass, 1.0; rtol = 1e-12)
+            @test abs(mp.mean_velocity[1]) ≤ 4 * sqrt(ms.T11 / NPARTICLES)
+            @test abs(mp.mean_velocity[2]) ≤ 4 * sqrt(ms.T22 / NPARTICLES)
+            @test abs(mp.temperature - ms.temperature) ≤ 4 * sqrt(ms.M4 / (4 * NPARTICLES))
+            @test abs(mp.T12) ≤ 4 * ms.temperature / √NPARTICLES
+        end
+    end
+
+    # Reproducibility and guards
+    ex0 = RingDistribution(T(1.5), T(0.35); seed = SEED)
+    @test initialize!(particles(100), ex0).particles.v ==
+          initialize!(particles(100), ex0).particles.v
+    @test initialize!(particles(100), ex0).particles.v !=
+          initialize!(particles(100), RingDistribution(T(1.5), T(0.35); seed = SEED + 1)).particles.v
+
+    @test_throws r"^DimensionMismatch: the 2D reference cases fill two velocity components" initialize!(
+        ParticleDistribution(1, 1, 10), ex0)
+    @test_throws r"^DimensionMismatch: the 2D reference cases fill two velocity components" initialize!(
+        ParticleDistribution(1, 3, 10), ex0)
+    @test_throws r"^ArgumentError: radius must be non-negative and finite" RingDistribution(-T(0.1), T(0.3))
+    @test_throws r"^ArgumentError: radius must be non-negative and finite" RingDistribution(T(NaN), T(0.3))
+    @test_throws r"^ArgumentError: width must be positive and finite" RingDistribution(T(1.0), zero(T))
+    @test_throws r"^ArgumentError: width must be positive and finite" RingDistribution(T(1.0), -T(0.2))
+    @test_throws r"^ArgumentError: width must be positive and finite" RingDistribution(T(1.0), T(Inf))
+end
+
+@testset "initialize!(::SplineDistribution, example) for all collision examples, $T" for T in (
+    Float64, Float32)
+    b1_coarse = BSplineBasis(UniformMesh(12, T(-8) .. T(8)), 3, Free())
+    b1_fine = BSplineBasis(UniformMesh(24, T(-8) .. T(8)), 3, Free())
+    s1_c = SplineDistribution(
+        1, 1, b1_coarse, SplineQuadrature(b1_coarse), zeros(T, nbasis(b1_coarse)))
+    s1_f = SplineDistribution(
+        1, 1, b1_fine, SplineQuadrature(b1_fine), zeros(T, nbasis(b1_fine)))
+
+    examples_1d = (
+        NormalDistribution(),
+        ShiftedNormalV((-5.0, 5.0), T(1.25)),
+        DoubleMaxwellian(; shift = T(1.5)),
+        SkewedBimodal((T(0.7), T(0.3)), (T(-0.8), T(1.8)), (T(0.55), T(0.75)))
+    )
+    for ex in examples_1d
+        ret_c = initialize!(s1_c, ex)
+        ret_f = initialize!(s1_f, ex)
+        @test ret_c === s1_c && ret_f === s1_f
+        ec = density_errors(s1_c, v -> VlasovMethods.density(ex, v))
+        ef = density_errors(s1_f, v -> VlasovMethods.density(ex, v))
+        @test ef.L2 < ec.L2 / T(8)  # cubic O(h^4) => ~16x reduction per halving
+        @test isapprox(velocity_moments(s1_f).mass, one(T); rtol = T === Float64 ? 1e-6 :
+                                                                   5e-4)
+    end
+
+    ax2_c = BSplineBasis(UniformMesh(16, T(-6) .. T(6)), 3, Free())
+    ax2_f = BSplineBasis(UniformMesh(32, T(-6) .. T(6)), 3, Free())
+    B2_c = TensorProductBasis((ax2_c, ax2_c))
+    B2_f = TensorProductBasis((ax2_f, ax2_f))
+    s2_c = SplineDistribution(
+        1, 2, B2_c, TensorProductQuadrature(B2_c), zeros(T, size(B2_c)...))
+    s2_f = SplineDistribution(
+        1, 2, B2_f, TensorProductQuadrature(B2_f), zeros(T, size(B2_f)...))
+
+    examples_2d = (
+        NormalDistribution(),
+        DoubleMaxwellian(; shift = T(1.2)),
+        AnisotropicBiMaxwellian(T(0.8), T(0.4); mean = (T(0.3), T(-0.2)), angle = T(0.4)),
+        DoubleMaxwellian2D(; weights = (T(0.6), T(0.4)),
+            variances = ((T(0.5), T(0.35)), (T(0.4), T(0.6))),
+            means = ((T(0.4), T(0.1)), (T(-0.4), T(-0.1)))),
+        BKWDistribution(T(0.2)),
+        RingDistribution(T(1.5), T(0.4))
+    )
+    for ex in examples_2d
+        ret_c = initialize!(s2_c, ex)
+        ret_f = initialize!(s2_f, ex)
+        @test ret_c === s2_c && ret_f === s2_f
+        ec = density_errors(s2_c, v -> VlasovMethods.density(ex, v))
+        ef = density_errors(s2_f, v -> VlasovMethods.density(ex, v))
+        @test ef.L2 < ec.L2 / T(8)
+        @test isapprox(velocity_moments(s2_f).mass, one(T); rtol = T === Float64 ? 1e-5 :
+                                                                   5e-4)
+    end
+
+    # Dimension-mismatch guards on SplineDistribution initialize!
+    @test_throws r"^DimensionMismatch: SkewedBimodal requires a 1D SplineDistribution" initialize!(
+        s2_c, SkewedBimodal())
+    @test_throws r"^DimensionMismatch: ShiftedNormalV requires a 1D SplineDistribution" initialize!(
+        s2_c, ShiftedNormalV())
+    @test_throws r"^DimensionMismatch: AnisotropicBiMaxwellian requires a 2D SplineDistribution" initialize!(
+        s1_c, AnisotropicBiMaxwellian(0.5, 0.3))
+    @test_throws r"^DimensionMismatch: DoubleMaxwellian2D requires a 2D SplineDistribution" initialize!(
+        s1_c, DoubleMaxwellian2D())
+    @test_throws r"^DimensionMismatch: BKWDistribution requires a 2D SplineDistribution" initialize!(
+        s1_c, BKWDistribution(0.2))
+    @test_throws r"^DimensionMismatch: RingDistribution requires a 2D SplineDistribution" initialize!(
+        s1_c, RingDistribution(1.5, 0.3))
 end

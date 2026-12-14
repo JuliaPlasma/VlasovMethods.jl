@@ -200,10 +200,13 @@ include("examples/sum_maxwellian.jl")
 include("examples/anisotropic_bimaxwellian.jl")
 include("examples/double_maxwellian_2d.jl")
 include("examples/bkw_distribution.jl")
+include("examples/skewed_bimodal.jl")
+include("examples/ring_distribution.jl")
 
 export BumpOnTail, NormalDistribution, UniformDistribution, ShiftedNormalV,
        ShiftedUniformDistribution, DoubleMaxwellian, Bump, SumMaxwellian
-export AnisotropicBiMaxwellian, DoubleMaxwellian2D, BKWDistribution
+export AnisotropicBiMaxwellian, DoubleMaxwellian2D, BKWDistribution,
+       SkewedBimodal, RingDistribution
 
 # grid-based phase-space discretisation
 
@@ -322,12 +325,14 @@ export IntegratorParameters, ReducedIntegratorCache, integrate_vp, reduced_integ
 # The diagnostics of a sweep. Each takes arrays rather than the `Snapshots` a march writes, so a
 # caller whose data is no `Snapshots` uses the same functions.
 include("particles/diagnostics.jl")
-include("particles/landau_diagnostics.jl")
+include("collisions/diagnostics.jl")
 
 export best_and_worst, energy_drift, field_energy_error, growth_rate, potential_error,
        saved_indices, trajectory_errors
-export velocity_moments_2d, anisotropy_decay_rate, commensurate_bin_edges,
-       weighted_histogram_2d, bkw_fourth_moment
+export anisotropy_decay_rate, commensurate_bin_edges, weighted_histogram_2d,
+       bkw_fourth_moment, relative_entropy, discrete_h_residual, fisher_information,
+       positivity_metrics, density_errors, decay_rate, mehler_density, bkw_density,
+       bkw_entropy
 
 # The Hamiltonian of the analytic quadratic model, which the reduced ODE and PODE forms of
 # `ReducedBasisMethods` take as `∇H!`, and the lift of one of their solutions back to `(q, p)`.
