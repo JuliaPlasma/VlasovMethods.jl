@@ -863,15 +863,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K133 · The element-type assertions of the run, step and stopping testsets of the spline Galerkin model cannot fail, and the step testset asserts none.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:442`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl`
+  `eltype(z) === T && eltype(times) === T`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl:376-377`), and
+  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl`
+  `h5z = create_dataset(` and `h5t = create_dataset(`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
   type a step computes. A step that promoted would raise no error there: it would be rounded on
   the write. The step testset asserts no element type; the field, residual and Jacobian-vector
-  testsets of the same file assert the element type of the computed matrices. The critic's probe
-  of `_midpoint_step` on a Float32 model gives `Float32`, so no step promotes on the branch.
+  testsets of the same file assert the element type of the computed matrices, and the testset
+  "midpoint steps with the stored potential" asserts `eltype(A) === T` on the matrix that
+  `_midpoint_step` returns, which no write rounds, so a step that promotes fails there.
 - **kind:** missing test
 - **found:** 2026-11-26
 
@@ -2111,3 +2114,35 @@ has left the file, or that lived only on a merged branch, stays taken.
   checked.
 - **kind:** defect
 - **found:** 2026-12-12
+
+### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.
+
+- **location:** `test/helpers/poisson_field.jl` `q = T(0.2) .+ T(0.6) .* rand(T, n)`
+- **evidence:** `poisson_field(T)` calls `Random.seed!(1234)` and then `rand(T, n)`, and
+  `orthogonal(T, n, k; seed)` calls `Random.seed!(seed)` and then `randn(T, n, k)`, in two copies:
+  `test/particles/electric_field.jl` `return Matrix(qr(randn(T, n, k)).Q)` and
+  `test/particles/time_marching.jl` `return Matrix(qr(randn(T, n, k)).Q)`. A typed draw takes
+  another stream than the untyped draw, so the `Float32` and the `Float64` testsets of
+  `test/electric_field.jl`, `test/particles/electric_field.jl`, `test/particles/time_marching.jl`
+  and `test/quality/jet.jl` run on different samples, and a difference between the two precisions
+  mixes sampling noise with rounding. The fix draws untyped and rounds on assignment, as the
+  testset "stored midpoint potential" does: `T.(randn(Xoshiro(6), 16, 100))`. A script that calls
+  both fixtures as shipped and compares each `Float32` result with the rounded `Float64` result
+  prints:
+
+  ```
+  (fixture = "poisson_field", n = 20, max_abs_diff = 0.5713403869962024, rounded_equal = false)
+  (fixture = "poisson_field", n = 40, max_abs_diff = 0.5713403869962024, rounded_equal = false)
+  (fixture = "poisson_field", n = 1000, max_abs_diff = 0.5882805793908317, rounded_equal = false)
+  (fixture = "orthogonal", n = 20, k = 4, max_abs_diff = 0.6145802285122164, rounded_equal = false)
+  (fixture = "orthogonal", n = 1000, k = 8, max_abs_diff = 0.1765164147375881, rounded_equal = false)
+  ```
+
+  The same typed draws are in `test/quality/jet.jl` `Ψₓ = Matrix(qr(randn(T, 200, 20)).Q)` and
+  `Ψ = Matrix(qr(randn(T, 200, 20)).Q)`, and in the older testsets of
+  `test/splinebased/vlasov_poisson_1d1v.jl`: the line
+  `a, b, c = (randn(rng, T, 16, 100) for _ in 1:3)` of two testsets, `Ψ = randn(Xoshiro(s), T, 16, nv)`, `randn(Xoshiro(9), T, 16, nv)`,
+  `randn(Xoshiro(4), T, 16, 100)`, `randn(Xoshiro(5), T, 16, 100)`,
+  `randn(Xoshiro(14), T, size(A)...)` and `randn(Xoshiro(15), T, size(A)...)`.
+- **kind:** defect
+- **found:** #239
