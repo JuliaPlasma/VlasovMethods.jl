@@ -105,3 +105,22 @@ end
     @test !converges(fallback, 2 * (k_dg - 1); dg = true)
     @test converges(fallback, 2 * (k_dg - 1) + 1; dg = true)
 end
+
+@testset "CollisionIntegrator MidpointScheme steps non-metriplectic CollisionOperators through Hermite startup" begin
+    npart = 64
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    axis = BSplineBasis(UniformMesh(8, -2.0 .. 2.0), 3, Free())
+    for M in (LenardBernstein, ConservativeLenardBernstein, RescaledConservativeLenardBernstein)
+        pd = ParticleDistribution(1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+        pd.particles.v[1, :] .= collect(range(-1.5, 1.5; length = npart))
+        pd.particles.w[1, :] .= 1.0 / npart
+        sd = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
+        model = M(pd, CollisionEntropy(sd))
+        int = CollisionIntegrator(model, 1e-4; scheme = MidpointScheme(), abstol = 1e-10)
+        for _ in 1:5
+            r = step!(int)
+            @test r.residual ≤ 1e-10
+        end
+        @test int.step_count == 5
+    end
+end

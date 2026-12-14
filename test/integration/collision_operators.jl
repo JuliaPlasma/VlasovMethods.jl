@@ -5,8 +5,8 @@ using StableRNGs
 using Test
 using VlasovMethods
 
-# One vector-field evaluation of each of the five collision operators, plus one Picard step of
-# the metriplectic operator (which exercises `f!`), on a StableRNGs-seeded input. The references
+# One vector-field evaluation of each of the five collision operators, plus one midpoint step
+# via `CollisionIntegrator` of the metriplectic operator, on a StableRNGs-seeded input. The references
 # in `test/data/` are written by `test/helpers/generate_collision_reference.jl`. A change that
 # moves code without changing arithmetic matches them to `rtol = 64*eps(T)`; the last bits vary
 # across Julia versions and platforms.

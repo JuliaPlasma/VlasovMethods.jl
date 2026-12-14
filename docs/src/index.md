@@ -26,9 +26,9 @@ function and the data of its equation, and a method advances it in time.
 | [`LenardBernstein`](@ref) | Lenard–Bernstein collision operator | particles and spline | [`GeometricIntegrator`](@ref) |
 | [`ConservativeLenardBernstein`](@ref) | conservative Lenard–Bernstein operator | particles and spline | [`GeometricIntegrator`](@ref) |
 | [`RescaledConservativeLenardBernstein`](@ref) | the same, rescaled in time | particles and spline | [`GeometricIntegrator`](@ref) |
-| [`MetriplecticLenardBernstein`](@ref) | metriplectic Lenard–Bernstein operator | particles and spline | [`Picard_iterate_over_particles!`](@ref) |
-| [`Landau`](@ref) | Landau operator, spline method, 2V | particles and spline | [`Picard_iterate_Landau_nls!`](@ref) |
-| [`PairwiseLandau`](@ref) | Landau operator, particle-pair method, 2V | particles and spline | [`discrete_gradient_step!`](@ref) |
+| [`MetriplecticLenardBernstein`](@ref) | metriplectic Lenard–Bernstein operator | particles and spline | [`CollisionIntegrator`](@ref) |
+| [`Landau`](@ref) | Landau operator, spline method, 2V | particles and spline | [`CollisionIntegrator`](@ref) |
+| [`PairwiseLandau`](@ref) | Landau operator, particle-pair method, 2V | particles and spline | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) |
 
 Around the models, the package provides
 

@@ -102,7 +102,7 @@ end
 # directly without mutating the primal `last_x` or `last_res` trackers.
 function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
     T = eltype(p.vn)
-    v_mid = p.model.cache[ST].v
+    v_mid = ST === T ? p.v_mid : p.model.cache[ST].v
     k_mid = 0
     @inbounds for idx in eachindex(v_mid, p.vn)
         k_mid += 1
@@ -397,13 +397,12 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
             else
                 # `rhs_history` holds the midpoint vector fields `s₁` of `[t - h, t]` and `s₂`
                 # of `[t - 2h, t - h]`. Linear extrapolation gives endpoint derivatives
-                # `(3s₁ - s₂)/2` at `t` and `(s₁ + s₂)/2` at `t - h`, written into `cache.v`
-                # and `cache.v̇` which the residual overwrites before reading.
-                cache = model.cache[T]
+                # `(3s₁ - s₂)/2` at `t` and `(s₁ + s₂)/2` at `t - h`, written into `state_work`
+                # and `rhs_work` which the residual overwrites before reading.
                 s₁ = integrator.rhs_history[1]
                 s₂ = integrator.rhs_history[2]
-                ẋ₁ = cache.v
-                ẋ₂ = cache.v̇
+                ẋ₁ = integrator.state_work
+                ẋ₂ = integrator.rhs_work
                 @. ẋ₁ = (3 * s₁ - s₂) / 2
                 @. ẋ₂ = (s₁ + s₂) / 2
                 extrapolate!(t - h, integrator.state_prev, ẋ₂, t, vn, ẋ₁, t + h, guess,
@@ -422,6 +421,7 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     last_res = Ref(zero(T))
     solve_params = (
         vn = vn,
+        v_mid = integrator.state_work,
         v̇_mid = integrator.rhs_work,
         model = model,
         h = h,

@@ -30,7 +30,7 @@ velocity dimensions, and both use the gradient of the discrete entropy
 | model | method | vector field | time integrator |
 |:--|:--|:--|:--|
 | [`PairwiseLandau`](@ref) | main text | ``\nu \, \mathbb{G}(v) \nabla S_h(v)``, summed over particle pairs | [`discrete_gradient_step!`](@ref) |
-| [`Landau`](@ref) | appendix | minimum-norm solve with the spline matrix ``\mathbb{L}`` | [`Picard_iterate_Landau_nls!`](@ref) |
+| [`Landau`](@ref) | appendix | minimum-norm solve with the spline matrix ``\mathbb{L}`` | [`CollisionIntegrator`](@ref) ([`MidpointScheme`](@ref)) |
 
 ## The particle-pair method
 
@@ -134,25 +134,17 @@ the number of its singular values above the rounding level `√max(M, dN) eps σ
 below ``M - 1``, the evaluation of the vector field throws a `DomainError` that names the rank and
 the number of basis functions with no particle in their support.
 
-[`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step, solved by GeometricSolvers
-with an Anderson-accelerated fixed-point fallback by default. The implicit midpoint rule is the
-appendix's choice. It is not a discrete gradient, so no discrete H-theorem holds for the spline
-method: the entropy of a step need not decrease. The discrete H-theorem holds for the
-particle-pair method with its discrete gradient step. The caller keeps the velocities of the two
-previous steps and the two previous vector fields:
+[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) advances `Landau` by implicit-midpoint
+steps, solved by GeometricSolvers with an Anderson-accelerated fixed-point fallback by default.
+The implicit midpoint rule is the appendix's choice. It is not a discrete gradient, so no discrete
+H-theorem holds for the spline method: the entropy of a step need not decrease. The discrete
+H-theorem holds for the particle-pair method with its discrete gradient step. The integrator owns
+the nonlinear solver workspace and extrapolation history:
 
 ```julia
 landau = Landau(dist, CollisionEntropy(sdist); γ = -3, ν = 1.0)
-
-v = copy(dist.particles.v)
-v_prev_2 = copy(v)
-rhs = zeros(size(v)..., 2)
-for k in 1:nsteps
-    VlasovMethods.Picard_iterate_Landau_nls!(landau, Δt, k, k * Δt, v, v_prev_2, rhs;
-        abstol = 1e-10)
-    v_prev_2 .= v
-    v .= dist.particles.v
-end
+integrator = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol = 1e-10)
+run!(integrator, nsteps)
 ```
 
 ## The reference cases

@@ -8,7 +8,8 @@ CurrentModule = VlasovMethods
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["methods/splitting.jl", "methods/geometric_integrator.jl"]
+Pages = ["methods/splitting.jl", "methods/geometric_integrator.jl",
+    "methods/collision_integrator.jl"]
 ```
 
 ## Vlasov–Poisson
