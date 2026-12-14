@@ -122,6 +122,27 @@ function _rk4_stages!(workspace::Dict{NTuple{2, Int}, NTuple{5, Matrix{T}}},
     get!(() -> ntuple(_ -> Matrix{T}(undef, size(y)), 5), workspace, size(y))
 end
 
+# The RK4 stages on a built-in field workspace: five arrays of its store, by the full shape of the
+# state, which every step on that workspace reuses.
+function _rk4_stages!(w::Union{LowRankFields1D1V{T}, SplineLowRankFields1D1V{T}},
+        y::AbstractMatrix{T}) where {T}
+    m, n = size(y)
+    return (
+        _buffer!(w, :rk4_k1, m, n), _buffer!(w, :rk4_k2, m, n), _buffer!(w, :rk4_k3, m, n),
+        _buffer!(w, :rk4_k4, m, n), _buffer!(w, :rk4_y, m, n))
+end
+
+# An m × n array for an intermediate of a step, of unspecified contents: an array of the store of
+# a built-in field workspace, the same on every step, or a new one beside the RK4 workspace of a
+# field of another kind.
+function _step_buffer!(::Dict{NTuple{2, Int}, NTuple{5, Matrix{T}}}, key, m, n) where {T}
+    Matrix{T}(
+        undef, m, n)
+end
+function _step_buffer!(w::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, key, m, n)
+    _buffer!(w, key, m, n)
+end
+
 """
     LowRankIntegrator(Y, method, field, tspan, tstep)
 

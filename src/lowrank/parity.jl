@@ -211,16 +211,19 @@ function _truncate_keeping_moments(space::GridFactorSpace, K::AbstractMatrix{T},
 end
 
 # Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted
-# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) with `w(v) = exp(-v² / (2 σ²))`.
-function _weighted_moment_bases(space::GridFactorSpace{T}, parity, σ::T) where {T}
-    v = collect(T, space.v)
-    w = exp.(-(v .^ 2) ./ (2 * σ^2))
-    if parity > 0
-        M = hcat(ones(T, length(v)), v .^ 2)
-        Ψ = hcat(w, (v .^ 2) .* w)
-    else
-        M = reshape(v, :, 1)
-        Ψ = reshape(v .* w, :, 1)
+# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) with `w(v) = exp(-v² / (2 σ²))`,
+# written whole into the `nv × 2` or `nv × 1` arrays `M` and `Ψ`.
+function _weighted_moment_bases!(M, Ψ, space::GridFactorSpace{T}, parity, σ::T) where {T}
+    v = space.v
+    for j in eachindex(v)
+        vj = T(v[j])
+        wj = exp(-(vj^2) / (2 * σ^2))
+        if parity > 0
+            M[j, 1], M[j, 2] = one(T), vj^2
+            Ψ[j, 1], Ψ[j, 2] = wj, (vj^2) * wj
+        else
+            M[j, 1], Ψ[j, 1] = vj, vj * wj
+        end
     end
     return M, Ψ
 end
@@ -235,9 +238,22 @@ end
 # when the norm is not finite.
 function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, parity; tol, minrank, rank, sigma::T) where {T}
+    nv, m = size(V, 1), parity > 0 ? 2 : 1
+    arrays = (Matrix{T}(undef, nv, m), Matrix{T}(undef, nv, m), Matrix{T}(undef, nv, m),
+        Matrix{T}(undef, m, m), Vector{Int}(undef, m))
+    return _truncate_weighted_moments(
+        space, K, V, parity, arrays; tol, minrank, rank, sigma)
+end
+
+# The truncation above with the moment bases `M` and `Ψ`, the scratch of the inner product of the
+# space, the Gram matrix `G` and the pivots of its LU factor in the five given `arrays`, each
+# written whole in the call before it is read, so that no value outlives the call.
+function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
+        V::AbstractMatrix{T}, parity, arrays; tol, minrank, rank, sigma::T) where {T}
     ν = space isa GridFactorSpace ? sqrt(step(space.x)) * norm(K) : norm(space.Ux * K)
     isfinite(ν) || return nothing
-    M, Ψ = _weighted_moment_bases(space, parity, sigma)
+    M, Ψ, MvM, G, ipiv = arrays
+    _weighted_moment_bases!(M, Ψ, space, parity, sigma)
     m = size(M, 2)
 
     W_mac = _parity_basis(space, zeros(T, size(V, 1), 0), Ψ, parity)
@@ -245,8 +261,8 @@ function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMa
     K_W = K * inner_v(space, V, W)
 
     WtM = inner_v(space, W, M)
-    G = inner_v(space, Ψ, M)
-    F_G = lu(G; check = false)
+    _inner_v!(G, space, Ψ, M, MvM)
+    F_G = LinearAlgebra.LU(LinearAlgebra.LAPACK.getrf!(G, ipiv; check = false)...)
     issuccess(F_G) || return nothing
     C_Ψ = inner_v(space, W, Ψ)
     K_mac_W = ((K_W * WtM) / F_G) * transpose(C_Ψ)
@@ -283,6 +299,25 @@ function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{
     t === nothing && return nothing
     X, S, V′ = t
     return X, S, _mirror!(V′, parity), m
+end
+
+# The truncation above, whose `:weighted` form takes its moment bases, Gram matrix and pivots from
+# the store of the field workspace `field`, under keys that no other caller uses. Each of these
+# arrays is written whole in the call before it is read, and the factors returned are new arrays.
+function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
+        V::AbstractMatrix{T}, parity::Int, method, field; tol, minrank, rank) where {T}
+    method.truncation === :weighted ||
+        return _truncate_parity_part(space, K, V, parity, method; tol, minrank, rank)
+    σ = _weight_sigma(method, T)
+    nv, m = size(V, 1), parity > 0 ? 2 : 1
+    arrays = (_buffer!(field, :moment_M, nv, m), _buffer!(field, :moment_Ψ, nv, m),
+        _buffer!(field, :moment_MvM, nv, m), _buffer!(field, :moment_G, m, m),
+        _pivots!(field, :moment_G, m))
+    t = _truncate_weighted_moments(
+        space, K, V, parity, arrays; tol, minrank, rank, sigma = σ)
+    t === nothing && return nothing
+    X, S, V′ = t
+    return X, S, V′, 0
 end
 
 """
@@ -365,21 +400,139 @@ function _midpoint_gmres(R, R_lin, y₀, τ, name; tol, max_iterations)
     return reshape(x, sz)
 end
 
-# the periodic shifts S_t V and (S_q k) ∘ (S_t V), q, t ∈ {-1, 0, 1}: the columns whose span holds
-# the rows of the bracket term P(X Vᵀ, ϕ ⊗ 1 + 1 ⊗ k) for any X and ϕ
-function _velocity_range(kinetic, V)
-    return reduce(hcat,
-        [q == 2 ? circshift(V, (t, 0)) : circshift(kinetic, q) .* circshift(V, (t, 0))
-         for t in -1:1 for q in -1:2])
-end
+# The periodic shifts S_t V and (S_q k) ∘ (S_t V), q, t ∈ {-1, 0, 1}, with k the kinetic energy
+# of the grid field at the nodes: the columns whose span holds the rows of the bracket term
+# P(X Vᵀ, ϕ ⊗ 1 + 1 ⊗ k) for any X and ϕ. They are written into an nv × 12 size(V, 2) array of
+# the store of `field`, in blocks for t ∈ -1:1 and, in each, q ∈ -1:1 and then S_t V alone.
+function _velocity_range!(field::LowRankFields1D1V{T}, V) where {T}
+    kinetic = field.kinetic
+    nv, k = size(V)
+    R = _buffer!(field, :velocity_range, nv, 12k)
+    b = 0
+    for t in -1:1, q in -1:2
 
-# the velocity range of the grid field, with its kinetic energy at the nodes
-_velocity_range(field::LowRankFields1D1V, V) = _velocity_range(field.kinetic, V)
+        for c in 1:k, j in 1:nv
+
+            s = V[_wrap(j - t, nv), c]
+            R[j, b + c] = q == 2 ? s : kinetic[_wrap(j - q, nv)] * s
+        end
+        b += k
+    end
+    return R
+end
 
 # the potential of 1 ⊗ f0 + K Vᵀ
 function _parity_potential(field::LowRankFields1D1V{T}, f0, K, V) where {T}
     nx = size(K, 1)
     return _potential!(Vector{T}(undef, nx), hcat(ones(T, nx), K), hcat(f0, V), field)
+end
+
+# The potential of 1 ⊗ f0 + K Vᵀ into ϕ, on either field workspace: that of the stacked factors
+# [1 K] and [f0 V], in arrays of the store of `field`, so that the density is one product over the
+# r + 1 columns, as in `_parity_potential`.
+function _parity_potential!(ϕ, field, f0, K, V)
+    nx, r = size(K)
+    Ks = _buffer!(field, :potential_K, nx, r + 1)
+    Vs = _buffer!(field, :potential_V, length(f0), r + 1)
+    Ks[:, 1] .= one(eltype(Ks))
+    Ks[:, 2:end] .= K
+    Vs[:, 1] .= f0
+    Vs[:, 2:end] .= V
+    return _potential!(ϕ, Ks, Vs, field)
+end
+
+# The f⁻ rate K_inc = F(g) M V of `_parity_fminus_substep!`, g = 1 ⊗ f0 + f⁺ for the even part
+# `plus`: the last size(V, 2) columns of the K-field of the stacked factors [1 X⁺S⁺ 0] and
+# [f0 V⁺ V] at the potential of those factors, into an array of the store of `field`.
+function _fminus_block!(field, f0, plus, V)
+    T = eltype(V)
+    nx, r⁺ = size(plus.X)
+    nv, n = size(V)
+    k = r⁺ + 1 + n
+    Kg = _buffer!(field, :fminus_K, nx, k)
+    Kg[:, 1] .= one(T)
+    mul!(view(Kg, :, 2:(r⁺ + 1)), plus.X, plus.S)
+    Kg[:, (r⁺ + 2):k] .= zero(T)
+    Vg = _buffer!(field, :fminus_V, nv, k)
+    Vg[:, 1] .= f0
+    Vg[:, 2:(r⁺ + 1)] .= plus.V
+    Vg[:, (r⁺ + 2):k] .= V
+    ϕ = _potential!(_buffer!(field, :fminus_ϕ, nx), Kg, Vg, field)
+    return _kfield!(_buffer!(field, :fminus_rate, nx, n), Kg, Vg, field, ϕ, (r⁺ + 2):k)
+end
+
+# The right-hand sides R and R_lin of the three midpoint substeps of `_parity_fplus_step!`, on the
+# frozen odd part X⁻ S⁻ V⁻ᵀ and with the potential ϕ of 1 ⊗ f0 + f⁺ in R and of the direction W
+# alone in R_lin, the potential-only field: the blocks of the fields on stacked factors whose
+# leading r⁻ columns hold f⁻. Every array is of the store of `field`, so a result stays valid
+# until the next call of R or R_lin of any of the three substeps.
+
+# the K-step: the last r₀ columns of the K-field on [X⁻S⁻ 0] and [V⁻ V₀], ϕ of K V₀ᵀ
+function _parity_kstep_rates(field, f0, X⁻, S⁻, V⁻, V₀)
+    T = eltype(V₀)
+    nx, nv, r⁻, r₀ = size(X⁻, 1), size(V⁻, 1), size(S⁻, 1), size(V₀, 2)
+    tail = (r⁻ + 1):(r⁻ + r₀)
+    Kc = _buffer!(field, :kstep_K, nx, r⁻ + r₀)
+    mul!(view(Kc, :, 1:r⁻), X⁻, S⁻)
+    Kc[:, tail] .= zero(T)
+    Vc = _buffer!(field, :kstep_V, nv, r⁻ + r₀)
+    Vc[:, 1:r⁻] .= V⁻
+    Vc[:, tail] .= V₀
+    K̇ = _buffer!(field, :kstep_rate, nx, r₀)
+    ϕ = _buffer!(field, :fplus_ϕ, nx)
+    R(K) = _kfield!(K̇, Kc, Vc, field, _parity_potential!(ϕ, field, f0, K, V₀), tail)
+    R_lin(W) = _kfield_potential!(K̇, Kc, Vc, field, _potential!(ϕ, W, V₀, field), tail)
+    return R, R_lin
+end
+
+# the L-step: the last r₀ columns of the L-field on [X⁻ X₀] and [V⁻S⁻ᵀ 0], ϕ of X₀ Lᵀ
+function _parity_lstep_rates(field, f0, X⁻, S⁻, V⁻, X₀)
+    T = eltype(X₀)
+    nx, nv, r⁻, r₀ = size(X⁻, 1), size(V⁻, 1), size(S⁻, 1), size(X₀, 2)
+    tail = (r⁻ + 1):(r⁻ + r₀)
+    Xc = _buffer!(field, :lstep_X, nx, r⁻ + r₀)
+    Xc[:, 1:r⁻] .= X⁻
+    Xc[:, tail] .= X₀
+    Lc = _buffer!(field, :lstep_L, nv, r⁻ + r₀)
+    mul!(view(Lc, :, 1:r⁻), V⁻, S⁻')
+    Lc[:, tail] .= zero(T)
+    L̇ = _buffer!(field, :lstep_rate, nv, r₀)
+    ϕ = _buffer!(field, :fplus_ϕ, nx)
+    R(L) = _lfield!(L̇, Xc, Lc, field, _parity_potential!(ϕ, field, f0, X₀, L), tail)
+    R_lin(W) = _lfield_potential!(L̇, Xc, Lc, field, _potential!(ϕ, X₀, W, field), tail)
+    return R, R_lin
+end
+
+# the S-step on Xa and V̂: the block of the S-field on [X⁻ Xa 0], blockdiag(S⁻, 0) and [V⁻ V̂ 0],
+# padded with zero columns to one rank, ϕ of Xa S V̂ᵀ
+function _parity_sstep_rates(field, f0, X⁻, S⁻, V⁻, Xa, V̂)
+    T = eltype(Xa)
+    nx, nv, r⁻ = size(X⁻, 1), size(V⁻, 1), size(S⁻, 1)
+    na, nb = size(Xa, 2), size(V̂, 2)
+    n = max(na, nb)
+    rows, cols = (r⁻ + 1):(r⁻ + na), (r⁻ + 1):(r⁻ + nb)
+    Xs = _buffer!(field, :sstep_X, nx, r⁻ + n)
+    Xs[:, 1:r⁻] .= X⁻
+    Xs[:, rows] .= Xa
+    Xs[:, (r⁻ + na + 1):end] .= zero(T)
+    Vs = _buffer!(field, :sstep_V, nv, r⁻ + n)
+    Vs[:, 1:r⁻] .= V⁻
+    Vs[:, cols] .= V̂
+    Vs[:, (r⁻ + nb + 1):end] .= zero(T)
+    Ss = fill!(_buffer!(field, :sstep_S, r⁻ + n, r⁻ + n), zero(T))
+    Ss[1:r⁻, 1:r⁻] .= S⁻
+    Ṡ = _buffer!(field, :sstep_rate, na, nb)
+    XaS = _buffer!(field, :sstep_XaS, nx, nb)
+    ϕ = _buffer!(field, :fplus_ϕ, nx)
+    function R(S)
+        p = _parity_potential!(ϕ, field, f0, mul!(XaS, Xa, S), V̂)
+        return _sfield!(Ṡ, Xs, Ss, Vs, field, p, rows, cols)
+    end
+    function R_lin(W)
+        p = _potential!(ϕ, mul!(XaS, Xa, W), V̂, field)
+        return _sfield_potential!(Ṡ, Xs, Ss, Vs, field, p, rows, cols)
+    end
+    return R, R_lin
 end
 
 # The f⁻ substep of length τ: f⁻ + τ F(g), g = 1 ⊗ f0 + f⁺, on V, the odd orthonormal basis of
@@ -391,23 +544,29 @@ end
 function _parity_fminus_substep!(Y::LowRankParityDistribution{T}, method, field, τ) where {T}
     plus, minus = Y.plus, Y.minus
     space = minus.space
-    nx = size(space)[1]
-    r⁺ = size(plus.S, 1)
+    nx, nv = size(space)
+    r⁺, r⁻ = size(plus.S, 1), size(minus.S, 1)
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
-    Vg = hcat(Y.f0, plus.V)
-    V = if method.truncation === :weighted
-        _parity_basis(space, _parity_fixed_modes(space, -1),
-            hcat(V⁻, _velocity_range(field, Vg)), -1)
-    else
-        _parity_basis(space, V⁻[:, 1:1], hcat(V⁻[:, 2:end], _velocity_range(field, Vg)), -1)
-    end
-    # the last columns of the K-field on [Kg 0] and [Vg V] are K_inc = F(g) M V
-    Kg = hcat(ones(T, nx), plus.X * plus.S, zeros(T, nx, size(V, 2)))
-    K̇ = _kfield!(similar(Kg), Kg, hcat(Vg, V), field)
-    Kinc = K̇[:, (r⁺ + 2):end]
+    Vg = _buffer!(field, :fminus_Vg, nv, r⁺ + 1)
+    Vg[:, 1] .= Y.f0
+    Vg[:, 2:end] .= plus.V
+    range = _velocity_range!(field, Vg)
+    # [V⁻ R] under :weighted and [V⁻[:, 2:end] R] under :unweighted, which keeps V⁻[:, 1]
+    weighted = method.truncation === :weighted
+    l = weighted ? r⁻ : r⁻ - 1
+    A = _buffer!(field, :fminus_A, nv, l + size(range, 2))
+    A[:, 1:l] .= view(V⁻, :, (r⁻ - l + 1):r⁻)
+    A[:, (l + 1):end] .= range
+    V = _parity_basis(space, weighted ? _parity_fixed_modes(space, -1) : V⁻[:, 1:1], A, -1)
+    Kinc = _fminus_block!(field, Y.f0, plus, V)
 
-    K = X⁻ * (S⁻ * inner_v(space, V⁻, V)) .+ τ .* Kinc
-    t = _truncate_parity_part(space, K, V, -1, method;
+    n = size(V, 2)
+    C = _inner_v!(_buffer!(field, :fminus_C, r⁻, n), space, V⁻, V,
+        _buffer!(field, :fminus_MvV, nv, n))
+    K = mul!(_buffer!(field, :fminus_core, nx, n), X⁻,
+        mul!(_buffer!(field, :fminus_SC, r⁻, n), S⁻, C))
+    K .+= τ .* Kinc
+    t = _truncate_parity_part(space, K, V, -1, method, field;
         tol = T(method.tol[2]), minrank = method.minrank[2], rank = method.rank[2])
     if t === nothing
         minus.S = fill(T(NaN), size(S⁻))
@@ -427,16 +586,12 @@ end
 function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ) where {T}
     plus, minus = Y.plus, Y.minus
     space = plus.space
-    nx, nv = size(space)
     f0 = Y.f0
     X₀, S₀, V₀ = plus.X, plus.S, plus.V
     X⁻, S⁻, V⁻ = minus.X, minus.S, minus.V
-    r₀, r⁻ = size(S₀, 1), size(S⁻, 1)
-    tail(r) = (r⁻ + 1):(r⁻ + r)
     stol = _stage2_tol(method, T)
     max_iterations = method.max_iterations
     gmres = method.stage2_solver === :gmres
-    ϕ_lin = gmres ? Vector{T}(undef, nx) : Vector{T}()
 
     function solve_midpoint(R, R_lin, y₀, name)
         if gmres
@@ -445,24 +600,10 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
         return _midpoint(R, y₀, τ, name; tol = stol, max_iterations)
     end
 
-    # the K-step from X₀ S₀: the last r₀ columns of the K-field on [X⁻S⁻ 0] and [V⁻ V₀]
-    Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
-    K̇ = similar(Kc)
-    kstep(K) = _kfield!(K̇, Kc, Vc, field, _parity_potential(field, f0, K, V₀))[:, tail(r₀)]
-    function kstep_lin(W)
-        _potential!(ϕ_lin, W, V₀, field)
-        return _kfield_potential!(K̇, Kc, Vc, field, ϕ_lin)[:, tail(r₀)]
-    end
+    # the K-step from X₀ S₀ and the L-step from V₀ S₀ᵀ
+    kstep, kstep_lin = _parity_kstep_rates(field, f0, X⁻, S⁻, V⁻, V₀)
     K₁ = solve_midpoint(kstep, kstep_lin, X₀ * S₀, "K")
-
-    # the L-step from V₀ S₀ᵀ: the last r₀ columns of the L-field on [X⁻ X₀] and [V⁻S⁻ᵀ 0]
-    Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
-    L̇ = similar(Lc)
-    lstep(L) = _lfield!(L̇, Xc, Lc, field, _parity_potential(field, f0, X₀, L))[:, tail(r₀)]
-    function lstep_lin(W)
-        _potential!(ϕ_lin, X₀, W, field)
-        return _lfield_potential!(L̇, Xc, Lc, field, ϕ_lin)[:, tail(r₀)]
-    end
+    lstep, lstep_lin = _parity_lstep_rates(field, f0, X⁻, S⁻, V⁻, X₀)
     L₁ = solve_midpoint(lstep, lstep_lin, V₀ * S₀', "L")
 
     X̂ = _basis_x(space, hcat(K₁, X₀))
@@ -473,25 +614,11 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     end
     Xa = _closed_space(space, X̂, field)
 
-    # the S-step on Xa and V̂: a block of the S-field on [X⁻ Xa 0], blockdiag(S⁻, 0) and
-    # [V⁻ V̂ 0], padded with zero columns to one rank
-    na, nb = size(Xa, 2), size(V̂, 2)
-    n = max(na, nb)
-    Xs, Vs = hcat(X⁻, _pad(Xa, n)), hcat(V⁻, _pad(V̂, n))
-    Ss = zeros(T, r⁻ + n, r⁻ + n)
-    Ss[1:r⁻, 1:r⁻] .= S⁻
-    Ṡ = similar(Ss)
-    function sstep(S)
-        ϕ = _parity_potential(field, f0, Xa * S, V̂)
-        return _sfield!(Ṡ, Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)]
-    end
-    function sstep_lin(W)
-        _potential!(ϕ_lin, Xa * W, V̂, field)
-        return _sfield_potential!(Ṡ, Xs, Ss, Vs, field, ϕ_lin)[tail(na), tail(nb)]
-    end
+    # the S-step on Xa and V̂
+    sstep, sstep_lin = _parity_sstep_rates(field, f0, X⁻, S⁻, V⁻, Xa, V̂)
     Ŝ₀ = inner_x(space, Xa, X₀) * S₀ * inner_v(space, V₀, V̂)
     S₁ = solve_midpoint(sstep, sstep_lin, Ŝ₀, "S")
-    t = _truncate_parity_part(space, Xa * S₁, V̂, +1, method;
+    t = _truncate_parity_part(space, Xa * S₁, V̂, +1, method, field;
         tol = T(method.tol[1]), minrank = method.minrank[1], rank = method.rank[1])
     if t === nothing
         plus.S = fill(T(NaN), size(S₀))
