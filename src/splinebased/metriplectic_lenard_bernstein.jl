@@ -1,0 +1,664 @@
+# Pure B-spline Galerkin metriplectic Lenard–Bernstein (Dougherty and Jeyakumar) collision
+# operator in 1D and 2D velocity spaces via dispatch on `SplineDistribution`.
+
+const _SplineMLB{VD} = MetriplecticLenardBernstein{
+    <:Any, <:Any, VD, <:SplineDistribution}
+const _AnySplineMLB = MetriplecticLenardBernstein{
+    <:Any, <:Any, <:Any, <:SplineDistribution}
+
+_state_array(dist::SplineDistribution) = dist.coefficients
+
+# Zero-allocation CSC products supporting both `Vector` and `Matrix` coefficient arrays via
+# linear indexing.
+function _spmat_t_mul!(y::AbstractVector, A::SparseMatrixCSC, x::AbstractArray)
+    rv = rowvals(A)
+    nz = nonzeros(A)
+    T = eltype(y)
+    @inbounds for col in axes(A, 2)
+        acc = zero(T)
+        for k in nzrange(A, col)
+            acc += nz[k] * x[rv[k]]
+        end
+        y[col] = acc
+    end
+    return y
+end
+
+function _spmat_mul!(y::AbstractArray, A::SparseMatrixCSC, x::AbstractVector;
+        add::Bool = false)
+    rv = rowvals(A)
+    nz = nonzeros(A)
+    add || fill!(y, zero(eltype(y)))
+    @inbounds for col in axes(A, 2)
+        xc = x[col]
+        for k in nzrange(A, col)
+            y[rv[k]] += nz[k] * xc
+        end
+    end
+    return y
+end
+
+function _spline_tabulations(
+        sdist::SplineDistribution{<:Any, <:Any, 1}, ::Type{PT}) where {PT}
+    q = sdist.quadrature
+    x = quadrature_nodes(q)
+    w_raw = quadrature_weights(q)
+    Φ = SparseMatrixCSC{PT, Int}(basis_values(q, 0))
+    D1 = SparseMatrixCSC{PT, Int}(basis_values(q, 1))
+    Q = length(x)
+    pts = Vector{SVector{1, PT}}(undef, Q)
+    w = Vector{PT}(undef, Q)
+    @inbounds for a in 1:Q
+        pts[a] = SVector{1, PT}(PT(x[a]))
+        w[a] = PT(w_raw[a])
+    end
+    return Φ, (D1,), pts, w
+end
+
+function _spline_tabulations(
+        sdist::SplineDistribution{<:Any, <:Any, 2}, ::Type{PT}) where {PT}
+    q = sdist.quadrature
+    q1, q2 = quadratures(q)
+    X1, X2 = quadrature_nodes(q1), quadrature_nodes(q2)
+    W1, W2 = quadrature_weights(q1), quadrature_weights(q2)
+    Φ1 = SparseMatrixCSC{PT, Int}(basis_values(q1, 0))
+    dΦ1 = SparseMatrixCSC{PT, Int}(basis_values(q1, 1))
+    Φ2 = SparseMatrixCSC{PT, Int}(basis_values(q2, 0))
+    dΦ2 = SparseMatrixCSC{PT, Int}(basis_values(q2, 1))
+    Φ = kron(Φ2, Φ1)
+    D1 = kron(Φ2, dΦ1)
+    D2 = kron(dΦ2, Φ1)
+    Q1, Q2 = length(X1), length(X2)
+    Q = Q1 * Q2
+    pts = Vector{SVector{2, PT}}(undef, Q)
+    w = Vector{PT}(undef, Q)
+    r = 0
+    @inbounds for a2 in 1:Q2, a1 in 1:Q1
+
+        r += 1
+        pts[r] = SVector{2, PT}(PT(X1[a1]), PT(X2[a2]))
+        w[r] = PT(W1[a1]) * PT(W2[a2])
+    end
+    return Φ, (D1, D2), pts, w
+end
+
+function _spline_mass_workspace(
+        sdist::SplineDistribution{<:Any, <:Any, 1}, ::Type{T}) where {T}
+    return nothing
+end
+
+function _spline_mass_workspace(
+        sdist::SplineDistribution{<:Any, <:Any, VD}, ::Type{T}) where {T, VD}
+    return mass_workspace(mass_operator(sdist), T)
+end
+
+@inline function _spline_mass_solve!(
+        y::AbstractArray, sdist::SplineDistribution{<:Any, <:Any, 1}, x::AbstractArray,
+        ::Nothing)
+    return mass_solve!(y, mass_operator(sdist), x)
+end
+
+@inline function _spline_mass_solve!(
+        y::AbstractArray, sdist::SplineDistribution{<:Any, <:Any, VD}, x::AbstractArray,
+        mwork) where {VD}
+    return mass_solve!(y, mass_operator(sdist), x, mwork)
+end
+
+function _warn_conservation_basis(name::Symbol, b)
+    m = polynomial_reproduction(b)
+    if m < 2
+        @warn """
+        $(name) built on a basis that reproduces polynomials only up to degree $(m). \
+        Exact mass, momentum, and kinetic energy conservation requires reproducing 1, v, \
+        and |v|² (degree ≥ 2): Free() gives degree p, Periodic() gives 0, and Dirichlet() \
+        gives -1.""" maxlog=1
+    end
+    return nothing
+end
+
+@noinline function _throw_spline_entropy_mismatch(name::Symbol)
+    throw(ArgumentError(
+        "$(name): `entropy.distribution` must be a SplineDistribution sharing the quadrature of `distribution`"))
+end
+
+@noinline function _throw_spline_nonfinite(fn::Symbol)
+    throw(DomainError(NaN, "$(fn): spline coefficient array contains non-finite entries"))
+end
+
+@noinline function _throw_spline_size(fn::Symbol, name::Symbol, got, sdist)
+    expected = ndims(sdist) == 1 ? "$(size(sdist))" :
+               "$(size(sdist)) or ($(length(sdist)),)"
+    throw(DimensionMismatch("$(fn): $(name) has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_spline_shape_pair(fn::Symbol, a::Symbol, b::Symbol, sza, szb)
+    throw(DimensionMismatch("$(fn): $(a) has size $(sza), expected $(szb) to match $(b)"))
+end
+
+@noinline function _throw_spline_alias(fn::Symbol, out::Symbol, inp::Symbol)
+    throw(ArgumentError("$(fn): output `$(out)` must not alias input `$(inp)`"))
+end
+
+@noinline function _throw_spline_matrix_size(fn::Symbol, got, expected)
+    throw(DimensionMismatch("$(fn): L has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_spline_mobility_mass(n_μ)
+    throw(DomainError(n_μ,
+        "spline MetriplecticLenardBernstein: mobility-weighted mass n_μ must be finite and positive"))
+end
+
+@noinline function _throw_spline_spread(θ_μ)
+    throw(DomainError(θ_μ,
+        "spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not resolved above eps * ε_μ"))
+end
+
+function _check_spline_shape(
+        fn::Symbol, name::Symbol, a::AbstractArray, sdist::SplineDistribution)
+    sz = size(a)
+    ok = (sz == size(sdist)) || (ndims(sdist) > 1 && sz == (length(sdist),))
+    ok || _throw_spline_size(fn, name, sz, sdist)
+    Base.require_one_based_indexing(a)
+    return nothing
+end
+
+function _check_spline_coeffs_finite(fn::Symbol, f̂::AbstractArray)
+    all(isfinite, f̂) || _throw_spline_nonfinite(fn)
+    return nothing
+end
+
+# Checks that `f` has a non-zero finite primal value so `log|f|` is finite and differentiable,
+# delegating the refusal to `_check_log_defined`.
+@inline function _check_spline_log_defined(f, v, ::Type{PT}) where {PT}
+    if !(abs(f) ≥ nextfloat(zero(PT)) && isfinite(f))
+        _check_log_defined(isfinite(f) ? zero(PT) : f, v)
+    end
+    return nothing
+end
+
+function _spline_default_newton(M::Int)
+    linsolve = M ≤ 128 ? GeometricSolvers.LUFactorization() :
+               GeometricSolvers.GMRES(; maxiter = 60, restart = 30)
+    return GeometricSolvers.Fallback(
+        GeometricSolvers.Newton(;
+            linsolve = linsolve, globalization = GeometricSolvers.Backtracking()),
+        GeometricSolvers.Newton(;
+            linsolve = linsolve, globalization = GeometricSolvers.Static()))
+end
+
+# Work arrays for pure B-spline `MetriplecticLenardBernstein` in element type `T` (with primal
+# floating-point type `PT`, which equals `T` for floats and the primal type for dual numbers).
+struct SplineMLBCache{T, PT, VD, ST <: SplineDistribution{<:Any, <:Any, VD}, MT,
+    ARR <: AbstractArray{T, VD}, MWT} <: Cache{T}
+    sdist::ST
+    mobility::MT
+
+    Φ::SparseMatrixCSC{PT, Int}
+    D::NTuple{VD, SparseMatrixCSC{PT, Int}}
+    pts::Vector{SVector{VD, PT}}
+    w::Vector{PT}
+
+    fv::Vector{T}
+    s::Vector{T}
+    sc::Vector{T}
+    g::Vector{T}
+    g0::NTuple{VD, Vector{T}}
+    g1::Vector{T}
+    Df::NTuple{VD, Vector{T}}
+    J::ARR
+    LJ::ARR
+
+    v::ARR
+    dS::ARR
+    m::ARR
+    ∇̄S::ARR
+    f::ARR
+    x0::Vector{T}
+    last_x::Vector{T}
+    mwork::MWT
+end
+
+function SplineMLBCache{T}(
+        sdist::SplineDistribution{<:Any, <:Any, VD}, mobility::MT,
+        Φ::SparseMatrixCSC{PT, Int}, D::NTuple{VD, SparseMatrixCSC{PT, Int}},
+        pts::Vector{SVector{VD, PT}}, w::Vector{PT}) where {T, PT, VD, MT}
+    M = length(sdist)
+    Q = length(w)
+    sz = size(sdist)
+    mwork = _spline_mass_workspace(sdist, T)
+    return SplineMLBCache{T, PT, VD, typeof(sdist), MT, Array{T, VD}, typeof(mwork)}(
+        sdist, mobility, Φ, D, pts, w,
+        Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
+        ntuple(_ -> Vector{T}(undef, M), Val(VD)), Vector{T}(undef, M),
+        ntuple(_ -> Vector{T}(undef, Q), Val(VD)),
+        zeros(T, sz), zeros(T, sz),
+        zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
+        Vector{T}(undef, M), Vector{T}(undef, M), mwork)
+end
+
+function SplineMLBCache{T}(
+        sdist::SplineDistribution{<:Any, <:Any, VD}, mobility::MT) where {T, VD, MT}
+    PT = typeof(eps(zero(T)))
+    Φ, D, pts, w = _spline_tabulations(sdist, PT)
+    return SplineMLBCache{T}(sdist, mobility, Φ, D, pts, w)
+end
+
+function SplineMLBCache(
+        sdist::SplineDistribution{T}, mobility::MT) where {T, MT}
+    return SplineMLBCache{T}(sdist, mobility)
+end
+
+Base.eltype(::Type{<:SplineMLBCache{T}}) where {T} = T
+
+function Cache(AT::Type, c::SplineMLBCache{<:Any, PT}) where {PT}
+    APT = typeof(eps(zero(AT)))
+    if APT === PT
+        return SplineMLBCache{AT}(c.sdist, c.mobility, c.Φ, c.D, c.pts, c.w)
+    else
+        return SplineMLBCache{AT}(c.sdist, c.mobility)
+    end
+end
+
+function CacheType(
+        AT::Type, ::SplineMLBCache{<:Any, <:Any, 1, ST, MT}) where {ST, MT}
+    APT = typeof(eps(zero(AT)))
+    return SplineMLBCache{AT, APT, 1, ST, MT, Vector{AT}, Nothing}
+end
+
+function CacheType(
+        AT::Type, ::SplineMLBCache{<:Any, <:Any, VD, ST, MT}) where {VD, ST, MT}
+    APT = typeof(eps(zero(AT)))
+    return SplineMLBCache{
+        AT, APT, VD, ST, MT, Array{AT, VD}, SimpleSplines.KroneckerMassWorkspace{AT, VD}}
+end
+
+@doc raw"""
+    MetriplecticLenardBernstein(distribution::SplineDistribution{T, XD, VD},
+        entropy::CollisionEntropy; ν = 1.0, bracket = DoughertyBracket(), mobility = abs)
+
+Pure B-spline Galerkin metriplectic Lenard–Bernstein collision operator on `distribution` in
+`VD ∈ (1, 2)` velocity dimensions.
+
+The semi-discrete equations of motion are
+
+```math
+\mathbb{M}\,\dot{\hat{f}} = -\frac{\nu}{n_\mu}\, \mathbb{L}(\hat{f})\,
+  \mathbb{M}^{-1}\nabla_{\hat{f}} S_h(\hat{f}) ,
+```
+
+where ``\mathbb{L} = \mathbb{L}_{\mathrm{D}}`` for [`DoughertyBracket`](@ref) and
+``\mathbb{L} = \mathbb{L}_{\mathrm{J}} = (n_\mu / \theta_\mu)\,\mathbb{L}_{\mathrm{D}}`` for
+[`JeyakumarBracket`](@ref) (so ``\mathbb{M}\dot{\hat{f}} = -(\nu/\theta_\mu)\mathbb{L}_{\mathrm{D}} J``).
+With weights ``s_a = \omega_a\,\mathrm{mobility}(f_h(v_a))`` and ``\mu``-consistent moments
+``(n_\mu, u_\mu, \theta_\mu)``, ``\mathbb{L}_{\mathrm{D}}`` factors in ``O(Q)`` operations into
+a sparse weighted stiffness term minus a rank-``(d + 1)`` outer product.
+
+With the default `mobility = abs`, ``\mathbb{L}(\hat{f})`` is symmetric and positive
+semi-definite even when ``f_h`` changes sign, and annihilates the coordinate vectors of
+``\{1, v_c, |v|^2\}`` on any basis with `polynomial_reproduction(basis) ≥ 2`. The constructor
+logs a warning once if `polynomial_reproduction(distribution.basis) < 2`.
+"""
+function MetriplecticLenardBernstein(
+        dist::SplineDistribution{T, XD, VD}, ent::CollisionEntropy;
+        ν::D = 1.0, bracket::LenardBernsteinBracket = DoughertyBracket(),
+        mobility::MT = abs) where {T, XD, VD, D, MT}
+    VD in (1, 2) || throw(ArgumentError(
+        "MetriplecticLenardBernstein: pure spline operator supports VD ∈ (1, 2), got VD = $(VD)"))
+    ent.distribution isa SplineDistribution &&
+    ent.distribution.quadrature === dist.quadrature ||
+        _throw_spline_entropy_mismatch(:MetriplecticLenardBernstein)
+    _warn_conservation_basis(:MetriplecticLenardBernstein, dist.basis)
+    cache = CacheDict(SplineMLBCache(dist, mobility))
+    solver = _dg_solver(T, length(dist), _spline_default_newton(length(dist)))
+    return MetriplecticLenardBernstein(dist, ent, ν, cache, solver, bracket)
+end
+
+# Compute normalized mobility weights `s̃ = s / n_μ` in `cache.s`, two-pass compensated
+# μ-consistent moments `(n_μ, u_μ, δu_μ, ε_μ, θ_μ)`, and normalized gradient-moment vectors
+# `cache.g0` and `cache.g1`. Validates `n_μ > 0` and `θ_μ > eps(PT) * ε_μ`.
+function _spline_mlb_moments!(
+        cache::SplineMLBCache{T, PT, VD}, f̂::AbstractArray) where {T, PT, VD}
+    _spmat_t_mul!(cache.fv, cache.Φ, f̂)
+    fv = cache.fv
+    s = cache.s
+    w = cache.w
+    pts = cache.pts
+    mob = cache.mobility
+
+    n_μ = zero(T)
+    @inbounds for a in eachindex(fv, w, s)
+        sa = w[a] * mob(fv[a])
+        s[a] = sa
+        n_μ += sa
+    end
+    (isfinite(n_μ) && n_μ > zero(PT)) || _throw_spline_mobility_mass(n_μ)
+
+    inv_n = inv(n_μ)
+    u_μ = zero(SVector{VD, T})
+    @inbounds for a in eachindex(s, pts)
+        sa = s[a] * inv_n
+        s[a] = sa
+        u_μ += sa * pts[a]
+    end
+
+    δu_μ = zero(SVector{VD, T})
+    @inbounds for a in eachindex(s, pts)
+        δu_μ += s[a] * (pts[a] - u_μ)
+    end
+
+    ε_μ = zero(T)
+    θ_μ = zero(T)
+    @inbounds for a in eachindex(s, pts)
+        sa = s[a]
+        pa = pts[a]
+        ca = (pa - u_μ) - δu_μ
+        v2 = zero(T)
+        c2 = zero(T)
+        for c in 1:VD
+            v2 += pa[c] * pa[c]
+            c2 += ca[c] * ca[c]
+        end
+        ε_μ += sa * v2
+        θ_μ += sa * c2
+    end
+    θ_μ /= PT(VD)
+    (isfinite(θ_μ) && isfinite(ε_μ) && θ_μ > eps(PT) * ε_μ) || _throw_spline_spread(θ_μ)
+
+    g0 = cache.g0
+    g1 = cache.g1
+    sc = cache.sc
+    D = cache.D
+    fill!(g1, zero(T))
+    for c in 1:VD
+        Dc = D[c]
+        _spmat_mul!(g0[c], Dc, s)
+        @inbounds for a in eachindex(s, pts, sc)
+            sc[a] = s[a] * ((pts[a][c] - u_μ[c]) - δu_μ[c])
+        end
+        _spmat_mul!(g1, Dc, sc; add = true)
+    end
+    return n_μ, θ_μ
+end
+
+# Apply the normalized PSD Dougherty operator `L̃_D(f̂) * x = (1 / n_μ²) L_D(f̂) * x` into `out`,
+# assuming `_spline_mlb_moments!(cache, f̂)` has already populated `cache.s`, `cache.g0`, `cache.g1`.
+function _apply_normalized_lb!(
+        out::AbstractArray, cache::SplineMLBCache{T, PT, VD}, x::AbstractArray,
+        θ_μ) where {T, PT, VD}
+    D = cache.D
+    s = cache.s
+    sc = cache.sc
+    g0 = cache.g0
+    g1 = cache.g1
+    Df = cache.Df
+
+    fill!(out, zero(eltype(out)))
+    for c in 1:VD
+        Dc = D[c]
+        Dcx = Df[c]
+        _spmat_t_mul!(Dcx, Dc, x)
+        @inbounds for a in eachindex(Dcx, s, sc)
+            sc[a] = θ_μ * s[a] * Dcx[a]
+        end
+        _spmat_mul!(out, Dc, sc; add = true)
+
+        dot_g0 = zero(T)
+        g0c = g0[c]
+        @inbounds for i in eachindex(g0c)
+            dot_g0 += g0c[i] * x[i]
+        end
+        coeff0 = θ_μ * dot_g0
+        @inbounds for i in eachindex(g0c)
+            out[i] -= coeff0 * g0c[i]
+        end
+    end
+
+    dot_g1 = zero(T)
+    @inbounds for i in eachindex(g1)
+        dot_g1 += g1[i] * x[i]
+    end
+    coeff1 = dot_g1 / PT(VD)
+    @inbounds for i in eachindex(g1)
+        out[i] -= coeff1 * g1[i]
+    end
+    return out
+end
+
+_spline_lb_bracket_scale(n_μ, θ_μ, ::DoughertyBracket) = (n_μ, n_μ)
+_spline_lb_bracket_scale(n_μ, θ_μ, ::JeyakumarBracket) = (n_μ, (n_μ / θ_μ) * n_μ)
+
+_spline_lb_ode_scale(ν, n_μ, θ_μ, ::DoughertyBracket) = -(ν * n_μ)
+_spline_lb_ode_scale(ν, n_μ, θ_μ, ::JeyakumarBracket) = -(ν * (n_μ / θ_μ) * n_μ)
+
+@doc raw"""
+    apply_bracket!(out, f̂, x, model::MetriplecticLenardBernstein{<:Any, <:Any, VD, <:SplineDistribution})
+
+Apply the symmetric positive semi-definite spline Lenard–Bernstein metric bracket
+``\mathbb{L}(\hat{f})\,x`` (``\mathbb{L}_{\mathrm{D}}`` for [`DoughertyBracket`](@ref) or
+``\mathbb{L}_{\mathrm{J}} = (n_\mu / \theta_\mu)\,\mathbb{L}_{\mathrm{D}}`` for
+[`JeyakumarBracket`](@ref)) in ``O(Q)`` operations without allocating or forming a dense matrix.
+
+Validates array shapes, 1-based indexing, non-aliasing, finite `f̂`, positive mobility mass
+``n_\mu``, and non-degenerate spread ``\theta_\mu > \epsilon\,\varepsilon_\mu`` before writing `out`.
+"""
+function apply_bracket!(out::AbstractArray, f̂::AbstractArray{Tf}, x::AbstractArray{Tx},
+        model::_SplineMLB{VD}) where {Tf, Tx, VD}
+    sdist = model.distribution
+    _check_spline_shape(:apply_bracket!, :out, out, sdist)
+    _check_spline_shape(:apply_bracket!, :f̂, f̂, sdist)
+    _check_spline_shape(:apply_bracket!, :x, x, sdist)
+    size(out) == size(x) ||
+        _throw_spline_shape_pair(:apply_bracket!, :out, :x, size(out), size(x))
+    Base.mightalias(out, f̂) && _throw_spline_alias(:apply_bracket!, :out, :f̂)
+    Base.mightalias(out, x) && _throw_spline_alias(:apply_bracket!, :out, :x)
+    _check_spline_coeffs_finite(:apply_bracket!, f̂)
+
+    T = promote_type(Tf, Tx)
+    cache = model.cache[T]
+    n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
+    _apply_normalized_lb!(out, cache, x, θ_μ)
+    s1, s2 = _spline_lb_bracket_scale(n_μ, θ_μ, model.bracket)
+    @inbounds for i in eachindex(out)
+        out[i] = (out[i] * s1) * s2
+    end
+    return out
+end
+
+@doc raw"""
+    assemble_bracket_matrix!(L, f̂, model::MetriplecticLenardBernstein{<:Any, <:Any, VD, <:SplineDistribution})
+
+Assemble the symmetric ``M \times M`` spline Lenard–Bernstein collision matrix
+``\mathbb{L}(\hat{f})`` (``\mathbb{L}_{\mathrm{D}}`` for [`DoughertyBracket`](@ref),
+``(n_\mu / \theta_\mu)\,\mathbb{L}_{\mathrm{D}}`` for [`JeyakumarBracket`](@ref)) into `L`.
+"""
+function assemble_bracket_matrix!(
+        L::AbstractMatrix, f̂::AbstractArray{T}, model::_SplineMLB{VD}) where {T, VD}
+    sdist = model.distribution
+    M = length(sdist)
+    _check_spline_shape(:assemble_bracket_matrix!, :f̂, f̂, sdist)
+    size(L) == (M, M) ||
+        _throw_spline_matrix_size(:assemble_bracket_matrix!, size(L), (M, M))
+    Base.require_one_based_indexing(L)
+    Base.mightalias(L, f̂) && _throw_spline_alias(:assemble_bracket_matrix!, :L, :f̂)
+    _check_spline_coeffs_finite(:assemble_bracket_matrix!, f̂)
+
+    cache = model.cache[T]
+    PT = typeof(eps(zero(T)))
+    n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
+
+    s = cache.s
+    D = cache.D
+    g0 = cache.g0
+    g1 = cache.g1
+    Q = length(s)
+
+    fill!(L, zero(eltype(L)))
+    for c in 1:VD
+        Dc = D[c]
+        rv = rowvals(Dc)
+        nz = nonzeros(Dc)
+        @inbounds for a in 1:Q
+            w_a = θ_μ * s[a]
+            rng = nzrange(Dc, a)
+            for kj in rng
+                j = rv[kj]
+                wj = w_a * nz[kj]
+                for ki in rng
+                    L[rv[ki], j] += nz[ki] * wj
+                end
+            end
+        end
+        g0c = g0[c]
+        @inbounds for j in 1:M
+            g0j = θ_μ * g0c[j]
+            for i in 1:M
+                L[i, j] -= g0c[i] * g0j
+            end
+        end
+    end
+    inv_d = inv(PT(VD))
+    @inbounds for j in 1:M
+        g1j = inv_d * g1[j]
+        for i in 1:M
+            L[i, j] -= g1[i] * g1j
+        end
+    end
+
+    s1, s2 = _spline_lb_bracket_scale(n_μ, θ_μ, model.bracket)
+    @inbounds for j in 1:M, i in 1:M
+
+        L[i, j] = (L[i, j] * s1) * s2
+    end
+    @inbounds for i in 1:M, j in 1:(i - 1)
+
+        m = (L[i, j] + L[j, i]) / 2
+        L[i, j] = m
+        L[j, i] = m
+    end
+    return L
+end
+
+function _spline_entropy_value(
+        f̂::AbstractArray{T}, sdist::SplineDistribution, cache) where {T}
+    _check_spline_shape(:entropy_value, :f̂, f̂, sdist)
+    _check_spline_coeffs_finite(:entropy_value, f̂)
+    PT = typeof(eps(zero(T)))
+    _spmat_t_mul!(cache.fv, cache.Φ, f̂)
+    fv = cache.fv
+    w = cache.w
+    pts = cache.pts
+    S = zero(T)
+    @inbounds for a in eachindex(fv, w, pts)
+        fa = fv[a]
+        _check_spline_log_defined(fa, pts[a], PT)
+        S += w[a] * fa * log(abs(fa))
+    end
+    return S
+end
+
+function _spline_entropy_gradient!(
+        ∇S::AbstractArray, f̂::AbstractArray{T}, sdist::SplineDistribution, cache) where {T}
+    _check_spline_shape(:entropy_gradient!, :∇S, ∇S, sdist)
+    _check_spline_shape(:entropy_gradient!, :f̂, f̂, sdist)
+    size(∇S) == size(f̂) ||
+        _throw_spline_shape_pair(:entropy_gradient!, :∇S, :f̂, size(∇S), size(f̂))
+    Base.mightalias(∇S, f̂) && _throw_spline_alias(:entropy_gradient!, :∇S, :f̂)
+    _check_spline_coeffs_finite(:entropy_gradient!, f̂)
+    PT = typeof(eps(zero(T)))
+
+    _spmat_t_mul!(cache.fv, cache.Φ, f̂)
+    fv = cache.fv
+    w = cache.w
+    pts = cache.pts
+    g = cache.g
+    @inbounds for a in eachindex(fv, w, pts, g)
+        fa = fv[a]
+        _check_spline_log_defined(fa, pts[a], PT)
+        g[a] = w[a] * (one(fa) + log(abs(fa)))
+    end
+    _spmat_mul!(∇S, cache.Φ, g)
+    return ∇S
+end
+
+function entropy_value(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    return _spline_entropy_value(f̂, model.distribution, model.cache[T])
+end
+
+function entropy_gradient!(
+        ∇S::AbstractArray, f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    return _spline_entropy_gradient!(∇S, f̂, model.distribution, model.cache[T])
+end
+
+function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::AbstractArray{Tg},
+        ν, model::_AnySplineMLB) where {Tf, Tg}
+    T = promote_type(Tf, Tg)
+    sdist = model.distribution
+    cache = model.cache[T]
+    _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
+    n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
+    _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
+    _apply_normalized_lb!(cache.LJ, cache, cache.J, θ_μ)
+    _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
+    PT = typeof(eps(zero(T)))
+    scale = _spline_lb_ode_scale(PT(ν), n_μ, θ_μ, model.bracket)
+    @inbounds for i in eachindex(f̂̇)
+        f̂̇[i] *= scale
+    end
+    return f̂̇
+end
+
+function collisional_vectorfield!(
+        f̂̇::AbstractArray, f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    sdist = model.distribution
+    _check_spline_shape(:collisional_vectorfield!, :f̂̇, f̂̇, sdist)
+    _check_spline_shape(:collisional_vectorfield!, :f̂, f̂, sdist)
+    size(f̂̇) == size(f̂) ||
+        _throw_spline_shape_pair(:collisional_vectorfield!, :f̂̇, :f̂, size(f̂̇), size(f̂))
+    Base.mightalias(f̂̇, f̂) && _throw_spline_alias(:collisional_vectorfield!, :f̂̇, :f̂)
+    _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
+
+    cache = model.cache[T]
+    Base.mightalias(f̂̇, cache.dS) && _throw_vf_cache_alias()
+    _spline_entropy_gradient!(cache.dS, f̂, sdist, cache)
+    return _apply_dg_rhs!(f̂̇, f̂, cache.dS, model.ν, model)
+end
+
+# Discrete-gradient and `CollisionIntegrator` hooks for pure spline `MetriplecticLenardBernstein`.
+_supports_discrete_gradient(::_AnySplineMLB) = true
+_allows_dg_jacobian(::_AnySplineMLB) = true
+_default_dg_gradient(::_AnySplineMLB) = AVFGradient(5)
+_default_dg_method(m::_AnySplineMLB) = _spline_default_newton(length(m.distribution))
+_dg_node_buffer(m::_AnySplineMLB, ::Type{T}) where {T} = m.cache[T].v
+_dg_grad_buffer(m::_AnySplineMLB, ::Type{T}) where {T} = m.cache[T].dS
+_model_dg_solver(m::_AnySplineMLB) = m.solver
+_check_step_model(::_AnySplineMLB) = nothing
+
+function _validate_spline_mlb_state!(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    _check_spline_coeffs_finite(:discrete_gradient_step!, f̂)
+    cache = model.cache[T]
+    _spline_entropy_value(f̂, model.distribution, cache)
+    _spline_mlb_moments!(cache, f̂)
+    return nothing
+end
+
+function _validate_initial_state!(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    return _validate_spline_mlb_state!(f̂, model)
+end
+
+function _validate_accepted_state!(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
+    return _validate_spline_mlb_state!(f̂, model)
+end
+
+_default_scheme(::_AnySplineMLB, ::Nothing) = DiscreteGradientScheme(AVFGradient(5))
+function _default_scheme(::_AnySplineMLB, gradient::DiscreteGradient)
+    return DiscreteGradientScheme(gradient)
+end
+function _default_method(m::_AnySplineMLB, ::CollisionScheme)
+    _spline_default_newton(length(m.distribution))
+end
+_default_max_iters(::_AnySplineMLB, ::CollisionScheme) = 100
+_default_solver_norm(::_AnySplineMLB) = GeometricSolvers.MaxNorm()
+_allows_jacobian(::_AnySplineMLB, ::CollisionScheme) = true
+_catch_trial_domain_error(::_AnySplineMLB) = true
+_endpoint_rhs_history(::_AnySplineMLB) = false
+_default_extrapolate(::_AnySplineMLB, ::MidpointScheme) = false

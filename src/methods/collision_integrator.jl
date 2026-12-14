@@ -37,12 +37,12 @@ end
 function _default_scheme(::PairwiseLandau, gradient::DiscreteGradient)
     DiscreteGradientScheme(gradient)
 end
-_default_scheme(::Landau, ::Nothing) = MidpointScheme()
-function _default_scheme(::Landau, ::DiscreteGradient)
+_default_scheme(::_ParticleLandau, ::Nothing) = MidpointScheme()
+function _default_scheme(::_ParticleLandau, ::DiscreteGradient)
     throw(ArgumentError("CollisionIntegrator: Landau uses MidpointScheme and does not accept a discrete gradient"))
 end
-_default_scheme(::MetriplecticLenardBernstein, ::Nothing) = MidpointScheme()
-function _default_scheme(::MetriplecticLenardBernstein, gradient::DiscreteGradient)
+_default_scheme(::_AnyParticleMLB, ::Nothing) = MidpointScheme()
+function _default_scheme(::_AnyParticleMLB, gradient::DiscreteGradient)
     DiscreteGradientScheme(gradient)
 end
 _default_scheme(::CollisionOperator, ::Nothing) = MidpointScheme()
@@ -52,23 +52,26 @@ function _default_scheme(model::CollisionOperator, gradient::DiscreteGradient)
     return DiscreteGradientScheme(gradient)
 end
 
-_default_method(::MetriplecticLenardBernstein, ::MidpointScheme) = _MLB_DEFAULT_METHOD
+_default_method(::_AnyParticleMLB, ::MidpointScheme) = _MLB_DEFAULT_METHOD
 _default_method(::CollisionOperator, ::CollisionScheme) = _LANDAU_DEFAULT_METHOD
 
-_default_max_iters(::MetriplecticLenardBernstein, ::MidpointScheme) = 1000
+_default_max_iters(::_AnyParticleMLB, ::MidpointScheme) = 1000
 _default_max_iters(::CollisionOperator, ::CollisionScheme) = 100
 
-_default_solver_norm(::MetriplecticLenardBernstein) = GeometricSolvers.L2Norm()
+_default_solver_norm(::_AnyParticleMLB) = GeometricSolvers.L2Norm()
 _default_solver_norm(::CollisionOperator) = GeometricSolvers.MaxNorm()
 
-_allows_jacobian(::MetriplecticLenardBernstein, ::MidpointScheme) = true
+_allows_jacobian(::_AnyParticleMLB, ::MidpointScheme) = true
 _allows_jacobian(::CollisionOperator, ::CollisionScheme) = false
 
-_catch_trial_domain_error(::MetriplecticLenardBernstein) = true
+_catch_trial_domain_error(::_AnyParticleMLB) = true
 _catch_trial_domain_error(::CollisionOperator) = false
 
-_endpoint_rhs_history(::MetriplecticLenardBernstein) = true
+_endpoint_rhs_history(::_AnyParticleMLB) = true
 _endpoint_rhs_history(::CollisionOperator) = false
+
+_default_extrapolate(::CollisionOperator, ::MidpointScheme) = true
+_default_extrapolate(::CollisionOperator, ::DiscreteGradientScheme) = false
 
 function _validate_accepted_state!(v::AbstractArray{T},
         model::Union{LenardBernstein, ConservativeLenardBernstein,
@@ -196,8 +199,9 @@ end
         method = nothing, gradient = nothing, extrapolate = nothing)
 
 Unified time integrator for collision operators, dispatching across [`MidpointScheme`](@ref)
-and [`DiscreteGradientScheme`](@ref) for [`MetriplecticLenardBernstein`](@ref) (1D and 2D),
-[`Landau`](@ref) (midpoint), and [`PairwiseLandau`](@ref) (discrete gradient and midpoint).
+and [`DiscreteGradientScheme`](@ref) for particle and pure B-spline
+[`MetriplecticLenardBernstein`](@ref) (1D and 2D), particle and pure B-spline
+[`Landau`](@ref), and [`PairwiseLandau`](@ref).
 
 Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work`, `guess`,
 `x0`, `last_x`), and history buffers (`state_prev`, `rhs_history`). Advance one step with
@@ -206,16 +210,20 @@ Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work
 # Defaults
 
 - `scheme`: `DiscreteGradientScheme(GonzalezGradient())` for `PairwiseLandau`,
-  `MidpointScheme()` for `Landau` and `MetriplecticLenardBernstein` (or
-  `DiscreteGradientScheme(gradient)` when `gradient` is supplied).
+  `DiscreteGradientScheme(AVFGradient(5))` for pure B-spline `MetriplecticLenardBernstein` and
+  `Landau`, `MidpointScheme()` for particle `Landau` and particle `MetriplecticLenardBernstein`
+  (or `DiscreteGradientScheme(gradient)` when `gradient` is supplied).
 - `abstol`: `1024 * eps(T)` in the state element type `T`.
 - `reltol`: `zero(T)`.
-- `max_iters`: `1000` for `MetriplecticLenardBernstein` with `MidpointScheme()`, `100`
+- `max_iters`: `1000` for particle `MetriplecticLenardBernstein` with `MidpointScheme()`, `100`
   otherwise.
-- `method`: Anderson(4) with damped Anderson fallback (`_MLB_DEFAULT_METHOD` for
-  `MetriplecticLenardBernstein` midpoint, `_LANDAU_DEFAULT_METHOD` otherwise).
-- `extrapolate`: `true` for `MidpointScheme()` (startup midpoint extrapolation on steps 1–3,
-  cubic Hermite extrapolation from step 4 onward), `false` for `DiscreteGradientScheme`.
+- `method`: Anderson(4) with damped Anderson fallback (`_MLB_DEFAULT_METHOD` for particle
+  `MetriplecticLenardBernstein` midpoint, `_LANDAU_DEFAULT_METHOD` for other particle models),
+  and a `GeometricSolvers.Newton` fallback (`LUFactorization` for `M ≤ 128`, `GMRES` for larger
+  `M`) for pure B-spline models.
+- `extrapolate`: `true` for particle models under `MidpointScheme()` (startup midpoint
+  extrapolation on steps 1–3, cubic Hermite extrapolation from step 4 onward), `false` for
+  `DiscreteGradientScheme` and pure B-spline models.
 
 # Errors
 
@@ -281,7 +289,7 @@ function CollisionIntegrator(model::CollisionOperator, Δt::Real;
     end
 
     resolved_extrapolate = if extrapolate === nothing
-        resolved_scheme isa MidpointScheme
+        _default_extrapolate(model, resolved_scheme)
     else
         if resolved_scheme isa DiscreteGradientScheme && extrapolate
             throw(ArgumentError(
@@ -382,7 +390,8 @@ function step!(integrator::CollisionIntegrator{
     res = _dg_solve_step!(
         vn, integrator.state_work, integrator.guess, integrator.rhs_work,
         integrator.x0, integrator.last_x, integrator.solver, integrator.options,
-        model, integrator.scheme.gradient, h, integrator.abstol, integrator.reltol)
+        model, integrator.scheme.gradient, h, integrator.abstol, integrator.reltol,
+        integrator.domain_error)
     copyto!(integrator.state_prev, vn)
     copyto!(vn, integrator.state_work)
     integrator.step_count += 1
@@ -394,6 +403,7 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     model = integrator.model
     _check_step_model(model)
     vn = state_array(model)
+    _validate_initial_state!(vn, model)
     h = integrator.Δt
     t = integrator.t
     ti = integrator.step_count + 1

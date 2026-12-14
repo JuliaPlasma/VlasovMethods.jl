@@ -90,6 +90,7 @@ const TESTS = [
         "Lenard–Bernstein Buffers" => "models/lenard_bernstein_buffers.jl",
         "Lenard–Bernstein Solver" => "models/lenard_bernstein_solver.jl",
         "Metriplectic Lenard–Bernstein Brackets" => "models/lenard_bernstein_metriplectic.jl",
+        "Spline Metriplectic Collisions" => "splinebased/metriplectic_collisions.jl",
         "Landau Buffers" => "models/landau.jl",
         "Pairwise Landau" => "models/landau_pairwise.jl",
         "Discrete Gradient" => "methods/discrete_gradient.jl",

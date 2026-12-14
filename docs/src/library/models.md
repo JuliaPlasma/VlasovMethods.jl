@@ -34,5 +34,6 @@ Pages = ["models/vlasov_with_external_fields.jl"]
 Modules = [VlasovMethods]
 Pages = ["models/lenard_bernstein.jl", "models/lenard_bernstein_conservative.jl",
     "models/rescaled_lenard_bernstein_conservative.jl",
-    "models/lenard_bernstein_metriplectic.jl"]
+    "models/lenard_bernstein_metriplectic.jl",
+    "splinebased/metriplectic_lenard_bernstein.jl"]
 ```

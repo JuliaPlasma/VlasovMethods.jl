@@ -19,6 +19,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Pure B-spline metriplectic `MetriplecticLenardBernstein` and `Landau` collision operators
+  dispatch directly on `SplineDistribution`**, using the same model types, brackets
+  (`DoughertyBracket`, `JeyakumarBracket`), discrete gradients (`AVFGradient`,
+  `GonzalezGradient`), `discrete_gradient_step!`, and `CollisionIntegrator` interface as the
+  particle collision operators.
+  - `MetriplecticLenardBernstein(::SplineDistribution, ::CollisionEntropy; ν = 1.0, bracket = DoughertyBracket(), mobility = abs)`
+    supports 1D and 2D velocity spaces via an $O(Q)$ sparse-plus-rank-$(d+1)$ factorisation of
+    $\mathbb{L}_{\mathrm{D}}$ (scaled by $n_\mu / \theta_\mu$ for `JeyakumarBracket`) using
+    $\mu$-consistent moments $(n_\mu, u_\mu, \theta_\mu)$, with zero-allocation matrix-free
+    `apply_bracket!`, `entropy_gradient!`, `entropy_value`, and `collisional_vectorfield!`,
+    plus `assemble_bracket_matrix!` for diagnostics.
+  - `Landau(::SplineDistribution, ::CollisionEntropy; γ = -3, ν = 1.0, formulation = :sparsified, mobility = abs)`
+    supports 2D velocity spaces in both matrix-free `:sparsified` $(A, K)$ form ($O(Q + M)$
+    storage) and chunked `:dense` form ($O(Q \cdot \text{chunk} + M^2)$ storage), with
+    `mobility = abs` keeping $\mathbb{L}_{\mathrm{L}}$ symmetric positive semi-definite even on
+    sign-changing $f_h$ and `mobility = identity` providing the signed Kraus–Hirvijoki mobility.
+  - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` advance pure
+    spline models with `GeometricSolvers.Newton` (default `AVFGradient(5)`, dense `LUFactorization`
+    for $M \le 128$ and `GMRES` for larger $M$), conserving mass, momentum, and kinetic energy
+    and satisfying the discrete H-theorem in `Float32` and `Float64`.
 - **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
   (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
   working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching

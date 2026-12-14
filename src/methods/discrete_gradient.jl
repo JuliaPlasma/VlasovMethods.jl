@@ -52,8 +52,10 @@ nothing; otherwise the two evaluations of `S_h` by [`CollisionEntropy`](@ref) al
 `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing
 output element type, or aliasing with inputs or model cache buffers.
 """
-function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
-        model::CollisionOperator, ::GonzalezGradient) where {T}
+function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
+        v1::AbstractArray{T1}, model::CollisionOperator, ::GonzalezGradient) where {T0, T1}
+    T = promote_type(T0, T1)
+    PT = typeof(eps(zero(T)))
     _check_dg_size(:∇̄S, ∇̄S, model)
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
@@ -75,7 +77,7 @@ function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::Abs
             scale = a
         end
     end
-    iszero(scale) && return ∇̄S
+    scale < nextfloat(zero(PT)) && return ∇̄S
 
     n2_scaled = zero(T)
     Δv∇S = zero(T)
@@ -193,8 +195,10 @@ allocates nothing after a warm call. Throws `DimensionMismatch` on wrong shapes 
 `ArgumentError` on non-1-based indexing, a narrowing output element type, or aliasing with
 inputs or model cache buffers.
 """
-function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
-        model::CollisionOperator, rule::AVFGradient) where {T}
+function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
+        v1::AbstractArray{T1}, model::CollisionOperator, rule::AVFGradient) where {T0, T1}
+    T = promote_type(T0, T1)
+    PT = typeof(eps(zero(T)))
     _check_dg_size(:∇̄S, ∇̄S, model)
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
@@ -210,61 +214,121 @@ function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::Abs
     Base.mightalias(vnode, v1) && _throw_dg_cache_alias(:cache_v, :v1)
     Base.mightalias(tmp, v0) && _throw_dg_cache_alias(:cache_grad, :v0)
     Base.mightalias(tmp, v1) && _throw_dg_cache_alias(:cache_grad, :v1)
-    v0 == v1 && return entropy_gradient!(∇̄S, v0, model)
+    T0 === T1 && v0 == v1 && return entropy_gradient!(∇̄S, v0, model)
     τ = rule.nodes
     ω = rule.weights
-    vnode .= v0 .+ T(τ[1]) .* (v1 .- v0)
+    vnode .= v0 .+ PT(τ[1]) .* (v1 .- v0)
     entropy_gradient!(∇̄S, vnode, model)
-    ∇̄S .*= T(ω[1])
+    ∇̄S .*= PT(ω[1])
     for i in 2:length(τ)
-        vnode .= v0 .+ T(τ[i]) .* (v1 .- v0)
+        vnode .= v0 .+ PT(τ[i]) .* (v1 .- v0)
         entropy_gradient!(tmp, vnode, model)
-        ∇̄S .+= T(ω[i]) .* tmp
+        ∇̄S .+= PT(ω[i]) .* tmp
     end
     return ∇̄S
+end
+
+_allows_dg_jacobian(::CollisionOperator) = false
+_default_dg_gradient(::CollisionOperator) = GonzalezGradient()
+_default_dg_method(::CollisionOperator) = _LANDAU_DEFAULT_METHOD
+_validate_initial_state!(state, ::CollisionOperator) = nothing
+function _apply_dg_rhs!(f, m, ∇̄S, ν, model::CollisionOperator)
+    apply_bracket!(f, m, ∇̄S, model)
+    f .*= ν
+    return f
 end
 
 function _dg_no_jacobian!(j, x, p)
     throw(ArgumentError("the fixed-point solve of the discrete gradient step evaluates no Jacobian"))
 end
 
-# The residual `F(x) = x - (vn + h * ν * G((vn + x)/2) * ∇̄S(vn, x))` of one discrete-gradient
-# step on the flattened state vector `x`. Writes `x` into `p.m` to avoid allocating a reshaped
-# wrapper, then converts `p.m` in place to the midpoint `(vn + x)/2`. Saves `x` in `p.last_x`
-# so the step can verify whether `p.f` already holds the vector field at the accepted iterate.
-function _dg_residual!(y, x, p)
-    copyto!(p.m, x)
-    discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
-    p.m .= (p.vn .+ p.m) ./ 2
-    apply_bracket!(p.f, p.m, p.∇̄S, p.model)
-    p.f .*= p.ν
-    T = eltype(y)
-    res = zero(T)
-    k = 0
-    @inbounds for idx in eachindex(p.vn, p.f)
-        k += 1
-        r = x[k] - (p.vn[idx] + p.h * p.f[idx])
-        y[k] = r
-        a = abs(r)
-        if isnan(a) || a > res
-            res = a
+# The residual `F(x) = x - (vn + h * f_dg(vn, x))` of one discrete-gradient step on the
+# flattened state vector `x`. Writes `x` into `m`, evaluates `discrete_gradient!`, converts `m`
+# in place to the midpoint `(vn + x)/2`, and applies `_apply_dg_rhs!`. When `ST !== eltype(vn)`
+# (e.g. `ForwardDiff.Dual` during a Newton Jacobian evaluation), uses the model's `cache[ST]`
+# work arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
+function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
+    T = eltype(p.vn)
+    if ST === T
+        copyto!(p.m, x)
+        if p.catch_domain_error
+            try
+                discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+                p.m .= (p.vn .+ p.m) ./ 2
+                _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
+            catch e
+                e isa DomainError || rethrow()
+                p.domain_error[] = e
+                fill!(y, T(NaN))
+                p.evals[] += 1
+                p.last_res[] = T(NaN)
+                copyto!(p.last_x, x)
+                return y
+            end
+        else
+            discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+            p.m .= (p.vn .+ p.m) ./ 2
+            _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
         end
+        res = zero(T)
+        k = 0
+        @inbounds for idx in eachindex(p.vn, p.f)
+            k += 1
+            r = x[k] - (p.vn[idx] + p.h * p.f[idx])
+            y[k] = r
+            a = abs(r)
+            if isnan(a) || a > res
+                res = a
+            end
+        end
+        p.evals[] += 1
+        p.last_res[] = res
+        copyto!(p.last_x, x)
+        return y
+    else
+        cache = p.model.cache[ST]
+        m_d = cache.m
+        ∇̄S_d = cache.∇̄S
+        f_d = cache.f
+        copyto!(m_d, x)
+        if p.catch_domain_error
+            try
+                discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+                m_d .= (p.vn .+ m_d) ./ 2
+                _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
+            catch e
+                e isa DomainError || rethrow()
+                p.domain_error[] = e
+                fill!(y, ST(NaN))
+                return y
+            end
+        else
+            discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+            m_d .= (p.vn .+ m_d) ./ 2
+            _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
+        end
+        k = 0
+        @inbounds for idx in eachindex(p.vn, f_d)
+            k += 1
+            y[k] = x[k] - (p.vn[idx] + p.h * f_d[idx])
+        end
+        return y
     end
-    p.evals[] += 1
-    p.last_res[] = res
-    copyto!(p.last_x, x)
-    return y
 end
 
-function _dg_problem()
-    GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
+function _dg_problem(method = _LANDAU_DEFAULT_METHOD)
+    if _needs_jacobian(method)
+        return GeometricSolvers.NonlinearProblem(_dg_residual!)
+    else
+        return GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
+    end
 end
 
 function _dg_solver(::Type{T}, n::Int, method = _LANDAU_DEFAULT_METHOD) where {T}
     n == 0 && return nothing
     options = _collision_options(T, one(T), zero(T), 1, GeometricSolvers.MaxNorm())
     GeometricSolvers.init(
-        _dg_problem(), zeros(T, n), method, nothing; options = options)
+        _dg_problem(method), zeros(T, n), method, nothing; options = options)
 end
 
 # Core discrete-gradient nonlinear solve shared by `discrete_gradient_step!` and
@@ -272,7 +336,10 @@ end
 # into `m` and validates it before writing `vn`; on failure leaves `vn` untouched.
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
-        reltol = zero(T)) where {T}
+        reltol = zero(T), domain_error = Ref{Union{Nothing, DomainError}}(nothing)) where {T}
+    _validate_initial_state!(vn, model)
+    catch_de = _catch_trial_domain_error(model)
+    domain_error[] = nothing
     ν = T(model.ν)
     evals = Ref(0)
     last_res = Ref(zero(T))
@@ -285,6 +352,8 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         gradient = gradient,
         h = h,
         ν = ν,
+        catch_domain_error = catch_de,
+        domain_error = domain_error,
         evals = evals,
         last_res = last_res,
         last_x = last_x)
@@ -297,14 +366,17 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
             scratch = Base.mightalias(x0, xsol) ? similar(xsol) : x0
             _dg_residual!(scratch, xsol, solve_params)
         end
-        # The accepted state is projected before the particles take it: the `AVFGradient`'s
-        # nodes lie strictly inside the segment, and the state they accept can lie outside
-        # the domain where none of them does.
+        # The accepted state is validated before the distribution takes it: the `AVFGradient`'s
+        # nodes lie strictly inside the segment, and the state they accept can leave the valid
+        # domain where none of them does.
         m .= vn .+ h .* f
         _validate_accepted_state!(m, model)
         return (iterations = evals[], residual = last_res[])
     end
 
+    if status.code === GeometricSolvers.NONFINITE && catch_de && domain_error[] !== nothing
+        throw(domain_error[])
+    end
     error("the discrete gradient iteration did not converge in $(evals[]) evaluations ",
         "($(status.code)): the last residual is $(last_res[]), above ",
         _tolerance_description(abstol, reltol))
@@ -312,35 +384,34 @@ end
 
 @doc raw"""
     discrete_gradient_step!(model::CollisionOperator, Δt; abstol, max_iters = 100,
-        gradient = GonzalezGradient(), method = _LANDAU_DEFAULT_METHOD)
+        gradient = _default_dg_gradient(model), method = _default_dg_method(model))
 
 Take one step of the discrete gradient scheme
 
 ```math
-\frac{v^{n+1} - v^n}{\Delta t} = \nu \, \mathbb{G}\!\left( \frac{v^n + v^{n+1}}{2} \right)
-  \bar{\nabla} S_h(v^n, v^{n+1}) ,
+\frac{z^{n+1} - z^n}{\Delta t} = \nu \, \mathbb{G}\!\left( \frac{z^n + z^{n+1}}{2} \right)
+  \bar{\nabla} S_h(z^n, z^{n+1}) ,
 ```
 
 for any metriplectic `CollisionOperator` implementing `state_array`, `entropy_value`,
-`entropy_gradient!`, and `apply_bracket!` (such as [`PairwiseLandau`](@ref) and 1D/2D
-[`MetriplecticLenardBernstein`](@ref)), with the metric bracket evaluated at the midpoint and
-the discrete gradient `gradient`; write the accepted state into `state_array(model)` and return
-`(iterations = …, residual = …)`.
+`entropy_gradient!`, and `apply_bracket!` (such as [`PairwiseLandau`](@ref), particle or pure
+B-spline 1D/2D [`MetriplecticLenardBernstein`](@ref), and pure B-spline 2D [`Landau`](@ref)),
+with the metric bracket evaluated at the midpoint and the discrete gradient `gradient`; write
+the accepted state into `state_array(model)` and return `(iterations = …, residual = …)`.
 
-From ``v_0 = v^n``, the `GeometricSolvers` nonlinear solver drives the residual
-``r(v) = v - (v^n + \Delta t \, f(v))`` with
-``f(v) = \nu \, \mathbb{G}((v^n + v)/2) \, \bar{\nabla} S_h(v^n, v)`` below
-``\|r\|_\infty \le`` `abstol` under `GeometricSolvers.MaxNorm()`. On convergence the state
-takes the fixed-point update ``v^n + \Delta t \, f(v_k)`` at the accepted iterate ``v_k``, and
-the step returns `iterations`, the number of evaluations of ``f``, and `residual`
-``= \|r_k\|_\infty``. The first evaluation, at ``v_0 = v^n``, takes
-``\bar{\nabla} S_h(v^n, v^n) = \nabla S_h(v^n)``, the explicit Euler step.
+From ``z_0 = z^n``, the `GeometricSolvers` nonlinear solver drives the residual
+``r(z) = z - (z^n + \Delta t \, f(z))`` below ``\|r\|_\infty \le`` `abstol` under
+`GeometricSolvers.MaxNorm()`. On convergence the state takes the fixed-point update
+``z^n + \Delta t \, f(z_k)`` at the accepted iterate ``z_k``, and the step returns
+`iterations`, the number of evaluations of ``f``, and `residual` ``= \|r_k\|_\infty``.
 
-`method` is any Jacobian-free `GeometricSolvers` nonlinear method (such as `Picard`, `Anderson`,
-`Broyden`, or a `Fallback` of them). A method that evaluates a Jacobian or a Jacobian–vector
-product, such as `Newton`, is refused with an `ArgumentError` before any evaluation.
-The default is
-`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`.
+For particle models, `gradient` defaults to [`GonzalezGradient`](@ref) and `method` is any
+Jacobian-free `GeometricSolvers` nonlinear method (default:
+`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`);
+a Jacobian-requiring method such as `Newton` is refused with an `ArgumentError` before any
+evaluation. For pure B-spline models, `gradient` defaults to [`AVFGradient`](@ref)`(5)` and
+`method` defaults to a `GeometricSolvers.Newton` fallback (`Backtracking` then `Static`, using
+`LUFactorization` for ``M \le 128`` and `GMRES` for larger ``M``).
 
 # Structure
 
@@ -382,8 +453,8 @@ step with [`AVFGradient`](@ref) allocates at most 1 KiB. A custom `method` build
 solver without mutating the cached one.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
-        max_iters::Integer = 100, gradient::DiscreteGradient = GonzalezGradient(),
-        method = _LANDAU_DEFAULT_METHOD)
+        max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),
+        method = _default_dg_method(model))
     _supports_discrete_gradient(model) || throw(ArgumentError(
         "$(nameof(typeof(model))) does not support discrete gradient stepping"))
     vn = state_array(model)
@@ -396,9 +467,10 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
     max_iters ≤ typemax(Int) ||
         throw(ArgumentError("max_iters exceeds typemax(Int), got $max_iters"))
-    _needs_jacobian(method) && throw(ArgumentError(
-        "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
-        "$(nameof(typeof(method))) needs one"))
+    !_allows_dg_jacobian(model) && _needs_jacobian(method) &&
+        throw(ArgumentError(
+            "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
+            "$(nameof(typeof(method))) needs one"))
     _check_step_model(model)
 
     cache = model.cache[T]
@@ -406,7 +478,7 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     ∇̄S = cache.∇̄S
     f = cache.f
 
-    # An empty particle list has no spline projection: raise the model's `DomainError` before
+    # An empty state array has no valid distribution: raise the model's `DomainError` before
     # building a length-0 solver.
     if isempty(vn)
         discrete_gradient!(∇̄S, vn, vn, model, gradient)
@@ -415,7 +487,8 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     options = _collision_options(
         T, abstol, zero(T), _member_iterations(method, max_iters), GeometricSolvers.MaxNorm())
     cached_solver = _model_dg_solver(model)
-    solver = if method === _LANDAU_DEFAULT_METHOD && cached_solver !== nothing &&
+    default_method = _default_dg_method(model)
+    solver = if method == default_method && cached_solver !== nothing &&
                 cached_solver.x isa Vector{T}
         cached_solver
     else

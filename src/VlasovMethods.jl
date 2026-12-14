@@ -290,6 +290,8 @@ export CoadjointSineBasis
 include("splinebased/vlasov_poisson_1d1v.jl")
 include("splinebased/parity.jl")
 include("splinebased/parity_midpoint.jl")
+include("splinebased/metriplectic_lenard_bernstein.jl")
+include("splinebased/metriplectic_landau.jl")
 
 export GalerkinMidpoint
 
