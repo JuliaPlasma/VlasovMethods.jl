@@ -139,16 +139,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-10-04
 
-### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
-
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function Picard_iterate_over_particles(dv::AbstractArray{ST}`
-- **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
-  to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
-  `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
-  change. Removing it is an API change.
-- **kind:** dead code
-- **found:** 2026-10-04
-
 ### K48 · The collision test and its reference generator define the same fixture twice.
 
 - **location:** `test/integration/collision_operators.jl` `function setup_1d1v(::Type{T})`

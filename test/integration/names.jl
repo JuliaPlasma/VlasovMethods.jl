@@ -118,7 +118,14 @@ const BASE_EXPORTS = Symbol[
 
 # The recorded names that the module does not export. Each is the bold lead of its
 # `CHANGELOG.md` bullet.
-const REMOVED_EXPORTS = Symbol[:CLB_rhs, Symbol("DiffEq", "Integrator"), :LB_rhs, :run]
+const REMOVED_EXPORTS = Symbol[
+    :CLB_rhs,
+    Symbol("DiffEq", "Integrator"),
+    :LB_rhs,
+    :Picard_iterate_over_particles,
+    :Picard_iterate_over_particles!,
+    :run
+]
 
 # The names the newest section records. Each is the bold lead of its bullet there, so a name that
 # ships without a line in the record fails here.
@@ -147,6 +154,8 @@ const NEW_EXPORTS = Symbol[
     :CoadjointSplineBasis,
     :CoadjointSplitting,
     :CoadjointWorkspace,
+    :CollisionIntegrator,
+    :DiscreteGradientScheme,
     :DoubleMaxwellian2D,
     :GalerkinMidpoint,
     :GridFactorSpace,
@@ -156,6 +165,7 @@ const NEW_EXPORTS = Symbol[
     :LowRankParityMidpoint,
     :LowRankParitySplitting,
     :MidpointBUG,
+    :MidpointScheme,
     :ParityMidpoint,
     :ParitySplitting,
     :PeriodicVelocityClosure,
@@ -181,6 +191,7 @@ const NEW_EXPORTS = Symbol[
     :lowrank_step!,
     :parity_merge,
     :parity_split,
+    :step!,
     :tie_continuum_frontends!,
     :wigner_distribution
 ]
