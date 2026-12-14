@@ -726,7 +726,9 @@ end
         # ast-grep-ignore: test-throws-bare-type
         @test_throws MethodError _kfield!(
             zeros(Float64, nx, r), Float64.(K), Float64.(V), w)
-        xb, vb = bases(T, 768, 97)
+        # at 4096 cells the smallest nonconstant mode of the stiffness matrix is below the
+        # cutoff of PoissonSolvers' deflated solve
+        xb, vb = bases(T, 4096, 97)
         @test_throws r"^ArgumentError: the matrix is singular beyond the constants" SplineLowRankFields1D1V(
             SplineFactorSpace(xb, vb))
     end
