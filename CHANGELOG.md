@@ -858,9 +858,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   process, down from ~154 KB and ~77 KB on base `bd3bb920`), while leaving the cached solver
   untouched on custom `method` calls. The 4-argument `collisional_vectorfield!(v̇, v, params, model)` methods on
   `Landau` and `PairwiseLandau` are replaced by 3-argument `collisional_vectorfield!(v̇, v, model)`
-  returning `v̇` with 0 B warm allocation in `Float32` and `Float64`, and `collisional_vectorfield!`,
-  `apply_G!`, `entropy_gradient!`, `compute_K!`, `compute_L!`, `compute_J!`, and
-  `discrete_gradient!` validate full shapes, 1-based indexing, and non-aliasing before mutation.
+  returning `v̇` with 0 B warm allocation in `Float32` and `Float64`; `collisional_vectorfield!`,
+  `apply_G!`, `entropy_gradient!`, `compute_K!`, and `discrete_gradient!` validate shapes,
+  1-based indexing, and non-aliasing before mutation, and `compute_L!` and `compute_J!` validate
+  shapes, 1-based indexing, and cache quadrature identity.
 - **Lenard–Bernstein collision operators share `CollisionOperator <: VlasovModel`, unified fields
   `distribution` and `entropy`, unified cache `LenardBernsteinCache`, and 3-argument
   `collisional_vectorfield!(v̇, v, model)` (closes K24).** `LenardBernstein`,
