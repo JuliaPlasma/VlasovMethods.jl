@@ -39,16 +39,25 @@ _member_count(_) = 1
 
 function _collision_options(::Type{T}, abstol, reltol, max_iterations,
         norm = GeometricSolvers.MaxNorm()) where {T}
+    # `GeometricSolvers.Options` stores `max_iterations` as `Int32` for every element type `T`;
+    # clamp larger budgets rather than raising `InexactError`.
+    clamped_iters = Int32(min(max_iterations, typemax(Int32)))
     GeometricSolvers.Options(T;
         f_abstol = T(abstol),
         f_reltol = T(reltol),
         x_abstol = zero(T),
         x_reltol = zero(T),
-        max_iterations = max_iterations,
+        max_iterations = clamped_iters,
         max_stalls = 10,
         norm = norm,
         rate_test = false,
         roundoff = false)
+end
+
+function _tolerance_description(abstol, reltol)
+    iszero(reltol) && return "abstol = $abstol"
+    iszero(abstol) && return "reltol = $reltol"
+    return "abstol = $abstol, reltol = $reltol"
 end
 
 # One solve of the `GeometricSolvers` solver `solver` from `x` with the options of this step,

@@ -186,6 +186,10 @@ end
                 scheme = DiscreteGradientScheme(rule), abstol)
             r_ci = @inferred step!(int)
             r_dg = discrete_gradient_step!(mlb_dg, T(ΔT); abstol, gradient = rule)
+            @test r_ci.residual isa T
+            @test r_dg.residual isa T
+            @test eltype(mlb_ci.distribution.particles.v) === T
+            @test eltype(mlb_dg.distribution.particles.v) === T
             @test r_ci.residual ≤ abstol
             @test isapprox(
                 mlb_ci.distribution.particles.v, mlb_dg.distribution.particles.v;
@@ -331,53 +335,77 @@ end
     end
 
     @testset "run! zero steps, negative steps, and HDF5 output" begin
-        # Zero-step run! returns cleanly without mutating state or calling the solver
-        mlb0, v0 = metriplectic_setup(Float64; ν = NaN)
-        int0 = CollisionIntegrator(mlb0, ΔT; abstol = abstol_float64(), extrapolate = false)
-        @test run!(int0, 0) === mlb0.distribution
-        @test mlb0.distribution.particles.v[1, :] == v0
-        @test int0.step_count == 0
-        @test int0.t == 0.0
+        for T in (Float32, Float64)
+            abstol = T == Float32 ? abstol_float32() : abstol_float64()
+            dt = T(ΔT)
 
-        @test_throws r"^ArgumentError: run!: nsteps must be non-negative" run!(int0, -1)
+            # Zero-step run! returns cleanly without mutating state or calling the solver
+            mlb0, v0 = metriplectic_setup(T; ν = T(NaN))
+            int0 = CollisionIntegrator(mlb0, dt; abstol, extrapolate = false)
+            @test run!(int0, 0) === mlb0.distribution
+            @test eltype(mlb0.distribution.particles.v) === T
+            @test mlb0.distribution.particles.v[1, :] == v0
+            @test int0.step_count == 0
+            @test int0.t === zero(T)
 
-        # HDF5 output for 1D and 2D
-        mlb1, v1_0 = metriplectic_setup(Float64)
-        int1 = CollisionIntegrator(mlb1, ΔT; abstol = abstol_float64())
-        h5_1 = joinpath(mktempdir(), "collision_1d.hdf5")
-        @test run!(int1, h5_1, 3) === mlb1.distribution
-        z1 = h5read(h5_1, "z")
-        t1 = h5read(h5_1, "t")
-        @test size(z1) == (N, 4)
-        @test length(t1) == 4
-        @test z1[:, 1] == v1_0
-        @test z1[:, end] == mlb1.distribution.particles.v[1, :]
-        @test isapprox(t1, [0.0, ΔT, 2ΔT, 3ΔT]; rtol = 8 * eps(Float64))
+            @test_throws r"^ArgumentError: run!: nsteps must be non-negative" run!(int0, -1)
 
-        mlb2, v2_0 = metriplectic_setup_2d(Float64)
-        int2 = CollisionIntegrator(
-            mlb2, ΔT; scheme = DiscreteGradientScheme(AVFGradient(3)),
-            abstol = 1e-12)
-        h5_2 = joinpath(mktempdir(), "collision_2d.hdf5")
-        @test run!(int2, h5_2, 2) === mlb2.distribution
-        z2 = h5read(h5_2, "z")
-        t2 = h5read(h5_2, "t")
-        @test size(z2) == (2, size(v2_0, 2), 3)
-        @test z2[:, :, 1] == v2_0
-        @test z2[:, :, end] == mlb2.distribution.particles.v
-        @test isapprox(t2, [0.0, ΔT, 2ΔT]; rtol = 8 * eps(Float64))
+            # HDF5 output for 1D and 2D
+            mlb1, v1_0 = metriplectic_setup(T)
+            int1 = CollisionIntegrator(mlb1, dt; abstol)
+            h5_1 = joinpath(mktempdir(), "collision_1d_$(T).hdf5")
+            @test run!(int1, h5_1, 3) === mlb1.distribution
+            z1 = h5read(h5_1, "z")
+            t1 = h5read(h5_1, "t")
+            @test eltype(z1) === T
+            @test eltype(t1) === T
+            @test eltype(mlb1.distribution.particles.v) === T
+            @test size(z1) == (N, 4)
+            @test length(t1) == 4
+            @test z1[:, 1] == v1_0
+            @test z1[:, end] == mlb1.distribution.particles.v[1, :]
+            @test z1[:, end] != v1_0
+            @test isapprox(t1, T[0, dt, 2dt, 3dt]; rtol = 8 * eps(T))
 
-        # Zero-step HDF5 run writes initial condition only without calling solver
-        h5_0 = joinpath(mktempdir(), "collision_0.hdf5")
-        @test run!(int0, h5_0, 0) === mlb0.distribution
-        @test h5read(h5_0, "z")[:, 1] == v0
-        @test size(h5read(h5_0, "z")) == (N, 1)
-        @test h5read(h5_0, "t") == [0.0]
-        @test_throws r"^ArgumentError: run!: nsteps must be non-negative" run!(int0, h5_0, -2)
+            mlb2, v2_0 = metriplectic_setup_2d(T)
+            abstol_2d = T == Float32 ? T(2e-4) : T(1e-12)
+            int2 = CollisionIntegrator(
+                mlb2, dt; scheme = DiscreteGradientScheme(AVFGradient(3)),
+                abstol = abstol_2d)
+            h5_2 = joinpath(mktempdir(), "collision_2d_$(T).hdf5")
+            @test run!(int2, h5_2, 2) === mlb2.distribution
+            z2 = h5read(h5_2, "z")
+            t2 = h5read(h5_2, "t")
+            @test eltype(z2) === T
+            @test eltype(t2) === T
+            @test eltype(mlb2.distribution.particles.v) === T
+            @test size(z2) == (2, size(v2_0, 2), 3)
+            @test z2[:, :, 1] == v2_0
+            @test z2[:, :, end] == mlb2.distribution.particles.v
+            @test z2[:, :, end] != v2_0
+            @test isapprox(t2, T[0, dt, 2dt]; rtol = 8 * eps(T))
+
+            # Zero-step HDF5 run writes initial condition only without calling solver
+            h5_0 = joinpath(mktempdir(), "collision_0_$(T).hdf5")
+            @test run!(int0, h5_0, 0) === mlb0.distribution
+            z0 = h5read(h5_0, "z")
+            t0 = h5read(h5_0, "t")
+            @test eltype(z0) === T
+            @test eltype(t0) === T
+            @test z0[:, 1] == v0
+            @test size(z0) == (N, 1)
+            @test t0 == T[0]
+            @test_throws r"^ArgumentError: run!: nsteps must be non-negative" run!(
+                int0, h5_0, -2)
+            @test_throws r"^ArgumentError: run!: nsteps must be less than typemax" run!(
+                int0, h5_0, typemax(Int))
+            @test_throws r"^ArgumentError: run!: nsteps must be less than typemax" run!(
+                int0, h5_0, Int128(typemax(Int)) + 1)
+        end
     end
 
     # Steady-state allocations from step 4 onward: ≤ 1 KiB in Float32 and Float64 for both
-    # MidpointScheme and AVFGradient DiscreteGradientScheme.
+    # MidpointScheme and AVFGradient DiscreteGradientScheme, with allocating > 1 KiB controls.
     @testset "CollisionIntegrator allocates ≤ 1 KiB at step ≥ 4, $T" for T in (Float32, Float64)
         for n in (64, 256)
             mlb, _ = metriplectic_setup(T, n)
@@ -393,52 +421,96 @@ end
             end
         end
 
-        # AVFGradient DiscreteGradientScheme in 1D and 2D
+        # Positive control for MidpointScheme: startup step (ODEProblem guess) allocates > 1 KiB
+        mlb_ctrl, _ = metriplectic_setup(T, 64)
+        abstol_ctrl = T == Float32 ? abstol_float32() : abstol_float64()
+        int_ctrl = CollisionIntegrator(
+            mlb_ctrl, T(ΔT); scheme = MidpointScheme(), abstol = abstol_ctrl)
+        @test integrator_step_bytes(int_ctrl) > 1024
+
+        # AVFGradient(5) DiscreteGradientScheme in 1D and 2D, with GonzalezGradient > 1 KiB control
         for setup_fn in (metriplectic_setup, metriplectic_setup_2d)
+            dt_dg = setup_fn === metriplectic_setup_2d ? T(1e-4) : T(ΔT)
             mlb_dg, _ = setup_fn(T; bracket = DoughertyBracket())
             abstol_dg = T == Float32 ? T(2e-4) : T(1e-12)
-            int_dg = CollisionIntegrator(mlb_dg, T(ΔT);
-                scheme = DiscreteGradientScheme(AVFGradient(3)), abstol = abstol_dg)
+            int_dg = CollisionIntegrator(mlb_dg, dt_dg;
+                scheme = DiscreteGradientScheme(AVFGradient(5)), abstol = abstol_dg)
             run!(int_dg, 3)
             bytes_dg = integrator_step_bytes(int_dg)
             if Base.JLOptions().code_coverage == 0
                 @test bytes_dg ≤ 1024
             end
+
+            mlb_gz, _ = setup_fn(T; bracket = DoughertyBracket())
+            int_gz = CollisionIntegrator(mlb_gz, dt_dg;
+                scheme = DiscreteGradientScheme(GonzalezGradient()), abstol = abstol_dg)
+            run!(int_gz, 3)
+            @test integrator_step_bytes(int_gz) > 1024
         end
     end
 
     @testset "abstol, reltol, extrapolate, and custom methods" begin
-        _, v0 = metriplectic_setup(Float64)
-        abstol = abstol_float64()
+        for T in (Float32, Float64)
+            _, v0 = metriplectic_setup(T)
+            dt = T(ΔT)
+            abstol = T == Float32 ? abstol_float32() : abstol_float64()
+            reltol_val = T == Float32 ? T(1e-4) : T(1e-6)
 
-        # reltol active with abstol = 0
-        mlb_r, _ = metriplectic_setup(Float64)
-        int_r = CollisionIntegrator(
-            mlb_r, ΔT; abstol = 0.0, reltol = 1e-6, extrapolate = false)
-        res_r = step!(int_r)
-        @test res_r.iterations ≥ 1
-        @test mlb_r.distribution.particles.v[1, :] != v0
+            # reltol active with abstol = 0
+            mlb_r, _ = metriplectic_setup(T)
+            int_r = CollisionIntegrator(
+                mlb_r, dt; abstol = zero(T), reltol = reltol_val, extrapolate = false)
+            res_r = step!(int_r)
+            @test res_r.residual isa T
+            @test res_r.iterations ≥ 1
+            @test eltype(mlb_r.distribution.particles.v) === T
+            @test mlb_r.distribution.particles.v[1, :] != v0
 
-        # extrapolate = false matches extrapolate = true fixed point
-        mlb_e, _ = metriplectic_setup(Float64)
-        int_e = CollisionIntegrator(mlb_e, ΔT; abstol, extrapolate = true)
-        step!(int_e)
-        mlb_ne, _ = metriplectic_setup(Float64)
-        int_ne = CollisionIntegrator(mlb_ne, ΔT; abstol, extrapolate = false)
-        step!(int_ne)
-        @test maximum(abs,
-            mlb_e.distribution.particles.v[1, :] .- mlb_ne.distribution.particles.v[1, :]) ≤
-              10 * abstol
+            # Non-convergence with abstol = 0 and reltol > 0 names reltol rather than abstol = 0
+            mlb_rf, _ = metriplectic_setup(T)
+            int_rf = CollisionIntegrator(
+                mlb_rf, dt; abstol = zero(T), reltol = T(1e-12), max_iters = 1,
+                extrapolate = false)
+            err_rf = try
+                step!(int_rf)
+                nothing
+            catch e
+                e
+            end
+            @test err_rf isa ErrorException
+            msg_rf = err_rf === nothing ? "" : sprint(showerror, err_rf)
+            @test occursin("reltol =", msg_rf)
+            @test !occursin("abstol =", msg_rf)
 
-        # Custom Jacobian-free and Jacobian-requiring methods
-        for m in (GeometricSolvers.Picard(), GeometricSolvers.Broyden(4),
-            GeometricSolvers.Newton())
-            mlb_m, _ = metriplectic_setup(Float64)
-            int_m = CollisionIntegrator(mlb_m, ΔT; abstol, method = m)
-            step!(int_m)
-            v_m = mlb_m.distribution.particles.v[1, :]
-            @test norm(step_residual(v_m, v0, mlb_m, Float64)) ≤ abstol
-            @test maximum(abs, v_m .- REFERENCE_V) ≤ abstol
+            # extrapolate = false matches extrapolate = true fixed point
+            mlb_e, _ = metriplectic_setup(T)
+            int_e = CollisionIntegrator(mlb_e, dt; abstol, extrapolate = true)
+            res_e = step!(int_e)
+            mlb_ne, _ = metriplectic_setup(T)
+            int_ne = CollisionIntegrator(mlb_ne, dt; abstol, extrapolate = false)
+            res_ne = step!(int_ne)
+            @test res_e.residual isa T && res_ne.residual isa T
+            @test eltype(mlb_e.distribution.particles.v) === T
+            @test eltype(mlb_ne.distribution.particles.v) === T
+            @test maximum(abs,
+                mlb_e.distribution.particles.v[1, :] .-
+                mlb_ne.distribution.particles.v[1, :]) ≤
+                  10 * abstol
+
+            # Custom Jacobian-free and Jacobian-requiring methods
+            for m in (GeometricSolvers.Picard(), GeometricSolvers.Broyden(4),
+                GeometricSolvers.Newton())
+                mlb_m, _ = metriplectic_setup(T)
+                int_m = CollisionIntegrator(mlb_m, dt; abstol, method = m)
+                res_m = step!(int_m)
+                v_m = mlb_m.distribution.particles.v[1, :]
+                @test res_m.residual isa T
+                @test eltype(v_m) === T
+                @test norm(step_residual(v_m, v0, mlb_m, T)) ≤ abstol
+                if T === Float64
+                    @test maximum(abs, v_m .- REFERENCE_V) ≤ abstol
+                end
+            end
         end
     end
 
@@ -465,10 +537,35 @@ end
             @test_throws r"^ArgumentError: CollisionIntegrator: reltol" CollisionIntegrator(
                 mlb64, ΔT; abstol = 1e-12, reltol = reltol_bad)
         end
+        # Positive sub-threshold tolerance narrowing to zero in Float32 while the other is positive
+        @test_throws r"^ArgumentError: CollisionIntegrator: abstol .* underflows to zero" CollisionIntegrator(
+            mlb32, Float32(ΔT); abstol = 1e-50, reltol = 1.0f-4)
+        @test_throws r"^ArgumentError: CollisionIntegrator: reltol .* underflows to zero" CollisionIntegrator(
+            mlb32, Float32(ΔT); abstol = 1.0f-4, reltol = 1e-50)
         @test_throws r"^ArgumentError: CollisionIntegrator: max_iters" CollisionIntegrator(
             mlb64, ΔT; abstol = 1e-12, max_iters = 0)
         @test_throws r"^ArgumentError: CollisionIntegrator: max_iters" CollisionIntegrator(
             mlb64, ΔT; abstol = 1e-12, max_iters = -3)
+
+        # Invalid particle weights (≤ 0, NaN, Inf) are refused at construction and on step!
+        for T in (Float32, Float64), bad_w in (zero(T), -one(T), T(NaN), T(Inf))
+
+            mlb_w, v0_w = metriplectic_setup(T)
+            mlb_w.distribution.particles.w[1, 1] = bad_w
+            @test_throws r"^ArgumentError: the weight of particle 1" CollisionIntegrator(
+                mlb_w, T(ΔT))
+            @test mlb_w.distribution.particles.v[1, :] == v0_w
+
+            # Weight corrupted after construction is refused by step! without mutating state
+            for sch in (MidpointScheme(), DiscreteGradientScheme(GonzalezGradient()))
+                mlb_s, v0_s = metriplectic_setup(T)
+                int_s = CollisionIntegrator(mlb_s, T(ΔT); scheme = sch)
+                mlb_s.distribution.particles.w[1, 1] = bad_w
+                @test_throws r"^ArgumentError: the weight of particle 1" step!(int_s)
+                @test mlb_s.distribution.particles.v[1, :] == v0_s
+                @test int_s.step_count == 0
+            end
+        end
 
         # Contradictory scheme/gradient/extrapolate combinations
         @test_throws r"^ArgumentError: CollisionIntegrator: MidpointScheme does not use a discrete gradient" CollisionIntegrator(

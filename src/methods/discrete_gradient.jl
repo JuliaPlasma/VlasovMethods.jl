@@ -31,6 +31,15 @@ struct GonzalezGradient <: DiscreteGradient end
     throw(ArgumentError("discrete_gradient!: output `$(out)` must not alias input `$(inp)`"))
 end
 
+@noinline function _throw_dg_cache_alias(buf::Symbol, inp::Symbol)
+    throw(ArgumentError("discrete_gradient!: cache buffer `$(buf)` must not alias input `$(inp)`"))
+end
+
+@noinline function _throw_dg_narrowing(outT, inT)
+    throw(ArgumentError(
+        "discrete_gradient!: output `∇̄S` of element type $(outT) cannot hold $(inT) values without narrowing"))
+end
+
 """
     discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, ::GonzalezGradient)
 
@@ -40,8 +49,8 @@ between the states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `en
 at `v0`, bit for bit. A call projects the particles at the midpoint for `∇S_h`, and, where
 `v1 ≠ v0`, at `v1` and at `v0` for `S_h` via `entropy_value`. At `v1 == v0` a call allocates
 nothing; otherwise the two evaluations of `S_h` by [`CollisionEntropy`](@ref) allocate. Throws
-`DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing or aliasing
-between `∇̄S` and `v0` or `v1`.
+`DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing
+output element type, or aliasing with inputs or model cache buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
         model::CollisionOperator, ::GonzalezGradient) where {T}
@@ -49,24 +58,39 @@ function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::Abs
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
     Base.require_one_based_indexing(∇̄S, v0, v1)
+    promote_type(eltype(∇̄S), T) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), T)
     Base.mightalias(∇̄S, v0) && _throw_dg_alias(:∇̄S, :v0)
     Base.mightalias(∇̄S, v1) && _throw_dg_alias(:∇̄S, :v1)
     v̄ = _dg_node_buffer(model, T)
     Base.mightalias(∇̄S, v̄) && _throw_dg_alias(:∇̄S, :cache_v)
+    Base.mightalias(v̄, v0) && _throw_dg_cache_alias(:cache_v, :v0)
+    Base.mightalias(v̄, v1) && _throw_dg_cache_alias(:cache_v, :v1)
     v̄ .= (v0 .+ v1) ./ 2
     entropy_gradient!(∇̄S, v̄, model)
 
-    n2 = zero(T)
+    scale = zero(T)
+    for i in eachindex(v0, v1)
+        a = abs(v1[i] - v0[i])
+        if isnan(a) || a > scale
+            scale = a
+        end
+    end
+    iszero(scale) && return ∇̄S
+
+    n2_scaled = zero(T)
     Δv∇S = zero(T)
     for i in eachindex(v0, v1, ∇̄S)
         Δ = v1[i] - v0[i]
-        n2 += Δ * Δ
+        Δs = Δ / scale
+        n2_scaled += Δs * Δs
         Δv∇S += Δ * ∇̄S[i]
     end
-    iszero(n2) && return ∇̄S
 
-    c = (entropy_value(v1, model) - entropy_value(v0, model) - Δv∇S) / n2
-    ∇̄S .+= c .* (v1 .- v0)
+    c_scaled = ((entropy_value(v1, model) - entropy_value(v0, model) - Δv∇S) / n2_scaled) /
+               scale
+    for i in eachindex(v0, v1, ∇̄S)
+        ∇̄S[i] += c_scaled * ((v1[i] - v0[i]) / scale)
+    end
     return ∇̄S
 end
 
@@ -135,10 +159,11 @@ error. The other condition, ``\bar{\nabla} S_h(v, v) = \nabla S_h(v)``, holds bi
 
 A call takes `nq` evaluations of ``\nabla S_h`` (one at ``v^1 = v^0``) and no ``S_h``, where the
 [`GonzalezGradient`](@ref) takes one ``\nabla S_h`` and two ``S_h`` (one ``\nabla S_h`` at
-``v^1 = v^0``); one [`apply_G!`](@ref) of `O(N²)` follows either in the step. A call allocates
-nothing after a warm call: the node velocities go into the buffer `v`
-of `model.cache[T]`, the accumulated gradient into `∇̄S`, and the gradient of each later
-node into the buffer `v̇`.
+``v^1 = v^0``); one `apply_bracket!` ([`apply_G!`](@ref) of `O(N²)` for [`PairwiseLandau`](@ref)
+or the `O(N)` metric bracket of [`MetriplecticLenardBernstein`](@ref)) follows either in the step.
+A call allocates nothing after a warm call: the node velocities go into the model's cache node
+buffer, the accumulated gradient into `∇̄S`, and the gradient of each later node into the
+model's cache gradient buffer.
 
 # Errors
 
@@ -165,7 +190,8 @@ between the states `v0` and `v1`, written into `∇̄S`: the `nq`-point Gauß–
 `∇S_h` along the segment, with each node and weight converted to the element type of `v0`. At
 `v1 == v0` it is `entropy_gradient!` at `v0`, bit for bit. A call evaluates no `S_h` and
 allocates nothing after a warm call. Throws `DimensionMismatch` on wrong shapes and
-`ArgumentError` on non-1-based indexing or aliasing between `∇̄S` and `v0` or `v1`.
+`ArgumentError` on non-1-based indexing, a narrowing output element type, or aliasing with
+inputs or model cache buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
         model::CollisionOperator, rule::AVFGradient) where {T}
@@ -173,12 +199,17 @@ function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::Abs
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
     Base.require_one_based_indexing(∇̄S, v0, v1)
+    promote_type(eltype(∇̄S), T) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), T)
     Base.mightalias(∇̄S, v0) && _throw_dg_alias(:∇̄S, :v0)
     Base.mightalias(∇̄S, v1) && _throw_dg_alias(:∇̄S, :v1)
     vnode = _dg_node_buffer(model, T)
     tmp = _dg_grad_buffer(model, T)
     Base.mightalias(∇̄S, vnode) && _throw_dg_alias(:∇̄S, :cache_v)
     Base.mightalias(∇̄S, tmp) && _throw_dg_alias(:∇̄S, :cache_grad)
+    Base.mightalias(vnode, v0) && _throw_dg_cache_alias(:cache_v, :v0)
+    Base.mightalias(vnode, v1) && _throw_dg_cache_alias(:cache_v, :v1)
+    Base.mightalias(tmp, v0) && _throw_dg_cache_alias(:cache_grad, :v0)
+    Base.mightalias(tmp, v1) && _throw_dg_cache_alias(:cache_grad, :v1)
     v0 == v1 && return entropy_gradient!(∇̄S, v0, model)
     τ = rule.nodes
     ω = rule.weights
@@ -240,7 +271,8 @@ end
 # `step!(::CollisionIntegrator{<:Any, <:DiscreteGradientScheme})`. Computes the accepted state
 # into `m` and validates it before writing `vn`; on failure leaves `vn` untouched.
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
-        model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol) where {T}
+        model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
+        reltol = zero(T)) where {T}
     ν = T(model.ν)
     evals = Ref(0)
     last_res = Ref(zero(T))
@@ -274,7 +306,8 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
     end
 
     error("the discrete gradient iteration did not converge in $(evals[]) evaluations ",
-        "($(status.code)): the last residual is $(last_res[]), above abstol = $abstol")
+        "($(status.code)): the last residual is $(last_res[]), above ",
+        _tolerance_description(abstol, reltol))
 end
 
 @doc raw"""
@@ -361,6 +394,8 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     isfinite(abstol) && abstol > 0 ||
         throw(ArgumentError("abstol must be finite and positive, got $abstol"))
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
+    max_iters ≤ typemax(Int) ||
+        throw(ArgumentError("max_iters exceeds typemax(Int), got $max_iters"))
     _needs_jacobian(method) && throw(ArgumentError(
         "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
         "$(nameof(typeof(method))) needs one"))

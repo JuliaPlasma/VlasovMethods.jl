@@ -866,8 +866,8 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **`Picard_iterate_over_particles` is removed with no deprecated alias (closes K42).** Use
   `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
-- **`Picard_iterate_over_particles!` is removed with no deprecated alias.** Use
-  `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
+- **`Picard_iterate_over_particles!` is removed with no deprecated alias (closes K49, K161, K172).**
+  Use `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
   `Picard_iterate_Landau_nls!` and `src/methods/Landau_solver.jl` are likewise removed and
   folded into `src/methods/collision_integrator.jl`, `MetriplecticLenardBernstein` replaces its
   `picard` field with a preallocated discrete-gradient `solver` field, and `Landau` drops its

@@ -70,18 +70,20 @@ _catch_trial_domain_error(::CollisionOperator) = false
 _endpoint_rhs_history(::MetriplecticLenardBernstein) = true
 _endpoint_rhs_history(::CollisionOperator) = false
 
+function _validate_accepted_state!(v::AbstractArray{T},
+        model::Union{LenardBernstein, ConservativeLenardBernstein,
+            RescaledConservativeLenardBernstein}) where {T}
+    (; sdist, rhs, values) = model.cache[T]
+    _projection!(rhs, values, v, model.distribution, sdist)
+    return nothing
+end
+
 function _midpoint_no_jacobian!(j, x, params)
     throw(ArgumentError("the fixed-point solve of the collision midpoint step evaluates no Jacobian"))
 end
 
 function _residual_norm(y, ::GeometricSolvers.L2Norm)
-    T = eltype(y)
-    s = zero(T)
-    @inbounds for i in eachindex(y)
-        yi = y[i]
-        s += yi * yi
-    end
-    return sqrt(s)
+    return norm(y)
 end
 
 function _residual_norm(y, ::GeometricSolvers.MaxNorm)
@@ -304,13 +306,21 @@ function CollisionIntegrator(model::CollisionOperator, Δt::Real;
         "CollisionIntegrator: abstol must be finite in $T, got $raw_abstol"))
     isfinite(reltol_T) || throw(ArgumentError(
         "CollisionIntegrator: reltol must be finite in $T, got $reltol"))
+    (raw_abstol == 0 || abstol_T > 0) || throw(ArgumentError(
+        "CollisionIntegrator: abstol = $raw_abstol underflows to zero in $T"))
+    (reltol == 0 || reltol_T > 0) || throw(ArgumentError(
+        "CollisionIntegrator: reltol = $reltol underflows to zero in $T"))
     (abstol_T > 0 || reltol_T > 0) || throw(ArgumentError(
         "CollisionIntegrator: abstol must be positive in $T when reltol is zero, got abstol = $raw_abstol"))
 
+    if max_iters !== nothing
+        max_iters ≥ 1 || throw(ArgumentError(
+            "CollisionIntegrator: max_iters must be at least 1, got $max_iters"))
+        max_iters ≤ typemax(Int) || throw(ArgumentError(
+            "CollisionIntegrator: max_iters exceeds typemax(Int), got $max_iters"))
+    end
     resolved_max_iters = max_iters === nothing ?
                          _default_max_iters(model, resolved_scheme) : Int(max_iters)
-    resolved_max_iters ≥ 1 || throw(ArgumentError(
-        "CollisionIntegrator: max_iters must be at least 1, got $resolved_max_iters"))
 
     resolved_method = method === nothing ? _default_method(model, resolved_scheme) : method
     !_allows_jacobian(model, resolved_scheme) && _needs_jacobian(resolved_method) &&
@@ -371,7 +381,7 @@ function step!(integrator::CollisionIntegrator{
     res = _dg_solve_step!(
         vn, integrator.state_work, integrator.guess, integrator.rhs_work,
         integrator.x0, integrator.last_x, integrator.solver, integrator.options,
-        model, integrator.scheme.gradient, h, integrator.abstol)
+        model, integrator.scheme.gradient, h, integrator.abstol, integrator.reltol)
     copyto!(integrator.state_prev, vn)
     copyto!(vn, integrator.state_work)
     integrator.step_count += 1
@@ -441,7 +451,8 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
         end
         error(
             "the collision midpoint iteration did not converge in $(evals[]) evaluations ",
-            "($(status.code)): the last residual is $(last_res[]), above abstol = $(integrator.abstol)")
+            "($(status.code)): the last residual is $(last_res[]), above ",
+            _tolerance_description(integrator.abstol, integrator.reltol))
     end
 
     if xsol != integrator.last_x
@@ -489,10 +500,13 @@ end
 
 function run!(integrator::CollisionIntegrator, h5file::AbstractString, nsteps::Integer)
     nsteps ≥ 0 || throw(ArgumentError("run!: nsteps must be non-negative, got $nsteps"))
+    nsteps < typemax(Int) || throw(ArgumentError(
+        "run!: nsteps must be less than typemax(Int), got $nsteps"))
+    nsteps_int = Int(nsteps)
     state = state_array(integrator.model)
     T = eltype(state)
     sz = size(state)
-    nt = Int(nsteps) + 1
+    nt = Base.checked_add(nsteps_int, 1)
     colons = ntuple(_ -> Colon(), Val(ndims(state)))
 
     h5 = h5open(h5file, "w")
@@ -502,7 +516,7 @@ function run!(integrator::CollisionIntegrator, h5file::AbstractString, nsteps::I
         h5t = create_dataset(h5, "t", T, ((nt,), (-1,)), chunk = (1,))
         h5z[colons..., 1] = collect(state)
         h5t[1] = integrator.t
-        for n in 1:Int(nsteps)
+        for n in 1:nsteps_int
             step!(integrator)
             h5z[colons..., n + 1] = collect(state)
             h5t[n + 1] = integrator.t

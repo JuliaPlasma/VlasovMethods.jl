@@ -956,6 +956,27 @@ end
             @test _alloc5(VM.discrete_gradient!, gd, v0, v1, mlb, AVFGradient(5)) == 0
         end
         @inferred VM.discrete_gradient!(gd, v0, v1, mlb, AVFGradient(5))
+
+        # Cache buffer aliasing and silent narrowing into a narrower output buffer are refused
+        vcache = mlb.cache[T].v
+        gcache = mlb.cache[T].dS
+        for rule in (GonzalezGradient(), AVFGradient(5))
+            @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v0`" VM.discrete_gradient!(
+                gd, vcache, v1, mlb, rule)
+            @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v1`" VM.discrete_gradient!(
+                gd, v0, vcache, mlb, rule)
+        end
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v0`" VM.discrete_gradient!(
+            gd, gcache, v1, mlb, AVFGradient(5))
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v1`" VM.discrete_gradient!(
+            gd, v0, gcache, mlb, AVFGradient(5))
+        if T === Float64
+            gd32 = zeros(Float32, size(v0))
+            for rule in (GonzalezGradient(), AVFGradient(5))
+                @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Float32 cannot hold Float64 values without narrowing" VM.discrete_gradient!(
+                    gd32, v0, v1, mlb, rule)
+            end
+        end
     end
 end
 
@@ -1023,31 +1044,50 @@ end
     # With `abstol = 1e10`, the first evaluation at `vn` (strictly inside the domain) is accepted
     # by the solver, while the fixed-point update `vn + Δt * f(vn)` at `Δt = 1.0` leaves the
     # domain so only the post-solve projection before write-back catches it.
-    for make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d),
+    for T in (Float32, Float64),
+        make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d),
         rule in (AVFGradient(5), GonzalezGradient())
-
-        mlb = make_m(Float64; bracket = DoughertyBracket(), ν = 1.0)
+        mlb = make_m(T; bracket = DoughertyBracket(), ν = one(T))
         before = copy(mlb.distribution.particles.v)
         @test throws_with(
-            () -> discrete_gradient_step!(mlb, 1.0; abstol = 1e10, gradient = rule),
+            () -> discrete_gradient_step!(mlb, one(T); abstol = T(1e10), gradient = rule),
             DomainError, "domain")
+        @test eltype(mlb.distribution.particles.v) === T
         @test mlb.distribution.particles.v == before
     end
 
     # Non-convergence throws without mutating particles: the default two-member Fallback makes
     # 2 evaluations at max_iters = 1, and single-member Picard makes 2 evaluations at max_iters = 2.
-    for make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
-        mlb = make_m(Float64; bracket = JeyakumarBracket())
+    for T in (Float32, Float64), make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
+
+        mlb = make_m(T; bracket = JeyakumarBracket())
         before = copy(mlb.distribution.particles.v)
+        tight = T == Float32 ? T(1e-7) : T(1e-15)
         @test throws_with(
-            () -> discrete_gradient_step!(mlb, 1e-3; abstol = 1e-15, max_iters = 1),
+            () -> discrete_gradient_step!(mlb, T(1e-3); abstol = tight, max_iters = 1),
             ErrorException, "did not converge in 2 evaluations")
+        @test eltype(mlb.distribution.particles.v) === T
         @test mlb.distribution.particles.v == before
         @test throws_with(
-            () -> discrete_gradient_step!(mlb, 1e-3; abstol = 1e-15, max_iters = 2,
+            () -> discrete_gradient_step!(mlb, T(1e-3); abstol = tight, max_iters = 2,
                 method = GeometricSolvers.Picard()),
             ErrorException, "did not converge in 2 evaluations")
         @test mlb.distribution.particles.v == before
+    end
+
+    # Bad particle weights (≤ 0, NaN, Inf) and overflowing max_iters are refused before mutation
+    for T in (Float32, Float64), bad_w in (zero(T), -one(T), T(NaN), T(Inf))
+
+        mlb = mlb_dg_fixture_1d(T; bracket = DoughertyBracket())
+        before = copy(mlb.distribution.particles.v)
+        mlb.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" discrete_gradient_step!(
+            mlb, T(1e-3); abstol = T(1e-4))
+        @test mlb.distribution.particles.v == before
+    end
+    let mlb = mlb_dg_fixture_1d(Float32)
+        @test_throws r"^ArgumentError: max_iters exceeds typemax" discrete_gradient_step!(
+            mlb, 1.0f-3; abstol = 1.0f-4, max_iters = Int128(typemax(Int)) + 1)
     end
 
     # Unsupported non-metriplectic models are refused before any work
@@ -1057,13 +1097,13 @@ end
         () -> discrete_gradient_step!(lb, 1e-3; abstol = 1e-12),
         ArgumentError, "does not support discrete gradient")
 
-    # Preallocated solver reuse and ≤ 1 KiB allocations with AVFGradient in Float32 & Float64
+    # Preallocated solver reuse and ≤ 1 KiB allocations with AVFGradient(5) in Float32 & Float64
     for T in (Float32, Float64), make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
 
         mlb = make_m(T; bracket = DoughertyBracket(), ν = T(0.7))
         Δt = T(1e-3)
         abstol = T == Float32 ? T(2e-4) : T(1e-12)
-        rule = AVFGradient(3)
+        rule = AVFGradient(5)
         bytes = dg_step_bytes(mlb, Δt, abstol, rule, VM._LANDAU_DEFAULT_METHOD)
         if Base.JLOptions().code_coverage == 0
             @test bytes ≤ 1024

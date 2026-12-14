@@ -1,5 +1,5 @@
 import GeometricSolvers
-using LinearAlgebra: dot
+using LinearAlgebra: dot, norm
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
                      TensorProductQuadrature
@@ -409,6 +409,10 @@ copy_first(a, b, c, d, e) = copy(a)
         @test picard ≤ 1024
         @test guess ≤ 200_000
     end
+    # Positive control: startup step (ODEProblem guess) through ci_step_bytes allocates > 1 KiB
+    landau_ctrl, _ = landau_solver_setup(T)
+    int_ctrl = CollisionIntegrator(landau_ctrl, Δt; scheme = MidpointScheme(), abstol)
+    @test ci_step_bytes(int_ctrl) > 1024
     @test _alloc_efield(copy_first, v, v, v) > 0
     @test _alloc5(copy_first, v_prev, v_prev, t, Δt, landau) > 0
 end
@@ -421,6 +425,7 @@ end
     for rule in (GonzalezGradient(), AVFGradient(5))
         pw_ci = fixture(T)
         pw_dg = fixture(T)
+        v0 = copy(pw_ci.distribution.particles.v)
         int = CollisionIntegrator(pw_ci, Δt; scheme = DiscreteGradientScheme(rule), abstol)
         @test int.scheme isa DiscreteGradientScheme
         r_ci = @inferred step!(int)
@@ -428,22 +433,85 @@ end
         @test r_ci.iterations == r_dg.iterations
         @test r_ci.residual isa T
         @test r_ci.residual ≤ abstol
+        @test eltype(pw_ci.distribution.particles.v) === T
+        @test eltype(pw_dg.distribution.particles.v) === T
+        @test pw_ci.distribution.particles.v != v0
         @test isapprox(pw_ci.distribution.particles.v, pw_dg.distribution.particles.v;
             rtol = 16 * eps(T))
     end
 
-    # Steady-state allocations ≤ 1 KiB for AVFGradient
+    # Steady-state allocations ≤ 1 KiB for AVFGradient(5), with GonzalezGradient > 1 KiB control
     pw_alloc = fixture(T)
     int_alloc = CollisionIntegrator(pw_alloc, Δt;
-        scheme = DiscreteGradientScheme(AVFGradient(3)), abstol)
+        scheme = DiscreteGradientScheme(AVFGradient(5)), abstol)
     run!(int_alloc, 3)
     bytes = ci_step_bytes(int_alloc)
     if Base.JLOptions().code_coverage == 0
         @test bytes ≤ 1024
     end
 
+    pw_gz = fixture(T)
+    int_gz = CollisionIntegrator(pw_gz, Δt;
+        scheme = DiscreteGradientScheme(GonzalezGradient()), abstol)
+    run!(int_gz, 3)
+    @test ci_step_bytes(int_gz) > 1024
+
     # Default scheme of PairwiseLandau is DiscreteGradientScheme(GonzalezGradient())
     pw_def = fixture(T)
     int_def = CollisionIntegrator(pw_def, Δt; abstol)
     @test int_def.scheme === DiscreteGradientScheme(GonzalezGradient())
+
+    # Invalid particle weights refused at CollisionIntegrator construction and on step!
+    for bad_w in (zero(T), -one(T), T(NaN), T(Inf))
+        pw_w = fixture(T)
+        pw_w.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" CollisionIntegrator(
+            pw_w, Δt; abstol)
+
+        pw_s = fixture(T)
+        v0_s = copy(pw_s.distribution.particles.v)
+        int_s = CollisionIntegrator(pw_s, Δt; abstol)
+        pw_s.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" step!(int_s)
+        @test pw_s.distribution.particles.v == v0_s
+        @test int_s.step_count == 0
+    end
+end
+
+@testset "PairwiseLandau CollisionIntegrator (MidpointScheme), $T" for T in (Float32, Float64)
+    Δt = T(2e-3)
+    abstol = T == Float32 ? T(1e-4) : T(1e-12)
+    pw = fixture(T)
+    v0 = copy(pw.distribution.particles.v)
+    w = vec(pw.distribution.particles.w)
+    P0 = v0 * w
+    Pscale = sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
+
+    int = CollisionIntegrator(pw, Δt; scheme = MidpointScheme(), abstol)
+    @test int.scheme isa MidpointScheme
+    for _ in 1:5
+        r = @inferred step!(int)
+        @test r.residual isa T
+        @test r.residual ≤ abstol
+        @test eltype(pw.distribution.particles.v) === T
+    end
+    @test int.step_count == 5
+    @test pw.distribution.particles.v != v0
+    @test norm(pw.distribution.particles.v * w .- P0) ≤
+          5 * 64 * eps(T) * Pscale + 5 * abstol
+
+    # Steady-state allocations ≤ 1 KiB at step ≥ 4
+    bytes_mp = ci_step_bytes(int)
+    if Base.JLOptions().code_coverage == 0
+        @test bytes_mp ≤ 1024
+    end
+
+    # Accepted out-of-domain state throws DomainError without mutating particles.v
+    pw_oob = fixture(T)
+    v_oob0 = copy(pw_oob.distribution.particles.v)
+    int_oob = CollisionIntegrator(
+        pw_oob, T(100.0); scheme = MidpointScheme(), abstol = T(1e10), extrapolate = false)
+    @test_throws r"^DomainError with .*:\n[0-9]+ of [0-9]+ particles left" step!(int_oob)
+    @test pw_oob.distribution.particles.v == v_oob0
+    @test int_oob.step_count == 0
 end
