@@ -147,15 +147,19 @@ const SEEDS = 1:5
 end
 
 @testset "the scale extremes, $T" for T in (Float64, Float32)
-    (; p, w) = cached_problem(T, 16, 24)
-    hv = p.arakawa.hv
-    for s in (1e-8, 1e8), seed in SEEDS
+    for closure in (PeriodicVelocityClosure(), BoundedVelocityClosure())
+        (; p, w) = cached_problem(T, 16, 24, closure)
+        hv = p.arakawa.hv
+        F = closure isa BoundedVelocityClosure ? dense_bounded : dense
+        for s in (1e-8, 1e8), seed in SEEDS
 
-        rng = Xoshiro(seed)
-        K, V = T.(s .* randn(rng, 16, 4)), draw(rng, T, 24, 4)
-        K̇ = kfield(K, V, w)
-        @test all(isfinite, K̇)
-        @test rel(K̇, dense(K * V', p) * (hv .* V)) ≤ tolerance(T)
+            rng = Xoshiro(seed)
+            K, V = T.(s .* randn(rng, 16, 4)), draw(rng, T, 24, 4)
+            K̇ = kfield(K, V, w)
+            @test eltype(K̇) === T
+            @test all(isfinite, K̇)
+            @test rel(K̇, F(K * V', p) * (hv .* V)) ≤ tolerance(T)
+        end
     end
 end
 
@@ -729,6 +733,138 @@ end
             counted() && @test bytes == 0
             @test agree(second, expected)
         end
+    end
+end
+
+# At r = 1 the S-fields vanish up to round-off, by the antisymmetry of Arakawa's form, and the
+# L-field of the bounded closure cancels to a hundredth of its terms on some draws, where `agree`
+# would compare a few ulp of the terms with a result far below them: the bounded L-field and its
+# reference sum the kinetic term in another order. At r = 1 the L- and S-fields therefore agree
+# with their references to 8 eps(T) of the size of their terms, `terms`; at every other rank, and
+# for the K-fields, by `agree`.
+function agree_terms(a, b, r, terms)
+    r == 1 || return agree(a, b)
+    return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
+end
+
+# the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, and of the S-field,
+# |factor| hx hv |X|² |S| |V|² max |h|, with max |h| the sum of the largest |ϕ| and |kinetic|
+function lterms(X, L, w, ϕ, kinetic)
+    (; factor, hx) = w.arakawa
+    return abs(factor) * hx * norm(X)^2 * norm(L) *
+           (maximum(abs, ϕ) + maximum(abs, kinetic))
+end
+function sterms(X, S, V, w, ϕ, kinetic)
+    return lterms(X, S, w, ϕ, kinetic) * w.arakawa.hv * norm(V)^2
+end
+
+# every array of the scratch of the grid workspace `w` at NaN, as a new array of unspecified
+# contents may be: a field that reads an entry of its scratch before it writes it returns NaN
+function poison!(w::LowRankFields1D1V{T}) where {T}
+    foreach(a -> fill!(a, T(NaN)), values(w.scratch.vectors))
+    foreach(a -> fill!(a, T(NaN)), values(w.scratch.matrices))
+    return w
+end
+
+@testset "the bounded grid fields agree with the reference, $T" for T in (Float64, Float32)
+    # ranks 0, 1 and r > 1 on a grid with nx ≠ nv; on nv = 3, the smallest grid that the bounded
+    # workspace accepts, whose one unknown j = 2 has only end rows as neighbours; and on nx = nv,
+    # where a scratch vector of length nv and one of length nx under one key are one array
+    for (nx, nv) in ((16, 24), (5, 3), (12, 12)), r in (0, 1, 3), seed in SEEDS
+        w = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        given = draw(Xoshiro(100 + seed), T, nx)
+        for (f!, ref!, out, args) in field_calls(X, S, V, K, L), extra in ((), (given,))
+
+            # a warm call, and the call on a scratch at NaN
+            f!(similar(out), args..., w, extra...)
+            result = f!(similar(out), args..., poison!(w), extra...)
+            expected = ref!(similar(out), args..., w, extra...)
+            @test eltype(result) === T
+            if f! === _kfield!
+                @test agree(result, expected)
+            elseif f! === _lfield!
+                ϕ = isempty(extra) ? potential(X, L, w) : given
+                @test agree_terms(result, expected, r, lterms(X, L, w, ϕ, w.kinetic))
+            else
+                ϕ = isempty(extra) ? potential(X, S, V, w) : given
+                @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
+            end
+        end
+    end
+end
+
+@testset "the bounded grid fields read no end row of V and L, $T" for T in (Float64, Float32)
+    nx, nv, r = 16, 24, 4
+    w = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    for seed in SEEDS, extra in ((), (draw(Xoshiro(100 + seed), T, nx),))
+
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        # rows 1 and nv of V and L at NaN, and then at 1e3
+        results = map((T(NaN), T(1e3))) do value
+            Ve, Le = copy(V), copy(L)
+            Ve[[1, nv], :] .= value
+            Le[[1, nv], :] .= value
+            return map(field_calls(X, S, Ve, K, Le)) do (f!, ref!, out, args)
+                result = f!(similar(out), args..., w, extra...)
+                @test eltype(result) === T
+                @test all(isfinite, result)
+                @test agree(result, ref!(similar(out), args..., w, extra...))
+                return result
+            end
+        end
+        @test results[1] == results[2]
+        # the L-field, second of the calls, at both values
+        @test iszero(results[1][2][[1, nv], :])
+        @test iszero(results[2][2][[1, nv], :])
+    end
+end
+
+@testset "the potential-only fields agree with their references, $T" for T in (Float64, Float32)
+    nx, nv = 16, 24
+    w = cached_problem(T, nx, nv).w
+    # the twins sum their terms in another order than their references, and at r = 1 the
+    # projections onto V cancel: each twin is compared in the size of its terms, |factor| hv |K|
+    # |V|² max |ϕ| for the K-field, as `agree_terms` says
+    zero_kinetic = zeros(T, nv)
+    kterms(K, V, ϕ) = abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 *
+                      maximum(abs, ϕ)
+    for r in (0, 1, 4), seed in SEEDS
+
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        ϕ = draw(Xoshiro(100 + seed), T, nx)
+        for (f!, ref!, out, args, terms) in (
+            (_kfield_potential!, reference_kfield_potential!,
+            similar(K), (K, V), kterms(K, V, ϕ)),
+            (_lfield_potential!, reference_lfield_potential!, similar(L), (X, L),
+            lterms(X, L, w, ϕ, zero_kinetic)),
+            (_sfield_potential!, reference_sfield_potential!, similar(S), (X, S, V),
+            sterms(X, S, V, w, ϕ, zero_kinetic)))
+            expected = ref!(similar(out), args..., w, ϕ)
+            result = written(f!, similar(out), args..., w, ϕ)
+            @test eltype(result) === T
+            @test agree_terms(result, expected, r, terms)
+            # the barrier calls twice into one output: the second result must be the field, also
+            # on a scratch at NaN
+            second = similar(out)
+            bytes = barrier(f!, second, args..., poison!(w), ϕ)
+            counted() && @test bytes == 0
+            @test agree_terms(second, expected, r, terms)
+        end
+    end
+
+    # the bounded closure: each twin's own ArgumentError, before any write
+    wb = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    X, S, V, K, L = factors(T, nx, nv, 4, 1)
+    ϕ = draw(Xoshiro(2), T, nx)
+    sentinel = T(12345)
+    for (f!, out, args) in ((_kfield_potential!, fill(sentinel, nx, 4), (K, V)),
+        (_lfield_potential!, fill(sentinel, nv, 4), (X, L)),
+        (_sfield_potential!, fill(sentinel, 4, 4), (X, S, V)))
+        pattern = Regex("^ArgumentError: $(nameof(f!)) requires PeriodicVelocityClosure; " *
+                        "got .*BoundedVelocityClosure\$")
+        @test_throws pattern f!(out, args..., wb, ϕ)
+        @test all(==(sentinel), out)
     end
 end
 
