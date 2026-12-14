@@ -556,16 +556,8 @@ function _spline_entropy_value(
     return S
 end
 
-function _spline_entropy_gradient!(
-        ∇S::AbstractArray, f̂::AbstractArray{T}, sdist::SplineDistribution, cache) where {T}
-    _check_spline_shape(:entropy_gradient!, :∇S, ∇S, sdist)
-    _check_spline_shape(:entropy_gradient!, :f̂, f̂, sdist)
-    size(∇S) == size(f̂) ||
-        _throw_spline_shape_pair(:entropy_gradient!, :∇S, :f̂, size(∇S), size(f̂))
-    Base.mightalias(∇S, f̂) && _throw_spline_alias(:entropy_gradient!, :∇S, :f̂)
-    _check_spline_coeffs_finite(:entropy_gradient!, f̂)
+function _spline_entropy_gradient_core!(∇S::AbstractArray, f̂::AbstractArray{T}, cache) where {T}
     PT = typeof(eps(zero(T)))
-
     _spmat_t_mul!(cache.fv, cache.Φ, f̂)
     fv = cache.fv
     w = cache.w
@@ -578,6 +570,17 @@ function _spline_entropy_gradient!(
     end
     _spmat_mul!(∇S, cache.Φ, g)
     return ∇S
+end
+
+function _spline_entropy_gradient!(
+        ∇S::AbstractArray, f̂::AbstractArray{T}, sdist::SplineDistribution, cache) where {T}
+    _check_spline_shape(:entropy_gradient!, :∇S, ∇S, sdist)
+    _check_spline_shape(:entropy_gradient!, :f̂, f̂, sdist)
+    size(∇S) == size(f̂) ||
+        _throw_spline_shape_pair(:entropy_gradient!, :∇S, :f̂, size(∇S), size(f̂))
+    Base.mightalias(∇S, f̂) && _throw_spline_alias(:entropy_gradient!, :∇S, :f̂)
+    _check_spline_coeffs_finite(:entropy_gradient!, f̂)
+    return _spline_entropy_gradient_core!(∇S, f̂, cache)
 end
 
 function entropy_value(f̂::AbstractArray{T}, model::_AnySplineMLB) where {T}
@@ -598,7 +601,12 @@ function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::Abst
     n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
     _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
     _apply_normalized_lb!(cache.LJ, cache, cache.J, θ_μ)
-    _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
+    if size(f̂̇) == size(sdist)
+        _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
+    else
+        _spline_mass_solve!(cache.J, sdist, cache.LJ, cache.mwork)
+        copyto!(f̂̇, cache.J)
+    end
     PT = typeof(eps(zero(T)))
     scale = _spline_lb_ode_scale(PT(ν), n_μ, θ_μ, model.bracket)
     @inbounds for i in eachindex(f̂̇)
@@ -619,7 +627,7 @@ function collisional_vectorfield!(
 
     cache = model.cache[T]
     Base.mightalias(f̂̇, cache.dS) && _throw_vf_cache_alias()
-    _spline_entropy_gradient!(cache.dS, f̂, sdist, cache)
+    _spline_entropy_gradient_core!(cache.dS, f̂, cache)
     return _apply_dg_rhs!(f̂̇, f̂, cache.dS, model.ν, model)
 end
 

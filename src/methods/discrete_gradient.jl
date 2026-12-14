@@ -44,13 +44,15 @@ end
     discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, ::GonzalezGradient)
 
 The [`GonzalezGradient`](@ref) of the entropy `S_h` of a metriplectic `CollisionOperator`
-`model` (such as [`PairwiseLandau`](@ref) or 1D/2D [`MetriplecticLenardBernstein`](@ref))
-between the states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!`
-at `v0`, bit for bit. A call projects the particles at the midpoint for `∇S_h`, and, where
-`v1 ≠ v0`, at `v1` and at `v0` for `S_h` via `entropy_value`. At `v1 == v0` a call allocates
-nothing; otherwise the two evaluations of `S_h` by [`CollisionEntropy`](@ref) allocate. Throws
-`DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing
-output element type, or aliasing with inputs or model cache buffers.
+`model` (such as [`PairwiseLandau`](@ref), particle or pure B-spline 1D/2D
+[`MetriplecticLenardBernstein`](@ref), or pure B-spline 2D [`Landau`](@ref)) between the
+states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit
+for bit. A call evaluates `∇S_h` at the midpoint and, where `v1 ≠ v0`, `S_h` at `v1` and `v0`
+via `entropy_value`. For particle models a call allocates nothing at `v1 == v0` and allocates
+on the two evaluations of `S_h` by [`CollisionEntropy`](@ref) otherwise; for pure B-spline
+models it allocates nothing. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on
+non-1-based indexing, a narrowing output element type, or aliasing with inputs or model cache
+buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
         v1::AbstractArray{T1}, model::CollisionOperator, ::GonzalezGradient) where {T0, T1}
@@ -424,9 +426,10 @@ metric bracket is negative semi-definite and ``\Delta t > 0``.
 
 # The discrete gradients
 
-The keyword `gradient` takes either rule. [`GonzalezGradient`](@ref), the default, satisfies the
-identity ``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h`` to rounding,
-because it corrects the midpoint gradient by the two entropies and the displacement.
+The keyword `gradient` takes either rule. [`GonzalezGradient`](@ref), the default for particle
+models, satisfies the identity ``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h``
+to rounding, because it corrects the midpoint gradient by the two entropies and the
+displacement.
 [`AVFGradient`](@ref) averages the entropy gradient along the segment with an `nq`-point
 Gauß–Legendre rule, and takes that identity to the quadrature error and not to rounding, because
 ``S_h`` is not a polynomial in the velocities. The conservation holds for both rules, because it
@@ -440,10 +443,9 @@ its identity.
 state) and `abstol` must be finite and positive, and `max_iters` at least 1, or an
 `ArgumentError` that names the argument is thrown before any evaluation. Particle weights must
 be positive and finite. `max_iters` is the step budget: a `Fallback` of `m` members runs each
-member from ``v^n`` with `fld(max_iters - 1, m)` iterations. On non-convergence an
-`ErrorException` is thrown naming the status code, evaluation count, and last residual. The
-accepted state is projected before the stored velocities are overwritten; on any error the
-stored velocities are untouched.
+member from ``v^n`` with `fld(max_iters - 1, m)` iterations. On non-convergence an `ErrorException` is thrown naming the status code, evaluation count, and
+last residual. The accepted state is validated before the stored state is overwritten; on any
+error the stored state is untouched.
 
 # Cost
 

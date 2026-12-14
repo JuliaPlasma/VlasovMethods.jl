@@ -379,12 +379,15 @@ end
                 @test norm(L_sign * cvec) ≤ tol * nLs * norm(cvec)
             end
 
-            # Collisional vector field in 2D
+            # Collisional vector field in 2D (Matrix and flat Vector shapes)
             ḟ_D = similar(f̂_mat)
             ḟ_J = similar(f̂_mat)
+            ḟ_D_vec = similar(f̂_vec)
             VM.collisional_vectorfield!(ḟ_D, f̂_mat, mlb_D)
             VM.collisional_vectorfield!(ḟ_J, f̂_mat, mlb_J)
-            @test eltype(ḟ_D) === T && eltype(ḟ_J) === T
+            VM.collisional_vectorfield!(ḟ_D_vec, f̂_vec, mlb_D)
+            @test eltype(ḟ_D) === T && eltype(ḟ_J) === T && eltype(ḟ_D_vec) === T
+            @test norm(ḟ_D_vec - vec(ḟ_D)) ≤ tol * norm(vec(ḟ_D))
             @test norm(vec(ḟ_J) - scale_J .* vec(ḟ_D)) ≤ 2 * tol * norm(vec(ḟ_J))
             nMf = norm(qt.Mmat * vec(ḟ_D))
             for cvec in (pc.c0, pc.c1[1], pc.c1[2], pc.c2)
@@ -398,6 +401,7 @@ end
                 @test _alloc_efield(VM.entropy_gradient!, ∇S_mat, f̂_mat, mlb_D) == 0
                 @test _alloc_energy(a -> VM.entropy_value(a, mlb_D), f̂_mat) == 0
                 @test _alloc_efield(VM.collisional_vectorfield!, ḟ_D, f̂_mat, mlb_D) == 0
+                @test _alloc_efield(VM.collisional_vectorfield!, ḟ_D_vec, f̂_vec, mlb_D) == 0
             end
         end
 
@@ -483,13 +487,17 @@ end
                 @test norm(ys) ≤ tol * nL * norm(cvec)
             end
 
-            # collisional_vectorfield! agrees between :dense and :sparsified and conserves invariants
+            # collisional_vectorfield! agrees between :dense, :sparsified, and flat Vector shapes
             ḟ_dense = similar(f̂_mat)
             ḟ_sparse = similar(f̂_mat)
+            ḟ_sparse_vec = similar(f̂_vec)
             VM.collisional_vectorfield!(ḟ_dense, f̂_mat, m_dense)
             VM.collisional_vectorfield!(ḟ_sparse, f̂_mat, m_sparse)
-            @test eltype(ḟ_dense) === T && eltype(ḟ_sparse) === T
+            VM.collisional_vectorfield!(ḟ_sparse_vec, f̂_vec, m_sparse)
+            @test eltype(ḟ_dense) === T && eltype(ḟ_sparse) === T &&
+                  eltype(ḟ_sparse_vec) === T
             @test norm(vec(ḟ_sparse) - vec(ḟ_dense)) ≤ tol * norm(vec(ḟ_dense))
+            @test norm(ḟ_sparse_vec - vec(ḟ_sparse)) ≤ tol * norm(vec(ḟ_dense))
             ∇S = similar(f̂_mat)
             VM.entropy_gradient!(∇S, f̂_mat, m_sparse)
             @test dot(vec(∇S), vec(ḟ_sparse)) < zero(T)
@@ -532,6 +540,8 @@ end
                 @test _alloc4(VM.apply_bracket!, y_dense, f̂_mat, x_mat, m_dense) == 0
                 @test _alloc_efield(
                     VM.collisional_vectorfield!, ḟ_sparse, f̂_mat, m_sparse) == 0
+                @test _alloc_efield(
+                    VM.collisional_vectorfield!, ḟ_sparse_vec, f̂_vec, m_sparse) == 0
                 @test _alloc_efield(
                     VM.collisional_vectorfield!, ḟ_dense, f̂_mat, m_dense) == 0
             end

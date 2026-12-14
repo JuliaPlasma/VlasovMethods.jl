@@ -524,7 +524,12 @@ function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::Abst
     _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
     _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
     _apply_spline_landau_dispatch!(cache.LJ, cache, f̂, cache.J, model.γ)
-    _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
+    if size(f̂̇) == size(sdist)
+        _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
+    else
+        _spline_mass_solve!(cache.J, sdist, cache.LJ, cache.mwork)
+        copyto!(f̂̇, cache.J)
+    end
     scale = -PT(ν)
     @inbounds for i in eachindex(f̂̇)
         f̂̇[i] *= scale
@@ -544,7 +549,7 @@ function collisional_vectorfield!(
 
     cache = model.cache[T]
     Base.mightalias(f̂̇, cache.dS) && _throw_vf_cache_alias()
-    _spline_entropy_gradient!(cache.dS, f̂, sdist, cache)
+    _spline_entropy_gradient_core!(cache.dS, f̂, cache)
     return _apply_dg_rhs!(f̂̇, f̂, cache.dS, model.ν, model)
 end
 
