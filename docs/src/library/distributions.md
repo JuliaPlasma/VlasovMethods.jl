@@ -22,7 +22,8 @@ Pages = ["examples/example.jl", "examples/normal.jl", "examples/shiftednormalv.j
     "examples/uniform.jl", "examples/shifteduniform.jl", "examples/doublemaxwellian.jl",
     "examples/sum_maxwellian.jl", "examples/bump.jl", "examples/bumpontail.jl",
     "examples/anisotropic_bimaxwellian.jl", "examples/double_maxwellian_2d.jl",
-    "examples/bkw_distribution.jl"]
+    "examples/bkw_distribution.jl", "examples/skewed_bimodal.jl",
+    "examples/ring_distribution.jl"]
 ```
 
 ## Projections

@@ -76,6 +76,29 @@ function DoubleMaxwellian2D(; weights = (0.5, 0.5),
     return DoubleMaxwellian2D(weights, variances, means, seed)
 end
 
+function density(params::DoubleMaxwellian2D, v)
+    v1_raw, v2_raw = _unpack_2d_velocity(v, "density for DoubleMaxwellian2D")
+    T = float(promote_type(typeof(v1_raw), typeof(v2_raw),
+        typeof(params.weights[1]), typeof(params.weights[2]),
+        typeof(params.variances[1][1]), typeof(params.variances[1][2]),
+        typeof(params.variances[2][1]), typeof(params.variances[2][2]),
+        typeof(params.means[1][1]), typeof(params.means[1][2]),
+        typeof(params.means[2][1]), typeof(params.means[2][2])))
+    v1, v2 = T(v1_raw), T(v2_raw)
+    total = zero(T)
+    for c in 1:2
+        wc = T(params.weights[c])
+        σ1 = sqrt(T(params.variances[c][1]))
+        σ2 = sqrt(T(params.variances[c][2]))
+        m1 = T(params.means[c][1])
+        m2 = T(params.means[c][2])
+        u1 = (v1 - m1) / σ1
+        u2 = (v2 - m2) / σ2
+        total += ((wc * exp(-(u1 * u1 + u2 * u2) / T(2)) / (T(2) * T(π))) / σ1) / σ2
+    end
+    return total
+end
+
 function initialize!(dist::ParticleDistribution, params::DoubleMaxwellian2D,
         ::SamplingMethod = NoSampling())
     v = dist.particles.v
