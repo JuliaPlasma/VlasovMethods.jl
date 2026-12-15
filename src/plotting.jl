@@ -56,10 +56,11 @@ without calling [`weighted_histogram_2d`](@ref).
 # Throws
 
 - `ArgumentError` when a distribution holds no particles, when a domain is non-finite, empty, or
-  reversed, when `domain` is not positive and finite, when `nx`, `nv`, `nbins`, or `nlevels` is
-  not positive, when `grid_v` or `edges` has fewer than two strictly increasing finite points,
-  when `f_init` has no positive mass or temperature for a Maxwellian contour, or when particle
-  arrays are given without matching `w` and `edges`.
+  reversed, when `domain` is not positive and finite, when `npoints < 2`, when `nx`, `nv`, `nbins`,
+  or `nlevels` is not positive, when `grid_v` or `edges` has fewer than two strictly increasing
+  finite points, when `f_init` has no positive mass or temperature for a Maxwellian contour, when
+  `ref` is neither a matching array nor callable, or when particle arrays are given without
+  matching `w` and `edges`.
 - `DimensionMismatch` when sampled field or reference arrays do not match `grid_v`, or when
   particle velocity matrices do not match `2 × length(w)`.
 """
@@ -417,7 +418,9 @@ fig = plot_moments((t = t, T11 = T11, T22 = T22, M4 = M4, label = "Pairwise Land
     case = "bimaxwellian", gamma = 0.0)
 ```
 
-For 1D runs (carrying `kappa3` and/or `kappa4`, or `temperature`):
+For 1D runs (carrying `kappa3` and/or `kappa4`, or `temperature`), the plotted panels are selected
+by the run's fields, `nu` sets the analytical decay rate when positive, and `gamma` and `bkw_t0`
+are validated and apply only to 2D cases:
 - when cumulants `kappa3`/`kappa4` are present (such as `"skewed-bimodal"` or
   `"double-maxwellian"`), the left panel draws ``\kappa_3(t)`` and ``\kappa_4(t)`` alongside the
   exact exponential relaxation ``e^{-3\nu (t - t_1)}`` and ``e^{-4\nu (t - t_1)}`` (for `nu > 0`),
@@ -429,24 +432,26 @@ For 1D runs (carrying `kappa3` and/or `kappa4`, or `temperature`):
 
 For 2D runs (carrying `T11`, `T22`, `M4`, and optional `T12` and `mass`):
 - for `case == "bkw"`, the left panel draws ``M_4(t)`` against [`bkw_fourth_moment`](@ref) (when
-  `gamma == 0`) and the Maxwellian limit ``8 T_{\mathrm{eq}}^2``, and the right panel draws the
-  relative error against the exact curve (`gamma == 0`), the method difference
+  `gamma == 0`) and the Maxwellian limit ``8 T_{\mathrm{eq}}^2`` (when finite), and the right panel
+  draws the relative error against the exact curve (`gamma == 0`), the method difference
   ``M_4^{(1)} - M_4^{(2)}`` (multi-run, `gamma != 0`), or ``T_{11}, T_{22}`` (single run,
   `gamma != 0`);
 - for `case == "ring"`, the left panel draws ``M_4(t)`` with the Maxwellian limit
-  ``8 T_{\mathrm{eq}}^2`` and the right panel draws ``|M_4(t) - 8 T_{\mathrm{eq}}^2|`` on a
-  logarithmic axis with fitted [`decay_rate`](@ref) annotations;
-- for anisotropic cases (`"bimaxwellian"`, `"double-maxwellian"`, etc.), the left panel draws
-  ``T_{11}(t)``, ``T_{22}(t)``, and optional ``T_{12}(t)`` against the analytical
-  ``\lambda = 8\nu n`` curves (when `gamma == 0`, with ``n`` taken from `mass[1]` when present,
-  else `1`), and the right panel draws ``|T_{11} - T_{22}|`` (and optional ``|T_{12}|``) on a
-  logarithmic axis with [`anisotropy_decay_rate`](@ref) fits.
+  ``8 T_{\mathrm{eq}}^2`` (when finite) and the right panel draws ``|M_4(t) - 8 T_{\mathrm{eq}}^2|``
+  (or ``|M_4(t) - M_4(t_1)|`` when ``8 T_{\mathrm{eq}}^2`` overflows) on a logarithmic axis with
+  fitted [`decay_rate`](@ref) annotations;
+- for any other non-empty `case` string (anisotropic cases such as `"bimaxwellian"` or
+  `"double-maxwellian"`), the left panel draws ``T_{11}(t)``, ``T_{22}(t)``, and optional
+  ``T_{12}(t)`` against the analytical ``\lambda = 8\nu n`` curves (when `gamma == 0`, with ``n``
+  taken from `mass[1]` when present, else `1`), and the right panel draws ``|T_{11} - T_{22}|``
+  (and optional ``|T_{12}|``) on a logarithmic axis with [`anisotropy_decay_rate`](@ref) fits.
 
 # Throws
 
-- `ArgumentError` when `runs` is empty, when any run holds fewer than two time steps, when 1D and
-  2D runs are mixed, when `gamma` is non-finite or `nu` or `bkw_t0` is negative or non-finite, or
-  when two compared runs share no overlapping time interval.
+- `ArgumentError` when `runs` is empty, when `case` is empty, when any run holds fewer than two
+  time steps, when 1D and 2D runs are mixed, when compared 1D runs do not share compatible moment
+  fields, when a 2D run lacks `M4`, when `gamma` is non-finite or `nu` or `bkw_t0` is negative or
+  non-finite, or when compared runs share no overlapping time interval.
 - `DimensionMismatch` when any moment array differs in length from `t`.
 """
 function plot_moments end
@@ -555,9 +560,11 @@ animate_collision_evolution("collision.gif", run, frames; case = "bkw", gamma = 
 ```
 
 `run` is a `NamedTuple` carrying `t`, `mass`, `momentum` (vector in 1D, `2 × n` matrix in 2D),
-`energy`, `entropy`, `grid_v`, `domain` (or `vdomain` in 1D), optional `edges` (required when
-frames carry particles), optional `label`, and the 1D (`kappa3`/`kappa4`/`temperature`) or 2D
-(`T11`, `T22`, `M4`) moment histories.
+`energy`, `entropy`, `grid_v`, `domain` (a positive scalar half-width, or in 1D also a 2-tuple
+`(va, vb)` or `vdomain`), optional `edges` (required when frames carry particles), optional
+`label`, and the 1D (`kappa3`/`kappa4`/`temperature`) or 2D (`T11`, `T22`, `M4`) moment histories.
+In 2D, `case` selects `"bkw"`, `"ring"`, or anisotropic second moments (any other non-empty
+string); `gamma` and `bkw_t0` apply to 2D cases and are validated on all calls.
 
 Each element of `frames` carries 1-based `index`, `t`, `fs` (length `length(grid_v)` in 1D or
 `length(grid_v) × length(grid_v)` in 2D), optional `v` and `w` (`nothing` for pure-spline frames),
@@ -567,11 +574,13 @@ undershoots occur.
 
 # Throws
 
-- `ArgumentError` when `frames` is empty, when `run.t` has fewer than two entries, when `domain` is
-  not positive and finite, when `framerate < 1`, when `v` is provided without `w` (or vice versa),
-  when particle frames lack `run.edges`, or when a frame index is out of bounds.
+- `ArgumentError` when `frames` is empty, when `case` is empty, when `gamma`, `nu`, or `bkw_t0` is
+  invalid, when `run` lacks required fields or `run.t` has fewer than two entries, when `domain` is
+  not positive and finite (or not a valid 1D interval), when `framerate < 1`, when `v` is provided
+  without `w` (or vice versa), when particle and pure-spline frames are mixed, when particle frames
+  lack `run.edges`, or when a frame index is non-integer or out of bounds.
 - `DimensionMismatch` when any history or frame array does not match `run.t`, `run.grid_v`, or the
-  particle weight dimensions.
+  particle velocity and weight dimensions.
 """
 function animate_collision_evolution end
 
@@ -592,15 +601,19 @@ animate_collision_comparison("compare.gif", run1, run2, frames; case = "bkw", ga
 ```
 
 `run1` and `run2` have the fields of [`animate_collision_evolution`](@ref) and must share the same
-velocity dimensionality and overlapping time intervals. Each element of `frames` carries `t`,
-1-based `idx1` and `idx2`, `fs1`, `fs2`, optional `v1`/`w1` and `v2`/`w2` (independently allowed to
-be `nothing` for particle-vs-spline or spline-vs-spline comparisons), and optional `ref`.
+velocity dimensionality, matching `domain` and `grid_v`, and overlapping time intervals. Each
+element of `frames` carries `t`, 1-based `idx1` and `idx2`, `fs1`, `fs2`, optional `v1`/`w1` and
+`v2`/`w2` (independently allowed to be `nothing` for particle-vs-spline or spline-vs-spline
+comparisons), and optional `ref`.
 
 # Throws
 
-- `ArgumentError` when `frames` is empty, when either run holds fewer than two times, when `run1`
-  and `run2` differ in dimensionality or share no overlapping time interval, when `domain` is not
-  positive and finite, when `framerate < 1`, or when particle/weight presence is inconsistent.
-- `DimensionMismatch` when any history or frame array does not match the grid or weight dimensions.
+- `ArgumentError` when `frames` is empty, when `case` is empty, when `gamma`, `nu`, or `bkw_t0` is
+  invalid, when either run lacks required fields or holds fewer than two times, when `run1` and
+  `run2` differ in dimensionality, `domain`, or `grid_v` values, or share no overlapping time
+  interval, when `domain` is invalid, when `framerate < 1`, when a frame index is non-integer or
+  out of bounds, or when particle/weight presence is inconsistent.
+- `DimensionMismatch` when any history or frame array does not match the grid or particle velocity
+  and weight dimensions.
 """
 function animate_collision_comparison end

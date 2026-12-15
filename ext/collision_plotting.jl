@@ -62,6 +62,62 @@ function _check_positive_int(n::Integer, name::AbstractString)
     return Int(n)
 end
 
+function _check_not_bool(v::AbstractArray, name::AbstractString)
+    (eltype(v) === Bool || any(x -> x isa Bool, v)) &&
+        throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    return nothing
+end
+
+function _check_case(case::AbstractString)
+    isempty(strip(case)) && throw(ArgumentError("case must be a non-empty string"))
+    return String(case)
+end
+
+function _require_field(nt::NamedTuple, field::Symbol, context::AbstractString = "run")
+    hasproperty(nt, field) || throw(ArgumentError("$context must carry `$field`"))
+    val = getproperty(nt, field)
+    val === nothing && throw(ArgumentError("$context.`$field` must not be nothing"))
+    return val
+end
+
+function _vec_or_row_f64(arr, name::AbstractString)
+    if arr isa AbstractVector{<:Real}
+        return _vec_f64(arr, name)
+    elseif arr isa AbstractMatrix{<:Real}
+        size(arr, 1) == 1 || throw(DimensionMismatch(
+            "$name must be a vector or a 1 × N matrix, got size $(size(arr))"))
+        return _vec_f64(vec(arr), name)
+    else
+        throw(ArgumentError(
+            "$name must be a real vector or 1 × N matrix, got $(typeof(arr))"))
+    end
+end
+
+function _particles_2d_mat(arr, name::AbstractString)
+    if arr isa AbstractMatrix{<:Real}
+        size(arr, 1) == 2 || throw(DimensionMismatch(
+            "2D $name must have 2 rows, got size $(size(arr))"))
+        return _mat_f64(arr, name)
+    elseif arr isa AbstractVector{<:Real}
+        throw(DimensionMismatch("2D $name must be a 2 × N matrix, got a vector"))
+    else
+        throw(ArgumentError(
+            "2D $name must be a real 2 × N matrix, got $(typeof(arr))"))
+    end
+end
+
+function _safe_padded_limits(lo::Float64, hi::Float64, min_pad::Float64)
+    span = hi - lo
+    pad = isfinite(span) ? max(0.08 * span, min_pad) : min_pad
+    y_lo = isfinite(lo - pad) ? lo - pad : lo
+    y_hi = isfinite(hi + pad) ? hi + pad : hi
+    if !(y_hi > y_lo)
+        y_lo = isfinite(prevfloat(lo)) ? prevfloat(lo) : lo
+        y_hi = isfinite(nextfloat(hi)) ? nextfloat(hi) : hi
+    end
+    return y_lo, y_hi
+end
+
 function _check_grid(v::AbstractVector{<:Real}, name::AbstractString)
     length(v) ≥ 2 || throw(ArgumentError("$name must hold at least two points"))
     gv = _vec_f64(v, name)
@@ -77,10 +133,12 @@ function _extract_domain_1d(dom, name::AbstractString)
         dom[1], dom[2]
     elseif hasproperty(dom, :left) && hasproperty(dom, :right)
         dom.left, dom.right
-    else
+    elseif (dom isa AbstractVector && length(dom) == 2) || dom isa AbstractRange
         first(dom), last(dom)
+    else
+        throw(ArgumentError("$name must be a 2-tuple (lo, hi) or interval, got $dom"))
     end
-    (a_raw isa Bool || b_raw isa Bool) &&
+    (a_raw isa Real && b_raw isa Real && !(a_raw isa Bool) && !(b_raw isa Bool)) ||
         throw(ArgumentError("$name must have finite real ends"))
     a, b = Float64(a_raw), Float64(b_raw)
     isfinite(a) && isfinite(b) ||
@@ -117,15 +175,15 @@ end
 
 function _weighted_histogram_1d(v::AbstractVector{<:Real}, w::AbstractVector{<:Real},
         edges::AbstractVector{<:Real})
-    length(v) == length(w) || throw(DimensionMismatch(
-        "v holds $(length(v)) particles; w holds $(length(w)) weights"))
+    vf = _vec_f64(v, "v")
+    wf = _vec_f64(w, "w")
+    length(vf) == length(wf) || throw(DimensionMismatch(
+        "v holds $(length(vf)) particles; w holds $(length(wf)) weights"))
     ed = _check_grid(edges, "edges")
     nb = length(ed) - 1
     heights = zeros(Float64, nb)
     elo, ehi = ed[1], ed[end]
-    for (vk_raw, wk_raw) in zip(v, w)
-        vk = Float64(vk_raw)
-        wk = Float64(wk_raw)
+    for (vk, wk) in zip(vf, wf)
         isfinite(vk) && isfinite(wk) || continue
         elo ≤ vk ≤ ehi || continue
         idx = clamp(searchsortedlast(ed, vk), 1, nb)
@@ -160,9 +218,10 @@ function _collision_label(run, idx::Int)
 end
 
 function _collision_vdim(run::NamedTuple)
-    if run.momentum isa AbstractVector
+    mom = _require_field(run, :momentum, "run")
+    if mom isa AbstractVector
         return 1
-    elseif run.momentum isa AbstractMatrix
+    elseif mom isa AbstractMatrix
         return 2
     else
         throw(ArgumentError("momentum must be a vector (1D) or a 2 × n matrix (2D)"))
@@ -221,39 +280,61 @@ function _rel_drift_typed(Q::AbstractVector, Q0)
 end
 
 function _collision_validate_conservation(run::NamedTuple)
-    t = _vec_f64(run.t, "t")
+    t_raw = _require_field(run, :t, "run")
+    m_raw = _require_field(run, :mass, "run")
+    e_raw = _require_field(run, :energy, "run")
+    t = _vec_f64(t_raw, "t")
     n = length(t)
     n ≥ 2 || throw(ArgumentError("a collision run must hold at least two times, got $n"))
-    length(run.mass) == n || throw(DimensionMismatch(
-        "mass holds $(length(run.mass)) values; t holds $n"))
-    length(run.energy) == n || throw(DimensionMismatch(
-        "energy holds $(length(run.energy)) values; t holds $n"))
+    m = _vec_f64(m_raw, "mass")
+    e = _vec_f64(e_raw, "energy")
+    length(m) == n || throw(DimensionMismatch(
+        "mass holds $(length(m)) values; t holds $n"))
+    length(e) == n || throw(DimensionMismatch(
+        "energy holds $(length(e)) values; t holds $n"))
     vdim = _collision_vdim(run)
     if vdim == 1
-        length(run.momentum) == n || throw(DimensionMismatch(
-            "momentum holds $(length(run.momentum)) values; t holds $n"))
-        p0 = Float64(first(run.momentum))
+        p = _vec_f64(run.momentum, "momentum")
+        length(p) == n || throw(DimensionMismatch(
+            "momentum holds $(length(p)) values; t holds $n"))
+        p0 = p[1]
         isfinite(p0) ||
             throw(ArgumentError("initial momentum must be finite, got $p0"))
     else
-        size(run.momentum, 1) == 2 || throw(DimensionMismatch(
-            "2D momentum must have 2 rows, got $(size(run.momentum, 1))"))
-        size(run.momentum, 2) == n || throw(DimensionMismatch(
-            "momentum holds $(size(run.momentum, 2)) columns; t holds $n"))
-        r1 = firstindex(run.momentum, 1)
-        c1 = firstindex(run.momentum, 2)
-        p01 = Float64(run.momentum[r1, c1])
-        p02 = Float64(run.momentum[r1 + 1, c1])
+        P = _mat_f64(run.momentum, "momentum")
+        size(P, 1) == 2 || throw(DimensionMismatch(
+            "2D momentum must have 2 rows, got $(size(P, 1))"))
+        size(P, 2) == n || throw(DimensionMismatch(
+            "momentum holds $(size(P, 2)) columns; t holds $n"))
+        p01, p02 = P[1, 1], P[2, 1]
         isfinite(p01) && isfinite(p02) ||
             throw(ArgumentError("initial momentum must be finite, got ($p01, $p02)"))
     end
-    m0 = Float64(first(run.mass))
-    e0 = Float64(first(run.energy))
+    m0 = m[1]
+    e0 = e[1]
     isfinite(m0) && !iszero(m0) ||
         throw(ArgumentError("initial mass must be finite and non-zero, got $m0"))
     isfinite(e0) && !iszero(e0) ||
         throw(ArgumentError("initial energy must be finite and non-zero, got $e0"))
     return vdim
+end
+
+function _clipped_run_drifts(run::NamedTuple, floor_val::Float64)
+    t_all = _vec_f64(run.t, "t")
+    m = _vec_f64(run.mass, "mass")
+    e = _vec_f64(run.energy, "energy")
+    dm_c = _collision_clip_log([_rel_drift_f64(x, m[1]) for x in m], floor_val)
+    de_c = _collision_clip_log([_rel_drift_f64(x, e[1]) for x in e], floor_val)
+    dp_c = if _collision_vdim(run) == 1
+        p = _vec_f64(run.momentum, "momentum")
+        _collision_clip_log([abs(x - p[1]) for x in p], floor_val)
+    else
+        P = _mat_f64(run.momentum, "momentum")
+        _collision_clip_log(
+            [hypot(P[1, k] - P[1, 1], P[2, k] - P[2, 1]) for k in eachindex(t_all)],
+            floor_val)
+    end
+    return t_all, dm_c, dp_c, de_c
 end
 
 function _collision_drifts(run::NamedTuple)
@@ -329,7 +410,9 @@ end
 function _collision_contour_levels(fmax::Real, nlevels::Integer)
     fm = Float64(fmax)
     isfinite(fm) && fm > 0 || return Float64[]
-    return collect(range(0.08 * fm, 0.92 * fm; length = Int(nlevels)))
+    nl = Int(nlevels)
+    nl == 1 && return [0.5 * fm]
+    return collect(range(0.08 * fm, 0.92 * fm; length = nl))
 end
 
 function _finite_extrema(arrays...; default::Tuple{Float64, Float64} = (0.0, 1.0))
@@ -362,6 +445,15 @@ function _collision_check_time_overlap(t1::AbstractVector{<:Real},
     return t_start, t_end, tol
 end
 
+function _collision_check_all_time_overlaps(t_vecs)
+    length(t_vecs) < 2 && return nothing
+    for i in 1:(length(t_vecs) - 1), j in (i + 1):length(t_vecs)
+
+        _collision_check_time_overlap(t_vecs[i], t_vecs[j])
+    end
+    return nothing
+end
+
 function _linear_interp(t_src::Vector{Float64}, y_src::Vector{Float64},
         t_dst::Vector{Float64})
     n_src = length(t_src)
@@ -376,7 +468,12 @@ function _linear_interp(t_src::Vector{Float64}, y_src::Vector{Float64},
             out[i] = y_src[min(j, n_src)]
         else
             dt = t_src[j + 1] - t_src[j]
-            α = isfinite(dt) && dt > 0 ? clamp((ti - t_src[j]) / dt, 0.0, 1.0) : 0.0
+            α = if isfinite(dt)
+                dt > 0 ? clamp((ti - t_src[j]) / dt, 0.0, 1.0) : 0.0
+            else
+                half_dt = 0.5 * t_src[j + 1] - 0.5 * t_src[j]
+                half_dt > 0 ? clamp((0.5 * ti - 0.5 * t_src[j]) / half_dt, 0.0, 1.0) : 0.0
+            end
             out[i] = (1.0 - α) * y_src[j] + α * y_src[j + 1]
         end
     end
@@ -413,8 +510,11 @@ function _eval_ref_1d(ref, vgrid::Vector{Float64})
         length(ref) == length(vgrid) || throw(DimensionMismatch(
             "ref holds $(length(ref)) values; expected $(length(vgrid))"))
         return _vec_f64(ref, "ref")
-    else
+    elseif applicable(ref, vgrid[1])
         return [Float64(ref(v)) for v in vgrid]
+    else
+        throw(ArgumentError(
+            "ref must be a vector of length $(length(vgrid)) or a callable f(v)"))
     end
 end
 
@@ -425,17 +525,13 @@ function _eval_ref_2d(ref, gv1::Vector{Float64}, gv2::Vector{Float64})
         size(ref) == (n1, n2) || throw(DimensionMismatch(
             "ref has size $(size(ref)); expected ($n1, $n2)"))
         return _mat_f64(ref, "ref")
+    elseif applicable(ref, gv1[1], gv2[1])
+        return [Float64(ref(v1, v2)) for v1 in gv1, v2 in gv2]
+    elseif applicable(ref, (gv1[1], gv2[1]))
+        return [Float64(ref((v1, v2))) for v1 in gv1, v2 in gv2]
     else
-        out = Matrix{Float64}(undef, n1, n2)
-        for (j, v2) in enumerate(gv2), (i, v1) in enumerate(gv1)
-
-            out[i, j] = if applicable(ref, v1, v2)
-                Float64(ref(v1, v2))
-            else
-                Float64(ref((v1, v2)))
-            end
-        end
-        return out
+        throw(ArgumentError(
+            "ref must be a matrix of size ($n1, $n2) or a callable f(v1, v2) / f((v1, v2))"))
     end
 end
 
@@ -636,6 +732,29 @@ function _draw_2d_panel!(ax, hm_x, hm_y, hm_data, gv1, gv2, fs_mat, ref_mat,
     return hm
 end
 
+function _add_2d_legend_and_colorbar!(fig, ax, cb_col::Int, hm, has_ref::Bool,
+        ref_label::AbstractString; contour_label::AbstractString = "fₛ contours",
+        labelsize::Int = 11, cb_width = nothing)
+    elems = [
+        LineElement(color = :white, linewidth = 1.5),
+        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
+    ]
+    labels = [String(contour_label), "fₛ = 0"]
+    if has_ref
+        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
+        push!(labels, String(ref_label))
+    end
+    axislegend(ax, elems, labels; position = :rt,
+        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
+        labelsize)
+    if cb_width === nothing
+        Colorbar(fig[1, cb_col], hm; label = "Density f(v₁, v₂)")
+    else
+        Colorbar(fig[1, cb_col], hm; label = "Density f(v₁, v₂)", width = cb_width)
+    end
+    return nothing
+end
+
 function VlasovMethods.plot_distribution(dist::SplineDistribution{DT, XD, 2};
         domain = nothing, npoints::Integer = 65, ref = nothing,
         ref_label::AbstractString = "reference", nlevels::Integer = 6,
@@ -657,19 +776,7 @@ function VlasovMethods.plot_distribution(dist::SplineDistribution{DT, XD, 2};
     ax = Axis(fig[1, 1]; xlabel = "v₁", ylabel = "v₂", title = String(title),
         aspect = 1, limits = (v1a, v1b, v2a, v2b))
     hm = _draw_2d_panel!(ax, gv1, gv2, fs, gv1, gv2, fs, ref_mat, cmax, levels)
-    elems = [
-        LineElement(color = :white, linewidth = 1.5),
-        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
-    ]
-    labels = ["fₛ contours", "fₛ = 0"]
-    if ref_mat !== nothing
-        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
-        push!(labels, String(ref_label))
-    end
-    axislegend(ax, elems, labels; position = :rt,
-        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
-        labelsize = 11)
-    Colorbar(fig[1, 2], hm; label = "Density f(v₁, v₂)")
+    _add_2d_legend_and_colorbar!(fig, ax, 2, hm, ref_mat !== nothing, ref_label)
     return fig
 end
 
@@ -707,20 +814,8 @@ function VlasovMethods.plot_distribution(
         aspect = 1, limits = (v1a, v1b, v2a, v2b))
     hm = _draw_2d_panel!(ax1, gv1, gv2, fi, gv1, gv2, fi, ri, cmax, levels)
     _draw_2d_panel!(ax2, gv1, gv2, ff, gv1, gv2, ff, rf, cmax, levels)
-
-    elems = [
-        LineElement(color = :white, linewidth = 1.5),
-        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
-    ]
-    labels = ["fₛ contours", "fₛ = 0"]
-    if ri !== nothing || rf !== nothing
-        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
-        push!(labels, String(ref_label))
-    end
-    axislegend(ax1, elems, labels; position = :rt,
-        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
-        labelsize = 11)
-    Colorbar(fig[1, 3], hm; label = "Density f(v₁, v₂)")
+    _add_2d_legend_and_colorbar!(
+        fig, ax1, 3, hm, ri !== nothing || rf !== nothing, ref_label)
     return fig
 end
 
@@ -761,19 +856,7 @@ function VlasovMethods.plot_distribution(
         aspect = 1, limits = (v1a, v1b, v2a, v2b))
     hm = _draw_2d_panel!(ax1, ed1, ed2, H, gv1, gv2, fs, ref_mat, cmax, levels)
     _draw_2d_panel!(ax2, gv1, gv2, fs, gv1, gv2, fs, ref_mat, cmax, levels)
-    elems = [
-        LineElement(color = :white, linewidth = 1.5),
-        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
-    ]
-    labels = ["fₛ contours", "fₛ = 0"]
-    if ref_mat !== nothing
-        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
-        push!(labels, String(ref_label))
-    end
-    axislegend(ax1, elems, labels; position = :rt,
-        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
-        labelsize = 11)
-    Colorbar(fig[1, 3], hm; label = "Density f(v₁, v₂)")
+    _add_2d_legend_and_colorbar!(fig, ax1, 3, hm, ref_mat !== nothing, ref_label)
     return fig
 end
 
@@ -865,20 +948,8 @@ function VlasovMethods.plot_distribution(
 
     hm = _draw_2d_panel!(ax1, x1_hm, x1_hm, H_init, gv, gv, fi, ri, cmax, levels)
     _draw_2d_panel!(ax2, x2_hm, x2_hm, H_final, gv, gv, ff, rf, cmax, levels)
-
-    elems = [
-        LineElement(color = :white, linewidth = 1.5),
-        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.5)
-    ]
-    labels = ["fₛ contours", "fₛ = 0"]
-    if ri !== nothing || rf !== nothing
-        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 2.0))
-        push!(labels, String(ref_label))
-    end
-    axislegend(ax1, elems, labels; position = :rt,
-        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
-        labelsize = 11)
-    Colorbar(fig[1, 3], hm; label = "Density f(v₁, v₂)")
+    _add_2d_legend_and_colorbar!(
+        fig, ax1, 3, hm, ri !== nothing || rf !== nothing, ref_label)
     return fig
 end
 
@@ -888,9 +959,13 @@ end
 
 function VlasovMethods.plot_conservation(t::AbstractVector{<:Real}, quantities;
         labels = ("mass", "momentum", "energy"), title::AbstractString = "")
+    _check_not_bool(t, "t")
     isempty(quantities) && throw(ArgumentError("`quantities` holds no quantity"))
     length(labels) == length(quantities) || throw(_mismatch(
         "labels" => length(labels), "quantities" => length(quantities), "entries"))
+    for (l, Q) in zip(labels, quantities)
+        _check_not_bool(Q, string(l))
+    end
     _check_lengths("t" => t, (string(l) => Q for (l, Q) in zip(labels, quantities))...)
 
     fig = Figure()
@@ -969,6 +1044,8 @@ end
 
 function VlasovMethods.plot_entropy(t::AbstractVector{<:Real}, S::AbstractVector{<:Real};
         title::AbstractString = "")
+    _check_not_bool(t, "t")
+    _check_not_bool(S, "S")
     _check_lengths("t" => t, "S" => S)
 
     fig = Figure()
@@ -1026,13 +1103,14 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         undef, length(run_list))
     has_rel = false
     for (i, r) in enumerate(run_list)
-        tv = _vec_f64(r.t, "t")
+        tv = _vec_f64(_require_field(r, :t, "run"), "t")
         n = length(tv)
         n ≥ 2 ||
             throw(ArgumentError("a collision run must hold at least two times, got $n"))
-        length(r.entropy) == n || throw(DimensionMismatch(
-            "entropy holds $(length(r.entropy)) values; t holds $n"))
-        tf, Sf = _finite_pairs(tv, _vec_f64(r.entropy, "entropy"), "t", "entropy")
+        ent_raw = _require_field(r, :entropy, "run")
+        length(ent_raw) == n || throw(DimensionMismatch(
+            "entropy holds $(length(ent_raw)) values; t holds $n"))
+        tf, Sf = _finite_pairs(tv, _vec_f64(ent_raw, "entropy"), "t", "entropy")
         length(tf) ≥ 2 || throw(ArgumentError(
             "a collision run must hold at least two finite (t, entropy) pairs"))
         ent_pairs[i] = (tf, Sf)
@@ -1048,6 +1126,7 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         end
     end
 
+    _collision_check_all_time_overlaps([p[1] for p in ent_pairs])
     t_lo, t_hi = _collision_time_span([p[1] for p in ent_pairs])
     fig = Figure(size = has_rel ? (1380, 400) : (980, 400), fontsize = 13)
     ax1 = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h(t)", title = String(title),
@@ -1109,9 +1188,17 @@ end
 function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
     has_k3 = any(r -> hasproperty(r, :kappa3) && r.kappa3 !== nothing, run_list)
     has_k4 = any(r -> hasproperty(r, :kappa4) && r.kappa4 !== nothing, run_list)
+    if has_k3 || has_k4
+        all(
+            r -> (hasproperty(r, :kappa3) && r.kappa3 !== nothing) ||
+                 (hasproperty(r, :kappa4) && r.kappa4 !== nothing),
+            run_list) ||
+            throw(ArgumentError(
+                "all compared 1D runs must provide compatible moment fields (cumulants or temperature)"))
+    end
     t_vecs = Vector{Float64}[]
     for r in run_list
-        tv = _vec_f64(r.t, "t")
+        tv = _vec_f64(_require_field(r, :t, "run"), "t")
         n = length(tv)
         n ≥ 2 ||
             throw(ArgumentError("a collision run must hold at least two times, got $n"))
@@ -1129,6 +1216,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 "temperature holds $(length(r.temperature)) values; t holds $n"))
         end
     end
+    _collision_check_all_time_overlaps(t_vecs)
     t_lo, t_hi = _collision_time_span(t_vecs)
 
     fig = Figure(size = (980, 400), fontsize = 13)
@@ -1278,6 +1366,7 @@ end
 function VlasovMethods.plot_moments(runs; case::AbstractString,
         gamma::Real = 0.0, nu::Real = 1.0, bkw_t0::Real = 0.2,
         title::AbstractString = "")
+    _check_case(case)
     γf = _check_finite_scalar(gamma, "gamma")
     νf = _check_nonneg_scalar(nu, "nu")
     t0f = _check_nonneg_scalar(bkw_t0, "bkw_t0")
@@ -1295,7 +1384,7 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
     M4_vecs = Vector{Float64}[]
     T12_vecs = Vector{Union{Nothing, Vector{Float64}}}(nothing, length(run_list))
     for (i, r) in enumerate(run_list)
-        tv = _vec_f64(r.t, "t")
+        tv = _vec_f64(_require_field(r, :t, "run"), "t")
         n = length(tv)
         n ≥ 2 ||
             throw(ArgumentError("a collision run must hold at least two times, got $n"))
@@ -1303,7 +1392,8 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             "T11 holds $(length(r.T11)) values; t holds $n"))
         length(r.T22) == n || throw(DimensionMismatch(
             "T22 holds $(length(r.T22)) values; t holds $n"))
-        hasproperty(r, :M4) || throw(ArgumentError("2D run must carry M4"))
+        hasproperty(r, :M4) && r.M4 !== nothing ||
+            throw(ArgumentError("2D run must carry M4"))
         length(r.M4) == n || throw(DimensionMismatch(
             "M4 holds $(length(r.M4)) values; t holds $n"))
         push!(t_vecs, tv)
@@ -1317,6 +1407,7 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
         end
     end
 
+    _collision_check_all_time_overlaps(t_vecs)
     t_lo, t_hi = _collision_time_span(t_vecs)
     is_maxwell = γf == 0.0
     n0 = if hasproperty(run_list[1], :mass) && run_list[1].mass !== nothing &&
@@ -1348,9 +1439,10 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             lines!(ax1, t_ref, m4_ex; color = :black, linestyle = :dot, linewidth = 1.6,
                 label = "exact 8K(2−K)")
         end
-        T_eq = 0.5 * (T11_vecs[1][1] + T22_vecs[1][1])
-        if isfinite(T_eq)
-            hlines!(ax1, [8.0 * T_eq^2]; color = :gray45, linestyle = :dashdot,
+        T_eq = 0.5 * T11_vecs[1][1] + 0.5 * T22_vecs[1][1]
+        m4_eq = 8.0 * T_eq^2
+        if isfinite(m4_eq)
+            hlines!(ax1, [m4_eq]; color = :gray45, linestyle = :dashdot,
                 linewidth = 1.2, label = "Maxwellian 8T_eq²")
         end
         xlims!(ax1, t_lo, t_hi)
@@ -1410,18 +1502,24 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
                 linestyle = _COLLISION_STYLES[mod1(i, length(_COLLISION_STYLES))],
                 linewidth = 2.0, label = _collision_label(r, i))
         end
-        T_eq = 0.5 * (T11_vecs[1][1] + T22_vecs[1][1])
+        T_eq = 0.5 * T11_vecs[1][1] + 0.5 * T22_vecs[1][1]
         m4_eq = 8.0 * T_eq^2
-        if isfinite(m4_eq)
+        use_eq = isfinite(m4_eq)
+        if use_eq
             hlines!(ax1, [m4_eq]; color = :gray45, linestyle = :dashdot, linewidth = 1.2,
                 label = "Maxwellian 8T_eq²")
         end
         xlims!(ax1, t_lo, t_hi)
         axislegend(ax1; position = :rb, labelsize = 11)
 
-        ax2 = Axis(fig[1, 2]; xlabel = "t", ylabel = "|M₄(t) − 8T_eq²|", yscale = log10,
+        ref_m4 = use_eq ? m4_eq : m4_pairs[1][2][1]
+        ax2 = Axis(fig[1, 2]; xlabel = "t",
+            ylabel = use_eq ? "|M₄(t) − 8T_eq²|" : "|M₄(t) − M₄(t₁)|", yscale = log10,
             title = "Fourth moment relaxation", xautolimitmargin = (0.0f0, 0.0f0))
-        gap_series = [abs.(ym .- m4_eq) for (_, ym) in m4_pairs]
+        gap_series = [[let d = y - ref_m4
+                           isfinite(d) ? abs(d) : floatmax(Float64)
+                       end
+                       for y in ym] for (_, ym) in m4_pairs]
         gfloor = _collision_drift_floor(gap_series)
         glo, ghi = _collision_log_limits(gap_series, gfloor)
         for (i, (r, (tm, _), gap)) in enumerate(zip(run_list, m4_pairs, gap_series))
@@ -1449,7 +1547,7 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
                 _series!(ax1, t12, y12; color = :seagreen, linewidth = 1.6,
                     linestyle = :dash, label = "T₁₂")
             end
-            T_eq = 0.5 * (T11_vecs[1][1] + T22_vecs[1][1])
+            T_eq = 0.5 * T11_vecs[1][1] + 0.5 * T22_vecs[1][1]
             if isfinite(T_eq)
                 hlines!(ax1, [T_eq]; color = :gray45, linestyle = :dashdot,
                     linewidth = 1.2, label = "T_eq = $(_collision_fmt(T_eq))")
@@ -1472,8 +1570,8 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             end
         end
         if is_maxwell
-            T_eq = 0.5 * (T11_vecs[1][1] + T22_vecs[1][1])
-            Δ0 = 0.5 * (T11_vecs[1][1] - T22_vecs[1][1])
+            T_eq = 0.5 * T11_vecs[1][1] + 0.5 * T22_vecs[1][1]
+            Δ0 = 0.5 * T11_vecs[1][1] - 0.5 * T22_vecs[1][1]
             t0_1 = t_vecs[1][1]
             if isfinite(T_eq) && isfinite(Δ0) && isfinite(t0_1)
                 t_ref = collect(range(t_lo, t_hi; length = 200))
@@ -1546,54 +1644,83 @@ end
 # Unified `animate_collision_evolution` and `animate_collision_comparison`
 # ------------------------------------------------------------------------------
 
+function _check_optional_edges(run::NamedTuple, needs_edges::Bool)
+    if hasproperty(run, :edges) && run.edges !== nothing
+        return _check_grid(run.edges, "edges")
+    elseif needs_edges
+        throw(ArgumentError("run must provide edges when frames carry particles"))
+    else
+        return nothing
+    end
+end
+
+function _check_run_particle_flags(frame_vec, vkey::Symbol, wkey::Symbol,
+        run_desc::AbstractString)
+    flags = Bool[]
+    for (k, fr) in enumerate(frame_vec)
+        v_val, _ = _frame_has_particles(fr, vkey, wkey, k)
+        push!(flags, v_val !== nothing)
+    end
+    allequal(flags) || throw(ArgumentError(
+        "all frames of $run_desc must either carry particles or be pure-spline"))
+    return first(flags)
+end
+
+function _check_matching_grids(gv1::Vector{Float64}, gv2::Vector{Float64})
+    ng = length(gv1)
+    length(gv2) == ng || throw(DimensionMismatch(
+        "run2 grid_v has length $(length(gv2)); run1 has $ng"))
+    span = gv1[end] - gv1[1]
+    atol = 1e-6 * span
+    all(i -> isapprox(gv1[i], gv2[i]; rtol = 1e-6, atol), 1:ng) ||
+        throw(ArgumentError("run1 and run2 must share matching grid_v values"))
+    return ng
+end
+
 function _validate_anim_run_2d(run::NamedTuple, needs_edges::Bool)
     _collision_validate_conservation(run)
     n = length(run.t)
-    length(run.entropy) == n || throw(DimensionMismatch(
-        "entropy holds $(length(run.entropy)) values; t holds $n"))
-    length(run.T11) == n || throw(DimensionMismatch(
-        "T11 holds $(length(run.T11)) values; t holds $n"))
-    length(run.T22) == n || throw(DimensionMismatch(
-        "T22 holds $(length(run.T22)) values; t holds $n"))
-    length(run.M4) == n || throw(DimensionMismatch(
-        "M4 holds $(length(run.M4)) values; t holds $n"))
-    dom = _check_positive_scalar(run.domain, "domain")
-    gv = _check_grid(run.grid_v, "grid_v")
-    ed = if needs_edges
-        hasproperty(run, :edges) && run.edges !== nothing ||
-            throw(ArgumentError("run must provide edges when frames carry particles"))
-        _check_grid(run.edges, "edges")
-    elseif hasproperty(run, :edges) && run.edges !== nothing
-        _check_grid(run.edges, "edges")
-    else
-        nothing
-    end
+    ent = _require_field(run, :entropy, "run")
+    T11 = _require_field(run, :T11, "run")
+    T22 = _require_field(run, :T22, "run")
+    M4 = _require_field(run, :M4, "run")
+    length(ent) == n || throw(DimensionMismatch(
+        "entropy holds $(length(ent)) values; t holds $n"))
+    length(T11) == n || throw(DimensionMismatch(
+        "T11 holds $(length(T11)) values; t holds $n"))
+    length(T22) == n || throw(DimensionMismatch(
+        "T22 holds $(length(T22)) values; t holds $n"))
+    length(M4) == n || throw(DimensionMismatch(
+        "M4 holds $(length(M4)) values; t holds $n"))
+    dom_raw = _require_field(run, :domain, "run")
+    dom_raw isa Real || throw(ArgumentError(
+        "2D domain must be a positive finite scalar, got $(typeof(dom_raw))"))
+    dom = _check_positive_scalar(dom_raw, "domain")
+    gv = _check_grid(_require_field(run, :grid_v, "run"), "grid_v")
+    ed = _check_optional_edges(run, needs_edges)
     return dom, gv, ed
 end
 
 function _validate_anim_run_1d(run::NamedTuple, needs_edges::Bool)
     _collision_validate_conservation(run)
     n = length(run.t)
-    length(run.entropy) == n || throw(DimensionMismatch(
-        "entropy holds $(length(run.entropy)) values; t holds $n"))
-    gv = _check_grid(run.grid_v, "grid_v")
+    ent = _require_field(run, :entropy, "run")
+    length(ent) == n || throw(DimensionMismatch(
+        "entropy holds $(length(ent)) values; t holds $n"))
+    gv = _check_grid(_require_field(run, :grid_v, "run"), "grid_v")
     va, vb = if hasproperty(run, :vdomain) && run.vdomain !== nothing
         _extract_domain_1d(run.vdomain, "vdomain")
     elseif hasproperty(run, :domain) && run.domain !== nothing
-        d = _check_positive_scalar(run.domain, "domain")
-        (-d, d)
+        if run.domain isa Real
+            d = _check_positive_scalar(run.domain, "domain")
+            (-d, d)
+        else
+            _extract_domain_1d(run.domain, "domain")
+        end
     else
         (gv[1], gv[end])
     end
-    ed = if needs_edges
-        hasproperty(run, :edges) && run.edges !== nothing ||
-            throw(ArgumentError("run must provide edges when frames carry particles"))
-        _check_grid(run.edges, "edges")
-    elseif hasproperty(run, :edges) && run.edges !== nothing
-        _check_grid(run.edges, "edges")
-    else
-        nothing
-    end
+    ed = _check_optional_edges(run, needs_edges)
     if hasproperty(run, :kappa3) && run.kappa3 !== nothing
         length(run.kappa3) == n || throw(DimensionMismatch(
             "kappa3 holds $(length(run.kappa3)) values; t holds $n"))
@@ -1619,7 +1746,8 @@ function _frame_has_particles(fr, vkey::Symbol, wkey::Symbol, k::Int)
 end
 
 function _check_frame_index(idx_raw, n::Int, k::Int, name::AbstractString)
-    idx_raw isa Bool && throw(ArgumentError("frame $k $name must be an integer in 1:$n"))
+    (idx_raw isa Integer && !(idx_raw isa Bool)) ||
+        throw(ArgumentError("frame $k $name must be an integer in 1:$n, got $idx_raw"))
     idx = Int(idx_raw)
     1 ≤ idx ≤ n || throw(ArgumentError(
         "frame $k $name must lie in 1:$n, got $idx"))
@@ -1629,14 +1757,7 @@ end
 function _animate_collision_evolution_1d(
         path::AbstractString, run::NamedTuple, frame_vec,
         νf::Float64, title::AbstractString, ref_label::AbstractString, fps::Int)
-    flags = Bool[]
-    for (k, fr) in enumerate(frame_vec)
-        v_val, _ = _frame_has_particles(fr, :v, :w, k)
-        push!(flags, v_val !== nothing)
-    end
-    allequal(flags) || throw(ArgumentError(
-        "all frames of a single run must either carry particles or be pure-spline"))
-    has_particles = first(flags)
+    has_particles = _check_run_particle_flags(frame_vec, :v, :w, "a single run")
 
     (va, vb), gv, ed = _validate_anim_run_1d(run, has_particles)
     ng = length(gv)
@@ -1651,15 +1772,17 @@ function _animate_collision_evolution_1d(
     t_frames = Vector{Float64}(undef, length(frame_vec))
 
     for (k, fr) in enumerate(frame_vec)
-        indices[k] = _check_frame_index(fr.index, n, k, "index")
-        t_frames[k] = _check_finite_scalar(fr.t, "frame $k t")
-        length(fr.fs) == ng || throw(DimensionMismatch(
-            "frame $k fs has length $(length(fr.fs)); expected $ng"))
-        fs_frames[k] = _vec_f64(fr.fs, "fs")
+        indices[k] = _check_frame_index(_require_field(fr, :index, "frame $k"), n, k, "index")
+        t_frames[k] = _check_finite_scalar(_require_field(fr, :t, "frame $k"), "frame $k t")
+        fs_raw = _require_field(fr, :fs, "frame $k")
+        length(fs_raw) == ng || throw(DimensionMismatch(
+            "frame $k fs has length $(length(fs_raw)); expected $ng"))
+        fs_frames[k] = _vec_f64(fs_raw, "fs")
         if has_particles
             v_val, w_val = _frame_has_particles(fr, :v, :w, k)
-            vv = v_val isa AbstractMatrix && size(v_val, 1) == 1 ? vec(v_val) : v_val
-            c, wd, h = _weighted_histogram_1d(vv, w_val, ed)
+            vv = _vec_or_row_f64(v_val, "v")
+            ww = _vec_or_row_f64(w_val, "w")
+            c, wd, h = _weighted_histogram_1d(vv, ww, ed)
             k == 1 && (centers = c; widths = wd)
             H_frames[k] = h
         end
@@ -1678,28 +1801,17 @@ function _animate_collision_evolution_1d(
     else
         _finite_extrema(fs_frames..., ref_frames...; default = (0.0, 1.0))
     end
-    f_lo = min(f_lo, 0.0)
-    f_pad = max(0.08 * (f_hi - f_lo), 0.05)
+    f_ylo, f_yhi = _safe_padded_limits(min(f_lo, 0.0), f_hi, 0.05)
 
     _, t_all, (_, dm), (_, dp), (_, de) = _collision_drifts(run)
     t_lo, t_hi = _collision_time_span((t_all,))
     floor_val = _collision_drift_floor((dm, dp, de))
     d_lo, d_hi = _collision_log_limits((dm, dp, de), floor_val)
-    de_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run.energy)))
-         for x in _vec_f64(run.energy, "energy")],
-        floor_val)
-    dp_c = _collision_clip_log(
-        [abs(x - Float64(first(run.momentum))) for x in _vec_f64(run.momentum, "momentum")],
-        floor_val)
-    dm_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run.mass)))
-         for x in _vec_f64(run.mass, "mass")],
-        floor_val)
+    _, dm_c, dp_c, de_c = _clipped_run_drifts(run, floor_val)
 
     S_all = _vec_f64(run.entropy, "entropy")
     S_lo, S_hi = _finite_extrema(S_all; default = (-1.0, 0.0))
-    S_pad = max(0.08 * (S_hi - S_lo), 1e-6)
+    S_ylo, S_yhi = _safe_padded_limits(S_lo, S_hi, 1e-6)
 
     k_obs = Observable(1)
     idx_obs = lift(k -> indices[k], k_obs)
@@ -1717,7 +1829,7 @@ function _animate_collision_evolution_1d(
     ax_dist = Axis(fig[1, 1]; xlabel = "v", ylabel = "f(v)",
         title = has_particles ? "1D velocity distribution & fₛ" :
                 "1D spline distribution fₛ",
-        limits = (va, vb, f_lo - f_pad, f_hi + f_pad))
+        limits = (va, vb, f_ylo, f_yhi))
     if has_particles
         H_obs = lift(k -> H_frames[k], k_obs)
         barplot!(ax_dist, centers, H_obs; width = widths, gap = 0,
@@ -1749,7 +1861,7 @@ function _animate_collision_evolution_1d(
 
     ax_ent = Axis(fig[2, 1]; xlabel = "t", ylabel = "S_h(t)",
         title = "Discrete collision entropy",
-        limits = (t_lo, t_hi, S_lo - S_pad, S_hi + S_pad),
+        limits = (t_lo, t_hi, S_ylo, S_yhi),
         xautolimitmargin = (0.0f0, 0.0f0))
     lines!(ax_ent, t_all, S_all; color = (:steelblue, 0.25), linewidth = 1.2)
     lines!(ax_ent, lift(i -> t_all[1:i], idx_obs), lift(i -> S_all[1:i], idx_obs);
@@ -1764,10 +1876,10 @@ function _animate_collision_evolution_1d(
         k3 = has_k3 ? _vec_f64(run.kappa3, "kappa3") : nothing
         k4 = has_k4 ? _vec_f64(run.kappa4, "kappa4") : nothing
         mlo, mhi = _finite_extrema(k3, k4; default = (-1.0, 1.0))
-        mpad = max(0.08 * (mhi - mlo), 0.05)
+        m_ylo, m_yhi = _safe_padded_limits(mlo, mhi, 0.05)
         ax_mom = Axis(fig[2, 2]; xlabel = "t", ylabel = "Cumulants",
             title = "1D cumulant relaxation",
-            limits = (t_lo, t_hi, mlo - mpad, mhi + mpad),
+            limits = (t_lo, t_hi, m_ylo, m_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         if k3 !== nothing
             lines!(ax_mom, t_all, k3; color = (:steelblue, 0.25), linewidth = 1.1)
@@ -1789,9 +1901,9 @@ function _animate_collision_evolution_1d(
     elseif hasproperty(run, :temperature) && run.temperature !== nothing
         T_all = _vec_f64(run.temperature, "temperature")
         Tlo, Thi = _finite_extrema(T_all; default = (0.0, 1.0))
-        Tpad = max(0.08 * (Thi - Tlo), 0.02)
+        T_ylo, T_yhi = _safe_padded_limits(Tlo, Thi, 0.02)
         ax_mom = Axis(fig[2, 2]; xlabel = "t", ylabel = "Temperature",
-            title = "1D temperature", limits = (t_lo, t_hi, Tlo - Tpad, Thi + Tpad),
+            title = "1D temperature", limits = (t_lo, t_hi, T_ylo, T_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         lines!(ax_mom, t_all, T_all; color = (:steelblue, 0.25), linewidth = 1.1)
         lines!(ax_mom, lift(i -> t_all[1:i], idx_obs), lift(i -> T_all[1:i], idx_obs);
@@ -1819,6 +1931,7 @@ function VlasovMethods.animate_collision_evolution(
         title::AbstractString = "", ref_label::AbstractString = "eq. Maxwellian",
         framerate::Integer = 12)
     isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
+    _check_case(case)
     fps = _check_positive_int(framerate, "framerate")
     γf = _check_finite_scalar(gamma, "gamma")
     νf = _check_nonneg_scalar(nu, "nu")
@@ -1831,14 +1944,7 @@ function VlasovMethods.animate_collision_evolution(
             path, run, frame_vec, νf, title, ref_label, fps)
     end
 
-    flags = Bool[]
-    for (k, fr) in enumerate(frame_vec)
-        v_val, _ = _frame_has_particles(fr, :v, :w, k)
-        push!(flags, v_val !== nothing)
-    end
-    allequal(flags) || throw(ArgumentError(
-        "all frames of a single run must either carry particles or be pure-spline"))
-    has_particles = first(flags)
+    has_particles = _check_run_particle_flags(frame_vec, :v, :w, "a single run")
 
     dom, gv, ed = _validate_anim_run_2d(run, has_particles)
     ng = length(gv)
@@ -1851,15 +1957,16 @@ function VlasovMethods.animate_collision_evolution(
     t_frames = Vector{Float64}(undef, length(frame_vec))
 
     for (k, fr) in enumerate(frame_vec)
-        indices[k] = _check_frame_index(fr.index, n, k, "index")
-        t_frames[k] = _check_finite_scalar(fr.t, "frame $k t")
-        size(fr.fs) == (ng, ng) || throw(DimensionMismatch(
-            "frame $k fs has size $(size(fr.fs)); expected ($ng, $ng)"))
-        fs_frames[k] = _mat_f64(fr.fs, "fs")
+        indices[k] = _check_frame_index(_require_field(fr, :index, "frame $k"), n, k, "index")
+        t_frames[k] = _check_finite_scalar(_require_field(fr, :t, "frame $k"), "frame $k t")
+        fs_raw = _require_field(fr, :fs, "frame $k")
+        size(fs_raw) == (ng, ng) || throw(DimensionMismatch(
+            "frame $k fs has size $(size(fs_raw)); expected ($ng, $ng)"))
+        fs_frames[k] = _mat_f64(fs_raw, "fs")
         if has_particles
             v_val, w_val = _frame_has_particles(fr, :v, :w, k)
             H_frames[k] = _mat_f64(weighted_histogram_2d(
-                _mat_f64(v_val, "v"), _vec_f64(w_val, "w"), ed, ed))
+                _particles_2d_mat(v_val, "v"), _vec_or_row_f64(w_val, "w"), ed, ed))
         end
         ref_val = hasproperty(fr, :ref) ? fr.ref : nothing
         if ref_val !== nothing
@@ -1882,23 +1989,11 @@ function VlasovMethods.animate_collision_evolution(
     t_lo, t_hi = _collision_time_span((t_all,))
     floor_val = _collision_drift_floor((dm, dp, de))
     d_lo, d_hi = _collision_log_limits((dm, dp, de), floor_val)
-    P_all = _mat_f64(run.momentum, "momentum")
-    de_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run.energy)))
-         for x in _vec_f64(run.energy, "energy")],
-        floor_val)
-    dp_c = _collision_clip_log(
-        [hypot(P_all[1, k] - P_all[1, 1], P_all[2, k] - P_all[2, 1])
-         for k in eachindex(t_all)],
-        floor_val)
-    dm_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run.mass)))
-         for x in _vec_f64(run.mass, "mass")],
-        floor_val)
+    _, dm_c, dp_c, de_c = _clipped_run_drifts(run, floor_val)
 
     S_all = _vec_f64(run.entropy, "entropy")
     S_lo, S_hi = _finite_extrema(S_all; default = (-1.0, 0.0))
-    S_pad = max(0.08 * (S_hi - S_lo), 1e-6)
+    S_ylo, S_yhi = _safe_padded_limits(S_lo, S_hi, 1e-6)
     T11_all = _vec_f64(run.T11, "T11")
     T22_all = _vec_f64(run.T22, "T22")
     M4_all = _vec_f64(run.M4, "M4")
@@ -1934,20 +2029,8 @@ function VlasovMethods.animate_collision_evolution(
     end
     contour!(ax_dist, gv, gv, fs_obs; levels = [0.0], color = :magenta,
         linestyle = :dash, linewidth = 1.5)
-    Colorbar(fig[1, 2], hm; label = "Density f(v₁, v₂)", width = 14)
-
-    elems = [
-        LineElement(color = :white, linewidth = 1.4),
-        LineElement(color = :magenta, linestyle = :dash, linewidth = 1.4)
-    ]
-    labels = ["fₛ", "fₛ = 0"]
-    if has_ref
-        push!(elems, LineElement(color = :orange, linestyle = :dot, linewidth = 1.8))
-        push!(labels, String(ref_label))
-    end
-    axislegend(ax_dist, elems, labels; position = :rt,
-        backgroundcolor = (:black, 0.55), labelcolor = :white, framecolor = :white,
-        labelsize = 10)
+    _add_2d_legend_and_colorbar!(fig, ax_dist, 2, hm, has_ref, ref_label;
+        contour_label = "fₛ", labelsize = 10, cb_width = 14)
 
     ax_cons = Axis(fig[1, 3]; xlabel = "t", ylabel = "Drift (log₁₀)", yscale = log10,
         title = "Conservation drifts", limits = (t_lo, t_hi, d_lo, d_hi),
@@ -1964,7 +2047,7 @@ function VlasovMethods.animate_collision_evolution(
 
     ax_ent = Axis(fig[2, 1]; xlabel = "t", ylabel = "S_h(t)",
         title = "Discrete collision entropy",
-        limits = (t_lo, t_hi, S_lo - S_pad, S_hi + S_pad),
+        limits = (t_lo, t_hi, S_ylo, S_yhi),
         xautolimitmargin = (0.0f0, 0.0f0))
     lines!(ax_ent, t_all, S_all; color = (:steelblue, 0.25), linewidth = 1.2)
     lines!(ax_ent, lift(i -> t_all[1:i], idx_obs), lift(i -> S_all[1:i], idx_obs);
@@ -1978,20 +2061,21 @@ function VlasovMethods.animate_collision_evolution(
         show_bkw_ex = case == "bkw" && is_maxwell
         m4_ex = show_bkw_ex ? [bkw_fourth_moment(τ; t0 = t0f, ν = νf) for τ in t_ref] :
                 M4_all
-        T_eq = 0.5 * (T11_all[1] + T22_all[1])
+        T_eq = 0.5 * T11_all[1] + 0.5 * T22_all[1]
+        m4_eq = 8.0 * T_eq^2
         m4_lo, m4_hi = _finite_extrema(M4_all, m4_ex; default = (0.0, 1.0))
-        isfinite(T_eq) && (m4_hi = max(m4_hi, 8.0 * T_eq^2))
-        m4_pad = max(0.08 * (m4_hi - m4_lo), 0.05)
+        isfinite(m4_eq) && (m4_hi = max(m4_hi, m4_eq))
+        m4_ylo, m4_yhi = _safe_padded_limits(m4_lo, m4_hi, 0.05)
         ax_mom = Axis(fig[2, 3]; xlabel = "t", ylabel = "M₄(t)",
             title = case == "bkw" ? "BKW fourth moment" : "Fourth moment M₄(t)",
-            limits = (t_lo, t_hi, m4_lo - m4_pad, m4_hi + m4_pad),
+            limits = (t_lo, t_hi, m4_ylo, m4_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         if show_bkw_ex
             lines!(ax_mom, t_ref, m4_ex; color = :black, linestyle = :dot, linewidth = 1.5,
                 label = "exact 8K(2−K)")
         end
-        if isfinite(T_eq)
-            hlines!(ax_mom, [8.0 * T_eq^2]; color = :gray45, linestyle = :dashdot,
+        if isfinite(m4_eq)
+            hlines!(ax_mom, [m4_eq]; color = :gray45, linestyle = :dashdot,
                 linewidth = 1.1, label = "8T_eq²")
         end
         lines!(ax_mom, t_all, M4_all; color = (:steelblue, 0.25), linewidth = 1.2)
@@ -2003,14 +2087,14 @@ function VlasovMethods.animate_collision_evolution(
         axislegend(ax_mom; position = :rb, labelsize = 10)
     else
         T_lo, T_hi = _finite_extrema(T11_all, T22_all; default = (0.0, 1.0))
-        T_pad = max(0.08 * (T_hi - T_lo), 0.02)
+        T_ylo, T_yhi = _safe_padded_limits(T_lo, T_hi, 0.02)
         ax_mom = Axis(fig[2, 3]; xlabel = "t", ylabel = "Temperature",
             title = "Second moments T₁₁, T₂₂",
-            limits = (t_lo, t_hi, T_lo - T_pad, T_hi + T_pad),
+            limits = (t_lo, t_hi, T_ylo, T_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         if is_maxwell
-            T_eq = 0.5 * (T11_all[1] + T22_all[1])
-            Δ0 = 0.5 * (T11_all[1] - T22_all[1])
+            T_eq = 0.5 * T11_all[1] + 0.5 * T22_all[1]
+            Δ0 = 0.5 * T11_all[1] - 0.5 * T22_all[1]
             n0 = Float64(first(run.mass))
             λ_ex = 8.0 * νf * (isfinite(n0) && n0 > 0 ? n0 : 1.0)
             t_ref = collect(range(t_lo, t_hi; length = 200))
@@ -2039,25 +2123,17 @@ end
 function _animate_collision_comparison_1d(
         path::AbstractString, run1::NamedTuple, run2::NamedTuple, frame_vec,
         title::AbstractString, ref_label::AbstractString, fps::Int)
-    flags1 = Bool[]
-    flags2 = Bool[]
-    for (k, fr) in enumerate(frame_vec)
-        v1, _ = _frame_has_particles(fr, :v1, :w1, k)
-        v2, _ = _frame_has_particles(fr, :v2, :w2, k)
-        push!(flags1, v1 !== nothing)
-        push!(flags2, v2 !== nothing)
-    end
-    allequal(flags1) || throw(ArgumentError(
-        "all frames of run1 must either carry particles or be pure-spline"))
-    allequal(flags2) || throw(ArgumentError(
-        "all frames of run2 must either carry particles or be pure-spline"))
-    has_p1, has_p2 = first(flags1), first(flags2)
+    has_p1 = _check_run_particle_flags(frame_vec, :v1, :w1, "run1")
+    has_p2 = _check_run_particle_flags(frame_vec, :v2, :w2, "run2")
 
     (va, vb), gv, ed1 = _validate_anim_run_1d(run1, has_p1)
-    _, gv2, ed2 = _validate_anim_run_1d(run2, has_p2)
-    ng = length(gv)
-    length(gv2) == ng || throw(DimensionMismatch(
-        "run2 grid_v has length $(length(gv2)); run1 has $ng"))
+    (va2, vb2), gv2, ed2 = _validate_anim_run_1d(run2, has_p2)
+    dom_span = max(vb - va, vb2 - va2)
+    isapprox(va, va2; rtol = 1e-6, atol = 1e-6 * dom_span) &&
+    isapprox(vb, vb2; rtol = 1e-6, atol = 1e-6 * dom_span) ||
+        throw(ArgumentError(
+            "run1 domain ($va, $vb) and run2 domain ($va2, $vb2) must match"))
+    ng = _check_matching_grids(gv, gv2)
 
     t1 = _vec_f64(run1.t, "run1.t")
     t2 = _vec_f64(run2.t, "run2.t")
@@ -2076,27 +2152,29 @@ function _animate_collision_comparison_1d(
     t_frames = Vector{Float64}(undef, length(frame_vec))
 
     for (k, fr) in enumerate(frame_vec)
-        i1_vec[k] = _check_frame_index(fr.idx1, n1, k, "idx1")
-        i2_vec[k] = _check_frame_index(fr.idx2, n2, k, "idx2")
-        t_frames[k] = _check_finite_scalar(fr.t, "frame $k t")
-        length(fr.fs1) == ng || throw(DimensionMismatch(
-            "frame $k fs1 has length $(length(fr.fs1)); expected $ng"))
-        length(fr.fs2) == ng || throw(DimensionMismatch(
-            "frame $k fs2 has length $(length(fr.fs2)); expected $ng"))
-        fs1_frames[k] = _vec_f64(fr.fs1, "fs1")
-        fs2_frames[k] = _vec_f64(fr.fs2, "fs2")
+        i1_vec[k] = _check_frame_index(_require_field(fr, :idx1, "frame $k"), n1, k, "idx1")
+        i2_vec[k] = _check_frame_index(_require_field(fr, :idx2, "frame $k"), n2, k, "idx2")
+        t_frames[k] = _check_finite_scalar(_require_field(fr, :t, "frame $k"), "frame $k t")
+        fs1_raw = _require_field(fr, :fs1, "frame $k")
+        fs2_raw = _require_field(fr, :fs2, "frame $k")
+        length(fs1_raw) == ng || throw(DimensionMismatch(
+            "frame $k fs1 has length $(length(fs1_raw)); expected $ng"))
+        length(fs2_raw) == ng || throw(DimensionMismatch(
+            "frame $k fs2 has length $(length(fs2_raw)); expected $ng"))
+        fs1_frames[k] = _vec_f64(fs1_raw, "fs1")
+        fs2_frames[k] = _vec_f64(fs2_raw, "fs2")
         diff_frames[k] = fs1_frames[k] .- fs2_frames[k]
         if has_p1
             v1, w1 = _frame_has_particles(fr, :v1, :w1, k)
-            vv = v1 isa AbstractMatrix && size(v1, 1) == 1 ? vec(v1) : v1
-            c, wd, h = _weighted_histogram_1d(vv, w1, ed1)
+            c, wd, h = _weighted_histogram_1d(
+                _vec_or_row_f64(v1, "v1"), _vec_or_row_f64(w1, "w1"), ed1)
             k == 1 && (c1 = c; w1_bins = wd)
             H1_frames[k] = h
         end
         if has_p2
             v2, w2 = _frame_has_particles(fr, :v2, :w2, k)
-            vv = v2 isa AbstractMatrix && size(v2, 1) == 1 ? vec(v2) : v2
-            c, wd, h = _weighted_histogram_1d(vv, w2, ed2)
+            c, wd, h = _weighted_histogram_1d(
+                _vec_or_row_f64(v2, "v2"), _vec_or_row_f64(w2, "w2"), ed2)
             k == 1 && (c2 = c; w2_bins = wd)
             H2_frames[k] = h
         end
@@ -2112,8 +2190,7 @@ function _animate_collision_comparison_1d(
 
     f_lo, f_hi = _finite_extrema(fs1_frames..., fs2_frames..., ref_frames...,
         (has_p1 ? H1_frames : ())..., (has_p2 ? H2_frames : ())...; default = (0.0, 1.0))
-    f_lo = min(f_lo, 0.0)
-    f_pad = max(0.08 * (f_hi - f_lo), 0.05)
+    f_ylo, f_yhi = _safe_padded_limits(min(f_lo, 0.0), f_hi, 0.05)
     dlo, dhi = _finite_extrema(diff_frames...; default = (0.0, 0.0))
     dmax = max(abs(dlo), abs(dhi), 1e-8)
 
@@ -2122,27 +2199,13 @@ function _animate_collision_comparison_1d(
     _, _, (_, dm2), (_, dp2), (_, de2) = _collision_drifts(run2)
     floor_val = _collision_drift_floor((dm1, dp1, de1, dm2, dp2, de2))
     d_lo, d_hi = _collision_log_limits((dm1, dp1, de1, dm2, dp2, de2), floor_val)
-    de1_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run1.energy)))
-         for x in _vec_f64(run1.energy, "energy")],
-        floor_val)
-    de2_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run2.energy)))
-         for x in _vec_f64(run2.energy, "energy")],
-        floor_val)
-    dp1_c = _collision_clip_log(
-        [abs(x - Float64(first(run1.momentum)))
-         for x in _vec_f64(run1.momentum, "momentum")],
-        floor_val)
-    dp2_c = _collision_clip_log(
-        [abs(x - Float64(first(run2.momentum)))
-         for x in _vec_f64(run2.momentum, "momentum")],
-        floor_val)
+    _, _, dp1_c, de1_c = _clipped_run_drifts(run1, floor_val)
+    _, _, dp2_c, de2_c = _clipped_run_drifts(run2, floor_val)
 
     S1 = _vec_f64(run1.entropy, "entropy")
     S2 = _vec_f64(run2.entropy, "entropy")
     S_lo, S_hi = _finite_extrema(S1, S2; default = (-1.0, 0.0))
-    S_pad = max(0.08 * (S_hi - S_lo), 1e-6)
+    S_ylo, S_yhi = _safe_padded_limits(S_lo, S_hi, 1e-6)
     l1 = _collision_label(run1, 1)
     l2 = _collision_label(run2, 2)
 
@@ -2163,7 +2226,7 @@ function _animate_collision_comparison_1d(
         fontsize = 14, font = :bold)
 
     ax1 = Axis(fig[1, 1]; xlabel = "v", ylabel = "f(v)", title = l1,
-        limits = (va, vb, f_lo - f_pad, f_hi + f_pad))
+        limits = (va, vb, f_ylo, f_yhi))
     if has_p1
         barplot!(ax1, c1, lift(k -> H1_frames[k], k_obs); width = w1_bins, gap = 0,
             color = (:steelblue, 0.35), label = "particles")
@@ -2174,7 +2237,7 @@ function _animate_collision_comparison_1d(
     axislegend(ax1; position = :rt, labelsize = 9)
 
     ax2 = Axis(fig[1, 2]; xlabel = "v", ylabel = "f(v)", title = l2,
-        limits = (va, vb, f_lo - f_pad, f_hi + f_pad))
+        limits = (va, vb, f_ylo, f_yhi))
     if has_p2
         barplot!(ax2, c2, lift(k -> H2_frames[k], k_obs); width = w2_bins, gap = 0,
             color = (:darkorange, 0.35), label = "particles")
@@ -2206,7 +2269,7 @@ function _animate_collision_comparison_1d(
 
     ax_ent = Axis(fig[2, 2]; xlabel = "t", ylabel = "S_h(t)",
         title = "Discrete collision entropy",
-        limits = (t_lo, t_hi, S_lo - S_pad, S_hi + S_pad),
+        limits = (t_lo, t_hi, S_ylo, S_yhi),
         xautolimitmargin = (0.0f0, 0.0f0))
     lines!(ax_ent, t1, S1; color = (:steelblue, 0.25), linewidth = 1.0)
     lines!(ax_ent, t2, S2; color = (:darkorange, 0.25), linewidth = 1.0)
@@ -2222,10 +2285,10 @@ function _animate_collision_comparison_1d(
         k3_1 = _vec_f64(run1.kappa3, "kappa3")
         k3_2 = _vec_f64(run2.kappa3, "kappa3")
         mlo, mhi = _finite_extrema(k3_1, k3_2; default = (-1.0, 1.0))
-        mpad = max(0.08 * (mhi - mlo), 0.05)
+        m_ylo, m_yhi = _safe_padded_limits(mlo, mhi, 0.05)
         ax_mom = Axis(fig[2, 3]; xlabel = "t", ylabel = "κ₃(t)",
             title = "Third cumulant comparison",
-            limits = (t_lo, t_hi, mlo - mpad, mhi + mpad),
+            limits = (t_lo, t_hi, m_ylo, m_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         lines!(ax_mom, lift(i -> t1[1:i], i1_obs), lift(i -> k3_1[1:i], i1_obs);
             color = :steelblue, linewidth = 2.0, label = l1)
@@ -2237,9 +2300,9 @@ function _animate_collision_comparison_1d(
         E1 = _vec_f64(run1.energy, "energy")
         E2 = _vec_f64(run2.energy, "energy")
         Elo, Ehi = _finite_extrema(E1, E2; default = (0.0, 1.0))
-        Epad = max(0.08 * (Ehi - Elo), 0.02)
+        E_ylo, E_yhi = _safe_padded_limits(Elo, Ehi, 0.02)
         ax_mom = Axis(fig[2, 3]; xlabel = "t", ylabel = "Energy", title = "Energy",
-            limits = (t_lo, t_hi, Elo - Epad, Ehi + Epad),
+            limits = (t_lo, t_hi, E_ylo, E_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         lines!(ax_mom, lift(i -> t1[1:i], i1_obs), lift(i -> E1[1:i], i1_obs);
             color = :steelblue, linewidth = 2.0, label = l1)
@@ -2261,6 +2324,7 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
         title::AbstractString = "", ref_label::AbstractString = "eq. Maxwellian",
         framerate::Integer = 12)
     isempty(frames) && throw(ArgumentError("`frames` holds no frame"))
+    _check_case(case)
     fps = _check_positive_int(framerate, "framerate")
     γf = _check_finite_scalar(gamma, "gamma")
     νf = _check_nonneg_scalar(nu, "nu")
@@ -2277,25 +2341,14 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
             path, run1, run2, frame_vec, title, ref_label, fps)
     end
 
-    flags1 = Bool[]
-    flags2 = Bool[]
-    for (k, fr) in enumerate(frame_vec)
-        v1, _ = _frame_has_particles(fr, :v1, :w1, k)
-        v2, _ = _frame_has_particles(fr, :v2, :w2, k)
-        push!(flags1, v1 !== nothing)
-        push!(flags2, v2 !== nothing)
-    end
-    allequal(flags1) || throw(ArgumentError(
-        "all frames of run1 must either carry particles or be pure-spline"))
-    allequal(flags2) || throw(ArgumentError(
-        "all frames of run2 must either carry particles or be pure-spline"))
-    has_p1, has_p2 = first(flags1), first(flags2)
+    has_p1 = _check_run_particle_flags(frame_vec, :v1, :w1, "run1")
+    has_p2 = _check_run_particle_flags(frame_vec, :v2, :w2, "run2")
 
     dom, gv, ed1 = _validate_anim_run_2d(run1, has_p1)
-    _, gv2, ed2 = _validate_anim_run_2d(run2, has_p2)
-    ng = length(gv)
-    length(gv2) == ng || throw(DimensionMismatch(
-        "run2 grid_v has length $(length(gv2)); run1 has $ng"))
+    dom2, gv2, ed2 = _validate_anim_run_2d(run2, has_p2)
+    isapprox(dom, dom2; rtol = 1e-6) ||
+        throw(ArgumentError("run1 domain ($dom) and run2 domain ($dom2) must match"))
+    ng = _check_matching_grids(gv, gv2)
 
     t1 = _vec_f64(run1.t, "run1.t")
     t2 = _vec_f64(run2.t, "run2.t")
@@ -2313,25 +2366,27 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
     t_frames = Vector{Float64}(undef, length(frame_vec))
 
     for (k, fr) in enumerate(frame_vec)
-        i1_vec[k] = _check_frame_index(fr.idx1, n1, k, "idx1")
-        i2_vec[k] = _check_frame_index(fr.idx2, n2, k, "idx2")
-        t_frames[k] = _check_finite_scalar(fr.t, "frame $k t")
-        size(fr.fs1) == (ng, ng) || throw(DimensionMismatch(
-            "frame $k fs1 has size $(size(fr.fs1)); expected ($ng, $ng)"))
-        size(fr.fs2) == (ng, ng) || throw(DimensionMismatch(
-            "frame $k fs2 has size $(size(fr.fs2)); expected ($ng, $ng)"))
-        fs1_frames[k] = _mat_f64(fr.fs1, "fs1")
-        fs2_frames[k] = _mat_f64(fr.fs2, "fs2")
+        i1_vec[k] = _check_frame_index(_require_field(fr, :idx1, "frame $k"), n1, k, "idx1")
+        i2_vec[k] = _check_frame_index(_require_field(fr, :idx2, "frame $k"), n2, k, "idx2")
+        t_frames[k] = _check_finite_scalar(_require_field(fr, :t, "frame $k"), "frame $k t")
+        fs1_raw = _require_field(fr, :fs1, "frame $k")
+        fs2_raw = _require_field(fr, :fs2, "frame $k")
+        size(fs1_raw) == (ng, ng) || throw(DimensionMismatch(
+            "frame $k fs1 has size $(size(fs1_raw)); expected ($ng, $ng)"))
+        size(fs2_raw) == (ng, ng) || throw(DimensionMismatch(
+            "frame $k fs2 has size $(size(fs2_raw)); expected ($ng, $ng)"))
+        fs1_frames[k] = _mat_f64(fs1_raw, "fs1")
+        fs2_frames[k] = _mat_f64(fs2_raw, "fs2")
         diff_frames[k] = fs1_frames[k] .- fs2_frames[k]
         if has_p1
             v1, w1 = _frame_has_particles(fr, :v1, :w1, k)
             H1_frames[k] = _mat_f64(weighted_histogram_2d(
-                _mat_f64(v1, "v1"), _vec_f64(w1, "w1"), ed1, ed1))
+                _particles_2d_mat(v1, "v1"), _vec_or_row_f64(w1, "w1"), ed1, ed1))
         end
         if has_p2
             v2, w2 = _frame_has_particles(fr, :v2, :w2, k)
             H2_frames[k] = _mat_f64(weighted_histogram_2d(
-                _mat_f64(v2, "v2"), _vec_f64(w2, "w2"), ed2, ed2))
+                _particles_2d_mat(v2, "v2"), _vec_or_row_f64(w2, "w2"), ed2, ed2))
         end
         ref_val = hasproperty(fr, :ref) ? fr.ref : nothing
         if ref_val !== nothing
@@ -2357,27 +2412,13 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
     _, _, (_, dm2), (_, dp2), (_, de2) = _collision_drifts(run2)
     floor_val = _collision_drift_floor((dm1, dp1, de1, dm2, dp2, de2))
     d_lo, d_hi = _collision_log_limits((dm1, dp1, de1, dm2, dp2, de2), floor_val)
-    P1_all = _mat_f64(run1.momentum, "momentum")
-    P2_all = _mat_f64(run2.momentum, "momentum")
-    de1_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run1.energy)))
-         for x in _vec_f64(run1.energy, "energy")],
-        floor_val)
-    de2_c = _collision_clip_log(
-        [_rel_drift_f64(x, Float64(first(run2.energy)))
-         for x in _vec_f64(run2.energy, "energy")],
-        floor_val)
-    dp1_c = _collision_clip_log(
-        [hypot(P1_all[1, k] - P1_all[1, 1], P1_all[2, k] - P1_all[2, 1])
-         for k in eachindex(t1)], floor_val)
-    dp2_c = _collision_clip_log(
-        [hypot(P2_all[1, k] - P2_all[1, 1], P2_all[2, k] - P2_all[2, 1])
-         for k in eachindex(t2)], floor_val)
+    _, _, dp1_c, de1_c = _clipped_run_drifts(run1, floor_val)
+    _, _, dp2_c, de2_c = _clipped_run_drifts(run2, floor_val)
 
     S1 = _vec_f64(run1.entropy, "entropy")
     S2 = _vec_f64(run2.entropy, "entropy")
     S_lo, S_hi = _finite_extrema(S1, S2; default = (-1.0, 0.0))
-    S_pad = max(0.08 * (S_hi - S_lo), 1e-6)
+    S_ylo, S_yhi = _safe_padded_limits(S_lo, S_hi, 1e-6)
     T11_1, T22_1, M4_1 = _vec_f64(run1.T11, "T11"), _vec_f64(run1.T22, "T22"),
     _vec_f64(run1.M4, "M4")
     T11_2, T22_2, M4_2 = _vec_f64(run2.T11, "T11"), _vec_f64(run2.T22, "T22"),
@@ -2454,7 +2495,7 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
 
     ax_ent = Axis(fig[2, 2]; xlabel = "t", ylabel = "S_h(t)",
         title = "Discrete collision entropy",
-        limits = (t_lo, t_hi, S_lo - S_pad, S_hi + S_pad),
+        limits = (t_lo, t_hi, S_ylo, S_yhi),
         xautolimitmargin = (0.0f0, 0.0f0))
     lines!(ax_ent, t1, S1; color = (:steelblue, 0.25), linewidth = 1.0)
     lines!(ax_ent, t2, S2; color = (:darkorange, 0.25), linewidth = 1.0)
@@ -2470,13 +2511,14 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
         show_bkw_ex = case == "bkw" && is_maxwell
         m4_ex = show_bkw_ex ? [bkw_fourth_moment(τ; t0 = t0f, ν = νf) for τ in t_ref] :
                 M4_1
-        T_eq = 0.5 * (T11_1[1] + T22_1[1])
+        T_eq = 0.5 * T11_1[1] + 0.5 * T22_1[1]
+        m4_eq = 8.0 * T_eq^2
         m4_lo, m4_hi = _finite_extrema(M4_1, M4_2, m4_ex; default = (0.0, 1.0))
-        isfinite(T_eq) && (m4_hi = max(m4_hi, 8.0 * T_eq^2))
-        m4_pad = max(0.08 * (m4_hi - m4_lo), 0.05)
+        isfinite(m4_eq) && (m4_hi = max(m4_hi, m4_eq))
+        m4_ylo, m4_yhi = _safe_padded_limits(m4_lo, m4_hi, 0.05)
         ax_mom = Axis(fig[2, 4]; xlabel = "t", ylabel = "M₄(t)",
             title = case == "bkw" ? "BKW fourth moment" : "Fourth moment M₄(t)",
-            limits = (t_lo, t_hi, m4_lo - m4_pad, m4_hi + m4_pad),
+            limits = (t_lo, t_hi, m4_ylo, m4_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         if show_bkw_ex
             lines!(ax_mom, t_ref, m4_ex; color = :black, linestyle = :dot, linewidth = 1.5,
@@ -2490,10 +2532,10 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
         axislegend(ax_mom; position = :rb, labelsize = 10)
     else
         T_lo, T_hi = _finite_extrema(T11_1, T22_1, T11_2, T22_2; default = (0.0, 1.0))
-        T_pad = max(0.08 * (T_hi - T_lo), 0.02)
+        T_ylo, T_yhi = _safe_padded_limits(T_lo, T_hi, 0.02)
         ax_mom = Axis(fig[2, 4]; xlabel = "t", ylabel = "Temperature",
             title = "Second moments T₁₁, T₂₂",
-            limits = (t_lo, t_hi, T_lo - T_pad, T_hi + T_pad),
+            limits = (t_lo, t_hi, T_ylo, T_yhi),
             xautolimitmargin = (0.0f0, 0.0f0))
         lines!(ax_mom, lift(i -> t1[1:i], i1_obs), lift(i -> T11_1[1:i], i1_obs);
             color = :steelblue, linewidth = 2.0, label = "$(l1) T₁₁")

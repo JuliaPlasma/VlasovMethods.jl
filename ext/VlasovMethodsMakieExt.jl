@@ -278,9 +278,14 @@ function _flat_log_limits!(setlims!, ax, plotted)
 end
 
 # One series on `ax`: a line, or a marker where the series holds one value, which a line cannot
-# show.
+# show. Line-only attributes (`linewidth`, `linestyle`) are dropped before calling `scatter!`.
 function _series!(ax, x, y; kwargs...)
-    length(x) == 1 ? scatter!(ax, x, y; kwargs...) : lines!(ax, x, y; kwargs...)
+    if length(x) == 1
+        scatter!(ax, x, y;
+            (k => v for (k, v) in pairs(kwargs) if k !== :linewidth && k !== :linestyle)...)
+    else
+        lines!(ax, x, y; kwargs...)
+    end
     return nothing
 end
 
