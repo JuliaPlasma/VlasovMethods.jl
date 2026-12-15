@@ -35,12 +35,13 @@ their own, except for what they removed and narrowed, which is listed in full be
     storage) and chunked `:dense` form ($O(Q \cdot \text{chunk} + M^2)$ storage), with
     `mobility = abs` keeping $\mathbb{L}_{\mathrm{L}}$ symmetric positive semi-definite even on
     sign-changing $f_h$ and `mobility = identity` providing the signed Kraus–Hirvijoki mobility.
-  - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` advance pure
-    spline models with `GeometricSolvers.Newton` (default `AVFGradient(5)`, dense `LUFactorization`
-    for $M \le 128$ and Kronecker frozen-stiffness preconditioned `GMRES` for larger $M$),
-    reusing each model's cached solver workspace with ≤ 1 KiB warm step allocations while
-    conserving mass, momentum, and kinetic energy and satisfying the discrete H-theorem in
-    `Float32` and `Float64`.
+  - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` support pure
+    spline models, advancing them with `GeometricSolvers.Newton` (default `AVFGradient(5)`,
+    dense `LUFactorization` for $M \le 128$ and Kronecker frozen-stiffness preconditioned
+    `GMRES` for larger $M$), reusing the preallocated solver workspace
+    (`discrete_gradient_step!` from the model, `CollisionIntegrator` from its own buffers)
+    with ≤ 1 KiB warm step allocations while conserving mass, momentum, and kinetic energy and
+    satisfying the discrete H-theorem in `Float32` and `Float64`.
 - **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
   (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
   working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching

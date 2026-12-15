@@ -187,15 +187,15 @@ struct AVFGradient <: DiscreteGradient
 end
 
 @doc raw"""
-    discrete_gradient!(∇̄S, v0::AbstractArray{T}, v1::AbstractArray{T}, model::CollisionOperator, ::AVFGradient) where {T}
+    discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, ::AVFGradient)
 
 The [`AVFGradient`](@ref) of the entropy `S_h` of a metriplectic `CollisionOperator` `model`
 between the states `v0` and `v1`, written into `∇̄S`: the `nq`-point Gauß–Legendre rule of
-`∇S_h` along the segment, with each node and weight converted to the element type of `v0`. At
-`v1 == v0` it is `entropy_gradient!` at `v0`, bit for bit. A call evaluates no `S_h` and
-allocates nothing after a warm call. Throws `DimensionMismatch` on wrong shapes and
-`ArgumentError` on non-1-based indexing, a narrowing output element type, or aliasing with
-inputs or model cache buffers.
+`∇S_h` along the segment, with each node and weight converted to the primal floating-point type
+of `promote_type(eltype(v0), eltype(v1))`. At `v1 == v0` (with matching element types) it is
+`entropy_gradient!` at `v0`, bit for bit. A call evaluates no `S_h` and allocates nothing after
+a warm call. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based
+indexing, a narrowing output element type, or aliasing with inputs or model cache buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
         v1::AbstractArray{T1}, model::CollisionOperator, rule::AVFGradient) where {T0, T1}
@@ -529,16 +529,17 @@ its identity.
 state) and `abstol` must be finite and positive, and `max_iters` at least 1, or an
 `ArgumentError` that names the argument is thrown before any evaluation. Particle weights must
 be positive and finite. `max_iters` is the step budget: a `Fallback` of `m` members runs each
-member from ``v^n`` with `fld(max_iters - 1, m)` iterations. On non-convergence an `ErrorException` is thrown naming the status code, evaluation count, and
-last residual. The accepted state is validated before the stored state is overwritten; on any
-error the stored state is untouched.
+member from ``v^n`` with `fld(max_iters - 1, m)` iterations. On non-convergence an
+`ErrorException` is thrown naming the status code, evaluation count, and last residual. The
+accepted state is validated before the stored state is overwritten; on any error the stored
+state is untouched.
 
 # Cost
 
 With the default `method`, a step reuses the model's preallocated solver workspace and cache work
-arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and takes one projection of the accepted state: a warm
-step with [`AVFGradient`](@ref) allocates at most 1 KiB. A custom `method` builds a fresh
-solver without mutating the cached one.
+arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step with
+[`AVFGradient`](@ref) allocates at most 1 KiB. A custom `method` builds a fresh solver without
+mutating the cached one.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),

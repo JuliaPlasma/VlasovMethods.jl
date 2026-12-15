@@ -126,10 +126,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic midpoint step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`
+- **location:** `src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)`
 - **evidence:** With `ν = 1e6` at `step_count = 3`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`).
+  from inside the solve (`src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)`).
   The residual returns `NaN` there and keeps the error, both members of the default `Fallback` stop
   `NONFINITE`, and the step throws that `DomainError`
   (`src/methods/collision_integrator.jl` `if catch_de && integrator.domain_error[] !== nothing`),
@@ -1076,7 +1076,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/methods/method.jl` `function _run_solve!(`
 - **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
   `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The discrete-gradient
-  step reads `src/methods/discrete_gradient.jl` `cached_solver.x isa Vector{T}`. `_needs_jacobian` reads
+  step reads `src/methods/discrete_gradient.jl` `solver = if cached_solver !== nothing && cached_solver.x isa Vector{T} &&`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -1170,7 +1170,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K174 · The exit update of the metriplectic Lenard–Bernstein midpoint step can leave a residual above `abstol` in a stiff step.
 
-- **location:** `src/methods/collision_integrator.jl` `integrator.state_work .= vn .+ h .* integrator.rhs_work`
+- **location:** `src/methods/collision_integrator.jl` `integrator.state_work .= solve_vn .+ h_g .* integrator.rhs_work`
 - **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and writes
   `v = vn + h v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
   order `(h/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
@@ -2188,9 +2188,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K257 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
 
-- **location:** `src/models/landau.jl` `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`
+- **location:** `src/models/landau.jl` `function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy;`
 - **evidence:** `Landau` (`src/models/landau.jl`
-  `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`) accepts any
+  `function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy;`) accepts any
   velocity dimension `VD` on `dist` instead of requiring `ParticleDistribution{<:Any, <:Any, 2}`
   as `PairwiseLandauCache` does, so `Landau(pd1, ent2)` with a 1V `ParticleDistribution` and a 2V
   `CollisionEntropy` succeeds at construction and throws `DimensionMismatch` only later when
