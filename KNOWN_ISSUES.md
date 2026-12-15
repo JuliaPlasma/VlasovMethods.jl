@@ -2194,7 +2194,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `reference_kfield_potential!` of `test/helpers/reference_lowrank_path.jl`, in `Float64` and
   `Float32`, Julia 1.13.5:
   - nx = 5, nv = 3, r = 3, `X`, `L` of `factors(T, 5, 3, 3, 1)` in `test/lowrank/fields.jl`,
-    `X[1, 1] = floatmax(T)`, ϕ from `Xoshiro(101)`: the bounded L-field is `NaN` at (2, 3), where the reference is `0.0`;
+    `X[1, 1] = floatmax(T)`, ϕ from `Xoshiro(101)`: the bounded L-field is `NaN` at (2, 3), where
+    the reference is `0.0`;
   - 16 × 24, r = 3, `K`, `V` of `factors(T, 16, 24, 3, 1)` in `test/lowrank/fields.jl`, ϕ from
     `Xoshiro(101)`, the factors `K / s`, `s V` and `s ϕ`, with s = 3e140 (`Float64`) and 3e13
     (`Float32`): the potential-only K-field has 48 of 48 entries non-finite, the reference none,
