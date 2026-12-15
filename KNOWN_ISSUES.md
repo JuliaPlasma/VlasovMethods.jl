@@ -2183,3 +2183,25 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-14, a limit of the form that the plan decided: the reference path covers
   every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
   stays in `core`
+
+### K264 · The bounded L-field and the potential-only K-field of `LowRankFields1D1V` give non-finite entries where the range-restricted loops of `d1b0f8ee` are finite, for finite factors whose products overflow.
+
+- **location:** `src/lowrank/fields.jl` `function _bounded_lfield!(`
+- **evidence:** the bounded L-field multiplies the zero end rows of its copy `L̄` with the Gram
+  matrix `Nϕ`, and a zero times an overflowed entry is `NaN`; the loops of `d1b0f8ee` read no end
+  row. The potential-only K-field forms `ϕ̃[i] * M0[a, b]` before it multiplies by `K`, where the
+  code of `d1b0f8ee` multiplies `K` by `ϕ̃` first. Compared with `reference_lfield!` and
+  `reference_kfield_potential!` of `test/helpers/reference_lowrank_path.jl`, in `Float64` and
+  `Float32`, Julia 1.13.5:
+  - nx = 5, nv = 3, r = 3, `X`, `L` drawn from `Xoshiro(1)`, `X[1, 1] = floatmax(T)`, ϕ from
+    `Xoshiro(101)`: the bounded L-field is `NaN` at (2, 3), where the reference is `0.0`;
+  - 16 × 24, r = 3, the factors `K / s`, `s V` and `s ϕ`, with s = 3e140 (`Float64`) and 3e13
+    (`Float32`): the potential-only K-field has 48 of 48 entries non-finite, the reference none,
+    with its largest entry 9.7e281 and 9.7e27.
+
+  Both inputs lie outside the decided domain of the fields: inputs whose products stay finite,
+  and factors scaled by up to 3e±8.
+- **kind:** found late
+- **found:** 2026-12-15, a limit of the form that the plan decided: the bounded fields run on the
+  periodic helpers over copies with zero end rows, and each potential-only twin shares the body of
+  its field

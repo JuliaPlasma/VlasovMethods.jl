@@ -1688,8 +1688,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   the workspace, so a warm call still allocates 0 bytes. The bounded L-field and the
   potential-only K-field multiply the factors of a term in another order, which changes their
   results by round-off. The tests compare each field with the code of the base commit
-  `d1b0f8ee`, to `8 * eps(T)` in norm, and at rank 1, where the S-fields and the potential-only
-  K-field vanish and the bounded L-field can cancel, to `8 * eps(T)` of the size of the terms.
+  `d1b0f8ee` to `8 * eps(T)` in norm, except where a result can lie far below its terms, which
+  they compare to `8 * eps(T)` of the size of the terms: the bounded L-field and the
+  potential-only K-field at every rank, because both cancel at ranks 1 and 2 on some draws, and
+  the bounded S-field and the potential-only L- and S-fields at rank 1, where the S-fields vanish.
   The three-step `:gmres` test of `LowRankParitySplitting` compares the ranks and the grid values
   of the result with the reference, in place of its factors: the trailing columns of `X` and `V`
   belong to singular values of `S` far below the largest, so the order of the products of the
