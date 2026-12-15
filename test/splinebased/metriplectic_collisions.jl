@@ -1,7 +1,7 @@
 import ForwardDiff
 import GeometricSolvers
 using LinearAlgebra
-using Logging: NullLogger, with_logger
+using Base.CoreLogging: NullLogger, with_logger
 using OffsetArrays: OffsetArray
 using SimpleSplines: BSplineBasis, Dirichlet, Free, Periodic, SplineQuadrature,
                      TensorProductBasis, TensorProductQuadrature, UniformMesh,
@@ -1017,9 +1017,35 @@ end
                 step!(integ)
                 return @allocated step!(integ)
             end
+            function _warm_mp_alloc(integ::IT, nwarm::Int) where {IT}
+                for _ in 1:nwarm
+                    step!(integ)
+                end
+                return @allocated step!(integ)
+            end
             function _warm_dg_residual_alloc(y::Y, x::X, p::P) where {Y, X, P}
                 VM._dg_residual!(y, x, p)
                 return @allocated VM._dg_residual!(y, x, p)
+            end
+
+            function _run_mp_ext6(model, dt::S, atol::S;
+                    extrapolate::Bool = true) where {S}
+                vn = VM.state_array(model)
+                integ = CollisionIntegrator(model, dt;
+                    scheme = MidpointScheme(), abstol = atol, extrapolate = extrapolate)
+                exps = Int[]
+                guesses = Vector{typeof(copy(vn))}()
+                states = Vector{typeof(copy(vn))}()
+                for _ in 1:6
+                    e_b = VM._spline_step_scale_exponent(vn, model)
+                    res = step!(integ)
+                    @test res.residual ≤ atol
+                    @test all(isfinite, vn)
+                    push!(exps, e_b)
+                    push!(guesses, ldexp.(integ.guess, e_b))
+                    push!(states, copy(vn))
+                end
+                return (; exps, guesses, states, integ)
             end
 
             for T in (Float32, Float64)
@@ -1033,6 +1059,22 @@ end
                 @test _warm_dg_step_alloc(mlb1, dt, abstol) ≤ 1024
                 integ1 = CollisionIntegrator(mlb1, dt; abstol = abstol)
                 @test _warm_integ_step_alloc(integ1) ≤ 1024
+                sc_mp_ext = T === Float64 ? 1e160 : T(1.0f20)
+                for (sc_m, ext_m, nwarm_m) in (
+                    (one(T), false, 1),
+                    (one(T), true, 4),
+                    (sc_mp_ext, false, 1),
+                    (sc_mp_ext, true, 4))
+                    sd_mp_a = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                    sd_mp_a.coefficients .= sc_m
+                    sd_mp_a.coefficients[1] *= T(2)
+                    mlb_mp_a = MetriplecticLenardBernstein(
+                        sd_mp_a, CollisionEntropy(sd_mp_a))
+                    integ_mp_a = CollisionIntegrator(mlb_mp_a, T(0.01);
+                        scheme = MidpointScheme(), abstol = abstol * sc_m,
+                        extrapolate = ext_m)
+                    @test _warm_mp_alloc(integ_mp_a, nwarm_m) ≤ 1024
+                end
                 c1 = mlb1.cache[T]
                 x1 = copy(sd1.coefficients)
                 y1 = similar(x1)
@@ -1158,6 +1200,26 @@ end
             return res, copy(sd.coefficients), mlb
         end
 
+        function _run_mp_ext6(model, dt::S, atol::S;
+                extrapolate::Bool = true) where {S}
+            vn = VM.state_array(model)
+            integ = CollisionIntegrator(model, dt;
+                scheme = MidpointScheme(), abstol = atol, extrapolate = extrapolate)
+            exps = Int[]
+            guesses = Vector{typeof(copy(vn))}()
+            states = Vector{typeof(copy(vn))}()
+            for _ in 1:6
+                e_b = VM._spline_step_scale_exponent(vn, model)
+                res = step!(integ)
+                @test res.residual ≤ atol
+                @test all(isfinite, vn)
+                push!(exps, e_b)
+                push!(guesses, ldexp.(integ.guess, e_b))
+                push!(states, copy(vn))
+            end
+            return (; exps, guesses, states, integ)
+        end
+
         for T in (Float32, Float64)
             atol_base = T === Float64 ? 1e-10 : T(1e-4)
 
@@ -1240,6 +1302,25 @@ end
                     @test maximum(abs ∘ ForwardDiff.value, out_d2) > zero(T)
                     @test maximum(x -> maximum(abs, ForwardDiff.partials(x)), out_d2) >
                           zero(T)
+                end
+                if form === :dense
+                    for sc_L in (T === Float32 ? (T(1.0f-15), T(1.0f15)) :
+                                 (T(1e-120), T(1e120)))
+                        f_dual_L = [ForwardDiff.Dual(sc_L * sd_d2.coefficients[i, j],
+                                        i == 1 && j == 1 ? sc_L : zero(T),
+                                        i == 2 && j == 1 ? sc_L : zero(T))
+                                    for i in axes(sd_d2.coefficients, 1),
+                        j in axes(sd_d2.coefficients, 2)]
+                        L_d2 = Matrix{eltype(f_dual_L)}(undef, length(sd_d2), length(sd_d2))
+                        VM.assemble_bracket_matrix!(L_d2, f_dual_L, lan_d2)
+                        @test all(
+                            x -> isfinite(ForwardDiff.value(x)) &&
+                                 all(isfinite, ForwardDiff.partials(x)),
+                            L_d2)
+                        @test maximum(abs ∘ ForwardDiff.value, L_d2) > zero(T)
+                        @test maximum(x -> maximum(abs, ForwardDiff.partials(x)), L_d2) >
+                              zero(T)
+                    end
                 end
             end
 
@@ -1360,6 +1441,168 @@ end
             @test res_e2.residual ≤ ldexp(one(T), e_e2)
             @test res_e2.iterations > 1
             @test all(isfinite, sd_e2.coefficients)
+
+            sd_e2_mp = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+            sd_e2_mp.coefficients .= sc_tiny .* c1_unit
+            mlb_e2_mp = MetriplecticLenardBernstein(sd_e2_mp, CollisionEntropy(sd_e2_mp))
+            integ_e2_mp = CollisionIntegrator(
+                mlb_e2_mp, T(0.1); scheme = MidpointScheme(), abstol = atol_ov)
+            res_e2_mp = step!(integ_e2_mp)
+            @test res_e2_mp.residual ≤ ldexp(one(T), e_e2)
+            @test res_e2_mp.iterations > 1
+            @test all(isfinite, sd_e2_mp.coefficients)
+
+            # Post-unscaling overflow guard (_validate_unscaled_spline_state!): scaled m is finite
+            # while ldexp(m, max_e) overflows to Inf; throws DomainError without mutating state
+            max_e = exponent(floatmax(T))
+            c_post_ov = T[1.8, 1.8, 0.01, 1.8, 1.8, 1.8, 1.8, 1.8]
+            atol_post_ov = ldexp(atol_base, max_e)
+            for mode_ov in (:dg, :mp)
+                sd_pov = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                sd_pov.coefficients .= ldexp.(c_post_ov, max_e)
+                saved_pov = copy(sd_pov.coefficients)
+                mlb_pov = MetriplecticLenardBernstein(sd_pov, CollisionEntropy(sd_pov))
+                if mode_ov === :dg
+                    @test_throws r"^DomainError with .*:.*spline coefficient array contains non-finite"s discrete_gradient_step!(
+                        mlb_pov, T(0.1); abstol = atol_post_ov)
+                    @test sd_pov.coefficients == saved_pov
+                else
+                    integ_pov = CollisionIntegrator(
+                        mlb_pov, T(0.1); scheme = MidpointScheme(), abstol = atol_post_ov)
+                    @test_throws r"^DomainError with .*:.*spline coefficient array contains non-finite"s step!(
+                        integ_pov)
+                    @test sd_pov.coefficients == saved_pov
+                    @test integ_pov.step_count == 0
+                    @test integ_pov.t == zero(T)
+                end
+            end
+
+            # Pre-scaling validation guard (_validate_unscaled_spline_state! on entry):
+            # unscaled Dirichlet boundary node underflows to 0 while scaled state is valid
+            sd_pre_uf = _make_sdist_1d(T, 6, -3.5, 3.5, 2; bc = Dirichlet())
+            sd_pre_uf.coefficients .= T(100) * nextfloat(zero(T))
+            sd_pre_uf.coefficients[end - 1] = nextfloat(zero(T))
+            sd_pre_uf.coefficients[end] = nextfloat(zero(T))
+            saved_pre_uf = copy(sd_pre_uf.coefficients)
+            mlb_pre_uf = with_logger(NullLogger()) do
+                MetriplecticLenardBernstein(sd_pre_uf, CollisionEntropy(sd_pre_uf))
+            end
+            @test_throws r"^DomainError with .*:.*log\|f_s\| is undefined"s discrete_gradient_step!(
+                mlb_pre_uf, T(0.1); abstol = T(10) * nextfloat(zero(T)))
+            @test sd_pre_uf.coefficients == saved_pre_uf
+            integ_pre_uf = CollisionIntegrator(mlb_pre_uf, T(0.1);
+                scheme = MidpointScheme(), abstol = T(10) * nextfloat(zero(T)))
+            @test_throws r"^DomainError with .*:.*log\|f_s\| is undefined"s step!(integ_pre_uf)
+            @test sd_pre_uf.coefficients == saved_pre_uf
+            @test integ_pre_uf.step_count == 0
+            @test integ_pre_uf.t == zero(T)
+
+            # MidpointScheme extrapolate = true (6 steps reaching HermiteExtrapolation ti >= 4)
+            # across Dougherty, Jeyakumar, Dirichlet, 2D Landau(γ = -3), extreme scales, and e-crossings
+            # 1D Dougherty & Jeyakumar at extreme scales (comparing states and Hermite guesses to sc = 1)
+            sc_mp_hi = T === Float32 ? T(1.0f20) : T(1e160)
+            sc_mp_lo = T === Float32 ? T(1.0f-20) : T(1e-160)
+            for bracket in (DoughertyBracket(), JeyakumarBracket())
+                sd_ref6 = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                sd_ref6.coefficients .= c1_unit
+                ref6 = _run_mp_ext6(
+                    MetriplecticLenardBernstein(
+                        sd_ref6, CollisionEntropy(sd_ref6); bracket = bracket),
+                    T(0.01), atol_base)
+                scales_b = bracket isa DoughertyBracket && T === Float64 ?
+                           (sc_mp_hi, sc_mp_lo, floatmin(Float64) / 4) :
+                           (sc_mp_hi, sc_mp_lo)
+                for sc_b in scales_b
+                    dt_b = bracket isa DoughertyBracket ? T(0.01) : T(0.01) / sc_b
+                    sd_b = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                    sd_b.coefficients .= sc_b .* c1_unit
+                    r6 = _run_mp_ext6(
+                        MetriplecticLenardBernstein(
+                            sd_b, CollisionEntropy(sd_b); bracket = bracket),
+                        dt_b, atol_base * sc_b)
+                    @test all(!=(0), r6.exps)
+                    for k in 1:6
+                        scale_ref = maximum(abs, ref6.states[k])
+                        @test maximum(abs, r6.states[k] ./ sc_b .- ref6.states[k]) ≤
+                              max(128 * eps(T) * scale_ref, 8 * atol_base)
+                        @test maximum(abs, r6.guesses[k] ./ sc_b .- ref6.guesses[k]) ≤
+                              max(128 * eps(T) * scale_ref, 8 * atol_base)
+                    end
+                end
+            end
+
+            # Dirichlet extreme scale with MidpointScheme extrapolate = true (startup & Hermite)
+            sd_dir_e = _make_sdist_1d(T, 6, -3.5, 3.5, 2; bc = Dirichlet())
+            sd_dir_e.coefficients .= sc_dir
+            sd_dir_e.coefficients[1] *= T(2)
+            prev_dir = copy(sd_dir_e.coefficients)
+            mlb_dir_e = with_logger(NullLogger()) do
+                MetriplecticLenardBernstein(sd_dir_e, CollisionEntropy(sd_dir_e))
+            end
+            r_dir_ext = _run_mp_ext6(mlb_dir_e, dt_dir, atol_dir; extrapolate = true)
+
+            sd_dir_ne = _make_sdist_1d(T, 6, -3.5, 3.5, 2; bc = Dirichlet())
+            sd_dir_ne.coefficients .= prev_dir
+            mlb_dir_ne = with_logger(NullLogger()) do
+                MetriplecticLenardBernstein(sd_dir_ne, CollisionEntropy(sd_dir_ne))
+            end
+            r_dir_noext = _run_mp_ext6(mlb_dir_ne, dt_dir, atol_dir; extrapolate = false)
+            for k in 1:6
+                @test maximum(abs, r_dir_ext.states[k] .- r_dir_noext.states[k]) ≤
+                      16 * atol_dir
+                step_chg = maximum(abs, r_dir_ext.states[k] .- prev_dir)
+                @test maximum(abs, r_dir_ext.guesses[k] .- r_dir_ext.states[k]) ≤
+                      T(0.1) * step_chg
+                prev_dir = r_dir_ext.states[k]
+            end
+
+            # 2D Landau (γ = -3) at extreme scale with MidpointScheme extrapolate = true (6 steps)
+            sd2l_mp_unit = _make_sdist_2d(T, 4, 4, -3.5, 3.5, 2)
+            _project_l2!(sd2l_mp_unit, v -> _shifted_rot_bimax(v; floor = 0.05))
+            c2_mp_unit = copy(sd2l_mp_unit.coefficients)
+            ref_lan6 = _run_mp_ext6(
+                Landau(sd2l_mp_unit, CollisionEntropy(sd2l_mp_unit); γ = -3),
+                T(0.01), atol_base)
+            sd2l_mp_hi = _make_sdist_2d(T, 4, 4, -3.5, 3.5, 2)
+            sd2l_mp_hi.coefficients .= sc_mp_hi .* c2_mp_unit
+            r_lan6 = _run_mp_ext6(
+                Landau(sd2l_mp_hi, CollisionEntropy(sd2l_mp_hi); γ = -3),
+                T(0.01) / sc_mp_hi, atol_base * sc_mp_hi)
+            @test all(!=(0), r_lan6.exps)
+            for k in 1:6
+                scale_ref = maximum(abs, ref_lan6.states[k])
+                @test maximum(abs, r_lan6.states[k] ./ sc_mp_hi .- ref_lan6.states[k]) ≤
+                      max(128 * eps(T) * scale_ref, 8 * atol_base)
+                @test maximum(abs, r_lan6.guesses[k] ./ sc_mp_hi .- ref_lan6.guesses[k]) ≤
+                      max(128 * eps(T) * scale_ref, 8 * atol_base)
+            end
+
+            # e-crossing trajectories across abs(exponent) == 32 (both 33 -> 0 and 0 -> -33 at ti = 4)
+            c_cross = T[1.0, 1.0, 1.0, 2.1, 1.0, 1.0, 1.0, 1.0]
+            sd_cr_ref = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+            sd_cr_ref.coefficients .= c_cross
+            ref_cross = _run_mp_ext6(
+                MetriplecticLenardBernstein(sd_cr_ref, CollisionEntropy(sd_cr_ref)),
+                T(0.005), atol_base)
+            for (shift_e, expected_exps) in (
+                (32, [33, 33, 33, 0, 0, 0]),
+                (-33, [0, 0, 0, -33, -33, -33]))
+                sd_cr = _make_sdist_1d(T, 6, -3.5, 3.5, 2)
+                sd_cr.coefficients .= ldexp.(c_cross, shift_e)
+                r_cr = _run_mp_ext6(
+                    MetriplecticLenardBernstein(sd_cr, CollisionEntropy(sd_cr)),
+                    T(0.005), ldexp(atol_base, shift_e + 1))
+                @test r_cr.exps == expected_exps
+                for k in 1:6
+                    scale_ref = maximum(abs, ref_cross.states[k])
+                    @test maximum(
+                        abs, ldexp.(r_cr.states[k], -shift_e) .- ref_cross.states[k]) ≤
+                          max(128 * eps(T) * scale_ref, 16 * atol_base)
+                    @test maximum(
+                        abs, ldexp.(r_cr.guesses[k], -shift_e) .- ref_cross.guesses[k]) ≤
+                          max(128 * eps(T) * scale_ref, 16 * atol_base)
+                end
+            end
             if T === Float64
                 sc_sub = floatmin(Float64) / 4
                 res_e2a, c_e2a, _ = _step_1d_mlb(

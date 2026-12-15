@@ -2210,3 +2210,21 @@ has left the file, or that lived only on a merged branch, stays taken.
   resolved above eps * ε_μ`.
 - **kind:** found late
 - **found:** 2026-12-14
+
+### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
+- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
+  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
+  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
+  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
+  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
+  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
+  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
+  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
+  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
+  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
+  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
+  `1.54e-13` at `M = 100`).
+- **kind:** found late
+- **found:** 2026-12-15

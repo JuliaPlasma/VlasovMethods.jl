@@ -197,13 +197,22 @@ end
 # from `(t, vn)` to `t + h`, written into `v`. The `EquationProblem` constructor of
 # `GeometricEquations` sets its first type parameter with `eval`, so the `::ODEProblem`
 # assertion keeps `extrapolate!` statically dispatched.
-function _collision_startup_guess!(v, vn, t, h, model)
+function _collision_startup_guess!(v, vn, t, h, rhs!::F) where {F}
     tp, hp = promote(t, h)
     prob = GeometricEquations.ODEProblem(
-        (v̇, t, x, _) -> collisional_vectorfield!(v̇, x, model),
+        (v̇, t, x, _) -> rhs!(v̇, x),
         (tp, tp + hp), hp, copy(vn))::GeometricEquations.ODEProblem
     extrapolate!(tp, vn, tp + hp, v, prob, MidpointExtrapolation(5))
     return v
+end
+
+function _collision_startup_guess!(v, vn, t, h, model::CollisionOperator)
+    return _collision_startup_guess!(
+        v, vn, t, h, (v̇, x) -> collisional_vectorfield!(v̇, x, model))
+end
+
+function _collision_startup_guess!(v, vn, t, h, p::NamedTuple)
+    return _collision_startup_guess!(v, vn, t, h, (v̇, x) -> _eval_midpoint_rhs!(v̇, x, p))
 end
 
 """
@@ -266,6 +275,7 @@ mutable struct CollisionIntegrator{
     const extrapolate::Bool
     const state_prev::AT
     const rhs_history::Tuple{AT, AT}
+    const rhs_history_exp::MVector{2, Int}
     const state_work::AT
     const rhs_work::AT
     const guess::AT
@@ -369,6 +379,7 @@ function CollisionIntegrator(model::CollisionOperator, Δt::Real;
 
     state_prev = copy(vn)
     rhs_history = (zero(state_prev), zero(state_prev))
+    rhs_history_exp = MVector{2, Int}(typemin(Int), typemin(Int))
     state_work = zero(state_prev)
     rhs_work = zero(state_prev)
     guess = zero(state_prev)
@@ -379,8 +390,8 @@ function CollisionIntegrator(model::CollisionOperator, Δt::Real;
     return CollisionIntegrator{typeof(model), typeof(resolved_scheme), T,
         typeof(state_prev), typeof(solver), typeof(options), typeof(resolved_method)}(
         model, resolved_scheme, h, abstol_T, reltol_T, resolved_max_iters, resolved_method,
-        resolved_extrapolate, state_prev, rhs_history, state_work, rhs_work, guess, x0,
-        last_x, solver, options, domain_error, 0, zero(T))
+        resolved_extrapolate, state_prev, rhs_history, rhs_history_exp, state_work, rhs_work,
+        guess, x0, last_x, solver, options, domain_error, 0, zero(T))
 end
 
 """
@@ -417,65 +428,11 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     _check_step_model(model)
     vn = state_array(model)
     h = integrator.Δt
-    e = _spline_step_scale_exponent(vn, model)
-    if e != 0
-        _validate_unscaled_spline_state!(vn, model)
-        scaled_vn = _spline_scaled_vn(vn, model, T)
-        @inbounds for idx in eachindex(scaled_vn, vn)
-            scaled_vn[idx] = ldexp(vn[idx], -e)
-        end
-        _validate_initial_state!(scaled_vn, model)
-        solve_vn = scaled_vn
-        h_g = _spline_is_deg2(model) ? ldexp(h, e) : h
-        abstol_g = ldexp(integrator.abstol, -e)
-        use_abstol_g = isfinite(abstol_g) ? abstol_g : one(T)
-        solve_options = _collision_options(
-            T, use_abstol_g, integrator.reltol, integrator.options.max_iterations,
-            integrator.options.norm)
-        entropy_shift = _spline_entropy_shift(e, model, T)
-    else
-        _validate_initial_state!(vn, model)
-        solve_vn = vn
-        h_g = h
-        solve_options = integrator.options
-        entropy_shift = zero(T)
-    end
-    Φw = _spline_phi_w(model, T)
+    e, solve_vn, h_g, solve_options, entropy_shift, Φw = _prepare_scaled_step(
+        vn, model, h, integrator.abstol, integrator.reltol, integrator.options)
     t = integrator.t
     ti = integrator.step_count + 1
     guess = integrator.guess
-
-    if integrator.extrapolate
-        if ti ≥ 4
-            if _endpoint_rhs_history(model)
-                extrapolate!(t - h, integrator.state_prev, integrator.rhs_history[2],
-                    t, vn, integrator.rhs_history[1], t + h, guess,
-                    HermiteExtrapolation())
-            else
-                # `rhs_history` holds the midpoint vector fields `s₁` of `[t - h, t]` and `s₂`
-                # of `[t - 2h, t - h]`. Linear extrapolation gives endpoint derivatives
-                # `(3s₁ - s₂)/2` at `t` and `(s₁ + s₂)/2` at `t - h`, written into `state_work`
-                # and `rhs_work` which the residual overwrites before reading.
-                s₁ = integrator.rhs_history[1]
-                s₂ = integrator.rhs_history[2]
-                ẋ₁ = integrator.state_work
-                ẋ₂ = integrator.rhs_work
-                @. ẋ₁ = (3 * s₁ - s₂) / 2
-                @. ẋ₂ = (s₁ + s₂) / 2
-                extrapolate!(t - h, integrator.state_prev, ẋ₂, t, vn, ẋ₁, t + h, guess,
-                    HermiteExtrapolation())
-            end
-        else
-            _collision_startup_guess!(guess, vn, t, h, model)
-        end
-        if e != 0
-            @inbounds for idx in eachindex(guess)
-                guess[idx] = ldexp(guess[idx], -e)
-            end
-        end
-    else
-        copyto!(guess, solve_vn)
-    end
 
     catch_de = _catch_trial_domain_error(model)
     integrator.domain_error[] = nothing
@@ -495,6 +452,62 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
         last_x = integrator.last_x,
         entropy_shift = entropy_shift,
         Φw = Φw)
+
+    if integrator.extrapolate
+        if ti ≥ 4
+            e₁ = integrator.rhs_history_exp[1]
+            e₂ = integrator.rhs_history_exp[2]
+            if e != 0 || e₁ != typemin(Int) || e₂ != typemin(Int)
+                # Normalized `(0, 1, 2)` Hermite extrapolation in `solve_vn` coordinates.
+                # Each slot `k` with `eₖ != typemin(Int)` already stores `2^(-eₖ) * h * sₖ`,
+                # while an unscaled slot (`typemin(Int)`) stores `sₖ` directly.
+                s₁ = integrator.rhs_history[1]
+                s₂ = integrator.rhs_history[2]
+                ẋ₁ = integrator.state_work
+                ẋ₂ = integrator.rhs_work
+                @inbounds for idx in eachindex(ẋ₁, ẋ₂, s₁, s₂)
+                    d1 = e₁ == typemin(Int) ? ldexp(h * s₁[idx], -e) :
+                         ldexp(s₁[idx], e₁ - e)
+                    d2 = e₂ == typemin(Int) ? ldexp(h * s₂[idx], -e) :
+                         ldexp(s₂[idx], e₂ - e)
+                    ẋ₁[idx] = (T(3) * d1 - d2) / T(2)
+                    ẋ₂[idx] = (d1 + d2) / T(2)
+                end
+                if e != 0
+                    x_prev = _spline_prev_work(integrator.state_prev, model, T)
+                    @inbounds for idx in eachindex(x_prev, integrator.state_prev)
+                        x_prev[idx] = ldexp(integrator.state_prev[idx], -e)
+                    end
+                else
+                    x_prev = integrator.state_prev
+                end
+                extrapolate!(zero(T), x_prev, ẋ₂, one(T), solve_vn, ẋ₁, T(2), guess,
+                    HermiteExtrapolation())
+            elseif _endpoint_rhs_history(model)
+                extrapolate!(t - h, integrator.state_prev, integrator.rhs_history[2],
+                    t, vn, integrator.rhs_history[1], t + h, guess,
+                    HermiteExtrapolation())
+            else
+                # `rhs_history` holds the midpoint vector fields `s₁` of `[t - h, t]` and `s₂`
+                # of `[t - 2h, t - h]`. Linear extrapolation gives endpoint derivatives
+                # `(3s₁ - s₂)/2` at `t` and `(s₁ + s₂)/2` at `t - h`, written into `state_work`
+                # and `rhs_work` which the residual overwrites before reading.
+                s₁ = integrator.rhs_history[1]
+                s₂ = integrator.rhs_history[2]
+                ẋ₁ = integrator.state_work
+                ẋ₂ = integrator.rhs_work
+                @. ẋ₁ = (3 * s₁ - s₂) / 2
+                @. ẋ₂ = (s₁ + s₂) / 2
+                extrapolate!(t - h, integrator.state_prev, ẋ₂, t, vn, ẋ₁, t + h, guess,
+                    HermiteExtrapolation())
+            end
+        else
+            t_start = e == 0 ? t : zero(T)
+            _collision_startup_guess!(guess, solve_vn, t_start, h_g, solve_params)
+        end
+    else
+        copyto!(guess, solve_vn)
+    end
 
     copyto!(integrator.x0, guess)
     xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)
@@ -523,10 +536,8 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
             integrator.state_work[idx] = ldexp(integrator.state_work[idx], e)
         end
         _validate_unscaled_spline_state!(integrator.state_work, model)
-        is_deg2 = _spline_is_deg2(model)
         @inbounds for idx in eachindex(integrator.rhs_work)
-            r = ldexp(integrator.rhs_work[idx], e)
-            integrator.rhs_work[idx] = is_deg2 ? ldexp(r, e) : r
+            integrator.rhs_work[idx] = h_g * integrator.rhs_work[idx]
         end
         last_res[] = ldexp(last_res[], e)
     else
@@ -541,6 +552,8 @@ function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT
     copyto!(vn, integrator.state_work)
     copyto!(integrator.rhs_history[2], integrator.rhs_history[1])
     copyto!(integrator.rhs_history[1], integrator.rhs_work)
+    integrator.rhs_history_exp[2] = integrator.rhs_history_exp[1]
+    integrator.rhs_history_exp[1] = e != 0 ? e : typemin(Int)
     integrator.step_count += 1
     integrator.t += h
     return (iterations = evals[], residual = last_res[])

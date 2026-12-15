@@ -217,6 +217,22 @@ function _spline_landau_weights!(
     return 0
 end
 
+@inline function _unscale_landau_output!(
+        out::AbstractArray, s_exp::Int, ::Type{T}, ::Type{PT}) where {T, PT}
+    s_exp == 0 && return out
+    if T === PT
+        @inbounds for i in eachindex(out)
+            out[i] = ldexp(ldexp(out[i], s_exp), s_exp)
+        end
+    else
+        us = ldexp(one(PT), s_exp)
+        @inbounds for i in eachindex(out)
+            out[i] = (out[i] * us) * us
+        end
+    end
+    return out
+end
+
 # Sparsified matrix-free application `out = L_L(f̂) * x` using one symmetric O(Q²) sweep for
 # `(A, K)` with O(Q) storage and zero allocations.
 function _apply_spline_landau_sparsified!(
@@ -299,19 +315,7 @@ function _apply_spline_landau_sparsified!(
 
     _spmat_mul!(out, D1, flux1)
     _spmat_mul!(out, D2, flux2; add = true)
-    if s_exp != 0
-        if T === PT
-            @inbounds for i in eachindex(out)
-                out[i] = ldexp(ldexp(out[i], s_exp), s_exp)
-            end
-        else
-            us = ldexp(one(PT), s_exp)
-            @inbounds for i in eachindex(out)
-                out[i] = (out[i] * us) * us
-            end
-        end
-    end
-    return out
+    return _unscale_landau_output!(out, s_exp, T, PT)
 end
 
 # Chunked `_LANDAU_CHUNK` assembly of the symmetric `M × M` matrix `L = L_L(f̂)` scaled by
@@ -461,22 +465,7 @@ function _assemble_spline_landau_L!(
         L::AbstractMatrix, cache::SplineLandauCache{T, PT},
         dbufs::SplineLandauDenseBuffers{T, PT}, f̂::AbstractArray, γ) where {T, PT}
     s_exp = _assemble_spline_landau_L_scaled!(L, cache, dbufs, f̂, γ)
-    if s_exp != 0
-        M = size(L, 1)
-        if T === PT
-            @inbounds for j in 1:M, i in 1:M
-
-                L[i, j] = ldexp(ldexp(L[i, j], s_exp), s_exp)
-            end
-        else
-            us = ldexp(one(PT), s_exp)
-            @inbounds for j in 1:M, i in 1:M
-
-                L[i, j] = (L[i, j] * us) * us
-            end
-        end
-    end
-    return L
+    return _unscale_landau_output!(L, s_exp, T, PT)
 end
 
 function _apply_spline_landau_dispatch!(
@@ -498,19 +487,7 @@ function _apply_spline_landau_dispatch!(
         end
         out[i] = acc
     end
-    if s_exp != 0
-        if T === PT
-            @inbounds for i in eachindex(out)
-                out[i] = ldexp(ldexp(out[i], s_exp), s_exp)
-            end
-        else
-            us = ldexp(one(PT), s_exp)
-            @inbounds for i in eachindex(out)
-                out[i] = (out[i] * us) * us
-            end
-        end
-    end
-    return out
+    return _unscale_landau_output!(out, s_exp, T, PT)
 end
 
 @doc raw"""
@@ -700,6 +677,10 @@ _spline_is_deg2(model::_AnySplineMLB) = !(model.bracket isa DoughertyBracket)
 _spline_is_deg2(::_SplineLandau) = true
 function _spline_scaled_vn(vn, model::_AbstractSplineMetriplectic, ::Type{T}) where {T}
     model.cache[T].scaled_vn
+end
+function _spline_prev_work(
+        state_prev, model::_AbstractSplineMetriplectic, ::Type{T}) where {T}
+    model.cache[T].m
 end
 _spline_phi_w(model::_AbstractSplineMetriplectic, ::Type{T}) where {T} = model.cache[T].Φw
 function _spline_entropy_shift(

@@ -243,6 +243,42 @@ _spline_scaled_vn(vn, ::CollisionOperator, ::Type{T}) where {T} = vn
 _spline_phi_w(::CollisionOperator, ::Type{T}) where {T} = nothing
 _spline_entropy_shift(e::Int, ::CollisionOperator, ::Type{T}) where {T} = zero(T)
 _validate_unscaled_spline_state!(state, ::CollisionOperator) = nothing
+_spline_prev_work(state_prev, ::CollisionOperator, ::Type{T}) where {T} = state_prev
+
+# Prepare a possibly exponent-rescaled nonlinear solve for `vn`. For pure B-spline models at
+# extreme scales (`abs(exponent(max|vn|)) > 32` with homogeneous mobility), scales `vn` by
+# `2^-e` into the model's `scaled_vn` cache buffer, rescales `h` for degree-2 operators and
+# `abstol` for the scaled residual (falling back to `one(T)` if `ldexp(abstol, -e)` overflows),
+# and returns the Dirichlet primal entropy shift and `Φw`. On normal scales (`e == 0`) or
+# non-spline models, validates `vn` in place and returns `(0, vn, h, options, zero(T), Φw)`.
+function _prepare_scaled_step(
+        vn::AbstractArray{T}, model::CollisionOperator, h::T, abstol, reltol,
+        options) where {T}
+    e = _spline_step_scale_exponent(vn, model)
+    if e != 0
+        _validate_unscaled_spline_state!(vn, model)
+        scaled_vn = _spline_scaled_vn(vn, model, T)
+        @inbounds for idx in eachindex(scaled_vn, vn)
+            scaled_vn[idx] = ldexp(vn[idx], -e)
+        end
+        _validate_initial_state!(scaled_vn, model)
+        solve_vn = scaled_vn
+        h_g = _spline_is_deg2(model) ? ldexp(h, e) : h
+        abstol_g = ldexp(T(abstol), -e)
+        use_abstol_g = isfinite(abstol_g) ? abstol_g : one(T)
+        solve_options = _collision_options(
+            T, use_abstol_g, T(reltol), options.max_iterations, options.norm)
+        entropy_shift = _spline_entropy_shift(e, model, T)
+    else
+        _validate_initial_state!(vn, model)
+        solve_vn = vn
+        h_g = h
+        solve_options = options
+        entropy_shift = zero(T)
+    end
+    Φw = _spline_phi_w(model, T)
+    return e, solve_vn, h_g, solve_options, entropy_shift, Φw
+end
 
 @inline function _solve_entropy_shift(p::P, ::Type{PT}) where {P, PT}
     return hasfield(P, :entropy_shift) ? p.entropy_shift : zero(PT)
@@ -375,29 +411,8 @@ end
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
         reltol = zero(T), domain_error = Ref{Union{Nothing, DomainError}}(nothing)) where {T}
-    e = _spline_step_scale_exponent(vn, model)
-    if e != 0
-        _validate_unscaled_spline_state!(vn, model)
-        scaled_vn = _spline_scaled_vn(vn, model, T)
-        @inbounds for idx in eachindex(scaled_vn, vn)
-            scaled_vn[idx] = ldexp(vn[idx], -e)
-        end
-        _validate_initial_state!(scaled_vn, model)
-        solve_vn = scaled_vn
-        h_g = _spline_is_deg2(model) ? ldexp(h, e) : h
-        abstol_g = ldexp(T(abstol), -e)
-        use_abstol_g = isfinite(abstol_g) ? abstol_g : one(T)
-        solve_options = _collision_options(
-            T, use_abstol_g, T(reltol), options.max_iterations, options.norm)
-        entropy_shift = _spline_entropy_shift(e, model, T)
-    else
-        _validate_initial_state!(vn, model)
-        solve_vn = vn
-        h_g = h
-        solve_options = options
-        entropy_shift = zero(T)
-    end
-    Φw = _spline_phi_w(model, T)
+    e, solve_vn, h_g, solve_options, entropy_shift, Φw = _prepare_scaled_step(
+        vn, model, h, abstol, reltol, options)
     catch_de = _catch_trial_domain_error(model)
     domain_error[] = nothing
     ν = T(model.ν)
