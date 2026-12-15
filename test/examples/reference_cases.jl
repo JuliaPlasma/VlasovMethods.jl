@@ -486,6 +486,13 @@ end
         d_sub2 = VlasovMethods.density(ex_sub2, v_sub2)
         @test d_sub2 isa Float32 && d_sub2 > 0.0f0 &&
               isapprox(d_sub2, Float32(bf_sub2); rtol = 1.0f-5)
+
+        v_ovf32 = (6.8f0 * sqrt(s_min32), 0.0f0)
+        bf_ovf32 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(s_min32), big(s_min32)), big.(v_ovf32))
+        d_ovf32 = VlasovMethods.density(ex_sub2, v_ovf32)
+        @test d_ovf32 isa Float32 && isfinite(d_ovf32) && d_ovf32 > 0.0f0 &&
+              isapprox(d_ovf32, Float32(bf_ovf32); rtol = 1.0f-5)
     else
         ex_sub64 = AnisotropicBiMaxwellian(1.0e-308, 1.0e-308)
         v_sub64 = (3.865e-153, 0.0)
@@ -494,6 +501,15 @@ end
         d_sub64 = VlasovMethods.density(ex_sub64, v_sub64)
         @test d_sub64 isa Float64 && d_sub64 > 0.0 &&
               isapprox(d_sub64, Float64(bf_sub64); rtol = 1e-12)
+
+        s_min64 = nextfloat(0.0)
+        ex_ovf64 = AnisotropicBiMaxwellian(s_min64, s_min64)
+        v_ovf64 = (10.0 * sqrt(s_min64), 0.0)
+        bf_ovf64 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(s_min64), big(s_min64)), big.(v_ovf64))
+        d_ovf64 = VlasovMethods.density(ex_ovf64, v_ovf64)
+        @test d_ovf64 isa Float64 && isfinite(d_ovf64) && d_ovf64 > 0.0 &&
+              isapprox(d_ovf64, Float64(bf_ovf64); rtol = 1e-12)
     end
 
     # Overflowing v - mean returns exact zero without 0 * Inf = NaN in sincos rotation;

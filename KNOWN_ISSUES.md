@@ -2249,7 +2249,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-14
 
-### K263 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
+### K264 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
 
 - **location:** `src/examples/skewed_bimodal.jl` `function density(params::SkewedBimodal{K, P}, v::Real)`
 - **evidence:** Both `density` methods (`src/examples/skewed_bimodal.jl`
