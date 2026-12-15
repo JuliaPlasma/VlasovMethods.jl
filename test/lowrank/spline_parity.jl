@@ -199,6 +199,7 @@ end
         @test Y !== Y_ref
         @test REFERENCE_CALLS[:midpoint_gmres] - calls[:midpoint_gmres] ==
               (solver === :gmres ? 3 * 3 : 0)
+        @test REFERENCE_CALLS[:fields] > calls[:fields]
         @test status(Y) && eltypes_are(Y, T)
         @test !isequal(snapshot(Y), snapshot(Y₀))
         @test agree(snapshot(Y), snapshot(Y_ref))
@@ -993,8 +994,10 @@ end
         stiff_step() = lowrank_step!(copy_state(Y₀), method, P.w, 0, T(0.2))
         Y = stiff_step()
         calls = REFERENCE_CALLS[:midpoint_gmres]
+        fields = REFERENCE_CALLS[:fields]
         Y_ref = with_reference_path(stiff_step)
         @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3
+        @test REFERENCE_CALLS[:fields] > fields
         @test status(Y) && eltypes_are(Y, T)
         @test rel(coefficients(Y), coefficients(Y₀)) > T(1e-2)
         @test agree(snapshot(Y), snapshot(Y_ref))

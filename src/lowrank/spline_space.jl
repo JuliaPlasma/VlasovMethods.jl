@@ -143,6 +143,23 @@ function inner_v(space::SplineFactorSpace, A::AbstractVecOrMat, B::AbstractVecOr
     return A' * (space.Mv * B)
 end
 
+# `inner_x` and `inner_v` into `C`, with `M B` in the scratch `W` of the size of `B`
+function _mass_inner!(C, A, B, W, M, n, axis)
+    _check_basis_rows(A, n, axis)
+    _check_basis_rows(B, n, axis)
+    return mul!(C, A', mul!(W, M, B))
+end
+
+function _inner_x!(C::AbstractMatrix, space::SplineFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _mass_inner!(C, A, B, W, space.Mx, size(space)[1], "x")
+end
+
+function _inner_v!(C::AbstractMatrix, space::SplineFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _mass_inner!(C, A, B, W, space.Mv, size(space)[2], "v")
+end
+
 """
     orthonormalize_x(space::SplineFactorSpace, A)
 

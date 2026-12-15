@@ -733,17 +733,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K113 · Seven testsets of the bounded velocity closure assert no element type of their results.
 
-- **location:** `test/gridbased/vlasov_poisson_1d1v.jl:570`
-- **evidence:** "the end columns are not read" (`:570`), "energy, reflection and mass flux"
-  (`:590`), "the edges of the bounded right-hand side" (`:615`) and "the initial state of a bounded
-  run" (`:675`) of `test/gridbased/vlasov_poisson_1d1v.jl`, "the bounded DLR field: full rank and
-  energy" (`:307`) and "the bounded workspace" (`:568`) of `test/lowrank/fields.jl`, and "run A
-  over 10⁴ steps" (`:148`) of `test/verification/bounded_closure.jl` hold no `eltype` assertion.
-  Each function they call has its element type asserted in both precisions in another testset of
-  the same file: `eltype(ḟ) === T` for the bounded right-hand side (`:545`, `:564`), the fields
-  and `_potential!` in "the bounded fields equal the dense bounded field", and
-  `eltype(Fs[end]) === T` of run A (`test/verification/bounded_closure.jl:121`). The fix adds
-  `@test eltype(...) === T` to each of the seven.
+- **location:** `test/gridbased/vlasov_poisson_1d1v.jl` `"the end columns are not read`
+- **evidence:** The testsets `test/gridbased/vlasov_poisson_1d1v.jl`
+  `"the end columns are not read`, `"energy, reflection and mass flux`,
+  `"the edges of the bounded right-hand side` and `"the initial state of a bounded run`,
+  `test/lowrank/fields.jl` `"the bounded DLR field: full rank and energy` and
+  `"the bounded workspace`, and `test/verification/bounded_closure.jl` `"run A over 10⁴ steps`
+  hold no `eltype` assertion. Each function they call has its element type asserted in both
+  precisions in another testset of the same file: `eltype(ḟ) === T` for the bounded right-hand
+  side in `test/gridbased/vlasov_poisson_1d1v.jl` `"the closure keyword` and
+  `"the bounded field is the T̄ field`, the fields and `_potential!` in
+  `test/lowrank/fields.jl` `"the bounded fields equal the dense bounded field`, and
+  `eltype(Fs[end]) === T` of run A in `test/verification/bounded_closure.jl`
+  `@test eltype(Fs[end]) === T`. The fix adds `@test eltype(...) === T` to each of the seven.
 - **kind:** missing test
 - **found:** 2026-11-23
 
@@ -762,16 +764,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K115 · The bounded low-rank fields add four range-restricted loops, `_cut_gram!` and `_cut_apply!` with and without a weight, that repeat `_shifted_gram!` and `_shifted_apply!`.
 
-- **location:** `src/lowrank/fields.jl:151`
-- **evidence:** `_cut_gram!(M, Y, s, js[, u])` (`:151`, `:164`) and
-  `_cut_apply!(out, Y, s, js[, u], P)` (`:177`, `:189`) are each the loop of the periodic helper restricted to the rows `js` of
-  `_unknowns`, about 50 lines, and each weighted method repeats its unweighted one with one more
-  factor. In `_bounded_kfield!` (`:433`), two of the three `_shifted_apply!` calls of each offset
-  add the zero matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
-  end rows, `O(nv r)` bytes inside the asserted allocation bound, passed to the weighted
-  `_shifted_gram!` with the weight `χ[j + dv]` and followed by zeroing rows `1` and `nv` of `L̇`;
-  or one method per name with a weight argument, which removes about 24 lines at one multiply per
-  term in the unweighted calls.
+- **location:** `src/lowrank/fields.jl` `function _cut_gram!(M, Y, s, js)`
+- **evidence:** `_cut_gram!(M, Y, s, js[, u])` (`src/lowrank/fields.jl`
+  `function _cut_gram!(M, Y, s, js)` and `function _cut_gram!(M, Y, s, js, u)`) and
+  `_cut_apply!(out, Y, s, js[, u], P)` (`function _cut_apply!(out, Y, s, js, P)` and
+  `function _cut_apply!(out, Y, s, js, u, P)`) are each the loop of the periodic helper restricted
+  to the rows `js` of `_unknowns`, about 50 lines, and each weighted method repeats its unweighted
+  one with one more factor. In `_bounded_kfield!` (`src/lowrank/fields.jl`
+  `dv == 0 ? Mk : Z`), two of the three `_shifted_apply!` calls of each offset add the zero
+  matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
+  end rows, two `nv × r` arrays of the scratch of the workspace, so that a warm call still
+  allocates nothing, passed with the weight `χ[j + dv]` to the weighted `_shifted_gram!` in the
+  K- and the S-field and to the weighted `_shifted_apply!` in the L-field, which writes the rows
+  of `L̇`, followed by zeroing rows `1` and `nv` of `L̇`; or one method per name with a weight
+  argument, which removes about 24 lines at one multiply per term in the unweighted calls.
 - **kind:** defect
 - **found:** 2026-11-23
 
@@ -2174,3 +2180,25 @@ has left the file, or that lived only on a merged branch, stays taken.
   floating-point type of the coefficients does not cause it. Julia 1.13.5.
 - **kind:** defect
 - **found:** PR #242, review
+
+### K261 · `test/lowrank/spline_parity.jl` is in the group `core` and runs for more than 60 s cold.
+
+- **location:** `test/runtests.jl` `"Low-Rank Parity Splitting on Splines" => "lowrank/spline_parity.jl"`
+- **evidence:** `julia --startup-file=no run-tests.jl <tree> test/lowrank/spline_parity.jl`, each
+  tree alone and cold on one runner, Julia 1.13.5, `check_bounds` 0:
+
+  | tree | tests | testset time | in all | load average before |
+  |:--|:--|:--|:--|:--|
+  | `2930dab2` | 715 of 715 pass | 1m44.0s | 124 s | 9.36 7.48 7.04 |
+  | `d26881d1` (the field workspaces) | 727 of 727 pass | 2m42.1s | 168 s | 6.07 6.67 6.77 |
+
+  The rule for a `core` file is 60 s on this machine, cold, compilation included. The field
+  workspaces add 44 s. Their reference path overrides every field function whose body they
+  change, and `with_reference_path` adds and deletes those methods around each compared step,
+  so the steps probably compile again. A move to `slow` drops the file from
+  `run-tests.jl affected`; the other routes are a group of its own in `test/ci-groups.toml`, or a
+  reference helper that compiles less. Where the file belongs is the user's decision.
+- **kind:** defect
+- **found:** 2026-12-14, a limit of the form that the plan decided: the reference path covers
+  every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
+  stays in `core`

@@ -1187,8 +1187,10 @@ end
         end
         Z = three_steps()
         calls = REFERENCE_CALLS[:midpoint_gmres]
+        fields = REFERENCE_CALLS[:fields]
         Z_ref = with_reference_path(three_steps)
         @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3 * 3
+        @test REFERENCE_CALLS[:fields] > fields
         @test Z !== Z_ref
         @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
         @test !isequal(factors(Z), factors(Y))
