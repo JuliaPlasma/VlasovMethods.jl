@@ -262,7 +262,7 @@ function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMa
 
     WtM = inner_v(space, W, M)
     _inner_v!(G, space, Ψ, M, MvM)
-    F_G = LinearAlgebra.LU(LinearAlgebra.LAPACK.getrf!(G, ipiv; check = false)...)
+    F_G = lu!(LinearAlgebra.LU(G, ipiv, 0), G; check = false)
     issuccess(F_G) || return nothing
     C_Ψ = inner_v(space, W, Ψ)
     K_mac_W = ((K_W * WtM) / F_G) * transpose(C_Ψ)

@@ -289,12 +289,13 @@ end
 
     # Each RK4 substep writes the stages that the field's store held before the step: at
     # nx = 48, nv = 64, r = 16 the K-, L- and S-substeps have the shapes 48 × 16, 64 × 16 and
-    # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own. The
-    # stages are set to NaN after one step, and the next step overwrites every entry of each set.
+    # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own;
+    # the final S-substep of MidpointBUG pads its core to 64 × 64. The stages are set to NaN
+    # after one step, and the next step overwrites every entry of each set.
     fx = fixture(T, 48, 64; r = 16)
     for (method, shapes) in ((BUG(), ((48, 16), (64, 16), (16, 16))),
         (AugmentedBUG(), ((48, 16), (64, 16), (32, 32))),
-        (MidpointBUG(), ((48, 16), (64, 16), (32, 32))))
+        (MidpointBUG(), ((48, 16), (64, 16), (32, 32), (64, 64))))
         Y = copy_state(fx.Y)
         lowrank_step!(Y, method, fx.w, zero(T), τ)
         held = map(

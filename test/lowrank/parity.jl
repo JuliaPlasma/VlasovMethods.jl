@@ -1337,3 +1337,24 @@ end
         tol = 64 * eps(T), max_iterations = 10)
     @test y !== y₀ && isequal(y, y₀)
 end
+
+@testset "a weighted step of a Float16 state" begin
+    # The LU factor of the weighted truncation takes element types that LAPACK does not, so a
+    # Float16 state steps. `Potential(FFTWBasis)` refuses Float16, so the field takes the Green's
+    # matrix of the Float32 fixture, rounded to Float16.
+    T = Float16
+    xd = (zero(T), T(4π))
+    dist = GridDistribution(zeros(T, 16, 32), xd, (T(-7.5), T(7.5)))
+    dist.values .= [(1 + T(0.2) * cos(x / 2)) * maxwellian(v) * (1 + T(0.3) * v)
+                    for x in dist.x, v in dist.v]
+    Y = LowRankParityDistribution(dist, (6, 6))
+    field = LowRankFields1D1V(Y.plus.space, T.(fixture(Float32).G))
+    @test eltype(Y) === T
+    Z = copy_parity(Y)
+    lowrank_step!(
+        Z, LowRankParitySplitting((6, 6); truncation = :weighted), field, 0, T(0.05))
+    @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
+    @test status(Z)
+    @test all(isfinite, Z.plus.X) && all(isfinite, Z.minus.X)
+    @test !isequal(factors(Z), factors(Y))
+end

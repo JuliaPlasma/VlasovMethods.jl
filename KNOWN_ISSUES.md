@@ -356,15 +356,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/VlasovMethods.jl`
 - **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names 17 qualified accesses
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
   (Julia 1.13.5, SimpleSplines 0.6.6, GeometricSolvers 0.1.9), each with the file it occurs in:
   `Base.Callable`, `Base.Experimental`, `Base.Experimental.register_error_hint`,
   `Base.RefValue`, `Base.liblapack_name`, `Base.mightalias`, `Base.Checked.mul_with_overflow`,
-  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `LinearAlgebra.LAPACK.getrf!`,
-  `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`,
-  `HDF5.H5DataStore`, `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the
-  resolved versions: with an earlier SimpleSplines that does not declare them public, it also
-  names `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 19 in all. The
+  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`,
+  `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`,
+  `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the resolved versions:
+  with an earlier SimpleSplines that does not declare them public, it also names
+  `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 18 in all. The
   two accesses of `Base.Experimental` register the error hint of `__init__`, which is the route
   that Julia documents for an error hint.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
@@ -2202,3 +2202,17 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-14, a limit of the form that the plan decided: the reference path covers
   every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
   stays in `core`
+
+### K265 · One field object keeps the step buffers of every rank and shape it has seen until it is dropped.
+
+- **location:** `src/lowrank/integrator.jl` `_buffer!(w, :rk4_k1, m, n)`
+- **evidence:** the low-rank steps take their RK4 stages and intermediates from the store of the
+  field object, one set of arrays per key and shape, and the store releases none. On one
+  `LowRankFields1D1V` of a 48 × 64 grid, after one `BUG()` step each at rank 4, 8 and 16,
+  `Base.summarysize(field.buffers)` is 33 816, 104 424 and 242 936 bytes (Julia 1.13.5). A run
+  over many ranks on one field, such as a rank-convergence study or a long adaptive run, holds the
+  buffers of all of them; a new field per rank releases them.
+- **kind:** defect
+- **found:** PR #248, a limit of the form that the plan decided: the edge "A rank change: the
+  store gives buffers of the new size" of the step buffers, and the edge of the field workspaces
+  that the workspace serves every rank it has seen without allocating
