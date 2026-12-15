@@ -1694,8 +1694,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   `scripts/lowrank_parity_cost.jl` reports 329 184 bytes (`:unweighted`) and 596 640 bytes
   (`:weighted`) for the `LowRankParitySplitting` step, instead of 3 831 424 and 4 114 272 at
   `2930dab2`, and 311 984 bytes for the `BUG` step, instead of 2 289 152. Two cold processes gave
-  the same bytes. The medians of the step times were 0.725–0.734 ms (`:unweighted`), 0.829–0.835
-  ms (`:weighted`) and 57.5–58.3 ms (`BUG`), at a load average between 18 and 22; the entry above
+  the same bytes. The medians of the step times were 0.721–0.725 ms (`:unweighted`), 0.821–0.822
+  ms (`:weighted`) and 57.9–58.4 ms (`BUG`), at a load average between 13 and 15; the entry above
   gives 0.90–0.96 ms, 0.87–0.90 ms and 57.0–57.2 ms at `2930dab2`, at a load average between 8
   and 13.
 
