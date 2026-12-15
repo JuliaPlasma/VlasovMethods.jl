@@ -1308,6 +1308,7 @@ end
         lowrank_step!(Z, method, field, T(0.05), T(0.05))
         @test held == before
         @test !isequal(factors(Z)[2:end], before)
+        @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
     end
 end
 
@@ -1324,6 +1325,7 @@ end
         Z = step()
         Z_ref = with_reference_path(step)
         @test !status(Z)
+        @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
         a, b = factors(Z), factors(Z_ref)
         @test map(size, a) == map(size, b)
         @test all(map((x, y) -> isnan.(x) == isnan.(y), a, b))

@@ -272,6 +272,7 @@ end
     (Y, rs) = three_steps()
     (Y_ref, _) = with_reference_path(three_steps)
     @test length(unique(rs)) > 1
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
     @test agree(factors(Y), factors(Y_ref))
 
     # the factors that a step assigns to Y are its own, not arrays of the field
@@ -283,10 +284,13 @@ end
         lowrank_step!(Y, method, fx.w, τ, τ)
         @test held == before
         @test !isequal(factors(Y), before)
+        @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
     end
 
     # On a new field, compiled on another one, the first step fills the field's arrays and the
-    # second step takes them: it allocates no more than the first, at nx = nv = r.
+    # second step takes them, at nx = nv = r: the stages are the same arrays on every call, and
+    # the second step allocates less than the three sets of five 64 × 64 stages of the K-, L- and
+    # S-substeps that per-step stages cost.
     step!(Y, w, t) = lowrank_step!(Y, BUG(), w, t, τ)
     warm = fixture(T, 64, 64; r = 64)
     step!(copy_state(warm.Y), warm.w, zero(T))
@@ -295,9 +299,25 @@ end
     first_step = @allocated step!(Y, fx.w, zero(T))
     second_step = @allocated step!(Y, fx.w, τ)
     @test second_step ≤ first_step
+    @test second_step < 3 * 5 * 64 * 64 * sizeof(T)
+    @test all(map(===, VlasovMethods._rk4_stages!(fx.w, Y.S),
+        VlasovMethods._rk4_stages!(fx.w, Y.S)))
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
     two_steps() = (
         local Z = copy_state(fx.Y); step!(Z, fx.w, zero(T)); step!(Z, fx.w, τ); Z)
     @test agree(factors(two_steps()), factors(with_reference_path(two_steps)))
+
+    # At nx = 32 < nv = 64 the augmented bases have 32 and 64 columns, so the S-step pads the
+    # 32 × 64 core to 64 × 64 in an array of the store; that array starts as NaN here, and the
+    # step overwrites its padding with zeros before it reads it.
+    fx = fixture(T, 32, 64; r = 32)
+    Sn = fill!(VlasovMethods._buffer!(fx.w, :Sn, 64, 64), T(NaN))
+    one_step() = (
+        local Z = copy_state(fx.Y); lowrank_step!(Z, AugmentedBUG(), fx.w, 0, τ); Z)
+    Y = one_step()
+    @test all(isfinite, Sn)
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    @test agree(factors(Y), factors(with_reference_path(one_step)))
 end
 
 @testset "orders on free streaming" begin

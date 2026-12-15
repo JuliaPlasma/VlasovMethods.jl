@@ -1229,5 +1229,6 @@ end
         lowrank_step!(Y, method, P.w, τ, τ)
         @test held == before
         @test !isequal(snapshot(Y)[2:7], before)
+        @test eltype(Y.plus.S) === eltype(Y.plus.X) === eltype(Y.minus.V) === T
     end
 end
