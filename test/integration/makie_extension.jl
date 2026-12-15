@@ -2254,11 +2254,32 @@ end
         @test filesize(gif_h2) > 0
 
         fig_ring_h = plot_moments(run_huge; case = "ring")
-        ax_ring_2 = [c for c in fig_ring_h.content if c isa Axis][2]
-        @test all(pt -> isfinite(pt[2]) && pt[2] > 0, ax_ring_2.scene.plots[1][1][])
+        ax_ring_1, ax_ring_2 = [c for c in fig_ring_h.content if c isa Axis]
+        @test !any(p -> p isa HLines, ax_ring_1.scene.plots)
+        @test ax_ring_2.ylabel[] == "|M₄(t) − M₄(t₁)|"
+        @test all(pt -> isapprox(pt[2], 1e-17; rtol = 8 * eps(Float64)),
+            ax_ring_2.scene.plots[1][1][])
         p_ring = joinpath(dir, "huge_ring.png")
         save(p_ring, fig_ring_h)
         @test filesize(p_ring) > 0
+
+        # Non-constant huge M4 with overflowing 8*T_eq^2 plots |M4(t) - M4(t1)| faithfully.
+        m4_nc = [1e200, 1.5e200, 2.0e200, 2.2e200, 2.5e200]
+        run_huge_nc = merge(run_huge, (M4 = m4_nc,))
+        fig_ring_nc = plot_moments(run_huge_nc; case = "ring")
+        ax_nc_1, ax_nc_2 = [c for c in fig_ring_nc.content if c isa Axis]
+        @test !any(p -> p isa HLines, ax_nc_1.scene.plots)
+        @test ax_nc_2.ylabel[] == "|M₄(t) − M₄(t₁)|"
+        pts_nc = ax_nc_2.scene.plots[1][1][]
+        @test length(pts_nc) == 5
+        @test all(pt -> isfinite(pt[2]) && pt[2] < floatmax(Float64) / 2, pts_nc)
+        @test isapprox(pts_nc[1][2], 0.5e200 / 10.0; rtol = 8 * eps(Float64))
+        for k in 2:5
+            @test isapprox(pts_nc[k][2], abs(m4_nc[k] - m4_nc[1]); rtol = 8 * eps(Float64))
+        end
+        p_ring_nc = joinpath(dir, "huge_ring_nc.png")
+        save(p_ring_nc, fig_ring_nc)
+        @test filesize(p_ring_nc) > 0
 
         fig_bkw_h = plot_moments(run_huge; case = "bkw", gamma = -3.0)
         p_bkw = joinpath(dir, "huge_bkw.png")
@@ -2374,4 +2395,383 @@ end
     set, drawn = time_limits(plot_series(T[1, 0, 2], (T[1, 2, 3],)))
     @test isnothing(set)
     @test first(drawn) < 0
+end
+
+@testset "Extreme-scale span matching, width-safe limits, and hostile inputs" begin
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+
+    @testset "_matching_span_atol and comparison grid/domain guards ($T)" for T in (Float32,
+        Float64)
+        # Branch-free half-scaled tolerance stays finite and symmetric across extreme spans.
+        for (a1, b1, a2, b2) in (
+            (-floatmax(T), floatmax(T), -one(T), one(T)),
+            (-T(1.3e8), T(1.3e8), -one(T), one(T)),
+            (T(1.3e-8), T(2.6e-8), T(1.3e-8), T(2.6e-8)),
+            (floatmin(T), T(2) * floatmin(T), floatmin(T), T(2) * floatmin(T)),
+            (nextfloat(zero(T)), T(2) * nextfloat(zero(T)), nextfloat(zero(T)),
+            T(2) * nextfloat(zero(T))),
+            (zero(T), zero(T), zero(T), zero(T))
+        )
+            atol_12 = ext._matching_span_atol(a1, b1, a2, b2)
+            atol_21 = ext._matching_span_atol(a2, b2, a1, b1)
+            @test atol_12 isa Float64
+            @test isfinite(atol_12) && atol_12 ≥ 0.0
+            @test atol_12 == atol_21
+        end
+        @test ext._matching_span_atol(-floatmax(T), floatmax(T), -one(T), one(T)) > 0.0
+
+        mktempdir() do dir
+            gif = joinpath(dir, "reject.gif")
+            t = T[0, 1]
+            # 2D grid_v mismatch across extreme and normal scales (both argument orders).
+            gv_huge_list = T === Float64 ?
+                           (T[-1e308, 1e308], T[-floatmax(T), floatmax(T)],
+                T[-1.3e8, 1.3e8]) :
+                           (T[-floatmax(T), floatmax(T)], T[-1.3e8, 1.3e8])
+            run2_base = (
+                t = t, mass = T[1, 1], momentum = zeros(T, 2, 2), energy = T[1, 1],
+                entropy = T[-1, -1.1], T11 = T[1, 1], T22 = T[1, 1], M4 = T[8, 8],
+                domain = T(2), grid_v = T[-1, 1]
+            )
+            frames2 = [(t = T(0), idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                fs1 = zeros(T, 2, 2), v2 = nothing, w2 = nothing, fs2 = zeros(T, 2, 2))]
+            for gv_big in gv_huge_list
+                run2_big = merge(run2_base, (grid_v = gv_big,))
+                @test_throws r"^ArgumentError: run1 and run2 must share matching grid_v values$" animate_collision_comparison(
+                    gif, run2_big, run2_base, frames2; case = "bimaxwellian", framerate = 2)
+                @test !isfile(gif)
+                @test_throws r"^ArgumentError: run1 and run2 must share matching grid_v values$" animate_collision_comparison(
+                    gif, run2_base, run2_big, frames2; case = "bimaxwellian", framerate = 2)
+                @test !isfile(gif)
+            end
+
+            # 1D grid_v and domain mismatches across extreme and normal scales (both orders).
+            run1_base = (
+                t = t, mass = T[1, 1], momentum = zeros(T, 2), energy = T[1, 1],
+                entropy = T[-1, -1.1], kappa3 = T[0.5, 0.4],
+                domain = (T(-1), T(1)), grid_v = T[-1, 1]
+            )
+            frames1 = [(t = T(0), idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                fs1 = zeros(T, 2), v2 = nothing, w2 = nothing, fs2 = zeros(T, 2))]
+            for gv_big in gv_huge_list
+                run1_big_gv = merge(run1_base, (grid_v = gv_big,))
+                @test_throws r"^ArgumentError: run1 and run2 must share matching grid_v values$" animate_collision_comparison(
+                    gif, run1_big_gv, run1_base, frames1;
+                    case = "skewed-bimodal", framerate = 2)
+                @test !isfile(gif)
+                @test_throws r"^ArgumentError: run1 and run2 must share matching grid_v values$" animate_collision_comparison(
+                    gif, run1_base, run1_big_gv, frames1;
+                    case = "skewed-bimodal", framerate = 2)
+                @test !isfile(gif)
+
+                run1_big_dom = merge(run1_base, (domain = (gv_big[1], gv_big[2]),))
+                @test_throws r"^ArgumentError: run1 domain \(.+\) and run2 domain \(.+\) must match$" animate_collision_comparison(
+                    gif, run1_big_dom, run1_base, frames1;
+                    case = "skewed-bimodal", framerate = 2)
+                @test !isfile(gif)
+                @test_throws r"^ArgumentError: run1 domain \(.+\) and run2 domain \(.+\) must match$" animate_collision_comparison(
+                    gif, run1_base, run1_big_dom, frames1;
+                    case = "skewed-bimodal", framerate = 2)
+                @test !isfile(gif)
+            end
+        end
+    end
+
+    @testset "Width-safe _safe_padded_limits, linear axes, and 1D ax_diff overflow" begin
+        # Exact branch-removal checks on `_safe_padded_limits`.
+        y_lo, y_hi = ext._safe_padded_limits(8.0, floatmax(Float64), 0.05)
+        @test (y_lo, y_hi) == (8.0, floatmax(Float64))
+        @test isfinite(y_hi - y_lo)
+
+        y_lo0, y_hi0 = ext._safe_padded_limits(0.0, floatmax(Float64), 0.05)
+        @test (y_lo0, y_hi0) == (0.0, floatmax(Float64))
+        @test isfinite(y_hi0 - y_lo0)
+
+        for (lo, hi) in (
+            (floatmax(Float64), floatmax(Float64)),
+            (-floatmax(Float64), -floatmax(Float64)),
+            (1e308, 1e308),
+            (floatmin(Float64), 2 * floatmin(Float64)),
+            (nextfloat(0.0), nextfloat(0.0)),
+            (0.0, 0.0),
+            (1.3e8, 2.6e8),
+            (1.3e-8, 2.6e-8)
+        )
+            a, b = ext._safe_padded_limits(lo, hi, 0.05)
+            @test isfinite(a) && isfinite(b) && b > a && isfinite(b - a)
+        end
+
+        mktempdir() do dir
+            # Branch-removal test: ring case with M4 = floatmax(Float64) and m4_eq = 8.0.
+            fig_ring_fmax = plot_moments(
+                (t = [0.0, 1.0], T11 = [1.0, 1.0], T22 = [1.0, 1.0],
+                    M4 = [floatmax(Float64), floatmax(Float64)]);
+                case = "ring")
+            p_ring_fmax = joinpath(dir, "ring_fmax.png")
+            save(p_ring_fmax, fig_ring_fmax)
+            @test filesize(p_ring_fmax) > 0
+
+            # Branch-removal test: 1D comparison animation with diff span overflowing 2.2 * dmax.
+            run1_cmp = (
+                t = [0.0, 1.0], mass = [1.0, 1.0], momentum = [0.0, 0.0],
+                energy = [1.0, 1.0], entropy = [-1.0, -1.1], kappa3 = [0.5, 0.4],
+                domain = (-1.0, 1.0), grid_v = [-1.0, 1.0]
+            )
+            for val in (1e308, floatmax(Float64))
+                frames_bigdiff = [(t = 0.0, idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                    fs1 = [0.0, val], v2 = nothing, w2 = nothing, fs2 = [0.0, 0.0])]
+                gif_bd = joinpath(dir, "cmp1d_diff_$(val == 1e308 ? "1e308" : "fmax").gif")
+                @test animate_collision_comparison(
+                    gif_bd, run1_cmp, run1_cmp, frames_bigdiff;
+                    case = "skewed-bimodal", framerate = 2) == gif_bd
+                @test filesize(gif_bd) > 0
+            end
+
+            # All linear-scale axes in `plot_entropy`, `_plot_relative_entropy_panel!`, and
+            # `plot_moments` survive extreme values up to `floatmax(Float64)`.
+            extreme_figs = [
+                "entropy_1_fmax" => plot_entropy((
+                    t = [0.0, 1.0], entropy = [floatmax(Float64), floatmax(Float64)],
+                    relative_entropy = [-1.0, 1e307])),
+                "entropy_2_1e308" => plot_entropy((
+                    (t = [0.0, 1.0], entropy = [1e308, 1e308],
+                        relative_entropy = [-1.0, 1e307]),
+                    (t = [0.0, 1.0], entropy = [0.0, 1e308],
+                        relative_entropy = [-2.0, 1e307])
+                )),
+                "entropy_2arg_1pt_fmax" => plot_entropy([0.0], [floatmax(Float64)]),
+                "moments_1d_cum_fmax" => plot_moments(
+                    (t = [0.0, 1.0], kappa3 = [floatmax(Float64), floatmax(Float64)],
+                        kappa4 = [0.0, floatmax(Float64)]);
+                    case = "skewed-bimodal", nu = 0.0),
+                "moments_1d_temp_single_fmax" => plot_moments(
+                    (t = [0.0, 1.0],
+                        temperature = [floatmax(Float64), floatmax(Float64)],
+                        T_eq = 1.0);
+                    case = "double-maxwellian"),
+                "moments_1d_temp_pair_fmax" => plot_moments(
+                    (
+                        (t = [0.0, 1.0], temperature = [0.0, floatmax(Float64)]),
+                        (t = [0.0, 1.0], temperature = [0.0, 0.0])
+                    );
+                    case = "double-maxwellian"),
+                "moments_2d_bkw_single_fmax" => plot_moments(
+                    (t = [0.0, 1.0], T11 = [1.0, 1.0], T22 = [1.0, 1.0],
+                        M4 = [0.0, floatmax(Float64)]);
+                    case = "bkw", gamma = -3.0),
+                "moments_2d_bkw_pair_fmax" => plot_moments(
+                    (
+                        (t = [0.0, 1.0], T11 = [1.0, 1.0], T22 = [1.0, 1.0],
+                            M4 = [0.0, floatmax(Float64)]),
+                        (t = [0.0, 1.0], T11 = [1.0, 1.0], T22 = [1.0, 1.0],
+                            M4 = [0.0, 0.0])
+                    );
+                    case = "bkw", gamma = -3.0),
+                "moments_2d_bkw_maxwell_fmax" => plot_moments(
+                    (t = [0.0, 1.0], T11 = [1.0, 1.0], T22 = [1.0, 1.0],
+                        M4 = [floatmax(Float64), floatmax(Float64)]);
+                    case = "bkw", gamma = 0.0),
+                "moments_2d_aniso_single_fmax" => plot_moments(
+                    (t = [0.0, 1.0], T11 = [floatmax(Float64), floatmax(Float64)],
+                        T22 = [floatmax(Float64), floatmax(Float64)],
+                        M4 = [1.0, 1.0]);
+                    case = "bimaxwellian", gamma = -3.0),
+                "moments_2d_aniso_pair_fmax" => plot_moments(
+                    (
+                        (t = [0.0, 1.0], T11 = [0.0, floatmax(Float64)],
+                            T22 = [0.0, floatmax(Float64)], M4 = [1.0, 1.0]),
+                        (t = [0.0, 1.0], T11 = [0.0, 1.0], T22 = [0.0, 1.0],
+                            M4 = [1.0, 1.0])
+                    );
+                    case = "bimaxwellian", gamma = -3.0)
+            ]
+            for (i, (_, fig)) in enumerate(extreme_figs)
+                @test fig isa Figure
+                p = joinpath(dir, "ext_$i.png")
+                save(p, fig)
+                @test filesize(p) > 0
+            end
+        end
+    end
+
+    @testset "Hostile-scale sweep across plotting and animations ($T)" for T in (Float32,
+        Float64)
+        mktempdir() do dir
+            t = T[0, 1]
+            # Representative positive scales: non-power-of-2, near floatmax, near floatmin,
+            # subnormal, and zero (for quantities allowed to be zero).
+            pos_scales = T === Float64 ?
+                         (T(1.3e8), T(1.3e-8), T(1e308), floatmax(T), floatmin(T),
+                nextfloat(zero(T))) :
+                         (T(1.3e8), T(1.3e-8), floatmax(T), floatmin(T), nextfloat(zero(T)))
+
+            for (si, s) in enumerate(pos_scales)
+                r1 = (
+                    t = t, mass = T[s, s], momentum = T[zero(T), zero(T)],
+                    energy = T[s, s], entropy = T[s, s],
+                    kappa3 = T[s, s], temperature = T[s, s]
+                )
+                r2 = (
+                    t = t, mass = T[s, s], momentum = zeros(T, 2, 2),
+                    energy = T[s, s], entropy = T[s, s],
+                    T11 = T[s, s], T22 = T[s, s], M4 = T[s, s]
+                )
+                for (tag, fig) in (
+                    ("cons1", plot_conservation(r1)),
+                    ("cons2", plot_conservation(r2)),
+                    ("ent1", plot_entropy(r1)),
+                    ("mom_k", plot_moments(r1; case = "skewed-bimodal", nu = zero(T))),
+                    ("mom_t",
+                    plot_moments((t = t, temperature = T[s, s]);
+                        case = "double-maxwellian")),
+                    ("mom_bkw", plot_moments(r2; case = "bkw", gamma = T(-3))),
+                    ("mom_ring", plot_moments(r2; case = "ring")),
+                    ("mom_bi", plot_moments(r2; case = "bimaxwellian", gamma = T(-3)))
+                )
+                    @test fig isa Figure
+                    p = joinpath(dir, "$(tag)_$(si).png")
+                    save(p, fig)
+                    @test filesize(p) > 0
+                end
+            end
+
+            # Zero series, [0, floatmax(T)], [floatmin(T), 2*floatmin(T)], and 1-element 2-arg entropy.
+            for (zi, vals) in enumerate((
+                T[zero(T), zero(T)],
+                T[zero(T), floatmax(T)],
+                T[floatmin(T), T(2) * floatmin(T)]
+            ))
+                for (tag, fig) in (
+                    ("ent_z", plot_entropy((t = t, entropy = vals))),
+                    ("mom_k_z",
+                    plot_moments((t = t, kappa3 = vals); case = "skewed-bimodal",
+                        nu = zero(T))),
+                    ("mom_t_z",
+                    plot_moments((t = t, temperature = vals);
+                        case = "double-maxwellian")),
+                    ("mom_bi_z",
+                    plot_moments((t = t, T11 = vals, T22 = vals, M4 = vals);
+                        case = "bimaxwellian", gamma = T(-3)))
+                )
+                    @test fig isa Figure
+                    p = joinpath(dir, "$(tag)_$(zi).png")
+                    save(p, fig)
+                    @test filesize(p) > 0
+                end
+            end
+            fig_1pt = plot_entropy(T[0], T[1])
+            @test fig_1pt isa Figure
+            p_1pt = joinpath(dir, "ent_1pt.png")
+            save(p_1pt, fig_1pt)
+            @test filesize(p_1pt) > 0
+
+            # 1D and 2D animations across extreme scales (keeping 2D heatmap colorrange below
+            # upstream Colorbar ~1e307 limit K266 while testing extreme moment/entropy scales).
+            anim_scales_1d = (T(1.3e8), T(1.3e-8), floatmax(T), floatmin(T),
+                nextfloat(zero(T)), zero(T))
+            for (ai, s) in enumerate(anim_scales_1d)
+                m_val = iszero(s) ? one(T) : s
+                r1_a = (
+                    t = t, mass = T[m_val, m_val], momentum = zeros(T, 2),
+                    energy = T[m_val, m_val], entropy = T[s, s],
+                    kappa3 = T[s, s], domain = (T(-1), T(1)), grid_v = T[-1, 1]
+                )
+                fr_evo1 = [(
+                    index = 1, t = T(0), v = nothing, w = nothing, fs = T[zero(T), s])]
+                fr_cmp1 = [(t = T(0), idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                    fs1 = T[zero(T), s], v2 = nothing, w2 = nothing, fs2 = zeros(T, 2))]
+                g_e1 = joinpath(dir, "evo1_$(ai).gif")
+                g_c1 = joinpath(dir, "cmp1_$(ai).gif")
+                @test animate_collision_evolution(g_e1, r1_a, fr_evo1;
+                    case = "skewed-bimodal", nu = zero(T), framerate = 2) == g_e1
+                @test filesize(g_e1) > 0
+                @test animate_collision_comparison(g_c1, r1_a, r1_a, fr_cmp1;
+                    case = "skewed-bimodal", nu = zero(T), framerate = 2) == g_c1
+                @test filesize(g_c1) > 0
+            end
+
+            anim_scales_2d = T === Float32 ?
+                             (T(1.3e8), T(1.3e-8), floatmax(T) / T(2), floatmin(T),
+                nextfloat(zero(T)), zero(T)) :
+                             (T(1.3e8), T(1.3e-8), floatmin(T), nextfloat(zero(T)), zero(T))
+            for (ai, s) in enumerate(anim_scales_2d)
+                m_val = iszero(s) ? one(T) : s
+                r2_a = (
+                    t = t, mass = T[m_val, m_val], momentum = zeros(T, 2, 2),
+                    energy = T[m_val, m_val], entropy = T[s, s],
+                    T11 = T[s, s], T22 = T[s, s], M4 = T[s, s],
+                    domain = T(2), grid_v = T[-1, 1]
+                )
+                fs2 = T[zero(T) s; zero(T) zero(T)]
+                fr_evo2 = [(index = 1, t = T(0), v = nothing, w = nothing, fs = fs2)]
+                fr_cmp2 = [(t = T(0), idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                    fs1 = fs2, v2 = nothing, w2 = nothing, fs2 = zeros(T, 2, 2))]
+                g_e2 = joinpath(dir, "evo2_$(ai).gif")
+                g_c2 = joinpath(dir, "cmp2_$(ai).gif")
+                @test animate_collision_evolution(g_e2, r2_a, fr_evo2;
+                    case = "bimaxwellian", gamma = T(-3), framerate = 2) == g_e2
+                @test filesize(g_e2) > 0
+                @test animate_collision_comparison(g_c2, r2_a, r2_a, fr_cmp2;
+                    case = "bimaxwellian", gamma = T(-3), framerate = 2) == g_c2
+                @test filesize(g_c2) > 0
+            end
+            if T === Float64
+                r2_fmax = (
+                    t = t, mass = [floatmax(T), floatmax(T)], momentum = zeros(T, 2, 2),
+                    energy = [floatmax(T), floatmax(T)],
+                    entropy = [floatmax(T), floatmax(T)],
+                    T11 = [floatmax(T), floatmax(T)], T22 = [floatmax(T), floatmax(T)],
+                    M4 = [floatmax(T), floatmax(T)], domain = 2.0, grid_v = [-1.0, 1.0]
+                )
+                fr_e2_fm = [(index = 1, t = 0.0, v = nothing, w = nothing, fs = ones(2, 2))]
+                fr_c2_fm = [(t = 0.0, idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing,
+                    fs1 = ones(2, 2), v2 = nothing, w2 = nothing, fs2 = zeros(2, 2))]
+                g_e2_fm = joinpath(dir, "evo2_fmax.gif")
+                g_c2_fm = joinpath(dir, "cmp2_fmax.gif")
+                @test animate_collision_evolution(g_e2_fm, r2_fmax, fr_e2_fm;
+                    case = "bimaxwellian", gamma = -3.0, framerate = 2) == g_e2_fm
+                @test filesize(g_e2_fm) > 0
+                @test animate_collision_comparison(g_c2_fm, r2_fmax, r2_fmax, fr_c2_fm;
+                    case = "bimaxwellian", gamma = -3.0, framerate = 2) == g_c2_fm
+                @test filesize(g_c2_fm) > 0
+            end
+
+            # Empty / < 2 times throw anchored ArgumentError; partial NaN/Inf dropped cleanly;
+            # all-non-finite curves and non-finite domain/grid_v throw anchored ArgumentError.
+            @test_throws r"^ArgumentError: a collision run must hold at least two times, got 0$" plot_entropy((
+                t = T[], entropy = T[]))
+            @test_throws r"^ArgumentError: a collision run must hold at least two times, got 1$" plot_entropy((
+                t = T[0], entropy = T[1]))
+            @test_throws r"^ArgumentError: a collision run must hold at least two times, got 1$" plot_conservation((
+                t = T[0], mass = T[1], momentum = T[0], energy = T[1]))
+            @test_throws r"^ArgumentError: a collision run must hold at least two times, got 1$" plot_moments(
+                (t = T[0], kappa3 = T[0.5]); case = "skewed-bimodal")
+
+            fig_drop = plot_entropy((
+                t = T[0, 0.5, 1, 1.5], entropy = T[-1, NaN, -1.2, Inf]))
+            @test fig_drop isa Figure
+            p_drop = joinpath(dir, "drop_nonfin.png")
+            save(p_drop, fig_drop)
+            @test filesize(p_drop) > 0
+
+            @test_throws r"^ArgumentError: no pair of `t` and `entropy` is finite$" plot_entropy((
+                t = T[0, 1], entropy = T[NaN, Inf]))
+            @test_throws r"^ArgumentError: no pair of `t` and `S` is finite$" plot_entropy(
+                T[0, 1], T[NaN, Inf])
+            @test_throws r"^ArgumentError: domain must be positive and finite, got Inf" animate_collision_evolution(
+                joinpath(dir, "bad_dom.gif"),
+                (t = t, mass = T[1, 1], momentum = zeros(T, 2, 2), energy = T[1, 1],
+                    entropy = T[-1, -1.1], T11 = T[1, 1], T22 = T[1, 1], M4 = T[8, 8],
+                    domain = T(Inf), grid_v = T[-1, 1]),
+                [(index = 1, t = T(0), v = nothing, w = nothing, fs = zeros(T, 2, 2))];
+                case = "bimaxwellian", framerate = 2)
+            @test_throws r"^ArgumentError: grid_v must hold finite points$" animate_collision_evolution(
+                joinpath(dir, "bad_gv.gif"),
+                (t = t, mass = T[1, 1], momentum = zeros(T, 2, 2), energy = T[1, 1],
+                    entropy = T[-1, -1.1], T11 = T[1, 1], T22 = T[1, 1], M4 = T[8, 8],
+                    domain = T(2), grid_v = T[NaN, 1]),
+                [(index = 1, t = T(0), v = nothing, w = nothing, fs = zeros(T, 2, 2))];
+                case = "bimaxwellian", framerate = 2)
+        end
+    end
 end

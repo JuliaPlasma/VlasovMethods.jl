@@ -106,16 +106,33 @@ function _particles_2d_mat(arr, name::AbstractString)
     end
 end
 
-function _safe_padded_limits(lo::Float64, hi::Float64, min_pad::Float64)
-    span = hi - lo
-    pad = isfinite(span) ? max(0.08 * span, min_pad) : min_pad
-    y_lo = isfinite(lo - pad) ? lo - pad : lo
-    y_hi = isfinite(hi + pad) ? hi + pad : hi
+@inline function _matching_span_atol(a1::Real, b1::Real, a2::Real, b2::Real)
+    f1a, f1b = Float64(a1), Float64(b1)
+    f2a, f2b = Float64(a2), Float64(b2)
+    return 2e-6 * max(0.5 * f1b - 0.5 * f1a, 0.5 * f2b - 0.5 * f2a)
+end
+
+function _safe_padded_limits(lo::Real, hi::Real, min_pad::Real)
+    lof, hif, pad0 = Float64(lo), Float64(hi), Float64(min_pad)
+    span = hif - lof
+    pad = isfinite(span) ? max(0.08 * span, pad0) : pad0
+    y_lo = isfinite(lof - pad) && isfinite(hif - (lof - pad)) ? lof - pad : lof
+    y_hi = isfinite(hif + pad) && isfinite((hif + pad) - y_lo) ? hif + pad : hif
     if !(y_hi > y_lo)
-        y_lo = isfinite(prevfloat(lo)) ? prevfloat(lo) : lo
-        y_hi = isfinite(nextfloat(hi)) ? nextfloat(hi) : hi
+        p_lo = prevfloat(lof)
+        y_lo = isfinite(p_lo) && isfinite(hif - p_lo) ? p_lo : lof
+        n_hi = nextfloat(hif)
+        y_hi = isfinite(n_hi) && isfinite(n_hi - y_lo) ? n_hi : hif
     end
     return y_lo, y_hi
+end
+
+function _safe_ylims!(ax, min_pad::Float64, arrays...)
+    lo, hi = _finite_extrema(arrays...; default = (NaN, NaN))
+    if isfinite(lo) && isfinite(hi) && isfinite(hi - lo)
+        ylims!(ax, _safe_padded_limits(lo, hi, min_pad)...)
+    end
+    return nothing
 end
 
 function _check_grid(v::AbstractVector{<:Real}, name::AbstractString)
@@ -1050,8 +1067,10 @@ function VlasovMethods.plot_entropy(t::AbstractVector{<:Real}, S::AbstractVector
 
     fig = Figure()
     ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h", title = String(title))
-    _series!(ax, _finite_pairs(t, S, "t", "S")...)
+    tf, Sf = _finite_pairs(t, S, "t", "S")
+    _series!(ax, tf, Sf)
     _time_limits!(ax, t)
+    _safe_ylims!(ax, 1e-6, Sf)
     return fig
 end
 
@@ -1089,6 +1108,7 @@ function _plot_relative_entropy_panel!(fig, col::Int, run_list, rel_pairs, t_lo,
                     label = _collision_label(r, i))
             end
         end
+        _safe_ylims!(ax3, 1e-6, all_H...)
     end
     xlims!(ax3, t_lo, t_hi)
     length(run_list) > 1 && axislegend(ax3; position = :rt, labelsize = 11)
@@ -1136,6 +1156,7 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         t, S = ent_pairs[1]
         lines!(ax1, t, S; color = :steelblue, linewidth = 2.0)
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 1e-6, S)
 
         dS = diff(S)
         ax2 = Axis(fig[1, 2]; xlabel = "t", ylabel = "ΔS_h = S_h(t_k) − S_h(t_{k−1})",
@@ -1143,6 +1164,7 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         _series!(ax2, t[2:end], dS; color = :firebrick, linewidth = 1.6)
         hlines!(ax2, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
         xlims!(ax2, t_lo, t_hi)
+        _safe_ylims!(ax2, 1e-6, dS, 0.0)
     else
         for (i, (r, (t, S))) in enumerate(zip(run_list, ent_pairs))
             lines!(ax1, t, S;
@@ -1151,6 +1173,7 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
                 linewidth = 2.0, label = _collision_label(r, i))
         end
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 1e-6, (p[2] for p in ent_pairs)...)
         axislegend(ax1; position = :rt, labelsize = 11)
 
         t_common, diff_S = _collision_interp_common(
@@ -1163,6 +1186,7 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         hlines!(ax2, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
         c_lo, c_hi = first(t_common), last(t_common)
         xlims!(ax2, c_lo, c_hi > c_lo ? c_hi : c_lo + max(abs(c_lo) * 1e-6, 1.0))
+        _safe_ylims!(ax2, 1e-6, diff_S, 0.0)
     end
 
     has_rel && _plot_relative_entropy_panel!(fig, 3, run_list, rel_pairs, t_lo, t_hi)
@@ -1246,6 +1270,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
         cfloor = _collision_drift_floor(abs_series)
         clo, chi = _collision_log_limits(abs_series, cfloor)
 
+        ax1_vals = Vector{Float64}[[0.0]]
         for (i, r) in enumerate(run_list)
             col = _COLLISION_PALETTE[mod1(i, length(_COLLISION_PALETTE))]
             lbl = _collision_label(r, i)
@@ -1254,6 +1279,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 t3, y3 = k3_data[i]
                 _series!(ax1, t3, y3; color = col, linewidth = 2.0,
                     linestyle = :solid, label = "$(prefix)κ₃")
+                push!(ax1_vals, y3)
                 λ3 = decay_rate(t3, y3)
                 tag3 = isfinite(λ3) ? " (λ = $(_collision_fmt(λ3)))" : ""
                 _series!(ax2, t3, _collision_clip_log(abs.(y3), cfloor); color = col,
@@ -1264,6 +1290,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 col4 = length(run_list) == 1 ? :darkorange : col
                 _series!(ax1, t4, y4; color = col4, linewidth = 2.0,
                     linestyle = :dash, label = "$(prefix)κ₄")
+                push!(ax1_vals, y4)
                 λ4 = decay_rate(t4, y4)
                 tag4 = isfinite(λ4) ? " (λ = $(_collision_fmt(λ4)))" : ""
                 _series!(ax2, t4, _collision_clip_log(abs.(y4), cfloor); color = col4,
@@ -1277,6 +1304,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 ex3 = y0_3 .* exp.(-3.0 * νf .* (t_ref .- t0_3))
                 lines!(ax1, t_ref, ex3; color = :black, linestyle = :dot, linewidth = 1.3,
                     label = "exact exp(−3νt)")
+                push!(ax1_vals, ex3)
                 if abs(y0_3) > 0
                     lines!(ax2, t_ref, _collision_clip_log(abs.(ex3), cfloor);
                         color = :black, linestyle = :dot, linewidth = 1.4,
@@ -1288,6 +1316,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 ex4 = y0_4 .* exp.(-4.0 * νf .* (t_ref .- t0_4))
                 lines!(ax1, t_ref, ex4; color = :gray35, linestyle = :dashdot,
                     linewidth = 1.3, label = "exact exp(−4νt)")
+                push!(ax1_vals, ex4)
                 if abs(y0_4) > 0
                     lines!(ax2, t_ref, _collision_clip_log(abs.(ex4), cfloor);
                         color = :gray35, linestyle = :dashdot, linewidth = 1.4,
@@ -1297,6 +1326,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
         end
         hlines!(ax1, [0.0]; color = :gray60, linestyle = :dot, linewidth = 1.0)
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 0.05, ax1_vals...)
         axislegend(ax1; position = :rt, labelsize = 10)
         xlims!(ax2, t_lo, t_hi)
         ylims!(ax2, clo, chi)
@@ -1305,10 +1335,12 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
         ax1 = Axis(fig[1, 1]; xlabel = "t", ylabel = "Temperature T(t)",
             title = String(title), xautolimitmargin = (0.0f0, 0.0f0))
         T_pairs = Vector{Tuple{Vector{Float64}, Vector{Float64}}}(undef, length(run_list))
+        ax1_T = Vector{Float64}[]
         for (i, (r, tv)) in enumerate(zip(run_list, t_vecs))
             tT, Tf = _finite_pairs(tv, _vec_f64(r.temperature, "temperature"),
                 "t", "temperature")
             T_pairs[i] = (tT, Tf)
+            push!(ax1_T, Tf)
             _series!(ax1, tT, Tf;
                 color = _COLLISION_PALETTE[mod1(i, length(_COLLISION_PALETTE))],
                 linestyle = _COLLISION_STYLES[mod1(i, length(_COLLISION_STYLES))],
@@ -1319,8 +1351,10 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
             Teq = _check_finite_scalar(r0.T_eq, "T_eq")
             hlines!(ax1, [Teq]; color = :gray45, linestyle = :dashdot, linewidth = 1.2,
                 label = "T_eq = $(_collision_fmt(Teq))")
+            push!(ax1_T, [Teq])
         end
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 0.02, ax1_T...)
         axislegend(ax1; position = :rt, labelsize = 10)
 
         if length(run_list) ≥ 2
@@ -1334,6 +1368,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
             hlines!(ax2, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
             c_lo, c_hi = first(t_common), last(t_common)
             xlims!(ax2, c_lo, c_hi > c_lo ? c_hi : c_lo + max(abs(c_lo) * 1e-6, 1.0))
+            _safe_ylims!(ax2, 0.02, diff_T, 0.0)
         else
             tT, Tf = T_pairs[1]
             T_ref = hasproperty(r0, :T_eq) && r0.T_eq !== nothing ? Float64(r0.T_eq) :
@@ -1425,9 +1460,11 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
         ax1 = Axis(fig[1, 1]; xlabel = "t", ylabel = "M₄(t)", title = String(title),
             xautolimitmargin = (0.0f0, 0.0f0))
         m4_pairs = Vector{Tuple{Vector{Float64}, Vector{Float64}}}(undef, length(run_list))
+        ax1_m4 = Vector{Float64}[]
         for (i, (r, tv, m4v)) in enumerate(zip(run_list, t_vecs, M4_vecs))
             tm, ym = _finite_pairs(tv, m4v, "t", "M4")
             m4_pairs[i] = (tm, ym)
+            push!(ax1_m4, ym)
             _series!(ax1, tm, ym;
                 color = _COLLISION_PALETTE[mod1(i, length(_COLLISION_PALETTE))],
                 linestyle = _COLLISION_STYLES[mod1(i, length(_COLLISION_STYLES))],
@@ -1438,14 +1475,17 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             m4_ex = [bkw_fourth_moment(τ; t0 = t0f, ν = νf) for τ in t_ref]
             lines!(ax1, t_ref, m4_ex; color = :black, linestyle = :dot, linewidth = 1.6,
                 label = "exact 8K(2−K)")
+            push!(ax1_m4, m4_ex)
         end
         T_eq = 0.5 * T11_vecs[1][1] + 0.5 * T22_vecs[1][1]
         m4_eq = 8.0 * T_eq^2
         if isfinite(m4_eq)
             hlines!(ax1, [m4_eq]; color = :gray45, linestyle = :dashdot,
                 linewidth = 1.2, label = "Maxwellian 8T_eq²")
+            push!(ax1_m4, [m4_eq])
         end
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 0.05, ax1_m4...)
         axislegend(ax1; position = :rb, labelsize = 11)
 
         if is_maxwell
@@ -1479,6 +1519,7 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             hlines!(ax2, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
             c_lo, c_hi = first(t_common), last(t_common)
             xlims!(ax2, c_lo, c_hi > c_lo ? c_hi : c_lo + max(abs(c_lo) * 1e-6, 1.0))
+            _safe_ylims!(ax2, 0.05, diff_m4, 0.0)
         else
             ax2 = Axis(fig[1, 2]; xlabel = "t", ylabel = "Temperature",
                 title = "Isotropic second moments", xautolimitmargin = (0.0f0, 0.0f0))
@@ -1488,15 +1529,18 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             _series!(ax2, t22, y22; color = :darkorange, linewidth = 2.0,
                 linestyle = :dash, label = "T₂₂")
             xlims!(ax2, t_lo, t_hi)
+            _safe_ylims!(ax2, 0.02, y11, y22)
             axislegend(ax2; position = :rt, labelsize = 11)
         end
     elseif case == "ring"
         ax1 = Axis(fig[1, 1]; xlabel = "t", ylabel = "M₄(t)", title = String(title),
             xautolimitmargin = (0.0f0, 0.0f0))
         m4_pairs = Vector{Tuple{Vector{Float64}, Vector{Float64}}}(undef, length(run_list))
+        ax1_m4 = Vector{Float64}[]
         for (i, (r, tv, m4v)) in enumerate(zip(run_list, t_vecs, M4_vecs))
             tm, ym = _finite_pairs(tv, m4v, "t", "M4")
             m4_pairs[i] = (tm, ym)
+            push!(ax1_m4, ym)
             _series!(ax1, tm, ym;
                 color = _COLLISION_PALETTE[mod1(i, length(_COLLISION_PALETTE))],
                 linestyle = _COLLISION_STYLES[mod1(i, length(_COLLISION_STYLES))],
@@ -1508,8 +1552,10 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
         if use_eq
             hlines!(ax1, [m4_eq]; color = :gray45, linestyle = :dashdot, linewidth = 1.2,
                 label = "Maxwellian 8T_eq²")
+            push!(ax1_m4, [m4_eq])
         end
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 0.05, ax1_m4...)
         axislegend(ax1; position = :rb, labelsize = 11)
 
         ref_m4 = use_eq ? m4_eq : m4_pairs[1][2][1]
@@ -1537,13 +1583,16 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
     else
         ax1 = Axis(fig[1, 1]; xlabel = "t", ylabel = "Temperature", title = String(title),
             xautolimitmargin = (0.0f0, 0.0f0))
+        ax1_T = Vector{Float64}[]
         if length(run_list) == 1
             t11, y11 = _finite_pairs(t_vecs[1], T11_vecs[1], "t", "T11")
             t22, y22 = _finite_pairs(t_vecs[1], T22_vecs[1], "t", "T22")
+            push!(ax1_T, y11, y22)
             _series!(ax1, t11, y11; color = :steelblue, linewidth = 2.0, label = "T₁₁")
             _series!(ax1, t22, y22; color = :darkorange, linewidth = 2.0, label = "T₂₂")
             if T12_vecs[1] !== nothing
                 t12, y12 = _finite_pairs(t_vecs[1], T12_vecs[1], "t", "T12")
+                push!(ax1_T, y12)
                 _series!(ax1, t12, y12; color = :seagreen, linewidth = 1.6,
                     linestyle = :dash, label = "T₁₂")
             end
@@ -1551,6 +1600,7 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             if isfinite(T_eq)
                 hlines!(ax1, [T_eq]; color = :gray45, linestyle = :dashdot,
                     linewidth = 1.2, label = "T_eq = $(_collision_fmt(T_eq))")
+                push!(ax1_T, [T_eq])
             end
         else
             for (i, r) in enumerate(run_list)
@@ -1558,12 +1608,14 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
                 lbl = _collision_label(r, i)
                 t11, y11 = _finite_pairs(t_vecs[i], T11_vecs[i], "t", "T11")
                 t22, y22 = _finite_pairs(t_vecs[i], T22_vecs[i], "t", "T22")
+                push!(ax1_T, y11, y22)
                 _series!(ax1, t11, y11; color = col, linewidth = 1.9,
                     linestyle = i == 1 ? :solid : :dash, label = "$(lbl) T₁₁")
                 _series!(ax1, t22, y22; color = col, linewidth = 1.6,
                     linestyle = i == 1 ? :dot : :dashdot, label = "$(lbl) T₂₂")
                 if T12_vecs[i] !== nothing
                     t12, y12 = _finite_pairs(t_vecs[i], T12_vecs[i], "t", "T12")
+                    push!(ax1_T, y12)
                     _series!(ax1, t12, y12; color = (col, 0.7), linewidth = 1.3,
                         linestyle = :dash, label = "$(lbl) T₁₂")
                 end
@@ -1576,14 +1628,18 @@ function VlasovMethods.plot_moments(runs; case::AbstractString,
             if isfinite(T_eq) && isfinite(Δ0) && isfinite(t0_1)
                 t_ref = collect(range(t_lo, t_hi; length = 200))
                 decay = exp.(-λ_ex .* (t_ref .- t0_1))
-                lines!(ax1, t_ref, T_eq .+ Δ0 .* decay; color = :black,
+                c_hi = T_eq .+ Δ0 .* decay
+                c_lo = T_eq .- Δ0 .* decay
+                lines!(ax1, t_ref, c_hi; color = :black,
                     linestyle = :solid, linewidth = 1.1,
                     label = "exact (λ = $(_collision_fmt(λ_ex; digits = 1)))")
-                lines!(ax1, t_ref, T_eq .- Δ0 .* decay; color = :black,
+                lines!(ax1, t_ref, c_lo; color = :black,
                     linestyle = :solid, linewidth = 1.1)
+                push!(ax1_T, c_hi, c_lo)
             end
         end
         xlims!(ax1, t_lo, t_hi)
+        _safe_ylims!(ax1, 0.02, ax1_T...)
         axislegend(ax1; position = :rt, labelsize = 10)
 
         ax2 = Axis(fig[1, 2]; xlabel = "t", ylabel = "|T₁₁ − T₂₂|", yscale = log10,
@@ -1670,8 +1726,7 @@ function _check_matching_grids(gv1::Vector{Float64}, gv2::Vector{Float64})
     ng = length(gv1)
     length(gv2) == ng || throw(DimensionMismatch(
         "run2 grid_v has length $(length(gv2)); run1 has $ng"))
-    span = gv1[end] - gv1[1]
-    atol = 1e-6 * span
+    atol = _matching_span_atol(gv1[1], gv1[end], gv2[1], gv2[end])
     all(i -> isapprox(gv1[i], gv2[i]; rtol = 1e-6, atol), 1:ng) ||
         throw(ArgumentError("run1 and run2 must share matching grid_v values"))
     return ng
@@ -1911,12 +1966,14 @@ function _animate_collision_evolution_1d(
         vlines!(ax_mom, lift(t -> [t], t_cur); color = (:gray30, 0.6), linestyle = :dash)
         axislegend(ax_mom; position = :rt, labelsize = 10)
     else
-        ax_mom = Axis(fig[2, 2]; xlabel = "t", ylabel = "Energy", title = "Energy",
-            xautolimitmargin = (0.0f0, 0.0f0))
         E_all = _vec_f64(run.energy, "energy")
+        Elo, Ehi = _finite_extrema(E_all; default = (0.0, 1.0))
+        E_ylo, E_yhi = _safe_padded_limits(Elo, Ehi, 0.02)
+        ax_mom = Axis(fig[2, 2]; xlabel = "t", ylabel = "Energy", title = "Energy",
+            limits = (t_lo, t_hi, E_ylo, E_yhi),
+            xautolimitmargin = (0.0f0, 0.0f0))
         lines!(ax_mom, lift(i -> t_all[1:i], idx_obs), lift(i -> E_all[1:i], idx_obs);
             color = :steelblue, linewidth = 2.2)
-        xlims!(ax_mom, t_lo, t_hi)
     end
 
     record(fig, path, eachindex(frame_vec); framerate = fps) do k
@@ -2128,9 +2185,9 @@ function _animate_collision_comparison_1d(
 
     (va, vb), gv, ed1 = _validate_anim_run_1d(run1, has_p1)
     (va2, vb2), gv2, ed2 = _validate_anim_run_1d(run2, has_p2)
-    dom_span = max(vb - va, vb2 - va2)
-    isapprox(va, va2; rtol = 1e-6, atol = 1e-6 * dom_span) &&
-    isapprox(vb, vb2; rtol = 1e-6, atol = 1e-6 * dom_span) ||
+    dom_atol = _matching_span_atol(va, vb, va2, vb2)
+    isapprox(va, va2; rtol = 1e-6, atol = dom_atol) &&
+    isapprox(vb, vb2; rtol = 1e-6, atol = dom_atol) ||
         throw(ArgumentError(
             "run1 domain ($va, $vb) and run2 domain ($va2, $vb2) must match"))
     ng = _check_matching_grids(gv, gv2)
@@ -2247,8 +2304,10 @@ function _animate_collision_comparison_1d(
         linewidth = 1.6, label = String(ref_label))
     axislegend(ax2; position = :rt, labelsize = 9)
 
+    d_ylo, d_yhi = isfinite(2.2 * dmax) ? (-1.1 * dmax, 1.1 * dmax) :
+                   _safe_padded_limits(dlo, dhi, 1e-8)
     ax_diff = Axis(fig[1, 3]; xlabel = "v", ylabel = "Δfₛ",
-        title = "fₛ($(l1)) − fₛ($(l2))", limits = (va, vb, -1.1 * dmax, 1.1 * dmax))
+        title = "fₛ($(l1)) − fₛ($(l2))", limits = (va, vb, d_ylo, d_yhi))
     lines!(ax_diff, gv, diff_obs; color = :purple, linewidth = 1.8)
     hlines!(ax_diff, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
 

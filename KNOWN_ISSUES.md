@@ -2260,3 +2260,25 @@ has left the file, or that lived only on a merged branch, stays taken.
   (`ArgumentError: density for ShiftedNormalV requires a Real shift, got Tuple{Float32}`).
 - **kind:** defect
 - **found:** 2026-12-14
+
+### K266 · Upstream `Makie.Axis` and `Makie.Colorbar` throw on finite limits whose span overflows `Float64` or whose color range reaches `≳ 1e307`.
+
+- **location:** `Makie` v0.24.17, `src/makielayout/blocks/axis.jl:737` and `src/tick_format.jl:69`; `PlotUtils` v1.5.1, `src/ticks.jl:194`
+- **evidence:** Reproduced identically on raw `CairoMakie` v0.15.17 (`Makie` v0.24.17, `PlotUtils`
+  v1.5.1) without `VlasovMethods` wrappers:
+  (a) `Makie.Axis` forms `HyperRectangle` `widths = hi - lo`, so any finite interval with
+  `hi - lo > floatmax(Float64)` (such as `Axis(fig[1, 1]; limits = (-1e308, 1e308, 0.0, 1.0))`
+  with `lines!(ax, [-1e308, 1e308], [0.0, 1.0])`) overflows the upper bound to `Inf` and throws
+  `ErrorException: Invalid x-limits (-1.0e308, Inf) for scale identity which is defined on the
+  interval -Inf .. Inf (open)` in `validate_limits_for_scales` (`Makie` v0.24.17,
+  `src/makielayout/blocks/axis.jl:737`).
+  (b) `Makie.Colorbar` logs `Warning: No strict ticks found` (`PlotUtils` v1.5.1,
+  `src/ticks.jl:194`) and throws `ArgumentError: No value arguments present` in `_split_scientific`
+  (`Makie` v0.24.17, `src/tick_format.jl:69`) when `colorrange` reaches `≳ 1e307` (reproduced with
+  `heatmap!(ax, [-1.0, 1.0], [-1.0, 1.0], ...; colorrange = (0.0, floatmax(Float64)))` and
+  `colorrange = (-1e308, 1e308)` followed by `Colorbar(fig[1, 2], hm)` and `save`).
+  `ext/collision_plotting.jl` (`function _safe_padded_limits(` and
+  `function _add_2d_legend_and_colorbar!(`) preserves finite spans when `hi - lo` is finite and
+  leaves valid caller inputs unclipped in code.
+- **kind:** upstream
+- **found:** 2026-12-15
