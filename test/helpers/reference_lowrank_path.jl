@@ -1162,16 +1162,20 @@ end
 # once warm: each of the seven evaluations allocates nothing.
 function check_parity_blocks(Y, field)
     T = eltype(Y)
+    nx, nv = size(Y)
+    r⁺, r⁻, r₀ = size(Y.plus.S, 1), size(Y.minus.S, 1), size(Y.plus.V, 2)
+    # the stacked factors of the K-step and of the f⁻ block start as NaN, so that a zero tail
+    # that the code leaves unwritten fails every time
+    fill!(RVM._buffer!(field, :kstep_K, nx, r⁻ + r₀), T(NaN))
     b = parity_blocks(Y, field)
     (; f0, X₀, V₀, X⁻, S⁻, V⁻, V, K, L, Xa, V̂, S, W) = b
-    nx, nv = size(Y)
-    r⁺, r⁻, r₀ = size(Y.plus.S, 1), size(S⁻, 1), size(V₀, 2)
     tail(r) = (r⁻ + 1):(r⁻ + r)
 
     # the f⁻ block: the columns (r⁺ + 2):end of the K-field on [1 X⁺S⁺ 0] and [f0 V⁺ V]
     Kg = hcat(ones(T, nx), Y.plus.X * Y.plus.S, zeros(T, nx, size(V, 2)))
     Vg = hcat(f0, Y.plus.V, V)
     whole = reference_kfield!(similar(Kg), Kg, Vg, field)
+    fill!(RVM._buffer!(field, :fminus_K, nx, size(Kg, 2)), T(NaN))
     block = RVM._fminus_block!(field, f0, Y.plus, V)
     @test eltype(block) === T && size(block) == (nx, size(V, 2))
     @test agree(block, whole[:, (r⁺ + 2):end])

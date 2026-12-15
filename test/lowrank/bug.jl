@@ -287,10 +287,31 @@ end
         @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
     end
 
+    # Each RK4 substep writes the stages that the field's store held before the step: at
+    # nx = 48, nv = 64, r = 16 the K-, L- and S-substeps have the shapes 48 × 16, 64 × 16 and
+    # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own. The
+    # stages are set to NaN after one step, and the next step overwrites every entry of each set.
+    fx = fixture(T, 48, 64; r = 16)
+    for (method, shapes) in ((BUG(), ((48, 16), (64, 16), (16, 16))),
+        (AugmentedBUG(), ((48, 16), (64, 16), (32, 32))),
+        (MidpointBUG(), ((48, 16), (64, 16), (32, 32))))
+        Y = copy_state(fx.Y)
+        lowrank_step!(Y, method, fx.w, zero(T), τ)
+        held = map(
+            s -> map(A -> fill!(A, T(NaN)), VlasovMethods._rk4_stages!(fx.w, zeros(T, s...))),
+            shapes)
+        lowrank_step!(Y, method, fx.w, τ, τ)
+        for stages in held
+            @test all(A -> eltype(A) === T && all(isfinite, A), stages)
+        end
+        @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    end
+
     # On a new field, compiled on another one, the first step fills the field's arrays and the
-    # second step takes them, at nx = nv = r: the stages are the same arrays on every call, and
-    # the second step allocates less than the three sets of five 64 × 64 stages of the K-, L- and
-    # S-substeps that per-step stages cost.
+    # second step takes them, at nx = nv = r: the stages are the same arrays on every call. The
+    # ceiling is the three sets of five 64 × 64 stages that per-step stages of all three
+    # substeps cost; a single substep with per-step stages stays below it, and the sentinel
+    # above catches that case.
     step!(Y, w, t) = lowrank_step!(Y, BUG(), w, t, τ)
     warm = fixture(T, 64, 64; r = 64)
     step!(copy_state(warm.Y), warm.w, zero(T))
