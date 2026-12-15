@@ -362,6 +362,27 @@ function _collision_check_time_overlap(t1::AbstractVector{<:Real},
     return t_start, t_end, tol
 end
 
+function _linear_interp(t_src::Vector{Float64}, y_src::Vector{Float64},
+        t_dst::Vector{Float64})
+    n_src = length(t_src)
+    out = similar(t_dst)
+    j = 1
+    for i in eachindex(t_dst)
+        ti = t_dst[i]
+        while j < n_src && t_src[j + 1] < ti
+            j += 1
+        end
+        if j ≥ n_src || t_src[j + 1] == t_src[j]
+            out[i] = y_src[min(j, n_src)]
+        else
+            dt = t_src[j + 1] - t_src[j]
+            α = isfinite(dt) && dt > 0 ? clamp((ti - t_src[j]) / dt, 0.0, 1.0) : 0.0
+            out[i] = (1.0 - α) * y_src[j] + α * y_src[j + 1]
+        end
+    end
+    return out
+end
+
 function _collision_interp_common(t1_raw, y1_raw, t2_raw, y2_raw)
     t1, y1 = _finite_pairs(_vec_f64(t1_raw, "t"), _vec_f64(y1_raw, "y1"), "t", "y1")
     t2, y2 = _finite_pairs(_vec_f64(t2_raw, "t"), _vec_f64(y2_raw, "y2"), "t", "y2")
@@ -375,30 +396,15 @@ function _collision_interp_common(t1_raw, y1_raw, t2_raw, y2_raw)
     end
     t_start, t_end, tol = _collision_check_time_overlap(t1, t2)
     idx1 = findall(x -> t_start - tol ≤ x ≤ t_end + tol, t1)
-    idx2 = findall(x -> t_start - tol ≤ x ≤ t_end + tol, t2)
-    !isempty(idx1) && !isempty(idx2) ||
-        throw(ArgumentError("the two collision runs share no overlapping time interval"))
-    t_sub = t1[idx1]
-    y1_sub = y1[idx1]
-    t2_sub = t2[idx2]
-    y2_sub = y2[idx2]
-    n2 = length(t2_sub)
-    y2_interp = similar(y1_sub)
-    j = 1
-    for i in eachindex(t_sub)
-        ti = t_sub[i]
-        while j < n2 && t2_sub[j + 1] < ti
-            j += 1
-        end
-        if j ≥ n2 || t2_sub[j + 1] == t2_sub[j]
-            y2_interp[i] = y2_sub[min(j, n2)]
-        else
-            dt = t2_sub[j + 1] - t2_sub[j]
-            α = isfinite(dt) && dt > 0 ? clamp((ti - t2_sub[j]) / dt, 0.0, 1.0) : 0.0
-            y2_interp[i] = (1.0 - α) * y2_sub[j] + α * y2_sub[j + 1]
-        end
+    if !isempty(idx1)
+        t_sub = t1[idx1]
+        return t_sub, y1[idx1] .- _linear_interp(t2, y2, t_sub)
     end
-    return t_sub, y1_sub .- y2_interp
+    idx2 = findall(x -> t_start - tol ≤ x ≤ t_end + tol, t2)
+    !isempty(idx2) ||
+        throw(ArgumentError("the two collision runs share no overlapping time interval"))
+    t_sub = t2[idx2]
+    return t_sub, _linear_interp(t1, y1, t_sub) .- y2[idx2]
 end
 
 function _eval_ref_1d(ref, vgrid::Vector{Float64})
@@ -481,7 +487,7 @@ end
 function VlasovMethods.plot_distribution(dist::SplineDistribution{DT, XD, 1};
         vdomain = nothing, npoints::Integer = 201, ref = nothing,
         ref_label::AbstractString = "reference",
-        particles::Union{Nothing, ParticleDistribution{<:Real, XD, 1}} = nothing,
+        particles::Union{Nothing, ParticleDistribution{<:Real, <:Any, 1}} = nothing,
         nbins::Integer = 80, title::AbstractString = "") where {DT, XD}
     np = _check_positive_int(npoints, "npoints")
     np ≥ 2 || throw(ArgumentError("npoints must be at least 2, got $npoints"))
@@ -1089,9 +1095,11 @@ end
 # ------------------------------------------------------------------------------
 
 function _moments_run_dim(r::NamedTuple)
-    has_2d = hasproperty(r, :T11) && hasproperty(r, :T22)
-    has_1d = hasproperty(r, :kappa3) || hasproperty(r, :kappa4) ||
-             hasproperty(r, :temperature)
+    has_2d = hasproperty(r, :T11) && r.T11 !== nothing &&
+             hasproperty(r, :T22) && r.T22 !== nothing
+    has_1d = (hasproperty(r, :kappa3) && r.kappa3 !== nothing) ||
+             (hasproperty(r, :kappa4) && r.kappa4 !== nothing) ||
+             (hasproperty(r, :temperature) && r.temperature !== nothing)
     has_2d && return 2
     has_1d && return 1
     throw(ArgumentError(
@@ -2106,7 +2114,8 @@ function _animate_collision_comparison_1d(
         (has_p1 ? H1_frames : ())..., (has_p2 ? H2_frames : ())...; default = (0.0, 1.0))
     f_lo = min(f_lo, 0.0)
     f_pad = max(0.08 * (f_hi - f_lo), 0.05)
-    dmax = max(maximum(d -> maximum(abs, d), diff_frames), 1e-8)
+    dlo, dhi = _finite_extrema(diff_frames...; default = (0.0, 0.0))
+    dmax = max(abs(dlo), abs(dhi), 1e-8)
 
     t_lo, t_hi = _collision_time_span((t1, t2))
     _, _, (_, dm1), (_, dp1), (_, de1) = _collision_drifts(run1)
@@ -2340,7 +2349,8 @@ function VlasovMethods.animate_collision_comparison(path::AbstractString,
     cmax = max(hmax1, hmax2, fmax_raw, 1e-12)
     fmax = max(fmax_raw, 1e-12)
     levels = _collision_contour_levels(fmax, 6)
-    dmax = max(maximum(d -> maximum(abs, d), diff_frames), 1e-8)
+    dlo, dhi = _finite_extrema(diff_frames...; default = (0.0, 0.0))
+    dmax = max(abs(dlo), abs(dhi), 1e-8)
 
     t_lo, t_hi = _collision_time_span((t1, t2))
     _, _, (_, dm1), (_, dp1), (_, de1) = _collision_drifts(run1)

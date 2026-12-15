@@ -1846,6 +1846,47 @@ end
         (run1d_p, run2d_stub); case = "skewed-bimodal")
     @test_throws r"^ArgumentError: no pair of `t` and `entropy` is finite$" plot_entropy(
         (t = t, entropy = fill(T(NaN), 11)))
+    # `nothing` moment fields are refused as ArgumentError rather than missing-field errors
+    @test_throws r"^ArgumentError: each run must provide 2D moments" plot_moments(
+        (t = t, kappa3 = nothing); case = "skewed-bimodal")
+
+    # 1D particle-vs-spline overlay works when spatial dimensions differ (e.g. 1D1V vs 0D1V)
+    sd1_0d = SplineDistribution(0, 1, 17, 4, (-Float64(dom), Float64(dom)), 0, Free())
+    initialize!(sd1_0d, NormalDistribution())
+    fig_xd = plot_distribution(pd1, sd1_0d; vdomain = (-dom, dom), npoints = 33, nbins = 16)
+    @test fig_xd isa Figure
+    save(png_file, fig_xd)
+    @test filesize(png_file) > 0
+
+    # Common-grid linear interpolation keeps bracketing endpoints outside the overlap
+    ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
+    tc1, dy1 = ext._collision_interp_common(
+        T[0.25, 0.5, 0.75], T[0.25, 0.5, 0.75], T[0.0, 1.0], T[0.0, 1.0])
+    @test tc1 ≈ [0.25, 0.5, 0.75]
+    @test all(x -> isapprox(x, 0.0; atol = 8 * eps(Float64)), dy1)
+    tc2, dy2 = ext._collision_interp_common(
+        T[0.25, 0.5, 0.75], T[0.25, 0.5, 0.75], T[0.0, 0.5, 1.0], T[0.0, 0.5, 1.0])
+    @test tc2 ≈ [0.25, 0.5, 0.75]
+    @test all(x -> isapprox(x, 0.0; atol = 8 * eps(Float64)), dy2)
+    tc3, dy3 = ext._collision_interp_common(
+        T[0.0, 1.0], T[0.0, 1.0], T[0.25, 0.5, 0.75], T[0.25, 0.5, 0.75])
+    @test tc3 ≈ [0.25, 0.5, 0.75]
+    @test all(x -> isapprox(x, 0.0; atol = 8 * eps(Float64)), dy3)
+
+    # Non-finite spline entries in comparison animations keep finite difference axis limits
+    fs_nan = copy(f_init)
+    fs_nan[2] = T(NaN)
+    gif_nan = tempname() * ".gif"
+    frames_nan = [
+        (t = t[1], idx1 = 1, idx2 = 1, v1 = nothing, w1 = nothing, fs1 = fs_nan,
+            v2 = nothing, w2 = nothing, fs2 = f_final),
+        (t = t[end], idx1 = 11, idx2 = 11, v1 = nothing, w1 = nothing, fs1 = f_final,
+            v2 = nothing, w2 = nothing, fs2 = f_final)
+    ]
+    @test animate_collision_comparison(gif_nan, run1d_s, run1d_s, frames_nan;
+        case = "skewed-bimodal", nu = 1.0, framerate = 2) == gif_nan
+    @test filesize(gif_nan) > 0
+    rm(gif_nan)
 end
 
 @testset "the exact anisotropy curves of plot_moments start at the run's first time" begin
