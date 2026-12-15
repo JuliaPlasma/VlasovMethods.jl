@@ -176,6 +176,8 @@ const NEW_EXPORTS = Symbol[
     :SplineFactorSpace,
     :TensorSplineDistribution,
     :UnshiftedKineticEnergy,
+    :animate_collision_comparison,
+    :animate_collision_evolution,
     :bkw_density,
     :bkw_entropy,
     :build_grid_parity_factors,
@@ -200,6 +202,8 @@ const NEW_EXPORTS = Symbol[
     :mehler_density,
     :parity_merge,
     :parity_split,
+    :plot_conservation,
+    :plot_moments,
     :positivity_metrics,
     :relative_entropy,
     :step!,
@@ -222,6 +226,14 @@ const NEW_EXPORTS = Symbol[
 
     # `KineticEnergyGauge` is the unexported abstract trait of the kinetic-energy gauges
     @test !(:KineticEnergyGauge in names(VlasovMethods))
+
+    # The eight replaced collision-plotting names are removed with no deprecated aliases.
+    for removed in (:plot_collision_distribution, :plot_drift,
+        :plot_landau_distribution, :plot_landau_conservation, :plot_landau_entropy,
+        :plot_landau_moments, :animate_landau_evolution, :animate_landau_comparison)
+        @test !(removed in names(VlasovMethods))
+        @test !isdefined(VlasovMethods, removed)
+    end
 
     changelog = read(joinpath(pkgdir(VlasovMethods), "CHANGELOG.md"), String)
     for name in REMOVED_EXPORTS

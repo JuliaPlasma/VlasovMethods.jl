@@ -19,6 +19,25 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`plot_conservation` unifies 1D and 2D conservation drift plotting across particle and spline
+  collision runs**, dispatching on `NamedTuple` runs (`momentum` vector in 1D vs `2 × n` matrix in
+  2D, single-run and multi-run overlays) as well as the generic `(t, quantities; labels, title)`
+  relative-drift form, with zero-drift floor clamping and finite positive logarithmic axis limits.
+- **`plot_moments` unifies 1D and 2D velocity-moment and cumulant relaxation diagnostics**,
+  plotting 1D cumulants (`kappa3`, `kappa4`) or `temperature` against analytical exponential decay
+  and 2D fourth moments (`bkw`, `ring`) or anisotropic second moments (`T11`, `T22`, optional `T12`)
+  against `bkw_fourth_moment` and the Maxwell-molecule rate `λ = 8νn`.
+- **`animate_collision_evolution` records four-panel 1D and 2D collision evolution animations**
+  (velocity distribution, conservation drifts, discrete entropy `S_h`, and velocity moments or
+  cumulants) for both particle runs and pure B-spline runs (`v = nothing`, `w = nothing`).
+- **`animate_collision_comparison` records six-panel 1D and 2D comparison animations** for two
+  collision runs and their spline difference `f_{s,1} - f_{s,2}`, supporting particle-vs-particle,
+  particle-vs-spline, and spline-vs-spline comparisons independently per run.
+- **`plot_distribution` and `plot_entropy` extend via multiple dispatch to 1D and 2D
+  `SplineDistribution`s, pure-spline arrays, and multi-run `NamedTuple` collision histories**,
+  rendering dashed magenta `f_s = 0` undershoot contours/lines, particle-vs-spline overlays,
+  single-step entropy increments `ΔS_h`, multi-run differences on the overlapping time grid, and
+  optional relative entropy `H(f | f_eq)` panels, while preserving one-point `plot_entropy(t, S)`.
 - **Pure B-spline metriplectic `MetriplecticLenardBernstein` and `Landau` collision operators
   dispatch directly on `SplineDistribution`**, using the same model types, brackets
   (`DoughertyBracket`, `JeyakumarBracket`), discrete gradients (`AVFGradient`,
@@ -124,12 +143,6 @@ their own, except for what they removed and narrowed, which is listed in full be
   anisotropy, `commensurate_bin_edges` gives histogram bin edges commensurate with a uniform
   lattice, `weighted_histogram_2d` gives a weighted 2D histogram, and `bkw_fourth_moment` is the
   closed-form fourth moment of the 2D BKW solution of the Maxwell molecules.
-- **`plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy` and
-  `plot_landau_moments` draw a 2D Landau run, and `animate_landau_evolution` and
-  `animate_landau_comparison` animate it**, as methods of the CairoMakie extension, all exported.
-  The four plotting functions each return a `Figure`; the two animation functions each write an
-  animation and return its path. The exact anisotropy curves of `plot_landau_moments` hold for
-  the Maxwell molecules at density one, and they decay from the first time of the first run.
 - **`scripts/landau_experiments.jl` runs the three 2D Landau reference cases under both
   `PairwiseLandau` and `Landau`**: `bimaxwellian`, `double-maxwellian` and `bkw`, each method on
   the same deterministic weighted lattice. A run writes the HDF5 record
@@ -635,10 +648,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
   check of `coadjoint_step!`.
 - **A time axis spans the whole run, from its first to its last time, with no padding.**
-  `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
+  `plot_series`, `plot_groups`, `plot_conservation`, `plot_entropy` and `plot_error` set the limits of
   their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
   last time of its runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on
-  each side, so a run's figure started before its initial time. `plot_drift` and `plot_error`,
+  each side, so a run's figure started before its initial time. `plot_conservation(t, quantities)` and `plot_error`,
   which drop the zero drift or error at `t[1]` from a logarithmic axis, fitted their axis to the
   times from `t[2]`, so it started before or after `t[1]` with the number of times: after it for
   fewer than 22 evenly spaced times. `plot_damping` cuts its dashed `reference` line at that span
@@ -928,6 +941,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`plot_collision_distribution` is removed with no deprecated alias.** Use
+  `plot_distribution(f_init, f_final; xdomain, vdomain, nx = 100, nv = 100)`.
+- **`plot_drift` is removed with no deprecated alias.** Use
+  `plot_conservation(t, quantities; labels, title)` or `plot_conservation(runs; title)`.
+- **`plot_landau_distribution` is removed with no deprecated alias.** Use
+  `plot_distribution(v_init, v_final, w, f_init, f_final, grid_v[, edges]; domain, ...)` or
+  `plot_distribution(f_init, f_final, grid_v; domain, ...)` for pure-spline distributions.
+- **`plot_landau_conservation` is removed with no deprecated alias.** Use
+  `plot_conservation(runs; title)`.
+- **`plot_landau_entropy` is removed with no deprecated alias.** Use
+  `plot_entropy(runs; title)`.
+- **`plot_landau_moments` is removed with no deprecated alias.** Use
+  `plot_moments(runs; case, gamma, nu, bkw_t0, title)`.
+- **`animate_landau_evolution` is removed with no deprecated alias.** Use
+  `animate_collision_evolution(path, run, frames; case, gamma, nu, bkw_t0, title, ref_label, framerate)`.
+- **`animate_landau_comparison` is removed with no deprecated alias.** Use
+  `animate_collision_comparison(path, run1, run2, frames; case, gamma, nu, bkw_t0, title, ref_label, framerate)`.
+  `ext/landau_plotting.jl` is replaced by `ext/collision_plotting.jl`.
 - **`velocity_moments_2d` is removed in favour of multiple dispatch on `velocity_moments`.**
   `src/particles/landau_diagnostics.jl` is replaced by `src/collisions/diagnostics.jl` with no
   deprecated alias: callers compute 1D and 2D particle, spline, and array moments through
