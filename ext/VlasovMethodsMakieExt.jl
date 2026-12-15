@@ -1,10 +1,11 @@
 module VlasovMethodsMakieExt
 
 using CairoMakie: CairoMakie, Axis, Colorbar, Figure, Label, LineElement, Observable,
-                  Point2, axislegend, contour!, heatmap!, hist!, hlines!, lift, lines!,
-                  record, scatter!, series, vlines!, xlims!, ylims!
+                  Point2, axislegend, barplot!, contour!, heatmap!, hist!, hlines!, lift,
+                  lines!, record, scatter!, vlines!, xlims!, ylims!
 using VlasovMethods: VlasovMethods, GridDistribution, ParticleDistribution, Snapshots,
-                     anisotropy_decay_rate, bkw_fourth_moment, weighted_histogram_2d
+                     SplineDistribution, anisotropy_decay_rate, bkw_fourth_moment,
+                     breakpoints, decay_rate, weighted_histogram_2d
 
 # `x` is periodic on `xdomain`, which is any object with a `first` and a `last`.
 @inline function _wrap(x, xdomain)
@@ -194,48 +195,6 @@ function VlasovMethods.plot_series(t::AbstractVector, series;
     return fig
 end
 
-# The density, the mean velocity and the temperature of the Maxwellian that carries the mass, the
-# momentum and the energy of `dist`, over the particles whose position, velocity and weight are
-# finite.
-function _maxwellian_moments(dist::ParticleDistribution{DT, 1, 1}, xdomain) where {DT}
-    finite = isfinite.(dist.particles.x[1, :]) .& isfinite.(dist.particles.v[1, :]) .&
-             isfinite.(dist.particles.w[1, :])
-    w = dist.particles.w[1, finite]
-    v = dist.particles.v[1, finite]
-    W = sum(w; init = zero(DT))
-    W > 0 || throw(ArgumentError("the initial distribution has no positive mass"))
-    u = sum(w .* v) / W
-    T = sum(w .* (v .- u) .^ 2) / W
-    T > 0 || throw(ArgumentError("the initial distribution has no positive temperature"))
-    return W / (last(xdomain) - first(xdomain)), u, T
-end
-
-function VlasovMethods.plot_collision_distribution(f::ParticleDistribution{DT, 1, 1},
-        g::ParticleDistribution{DT, 1, 1};
-        xdomain, vdomain, nx::Integer = 100, nv::Integer = 100) where {DT}
-    # `_histogram` refuses an empty distribution without naming it, and `isempty` raises
-    # `BoundsError` on an empty `ParticleList` (ParticleMethods K2)
-    iszero(length(f.particles)) && throw(ArgumentError("`f` holds no particle"))
-    iszero(length(g.particles)) && throw(ArgumentError("`g` holds no particle"))
-    histograms = map(dist -> _histogram(dist, xdomain, vdomain, nx, nv), (f, g))
-    n, u, T = _maxwellian_moments(f, xdomain)
-
-    # the Maxwellian on the cell centres, where the histograms hold their values; the two
-    # histograms share their cells
-    xedges, vedges = first(histograms)
-    xc = (xedges[1:(end - 1)] .+ xedges[2:end]) ./ 2
-    vc = (vedges[1:(end - 1)] .+ vedges[2:end]) ./ 2
-    M = [n / sqrt(2 * DT(π) * T) * exp(-(v - u)^2 / (2 * T)) for _ in xc, v in vc]
-
-    fig = Figure()
-    for (column, (_, _, F), title) in zip(1:2, histograms, ("initial", "final"))
-        ax = Axis(fig[1, column]; xlabel = "x", ylabel = "v", title = title)
-        heatmap!(ax, xedges, vedges, F)
-        contour!(ax, xc, vc, M; color = :white)
-    end
-    return fig
-end
-
 # The error of two series of different lengths, which names the shorter one: `a` and `b` pair a
 # name with a length, and `what` names the entries that are counted.
 function _mismatch(a::Pair, b::Pair, what)
@@ -261,10 +220,20 @@ end
 
 # The pairs of `x` and `y` that have a place on the axes: a pair with a non-finite value is
 # dropped. `xname` and `yname` name the two in the error of a series that keeps no pair.
+# Iterates via `zip` so offset arrays and views work without requiring matching axes.
 function _finite_pairs(x, y, xname, yname)
-    keep = isfinite.(x) .& isfinite.(y)
-    any(keep) || throw(ArgumentError("no pair of `$xname` and `$yname` is finite"))
-    return x[keep], y[keep]
+    Tx = isconcretetype(eltype(x)) ? eltype(x) : Float64
+    Ty = isconcretetype(eltype(y)) ? eltype(y) : Float64
+    xs = Tx[]
+    ys = Ty[]
+    for (xi, yi) in zip(x, y)
+        if isfinite(xi) && isfinite(yi)
+            push!(xs, Tx(xi))
+            push!(ys, Ty(yi))
+        end
+    end
+    isempty(xs) && throw(ArgumentError("no pair of `$xname` and `$yname` is finite"))
+    return xs, ys
 end
 
 # The values of `y` on a logarithmic axis. `log10` has no value at a negative number, nor at the
@@ -313,43 +282,6 @@ end
 function _series!(ax, x, y; kwargs...)
     length(x) == 1 ? scatter!(ax, x, y; kwargs...) : lines!(ax, x, y; kwargs...)
     return nothing
-end
-
-function VlasovMethods.plot_drift(t::AbstractVector, quantities;
-        labels = ("mass", "momentum", "energy"))
-    isempty(quantities) && throw(ArgumentError("`quantities` holds no quantity"))
-    length(labels) == length(quantities) ||
-        throw(_mismatch(
-            "labels" => length(labels), "quantities" => length(quantities), "entries"))
-    _check_lengths("t" => t, (string(l) => Q for (l, Q) in zip(labels, quantities))...)
-
-    fig = Figure()
-    ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "relative drift", yscale = log10)
-    series = map(zip(labels, quantities)) do (label, Q)
-        Q₀ = first(Q)
-        isfinite(Q₀) && !iszero(Q₀) || throw(ArgumentError(
-            "the initial value of `$label` is $Q₀, so its relative drift is not defined"))
-        x, drift = _finite_pairs(t, abs.(Q .- Q₀) ./ abs(Q₀), "t", label)
-        (string(label), x, _log_values(drift, label))
-    end
-    plotted = map(series, _log_axis(map(last, series))) do (label, x, _), (keep, y)
-        _series!(ax, x[keep], y[keep]; label = label)
-        y[keep]
-    end
-    _flat_log_limits!(ylims!, ax, plotted)
-    _time_limits!(ax, t)
-    axislegend(ax)
-    return fig
-end
-
-function VlasovMethods.plot_entropy(t::AbstractVector, S::AbstractVector)
-    _check_lengths("t" => t, "S" => S)
-
-    fig = Figure()
-    ax = Axis(fig[1, 1]; xlabel = "t", ylabel = "S_h")
-    _series!(ax, _finite_pairs(t, S, "t", "S")...)
-    _time_limits!(ax, t)
-    return fig
 end
 
 function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
@@ -632,6 +564,6 @@ function VlasovMethods.animate_velocity_projections(path::AbstractString, frames
     return path
 end
 
-include("landau_plotting.jl")
+include("collision_plotting.jl")
 
 end

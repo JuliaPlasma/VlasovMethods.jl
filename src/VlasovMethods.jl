@@ -119,10 +119,9 @@ include("plotting.jl")
 
 export plot_distribution, plot_particles, plot_series, plot_groups, plot_damping,
        plot_phase_space, plot_velocity_projections, animate_velocity_projections
-export plot_collision_distribution, plot_drift, plot_entropy, plot_error, plot_convergence,
+export plot_conservation, plot_entropy, plot_moments, plot_error, plot_convergence,
        plot_cost
-export plot_landau_distribution, plot_landau_conservation, plot_landau_entropy,
-       plot_landau_moments, animate_landau_evolution, animate_landau_comparison
+export animate_collision_evolution, animate_collision_comparison
 
 # entropy models
 
