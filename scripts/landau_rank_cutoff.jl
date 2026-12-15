@@ -26,7 +26,7 @@ for n in (20, 60)
     landau, pdist = lattice(n, 17)
     v = copy(pdist.particles.v)
     v̇ = similar(v)
-    VM.collisional_vectorfield!(v̇, v, nothing, landau)
+    VM.collisional_vectorfield!(v̇, v, landau)
     cache = landau.cache[Float64]
     K = hcat(cache.K1, cache.K2)
     M = size(K, 1)

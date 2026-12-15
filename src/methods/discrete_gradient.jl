@@ -378,8 +378,7 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
 
     x0 = cache.x0
     copyto!(x0, vec(vn))
-    xsol, status = if method === _LANDAU_DEFAULT_METHOD && model.solver !== nothing &&
-                      model.solver.x isa Vector{T}
+    xsol, status = if method === _LANDAU_DEFAULT_METHOD
         _run_solve!(model.solver, x0, solve_params, options)
     else
         _run_solve!(_dg_solver(T, length(x0), method), x0, solve_params, options)

@@ -40,32 +40,30 @@ function setup_1d1v(::Type{T}) where {T}
     return pdist, sdist
 end
 
-lb_params(model) = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
-
 pdist, sdist = setup_1d1v(Float64)
 
 lb = LenardBernstein(pdist, CollisionEntropy(sdist))
 v = copy(pdist.particles.v[1, :])
 v̇ = similar(v)
-VlasovMethods.LB_rhs!(v̇, v, (ν = lb.ν, idist = lb.dist, fdist = lb.ent.dist), 0.0)
+VlasovMethods.collisional_vectorfield!(v̇, v, lb)
 write_reference("collision_lb_reference.txt", v̇)
 
 clb = ConservativeLenardBernstein(pdist, CollisionEntropy(sdist))
 v = copy(pdist.particles.v[1, :])
 v̇ = similar(v)
-VlasovMethods.CLB_rhs_GI!(v̇, 0.0, v, lb_params(clb))
+VlasovMethods.collisional_vectorfield!(v̇, v, clb)
 write_reference("collision_clb_reference.txt", v̇)
 
 rclb = RescaledConservativeLenardBernstein(pdist, CollisionEntropy(sdist))
 v = copy(pdist.particles.v[1, :])
 v̇ = similar(v)
-VlasovMethods.RCLB_rhs_GI!(v̇, 0.0, v, lb_params(rclb))
+VlasovMethods.collisional_vectorfield!(v̇, v, rclb)
 write_reference("collision_rclb_reference.txt", v̇)
 
 mlb = MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist); bracket = JeyakumarBracket())
 v = copy(pdist.particles.v[1, :])
 v̇ = similar(v)
-VlasovMethods.collisional_vectorfield!(v̇, v, nothing, mlb)
+VlasovMethods.collisional_vectorfield!(v̇, v, mlb)
 write_reference("collision_mlb_reference.txt", v̇)
 
 vstep = Picard_iterate_over_particles(
@@ -90,5 +88,5 @@ lpdist, lsdist = setup_1d2v(Float64)
 landau = Landau(lpdist, CollisionEntropy(lsdist))
 v = copy(lpdist.particles.v)
 v̇ = similar(v)
-VlasovMethods.collisional_vectorfield!(v̇, v, nothing, landau)
+VlasovMethods.collisional_vectorfield!(v̇, v, landau)
 write_reference("collision_landau_reference.txt", vec(v̇))

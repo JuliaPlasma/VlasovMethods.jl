@@ -12,7 +12,7 @@ end
     throw(ArgumentError("$(fn): output `$(out)` must not alias input `$(inp)`"))
 end
 
-# Lightweight cache of the pairwise Landau operator on a two-dimensional velocity space.
+# Cache of the pairwise Landau operator on a two-dimensional velocity space.
 # Holds only the buffers that `PairwiseLandau` and `discrete_gradient_step!` read:
 # - `v`, `v̇`: `2 × N` buffers for midpoint/node velocities and temporary gradients;
 # - `m`, `∇̄S`, `f`: `2 × N` work arrays of `discrete_gradient_step!`;
@@ -21,7 +21,6 @@ end
 # - `values`, `ders`: per-axis evaluation buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: contraction and mass-solve workspaces of SimpleSplines;
 # - `x0`, `last_x`: flattened `2N` iterate buffers of `discrete_gradient_step!`.
-# Carries none of `LandauCache`'s `L`, `U11/U12/U22`, `X`, `XU/XUt`, `Kc`, or SVD solver buffers.
 struct PairwiseLandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <:
        EntropyCache{T}
     pdist::PT
@@ -155,7 +154,7 @@ struct PairwiseLandau{
 
     function PairwiseLandau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;
             ν::D = 1.0, γ::G = -3) where {D, G <: Real, XD, VD}
-        _check_landau_exponent(γ)
+        _check_landau_exponent(γ, :PairwiseLandau)
         _check_weights(view(dist.particles.w, 1, :))
         cache = CacheDict(PairwiseLandauCache(dist, ent.distribution))
         solver = _dg_solver(eltype(dist.particles.v), length(dist.particles.v))

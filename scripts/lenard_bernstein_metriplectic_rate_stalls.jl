@@ -43,7 +43,7 @@ function probe(initial, bracket, options)
         x = copy(v)
         converged = false
         for _ in 1:RATE_SOLVER_ITERATIONS
-            frozen_rhs!(v̇, (x .+ v) ./ 2, model, n₀, u₀, T₀ + u₀^2)
+            frozen_rhs!(v̇, (x .+ v) ./ 2, model, n₀, u₀, T₀)
             r .= v .+ h .* v̇ .- x
             converged = norm(r) ≤ RATE_SOLVER_TOLERANCE * norm(x)
             converged && break

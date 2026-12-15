@@ -512,9 +512,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   `5.1e-14` to `1.7e-13`, above its `f_abstol = 4.4e-14`; the runs go on, and the sweeps on the
   uniform and quantile knots print no such warning.
   The case `stop_state` of the script reruns the stops of the uniform knots through a logging
-  copy of `CLB_rhs_GI!`, and solves the stopping step again with a copy that does not check
-  `f_s > 0` (on the stored state before the step, where `f_s > 0`, the two agree to `0` of the
-  largest velocity, and both runs reach that state with a difference of `0`). In
+  copy of the package's right-hand side of `ConservativeLenardBernstein`, and solves the
+  stopping step again with a copy that does not check `f_s > 0` (on the stored state before the
+  step, where `f_s > 0`, the two agree to `0` of the largest velocity, and both runs reach that
+  state with a difference of `0`). In
   `pd_lb_fig7_8.jl` the Newton solve of step 1768 takes the residual from `1.20e-1` to `1.41e-10`
   by its fifth Jacobian; over the next 13 Jacobians it stays between `1.14e-10` and `1.41e-10`,
   and the solve returns at `1.14e-10` after 18 Jacobians. The throw is the evaluation of the
@@ -1094,9 +1095,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/methods/method.jl` `function _run_solve!(`
 - **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
-  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau and discrete-gradient
-  steps read `src/methods/Landau_solver.jl` `landau.solver.x` and
-  `src/methods/discrete_gradient.jl` `model.solver.x`. `_needs_jacobian` reads
+  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
+  `src/methods/Landau_solver.jl` `landau.solver.x`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -2143,62 +2143,67 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-13
 
-### K249 · `test/helpers/generate_collision_reference.jl` and seven scripts in `scripts/` still call the removed pre-unification collision entry points and field names, so they stop with an error.
+### K251 · The spread guard of `MetriplecticLenardBernstein` keeps the threshold `θ ≤ eps(T) ε` of the uncentred form, so it throws its `DomainError` on a centred temperature `θ` that the two-pass moments compute accurately at a large drift velocity.
 
-- **location:** `test/helpers/generate_collision_reference.jl` `VlasovMethods.LB_rhs!(v̇, v,`
-- **evidence:** The manual reference generator calls `LB_rhs!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`,
-  the 4-argument `collisional_vectorfield!(v̇, v, nothing, mlb)` and
-  `test/helpers/generate_collision_reference.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, landau)`,
-  and `model.dist` / `model.ent.dist`, which were removed when the Lenard–Bernstein and Landau
-  operators unified onto `CollisionOperator` and 3-argument `collisional_vectorfield!(v̇, v, model)`.
-  The same removed names are in seven scripts:
-  - `scripts/pd_lb_common.jl` `method.model.dist.particles.v[1, :] .= z[:, end]` ends
-    `integrate!`, so each `scripts/pd_lb_fig*.jl` driver that includes it stops after its last
-    step;
-  - `scripts/lenard_bernstein.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model))`
-    in the diagnostics callback, and the frozen-rate helper from
-    `scripts/lenard_bernstein.jl` `VlasovMethods._projection!(cache.rhs, cache.values, v, model.dist, cache.sdist)`
-    on, which also calls the old `compute_dS!` signature;
-  - `scripts/velocity_knots.jl` `dist, problem, integrator, params = build(VlasovMethods.CLB_rhs_GI!)`
-    and the `model.dist` / `model.ent.dist` of its `midpoint_integrator`;
-  - `scripts/lenard_bernstein_metriplectic_exit_update.jl` `params = (dist = mlb.dist,` and
-    `scripts/lenard_bernstein_metriplectic_exit_update.jl` `w = vec(mlb.dist.particles.w)`;
-  - `scripts/landau_cases.jl` `VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)`;
-  - `scripts/landau_compare.jl` `@elapsed VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)`;
-  - `scripts/landau_rank_cutoff.jl` `VM.collisional_vectorfield!(v̇, v, nothing, landau)`.
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function _check_velocity_spread(θ, ε)`
+- **evidence:** 12 particles of equal weight at `u ± δ`, whose centred temperature is exactly
+  `δ²`, under `JeyakumarBracket`; `compute_moments` and `metriplectic_rhs!` in `Float64`:
 
-  Updating the scripts, `docs/src/` and the reference generator is deferred to the follow-up
-  scripts and documentation part.
+  ```text
+  u = 100.0, δ = 1.0e-6: θ = 9.999999949504854e-13, rel. error = 5.049514557755546e-9, eps*ε = 2.2204460492503135e-12, throws: true
+  u = 100.0, δ = 2.0e-6: θ = 3.999999979801942e-12, rel. error = 5.049514557755546e-9, eps*ε = 2.220446049250314e-12, throws: false
+  u = 1.0, δ = 1.0e-8: θ = 9.999999989472884e-17, rel. error = 1.0527117052283492e-9, eps*ε = 2.2204460492503126e-16, throws: true
+  ```
+
+  The threshold `eps(T) ε` with `ε ≈ u²` bounds the cancellation error of the uncentred
+  `ε − u²`. The centred `θ` has no such cancellation, so at `u = 100, δ = 1e-6` the guard rejects
+  a `θ` that is correct to `5e-9`, and its message ("the velocities have no spread that the
+  precision resolves") is false there. A correct threshold must come from the error of the
+  centred `θ`, not from `eps(T) ε`.
 - **kind:** defect
-- **found:** 2026-12-13; deferred by the collision unification plan scope split; the four
-  Lenard–Bernstein scripts found in the review of #236 and the three Landau scripts updated
-  2026-12-14
+- **found:** #236 (review 6322795643, finding 3); the threshold stays in #236 by decision
 
-### K251 · `_check_vectorfield_dims` compares `size(v̇)` with `size(v)` before checking `size(v)` against the model's expected shape, so a valid `v̇` paired with a wrong-sized `v` misblames `:v̇`.
+### K252 · On #236, `scripts/lenard_bernstein.jl --quick --case shifted-normal --method dougherty` stops at step 15 with the `ErrorException` of a Picard solve that ends `MAXITERS`, where `main` completes all 63 steps.
 
-- **location:** `src/models/collision_operator.jl` `function _check_vectorfield_dims(`
-- **evidence:** In `_check_vectorfield_dims` (`src/models/collision_operator.jl`
-  `size(v̇) == size(v) || _throw_vf_size_mismatch(:v̇, size(v̇), size(v))`), checking
-  `size(v̇) == size(v)` first means calling `collisional_vectorfield!(v̇, v_bad, model)` on a
-  49-particle 2V model with a valid `v̇` of size `(2, 49)` and a wrong-sized `v_bad` of size
-  `(2, 10)` throws `DimensionMismatch: collisional_vectorfield!: v̇ has size (2, 49), expected
-  (2, 10)` instead of blaming `:v` against `(2, 49)`.
-- **kind:** found late
-- **found:** 2026-12-14
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
+- **evidence:** The run stops with "the Picard solve of the metriplectic Lenard–Bernstein step did
+  not converge (MAXITERS): residual = 1.2591811688541521e-5, iterations = 998"; the same command
+  on `main` (`127567fa`) completes, and its rate check gives the same fitted rate on both trees
+  (`λ = 1.991068`). The Dougherty field of the two trees agrees at the initial state and at the
+  last stored state, step 14, to `3.6e-15` and `1.6e-14` of its largest entry. From the stored
+  state of step 14, the step of `Picard_iterate_over_particles!` gives:
 
-### K252 · `discrete_gradient_step!` validates `isfinite(abstol) && abstol > 0` before converting `abstol` to the velocity element type `T`, so values that underflow or overflow in `Float32` are accepted silently.
+  ```text
+                      main      #236
+  default fallback    SUCCESS   MAXITERS, residual 1.26e-5 (8 eps and 64 eps ‖v⁰‖)
+  Anderson(4), 999    SUCCESS   SUCCESS
+  Anderson(4), 499    —         MAXITERS, residual 1.25e-5
+  ```
+
+  The first member of the fallback, `Anderson(4)`, gets 499 of the 998 iterations; on #236 it
+  needs more from this state, and the damped second member ends at `1.26e-5`. A field that
+  differs by round-off moves the step across the iteration budget of the first member, so the
+  stop is a round-off-sensitive solve, not a changed field. `--method jeyakumar` completes on both
+  trees. Julia 1.13.5, GeometricSolvers 0.1.9.
+- **kind:** defect
+- **found:** #236, in the check that the migrated scripts run
+
+### K254 · `discrete_gradient_step!` validates `isfinite(abstol) && abstol > 0` before converting `abstol` to the velocity element type `T`, so a value that overflows in `Float32` passes the guard and accepts the first iterate.
 
 - **location:** `src/methods/discrete_gradient.jl` `isfinite(abstol) && abstol > 0 ||`
 - **evidence:** `discrete_gradient_step!` converts `Δt` to `T` before its finiteness and
   positivity check, but checks `abstol` in its input type (`src/methods/discrete_gradient.jl`
   `isfinite(abstol) && abstol > 0 ||`) before `_landau_options(T, abstol, ...)` converts it to
-  `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e-50` passes the guard and
-  silently runs with `f_abstol = 0.0f0`, and `abstol = 1e300` overflows to `f_abstol = Inf32`
-  and accepts iteration 1.
+  `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e300` overflows to
+  `f_abstol = Inf32` and returns `(iterations = 1, …)` whatever the residual, at `γ = -3` and
+  at `γ = 0`. `abstol = 1e-50` also passes the guard and underflows to `f_abstol = 0.0f0`: the
+  step then returns only on a residual of exactly zero (5 iterations at `γ = -3`,
+  `Δt = 0.001`, `AVFGradient(3)`), and otherwise throws "did not converge in 110 evaluations
+  (MAXITERS)" (`γ = 0`) instead of the guard's `ArgumentError`.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K253 · `compute_L!` constructs quadrature points `SVector(X[1][a1], X[2][a2])` without converting node coordinates to the element type of `sdist`, so cross-precision `collisional_vectorfield!` calls fail in `evaluate!`.
+### K255 · `compute_L!` constructs quadrature points `SVector(X[1][a1], X[2][a2])` without converting node coordinates to the element type of `sdist`, so cross-precision `collisional_vectorfield!` calls fail in `evaluate!`.
 
 - **location:** `src/models/landau.jl` `p = SVector(X[1][a1], X[2][a2])`
 - **evidence:** Unlike `compute_J!`, which converts each quadrature node via
@@ -2211,7 +2216,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K254 · `kernel` forms unscaled `n2 = u1 * u1 + u2 * u2` and `nd^e`, and `apply_G!` divides `w[1, β] / wγ` without overflow guarding, producing `NaN`, `Inf`, or `0` at extreme finite scales and weight ratios.
+### K256 · `kernel` forms unscaled `n2 = u1 * u1 + u2 * u2` and `nd^e`, and `apply_G!` divides `w[1, β] / wγ` without overflow guarding, producing `NaN`, `Inf`, or `0` at extreme finite scales and weight ratios.
 
 - **location:** `src/models/landau.jl` `n2 = u1 * u1 + u2 * u2`
 - **evidence:** In the Coulomb branch of `kernel` (`src/models/landau.jl`
@@ -2225,7 +2230,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
-### K255 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
+### K257 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
 
 - **location:** `src/models/landau.jl` `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`
 - **evidence:** `Landau` (`src/models/landau.jl`
@@ -2235,18 +2240,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `CollisionEntropy` succeeds at construction and throws `DimensionMismatch` only later when
   `collisional_vectorfield!` runs.
 - **kind:** found late
-- **found:** 2026-12-14
-
-### K256 · `ShiftedNormalV` leaves its `shift` parameter unconstrained, so non-`Real` shifts construct instead of throwing at entry.
-
-- **location:** `src/examples/shiftednormalv.jl` `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`
-- **evidence:** The inner constructor (`src/examples/shiftednormalv.jl`
-  `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`) places no `ST <: Real`
-  or finiteness constraint on `shift`. `ShiftedNormalV((-5.0, 5.0), (1.0f0,))` constructs
-  `ShiftedNormalV{Tuple{Float64, Float64}, Tuple{Float32}}` without error, so scalar consumers
-  such as `VlasovMethods.density` must reject non-`Real` `shift` values at call time
-  (`ArgumentError: density for ShiftedNormalV requires a Real shift, got Tuple{Float32}`).
-- **kind:** defect
 - **found:** 2026-12-14
 
 ### K264 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
@@ -2268,3 +2261,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   zero before dividing by `σ1` and `σ2`.
 - **kind:** found late
 - **found:** 2026-12-15
+
+### K265 · `ShiftedNormalV` leaves its `shift` parameter unconstrained, so non-`Real` shifts construct instead of throwing at entry.
+
+- **location:** `src/examples/shiftednormalv.jl` `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`
+- **evidence:** The inner constructor (`src/examples/shiftednormalv.jl`
+  `function ShiftedNormalV(domain::DT = (-5.0, 5.0), shift::ST = 2.0;`) places no `ST <: Real`
+  or finiteness constraint on `shift`. `ShiftedNormalV((-5.0, 5.0), (1.0f0,))` constructs
+  `ShiftedNormalV{Tuple{Float64, Float64}, Tuple{Float32}}` without error, so scalar consumers
+  such as `VlasovMethods.density` must reject non-`Real` `shift` values at call time
+  (`ArgumentError: density for ShiftedNormalV requires a Real shift, got Tuple{Float32}`).
+- **kind:** defect
+- **found:** 2026-12-14

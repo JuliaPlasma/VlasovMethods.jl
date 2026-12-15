@@ -156,6 +156,11 @@ end
     @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
         v̇_wrongN, v[:, 1:(N - 1)], landau)
     @test all(==(T(42)), v̇_wrongN)
+    # A valid v̇ beside a v of the wrong particle count names v
+    v̇_ok = fill(T(42), 2, N)
+    @test_throws r"^DimensionMismatch: collisional_vectorfield!: v has size" VM.collisional_vectorfield!(
+        v̇_ok, v[:, 1:(N - 1)], landau)
+    @test all(==(T(42)), v̇_ok)
 
     # Empty velocities throw DomainError
     @test_throws r"^DomainError with \(2, 0\):\ncollisional_vectorfield!: velocity array must not be empty$" VM.collisional_vectorfield!(
