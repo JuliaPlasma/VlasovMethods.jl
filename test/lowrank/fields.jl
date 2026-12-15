@@ -736,19 +736,22 @@ end
     end
 end
 
+# Where a result cancels far below its terms, `agree` would compare a few ulp of the terms with a
+# result far below them. `within_terms` compares to 8 eps(T) of the size of the terms, `terms`.
 # At r = 1 the S-fields and the potential-only K-field vanish up to round-off, by the antisymmetry
-# of Arakawa's form, and the L-field of the bounded closure cancels far below its terms on some
-# draws. There `agree` would compare a few ulp of the terms with a result far below them, and the
-# bounded L-field and the potential-only K-field multiply the factors of a term in another order
-# than their references. `agree_terms` therefore compares at r = 1 to 8 eps(T) of the size of the
-# terms, `terms`, and at every other rank by `agree`.
-function agree_terms(a, b, r, terms)
-    r == 1 || return agree(a, b)
+# of Arakawa's form, and the L-field of the bounded closure cancels on some draws; `agree_terms`
+# compares there by `within_terms`, and at every other rank by `agree`. The bounded L-field and
+# the potential-only K-field multiply the factors of a term in another order than their
+# references, and they also cancel at r = 2 on some draws, so these two are compared by
+# `within_terms` at every rank.
+function within_terms(a, b, terms)
     return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
 end
+agree_terms(a, b, r, terms) = r == 1 ? within_terms(a, b, terms) : agree(a, b)
 
 # the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, and of the S-field,
-# |factor| hx hv |X|² |S| |V|² max |h|, with max |h| the sum of the largest |ϕ| and |kinetic|
+# |factor| hx hv |X|² |S| |V|² max |h|, with max |h| the sum of the largest |ϕ| and |kinetic|,
+# and of the potential-only K-field, |factor| hv |K| |V|² max |ϕ|
 function lterms(X, L, w, ϕ, kinetic)
     (; factor, hx) = w.arakawa
     return abs(factor) * hx * norm(X)^2 * norm(L) *
@@ -756,6 +759,17 @@ function lterms(X, L, w, ϕ, kinetic)
 end
 function sterms(X, S, V, w, ϕ, kinetic)
     return lterms(X, S, w, ϕ, kinetic) * w.arakawa.hv * norm(V)^2
+end
+function kterms(K, V, w, ϕ)
+    return abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 * maximum(abs, ϕ)
+end
+
+# the comparisons of the two reassociated fields with their references, at every rank
+function agree_bounded_lfield(result, expected, X, L, w, ϕ)
+    return within_terms(result, expected, lterms(X, L, w, ϕ, w.kinetic))
+end
+function agree_kfield_potential(result, expected, K, V, w, ϕ)
+    return within_terms(result, expected, kterms(K, V, w, ϕ))
 end
 
 # every array of the scratch of the grid workspace `w` at NaN, as a new array of unspecified
@@ -768,9 +782,14 @@ end
 
 @testset "the bounded grid fields agree with the reference, $T" for T in (Float64, Float32)
     # ranks 0, 1 and r > 1 on a grid with nx ≠ nv; on nv = 3, the smallest grid that the bounded
-    # workspace accepts, whose one unknown j = 2 has only end rows as neighbours; and on nx = nv,
-    # where a scratch vector of length nv and one of length nx under one key are one array
-    for (nx, nv) in ((16, 24), (5, 3), (12, 12)), r in (0, 1, 3), seed in SEEDS
+    # workspace accepts, whose one unknown j = 2 has only end rows as neighbours, so that every
+    # bounded field is zero; on nx = nv, where a scratch vector of length nv and one of length nx
+    # under one key are one array; and on nv = 4, the smallest grid with a field that is not zero,
+    # up to r = nv, where the nv × r copy of V or L and an r × r Gram matrix under one key are one
+    # array
+    for (nx, nv, ranks) in ((16, 24, (0, 1, 2, 3)), (5, 3, (0, 1, 2, 3)),
+            (12, 12, (0, 1, 2, 3)), (7, 4, (0, 1, 2, 3, 4))),
+        r in ranks, seed in SEEDS
         w = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
         X, S, V, K, L = factors(T, nx, nv, r, seed)
         given = draw(Xoshiro(100 + seed), T, nx)
@@ -785,7 +804,7 @@ end
                 @test agree(result, expected)
             elseif f! === _lfield!
                 ϕ = isempty(extra) ? potential(X, L, w) : given
-                @test agree_terms(result, expected, r, lterms(X, L, w, ϕ, w.kinetic))
+                @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
             else
                 ϕ = isempty(extra) ? potential(X, S, V, w) : given
                 @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
@@ -823,32 +842,29 @@ end
 @testset "the potential-only fields agree with their references, $T" for T in (Float64, Float32)
     nx, nv = 16, 24
     w = cached_problem(T, nx, nv).w
-    # each twin is compared by `agree_terms`, with the size of the terms |factor| hv |K| |V|²
-    # max |ϕ| for the K-field
+    # the K-twin is compared by `agree_kfield_potential`, the L- and S-twins by `agree_terms`
     zero_kinetic = zeros(T, nv)
-    kterms(K, V, ϕ) = abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 *
-                      maximum(abs, ϕ)
-    for r in (0, 1, 4), seed in SEEDS
+    for r in (0, 1, 2, 4), seed in SEEDS
 
         X, S, V, K, L = factors(T, nx, nv, r, seed)
         ϕ = draw(Xoshiro(100 + seed), T, nx)
-        for (f!, ref!, out, args, terms) in (
-            (_kfield_potential!, reference_kfield_potential!,
-            similar(K), (K, V), kterms(K, V, ϕ)),
+        for (f!, ref!, out, args, same) in (
+            (_kfield_potential!, reference_kfield_potential!, similar(K), (K, V),
+            (a, b) -> agree_kfield_potential(a, b, K, V, w, ϕ)),
             (_lfield_potential!, reference_lfield_potential!, similar(L), (X, L),
-            lterms(X, L, w, ϕ, zero_kinetic)),
+            (a, b) -> agree_terms(a, b, r, lterms(X, L, w, ϕ, zero_kinetic))),
             (_sfield_potential!, reference_sfield_potential!, similar(S), (X, S, V),
-            sterms(X, S, V, w, ϕ, zero_kinetic)))
+            (a, b) -> agree_terms(a, b, r, sterms(X, S, V, w, ϕ, zero_kinetic))))
             expected = ref!(similar(out), args..., w, ϕ)
             result = written(f!, similar(out), args..., w, ϕ)
             @test eltype(result) === T
-            @test agree_terms(result, expected, r, terms)
+            @test same(result, expected)
             # the barrier calls twice into one output: the second result must be the field, also
             # on a scratch at NaN
             second = similar(out)
             bytes = barrier(f!, second, args..., poison!(w), ϕ)
             counted() && @test bytes == 0
-            @test agree_terms(second, expected, r, terms)
+            @test same(second, expected)
         end
     end
 
@@ -865,6 +881,31 @@ end
         @test_throws pattern f!(out, args..., wb, ϕ)
         @test all(==(sentinel), out)
     end
+end
+
+@testset "the reassociated fields on draws of rank 2 that cancel, $T" for T in (Float64, Float32)
+    # draws, of a scan over the seeds 1:300, on which the potential-only K-field and the bounded
+    # L-field at ϕ = 0 are below a hundredth of their terms, so that the order of the products
+    # shows beyond `agree`
+    nx, nv, r = 16, 24, 2
+    w = cached_problem(T, nx, nv).w
+    for seed in (8, 22, 164)
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        ϕ = draw(Xoshiro(100 + seed), T, nx)
+        expected = reference_kfield_potential!(similar(K), K, V, w, ϕ)
+        result = written(_kfield_potential!, similar(K), K, V, w, ϕ)
+        @test eltype(result) === T
+        @test norm(expected) ≤ kterms(K, V, w, ϕ) / 100
+        @test agree_kfield_potential(result, expected, K, V, w, ϕ)
+    end
+    wb = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    X, S, V, K, L = factors(T, nx, nv, r, 126)
+    ϕ = zeros(T, nx)
+    expected = reference_lfield!(similar(L), X, L, wb, ϕ)
+    result = written(_lfield!, similar(L), X, L, wb, ϕ)
+    @test eltype(result) === T
+    @test norm(expected) ≤ lterms(X, L, wb, ϕ, wb.kinetic) / 100
+    @test agree_bounded_lfield(result, expected, X, L, wb, ϕ)
 end
 
 @testset "the contract of the fields on their workspaces, $T" for T in (Float64, Float32)
