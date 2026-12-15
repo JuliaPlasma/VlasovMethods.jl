@@ -356,15 +356,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/VlasovMethods.jl`
 - **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
+  `check_all_qualified_accesses_are_public(VlasovMethods)` names 17 qualified accesses
   (Julia 1.13.5, SimpleSplines 0.6.6, GeometricSolvers 0.1.9), each with the file it occurs in:
   `Base.Callable`, `Base.Experimental`, `Base.Experimental.register_error_hint`,
   `Base.RefValue`, `Base.liblapack_name`, `Base.mightalias`, `Base.Checked.mul_with_overflow`,
-  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`,
-  `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`,
-  `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the resolved versions:
-  with an earlier SimpleSplines that does not declare them public, it also names
-  `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 18 in all. The
+  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `LinearAlgebra.LAPACK.getrf!`,
+  `FFTW.RODFT00`, `FFTW.plan_r2r!`, `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`,
+  `HDF5.H5DataStore`, `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the
+  resolved versions: with an earlier SimpleSplines that does not declare them public, it also
+  names `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 19 in all. The
   two accesses of `Base.Experimental` register the error hint of `__init__`, which is the route
   that Julia documents for an error hint.
   `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of

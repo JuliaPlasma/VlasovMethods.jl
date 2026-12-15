@@ -53,9 +53,9 @@ struct ProjectorSplitting{C, B}
     end
 end
 
-# The substeps of the projector splitting, each one RK4 step over [t, t + τ] into the array `:S`,
-# `:K` or `:L` of the RK4 workspace `ws` of the step, which holds the stages too; the backward
-# S-substep integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
+# The substeps of the projector splitting, each one RK4 step over [t, t + τ] into the array that
+# `_step_buffer!` gives for `:S`, `:K` or `:L` on the RK4 workspace `ws` of the step, which holds
+# the stages too; the backward S-substep integrates Ṡ = −Xᵀ Wx F(X S Vᵀ, s) Wv V.
 function _backward_sstep(X, S, V, field, t, τ, ws)
     _rk4!((Ṡ, S, s) -> (_lowrank_sfield!(Ṡ, X, S, V, field, s); Ṡ .= .-Ṡ),
         _step_buffer!(ws, :S, size(S)...), S, t, τ, _rk4_stages!(ws, S))
