@@ -435,12 +435,79 @@ end
         @test isapprox(d_dm, Float32(1 / (2π * 1e20)); rtol = 1.0f-5)
     end
 
-    # Overflowing v - mean returns exact zero without 0 * Inf = NaN in sincos rotation
+    # Scale-matrix and log-fallback probes across extreme variances (including non-power-of-2 factors)
+    for sc in (
+        nextfloat(zero(T)), T(3) * nextfloat(zero(T)),
+        floatmin(T), T(3) * floatmin(T),
+        T(3e-8), T(3), T(3e8),
+        floatmax(T) / T(3), floatmax(T) / T(2))
+        ex_sc = AnisotropicBiMaxwellian(sc, sc; angle = T(0.55))
+        d_sc0 = VlasovMethods.density(ex_sc, (zero(T), zero(T)))
+        bf_sc0 = inv(2 * big(π) * big(sc))
+        @test d_sc0 isa T
+        if isinf(T(bf_sc0))
+            @test isinf(d_sc0) && d_sc0 > zero(T)
+        elseif T(bf_sc0) < floatmin(T)
+            @test abs(d_sc0 - T(bf_sc0)) ≤ T(4) * nextfloat(zero(T))
+        else
+            @test isapprox(d_sc0, T(bf_sc0); rtol = T === Float64 ? 1e-12 : 1.0f-5)
+        end
+
+        σ_sc = sqrt(sc)
+        v_sc = (T(1.5) * σ_sc, T(0.5) * σ_sc)
+        d_sc1 = VlasovMethods.density(ex_sc, v_sc)
+        bf_sc1 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(sc), big(sc); angle = big(T(0.55))), big.(v_sc))
+        @test d_sc1 isa T
+        if isinf(T(bf_sc1))
+            @test isinf(d_sc1) && d_sc1 > zero(T)
+        elseif T(bf_sc1) < floatmin(T)
+            @test abs(d_sc1 - T(bf_sc1)) ≤ T(4) * nextfloat(zero(T))
+        else
+            @test isapprox(d_sc1, T(bf_sc1); rtol = T === Float64 ? 1e-12 : 1.0f-5)
+        end
+    end
+
+    # Normal-scale tail outputs where exp(-u^2/2) underflows below floatmin(T) or 1/(2π σ1 σ2) overflows
+    if T === Float32
+        ex_sub1 = AnisotropicBiMaxwellian(1.0f-38, 1.0f-38)
+        v_sub1 = (1.43f-18, 0.0f0)
+        bf_sub1 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(1.0f-38), big(1.0f-38)), big.(v_sub1))
+        d_sub1 = VlasovMethods.density(ex_sub1, v_sub1)
+        @test d_sub1 isa Float32 && d_sub1 > 0.0f0 &&
+              isapprox(d_sub1, Float32(bf_sub1); rtol = 1.0f-5)
+
+        s_min32 = nextfloat(0.0f0)
+        ex_sub2 = AnisotropicBiMaxwellian(s_min32, s_min32)
+        v_sub2 = (14.3f0 * sqrt(s_min32), 0.0f0)
+        bf_sub2 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(s_min32), big(s_min32)), big.(v_sub2))
+        d_sub2 = VlasovMethods.density(ex_sub2, v_sub2)
+        @test d_sub2 isa Float32 && d_sub2 > 0.0f0 &&
+              isapprox(d_sub2, Float32(bf_sub2); rtol = 1.0f-5)
+    else
+        ex_sub64 = AnisotropicBiMaxwellian(1.0e-308, 1.0e-308)
+        v_sub64 = (3.865e-153, 0.0)
+        bf_sub64 = VlasovMethods.density(
+            AnisotropicBiMaxwellian(big(1.0e-308), big(1.0e-308)), big.(v_sub64))
+        d_sub64 = VlasovMethods.density(ex_sub64, v_sub64)
+        @test d_sub64 isa Float64 && d_sub64 > 0.0 &&
+              isapprox(d_sub64, Float64(bf_sub64); rtol = 1e-12)
+    end
+
+    # Overflowing v - mean returns exact zero without 0 * Inf = NaN in sincos rotation;
+    # mixed Inf and NaN velocity components propagate NaN
     v_ext = T === Float64 ? 1.0e308 : 2.0f38
     ex_far = AnisotropicBiMaxwellian(one(T), one(T); mean = (-v_ext, zero(T)))
+    @test isfinite(VlasovMethods.density(ex, (zero(T), zero(T))))
     @test VlasovMethods.density(ex_far, (v_ext, zero(T))) === zero(T)
     @test isnan(VlasovMethods.density(ex_far, (T(NaN), zero(T))))
     @test VlasovMethods.density(ex_far, (T(Inf), zero(T))) === zero(T)
+    @test VlasovMethods.density(ex, (T(Inf), T(Inf))) === zero(T)
+    @test VlasovMethods.density(ex, (T(Inf), -T(Inf))) === zero(T)
+    @test isnan(VlasovMethods.density(ex_far, (T(Inf), T(NaN))))
+    @test isnan(VlasovMethods.density(ex_far, (T(NaN), T(Inf))))
 
     # Invalid mean and angle refusals
     @test_throws r"^ArgumentError: mean must have 2 components" AnisotropicBiMaxwellian(
@@ -607,7 +674,8 @@ end
     @test VlasovMethods._ring_normalization(1, 2) isa Float64 &&
           VlasovMethods._ring_normalization(1, 2) > 0
 
-    # Extreme large-aspect-ratio ring (r0 / σ near/above floatmax) stays finite and accurate
+    # Extreme large-aspect-ratio ring (r0 / σ near/above floatmax) stays finite and accurate,
+    # and subnormal or zero unscaled numerator falls back to log-space accurately
     if T === Float32
         d_r1 = VlasovMethods.density(RingDistribution(2.0f19, 1.0f-19), (2.0f19, 0.0f0))
         @test d_r1 isa Float32 &&
@@ -615,9 +683,30 @@ end
         d_r2 = VlasovMethods.density(RingDistribution(1.0f38, 1.0f-30), (1.0f38, 0.0f0))
         @test d_r2 isa Float32 &&
               isapprox(d_r2, Float32(1 / (2π * sqrt(2π) * 1.0e8)); rtol = 1.0f-5)
+
+        # Subnormal num (a >= 1 and a < 1) and num == 0 log-fallback (both a >= 1 and a < 1)
+        for (r0_t, σ_t, v_t) in (
+            (1.0f-20, 1.0f-20, (1.52f-19, 0.0f0)),
+            (0.0f0, 1.0f-20, (1.425f-19, 0.0f0)),
+            (1.0f-35, 1.0f-20, (1.45f-19, 0.0f0)),
+            (1.0f-20, 1.0f-20, (1.58f-19, 0.0f0)))
+            bf_t = VlasovMethods.density(RingDistribution(big(r0_t), big(σ_t)), big.(v_t))
+            d_t = VlasovMethods.density(RingDistribution(r0_t, σ_t), v_t)
+            @test d_t isa Float32 && isfinite(d_t) && d_t > 0.0f0 &&
+                  isapprox(d_t, Float32(bf_t); rtol = 1.0f-5)
+        end
     else
         d_r64 = VlasovMethods.density(RingDistribution(2.0e154, 1.0e-154), (2.0e154, 0.0))
         @test d_r64 isa Float64 && isapprox(d_r64, 1 / (2π * sqrt(2π) * 2.0); rtol = 1e-12)
+
+        for (r0_t, σ_t, v_t) in (
+            (1.0e-154, 1.0e-154, (3.951e-153, 0.0)),
+            (1.0e-200, 1.0e-154, (3.86e-153, 0.0)))
+            bf_t = VlasovMethods.density(RingDistribution(big(r0_t), big(σ_t)), big.(v_t))
+            d_t = VlasovMethods.density(RingDistribution(r0_t, σ_t), v_t)
+            @test d_t isa Float64 && isfinite(d_t) && d_t > 0.0 &&
+                  isapprox(d_t, Float64(bf_t); rtol = 1e-12)
+        end
     end
     # r0 == 0 reduces to finite isotropic Gaussian peak 1 / (2π σ²) without dividing by r0
     d_r0 = VlasovMethods.density(RingDistribution(zero(T), T(0.6)), (zero(T), zero(T)))
@@ -625,6 +714,8 @@ end
           isapprox(d_r0, inv(T(2) * T(π) * T(0.6)^2); rtol = 16 * eps(T))
     @test isnan(VlasovMethods.density(ex0, (T(NaN), zero(T))))
     @test VlasovMethods.density(ex0, (T(Inf), zero(T))) === zero(T)
+    @test isnan(VlasovMethods.density(ex0, (T(Inf), T(NaN))))
+    @test isnan(VlasovMethods.density(ex0, (T(NaN), T(Inf))))
 
     # Reproducibility and guards
     @test initialize!(particles(T, 2, 100), ex0).particles.v ==

@@ -103,18 +103,39 @@ end
 function density(params::AnisotropicBiMaxwellian{P}, v) where {P}
     v1_raw, v2_raw = _unpack_2d_velocity(v, "density for AnisotropicBiMaxwellian")
     T = float(promote_type(P, typeof(v1_raw), typeof(v2_raw)))
-    σ1 = sqrt(T(params.variance_one))
-    σ2 = sqrt(T(params.variance_two))
-    d1 = T(v1_raw) - T(params.mean[1])
-    d2 = T(v2_raw) - T(params.mean[2])
-    (isnan(d1) || isnan(d2)) && return T(NaN)
-    (!isfinite(d1) || !isfinite(d2)) && return zero(T)
+    v1 = T(v1_raw)
+    v2 = T(v2_raw)
+    (isnan(v1) || isnan(v2)) && return T(NaN)
+    (!isfinite(v1) || !isfinite(v2)) && return zero(T)
+    md1, ed1 = _diff_frexp(v1, T(params.mean[1]))
+    md2, ed2 = _diff_frexp(v2, T(params.mean[2]))
     s, c = sincos(T(params.angle))
-    z1 = c * d1 + s * d2
-    z2 = -s * d1 + c * d2
-    u1 = z1 / σ1
-    u2 = z2 / σ2
-    return ((exp(-(u1 * u1 + u2 * u2) / T(2)) / (T(2) * T(π))) / σ1) / σ2
+    ms, es = iszero(s) ? (zero(T), 0) : frexp(s)
+    mc, ec = iszero(c) ? (zero(T), 0) : frexp(c)
+    mz1_a, ez1_a = iszero(mc) || iszero(md1) ? (zero(T), 0) :
+                   _norm_frexp(mc * md1, ec + ed1)
+    mz1_b, ez1_b = iszero(ms) || iszero(md2) ? (zero(T), 0) :
+                   _norm_frexp(ms * md2, es + ed2)
+    mz1, ez1 = _add_frexp(mz1_a, ez1_a, mz1_b, ez1_b)
+    mz2_a, ez2_a = iszero(ms) || iszero(md1) ? (zero(T), 0) :
+                   _norm_frexp(-ms * md1, es + ed1)
+    mz2_b, ez2_b = iszero(mc) || iszero(md2) ? (zero(T), 0) :
+                   _norm_frexp(mc * md2, ec + ed2)
+    mz2, ez2 = _add_frexp(mz2_a, ez2_a, mz2_b, ez2_b)
+    mσ1², eσ1² = frexp(T(params.variance_one))
+    mσ2², eσ2² = frexp(T(params.variance_two))
+    mσ1, eσ1 = _sqrt_frexp(mσ1², eσ1²)
+    mσ2, eσ2 = _sqrt_frexp(mσ2², eσ2²)
+    mu1, eu1 = _div_frexp(mz1, ez1, mσ1, eσ1)
+    mu2, eu2 = _div_frexp(mz2, ez2, mσ2, eσ2)
+    mq2, eq2 = _sumsq_frexp(mu1, eu1, mu2, eu2)
+    half_u2 = iszero(mq2) ? zero(T) : ldexp(mq2, eq2 - 1)
+    inv_pref = ldexp(inv(T(2) * T(π) * mσ1 * mσ2), -(eσ1 + eσ2))
+    exp_arg = exp(-half_u2)
+    if isfinite(inv_pref) && exp_arg ≥ floatmin(T)
+        return exp_arg * inv_pref
+    end
+    return exp((-half_u2 - T(eσ1 + eσ2) * log(T(2))) - log(T(2) * T(π) * mσ1 * mσ2))
 end
 
 function initialize!(dist::ParticleDistribution, params::AnisotropicBiMaxwellian,

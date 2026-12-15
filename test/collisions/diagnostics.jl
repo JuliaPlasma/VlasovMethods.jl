@@ -1,8 +1,8 @@
 using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
-using SimpleSplines: BSplineBasis, Free, SplineQuadrature, TensorProductBasis,
-                     TensorProductQuadrature, UniformMesh, l2_projection!,
-                     quadrature_nodes, quadratures
+using SimpleSplines: BSplineBasis, Free, GeneralMesh, SplineQuadrature,
+                     TensorProductBasis, TensorProductQuadrature, UniformMesh,
+                     l2_projection!, quadrature_nodes, quadratures
 using StableRNGs: StableRNG
 using StaticArrays: SVector
 using Test
@@ -637,6 +637,53 @@ end
     @test I_lo_dom isa T && isfinite(I_lo_dom) &&
           isapprox(I_lo_dom, inv(σ_lo); rtol = T === Float64 ? 1e-5 : 1e-2)
 
+    # Narrow-core splines where z^2 / 2 overflows T while w * f * z^2 / 2 is finite (no 0*Inf = NaN)
+    if T === Float32
+        m_nc = GeneralMesh(Float32[-1.0f0, -1.0f-20, 0.0f0, 1.0f-20, 1.0f0])
+        b_nc = BSplineBasis(m_nc, 1, Free())
+        q_nc = SplineQuadrature(b_nc)
+        c_nan = Float32[
+            nextfloat(0.0f0), nextfloat(0.0f0), 1.0f20, nextfloat(0.0f0), nextfloat(0.0f0)]
+        h_nc_nan = relative_entropy(SplineDistribution(1, 1, b_nc, q_nc, c_nan))
+        @test h_nc_nan isa Float32 && isfinite(h_nc_nan)
+
+        c_fin = Float32[1.0f-41, 1.0f-41, 1.0f20, 1.0f-41, 1.0f-41]
+        h_nc_fin = relative_entropy(SplineDistribution(1, 1, b_nc, q_nc, c_fin))
+        @test h_nc_fin isa Float32 && isfinite(h_nc_fin)
+
+        B2_nc = TensorProductBasis((b_nc, b_nc))
+        c2_nan = fill(nextfloat(0.0f0), size(B2_nc)...)
+        c2_nan[3, 3] = 1.0f38
+        h2_nc_nan = relative_entropy(
+            SplineDistribution(1, 2, B2_nc, TensorProductQuadrature(B2_nc), c2_nan))
+        @test h2_nc_nan isa Float32 && isfinite(h2_nc_nan)
+
+        c2_fin = fill(1.0f-41, size(B2_nc)...)
+        c2_fin[3, 3] = 1.0f38
+        h2_nc_fin = relative_entropy(
+            SplineDistribution(1, 2, B2_nc, TensorProductQuadrature(B2_nc), c2_fin))
+        @test h2_nc_fin isa Float32 && isfinite(h2_nc_fin)
+    else
+        m_nc64 = GeneralMesh(Float64[-1.0, -1.0e-154, 0.0, 1.0e-154, 1.0])
+        b_nc64 = BSplineBasis(m_nc64, 1, Free())
+        q_nc64 = SplineQuadrature(b_nc64)
+        c_nan64 = Float64[
+            nextfloat(0.0), nextfloat(0.0), 1.0e154, nextfloat(0.0), nextfloat(0.0)]
+        h_nc_nan64 = relative_entropy(SplineDistribution(1, 1, b_nc64, q_nc64, c_nan64))
+        @test h_nc_nan64 isa Float64 && isfinite(h_nc_nan64)
+
+        c_fin64 = Float64[1.0e-311, 1.0e-311, 1.0e154, 1.0e-311, 1.0e-311]
+        h_nc_fin64 = relative_entropy(SplineDistribution(1, 1, b_nc64, q_nc64, c_fin64))
+        @test h_nc_fin64 isa Float64 && isfinite(h_nc_fin64)
+
+        B2_nc64 = TensorProductBasis((b_nc64, b_nc64))
+        c2_nan64 = fill(nextfloat(0.0), size(B2_nc64)...)
+        c2_nan64[3, 3] = 1.0e307
+        h2_nc_nan64 = relative_entropy(
+            SplineDistribution(1, 2, B2_nc64, TensorProductQuadrature(B2_nc64), c2_nan64))
+        @test h2_nc_nan64 isa Float64 && isfinite(h2_nc_nan64)
+    end
+
     # Edge refusals: zero/non-finite quadrature node, degenerate T <= 0, invalid ref
     s_zero = make_1d_spline(T, 8, 4.0)
     @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" relative_entropy(s_zero)
@@ -985,12 +1032,18 @@ end
         @test val_wsum isa Float32 && isfinite(val_wsum) &&
               isapprox(val_wsum, Float32(bf_wsum); rtol = 1.0f-5)
 
-        # Log fallback when exp(-(z^2)/2) underflows to 0 while α >> σ_t
+        # Log fallback when exp(-(z^2)/2) underflows to 0 or is a nonzero subnormal while α >> σ_t
         bf_tail = mehler_density(
             big(15.0f0), big(0.0f0), (big(1.0f30),), (big(0.0f0),), (big(1.0f0),))
         val_tail = mehler_density(15.0f0, 0.0f0, (1.0f30,), (0.0f0,), (1.0f0,))
         @test val_tail isa Float32 && isfinite(val_tail) && val_tail > 0.0f0 &&
               isapprox(val_tail, Float32(bf_tail); rtol = 1.0f-4)
+
+        bf_sub_e = mehler_density(
+            big(14.35f0), big(0.0f0), (big(1.0f30),), (big(0.0f0),), (big(1.0f0),))
+        val_sub_e = mehler_density(14.35f0, 0.0f0, (1.0f30,), (0.0f0,), (1.0f0,))
+        @test val_sub_e isa Float32 && isfinite(val_sub_e) &&
+              isapprox(val_sub_e, Float32(bf_sub_e); rtol = 1.0f-5)
     else
         bf_asym64 = mehler_density(big(0.0), big(1.0), (big(9.0e307), big(1.0e307)),
             (big(-1.0e308), big(1.0e308)), (big(1.0), big(1.0)))
@@ -1005,6 +1058,12 @@ end
             0.0, 1.0, (1.0e308, 1.0e308), (-1.0e308, 1.0e308), (1.0, 1.0))
         @test val_wsum64 isa Float64 && isfinite(val_wsum64) &&
               isapprox(val_wsum64, Float64(bf_wsum64); rtol = 1e-12)
+
+        bf_sub_e64 = mehler_density(
+            big(38.59), big(0.0), (big(1.0e200),), (big(0.0),), (big(1.0),))
+        val_sub_e64 = mehler_density(38.59, 0.0, (1.0e200,), (0.0,), (1.0,))
+        @test val_sub_e64 isa Float64 && isfinite(val_sub_e64) &&
+              isapprox(val_sub_e64, Float64(bf_sub_e64); rtol = 1e-12)
     end
 
     # Non-power-of-2 1e±8 * 3 and subnormal inputs in both precisions

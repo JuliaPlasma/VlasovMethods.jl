@@ -1114,33 +1114,24 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
 
     eH_max = typemin(Int)
     has_H = false
-    nonfinite_H = zero(T)
-    has_nonfinite = false
     @inbounds for r in eachindex(x)
         wk = T(w[r])
         iszero(wk) && continue
-        fk = T(fv[r])
-        mf, ef = frexp(fk)
+        mf, ef = frexp(T(fv[r]))
         mc, ec = _diff_frexp(T(x[r]), u)
-        z = iszero(mc) ? zero(T) : ldexp(mc / mσ, ec - eσ)
-        log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
-        log_M_norm = log_pref_norm - (z * z) / T(2)
-        Δlog = log_abs_fn - log_M_norm
-        iszero(Δlog) && continue
-        if !isfinite(Δlog)
-            has_nonfinite = true
-            nonfinite_H += (wk * fk) * Δlog
-            continue
-        end
+        mz, ez = _div_frexp(mc, ec, mσ, eσ)
+        mz2, ez2 = iszero(mz) ? (zero(T), 0) : _norm_frexp(mz * mz, 2 * ez - 1)
+        base_Δ = (log(abs(mf) / mm) + T(ef - em) * log2T) - log_pref_norm
+        mb, eb = iszero(base_Δ) ? (zero(T), 0) : frexp(base_Δ)
+        mΔ, eΔ = _add_frexp(mb, eb, mz2, ez2)
+        iszero(mΔ) && continue
         _, ew = frexp(wk)
-        _, eΔ = frexp(Δlog)
         eH = ew + ef + eΔ
         if !has_H || eH > eH_max
             eH_max = eH
             has_H = true
         end
     end
-    has_nonfinite && return nonfinite_H
     has_H || return zero(T)
 
     sH = zero(T)
@@ -1148,16 +1139,15 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 1}) where {DT, XD}
     @inbounds for r in eachindex(x)
         wk = T(w[r])
         iszero(wk) && continue
-        fk = T(fv[r])
         mw, ew = frexp(wk)
-        mf, ef = frexp(fk)
+        mf, ef = frexp(T(fv[r]))
         mc, ec = _diff_frexp(T(x[r]), u)
-        z = iszero(mc) ? zero(T) : ldexp(mc / mσ, ec - eσ)
-        log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
-        log_M_norm = log_pref_norm - (z * z) / T(2)
-        Δlog = log_abs_fn - log_M_norm
-        iszero(Δlog) && continue
-        mΔ, eΔ = frexp(Δlog)
+        mz, ez = _div_frexp(mc, ec, mσ, eσ)
+        mz2, ez2 = iszero(mz) ? (zero(T), 0) : _norm_frexp(mz * mz, 2 * ez - 1)
+        base_Δ = (log(abs(mf) / mm) + T(ef - em) * log2T) - log_pref_norm
+        mb, eb = iszero(base_Δ) ? (zero(T), 0) : frexp(base_Δ)
+        mΔ, eΔ = _add_frexp(mb, eb, mz2, ez2)
+        iszero(mΔ) && continue
         sH, εH = compensated_summation(
             sH, ldexp((mw * mf) * mΔ, (ew + ef + eΔ) - eH_max), εH)
     end
@@ -1314,33 +1304,24 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
 
     eH_max = typemin(Int)
     has_H = false
-    nonfinite_H = zero(T)
-    has_nonfinite = false
     @inbounds for j in eachindex(X2)
         w2 = T(W2[j])
         iszero(w2) && continue
         _, ew2 = frexp(w2)
         mc2, ec2 = _diff_frexp(T(X2[j]), u2)
-        z2 = iszero(mc2) ? zero(T) : ldexp(mc2 / mσ, ec2 - eσ)
-        z2_half = (z2 * z2) / T(2)
+        mz2, ez2 = _div_frexp(mc2, ec2, mσ, eσ)
         for i in eachindex(X1)
             w1 = T(W1[i])
             iszero(w1) && continue
-            fk = T(F[i, j])
-            mf, ef = frexp(fk)
+            mf, ef = frexp(T(F[i, j]))
             mc1, ec1 = _diff_frexp(T(X1[i]), u1)
-            z1 = iszero(mc1) ? zero(T) : ldexp(mc1 / mσ, ec1 - eσ)
-            log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
-            log_M_norm = log_pref_norm - (z1 * z1) / T(2) - z2_half
-            Δlog = log_abs_fn - log_M_norm
-            iszero(Δlog) && continue
-            if !isfinite(Δlog)
-                has_nonfinite = true
-                nonfinite_H += (w1 * w2) * fk * Δlog
-                continue
-            end
+            mz1, ez1 = _div_frexp(mc1, ec1, mσ, eσ)
+            mz_sq, ez_sq = _sumsq_frexp(mz1, ez1, mz2, ez2)
+            base_Δ = (log(abs(mf) / mm) + T(ef - em) * log2T) - log_pref_norm
+            mb, eb = iszero(base_Δ) ? (zero(T), 0) : frexp(base_Δ)
+            mΔ, eΔ = _add_frexp(mb, eb, mz_sq, iszero(mz_sq) ? 0 : ez_sq - 1)
+            iszero(mΔ) && continue
             _, ew1 = frexp(w1)
-            _, eΔ = frexp(Δlog)
             eH = ew1 + ew2 + ef + eΔ
             if !has_H || eH > eH_max
                 eH_max = eH
@@ -1348,7 +1329,6 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
             end
         end
     end
-    has_nonfinite && return nonfinite_H
     has_H || return zero(T)
 
     sH = zero(T)
@@ -1358,20 +1338,19 @@ function relative_entropy(sdist::SplineDistribution{DT, XD, 2}) where {DT, XD}
         iszero(w2) && continue
         mw2, ew2 = frexp(w2)
         mc2, ec2 = _diff_frexp(T(X2[j]), u2)
-        z2 = iszero(mc2) ? zero(T) : ldexp(mc2 / mσ, ec2 - eσ)
-        z2_half = (z2 * z2) / T(2)
+        mz2, ez2 = _div_frexp(mc2, ec2, mσ, eσ)
         for i in eachindex(X1)
             w1 = T(W1[i])
             iszero(w1) && continue
             mw1, ew1 = frexp(w1)
             mf, ef = frexp(T(F[i, j]))
             mc1, ec1 = _diff_frexp(T(X1[i]), u1)
-            z1 = iszero(mc1) ? zero(T) : ldexp(mc1 / mσ, ec1 - eσ)
-            log_abs_fn = log(abs(mf) / mm) + T(ef - em) * log2T
-            log_M_norm = log_pref_norm - (z1 * z1) / T(2) - z2_half
-            Δlog = log_abs_fn - log_M_norm
-            iszero(Δlog) && continue
-            mΔ, eΔ = frexp(Δlog)
+            mz1, ez1 = _div_frexp(mc1, ec1, mσ, eσ)
+            mz_sq, ez_sq = _sumsq_frexp(mz1, ez1, mz2, ez2)
+            base_Δ = (log(abs(mf) / mm) + T(ef - em) * log2T) - log_pref_norm
+            mb, eb = iszero(base_Δ) ? (zero(T), 0) : frexp(base_Δ)
+            mΔ, eΔ = _add_frexp(mb, eb, mz_sq, iszero(mz_sq) ? 0 : ez_sq - 1)
+            iszero(mΔ) && continue
             sH, εH = compensated_summation(
                 sH, ldexp(((mw1 * mw2) * mf) * mΔ, (ew1 + ew2 + ef + eΔ) - eH_max), εH)
         end
@@ -2417,7 +2396,7 @@ function mehler_density(v::Real, t::Real, weights, means, variances;
         ratio = ldexp(mα / mσt, eα - eσt)
         arg = -(z * z) / T(2)
         e_arg = exp(arg)
-        term = if isfinite(ratio) && !(iszero(e_arg) && eα > eσt)
+        term = if isfinite(ratio) && !(e_arg < floatmin(T) && eα > eσt)
             (ratio * inv_sqrt_2π) * e_arg
         else
             exp(log(mα / mσt) + T(eα - eσt) * log2T - log_sqrt_2π + arg)

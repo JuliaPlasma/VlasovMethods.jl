@@ -53,41 +53,33 @@ end
 function density(params::RingDistribution{P}, v) where {P}
     v1_raw, v2_raw = _unpack_2d_velocity(v, "density for RingDistribution")
     T = float(promote_type(P, typeof(v1_raw), typeof(v2_raw)))
+    v1 = T(v1_raw)
+    v2 = T(v2_raw)
+    (isnan(v1) || isnan(v2)) && return T(NaN)
+    r = hypot(v1, v2)
+    isfinite(r) || return zero(T)
     r0 = T(params.radius)
     σ = T(params.width)
-    r = hypot(T(v1_raw), T(v2_raw))
-    isnan(r) && return T(NaN)
-    isfinite(r) || return zero(T)
     a = r0 / σ
     u = (r - r0) / σ
+    mσ, eσ = frexp(σ)
     if a ≥ one(T)
-        z_over_a = exp(-(a * a) / T(2)) / a +
+        z_factor = exp(-(a * a) / T(2)) / a +
                    sqrt(T(π) / T(2)) * erfc(-a / sqrt(T(2)))
-        num = exp(-(u * u) / T(2)) / (T(2) * T(π) * z_over_a)
-        mr0, er0 = frexp(r0)
-        mσ, eσ = frexp(σ)
-        if !iszero(num)
-            mnum, enum = frexp(num)
-            return ldexp(mnum / (mr0 * mσ), enum - er0 - eσ)
-        elseif isfinite(u)
-            return exp(-(u * u) / T(2) - log(T(2) * T(π) * z_over_a) -
-                       log(mr0 * mσ) - T(er0 + eσ) * log(T(2)))
-        else
-            return zero(T)
-        end
+        m_scale, e_scale = frexp(r0)
     else
-        z_unit = _ring_unit_normalization(a)
-        num = exp(-(u * u) / T(2)) / (T(2) * T(π) * z_unit)
-        mσ, eσ = frexp(σ)
-        if !iszero(num)
-            mnum, enum = frexp(num)
-            return ldexp(mnum / (mσ * mσ), enum - 2 * eσ)
-        elseif isfinite(u)
-            return exp(-(u * u) / T(2) - log(T(2) * T(π) * z_unit) -
-                       T(2) * (log(mσ) + T(eσ) * log(T(2))))
-        else
-            return zero(T)
-        end
+        z_factor = _ring_unit_normalization(a)
+        m_scale, e_scale = mσ, eσ
+    end
+    num = exp(-(u * u) / T(2)) / (T(2) * T(π) * z_factor)
+    if num ≥ floatmin(T)
+        mnum, enum = frexp(num)
+        return ldexp(mnum / (m_scale * mσ), enum - e_scale - eσ)
+    elseif isfinite(u)
+        return exp(-(u * u) / T(2) - log(T(2) * T(π) * z_factor) -
+                   log(m_scale * mσ) - T(e_scale + eσ) * log(T(2)))
+    else
+        return zero(T)
     end
 end
 

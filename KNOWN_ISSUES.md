@@ -2248,3 +2248,23 @@ has left the file, or that lived only on a merged branch, stays taken.
   (`ArgumentError: density for ShiftedNormalV requires a Real shift, got Tuple{Float32}`).
 - **kind:** defect
 - **found:** 2026-12-14
+
+### K263 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
+
+- **location:** `src/examples/skewed_bimodal.jl` `function density(params::SkewedBimodal{K, P}, v::Real)`
+- **evidence:** Both `density` methods (`src/examples/skewed_bimodal.jl`
+  `function density(params::SkewedBimodal{K, P}, v::Real)` and `src/examples/double_maxwellian_2d.jl`
+  `function density(params::DoubleMaxwellian2D, v)`) evaluate `exp(-(z * z) / T(2))` or
+  `exp(-(u1 * u1 + u2 * u2) / T(2))` in plain float arithmetic before dividing by `σk` or
+  `σ1 * σ2`. On `SkewedBimodal((1.0f0,), (0.0f0,), (nextfloat(0.0f0),))` at
+  `14.3f0 * sqrt(nextfloat(0.0f0))`, `VlasovMethods.density` returns `4.4801923f-23` against the
+  `BigFloat` value `4.1996055f-23` (6.7% error), and in `Float64` on
+  `SkewedBimodal((1.0,), (0.0,), (nextfloat(0.0),))` at `38.6 * sqrt(nextfloat(0.0))` it returns
+  `8.867524443018137e-163` against `5.1679060416272646e-163` (71.6% error) because `exp` becomes a
+  nonzero subnormal before rescaling. On `DoubleMaxwellian2D` with both component variances equal to
+  `(nextfloat(zero(T)), nextfloat(zero(T)))` and zero means, `VlasovMethods.density` returns `0.0f0`
+  at `(14.3f0 * sqrt(nextfloat(0.0f0)), 0.0f0)` against `0.447562f0` in `BigFloat`, and `0.0` at
+  `(38.6 * sqrt(nextfloat(0.0)), 0.0)` against `0.09275393569476369` because `exp` underflows to
+  zero before dividing by `σ1` and `σ2`.
+- **kind:** found late
+- **found:** 2026-12-15
