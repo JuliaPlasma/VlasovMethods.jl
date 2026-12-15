@@ -2195,9 +2195,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   `Float32`, Julia 1.13.5:
   - nx = 5, nv = 3, r = 3, `X`, `L` drawn from `Xoshiro(1)`, `X[1, 1] = floatmax(T)`, ϕ from
     `Xoshiro(101)`: the bounded L-field is `NaN` at (2, 3), where the reference is `0.0`;
-  - 16 × 24, r = 3, the factors `K / s`, `s V` and `s ϕ`, with s = 3e140 (`Float64`) and 3e13
-    (`Float32`): the potential-only K-field has 48 of 48 entries non-finite, the reference none,
-    with its largest entry 9.7e281 and 9.7e27.
+  - 16 × 24, r = 3, `K`, `V` drawn from `Xoshiro(1)`, ϕ from `Xoshiro(101)`, the factors `K / s`,
+    `s V` and `s ϕ`, with s = 3e140 (`Float64`) and 3e13 (`Float32`): the potential-only K-field
+    has 48 of 48 entries non-finite, the reference none, with the largest entry of the reference
+    1.7e282 and 1.7e28.
 
   Both inputs lie outside the decided domain of the fields: inputs whose products stay finite,
   and factors scaled by up to 3e±8.
