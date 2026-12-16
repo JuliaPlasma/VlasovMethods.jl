@@ -116,6 +116,10 @@ function _spline_entropy_ref(qt, f̂::AbstractArray{T}) where {T}
     return s
 end
 
+# Smallest value of `f_h` at the quadrature nodes. The entropy gradient `1 + log|f_h|` is singular
+# where `f_h` vanishes, so a stepping fixture keeps `f_h` positive at every node.
+_min_node_value(qt, f̂) = minimum(transpose(qt.Φ) * vec(f̂))
+
 # Independent direct O(Q²) double-sum reference for the covariant d-dimensional Dougherty
 # collision matrix L_D(f̂), computed in Float64 and returned in T for clean reference accuracy.
 function _ref_lb_double_sum(qt, f̂::AbstractArray{T}; mobility = abs) where {T}
@@ -675,15 +679,14 @@ end
         end
     end
 
-    @testset "Resolved 12×12 Maxwell-molecule isotropisation rate (Float64)" begin
-        sdist = _make_sdist_2d(Float64, 12, 12, -3.5, 3.5, 2)
-        _project_l2!(sdist,
-            v -> _shifted_rot_bimax(v; u0 = SVector(0.35, -0.25),
-                ϕ = π / 5, σ1² = 0.5, σ2² = 0.3, floor = 0.0))
-        qt = _quad_tables(sdist)
-        f̂ = copy(sdist.coefficients)
-
-        for ν in (1.0, 0.7)
+    @testset "Resolved Maxwell-molecule isotropisation rate, 12×12 and 24×24 (Float64)" begin
+        function _isotropisation_rates(n, ν)
+            sdist = _make_sdist_2d(Float64, n, n, -3.5, 3.5, 2)
+            _project_l2!(sdist,
+                v -> _shifted_rot_bimax(v; u0 = SVector(0.35, -0.25),
+                    ϕ = π / 5, σ1² = 0.5, σ2² = 0.3, floor = 0.0))
+            qt = _quad_tables(sdist)
+            f̂ = copy(sdist.coefficients)
             model = Landau(sdist, CollisionEntropy(sdist);
                 γ = 0, ν = ν, formulation = :sparsified)
             ḟ = similar(f̂)
@@ -703,17 +706,23 @@ end
             dT12 = sum(qt.w[a] * (qt.pts[a][1] - u1) * (qt.pts[a][2] - u2) * ḟv[a]
             for a in eachindex(fv)) / n_m
 
-            λ_diag = -(dT11 - dT22) / (T11 - T22)
-            λ_off = -dT12 / T12
-            λ_exact = 8.0 * ν * n_m
-            # Anisotropy decays positively at 8 ν n (flipped sign would amplify)
-            @test λ_diag > 0 && λ_off > 0
-            @test abs(λ_diag - λ_exact) / λ_exact < 0.03
-            @test abs(λ_off - λ_exact) / λ_exact < 0.03
-            # Wrong-rate control (4 ν n) is rejected cleanly
-            λ_wrong = 4.0 * ν * n_m
-            @test abs(λ_diag - λ_wrong) / λ_wrong > 0.3
-            @test abs(λ_off - λ_wrong) / λ_wrong > 0.3
+            return (-(dT11 - dT22) / (T11 - T22), -dT12 / T12, n_m)
+        end
+
+        for ν in (1.0, 0.7)
+            λd_c, λo_c, n_c = _isotropisation_rates(12, ν)
+            λd_f, λo_f, n_f = _isotropisation_rates(24, ν)
+            # Anisotropy decays (a flipped sign would amplify it)
+            @test λd_c > 0 && λo_c > 0 && λd_f > 0 && λo_f > 0
+            # The rates converge to 8 ν n under refinement. The p = 2 basis reproduces the
+            # quadratic moments exactly, so a rate errs only through f_h and ∇(log f_h), whose
+            # errors are O(h³) and O(h²): halving h divides the error of a rate by at least 4.
+            rel(λ, λ_ref) = abs(λ - λ_ref) / λ_ref
+            @test rel(λd_f, 8ν * n_f) < rel(λd_c, 8ν * n_c) / 4
+            @test rel(λo_f, 8ν * n_f) < rel(λo_c, 8ν * n_c) / 4
+            # Wrong-rate control: the same test against 4 ν n fails
+            @test !(rel(λd_f, 4ν * n_f) < rel(λd_c, 4ν * n_c) / 4)
+            @test !(rel(λo_f, 4ν * n_f) < rel(λo_c, 4ν * n_c) / 4)
         end
     end
 end
@@ -730,7 +739,6 @@ end
         for T in (Float64, Float32)
             abstol = T === Float64 ? 1e-12 : 1.0f-5
             drift_tol = T === Float64 ? 1e-12 : 1.0f-5
-            h_tol = T === Float64 ? 1e-13 : 1.0f-5
             nsteps = T === Float64 ? 4 : 1
 
             for (grad_name, grad) in (("AVF-5", AVFGradient(5)),
@@ -754,7 +762,6 @@ end
                         @test res.residual ≤ abstol
                         @test eltype(sdist.coefficients) === T
                         S_cur = VM.entropy_value(sdist.coefficients, model)
-                        @test S_cur - S_prev ≤ h_tol
                         @test S_cur < S_prev
                         S_prev = S_cur
                         m_cur = _spline_moments(qt, sdist.coefficients)
@@ -812,8 +819,9 @@ end
             sdist = _make_sdist_2d(T, 4, 4, -3.2, 3.2, 2)
             _project_l2!(sdist,
                 v -> _shifted_rot_bimax(v; u0 = SVector(0.2, -0.15),
-                    ϕ = π / 5, σ1² = 0.5, σ2² = 0.3, floor = 0.02))
+                    ϕ = π / 5, σ1² = 0.5, σ2² = 0.3, floor = 0.1))
             qt = _quad_tables(sdist)
+            @test _min_node_value(qt, sdist.coefficients) > 0
             model = MetriplecticLenardBernstein(sdist, CollisionEntropy(sdist); ν = T(0.8))
             m0 = _spline_moments(qt, sdist.coefficients)
             S0 = VM.entropy_value(sdist.coefficients, model)
@@ -835,13 +843,14 @@ end
 
     @testset "2D spline Landau discrete-gradient stepping (Float64 γ ∈ {0, -3} & Float32)" begin
         f_2d(v) = exp(-0.5 * ((v[1] - 0.2)^2 / 0.5 + (v[2] + 0.15)^2 / 0.3)) /
-                  (2π * sqrt(0.15)) + 0.02
+                  (2π * sqrt(0.15)) + 0.1
 
         for γ in (0, -3)
             for grad in (GonzalezGradient(), AVFGradient(5))
                 sdist = _make_sdist_2d(Float64, 5, 5, -3.2, 3.2, 2)
                 _project_l2!(sdist, f_2d)
                 qt = _quad_tables(sdist)
+                @test _min_node_value(qt, sdist.coefficients) > 0
                 model = Landau(sdist, CollisionEntropy(sdist);
                     γ = γ, ν = 0.8, formulation = :sparsified)
                 m0 = _spline_moments(qt, sdist.coefficients)
@@ -855,7 +864,6 @@ end
                     res = step!(integ)
                     @test res.residual ≤ 1e-12
                     S_cur = VM.entropy_value(sdist.coefficients, model)
-                    @test S_cur - S_prev ≤ 1e-13
                     @test S_cur < S_prev
                     m_cur = _spline_moments(qt, sdist.coefficients)
                     @test abs(m_cur.mass - m0.mass) / max(abs(m0.mass), 1.0) ≤ 1e-12
@@ -883,6 +891,7 @@ end
         sdist32 = _make_sdist_2d(Float32, 5, 5, -3.2, 3.2, 2)
         _project_l2!(sdist32, f_2d)
         qt32 = _quad_tables(sdist32)
+        @test _min_node_value(qt32, sdist32.coefficients) > 0
         m32 = Landau(sdist32, CollisionEntropy(sdist32);
             γ = 0, ν = 0.8f0, formulation = :sparsified)
         m0_32 = _spline_moments(qt32, sdist32.coefficients)
@@ -924,6 +933,7 @@ end
             sd_m2 = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
             _project_l2!(sd_m2, f_2d)
             qt_m2 = _quad_tables(sd_m2)
+            @test _min_node_value(qt_m2, sd_m2.coefficients) > 0
             mod_m2 = mk_model(sd_m2)
             m0_m2 = _spline_moments(qt_m2, sd_m2.coefficients)
             S0_m2 = VM.entropy_value(sd_m2.coefficients, mod_m2)
