@@ -2203,7 +2203,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
   stays in `core`
 
-### K265 · One field object keeps the step buffers of every rank and shape it has seen until it is dropped.
+### K267 · One field object keeps the step buffers of every rank and shape it has seen until it is dropped.
 
 - **location:** `src/lowrank/integrator.jl` `_buffer!(w, :rk4_k1, m, n)`
 - **evidence:** the low-rank steps take their RK4 stages and intermediates from the store of the
