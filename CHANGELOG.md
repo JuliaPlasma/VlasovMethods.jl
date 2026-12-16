@@ -855,6 +855,31 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`Landau` and `PairwiseLandau` subtype `CollisionOperator`, rename `dist` to `distribution`,
+  decouple `PairwiseLandau` onto `PairwiseLandauCache`, and unify `collisional_vectorfield!(v̇, v, model)`
+  to three arguments (closes K159, K168).** `Landau` replaces its `dist` field with `distribution`
+  and `PairwiseLandau` drops its wrapped `landau::Landau` field in favour of direct `distribution`,
+  `entropy`, `ν`, `γ`, `cache`, and `solver` fields (with accessors `distribution(m)` and
+  `entropy(m)` and no deprecated aliases). Both `LandauCache` and the new lightweight
+  `PairwiseLandauCache` subtype `EntropyCache` (renaming `vals` to `values`), sharing the single
+  `compute_J!(J, sdist, cache::EntropyCache)` implementation, the Landau `kernel(v_α, v_β, γ)`,
+  `_check_landau_exponent`, and `compute_K!` without duplication. `PairwiseLandau` rejects a kernel
+  exponent `γ` that is not finite or not above `-6` with an `ArgumentError` that starts
+  `PairwiseLandau:`, where it started `Landau:` while `PairwiseLandau` wrapped a `Landau`.
+  `PairwiseLandauCache` omits `LandauCache`'s `L`, `U11`/`U12`/`U22`, `X`, `XU`/`XUt`, `Kc`, and SVD solver buffers (K168): on
+  16 × 16 quadratic cells (`M = 324`) and `N = 100` particles, `Base.summarysize(PairwiseLandau)`
+  drops from 31.5 MB to 754 KB in `Float64` (41.8× smaller) and from 16.2 MB to 402 KB in `Float32`
+  (40.2× smaller). `discrete_gradient_step!` reuses `PairwiseLandau`'s preallocated
+  `GeometricSolvers` solver workspace via `_run_solve!` and cached work arrays (`m`, `∇̄S`, `f`,
+  `x0`, `last_x`) on default-method calls (K159), reducing warm `AVFGradient(3)` steady-state
+  allocations to 416 B in `Float64` and 128 B in `Float32` (measured in a cold Julia 1.13.5
+  process, down from ~154 KB and ~77 KB on base `bd3bb920`), while leaving the cached solver
+  untouched on custom `method` calls. The 4-argument `collisional_vectorfield!(v̇, v, params, model)` methods on
+  `Landau` and `PairwiseLandau` are replaced by 3-argument `collisional_vectorfield!(v̇, v, model)`
+  returning `v̇` with 0 B warm allocation in `Float32` and `Float64`; `collisional_vectorfield!`,
+  `apply_G!`, `entropy_gradient!`, `compute_K!`, and `discrete_gradient!` validate shapes,
+  1-based indexing, and non-aliasing before mutation, and `compute_L!` and `compute_J!` validate
+  shapes, 1-based indexing, and cache quadrature identity.
 - **Lenard–Bernstein collision operators share `CollisionOperator <: VlasovModel`, unified fields
   `distribution` and `entropy`, unified cache `LenardBernsteinCache`, and 3-argument
   `collisional_vectorfield!(v̇, v, model)` (closes K24).** `LenardBernstein`,

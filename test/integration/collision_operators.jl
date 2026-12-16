@@ -99,7 +99,7 @@ end
         model = Landau(pdist2, CollisionEntropy(sdist2))
         v = copy(pdist2.particles.v)
         v̇ = similar(v)
-        VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)
+        VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(vec(v̇), reference("collision_landau_reference.txt"); rtol = rtol(Float64))
     end
 
@@ -146,7 +146,8 @@ end
             RescaledConservativeLenardBernstein(pdist, CollisionEntropy(sdist)),
             MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist)),
             MetriplecticLenardBernstein(pdist2, CollisionEntropy(sdist2)),
-            Landau(pdist2, CollisionEntropy(sdist2)))
+            Landau(pdist2, CollisionEntropy(sdist2)),
+            PairwiseLandau(pdist2, CollisionEntropy(sdist2)))
         @testset "$(nameof(typeof(model)))" for model in models
             cache = model.cache[Float32]
             @test eltype(cache.sdist.coefficients) == Float32

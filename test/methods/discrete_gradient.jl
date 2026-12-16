@@ -1,5 +1,6 @@
 import GeometricSolvers
 using LinearAlgebra
+using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
                      TensorProductQuadrature
@@ -13,7 +14,7 @@ include("../helpers/pairwise_landau.jl")
 
 @testset "the Gonzalez gradient" begin
     model = fixture()
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     g0 = similar(v0)
     VM.entropy_gradient!(g0, v0, model)
     @test g0 ≈ gradS(v0, model) rtol=1e-14
@@ -53,12 +54,12 @@ end
 
 @testset "one step conserves" begin
     model = fixture()
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     w = weights(model)
     Δt, abstol = 2e-3, 1e-12
 
     r = discrete_gradient_step!(model, Δt; abstol)
-    v1 = copy(model.landau.dist.particles.v)
+    v1 = copy(model.distribution.particles.v)
     @test r.residual ≤ abstol
     @test 1 ≤ r.iterations ≤ 10
     @test v1 != vn
@@ -77,18 +78,18 @@ end
     # ν = 0.7 scales f: the step is the written-out step
     m7 = fixture(; ν = 0.7)
     discrete_gradient_step!(m7, Δt; abstol)
-    @test maximum(abs, m7.landau.dist.particles.v .- written_step(m7, vn, Δt, abstol)) ≤
+    @test maximum(abs, m7.distribution.particles.v .- written_step(m7, vn, Δt, abstol)) ≤
           abstol
 end
 
 @testset "the accepted state is the update" begin
     model = fixture()
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     w = weights(model)
     Δt, abstol = 8e-3, 1e-6
 
     r = discrete_gradient_step!(model, Δt; abstol)
-    v1 = copy(model.landau.dist.particles.v)
+    v1 = copy(model.distribution.particles.v)
     @test 1 ≤ r.iterations ≤ 10
     @test r.residual ≤ abstol
     @test abs(energy(v1, w) - energy(vn, w)) ≤ energy_bound(vn, v1, Δt, abstol, w)
@@ -97,8 +98,8 @@ end
     mp = fixture()
     rp = discrete_gradient_step!(mp, Δt; abstol, method = GeometricSolvers.Picard())
     @test rp.iterations == 3
-    @test abs(energy(mp.landau.dist.particles.v, w) - energy(vn, w)) ≤
-          energy_bound(vn, mp.landau.dist.particles.v, Δt, abstol, w)
+    @test abs(energy(mp.distribution.particles.v, w) - energy(vn, w)) ≤
+          energy_bound(vn, mp.distribution.particles.v, Δt, abstol, w)
 
     # the control: the iterate v_k accepted in place of vⁿ + Δt f_k
     vc = written_step(model, vn, Δt, abstol; accept_iterate = true)
@@ -109,16 +110,16 @@ end
     model = fixture()
     w = weights(model)
     Δt, abstol = 2e-3, 1e-12
-    ν = model.landau.ν
-    v0 = copy(model.landau.dist.particles.v)
+    ν = model.ν
+    v0 = copy(model.distribution.particles.v)
     gd = similar(v0)
     gm = similar(v0)
     Gg = similar(v0)
     Ebound = 0.0
     for n in 1:20
-        vn = copy(model.landau.dist.particles.v)
+        vn = copy(model.distribution.particles.v)
         discrete_gradient_step!(model, Δt; abstol)
-        v1 = copy(model.landau.dist.particles.v)
+        v1 = copy(model.distribution.particles.v)
         Ebound += energy_bound(vn, v1, Δt, abstol, w)
 
         ΔS = Sh(v1, model) - Sh(vn, model)
@@ -133,7 +134,7 @@ end
         VM.entropy_gradient!(gm, (vn .+ v1) ./ 2, model)
         @test abs(ΔS - dot(Δv, gm)) > 1e-10 * abs(ΔS)
     end
-    v20 = model.landau.dist.particles.v
+    v20 = model.distribution.particles.v
     @test all(abs.(momentum(v20, w) .- momentum(v0, w)) .≤ 20 * momentum_bound(v0, w))
     @test abs(energy(v20, w) - energy(v0, w)) ≤ Ebound
     @test anisotropy(v20, w) < anisotropy(v0, w)
@@ -141,7 +142,7 @@ end
 
 @testset "refused arguments" begin
     model = fixture()
-    before = copy(model.landau.dist.particles.v)
+    before = copy(model.distribution.particles.v)
     for Δt in (0.0, -2e-3, NaN, Inf)
         @test throws_with(() -> discrete_gradient_step!(model, Δt; abstol = 1e-12),
             ArgumentError, "Δt")
@@ -168,17 +169,17 @@ end
             () -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12, method),
             ArgumentError, "evaluates no Jacobian, and $name needs one")
     end
-    @test model.landau.dist.particles.v == before
+    @test model.distribution.particles.v == before
 
     # Δt is checked in the element type of the velocities: a Float64 Δt that is positive and
     # finite, but zero or Inf in Float32, is refused, and the particles do not move
     m32 = fixture(Float32)
-    before32 = copy(m32.landau.dist.particles.v)
+    before32 = copy(m32.distribution.particles.v)
     for Δt in (1e-50, 1e300)
         @test throws_with(() -> discrete_gradient_step!(m32, Δt; abstol = 1.0f-4),
             ArgumentError, "Δt must be finite and positive in Float32, got $Δt")
     end
-    @test m32.landau.dist.particles.v == before32
+    @test m32.distribution.particles.v == before32
     # the control: the same Δt is accepted by a Float64 model
     r = discrete_gradient_step!(fixture(), 1e-50; abstol = 1e-12)
     @test r.iterations ≥ 1
@@ -186,11 +187,11 @@ end
 
 @testset "no convergence throws" begin
     model = fixture()
-    before = copy(model.landau.dist.particles.v)
+    before = copy(model.distribution.particles.v)
     @test throws_with(
         () -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12, max_iters = 2),
         ErrorException, "did not converge in 2 evaluations")
-    @test model.landau.dist.particles.v == before
+    @test model.distribution.particles.v == before
 
     # a residual equal to abstol is accepted: the last residual of the thrown step, printed
     # in full, as abstol of the same step. Plain Picard, because the two members of the default
@@ -214,19 +215,19 @@ end
         () -> discrete_gradient_step!(
             nan_model, 2e-3; abstol = 1e-12, max_iters = 1, method = picard),
         ErrorException, "did not converge in 1 evaluations")
-    @test nan_model.landau.dist.particles.v == v
+    @test nan_model.distribution.particles.v == v
 end
 
 @testset "the errors of the model pass through the step" begin
     # equal velocities
     model = fixture()
-    v = model.landau.dist.particles.v
+    v = model.distribution.particles.v
     v[:, 23] .= v[:, 7]
     before = copy(v)
     @test throws_with(
         () -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12), DomainError,
         "particles 7 and 23 have equal velocities")
-    @test model.landau.dist.particles.v == before
+    @test model.distribution.particles.v == before
 
     # near-equal velocities, where the Coulomb kernel is not finite or is zero
     for (T, d) in ((Float32, 1.0f-13), (Float32, 1.0f-30), (Float64, 1e-110), (
@@ -238,31 +239,31 @@ end
         @test throws_with(
             () -> discrete_gradient_step!(model, T(2e-3); abstol = T(1e-4)), DomainError,
             "particles 7 and 23 have velocities too close")
-        @test model.landau.dist.particles.v == v
+        @test model.distribution.particles.v == v
     end
 
     # a weight that is not positive and finite, set after construction
     for bad in (0.0, -1e-3, NaN, Inf)
         model = fixture()
-        before = copy(model.landau.dist.particles.v)
-        model.landau.dist.particles.w[1, 17] = bad
+        before = copy(model.distribution.particles.v)
+        model.distribution.particles.w[1, 17] = bad
         @test throws_with(() -> discrete_gradient_step!(model, 2e-3; abstol = 1e-12),
             ArgumentError, "weight of particle 17")
-        @test model.landau.dist.particles.v == before
+        @test model.distribution.particles.v == before
     end
 
     # one particle does not move; no particle and a NaN velocity throw
     one_particle = build(reshape([0.1, -0.2], 2, 1), [1.0])
     @test discrete_gradient_step!(one_particle, 2e-3; abstol = 1e-12) ==
           (iterations = 1, residual = 0.0)
-    @test one_particle.landau.dist.particles.v == reshape([0.1, -0.2], 2, 1)
+    @test one_particle.distribution.particles.v == reshape([0.1, -0.2], 2, 1)
     @test_throws DomainError discrete_gradient_step!(build(zeros(2, 0), zeros(0)), 2e-3;
         abstol = 1e-12)
     model = fixture()
-    model.landau.dist.particles.v[1, 5] = NaN
-    before = copy(model.landau.dist.particles.v)
+    model.distribution.particles.v[1, 5] = NaN
+    before = copy(model.distribution.particles.v)
     @test_throws DomainError discrete_gradient_step!(model, 2e-3; abstol = 1e-12)
-    @test isequal(model.landau.dist.particles.v, before)
+    @test isequal(model.distribution.particles.v, before)
 end
 
 @testset "Float32" begin
@@ -270,7 +271,7 @@ end
     m32 = build(v32, w32)
     Δt, abstol = 2.0f-3, 1.0f-4
     r = discrete_gradient_step!(m32, Δt; abstol)
-    v1 = copy(m32.landau.dist.particles.v)
+    v1 = copy(m32.distribution.particles.v)
     @test r.residual isa Float32
     @test r.residual ≤ abstol
     @test eltype(v1) == Float32
@@ -288,7 +289,7 @@ copy_first_5(a, b, c, d, e) = copy(a)
 function increments(model, vn, Δt, gradient; iters = 40)
     T = eltype(vn)
     h = T(Δt)
-    ν = T(model.landau.ν)
+    ν = T(model.ν)
     vk = copy(vn)
     g = similar(vk)
     m = similar(vk)
@@ -330,7 +331,7 @@ end
 
     # the rule sums its nodes with the weights, written out from its own fields
     model = fixture()
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     d = randn(StableRNG(5), 2, 144)
     d ./= norm(d, Inf)
     v1 = v0 .+ 1e-3 .* d
@@ -351,7 +352,7 @@ end
 
 @testset "nq = 1 is the midpoint gradient" begin
     model = fixture()
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     d = randn(StableRNG(5), 2, 144)
     d ./= norm(d, Inf)
     v1 = v0 .+ 1e-3 .* d
@@ -368,10 +369,10 @@ end
 
 @testset "the identity at a step's displacement" begin
     model = fixture()
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     Δt, abstol = 2e-3, 1e-12
     discrete_gradient_step!(model, Δt; abstol)
-    v1 = copy(model.landau.dist.particles.v)
+    v1 = copy(model.distribution.particles.v)
     ΔS = Sh(v1, model) - Sh(vn, model)
     @test ΔS < 0
     @test maximum(abs, v1 .- vn) ≈ 5.863e-4 atol = 1e-7
@@ -389,7 +390,7 @@ end
 
 @testset "the identity falls with nq" begin
     model = fixture()
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     d = randn(StableRNG(7), 2, 144)
     d ./= norm(d, Inf)
     v1 = v0 .+ 1e-1 .* d
@@ -406,7 +407,7 @@ end
 
 @testset "Δv = 0" begin
     model = fixture()
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     g0 = similar(v0)
     VM.entropy_gradient!(g0, v0, model)
     g = similar(v0)
@@ -419,11 +420,11 @@ end
 
 @testset "one AVF step" begin
     model = fixture()
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     w = weights(model)
     Δt, abstol = 2e-3, 1e-12
     r = discrete_gradient_step!(model, Δt; abstol, gradient = AVFGradient(5))
-    v1 = copy(model.landau.dist.particles.v)
+    v1 = copy(model.distribution.particles.v)
     @test 1 ≤ r.iterations ≤ 12
     @test r.residual ≤ abstol
     @test v1 != vn
@@ -438,7 +439,7 @@ end
     # the square of the ratio of the step sizes
     dE = map((2e-3, 1e-3)) do Δt
         control = fixture()
-        vc0 = copy(control.landau.dist.particles.v)
+        vc0 = copy(control.distribution.particles.v)
         vc1 = written_step(control, vc0, Δt, abstol;
             gradient = AVFGradient(5), G_at_old = true)
         @test abs(energy(vc1, w) - energy(vc0, w)) > energy_bound(vc0, vc1, Δt, abstol, w)
@@ -455,7 +456,7 @@ end
     v0, w = fixture_particles(Float64)
     L = maximum(abs, v0) + 1e-3
     model = build(v0, w; L)
-    pv = model.landau.dist.particles.v
+    pv = model.distribution.particles.v
     f = similar(pv)
     gap, frac = 1e-5, 1.03
     found = false
@@ -464,7 +465,7 @@ end
         s = sign(v0[c, a])
         pv .= v0
         pv[c, a] = s * (L - gap)
-        VM.collisional_vectorfield!(f, pv, nothing, model)
+        VM.collisional_vectorfield!(f, pv, model)
         s * f[c, a] ≥ 1e-3 || continue
         Δt = frac * gap / (s * f[c, a])
         for rule in (AVFGradient(5), GonzalezGradient())
@@ -489,7 +490,7 @@ end
     for _ in 1:250
         discrete_gradient_step!(model, 8e-3; abstol = 1e-12)
     end
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     @test 1.14 < anisotropy(vn, w) < 1.143
 
     # 16 starts: the relaxed state, and 15 copies with each entry moved by −2 to 2 ulps
@@ -523,12 +524,12 @@ end
     f = similar(vn)
     function map_residual(gradient)
         m = fixture()
-        m.landau.dist.particles.v .= vn
+        m.distribution.particles.v .= vn
         discrete_gradient_step!(m, 8e-3; abstol = 1e-12, gradient)
-        v1 = copy(m.landau.dist.particles.v)
+        v1 = copy(m.distribution.particles.v)
         VM.discrete_gradient!(∇̄S, vn, v1, m, AVFGradient(5))
         VM.apply_G!(f, (vn .+ v1) ./ 2, ∇̄S, m)
-        return maximum(abs, vn .+ 8e-3 * m.landau.ν .* f .- v1)
+        return maximum(abs, vn .+ 8e-3 * m.ν .* f .- v1)
     end
     @test map_residual(AVFGradient(5)) ≤ 1e-12
     @test map_residual(GonzalezGradient()) > 1e-10
@@ -538,14 +539,14 @@ end
     model = fixture()
     w = weights(model)
     Δt, abstol = 2e-3, 1e-12
-    v0 = copy(model.landau.dist.particles.v)
+    v0 = copy(model.distribution.particles.v)
     Ebound = 0.0
     smallest, worst, worst_control = Inf, 0.0, 0.0
     g = similar(v0)
     for n in 1:20
-        vn = copy(model.landau.dist.particles.v)
+        vn = copy(model.distribution.particles.v)
         discrete_gradient_step!(model, Δt; abstol, gradient = AVFGradient(5))
-        v1 = copy(model.landau.dist.particles.v)
+        v1 = copy(model.distribution.particles.v)
         Ebound += energy_bound(vn, v1, Δt, abstol, w)
 
         ΔS = Sh(v1, model) - Sh(vn, model)
@@ -559,7 +560,7 @@ end
         VM.discrete_gradient!(g, vn, v1, model, AVFGradient(1))
         worst_control = max(worst_control, abs(ΔS - dot(v1 .- vn, g)) / abs(ΔS))
     end
-    v20 = model.landau.dist.particles.v
+    v20 = model.distribution.particles.v
     @test smallest > 0
     @test worst > 0
     @test worst_control > 1e-7
@@ -572,7 +573,7 @@ end
 @testset "Float32, nq = 0 and the hot path" begin
     v32, w32 = fixture_particles(Float32)
     m32 = build(v32, w32)
-    v0 = copy(m32.landau.dist.particles.v)
+    v0 = copy(m32.distribution.particles.v)
     d = randn(StableRNG(5), Float32, 2, 144)
     d ./= norm(d, Inf)
     v1 = v0 .+ 1.0f-3 .* d
@@ -597,7 +598,7 @@ end
 
     Δt, abstol = 2.0f-3, 1.0f-4
     r = discrete_gradient_step!(m32, Δt; abstol, gradient = AVFGradient(5))
-    y1 = copy(m32.landau.dist.particles.v)
+    y1 = copy(m32.distribution.particles.v)
     @test eltype(y1) == Float32
     @test r.iterations == 2
     @test r.residual ≤ abstol
@@ -625,11 +626,11 @@ end
 
 @testset "a large nq" begin
     model = fixture()
-    vn = copy(model.landau.dist.particles.v)
+    vn = copy(model.distribution.particles.v)
     r = discrete_gradient_step!(model, 2e-3; abstol = 1e-12, gradient = AVFGradient(40))
     @test 1 ≤ r.iterations ≤ 12
     @test r.residual ≤ 1e-12
-    @test copy(model.landau.dist.particles.v) != vn
+    @test copy(model.distribution.particles.v) != vn
 
     d = randn(StableRNG(5), 2, 144)
     d ./= norm(d, Inf)
@@ -685,4 +686,134 @@ end
                 method = GeometricSolvers.Picard())
         end
     end
+end
+
+# Concrete-typed function barrier for steady-state allocation measurement of
+# `discrete_gradient_step!`, avoiding closure/kwarg boxing.
+function dg_step_bytes(
+        model::M, Δt::DT, abstol::AT, gradient::GT, method::MT) where {M, DT, AT, GT, MT}
+    discrete_gradient_step!(model, Δt; abstol, gradient, method)
+    return @allocated discrete_gradient_step!(model, Δt; abstol, gradient, method)
+end
+
+@testset "preallocated discrete_gradient_step! solver reuse and allocations, $T" for T in (
+    Float32, Float64)
+    model = fixture(T)
+    Δt = T(2e-3)
+    abstol = T == Float32 ? T(1e-4) : T(1e-12)
+    rule = AVFGradient(3)
+
+    # Cached solver exists and matches element type
+    @test model.solver !== nothing
+    @test model.solver.x isa Vector{T}
+
+    # Warm steady-state step with AVFGradient(3) and default method allocates ≤ 1 KiB
+    bytes = dg_step_bytes(model, Δt, abstol, rule, VM._LANDAU_DEFAULT_METHOD)
+    if Base.JLOptions().code_coverage == 0
+        @test bytes ≤ 1024
+    end
+    # Positive control: custom method builds a fresh solver and allocates well above 1 KiB
+    custom_bytes = dg_step_bytes(model, Δt, abstol, rule, GeometricSolvers.Picard())
+    @test custom_bytes > 1024
+
+    # Custom method does not mutate the cached solver state
+    model2 = fixture(T)
+    discrete_gradient_step!(model2, Δt; abstol, gradient = rule)
+    saved_x = copy(model2.solver.x)
+    saved_state = model2.solver.state
+    r_custom = discrete_gradient_step!(
+        model2, Δt; abstol, gradient = rule, method = GeometricSolvers.Picard())
+    @test r_custom.residual ≤ abstol
+    @test model2.solver.x == saved_x
+    @test model2.solver.state === saved_state
+
+    # After custom method call, default method still reuses cached solver within ≤ 1 KiB
+    bytes_after = dg_step_bytes(model2, Δt, abstol, rule, VM._LANDAU_DEFAULT_METHOD)
+    if Base.JLOptions().code_coverage == 0
+        @test bytes_after ≤ 1024
+    end
+end
+
+@testset "discrete_gradient! shape, indexing, and aliasing guards, $T" for T in (
+    Float32, Float64)
+    model = fixture(T)
+    v0 = copy(model.distribution.particles.v)
+    N = size(v0, 2)
+    rng = StableRNG(19)
+    v1 = v0 .+ T(1e-3) .* T.(randn(rng, 2, N))
+    for rule in (GonzalezGradient(), AVFGradient(3))
+        # Shape mismatch does not mutate output
+        gd_bad = fill(T(42), 2, N - 1)
+        @test_throws r"^DimensionMismatch: ∇̄S has size" VM.discrete_gradient!(
+            gd_bad, v0, v1, model, rule)
+        @test all(==(T(42)), gd_bad)
+        gd_ok = fill(T(42), 2, N)
+        @test_throws r"^DimensionMismatch: v0 has size" VM.discrete_gradient!(
+            gd_ok, v0[:, 1:(N - 1)], v1, model, rule)
+        @test all(==(T(42)), gd_ok)
+        @test_throws r"^DimensionMismatch: v1 has size" VM.discrete_gradient!(
+            gd_ok, v0, v1[:, 1:(N - 1)], model, rule)
+        @test all(==(T(42)), gd_ok)
+
+        # Non-1-based OffsetArray inputs throw ArgumentError without mutating output or cache
+        fill!(model.cache[T].v, T(-7))
+        gd_off = OffsetArray(fill(T(42), 2, N), 0:1, 0:(N - 1))
+        @test_throws r"^ArgumentError: offset arrays are not supported" VM.discrete_gradient!(
+            gd_off, v0, v1, model, rule)
+        @test all(==(T(42)), gd_off)
+        @test all(==(T(-7)), model.cache[T].v)
+        @test_throws r"^ArgumentError: offset arrays are not supported" VM.discrete_gradient!(
+            gd_ok, OffsetArray(copy(v0), 0:1, 0:(N - 1)), v1, model, rule)
+        @test all(==(T(42)), gd_ok)
+        @test all(==(T(-7)), model.cache[T].v)
+        @test_throws r"^ArgumentError: offset arrays are not supported" VM.discrete_gradient!(
+            gd_ok, v0, OffsetArray(copy(v1), 0:1, 0:(N - 1)), model, rule)
+        @test all(==(T(42)), gd_ok)
+        @test all(==(T(-7)), model.cache[T].v)
+
+        # Overlapping views throw ArgumentError without mutating buffers
+        buf0 = hcat(copy(v0), fill(T(99), 2))
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `v0`$" VM.discrete_gradient!(
+            view(buf0, :, 2:(N + 1)), view(buf0, :, 1:N), v1, model, rule)
+        @test buf0[:, 1:N] == v0 && buf0[:, N + 1] == fill(T(99), 2)
+        buf1 = hcat(copy(v1), fill(T(99), 2))
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `v1`$" VM.discrete_gradient!(
+            view(buf1, :, 2:(N + 1)), v0, view(buf1, :, 1:N), model, rule)
+        @test buf1[:, 1:N] == v1 && buf1[:, N + 1] == fill(T(99), 2)
+    end
+end
+
+@testset "edge checks in Float32 without mutating particles" begin
+    m32 = fixture(Float32)
+    before = copy(m32.distribution.particles.v)
+    for Δt in (0.0f0, -2.0f-3, NaN32, Inf32, -Inf32)
+        @test throws_with(() -> discrete_gradient_step!(m32, Δt; abstol = 1.0f-4),
+            ArgumentError, "Δt")
+    end
+    for abstol in (0.0f0, -1.0f-4, NaN32, Inf32, -Inf32)
+        @test throws_with(() -> discrete_gradient_step!(m32, 2.0f-3; abstol),
+            ArgumentError, "abstol")
+    end
+    @test throws_with(
+        () -> discrete_gradient_step!(m32, 2.0f-3; abstol = 1.0f-4, max_iters = 0),
+        ArgumentError, "max_iters")
+    @test throws_with(
+        () -> discrete_gradient_step!(
+            m32, 2.0f-3; abstol = 1.0f-4, method = GeometricSolvers.Newton()),
+        ArgumentError, "evaluates no Jacobian")
+    @test m32.distribution.particles.v == before
+
+    # Non-positive / non-finite weight in Float32
+    for bad in (0.0f0, -1.0f-3, NaN32, Inf32)
+        m = fixture(Float32)
+        b = copy(m.distribution.particles.v)
+        m.distribution.particles.w[1, 17] = bad
+        @test throws_with(() -> discrete_gradient_step!(m, 2.0f-3; abstol = 1.0f-4),
+            ArgumentError, "weight of particle 17")
+        @test m.distribution.particles.v == b
+    end
+
+    # Empty particles in Float32
+    @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" discrete_gradient_step!(
+        build(zeros(Float32, 2, 0), zeros(Float32, 0)), 2.0f-3; abstol = 1.0f-4)
 end

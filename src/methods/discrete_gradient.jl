@@ -33,13 +33,20 @@ struct GonzalezGradient <: DiscreteGradient end
 The [`GonzalezGradient`](@ref) of the entropy `S_h` of `model` between the velocities `v0` and
 `v1` (`2 × N`), written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit for
 bit. A call projects the particles at the midpoint for `∇S_h`, and, where `v1 ≠ v0`, at `v1`
-and at `v0` for `S_h`. The midpoint goes into the buffer `v` of `model.landau.cache[T]`. At
+and at `v0` for `S_h`. The midpoint goes into the buffer `v` of `model.cache[T]`. At
 `v1 == v0` a call allocates nothing; otherwise the two evaluations of `S_h` by
-[`CollisionEntropy`](@ref) allocate.
+[`CollisionEntropy`](@ref) allocate. Throws `DimensionMismatch` on wrong shapes and
+`ArgumentError` on non-1-based indexing or aliasing between `∇̄S` and `v0` or `v1`.
 """
-function discrete_gradient!(∇̄S, v0::AbstractMatrix{T}, v1::AbstractMatrix{T},
+function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
         model::PairwiseLandau, ::GonzalezGradient) where {T}
-    v̄ = model.landau.cache[T].v
+    _check_size(:∇̄S, ∇̄S, model)
+    _check_size(:v0, v0, model)
+    _check_size(:v1, v1, model)
+    Base.require_one_based_indexing(∇̄S, v0, v1)
+    Base.mightalias(∇̄S, v0) && _throw_pairwise_alias(:discrete_gradient!, :∇̄S, :v0)
+    Base.mightalias(∇̄S, v1) && _throw_pairwise_alias(:discrete_gradient!, :∇̄S, :v1)
+    v̄ = model.cache[T].v
     v̄ .= (v0 .+ v1) ./ 2
     entropy_gradient!(∇̄S, v̄, model)
 
@@ -124,7 +131,7 @@ A call takes `nq` evaluations of ``\nabla S_h`` (one at ``v^1 = v^0``) and no ``
 [`GonzalezGradient`](@ref) takes one ``\nabla S_h`` and two ``S_h`` (one ``\nabla S_h`` at
 ``v^1 = v^0``); one [`apply_G!`](@ref) of `O(N²)` follows either in the step. A call allocates
 nothing after a warm call: the node velocities go into the buffer `v`
-of `model.landau.cache[T]`, the accumulated gradient into `∇̄S`, and the gradient of each later
+of `model.cache[T]`, the accumulated gradient into `∇̄S`, and the gradient of each later
 node into the buffer `v̇`.
 
 # Errors
@@ -145,21 +152,28 @@ struct AVFGradient <: DiscreteGradient
 end
 
 @doc raw"""
-    discrete_gradient!(∇̄S, v0::AbstractMatrix{T}, v1::AbstractMatrix{T}, model::PairwiseLandau, ::AVFGradient) where {T}
+    discrete_gradient!(∇̄S, v0::AbstractArray{T}, v1::AbstractArray{T}, model::PairwiseLandau, ::AVFGradient) where {T}
 
 The [`AVFGradient`](@ref) of the entropy `S_h` of `model` between the velocities `v0` and `v1`
 (`2 × N`), written into `∇̄S`: the `nq`-point Gauß–Legendre rule of `∇S_h` along the segment, with
 the node and the weight converted to the element type of `v0`. At `v1 == v0` it is
 `entropy_gradient!` at `v0`, bit for bit. A call evaluates no `S_h`. The node velocities go into
-the buffer `v` of `model.landau.cache[T]` and the gradient of each node after the first into the
-buffer `v̇`, so a call allocates nothing after a warm call.
+the buffer `v` of `model.cache[T]` and the gradient of each node after the first into the
+buffer `v̇`, so a call allocates nothing after a warm call. Throws `DimensionMismatch` on wrong
+shapes and `ArgumentError` on non-1-based indexing or aliasing between `∇̄S` and `v0` or `v1`.
 """
-function discrete_gradient!(∇̄S, v0::AbstractMatrix{T}, v1::AbstractMatrix{T},
+function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T}, v1::AbstractArray{T},
         model::PairwiseLandau, rule::AVFGradient) where {T}
+    _check_size(:∇̄S, ∇̄S, model)
+    _check_size(:v0, v0, model)
+    _check_size(:v1, v1, model)
+    Base.require_one_based_indexing(∇̄S, v0, v1)
+    Base.mightalias(∇̄S, v0) && _throw_pairwise_alias(:discrete_gradient!, :∇̄S, :v0)
+    Base.mightalias(∇̄S, v1) && _throw_pairwise_alias(:discrete_gradient!, :∇̄S, :v1)
     v0 == v1 && return entropy_gradient!(∇̄S, v0, model)
     τ = rule.nodes
     ω = rule.weights
-    cache = model.landau.cache[T]
+    cache = model.cache[T]
     vnode = cache.v
     tmp = cache.v̇
     vnode .= v0 .+ T(τ[1]) .* (v1 .- v0)
@@ -209,6 +223,13 @@ function _dg_problem()
     GeometricSolvers.NonlinearProblem(_dg_residual!, _dg_no_jacobian!)
 end
 
+function _dg_solver(::Type{T}, n::Int, method = _LANDAU_DEFAULT_METHOD) where {T}
+    n == 0 && return nothing
+    options = _landau_options(T, one(T), 1)
+    GeometricSolvers.init(
+        _dg_problem(), zeros(T, n), method, nothing; options = options)
+end
+
 @doc raw"""
     discrete_gradient_step!(model::PairwiseLandau, Δt; abstol, max_iters = 100,
         gradient = GonzalezGradient(), method = _LANDAU_DEFAULT_METHOD)
@@ -222,8 +243,8 @@ manuscript,
 ```
 
 with ``\mathbb{G}`` at the midpoint (`eq:midpoint_G`) and the discrete gradient `gradient`, from
-the velocities ``v^n`` of `model.landau.dist.particles.v`; write the accepted velocities into the
-particles and return `(iterations = …, residual = …)`.
+the velocities ``v^n`` of `model.distribution.particles.v`; write the accepted velocities into
+the particles and return `(iterations = …, residual = …)`.
 
 From ``v_0 = v^n``, the `GeometricSolvers` nonlinear solver drives the residual
 ``r(v) = v - (v^n + \Delta t \, f(v))`` with
@@ -303,17 +324,18 @@ the particles are not written.
 One evaluation of ``f`` is one [`apply_G!`](@ref) of ``O(N^2)`` and the gradient it multiplies:
 one ``\nabla S_h`` and, from the second evaluation, two ``S_h`` for the
 [`GonzalezGradient`](@ref); one ``\nabla S_h`` and, from the second evaluation, `nq` ``\nabla S_h``
-and no ``S_h`` for the [`AVFGradient`](@ref). A step allocates its work arrays and solver state
-and takes one projection of the accepted state, for either rule, and each ``S_h`` of
-[`CollisionEntropy`](@ref) allocates: 92 kB on 8 × 8 quadratic cells.
+and no ``S_h`` for the [`AVFGradient`](@ref). With the default `method`, a step reuses the
+model's preallocated solver workspace and `PairwiseLandauCache` work arrays (`m`, `∇̄S`, `f`,
+`x0`, `last_x`) and takes one projection of the accepted state: a warm step with
+[`AVFGradient`](@ref) allocates at most 1 KiB. With [`GonzalezGradient`](@ref), each ``S_h`` of
+[`CollisionEntropy`](@ref) allocates: 92 kB on 8 × 8 quadratic cells. A custom `method` builds a
+fresh solver without mutating the cached one.
 """
 function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = GonzalezGradient(),
         method = _LANDAU_DEFAULT_METHOD)
-    vn = model.landau.dist.particles.v
+    vn = model.distribution.particles.v
     T = eltype(vn)
-    landau = model.landau
-    cache = landau.cache[T]
     h = T(Δt)
     isfinite(h) && h > 0 ||
         throw(ArgumentError("Δt must be finite and positive in $T, got $Δt"))
@@ -323,13 +345,14 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
     _needs_jacobian(method) && throw(ArgumentError(
         "the fixed-point solve of the discrete gradient step evaluates no Jacobian, and " *
         "$(nameof(typeof(method))) needs one"))
-    _check_weights(view(model.landau.dist.particles.w, 1, :))
+    _check_weights(view(model.distribution.particles.w, 1, :))
 
-    ν = T(model.landau.ν)
+    cache = model.cache[T]
+    ν = T(model.ν)
 
-    m = similar(vn)
-    ∇̄S = similar(vn)
-    f = similar(vn)
+    m = cache.m
+    ∇̄S = cache.∇̄S
+    f = cache.f
 
     # An empty particle list has no spline projection: raise the model's `DomainError` before
     # building a length-0 solver.
@@ -353,10 +376,13 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
         last_res = last_res,
         last_x = cache.last_x)
 
-    x0 = copy(vec(vn))
-    prob = _dg_problem()
-    xsol, status = GeometricSolvers.solve(
-        prob, x0, method, solve_params; options = options)
+    x0 = cache.x0
+    copyto!(x0, vec(vn))
+    xsol, status = if method === _LANDAU_DEFAULT_METHOD
+        _run_solve!(model.solver, x0, solve_params, options)
+    else
+        _run_solve!(_dg_solver(T, length(x0), method), x0, solve_params, options)
+    end
 
     if status.code === GeometricSolvers.SUCCESS
         if xsol != cache.last_x
@@ -366,7 +392,8 @@ function discrete_gradient_step!(model::PairwiseLandau, Δt; abstol,
         # nodes lie strictly inside the segment, and the state they accept can lie outside
         # the domain where none of them does.
         m .= vn .+ h .* f
-        _projection!(cache.rhs, cache.vals, cache.mwork, m, landau.dist, cache.sdist)
+        _projection!(
+            cache.rhs, cache.values, cache.mwork, m, model.distribution, cache.sdist)
         vn .= m
         return (iterations = evals[], residual = last_res[])
     end

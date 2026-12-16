@@ -614,7 +614,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K102 · `Landau` checks the kernel exponent `γ > -6` on the `γ` it is given, but `kernel` evaluates `T(γ)` in the element type `T` of the state, so a `Float32` model accepts a `γ` that rounds to the refused `-6`.
 
-- **location:** `src/models/landau.jl:191`
+- **location:** `src/models/landau.jl` `function _check_landau_exponent(`
 - **evidence:** with the `Float32` fixture of `test/models/landau.jl`,
   `Landau(pdist, CollisionEntropy(sdist); γ = -5.999999999)` builds a model with
   `landau.γ = -5.999999999`, and `Float32(-5.999999999) == -6.0f0`, the exponent for which the
@@ -1115,18 +1115,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** #171
 
-### K159 · `discrete_gradient_step!` builds a new GeometricSolvers solver on every step and does not reuse the solver of its model.
-
-- **location:** `src/methods/discrete_gradient.jl:358`
-- **evidence:** the step calls `GeometricSolvers.solve` (`:358`), which builds a solver and its
-  state for each call. `model.landau.solver`, which the `Landau` constructor builds once for the
-  default method, the element type and the length of the velocities
-  (`src/models/landau.jl:182`), serves only `Picard_iterate_Landau_nls!`. No allocation test
-  covers the discrete gradient step, and its docstring states that a step allocates its solver
-  state.
-- **kind:** defect
-- **found:** #171
-
 ### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
 
 - **location:** `src/methods/Landau_solver.jl` `if isempty(v_guess)`
@@ -1169,16 +1157,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #171
 
-### K168 · The `Landau` that a `PairwiseLandau` holds keeps the `M × 2N` buffer `Kc` and the SVD solver of the stacked solve, which the pairwise model never reads.
-
-- **location:** `src/models/landau.jl:94`
-- **evidence:** `PairwiseLandau` takes its projection, its matrices and its kernel from the cache
-  of its `Landau` (`src/models/landau_pairwise.jl:96`, `:122`); `collisional_vectorfield!` of
-  `Landau` is the only reader of `Kc` and of `solver`. At `N = 3600`, `M = 324` in `Float64`
-  `Kc` holds 18.7 MB and `solver` 39.3 MB (`Base.summarysize`).
-- **kind:** defect
-- **found:** 2026-12-01
-
 ### K169 · A substep solve of `ImplicitMidpointSubsteps` with a `tol` below its round-off floor throws `STALLED`, and the floor grows with the scale of the state.
 
 - **location:** `src/lowrank/projector_splitting_midpoint.jl:334`
@@ -1200,7 +1178,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K170 · The default rank cutoff `√max(M, 2N) eps σ₁` of the stacked solve of `Landau` decides whether singular values of `K` from particles of small weight count, and where they count, `v̇` on those particles grows as their weights shrink.
 
-- **location:** `src/models/landau.jl:115`
+- **location:** `src/models/landau.jl` `function _stacked_solver(`
 - **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
   1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 16 quadratic
   cells per axis, `M = 324`. The SVD solve counts the singular values above `√max(M, 2N) eps σ₁`:
@@ -2197,6 +2175,60 @@ has left the file, or that lived only on a merged branch, stays taken.
   trees. Julia 1.13.5, GeometricSolvers 0.1.9.
 - **kind:** defect
 - **found:** #236, in the check that the migrated scripts run
+
+### K254 · `discrete_gradient_step!` validates `isfinite(abstol) && abstol > 0` before converting `abstol` to the velocity element type `T`, so a value that overflows in `Float32` passes the guard and accepts the first iterate.
+
+- **location:** `src/methods/discrete_gradient.jl` `isfinite(abstol) && abstol > 0 ||`
+- **evidence:** `discrete_gradient_step!` converts `Δt` to `T` before its finiteness and
+  positivity check, but checks `abstol` in its input type (`src/methods/discrete_gradient.jl`
+  `isfinite(abstol) && abstol > 0 ||`) before `_landau_options(T, abstol, ...)` converts it to
+  `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e300` overflows to
+  `f_abstol = Inf32` and returns `(iterations = 1, …)` whatever the residual, at `γ = -3` and
+  at `γ = 0`. `abstol = 1e-50` also passes the guard and underflows to `f_abstol = 0.0f0`: the
+  step then returns only on a residual of exactly zero (5 iterations at `γ = -3`,
+  `Δt = 0.001`, `AVFGradient(3)`), and otherwise throws "did not converge in 110 evaluations
+  (MAXITERS)" (`γ = 0`) instead of the guard's `ArgumentError`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K255 · `compute_L!` constructs quadrature points `SVector(X[1][a1], X[2][a2])` without converting node coordinates to the element type of `sdist`, so cross-precision `collisional_vectorfield!` calls fail in `evaluate!`.
+
+- **location:** `src/models/landau.jl` `p = SVector(X[1][a1], X[2][a2])`
+- **evidence:** Unlike `compute_J!`, which converts each quadrature node via
+  `PT = typeof(eps(zero(T)))`, `compute_L!` (`src/models/landau.jl`
+  `p = SVector(X[1][a1], X[2][a2])`) passes the `Float64` quadrature nodes directly to
+  `evaluate!(cache.values, fs.basis, fs.coefficients, p)`. Calling
+  `collisional_vectorfield!(y32, v32, l64)` with `Float32` arrays on a `Float64` `Landau` model
+  throws `ArgumentError: evaluate! needs buffers that hold the point type Float64, got buffers of
+  Float32`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K256 · `kernel` forms unscaled `n2 = u1 * u1 + u2 * u2` and `nd^e`, and `apply_G!` divides `w[1, β] / wγ` without overflow guarding, producing `NaN`, `Inf`, or `0` at extreme finite scales and weight ratios.
+
+- **location:** `src/models/landau.jl` `n2 = u1 * u1 + u2 * u2`
+- **evidence:** In the Coulomb branch of `kernel` (`src/models/landau.jl`
+  `n2 = u1 * u1 + u2 * u2`), squaring `u` overflows or underflows at extreme finite scales
+  (`|u| = 1f-15`, `1f20`, `1f30` in `Float32`, or `1e160` in `Float64`), returning `0`, `Inf`, or
+  `NaN`; the general branch (`src/models/landau.jl` `p = nd^e`) can similarly overflow or
+  underflow `nd^e` at extreme finite radii. In `apply_G!` (`src/models/landau_pairwise.jl`
+  `acc += U * (w[1, β] / wγ * xγ - SVector(x[1, β], x[2, β]))`), dividing `w[1, β] / wγ`
+  without overflow guarding overflows and yields `NaN` on extreme positive finite weight ratios
+  such as `floatmin(T)` against `floatmax(T) / 2`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K257 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
+
+- **location:** `src/models/landau.jl` `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`
+- **evidence:** `Landau` (`src/models/landau.jl`
+  `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`) accepts any
+  velocity dimension `VD` on `dist` instead of requiring `ParticleDistribution{<:Any, <:Any, 2}`
+  as `PairwiseLandauCache` does, so `Landau(pd1, ent2)` with a 1V `ParticleDistribution` and a 2V
+  `CollisionEntropy` succeeds at construction and throws `DimensionMismatch` only later when
+  `collisional_vectorfield!` runs.
+- **kind:** found late
+- **found:** 2026-12-14
 
 ### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.
 

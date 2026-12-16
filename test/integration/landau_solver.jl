@@ -66,8 +66,8 @@ landau_momentum(v, w) = v * w
 
     # the step moves the particles, from the midpoint guess of `ti < 4` and from the Hermite
     # guess of `ti ≥ 4`
-    @test landau1.dist.particles.v != v_prev1
-    @test landau4.dist.particles.v != v_prev4
+    @test landau1.distribution.particles.v != v_prev1
+    @test landau4.distribution.particles.v != v_prev4
 
     # The first residual tells the two guesses apart. With `v_prev_2 == v_prev` and
     # `rhs_prev == 0`, the Hermite guess is `v_prev`, whose residual is `Δt ‖f(v_prev)‖∞` up to
@@ -76,7 +76,7 @@ landau_momentum(v, w) = v * w
     # (measured 8.2e-15 against 5.9e-6), so it meets `abstol` at the first evaluation.
     landau0, _ = landau_solver_setup()
     f0 = similar(v_prev1)
-    VM.collisional_vectorfield!(f0, v_prev1, (dist = landau0.dist, ent = landau0.entropy), landau0)
+    VM.collisional_vectorfield!(f0, v_prev1, landau0)
     @test isapprox(res4[1], 1e-6 * maximum(abs, f0); rtol = 1e-8)
     @test res1[1] ≤ 1e-2 * 1e-6 * maximum(abs, f0)
     @test sol1.iterations == 1
@@ -90,11 +90,11 @@ end
 @testset "the step converges and conserves" begin
     Δt, abstol = 1e-3, 1e-12
     landau, v_prev = landau_solver_setup()
-    w = vec(landau.dist.particles.w)
+    w = vec(landau.distribution.particles.w)
     rhs_prev = zeros(2, size(v_prev, 2), 2)
     sol = VM.Picard_iterate_Landau_nls!(landau, Δt, 4, 0.0, v_prev, copy(v_prev), rhs_prev;
         abstol)
-    v_new = landau.dist.particles.v
+    v_new = landau.distribution.particles.v
     f = rhs_prev[:, :, 1]
 
     @test sol.residual ≤ abstol
@@ -119,19 +119,18 @@ end
     @test abs(landau_energy(v_new, w) - E) ≤ bound
 
     # the identity behind the bound: `Σ w f(v)·v = 0` for the Landau vector field at `v`
-    params = (dist = landau.dist, ent = landau.entropy)
     fv = similar(v_prev)
-    VM.collisional_vectorfield!(fv, v_prev, params, landau)
+    VM.collisional_vectorfield!(fv, v_prev, landau)
     @test abs(sum(w .* vec(sum(fv .* v_prev; dims = 1)))) ≤
           64 * eps() * sum(w .* vec(sum(abs.(fv .* v_prev); dims = 1)))
 
     # the control: five Picard iterations and the last iterate kept, as a fixed loop takes them.
     # With `v_prev_2 == v_prev` and `rhs_prev == 0`, the Hermite guess is `v_prev`.
     v, g = copy(v_prev), similar(v_prev)
-    VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, params, landau)
+    VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, landau)
     for _ in 1:5
         v .= v_prev .+ Δt .* g
-        VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, params, landau)
+        VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, landau)
     end
     @test abs(landau_energy(v, w) - E) > bound
 end
@@ -140,11 +139,12 @@ end
 # vector field at `v`, from the `J` and the `L` that one evaluation leaves in the cache.
 function landau_entropy(v, landau)
     cache = landau.cache[eltype(v)]
-    VM._projection!(cache.rhs, cache.vals, cache.mwork, v, landau.dist, cache.sdist)
+    VM._projection!(
+        cache.rhs, cache.values, cache.mwork, v, landau.distribution, cache.sdist)
     return CollisionEntropy(cache.sdist)()
 end
 function landau_entropy_rate(v, landau)
-    VM.collisional_vectorfield!(similar(v), v, nothing, landau)
+    VM.collisional_vectorfield!(similar(v), v, landau)
     cache = landau.cache[eltype(v)]
     return -landau.ν * dot(cache.J, cache.L * cache.J)
 end
@@ -153,13 +153,13 @@ end
 # step and after the last, and the solver's results.
 function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0)
     landau, v0 = landau_solver_setup()
-    landau = Landau(landau.dist, landau.entropy; ν)
+    landau = Landau(landau.distribution, landau.entropy; ν)
     rhs_prev = zeros(2, size(v0, 2), 2)
     vs = [copy(v0)]
     sols = map(1:nsteps) do n
         sol = VM.Picard_iterate_Landau_nls!(landau, Δt, n, n * Δt, vs[end],
             vs[max(1, end - 1)], rhs_prev; abstol)
-        push!(vs, copy(landau.dist.particles.v))
+        push!(vs, copy(landau.distribution.particles.v))
         sol
     end
     return landau, vs, sols
@@ -168,13 +168,13 @@ end
 @testset "a run conserves the momentum and the energy and dissipates the entropy" begin
     Δt, abstol, ν = 1e-3, 1e-12, 0.7
     landau, vs, sols = landau_run(20, Δt; abstol, ν)
-    w = vec(landau.dist.particles.w)
+    w = vec(landau.distribution.particles.w)
     v0 = vs[1]
     @test all(sol -> sol.residual ≤ abstol, sols)
     @test vs[end] != v0
 
     # the mass is the sum of the weights, which no step changes
-    @test landau.dist.particles.w == fill(1 / length(w), 1, length(w))
+    @test landau.distribution.particles.w == fill(1 / length(w), 1, length(w))
     momentum_bound = 64 * eps() * sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
     Ebound = 64 * eps() * landau_energy(v0, w)
     for n in 1:20
@@ -253,7 +253,7 @@ end
     # `eps · ‖v‖∞ / (Δt ‖f‖∞)`, about 1e-13 here).
     landau0, _ = landau_solver_setup()
     f0 = similar(v_prev)
-    VM.collisional_vectorfield!(f0, v_prev, (dist = landau0.dist, ent = landau0.entropy), landau0)
+    VM.collisional_vectorfield!(f0, v_prev, landau0)
     @test isapprox(records[1].kwargs[:residual], Δt * maximum(abs, f0); rtol = 1e-10)
 end
 
@@ -266,7 +266,7 @@ end
     VM.Picard_iterate_Landau_nls!(landau, Δt, 4, 0.0, v_prev, copy(v_prev), rhs_prev;
         abstol = 1e-12)
     # the accepted vector field enters column 1, and column 1 moves to column 2
-    @test landau.dist.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
+    @test landau.distribution.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
     @test all(==(1), rhs_prev[:, :, 2])
 end
 
@@ -292,7 +292,7 @@ end
     @test occursin("in 10 vector-field evaluations", err.msg)
     # the message names the last residual
     @test occursin(string(logger.logs[end].kwargs[:residual]), err.msg)
-    @test landau.dist.particles.v == v_prev
+    @test landau.distribution.particles.v == v_prev
     @test all(iszero, rhs_prev)
 
     # With the default Anderson fallback and a tight budget, non-convergence also throws and leaves
@@ -314,7 +314,7 @@ end
     @test err2 isa ErrorException
     @test occursin("did not converge", err2.msg)
     @test occursin("in $(nevals) vector-field evaluations", err2.msg)
-    @test landau2.dist.particles.v == v_prev2
+    @test landau2.distribution.particles.v == v_prev2
     @test all(iszero, rhs_prev2)
 end
 
@@ -332,7 +332,7 @@ end
             @test_throws ArgumentError VM.Picard_iterate_Landau_nls!(
                 landau, 1e-3, ti, 0.0, v_prev, copy(v_prev), rhs_prev; kw...)
         end
-        @test landau.dist.particles.v == v_prev
+        @test landau.distribution.particles.v == v_prev
         @test all(iszero, rhs_prev)
         # no vector field was evaluated
         @test !any(r -> r.message == "Landau Picard residual", logger.logs)
@@ -342,7 +342,7 @@ end
     landau, v_prev = landau_solver_setup()
     @test_throws TypeError VM.Picard_iterate_Landau_nls!(landau, 1e-3, 4, 0.0, v_prev,
         copy(v_prev), zeros(2, size(v_prev, 2), 2); abstol = 1e-12, max_iters = 2.5)
-    @test landau.dist.particles.v == v_prev
+    @test landau.distribution.particles.v == v_prev
     # Jacobian-requiring methods are refused with an `ArgumentError`, and an empty particle list
     # throws `DomainError`.
     @test_throws r"^ArgumentError: the fixed-point solve of the Landau step evaluates no Jacobian" VM.Picard_iterate_Landau_nls!(
@@ -359,11 +359,11 @@ end
             landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
             abstol = 1e-12, method)
     end
-    @test landau.dist.particles.v == v_prev
+    @test landau.distribution.particles.v == v_prev
     vars0 = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist0 = ParticleDistribution(1, 2, ParticleList(zeros(4, 0); variables = vars0))
     landau0 = Landau(pdist0, landau.entropy)
-    @test_throws r"^DomainError with 0\.0:\nthe projected distribution is zero or not finite" VM.Picard_iterate_Landau_nls!(
+    @test_throws r"^DomainError with \(2, 0\):\ncollisional_vectorfield!: velocity array must not be empty$" VM.Picard_iterate_Landau_nls!(
         landau0, 1e-6, 4, 0.0, zeros(2, 0), zeros(2, 0), zeros(2, 0, 2); abstol = 1e-12)
 end
 
@@ -376,7 +376,7 @@ end
     sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-3, 4, 0.0, v_prev, copy(v_prev),
         zeros(2, size(v_prev, 2), 2); abstol = sol.residual)
     @test sol2 == sol
-    @test landau2.dist.particles.v == landau.dist.particles.v
+    @test landau2.distribution.particles.v == landau.distribution.particles.v
 end
 
 @testset "the residual is the max-norm" begin
@@ -397,7 +397,7 @@ end
     @test records[1].kwargs[:residual] ≥ 94Δt
     @test sol.iterations > 1
     @test sol.residual ≤ abstol
-    @test landau.dist.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
+    @test landau.distribution.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
 end
 
 @testset "a view as v_prev at ti < 4" begin
@@ -412,8 +412,8 @@ end
     sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 1, 0.0, v_prev, copy(v_prev),
         zeros(2, size(v_prev, 2), 2); abstol = 1e-12)
     @test sol == sol2
-    @test landau.dist.particles.v == landau2.dist.particles.v
-    @test landau.dist.particles.v != v_prev
+    @test landau.distribution.particles.v == landau2.distribution.particles.v
+    @test landau.distribution.particles.v != v_prev
     @test history[:, :, 1] == v_prev
 end
 
@@ -430,8 +430,8 @@ end
     sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 4, 0.0, v_prev, copy(v_prev),
         rhs_prev2; abstol)
     @test sol == sol2
-    @test landau.dist.particles.v == landau2.dist.particles.v
-    @test landau.dist.particles.v != v_prev
+    @test landau.distribution.particles.v == landau2.distribution.particles.v
+    @test landau.distribution.particles.v != v_prev
     @test rhs_prev == rhs_prev2
 end
 
@@ -448,8 +448,8 @@ end
     sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 1, 0.0, v_prev, copy(v_prev),
         rhs_prev2; abstol)
     @test sol == sol2
-    @test landau.dist.particles.v == landau2.dist.particles.v
-    @test landau.dist.particles.v != v_prev
+    @test landau.distribution.particles.v == landau2.distribution.particles.v
+    @test landau.distribution.particles.v != v_prev
     @test rhs_prev == rhs_prev2
 end
 
@@ -461,26 +461,25 @@ function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
     f(l, Δt, ti, t, a, b, r; abstol)
     return @allocated f(l, Δt, ti, t, a, b, r; abstol)
 end
-copy_first(a, b, c, d) = copy(a)
-copy_first(a, b, c, d, e, g) = copy(a)
+copy_first(a, b, c) = copy(a)
+copy_first(a, b, c, d, e) = copy(a)
 
 @testset "the Landau Picard solver allocates within its bounds, $T" for T in (Float32, Float64)
     landau, v_prev = landau_solver_setup(T)
     Δt, t = T(1e-6), zero(T)
     abstol = Float64(64 * eps(T))
     rhs_prev = zeros(T, 2, size(v_prev, 2), 2)
-    params = (dist = landau.dist, ent = landau.entropy)
 
     # the bytes of the measured call
     picard = step_bytes(
         VM.Picard_iterate_Landau_nls!, landau, Δt, 4, t, v_prev,
         copy(v_prev), rhs_prev, abstol)
-    guess = _alloc6(
-        VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, params, landau)
+    guess = _alloc5(
+        VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, landau)
     # one vector-field evaluation, which factorises the stacked `K` into the buffers of the
     # cache's solver
-    v = copy(landau.dist.particles.v)
-    vf = _alloc4(VM.collisional_vectorfield!, similar(v), v, nothing, landau)
+    v = copy(landau.distribution.particles.v)
+    vf = _alloc_efield(VM.collisional_vectorfield!, similar(v), v, landau)
 
     # coverage instrumentation allocates on every counted line, so under it the assertions do
     # not run rather than being weakened
@@ -490,7 +489,7 @@ copy_first(a, b, c, d, e, g) = copy(a)
         @test guess ≤ 200_000
     end
     # the controls: each barrier sees an allocation
-    @test _alloc4(copy_first, v, v, v, v) > 0
-    @test _alloc6(copy_first, v_prev, v_prev, t, Δt, params, landau) > 0
+    @test _alloc_efield(copy_first, v, v, v) > 0
+    @test _alloc5(copy_first, v_prev, v_prev, t, Δt, landau) > 0
     @test picard > 0
 end

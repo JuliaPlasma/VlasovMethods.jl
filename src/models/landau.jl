@@ -15,17 +15,17 @@ const _LANDAU_CHUNK = 256
 #   rescales its stored values;
 # - `g`, `Jc`: the sample of `1 + log|f_s|` on the grid and its projection, of `compute_J!`;
 # - `rhs`: the load array of the particle projection;
-# - `vals`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
+# - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
 # - `Kc`: the stacked `[K1 K2]`, `M × 2N`, of the minimum-norm solve;
 # - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
 # - `last_x`: the flattened iterate of the most recent residual evaluation of
-#   `Picard_iterate_Landau_nls!` or `discrete_gradient_step!`;
+#   `Picard_iterate_Landau_nls!`;
 # - `solver`: the `Ref` of the SVD `LinearSolver` of GeometricSolvers of an `M × 2N` matrix,
 #   built once with the cache and refactorised with `refactorize!!` on each evaluation, which
 #   writes into its buffers.
 struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
-    LS <: Ref{<:GeometricSolvers.LinearSolver{T}}} <: Cache{T}
+    LS <: Ref{<:GeometricSolvers.LinearSolver{T}}} <: EntropyCache{T}
     pdist::PT
     sdist::ST
 
@@ -55,7 +55,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     g::Matrix{T}
     Jc::Matrix{T}
     rhs::Matrix{T}
-    vals::NTuple{2, Vector{T}}
+    values::NTuple{2, Vector{T}}
     ders::NTuple{2, Vector{T}}
     work::SimpleSplines.ContractWorkspace{T, SimpleSplines.KroneckerMassWorkspace{T, 2}}
     mwork::SimpleSplines.KroneckerMassWorkspace{T, 2}
@@ -72,8 +72,8 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         Q = prod(quadrature_grid_size(q))
         nblk = min(_LANDAU_CHUNK, Q)
 
-        v = zero(pdist.particles.v)
-        v̇ = zero(pdist.particles.v)
+        v = zeros(T, size(pdist.particles.v))
+        v̇ = zeros(T, size(pdist.particles.v))
 
         J = zeros(T, M)
         L = zeros(T, (M, M))
@@ -134,10 +134,10 @@ end
 @collision_cache LandauCache _solver_type(AT, c)
 
 @doc raw"""
-    Landau(dist, ent; γ = -3, ν = 1.0)
+    Landau(distribution, entropy; γ = -3, ν = 1.0)
 
-The Landau collision operator of the MP-L manuscript on the particles of `dist`, a
-`ParticleDistribution` of two velocity components, with the entropy `ent`, a
+The Landau collision operator of the MP-L manuscript on the particles of `distribution`, a
+`ParticleDistribution` of two velocity components, with the entropy `entropy`, a
 [`CollisionEntropy`](@ref) of a `SplineDistribution` of two velocity dimensions, the exponent `γ`
 of the [`kernel`](@ref) and the collision frequency `ν`.
 
@@ -154,8 +154,9 @@ for which `2N ≥ M − 1` and a particle in the support of every basis function
 `collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
 functions with no particle in their support.
 [`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
-[`PairwiseLandau`](@ref) holds a `Landau` of the same arguments and takes its projection, its
-matrices and its kernel from it.
+[`PairwiseLandau`](@ref) is the particle-pair scheme of the manuscript's main text,
+sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
+[`compute_J!`](@ref).
 
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`. The model keeps one cache of work arrays per
@@ -166,18 +167,18 @@ The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
-    CT <: CacheDict, LST} <: VlasovModel
-    dist::DT    # distribution function
-    entropy::ET # entropy
-    ν::D        # collision frequency
-    γ::G        # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
+    CT <: CacheDict, LST} <: CollisionOperator
+    distribution::DT # distribution function
+    entropy::ET      # entropy
+    ν::D             # collision frequency
+    γ::G             # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
 
     cache::CT
     solver::LST
 
     function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
-        _check_landau_exponent(γ)
+        _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
         solver = _landau_solver(eltype(dist.particles.v), length(dist.particles.v))
         new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver)}(
@@ -188,63 +189,20 @@ end
 # In two dimensions the integrand of 𝕃 behaves as |u|^{γ+4} near u = 0 for splines of degree at
 # least 2, where both gradient differences are of order |u|, and ∫ r^{γ+5} dr converges at
 # r = 0 exactly for γ > -6.
-function _check_landau_exponent(γ)
+function _check_landau_exponent(γ, name::Symbol)
     isfinite(γ) && γ > -6 ||
-        throw(ArgumentError("Landau: the kernel exponent must be finite and γ > -6, got γ = $γ"))
+        throw(ArgumentError("$(name): the kernel exponent must be finite and γ > -6, got γ = $γ"))
     return nothing
 end
 
-@doc raw"""
-    compute_J!(J, sdist, landau::Landau)
-
-The vector
-
-```math
-\mathbb{L}_k = \sum_i \mathbb{M}^{-1}_{ik} \int_\Omega \varphi_i(v)
-               \left[ 1 + \log \Big| \sum_j f_j \varphi_j(v) \Big| \right] dv
-```
-
-of the Landau manuscript's `eq:defn_Lk` — the ``L^2`` projection of ``1 + \log |f_s|`` onto the
-spline basis: ``\mathbb{M}^{-1}`` times the gradient of the entropy
-``S_h = \int f_s \log |f_s| \, dv`` of `eq:disc_entropy` with respect to the coefficients of
-``f_s``.
-
-``\log |f_s|`` is defined where the ``L^2`` projection of a particle distribution undershoots
-below zero. A quadrature node where ``f_s`` is zero or not finite throws a `DomainError`.
-
-Written as a projection rather than as one quadrature per coefficient. The integrand is
-sampled once on the tensor-product Gauß-Legendre grid the basis already carries and contracted
-against the one-dimensional tabulations, so the cost is the grid size rather than the grid size
-times the number of coefficients. The quadrature is the one the mass matrix is assembled on, so
-the two halves of `eq:defn_Lk` are computed over the same domain.
-
-The sample, the evaluation buffers and the projection's workspace are those of
-`landau.cache[T]`, the `LandauCache` of the element type of `sdist`, so a call allocates
-nothing. An `sdist` whose quadrature is not that of the cache's spline distribution raises an
-`ArgumentError`, as in [`compute_L!`](@ref).
-"""
-function compute_J!(J, sdist::SplineDistribution{T, XD, VD}, landau::Landau) where {
-        T, XD, VD}
-    cache = landau.cache[T]
-    sdist.quadrature === cache.sdist.quadrature || _throw_foreign_quadrature(:compute_J!)
-    q = sdist.quadrature
-    fs = sdist.spline
-    X = quadrature_nodes(q)
-
-    g = cache.g
-    for (r, pt) in enumerate(Iterators.product(X...))
-        f = evaluate!(cache.vals, fs.basis, fs.coefficients, pt)
-        _check_log_defined(f, pt)
-        g[r] = 1 + log(abs(f))
-    end
-
-    l2_projection!(cache.Jc, q, g, cache.work)
-    copyto!(J, cache.Jc)
-    return J
+function compute_J!(J::AbstractArray, sdist::SplineDistribution{T, XD, VD},
+        landau::Landau) where {T, XD, VD}
+    return compute_J!(J, sdist, landau.cache[T])
 end
 
 @doc raw"""
-    kernel(v_α, v_β, landau::Landau)
+    kernel(v_α, v_β, γ::Real)
+    kernel(v_α, v_β, model::Union{Landau, PairwiseLandau})
 
 The Landau collision kernel
 
@@ -253,11 +211,11 @@ U(u) = |u|^{\gamma + 2} \left( \mathbb{I} - \frac{u \otimes u}{|u|^2} \right) ,
 \qquad u = v_\alpha - v_\beta ,
 ```
 
-with the exponent ``\gamma`` = `landau.γ`: the orthogonal projector onto the complement of
-``u``, scaled by ``|u|^{\gamma + 2}``. ``\gamma = -3``, the default of `Landau`, is the Coulomb
-kernel ``|u|^{-1} (\mathbb{I} - u \otimes u / |u|^2)``, and ``\gamma = 0`` is the kernel of
-Maxwell molecules, ``|u|^2 \mathbb{I} - u \otimes u``. Only the first two components of the
-velocities are read.
+with the exponent ``\gamma`` (or `model.γ`): the orthogonal projector onto the complement of
+``u``, scaled by ``|u|^{\gamma + 2}``. ``\gamma = -3``, the default of `Landau` and
+`PairwiseLandau`, is the Coulomb kernel ``|u|^{-1} (\mathbb{I} - u \otimes u / |u|^2)``, and
+``\gamma = 0`` is the kernel of Maxwell molecules, ``|u|^2 \mathbb{I} - u \otimes u``. Only the
+first two components of the velocities are read.
 
 The properties the conservation proofs rest on hold for the expression implemented here: ``U``
 is symmetric, ``U(v_\alpha, v_\beta) = U(v_\beta, v_\alpha)``, and ``U u = 0`` up to rounding.
@@ -278,23 +236,23 @@ cells and 1.7 from 8 to 16.
 
 # The exponent
 
-`Landau` accepts a finite ``\gamma > -6`` and throws an `ArgumentError` otherwise. In two
-dimensions both gradient differences are of order ``|u|`` near ``u = 0`` for splines of degree
-at least 2, whose gradients are Lipschitz, so the integrand of ``\mathbb{L}`` behaves as
-``|u|^{\gamma + 4}`` and ``\int r^{\gamma + 5} \, dr`` converges at ``r = 0`` exactly for
-``\gamma > -6``. For linear splines the gradients jump across the cell edges: the gradient
+`Landau` and `PairwiseLandau` accept a finite ``\gamma > -6`` and throw an `ArgumentError`
+otherwise. In two dimensions both gradient differences are of order ``|u|`` near ``u = 0`` for
+splines of degree at least 2, whose gradients are Lipschitz, so the integrand of ``\mathbb{L}``
+behaves as ``|u|^{\gamma + 4}`` and ``\int r^{\gamma + 5} \, dr`` converges at ``r = 0`` exactly
+for ``\gamma > -6``. For linear splines the gradients jump across the cell edges: the gradient
 differences are of order one on the pairs that straddle an edge, a fraction of order ``|u|`` of
 the pairs at distance ``|u|``, so the integral of the continuum converges exactly for
 ``\gamma > -5``. The quadrature sum of [`compute_L!`](@ref) is finite for every accepted
 ``\gamma``.
 """
-function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T}, landau::Landau) where {T}
-    # inlined into the two sweeps of `compute_L!`, which call it once per pair of grid points
+function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T}, γ::Real) where {T}
+    # inlined into the sweeps of `compute_L!` and `apply_G!`, which call it once per pair
     @inline
     u1 = v_α[1] - v_β[1]
     u2 = v_α[2] - v_β[2]
     # `γ` is converted to `T` so that the kernel stays in `T`
-    e = T(landau.γ) + 2
+    e = T(γ) + 2
 
     if e == -1
         # the Coulomb kernel of γ = -3, without a power
@@ -327,11 +285,74 @@ function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T}, landau::Landau
                      U12 U22]
 end
 
+@inline function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T},
+        landau::Landau) where {T}
+    return kernel(v_α, v_β, landau.γ)
+end
+
+@noinline function _throw_compute_K_size(name::Symbol, got, expected)
+    throw(DimensionMismatch("compute_K!: $(name) has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_compute_K_alias(a::Symbol, b::Symbol)
+    throw(ArgumentError("compute_K!: output `$(a)` must not alias `$(b)`"))
+end
+
+function _compute_K!(K1::AbstractArray, K2::AbstractArray, v_array::AbstractArray{T},
+        sdist::SplineDistribution{<:Any, <:Any, 2}, w::AbstractMatrix,
+        values::NTuple{2, <:AbstractVector}, ders::NTuple{2, <:AbstractVector}) where {T}
+    B = sdist.basis
+    bs = bases(B)
+    M = length(sdist)
+    N = size(w, 2)
+    size(v_array) == (2, N) || _throw_compute_K_size(:v_array, size(v_array), (2, N))
+    size(K1) == (M, N) || _throw_compute_K_size(:K1, size(K1), (M, N))
+    size(K2) == (M, N) || _throw_compute_K_size(:K2, size(K2), (M, N))
+    for k in 1:2
+        lw = local_width(bs[k])
+        length(values[k]) == lw || _throw_compute_K_size(:values, length(values[k]), lw)
+        length(ders[k]) == lw || _throw_compute_K_size(:ders, length(ders[k]), lw)
+    end
+    Base.require_one_based_indexing(K1, K2, v_array)
+    Base.mightalias(K1, K2) && _throw_compute_K_alias(:K1, :K2)
+    Base.mightalias(K1, v_array) && _throw_compute_K_alias(:K1, :v_array)
+    Base.mightalias(K2, v_array) && _throw_compute_K_alias(:K2, :v_array)
+
+    fill!(K1, zero(eltype(K1)))
+    fill!(K2, zero(eltype(K2)))
+
+    lin = LinearIndices(B)
+
+    for α in axes(v_array, 2)
+        v = view(v_array, :, α)
+        wα = w[1, α]
+
+        j₀ = ntuple(k -> evaluate_all!(values[k], bs[k], v[k], 0), 2)
+        for k in 1:2
+            evaluate_all!(ders[k], bs[k], v[k], 1)
+        end
+
+        for t1 in eachindex(values[1]), t2 in eachindex(values[2])
+
+            i = basis_index(bs[1], j₀[1] + t1 - 1)
+            j = basis_index(bs[2], j₀[2] + t2 - 1)
+            (1 ≤ i ≤ size(B, 1) && 1 ≤ j ≤ size(B, 2)) || continue
+
+            k = lin[i, j]
+            K1[k, α] += wα * ders[1][t1] * values[2][t2]
+            K2[k, α] += wα * values[1][t1] * ders[2][t2]
+        end
+    end
+
+    return K1, K2
+end
+
 @doc raw"""
-    compute_K!(K1, K2, v_array, sdist, landau)
+    compute_K!(K1, K2, v_array, sdist, model)
 
 The matrix ``\mathbb{K}_{k,\alpha} = w_\alpha \, \nabla \varphi_k(v_\alpha)`` of the Landau
-manuscript's appendix, split into its two velocity components.
+manuscript's appendix, split into its two velocity components, shared by [`Landau`](@ref) and
+[`PairwiseLandau`](@ref).
 
 !!! note "Both matrices are cleared first"
     They are cache arrays, allocated once and written only at the entries whose basis functions
@@ -348,46 +369,17 @@ contribution is aliased onto an unrelated basis function instead of being discar
 goes through `basis_index`, which is periodic-aware, so the gradient is evaluated with the same
 wrap as the spline it differentiates.
 
-The evaluation buffers are those of `landau.cache[T]`, with `T` the element type of
+The evaluation buffers are those of `model.cache[T]`, with `T` the element type of
 `v_array`, so a call allocates nothing. They depend only on the order of the basis, and no
 quadrature is read, so the result is exact on any `sdist` of the cache's basis order.
+Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing or
+aliasing between `K1`, `K2`, and `v_array` before mutating either output.
 """
-function compute_K!(K1, K2, v_array::AbstractArray{T}, sdist, landau::Landau) where {T}
+function compute_K!(K1::AbstractArray, K2::AbstractArray, v_array::AbstractArray{T},
+        sdist::SplineDistribution{<:Any, <:Any, 2}, landau::Landau) where {T}
     cache = landau.cache[T]
-
-    fill!(K1, zero(eltype(K1)))
-    fill!(K2, zero(eltype(K2)))
-
-    B = sdist.basis
-    bs = bases(B)
-    lin = LinearIndices(B)
-    w = landau.dist.particles.w
-
-    vals = cache.vals
-    ders = cache.ders
-
-    for α in axes(v_array, 2)
-        v = view(v_array, :, α)
-        wα = w[1, α]
-
-        j₀ = ntuple(k -> evaluate_all!(vals[k], bs[k], v[k], 0), 2)
-        for k in 1:2
-            evaluate_all!(ders[k], bs[k], v[k], 1)
-        end
-
-        for t1 in eachindex(vals[1]), t2 in eachindex(vals[2])
-
-            i = basis_index(bs[1], j₀[1] + t1 - 1)
-            j = basis_index(bs[2], j₀[2] + t2 - 1)
-            (1 ≤ i ≤ size(B, 1) && 1 ≤ j ≤ size(B, 2)) || continue
-
-            k = lin[i, j]
-            K1[k, α] += wα * ders[1][t1] * vals[2][t2]
-            K2[k, α] += wα * vals[1][t1] * ders[2][t2]
-        end
-    end
-
-    return K1, K2
+    return _compute_K!(
+        K1, K2, v_array, sdist, landau.distribution.particles.w, cache.values, cache.ders)
 end
 
 @doc raw"""
@@ -412,6 +404,10 @@ end
 @noinline function _throw_foreign_quadrature(f::Symbol)
     throw(ArgumentError("$(f): `sdist` does not share the quadrature of the spline " *
                         "distribution of `landau`'s cache, whose buffers it uses"))
+end
+
+@noinline function _throw_compute_L_size(got, expected)
+    throw(DimensionMismatch("compute_L!: L has size $(got), expected $(expected)"))
 end
 
 @doc raw"""
@@ -474,15 +470,18 @@ distribution itself, and `similar` keeps the quadrature.
 components serve all four contractions. The whole assembly therefore costs ``O(Q^2)`` kernel
 evaluations, two sweeps of the grid pairs in total: one for ``A^{cd}`` and one for the blocks.
 """
-function compute_L!(L, sdist::SplineDistribution{T, XD, 2}, landau::Landau) where {T, XD}
+function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
+        landau::Landau) where {T, XD}
     cache = landau.cache[T]
     sdist.quadrature === cache.sdist.quadrature || _throw_foreign_quadrature(:compute_L!)
+    M = length(sdist)
+    size(L) == (M, M) || _throw_compute_L_size(size(L), (M, M))
+    Base.require_one_based_indexing(L)
     q = sdist.quadrature
     X = quadrature_nodes(q)
     W = quadrature_weights(q)
     Q1, Q2 = length(X[1]), length(X[2])
     Q = Q1 * Q2
-    M = length(sdist)
     fs = sdist.spline
 
     # The grid, enumerated with the first axis fastest -- the same order the Kronecker
@@ -496,7 +495,7 @@ function compute_L!(L, sdist::SplineDistribution{T, XD, 2}, landau::Landau) wher
         p = SVector(X[1][a1], X[2][a2])
         pts[r] = p
         s[r] = W[1][a1] * W[2][a2] *
-               abs(evaluate!(cache.vals, fs.basis, fs.coefficients, p))
+               abs(evaluate!(cache.values, fs.basis, fs.coefficients, p))
     end
 
     # The tabulations of the cache's quadrature grid, which `LandauCache` builds once.
@@ -623,14 +622,15 @@ function compute_L!(L, sdist::SplineDistribution{T, XD, 2}, landau::Landau) wher
     return L
 end
 
-# spline-to-spline? version 
-function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, params, landau::Landau) where {ST}
+function collisional_vectorfield!(
+        v̇::AbstractArray, v::AbstractArray{ST}, landau::Landau) where {ST}
+    _check_vectorfield_dims(v̇, v, landau)
     cache = landau.cache[ST]
 
     # project v onto the cache's spline distribution
     sdist = cache.sdist
 
-    _projection!(cache.rhs, cache.vals, cache.mwork, v, landau.dist, sdist)
+    _projection!(cache.rhs, cache.values, cache.mwork, v, landau.distribution, sdist)
 
     # compute K matrices
     compute_K!(cache.K1, cache.K2, v, sdist, landau)
@@ -638,7 +638,7 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
     # compute J vector. Before `compute_L!`, although the two are independent: `compute_J!`
     # is where a zero or a non-finite f_s on the quadrature grid is refused, and it costs O(Q)
     # against the O(Q²) kernel sum below.
-    compute_J!(cache.J, sdist, landau)
+    compute_J!(cache.J, sdist, cache)
 
     # compute L_ij matrix
     compute_L!(cache.L, sdist, landau)
@@ -664,10 +664,11 @@ function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, 
 
     # The sign of the appendix's `v̇ = −K⁺ L J`, and the collision frequency, as every other
     # collision model here scales by it.
-    v̇[1, :] .= -landau.ν .* view(x, 1:N)
-    v̇[2, :] .= -landau.ν .* view(x, (N + 1):(2N))
+    ν = ST(landau.ν)
+    v̇[1, :] .= -ν .* view(x, 1:N)
+    v̇[2, :] .= -ν .* view(x, (N + 1):(2N))
 
-    return nothing
+    return v̇
 end
 
 # The refusal of the minimum-norm solve of `collisional_vectorfield!` of `Landau`: a solve that
