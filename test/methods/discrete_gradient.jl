@@ -923,7 +923,11 @@ end
         rng = StableRNG(41 + dim)
         d = T.(randn(rng, size(v0)...))
         d ./= norm(d, Inf)
-        v1 = v0 .+ T(1e-2) .* d
+        # In Float32 the rounding bound below (5e-6 in 1D, 1.4e-5 in 2D) lies above the O(|Δv|³)
+        # error of the midpoint gradient at |Δv| = 1e-2 (1.4e-6, 3.6e-6), so the step is larger.
+        δ = T === Float32 ? T(0.25) : T(1e-2)
+        v1 = v0 .+ δ .* d
+        Δv = v1 .- v0
 
         g0 = similar(v0)
         VM.entropy_gradient!(g0, v0, mlb)
@@ -937,21 +941,29 @@ end
         end
 
         # Gonzalez discrete gradient satisfies S(v1) - S(v0) = dot(v1 - v0, ∇̄S)
-        ΔS = VM.entropy_value(v1, mlb) - VM.entropy_value(v0, mlb)
+        # to the rounding of the two entropies and of the dot product
+        S0 = VM.entropy_value(v0, mlb)
+        S1 = VM.entropy_value(v1, mlb)
+        ΔS = S1 - S0
+        rounding(g) = 16 * eps(T) * (abs(S0) + abs(S1) + dot(abs.(Δv), abs.(g)))
         VM.discrete_gradient!(gd, v0, v1, mlb, GonzalezGradient())
         VM.entropy_gradient!(gm, (v0 .+ v1) ./ 2, mlb)
-        tol_id = T == Float32 ? T(1e-4) : T(1e-12)
         @test eltype(gd) === T
-        @test abs(ΔS - dot(v1 .- v0, gd)) ≤ tol_id * max(abs(ΔS), one(T))
-        # Control: midpoint gradient without the Gonzalez correction breaks the identity
-        @test abs(ΔS - dot(v1 .- v0, gm)) > T(1e-6) * abs(ΔS)
+        tol_gonzalez = rounding(gd)
+        @test abs(ΔS - dot(Δv, gd)) ≤ tol_gonzalez
+        # Control: the midpoint gradient, without the Gonzalez correction, breaks the identity
+        @test abs(ΔS - dot(Δv, gm)) > tol_gonzalez
 
-        # AVF discrete gradient approximates the identity and allocates 0 bytes
+        # AVF discrete gradient satisfies the identity to its quadrature error, estimated by
+        # the difference to the 32-point rule, and allocates 0 bytes
+        gr = similar(v0)
+        VM.discrete_gradient!(gr, v0, v1, mlb, AVFGradient(32))
         VM.discrete_gradient!(gd, v0, v1, mlb, AVFGradient(5))
         @test eltype(gd) === T
-        @test abs(ΔS - dot(v1 .- v0, gd)) ≤
-              (T == Float32 ? T(1e-4) : T(1e-9)) *
-              max(abs(ΔS), one(T))
+        tol_avf = rounding(gd) + 2 * abs(dot(Δv, gd .- gr))
+        @test abs(ΔS - dot(Δv, gd)) ≤ tol_avf
+        # Control: the midpoint gradient, the one-point rule, misses the AVF bound
+        @test abs(ΔS - dot(Δv, gm)) > tol_avf
         if Base.JLOptions().code_coverage == 0
             @test _alloc5(VM.discrete_gradient!, gd, v0, v1, mlb, AVFGradient(5)) == 0
         end

@@ -2344,3 +2344,36 @@ has left the file, or that lived only on a merged branch, stays taken.
     out-of-domain velocities, where a separate output stays unchanged.
 - **kind:** defect
 - **found:** #236, CodeRabbit review threads 4949750573 and 4949750594
+
+### K271 · Near equilibrium, a run with the `GonzalezGradient`, the default gradient of `DiscreteGradientScheme`, stops with `MAXITERS`, because the residual floor of a step grows above `abstol` as the displacement falls.
+
+- **location:** `src/methods/discrete_gradient.jl` `c_scaled = ((entropy_value(v1, model) - entropy_value(v0, model) - Δv∇S) / n2_scaled) /`
+- **evidence:** the correction `(S(v¹) − S(v⁰) − Δv·∇S)/|Δv|²` of the Gonzalez gradient divides
+  the rounding of two entropies, of order `eps(T)·|S|`, by `|Δv|`, so the floor that the residual
+  reaches grows as `|Δv|` shrinks towards equilibrium. The `# Tolerance` section of the docstring
+  of `discrete_gradient_step!` states the floor and its growth. Since #244 this gradient is the
+  default of `DiscreteGradientScheme()`, of the `PairwiseLandau` integrator, and of the
+  metriplectic Lenard–Bernstein path with `DiscreteGradientScheme`. The 1D fixture
+  `mlb_dg_fixture_1d` of `test/methods/discrete_gradient.jl` with `DoughertyBracket`,
+  `Δt = 2e-3`, `abstol = 1e-12` and
+  `CollisionIntegrator(...; scheme = DiscreteGradientScheme(GonzalezGradient()))`: step 795
+  throws "did not converge in 186 evaluations (MAXITERS): the last residual is 4.48e-11". At the
+  last accepted step, `max|Δv| = 9.4e-8` and `eps·|S|/max|Δv| = 3.0e-9`. With `AVFGradient(5)`,
+  which evaluates no entropy, the same run completes 1500 steps.
+- **kind:** defect
+- **found:** #244, post-merge review 6377736478, finding 2
+
+### K272 · The default `abstol = 1024 * eps(T)` of `CollisionIntegrator` is absolute and does not scale with the state, so in `Float32` at small velocities the unsolved first guess meets it.
+
+- **location:** `src/methods/collision_integrator.jl` `raw_abstol = abstol === nothing ? 1024 * eps(T) : abstol`
+- **evidence:** the default does not depend on the scale of the state, nor on the norm of the
+  solve (L2 over all particles for `MetriplecticLenardBernstein` with `MidpointScheme`, the max
+  norm otherwise). `MetriplecticLenardBernstein` 1D, `Float32`, 1000 particles,
+  `|v| ≈ 0.01`, `extrapolate = false`: `iterations = 1`, residual `1.04e-4`,
+  `abstol = 1.22e-4`, `h·max|f| = 1.3e-5`, so the step accepts the explicit guess. At
+  `|v| ≈ 1`, the same setup takes 54 evaluations. In `Float64`, the default converged up to
+  4·10⁶ particles. A default that scales with the state, such as
+  `8 * eps(T) * norm(vn)` (L2) or `8 * eps(T) * maximum(abs, vn)` (max norm), has the form of
+  the manual's example `abstol = 8 * eps() * norm(v₀)`.
+- **kind:** defect
+- **found:** #244, post-merge review 6377736478, finding 7

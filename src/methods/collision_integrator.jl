@@ -34,16 +34,8 @@ DiscreteGradientScheme() = DiscreteGradientScheme(GonzalezGradient())
 function _default_scheme(::PairwiseLandau, gradient::Nothing)
     DiscreteGradientScheme(GonzalezGradient())
 end
-function _default_scheme(::PairwiseLandau, gradient::DiscreteGradient)
-    DiscreteGradientScheme(gradient)
-end
-_default_scheme(::Landau, ::Nothing) = MidpointScheme()
 function _default_scheme(::Landau, ::DiscreteGradient)
     throw(ArgumentError("CollisionIntegrator: Landau uses MidpointScheme and does not accept a discrete gradient"))
-end
-_default_scheme(::MetriplecticLenardBernstein, ::Nothing) = MidpointScheme()
-function _default_scheme(::MetriplecticLenardBernstein, gradient::DiscreteGradient)
-    DiscreteGradientScheme(gradient)
 end
 _default_scheme(::CollisionOperator, ::Nothing) = MidpointScheme()
 function _default_scheme(model::CollisionOperator, gradient::DiscreteGradient)
@@ -197,7 +189,9 @@ end
 
 Unified time integrator for collision operators, dispatching across [`MidpointScheme`](@ref)
 and [`DiscreteGradientScheme`](@ref) for [`MetriplecticLenardBernstein`](@ref) (1D and 2D),
-[`Landau`](@ref) (midpoint), and [`PairwiseLandau`](@ref) (discrete gradient and midpoint).
+[`Landau`](@ref) (midpoint), and [`PairwiseLandau`](@ref) (discrete gradient and midpoint). It
+also steps the non-metriplectic [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref)
+and [`RescaledConservativeLenardBernstein`](@ref) with [`MidpointScheme`](@ref).
 
 Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work`, `guess`,
 `x0`, `last_x`), and history buffers (`state_prev`, `rhs_history`). Advance one step with
@@ -206,8 +200,8 @@ Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work
 # Defaults
 
 - `scheme`: `DiscreteGradientScheme(GonzalezGradient())` for `PairwiseLandau`,
-  `MidpointScheme()` for `Landau` and `MetriplecticLenardBernstein` (or
-  `DiscreteGradientScheme(gradient)` when `gradient` is supplied).
+  `MidpointScheme()` for every other model (or `DiscreteGradientScheme(gradient)` when
+  `gradient` is supplied and the model supports it).
 - `abstol`: `1024 * eps(T)` in the state element type `T`.
 - `reltol`: `zero(T)`.
 - `max_iters`: `1000` for `MetriplecticLenardBernstein` with `MidpointScheme()`, `100`

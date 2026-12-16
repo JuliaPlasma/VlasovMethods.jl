@@ -1,6 +1,7 @@
 import GeometricSolvers
 using ParticleMethods: ParticleList
-using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis
+using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, TensorProductBasis,
+                     TensorProductQuadrature, nbasis
 using Test
 using VlasovMethods
 
@@ -104,6 +105,53 @@ end
     @test !converges(slow, k_dg; dg = true)
     @test !converges(fallback, 2 * (k_dg - 1); dg = true)
     @test converges(fallback, 2 * (k_dg - 1) + 1; dg = true)
+end
+
+@testset "CollisionIntegrator resolves the default scheme of each model and gradient" begin
+    function particles(v)
+        d, n = size(v)
+        vars = d == 1 ? (x = 1:1, v = 2:2, z = 1:2, w = 3:3) :
+               (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+        pd = ParticleDistribution(1, d, ParticleList(zeros(d + 2, n); variables = vars))
+        pd.particles.v .= v
+        pd.particles.w[1, :] .= (1:n) ./ sum(1:n)
+        return pd
+    end
+    axis = BSplineBasis(UniformMesh(8, -2.0 .. 2.0), 3, Free())
+    entropy_1d() = CollisionEntropy(
+        SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis))))
+    function entropy_2d()
+        B = TensorProductBasis((axis, axis))
+        CollisionEntropy(
+            SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(size(B)...)))
+    end
+    v1 = reshape(collect(range(-1.5, 1.5; length = 16)), 1, 16)
+    v2 = vcat(repeat(range(-1.2, 1.2; length = 4); outer = 4)',
+        repeat(range(-1.1, 1.3; length = 4); inner = 4)')
+
+    gradients = (GonzalezGradient(), AVFGradient(5))
+    for model in (MetriplecticLenardBernstein(particles(v1), entropy_1d()),
+        PairwiseLandau(particles(v2), entropy_2d()))
+        int = CollisionIntegrator(model, 1e-3; abstol = 1e-12)
+        @test int.scheme ==
+              (model isa PairwiseLandau ? DiscreteGradientScheme(GonzalezGradient()) :
+               MidpointScheme())
+        for gradient in gradients
+            @test CollisionIntegrator(model, 1e-3; gradient, abstol = 1e-12).scheme ==
+                  DiscreteGradientScheme(gradient)
+        end
+    end
+
+    landau = Landau(particles(v2), entropy_2d())
+    @test CollisionIntegrator(landau, 1e-3; abstol = 1e-12).scheme == MidpointScheme()
+    lb = LenardBernstein(particles(v1), entropy_1d())
+    @test CollisionIntegrator(lb, 1e-3; abstol = 1e-12).scheme == MidpointScheme()
+    for gradient in gradients
+        @test_throws r"^ArgumentError: CollisionIntegrator: Landau uses MidpointScheme" CollisionIntegrator(
+            landau, 1e-3; gradient, abstol = 1e-12)
+        @test_throws r"^ArgumentError: CollisionIntegrator: LenardBernstein does not support DiscreteGradientScheme" CollisionIntegrator(
+            lb, 1e-3; gradient, abstol = 1e-12)
+    end
 end
 
 @testset "CollisionIntegrator MidpointScheme steps non-metriplectic CollisionOperators through Hermite startup" begin

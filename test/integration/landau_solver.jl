@@ -497,8 +497,9 @@ end
     end
     @test int.step_count == 5
     @test pw.distribution.particles.v != v0
-    @test norm(pw.distribution.particles.v * w .- P0) ≤
-          5 * 64 * eps(T) * Pscale + 5 * abstol
+    # Each accepted state `vⁿ + Δt f(m_k)` conserves momentum to rounding whatever the
+    # residual, because `Σ w f = 0` at any midpoint `m_k`.
+    @test norm(pw.distribution.particles.v * w .- P0) ≤ 5 * 64 * eps(T) * Pscale
 
     # Steady-state allocations ≤ 1 KiB at step ≥ 4
     bytes_mp = ci_step_bytes(int)

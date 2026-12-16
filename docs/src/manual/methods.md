@@ -48,8 +48,10 @@ The metriplectic and Landau collision operators are advanced by [`CollisionInteg
 | [`MetriplecticLenardBernstein`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) or [`DiscreteGradientScheme`](@ref) |
 | [`Landau`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) |
 | [`PairwiseLandau`](@ref) | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) | [`DiscreteGradientScheme`](@ref) or [`MidpointScheme`](@ref) |
+| [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) |
 
-The pages of these models show the loop.
+The pages of these models show the loop. The three Lenard–Bernstein operators of the last row
+are also advanced by [`GeometricIntegrator`](@ref), in the table above.
 
 ## The output of `run!`
 
