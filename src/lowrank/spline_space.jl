@@ -22,6 +22,11 @@ which [`VlasovMethods.inner_x`](@ref) and [`VlasovMethods.inner_v`](@ref) evalua
 [`VlasovMethods.orthonormalize_x`](@ref) and [`VlasovMethods.orthonormalize_v`](@ref)
 orthonormalise in them by the Householder QR of the Cholesky factor times the factor.
 
+For the parity bases of a [`LowRankParityDistribution`](@ref), the space also holds the sparse
+half maps `Eplus` and `Eminus` of the even and the odd velocity subspace, of `cld(nv, 2)` and
+`fld(nv, 2)` columns, and the upper Cholesky factors `Uplus` and `Uminus` of their mass matrices
+``E^\mathsf{T} M_v E``, all in the element type of the bases.
+
 The constructor throws, as [`TensorSplineDistribution`](@ref) does:
 
   - `ArgumentError` unless `xbasis` is a `PeriodicBSplineBasis`;
@@ -34,7 +39,7 @@ symmetric.
 """
 struct SplineFactorSpace{T, XB <: PeriodicBSplineBasis{T}, VB <: AbstractBSplineBasis{T},
     XQ <: SplineQuadrature{T}, VQ <: SplineQuadrature{T}, MT <: AbstractMatrix{T},
-    UT <: AbstractMatrix{T}} <: AbstractFactorSpace{T}
+    UT <: AbstractMatrix{T}, ET <: AbstractMatrix{T}} <: AbstractFactorSpace{T}
     xbasis::XB
     vbasis::VB
     xquadrature::XQ
@@ -43,6 +48,10 @@ struct SplineFactorSpace{T, XB <: PeriodicBSplineBasis{T}, VB <: AbstractBSpline
     Mv::MT
     Ux::UT
     Uv::UT
+    Eplus::ET
+    Eminus::ET
+    Uplus::UT
+    Uminus::UT
 
     function SplineFactorSpace(xbasis::AbstractBSplineBasis, vbasis::AbstractBSplineBasis)
         xbasis isa PeriodicBSplineBasis || throw(ArgumentError(
@@ -58,9 +67,20 @@ struct SplineFactorSpace{T, XB <: PeriodicBSplineBasis{T}, VB <: AbstractBSpline
         xq, vq = SplineQuadrature(xbasis), SplineQuadrature(vbasis)
         Mx, Mv = mass_matrix(xq), mass_matrix(vq)
         Ux, Uv = _upper_cholesky(Mx), _upper_cholesky(Mv)
-        new{eltype(xbasis), typeof(xbasis), typeof(vbasis), typeof(xq), typeof(vq),
-            typeof(Mx), typeof(Ux)}(xbasis, vbasis, xq, vq, Mx, Mv, Ux, Uv)
+        T, nv = eltype(xbasis), nbasis(vbasis)
+        Eplus, Eminus = _half_map(T, nv, +1), _half_map(T, nv, -1)
+        Uplus = _upper_cholesky(Eplus' * (Mv * Eplus))
+        Uminus = _upper_cholesky(Eminus' * (Mv * Eminus))
+        new{T, typeof(xbasis), typeof(vbasis), typeof(xq), typeof(vq), typeof(Mx),
+            typeof(Ux), typeof(Eplus)}(
+            xbasis, vbasis, xq, vq, Mx, Mv, Ux, Uv, Eplus, Eminus, Uplus, Uminus)
     end
+end
+
+# the half map E and the upper Cholesky factor of Eᵀ Mv E of the subspace of one parity, +1 even
+# and -1 odd
+function _half_factors(space::SplineFactorSpace, parity)
+    return parity > 0 ? (space.Eplus, space.Uplus) : (space.Eminus, space.Uminus)
 end
 
 function SplineFactorSpace(dist::TensorSplineDistribution)
@@ -121,6 +141,23 @@ function inner_v(space::SplineFactorSpace, A::AbstractVecOrMat, B::AbstractVecOr
     _check_basis_rows(A, nv, "v")
     _check_basis_rows(B, nv, "v")
     return A' * (space.Mv * B)
+end
+
+# `inner_x` and `inner_v` into `C`, with `M B` in the scratch `W` of the size of `B`
+function _mass_inner!(C, A, B, W, M, n, axis)
+    _check_basis_rows(A, n, axis)
+    _check_basis_rows(B, n, axis)
+    return mul!(C, A', mul!(W, M, B))
+end
+
+function _inner_x!(C::AbstractMatrix, space::SplineFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _mass_inner!(C, A, B, W, space.Mx, size(space)[1], "x")
+end
+
+function _inner_v!(C::AbstractMatrix, space::SplineFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _mass_inner!(C, A, B, W, space.Mv, size(space)[2], "v")
 end
 
 """

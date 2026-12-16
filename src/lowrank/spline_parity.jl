@@ -101,16 +101,16 @@ end
 # most the dimension of that subspace: V = E Q with Q = Ue⁻¹ Q̃ from the Householder QR of
 # Ue [Vfix_h A_h], Ue the upper Cholesky factor of the subspace's mass matrix Eᵀ Mv E, and A_h the
 # half rows of the parity part of A. `Vfix` is Mv-orthonormal, of that parity, and kept as it is
-# in the leading columns. E and Ue are sparse, so no nv × nv array forms.
-function _parity_basis(space::SplineFactorSpace, Vfix::AbstractMatrix{T},
+# in the leading columns. The space holds E and Ue, both sparse, so no nv × nv array forms and
+# nothing is factorised here.
+function _parity_basis(space::SplineFactorSpace{T}, Vfix::AbstractMatrix{T},
         A::AbstractMatrix{T}, parity) where {T}
     nv = size(space)[2]
-    E = _half_map(T, nv, parity)
+    E, U = _half_factors(space, parity)
     nh = size(E, 2)
     m = size(Vfix, 2)
     B = hcat(Vfix[1:nh, :], (A[1:nh, :] .+ parity .* A[nv:-1:(nv + 1 - nh), :]) ./ 2)
     n = min(nh, size(B, 2))
-    U = _upper_cholesky(E' * (space.Mv * E))
     Q = UpperTriangular(U) \ Matrix(qr(U * B).Q)[:, 1:n]
     Q[:, 1:m] .= Vfix[1:nh, :]
     return E * Q
@@ -162,8 +162,9 @@ function _truncate_keeping_moments(space::SplineFactorSpace, K::AbstractMatrix{T
 end
 
 # Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted
-# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) in the spline coefficient basis.
-function _weighted_moment_bases(space::SplineFactorSpace{T}, parity, σ::T) where {T}
+# macro basis `Ψ` (`w(v){1, v²}` for even, `w(v){v}` for odd) in the spline coefficient basis,
+# written whole into the `nv × 2` or `nv × 1` arrays `M` and `Ψ`.
+function _weighted_moment_bases!(M, Ψ, space::SplineFactorSpace{T}, parity, σ::T) where {T}
     q = space.vquadrature
     v = Vector{T}(quadrature_nodes(q))
     wv = Vector{T}(quadrature_weights(q))
@@ -176,11 +177,22 @@ function _weighted_moment_bases(space::SplineFactorSpace{T}, parity, σ::T) wher
         G_M = reshape(v, :, 1)
         G_Ψ = reshape(v .* w, :, 1)
     end
-    M = _mass_solve!(space.Uv, Matrix{T}(B0 * (wv .* G_M)))
-    Ψ = _mass_solve!(space.Uv, Matrix{T}(B0 * (wv .* G_Ψ)))
-    M .= (M .+ parity .* M[end:-1:1, :]) ./ 2
-    Ψ .= (Ψ .+ parity .* Ψ[end:-1:1, :]) ./ 2
-    return M, Ψ
+    _mass_solve!(space.Uv, mul!(M, B0, wv .* G_M))
+    _mass_solve!(space.Uv, mul!(Ψ, B0, wv .* G_Ψ))
+    return _parity_part!(M, parity), _parity_part!(Ψ, parity)
+end
+
+# the rows j and nv + 1 - j of A replaced by (A[j] + parity A[nv + 1 - j]) / 2 and its mirror, the
+# part of the given parity, in place
+function _parity_part!(A, parity)
+    n = size(A, 1)
+    for c in axes(A, 2), j in 1:cld(n, 2)
+
+        a, b = A[j, c], A[n + 1 - j, c]
+        A[j, c] = (a + parity * b) / 2
+        A[n + 1 - j, c] = (b + parity * a) / 2
+    end
+    return A
 end
 
 # The closed space of a spline state: the Mx-orthonormal basis of [X̂ 1 G X̂], with 1 the
@@ -200,10 +212,17 @@ end
 # The velocity range of the spline field: Mv⁻¹ times the five families q1, r1 (the term ϕ ⊗ 1)
 # and p2, q2, r2 (the term 1 ⊗ v²/2) of the v-integrals of the averaged form, with the test
 # functions ψⱼ and the factor V. For any x factor K and potential ϕ, the rows of the field of
-# K Vᵀ lie in the span of these columns.
-function _velocity_range(w::SplineLowRankFields1D1V, V)
-    return _mass_solve!(w.space.Uv,
-        reduce(hcat, _v_integrals(w, w.Ψ0, w.Ψ1, w.Ψ0 * V, w.Ψ1 * V)))
+# K Vᵀ lie in the span of these columns. They are written into an nv × 5 size(V, 2) array of the
+# store of `w`, one block per family, in the order q1, r1, p2, q2, r2.
+function _velocity_range!(w::SplineLowRankFields1D1V, V)
+    nq, k = size(w.Ψ0, 1), size(V, 2)
+    f0 = mul!(_buffer!(w, :velocity_range_f0, nq, k), w.Ψ0, V)
+    f1 = mul!(_buffer!(w, :velocity_range_f1, nq, k), w.Ψ1, V)
+    R = _buffer!(w, :velocity_range, size(V, 1), 5k)
+    for (b, I) in enumerate(_v_integrals!(w, w.Ψ0, w.Ψ1, f0, f1))
+        R[:, ((b - 1) * k + 1):(b * k)] .= I
+    end
+    return _mass_solve!(w.space.Uv, R)
 end
 
 # the potential of 1 ⊗ f0 + K Vᵀ

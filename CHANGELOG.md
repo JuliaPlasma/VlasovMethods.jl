@@ -78,6 +78,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   `θ_h ≤ eps(T) ε`, with `ε` the mean square speed, even where `θ_h` itself is computed accurately
   (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`, K251), and so does a cloud of velocities
   whose squares underflow or overflow (K246).
+- **A call of a function of a package extension that is not loaded names the packages to load.**
+  The 20 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
+  their methods in `VlasovMethodsMakieExt`, `VlasovMethodsHNNExt` and `MultiModalAutoEncoderExt`.
+  Where such a call raises a `MethodError` and its extension is not loaded, the printed error ends
+  with a hint that names the extension and its packages: for `train_hnn`, "which loads with
+  AbstractNeuralNetworks and GeometricOptimizers: run `using AbstractNeuralNetworks,
+  GeometricOptimizers` first." The plotting functions name `CairoMakie`, the frontends
+  `GeometricMachineLearning`. Once the extension is loaded, a call that matches none of its
+  methods prints the plain `MethodError`.
 - **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
   `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
   available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
@@ -546,6 +555,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
+  allocates its coefficients in the floating-point type of its mesh.** It allocated them with
+  `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.
+  The coefficients take `float(eltype(mesh))`: the type of `domain`, promoted with
+  `length_big_cell` where that is positive, and `Float64` for an integer `domain`, as before.
 - **A warm `coadjoint_step!` and `coadjoint_maxwell_step!` on `CoadjointSplineBasis` allocate
   0 B, and the spline steps run faster (K226, 1D2V only).** Each Picard iteration refactorises two
   Padé-[2/2] matrices `M + c V`, in 1D2V for every `p₂` slice; they are banded modulo `N`. The
@@ -942,6 +956,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   buffer throws, and `collisional_vectorfield!`, where an output `v̇` that aliases the entropy
   gradient `cache.dS` throws before any write. `compute_J!` restricts its cache argument to
   `EntropyCache` (which `MLBCache` subtypes).
+- **`_apply_∫dv!` is no longer exported.** It is the internal rectangle-rule stencil behind
+  `velocity_moments`, and the only exported name with a leading underscore. Code that calls it
+  imports it by name, `using VlasovMethods: _apply_∫dv!`, or qualifies it as
+  `VlasovMethods._apply_∫dv!`. It is not declared `public` either.
+- **`SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` returns a distribution whose
+  coefficients, and whose `SplineDistribution` type parameter, are `float(eltype(mesh))`**, where
+  it returned `Float64` coefficients for every `domain` (see Bug Fixes). A `Float32`, `Float16` or
+  `BigFloat` `domain` gives a `SplineDistribution{Float32}`, `SplineDistribution{Float16}` or
+  `SplineDistribution{BigFloat}`, where it returned a `SplineDistribution{Float64}`, for `vdim`
+  1 and 2. A `Float32` `domain` with an integer or `Float32` `length_big_cell > 0` gives
+  `Float32`; with a `Float64` `length_big_cell > 0` the mesh promotes to `Float64`. An integer or
+  `Float64` `domain` gives `Float64`, as before.
 - **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
   from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
   defect bound (see Bug Fixes). In SimpleSplines 0.6
@@ -1098,12 +1124,23 @@ their own, except for what they removed and narrowed, which is listed in full be
   that compares the type with `===` or `==`, keys a collection on it, or dispatches on the exact
   `Type{ProjectorSplitting{:lie}}` now needs `ProjectorSplitting{:lie, Nothing}`, or `<:` to
   cover every `B`.
+- **`SplineFactorSpace` has a new last type parameter `ET` and the fields `Eplus`, `Eminus`,
+  `Uplus` and `Uminus`.** The type is `SplineFactorSpace{T, XB, VB, XQ, VQ, MT, UT, ET}`. Code
+  that writes all seven earlier parameters needs an eighth. The earlier parameters keep their
+  places, and both constructors are unchanged.
 - **`VlasovPoisson{XD, VD, DT, PT, WT}` is no longer a concrete type.** `VlasovPoisson` gains a
   sixth type parameter `GT <: KineticEnergyGauge` and field `energy_gauge::GT`, defaulting to
   `UnshiftedKineticEnergy()`. All existing 2-argument constructors keep `energy_gauge =
   UnshiftedKineticEnergy()`, and methods dispatching on up to five type parameters still match.
   Code that names all five previous type parameters as a concrete type now needs the sixth
   parameter `UnshiftedKineticEnergy` (or `<:`).
+- **`LowRankFields1D1V` has the new fields `scratch` and `buffers`.** They hold the arrays that
+  the field evaluations write, and arrays by name and size for a step that takes the workspace.
+  The type parameters and the constructors are unchanged. The object holds mutable scratch, so one
+  workspace serves one task at a time.
+- **`SplineLowRankFields1D1V` has the new fields `scratch` and `buffers`**, as
+  `LowRankFields1D1V` has. The type parameters and the constructor are unchanged, and one
+  workspace serves one task at a time.
 
 ### New Features
 
@@ -1466,9 +1503,74 @@ their own, except for what they removed and narrowed, which is listed in full be
   `dt = 0.05`) and `-0.153427` (`nv = 2049`, `dt = 0.025`), where `RK4()` gave `-0.153534` and
   `-0.153474`; both pass the script's checks (within `1.5e-3` of `-0.1533`, and halving the step
   moves the rate by `8.0e-5`, below `1.5e-4`). The run takes about 67 s instead of 37 s.
+- **`scripts/grid_parity_solver_build.jl`** measures what one GeometricSolvers solver per run
+  would save in a step of the grid `ParityMidpoint` and `ParitySplitting`, on a 64 × 128 grid in
+  Float64 at `tstep = 0.05`. For the one Newton–GMRES solve of each step, on the step's own
+  residual, method and `Options`, it measures the bytes (the minimum over three calls after a
+  warm-up call) and the lower median time of 20 calls of `GeometricSolvers.solve`, which builds
+  the solver state in every call, and of `solve!` on one solver from `init`, and prints the
+  difference per step and as a share of the step. It throws where the two paths take different
+  Newton iterations or Jacobian–vector products, or reach solutions that differ by more than the
+  step's tolerance times the norm of the solution. It also throws where the new f⁺ of the step in
+  `src/` and the one that the solution of the `solve` path gives differ by more than the step's
+  tolerance times the norm of f⁺, so the measured solve is the step's own. With
+  GeometricSolvers 0.1.9 on Julia 1.13.5, at base commit `ab7e2d87`, the `solve` path allocates
+  1 366 704 bytes in a `ParityMidpoint` step of 1 662 240 bytes (82 %) and 2 709 248 bytes in a
+  `ParitySplitting` step of 2 906 048 bytes (93 %); the `solve!` path allocates 0 bytes. The
+  times vary with the load of the machine and the script reports them only. `src/` is unchanged.
 
 ### Internal
 
+- **The seven Newton–GMRES solves build their forcing in the element type of the state, and the
+  results do not change in `Float64` or in `Float32`.** The solves of the grid and spline
+  `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting` and `LowRankParityMidpoint`,
+  and of the spline `GalerkinMidpoint` built `GeometricSolvers.FixedForcing(1e-3)`, a
+  `FixedForcing{Float64}` whatever the element type of the state. They build
+  `FixedForcing(T(1e-3))`, a `FixedForcing{T}`, with `T` the element type of the state. The value
+  that reaches the solve is the same: GeometricSolvers (0.1.8, the `[compat]` floor, and 0.1.9)
+  converts the forcing to the real type `R` of the state in its Newton solve,
+  `η = R(compute_forcing(...))`, and `compute_forcing(::FixedForcing{R})` returns
+  `max(f.η, 2eps(R))`. So `FixedForcing(1e-3)` and `FixedForcing(T(1e-3))` give the same `η` in
+  `Float32` and in `Float64`. What changes is the type of the forcing object, and a check: the
+  quality test `test/quality/source_scan.jl` parses `src/` and refuses a `FixedForcing` of a
+  floating-point literal.
+- **The 20-step conservation test of `CoadjointSineBasis` bounds the drift by the step count
+  (K233, test-only).** The testset "CoadjointSineBasis conservation and wall density" asserted the
+  fixed bounds `1e-5` in `Float32` and `1e-12` in `Float64` on `opnorm(UᴴU - I)` and on the
+  relative mass and purity drifts after 20 steps. The drift grows by up to about `8.5 eps(T)` per
+  step, and the `Float32` purity drift reached `1.0442985f-5` on Apple silicon and on macOS CI, so
+  the test failed on correct code. It now asserts `32 n eps(T)` with `n = 20`, the bound that the
+  same testset asserts over 200 steps: `7.6e-5` in `Float32`, looser than before, and `1.4e-13`
+  in `Float64`, tighter than before. A sine kinetic phase that is not unitary by `1 + 4 eps(T)`
+  still fails it.
+- **The low-rank parity and RK4 steps allocate less: the parity bases factorise no mass matrix,
+  the RK4 substeps reuse their stages, and the Newton–GMRES residual reuses its midpoint.**
+  `SplineFactorSpace` holds the half maps `Eplus` and `Eminus` of the even and the odd velocity
+  subspace and the upper Cholesky factors `Uplus` and `Uminus` of their mass matrices
+  `Eᵀ Mv E`, built once by its constructor (the type change is under Breaking Changes); each
+  parity basis of a spline state factorised `Eᵀ Mv E` again. Each step of `BUG`,
+  `AugmentedBUG`, `MidpointBUG` and `ProjectorSplitting` with RK4 substeps takes the four stages
+  and the stage input of its substeps from one set of arrays per state shape, where every
+  substep allocated them; each substep still writes its result into an array of its own. The
+  residual of the `:gmres` stage-2 solve of `LowRankParitySplitting` forms its midpoint in one
+  buffer per solve.
+  The tests compare the steps with the reference path to `8 * eps(T)` in norm; in the runs at
+  head, on the development machine and on Ubuntu CI, the states also agreed bit for bit.
+  `scripts/lowrank_parity_cost.jl` reports the least bytes of 5 steps, each from a copy of the
+  same state, after one compiling step. With Julia 1.13.5, `--check-bounds=auto`, 2 BLAS
+  threads, SimpleSplines 0.5.0 and PoissonSolvers 0.9.1, in Float64 on macOS on Apple silicon, a
+  `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6)
+  allocates 3 831 424 bytes at head `693acee` instead of 3 914 176 at the base commit `ab7e2d87`
+  with `:unweighted` truncation, and 4 114 272 instead of 4 528 032 with `:weighted`; a `BUG`
+  step on the 64 × 64 grid at rank 64 allocates 2 289 152 instead of 2 813 632 bytes. Each tree
+  gave the same bytes in both of its two cold processes. The times depend on the load of the
+  machine.
+- **The package module imports every name explicitly (K82, in part).** Each bare `using` of
+  `src/VlasovMethods.jl` — `FFTW`, `HDF5`, `LinearAlgebra`, `Parameters`, `ParticleMethods`,
+  `PoissonSolvers`, `ProgressMeter`, `Random`, `Sobol`, `SpecialFunctions`, `StaticArrays` and
+  `SimpleSplines` — names the bindings that the package takes from it, and
+  `test/quality/explicit_imports.jl` asserts `check_no_implicit_imports(VlasovMethods)`. The
+  public checks of the package stay out, and K82 keeps them.
 - **The long relaxation-run testset of the collision operator has its own `Float32` mass bound
   (test-only).** "Relative entropy to the fixed point decreases towards Gibbs" in
   `test/coadjoint/collisions.jl` bounds the mass error of the whole run by `1.0f-4` in `Float32`,
@@ -1657,6 +1759,92 @@ their own, except for what they removed and narrowed, which is listed in full be
   round-off: it converged in the Julia 1 and Julia min core jobs of CI and refused on macOS arm64
   with Julia 1.13.5. After one iteration ‖F‖ is 8e-4 to 3e-2 in every substep and both
   precisions, and the step refuses with `MAXITERS`. Only the test changes.
+- **The Jacobian–vector product of `GalerkinMidpoint` reuses the potential of the midpoint that
+  the residual solved at the same Newton iterate.** Each GMRES matvec solved the Poisson equation
+  of the midpoint `(A + Y)/2` once more, although it depends only on the iterate. The residual
+  now stores a copy of its iterate and the Hamiltonian values of its midpoint in a store that
+  each step creates once; the product takes them when its iterate equals the stored one in every
+  element, and solves the potential again otherwise, so a solver that calls the product at
+  another iterate gets the same result. The states agree bit for bit.
+- **The combined call `f(E, X, w, t)` of a `ReducedElectricField` whose evaluation basis is its
+  position basis lifts `Ψ X` once.** It deposited at `Ψₓ X` and lifted `X` again by `Ψₚ` into a
+  second buffer, though the three-argument constructor passes one `Ψ` as both; it now evaluates
+  the field at the one lift. A field with another `Ψₚ`, such as a `DEIMElectricField`, keeps both
+  lifts, and so do separate `update!` and `efield!` calls, which may get different `X`. The field
+  agrees bit for bit.
+- **The low-rank K-, L- and S-fields allocate nothing once warm.** Each field of
+  `LowRankFields1D1V` and `SplineLowRankFields1D1V`, with and without a given potential, takes its
+  scratch from its workspace, one array per key and size, so a warm call allocates 0 bytes at
+  every rank that the workspace has seen: on the grid with both velocity closures, and on the
+  spline space on a uniform periodic x-mesh. On a non-uniform periodic x-mesh the Poisson solve
+  of PoissonSolvers still allocates. Each workspace also gains block methods of its fields at a
+  frozen potential — the columns `cols` of the K- and the L-field, and the rows `rows` of the
+  columns `cols` of the S-field — which evaluate the whole field and copy the block, and both
+  factor spaces gain in-place forms of `inner_x` and `inner_v`. The tests compare the fields and
+  the steps of `BUG`, `AugmentedBUG`, `MidpointBUG`, `ProjectorSplitting` and
+  `LowRankParitySplitting` with the code of the base commit `2930dab2`, to `8 * eps(T)` in norm.
+  With Julia 1.13.5, `--check-bounds=auto`, 2 BLAS threads, SimpleSplines 0.6.6 and
+  PoissonSolvers 0.9.2, in Float64 on macOS on Apple silicon, `scripts/lowrank_parity_cost.jl`
+  reports for a `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks
+  (6, 6) 719 200 bytes instead of 3 831 424 at `2930dab2` with `:unweighted` truncation, and
+  1 002 000 instead of 4 114 272 with `:weighted`; a `BUG` step on the 64 × 64 grid at rank 64
+  allocates 1 068 672 instead of 2 289 152 bytes. Each tree gave the same bytes in two cold
+  processes. The medians of the step times, in those two processes each, were 0.72–0.74 ms
+  instead of 0.90–0.96 ms (`:unweighted`), 0.82–0.83 ms instead of 0.87–0.90 ms (`:weighted`)
+  and 56.9–57.0 ms instead of 57.0–57.2 ms (`BUG`), at a load average between 8 and 13.
+- **The low-rank steps keep their intermediates in the store of the field workspace.** On a
+  `LowRankFields1D1V` or a `SplineLowRankFields1D1V`, the steps of `BUG`, `AugmentedBUG`,
+  `MidpointBUG` and `ProjectorSplitting` take their RK4 stages and the arrays of their products,
+  padded factors and stacked bases from the workspace, the same arrays on every step; a field of
+  another kind under `ProjectorSplitting` takes a new RK4 workspace per step. The factors that a
+  step assigns to the state are new arrays. `LowRankParitySplitting` evaluates the f⁻ block and
+  the K-, L- and S-rates of its f⁺ step through the block methods of the fields on stacked factors
+  in the workspace, so that each of these seven evaluations allocates 0 bytes once warm, in Float32
+  and Float64. It forms the velocity range into the workspace without a `reduce(hcat, …)`, and its
+  weighted truncation writes the moment bases, their Gram matrix and its LU pivots into the
+  workspace on every call. The fixed-point midpoint of the parity splittings keeps its midpoint and
+  its two iterates in three arrays per call. The tests compare these steps with the code of
+  `2930dab2`, to `8 * eps(T)` in norm. Against `6599f859`, the merge of the field workspaces,
+  `scripts/lowrank_parity_cost.jl` (the same script at both commits) reports for a
+  `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6) 329 184
+  bytes instead of 719 200 with `:unweighted` truncation, and 596 640 instead of 1 002 000 with
+  `:weighted`; a `BUG` step on the 64 × 64 grid at rank 64 allocates 311 984 instead of 1 068 672
+  bytes. Both processes of each commit gave the same bytes. The step time does not change
+  measurably. The medians of the step times, in two fresh processes per commit that alternate,
+  are 0.724–0.726 ms at the head and 0.736–0.743 ms at `6599f859` (`:unweighted`), 0.830–0.833 ms
+  and 0.829–0.841 ms (`:weighted`), and 60.1–60.6 ms and 58.3–60.3 ms (`BUG`). The setup is Julia
+  1.13.5, `--check-bounds=auto`, 2 BLAS threads, SimpleSplines 0.6.6 and PoissonSolvers 0.9.2, in
+  Float64 on macOS on Apple silicon, at a load average between 13 and 13.5.
+- **The periodic, bounded and potential-only grid fields of `LowRankFields1D1V` share one
+  implementation (K115).** The bounded K-, L- and S-fields run on the periodic helpers
+  `_shifted_gram!` and `_shifted_apply!`, over copies of `V` and `L` whose rows `1` and `nv` are
+  zero, with the indicator of the unknowns, shifted by the velocity offset, as the weight of the
+  term of the potential; the four range-restricted loops `_cut_gram!` and `_cut_apply!` and the
+  range `_unknowns` are gone. Each periodic field and its potential-only twin share one body, which
+  leaves out the kinetic term for the twin. The copies and the weight are arrays of the scratch of
+  the workspace, so a warm call still allocates 0 bytes. The three periodic helpers
+  `_shifted_gram!` (both methods) and `_shifted_apply!` run the rows `i` with `i + s` inside `1:n`
+  without the periodic wrap and add the one wrapped row before (`s < 0`) or after (`s > 0`) them,
+  so the order of each sum is unchanged. The bounded K-, L- and S-fields take less time than at the
+  base commit `d1b0f8ee`; for (nx, nv, r) = (64, 64, 8), (256, 256, 16) and (1024, 512, 32) K takes
+  0.088, 1.6 and 20.2 ms instead of 0.13, 2.4 and 29.3, L 0.10, 1.8 and 27.5 instead of 0.14, 2.5
+  and 33.6, and S 0.082, 1.7 and 29.0 instead of 0.15, 2.9 and 38.1. The periodic K-, L- and
+  S-fields and the potential-only K-, L- and S-fields take 25 % to 57 % less time, for example the
+  periodic S-field 0.038, 0.86 and 14.2 ms instead of 0.087, 1.58 and 19.8. Every grid field takes
+  18 % to 57 % less time than at `d1b0f8ee`, in Float64 and Float32; the gain is smallest, 18 %,
+  for the bounded L-field at the largest size. `src/lowrank/fields.jl` is 36 lines shorter. The
+  times are the minimum of 30 `@belapsed` samples, in two cold processes per tree run
+  alternately, with Julia 1.13.5, `--check-bounds=auto` and 1 BLAS thread, at a load average
+  between 11 and 12. The bounded L-field and the potential-only K-field multiply the factors of a
+  term in another order, which changes their results by round-off. The tests compare each field
+  with the code of `d1b0f8ee` to `8 * eps(T)` in norm, except where a result can lie far below its
+  terms, which they compare to `8 * eps(T)` of the size of the terms: the bounded L-field and the
+  potential-only K-field at every rank, because both cancel on some draws at r ≥ 1, and the bounded
+  S-field and the potential-only L- and S-fields at rank 1, where the S-fields vanish. The
+  three-step `:gmres` test of `LowRankParitySplitting` compares the ranks and the grid values of the
+  result with the reference, in place of its factors: the trailing columns of `X` and `V` belong to
+  singular values of `S` far below the largest, so the order of the products of the potential-only
+  K-field changes them by more than `8 * eps(T)`, while the grid values agree to `8 * eps(T)`.
 
 ## [0.5.1] — 2026-11-25
 
