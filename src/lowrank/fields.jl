@@ -138,15 +138,22 @@ end
 # the stencil sums ϕ̃ of length nx and k̃ of length nv of the scratch of `w`
 _stencil_scratch!(w) = (_scratch!(w, :ϕ̃, w.arakawa.nx), _scratch!(w, :k̃, w.arakawa.nv))
 
+# The sums of the three helpers below run in i = 1 … n, for an s in -1:1. The i with i + s in 1:n
+# run without a wrap, and the one i whose i + s wraps, i = 1 for s < 0 and i = n for s > 0, is
+# added before or after them, so the order of the sum is that of i = 1 … n.
+_interior(n, s) = max(1, 1 - s):min(n, n - s)
+
 # M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i
 function _shifted_gram!(M, Y, s)
     n = size(Y, 1)
     for b in axes(M, 2), a in axes(M, 1)
 
         m = zero(eltype(M))
-        for i in 1:n
-            m += Y[_wrap(i + s, n), a] * Y[i, b]
+        s < 0 && (m += Y[n, a] * Y[1, b])
+        for i in _interior(n, s)
+            m += Y[i + s, a] * Y[i, b]
         end
+        s > 0 && (m += Y[1, a] * Y[n, b])
         M[a, b] = m
     end
     return M
@@ -158,9 +165,11 @@ function _shifted_gram!(M, Y, s, u)
     for b in axes(M, 2), a in axes(M, 1)
 
         m = zero(eltype(M))
-        for i in 1:n
-            m += Y[_wrap(i + s, n), a] * u[i] * Y[i, b]
+        s < 0 && (m += Y[n, a] * u[1] * Y[1, b])
+        for i in _interior(n, s)
+            m += Y[i + s, a] * u[i] * Y[i, b]
         end
+        s > 0 && (m += Y[1, a] * u[n] * Y[n, b])
         M[a, b] = m
     end
     return M
@@ -172,9 +181,11 @@ function _shifted_apply!(out, Y, s, p, P, Q)
     for b in axes(out, 2), a in axes(Y, 2)
 
         pab, qab = P[a, b], Q[a, b]
-        for i in 1:n
-            out[i, b] += Y[_wrap(i + s, n), a] * (p[i] * pab + qab)
+        s < 0 && (out[1, b] += Y[n, a] * (p[1] * pab + qab))
+        for i in _interior(n, s)
+            out[i, b] += Y[i + s, a] * (p[i] * pab + qab)
         end
+        s > 0 && (out[n, b] += Y[1, a] * (p[n] * pab + qab))
     end
     return out
 end
