@@ -173,6 +173,11 @@ of the resolved region inside the support of the basis; with `0` the mesh is uni
 
 `domain` is anything with a `first` and a `last` — a two-tuple, a vector or a range.
 
+The coefficients are zero, in the floating-point type of the mesh: that of the two ends of
+`domain`, promoted with `length_big_cell` where it is positive, so a `Float32` `domain` with a
+`Float64` `length_big_cell` gives `Float64` coefficients, and an integer `domain` gives
+`Float64`.
+
 `bc` may be a `SimpleSplines.BoundaryCondition`, a two-tuple for the two ends, or one of the
 symbols `:Dirichlet`, `:Periodic` and `:nothing` that the drivers in `scripts/` use, where
 `:nothing` means `Free()`. Any other symbol is an error. The default is `Free()` — the
@@ -202,10 +207,12 @@ function SplineDistribution(xdim::Integer, vdim::Integer, nknots::Integer,
 
     condition = _boundary_condition(bc)
     axis = BSplineBasis(mesh, p, condition)
+    # the coefficients and the basis share the floating-point type of the mesh
+    T = float(eltype(mesh))
 
     if vdim == 1
         q = SplineQuadrature(axis)
-        coefficients = zeros(Float64, nbasis(axis))
+        coefficients = zeros(T, nbasis(axis))
     else
         # One independent basis per velocity axis. They are built from the same mesh, degree
         # and condition here because that is what this constructor's arguments describe; a
@@ -214,7 +221,7 @@ function SplineDistribution(xdim::Integer, vdim::Integer, nknots::Integer,
         B = TensorProductBasis(ntuple(_ -> BSplineBasis(mesh, p, condition), vdim))
         q = TensorProductQuadrature(B)
         axis = B
-        coefficients = zeros(Float64, size(B)...)
+        coefficients = zeros(T, size(B)...)
     end
 
     return SplineDistribution{Int(xdim), Int(vdim)}(axis, q, coefficients)
