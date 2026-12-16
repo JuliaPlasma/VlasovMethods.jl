@@ -58,6 +58,23 @@ const VM = VlasovMethods
     @test_throws MethodError SplineDistribution(1, 1, 21, 3, (-5.0, 5.0), 0, Free(), false)
 end
 
+# The coefficients take the floating-point type of the mesh: the domain's for a uniform mesh,
+# promoted with `length_big_cell` for the mesh with oversized end cells, and Float64 for an
+# integer domain, which SimpleSplines floats.
+@testset "SplineDistribution coefficients in the mesh type, $vdim, $domain, $(repr(lbc))" for vdim in (
+        1, 2),
+    (domain, lbc, T) in (((-5.0f0, 5.0f0), 0, Float32), ((-5.0, 5.0), 0, Float64),
+        ((-5, 5), 0, Float64), ((-5.0f0, 5.0f0), 1.0, Float64),
+        ((-5.0f0, 5.0f0), 1.0f0, Float32), ((-5.0f0, 5.0), 0, Float64))
+
+    sd = SplineDistribution(1, vdim, 9, 4, domain, lbc)
+    @test eltype(sd) == T
+    @test eltype(sd.coefficients) == T
+    @test eltype(sd.basis) == T
+    @test ndims(sd.coefficients) == vdim
+    @test iszero(sd.coefficients)
+end
+
 @testset "particle projection reproduces moments" begin
     npart = 20000
     Random.seed!(0xC0FFEE)

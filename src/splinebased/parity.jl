@@ -270,7 +270,7 @@ function _spline_parity_fplus_step(
     jvp!(Jv, y, w, p) = _spline_parity_fplus_jvp!(Jv, w, m, fm, τ)
     method = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, forcing = GeometricSolvers.FixedForcing(1e-3)),
+            maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T; f_abstol = m.tol * norm(F0 .+ fp .+ fm),
         f_reltol = 0, x_reltol = 0, max_iterations = m.max_iterations)

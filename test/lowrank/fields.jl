@@ -3,9 +3,15 @@ using GeometricIntegrators: GeometricIntegrators
 using LinearAlgebra: mul!, norm, qr
 using PoissonSolvers: FFTWBasis, Potential
 using Random: Xoshiro
+using SimpleSplines: BSplineBasis, PeriodicBSplineBasis, UniformMesh, GradedMesh, Free, (..)
 using Test
 using VlasovMethods
-using VlasovMethods: LowRankFields1D1V, _kfield!, _lfield!, _potential!, _sfield!
+using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V, _kfield!, _lfield!,
+                     _potential!, _sfield!, _kfield_potential!, _lfield_potential!,
+                     _sfield_potential!
+
+include("../helpers/allocation_barriers.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 const VM = VlasovMethods
 
@@ -141,15 +147,19 @@ const SEEDS = 1:5
 end
 
 @testset "the scale extremes, $T" for T in (Float64, Float32)
-    (; p, w) = cached_problem(T, 16, 24)
-    hv = p.arakawa.hv
-    for s in (1e-8, 1e8), seed in SEEDS
+    for closure in (PeriodicVelocityClosure(), BoundedVelocityClosure())
+        (; p, w) = cached_problem(T, 16, 24, closure)
+        hv = p.arakawa.hv
+        F = closure isa BoundedVelocityClosure ? dense_bounded : dense
+        for s in (1e-8, 1e8), seed in SEEDS
 
-        rng = Xoshiro(seed)
-        K, V = T.(s .* randn(rng, 16, 4)), draw(rng, T, 24, 4)
-        K̇ = kfield(K, V, w)
-        @test all(isfinite, K̇)
-        @test rel(K̇, dense(K * V', p) * (hv .* V)) ≤ tolerance(T)
+            rng = Xoshiro(seed)
+            K, V = T.(s .* randn(rng, 16, 4)), draw(rng, T, 24, 4)
+            K̇ = kfield(K, V, w)
+            @test eltype(K̇) === T
+            @test all(isfinite, K̇)
+            @test rel(K̇, F(K * V', p) * (hv .* V)) ≤ tolerance(T)
+        end
     end
 end
 
@@ -380,9 +390,11 @@ end
             w = LowRankFields1D1V(a, model.work, dist.v)
             X, S, V, K, L = factors(T, nx, nv, r, 1)
             ϕ = draw(Xoshiro(2), T, nx)
-            # a call allocates at most three vectors of length nx (ϕ, ρ and ϕ̃), one of length nv
-            # (k̃), two of length r and five r × r matrices; 2048 bytes cover the array headers.
-            # One more nx × r array breaks the bound at (512, 1024), one more nv × r at (64, 128).
+            # the bound admits three vectors of length nx (ϕ, ρ and ϕ̃), one of length nv (k̃), two
+            # of length r and five r × r matrices, and 2048 bytes of array headers, far below the
+            # dense control; a warm call takes all of them from the workspace and allocates
+            # nothing ("the warm fields allocate nothing and agree with the reference"). One more
+            # nx × r array breaks the bound at (512, 1024), one more nv × r at (64, 128).
             bound = (3nx + nv + 2r + 5r^2) * sizeof(T) + 2048
 
             @test allocations(_kfield!, (similar(K), K, V, w)) ≤ bound
@@ -637,5 +649,509 @@ end
             @test allocations(_potential!, (similar(ϕ), X, S, V, w)) ≤ bound
             (nx, nv, r) == (512, 1024, 4) && @test bound < nx * nv * sizeof(T)
         end
+    end
+end
+
+# The workspaces of the zero-byte evaluation. Each result is compared with the code of the fields
+# at 2930dab2, `reference_kfield!` and its twins of
+# `test/helpers/reference_lowrank_path.jl`, by `agree`: the two compile apart, so FMA contraction
+# and the order of a sum may differ by a few ulp, and `8 * eps(T)` in norm admits that. Each
+# `@allocated` runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
+# arity, which calls once to warm and then measures. Coverage instrumentation changes the
+# compiled code, so the byte counts are skipped under it, as in the other test files.
+
+# the cubic spline workspace of fixture A of `test/lowrank/spline_parity.jl`, 16 × 29 cells of
+# [0, 4π) × [-7.5, 7.5], with the x-mesh `xmesh`
+function spline_workspace(T; xmesh = UniformMesh)
+    xb = PeriodicBSplineBasis(xmesh(16, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(29, T(-7.5) .. T(7.5)), 3, Free())
+    return SplineLowRankFields1D1V(SplineFactorSpace(xb, vb))
+end
+
+# the grid workspaces of the two closures on 16 × 24 nodes, nx ≠ nv and hx ≠ hv, and the spline
+# workspace
+function workspaces(T)
+    return (
+        cached_problem(T, 16, 24).w, cached_problem(T, 16, 24, BoundedVelocityClosure()).w,
+        spline_workspace(T))
+end
+
+dims(w::LowRankFields1D1V) = (w.arakawa.nx, w.arakawa.nv)
+dims(w::SplineLowRankFields1D1V) = size(w.space)
+
+# the K-, L- and S-field, their references and an output of the right size, with the arguments
+# that precede the workspace
+function field_calls(X, S, V, K, L)
+    return ((_kfield!, reference_kfield!, similar(K), (K, V)),
+        (_lfield!, reference_lfield!, similar(L), (X, L)),
+        (_sfield!, reference_sfield!, similar(S), (X, S, V)))
+end
+
+# the barrier of the arity of the call
+barrier(f, a, b, c, d) = _alloc4(f, a, b, c, d)
+barrier(f, a, b, c, d, e) = _alloc5(f, a, b, c, d, e)
+barrier(f, a, b, c, d, e, g) = _alloc6(f, a, b, c, d, e, g)
+barrier(f, a, b, c, d, e, g, h) = _alloc_save(f, a, b, c, d, e, g, h)
+barrier(f, a, b, c, d, e, g, h, k) = _alloc8(f, a, b, c, d, e, g, h, k)
+
+# the bytes of the call itself, with no warm call before it in the barrier
+function bytes_now(f::F, a::A, b::B, c::C, d::D, e::E) where {F, A, B, C, D, E}
+    return @allocated f(a, b, c, d, e)
+end
+function bytes_now(f::F, a::A, b::B, c::C, d::D) where {F, A, B, C, D}
+    return @allocated f(a, b, c, d)
+end
+
+counted() = Base.JLOptions().code_coverage == 0
+
+# a NaN wherever the reference has one, and the other entries in agreement with it
+function agree_finite(a, b)
+    size(a) == size(b) && isnan.(a) == isnan.(b) || return false
+    keep = .!isnan.(a)
+    return agree(a[keep], b[keep])
+end
+
+@testset "the warm fields allocate nothing and agree with the reference, $T" for T in (Float64,
+    Float32)
+    @info "the zero-byte assertions of the low-rank fields run with check_bounds = " *
+          "$(Base.JLOptions().check_bounds)"
+    r = 4
+    for w in workspaces(T)
+        nx, nv = dims(w)
+        X, S, V, K, L = factors(T, nx, nv, r, 1)
+        ϕ = draw(Xoshiro(2), T, nx)
+        for (f!, ref!, out, args) in field_calls(X, S, V, K, L), extra in ((), (ϕ,))
+
+            expected = ref!(similar(out), args..., w, extra...)
+            first = f!(similar(out), args..., w, extra...)
+            @test eltype(first) === T
+            @test agree(first, expected)
+            # the barrier calls twice into one output: the second result must be the field, not
+            # the sum of two
+            second = similar(out)
+            bytes = barrier(f!, second, args..., w, extra...)
+            counted() && @test bytes == 0
+            @test agree(second, expected)
+        end
+    end
+end
+
+# Where a result cancels far below its terms, `agree` would compare a few ulp of the terms with a
+# result far below them. `within_terms` compares to 8 eps(T) of the size of the terms, `terms`.
+# At r = 1 the S-fields and the potential-only K-field vanish up to round-off, by the antisymmetry
+# of Arakawa's form, and the L-field of the bounded closure cancels on some draws; `agree_terms`
+# compares there by `within_terms`, and at every other rank by `agree`. The bounded L-field and
+# the potential-only K-field multiply the factors of a term in another order than their
+# references, and they also cancel at r > 1 on some draws, so these two are compared by
+# `within_terms` at every rank.
+function within_terms(a, b, terms)
+    return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
+end
+agree_terms(a, b, r, terms) = r == 1 ? within_terms(a, b, terms) : agree(a, b)
+
+# the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, and of the S-field,
+# |factor| hx hv |X|² |S| |V|² max |h|, with max |h| the sum of the largest |ϕ| and |kinetic|,
+# and of the potential-only K-field, |factor| hv |K| |V|² max |ϕ|
+function lterms(X, L, w, ϕ, kinetic)
+    (; factor, hx) = w.arakawa
+    return abs(factor) * hx * norm(X)^2 * norm(L) *
+           (maximum(abs, ϕ) + maximum(abs, kinetic))
+end
+function sterms(X, S, V, w, ϕ, kinetic)
+    return lterms(X, S, w, ϕ, kinetic) * w.arakawa.hv * norm(V)^2
+end
+function kterms(K, V, w, ϕ)
+    return abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 * maximum(abs, ϕ)
+end
+
+# the comparisons of the two reassociated fields with their references, at every rank
+function agree_bounded_lfield(result, expected, X, L, w, ϕ)
+    return within_terms(result, expected, lterms(X, L, w, ϕ, w.kinetic))
+end
+function agree_kfield_potential(result, expected, K, V, w, ϕ)
+    return within_terms(result, expected, kterms(K, V, w, ϕ))
+end
+
+# every array of the scratch of the grid workspace `w` at NaN, as a new array of unspecified
+# contents may be: a field that reads an entry of its scratch before it writes it returns NaN
+function poison!(w::LowRankFields1D1V{T}) where {T}
+    foreach(a -> fill!(a, T(NaN)), values(w.scratch.vectors))
+    foreach(a -> fill!(a, T(NaN)), values(w.scratch.matrices))
+    return w
+end
+
+@testset "the bounded grid fields agree with the reference, $T" for T in (Float64, Float32)
+    # ranks 0, 1 and r > 1 on a grid with nx ≠ nv; on nv = 3, the smallest grid that the bounded
+    # workspace accepts, whose one unknown j = 2 has only end rows as neighbours, so that every
+    # bounded field is zero; on nx = nv, where a scratch vector of length nv and one of length nx
+    # under one key are one array; and on nv = 4, the smallest grid with a field that is not zero,
+    # up to r = nv, where the nv × r copy of V or L and an r × r Gram matrix under one key are one
+    # array
+    for (nx, nv, ranks) in ((16, 24, (0, 1, 2, 3)), (5, 3, (0, 1, 2, 3)),
+            (12, 12, (0, 1, 2, 3)), (7, 4, (0, 1, 2, 3, 4))),
+        r in ranks, seed in SEEDS
+        w = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        given = draw(Xoshiro(100 + seed), T, nx)
+        for (f!, ref!, out, args) in field_calls(X, S, V, K, L), extra in ((), (given,))
+
+            # a warm call, and the call on a scratch at NaN
+            f!(similar(out), args..., w, extra...)
+            result = f!(similar(out), args..., poison!(w), extra...)
+            expected = ref!(similar(out), args..., w, extra...)
+            @test eltype(result) === T
+            if f! === _kfield!
+                @test agree(result, expected)
+            elseif f! === _lfield!
+                ϕ = isempty(extra) ? potential(X, L, w) : given
+                @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
+            else
+                ϕ = isempty(extra) ? potential(X, S, V, w) : given
+                @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
+            end
+        end
+    end
+end
+
+@testset "the bounded grid fields read no end row of V and L, $T" for T in (Float64, Float32)
+    nx, nv, r = 16, 24, 4
+    w = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    for seed in SEEDS, extra in ((), (draw(Xoshiro(100 + seed), T, nx),))
+
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        # rows 1 and nv of V and L at NaN, and then at 1e3
+        results = map((T(NaN), T(1e3))) do value
+            Ve, Le = copy(V), copy(L)
+            Ve[[1, nv], :] .= value
+            Le[[1, nv], :] .= value
+            return map(field_calls(X, S, Ve, K, Le)) do (f!, ref!, out, args)
+                result = f!(similar(out), args..., w, extra...)
+                @test eltype(result) === T
+                @test all(isfinite, result)
+                @test agree(result, ref!(similar(out), args..., w, extra...))
+                return result
+            end
+        end
+        @test results[1] == results[2]
+        # the L-field, second of the calls, at both values
+        @test iszero(results[1][2][[1, nv], :])
+        @test iszero(results[2][2][[1, nv], :])
+    end
+end
+
+@testset "the potential-only fields agree with their references, $T" for T in (Float64, Float32)
+    nx, nv = 16, 24
+    w = cached_problem(T, nx, nv).w
+    # the K-twin is compared by `agree_kfield_potential`, the L- and S-twins by `agree_terms`
+    zero_kinetic = zeros(T, nv)
+    for r in (0, 1, 2, 4), seed in SEEDS
+
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        ϕ = draw(Xoshiro(100 + seed), T, nx)
+        for (f!, ref!, out, args, same) in (
+            (_kfield_potential!, reference_kfield_potential!, similar(K), (K, V),
+            (a, b) -> agree_kfield_potential(a, b, K, V, w, ϕ)),
+            (_lfield_potential!, reference_lfield_potential!, similar(L), (X, L),
+            (a, b) -> agree_terms(a, b, r, lterms(X, L, w, ϕ, zero_kinetic))),
+            (_sfield_potential!, reference_sfield_potential!, similar(S), (X, S, V),
+            (a, b) -> agree_terms(a, b, r, sterms(X, S, V, w, ϕ, zero_kinetic))))
+            expected = ref!(similar(out), args..., w, ϕ)
+            result = written(f!, similar(out), args..., w, ϕ)
+            @test eltype(result) === T
+            @test same(result, expected)
+            # the barrier calls twice into one output: the second result must be the field, also
+            # on a scratch at NaN
+            second = similar(out)
+            bytes = barrier(f!, second, args..., poison!(w), ϕ)
+            counted() && @test bytes == 0
+            @test same(second, expected)
+        end
+    end
+
+    # the bounded closure: each twin's own ArgumentError, before any write
+    wb = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    X, S, V, K, L = factors(T, nx, nv, 4, 1)
+    ϕ = draw(Xoshiro(2), T, nx)
+    sentinel = T(12345)
+    for (f!, out, args) in ((_kfield_potential!, fill(sentinel, nx, 4), (K, V)),
+        (_lfield_potential!, fill(sentinel, nv, 4), (X, L)),
+        (_sfield_potential!, fill(sentinel, 4, 4), (X, S, V)))
+        pattern = Regex("^ArgumentError: $(nameof(f!)) requires PeriodicVelocityClosure; " *
+                        "got .*BoundedVelocityClosure\$")
+        @test_throws pattern f!(out, args..., wb, ϕ)
+        @test all(==(sentinel), out)
+    end
+end
+
+@testset "the reassociated fields on draws of rank 2 that cancel, $T" for T in (Float64, Float32)
+    # draws, of a scan over the seeds 1:300, on which the potential-only K-field and the bounded
+    # L-field at ϕ = 0 are below a hundredth of their terms, so that the order of the products
+    # shows beyond `agree`
+    nx, nv, r = 16, 24, 2
+    w = cached_problem(T, nx, nv).w
+    for seed in (8, 22, 164)
+        X, S, V, K, L = factors(T, nx, nv, r, seed)
+        ϕ = draw(Xoshiro(100 + seed), T, nx)
+        expected = reference_kfield_potential!(similar(K), K, V, w, ϕ)
+        result = written(_kfield_potential!, similar(K), K, V, w, ϕ)
+        @test eltype(result) === T
+        @test norm(expected) ≤ kterms(K, V, w, ϕ) / 100
+        @test agree_kfield_potential(result, expected, K, V, w, ϕ)
+    end
+    wb = cached_problem(T, nx, nv, BoundedVelocityClosure()).w
+    X, S, V, K, L = factors(T, nx, nv, r, 126)
+    ϕ = zeros(T, nx)
+    expected = reference_lfield!(similar(L), X, L, wb, ϕ)
+    result = written(_lfield!, similar(L), X, L, wb, ϕ)
+    @test eltype(result) === T
+    @test norm(expected) ≤ lterms(X, L, wb, ϕ, wb.kinetic) / 100
+    @test agree_bounded_lfield(result, expected, X, L, wb, ϕ)
+end
+
+@testset "the contract of the fields on their workspaces, $T" for T in (Float64, Float32)
+    U = T === Float32 ? Float64 : Float32
+    r = 4
+    for w in workspaces(T)
+        nx, nv = dims(w)
+        X, S, V, K, L = factors(T, nx, nv, r, 1)
+        ϕ = draw(Xoshiro(2), T, nx)
+        for extra in ((), (ϕ,))
+            # rank zero: the empty output, with no byte once warm
+            X0, S0, V0, K0, L0 = factors(T, nx, nv, 0, 1)
+            for (f!, _, out, args) in field_calls(X0, S0, V0, K0, L0)
+                @test size(f!(out, args..., w, extra...)) == size(out)
+                counted() && @test barrier(f!, out, args..., w, extra...) == 0
+            end
+
+            # one NaN in the state factor of each field, and the state factor scaled by 3e8 and
+            # by 3e-8, which are not powers of 2
+            for (f!, ref!, out, args) in field_calls(X, S, V, K, L)
+                state = f! === _kfield! ? 1 : 2
+                for change in (A -> (B = copy(A); B[2, 1] = T(NaN); B), A -> T(3e8) .* A,
+                    A -> T(3e-8) .* A)
+                    changed = Base.setindex(args, change(args[state]), state)
+                    a = f!(similar(out), changed..., w, extra...)
+                    @test agree_finite(a, ref!(similar(out), changed..., w, extra...))
+                end
+            end
+
+            # an output that is the state factor: the ArgumentError of the guard, before any
+            # write
+            names = Dict(_kfield! => ("K̇", "K"), _lfield! => ("L̇", "L"), _sfield! =>
+                ("Ṡ", "S"))
+            for (f!, _, out, args) in field_calls(X, S, V, K, L)
+                state = f! === _kfield! ? 1 : 2
+                outname, input = names[f!]
+                pattern = Regex("^ArgumentError: $(nameof(f!)): the output $outname shares " *
+                                "memory with the input $input\$")
+                aliased = copy(args[state])
+                calledwith = Base.setindex(args, aliased, state)
+                @test_throws pattern f!(aliased, calledwith..., w, extra...)
+                @test aliased == args[state]
+            end
+
+            # factors of another element type: no method, because the field methods take the
+            # `Matrix{T}` of the workspace's T
+            for (f!, _, out, args) in field_calls(X, S, V, K, L)
+                nomethod = Regex("^MethodError: no method matching " *
+                                 "(VlasovMethods\\.)?$(nameof(f!))\\(")
+                @test_throws nomethod f!(U.(out), map(a -> U.(a), args)..., w, extra...)
+            end
+        end
+    end
+end
+
+@testset "calls that alternate between ranks allocate nothing on the third" begin
+    T = Float64
+    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
+        nx, nv = dims(w)
+        ϕ = draw(Xoshiro(2), T, nx)
+        calls = [(similar(K), K, V)
+                 for (_, _, V, K, _) in (factors(T, nx, nv, r, r) for r in (12, 23, 12))]
+        for (out, K, V) in calls[1:2]
+            _kfield!(out, K, V, w, ϕ)
+        end
+        out, K, V = calls[3]
+        bytes = bytes_now(_kfield!, out, K, V, w, ϕ)
+        counted() && @test bytes == 0
+        for (out, K, V) in calls
+            @test agree(_kfield!(out, K, V, w, ϕ), reference_kfield!(
+                similar(K), K, V, w, ϕ))
+        end
+    end
+end
+
+@testset "the spline fields on a non-uniform periodic x-mesh agree with the reference" begin
+    # The PoissonSolvers solve of a periodic basis on a non-uniform mesh allocates in its sparse
+    # Cholesky factor, so no byte count is asserted here.
+    T = Float64
+    w = spline_workspace(T; xmesh = GradedMesh)
+    @test !(w.space.xbasis.mesh isa UniformMesh)
+    nx, nv = dims(w)
+    _, _, V, K, _ = factors(T, nx, nv, 4, 3)
+    ϕ = draw(Xoshiro(4), T, nx)
+    @test agree(_kfield!(similar(K), K, V, w), reference_kfield!(similar(K), K, V, w))
+    @test agree(_kfield!(similar(K), K, V, w, ϕ), reference_kfield!(similar(K), K, V, w, ϕ))
+end
+
+@testset "the blocks of the fields, $T" for T in (Float64, Float32)
+    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
+        nx, nv = dims(w)
+        ϕ = draw(Xoshiro(2), T, nx)
+        # the ranges of the parity step: the last 16 of 23 columns, the last 6 of 12, and a
+        # 7 × 16 block of the S-field
+        for (r, cols, rows) in ((23, 8:23, 1:7), (12, 7:12, 1:7))
+            X, S, V, K, L = factors(T, nx, nv, r, r)
+            for (f!, ref!, args, field) in (
+                (_kfield!, reference_kfield!, (K, V), K),
+                (_lfield!, reference_lfield!, (X, L), L),
+                (_kfield_potential!, reference_kfield_potential!, (K, V), K),
+                (_lfield_potential!, reference_lfield_potential!, (X, L), L))
+                whole = ref!(similar(field), args..., w, ϕ)
+                out = Matrix{T}(undef, size(field, 1), length(cols))
+                @test f!(out, args..., w, ϕ, cols) === out
+                @test eltype(out) === T
+                @test agree(out, whole[:, cols])
+                counted() && @test barrier(f!, out, args..., w, ϕ, cols) == 0
+            end
+            for (f!, ref!) in ((_sfield!, reference_sfield!),
+                (_sfield_potential!, reference_sfield_potential!))
+                whole = ref!(similar(S), X, S, V, w, ϕ)
+                out = Matrix{T}(undef, length(rows), length(cols))
+                @test f!(out, X, S, V, w, ϕ, rows, cols) === out
+                @test agree(out, whole[rows, cols])
+                counted() && @test barrier(f!, out, X, S, V, w, ϕ, rows, cols) == 0
+            end
+        end
+
+        # the edges: an empty range, a range past r, an output of another size
+        r = 12
+        X, S, V, K, L = factors(T, nx, nv, r, 1)
+        sentinel = T(12345)
+        @test size(_kfield!(zeros(T, nx, 0), K, V, w, ϕ, 1:0)) == (nx, 0)
+        @test size(_lfield!(zeros(T, nv, 0), X, L, w, ϕ, 5:4)) == (nv, 0)
+        @test size(_sfield!(zeros(T, 0, 3), X, S, V, w, ϕ, 1:0, 1:3)) == (0, 3)
+        @test size(_sfield_potential!(zeros(T, 3, 0), X, S, V, w, ϕ, 1:3, 4:3)) == (3, 0)
+        # an empty range is no range of columns, wherever it starts
+        @test size(_kfield!(zeros(T, nx, 0), K, V, w, ϕ, 0:-1)) == (nx, 0)
+        @test size(_sfield!(zeros(T, 0, 2), X, S, V, w, ϕ, 20:19, 1:2)) == (0, 2)
+        counted() && @test barrier(_kfield!, zeros(T, nx, 0), K, V, w, ϕ, 1:0) == 0
+        for cols in (10:13, 0:3)
+            out = fill(sentinel, nx, length(cols))
+            @test_throws Regex("^ArgumentError: _kfield!: the columns $cols lie outside 1:12\$") _kfield!(
+                out, K, V, w, ϕ, cols)
+            @test all(==(sentinel), out)
+            out = fill(sentinel, nv, length(cols))
+            @test_throws Regex("^ArgumentError: _lfield_potential!: the columns $cols lie " *
+                               "outside 1:12\$") _lfield_potential!(out, X, L, w, ϕ, cols)
+            @test all(==(sentinel), out)
+            out = fill(sentinel, 2, length(cols))
+            @test_throws Regex("^ArgumentError: _sfield!: the columns $cols lie outside " *
+                               "1:12\$") _sfield!(out, X, S, V, w, ϕ, 1:2, cols)
+            @test all(==(sentinel), out)
+            out = fill(sentinel, length(cols), 2)
+            @test_throws Regex("^ArgumentError: _sfield!: the rows $cols lie outside " *
+                               "1:12\$") _sfield!(out, X, S, V, w, ϕ, cols, 1:2)
+            @test all(==(sentinel), out)
+        end
+        out = fill(sentinel, nx, 5)
+        @test_throws r"^DimensionMismatch: _kfield! writes a block of size \(16, 4\); got an output of size \(16, 5\)$" _kfield!(
+            out, K, V, w, ϕ, 1:4)
+        @test all(==(sentinel), out)
+        out = fill(sentinel, 4, 4)
+        @test_throws r"^DimensionMismatch: _sfield_potential! writes a block of size \(3, 4\); got an output of size \(4, 4\)$" _sfield_potential!(
+            out, X, S, V, w, ϕ, 1:3, 1:4)
+        @test all(==(sentinel), out)
+        # an output that is an input of the block
+        K0, S0 = copy(K), copy(S)
+        @test_throws r"^ArgumentError: _kfield!: the output K̇ shares memory with the input K$" _kfield!(
+            K, K, V, w, ϕ, 1:r)
+        @test K == K0
+        @test_throws r"^ArgumentError: _sfield_potential!: the output Ṡ shares memory with the input S$" _sfield_potential!(
+            S, X, S, V, w, ϕ, 1:r, 1:r)
+        @test S == S0
+    end
+
+    # the bounded grid closure has no blocks, as it has no potential-only fields
+    w = cached_problem(T, 16, 24, BoundedVelocityClosure()).w
+    X, S, V, K, L = factors(T, 16, 24, 4, 1)
+    ϕ = draw(Xoshiro(2), T, 16)
+    bmsg(name) = Regex("^ArgumentError: $name of a block requires PeriodicVelocityClosure; " *
+                       "got .*BoundedVelocityClosure\$")
+    @test_throws bmsg("_kfield!") _kfield!(zeros(T, 16, 2), K, V, w, ϕ, 1:2)
+    @test_throws bmsg("_lfield!") _lfield!(zeros(T, 24, 2), X, L, w, ϕ, 1:2)
+    @test_throws bmsg("_sfield!") _sfield!(zeros(T, 2, 2), X, S, V, w, ϕ, 1:2, 1:2)
+    @test_throws bmsg("_kfield_potential!") _kfield_potential!(
+        zeros(T, 16, 2), K, V, w, ϕ, 1:2)
+    @test_throws bmsg("_lfield_potential!") _lfield_potential!(
+        zeros(T, 24, 2), X, L, w, ϕ, 1:2)
+    @test_throws bmsg("_sfield_potential!") _sfield_potential!(
+        zeros(T, 2, 2), X, S, V, w, ϕ, 1:2, 1:2)
+end
+
+@testset "the in-place inner products, $T" for T in (Float64, Float32)
+    # a grid whose steps differ by a factor of 5, and the spline space of the fixture
+    grid = GridFactorSpace(range(zero(T); step = T(0.1), length = 16),
+        range(T(-6); step = T(0.5), length = 24))
+    @test step(grid.v) / step(grid.x) ≈ 5
+    for space in (grid, spline_workspace(T).space)
+        nx, nv = size(space)
+        for (inner!, inner, n) in ((VM._inner_x!, VM.inner_x, nx), (
+            VM._inner_v!, VM.inner_v, nv))
+            A, B = draw(Xoshiro(5), T, n, 3), draw(Xoshiro(6), T, n, 4)
+            C, W = Matrix{T}(undef, 3, 4), Matrix{T}(undef, n, 4)
+            @test inner!(C, space, A, B, W) === C
+            @test eltype(C) === T
+            @test agree(C, inner(space, A, B))
+            counted() && @test barrier(inner!, C, space, A, B, W) == 0
+            @test agree(C, inner(space, A, B))
+            # a factor of another number of rows, each of the two
+            Bad = draw(Xoshiro(7), T, n + 1, 4)
+            @test_throws Regex("^DimensionMismatch: a factor of $(n + 1) rows on the") inner!(
+                C, space, A, Bad, Matrix{T}(undef, n + 1, 4))
+            @test_throws Regex("^DimensionMismatch: a factor of $(n + 1) rows on the") inner!(
+                Matrix{T}(undef, 4, 4), space, Bad, B, W)
+        end
+    end
+end
+
+@testset "the buffer store of the workspaces, $T" for T in (Float64, Float32)
+    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
+        nx, nv = dims(w)
+        # two keys at one size, one key at two sizes, and the vector and pivot forms
+        a34 = VM._buffer!(w, :a, 3, 4)
+        b34 = VM._buffer!(w, :b, 3, 4)
+        a43 = VM._buffer!(w, :a, 4, 3)
+        a5, b5, a6 = VM._buffer!(w, :a, 5), VM._buffer!(w, :b, 5), VM._buffer!(w, :a, 6)
+        a12 = VM._buffer!(w, :a, 12)
+        p5, q5, p6 = VM._pivots!(w, :a, 5), VM._pivots!(w, :b, 5), VM._pivots!(w, :a, 6)
+        arrays = (a34, b34, a43, a5, b5, a6, a12, p5, q5, p6)
+        @test all(!Base.mightalias(x, y) for (i, x) in enumerate(arrays)
+        for (j, y) in enumerate(arrays) if i < j)
+        @test (typeof(a34), size(a34), size(a43)) == (Matrix{T}, (3, 4), (4, 3))
+        @test (typeof(a5), size(a5), size(a6)) == (Vector{T}, (5,), (6,))
+        @test (typeof(p5), size(p6)) == (Vector{Int}, (6,))
+
+        # the same key and size give the same array, without a byte, after a request of
+        # another size
+        @test VM._buffer!(w, :a, 3, 4) === a34
+        @test VM._buffer!(w, :a, 5) === a5
+        @test VM._pivots!(w, :a, 5) === p5
+        counted() && @test bytes_now(VM._buffer!, w, :a, 3, 4) == 0
+        counted() && @test _alloc_efield(VM._buffer!, w, :a, 5) == 0
+        counted() && @test _alloc_efield(VM._pivots!, w, :a, 5) == 0
+
+        # a field evaluation between two requests leaves a buffer as it was, also under the
+        # names that the scratch of the fields uses
+        r = 4
+        named = [VM._buffer!(w, key, r, r) for key in (:M0, :Mk, :B, :D1)]
+        nvec = [VM._buffer!(w, key, n) for (key, n) in ((:ϕ, nx), (:ρ, nx), (:b, nx))]
+        foreach(x -> fill!(x, T(7)), (a34, named..., nvec...))
+        X, S, V, K, L = factors(T, nx, nv, r, 1)
+        _kfield!(similar(K), K, V, w)
+        _lfield!(similar(L), X, L, w)
+        _sfield!(similar(S), X, S, V, w)
+        @test all(x -> all(==(T(7)), x), (a34, named..., nvec...))
+        @test VM._buffer!(w, :a, 3, 4) === a34
     end
 end
