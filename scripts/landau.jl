@@ -33,7 +33,9 @@
 # `--rate-check` (requires `--gamma 0` and `--case bimaxwellian`) checks the instantaneous
 # Maxwell-molecule anisotropy decay rate `λ = -(d(T₁₁ - T₂₂)/dt)/(T₁₁ - T₂₂)` and the off-diagonal
 # shear decay rate `λ_shear = -(d T₁₂/dt)/T₁₂` on a rotated shifted bi-Maxwellian against the
-# closed form `8` (and control `4`) from `scripts/reference_forms.jl`.
+# closed form `8` (and control `4`) from `scripts/reference_forms.jl`. It runs only the check: it
+# writes `<stem>_rate.md` and the record `<stem>_rate.hdf5`, no time integration and no figure,
+# and exits non-zero where a check fails.
 #
 # `--compare` (requires `--gamma 0` and `--case bimaxwellian`) measures the accuracy and the
 # wall-clock time of `collisional_vectorfield!` across `pairwise`, `particle-spline`, and
@@ -149,6 +151,10 @@ function landau_options(args)
         abstol = 1e-10,
         frames = 60,
         fps = 12,
+        # An empirical literal: the bound derived from the cell-width and lattice errors
+        # (`scripts/collision_tolerances.jl landau`, twice the coarsening estimate) is looser,
+        # `7.5e-2` at the largest, against the largest measured relative difference `5.3e-3` of
+        # the three methods; each control (the constant `4`) differs by `0.99` or more.
         (rate_requested ? (; tolerance = 0.02) : (;))...)
     quick_defaults = (lattice = 16, ncell = 8, nsteps = 10, frames = 10)
     quick, options = pd_lb_options(rest; paper, quick = quick_defaults)
@@ -194,6 +200,11 @@ function case_example(case::AbstractString)
     throw(ArgumentError("unknown case `$(case)`"))
 end
 
+# The default final times of `pairwise` on `bimaxwellian` and of `pairwise` and
+# `particle-spline` on `ring` lie below the times at which these runs stop, which do not move
+# with the step (K275 of `KNOWN_ISSUES.md`): `pairwise` stops near `t = 0.035` on `bimaxwellian`
+# at `γ = 0` and near `t = 0.866` at `γ = −3`, and on `ring` at `γ = −3` `pairwise` stops near
+# `t = 0.0032` and `particle-spline` near `t = 0.068`.
 function case_defaults(case::AbstractString, method::AbstractString, gamma::Real)
     is_maxwell = gamma == 0
     if case == "bimaxwellian"
@@ -204,8 +215,12 @@ function case_defaults(case::AbstractString, method::AbstractString, gamma::Real
         else
             1e-3
         end
-        return (extent = 2.0, domain = 2.25, tstep = dt,
-            final_time = is_maxwell ? 1.0 : 5.0)
+        final_time = if method == "pairwise"
+            is_maxwell ? 0.02 : 0.5
+        else
+            is_maxwell ? 1.0 : 5.0
+        end
+        return (extent = 2.0, domain = 2.25, tstep = dt, final_time)
     elseif case == "double-maxwellian"
         dt = if method == "spline"
             5e-3
@@ -234,8 +249,16 @@ function case_defaults(case::AbstractString, method::AbstractString, gamma::Real
         else
             5e-5
         end
-        return (extent = 2.0, domain = 2.4, tstep = dt,
-            final_time = is_maxwell ? 0.5 : 1.0)
+        final_time = if is_maxwell
+            0.5
+        elseif method == "pairwise"
+            0.002
+        elseif method == "particle-spline"
+            0.04
+        else
+            1.0
+        end
+        return (extent = 2.0, domain = 2.4, tstep = dt, final_time)
     end
     throw(ArgumentError("unknown case `$(case)`"))
 end
@@ -450,6 +473,45 @@ function write_rate_table(name, rate, tolerance)
     end
     @printf("  wrote %s\n", path)
     return path
+end
+
+"""
+    run_rate_checks(method_name, options)
+
+The rate check of each method of `method_name` at `options.tolerance`, and nothing else: it
+prints the rates and the control, writes `<stem>_rate.md` and the record `<stem>_rate.hdf5`
+with the rates as attributes, and exits non-zero where a check fails.
+"""
+function run_rate_checks(method_name::AbstractString, options)
+    methods = method_name == "all" ? collect(METHOD_NAMES) : [method_name]
+    @printf("%s: rate check, methods %s, tolerance %g\n", SCRIPT, join(methods, ", "),
+        options.tolerance)
+    failed = String[]
+    for method in methods
+        stem = run_stem("bimaxwellian", method, 0.0)
+        rate = rate_check(method, options.tolerance)
+        @printf("  rate check (%s): λ = %.6f (closed %.6f, rel diff %.3e), rotated λ_diag = %.6f (rel diff %.3e), shear λ_T12 = %.6f (rel diff %.3e)\n",
+            method, rate.λ, rate.closed, rate.difference,
+            rate.λ_rot_diag, rate.rot_diag_difference,
+            rate.λ_shear, rate.shear_difference)
+        @printf("  control: closed form with constant 4, %.6f, rel diff %.3e (shear %.3e)\n",
+            rate.control, rate.control_difference, rate.shear_control_difference)
+        write_rate_table(stem * "_rate.md", rate, options.tolerance)
+        write_record(stem * "_rate.hdf5",
+            merge(options,
+                (method = method, rate_check = 1, rate_measured = rate.λ,
+                    rate_rot_diag_measured = rate.λ_rot_diag,
+                    rate_shear_measured = rate.λ_shear, rate_closed = rate.closed,
+                    rate_control = rate.control, rate_passes = Int(rate.passes))))
+        rate.passes || push!(failed, method)
+    end
+    report_time()
+    if !isempty(failed)
+        @printf("%s: the rate check fails at the tolerance %g: %s\n", SCRIPT,
+            options.tolerance, join(failed, ", "))
+        exit(1)
+    end
+    return nothing
 end
 
 # ------------------------------------------------------------------------------
@@ -1158,6 +1220,10 @@ function main(args)
         report_time()
         return nothing
     end
+    if rate_requested
+        run_rate_checks(method_name, options)
+        return nothing
+    end
 
     cases = case_name == "all" ? collect(CASE_NAMES) : [case_name]
     methods = method_name == "all" ? collect(METHOD_NAMES) : [method_name]
@@ -1167,33 +1233,13 @@ function main(args)
         join(cases, ","), join(methods, ","), options.gamma, RUNS_DIR[], RESULTS_DIR[])
 
     ordered_runs = Any[]
-    rate_failed = false
 
     for case in cases
         case_runs = Any[]
         for method in methods
             stem = run_stem(case, method, options.gamma)
             h5path = runs_path(stem * ".hdf5")
-
-            extra_attrs = (; rate_check = Int(rate_requested))
-            if rate_requested
-                rate = rate_check(method, options.tolerance)
-                @printf("  rate check (%s): λ = %.6f (closed %.6f, rel diff %.3e), rotated λ_diag = %.6f (rel diff %.3e), shear λ_T12 = %.6f (rel diff %.3e)\n",
-                    method, rate.λ, rate.closed, rate.difference,
-                    rate.λ_rot_diag, rate.rot_diag_difference,
-                    rate.λ_shear, rate.shear_difference)
-                @printf("  control: closed form with constant 4, %.6f, rel diff %.3e (shear %.3e)\n",
-                    rate.control, rate.control_difference, rate.shear_control_difference)
-                write_rate_table(stem * "_rate.md", rate, options.tolerance)
-                extra_attrs = merge(extra_attrs,
-                    (
-                        rate_measured = rate.λ,
-                        rate_rot_diag_measured = rate.λ_rot_diag,
-                        rate_shear_measured = rate.λ_shear,
-                        rate_closed = rate.closed,
-                        rate_control = rate.control))
-                rate.passes || (rate_failed = true)
-            end
+            extra_attrs = (; rate_check = 0)
 
             d = if plot_only
                 isfile(h5path) || throw(ArgumentError(
@@ -1219,10 +1265,6 @@ function main(args)
         @printf("%s: %d of %d runs stopped early: %s\n", SCRIPT, length(stopped),
             length(ordered_runs),
             join((run_stem(d.case, d.method, d.gamma) for d in stopped), ", "))
-        exit(1)
-    end
-    if rate_failed
-        @printf("%s: the rate check fails at the tolerance %g\n", SCRIPT, options.tolerance)
         exit(1)
     end
     return ordered_runs

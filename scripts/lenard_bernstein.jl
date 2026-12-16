@@ -107,9 +107,17 @@ const RATE_CASE = "shifted-normal"
 const RATE_TEMPERATURE = 2.0
 const RATE_TOLERANCE = 0.05
 
-# Tolerance for the pure B-spline skewed-bimodal Mehler L² and cumulant rate checks.
-const MEHLER_RATE_TOLERANCE = 0.02
-const MEHLER_L2_TOLERANCE = 5e-3
+# The tolerances of the pure B-spline skewed-bimodal Mehler check: twice the Richardson estimate
+# of the time, cell-width and domain-truncation errors (`scripts/collision_tolerances.jl`), the
+# largest over both brackets at the final times `0.4` and `0.2` (`--quick`), rounded up. The
+# derived `L²` bounds are `1.24e-4` and `7.4e-5` at `t = 0.4` and `2.13e-4` and `1.09e-4` at
+# `t = 0.2` (Dougherty, Jeyakumar), against the errors `4.4e-5`, `2.6e-5`, `9.3e-5` and `3.7e-5`;
+# the derived rate bounds are `1.48e-2`, `2.0e-3`, `3.9e-3` and `1.0e-3`, against the largest
+# relative differences `5.7e-3`, `4.1e-4`, `7.1e-4` and `2.3e-4`. Each control lies outside its
+# bound: the density of the other bracket's `ν_eff` (`L²` error `4.0e-2` or more) and the closed
+# forms `2ν_eff` and `5ν_eff` (relative differences `0.20` or more).
+const MEHLER_RATE_TOLERANCE = 1.5e-2
+const MEHLER_L2_TOLERANCE = 2.2e-4
 
 # The multiple of `eps · ‖v⁰‖₂` that the residual of each particle midpoint solve must reach.
 const SOLVER_SCALE = 8
@@ -356,6 +364,12 @@ function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
         projection(copy(run.final.particles.v[1, :]), run.final, run.sdist)
     end
     err = density_errors(run.sdist, v -> mehler_density(example, v, last(run.t); ν = ν_eff))
+    # The control: the density of the other bracket's `ν_eff`, which the check must reject.
+    ν_ctrl = effective_nu(
+        method_name == "dougherty" ? "jeyakumar" : "dougherty", options.nu,
+        first(d.mass), first(d.temperature))
+    ctrl_l2 = density_errors(run.sdist,
+        v -> mehler_density(example, v, last(run.t); ν = ν_ctrl)).L2
     r3 = decay_rate(run.t, d.kappa3)
     r4 = decay_rate(run.t, d.kappa4)
     closed3 = 3.0 * ν_eff
@@ -367,10 +381,10 @@ function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
     ctrl_diff3 = abs(r3 - ctrl3) / ctrl3
     ctrl_diff4 = abs(r4 - ctrl4) / ctrl4
     tol = get(options, :tolerance, MEHLER_RATE_TOLERANCE)
-    passes = err.L2 < MEHLER_L2_TOLERANCE &&
+    passes = err.L2 < MEHLER_L2_TOLERANCE && ctrl_l2 ≥ MEHLER_L2_TOLERANCE &&
              diff3 ≤ tol && diff4 ≤ tol &&
              ctrl_diff3 > tol && ctrl_diff4 > tol
-    return (; ν_eff, L1 = err.L1, L2 = err.L2, Linf = err.Linf,
+    return (; ν_eff, L1 = err.L1, L2 = err.L2, Linf = err.Linf, control_L2 = ctrl_l2,
         kappa3_rate = r3, kappa3_closed = closed3, kappa3_diff = diff3,
         kappa4_rate = r4, kappa4_closed = closed4, kappa4_diff = diff4, passes)
 end
@@ -693,11 +707,14 @@ function main(args)
             @printf("  mehler check: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
                 mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
                 mehler.kappa4_rate, mehler.kappa4_closed, mehler.kappa4_diff)
+            @printf("  control: the other bracket's Mehler density, L2 error %.3e\n",
+                mehler.control_L2)
             attributes = merge(attributes,
                 (
                     mehler_l1_error = mehler.L1,
                     mehler_l2_error = mehler.L2,
                     mehler_linf_error = mehler.Linf,
+                    mehler_control_l2_error = mehler.control_L2,
                     kappa3_rate = mehler.kappa3_rate,
                     kappa3_closed = mehler.kappa3_closed,
                     kappa4_rate = mehler.kappa4_rate,
@@ -751,11 +768,14 @@ function main(args)
         @printf("  mehler check: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
             mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
             mehler.kappa4_rate, mehler.kappa4_closed, mehler.kappa4_diff)
+        @printf("  control: the other bracket's Mehler density, L2 error %.3e\n",
+            mehler.control_L2)
         attributes = merge(attributes,
             (
                 mehler_l1_error = mehler.L1,
                 mehler_l2_error = mehler.L2,
                 mehler_linf_error = mehler.Linf,
+                mehler_control_l2_error = mehler.control_L2,
                 kappa3_rate = mehler.kappa3_rate,
                 kappa3_closed = mehler.kappa3_closed,
                 kappa4_rate = mehler.kappa4_rate,

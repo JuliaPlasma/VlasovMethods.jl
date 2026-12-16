@@ -287,6 +287,8 @@ The rate checks of the two `shifted-normal` runs fit `λ = 1.991224` against `2`
 `5.0e-3`). The Mehler checks of the two pure B-spline runs give the ``L^2`` errors `4.4e-5`
 (`dougherty`) and `2.6e-5` (`jeyakumar`), and the relative differences of the ``\kappa_3`` and
 ``\kappa_4`` rates `1.1e-4` and `5.7e-3` (`dougherty`), and `1.9e-4` and `4.1e-4` (`jeyakumar`).
+Against the density of the other bracket's ``\nu_\mathrm{eff}``, the control, the ``L^2``
+errors are `4.0e-2` in both runs.
 
 The quick runs depend on the sample. At `--seed 1`, the quick `shifted-normal` run with
 `--method dougherty` stops in step 15 with `MAXITERS` (K252 of `KNOWN_ISSUES.md`), and at
@@ -315,9 +317,22 @@ With `--case skewed-bimodal`, the driver verifies the final spline density again
 [`mehler_density`](@ref) ([`density_errors`](@ref)) and fits the decay rates of ``\kappa_3`` and
 ``\kappa_4`` ([`decay_rate`](@ref)) against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}``
 (``\nu_\mathrm{eff} = \nu`` for `dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for
-`jeyakumar`), recording the errors and rates as HDF5 attributes. In pure B-spline runs, the
-driver exits non-zero if the ``L^2`` density error exceeds `5e-3` or either cumulant decay rate
-misses its closed form by more than `--tolerance` (`0.02` by default).
+`jeyakumar`), recording the errors and rates as HDF5 attributes. As a control, it computes the
+``L^2`` error against the density of the other bracket's ``\nu_\mathrm{eff}``, which it prints and
+records as `mehler_control_l2_error`. In pure B-spline runs, the driver exits non-zero if the
+``L^2`` density error is not below `2.2e-4`, if the control's ``L^2`` error is below `2.2e-4`, if
+either cumulant decay rate misses its closed form by more than `--tolerance` (`1.5e-2` by
+default), or if either rate lies within `--tolerance` of the control rates ``2 \nu_\mathrm{eff}``
+and ``5 \nu_\mathrm{eff}``.
+
+Both bounds come from the discretisation error. `scripts/collision_tolerances.jl` estimates the
+time error by halving the step, the cell-width error by refining the mesh from 39 to 75 basis
+functions, and the domain-truncation error by widening the domain to `(-7.5, 8.5)`, each by
+Richardson extrapolation, and takes twice the sum of the three estimates. Over both brackets at
+the final times `0.4` and `0.2` (`--quick`), the largest bounds are `2.13e-4` for the ``L^2``
+error and `1.48e-2` for the relative difference of a rate; the two tolerances round them up.
+The controls lie outside them: the control ``L^2`` errors are `4.0e-2` or more, and the rates
+differ from the control rates by `0.20` or more.
 
 ## Unified Landau driver
 
@@ -353,13 +368,16 @@ julia --project=scripts scripts/landau.jl --method spline --case bkw --gamma 0
 julia --project=scripts scripts/landau.jl --method all --case ring --gamma -3
 ```
 
-With Julia 1.13.5 on 2026-12-16, the second and the third command run to their final times and
-exit 0, and the first and the fourth exit 1. The `pairwise` run of the first command stops in step
-866, at `t = 0.866`, with the `DomainError` of a particle that leaves `[−2.25, 2.25]²`. Of the
-fourth command, the `spline` run reaches `t = 1`; the `pairwise` run stops in step 64, at
-`t = 0.0032`, where the discrete gradient iteration ends `MAXITERS` with the residual `4.4e-5`,
-and the `particle-spline` run stops in step 1424, at `t = 0.0712`, where the stacked `K` of 100
-rows has the numerical rank 95 (K176 of `KNOWN_ISSUES.md`).
+With Julia 1.13.5 on 2026-12-16, each of the four commands runs to its final times and exits 0.
+Some runs stop at a physical time that a smaller step does not move, and their default final
+times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` ends at `t = 0.5` at
+`γ = −3` and at `t = 0.02` at `γ = 0`; it stops near `t = 0.866` and near `t = 0.035`, where a
+particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
+`particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
+iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
+numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final
+times: `t = 5` at `γ = −3` and `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and
+`t = 0.5` for every method on `ring` at `γ = 0`.
 
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and
@@ -390,22 +408,28 @@ julia --project=scripts scripts/landau.jl --method spline --gamma 0 --rate-check
 ```
 
 Each measured rate is checked against the closed form `8` from `scripts/reference_forms.jl`
-within `--tolerance` (default `0.02`) and against the control `4` outside `--tolerance`. Results
-are written to `<stem>_rate.md` and stored as HDF5 attributes (`rate_measured`,
-`rate_rot_diag_measured`, `rate_shear_measured`). After the check, the driver runs the
-`bimaxwellian` case at `γ = 0` with the same flags, and exits non-zero where that run stops.
+within `--tolerance` (default `0.02`) and against the control `4` outside `--tolerance`. The
+driver runs only the check: it writes `<stem>_rate.md` and the record `<stem>_rate.hdf5`, which
+holds the options and the attributes `rate_measured`, `rate_rot_diag_measured`,
+`rate_shear_measured`, `rate_closed`, `rate_control` and `rate_passes`, runs no time integration,
+writes no figure, and exits non-zero where a check fails.
 
-With Julia 1.13.5 on 2026-12-16, the three rate checks pass:
+The default `0.02` is a measured value, not a derived bound. `scripts/collision_tolerances.jl
+landau` estimates the discretisation error of each rate from its change on `3/4` of the cells
+per axis, by Richardson extrapolation for the second order of the quadratic splines, and, for
+the particle methods, from its change on twice the lattice points per axis. Twice the largest
+estimate gives the looser bounds `7.5e-2` (`pairwise`), `6.7e-2` (`particle-spline`) and
+`5.9e-2` (`spline`). The largest relative
+difference of the three methods is `5.3e-3`, and the rates differ from the control by `0.99` or
+more.
+
+With Julia 1.13.5 on 2026-12-16, the three commands exit 0, and the three rate checks pass:
 
 | method | aligned `T₁₁ − T₂₂` | rotated `T₁₁ − T₂₂` | rotated shear `T₁₂` |
 |:--|--:|--:|--:|
 | `pairwise` | `8.009493` | `7.966537` | `8.012858` |
 | `particle-spline` | `8.005282` | `8.000490` | `8.026975` |
 | `spline` | `8.007342` | `8.042130` | `7.998269` |
-
-The runs of the `particle-spline` and `spline` commands reach `t = 1` and exit 0. The run of the
-`pairwise` command stops in step 71, at `t = 0.0355`, with the `DomainError` of a particle that
-leaves `[−2.25, 2.25]²`, so that command exits 1.
 
 ### Accuracy-vs-wall-clock comparison (`--compare`)
 

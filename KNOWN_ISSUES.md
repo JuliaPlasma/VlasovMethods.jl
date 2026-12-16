@@ -2471,3 +2471,22 @@ has left the file, or that lived only on a merged branch, stays taken.
   `pd_lb_fig1_2.jl`, would not depend on the sample (K106).
 - **kind:** defect
 - **found:** #251, review 6377697626 (finding 2)
+
+### K275 · On the lattices of `scripts/landau.jl`, `pairwise` stops on `bimaxwellian` and `pairwise` and `particle-spline` stop on `ring` at a physical time that does not move with the step, so the driver's default final times stop short of these times.
+
+- **location:** `scripts/landau.jl` `function case_defaults(`
+- **evidence:** Julia 1.13.5, at `ab21b183`, with the lattice `20 × 20` and `ncell = 8`:
+  `pairwise` on `bimaxwellian` at `γ = 0` stops near `t = 0.0352` at the steps `1e-4`, `2.5e-4`
+  and `5e-4`, with the `DomainError` of a particle that leaves `[−2.25, 2.25]²`; at `γ = −3` it
+  stops near `t = 0.866` at the steps `2.5e-4`, `5e-4` and `1e-3`. On `ring` at `γ = −3`,
+  `pairwise` stops near `t = 0.00324` at the steps `1e-5` and `2e-5`, where the discrete gradient
+  iteration ends `MAXITERS`, and `particle-spline` stops at `t = 0.068` (step `2e-5`) and
+  `t = 0.0712` (step `5e-5`), where the stacked `K` of 100 rows has the numerical rank 95 (K176).
+  A smaller step does not move these times, and a change of `--extent`, `--domain` or `--ncell`
+  moves them erratically: `pairwise` on `ring` with `--ncell 4` reaches `t = 0.05`, and
+  `particle-spline` with `--ncell 6` reaches `t = 0.2`. The defaults end below each stop:
+  `t = 0.02` and `t = 0.5` for `pairwise` on `bimaxwellian` at `γ = 0` and `γ = −3`, and
+  `t = 0.002` for `pairwise` and `t = 0.04` for `particle-spline` on `ring` at `γ = −3`. The
+  relaxation of these runs to their equilibrium is not reached.
+- **kind:** defect
+- **found:** #251, review 6377697626 (findings 1 and 15)

@@ -92,7 +92,8 @@
 # `landau.jl` runs with `--quick --no-anim` across `pairwise`, `particle-spline`, and `spline`
 # (`LANDAU_RUNS`, covering `bimaxwellian`, `bkw`, and `ring`), plus `--gamma 0 --rate-check` (for
 # both `pairwise` and `spline`, checking aligned `T₁₁ − T₂₂`, rotated `T₁₁ − T₂₂`, and off-diagonal
-# shear `T₁₂` decay rates against `8` and control `4`) and `--compare` (accuracy-vs-wall-clock
+# shear `T₁₂` decay rates against `8` and control `4`, and that the check writes `<stem>_rate.md`
+# and `<stem>_rate.hdf5` and no record or figure of a run) and `--compare` (accuracy-vs-wall-clock
 # comparison across all three methods, checking `particle-spline` rank stops at `(144, 289)` and
 # `(144, 324)` and pure B-spline rows). Edge checks verify early non-convergence (`stopped_at`,
 # `stop_reason`, no figure, non-zero exit), rate-check tolerance failure, `--plot-only` on a missing
@@ -153,6 +154,8 @@ const LANDAU_RUNS = (
 const LANDAU_FIGURES = ("initial_final", "conservation", "entropy", "moments")
 const LANDAU_RATE = 8.0
 const LANDAU_CONTROL = 4.0
+# The rate-check tolerance of `scripts/landau.jl`, an empirical literal: see the comment on
+# `tolerance` in `landau_options`.
 const LANDAU_RATE_TOLERANCE = 0.02
 const LANDAU_RATE_ROW = r"^  rate check \(([^)]+)\): λ = (\S+) \(closed (\S+), rel diff \S+\), rotated λ_diag = (\S+) \(rel diff \S+\), shear λ_T12 = (\S+) \(rel diff \S+\)$"m
 const LANDAU_CONTROL_ROW = r"^  control: closed form with constant 4, (\S+), rel diff \S+ \(shear \S+\)$"m
@@ -317,11 +320,15 @@ const MPLB_SPLINE_RUNS = (
 const MPLB_SPLINE_FIGURES = ("initial_final_distribution.pdf", "conservation.pdf",
     "entropy.pdf", "moments.pdf", "evolution.gif")
 const MPLB_RATE_TOLERANCE = 0.05
-const MPLB_MEHLER_RATE_TOLERANCE = 0.02
-const MPLB_MEHLER_L2_TOLERANCE = 5e-3
+# The bounds of the driver's Mehler check (`MEHLER_*_TOLERANCE` in `scripts/lenard_bernstein.jl`),
+# derived from the time, cell-width and domain-truncation errors in
+# `scripts/collision_tolerances.jl`.
+const MPLB_MEHLER_RATE_TOLERANCE = 1.5e-2
+const MPLB_MEHLER_L2_TOLERANCE = 2.2e-4
 const RATE_ROW = r"^  rate check: fitted λ = (\S+), closed form (\S+), relative difference \S+$"m
 const CONTROL_ROW = r"^  control: the other form's rate (\S+), relative difference \S+$"m
 const MEHLER_ROW = r"^  mehler check: L2 error (\S+), κ₃ rate (\S+) \(closed (\S+), rel diff (\S+)\), κ₄ rate (\S+) \(closed (\S+), rel diff (\S+)\)$"m
+const MEHLER_CONTROL_ROW = r"^  control: the other bracket's Mehler density, L2 error (\S+)$"m
 const MPLB_REFUSED = [
     "--quick --case maxwellian" => "unknown --case `maxwellian`",
     "--quick --method landau" => "unknown --method `landau`",
@@ -1125,6 +1132,13 @@ function run_gate()
                     "κ₃ rate $(r3) (closed $(c3), diff $(d3)) and κ₄ rate $(r4) (closed $(c4), " *
                     "diff $(d4)) lie within $(MPLB_MEHLER_RATE_TOLERANCE)")
             end
+            c = match(MEHLER_CONTROL_ROW, run_output)
+            if check(c !== nothing, "it prints the Mehler L² control")
+                control_l2 = parse(Float64, c[1])
+                check(control_l2 ≥ MPLB_MEHLER_L2_TOLERANCE,
+                    "the control's Mehler L² error $(control_l2) is not below " *
+                    "$(MPLB_MEHLER_L2_TOLERANCE)")
+            end
         end
     end
 
@@ -1254,12 +1268,16 @@ function run_gate()
         println("$(LANDAU_SCRIPT) --method $(method) --gamma 0 --rate-check")
         rate_output = finish(job)
         stem = "landau_bimaxwellian_$(method)_gamma0"
-        record = joinpath(job.runs, stem * ".hdf5")
+        record = joinpath(job.runs, stem * "_rate.hdf5")
         table = joinpath(job.results, stem * "_rate.md")
 
         push!(ranked_texts, "the output of the rate check ($(method))" => rate_output)
-        foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
+        foreach(
+            name -> check(!isfile(joinpath(job.results, "$(stem)_$(name).pdf")),
+                "the rate check runs no time integration: $(stem)_$(name).pdf is not written"),
             LANDAU_FIGURES)
+        check(!isfile(joinpath(job.runs, stem * ".hdf5")),
+            "the rate check runs no time integration: $(stem).hdf5 is not written")
         check_figure(table)
         isfile(table) &&
             push!(ranked_texts, "the rate table ($(method))" => read(table, String))
@@ -1294,7 +1312,7 @@ function run_gate()
                     isapprox(a["rate_measured"], λ; rtol = 1e-6) &&
                         isapprox(a["rate_shear_measured"], λ_shear; rtol = 1e-6)
                 end,
-                "$(stem).hdf5 records the measured aligned and shear rates")
+                "$(stem)_rate.hdf5 records the measured aligned and shear rates")
         end
     end
 
@@ -1329,10 +1347,11 @@ function run_gate()
 
         check(occursin("the rate check fails at the tolerance", tight_output),
             "it says that the rate check fails")
-        foreach(
-            name -> check_figure(joinpath(landau_tight.results, "$(stem)_$(name).pdf")),
-            LANDAU_FIGURES)
-        check(isfile(joinpath(landau_tight.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
+        check_figure(joinpath(landau_tight.results, stem * "_rate.md"))
+        check(isfile(joinpath(landau_tight.runs, stem * "_rate.hdf5")),
+            "$(stem)_rate.hdf5 is written")
+        check(!isfile(joinpath(landau_tight.runs, stem * ".hdf5")),
+            "the rate check runs no time integration: $(stem).hdf5 is not written")
     end
 
     println("$(LANDAU_SCRIPT) --plot-only with a missing HDF5 record")

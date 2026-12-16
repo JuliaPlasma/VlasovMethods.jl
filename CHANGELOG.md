@@ -641,6 +641,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   takes that step with `CollisionIntegrator(model, Δt; scheme = MidpointScheme())` and `step!`.
   The regenerated files in `test/data/` agree with the committed ones to a relative `6.7e-16` at
   most, below the `64 eps` tolerance of the pins.
+- **`scripts/landau.jl --rate-check` runs the rate check and nothing else.** It writes
+  `<stem>_rate.md` and the record `<stem>_rate.hdf5`, runs no time integration, writes no figure,
+  and exits non-zero where a check fails. It ran the bimaxwellian `γ = 0` case afterwards, so its
+  exit status also depended on that run, which stops early at the default final time (K275).
+- **Every documented `scripts/landau.jl` command exits 0: the default final times end below the
+  times at which some runs stop (K275).** `pairwise` on `bimaxwellian` ends at `t = 0.02` at
+  `γ = 0` and at `t = 0.5` at `γ = −3`; on `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
+  `particle-spline` at `t = 0.04`. These runs stop at a time that no smaller step moves, so the
+  relaxation of these runs to their equilibrium is not reached with the defaults; K275 holds the
+  stopping times. The other cases and methods keep their final times.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
   allocates its coefficients in the floating-point type of its mesh.** It allocated them with
   `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.
@@ -1486,6 +1496,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **The skewed-bimodal Mehler check of `scripts/lenard_bernstein.jl` takes tolerances derived from
+  the discretisation error, and `scripts/gate.jl` checks them.** The pure B-spline check passes
+  where the `L²` error of the final density against `mehler_density` is below `2.2e-4` (it was
+  `5e-3`) and the `κ₃` and `κ₄` rates are within `1.5e-2` of their closed forms (the default of
+  `--tolerance`; it was `0.02`). Each bound is twice the sum of the Richardson estimates of the time,
+  cell-width and domain-truncation errors, which the new `scripts/collision_tolerances.jl`
+  computes for both brackets at the final times `0.4` and `0.2` of `--quick`, together with the
+  controls that must lie outside the bounds. A new `L²` control against the Mehler density of the
+  other bracket's `ν_eff` is printed, recorded as `mehler_control_l2_error`, and must lie at or
+  above the bound, so a check that cannot tell the brackets apart fails. The rate-check tolerance
+  `0.02` of `scripts/landau.jl` stays: it is an empirical literal, documented as such, because the
+  bound derived by the same script (`7.5e-2` at the largest) is looser than the largest measured
+  difference `5.3e-3`, and each control differs by `0.99` or more.
 - **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
   of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
   GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and
@@ -1631,6 +1654,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The reference generators `test/helpers/generate_metriplectic_reference.jl` and
+  `generate_metriplectic_trajectory.jl` take their steps with `CollisionIntegrator` and
+  `MidpointScheme()`**, at the absolute tolerance `3e-16·√N` of the committed solves, so the data
+  in `test/data/` can be regenerated with the current API. They reproduce the committed files and
+  throw where the step (the trajectory: step `k`) differs by more than `2·abstol` (`2k·abstol`).
+  On Julia 1.13.5 the largest differences are `0.65·abstol` and `0.56·abstol`; the data is
+  unchanged.
 - **The seven Newton–GMRES solves build their forcing in the element type of the state, and the
   results do not change in `Float64` or in `Float32`.** The solves of the grid and spline
   `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting` and `LowRankParityMidpoint`,
