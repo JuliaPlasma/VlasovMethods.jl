@@ -67,3 +67,34 @@ end
 function _collision_ode_rhs!(v̇, t, q, params)
     return collisional_vectorfield!(v̇, q, params.model)
 end
+
+# Mutable state array of a collision operator: a 1D view of row 1 for 1V particle distributions
+# and the `VD × N` velocity matrix for multi-dimensional particle distributions.
+_state_array(dist::ParticleDistribution{<:Any, <:Any, 1}) = view(dist.particles.v, 1, :)
+_state_array(dist::ParticleDistribution) = dist.particles.v
+state_array(model::CollisionOperator) = _state_array(model.distribution)
+
+@noinline function _throw_weight(i, wi)
+    throw(ArgumentError("the weight of particle $i is $wi; the collision bracket divides by " *
+                        "the weights, which must be positive and finite"))
+end
+function _check_weights(w)
+    i = findfirst(x -> !(isfinite(x) && x > 0), w)
+    isnothing(i) || _throw_weight(i, w[i])
+    return nothing
+end
+
+@noinline function _throw_dg_size_mismatch(name, got, expected)
+    throw(DimensionMismatch("$name has size $got, expected $expected"))
+end
+
+# Generic dispatch hooks for metriplectic discrete-gradient and midpoint collision stepping.
+_supports_discrete_gradient(::CollisionOperator) = false
+_validate_accepted_state!(state, ::CollisionOperator) = nothing
+_check_step_model(::CollisionOperator) = nothing
+_model_dg_solver(::CollisionOperator) = nothing
+function _check_dg_size(name, a, model::CollisionOperator)
+    expected = size(state_array(model))
+    size(a) == expected || _throw_dg_size_mismatch(name, size(a), expected)
+    return nothing
+end

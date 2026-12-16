@@ -18,9 +18,6 @@ const _LANDAU_CHUNK = 256
 # - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: the contraction and mass-solve workspaces of SimpleSplines;
 # - `Kc`: the stacked `[K1 K2]`, `M × 2N`, of the minimum-norm solve;
-# - `guess`: the Picard iterate of `Picard_iterate_Landau_nls!`;
-# - `last_x`: the flattened iterate of the most recent residual evaluation of
-#   `Picard_iterate_Landau_nls!`;
 # - `solver`: the `Ref` of the SVD `LinearSolver` of GeometricSolvers of an `M × 2N` matrix,
 #   built once with the cache and refactorised with `refactorize!!` on each evaluation, which
 #   writes into its buffers.
@@ -61,8 +58,6 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     mwork::SimpleSplines.KroneckerMassWorkspace{T, 2}
 
     Kc::Matrix{T}
-    guess::Matrix{T}
-    last_x::Vector{T}
     solver::LS
 
     function LandauCache{T}(pdist, sdist, solver::Ref) where {T}
@@ -91,8 +86,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
             X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
-            mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), zero(v),
-            Vector{T}(undef, length(v)), solver)
+            mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), solver)
     end
 end
 
@@ -153,7 +147,7 @@ number of its singular values above `√max(M, 2N) eps σ₁`. The appendix need
 for which `2N ≥ M − 1` and a particle in the support of every basis function; at a lower rank
 `collisional_vectorfield!` throws a `DomainError` that names the rank and the number of basis
 functions with no particle in their support.
-[`Picard_iterate_Landau_nls!`](@ref) takes one implicit-midpoint step of it.
+[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) takes implicit-midpoint steps of it.
 [`PairwiseLandau`](@ref) is the particle-pair scheme of the manuscript's main text,
 sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
 [`compute_J!`](@ref).
@@ -167,23 +161,36 @@ The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
-    CT <: CacheDict, LST} <: CollisionOperator
+    CT <: CacheDict, ST} <: CollisionOperator
     distribution::DT # distribution function
     entropy::ET      # entropy
     ν::D             # collision frequency
     γ::G             # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
 
     cache::CT
-    solver::LST
+    solver::ST
 
-    function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
+    function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
-        solver = _landau_solver(eltype(dist.particles.v), length(dist.particles.v))
-        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver)}(
-            dist, ent, ν, γ, cache, solver)
+        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), Nothing}(
+            dist, ent, ν, γ, cache, nothing)
     end
+
+    function Landau(dist::DT, ent::ET, ν::D, γ::G,
+            cache::CT, solver::ST) where {D, G <: Real, XD, VD,
+            DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict, ST}
+        new{D, G, XD, VD, DT, ET, CT, ST}(dist, ent, ν, γ, cache, solver)
+    end
+end
+
+const _ParticleLandau = Landau{<:Any, <:Any, <:Any, <:Any, <:ParticleDistribution}
+
+function _validate_accepted_state!(v::AbstractArray{T}, landau::_ParticleLandau) where {T}
+    cache = landau.cache[T]
+    _projection!(cache.rhs, cache.values, cache.mwork, v, landau.distribution, cache.sdist)
+    return nothing
 end
 
 # In two dimensions the integrand of 𝕃 behaves as |u|^{γ+4} near u = 0 for splines of degree at
@@ -196,7 +203,7 @@ function _check_landau_exponent(γ, name::Symbol)
 end
 
 function compute_J!(J::AbstractArray, sdist::SplineDistribution{T, XD, VD},
-        landau::Landau) where {T, XD, VD}
+        landau::_ParticleLandau) where {T, XD, VD}
     return compute_J!(J, sdist, landau.cache[T])
 end
 
@@ -376,7 +383,7 @@ Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based in
 aliasing between `K1`, `K2`, and `v_array` before mutating either output.
 """
 function compute_K!(K1::AbstractArray, K2::AbstractArray, v_array::AbstractArray{T},
-        sdist::SplineDistribution{<:Any, <:Any, 2}, landau::Landau) where {T}
+        sdist::SplineDistribution{<:Any, <:Any, 2}, landau::_ParticleLandau) where {T}
     cache = landau.cache[T]
     return _compute_K!(
         K1, K2, v_array, sdist, landau.distribution.particles.w, cache.values, cache.ders)
@@ -471,7 +478,7 @@ components serve all four contractions. The whole assembly therefore costs ``O(Q
 evaluations, two sweeps of the grid pairs in total: one for ``A^{cd}`` and one for the blocks.
 """
 function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
-        landau::Landau) where {T, XD}
+        landau::_ParticleLandau) where {T, XD}
     cache = landau.cache[T]
     sdist.quadrature === cache.sdist.quadrature || _throw_foreign_quadrature(:compute_L!)
     M = length(sdist)
@@ -623,7 +630,7 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 end
 
 function collisional_vectorfield!(
-        v̇::AbstractArray, v::AbstractArray{ST}, landau::Landau) where {ST}
+        v̇::AbstractArray, v::AbstractArray{ST}, landau::_ParticleLandau) where {ST}
     _check_vectorfield_dims(v̇, v, landau)
     cache = landau.cache[ST]
 

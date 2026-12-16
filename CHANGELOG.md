@@ -19,6 +19,54 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Pure B-spline metriplectic `MetriplecticLenardBernstein` and `Landau` collision operators
+  dispatch directly on `SplineDistribution`**, using the same model types, brackets
+  (`DoughertyBracket`, `JeyakumarBracket`), discrete gradients (`AVFGradient`,
+  `GonzalezGradient`), `discrete_gradient_step!`, and `CollisionIntegrator` interface as the
+  particle collision operators.
+  - `MetriplecticLenardBernstein(::SplineDistribution, ::CollisionEntropy; ν = 1.0, bracket = DoughertyBracket(), mobility = abs)`
+    supports 1D and 2D velocity spaces via an $O(Q)$ sparse-plus-rank-$(d+1)$ factorisation of
+    $\mathbb{L}_{\mathrm{D}}$ (scaled by $n_\mu / \theta_\mu$ for `JeyakumarBracket`) using
+    $\mu$-consistent moments $(n_\mu, u_\mu, \theta_\mu)$, with zero-allocation matrix-free
+    `apply_bracket!`, `entropy_gradient!`, `entropy_value`, and `collisional_vectorfield!`,
+    plus `assemble_bracket_matrix!` for diagnostics.
+  - `Landau(::SplineDistribution, ::CollisionEntropy; γ = -3, ν = 1.0, formulation = :sparsified, mobility = abs)`
+    supports 2D velocity spaces in both matrix-free `:sparsified` $(A, K)$ form ($O(Q + M)$
+    storage) and chunked `:dense` form ($O(Q \cdot \text{chunk} + M^2)$ storage), with
+    `mobility = abs` keeping $\mathbb{L}_{\mathrm{L}}$ symmetric positive semi-definite even on
+    sign-changing $f_h$ and `mobility = identity` providing the signed Kraus–Hirvijoki mobility.
+  - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` support pure
+    spline models, advancing them with `GeometricSolvers.Newton` (default `AVFGradient(5)`,
+    dense `LUFactorization` for $M \le 128$ and Kronecker frozen-stiffness preconditioned
+    `GMRES` for larger $M$), reusing the preallocated solver workspace
+    (`discrete_gradient_step!` from the model, `CollisionIntegrator` from its own buffers)
+    with ≤ 1 KiB warm step allocations while conserving mass, momentum, and kinetic energy and
+    satisfying the discrete H-theorem in `Float32` and `Float64`.
+- **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
+  (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
+  working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching
+  across `MidpointScheme()` and `DiscreteGradientScheme(gradient)` with ≤ 1 KiB steady-state
+  allocations from step 4 onward in `Float32` and `Float64` for `MidpointScheme()` and
+  `AVFGradient` `DiscreteGradientScheme` on default methods.
+- **`MidpointScheme` selects implicit-midpoint collision stepping in `CollisionIntegrator`**,
+  with optional startup midpoint extrapolation (steps 1–3) and cubic Hermite extrapolation from
+  step 4 onward, preserving `MetriplecticLenardBernstein` trial `DomainError` fallback recovery
+  and `Landau` max-norm fixed-point solving.
+- **`DiscreteGradientScheme` selects discrete-gradient collision stepping in `CollisionIntegrator`**,
+  wrapping `GonzalezGradient()` or `AVFGradient(nq)` for any metriplectic `CollisionOperator`
+  implementing `state_array`, `entropy_value`, `entropy_gradient!`, and `apply_bracket!`
+  (1D/2D `MetriplecticLenardBernstein` with `DoughertyBracket` or `JeyakumarBracket`, and
+  `PairwiseLandau`).
+- **`step!` advances a `CollisionIntegrator` by one step in place** and returns
+  `(iterations = …, residual = …)`, validating accepted states before updating stored particle
+  velocities and leaving state and history buffers untouched on non-convergence or `DomainError`;
+  `run!(integrator, nsteps)` and `run!(integrator, h5file, nsteps)` advance multiple steps (with
+  `nsteps == 0` returning cleanly without mutating state or calling the solver).
+- **Generic `discrete_gradient!` and `discrete_gradient_step!` support 1D and 2D
+  `MetriplecticLenardBernstein` (both `DoughertyBracket` and `JeyakumarBracket`) in addition to
+  `PairwiseLandau`**, in `Float32` and `Float64`, conserving momentum and kinetic energy and
+  satisfying the discrete H-theorem via the unified `state_array`, `entropy_value`,
+  `entropy_gradient!`, and `apply_bracket!` (without `ν`) interface.
 - **`MetriplecticLenardBernstein` supports arbitrary velocity dimensions (`VD ≥ 1`, tested in 1D
   and 2D) via the covariant Gram-determinant Dougherty and Jeyakumar brackets.** Both
   `DoughertyBracket()` and `JeyakumarBracket()` conserve momentum and kinetic energy to round-off
@@ -898,6 +946,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   `src/particles/landau_diagnostics.jl` is replaced by `src/collisions/diagnostics.jl` with no
   deprecated alias: callers compute 1D and 2D particle, spline, and array moments through
   `velocity_moments`.
+- **`Picard_iterate_over_particles` is removed with no deprecated alias (closes K42).** Use
+  `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
+- **`Picard_iterate_over_particles!` is removed with no deprecated alias (closes K49, K161, K172).**
+  Use `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
+  `Picard_iterate_Landau_nls!` and `src/methods/Landau_solver.jl` are likewise removed and
+  folded into `src/methods/collision_integrator.jl`, `MetriplecticLenardBernstein` replaces its
+  `picard` field with a preallocated discrete-gradient `solver` field.
 - **`Landau` and `PairwiseLandau` subtype `CollisionOperator`, rename `dist` to `distribution`,
   decouple `PairwiseLandau` onto `PairwiseLandauCache`, and unify `collisional_vectorfield!(v̇, v, model)`
   to three arguments (closes K159, K168).** `Landau` replaces its `dist` field with `distribution`
@@ -1097,12 +1152,15 @@ their own, except for what they removed and narrowed, which is listed in full be
     `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
     K91. `scripts/lenard_bernstein.jl`, for its metriplectic methods, and
     `scripts/landau_cases.jl` add a `--maxiters` flag.
-- **`Landau` has a new last type parameter `LST` and a field `solver`.** The type is
-  `Landau{D, G, XD, VD, DT, ET, CT, LST}`, so code that writes `Landau{…}` with all seven
-  positional parameters needs an eighth; the earlier parameters keep their places. `solver` is the
-  GeometricSolvers workspace of `Picard_iterate_Landau_nls!`, which the inner constructor builds
-  once, from the element type and the number of the velocities, so a step reuses it instead of
-  allocating it. The constructor `Landau(dist, ent; γ, ν)` is unchanged.
+- **`Landau` has a new last type parameter `ST` and a field `solver`.** The type is
+  `Landau{D, G, XD, VD, DT, ET, CT, ST}`, so code that writes `Landau{…}` with all seven
+  positional parameters needs an eighth; the earlier parameters keep their places. `solver` is
+  `nothing` (`ST` is `Nothing`) for a `Landau` of a `ParticleDistribution`, whose
+  `CollisionIntegrator` owns the workspace of its steps. For a pure B-spline `Landau` it is the
+  `GeometricSolvers.Newton` workspace that `discrete_gradient_step!` reuses, which the spline
+  constructor builds once from the element type and the length of the distribution, so a step
+  does not allocate it. The constructor `Landau(dist, ent; γ, ν)` is unchanged, and a new inner
+  constructor `Landau(dist, ent, ν, γ, cache, solver)` takes the workspace as its last argument.
 - **`ProjectorSplitting{C}` is no longer a concrete type.** `ProjectorSplitting` gains a second
   type parameter and a field, the `substeps` of New Features below. So
   `typeof(ProjectorSplitting(:lie))` is `ProjectorSplitting{:lie, Nothing}`, where it was
