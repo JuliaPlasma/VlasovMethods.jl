@@ -350,8 +350,8 @@ energy ``\frac{1}{2}\sum_\alpha w_\alpha |v_\alpha|^2`` up to the step residual 
 The discrete gradient gives ``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h``
 (`eq:disc_grad_props`), and so the discrete H-theorem: ``S_h`` does not increase, because the
 metric bracket is negative semi-definite and ``\Delta t > 0``. The H-theorem holds for the
-fixed point of the iteration; the accepted state differs from it by a residual of at most
-`abstol`.
+fixed point of the iteration; the accepted state differs from the accepted iterate by the
+residual, of at most `abstol`.
 
 # The discrete gradients
 

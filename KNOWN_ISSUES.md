@@ -2351,7 +2351,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** the correction `(S(v¹) − S(v⁰) − Δv·∇S)/|Δv|²` of the Gonzalez gradient divides
   the rounding of two entropies, of order `eps(T)·|S|`, by `|Δv|`, so the floor that the residual
   reaches grows as `|Δv|` shrinks towards equilibrium. The `# Tolerance` section of the docstring
-  of `discrete_gradient_step!` states the floor and its growth. Since #244 this gradient is the
+  of `discrete_gradient_step!` states the floor and its growth. This gradient is the
   default of `DiscreteGradientScheme()`, of the `PairwiseLandau` integrator, and of the
   metriplectic Lenard–Bernstein path with `DiscreteGradientScheme`. The 1D fixture
   `mlb_dg_fixture_1d` of `test/methods/discrete_gradient.jl` with `DoughertyBracket`,

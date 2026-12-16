@@ -1508,7 +1508,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   floor that `abstol` must exceed; for `GonzalezGradient` the floor grows as the displacement
   `|Δv|` falls, so near equilibrium a run with the default gradient can stop with `MAXITERS`
   (K271). `# Structure` says that the H-theorem holds for the fixed point of the iteration, and
-  that the accepted state differs from it by a residual of at most `abstol`.
+  that the accepted state differs from the accepted iterate by the residual, of at most `abstol`.
 - **The docstring of `CollisionIntegrator` and the manual page "methods" name the three
   non-metriplectic Lenard–Bernstein operators** `LenardBernstein`, `ConservativeLenardBernstein`
   and `RescaledConservativeLenardBernstein`, which `CollisionIntegrator` steps with
@@ -1519,7 +1519,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **Four `_default_scheme` methods of `CollisionIntegrator` that repeated the generic
   `CollisionOperator` methods are removed.** The resolved default scheme of every model and
   gradient is unchanged, and a test now pins it.
-- **The Float32 identity checks of `GonzalezGradient` and `AVFGradient` on
+- **The `Float32` and `Float64` identity checks of `GonzalezGradient` and `AVFGradient` on
   `MetriplecticLenardBernstein` take their bounds from rounding.** The bounds follow from the
   rounding of the two entropies and of the dot product, and for `AVFGradient` also from its
   quadrature error, estimated against the 32-point rule, with `|Δv| = 0.25` in `Float32`. A mutant
