@@ -249,8 +249,9 @@ end
     end
 end
 
-@testset "grid workspace: struct unchanged, valid workspaces and zero allocations, $T" for T in PRECISIONS
-    @test fieldnames(LowRankFields1D1V) == (:arakawa, :G, :kinetic, :closure)
+@testset "grid workspace: struct fields, valid workspaces and zero allocations, $T" for T in PRECISIONS
+    @test fieldnames(LowRankFields1D1V) ==
+          (:arakawa, :G, :kinetic, :closure, :scratch, :buffers)
     fx = grid_fixture(T)
     fx_b = grid_fixture(T; closure = BoundedVelocityClosure())
     τ = T(1e-3)

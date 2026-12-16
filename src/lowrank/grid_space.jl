@@ -129,6 +129,26 @@ function inner_v(space::GridFactorSpace, A::AbstractVecOrMat, B::AbstractVecOrMa
     _weighted_inner(A, B, step(space.v), length(space.v), "v")
 end
 
+# `inner_x` and `inner_v` into `C`: the product AᵀB, then the scale by the step, as
+# `_weighted_inner` forms them. The scratch `W` of the size of `B` serves the spline space and is
+# not read here.
+function _weighted_inner!(C, A, B, h, n, axis)
+    _check_rows(A, n, axis)
+    _check_rows(B, n, axis)
+    mul!(C, A', B)
+    return C .*= h
+end
+
+function _inner_x!(C::AbstractMatrix, space::GridFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _weighted_inner!(C, A, B, step(space.x), length(space.x), "x")
+end
+
+function _inner_v!(C::AbstractMatrix, space::GridFactorSpace, A::AbstractMatrix,
+        B::AbstractMatrix, W::AbstractMatrix)
+    _weighted_inner!(C, A, B, step(space.v), length(space.v), "v")
+end
+
 """
     orthonormalize_x(space::GridFactorSpace, A)
 
