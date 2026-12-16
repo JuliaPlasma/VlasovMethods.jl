@@ -89,12 +89,51 @@ their own, except for what they removed and narrowed, which is listed in full be
   GeometricOptimizers` first." The plotting functions name `CairoMakie`, the frontends
   `GeometricMachineLearning`. Once the extension is loaded, a call that matches none of its
   methods prints the plain `MethodError`.
-- **`velocity_moments_2d`, `anisotropy_decay_rate`, `commensurate_bin_edges`,
-  `weighted_histogram_2d` and `bkw_fourth_moment` measure a 2D Landau run**, each exported and
-  available in `Float64` and `Float32`. `velocity_moments_2d` gives the weighted 2D moments of a
-  particle cloud, and `anisotropy_decay_rate` the exponential decay rate of its temperature
-  anisotropy. `commensurate_bin_edges` gives histogram bin edges commensurate with a uniform
-  lattice, and `weighted_histogram_2d` gives a weighted 2D histogram. `bkw_fourth_moment` is the
+- **`velocity_moments` dispatches uniformly across 1D and 2D `ParticleDistribution`,
+  `SplineDistribution`, and raw velocity/weight arrays** in `Float32` and `Float64`. In 1D it
+  returns `(mass, momentum, mean_velocity, energy, temperature, M3, M4, kappa3, kappa4)` with
+  cumulants `kappa3 = M3` and `kappa4 = M4 - 3T²`; in 2D it returns
+  `(mass, P1, P2, momentum, mean_velocity, energy, temperature, T11, T22, T12, M4)` with
+  `SVector{2}` momentum and mean velocity.
+- **`relative_entropy` computes the Kullback–Leibler divergence `H(f_s | M)` on 1D and 2D
+  `SplineDistribution`s** in `Float32` and `Float64`, either against the moment-matched Maxwellian
+  or against a supplied positive reference density callable `eq_func(v)`.
+- **`discrete_h_residual` computes single-step H-functional increments `ΔS_k = S_{k+1} - S_k`**,
+  returning `(increments, max_increase, monotone)` with optional tolerance `atol` (default `0`).
+- **`fisher_information` computes the discrete Fisher information `∫ |∇f_s|² / |f_s| dv`** on 1D
+  and 2D `SplineDistribution`s in `Float32` and `Float64`, matching `n d / T` on a Maxwellian.
+- **`positivity_metrics` reports `(min_value, negative_mass_fraction)`** on the quadrature grid of
+  a 1D or 2D `SplineDistribution` in `Float32` and `Float64`.
+- **`density_errors` computes `(L1, L2, Linf)` errors of a 1D or 2D `SplineDistribution`** against
+  an analytical density callable on the quadrature grid in `Float32` and `Float64`.
+- **`decay_rate` fits the exponential decay rate `-d/dt log|y(t)|` of an arbitrary time series**
+  (`T12`, `kappa3`, `kappa4`, or anisotropy gaps) above `threshold * |y[1]|` in `Float32` and
+  `Float64`, returning `NaN` when fewer than two samples qualify or have zero time spread.
+- **`mehler_density` evaluates the exact 1D conservative Dougherty / Lenard–Bernstein Mehler-kernel
+  solution** for arbitrary Gaussian mixtures (and `SkewedBimodal`) in `Float32` and `Float64`,
+  conserving mass, mean velocity, and variance while higher cumulants decay as `exp(-m ν t)`.
+- **`bkw_density` evaluates the exact 2D Maxwell-molecule Bobylev–Krook–Wu density** in `Float32`
+  and `Float64` with unit mass, unit kinetic energy, and fourth moment `bkw_fourth_moment`.
+- **`bkw_entropy` evaluates the exact 2D Maxwell-molecule BKW H-functional** `∫ f log f dv` in
+  closed form via the exponential integral in `Float32` and `Float64`.
+- **`SkewedBimodal` provides a 1D asymmetric Gaussian-mixture benchmark** with non-zero bulk
+  momentum, skewness (`kappa3`), and excess kurtosis (`kappa4`), exact `VlasovMethods.density`,
+  `mehler_density`, stratified particle sampling, and `SplineDistribution` `L²`-projection
+  initialisation.
+- **`RingDistribution` provides the 2D Rosenbluth–MacDonald–Judd hollow-core ring benchmark** with
+  exact analytical normalisation, exact polar sampling, `VlasovMethods.density`, and
+  `SplineDistribution` `L²`-projection initialisation.
+- **`AnisotropicBiMaxwellian` accepts `mean` and `angle` keywords** (defaulting to centred and
+  unrotated) for Galilean-shifted and rotated covariance `R(θ) diag(σ1², σ2²) R(θ)ᵀ`, and
+  `initialize!(sdist::SplineDistribution, example)` projects `NormalDistribution`,
+  `ShiftedNormalV`, `DoubleMaxwellian`, `SkewedBimodal`, `AnisotropicBiMaxwellian`,
+  `DoubleMaxwellian2D`, `BKWDistribution`, and `RingDistribution` onto `sdist.basis` via
+  `l2_projection!`.
+- **`anisotropy_decay_rate`, `commensurate_bin_edges`, `weighted_histogram_2d` and
+  `bkw_fourth_moment` measure a 2D Landau run**, each exported and available in `Float64` and
+  `Float32`. `anisotropy_decay_rate` gives the exponential decay rate of the temperature
+  anisotropy, `commensurate_bin_edges` gives histogram bin edges commensurate with a uniform
+  lattice, `weighted_histogram_2d` gives a weighted 2D histogram, and `bkw_fourth_moment` is the
   closed-form fourth moment of the 2D BKW solution of the Maxwell molecules.
 - **`plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy` and
   `plot_landau_moments` draw a 2D Landau run, and `animate_landau_evolution` and
@@ -907,6 +946,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`velocity_moments_2d` is removed in favour of multiple dispatch on `velocity_moments`.**
+  `src/particles/landau_diagnostics.jl` is replaced by `src/collisions/diagnostics.jl` with no
+  deprecated alias: callers compute 1D and 2D particle, spline, and array moments through
+  `velocity_moments`.
 - **`Picard_iterate_over_particles` is removed with no deprecated alias (closes K42).** Use
   `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
 - **`Picard_iterate_over_particles!` is removed with no deprecated alias (closes K49, K161, K172).**
