@@ -742,7 +742,7 @@ end
 # of Arakawa's form, and the L-field of the bounded closure cancels on some draws; `agree_terms`
 # compares there by `within_terms`, and at every other rank by `agree`. The bounded L-field and
 # the potential-only K-field multiply the factors of a term in another order than their
-# references, and they also cancel at r = 2 on some draws, so these two are compared by
+# references, and they also cancel at r > 1 on some draws, so these two are compared by
 # `within_terms` at every rank.
 function within_terms(a, b, terms)
     return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms

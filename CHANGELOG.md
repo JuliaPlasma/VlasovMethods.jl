@@ -1685,18 +1685,25 @@ their own, except for what they removed and narrowed, which is listed in full be
   term of the potential; the four range-restricted loops `_cut_gram!` and `_cut_apply!` and the
   range `_unknowns` are gone. Each periodic field and its potential-only twin share one body, which
   leaves out the kinetic term for the twin. The copies and the weight are arrays of the scratch of
-  the workspace, so a warm call still allocates 0 bytes. The bounded L-field and the
-  potential-only K-field multiply the factors of a term in another order, which changes their
-  results by round-off. The tests compare each field with the code of the base commit
-  `d1b0f8ee` to `8 * eps(T)` in norm, except where a result can lie far below its terms, which
-  they compare to `8 * eps(T)` of the size of the terms: the bounded L-field and the
-  potential-only K-field at every rank, because both cancel at ranks 1 and 2 on some draws, and
-  the bounded S-field and the potential-only L- and S-fields at rank 1, where the S-fields vanish.
-  The three-step `:gmres` test of `LowRankParitySplitting` compares the ranks and the grid values
-  of the result with the reference, in place of its factors: the trailing columns of `X` and `V`
-  belong to singular values of `S` far below the largest, so the order of the products of the
-  potential-only K-field changes them by more than `8 * eps(T)`, while the grid values agree to
-  `8 * eps(T)`.
+  the workspace, so a warm call still allocates 0 bytes. The bounded K-, L- and S-fields take
+  4 % to 28 % more time than at the base commit `d1b0f8ee`: for (nx, nv, r) = (64, 64, 8) K takes
+  0.16 ms instead of 0.13, L 0.18 instead of 0.14 and S 0.18 instead of 0.15; for (256, 256, 16)
+  2.8 ms instead of 2.4, 3.1 instead of 2.45 and 3.2 instead of 2.9; for (1024, 512, 32) 31.1 ms
+  instead of 29.4, 38.7 instead of 33.5 and 39.9 instead of 38.2. The cost falls with the size for
+  K and S and stays at 15–28 % for L, Float32 gives the same ratios, and the periodic and the
+  potential-only fields keep their time; `src/lowrank/fields.jl` is 47 lines shorter. The times
+  are the minimum of 30 `@belapsed` samples, in three cold processes per tree, with Julia 1.13.5,
+  `--check-bounds=auto` and 1 BLAS thread, at a load average between 11 and 14. The bounded
+  L-field and the potential-only K-field multiply the factors of a term in another order, which
+  changes their results by round-off. The tests compare each field with the code of `d1b0f8ee` to
+  `8 * eps(T)` in norm, except where a result can lie far below its terms, which they compare to
+  `8 * eps(T)` of the size of the terms: the bounded L-field and the potential-only K-field at
+  every rank, because both cancel on some draws at r ≥ 1, and the bounded S-field and the
+  potential-only L- and S-fields at rank 1, where the S-fields vanish. The three-step `:gmres` test
+  of `LowRankParitySplitting` compares the ranks and the grid values of the result with the
+  reference, in place of its factors: the trailing columns of `X` and `V` belong to singular values
+  of `S` far below the largest, so the order of the products of the potential-only K-field changes
+  them by more than `8 * eps(T)`, while the grid values agree to `8 * eps(T)`.
 
 ## [0.5.1] — 2026-11-25
 
