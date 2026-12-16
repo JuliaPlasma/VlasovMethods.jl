@@ -2488,6 +2488,15 @@ end
         @test isfinite(y_hi0 - y_lo0)
 
         for (lo, hi) in (
+            (-floatmax(Float64) / 2, floatmax(Float64) / 2),
+            (-0.9e308, 0.85e308)
+        )
+            a, b = ext._safe_padded_limits(lo, hi, 0.05)
+            @test (a, b) == (lo, hi)
+            @test isfinite(b - a)
+        end
+
+        for (lo, hi) in (
             (floatmax(Float64), floatmax(Float64)),
             (-floatmax(Float64), -floatmax(Float64)),
             (1e308, 1e308),
@@ -2511,6 +2520,17 @@ end
             save(p_ring_fmax, fig_ring_fmax)
             @test filesize(p_ring_fmax) > 0
 
+            # Branch-removal test: ring case with finite m4_eq where M4 - m4_eq overflows.
+            fig_ring_gap = plot_moments(
+                (t = [0.0, 1.0], T11 = [4e153, 4e153], T22 = [4e153, 4e153],
+                    M4 = [-1e308, 1e308]);
+                case = "ring")
+            _, ax_ring_gap = [c for c in fig_ring_gap.content if c isa Axis]
+            @test all(pt -> isfinite(pt[2]), ax_ring_gap.scene.plots[1][1][])
+            p_ring_gap = joinpath(dir, "ring_gap_overflow.png")
+            save(p_ring_gap, fig_ring_gap)
+            @test filesize(p_ring_gap) > 0
+
             # Branch-removal test: 1D comparison animation with diff span overflowing 2.2 * dmax.
             run1_cmp = (
                 t = [0.0, 1.0], mass = [1.0, 1.0], momentum = [0.0, 0.0],
@@ -2532,12 +2552,16 @@ end
             extreme_figs = [
                 "entropy_1_fmax" => plot_entropy((
                     t = [0.0, 1.0], entropy = [floatmax(Float64), floatmax(Float64)],
-                    relative_entropy = [-1.0, 1e307])),
+                    relative_entropy = [-1.0, floatmax(Float64)])),
                 "entropy_2_1e308" => plot_entropy((
                     (t = [0.0, 1.0], entropy = [1e308, 1e308],
                         relative_entropy = [-1.0, 1e307]),
                     (t = [0.0, 1.0], entropy = [0.0, 1e308],
                         relative_entropy = [-2.0, 1e307])
+                )),
+                "entropy_2_fmax" => plot_entropy((
+                    (t = [0.0, 1.0], entropy = [floatmax(Float64), floatmax(Float64)]),
+                    (t = [0.0, 1.0], entropy = [0.0, 0.0])
                 )),
                 "entropy_2arg_1pt_fmax" => plot_entropy([0.0], [floatmax(Float64)]),
                 "moments_1d_cum_fmax" => plot_moments(
@@ -2688,6 +2712,26 @@ end
                 @test animate_collision_comparison(g_c1, r1_a, r1_a, fr_cmp1;
                     case = "skewed-bimodal", nu = zero(T), framerate = 2) == g_c1
                 @test filesize(g_c1) > 0
+            end
+            if T === Float64
+                fr_e1_fb = [
+                    (index = 1, t = 0.0, v = nothing, w = nothing, fs = [0.0, 1.0]),
+                    (index = 2, t = 1.0, v = nothing, w = nothing, fs = [0.0, 1.0])
+                ]
+                for (tag, e_vals) in (
+                    ("fmax_const", [floatmax(T), floatmax(T)]),
+                    ("fmax_span", [1.0, floatmax(T)])
+                )
+                    r1_fb = (
+                        t = t, mass = [1.0, 1.0], momentum = zeros(T, 2),
+                        energy = e_vals, entropy = [-1.0, -1.1],
+                        domain = (-1.0, 1.0), grid_v = [-1.0, 1.0]
+                    )
+                    g_fb = joinpath(dir, "evo1_energy_fb_$(tag).gif")
+                    @test animate_collision_evolution(g_fb, r1_fb, fr_e1_fb;
+                        case = "skewed-bimodal", nu = 0.0, framerate = 2) == g_fb
+                    @test filesize(g_fb) > 0
+                end
             end
 
             anim_scales_2d = T === Float32 ?
