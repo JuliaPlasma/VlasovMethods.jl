@@ -159,7 +159,8 @@ conservative operator, which requires `f_s > 0`, throws the `DomainError` of
 exits non-zero; K94 records the stop. One run with the defaults, on the `tails8` knots, with
 Julia 1.13.4 on 2026-12-02, reaches `t = 5` and exits 0.
 
-`--quick` takes 200 particles, `t = 0.2`, and `--seed 2`.
+`--quick` takes 200 particles, `t = 0.2`, and `--seed 2`. At `--seed 1`, the quick run stops in
+step 18, where the projection is not positive at a particle (K274 of `KNOWN_ISSUES.md`).
 
 ### Relaxation of a uniform distribution
 
@@ -203,7 +204,9 @@ With `--knots uniform` the driver exits 0, and the three relative errors are `8.
 and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
 0 with `7.0e-4`, `1.6e-3` and `2.4e-3`.
 
-`--quick` takes 200 particles, `h = 1e-2`, `t = 0.1`, and `--seed 2`.
+`--quick` takes 200 particles, `h = 1e-2`, `t = 0.1`, and `--seed 2`, where the three relative
+errors are `1.0e-3`, `1.8e-3` and `2.6e-3`. At `--seed 1`, a particle leaves the velocity domain
+in the first step, and the quick run stops (K274 of `KNOWN_ISSUES.md`).
 
 The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
 GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
@@ -278,6 +281,18 @@ julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --ca
 julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --case skewed-bimodal --method jeyakumar
 ```
 
+With Julia 1.13.5 on 2026-12-16, each of the eight commands runs to its final time and exits 0.
+The rate checks of the two `shifted-normal` runs fit `λ = 1.991224` against `2`
+(`dougherty`, relative difference `4.4e-3`) and `λ = 0.995023` against `1` (`jeyakumar`,
+`5.0e-3`). The Mehler checks of the two pure B-spline runs give the ``L^2`` errors `4.4e-5`
+(`dougherty`) and `2.6e-5` (`jeyakumar`), and the relative differences of the ``\kappa_3`` and
+``\kappa_4`` rates `1.1e-4` and `5.7e-3` (`dougherty`), and `1.9e-4` and `4.1e-4` (`jeyakumar`).
+
+The quick runs depend on the sample. At `--seed 1`, the quick `shifted-normal` run with
+`--method dougherty` stops in step 15 with `MAXITERS` (K252 of `KNOWN_ISSUES.md`), and at
+`--seed 2` the quick `normal` run stops in step 3 where the projection is not positive at a
+particle (K274).
+
 ### The frozen-coefficient rate check and Mehler verification
 
 With `--discretisation particle --case shifted-normal` and a metriplectic method (`dougherty` or
@@ -338,6 +353,14 @@ julia --project=scripts scripts/landau.jl --method spline --case bkw --gamma 0
 julia --project=scripts scripts/landau.jl --method all --case ring --gamma -3
 ```
 
+With Julia 1.13.5 on 2026-12-16, the second and the third command run to their final times and
+exit 0, and the first and the fourth exit 1. The `pairwise` run of the first command stops in step
+866, at `t = 0.866`, with the `DomainError` of a particle that leaves `[−2.25, 2.25]²`. Of the
+fourth command, the `spline` run reaches `t = 1`; the `pairwise` run stops in step 64, at
+`t = 0.0032`, where the discrete gradient iteration ends `MAXITERS` with the residual `4.4e-5`,
+and the `particle-spline` run stops in step 1424, at `t = 0.0712`, where the stacked `K` of 100
+rows has the numerical rank 95 (K176 of `KNOWN_ISSUES.md`).
+
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and
 produces unified PDF figures via [`plot_distribution`](@ref), [`plot_conservation`](@ref),
@@ -369,7 +392,20 @@ julia --project=scripts scripts/landau.jl --method spline --gamma 0 --rate-check
 Each measured rate is checked against the closed form `8` from `scripts/reference_forms.jl`
 within `--tolerance` (default `0.02`) and against the control `4` outside `--tolerance`. Results
 are written to `<stem>_rate.md` and stored as HDF5 attributes (`rate_measured`,
-`rate_rot_diag_measured`, `rate_shear_measured`).
+`rate_rot_diag_measured`, `rate_shear_measured`). After the check, the driver runs the
+`bimaxwellian` case at `γ = 0` with the same flags, and exits non-zero where that run stops.
+
+With Julia 1.13.5 on 2026-12-16, the three rate checks pass:
+
+| method | aligned `T₁₁ − T₂₂` | rotated `T₁₁ − T₂₂` | rotated shear `T₁₂` |
+|:--|--:|--:|--:|
+| `pairwise` | `8.009493` | `7.966537` | `8.012858` |
+| `particle-spline` | `8.005282` | `8.000490` | `8.026975` |
+| `spline` | `8.007342` | `8.042130` | `7.998269` |
+
+The runs of the `particle-spline` and `spline` commands reach `t = 1` and exit 0. The run of the
+`pairwise` command stops in step 71, at `t = 0.0355`, with the `DomainError` of a particle that
+leaves `[−2.25, 2.25]²`, so that command exits 1.
 
 ### Accuracy-vs-wall-clock comparison (`--compare`)
 
@@ -389,4 +425,6 @@ every basis support holds a particle; rows where the numerical rank of `K` falls
 (such as `N = 144` at `M = 289` and `M = 324`) report `stops, rank r`. Pure B-spline `spline`
 evaluates directly on the `M`-dimensional spline coefficients without a particle lattice.
 The comparison writes `landau_compare.md`, `landau_compare.hdf5`, and one [`plot_cost`](@ref)
-figure `landau_compare_<method>.pdf` per method.
+figure `landau_compare_<method>.pdf` per method. With Julia 1.13.5 on 2026-12-16, both commands
+exit 0, and the `particle-spline` rows of `N = 144` at `M = 289` and `M = 324` stop at the
+numerical ranks 239 and 252.

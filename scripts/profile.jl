@@ -26,13 +26,8 @@ using Printf
 using Profile
 using VlasovMethods
 
-function _flag_value_profile(args, flag, default)
-    i = findfirst(==(flag), args)
-    return i === nothing || i == length(args) ? default : args[i + 1]
-end
-
 const MODEL_NAMES = Dict("clb" => "clb", "landau" => "landau")
-choose(MODEL_NAMES, "--model", _flag_value_profile(ARGS, "--model", "clb"))
+choose(MODEL_NAMES, "--model", flag_value(ARGS, "--model", "clb"))
 
 const OPT = parse_arguments(ARGS; model = "clb", npart = 1000, nknot = 41, order = 4,
     tstep = 1e-3, final_time = 1e-3, seed = 2)

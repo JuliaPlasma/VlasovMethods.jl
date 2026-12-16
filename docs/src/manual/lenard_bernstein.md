@@ -165,8 +165,9 @@ along exact trajectories.
 [`CollisionIntegrator`](@ref) advances particle `MetriplecticLenardBernstein` with
 [`MidpointScheme`](@ref) by default (Anderson-accelerated fixed-point fallback in
 `GeometricSolvers` with startup midpoint and cubic Hermite extrapolation) or with
-[`DiscreteGradientScheme`](@ref) (`GonzalezGradient()` or `AVFGradient(nq)`) for an exact
-discrete H-theorem:
+[`DiscreteGradientScheme`](@ref) (`GonzalezGradient()` or `AVFGradient(nq)`) for a discrete
+H-theorem, which holds for `GonzalezGradient()` to rounding and for `AVFGradient(nq)` to the
+quadrature error of its Gauss–Legendre rule:
 
 ```@example mplb
 using LinearAlgebra
@@ -246,8 +247,10 @@ so mass, momentum, and kinetic energy are exact Casimirs of ``\mathbb{L}_{\mathr
 [`CollisionIntegrator`](@ref) defaults to [`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))`
 solved by `GeometricSolvers.Newton` (dense `LUFactorization` for ``M \le 128`` and Kronecker
 frozen-stiffness preconditioned `GMRES` for larger ``M``), preserving mass, momentum, and energy
-to solver tolerance and guaranteeing discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)``.
-[`MidpointScheme`](@ref) and [`GonzalezGradient`](@ref) are also supported.
+to solver tolerance. The discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)``
+holds for [`AVFGradient`](@ref) to the quadrature error of its Gauss–Legendre rule, and for
+[`GonzalezGradient`](@ref) to rounding. [`MidpointScheme`](@ref) and [`GonzalezGradient`](@ref)
+are also supported.
 
 ## Related collision formulations
 

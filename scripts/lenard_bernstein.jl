@@ -123,17 +123,6 @@ const RATE_SOLVER_ITERATIONS = 1000
 metriplectic(method) = method isa VlasovMethods.LenardBernsteinBracket
 
 """
-    flag_value(args, flag, default)
-
-The argument after the first `flag` in `args`, or `default` where `flag` is not given or is the
-last argument. `parse_arguments` checks the command line itself afterwards.
-"""
-function flag_value(args, flag, default)
-    i = findfirst(==(flag), args)
-    return i === nothing || i == length(args) ? default : args[i + 1]
-end
-
-"""
     lb_options(args) -> (discretisation, case_name, method_name, quick, options)
 
 Validate all enum flags and incompatible flag combinations before calling `parse_arguments`, so

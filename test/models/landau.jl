@@ -275,8 +275,8 @@ end
 end
 
 @testset "the anisotropy decays at the closed rate of the Maxwell molecules" begin
-    # The weighted lattice of `scripts/landau_compare.jl`: 60 × 60 velocities on [−3.4, 3.4]²,
-    # weighted by the bi-Maxwellian of the variances 0.5 and 0.3 and normalised to the density
+    # The weighted lattice of `scripts/landau.jl --rate-check`: 60 × 60 velocities on
+    # [−3.4, 3.4]², weighted by the bi-Maxwellian of the variances 0.5 and 0.3 and normalised to the density
     # one, and the quadratic spline on 16 × 16 cells of [−3.5, 3.5]², M = 324, so that
     # `dN ≥ M − 1` holds with d = 2 and N = 3600. At
     # γ = 0 the gap `T₁₁ − T₂₂` of the second moments decays at `−8ν (T₁₁ − T₂₂)`, the closed

@@ -635,6 +635,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **`test/helpers/generate_collision_reference.jl` regenerates the pinned collision references
+  again.** It called the removed `Picard_iterate_over_particles` and stopped with an
+  `UndefVarError`, so the reference of the metriplectic midpoint step could not be rewritten. It
+  takes that step with `CollisionIntegrator(model, Δt; scheme = MidpointScheme())` and `step!`.
+  The regenerated files in `test/data/` agree with the committed ones to a relative `6.7e-16` at
+  most, below the `64 eps` tolerance of the pins.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
   allocates its coefficients in the floating-point type of its mesh.** It allocated them with
   `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.

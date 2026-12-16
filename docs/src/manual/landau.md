@@ -178,14 +178,18 @@ Two formulations and two mobility choices are selectable by keyword arguments:
     `assemble_bracket_matrix!` for spectral and Casimir diagnostics).
   - `mobility = abs` (the default): ``\mu(f_h) = |f_h|``, keeping ``\mathbb{L}_{\mathrm{L}}``
     symmetric positive semi-definite even where ``f_h`` undershoots below zero.
-  - `mobility = identity`: signed Kraus–Hirvijoki mobility ``\mu(f_h) = f_h``.
+  - `mobility = identity`: signed Kraus–Hirvijoki mobility ``\mu(f_h) = f_h`` (M. Kraus and
+    E. Hirvijoki, Phys. Plasmas 24, 102311, 2017,
+    [doi:10.1063/1.4998610](https://doi.org/10.1063/1.4998610)).
 
 On a clamped `Free()` B-spline basis of degree ``p \ge 2``, mass, momentum, and kinetic energy
 are exact Casimirs of ``\mathbb{L}_{\mathrm{L}}``. [`CollisionIntegrator`](@ref) defaults to
 [`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))` solved by
 `GeometricSolvers.Newton` (dense `LUFactorization` for ``M \le 128`` and Kronecker
-frozen-stiffness preconditioned `GMRES` for larger ``M``), preserving all collision invariants
-and guaranteeing discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)``:
+frozen-stiffness preconditioned `GMRES` for larger ``M``), preserving all collision invariants.
+The discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)`` holds for
+[`AVFGradient`](@ref) to the quadrature error of its Gauss–Legendre rule, and for
+[`GonzalezGradient`](@ref) to rounding:
 
 ```julia
 sdist = SplineDistribution(1, 2, 9, 3, (-2.5, 2.5))

@@ -35,8 +35,8 @@
 # shear decay rate `λ_shear = -(d T₁₂/dt)/T₁₂` on a rotated shifted bi-Maxwellian against the
 # closed form `8` (and control `4`) from `scripts/reference_forms.jl`.
 #
-# `--compare` (requires `--gamma 0` and `--case bimaxwellian`) performs an accuracy-vs-wall-clock
-# Pareto comparison of `collisional_vectorfield!` across `pairwise`, `particle-spline`, and
+# `--compare` (requires `--gamma 0` and `--case bimaxwellian`) measures the accuracy and the
+# wall-clock time of `collisional_vectorfield!` across `pairwise`, `particle-spline`, and
 # `spline`, writing `landau_compare.md`, `landau_compare.hdf5`, and `landau_compare_<method>.pdf`.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
@@ -67,11 +67,6 @@ const ROTATED_EXTENT = 2.7
 const ROTATED_NCELL = 12
 const ROTATED_DOMAIN = 2.85
 const COMPARE_DOMAIN = RATE_DOMAIN
-
-function flag_value(args, flag::AbstractString, default)
-    i = findfirst(==(flag), args)
-    return i === nothing || i == length(args) ? default : args[i + 1]
-end
 
 """
     landau_options(args) -> (method_name, case_name, quick, rate_check, compare, plot_only, no_anim, options)
@@ -458,7 +453,7 @@ function write_rate_table(name, rate, tolerance)
 end
 
 # ------------------------------------------------------------------------------
-# Pareto accuracy-vs-wall-clock comparison (`--compare`)
+# Accuracy and wall-clock time of the vector field (`--compare`)
 # ------------------------------------------------------------------------------
 
 rank_condition(npart, nbasis) = VELOCITY_DIMENSION * npart ≥ nbasis - 1

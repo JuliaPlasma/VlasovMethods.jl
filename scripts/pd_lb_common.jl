@@ -52,11 +52,6 @@ end
 
 const COMMIT = git_commit()
 
-function _flag_value_common(args, flag, default)
-    i = findfirst(==(flag), args)
-    return i === nothing || i == length(args) ? default : args[i + 1]
-end
-
 """
     pd_lb_options(args; paper, quick) -> (quick::Bool, options::NamedTuple)
 
@@ -74,7 +69,7 @@ function pd_lb_options(args; paper::NamedTuple, quick::NamedTuple)
     defaults = n == 1 ? merge(paper, quick) : paper
     rest = filter(!=("--quick"), args)
     if hasproperty(defaults, :knots)
-        choose(DRIVER_KNOTS, "--knots", _flag_value_common(rest, "--knots", defaults.knots))
+        choose(DRIVER_KNOTS, "--knots", flag_value(rest, "--knots", defaults.knots))
     end
     options = parse_arguments(rest; defaults...)
     return n == 1, options

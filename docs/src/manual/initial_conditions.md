@@ -26,7 +26,7 @@ Lenard–Bernstein runs.
 | [`UniformDistribution`](@ref)`(xdomain, vdomain)` | uniform on `xdomain` | uniform on `vdomain`, every component | ``1/N`` |
 | [`ShiftedUniformDistribution`](@ref)`(xdomain, vdomain, shift)` | uniform on `xdomain` | uniform on `vdomain` moved by `shift`, first component | ``1/N`` |
 | [`DoubleMaxwellian`](@ref)`(; domain, shift)` | uniform on `domain` | half normal of mean `+shift`, half of mean `-shift` | ``1/N`` |
-| [`SkewedBimodal`](@ref)`(weights, means, variances)` | not written | asymmetric two-Gaussian mixture (default weights `(0.7, 0.3)`, means `(-0.8, 1.8)`, variances `(0.55, 0.75)`) | ``1/N`` |
+| [`SkewedBimodal`](@ref)`(; weights, means, variances)` | not written | asymmetric two-Gaussian mixture (default weights `(0.7, 0.3)`, means `(-0.8, 1.8)`, variances `(0.55, 0.75)`) | ``1/N`` |
 | [`SumMaxwellian`](@ref)`(; mean_one, var_one, mean_two, var_two)` | not written | half from each of two normals | ``1/N`` |
 | [`Bump`](@ref)`(; a, b)` | not written | the smooth top hat on ``[-b, b]``, accept–reject | ``1/N`` |
 | [`BumpOnTail`](@ref)`(; ε, κ, α, σ, v₀)` | Sobol, accept–reject or importance sampling | bulk and tail by the inverse CDF | ``L/N`` or ``f_x(x) L/N`` |

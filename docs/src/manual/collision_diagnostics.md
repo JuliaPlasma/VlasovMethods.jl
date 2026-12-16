@@ -5,10 +5,12 @@ CurrentModule = VlasovMethods
 # Collision diagnostics and benchmarks
 
 VlasovMethods provides a unified suite of 1D and 2D collision diagnostics and closed-form
-literature benchmarks in `src/collisions/diagnostics.jl`. Every diagnostic dispatches across
-[`ParticleDistribution`](@ref) and [`SplineDistribution`](@ref) (as well as raw particle velocity
-and weight arrays), computing moments, entropy functionals, positivity metrics, density errors,
-and relaxation rates in the promoted floating-point type of its inputs (`Float32` or `Float64`).
+literature benchmarks in `src/collisions/diagnostics.jl`, computing moments, entropy
+functionals, positivity metrics, density errors, and relaxation rates in the promoted
+floating-point type of its inputs (`Float32` or `Float64`). [`velocity_moments`](@ref) dispatches
+across [`ParticleDistribution`](@ref), [`SplineDistribution`](@ref), and raw particle velocity
+and weight arrays; [`relative_entropy`](@ref), [`fisher_information`](@ref),
+[`positivity_metrics`](@ref), and [`density_errors`](@ref) take a [`SplineDistribution`](@ref).
 
 ## Velocity moments and cumulants
 

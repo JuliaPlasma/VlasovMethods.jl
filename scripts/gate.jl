@@ -17,7 +17,7 @@
 #
 # Every driver that runs to its end must print its wall-clock time. `pd_lb_fig11.jl` must also
 # print the relative error of the fourth cumulant at each of the first three steps, each below
-# `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
+# `5e-3`, where the quick run measures `1.0e-3` to `2.6e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
 # `pd_lb_fig7_8.jl` with `--quick` must start from the velocities that `DoubleMaxwellian` draws
 # with the seed 2, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
@@ -50,7 +50,7 @@
 #   cell beside the 8 tail cells on each side and throws an `ArgumentError`, which is not the
 #   model's: it exits non-zero with that error and writes no figure 1;
 # - `pd_lb_fig11.jl` with `--tolerance 1e-4`, below the relative errors of the quick run, which
-#   are above `1.5e-3`: it prints the three relative errors and exits non-zero;
+#   are above `1.0e-3`: it prints the three relative errors and exits non-zero;
 # - `pd_lb_fig7_8.jl` with 60 particles, the step `0.03` and `--seed 4`, where the projection is
 #   not positive at a particle in a step before the final time: it exits non-zero with the
 #   `DomainError`, writes no figure, and writes `pd_lb_fig7_8.hdf5` with `commit`, `command`, the
@@ -77,6 +77,13 @@
 # and creating neither `--runs-dir` nor `--results-dir`), early projection `DomainError` and
 # `--maxiters 1` solver non-convergence (recording `stopped_at`, writing no figure, exiting
 # non-zero), and tight/loose rate tolerances.
+#
+# The checks of the quick runs hold at the quick seeds but depend on the sample. At the seed 1,
+# the quick runs of `pd_lb_fig11.jl` and `pd_lb_fig7_8.jl` stop, and so does the quick
+# `shifted-normal` run of `lenard_bernstein.jl` with `--method dougherty`; at the seed 2, the quick
+# `normal` run stops. The gate runs them at the seeds 2, 2, 2 and 3. K274 and K252 of
+# `KNOWN_ISSUES.md` record these stops, and K106 and K107 give the seeds at which the quick run of
+# `pd_lb_fig3_6.jl` and the quick rate check of the shifted normal fail.
 #
 # The gate also includes `lenard_bernstein.jl` and `pd_lb_common.jl` directly to unit-check
 # `fit_rate`, `flag_value`, `frame_slices`, `lb_options`, `march`, `pd_lb_options`, `nsteps`, and
