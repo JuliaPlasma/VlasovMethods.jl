@@ -35,9 +35,9 @@
 # shear decay rate `λ_shear = -(d T₁₂/dt)/T₁₂` on a rotated shifted bi-Maxwellian against the
 # closed form `8` (and control `4`) from `scripts/reference_forms.jl`.
 #
-# `--compare` (at `γ = 0`) performs an accuracy-vs-wall-clock Pareto comparison of
-# `collisional_vectorfield!` across `pairwise`, `particle-spline`, and `spline`, writing
-# `landau_compare.md`, `landau_compare.hdf5`, and `landau_compare_<method>.pdf`.
+# `--compare` (requires `--gamma 0` and `--case bimaxwellian`) performs an accuracy-vs-wall-clock
+# Pareto comparison of `collisional_vectorfield!` across `pairwise`, `particle-spline`, and
+# `spline`, writing `landau_compare.md`, `landau_compare.hdf5`, and `landau_compare_<method>.pdf`.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
@@ -121,6 +121,8 @@ function landau_options(args)
     if compare_requested
         gamma_val == 0 || throw(ArgumentError(
             "`--compare` requires Maxwell molecules (`--gamma 0`), and `--gamma` is `$(raw_gamma)`"))
+        case_name == "bimaxwellian" || throw(ArgumentError(
+            "`--compare` requires `--case bimaxwellian`, and `--case` is `$(case_name)`"))
         quick, options = pd_lb_options(rest;
             paper = (
                 method = default_method,

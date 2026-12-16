@@ -111,14 +111,13 @@
 # environment `test/`, and `docs/make.jl` in `docs/`, which must render the document; each must
 # exit 0, and both environments must be instantiated.
 #
-# The drivers run at once, except that projections waits for training, and testing and train_hnn
-# for projections, so the gate takes about as long as the slowest driver or chain. `BUDGET` is
-# 1500 s, measured from the gate's start. A whole gate run takes about 660 s at a load average
-# of 4 to 9, most of it in the twenty quick runs of `lenard_bernstein.jl`; the limit is looser
-# than that because it is there to catch a driver that hangs, not to fail a run on a loaded
-# machine, which slows the drivers several-fold. The gate prints the size of each file and its own
-# wall-clock time, and exits 1 when a check fails. A driver still running when the gate exits is
-# killed.
+# Up to `MAX_CONCURRENT_JOBS` (4) Julia child processes run at once, gated by `JOB_SEMAPHORE`
+# with `OPENBLAS_NUM_THREADS=1` propagated to every child so BLAS threads do not oversubscribe
+# across workers. Each child's `BUDGET` (1500 s) starts when that child launches after acquiring
+# a semaphore slot, rather than while waiting in the queue. Projections waits for training, and
+# testing and train_hnn wait for projections. The gate prints the size of each file and its own
+# wall-clock time, and exits 1 when a check fails. Any driver still running when the gate exits
+# is killed.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
@@ -156,6 +155,7 @@ const LANDAU_REFUSED = [
     "--quick --method pairwise --gamma 0 --case bkw --rate-check" => "`--rate-check` requires `--case bimaxwellian`, and `--case` is `bkw`",
     "--quick --method pairwise --gamma 0 --rate-check --rate-check" => "`--rate-check` is given twice",
     "--quick --compare --gamma -3" => "`--compare` requires Maxwell molecules (`--gamma 0`), and `--gamma` is `-3`",
+    "--quick --compare --case ring" => "`--compare` requires `--case bimaxwellian`, and `--case` is `ring`",
     "--quick --compare --rate-check" => "`--compare` and `--rate-check` cannot be combined",
     "--quick --compare --plot-only" => "`--compare` and `--plot-only` cannot be combined",
     "--quick --rate-check --plot-only" => "`--rate-check` and `--plot-only` cannot be combined",
@@ -330,18 +330,80 @@ function check(condition::Bool, message)
     return condition
 end
 
-# A driver started in its own process, its output going to `log`. `out` holds `runs` and `results`.
-function start(script, args; out = mktempdir(), dir = ROOT, env = nothing)
-    args = [args; "--runs-dir"; joinpath(out, "runs"); "--results-dir";
-            joinpath(out, "results")]
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$(joinpath(ROOT, "scripts"))
-        $(joinpath(ROOT, "scripts", script)) $args`
-    env === nothing || (command = addenv(command, env))
+const MAX_CONCURRENT_JOBS = 4
+const JOB_SEMAPHORE = Base.Semaphore(MAX_CONCURRENT_JOBS)
+const SHUTTING_DOWN = Ref(false)
+
+mutable struct GateJob
+    script::String
+    args::Vector{String}
+    log::String
+    runs::String
+    results::String
+    process::Union{Nothing, Base.Process}
+    started_at::Float64
+    status::Symbol
+    task::Task
+end
+
+const ALL_JOBS = GateJob[]
+
+# Queue a child process behind `semaphore` so at most `semaphore.sem_size` children run at once,
+# propagate `OPENBLAS_NUM_THREADS=1`, and measure `budget` seconds from the moment the child
+# actually launches after acquiring a slot.
+function launch_job(script::AbstractString, args::AbstractVector{<:AbstractString},
+        command::Cmd; dir::AbstractString = ROOT, runs::AbstractString = "",
+        results::AbstractString = "", semaphore::Base.Semaphore = JOB_SEMAPHORE,
+        budget::Real = BUDGET)
     log = tempname() * ".log"
-    stream = open(log, "w")
-    process = run(pipeline(Cmd(command; dir); stdout = stream, stderr = stream); wait = false)
-    return (; script, args, process, log, stream, runs = joinpath(out, "runs"),
-        results = joinpath(out, "results"))
+    cmd = addenv(command, "OPENBLAS_NUM_THREADS" => "1")
+    job = GateJob(String(script), String.(args), log, String(runs), String(results),
+        nothing, NaN, :pending, current_task())
+    push!(ALL_JOBS, job)
+    job.task = @async begin
+        Base.acquire(semaphore)
+        stream = nothing
+        try
+            if SHUTTING_DOWN[]
+                job.status = :cancelled
+                return nothing
+            end
+            stream = open(log, "w")
+            job.started_at = time()
+            job.status = :running
+            proc = run(pipeline(Cmd(cmd; dir); stdout = stream, stderr = stream);
+                wait = false)
+            job.process = proc
+            status = timedwait(() -> process_exited(proc), Float64(budget); pollint = 0.2)
+            if status === :timed_out
+                kill(proc, Base.SIGKILL)
+                wait(proc)
+                job.status = :timed_out
+            else
+                wait(proc)
+                job.status = :ok
+            end
+        finally
+            proc = job.process
+            proc !== nothing && process_running(proc) && kill(proc, Base.SIGKILL)
+            stream !== nothing && isopen(stream) && close(stream)
+            Base.release(semaphore)
+        end
+        return nothing
+    end
+    return job
+end
+
+# A driver started in its own process, its output going to `log`. `out` holds `runs` and `results`.
+function start(script, args; out = mktempdir(), dir = ROOT, env = nothing,
+        semaphore = JOB_SEMAPHORE, budget = BUDGET)
+    full_args = [String.(args); "--runs-dir"; joinpath(out, "runs"); "--results-dir";
+                 joinpath(out, "results")]
+    command = `$(Base.julia_cmd()) --startup-file=no --project=$(joinpath(ROOT, "scripts"))
+        $(joinpath(ROOT, "scripts", script)) $full_args`
+    env === nothing || (command = addenv(command, env))
+    return launch_job(script, full_args, command; dir, runs = joinpath(out, "runs"),
+        results = joinpath(out, "results"), semaphore, budget)
 end
 
 # A driver that reads the files of the driver `previous` writes, started as `start` does in a
@@ -357,29 +419,20 @@ end
 
 # A Julia process of the environment `project` of this checkout, in its root, with the arguments
 # `args`; `name` names it in the checks of `finish`.
-function start_julia(name, project, args)
+function start_julia(name, project, args; semaphore = JOB_SEMAPHORE, budget = BUDGET)
     command = `$(Base.julia_cmd()) --startup-file=no --project=$(joinpath(ROOT, project)) $args`
-    log = tempname() * ".log"
-    stream = open(log, "w")
-    process = run(pipeline(Cmd(command; dir = ROOT); stdout = stream, stderr = stream);
-        wait = false)
-    return (; script = name, args, process, log, stream)
+    return launch_job(name, String.(args), command; dir = ROOT, semaphore, budget)
 end
 
-# Waits for a driver until `BUDGET` seconds after the gate started, kills it after that, and
-# checks its exit status, 0 or not 0 where `fails`, and, where `timed`, that it printed its
-# wall-clock time. Returns its output.
-function finish(job; fails = false, timed = true)
-    remaining = BUDGET - (time() - STARTED)
-    status = timedwait(() -> process_exited(job.process), max(remaining, 0.0); pollint = 1.0)
-    if status === :timed_out
-        kill(job.process, Base.SIGKILL)
-        wait(job.process)
-    end
-    close(job.stream)
-    output = read(job.log, String)
-    finished = check(status === :ok, "$(job.script) finishes within $(BUDGET) s")
-    exited = check(finished && success(job.process) != fails,
+# Waits for a driver to finish within its per-child `BUDGET` (measured from launch after acquiring
+# a semaphore slot), and checks its exit status, 0 or not 0 where `fails`, and, where `timed`,
+# that it printed its wall-clock time. Returns its output.
+function finish(job::GateJob; fails = false, timed = true)
+    wait(job.task)
+    output = isfile(job.log) ? read(job.log, String) : ""
+    proc = job.process
+    finished = check(job.status === :ok, "$(job.script) finishes within $(BUDGET) s")
+    exited = check(finished && proc !== nothing && success(proc) != fails,
         "$(job.script) exits $(fails ? "non-zero" : "0")")
     timed &&
         check(occursin(r"wall-clock time \d", output), "$(job.script) prints its wall-clock time")
@@ -387,23 +440,30 @@ function finish(job; fails = false, timed = true)
     return output
 end
 
-function check_record(path, args, parameters)
-    check(isfile(path), "$(basename(path)) is written") || return nothing
+function check_record(path, args, parameters; report = check)
+    report(isfile(path), "$(basename(path)) is written") || return false
     @printf("    %s: %d bytes\n", basename(path), filesize(path))
-    h5open(path, "r") do file
-        attributes = HDF5.attrs(file)
-        check(haskey(attributes, "commit") && attributes["commit"] == EXPECTED_COMMIT,
-            "$(basename(path)) carries commit = $(EXPECTED_COMMIT)")
-        command = Base.shell_escape(args...)
-        check(haskey(attributes, "command") && attributes["command"] == command,
-            "$(basename(path)) carries command = $(command)")
-        for (key, value) in pairs(parameters)
-            name = String(key)
-            check(haskey(attributes, name) && attributes[name] == value,
-                "$(basename(path)) records $(name) = $(value)")
+    try
+        h5open(path, "r") do file
+            attributes = HDF5.attrs(file)
+            report(haskey(attributes, "commit") && attributes["commit"] == EXPECTED_COMMIT,
+                "$(basename(path)) carries commit = $(EXPECTED_COMMIT)")
+            command = Base.shell_escape(args...)
+            report(haskey(attributes, "command") && attributes["command"] == command,
+                "$(basename(path)) carries command = $(command)")
+            for (key, value) in pairs(parameters)
+                name = String(key)
+                report(haskey(attributes, name) && attributes[name] == value,
+                    "$(basename(path)) records $(name) = $(value)")
+            end
         end
+        return true
+    catch err
+        err isa InterruptException && rethrow()
+        report(false,
+            "$(basename(path)) at $(path) is readable HDF5: $(sprint(showerror, err))")
+        return false
     end
-    return nothing
 end
 
 function check_figure(path)
@@ -432,9 +492,15 @@ function check_sweep(runs, name, points, output)
     isfile(path) || return Int[], Float64[]
     stop_row = Regex("^  $(dataset) = +(\\d+): the operator stops: ", "m")
     stops = [parse(Int, m[1]) for m in eachmatch(stop_row, output)]
-    reached, values, stopped = h5open(path, "r") do file
-        attributes = HDF5.attrs(file)
-        read(file[dataset]), read(file[value]), get(attributes, "stopped_at", nothing)
+    reached, values, stopped = try
+        h5open(path, "r") do file
+            attributes = HDF5.attrs(file)
+            read(file[dataset]), read(file[value]), get(attributes, "stopped_at", nothing)
+        end
+    catch err
+        err isa InterruptException && rethrow()
+        check(false, "$(name) at $(path) is readable HDF5: $(sprint(showerror, err))")
+        return Int[], Float64[]
     end
     check(reached == setdiff(points, stops),
         "$(name) holds the $(length(reached)) of the $(length(points)) values of $(dataset) " *
@@ -449,8 +515,16 @@ end
 # Returns the number of times, 0 where the record is not written.
 function check_stopped_steps(path, tstep, final_time)
     isfile(path) || return 0
-    t = h5read(path, "t")
-    stopped = h5open(file -> get(HDF5.attrs(file), "stopped_at", nothing), path, "r")
+    t, stopped = try
+        h5open(path, "r") do file
+            read(file["t"]), get(HDF5.attrs(file), "stopped_at", nothing)
+        end
+    catch err
+        err isa InterruptException && rethrow()
+        check(false,
+            "$(basename(path)) at $(path) is readable HDF5: $(sprint(showerror, err))")
+        return 0
+    end
     n = length(t)
     check(
         n ≥ 1 && t ≈ collect(0:(n - 1)) .* tstep && stopped !== nothing &&
@@ -510,107 +584,6 @@ function landau_changelog_entries()
     return filter(e -> occursin(r"landau\.jl", e), entries)
 end
 
-jobs = [start(script, ["--quick"]) for script in sort!(collect(keys(QUICK)))]
-
-const WORK = mktempdir()
-const NESTED = joinpath(mktempdir(), "new dir", "deeper")
-stray = start("pd_lb_fig11.jl", ["--quick"]; out = NESTED, dir = WORK,
-    env = "GIT_DIR" => joinpath(WORK, "no-such-git-dir"))
-sweeps = start("pd_lb_fig1_2.jl", String[])
-other = start("pd_lb_fig1_2.jl", ["--quick", "--knots", "tails8", "--nbasis", "24,3,41"])
-miss = start("pd_lb_fig11.jl", ["--quick", "--tolerance", "1e-4"])
-halt = start("pd_lb_fig7_8.jl",
-    ["--quick", "--npart", "60", "--tstep", "0.03", "--seed", "4"])
-const NOT_A_DIRECTORY = joinpath(mktempdir(), "file")
-touch(NOT_A_DIRECTORY)
-unmade = start("pd_lb_fig11.jl", ["--quick"]; out = joinpath(NOT_A_DIRECTORY, "sub"))
-mplb = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--method", method])
-        for case in sort!(collect(keys(MPLB_QUICK)))
-        for method in MPLB_METHODS]
-mplb_spline = [start(MPLB_SCRIPT,
-                   ["--quick", "--discretisation", "spline",
-                       "--case", case, "--method", method])
-               for (case, method) in MPLB_SPLINE_RUNS]
-single_frame = start(MPLB_SCRIPT,
-    ["--quick", "--case", "uniform", "--method", "dougherty", "--frames", "1"])
-unknown_case = start(MPLB_SCRIPT, ["--quick", "--case", "maxwellian"])
-unknown_method = start(MPLB_SCRIPT, ["--quick", "--method", "landau"])
-unknown_disc = start(MPLB_SCRIPT, ["--quick", "--discretisation", "spectral"])
-bad_spline_method = start(MPLB_SCRIPT,
-    ["--quick", "--discretisation", "spline", "--method", "clb"])
-bad_spline_case = start(MPLB_SCRIPT,
-    ["--quick", "--discretisation", "spline", "--case", "uniform"])
-untolerant = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--method", method,
-                  "--tolerance", "0.05"])
-              for (case, method) in (("uniform", "dougherty"), ("shifted-normal", "clb"))]
-unsolved = start(MPLB_SCRIPT,
-    ["--quick", "--case", "shifted-normal", "--method", "jeyakumar", "--npart", "1000",
-        "--maxiters", "1"])
-tight = start(MPLB_SCRIPT,
-    ["--quick", "--case", "shifted-normal", "--method", "dougherty", "--tolerance", "1e-3"])
-loose = start(MPLB_SCRIPT,
-    ["--quick", "--case", "shifted-normal", "--method", "dougherty", "--tolerance", "1.5"])
-unbounded = start(MPLB_SCRIPT, ["--quick", "--method", "lb", "--maxiters", "5"])
-projected = start(MPLB_SCRIPT,
-    ["--quick", "--case", "shifted-normal", "--method", "clb", "--npart", "1000",
-        "--seed", "2"])
-landau = [start(LANDAU_SCRIPT,
-              ["--quick", "--method", method, "--case", case, "--gamma",
-                  isinteger(gamma) ? string(Int(gamma)) : string(gamma), "--no-anim"])
-          for (method, case, gamma) in LANDAU_RUNS]
-landau_rate_pairwise = start(LANDAU_SCRIPT,
-    ["--quick", "--method", "pairwise", "--gamma", "0", "--rate-check", "--no-anim"])
-landau_rate_spline = start(LANDAU_SCRIPT,
-    ["--quick", "--method", "spline", "--gamma", "0", "--rate-check", "--no-anim"])
-landau_stop = start(LANDAU_SCRIPT,
-    split("--quick --method pairwise --case bimaxwellian --tstep 1e-2 --maxiters 1 --no-anim"))
-landau_tight = start(LANDAU_SCRIPT,
-    split("--quick --method pairwise --gamma 0 --rate-check --tolerance 1e-4 --no-anim"))
-landau_missing_plot = start(LANDAU_SCRIPT,
-    split("--quick --method pairwise --case bimaxwellian --plot-only --no-anim"))
-landau_bad_method = start(LANDAU_SCRIPT, ["--quick", "--method", "splines"])
-landau_bad_case = start(LANDAU_SCRIPT, ["--quick", "--case", "maxwellian"])
-compare = start(LANDAU_SCRIPT, ["--quick", "--compare"])
-
-# The drivers outside the collision manuscripts: three alone, and the four bump-on-tail drivers,
-# training first, then projections once training has exited 0, then testing and train_hnn once
-# projections has exited 0. `PLOTTING_COPIES` holds the names of the files a driver of the chain
-# was given.
-const PLOTTING_JOBS = Dict{String, Any}(script => start(script, SHORT_RUNS[script].args)
-for script in ("analytic_quadratic.jl", "landau_damping_1d1v.jl", "vlasov_poisson.jl"))
-const PLOTTING_COPIES = Dict{String, Vector{String}}()
-const BUMP_CHAIN = @async begin
-    training = start("bump_on_tail_training.jl", SHORT_RUNS["bump_on_tail_training.jl"].args)
-    PLOTTING_JOBS["bump_on_tail_training.jl"] = training
-    wait(training.process)
-    success(training.process) || return nothing
-    projections, PLOTTING_COPIES["bump_on_tail_projections.jl"] = start_after(
-        "bump_on_tail_projections.jl", SHORT_RUNS["bump_on_tail_projections.jl"].args, training)
-    PLOTTING_JOBS["bump_on_tail_projections.jl"] = projections
-    wait(projections.process)
-    success(projections.process) || return nothing
-    for script in ("bump_on_tail_testing.jl", "bump_on_tail_train_hnn.jl")
-        PLOTTING_JOBS[script], PLOTTING_COPIES[script] = start_after(
-            script, SHORT_RUNS[script].args, projections)
-    end
-    return nothing
-end
-# The tests of the plotting functions, with and without CairoMakie, and the docs build.
-const TEST_PROGRAM = "include(\"test/plotting.jl\"); include(\"test/integration/makie_extension.jl\")"
-const PLOTTING_TESTS = start_julia("the plotting test run", "test", ["-e", TEST_PROGRAM])
-const DOCS_BUILD = start_julia("the docs build", "docs", ["docs/make.jl"])
-
-# A driver still running when the gate exits, after an error of the gate itself, is killed.
-atexit(() -> foreach(
-    job -> process_running(job.process) && kill(job.process, Base.SIGKILL),
-    [jobs; mplb; mplb_spline; untolerant; landau; collect(values(PLOTTING_JOBS));
-     [stray, sweeps, other, miss, halt, unmade, single_frame, unknown_case,
-         unknown_method, unknown_disc, bad_spline_method, bad_spline_case,
-         unsolved, tight, loose, unbounded, projected, landau_rate_pairwise,
-         landau_rate_spline, landau_stop, landau_tight, landau_missing_plot,
-         landau_bad_method, landau_bad_case, compare,
-         PLOTTING_TESTS, DOCS_BUILD]]))
-
 # The files of the checkout's own `runs` and `results`, where a driver writes without
 # `--runs-dir` and `--results-dir`, each with its modification time.
 function checkout_output()
@@ -618,741 +591,925 @@ function checkout_output()
     return [(name, mtime(joinpath(dir, name))) for dir in dirs for name in readdir(dir)]
 end
 
-# An include below loads its packages without yielding to `BUMP_CHAIN`, which starts each driver of
-# the chain only when the gate yields, so the gate first waits until the chain has started its last
-# drivers.
-timedwait(() -> istaskdone(BUMP_CHAIN), max(BUDGET - (time() - STARTED), 0.0); pollint = 1.0)
-
-# Each plotting driver included in a module of its own, which runs no `main`, so that the gate
-# reads its options without a flag; an include that ran one would write into the checkout.
-const OUTPUT_BEFORE_INCLUDES = checkout_output()
-module AnalyticQuadratic
-include(joinpath(@__DIR__, "analytic_quadratic.jl"))
-end
-module BumpTraining
-include(joinpath(@__DIR__, "bump_on_tail_training.jl"))
-end
-module BumpProjections
-include(joinpath(@__DIR__, "bump_on_tail_projections.jl"))
-end
-module BumpTesting
-include(joinpath(@__DIR__, "bump_on_tail_testing.jl"))
-end
-module BumpTrainHNN
-include(joinpath(@__DIR__, "bump_on_tail_train_hnn.jl"))
-end
-module LandauDamping
-include(joinpath(@__DIR__, "landau_damping_1d1v.jl"))
-end
-module VlasovPoissonDriver
-include(joinpath(@__DIR__, "vlasov_poisson.jl"))
-end
-const DRIVER_MODULES = ["analytic_quadratic.jl" => AnalyticQuadratic,
-    "bump_on_tail_training.jl" => BumpTraining,
-    "bump_on_tail_projections.jl" => BumpProjections,
-    "bump_on_tail_testing.jl" => BumpTesting, "bump_on_tail_train_hnn.jl" => BumpTrainHNN,
-    "landau_damping_1d1v.jl" => LandauDamping, "vlasov_poisson.jl" => VlasovPoissonDriver]
-const OUTPUT_AFTER_INCLUDES = checkout_output()
-
-println("the helpers of pd_lb_common.jl")
-let dirs = ["--runs-dir", mktempdir(), "--results-dir", mktempdir()],
-    paper = (npart = 1000, tstep = 8e-4), quick = (npart = 200,)
-
-    check(
-        try
-            pd_lb_options(["--quick", "--quick"]; paper, quick)
-            false
-        catch e
-            e isa ArgumentError
-        end,
-        "`--quick` given twice throws an ArgumentError")
-    isquick, options = pd_lb_options(dirs; paper, quick)
-    check(!isquick && options.npart == 1000 && options.tstep == 8e-4,
-        "without `--quick` the options are the manuscript's")
-    isquick, options = pd_lb_options(["--quick"; dirs]; paper, quick)
-    check(isquick && options.npart == 200 && options.tstep == 8e-4,
-        "`--quick` replaces the options it names and keeps the others")
-end
-# `0.07 / 5e-3` is `14.000000000000002` in floating point, which the rounding takes to 14 steps
-check(
-    nsteps(1.0, 8e-4) == 1250 && nsteps(5.0, 8e-4) == 6250 && nsteps(1.0, 1e-4) == 10_000 &&
-        nsteps(1.0, 5e-3) == 200 && nsteps(0.05, 8e-4) == 63 && nsteps(0.1, 1e-2) == 10 &&
-        nsteps(0.07, 5e-3) == 14,
-    "nsteps gives 1250, 6250, 10000, 200, 63, 10 and 14 steps")
-check(
-    nbasis(spline_distribution(41).basis) == 41 &&
-        ncells(spline_distribution(41).basis) == 38,
-    "41 cubic basis functions lie on 38 cells")
-let prev_dir = RUNS_DIR[], tmp = mktempdir()
-    RUNS_DIR[] = tmp
-    try
-        p = write_record("bool_check.hdf5", (flag_t = true, flag_f = false); x = [1.0])
-        h5open(p, "r") do f
-            a = HDF5.attrs(f)
-            check(
-                a["flag_t"] isa Integer && !(a["flag_t"] isa Bool) && a["flag_t"] == 1 &&
-                    a["flag_f"] isa Integer && !(a["flag_f"] isa Bool) && a["flag_f"] == 0,
-                "write_record encodes Bool attributes as Int")
-        end
-    finally
-        RUNS_DIR[] = prev_dir
-        rm(tmp; recursive = true, force = true)
-    end
+function load_driver_module(script::AbstractString)
+    mod = Core.eval(@__MODULE__, :(module $(gensym(:Driver)) end))
+    Base.include(mod, joinpath(@__DIR__, script))
+    return mod
 end
 
-println("the rate fit of lenard_bernstein.jl")
-for (temperatures, where) in (([1.0, 2.0, 1.5], "reaches"), ([1.0, 2.5, 3.0], "crosses"))
-    check(
-        try
-            MPLB.fit_rate([0.0, 1.0, 2.0], temperatures, 2.0)
-            false
-        catch e
-            e isa ArgumentError
-        end,
-        "fit_rate throws an ArgumentError where the temperature $(where) T₀: $(temperatures)")
-end
-let t = collect(0:0.1:1), fitted = MPLB.fit_rate(t, 2.0 .- exp.(-3 .* t), 2.0)
-    check(isapprox(fitted, 3.0; rtol = 1e-12),
-        "fit_rate gives the rate 3 of T₀ − exp(−3 t): $(fitted)")
-end
-check(
-    MPLB.flag_value(["--npart", "5", "--case"], "--case", "uniform") == "uniform" &&
-        MPLB.flag_value(["--case", "uniform"], "--case", "shifted-normal") == "uniform",
-    "flag_value takes the default where the flag is the last argument, and the value otherwise")
-let slices(n, nframes) =
-        try
-            MPLB.frame_slices(n, nframes)
-        catch e
-            e
-        end
-    check(
-        slices(6, 101) == 1:6 && slices(6, 2) == [1, 6] && slices(6, 3) == [1, 4, 6] &&
-            slices(6, 1) == [1] && slices(1, 1) == [1] && slices(6, 0) isa ArgumentError,
-        "frame_slices gives every slice, evenly spaced ones with the first and the last, or the " *
-        "first alone for one frame, and throws an ArgumentError for none")
-end
-let options = (npart = 200, nbasis = 41, tstep = 8e-4, final_time = 3 * 8e-4, nu = 1.0),
-    relaxed = MPLB.march(MPLB.CASES["shifted-normal"], DoughertyBracket(), options;
-        record = "unused.hdf5")
+function run_unit_checks()
+    println("the helpers of pd_lb_common.jl")
+    let dirs = ["--runs-dir", mktempdir(), "--results-dir", mktempdir()],
+        paper = (npart = 1000, tstep = 8e-4), quick = (npart = 200,)
 
-    check(
-        size(relaxed.z) == (200, 4) &&
-            relaxed.final.particles.v[1, :] == relaxed.z[:, end] &&
-            relaxed.initial.particles.v[1, :] == relaxed.z[:, 1] &&
-            relaxed.z[:, end] != relaxed.z[:, 1],
-        "march returns the initial particles at the first column of z and the final ones at " *
-        "the last")
-end
-
-println("the options of lenard_bernstein.jl")
-for (args, refused) in MPLB_REFUSED
-    edge_dir = mktempdir()
-    runs, results = joinpath(edge_dir, "runs"), joinpath(edge_dir, "results")
-    check(
-        try
-            MPLB.lb_options([split(args); "--runs-dir"; runs; "--results-dir"; results])
-            false
-        catch e
-            e isa ArgumentError && occursin(refused, e.msg)
-        end,
-        "lb_options refuses $(args) with ArgumentError naming $(refused)")
-    check(!ispath(runs) && !ispath(results), "it creates neither --runs-dir nor --results-dir")
-end
-
-println("the options and the rate check of landau.jl")
-for (args, refused) in LANDAU_REFUSED
-    edge_dir = mktempdir()
-    runs, results = joinpath(edge_dir, "runs"), joinpath(edge_dir, "results")
-    check(
-        try
-            LandauDriver.landau_options([split(args); "--runs-dir"; runs; "--results-dir";
-                                         results])
-            false
-        catch e
-            e isa ArgumentError && startswith(e.msg, refused)
-        end,
-        "landau_options refuses $(args) with the ArgumentError $(refused)")
-    check(!ispath(runs) && !ispath(results), "it creates neither --runs-dir nor --results-dir")
-end
-let rate = LandauDriver.rate_check("pairwise", 1.5)
-    check(rate.difference ≤ 1.5 && !rate.passes,
-        "the rate check fails at the tolerance 1.5, above the relative difference to its " *
-        "control: $(rate.control_difference)")
-end
-let rate = LandauDriver.rate_check("spline", LANDAU_RATE_TOLERANCE)
-    check(rate.passes && rate.shear_difference ≤ LANDAU_RATE_TOLERANCE,
-        "the spline Maxwell-molecule rate check passes aligned and rotated shear T₁₂: " *
-        "λ=$(rate.λ), λ_shear=$(rate.λ_shear)")
-end
-
-for job in jobs
-    println(job.script)
-    output = finish(job)
-    expected = QUICK[job.script]
-    foreach(name -> check_figure(joinpath(job.results, name)), expected.figures)
-    for (name, parameters) in expected.records
-        check_record(joinpath(job.runs, name), job.args, parameters)
-    end
-    if job.script == "pd_lb_fig11.jl"
-        times, errors = cumulant_rows(output)
-        check(times == [0.01, 0.02, 0.03],
-            "pd_lb_fig11.jl prints the relative error of κ₄ at t = 0.01, 0.02, 0.03: $(times)")
-        check(!isempty(errors) && all(<(5e-3), errors),
-            "pd_lb_fig11.jl's relative errors lie below 5e-3: $(errors)")
-        record = joinpath(job.runs, "pd_lb_fig11.hdf5")
-        if isfile(record)
-            residual = midpoint_residual(record, 1e-2)
-            check(residual < MIDPOINT_RESIDUAL,
-                "the first step of pd_lb_fig11.jl solves the implicit midpoint rule: $(residual)")
-        end
-    elseif job.script == "pd_lb_fig7_8.jl" &&
-           isfile(joinpath(job.runs, "pd_lb_fig7_8.hdf5"))
-        drawn = initialize!(ParticleDistribution(1, 1, 200),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 2))
-        z = h5read(joinpath(job.runs, "pd_lb_fig7_8.hdf5"), "z")
-        check(z[:, 1] == drawn.particles.v[1, :],
-            "pd_lb_fig7_8.jl starts from the velocities of the seed 2")
-    elseif job.script == "pd_lb_fig3_6.jl"
-        for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
-            isfile(joinpath(job.runs, record)) || continue
-            example = ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1)
-            drawn = initialize!(ParticleDistribution(1, 1, 200), example)
-            z = h5read(joinpath(job.runs, record), "z")
-            check(z[:, 1] == drawn.particles.v[1, :],
-                "$(record) starts from the velocities of the seed 1")
-        end
-    elseif job.script == "pd_lb_fig1_2.jl"
-        quick = Dict(expected.records)
-        M, norms = check_sweep(
-            job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis,
-            output)
-        check_sweep(job.runs, "pd_lb_fig2.hdf5", quick["pd_lb_fig2.hdf5"].sweep_npart, output)
-        if length(M) ≥ 2
-            p = fitted_exponent(cell_width.(M), norms)
-            check(FIG1_EXPONENT[1] ≤ p ≤ FIG1_EXPONENT[2],
-                "the exponent of figure 1 lies in $(FIG1_EXPONENT): $(p)")
-        end
-    end
-end
-
-println("pd_lb_fig11.jl in an empty working directory, outside a git checkout")
-finish(stray)
-check(isempty(readdir(WORK)), "the working directory stays empty: $(readdir(WORK))")
-check(isfile(joinpath(stray.results, "pd_lb_fig11.pdf")),
-    "--results-dir is created and holds the figure")
-if check(isfile(joinpath(stray.runs, "pd_lb_fig11.hdf5")),
-    "--runs-dir is created and holds the record")
-    commit = h5open(file -> get(HDF5.attrs(file), "commit", nothing),
-        joinpath(stray.runs, "pd_lb_fig11.hdf5"), "r")
-    check(commit == "unknown", "commit is \"unknown\" outside a git checkout, got $(commit)")
-    command = h5open(file -> get(HDF5.attrs(file), "command", nothing),
-        joinpath(stray.runs, "pd_lb_fig11.hdf5"), "r")
-    check(command == Base.shell_escape(stray.args...) && occursin("'", command),
-        "command quotes the paths with a space: $(command)")
-end
-
-println("pd_lb_fig1_2.jl with the manuscript's parameters")
-output = finish(sweeps)
-check(occursin("the operator stops: ", output), "a point stops and is left out of its figure")
-for (name, figure, h, bounds, parameters) in (
-    ("pd_lb_fig1.hdf5", "pd_lb_fig1.pdf", cell_width, FIG1_EXPONENT,
-    (; FIG12_DEFAULTS.npart, FIG12_DEFAULTS.nbasis)),
-    ("pd_lb_fig2.hdf5", "pd_lb_fig2.pdf", N -> 1 / N, FIG2_EXPONENT,
-    (; FIG12_DEFAULTS.sweep_nbasis, FIG12_DEFAULTS.sweep_npart)))
-    # the last parameter holds the points of the sweep
-    points = last(parameters)
-    check_figure(joinpath(sweeps.results, figure))
-    check_record(joinpath(sweeps.runs, name), sweeps.args,
-        (; parameters..., seed = FIG12_DEFAULTS.seed, knots = "uniform"))
-    reached, values = check_sweep(sweeps.runs, name, points, output)
-    check(4 * length(reached) ≥ length(points),
-        "$(name) computes at least a quarter of its $(length(points)) points: $(length(reached))")
-    length(reached) ≥ 2 || continue
-    p = fitted_exponent(h.(reached), values)
-    check(bounds[1] ≤ p ≤ bounds[2], "the exponent of $(figure) lies in $(bounds): $(p)")
-end
-
-println("pd_lb_fig1_2.jl with a basis too small for the spline")
-output = finish(other; fails = true, timed = false)
-check(
-    occursin(
-        "ArgumentError: 3 basis functions leave no core cell beside 8 tail cells on each side",
-        output),
-    "it stops with the ArgumentError of the tails8 knots")
-check(!isfile(joinpath(other.results, "pd_lb_fig1.pdf")), "pd_lb_fig1.pdf is not written")
-
-println("pd_lb_fig11.jl with a tolerance below its relative errors")
-output = finish(miss; fails = true)
-times, _ = cumulant_rows(output)
-check(times == [0.01, 0.02, 0.03], "it prints the three relative errors: $(times)")
-
-println("pd_lb_fig7_8.jl with a run that the projection stops")
-output = finish(halt; fails = true, timed = false)
-check(occursin("DomainError", output), "it stops with the DomainError of the projection")
-foreach(name -> check(!isfile(joinpath(halt.results, name)), "$(name) is not written"),
-    ["pd_lb_fig7.pdf", "pd_lb_fig8.pdf"])
-check_record(joinpath(halt.runs, "pd_lb_fig7_8.hdf5"), halt.args,
-    (npart = 60, tstep = 0.03, seed = 4))
-let record = joinpath(halt.runs, "pd_lb_fig7_8.hdf5"),
-    n = check_stopped_steps(record, 0.03, QUICK["pd_lb_fig7_8.jl"].records[1][2].final_time)
-
-    if n ≥ 1
-        drawn = initialize!(ParticleDistribution(1, 1, 60),
-            DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 4))
-        z = h5read(record, "z")
-        check(size(z) == (60, n), "it records the velocities of each step: z of size $(size(z))")
-        check(z[:, 1] == drawn.particles.v[1, :], "it records the velocities of the seed 4 first")
-    end
-end
-
-println("pd_lb_fig11.jl with a --runs-dir that cannot be created")
-output = finish(unmade; fails = true, timed = false)
-check(occursin("--runs-dir `$(unmade.runs)` cannot be created", output),
-    "it names the path given: $(unmade.runs)")
-
-for job in mplb
-    case, method = job.args[3], job.args[5]
-    println("$(job.script) --case $(case) --method $(method)")
-    run_output = finish(job)
-    run_stem = "lenard_bernstein_$(case)_$(method)"
-    foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name)")),
-        MPLB_FIGURES)
-    run_record = joinpath(job.runs, run_stem * ".hdf5")
-    check_record(run_record, job.args, (; MPLB_QUICK[case]..., case, method))
-    isfile(run_record) || continue
-    check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
-        "$(run_stem).hdf5 records no stopped_at")
-    if method == "dougherty"
-        local example, seed = MPLB_EXAMPLES[case]
-        local z = h5read(run_record, "z")
-        local drawn = initialize!(ParticleDistribution(1, 1, size(z, 1)), example)
-        check(z[:, 1] == drawn.particles.v[1, :],
-            "$(run_stem).hdf5 starts from the velocities of the seed $(seed)")
-    end
-    if !(case == "shifted-normal" && method in ("dougherty", "jeyakumar"))
         check(
-            match(RATE_ROW, run_output) === nothing &&
-                !isfile(joinpath(job.results, run_stem * "_rate.md")),
-            "it runs no rate check")
-        continue
-    end
-    check_figure(joinpath(job.results, run_stem * "_rate.md"))
-    rate = match(RATE_ROW, run_output)
-    control = match(CONTROL_ROW, run_output)
-    check(rate !== nothing && control !== nothing, "it prints the rate check and its control") ||
-        continue
-    fitted, closed = parse.(Float64, rate.captures)
-    alternative_closed = parse(Float64, control[1])
-    expected, alternative = method == "dougherty" ? (2.0, 1.0) : (1.0, 2.0)
-    rate_temperature = h5read(run_record, "rate_temperature")
-    check(isapprox(first(rate_temperature), 1.0; rtol = 1e-12),
-        "the rate check starts at the temperature 1: $(first(rate_temperature))")
-    check(
-        isapprox(closed, expected; rtol = 1e-5) &&
-            isapprox(alternative_closed, alternative; rtol = 1e-5),
-        "the closed form is $(expected) and the control $(alternative): " *
-        "it prints $(closed) and $(alternative_closed)")
-    difference = abs(fitted - expected) / expected
-    check(difference ≤ MPLB_RATE_TOLERANCE,
-        "the fitted rate $(fitted) lies within 5 % of the closed form: $(difference)")
-    control_difference = abs(fitted - alternative) / alternative
-    check(control_difference > MPLB_RATE_TOLERANCE,
-        "the fitted rate lies more than 5 % from the control: $(control_difference)")
-end
-
-for (job, (case, method)) in zip(mplb_spline, MPLB_SPLINE_RUNS)
-    println("$(job.script) --discretisation spline --case $(case) --method $(method)")
-    run_output = finish(job)
-    run_stem = "lenard_bernstein_$(case)_$(method)_spline"
-    foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name)")),
-        MPLB_SPLINE_FIGURES)
-    run_record = joinpath(job.runs, run_stem * ".hdf5")
-    check_record(run_record, job.args,
-        (discretisation = "spline", case = case, method = method))
-    isfile(run_record) || continue
-    check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
-        "$(run_stem).hdf5 records no stopped_at")
-    if case == "skewed-bimodal"
-        m = match(MEHLER_ROW, run_output)
-        if check(m !== nothing, "it prints the Mehler L² and κ₃/κ₄ cumulant check")
-            l2, r3, c3, d3, r4, c4, d4 = parse.(Float64, m.captures)
-            check(l2 < MPLB_MEHLER_L2_TOLERANCE,
-                "Mehler L² error $(l2) lies below $(MPLB_MEHLER_L2_TOLERANCE)")
-            check(d3 ≤ MPLB_MEHLER_RATE_TOLERANCE && d4 ≤ MPLB_MEHLER_RATE_TOLERANCE,
-                "κ₃ rate $(r3) (closed $(c3), diff $(d3)) and κ₄ rate $(r4) (closed $(c4), " *
-                "diff $(d4)) lie within $(MPLB_MEHLER_RATE_TOLERANCE)")
-        end
-    end
-end
-
-println("$(MPLB_SCRIPT) --case uniform --method dougherty with --frames 1")
-finish(single_frame)
-foreach(MPLB_FIGURES) do name
-    stem = "lenard_bernstein_uniform_dougherty"
-    check_figure(joinpath(single_frame.results, "$(stem)_$(name)"))
-end
-
-for (job, expected_msg) in (
-    (unknown_case, "ArgumentError: unknown --case `maxwellian`"),
-    (unknown_method, "ArgumentError: unknown --method `landau`"),
-    (unknown_disc, "ArgumentError: unknown --discretisation `spectral`"),
-    (bad_spline_method, "ArgumentError: `--discretisation spline` supports only"),
-    (bad_spline_case, "ArgumentError: `--discretisation spline` does not support"))
-    println("$(job.script) $(join(job.args[1:end-4], " "))")
-    edge_output = finish(job; fails = true, timed = false)
-    check(occursin(expected_msg, edge_output),
-        "it stops with $(expected_msg)")
-    check(!ispath(job.runs) && !ispath(job.results),
-        "it creates neither --runs-dir nor --results-dir")
-end
-
-for job in untolerant
-    println("$(MPLB_SCRIPT) $(join(job.args[2:5], " ")) with --tolerance, which only the " *
-            "rate check takes")
-    edge_output = finish(job; fails = true, timed = false)
-    check(occursin("ArgumentError: unknown argument `--tolerance`", edge_output),
-        "it stops with the ArgumentError that names --tolerance")
-    check(!ispath(job.runs) && !ispath(job.results),
-        "it creates neither --runs-dir nor --results-dir")
-end
-
-println("$(MPLB_SCRIPT) with a collision midpoint solve that does not converge")
-let unsolved_output = finish(unsolved; fails = true, timed = false),
-    stem = "lenard_bernstein_shifted-normal_jeyakumar",
-    record = joinpath(unsolved.runs, stem * ".hdf5")
-
-    check(
-        occursin("the collision midpoint iteration did not converge", unsolved_output),
-        "it stops with the error of the collision midpoint solve")
-    foreach(
-        name -> check(!isfile(joinpath(unsolved.results, "$(stem)_$(name)")),
-            "$(stem)_$(name) is not written"),
-        MPLB_FIGURES)
-    check_record(record, unsolved.args, (npart = 1000,))
-    n = check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
-    if n ≥ 1
-        z = h5read(record, "z")
-        check(size(z) == (1000, n), "it records the velocities of each step: z of size $(size(z))")
-        check(
-            h5open(
-                file -> haskey(file, "rate_t") &&
-                        length(read(file, "rate_t")) == 64 &&
-                        length(read(file, "rate_temperature")) == 64,
-                record,
-                "r"),
-            "it records the 64 samples of its rate check")
-    end
-end
-
-for (job, condition) in ((tight, "closed form"), (loose, "control"))
-    println("$(MPLB_SCRIPT) with $(join(job.args[1:7], " ")), where the $(condition) fails")
-    edge_output = finish(job; fails = true)
-    check(occursin("the rate check fails at the tolerance", edge_output),
-        "it says that the rate check fails")
-    stem = "lenard_bernstein_shifted-normal_dougherty"
-    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name)")), MPLB_FIGURES)
-    check(isfile(joinpath(job.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
-end
-
-println("$(MPLB_SCRIPT) --method lb with --maxiters, which only the metriplectic methods take")
-let edge_output = finish(unbounded; fails = true, timed = false)
-    check(occursin("ArgumentError: unknown argument `--maxiters`", edge_output),
-        "it stops with the ArgumentError that names --maxiters")
-    check(!ispath(unbounded.runs) && !ispath(unbounded.results),
-        "it creates neither --runs-dir nor --results-dir")
-end
-
-println("$(MPLB_SCRIPT) --case shifted-normal --method clb with a run that the projection stops")
-let projected_output = finish(projected; fails = true, timed = false),
-    stem = "lenard_bernstein_shifted-normal_clb",
-    record = joinpath(projected.runs, stem * ".hdf5")
-
-    check(occursin("DomainError", projected_output),
-        "it stops with the DomainError of the projection")
-    foreach(
-        name -> check(!isfile(joinpath(projected.results, "$(stem)_$(name)")),
-            "$(stem)_$(name) is not written"),
-        MPLB_FIGURES)
-    check_record(record, projected.args, (npart = 1000, seed = 2))
-    check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
-end
-
-# The text that `RANKING` must not match: each driver's output and table, the docs section and
-# the CHANGELOG entries.
-ranked_texts = Pair{String, String}[]
-
-for (job, (method, case, gamma)) in zip(landau, LANDAU_RUNS)
-    gtag = isinteger(gamma) ? string(Int(gamma)) : string(gamma)
-    println("$(LANDAU_SCRIPT) --method $(method) --case $(case) --gamma $(gtag)")
-    run_output = finish(job)
-    push!(ranked_texts, "the output of $(LANDAU_SCRIPT) --method $(method) --case $(case)" =>
-        run_output)
-    stem = "landau_$(case)_$(method)_gamma$(gtag)"
-    record = joinpath(job.runs, stem * ".hdf5")
-    check_record(record, job.args,
-        (method = method, case = case, gamma = gamma, rate_check = 0,
-            is_pure_spline = Int(method == "spline")))
-    check(!occursin("rate check", run_output), "it prints no rate check without --rate-check")
-    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
-        LANDAU_FIGURES)
-    summary_md = joinpath(job.results, "landau_summary.md")
-    check_figure(summary_md)
-    isfile(summary_md) &&
-        push!(ranked_texts, "landau_summary.md ($(method)/$(case))" =>
-            read(summary_md, String))
-    isfile(record) &&
-        check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), record, "r"),
-            "$(stem).hdf5 records no stopped_at")
-end
-
-for (job, method) in ((landau_rate_pairwise, "pairwise"), (landau_rate_spline, "spline"))
-    println("$(LANDAU_SCRIPT) --method $(method) --gamma 0 --rate-check")
-    rate_output = finish(job)
-    stem = "landau_bimaxwellian_$(method)_gamma0"
-    record = joinpath(job.runs, stem * ".hdf5")
-    table = joinpath(job.results, stem * "_rate.md")
-
-    push!(ranked_texts, "the output of the rate check ($(method))" => rate_output)
-    foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
-        LANDAU_FIGURES)
-    check_figure(table)
-    isfile(table) &&
-        push!(ranked_texts, "the rate table ($(method))" => read(table, String))
-    check_record(record, job.args, (method = method, gamma = 0.0, rate_check = 1))
-    rate = match(LANDAU_RATE_ROW, rate_output)
-    control = match(LANDAU_CONTROL_ROW, rate_output)
-    if check(rate !== nothing && control !== nothing, "it prints the rate check and its control")
-        λ, closed, λ_rot, λ_shear = parse.(Float64, rate.captures[2:5])
-        alternative = parse(Float64, control[1])
-        check(
-            isapprox(closed, LANDAU_RATE; rtol = 1e-8) &&
-                isapprox(alternative, LANDAU_CONTROL; rtol = 1e-8),
-            "the closed form is 8 and the control 4: it prints $(closed) and $(alternative)")
-        difference = abs(λ - LANDAU_RATE) / LANDAU_RATE
-        rot_diff = abs(λ_rot - LANDAU_RATE) / LANDAU_RATE
-        shear_diff = abs(λ_shear - LANDAU_RATE) / LANDAU_RATE
-        check(
-            difference ≤ LANDAU_RATE_TOLERANCE &&
-                rot_diff ≤ LANDAU_RATE_TOLERANCE &&
-                shear_diff ≤ LANDAU_RATE_TOLERANCE,
-            "aligned ($(λ)), rotated ($(λ_rot)), and shear T₁₂ ($(λ_shear)) rates lie within 2 % of 8")
-        control_difference = abs(λ - LANDAU_CONTROL) / LANDAU_CONTROL
-        shear_control_diff = abs(λ_shear - LANDAU_CONTROL) / LANDAU_CONTROL
-        check(
-            control_difference > LANDAU_RATE_TOLERANCE &&
-                shear_control_diff > LANDAU_RATE_TOLERANCE,
-            "aligned and shear rates lie more than 2 % from control 4")
-        isfile(record) && check(
-            h5open(record, "r") do file
-                a = HDF5.attrs(file)
-                isapprox(a["rate_measured"], λ; rtol = 1e-6) &&
-                    isapprox(a["rate_shear_measured"], λ_shear; rtol = 1e-6)
+            try
+                pd_lb_options(["--quick", "--quick"]; paper, quick)
+                false
+            catch e
+                e isa ArgumentError
             end,
-            "$(stem).hdf5 records the measured aligned and shear rates")
+            "`--quick` given twice throws an ArgumentError")
+        isquick, options = pd_lb_options(dirs; paper, quick)
+        check(!isquick && options.npart == 1000 && options.tstep == 8e-4,
+            "without `--quick` the options are the manuscript's")
+        isquick, options = pd_lb_options(["--quick"; dirs]; paper, quick)
+        check(isquick && options.npart == 200 && options.tstep == 8e-4,
+            "`--quick` replaces the options it names and keeps the others")
     end
-end
-
-println("$(LANDAU_SCRIPT) with a step that does not converge")
-let stop_output = finish(landau_stop; fails = true),
-    stem = "landau_bimaxwellian_pairwise_gamma-3",
-    record = joinpath(landau_stop.runs, stem * ".hdf5")
-
+    # `0.07 / 5e-3` is `14.000000000000002` in floating point, which the rounding takes to 14 steps
     check(
-        occursin("STOPPED at step", stop_output) && occursin("stopped early", stop_output),
-        "it reports the early stop and exits non-zero")
-    foreach(
-        name -> check(!isfile(joinpath(landau_stop.results, "$(stem)_$(name).pdf")),
-            "$(stem)_$(name).pdf is not written"),
-        LANDAU_FIGURES)
-    check_record(record, landau_stop.args, (method = "pairwise", ncell = 8, tstep = 1e-2))
-    n = check_stopped_steps(record, 1e-2, 10 * 1e-2)
-    if n ≥ 1
-        reason = h5open(file -> get(HDF5.attrs(file), "stop_reason", ""), record, "r")
-        check(!isempty(reason), "$(stem).hdf5 records a non-empty stop_reason: $(reason)")
-        v = h5read(record, "v")
-        check(size(v) == (2, 16^2, n),
-            "it records the velocities of each step: v of size $(size(v))")
-    end
-end
-
-println("$(LANDAU_SCRIPT) with a rate check below its relative difference")
-let tight_output = finish(landau_tight; fails = true),
-    stem = "landau_bimaxwellian_pairwise_gamma0"
-
-    check(occursin("the rate check fails at the tolerance", tight_output),
-        "it says that the rate check fails")
-    foreach(name -> check_figure(joinpath(landau_tight.results, "$(stem)_$(name).pdf")),
-        LANDAU_FIGURES)
-    check(isfile(joinpath(landau_tight.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
-end
-
-println("$(LANDAU_SCRIPT) --plot-only with a missing HDF5 record")
-let po_output = finish(landau_missing_plot; fails = true, timed = false)
-    check(occursin("HDF5 record not found for --plot-only", po_output),
-        "it reports the missing HDF5 record cleanly")
-end
-
-for (job, expected_msg) in (
-    (landau_bad_method, "ArgumentError: unknown --method `splines`"),
-    (landau_bad_case, "ArgumentError: unknown --case `maxwellian`"))
-    println("$(LANDAU_SCRIPT) invalid CLI $(join(job.args[1:end-4], " "))")
-    edge_output = finish(job; fails = true, timed = false)
-    check(occursin(expected_msg, edge_output), "it stops with $(expected_msg)")
-    check(!ispath(job.runs) && !ispath(job.results),
-        "it creates neither --runs-dir nor --results-dir")
-end
-
-println("$(LANDAU_SCRIPT) --compare")
-let compare_output = finish(compare), table = joinpath(compare.results, "landau_compare.md")
-    push!(ranked_texts, "the output of $(LANDAU_SCRIPT) --compare" => compare_output)
-    foreach(name -> check_figure(joinpath(compare.results, name)),
-        ["landau_compare_pairwise.pdf", "landau_compare_particle-spline.pdf",
-            "landau_compare_spline.pdf"])
-    check_record(joinpath(compare.runs, "landau_compare.hdf5"), compare.args, COMPARE_QUICK)
-    check_figure(table)
-    if isfile(table)
-        text = read(table, String)
-        push!(ranked_texts, "the comparison's table" => text)
-        lines = split(text, '\n')
-        prows = filter(!isnothing, map(line -> match(COMPARE_PARTICLE_ROW, line), lines))
-        srows = filter(!isnothing, map(line -> match(COMPARE_SPLINE_ROW, line), lines))
-        psizes = Set((row[1], parse(Int, row[2]), parse(Int, row[3])) for row in prows)
-        expected_p = Set((method, n^2, (ncell + 2)^2)
-        for method in ("pairwise", "particle-spline")
-        for n in COMPARE_QUICK.lattice for ncell in COMPARE_QUICK.ncell)
-        ssizes = Set(parse(Int, row[1]) for row in srows)
-        expected_s = Set((ncell + 2)^2 for ncell in COMPARE_QUICK.ncell)
-        check(length(prows) == length(expected_p) && psizes == expected_p,
-            "the table holds one particle row per method, lattice and cell count: $(length(prows)) rows")
-        check(length(srows) == length(expected_s) && ssizes == expected_s,
-            "the table holds one pure spline row per cell count: $(length(srows)) rows")
-        wrong = String[]
-        stopped = Set{Tuple{Int, Int}}()
-        for row in prows
-            N, M, dN = parse.(Int, row.captures[2:4])
-            closed = parse(Float64, row[8])
-            verdict = 2N ≥ M - 1 ? "holds" : "fails"
-            dN == 2N && row[5] == verdict || push!(wrong, "$(row.match): rank")
-            isapprox(closed, -LANDAU_RATE; atol = 1e-4) ||
-                push!(wrong, "$(row.match): closed")
-            row[6] == "yes" || push!(wrong, "$(row.match): support")
-            stop = match(r"^stops, rank (\d+)$", row[7])
-            if stop !== nothing
-                push!(stopped, (N, M))
-                row[1] == "particle-spline" && parse(Int, stop[1]) < M - 1 &&
-                row[9] == row[10] == "—" ||
-                    push!(wrong, "$(row.match): stop")
-                continue
+        nsteps(1.0, 8e-4) == 1250 && nsteps(5.0, 8e-4) == 6250 &&
+            nsteps(1.0, 1e-4) == 10_000 &&
+            nsteps(1.0, 5e-3) == 200 && nsteps(0.05, 8e-4) == 63 &&
+            nsteps(0.1, 1e-2) == 10 &&
+            nsteps(0.07, 5e-3) == 14,
+        "nsteps gives 1250, 6250, 10000, 200, 63, 10 and 14 steps")
+    check(
+        nbasis(spline_distribution(41).basis) == 41 &&
+            ncells(spline_distribution(41).basis) == 38,
+        "41 cubic basis functions lie on 38 cells")
+    let prev_dir = RUNS_DIR[], tmp = mktempdir()
+        RUNS_DIR[] = tmp
+        try
+            p = write_record("bool_check.hdf5", (flag_t = true, flag_f = false); x = [1.0])
+            h5open(p, "r") do f
+                a = HDF5.attrs(f)
+                check(
+                    a["flag_t"] isa Integer && !(a["flag_t"] isa Bool) &&
+                        a["flag_t"] == 1 &&
+                        a["flag_f"] isa Integer && !(a["flag_f"] isa Bool) &&
+                        a["flag_f"] == 0,
+                    "write_record encodes Bool attributes as Int")
             end
-            measured, err = parse.(Float64, (row[7], row[9]))
-            isapprox(err, abs(measured + LANDAU_RATE) / LANDAU_RATE; rtol = 5e-3, atol = 2e-5) ||
-                push!(wrong, "$(row.match): error")
-            occursin(r"^[+-]", row[7]) || push!(wrong, "$(row.match): sign")
+        finally
+            RUNS_DIR[] = prev_dir
+            rm(tmp; recursive = true, force = true)
         end
-        for row in srows
-            measured, closed, err = parse.(Float64, (row[2], row[3], row[4]))
-            isapprox(closed, -LANDAU_RATE; atol = 1e-4) ||
-                push!(wrong, "$(row.match): spline closed")
-            isapprox(err, abs(measured - closed) / abs(closed); rtol = 5e-3, atol = 2e-5) ||
-                push!(wrong, "$(row.match): spline error")
-            measured < 0 || push!(wrong, "$(row.match): spline sign")
+    end
+
+    println("the helpers of gate.jl")
+    let tmp = mktempdir(), corrupt = joinpath(tmp, "truncated.hdf5")
+        write(corrupt, zeros(UInt8, 4184))
+        reports = Tuple{Bool, String}[]
+        ok = check_record(corrupt, String[], NamedTuple();
+            report = (cond, msg) -> (push!(reports, (cond, String(msg))); cond))
+        rm(tmp; recursive = true, force = true)
+        check(!ok && any(r -> !r[1] && occursin(corrupt, r[2]), reports),
+            "check_record records a clean FAIL naming the path on a corrupt HDF5 file")
+    end
+    check(MAX_CONCURRENT_JOBS == 4 && JOB_SEMAPHORE.sem_size == 4,
+        "gate.jl caps concurrent Julia subprocesses at 4 via JOB_SEMAPHORE")
+    let sem = Base.Semaphore(2), peak = Threads.Atomic{Int}(0)
+        t0 = time()
+        batch = withenv("OPENBLAS_NUM_THREADS" => "8") do
+            jobs_batch = [launch_job("cap_probe_$(i)", String[],
+                              `/bin/sh -c 'sleep 0.5; printf "%s" "$OPENBLAS_NUM_THREADS"'`;
+                              semaphore = sem, budget = 0.9) for i in 1:4]
+            # Monitor semaphore concurrency while the batch runs.
+            monitor = @async begin
+                while any(j -> !istaskdone(j.task), jobs_batch)
+                    cur = sem.curr_cnt
+                    cur > peak[] && (peak[] = cur)
+                    sleep(0.05)
+                end
+            end
+            foreach(j -> wait(j.task), jobs_batch)
+            wait(monitor)
+            return jobs_batch
         end
-        check(isempty(wrong),
-            "every comparison row carries consistent rank, support, closed form −8, sign, and error: $(wrong)")
-        check(stopped == Set([(144, 289), (144, 324)]),
-            "particle-spline stops at N = 144 on M = 289 and M = 324, and nowhere else: $(stopped)")
-        verdicts = Dict((parse(Int, row[2]), parse(Int, row[3])) => row[5] for row in prows)
+        elapsed = time() - t0
+        outs = [read(j.log, String) for j in batch]
+        starts = sort([j.started_at for j in batch])
         check(
-            get(verdicts, (144, 289), "") == "holds" &&
-                get(verdicts, (144, 324), "") == "fails",
-            "N = 144 holds at M = 289, where dN = M − 1, and fails at M = 324")
-        signs = Dict(row[1] => parse(Float64, row[7])
-        for row in prows if (row[2], row[3]) == ("400", "324"))
-        check(get(signs, "pairwise", 0.0) < 0 && get(signs, "particle-spline", 0.0) < 0,
-            "at N = 400, M = 324 the rate of each particle method is negative: $(signs)")
+            all(j -> j.status === :ok && j.process !== nothing && success(j.process), batch) &&
+                elapsed ≥ 0.9 && (starts[3] - starts[1]) ≥ 0.4,
+            "launch_job throttles to semaphore size and starts each child timer after acquire")
+        check(peak[] ≤ 2, "semaphore active count stayed within cap 2: peak=$(peak[])")
+        check(all(==("1"), outs),
+            "launch_job propagates OPENBLAS_NUM_THREADS=1 over parent env: $(outs)")
+        hang = launch_job("timeout_probe", String[], `/bin/sh -c 'sleep 10'`;
+            semaphore = sem, budget = 0.3)
+        wait(hang.task)
+        check(
+            hang.status === :timed_out && hang.process !== nothing &&
+                !process_running(hang.process),
+            "launch_job kills a child that exceeds its per-child budget")
     end
-end
 
-println("the text that names the Landau methods")
-let section = landau_docs_section(), entries = landau_changelog_entries()
-    check(!isempty(section),
-        "docs/src/scripts/collisions.md has the section $(LANDAU_DOCS_HEADING)")
-    check(!isempty(entries), "CHANGELOG.md has an entry that names landau.jl")
-    push!(ranked_texts, "the Landau section of docs/src/scripts/collisions.md" => section)
-    foreach(entry -> push!(ranked_texts, "the CHANGELOG entry" => entry), entries)
-    hits = [name * ": " * m.match for (name, text) in ranked_texts
-            for m in eachmatch(RANKING, text)]
-    check(isempty(hits), "no text ranks the methods: $(hits)")
-end
-
-println("the figures of the scripts")
-for script in filter(endswith(".jl"), readdir(joinpath(ROOT, "scripts")))
-    hits = makie_calls(read(joinpath(ROOT, "scripts", script), String))
-    check(isempty(hits), "$(script) builds no figure, axis, legend or plot: $(hits)")
-end
-
-println("the default options of the plotting drivers")
-check(OUTPUT_AFTER_INCLUDES == OUTPUT_BEFORE_INCLUDES,
-    "including the plotting drivers runs none of them: runs/ and results/ are unchanged")
-let dirs = ["--runs-dir", mktempdir(), "--results-dir", mktempdir()]
-    for (script, driver) in DRIVER_MODULES
-        options = Base.structdiff(driver.driver_options(dirs),
-            NamedTuple{(:runs_dir, :results_dir)})
-        check(options == DRIVER_DEFAULTS[script],
-            "$(script) defaults to $(DRIVER_DEFAULTS[script]): $(options)")
+    println("the rate fit of lenard_bernstein.jl")
+    for (temperatures, where) in (([1.0, 2.0, 1.5], "reaches"), (
+        [1.0, 2.5, 3.0], "crosses"))
+        check(
+            try
+                MPLB.fit_rate([0.0, 1.0, 2.0], temperatures, 2.0)
+                false
+            catch e
+                e isa ArgumentError
+            end,
+            "fit_rate throws an ArgumentError where the temperature $(where) T₀: $(temperatures)")
     end
-end
-check(
-    LandauDamping.RUNS == ((1025, 0.05), (2049, 0.025)) &&
-        LandauDamping.TSPAN == (0.0, 40.0),
-    "landau_damping_1d1v.jl runs nv = 1025 at dt = 0.05 and nv = 2049 at dt = 0.025 to t = 40")
-
-println("the drift report of analytic_quadratic.jl")
-# No run of the driver exceeds the bound, so a synthetic `H` exceeds it at the second save after
-# `t = 0`; a count that includes `t = 0` gives 3.
-let bound = (AnalyticQuadratic.TEST_β * AnalyticQuadratic.DT_REDUCED)^2,
-    r = AnalyticQuadratic.drift_report([1.0, 1.0, 1.0 + 2bound, 1.0]),
-    r₀ = AnalyticQuadratic.drift_report([1.0, 1.0, 1.0 + bound / 2])
-
-    check(r.bound == bound && r.first_exceedance == 2 && r.max_drift ≈ 2bound,
-        "the first save above the bound is counted from the save after t = 0: $(r)")
-    check(r₀.first_exceedance == 0 && r₀.max_drift ≈ bound / 2,
-        "a history within the bound has no exceedance: $(r₀)")
-end
-
-for script in first.(DRIVER_MODULES)
-    expected = SHORT_RUNS[script]
-    println(join([script; expected.args], " "))
-    # projections starts once training has exited 0, testing and train_hnn once projections has
-    # exited 0
-    timedwait(() -> haskey(PLOTTING_JOBS, script) || istaskdone(BUMP_CHAIN),
-        max(BUDGET - (time() - STARTED), 0.0); pollint = 1.0)
-    if !check(haskey(PLOTTING_JOBS, script), "$(script) starts")
-        istaskfailed(BUMP_CHAIN) && showerror(stdout, BUMP_CHAIN.exception)
-        continue
+    let t = collect(0:0.1:1), fitted = MPLB.fit_rate(t, 2.0 .- exp.(-3 .* t), 2.0)
+        check(isapprox(fitted, 3.0; rtol = 1e-12),
+            "fit_rate gives the rate 3 of T₀ − exp(−3 t): $(fitted)")
     end
-    job = PLOTTING_JOBS[script]
-    finish(job; timed = false)
-    given = get(PLOTTING_COPIES, script, String[])
-    runs = isdir(job.runs) ? setdiff(readdir(job.runs), given) : String[]
-    results = isdir(job.results) ? readdir(job.results) : String[]
-    check(runs == sort(expected.runs),
-        "it writes the files that SHORT_RUNS lists into --runs-dir: $(runs)")
-    check(results == sort(expected.results),
-        "it writes the files that SHORT_RUNS lists into --results-dir: $(results)")
     check(
-        all(name -> filesize(joinpath(job.runs, name)) > 0, runs) &&
-            all(name -> filesize(joinpath(job.results, name)) > 0, results),
-        "none of them is empty")
+        MPLB.flag_value(["--npart", "5", "--case"], "--case", "uniform") == "uniform" &&
+            MPLB.flag_value(["--case", "uniform"], "--case", "shifted-normal") == "uniform",
+        "flag_value takes the default where the flag is the last argument, and the value otherwise")
+    let slices(n, nframes) =
+            try
+                MPLB.frame_slices(n, nframes)
+            catch e
+                e
+            end
+        check(
+            slices(6, 101) == 1:6 && slices(6, 2) == [1, 6] && slices(6, 3) == [1, 4, 6] &&
+                slices(6, 1) == [1] && slices(1, 1) == [1] &&
+                slices(6, 0) isa ArgumentError,
+            "frame_slices gives every slice, evenly spaced ones with the first and the last, or the " *
+            "first alone for one frame, and throws an ArgumentError for none")
+    end
+    let options = (npart = 200, nbasis = 41, tstep = 8e-4, final_time = 3 * 8e-4, nu = 1.0),
+        relaxed = MPLB.march(MPLB.CASES["shifted-normal"], DoughertyBracket(), options;
+            record = "unused.hdf5")
+
+        check(
+            size(relaxed.z) == (200, 4) &&
+                relaxed.final.particles.v[1, :] == relaxed.z[:, end] &&
+                relaxed.initial.particles.v[1, :] == relaxed.z[:, 1] &&
+                relaxed.z[:, end] != relaxed.z[:, 1],
+            "march returns the initial particles at the first column of z and the final ones at " *
+            "the last")
+    end
+
+    println("the options of lenard_bernstein.jl")
+    for (args, refused) in MPLB_REFUSED
+        edge_dir = mktempdir()
+        runs, results = joinpath(edge_dir, "runs"), joinpath(edge_dir, "results")
+        check(
+            try
+                MPLB.lb_options([split(args); "--runs-dir"; runs; "--results-dir"; results])
+                false
+            catch e
+                e isa ArgumentError && occursin(refused, e.msg)
+            end,
+            "lb_options refuses $(args) with ArgumentError naming $(refused)")
+        check(!ispath(runs) && !ispath(results), "it creates neither --runs-dir nor --results-dir")
+    end
+
+    println("the options and the rate check of landau.jl")
+    for (args, refused) in LANDAU_REFUSED
+        edge_dir = mktempdir()
+        runs, results = joinpath(edge_dir, "runs"), joinpath(edge_dir, "results")
+        check(
+            try
+                LandauDriver.landau_options([split(args); "--runs-dir"; runs;
+                                             "--results-dir";
+                                             results])
+                false
+            catch e
+                e isa ArgumentError && startswith(e.msg, refused)
+            end,
+            "landau_options refuses $(args) with the ArgumentError $(refused)")
+        check(!ispath(runs) && !ispath(results), "it creates neither --runs-dir nor --results-dir")
+    end
+    let rate = LandauDriver.rate_check("pairwise", 1.5)
+        check(rate.difference ≤ 1.5 && !rate.passes,
+            "the rate check fails at the tolerance 1.5, above the relative difference to its " *
+            "control: $(rate.control_difference)")
+    end
+    let rate = LandauDriver.rate_check("spline", LANDAU_RATE_TOLERANCE)
+        check(rate.passes && rate.shear_difference ≤ LANDAU_RATE_TOLERANCE,
+            "the spline Maxwell-molecule rate check passes aligned and rotated shear T₁₂: " *
+            "λ=$(rate.λ), λ_shear=$(rate.λ_shear)")
+    end
+    return nothing
 end
 
-println("the tests of the plotting functions")
-finish(PLOTTING_TESTS; timed = false)
+function run_gate()
+    # A driver still running when the gate exits, after an error of the gate itself, is killed.
+    atexit() do
+        SHUTTING_DOWN[] = true
+        for job in ALL_JOBS
+            proc = job.process
+            proc !== nothing && process_running(proc) && kill(proc, Base.SIGKILL)
+        end
+    end
 
-println("the docs build")
-let output = finish(DOCS_BUILD; timed = false)
-    check(occursin("RenderDocument: rendering document.", output), "it renders the document")
+    # Each plotting driver included in a module of its own, which runs no `main`, so that the gate
+    # reads its options without a flag; an include that ran one would write into the checkout.
+    output_before_includes = checkout_output()
+    driver_modules = [
+        "analytic_quadratic.jl" => load_driver_module("analytic_quadratic.jl"),
+        "bump_on_tail_training.jl" => load_driver_module("bump_on_tail_training.jl"),
+        "bump_on_tail_projections.jl" => load_driver_module("bump_on_tail_projections.jl"),
+        "bump_on_tail_testing.jl" => load_driver_module("bump_on_tail_testing.jl"),
+        "bump_on_tail_train_hnn.jl" => load_driver_module("bump_on_tail_train_hnn.jl"),
+        "landau_damping_1d1v.jl" => load_driver_module("landau_damping_1d1v.jl"),
+        "vlasov_poisson.jl" => load_driver_module("vlasov_poisson.jl")]
+    output_after_includes = checkout_output()
+    driver_map = Dict(driver_modules)
+    analytic_quadratic = driver_map["analytic_quadratic.jl"]
+    landau_damping = driver_map["landau_damping_1d1v.jl"]
+
+    jobs = [start(script, ["--quick"]) for script in sort!(collect(keys(QUICK)))]
+
+    work = mktempdir()
+    nested = joinpath(mktempdir(), "new dir", "deeper")
+    stray = start("pd_lb_fig11.jl", ["--quick"]; out = nested, dir = work,
+        env = "GIT_DIR" => joinpath(work, "no-such-git-dir"))
+    sweeps = start("pd_lb_fig1_2.jl", String[])
+    other = start("pd_lb_fig1_2.jl", [
+        "--quick", "--knots", "tails8", "--nbasis", "24,3,41"])
+    miss = start("pd_lb_fig11.jl", ["--quick", "--tolerance", "1e-4"])
+    halt = start("pd_lb_fig7_8.jl",
+        ["--quick", "--npart", "60", "--tstep", "0.03", "--seed", "4"])
+    not_a_directory = joinpath(mktempdir(), "file")
+    touch(not_a_directory)
+    unmade = start("pd_lb_fig11.jl", ["--quick"]; out = joinpath(not_a_directory, "sub"))
+    mplb = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--method", method])
+            for case in sort!(collect(keys(MPLB_QUICK)))
+            for method in MPLB_METHODS]
+    mplb_spline = [start(MPLB_SCRIPT,
+                       ["--quick", "--discretisation", "spline",
+                           "--case", case, "--method", method])
+                   for (case, method) in MPLB_SPLINE_RUNS]
+    single_frame = start(MPLB_SCRIPT,
+        ["--quick", "--case", "uniform", "--method", "dougherty", "--frames", "1"])
+    unknown_case = start(MPLB_SCRIPT, ["--quick", "--case", "maxwellian"])
+    unknown_method = start(MPLB_SCRIPT, ["--quick", "--method", "landau"])
+    unknown_disc = start(MPLB_SCRIPT, ["--quick", "--discretisation", "spectral"])
+    bad_spline_method = start(MPLB_SCRIPT,
+        ["--quick", "--discretisation", "spline", "--method", "clb"])
+    bad_spline_case = start(MPLB_SCRIPT,
+        ["--quick", "--discretisation", "spline", "--case", "uniform"])
+    untolerant = [start(MPLB_SCRIPT, ["--quick", "--case", case, "--method", method,
+                      "--tolerance", "0.05"])
+                  for (case, method) in (("uniform", "dougherty"), (
+        "shifted-normal", "clb"))]
+    unsolved = start(MPLB_SCRIPT,
+        ["--quick", "--case", "shifted-normal",
+            "--method", "jeyakumar", "--npart", "1000",
+            "--maxiters", "1"])
+    tight = start(MPLB_SCRIPT,
+        ["--quick", "--case", "shifted-normal",
+            "--method", "dougherty", "--tolerance", "1e-3"])
+    loose = start(MPLB_SCRIPT,
+        ["--quick", "--case", "shifted-normal",
+            "--method", "dougherty", "--tolerance", "1.5"])
+    unbounded = start(MPLB_SCRIPT, ["--quick", "--method", "lb", "--maxiters", "5"])
+    projected = start(MPLB_SCRIPT,
+        ["--quick", "--case", "shifted-normal", "--method", "clb", "--npart", "1000",
+            "--seed", "2"])
+    landau = [start(LANDAU_SCRIPT,
+                  ["--quick", "--method", method, "--case", case, "--gamma",
+                      isinteger(gamma) ? string(Int(gamma)) : string(gamma), "--no-anim"])
+              for (method, case, gamma) in LANDAU_RUNS]
+    landau_rate_pairwise = start(LANDAU_SCRIPT,
+        ["--quick", "--method", "pairwise", "--gamma", "0", "--rate-check", "--no-anim"])
+    landau_rate_spline = start(LANDAU_SCRIPT,
+        ["--quick", "--method", "spline", "--gamma", "0", "--rate-check", "--no-anim"])
+    landau_stop = start(LANDAU_SCRIPT,
+        split("--quick --method pairwise --case bimaxwellian --tstep 1e-2 --maxiters 1 --no-anim"))
+    landau_tight = start(LANDAU_SCRIPT,
+        split("--quick --method pairwise --gamma 0 --rate-check --tolerance 1e-4 --no-anim"))
+    landau_missing_plot = start(LANDAU_SCRIPT,
+        split("--quick --method pairwise --case bimaxwellian --plot-only --no-anim"))
+    landau_bad_method = start(LANDAU_SCRIPT, ["--quick", "--method", "splines"])
+    landau_bad_case = start(LANDAU_SCRIPT, ["--quick", "--case", "maxwellian"])
+    landau_bad_compare_case = start(LANDAU_SCRIPT, [
+        "--quick", "--compare", "--case", "ring"])
+    compare = start(LANDAU_SCRIPT, ["--quick", "--compare"])
+
+    # The drivers outside the collision manuscripts: three alone, and the four bump-on-tail drivers,
+    # training first, then projections once training has exited 0, then testing and train_hnn once
+    # projections has exited 0. `plotting_copies` holds the names of the files a driver of the chain
+    # was given.
+    plotting_jobs = Dict{String, GateJob}(script => start(script, SHORT_RUNS[script].args)
+    for script in ("analytic_quadratic.jl", "landau_damping_1d1v.jl", "vlasov_poisson.jl"))
+    plotting_copies = Dict{String, Vector{String}}()
+    bump_chain = @async begin
+        training = start("bump_on_tail_training.jl", SHORT_RUNS["bump_on_tail_training.jl"].args)
+        plotting_jobs["bump_on_tail_training.jl"] = training
+        wait(training.task)
+        training.status === :ok && training.process !== nothing &&
+        success(training.process) || return nothing
+        projections, plotting_copies["bump_on_tail_projections.jl"] = start_after(
+            "bump_on_tail_projections.jl", SHORT_RUNS["bump_on_tail_projections.jl"].args,
+            training)
+        plotting_jobs["bump_on_tail_projections.jl"] = projections
+        wait(projections.task)
+        projections.status === :ok && projections.process !== nothing &&
+        success(projections.process) || return nothing
+        for script in ("bump_on_tail_testing.jl", "bump_on_tail_train_hnn.jl")
+            plotting_jobs[script], plotting_copies[script] = start_after(
+                script, SHORT_RUNS[script].args, projections)
+        end
+        return nothing
+    end
+    # The tests of the plotting functions, with and without CairoMakie, and the docs build.
+    test_program = "include(\"test/plotting.jl\"); include(\"test/integration/makie_extension.jl\")"
+    plotting_tests = start_julia("the plotting test run", "test", ["-e", test_program])
+    docs_build = start_julia("the docs build", "docs", ["docs/make.jl"])
+
+    run_unit_checks()
+
+    for job in jobs
+        println(job.script)
+        output = finish(job)
+        expected = QUICK[job.script]
+        foreach(name -> check_figure(joinpath(job.results, name)), expected.figures)
+        records_ok = Dict(name =>
+                              check_record(joinpath(job.runs, name), job.args, parameters)
+        for (name, parameters) in expected.records)
+        if job.script == "pd_lb_fig11.jl"
+            times, errors = cumulant_rows(output)
+            check(times == [0.01, 0.02, 0.03],
+                "pd_lb_fig11.jl prints the relative error of κ₄ at t = 0.01, 0.02, 0.03: $(times)")
+            check(!isempty(errors) && all(<(5e-3), errors),
+                "pd_lb_fig11.jl's relative errors lie below 5e-3: $(errors)")
+            record = joinpath(job.runs, "pd_lb_fig11.hdf5")
+            if get(records_ok, "pd_lb_fig11.hdf5", false)
+                residual = midpoint_residual(record, 1e-2)
+                check(residual < MIDPOINT_RESIDUAL,
+                    "the first step of pd_lb_fig11.jl solves the implicit midpoint rule: $(residual)")
+            end
+        elseif job.script == "pd_lb_fig7_8.jl" &&
+               get(records_ok, "pd_lb_fig7_8.hdf5", false)
+            drawn = initialize!(ParticleDistribution(1, 1, 200),
+                DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 2))
+            z = h5read(joinpath(job.runs, "pd_lb_fig7_8.hdf5"), "z")
+            check(z[:, 1] == drawn.particles.v[1, :],
+                "pd_lb_fig7_8.jl starts from the velocities of the seed 2")
+        elseif job.script == "pd_lb_fig3_6.jl"
+            for record in ("pd_lb_fig3_5.hdf5", "pd_lb_fig6.hdf5")
+                get(records_ok, record, false) || continue
+                example = ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1)
+                drawn = initialize!(ParticleDistribution(1, 1, 200), example)
+                z = h5read(joinpath(job.runs, record), "z")
+                check(z[:, 1] == drawn.particles.v[1, :],
+                    "$(record) starts from the velocities of the seed 1")
+            end
+        elseif job.script == "pd_lb_fig1_2.jl"
+            quick = Dict(expected.records)
+            M, norms = check_sweep(
+                job.runs, "pd_lb_fig1.hdf5", quick["pd_lb_fig1.hdf5"].nbasis,
+                output)
+            check_sweep(job.runs, "pd_lb_fig2.hdf5", quick["pd_lb_fig2.hdf5"].sweep_npart, output)
+            if length(M) ≥ 2
+                p = fitted_exponent(cell_width.(M), norms)
+                check(FIG1_EXPONENT[1] ≤ p ≤ FIG1_EXPONENT[2],
+                    "the exponent of figure 1 lies in $(FIG1_EXPONENT): $(p)")
+            end
+        end
+    end
+
+    println("pd_lb_fig11.jl in an empty working directory, outside a git checkout")
+    finish(stray)
+    check(isempty(readdir(work)), "the working directory stays empty: $(readdir(work))")
+    check(isfile(joinpath(stray.results, "pd_lb_fig11.pdf")),
+        "--results-dir is created and holds the figure")
+    if check(isfile(joinpath(stray.runs, "pd_lb_fig11.hdf5")),
+        "--runs-dir is created and holds the record")
+        stray_path = joinpath(stray.runs, "pd_lb_fig11.hdf5")
+        try
+            commit, command = h5open(stray_path, "r") do file
+                a = HDF5.attrs(file)
+                get(a, "commit", nothing), get(a, "command", nothing)
+            end
+            check(commit == "unknown", "commit is \"unknown\" outside a git checkout, got $(commit)")
+            check(command == Base.shell_escape(stray.args...) && occursin("'", command),
+                "command quotes the paths with a space: $(command)")
+        catch err
+            err isa InterruptException && rethrow()
+            check(false,
+                "pd_lb_fig11.hdf5 at $(stray_path) is readable HDF5: $(sprint(showerror, err))")
+        end
+    end
+
+    println("pd_lb_fig1_2.jl with the manuscript's parameters")
+    output = finish(sweeps)
+    check(occursin("the operator stops: ", output), "a point stops and is left out of its figure")
+    for (name, figure, h, bounds, parameters) in (
+        ("pd_lb_fig1.hdf5", "pd_lb_fig1.pdf", cell_width, FIG1_EXPONENT,
+        (; FIG12_DEFAULTS.npart, FIG12_DEFAULTS.nbasis)),
+        ("pd_lb_fig2.hdf5", "pd_lb_fig2.pdf", N -> 1 / N, FIG2_EXPONENT,
+        (; FIG12_DEFAULTS.sweep_nbasis, FIG12_DEFAULTS.sweep_npart)))
+        # the last parameter holds the points of the sweep
+        points = last(parameters)
+        check_figure(joinpath(sweeps.results, figure))
+        check_record(joinpath(sweeps.runs, name), sweeps.args,
+            (; parameters..., seed = FIG12_DEFAULTS.seed, knots = "uniform"))
+        reached, values = check_sweep(sweeps.runs, name, points, output)
+        check(4 * length(reached) ≥ length(points),
+            "$(name) computes at least a quarter of its $(length(points)) points: $(length(reached))")
+        length(reached) ≥ 2 || continue
+        p = fitted_exponent(h.(reached), values)
+        check(bounds[1] ≤ p ≤ bounds[2], "the exponent of $(figure) lies in $(bounds): $(p)")
+    end
+
+    println("pd_lb_fig1_2.jl with a basis too small for the spline")
+    output = finish(other; fails = true, timed = false)
+    check(
+        occursin(
+            "ArgumentError: 3 basis functions leave no core cell beside 8 tail cells on each side",
+            output),
+        "it stops with the ArgumentError of the tails8 knots")
+    check(!isfile(joinpath(other.results, "pd_lb_fig1.pdf")), "pd_lb_fig1.pdf is not written")
+
+    println("pd_lb_fig11.jl with a tolerance below its relative errors")
+    output = finish(miss; fails = true)
+    times, _ = cumulant_rows(output)
+    check(times == [0.01, 0.02, 0.03], "it prints the three relative errors: $(times)")
+
+    println("pd_lb_fig7_8.jl with a run that the projection stops")
+    output = finish(halt; fails = true, timed = false)
+    check(occursin("DomainError", output), "it stops with the DomainError of the projection")
+    foreach(name -> check(!isfile(joinpath(halt.results, name)), "$(name) is not written"),
+        ["pd_lb_fig7.pdf", "pd_lb_fig8.pdf"])
+    check_record(joinpath(halt.runs, "pd_lb_fig7_8.hdf5"), halt.args,
+        (npart = 60, tstep = 0.03, seed = 4))
+    let record = joinpath(halt.runs, "pd_lb_fig7_8.hdf5"),
+        n = check_stopped_steps(record, 0.03, QUICK["pd_lb_fig7_8.jl"].records[1][2].final_time)
+
+        if n ≥ 1
+            drawn = initialize!(ParticleDistribution(1, 1, 60),
+                DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 4))
+            z = h5read(record, "z")
+            check(size(z) == (60, n), "it records the velocities of each step: z of size $(size(z))")
+            check(z[:, 1] == drawn.particles.v[1, :], "it records the velocities of the seed 4 first")
+        end
+    end
+
+    println("pd_lb_fig11.jl with a --runs-dir that cannot be created")
+    output = finish(unmade; fails = true, timed = false)
+    check(occursin("--runs-dir `$(unmade.runs)` cannot be created", output),
+        "it names the path given: $(unmade.runs)")
+
+    for job in mplb
+        case, method = job.args[3], job.args[5]
+        println("$(job.script) --case $(case) --method $(method)")
+        run_output = finish(job)
+        run_stem = "lenard_bernstein_$(case)_$(method)"
+        foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name)")),
+            MPLB_FIGURES)
+        run_record = joinpath(job.runs, run_stem * ".hdf5")
+        check_record(run_record, job.args, (; MPLB_QUICK[case]..., case, method)) ||
+            continue
+        check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
+            "$(run_stem).hdf5 records no stopped_at")
+        if method == "dougherty"
+            local example, seed = MPLB_EXAMPLES[case]
+            local z = h5read(run_record, "z")
+            local drawn = initialize!(ParticleDistribution(1, 1, size(z, 1)), example)
+            check(z[:, 1] == drawn.particles.v[1, :],
+                "$(run_stem).hdf5 starts from the velocities of the seed $(seed)")
+        end
+        if !(case == "shifted-normal" && method in ("dougherty", "jeyakumar"))
+            check(
+                match(RATE_ROW, run_output) === nothing &&
+                    !isfile(joinpath(job.results, run_stem * "_rate.md")),
+                "it runs no rate check")
+            continue
+        end
+        check_figure(joinpath(job.results, run_stem * "_rate.md"))
+        rate = match(RATE_ROW, run_output)
+        control = match(CONTROL_ROW, run_output)
+        check(rate !== nothing && control !== nothing, "it prints the rate check and its control") ||
+            continue
+        fitted, closed = parse.(Float64, rate.captures)
+        alternative_closed = parse(Float64, control[1])
+        expected, alternative = method == "dougherty" ? (2.0, 1.0) : (1.0, 2.0)
+        rate_temperature = h5read(run_record, "rate_temperature")
+        check(isapprox(first(rate_temperature), 1.0; rtol = 1e-12),
+            "the rate check starts at the temperature 1: $(first(rate_temperature))")
+        check(
+            isapprox(closed, expected; rtol = 1e-5) &&
+                isapprox(alternative_closed, alternative; rtol = 1e-5),
+            "the closed form is $(expected) and the control $(alternative): " *
+            "it prints $(closed) and $(alternative_closed)")
+        difference = abs(fitted - expected) / expected
+        check(difference ≤ MPLB_RATE_TOLERANCE,
+            "the fitted rate $(fitted) lies within 5 % of the closed form: $(difference)")
+        control_difference = abs(fitted - alternative) / alternative
+        check(control_difference > MPLB_RATE_TOLERANCE,
+            "the fitted rate lies more than 5 % from the control: $(control_difference)")
+    end
+
+    for (job, (case, method)) in zip(mplb_spline, MPLB_SPLINE_RUNS)
+        println("$(job.script) --discretisation spline --case $(case) --method $(method)")
+        run_output = finish(job)
+        run_stem = "lenard_bernstein_$(case)_$(method)_spline"
+        foreach(name -> check_figure(joinpath(job.results, "$(run_stem)_$(name)")),
+            MPLB_SPLINE_FIGURES)
+        run_record = joinpath(job.runs, run_stem * ".hdf5")
+        check_record(run_record, job.args,
+            (discretisation = "spline", case = case, method = method)) || continue
+        check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), run_record, "r"),
+            "$(run_stem).hdf5 records no stopped_at")
+        if case == "skewed-bimodal"
+            m = match(MEHLER_ROW, run_output)
+            if check(m !== nothing, "it prints the Mehler L² and κ₃/κ₄ cumulant check")
+                l2, r3, c3, d3, r4, c4, d4 = parse.(Float64, m.captures)
+                check(l2 < MPLB_MEHLER_L2_TOLERANCE,
+                    "Mehler L² error $(l2) lies below $(MPLB_MEHLER_L2_TOLERANCE)")
+                check(d3 ≤ MPLB_MEHLER_RATE_TOLERANCE && d4 ≤ MPLB_MEHLER_RATE_TOLERANCE,
+                    "κ₃ rate $(r3) (closed $(c3), diff $(d3)) and κ₄ rate $(r4) (closed $(c4), " *
+                    "diff $(d4)) lie within $(MPLB_MEHLER_RATE_TOLERANCE)")
+            end
+        end
+    end
+
+    println("$(MPLB_SCRIPT) --case uniform --method dougherty with --frames 1")
+    finish(single_frame)
+    foreach(MPLB_FIGURES) do name
+        stem = "lenard_bernstein_uniform_dougherty"
+        check_figure(joinpath(single_frame.results, "$(stem)_$(name)"))
+    end
+
+    for (job, expected_msg) in (
+        (unknown_case, "ArgumentError: unknown --case `maxwellian`"),
+        (unknown_method, "ArgumentError: unknown --method `landau`"),
+        (unknown_disc, "ArgumentError: unknown --discretisation `spectral`"),
+        (bad_spline_method,
+        "ArgumentError: `--discretisation spline` supports only `--method dougherty` or `jeyakumar`"),
+        (bad_spline_case, "ArgumentError: `--discretisation spline` does not support"))
+        println("$(job.script) $(join(job.args[1:end-4], " "))")
+        edge_output = finish(job; fails = true, timed = false)
+        check(occursin(expected_msg, edge_output),
+            "it stops with $(expected_msg)")
+        check(!ispath(job.runs) && !ispath(job.results),
+            "it creates neither --runs-dir nor --results-dir")
+    end
+
+    for job in untolerant
+        println("$(MPLB_SCRIPT) $(join(job.args[2:5], " ")) with --tolerance, which only the " *
+                "rate check takes")
+        edge_output = finish(job; fails = true, timed = false)
+        check(occursin("ArgumentError: unknown argument `--tolerance`", edge_output),
+            "it stops with the ArgumentError that names --tolerance")
+        check(!ispath(job.runs) && !ispath(job.results),
+            "it creates neither --runs-dir nor --results-dir")
+    end
+
+    println("$(MPLB_SCRIPT) with a collision midpoint solve that does not converge")
+    let unsolved_output = finish(unsolved; fails = true, timed = false),
+        stem = "lenard_bernstein_shifted-normal_jeyakumar",
+        record = joinpath(unsolved.runs, stem * ".hdf5")
+
+        check(
+            occursin("the collision midpoint iteration did not converge", unsolved_output),
+            "it stops with the error of the collision midpoint solve")
+        foreach(
+            name -> check(!isfile(joinpath(unsolved.results, "$(stem)_$(name)")),
+                "$(stem)_$(name) is not written"),
+            MPLB_FIGURES)
+        check_record(record, unsolved.args, (npart = 1000,))
+        n = check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
+        if n ≥ 1
+            z = h5read(record, "z")
+            check(size(z) == (1000, n), "it records the velocities of each step: z of size $(size(z))")
+            check(
+                h5open(
+                    file -> haskey(file, "rate_t") &&
+                            length(read(file, "rate_t")) == 64 &&
+                            length(read(file, "rate_temperature")) == 64,
+                    record,
+                    "r"),
+                "it records the 64 samples of its rate check")
+        end
+    end
+
+    for (job, condition) in ((tight, "closed form"), (loose, "control"))
+        println("$(MPLB_SCRIPT) with $(join(job.args[1:7], " ")), where the $(condition) fails")
+        edge_output = finish(job; fails = true)
+        check(occursin("the rate check fails at the tolerance", edge_output),
+            "it says that the rate check fails")
+        stem = "lenard_bernstein_shifted-normal_dougherty"
+        foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name)")), MPLB_FIGURES)
+        check(isfile(joinpath(job.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
+    end
+
+    println("$(MPLB_SCRIPT) --method lb with --maxiters, which only the metriplectic methods take")
+    let edge_output = finish(unbounded; fails = true, timed = false)
+        check(occursin("ArgumentError: unknown argument `--maxiters`", edge_output),
+            "it stops with the ArgumentError that names --maxiters")
+        check(!ispath(unbounded.runs) && !ispath(unbounded.results),
+            "it creates neither --runs-dir nor --results-dir")
+    end
+
+    println("$(MPLB_SCRIPT) --case shifted-normal --method clb with a run that the projection stops")
+    let projected_output = finish(projected; fails = true, timed = false),
+        stem = "lenard_bernstein_shifted-normal_clb",
+        record = joinpath(projected.runs, stem * ".hdf5")
+
+        check(occursin("DomainError", projected_output),
+            "it stops with the DomainError of the projection")
+        foreach(
+            name -> check(!isfile(joinpath(projected.results, "$(stem)_$(name)")),
+                "$(stem)_$(name) is not written"),
+            MPLB_FIGURES)
+        check_record(record, projected.args, (npart = 1000, seed = 2))
+        check_stopped_steps(record, 8e-4, MPLB_QUICK["shifted-normal"].final_time)
+    end
+
+    # The text that `RANKING` must not match: each driver's output and table, the docs section and
+    # the CHANGELOG entries.
+    ranked_texts = Pair{String, String}[]
+
+    for (job, (method, case, gamma)) in zip(landau, LANDAU_RUNS)
+        gtag = isinteger(gamma) ? string(Int(gamma)) : string(gamma)
+        println("$(LANDAU_SCRIPT) --method $(method) --case $(case) --gamma $(gtag)")
+        run_output = finish(job)
+        push!(ranked_texts, "the output of $(LANDAU_SCRIPT) --method $(method) --case $(case)" =>
+            run_output)
+        stem = "landau_$(case)_$(method)_gamma$(gtag)"
+        record = joinpath(job.runs, stem * ".hdf5")
+        record_ok = check_record(record, job.args,
+            (method = method, case = case, gamma = gamma, rate_check = 0,
+                is_pure_spline = Int(method == "spline")))
+        check(!occursin("rate check", run_output), "it prints no rate check without --rate-check")
+        foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
+            LANDAU_FIGURES)
+        summary_md = joinpath(job.results, "landau_summary.md")
+        check_figure(summary_md)
+        isfile(summary_md) &&
+            push!(ranked_texts, "landau_summary.md ($(method)/$(case))" =>
+                read(summary_md, String))
+        record_ok &&
+            check(!h5open(file -> haskey(HDF5.attrs(file), "stopped_at"), record, "r"),
+                "$(stem).hdf5 records no stopped_at")
+    end
+
+    for (job, method) in ((landau_rate_pairwise, "pairwise"), (
+        landau_rate_spline, "spline"))
+        println("$(LANDAU_SCRIPT) --method $(method) --gamma 0 --rate-check")
+        rate_output = finish(job)
+        stem = "landau_bimaxwellian_$(method)_gamma0"
+        record = joinpath(job.runs, stem * ".hdf5")
+        table = joinpath(job.results, stem * "_rate.md")
+
+        push!(ranked_texts, "the output of the rate check ($(method))" => rate_output)
+        foreach(name -> check_figure(joinpath(job.results, "$(stem)_$(name).pdf")),
+            LANDAU_FIGURES)
+        check_figure(table)
+        isfile(table) &&
+            push!(ranked_texts, "the rate table ($(method))" => read(table, String))
+        record_ok = check_record(record, job.args, (
+            method = method, gamma = 0.0, rate_check = 1))
+        rate = match(LANDAU_RATE_ROW, rate_output)
+        control = match(LANDAU_CONTROL_ROW, rate_output)
+        if check(rate !== nothing && control !== nothing, "it prints the rate check and its control")
+            λ, closed, λ_rot, λ_shear = parse.(Float64, rate.captures[2:5])
+            alternative = parse(Float64, control[1])
+            check(
+                isapprox(closed, LANDAU_RATE; rtol = 1e-8) &&
+                    isapprox(alternative, LANDAU_CONTROL; rtol = 1e-8),
+                "the closed form is 8 and the control 4: it prints $(closed) and $(alternative)")
+            difference = abs(λ - LANDAU_RATE) / LANDAU_RATE
+            rot_diff = abs(λ_rot - LANDAU_RATE) / LANDAU_RATE
+            shear_diff = abs(λ_shear - LANDAU_RATE) / LANDAU_RATE
+            check(
+                difference ≤ LANDAU_RATE_TOLERANCE &&
+                    rot_diff ≤ LANDAU_RATE_TOLERANCE &&
+                    shear_diff ≤ LANDAU_RATE_TOLERANCE,
+                "aligned ($(λ)), rotated ($(λ_rot)), and shear T₁₂ ($(λ_shear)) rates lie within 2 % of 8")
+            control_difference = abs(λ - LANDAU_CONTROL) / LANDAU_CONTROL
+            shear_control_diff = abs(λ_shear - LANDAU_CONTROL) / LANDAU_CONTROL
+            check(
+                control_difference > LANDAU_RATE_TOLERANCE &&
+                    shear_control_diff > LANDAU_RATE_TOLERANCE,
+                "aligned and shear rates lie more than 2 % from control 4")
+            record_ok && check(
+                h5open(record, "r") do file
+                    a = HDF5.attrs(file)
+                    isapprox(a["rate_measured"], λ; rtol = 1e-6) &&
+                        isapprox(a["rate_shear_measured"], λ_shear; rtol = 1e-6)
+                end,
+                "$(stem).hdf5 records the measured aligned and shear rates")
+        end
+    end
+
+    println("$(LANDAU_SCRIPT) with a step that does not converge")
+    let stop_output = finish(landau_stop; fails = true),
+        stem = "landau_bimaxwellian_pairwise_gamma-3",
+        record = joinpath(landau_stop.runs, stem * ".hdf5")
+
+        check(
+            occursin("STOPPED at step", stop_output) &&
+                occursin("stopped early", stop_output),
+            "it reports the early stop and exits non-zero")
+        foreach(
+            name -> check(!isfile(joinpath(landau_stop.results, "$(stem)_$(name).pdf")),
+                "$(stem)_$(name).pdf is not written"),
+            LANDAU_FIGURES)
+        check_record(record, landau_stop.args, (
+            method = "pairwise", ncell = 8, tstep = 1e-2))
+        n = check_stopped_steps(record, 1e-2, 10 * 1e-2)
+        if n ≥ 1
+            reason = h5open(file -> get(HDF5.attrs(file), "stop_reason", ""), record, "r")
+            check(!isempty(reason), "$(stem).hdf5 records a non-empty stop_reason: $(reason)")
+            v = h5read(record, "v")
+            check(size(v) == (2, 16^2, n),
+                "it records the velocities of each step: v of size $(size(v))")
+        end
+    end
+
+    println("$(LANDAU_SCRIPT) with a rate check below its relative difference")
+    let tight_output = finish(landau_tight; fails = true),
+        stem = "landau_bimaxwellian_pairwise_gamma0"
+
+        check(occursin("the rate check fails at the tolerance", tight_output),
+            "it says that the rate check fails")
+        foreach(
+            name -> check_figure(joinpath(landau_tight.results, "$(stem)_$(name).pdf")),
+            LANDAU_FIGURES)
+        check(isfile(joinpath(landau_tight.runs, stem * ".hdf5")), "$(stem).hdf5 is written")
+    end
+
+    println("$(LANDAU_SCRIPT) --plot-only with a missing HDF5 record")
+    let po_output = finish(landau_missing_plot; fails = true, timed = false)
+        check(occursin("HDF5 record not found for --plot-only", po_output),
+            "it reports the missing HDF5 record cleanly")
+    end
+
+    for (job, expected_msg) in (
+        (landau_bad_method, "ArgumentError: unknown --method `splines`"),
+        (landau_bad_case, "ArgumentError: unknown --case `maxwellian`"),
+        (landau_bad_compare_case,
+        "ArgumentError: `--compare` requires `--case bimaxwellian`, and `--case` is `ring`"))
+        println("$(LANDAU_SCRIPT) invalid CLI $(join(job.args[1:end-4], " "))")
+        edge_output = finish(job; fails = true, timed = false)
+        check(occursin(expected_msg, edge_output), "it stops with $(expected_msg)")
+        check(!ispath(job.runs) && !ispath(job.results),
+            "it creates neither --runs-dir nor --results-dir")
+    end
+
+    println("$(LANDAU_SCRIPT) --compare")
+    let compare_output = finish(compare),
+        table = joinpath(compare.results, "landau_compare.md")
+
+        push!(ranked_texts, "the output of $(LANDAU_SCRIPT) --compare" => compare_output)
+        foreach(name -> check_figure(joinpath(compare.results, name)),
+            ["landau_compare_pairwise.pdf", "landau_compare_particle-spline.pdf",
+                "landau_compare_spline.pdf"])
+        check_record(joinpath(compare.runs, "landau_compare.hdf5"), compare.args, COMPARE_QUICK)
+        check_figure(table)
+        if isfile(table)
+            text = read(table, String)
+            push!(ranked_texts, "the comparison's table" => text)
+            lines = split(text, '\n')
+            prows = filter(!isnothing, map(line -> match(COMPARE_PARTICLE_ROW, line), lines))
+            srows = filter(!isnothing, map(line -> match(COMPARE_SPLINE_ROW, line), lines))
+            psizes = Set((row[1], parse(Int, row[2]), parse(Int, row[3])) for row in prows)
+            expected_p = Set((method, n^2, (ncell + 2)^2)
+            for method in ("pairwise", "particle-spline")
+            for n in COMPARE_QUICK.lattice for ncell in COMPARE_QUICK.ncell)
+            ssizes = Set(parse(Int, row[1]) for row in srows)
+            expected_s = Set((ncell + 2)^2 for ncell in COMPARE_QUICK.ncell)
+            check(length(prows) == length(expected_p) && psizes == expected_p,
+                "the table holds one particle row per method, lattice and cell count: $(length(prows)) rows")
+            check(length(srows) == length(expected_s) && ssizes == expected_s,
+                "the table holds one pure spline row per cell count: $(length(srows)) rows")
+            wrong = String[]
+            stopped = Set{Tuple{Int, Int}}()
+            for row in prows
+                N, M, dN = parse.(Int, row.captures[2:4])
+                closed = parse(Float64, row[8])
+                verdict = 2N ≥ M - 1 ? "holds" : "fails"
+                dN == 2N && row[5] == verdict || push!(wrong, "$(row.match): rank")
+                isapprox(closed, -LANDAU_RATE; atol = 1e-4) ||
+                    push!(wrong, "$(row.match): closed")
+                row[6] == "yes" || push!(wrong, "$(row.match): support")
+                stop = match(r"^stops, rank (\d+)$", row[7])
+                if stop !== nothing
+                    push!(stopped, (N, M))
+                    row[1] == "particle-spline" && parse(Int, stop[1]) < M - 1 &&
+                    row[9] == row[10] == "—" ||
+                        push!(wrong, "$(row.match): stop")
+                    continue
+                end
+                measured, err = parse.(Float64, (row[7], row[9]))
+                isapprox(err, abs(measured + LANDAU_RATE) / LANDAU_RATE; rtol = 5e-3, atol = 2e-5) ||
+                    push!(wrong, "$(row.match): error")
+                occursin(r"^[+-]", row[7]) || push!(wrong, "$(row.match): sign")
+            end
+            for row in srows
+                measured, closed, err = parse.(Float64, (row[2], row[3], row[4]))
+                isapprox(closed, -LANDAU_RATE; atol = 1e-4) ||
+                    push!(wrong, "$(row.match): spline closed")
+                isapprox(err, abs(measured - closed) / abs(closed); rtol = 5e-3, atol = 2e-5) ||
+                    push!(wrong, "$(row.match): spline error")
+                measured < 0 || push!(wrong, "$(row.match): spline sign")
+            end
+            check(isempty(wrong),
+                "every comparison row carries consistent rank, support, closed form −8, sign, and error: $(wrong)")
+            check(stopped == Set([(144, 289), (144, 324)]),
+                "particle-spline stops at N = 144 on M = 289 and M = 324, and nowhere else: $(stopped)")
+            verdicts = Dict((parse(Int, row[2]), parse(Int, row[3])) => row[5]
+            for row in prows)
+            check(
+                get(verdicts, (144, 289), "") == "holds" &&
+                    get(verdicts, (144, 324), "") == "fails",
+                "N = 144 holds at M = 289, where dN = M − 1, and fails at M = 324")
+            signs = Dict(row[1] => parse(Float64, row[7])
+            for row in prows if (row[2], row[3]) == ("400", "324"))
+            check(
+                get(signs, "pairwise", 0.0) < 0 && get(signs, "particle-spline", 0.0) < 0,
+                "at N = 400, M = 324 the rate of each particle method is negative: $(signs)")
+        end
+    end
+
+    println("the text that names the Landau methods")
+    let section = landau_docs_section(), entries = landau_changelog_entries()
+        check(!isempty(section),
+            "docs/src/scripts/collisions.md has the section $(LANDAU_DOCS_HEADING)")
+        check(!isempty(entries), "CHANGELOG.md has an entry that names landau.jl")
+        push!(ranked_texts, "the Landau section of docs/src/scripts/collisions.md" =>
+            section)
+        foreach(entry -> push!(ranked_texts, "the CHANGELOG entry" => entry), entries)
+        hits = [name * ": " * m.match for (name, text) in ranked_texts
+                for m in eachmatch(RANKING, text)]
+        check(isempty(hits), "no text ranks the methods: $(hits)")
+    end
+
+    println("the figures of the scripts")
+    for script in filter(endswith(".jl"), readdir(joinpath(ROOT, "scripts")))
+        hits = makie_calls(read(joinpath(ROOT, "scripts", script), String))
+        check(isempty(hits), "$(script) builds no figure, axis, legend or plot: $(hits)")
+    end
+
+    println("the default options of the plotting drivers")
+    check(output_after_includes == output_before_includes,
+        "including the plotting drivers runs none of them: runs/ and results/ are unchanged")
+    let dirs = ["--runs-dir", mktempdir(), "--results-dir", mktempdir()]
+        for (script, driver) in driver_modules
+            options = Base.structdiff(Base.invokelatest(() -> driver.driver_options(dirs)),
+                NamedTuple{(:runs_dir, :results_dir)})
+            check(options == DRIVER_DEFAULTS[script],
+                "$(script) defaults to $(DRIVER_DEFAULTS[script]): $(options)")
+        end
+    end
+    check(
+        Base.invokelatest(() -> landau_damping.RUNS == ((1025, 0.05), (2049, 0.025)) &&
+                                landau_damping.TSPAN == (0.0, 40.0)),
+        "landau_damping_1d1v.jl runs nv = 1025 at dt = 0.05 and nv = 2049 at dt = 0.025 to t = 40")
+
+    println("the drift report of analytic_quadratic.jl")
+    # No run of the driver exceeds the bound, so a synthetic `H` exceeds it at the second save after
+    # `t = 0`; a count that includes `t = 0` gives 3.
+    let (bound, r, r₀) = Base.invokelatest() do
+            b = (analytic_quadratic.TEST_β * analytic_quadratic.DT_REDUCED)^2
+            return b, analytic_quadratic.drift_report([1.0, 1.0, 1.0 + 2b, 1.0]),
+            analytic_quadratic.drift_report([1.0, 1.0, 1.0 + b / 2])
+        end
+        check(r.bound == bound && r.first_exceedance == 2 && r.max_drift ≈ 2bound,
+            "the first save above the bound is counted from the save after t = 0: $(r)")
+        check(r₀.first_exceedance == 0 && r₀.max_drift ≈ bound / 2,
+            "a history within the bound has no exceedance: $(r₀)")
+    end
+
+    for script in first.(driver_modules)
+        expected = SHORT_RUNS[script]
+        println(join([script; expected.args], " "))
+        # projections starts once training has exited 0, testing and train_hnn once projections has
+        # exited 0
+        while !haskey(plotting_jobs, script) && !istaskdone(bump_chain)
+            sleep(0.2)
+        end
+        if !check(haskey(plotting_jobs, script), "$(script) starts")
+            istaskfailed(bump_chain) && showerror(stdout, bump_chain.exception)
+            continue
+        end
+        job = plotting_jobs[script]
+        finish(job; timed = false)
+        given = get(plotting_copies, script, String[])
+        runs = isdir(job.runs) ? setdiff(readdir(job.runs), given) : String[]
+        results = isdir(job.results) ? readdir(job.results) : String[]
+        check(runs == sort(expected.runs),
+            "it writes the files that SHORT_RUNS lists into --runs-dir: $(runs)")
+        check(results == sort(expected.results),
+            "it writes the files that SHORT_RUNS lists into --results-dir: $(results)")
+        check(
+            all(name -> filesize(joinpath(job.runs, name)) > 0, runs) &&
+                all(name -> filesize(joinpath(job.results, name)) > 0, results),
+            "none of them is empty")
+    end
+
+    println("the tests of the plotting functions")
+    finish(plotting_tests; timed = false)
+
+    println("the docs build")
+    let output = finish(docs_build; timed = false)
+        check(occursin("RenderDocument: rendering document.", output), "it renders the document")
+    end
+
+    @printf("gate: %d failures, wall-clock time %.1f s\n", length(FAILURES),
+        time() - STARTED)
+    exit(isempty(FAILURES) ? 0 : 1)
 end
 
-@printf("gate: %d failures, wall-clock time %.1f s\n", length(FAILURES), time() - STARTED)
-exit(isempty(FAILURES) ? 0 : 1)
+if abspath(PROGRAM_FILE) == @__FILE__
+    run_gate()
+end

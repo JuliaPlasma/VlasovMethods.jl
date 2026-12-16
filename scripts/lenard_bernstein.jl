@@ -152,8 +152,8 @@ function lb_options(args)
 
     if disc_name == "spline"
         metriplectic(method) || throw(ArgumentError(
-            "`--discretisation spline` supports only metriplectic methods " *
-            "(dougherty, jeyakumar), and `--method` is `$(method_name)`"))
+            "`--discretisation spline` supports only `--method dougherty` or " *
+            "`jeyakumar`, and `--method` is `$(method_name)`"))
         case_name == "uniform" && throw(ArgumentError(
             "`--discretisation spline` does not support `--case uniform`"))
     end

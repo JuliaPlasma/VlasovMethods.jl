@@ -373,7 +373,7 @@ are written to `<stem>_rate.md` and stored as HDF5 attributes (`rate_measured`,
 
 ### Accuracy-vs-wall-clock comparison (`--compare`)
 
-With `--compare` (at `--gamma 0`), the driver evaluates `collisional_vectorfield!` on the
+With `--compare` (requiring `--gamma 0` and `--case bimaxwellian`), the driver evaluates `collisional_vectorfield!` on the
 aligned bi-Maxwellian across `pairwise`, `particle-spline`, and `spline` over the configured
 particle lattices (`--lattice`, default `12,20,40,60`, quick `12,20`) and quadratic cell counts
 (`--ncell`, default `4,8,15,16`, quick `8,15,16`), recording `(d gap/dt)/gap`, relative error

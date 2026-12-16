@@ -38,9 +38,9 @@ the diagnostic layer provides:
 | function | quantity |
 |:--|:--|
 | [`relative_entropy`](@ref) | Kullback–Leibler divergence ``H(f_s \mid \mathcal{M}) = \int f_s \log(f_s / \mathcal{M}) \, \mathrm{d}v`` against the moment-matched Maxwellian ``\mathcal{M}`` (or a supplied equilibrium callable `eq_func`) |
-| [`discrete_h_residual`](@ref) | per-step increments ``\Delta S_k = S_{k+1} - S_k``, `max_increase`, `total_drop`, and `monotone` flag for an entropy time series |
+| [`discrete_h_residual`](@ref) | per-step `increments` ``\Delta S_k = S_{k+1} - S_k``, `max_increase`, and `monotone` flag for an entropy time series |
 | [`fisher_information`](@ref) | Fisher information ``I(f_s) = \int \lvert \nabla_v f_s \rvert^2 / \lvert f_s \rvert \, \mathrm{d}v`` on the spline quadrature grid |
-| [`positivity_metrics`](@ref) | `min_value` (minimum of ``f_s`` over quadrature nodes), `negative_mass_fraction` (``\int_{f_s < 0} |f_s| \, \mathrm{d}v / \int |f_s| \, \mathrm{d}v``), and `negative_node_fraction` |
+| [`positivity_metrics`](@ref) | `min_value` (minimum of ``f_s`` over quadrature nodes) and `negative_mass_fraction` (``\frac{1}{M} \int_\Omega \max(-f_s(v), 0) \, \mathrm{d}v`` with signed total mass ``M = \int_\Omega f_s(v) \, \mathrm{d}v``) |
 | [`density_errors`](@ref) | quadrature ``L^1``, ``L^2``, and node-wise ``L^\infty`` errors `(L1, L2, Linf)` of a `SplineDistribution` against a reference density callable |
 | [`decay_rate`](@ref) | least-squares exponential decay rate of a positive or decaying series ``g(t) \propto e^{-\lambda t}`` |
 | [`anisotropy_decay_rate`](@ref) | least-squares decay rate of the 2D temperature gap ``T_{11}(t) - T_{22}(t)`` |
@@ -66,7 +66,7 @@ Central cumulants of order ``m \ge 3`` decay exponentially as
 ``\kappa_m(t) = \kappa_m(0) e^{-m \nu_\mathrm{eff} t}``, with ``\nu_\mathrm{eff} = \nu`` for
 [`DoughertyBracket`](@ref) and ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for
 [`JeyakumarBracket`](@ref). [`SkewedBimodal`](@ref) provides the asymmetric two-Gaussian
-benchmark (default weights `(0.7, 0.3)`, means `(-1.0, 2.0)`, variances `(0.5, 0.8)`), which has
+benchmark (default weights `(0.7, 0.3)`, means `(-0.8, 1.8)`, variances `(0.55, 0.75)`), which has
 both non-zero skewness ``\kappa_3`` and non-zero excess kurtosis ``\kappa_4`` and therefore
 exercises the ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}`` cumulant decay rates
 simultaneously.
