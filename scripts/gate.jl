@@ -19,9 +19,9 @@
 # print the relative error of the fourth cumulant at each of the first three steps, each below
 # `5e-3`, where the quick run measures `1.5e-3` to `3.1e-3`, and its first step must solve the
 # implicit midpoint rule to a relative residual below `1e-10`, where it measures `6.1e-14`.
-# `pd_lb_fig7_8.jl` must start from the velocities that `DoubleMaxwellian` draws with the seed 1,
-# and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws with the seed 1,
-# the default of `--seed`, which each driver passes to the constructor.
+# `pd_lb_fig7_8.jl` with `--quick` must start from the velocities that `DoubleMaxwellian` draws
+# with the seed 2, and both records of `pd_lb_fig3_6.jl` from those that `ShiftedNormalV` draws
+# with the seed 1, which each driver passes to the constructor.
 #
 # The figures of `pd_lb_fig1_2.jl` are checked as the PD-LB manuscript shows them, within bounds,
 # and not to the number: the numbers of a run move as the package develops. Each record of a sweep

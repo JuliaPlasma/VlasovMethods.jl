@@ -159,7 +159,7 @@ conservative operator, which requires `f_s > 0`, throws the `DomainError` of
 exits non-zero; K94 records the stop. One run with the defaults, on the `tails8` knots, with
 Julia 1.13.4 on 2026-12-02, reaches `t = 5` and exits 0.
 
-`--quick` takes 200 particles and `t = 0.2`.
+`--quick` takes 200 particles, `t = 0.2`, and `--seed 2`.
 
 ### Relaxation of a uniform distribution
 
@@ -203,7 +203,7 @@ With `--knots uniform` the driver exits 0, and the three relative errors are `8.
 and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
 0 with `7.0e-4`, `1.6e-3` and `2.4e-3`.
 
-`--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
+`--quick` takes 200 particles, `h = 1e-2`, `t = 0.1`, and `--seed 2`.
 
 The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
 GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
@@ -306,8 +306,8 @@ misses its closed form by more than `--tolerance` (`0.02` by default).
 
 ## Unified Landau driver
 
-`scripts/landau.jl` consolidates all 2D homogeneous Landau simulations, analytical Maxwell-molecule
-rate checks, and method comparisons into one driver covering all three methods of `VlasovMethods`:
+`scripts/landau.jl` runs 2D homogeneous Landau simulations, analytical Maxwell-molecule rate
+checks, and method comparisons across all three methods of `VlasovMethods`:
 
   - `pairwise`: [`PairwiseLandau`](@ref) stepped by [`CollisionIntegrator`](@ref) with
     [`DiscreteGradientScheme`](@ref)`(`[`GonzalezGradient`](@ref)`())`;
