@@ -17,7 +17,7 @@ using ReducedBasisMethods: ReducedTensor
 using Sobol: Sobol, SobolSeq
 using SparseArrays: SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse
 using SpecialFunctions: SpecialFunctions, erfinv
-using StaticArrays: StaticArrays, @SMatrix, SVector
+using StaticArrays: StaticArrays, @SMatrix, MVector, SVector
 
 # The particle sums of the Lenard-Bernstein coefficients add one term at a time to a running sum
 # and its error, which keeps the sum in the type of the state to a few ulp.
@@ -302,6 +302,8 @@ export CoadjointSineBasis
 include("splinebased/vlasov_poisson_1d1v.jl")
 include("splinebased/parity.jl")
 include("splinebased/parity_midpoint.jl")
+include("splinebased/metriplectic_lenard_bernstein.jl")
+include("splinebased/metriplectic_landau.jl")
 
 export GalerkinMidpoint
 

@@ -126,10 +126,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K36 · A metriplectic midpoint step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`
+- **location:** `src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)`
 - **evidence:** With `ν = 1e6` at `step_count = 3`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`).
+  from inside the solve (`src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, solve_options)`).
   The residual returns `NaN` there and keeps the error, both members of the default `Fallback` stop
   `NONFINITE`, and the step throws that `DomainError`
   (`src/methods/collision_integrator.jl` `if catch_de && integrator.domain_error[] !== nothing`),
@@ -1082,7 +1082,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/methods/method.jl` `function _run_solve!(`
 - **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
   `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The discrete-gradient
-  step reads `src/methods/discrete_gradient.jl` `cached_solver.x isa Vector{T}`. `_needs_jacobian` reads
+  step reads `src/methods/discrete_gradient.jl` `solver = if cached_solver !== nothing && cached_solver.x isa Vector{T} &&`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -1176,7 +1176,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K174 · The exit update of the metriplectic Lenard–Bernstein midpoint step can leave a residual above `abstol` in a stiff step.
 
-- **location:** `src/methods/collision_integrator.jl` `integrator.state_work .= vn .+ h .* integrator.rhs_work`
+- **location:** `src/methods/collision_integrator.jl` `integrator.state_work .= solve_vn .+ h_g .* integrator.rhs_work`
 - **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and writes
   `v = vn + h v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
   order `(h/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
@@ -2176,15 +2176,46 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K257 · The `Landau` constructor does not constrain its particle distribution to two velocity dimensions, so a 1V `ParticleDistribution` constructs and fails only later inside `collisional_vectorfield!`.
 
-- **location:** `src/models/landau.jl` `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`
+- **location:** `src/models/landau.jl` `function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy;`
 - **evidence:** `Landau` (`src/models/landau.jl`
-  `function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;`) accepts any
+  `function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy;`) accepts any
   velocity dimension `VD` on `dist` instead of requiring `ParticleDistribution{<:Any, <:Any, 2}`
   as `PairwiseLandauCache` does, so `Landau(pd1, ent2)` with a 1V `ParticleDistribution` and a 2V
   `CollisionEntropy` succeeds at construction and throws `DimensionMismatch` only later when
   `collisional_vectorfield!` runs.
 - **kind:** found late
 - **found:** 2026-12-14
+
+### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+
+- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
+- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
+  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
+  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
+  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
+  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
+  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
+  resolved above eps * ε_μ`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
+- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
+  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
+  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
+  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
+  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
+  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
+  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
+  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
+  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
+  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
+  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
+  `1.54e-13` at `M = 100`).
+- **kind:** found late
+- **found:** 2026-12-15
 
 ### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.
 
@@ -2344,3 +2375,15 @@ has left the file, or that lived only on a merged branch, stays taken.
     out-of-domain velocities, where a separate output stays unchanged.
 - **kind:** defect
 - **found:** #236, CodeRabbit review threads 4949750573 and 4949750594
+
+### K273 · `assemble_bracket_matrix!` of a `:sparsified` spline `Landau` builds a dense `M × M` matrix that it never writes.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `SplineLandauDenseBuffers{T, PT}(cache.D, M, length(cache.w)) : cache.dense`
+- **evidence:** a `:sparsified` model holds no dense buffers, so each call builds a
+  `SplineLandauDenseBuffers`, whose field `L` is an `M × M` matrix. The assembly writes only the
+  caller's `L`. On the 5 × 5 quadratic mesh (`M = 49`) a warm call allocates 1 519 360 B, of which
+  the unused matrix is 19 208 B; the rest is the kernel and product scratch that the assembly
+  needs. The fix splits the assembly scratch from the matrix of the `:dense` application, a change
+  of the buffer type.
+- **kind:** defect
+- **found:** #246, CodeRabbit review 6378005595 (nitpick)
