@@ -1,9 +1,8 @@
-# Pure B-spline Galerkin metriplectic 2D Landau collision operator (Kraus & Hirvijoki 2017)
-# via dispatch on `SplineDistribution`, supporting both chunked `:dense` assembly and
-# matrix-free `:sparsified` (A, K) application.
+# Pure B-spline Galerkin metriplectic 2D Landau collision operator (Kraus & Hirvijoki 2017,
+# doi:10.1063/1.4998610) via dispatch on `SplineDistribution`, supporting both chunked
+# `:dense` assembly and matrix-free `:sparsified` (A, K) application.
 
 const _SplineLandau = Landau{<:Any, <:Any, <:Any, 2, <:SplineDistribution}
-const _AnySplineLandau = Landau{<:Any, <:Any, <:Any, <:Any, <:SplineDistribution}
 
 struct SplineLandauDenseBuffers{T, PT}
     L::Matrix{T}
@@ -493,9 +492,11 @@ end
 @doc raw"""
     apply_bracket!(out, f̂, x, model::Landau{<:Any, <:Any, <:Any, 2, <:SplineDistribution})
 
-Apply the symmetric positive semi-definite 2D spline Landau collision operator
-``\mathbb{L}_{\mathrm{L}}(\hat{f})\,x`` into `out`, using either matrix-free `:sparsified`
-``(A, K)`` evaluation or chunked `:dense` assembly according to the model's `formulation`.
+Apply the symmetric 2D spline Landau collision operator ``\mathbb{L}_{\mathrm{L}}(\hat{f})\,x``
+into `out`, using either matrix-free `:sparsified` ``(A, K)`` evaluation or chunked `:dense`
+assembly according to the model's `formulation`. The operator is positive semi-definite with
+`mobility = abs`, and with `mobility = identity` only where ``f_h`` is positive at every
+quadrature node.
 
 Validates array shapes, 1-based indexing, non-aliasing, and finite `f̂` before writing `out`.
 """
@@ -551,7 +552,8 @@ function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::Abst
     _check_spline_coeffs_finite(:collisional_vectorfield!, f̂)
     _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
     _apply_spline_landau_dispatch!(cache.LJ, cache, f̂, cache.J, model.γ)
-    if size(f̂̇) == size(sdist)
+    # The mass workspace has element type T: a wider output takes the solve in `cache.J`.
+    if size(f̂̇) == size(sdist) && eltype(f̂̇) === T
         _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
     else
         _spline_mass_solve!(cache.J, sdist, cache.LJ, cache.mwork)
