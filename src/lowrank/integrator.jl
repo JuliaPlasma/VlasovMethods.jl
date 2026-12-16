@@ -136,8 +136,7 @@ end
 # a built-in field workspace, the same on every step, or a new one beside the RK4 workspace of a
 # field of another kind.
 function _step_buffer!(::Dict{NTuple{2, Int}, NTuple{5, Matrix{T}}}, key, m, n) where {T}
-    Matrix{T}(
-        undef, m, n)
+    Matrix{T}(undef, m, n)
 end
 function _step_buffer!(w::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, key, m, n)
     _buffer!(w, key, m, n)

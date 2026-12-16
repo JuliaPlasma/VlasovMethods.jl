@@ -1690,14 +1690,17 @@ their own, except for what they removed and narrowed, which is listed in full be
   weighted truncation writes the moment bases, their Gram matrix and its LU pivots into the
   workspace on every call. The fixed-point midpoint of the parity splittings keeps its midpoint and
   its two iterates in three arrays per call. The tests compare these steps with the code of
-  `2930dab2`, to `8 * eps(T)` in norm. With the setup of the entry above,
-  `scripts/lowrank_parity_cost.jl` reports 329 184 bytes (`:unweighted`) and 596 640 bytes
-  (`:weighted`) for the `LowRankParitySplitting` step, instead of 3 831 424 and 4 114 272 at
-  `2930dab2`, and 311 984 bytes for the `BUG` step, instead of 2 289 152. Two cold processes gave
-  the same bytes. The medians of the step times were 0.721–0.725 ms (`:unweighted`), 0.821–0.822
-  ms (`:weighted`) and 57.9–58.4 ms (`BUG`), at a load average between 13 and 15; the entry above
-  gives 0.90–0.96 ms, 0.87–0.90 ms and 57.0–57.2 ms at `2930dab2`, at a load average between 8
-  and 13.
+  `2930dab2`, to `8 * eps(T)` in norm. Against `6599f859`, the merge of the field workspaces,
+  `scripts/lowrank_parity_cost.jl` (the same script at both commits) reports for a
+  `LowRankParitySplitting` step on the 16 × 32 cubic spline test case at the ranks (6, 6) 329 184
+  bytes instead of 719 200 with `:unweighted` truncation, and 596 640 instead of 1 002 000 with
+  `:weighted`; a `BUG` step on the 64 × 64 grid at rank 64 allocates 311 984 instead of 1 068 672
+  bytes. Both processes of each commit gave the same bytes. The step time does not change
+  measurably. The medians of the step times, in two fresh processes per commit that alternate,
+  are 0.724–0.726 ms at the head and 0.736–0.743 ms at `6599f859` (`:unweighted`), 0.830–0.833 ms
+  and 0.829–0.841 ms (`:weighted`), and 60.1–60.6 ms and 58.3–60.3 ms (`BUG`). The setup is Julia
+  1.13.5, `--check-bounds=auto`, 2 BLAS threads, SimpleSplines 0.6.6 and PoissonSolvers 0.9.2, in
+  Float64 on macOS on Apple silicon, at a load average between 13 and 13.5.
 
 ## [0.5.1] — 2026-11-25
 

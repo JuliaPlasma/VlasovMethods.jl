@@ -1164,9 +1164,15 @@ function check_parity_blocks(Y, field)
     T = eltype(Y)
     nx, nv = size(Y)
     r⁺, r⁻, r₀ = size(Y.plus.S, 1), size(Y.minus.S, 1), size(Y.plus.V, 2)
-    # the stacked factors of the K-step and of the f⁻ block start as NaN, so that a zero tail
-    # that the code leaves unwritten fails every time
+    # the stacked factors of the K-, L- and S-steps and of the f⁻ block start as NaN, so that a
+    # zero tail or padding that the code leaves unwritten fails every time; the S-step pads to
+    # the larger rank of Xa and V̂, which a first call gives
     fill!(RVM._buffer!(field, :kstep_K, nx, r⁻ + r₀), T(NaN))
+    fill!(RVM._buffer!(field, :lstep_L, nv, r⁻ + r₀), T(NaN))
+    a = parity_blocks(Y, field)
+    n = max(size(a.Xa, 2), size(a.V̂, 2))
+    fill!(RVM._buffer!(field, :sstep_X, nx, r⁻ + n), T(NaN))
+    fill!(RVM._buffer!(field, :sstep_V, nv, r⁻ + n), T(NaN))
     b = parity_blocks(Y, field)
     (; f0, X₀, V₀, X⁻, S⁻, V⁻, V, K, L, Xa, V̂, S, W) = b
     tail(r) = (r⁻ + 1):(r⁻ + r)

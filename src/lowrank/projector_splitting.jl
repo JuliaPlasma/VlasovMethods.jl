@@ -116,9 +116,10 @@ weighted products of the space, ``X^\mathsf{T} W_x X = I`` and ``V^\mathsf{T} W_
     S-substeps take the self-consistent field.
 
 The step needs no inverse of `S`, so a rank-deficient `S`, the zero state included, is taken. It
-forms no ``n_x \times n_v`` array, writes only `Y` and the scratch of a built-in workspace
-`field`, which holds the RK4 stages across steps, assigns new factors to `Y`, and sets
-`Y.nfixed = 0`: the splitting does not keep fixed velocity modes in the leading columns of `V`.
+forms no ``n_x \times n_v`` array, writes only `Y` and the `scratch` and `buffers` of a built-in
+workspace `field`, whose `buffers` hold the RK4 stages across steps, assigns new factors to `Y`,
+and sets `Y.nfixed = 0`: the splitting does not keep fixed velocity modes in the leading columns
+of `V`.
 
 `τ` is a signed step; `τ = 0` leaves `X S Vᵀ` unchanged up to round-off, while the factors can
 change. A non-finite entry of `Y` propagates. For a built-in workspace
