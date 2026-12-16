@@ -161,24 +161,33 @@ The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
-    CT <: CacheDict} <: CollisionOperator
+    CT <: CacheDict, ST} <: CollisionOperator
     distribution::DT # distribution function
     entropy::ET      # entropy
     ν::D             # collision frequency
     γ::G             # exponent of the kernel |u|^{γ+2} (I − ûûᵀ)
 
     cache::CT
+    solver::ST
 
-    function Landau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
+    function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
             ν::D = 1.0) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
-        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache)}(
-            dist, ent, ν, γ, cache)
+        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), Nothing}(
+            dist, ent, ν, γ, cache, nothing)
+    end
+
+    function Landau(dist::DT, ent::ET, ν::D, γ::G,
+            cache::CT, solver::ST) where {D, G <: Real, XD, VD,
+            DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict, ST}
+        new{D, G, XD, VD, DT, ET, CT, ST}(dist, ent, ν, γ, cache, solver)
     end
 end
 
-function _validate_accepted_state!(v::AbstractArray{T}, landau::Landau) where {T}
+const _ParticleLandau = Landau{<:Any, <:Any, <:Any, <:Any, <:ParticleDistribution}
+
+function _validate_accepted_state!(v::AbstractArray{T}, landau::_ParticleLandau) where {T}
     cache = landau.cache[T]
     _projection!(cache.rhs, cache.values, cache.mwork, v, landau.distribution, cache.sdist)
     return nothing
@@ -194,7 +203,7 @@ function _check_landau_exponent(γ, name::Symbol)
 end
 
 function compute_J!(J::AbstractArray, sdist::SplineDistribution{T, XD, VD},
-        landau::Landau) where {T, XD, VD}
+        landau::_ParticleLandau) where {T, XD, VD}
     return compute_J!(J, sdist, landau.cache[T])
 end
 
@@ -374,7 +383,7 @@ Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based in
 aliasing between `K1`, `K2`, and `v_array` before mutating either output.
 """
 function compute_K!(K1::AbstractArray, K2::AbstractArray, v_array::AbstractArray{T},
-        sdist::SplineDistribution{<:Any, <:Any, 2}, landau::Landau) where {T}
+        sdist::SplineDistribution{<:Any, <:Any, 2}, landau::_ParticleLandau) where {T}
     cache = landau.cache[T]
     return _compute_K!(
         K1, K2, v_array, sdist, landau.distribution.particles.w, cache.values, cache.ders)
@@ -469,7 +478,7 @@ components serve all four contractions. The whole assembly therefore costs ``O(Q
 evaluations, two sweeps of the grid pairs in total: one for ``A^{cd}`` and one for the blocks.
 """
 function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
-        landau::Landau) where {T, XD}
+        landau::_ParticleLandau) where {T, XD}
     cache = landau.cache[T]
     sdist.quadrature === cache.sdist.quadrature || _throw_foreign_quadrature(:compute_L!)
     M = length(sdist)
@@ -621,7 +630,7 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 end
 
 function collisional_vectorfield!(
-        v̇::AbstractArray, v::AbstractArray{ST}, landau::Landau) where {ST}
+        v̇::AbstractArray, v::AbstractArray{ST}, landau::_ParticleLandau) where {ST}
     _check_vectorfield_dims(v̇, v, landau)
     cache = landau.cache[ST]
 

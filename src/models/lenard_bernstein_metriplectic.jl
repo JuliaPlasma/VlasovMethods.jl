@@ -179,7 +179,7 @@ struct MetriplecticLenardBernstein{
     bracket::BT
 
     function MetriplecticLenardBernstein(
-            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::D = 1.0,
+            dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; ν::D = 1.0,
             bracket::LenardBernsteinBracket = DoughertyBracket()) where {
             D, XD, VD}
         sdist = ent.distribution
@@ -190,7 +190,19 @@ struct MetriplecticLenardBernstein{
         new{D, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver),
             typeof(bracket)}(dist, ent, ν, cache, solver, bracket)
     end
+
+    function MetriplecticLenardBernstein(
+            dist::DT, ent::ET, ν::D, cache::CT, solver::ST,
+            bracket::BT) where {D, XD, VD, DT <: DistributionFunction{<:Any, XD, VD},
+            ET <: Entropy, CT <: CacheDict, ST, BT <: LenardBernsteinBracket}
+        new{D, XD, VD, DT, ET, CT, ST, BT}(dist, ent, ν, cache, solver, bracket)
+    end
 end
+
+const _ParticleMLB{VD} = MetriplecticLenardBernstein{
+    <:Any, <:Any, VD, <:ParticleDistribution}
+const _AnyParticleMLB = MetriplecticLenardBernstein{
+    <:Any, <:Any, <:Any, <:ParticleDistribution}
 
 @noinline function _throw_mlb_dimension_mismatch((XD, VD), (sXD, sVD))
     throw(ArgumentError("MetriplecticLenardBernstein: the particle distribution has " *
@@ -342,7 +354,7 @@ end
 # catastrophic cancellation in `ε - |u|²` and the `O(eps(|u|))` residual mean of `v - u` when
 # `|u| ≫ √θ`.
 function compute_moments(v::AbstractVector{ST}, pdist::ParticleDistribution,
-        ::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+        ::_ParticleMLB{1}) where {ST}
     w = pdist.particles.w
     PT = typeof(eps(zero(ST)))
     n = zero(PT)
@@ -376,7 +388,7 @@ function compute_moments(v::AbstractVector{ST}, pdist::ParticleDistribution,
 end
 
 function compute_moments(v::AbstractMatrix{ST}, pdist::ParticleDistribution,
-        ::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+        ::_ParticleMLB{VD}) where {ST, VD}
     w = pdist.particles.w
     PT = typeof(eps(zero(ST)))
     n = zero(PT)
@@ -498,7 +510,7 @@ end
 end
 
 function _check_metriplectic_dims(
-        v̇, v, dS, mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {VD}
+        v̇, v, dS, mlb::_ParticleMLB{VD}) where {VD}
     size(v̇) == size(v) || _throw_mlb_size_mismatch(:v̇, size(v̇), size(v))
     size(dS) == size(v) || _throw_mlb_size_mismatch(:dS, size(dS), size(v))
     isempty(v) && _throw_mlb_empty(size(v))
@@ -515,7 +527,7 @@ end
 # without the collision frequency `ν`, written into `v̇`.
 function _metriplectic_bracket!(
         v̇::AbstractVector, v::AbstractVector{ST}, dS::AbstractVector,
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+        mlb::_ParticleMLB{1}) where {ST}
     _check_metriplectic_dims(v̇, v, dS, mlb)
     w = mlb.distribution.particles.w
 
@@ -536,7 +548,7 @@ end
 
 function _metriplectic_bracket!(
         v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::AbstractMatrix,
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+        mlb::_ParticleMLB{VD}) where {ST, VD}
     _check_metriplectic_dims(v̇, v, dS, mlb)
     w = mlb.distribution.particles.w
 
@@ -559,19 +571,19 @@ function _metriplectic_bracket!(
 end
 
 function _metriplectic_bracket!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
-        mlb::MetriplecticLenardBernstein)
+        mlb::_AnyParticleMLB)
     _check_metriplectic_dims(v̇, v, dS, mlb)
 end
 
 function apply_bracket!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
-        mlb::MetriplecticLenardBernstein)
+        mlb::_AnyParticleMLB)
     return _metriplectic_bracket!(v̇, v, dS, mlb)
 end
 
 # The velocity field `ν 𝕃 dS` of the model's bracket at the velocities `v`, for the entropy
 # gradient `dS`, written into `v̇`.
 function metriplectic_rhs!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
-        mlb::MetriplecticLenardBernstein)
+        mlb::_AnyParticleMLB)
     _metriplectic_bracket!(v̇, v, dS, mlb)
     # Scale by the collision frequency, as every other collision model here does.
     v̇ .*= mlb.ν
@@ -583,26 +595,26 @@ end
 end
 
 function _check_mlb_state_size(
-        name::Symbol, a, mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {VD}
+        name::Symbol, a, mlb::_ParticleMLB{VD}) where {VD}
     N = size(mlb.distribution.particles.v, 2)
     expected = VD == 1 ? (N,) : (VD, N)
     size(a) == expected || _throw_dg_size_mismatch(name, size(a), expected)
     return nothing
 end
 
-_supports_discrete_gradient(::MetriplecticLenardBernstein) = true
-function _check_dg_size(name, a, mlb::MetriplecticLenardBernstein)
+_supports_discrete_gradient(::_AnyParticleMLB) = true
+function _check_dg_size(name, a, mlb::_AnyParticleMLB)
     _check_mlb_state_size(name, a, mlb)
 end
-_dg_node_buffer(mlb::MetriplecticLenardBernstein, ::Type{T}) where {T} = mlb.cache[T].v
-_dg_grad_buffer(mlb::MetriplecticLenardBernstein, ::Type{T}) where {T} = mlb.cache[T].dS
-_model_dg_solver(mlb::MetriplecticLenardBernstein) = mlb.solver
-function _check_step_model(mlb::MetriplecticLenardBernstein)
+_dg_node_buffer(mlb::_AnyParticleMLB, ::Type{T}) where {T} = mlb.cache[T].v
+_dg_grad_buffer(mlb::_AnyParticleMLB, ::Type{T}) where {T} = mlb.cache[T].dS
+_model_dg_solver(mlb::_AnyParticleMLB) = mlb.solver
+function _check_step_model(mlb::_AnyParticleMLB)
     _check_weights(view(mlb.distribution.particles.w, 1, :))
 end
 
 function entropy_value(v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+        mlb::_ParticleMLB{1}) where {T}
     _check_mlb_state_size(:v, v, mlb)
     Base.require_one_based_indexing(v)
     cache = mlb.cache[T]
@@ -611,7 +623,7 @@ function entropy_value(v::AbstractArray{T},
 end
 
 function entropy_value(v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+        mlb::_ParticleMLB{VD}) where {T, VD}
     _check_mlb_state_size(:v, v, mlb)
     Base.require_one_based_indexing(v)
     cache = mlb.cache[T]
@@ -620,7 +632,7 @@ function entropy_value(v::AbstractArray{T},
 end
 
 function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+        mlb::_ParticleMLB{1}) where {T}
     _check_mlb_state_size(:v, v, mlb)
     _check_mlb_state_size(:∇S, ∇S, mlb)
     Base.require_one_based_indexing(∇S, v)
@@ -634,7 +646,7 @@ function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
 end
 
 function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+        mlb::_ParticleMLB{VD}) where {T, VD}
     _check_mlb_state_size(:v, v, mlb)
     _check_mlb_state_size(:∇S, ∇S, mlb)
     Base.require_one_based_indexing(∇S, v)
@@ -648,14 +660,14 @@ function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
 end
 
 function _validate_accepted_state!(v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+        mlb::_ParticleMLB{1}) where {T}
     cache = mlb.cache[T]
     _projection!(cache.rhs, cache.values, v, mlb.distribution, cache.sdist)
     return nothing
 end
 
 function _validate_accepted_state!(v::AbstractArray{T},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+        mlb::_ParticleMLB{VD}) where {T, VD}
     cache = mlb.cache[T]
     _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, cache.sdist)
     return nothing
@@ -667,7 +679,7 @@ end
 end
 
 function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+        mlb::_ParticleMLB{1}) where {ST}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
     Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
@@ -681,7 +693,7 @@ function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
 end
 
 function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
-        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+        mlb::_ParticleMLB{VD}) where {ST, VD}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
     Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()

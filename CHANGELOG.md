@@ -19,6 +19,29 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Pure B-spline metriplectic `MetriplecticLenardBernstein` and `Landau` collision operators
+  dispatch directly on `SplineDistribution`**, using the same model types, brackets
+  (`DoughertyBracket`, `JeyakumarBracket`), discrete gradients (`AVFGradient`,
+  `GonzalezGradient`), `discrete_gradient_step!`, and `CollisionIntegrator` interface as the
+  particle collision operators.
+  - `MetriplecticLenardBernstein(::SplineDistribution, ::CollisionEntropy; ν = 1.0, bracket = DoughertyBracket(), mobility = abs)`
+    supports 1D and 2D velocity spaces via an $O(Q)$ sparse-plus-rank-$(d+1)$ factorisation of
+    $\mathbb{L}_{\mathrm{D}}$ (scaled by $n_\mu / \theta_\mu$ for `JeyakumarBracket`) using
+    $\mu$-consistent moments $(n_\mu, u_\mu, \theta_\mu)$, with zero-allocation matrix-free
+    `apply_bracket!`, `entropy_gradient!`, `entropy_value`, and `collisional_vectorfield!`,
+    plus `assemble_bracket_matrix!` for diagnostics.
+  - `Landau(::SplineDistribution, ::CollisionEntropy; γ = -3, ν = 1.0, formulation = :sparsified, mobility = abs)`
+    supports 2D velocity spaces in both matrix-free `:sparsified` $(A, K)$ form ($O(Q + M)$
+    storage) and chunked `:dense` form ($O(Q \cdot \text{chunk} + M^2)$ storage), with
+    `mobility = abs` keeping $\mathbb{L}_{\mathrm{L}}$ symmetric positive semi-definite even on
+    sign-changing $f_h$ and `mobility = identity` providing the signed Kraus–Hirvijoki mobility.
+  - `discrete_gradient!`, `discrete_gradient_step!`, and `CollisionIntegrator` support pure
+    spline models, advancing them with `GeometricSolvers.Newton` (default `AVFGradient(5)`,
+    dense `LUFactorization` for $M \le 128$ and Kronecker frozen-stiffness preconditioned
+    `GMRES` for larger $M$), reusing the preallocated solver workspace
+    (`discrete_gradient_step!` from the model, `CollisionIntegrator` from its own buffers)
+    with ≤ 1 KiB warm step allocations while conserving mass, momentum, and kinetic energy and
+    satisfying the discrete H-theorem in `Float32` and `Float64`.
 - **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
   (1D and 2D), `Landau`, `PairwiseLandau`, and the non-metriplectic `LenardBernstein`,
   `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, which it steps with
@@ -890,8 +913,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   Use `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
   `Picard_iterate_Landau_nls!` and `src/methods/Landau_solver.jl` are likewise removed and
   folded into `src/methods/collision_integrator.jl`, `MetriplecticLenardBernstein` replaces its
-  `picard` field with a preallocated discrete-gradient `solver` field, and `Landau` drops its
-  standalone `solver` field.
+  `picard` field with a preallocated discrete-gradient `solver` field.
 - **`Landau` and `PairwiseLandau` subtype `CollisionOperator`, rename `dist` to `distribution`,
   decouple `PairwiseLandau` onto `PairwiseLandauCache`, and unify `collisional_vectorfield!(v̇, v, model)`
   to three arguments (closes K159, K168).** `Landau` replaces its `dist` field with `distribution`
@@ -1095,6 +1117,15 @@ their own, except for what they removed and narrowed, which is listed in full be
     `discrete_gradient_step!` now converges at the 12 × 12, 24 × 24 and 32 × 32 cell meshes of
     K91. `scripts/lenard_bernstein.jl`, for its metriplectic methods, and
     `scripts/landau_cases.jl` add a `--maxiters` flag.
+- **`Landau` has a new last type parameter `ST` and a field `solver`.** The type is
+  `Landau{D, G, XD, VD, DT, ET, CT, ST}`, so code that writes `Landau{…}` with all seven
+  positional parameters needs an eighth; the earlier parameters keep their places. `solver` is
+  `nothing` (`ST` is `Nothing`) for a `Landau` of a `ParticleDistribution`, whose
+  `CollisionIntegrator` owns the workspace of its steps. For a pure B-spline `Landau` it is the
+  `GeometricSolvers.Newton` workspace that `discrete_gradient_step!` reuses, which the spline
+  constructor builds once from the element type and the length of the distribution, so a step
+  does not allocate it. The constructor `Landau(dist, ent; γ, ν)` is unchanged, and a new inner
+  constructor `Landau(dist, ent, ν, γ, cache, solver)` takes the workspace as its last argument.
 - **`ProjectorSplitting{C}` is no longer a concrete type.** `ProjectorSplitting` gains a second
   type parameter and a field, the `substeps` of New Features below. So
   `typeof(ProjectorSplitting(:lie))` is `ProjectorSplitting{:lie, Nothing}`, where it was
@@ -1155,8 +1186,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   a failed solve without such a trial throws the "did not converge" error as before. The default
   step at `ti ≥ 4` still allocates 0 bytes. The `Landau` midpoint path of `CollisionIntegrator`
   and `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change;
-  the trial `DomainError` is caught for `MetriplecticLenardBernstein` only
-  (`_catch_trial_domain_error`).
+  the trial `DomainError` is caught for particle `MetriplecticLenardBernstein` and for the pure
+  B-spline models (`_catch_trial_domain_error`), and not for particle `Landau`.
   `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
   `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
   converge to the root of the default method. This does not address the positivity failures K8
@@ -1518,7 +1549,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **Four `_default_scheme` methods of `CollisionIntegrator` that repeated the generic
   `CollisionOperator` methods are removed.** The resolved default scheme of every model and
-  gradient is unchanged, and a test now pins it.
+  gradient is unchanged, and a test pins it for the particle models.
 - **The `Float32` and `Float64` identity checks of `GonzalezGradient` and `AVFGradient` on
   `MetriplecticLenardBernstein` take their bounds from rounding.** The bounds follow from the
   rounding of the two entropies and of the dot product, and for `AVFGradient` also from its
