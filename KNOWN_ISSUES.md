@@ -2375,3 +2375,15 @@ has left the file, or that lived only on a merged branch, stays taken.
     out-of-domain velocities, where a separate output stays unchanged.
 - **kind:** defect
 - **found:** #236, CodeRabbit review threads 4949750573 and 4949750594
+
+### K273 · `assemble_bracket_matrix!` of a `:sparsified` spline `Landau` builds a dense `M × M` matrix that it never writes.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `SplineLandauDenseBuffers{T, PT}(cache.D, M, length(cache.w)) : cache.dense`
+- **evidence:** a `:sparsified` model holds no dense buffers, so each call builds a
+  `SplineLandauDenseBuffers`, whose field `L` is an `M × M` matrix. The assembly writes only the
+  caller's `L`. On the 5 × 5 quadratic mesh (`M = 49`) a warm call allocates 1 519 360 B, of which
+  the unused matrix is 19 208 B; the rest is the kernel and product scratch that the assembly
+  needs. The fix splits the assembly scratch from the matrix of the `:dense` application, a change
+  of the buffer type.
+- **kind:** defect
+- **found:** #246, CodeRabbit review 6378005595 (nitpick)

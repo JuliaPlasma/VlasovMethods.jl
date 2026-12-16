@@ -120,6 +120,213 @@ end
 # where `f_h` vanishes, so a stepping fixture keeps `f_h` positive at every node.
 _min_node_value(qt, f̂) = minimum(transpose(qt.Φ) * vec(f̂))
 
+# ------------------------------------------------------------------------------
+# Rounding bounds of one collision step
+# ------------------------------------------------------------------------------
+#
+# A step sets f̂⁺ = f̂ + h ḟ, ḟ = σ y, M y = z, z = 𝕃(f̂_m) J, where f̂_m = (f̂ + x) / 2 at the
+# iterate x the solver stops at, and σ is the scalar of the model (−ν n_μ, −ν n_μ² / θ_μ or −ν).
+# A conserved moment is m(f̂) = cᵀ f̂ with c = M c̄, and c̄ the coordinates of
+# φ ∈ {1, v_c, |v|² / 2}. Since c̄ᵀ 𝕃 = 0 for every weight vector, m(f̂⁺) − m(f̂) = h σ c̄ᵀ z is
+# zero in exact arithmetic for any x. The tests evaluate m exactly, in BigFloat, so the drift is
+# the rounding of the step, with u = eps(T) / 2 and γₙ = n u / (1 − n u):
+#   (i)   the update fl(fl(h ḟᵢ) + f̂ᵢ) and the product fl(σ yᵢ):  u Σ |cᵢ| (|f̂⁺ᵢ| + 2 |Δᵢ|),
+#         Δ = f̂⁺ − f̂;
+#   (ii)  the mass solve, a banded Cholesky solve of bandwidth p per axis, with backward error
+#         |δM| ≤ γ_{3p+4} RᵀR per axis, where RᵀR = M because a B-spline mass matrix is totally
+#         positive, and one rounding of the entries of M:  γ_{d(3p+4)+1} |c̄|ᵀ M |Δ|;
+#   (iii) the bracket z = 𝕃 J along its longest chain of N operations:  h |σ| γ_N |c̄|ᵀ Z, where
+#         `_bracket_abs` returns Z, the same evaluation in absolute values, with σ and N.
+# The unit of a drift is eps(T) S, S = Σ_a |w_a φ(v_a)| (Φᵀ |f̂|)_a.
+
+_γn(n, ::Type{T}) where {T} = (u = eps(T) / 2; n * u / (1 - n * u))
+
+function _big_mass(sdist::SplineDistribution{<:Any, <:Any, 1})
+    return BigFloat.(Matrix(mass_matrix(sdist.quadrature)))
+end
+
+function _big_mass(sdist::SplineDistribution{<:Any, <:Any, 2})
+    q1, q2 = quadratures(sdist.quadrature)
+    return kron(BigFloat.(Matrix(mass_matrix(q2))), BigFloat.(Matrix(mass_matrix(q1))))
+end
+
+# The moment vectors c and c̄ of {1, v_c, |v|² / 2} in BigFloat, from the tables of `sdist`,
+# and the Float64 tables of the absolute evaluations.
+function _moment_data(sdist)
+    qt = _quad_tables(sdist)
+    d = length(qt.pts[1])
+    Φb = BigFloat.(Matrix(qt.Φ))
+    wb = BigFloat.(qt.w)
+    pb = [BigFloat.(collect(p)) for p in qt.pts]
+    φs = [fill(one(BigFloat), length(wb)), [getindex.(pb, c) for c in 1:d]...,
+        [sum(abs2, p) / 2 for p in pb]]
+    c = [Φb * (wb .* φ) for φ in φs]
+    Mb = _big_mass(sdist)
+    Dabs = [abs.(Float64.(Dc)) for Dc in qt.D]
+    return (; qt, d, Q = length(wb), M = length(sdist), φs = [Float64.(φ) for φ in φs], c,
+        c̄ = [Mb \ ck for ck in c], M64 = Float64.(Mb), Dabs,
+        Φ64 = Float64.(Matrix(qt.Φ)), w64 = Float64.(qt.w),
+        p64 = [Float64.(collect(p)) for p in qt.pts],
+        kD = maximum(count(!iszero, Dabs[1]; dims = 1)),
+        nsupp = maximum(count(!iszero, Dabs[1]; dims = 2)),
+        kΦ = maximum(count(!iszero, qt.Φ; dims = 1)))
+end
+
+# MetriplecticLenardBernstein, `_apply_normalized_lb!` with s̃ = s / n_μ. N counts θ_μ and u_μ
+# (sums of Q terms, Q + d + 4), g₀ and g₁ (d n_supp + 3), the dots g₀ᵀJ and g₁ᵀJ (M + 2), DᵀJ
+# (k_D), the scatter of D (θ s̃ DᵀJ) over c with the d + 1 rank terms (d n_supp + d + 1), and the
+# rounded tables Φ, D, w, v (4). The bound of u_μ enters through |v_c| + |u_c|.
+function _bracket_abs(md, model::MetriplecticLenardBernstein, f̂m, J)
+    s = md.w64 .* abs.(transpose(md.Φ64) * Float64.(vec(f̂m)))
+    n = sum(s)
+    s̃ = s ./ n
+    d = md.d
+    Jabs = abs.(Float64.(vec(J)))
+    u = [sum(s̃ .* getindex.(md.p64, c)) for c in 1:d]
+    θ = sum(s̃[a] * sum(abs2, md.p64[a] .- u) for a in eachindex(s̃)) / d
+    Z = zeros(md.M)
+    G1 = zeros(md.M)
+    for c in 1:d
+        Dc = md.Dabs[c]
+        Z .+= Dc * (θ .* s̃ .* (transpose(Dc) * Jabs))
+        G0 = Dc * s̃
+        Z .+= θ .* G0 .* dot(G0, Jabs)
+        G1 .+= Dc * (s̃ .* (abs.(getindex.(md.p64, c)) .+ abs(u[c])))
+    end
+    Z .+= G1 .* dot(G1, Jabs) ./ d
+    σ = model.bracket isa DoughertyBracket ? model.ν * n : model.ν * n^2 / θ
+    N = md.Q + md.M + 2d * md.nsupp + md.kD + 2d + 14
+    return Z, abs(Float64(σ)), N
+end
+
+# 2D Landau, `_apply_spline_landau_sparsified!`. N counts DᵀJ (k_D), s g (1), the kernel U
+# (16: |u|^(γ+2), ûûᵀ, I − ûûᵀ), A and K (sums of Q terms of 3 operations, Q + 3), the flux (4),
+# D₁ flux₁ + D₂ flux₂ (2 n_supp), and the rounded tables (4).
+function _bracket_abs(md, model::Landau, f̂m, J)
+    s = md.w64 .* abs.(transpose(md.Φ64) * Float64.(vec(f̂m)))
+    Jabs = abs.(Float64.(vec(J)))
+    g1 = transpose(md.Dabs[1]) * Jabs
+    g2 = transpose(md.Dabs[2]) * Jabs
+    F1 = zeros(md.Q)
+    F2 = zeros(md.Q)
+    for a in 1:(md.Q)
+        A11 = A12 = A22 = K1 = K2 = 0.0
+        pa = SVector{2}(md.p64[a])
+        for b in 1:(md.Q)
+            b == a && continue
+            U = VM.kernel(pa, SVector{2}(md.p64[b]), model.γ)
+            u11, u12, u22 = abs(U[1, 1]), abs(U[1, 2]), abs(U[2, 2])
+            A11 += s[b] * u11
+            A12 += s[b] * u12
+            A22 += s[b] * u22
+            K1 += s[b] * (u11 * g1[b] + u12 * g2[b])
+            K2 += s[b] * (u12 * g1[b] + u22 * g2[b])
+        end
+        F1[a] = s[a] * (A11 * g1[a] + A12 * g2[a] + K1)
+        F2[a] = s[a] * (A12 * g1[a] + A22 * g2[a] + K2)
+    end
+    Z = md.Dabs[1] * F1 .+ md.Dabs[2] * F2
+    return Z, abs(Float64(model.ν)), md.Q + 2 * md.nsupp + md.kD + 28
+end
+
+# J = M⁻¹ ∇̄S(f̂, f̂⁺) of a discrete-gradient step, or M⁻¹ ∇S((f̂ + f̂⁺) / 2) of a midpoint step.
+# The step evaluates J at its last iterate x, and ‖x − f̂⁺‖∞ ≤ abstol changes Z only at that order.
+function _step_J(md, model, f̂0, f̂1; gradient = nothing)
+    g = similar(f̂0)
+    if gradient === nothing
+        VM.entropy_gradient!(g, (f̂0 .+ f̂1) ./ 2, model)
+    else
+        VM.discrete_gradient!(g, f̂0, f̂1, model, gradient)
+    end
+    return md.M64 \ Float64.(vec(g))
+end
+
+# The drift of each moment over the step f̂0 → f̂1 and its bound, both in units of eps(T) S. The
+# control adds the polynomial 1 + Σ_c v_c + |v|² / 2, scaled to ‖Δ‖∞, to the increment: its drift
+# must exceed the same bound.
+function _drift_check(md, model, f̂0::AbstractArray{T}, f̂1, h, J) where {T}
+    u = eps(T) / 2
+    p = round(Int, md.kD^(1 / md.d)) - 1
+    Δb = BigFloat.(vec(f̂1)) .- BigFloat.(vec(f̂0))
+    Δ = abs.(Float64.(Δb))
+    Z, σ, N = _bracket_abs(md, model, (Float64.(f̂0) .+ Float64.(f̂1)) ./ 2, J)
+    a0 = transpose(md.Φ64) * abs.(Float64.(vec(f̂0)))
+    f1abs = abs.(Float64.(vec(f̂1)))
+    poly = Float64.(sum(md.c̄))
+    Δc = maximum(Δ) / maximum(abs, poly) .* poly
+    K = length(md.c)
+    drift, bound, control = zeros(K), zeros(K), zeros(K)
+    for k in 1:K
+        ck = abs.(Float64.(md.c[k]))
+        c̄k = abs.(Float64.(md.c̄[k]))
+        S = sum(abs.(md.w64 .* md.φs[k]) .* a0)
+        B = u * (dot(ck, f1abs) + 2 * dot(ck, Δ)) +
+            _γn(md.d * (3p + 4) + 1, T) * dot(c̄k, md.M64 * Δ) +
+            h * σ * _γn(N, T) * dot(c̄k, Z)
+        drift[k] = Float64(abs(dot(md.c[k], Δb))) / (eps(T) * S)
+        bound[k] = B / (eps(T) * S)
+        control[k] = abs(dot(Float64.(md.c[k]), Δb .+ Δc)) / (eps(T) * S)
+    end
+    return (; drift, bound, control)
+end
+
+# The discrete H-identity of a Gonzalez step: S(f̂⁺) − S(f̂) = ∇̄Sᵀ (f̂⁺ − f̂) with
+# ∇̄S = ∇̄S(f̂, f̂⁺). The solver stops at x with f̂⁺ = f̂ + h F(x) and ‖x − f̂⁺‖∞ = residual, where
+# F(x) = −ν M⁻¹ 𝕃((f̂ + x) / 2) M⁻¹ ∇̄S(f̂, x). The prediction dS = h ∇̄Sᵀ F(f̂⁺) therefore misses
+# by h ∇̄Sᵀ (F(x) − F(f̂⁺)) ≈ g_φᵀ (x − f̂⁺) ≤ ‖g_φ‖₁ residual, with g_φ the ForwardDiff gradient
+# of x ↦ h ∇̄Sᵀ F(x) at f̂⁺, a first-order Lipschitz estimate. Rounding adds four evaluations of
+# S_h (two here, two inside ∇̄S), each Φᵀ f̂ (k_Φ terms) and a sum of Q terms:
+# 4 γ_{Q+k_Φ+4} max Σ_a |w_a f_a log|f_a||; the product ∇S(f̂_m)ᵀ Δ inside ∇̄S:
+# 2 γ_{M+Q+k_Φ+4} |∇S|ᵀ |Δ|; and the prediction h ν J̄ᵀ 𝕃 J̄: h ν (2 γ_N |J̄|ᵀ Z + γ_M |J̄|ᵀ |𝕃 J̄|).
+# The control evaluates 𝕃 at f̂ instead of the midpoint.
+function _h_identity_check(md, model, f̂0::AbstractArray{T}, f̂1, h, ν, residual) where {T}
+    sz = size(f̂0)
+    ∇̄S = similar(f̂0)
+    VM.discrete_gradient!(∇̄S, f̂0, f̂1, model, GonzalezGradient())
+    J̄ = reshape(md.qt.Mmat \ vec(∇̄S), sz)
+    f̂m = (f̂0 .+ f̂1) ./ 2
+    LJ̄ = similar(J̄)
+    VM.apply_bracket!(LJ̄, f̂m, J̄, model)
+    S0 = VM.entropy_value(f̂0, model)
+    S1 = VM.entropy_value(f̂1, model)
+    gap = abs((S1 - S0) + h * ν * dot(vec(J̄), vec(LJ̄)))
+    LJc = similar(J̄)
+    VM.apply_bracket!(LJc, f̂0, J̄, model)
+    control = abs((S1 - S0) + h * ν * dot(vec(J̄), vec(LJc)))
+
+    ∇̄v = vec(∇̄S)
+    function φ(x)
+        D = eltype(x)
+        xa = reshape(x, sz)
+        f0d = D.(f̂0)
+        gd = similar(xa)
+        VM.discrete_gradient!(gd, f0d, xa, model, GonzalezGradient())
+        Md = D.(md.qt.Mmat)
+        Jd = reshape(Md \ vec(gd), sz)
+        Ld = similar(Jd)
+        VM.apply_bracket!(Ld, (f0d .+ xa) ./ 2, Jd, model)
+        return h * dot(∇̄v, -ν .* (Md \ vec(Ld)))
+    end
+    lipschitz = sum(abs, ForwardDiff.gradient(φ, vec(f̂1))) * residual
+
+    fv0 = transpose(md.Φ64) * Float64.(vec(f̂0))
+    fv1 = transpose(md.Φ64) * Float64.(vec(f̂1))
+    E = max(sum(abs.(md.w64 .* fv0 .* log.(abs.(fv0)))),
+        sum(abs.(md.w64 .* fv1 .* log.(abs.(fv1)))))
+    NS = md.Q + md.kΦ + 4
+    Z, _, N = _bracket_abs(md, model, Float64.(f̂m), J̄)
+    ∇Sm = similar(f̂0)
+    VM.entropy_gradient!(∇Sm, f̂m, model)
+    Δ = abs.(Float64.(vec(f̂1)) .- Float64.(vec(f̂0)))
+    Jabs = abs.(Float64.(vec(J̄)))
+    rounding = 4 * _γn(NS, T) * E +
+               2 * _γn(md.M + NS, T) * dot(abs.(Float64.(vec(∇Sm))), Δ) +
+               h * abs(ν) *
+               (2 * _γn(N, T) * dot(Jabs, Z) +
+                _γn(md.M, T) * dot(Jabs, abs.(Float64.(vec(LJ̄)))))
+    return (; gap, bound = lipschitz + rounding, lipschitz, rounding, control)
+end
+
 # Independent direct O(Q²) double-sum reference for the covariant d-dimensional Dougherty
 # collision matrix L_D(f̂), computed in Float64 and returned in T for clean reference accuracy.
 function _ref_lb_double_sum(qt, f̂::AbstractArray{T}; mobility = abs) where {T}
@@ -738,7 +945,6 @@ end
 
         for T in (Float64, Float32)
             abstol = T === Float64 ? 1e-12 : 1.0f-5
-            drift_tol = T === Float64 ? 1e-12 : 1.0f-5
             nsteps = T === Float64 ? 4 : 1
 
             for (grad_name, grad) in (("AVF-5", AVFGradient(5)),
@@ -746,11 +952,10 @@ end
                 for bracket in (DoughertyBracket(), JeyakumarBracket())
                     sdist = _make_sdist_1d(T, 16, -5, 5, 3)
                     _project_l2!(sdist, f_init)
-                    qt = _quad_tables(sdist)
+                    md = _moment_data(sdist)
                     model = MetriplecticLenardBernstein(sdist, CollisionEntropy(sdist);
                         ν = T(0.8), bracket = bracket)
 
-                    m0 = _spline_moments(qt, sdist.coefficients)
                     S_prev = VM.entropy_value(sdist.coefficients, model)
                     f0 = copy(sdist.coefficients)
 
@@ -758,18 +963,18 @@ end
                     integ = CollisionIntegrator(model, dt;
                         scheme = DiscreteGradientScheme(grad), abstol = abstol)
                     for step in 1:nsteps
+                        f_before = copy(sdist.coefficients)
                         res = step!(integ)
                         @test res.residual ≤ abstol
                         @test eltype(sdist.coefficients) === T
                         S_cur = VM.entropy_value(sdist.coefficients, model)
                         @test S_cur < S_prev
                         S_prev = S_cur
-                        m_cur = _spline_moments(qt, sdist.coefficients)
-                        @test abs(m_cur.mass - m0.mass) / max(abs(m0.mass), one(T)) ≤
-                              drift_tol
-                        @test abs(m_cur.P[1] - m0.P[1]) / max(abs(m0.P[1]), one(T)) ≤
-                              drift_tol
-                        @test abs(m_cur.E - m0.E) / max(abs(m0.E), one(T)) ≤ drift_tol
+                        chk = _drift_check(md, model, f_before, sdist.coefficients, dt,
+                            _step_J(
+                                md, model, f_before, sdist.coefficients; gradient = grad))
+                        @test all(chk.drift .≤ chk.bound)
+                        @test all(chk.control .> chk.bound)
                     end
                     @test sdist.coefficients != f0
                 end
@@ -779,9 +984,8 @@ end
         # discrete_gradient_step! direct call, GMRES Newton, MidpointScheme, and run!
         sdist = _make_sdist_1d(Float64, 16, -5, 5, 3)
         _project_l2!(sdist, f_init)
-        qt = _quad_tables(sdist)
+        md = _moment_data(sdist)
         model = MetriplecticLenardBernstein(sdist, CollisionEntropy(sdist); ν = 0.8)
-        m0 = _spline_moments(qt, sdist.coefficients)
         S0 = VM.entropy_value(sdist.coefficients, model)
         f0 = copy(sdist.coefficients)
 
@@ -791,39 +995,40 @@ end
                 globalization = GeometricSolvers.Backtracking()))
         @test res.residual ≤ 1e-12
         @test sdist.coefficients != f0
-        m1 = _spline_moments(qt, sdist.coefficients)
         S1 = VM.entropy_value(sdist.coefficients, model)
-        @test abs(m1.mass - m0.mass) ≤ 1e-12
-        @test abs(m1.P[1] - m0.P[1]) ≤ 1e-12
-        @test abs(m1.E - m0.E) ≤ 1e-12
+        chk = _drift_check(md, model, f0, sdist.coefficients, 0.15,
+            _step_J(md, model, f0, sdist.coefficients; gradient = AVFGradient(5)))
+        @test all(chk.drift .≤ chk.bound)
+        @test all(chk.control .> chk.bound)
         @test S1 < S0
 
-        # CollisionIntegrator with MidpointScheme and run!(integ, 2)
+        # CollisionIntegrator with MidpointScheme and run!, one step per call
         sdist_mid = _make_sdist_1d(Float64, 16, -5, 5, 3)
         _project_l2!(sdist_mid, f_init)
         m_mid = MetriplecticLenardBernstein(sdist_mid, CollisionEntropy(sdist_mid); ν = 0.8)
         integ_mid = CollisionIntegrator(m_mid, 0.05; scheme = MidpointScheme(), abstol = 1e-12)
-        run!(integ_mid, 2)
+        for _ in 1:2
+            f_before = copy(sdist_mid.coefficients)
+            run!(integ_mid, 1)
+            chk = _drift_check(md, m_mid, f_before, sdist_mid.coefficients, 0.05,
+                _step_J(md, m_mid, f_before, sdist_mid.coefficients))
+            @test all(chk.drift .≤ chk.bound)
+            @test all(chk.control .> chk.bound)
+        end
         @test integ_mid.step_count == 2
-        m_mid1 = _spline_moments(qt, sdist_mid.coefficients)
-        @test abs(m_mid1.mass - m0.mass) ≤ 1e-12
-        @test abs(m_mid1.P[1] - m0.P[1]) ≤ 1e-12
-        @test abs(m_mid1.E - m0.E) ≤ 1e-12
         @test VM.entropy_value(sdist_mid.coefficients, m_mid) < S0
     end
 
     @testset "2D spline MetriplecticLenardBernstein discrete-gradient step (Float32 & Float64)" begin
         for T in (Float64, Float32)
             abstol = T === Float64 ? 1e-12 : 1.0f-5
-            drift_tol = T === Float64 ? 1e-12 : 1.0f-5
             sdist = _make_sdist_2d(T, 4, 4, -3.2, 3.2, 2)
             _project_l2!(sdist,
                 v -> _shifted_rot_bimax(v; u0 = SVector(0.2, -0.15),
                     ϕ = π / 5, σ1² = 0.5, σ2² = 0.3, floor = 0.1))
-            qt = _quad_tables(sdist)
-            @test _min_node_value(qt, sdist.coefficients) > 0
+            md = _moment_data(sdist)
+            @test _min_node_value(md.qt, sdist.coefficients) > 0
             model = MetriplecticLenardBernstein(sdist, CollisionEntropy(sdist); ν = T(0.8))
-            m0 = _spline_moments(qt, sdist.coefficients)
             S0 = VM.entropy_value(sdist.coefficients, model)
             f0 = copy(sdist.coefficients)
 
@@ -831,12 +1036,11 @@ end
             @test res.residual ≤ abstol
             @test eltype(sdist.coefficients) === T
             @test sdist.coefficients != f0
-            m1 = _spline_moments(qt, sdist.coefficients)
             S1 = VM.entropy_value(sdist.coefficients, model)
-            @test abs(m1.mass - m0.mass) / max(abs(m0.mass), one(T)) ≤ drift_tol
-            @test abs(m1.P[1] - m0.P[1]) / max(abs(m0.P[1]), one(T)) ≤ drift_tol
-            @test abs(m1.P[2] - m0.P[2]) / max(abs(m0.P[2]), one(T)) ≤ drift_tol
-            @test abs(m1.E - m0.E) / max(abs(m0.E), one(T)) ≤ drift_tol
+            chk = _drift_check(md, model, f0, sdist.coefficients, 0.05,
+                _step_J(md, model, f0, sdist.coefficients; gradient = AVFGradient(5)))
+            @test all(chk.drift .≤ chk.bound)
+            @test all(chk.control .> chk.bound)
             @test S1 < S0
         end
     end
@@ -849,11 +1053,10 @@ end
             for grad in (GonzalezGradient(), AVFGradient(5))
                 sdist = _make_sdist_2d(Float64, 5, 5, -3.2, 3.2, 2)
                 _project_l2!(sdist, f_2d)
-                qt = _quad_tables(sdist)
-                @test _min_node_value(qt, sdist.coefficients) > 0
+                md = _moment_data(sdist)
+                @test _min_node_value(md.qt, sdist.coefficients) > 0
                 model = Landau(sdist, CollisionEntropy(sdist);
                     γ = γ, ν = 0.8, formulation = :sparsified)
-                m0 = _spline_moments(qt, sdist.coefficients)
                 S_prev = VM.entropy_value(sdist.coefficients, model)
                 f_prev = copy(sdist.coefficients)
 
@@ -865,21 +1068,16 @@ end
                     @test res.residual ≤ 1e-12
                     S_cur = VM.entropy_value(sdist.coefficients, model)
                     @test S_cur < S_prev
-                    m_cur = _spline_moments(qt, sdist.coefficients)
-                    @test abs(m_cur.mass - m0.mass) / max(abs(m0.mass), 1.0) ≤ 1e-12
-                    @test abs(m_cur.P[1] - m0.P[1]) / max(abs(m0.P[1]), 1.0) ≤ 1e-12
-                    @test abs(m_cur.P[2] - m0.P[2]) / max(abs(m0.P[2]), 1.0) ≤ 1e-12
-                    @test abs(m_cur.E - m0.E) / max(abs(m0.E), 1.0) ≤ 1e-12
+                    chk = _drift_check(md, model, f_before, sdist.coefficients, 0.04,
+                        _step_J(md, model, f_before, sdist.coefficients; gradient = grad))
+                    @test all(chk.drift .≤ chk.bound)
+                    @test all(chk.control .> chk.bound)
 
                     if grad isa GonzalezGradient
-                        fmid = 0.5 .* (f_before .+ sdist.coefficients)
-                        ∇̄S = similar(f_before)
-                        VM.discrete_gradient!(∇̄S, f_before, sdist.coefficients, model, grad)
-                        J̄ = reshape(qt.Mmat \ vec(∇̄S), size(f_before))
-                        LJ̄ = similar(J̄)
-                        VM.apply_bracket!(LJ̄, fmid, J̄, model)
-                        dS_pred = -0.04 * 0.8 * dot(vec(J̄), vec(LJ̄))
-                        @test abs((S_cur - S_prev) - dS_pred) < 1e-11
+                        hchk = _h_identity_check(md, model, f_before, sdist.coefficients,
+                            0.04, 0.8, res.residual)
+                        @test hchk.gap ≤ hchk.bound
+                        @test hchk.control > hchk.bound
                     end
                     S_prev = S_cur
                 end
@@ -890,23 +1088,21 @@ end
         # Float32 single-step conservation check for 2D spline Landau
         sdist32 = _make_sdist_2d(Float32, 5, 5, -3.2, 3.2, 2)
         _project_l2!(sdist32, f_2d)
-        qt32 = _quad_tables(sdist32)
-        @test _min_node_value(qt32, sdist32.coefficients) > 0
+        md32 = _moment_data(sdist32)
+        @test _min_node_value(md32.qt, sdist32.coefficients) > 0
         m32 = Landau(sdist32, CollisionEntropy(sdist32);
             γ = 0, ν = 0.8f0, formulation = :sparsified)
-        m0_32 = _spline_moments(qt32, sdist32.coefficients)
         S0_32 = VM.entropy_value(sdist32.coefficients, m32)
         f0_32 = copy(sdist32.coefficients)
         res32 = discrete_gradient_step!(m32, 0.04f0; abstol = 1.0f-5)
         @test res32.residual ≤ 1.0f-5
         @test eltype(sdist32.coefficients) === Float32
         @test sdist32.coefficients != f0_32
-        m1_32 = _spline_moments(qt32, sdist32.coefficients)
         S1_32 = VM.entropy_value(sdist32.coefficients, m32)
-        @test abs(m1_32.mass - m0_32.mass) / max(abs(m0_32.mass), 1.0f0) ≤ 1.0f-5
-        @test abs(m1_32.P[1] - m0_32.P[1]) / max(abs(m0_32.P[1]), 1.0f0) ≤ 1.0f-5
-        @test abs(m1_32.P[2] - m0_32.P[2]) / max(abs(m0_32.P[2]), 1.0f0) ≤ 1.0f-5
-        @test abs(m1_32.E - m0_32.E) / max(abs(m0_32.E), 1.0f0) ≤ 1.0f-5
+        chk32 = _drift_check(md32, m32, f0_32, sdist32.coefficients, 0.04,
+            _step_J(md32, m32, f0_32, sdist32.coefficients; gradient = AVFGradient(5)))
+        @test all(chk32.drift .≤ chk32.bound)
+        @test all(chk32.control .> chk32.bound)
         @test S1_32 < S0_32
 
         # :dense Landau discrete-gradient step agrees with :sparsified
@@ -932,19 +1128,20 @@ end
             sd, CollisionEntropy(sd); γ = 0, ν = 0.8, formulation = :sparsified))
             sd_m2 = _make_sdist_2d(Float64, 4, 4, -3.2, 3.2, 2)
             _project_l2!(sd_m2, f_2d)
-            qt_m2 = _quad_tables(sd_m2)
-            @test _min_node_value(qt_m2, sd_m2.coefficients) > 0
+            md_m2 = _moment_data(sd_m2)
+            @test _min_node_value(md_m2.qt, sd_m2.coefficients) > 0
             mod_m2 = mk_model(sd_m2)
-            m0_m2 = _spline_moments(qt_m2, sd_m2.coefficients)
             S0_m2 = VM.entropy_value(sd_m2.coefficients, mod_m2)
             integ_m2 = CollisionIntegrator(mod_m2, 0.04; scheme = MidpointScheme(), abstol = 1e-12)
-            run!(integ_m2, 2)
+            for _ in 1:2
+                f_before = copy(sd_m2.coefficients)
+                run!(integ_m2, 1)
+                chk = _drift_check(md_m2, mod_m2, f_before, sd_m2.coefficients, 0.04,
+                    _step_J(md_m2, mod_m2, f_before, sd_m2.coefficients))
+                @test all(chk.drift .≤ chk.bound)
+                @test all(chk.control .> chk.bound)
+            end
             @test integ_m2.step_count == 2
-            m1_m2 = _spline_moments(qt_m2, sd_m2.coefficients)
-            @test abs(m1_m2.mass - m0_m2.mass) / max(abs(m0_m2.mass), 1.0) ≤ 1e-12
-            @test abs(m1_m2.P[1] - m0_m2.P[1]) / max(abs(m0_m2.P[1]), 1.0) ≤ 1e-12
-            @test abs(m1_m2.P[2] - m0_m2.P[2]) / max(abs(m0_m2.P[2]), 1.0) ≤ 1e-12
-            @test abs(m1_m2.E - m0_m2.E) / max(abs(m0_m2.E), 1.0) ≤ 1e-12
             @test VM.entropy_value(sd_m2.coefficients, mod_m2) < S0_m2
         end
     end
@@ -955,20 +1152,21 @@ end
         @test length(sd1_big) == 152
         _project_l2!(sd1_big, v -> exp(-0.5 * (v - 1)^2) + 0.5 * exp(-0.5 * (v + 1)^2) +
                                    0.02)
-        qt1_big = _quad_tables(sd1_big)
+        md1_big = _moment_data(sd1_big)
         mlb1_big = MetriplecticLenardBernstein(sd1_big, CollisionEntropy(sd1_big); ν = 1.0)
         @test mlb1_big.solver.method.members[2].linsolve isa GeometricSolvers.GMRES
         @test mlb1_big.solver.method.members[2].linsolve.preconditioner isa
               VM._SplineStiffnessPreconditioner
-        m0_1 = _spline_moments(qt1_big, sd1_big.coefficients)
         S0_1 = VM.entropy_value(sd1_big.coefficients, mlb1_big)
+        f0_1 = copy(sd1_big.coefficients)
         integ1_big = CollisionIntegrator(mlb1_big, 0.1; abstol = 1e-11)
         res1_big = step!(integ1_big)
         @test res1_big.residual ≤ 1e-11
-        m1_1 = _spline_moments(qt1_big, sd1_big.coefficients)
-        @test abs(m1_1.mass - m0_1.mass) / max(abs(m0_1.mass), 1.0) ≤ 1e-11
-        @test abs(m1_1.P[1] - m0_1.P[1]) / max(abs(m0_1.P[1]), 1.0) ≤ 1e-11
-        @test abs(m1_1.E - m0_1.E) / max(abs(m0_1.E), 1.0) ≤ 1e-11
+        chk1 = _drift_check(md1_big, mlb1_big, f0_1, sd1_big.coefficients, 0.1,
+            _step_J(
+                md1_big, mlb1_big, f0_1, sd1_big.coefficients; gradient = AVFGradient(5)))
+        @test all(chk1.drift .≤ chk1.bound)
+        @test all(chk1.control .> chk1.bound)
         @test VM.entropy_value(sd1_big.coefficients, mlb1_big) < S0_1
 
         # 2D MLB 12×12 (M = 196 > 128) with dt = 0.1
@@ -977,17 +1175,17 @@ end
         _project_l2!(sd2_big,
             v -> exp(-0.5 * ((v[1] - 1)^2 + v[2]^2) / 0.5) +
                  exp(-0.5 * ((v[1] + 1)^2 + v[2]^2) / 0.5) + 0.02)
-        qt2_big = _quad_tables(sd2_big)
+        md2_big = _moment_data(sd2_big)
         mlb2_big = MetriplecticLenardBernstein(sd2_big, CollisionEntropy(sd2_big); ν = 1.0)
-        m0_2 = _spline_moments(qt2_big, sd2_big.coefficients)
         S0_2 = VM.entropy_value(sd2_big.coefficients, mlb2_big)
+        f0_2 = copy(sd2_big.coefficients)
         res2_big = discrete_gradient_step!(mlb2_big, 0.1; abstol = 1e-10)
         @test res2_big.residual ≤ 1e-10
-        m1_2 = _spline_moments(qt2_big, sd2_big.coefficients)
-        @test abs(m1_2.mass - m0_2.mass) / max(abs(m0_2.mass), 1.0) ≤ 1e-10
-        @test abs(m1_2.P[1] - m0_2.P[1]) / max(abs(m0_2.P[1]), 1.0) ≤ 1e-10
-        @test abs(m1_2.P[2] - m0_2.P[2]) / max(abs(m0_2.P[2]), 1.0) ≤ 1e-10
-        @test abs(m1_2.E - m0_2.E) / max(abs(m0_2.E), 1.0) ≤ 1e-10
+        chk2 = _drift_check(md2_big, mlb2_big, f0_2, sd2_big.coefficients, 0.1,
+            _step_J(
+                md2_big, mlb2_big, f0_2, sd2_big.coefficients; gradient = AVFGradient(5)))
+        @test all(chk2.drift .≤ chk2.bound)
+        @test all(chk2.control .> chk2.bound)
         @test VM.entropy_value(sd2_big.coefficients, mlb2_big) < S0_2
 
         # 2D Landau 12×12 (M = 196 > 128) with γ = -3 (dt = 0.1) and γ = 0 (dt = 0.01)
@@ -996,22 +1194,22 @@ end
             _project_l2!(sdL_big,
                 v -> exp(-0.5 * (v[1]^2 + v[2]^2)) +
                      0.3 * exp(-((v[1] - 1.2)^2 + v[2]^2)) + 0.02)
-            qtL_big = _quad_tables(sdL_big)
+            mdL_big = _moment_data(sdL_big)
             lan_big = Landau(sdL_big, CollisionEntropy(sdL_big);
                 γ = γ_big, ν = 1.0, formulation = :sparsified)
             @test lan_big.solver.method.members[2].linsolve isa GeometricSolvers.GMRES
             @test lan_big.solver.method.members[2].linsolve.preconditioner isa
                   VM._SplineStiffnessPreconditioner
-            m0_L = _spline_moments(qtL_big, sdL_big.coefficients)
             S0_L = VM.entropy_value(sdL_big.coefficients, lan_big)
+            f0_L = copy(sdL_big.coefficients)
             integL = CollisionIntegrator(lan_big, dt_big)
             resL = step!(integL)
             @test resL.residual ≤ integL.abstol
-            m1_L = _spline_moments(qtL_big, sdL_big.coefficients)
-            @test abs(m1_L.mass - m0_L.mass) / max(abs(m0_L.mass), 1.0) ≤ 1e-11
-            @test abs(m1_L.P[1] - m0_L.P[1]) / max(abs(m0_L.P[1]), 1.0) ≤ 1e-11
-            @test abs(m1_L.P[2] - m0_L.P[2]) / max(abs(m0_L.P[2]), 1.0) ≤ 1e-11
-            @test abs(m1_L.E - m0_L.E) / max(abs(m0_L.E), 1.0) ≤ 1e-11
+            chkL = _drift_check(mdL_big, lan_big, f0_L, sdL_big.coefficients, dt_big,
+                _step_J(mdL_big, lan_big, f0_L, sdL_big.coefficients;
+                    gradient = AVFGradient(5)))
+            @test all(chkL.drift .≤ chkL.bound)
+            @test all(chkL.control .> chkL.bound)
             @test VM.entropy_value(sdL_big.coefficients, lan_big) < S0_L
         end
     end
@@ -2044,6 +2242,20 @@ end
             @test_throws r"^ArgumentError: collisional_vectorfield!: output `f̂̇` of element type Float32 cannot hold Float64" VM.collisional_vectorfield!(
                 out2_narrow, sdist2.coefficients, landau2)
             @test out2_narrow == out2_narrow_ref
+        end
+
+        # A wider output holds the vector field of the state's element type. The Float64 product
+        # of the Float32 solve and the Float32 scalar is exact, and the Float32 product rounds
+        # once, so the two differ by at most eps(Float32) / 2 per entry.
+        if T === Float32
+            mlb2 = MetriplecticLenardBernstein(sdist2, CollisionEntropy(sdist2))
+            for (sd, model) in ((sdist1, mlb1), (sdist2, mlb2), (sdist2, landau2))
+                ḟ32 = similar(sd.coefficients)
+                VM.collisional_vectorfield!(ḟ32, sd.coefficients, model)
+                ḟ64 = zeros(Float64, size(sd))
+                VM.collisional_vectorfield!(ḟ64, sd.coefficients, model)
+                @test all(abs.(ḟ64 .- ḟ32) .≤ eps(Float32) / 2 .* abs.(ḟ64))
+            end
         end
 
         # Accepted-state validation rejects an accepted invalid state without mutating coefficients

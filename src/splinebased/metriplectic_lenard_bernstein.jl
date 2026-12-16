@@ -817,7 +817,8 @@ function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::Abst
     n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
     _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
     _apply_normalized_lb!(cache.LJ, cache, cache.J, θ_μ)
-    if size(f̂̇) == size(sdist)
+    # The mass workspace has element type T: a wider output takes the solve in `cache.J`.
+    if size(f̂̇) == size(sdist) && eltype(f̂̇) === T
         _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
     else
         _spline_mass_solve!(cache.J, sdist, cache.LJ, cache.mwork)
