@@ -267,7 +267,7 @@ function run_simulation(case::AbstractString, method::AbstractString, options)
 
     function record_state!(idx::Int, v::AbstractMatrix)
         v_hist[:, :, idx] .= v
-        m = velocity_moments_2d(v, w)
+        m = velocity_moments(v, w)
         mass[idx] = m.mass
         momentum[1, idx] = m.P1
         momentum[2, idx] = m.P2
