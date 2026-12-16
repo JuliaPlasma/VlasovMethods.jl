@@ -169,6 +169,41 @@ end
     @test vf(mlb_default) != vf(mlb_jeyakumar)
 end
 
+@testset "the particle and entropy dimensions must match" begin
+    T = Float64
+    N = 5
+    # A particle distribution of `XD` position and `VD` velocity dimensions.
+    function particles(XD, VD)
+        vars = (x = 1:XD, v = (XD + 1):(XD + VD),
+            z = 1:(XD + VD), w = (XD + VD + 1):(XD + VD + 1))
+        pdist = ParticleDistribution(XD, VD, ParticleList(zeros(T, XD + VD + 1, N); variables = vars))
+        pdist.particles.w[1, :] .= one(T) / N
+        return pdist
+    end
+    # A spline distribution of `XD` position and `VD` velocity dimensions.
+    function spline(XD, VD)
+        axis = BSplineBasis(UniformMesh(4, T(-3) .. T(3)), 2, Free())
+        VD == 1 && return SplineDistribution(
+            XD, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
+        B = TensorProductBasis(ntuple(_ -> axis, VD))
+        return SplineDistribution(
+            XD, VD, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+    end
+    dims = ((1, 1), (1, 2), (2, 1))
+    @testset "particles $(pd), entropy $(sd)" for (pd, sd) in Iterators.product(dims, dims)
+        pdist = particles(pd...)
+        ent = CollisionEntropy(spline(sd...))
+        if pd == sd
+            @test MetriplecticLenardBernstein(pdist, ent) isa MetriplecticLenardBernstein
+        else
+            message = "^ArgumentError: MetriplecticLenardBernstein: the particle distribution has " *
+                      "$(pd[1]) position and $(pd[2]) velocity dimensions, the distribution of " *
+                      "the entropy $(sd[1]) and $(sd[2])\$"
+            @test_throws Regex(message) MetriplecticLenardBernstein(pdist, ent)
+        end
+    end
+end
+
 @testset "the bracket matrix ($T)" for T in (Float64, Float32)
     w, v, _ = fixture(T)
     n, u, ε = moments(w, v)
