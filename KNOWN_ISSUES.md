@@ -2216,3 +2216,17 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** PR #248, a limit of the form that the plan decided: the edge "A rank change: the
   store gives buffers of the new size" of the step buffers, and the edge of the field workspaces
   that the workspace serves every rank it has seen without allocating
+
+### K268 · No test fails when the S-rates of `LowRankParitySplitting` leave the padding of `Xs` unwritten.
+
+- **location:** `src/lowrank/parity.jl` `Xs[:, (r⁻ + na + 1):end] .= zero(T)`
+- **evidence:** `_parity_sstep_rates` pads the stacked x factor `Xs` with zero columns from
+  `r⁻ + na + 1` to `r⁻ + max(na, nb)`, with `na` the columns of `Xa` and `nb` those of `V̂`. The
+  padding is empty unless `nb > na`, and no test reaches a call with `nb > na`. The mutant that
+  drops this one zero fill, with every other fill kept, passes `test/lowrank/parity.jl` (1449 of
+  1449) and `test/lowrank/spline_parity.jl` (857 of 857), Julia 1.13.5, `--check-bounds=auto`. A
+  probe on a grid state of 24 × 32 at the ranks (4, 3) gives `na = 17` and `nb = 8`.
+  `check_parity_blocks` starts `:sstep_X` as NaN, so a parity state whose S-step has `nb > na`
+  would make the mutant fail there; neither test file has such a fixture.
+- **kind:** missing test
+- **found:** PR #248, review
