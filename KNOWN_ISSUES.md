@@ -2184,7 +2184,35 @@ has left the file, or that lived only on a merged branch, stays taken.
   every field function whose body the field workspaces change, and `test/lowrank/spline_parity.jl`
   stays in `core`
 
-### K264 · The bounded L-field and the potential-only K-field of `LowRankFields1D1V` give non-finite entries where the range-restricted loops of `d1b0f8ee` are finite, for finite factors whose products overflow.
+### K267 · One field object keeps the step buffers of every rank and shape it has seen until it is dropped.
+
+- **location:** `src/lowrank/integrator.jl` `_buffer!(w, :rk4_k1, m, n)`
+- **evidence:** the low-rank steps take their RK4 stages and intermediates from the store of the
+  field object, one set of arrays per key and shape, and the store releases none. On one
+  `LowRankFields1D1V` of a 48 × 64 grid, after one `BUG()` step each at rank 4, 8 and 16,
+  `Base.summarysize(field.buffers)` is 33 816, 104 424 and 242 936 bytes (Julia 1.13.5). A run
+  over many ranks on one field, such as a rank-convergence study or a long adaptive run, holds the
+  buffers of all of them; a new field per rank releases them.
+- **kind:** defect
+- **found:** PR #248, a limit of the form that the plan decided: the edge "A rank change: the
+  store gives buffers of the new size" of the step buffers, and the edge of the field workspaces
+  that the workspace serves every rank it has seen without allocating
+
+### K268 · No test fails when the S-rates of `LowRankParitySplitting` leave the padding of `Xs` unwritten.
+
+- **location:** `src/lowrank/parity.jl` `Xs[:, (r⁻ + na + 1):end] .= zero(T)`
+- **evidence:** `_parity_sstep_rates` pads the stacked x factor `Xs` with zero columns from
+  `r⁻ + na + 1` to `r⁻ + max(na, nb)`, with `na` the columns of `Xa` and `nb` those of `V̂`. The
+  padding is empty unless `nb > na`, and no test reaches a call with `nb > na`. The mutant that
+  drops this one zero fill, with every other fill kept, passes `test/lowrank/parity.jl` (1449 of
+  1449) and `test/lowrank/spline_parity.jl` (857 of 857), Julia 1.13.5, `--check-bounds=auto`. A
+  probe on a grid state of 24 × 32 at the ranks (4, 3) gives `na = 17` and `nb = 8`.
+  `check_parity_blocks` starts `:sstep_X` as NaN, so a parity state whose S-step has `nb > na`
+  would make the mutant fail there; neither test file has such a fixture.
+- **kind:** missing test
+- **found:** PR #248, review
+
+### K269 · The bounded L-field and the potential-only K-field of `LowRankFields1D1V` give non-finite entries where the range-restricted loops of `d1b0f8ee` are finite, for finite factors whose products overflow.
 
 - **location:** `src/lowrank/fields.jl` `function _bounded_lfield!(`
 - **evidence:** the bounded L-field multiplies the zero end rows of its copy `L̄` with the Gram
