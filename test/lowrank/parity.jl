@@ -1197,7 +1197,8 @@ end
         @test Z !== Z_ref
         @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
         @test !isequal(factors(Z), factors(Y))
-        @test agree(factors(Z), factors(Z_ref))
+        @test ranks(Z) == ranks(Z_ref)
+        @test agree(values_of(Z), values_of(Z_ref))
     end
 end
 

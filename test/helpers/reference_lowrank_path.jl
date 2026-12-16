@@ -232,6 +232,60 @@ function reference_sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
 end
 
+# The bounded reference fields restrict their velocity sums to the unknowns j = 2 … nv-1 by these
+# loops over a range of rows, with no wrap: the j in 2:(n - 1) with j + s and j + t in 2:(n - 1)
+reference_unknowns(n, s, t = 0) = max(2, 2 - s, 2 - t):min(n - 1, n - 1 - s, n - 1 - t)
+
+# M[a, b] = Σ_{j ∈ js} Y[j + s, a] Y[j, b]
+function reference_cut_gram!(M, Y, s, js)
+    for b in axes(M, 2), a in axes(M, 1)
+
+        m = zero(eltype(M))
+        for j in js
+            m += Y[j + s, a] * Y[j, b]
+        end
+        M[a, b] = m
+    end
+    return M
+end
+
+# M[a, b] = Σ_{j ∈ js} Y[j + s, a] u[j] Y[j, b]
+function reference_cut_gram!(M, Y, s, js, u)
+    for b in axes(M, 2), a in axes(M, 1)
+
+        m = zero(eltype(M))
+        for j in js
+            m += Y[j + s, a] * u[j] * Y[j, b]
+        end
+        M[a, b] = m
+    end
+    return M
+end
+
+# out[j, b] += Σ_a Y[j + s, a] P[a, b], for j ∈ js
+function reference_cut_apply!(out, Y, s, js, P)
+    for b in axes(out, 2), a in axes(Y, 2)
+
+        pab = P[a, b]
+        for j in js
+            out[j, b] += Y[j + s, a] * pab
+        end
+    end
+    return out
+end
+
+# out[j, b] += Σ_a Y[j + s, a] u[j] P[a, b], for j ∈ js
+function reference_cut_apply!(out, Y, s, js, u, P)
+    for b in axes(out, 2), a in axes(Y, 2)
+
+        pab = P[a, b]
+        for j in js
+            out[j, b] += Y[j + s, a] * u[j] * pab
+        end
+    end
+    return out
+end
+
 function reference_bounded_kfield!(K̇, K, V, w, ϕ)
     (; arakawa, kinetic) = w
     A, nv = arakawa.A, arakawa.nv
@@ -244,10 +298,10 @@ function reference_bounded_kfield!(K̇, K, V, w, ϕ)
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._cut_gram!(Mk, V, ev, RVM._unknowns(nv, ev), k̃)
+        reference_cut_gram!(Mk, V, ev, reference_unknowns(nv, ev), k̃)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
-            RVM._cut_gram!(M, V, ev, RVM._unknowns(nv, ev, dv))
+            reference_cut_gram!(M, V, ev, reference_unknowns(nv, ev, dv))
             RVM._shifted_apply!(K̇, K, ex, ϕ̃, M, dv == 0 ? Mk : Z)
         end
     end
@@ -267,11 +321,11 @@ function reference_bounded_lfield!(L̇, X, L, w, ϕ)
 
         RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
         RVM._shifted_gram!(N0, X, ex)
-        RVM._cut_apply!(L̇, L, ev, RVM._unknowns(nv, ev), k̃, N0)
+        reference_cut_apply!(L̇, L, ev, reference_unknowns(nv, ev), k̃, N0)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
             RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
-            RVM._cut_apply!(L̇, L, ev, RVM._unknowns(nv, ev, dv), Nϕ)
+            reference_cut_apply!(L̇, L, ev, reference_unknowns(nv, ev, dv), Nϕ)
         end
     end
     return rmul!(L̇, arakawa.factor * arakawa.hx)
@@ -288,13 +342,13 @@ function reference_bounded_sfield!(Ṡ, X, S, V, w, ϕ)
 
         RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
         RVM._shifted_gram!(N0, X, ex)
-        RVM._cut_gram!(Mk, V, ev, RVM._unknowns(nv, ev), k̃)
+        reference_cut_gram!(Mk, V, ev, reference_unknowns(nv, ev), k̃)
         mul!(B, S, Mk)
         mul!(Ṡ, N0', B, true, true)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
             RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
-            RVM._cut_gram!(M, V, ev, RVM._unknowns(nv, ev, dv))
+            reference_cut_gram!(M, V, ev, reference_unknowns(nv, ev, dv))
             mul!(B, S, M)
             mul!(Ṡ, Nϕ', B, true, true)
         end

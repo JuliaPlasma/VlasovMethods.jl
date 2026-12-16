@@ -762,25 +762,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** 2026-11-23
 
-### K115 · The bounded low-rank fields add four range-restricted loops, `_cut_gram!` and `_cut_apply!` with and without a weight, that repeat `_shifted_gram!` and `_shifted_apply!`.
-
-- **location:** `src/lowrank/fields.jl` `function _cut_gram!(M, Y, s, js)`
-- **evidence:** `_cut_gram!(M, Y, s, js[, u])` (`src/lowrank/fields.jl`
-  `function _cut_gram!(M, Y, s, js)` and `function _cut_gram!(M, Y, s, js, u)`) and
-  `_cut_apply!(out, Y, s, js[, u], P)` (`function _cut_apply!(out, Y, s, js, P)` and
-  `function _cut_apply!(out, Y, s, js, u, P)`) are each the loop of the periodic helper restricted
-  to the rows `js` of `_unknowns`, about 50 lines, and each weighted method repeats its unweighted
-  one with one more factor. In `_bounded_kfield!` (`src/lowrank/fields.jl`
-  `dv == 0 ? Mk : Z`), two of the three `_shifted_apply!` calls of each offset add the zero
-  matrix `Z`. Two simpler forms keep every clause: copies of `V` and `L` with zero
-  end rows, two `nv × r` arrays of the scratch of the workspace, so that a warm call still
-  allocates nothing, passed with the weight `χ[j + dv]` to the weighted `_shifted_gram!` in the
-  K- and the S-field and to the weighted `_shifted_apply!` in the L-field, which writes the rows
-  of `L̇`, followed by zeroing rows `1` and `nv` of `L̇`; or one method per name with a weight
-  argument, which removes about 24 lines at one multiply per term in the unweighted calls.
-- **kind:** defect
-- **found:** 2026-11-23
-
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
 - **location:** `test/runtests.jl:87`
@@ -2230,3 +2211,27 @@ has left the file, or that lived only on a merged branch, stays taken.
   would make the mutant fail there; neither test file has such a fixture.
 - **kind:** missing test
 - **found:** PR #248, review
+
+### K269 · The bounded L-field and the potential-only K-field of `LowRankFields1D1V` give non-finite entries where the range-restricted loops of `d1b0f8ee` are finite, for finite factors whose products overflow.
+
+- **location:** `src/lowrank/fields.jl` `function _bounded_lfield!(`
+- **evidence:** the bounded L-field multiplies the zero end rows of its copy `L̄` with the Gram
+  matrix `Nϕ`, and a zero times an overflowed entry is `NaN`; the loops of `d1b0f8ee` read no end
+  row. The potential-only K-field forms `ϕ̃[i] * M0[a, b]` before it multiplies by `K`, where the
+  code of `d1b0f8ee` multiplies `K` by `ϕ̃` first. Compared with `reference_lfield!` and
+  `reference_kfield_potential!` of `test/helpers/reference_lowrank_path.jl`, in `Float64` and
+  `Float32`, Julia 1.13.5:
+  - nx = 5, nv = 3, r = 3, `X`, `L` of `factors(T, 5, 3, 3, 1)` in `test/lowrank/fields.jl`,
+    `X[1, 1] = floatmax(T)`, ϕ from `Xoshiro(101)`: the bounded L-field is `NaN` at (2, 3), where
+    the reference is `0.0`;
+  - 16 × 24, r = 3, `K`, `V` of `factors(T, 16, 24, 3, 1)` in `test/lowrank/fields.jl`, ϕ from
+    `Xoshiro(101)`, the factors `K / s`, `s V` and `s ϕ`, with s = 3e140 (`Float64`) and 3e13
+    (`Float32`): the potential-only K-field has 48 of 48 entries non-finite, the reference none,
+    with the largest entry of the reference 1.7e282 and 1.7e28.
+
+  Both inputs lie outside the decided domain of the fields: inputs whose products stay finite,
+  and factors scaled by up to 3e±8.
+- **kind:** found late
+- **found:** 2026-12-15, a limit of the form that the plan decided: the bounded fields run on the
+  periodic helpers over copies with zero end rows, and each potential-only twin shares the body of
+  its field
