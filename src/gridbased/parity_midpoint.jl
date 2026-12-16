@@ -186,7 +186,7 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, Ï
 
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(1e-3)),
+            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T;
         f_abstol = m.tol * scale, f_reltol = 0, x_reltol = 0, rate_test = false,

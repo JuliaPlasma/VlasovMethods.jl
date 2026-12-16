@@ -86,8 +86,14 @@ struct MidpointBUG end
 const BUGMethod = Union{BUG, AugmentedBUG, MidpointBUG}
 
 # Q / √h of the Householder QR of √h A: h QᵀQ = I with min(size(A)...) columns. A matrix of more
-# columns than rows gets the full Q of its grid direction, which `orthonormalize_x` refuses.
-_basis(A, h) = Matrix(qr(sqrt(h) .* A).Q) ./ sqrt(h)
+# columns than rows gets the full Q of its grid direction, which `orthonormalize_x` refuses. The
+# blocked QR runs in place on √h A, and Q is applied in place to the identity, as `qr` and
+# `Matrix` of its Q do it, so the result is that of `Matrix(qr(√h A).Q) / √h`.
+function _basis(A, h)
+    F = qr!(sqrt(h) .* A)
+    Q = lmul!(F.Q, Matrix{eltype(F)}(I, size(F, 1), min(size(F)...)))
+    return Q ./= sqrt(h)
+end
 
 # The orthonormal basis of the columns of A in the x or the v inner product of the space, with
 # min(size(A)...) columns: a matrix of more columns than rows gets the full basis of its
@@ -110,34 +116,76 @@ function _basis_v(space::SplineFactorSpace, A)
     first(_cholesky_qr(A, space.Uv, size(space)[2], "v"))
 end
 
-_pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
+# A with zero columns up to n, in the array `key` of the RK4 workspace `ws`, or A itself when it
+# has n columns
+function _padded!(ws, key, A, n)
+    size(A, 2) == n && return A
+    P = _step_buffer!(ws, key, size(A, 1), n)
+    P[:, axes(A, 2)] .= A
+    P[:, (size(A, 2) + 1):n] .= zero(eltype(A))
+    return P
+end
+
+# [A B] in the array `key` of the RK4 workspace `ws`
+function _hcat!(ws, key, A, B)
+    H = _step_buffer!(ws, key, size(A, 1), size(A, 2) + size(B, 2))
+    H[:, axes(A, 2)] .= A
+    H[:, (size(A, 2) + 1):end] .= B
+    return H
+end
+
+# The core (Pᵀ Mx X) S (Vᵀ Mv Q) of the start of an S-step, with Mx and Mv the matrices of the
+# inner products of the space, in arrays of the RK4 workspace `ws`, and the three products in the
+# order that `*` takes for three matrices.
+function _projected_core(space, P, X, S, V, Q, ws)
+    A = _inner_x!(_step_buffer!(ws, :PX, size(P, 2), size(X, 2)), space, P, X,
+        _step_buffer!(ws, :MxX, size(X)...))
+    C = _inner_v!(_step_buffer!(ws, :VQ, size(V, 2), size(Q, 2)), space, V, Q,
+        _step_buffer!(ws, :MvQ, size(Q)...))
+    n, m = size(A)
+    k, l = size(C)
+    out = _step_buffer!(ws, :core, n, l)
+    if m * k * l + n * m * l < n * m * k + n * k * l
+        return mul!(out, A, mul!(_step_buffer!(ws, :SC, m, l), S, C))
+    end
+    return mul!(out, mul!(_step_buffer!(ws, :AS, n, k), A, S), C)
+end
 
 # The S-step over [t, t + τ] from the p × q core S₀ on X of p and V of q columns. The S-field of
 # the workspace takes a square core, so the narrower factor and S₀ get zero columns and rows up
-# to n = max(p, q): for finite entries they add exact zeros to the field and stay zero, and the
-# p × q block is returned. The fields are autonomous, so the substeps do not read the time.
-function _sstep(X, S₀, V, w, t, τ)
+# to n = max(p, q): for finite entries they add exact zeros to the field and stay zero, and a new
+# array of the p × q block is returned. The fields are autonomous, so the substeps do not read the
+# time. `ws` is the RK4 workspace of the step, the field `w` itself, whose store holds the stages
+# and the padded arrays across steps.
+function _sstep(X, S₀, V, w, t, τ, ws)
     p, q = size(S₀)
     n = max(p, q)
-    Xn, Vn = _pad(X, n), _pad(V, n)
-    Sn = zeros(eltype(S₀), n, n)
+    Xn, Vn = _padded!(ws, :Xn, X, n), _padded!(ws, :Vn, V, n)
+    Sn = fill!(_step_buffer!(ws, :Sn, n, n), zero(eltype(S₀)))
     Sn[1:p, 1:q] .= S₀
-    return _rk4((Ṡ, S, s) -> _sfield!(Ṡ, Xn, S, Vn, w), Sn, t, τ)[1:p, 1:q]
+    S₁ = _rk4!((Ṡ, S, s) -> _sfield!(Ṡ, Xn, S, Vn, w), _step_buffer!(ws, :S₁, n, n), Sn, t,
+        τ, _rk4_stages!(ws, Sn))
+    return S₁[1:p, 1:q]
 end
 
-# the K-step from X S and the L-step from V Sᵀ, over [t, t + τ]
-function _klsteps(X, S, V, w, t, τ)
-    K = _rk4((K̇, K, s) -> _kfield!(K̇, K, V, w), X * S, t, τ)
-    L = _rk4((L̇, L, s) -> _lfield!(L̇, X, L, w), V * S', t, τ)
+# the K-step from X S and the L-step from V Sᵀ, over [t, t + τ], into the arrays `:K` and `:L` of
+# the RK4 workspace `ws`, which are distinct also when K and L have one shape
+function _klsteps(X, S, V, w, t, τ, ws)
+    K₀ = mul!(_step_buffer!(ws, :K₀, size(X, 1), size(S, 2)), X, S)
+    L₀ = mul!(_step_buffer!(ws, :L₀, size(V, 1), size(S, 1)), V, S')
+    K = _rk4!((K̇, K, s) -> _kfield!(K̇, K, V, w), _step_buffer!(ws, :K, size(K₀)...), K₀, t,
+        τ, _rk4_stages!(ws, K₀))
+    L = _rk4!((L̇, L, s) -> _lfield!(L̇, X, L, w), _step_buffer!(ws, :L, size(L₀)...), L₀, t,
+        τ, _rk4_stages!(ws, L₀))
     return K, L
 end
 
 # the augmented BUG step, untruncated
-function _augmented(X, S, V, w, space, t, τ)
-    K, L = _klsteps(X, S, V, w, t, τ)
-    X̂, V̂ = _basis_x(space, hcat(K, X)), _basis_v(space, hcat(L, V))
-    Ŝ₀ = inner_x(space, X̂, X) * S * inner_v(space, V, V̂)
-    return X̂, _sstep(X̂, Ŝ₀, V̂, w, t, τ), V̂
+function _augmented(X, S, V, w, space, t, τ, ws)
+    K, L = _klsteps(X, S, V, w, t, τ, ws)
+    X̂, V̂ = _basis_x(space, _hcat!(ws, :KX, K, X)), _basis_v(space, _hcat!(ws, :LV, L, V))
+    Ŝ₀ = _projected_core(space, X̂, X, S, V, V̂, ws)
+    return X̂, _sstep(X̂, Ŝ₀, V̂, w, t, τ, ws), V̂
 end
 
 # the least r with ‖σ[r+1:end]‖ ≤ tol; r = k gives the empty tail, so one exists for tol ≥ 0
@@ -159,28 +207,32 @@ function _truncate(method, X̂, Ŝ, V̂, r)
     all(isfinite, Ŝ) || return X̂[:, 1:r], fill(eltype(Ŝ)(NaN), r, r), V̂[:, 1:r]
     F = svd(Ŝ)
     r₁ = _truncation_rank(method, F.S, r)
-    return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁]
+    return X̂ * view(F.U, :, 1:r₁), Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁]
 end
 
+# The steps take the RK4 stages, the products and the padded arrays from the store of the field
+# workspace `w`, across steps; every factor that a step returns is a new array.
 function _bug_step(::BUG, X, S, V, w, space, t, τ)
-    K, L = _klsteps(X, S, V, w, t, τ)
+    K, L = _klsteps(X, S, V, w, t, τ, w)
     X₁, V₁ = _basis_x(space, K), _basis_v(space, L)
-    S₀ = inner_x(space, X₁, X) * S * inner_v(space, V, V₁)
-    return X₁, _sstep(X₁, S₀, V₁, w, t, τ), V₁
+    S₀ = _projected_core(space, X₁, X, S, V, V₁, w)
+    return X₁, _sstep(X₁, S₀, V₁, w, t, τ, w), V₁
 end
 
 function _bug_step(method::AugmentedBUG, X, S, V, w, space, t, τ)
-    return _truncate(method, _augmented(X, S, V, w, space, t, τ)..., size(S, 1))
+    return _truncate(method, _augmented(X, S, V, w, space, t, τ, w)..., size(S, 1))
 end
 
 function _bug_step(method::MidpointBUG, X, S, V, w, space, t, τ)
-    Û, Ŝ½, V̂ = _augmented(X, S, V, w, space, t, τ / 2)
-    K½, L½ = Û * Ŝ½, V̂ * Ŝ½'
-    FV = _kfield!(similar(K½), K½, V̂, w)       # F(Ŷ½) Mv V̂
-    FU = _lfield!(similar(L½), Û, L½, w)       # F(Ŷ½)ᵀ Mx Û
-    Ū, V̄ = _basis_x(space, hcat(Û, τ .* FV)), _basis_v(space, hcat(V̂, τ .* FU))
-    S̄₀ = inner_x(space, Ū, X) * S * inner_v(space, V, V̄)
-    return _truncate(method, Ū, _sstep(Ū, S̄₀, V̄, w, t, τ), V̄, size(S, 1))
+    Û, Ŝ½, V̂ = _augmented(X, S, V, w, space, t, τ / 2, w)
+    K½ = mul!(_buffer!(w, :K½, size(Û, 1), size(Ŝ½, 2)), Û, Ŝ½)
+    L½ = mul!(_buffer!(w, :L½, size(V̂, 1), size(Ŝ½, 1)), V̂, Ŝ½')
+    FV = _kfield!(_buffer!(w, :FV, size(K½)...), K½, V̂, w)       # F(Ŷ½) Mv V̂
+    FU = _lfield!(_buffer!(w, :FU, size(L½)...), Û, L½, w)       # F(Ŷ½)ᵀ Mx Û
+    Ū = _basis_x(space, _hcat!(w, :ÛFV, Û, FV .*= τ))
+    V̄ = _basis_v(space, _hcat!(w, :V̂FU, V̂, FU .*= τ))
+    S̄₀ = _projected_core(space, Ū, X, S, V, V̄, w)
+    return _truncate(method, Ū, _sstep(Ū, S̄₀, V̄, w, t, τ, w), V̄, size(S, 1))
 end
 
 function _check_rank_bounds(m::AugmentedBUG{<:Real}, r)

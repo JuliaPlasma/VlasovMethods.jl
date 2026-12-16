@@ -1,26 +1,40 @@
 module VlasovMethods
 
-using FFTW
-using HDF5
-using LinearAlgebra
+using FFTW: FFTW, fft, fft!, ifft, ifft!, plan_fft, plan_fft!, plan_ifft, plan_ifft!
+using HDF5: HDF5, attributes, attrs, create_dataset, create_group, h5open
+using LinearAlgebra: LinearAlgebra, Diagonal, Hermitian, I, Symmetric, UpperTriangular,
+                     cholesky, dot, eigen, issuccess, ldiv!, lmul!, lu!, mul!, norm, qr,
+                     qr!, rank, rmul!, schur, svd, svd!, svdvals, transpose!, ×, ⋅
 using MultiIndexArrays: multiindex, linearindex, GridTensor, MultiIndexAxis,
                         MultiIndexLazyArray
-using Parameters
-using ParticleMethods
-using PoissonSolvers
-using ProgressMeter
-using Random
+using Parameters: Parameters, @unpack
+using ParticleMethods: ParticleMethods, ParticleList, charge, mass
+using PoissonSolvers: PoissonSolvers, PoissonSolver, PoissonSolverFFT,
+                      PoissonSolverMatrixFree, PoissonSolverSpline, Potential
+using ProgressMeter: ProgressMeter, @showprogress
+using Random: Random, AbstractRNG, MersenneTwister, randexp
 using ReducedBasisMethods: ReducedTensor
-using Sobol
+using Sobol: Sobol, SobolSeq
 using SparseArrays: SparseMatrixCSC, nonzeros, nzrange, rowvals, sparse
-using SpecialFunctions
-using StaticArrays
+using SpecialFunctions: SpecialFunctions, erfinv
+using StaticArrays: StaticArrays, @SMatrix, SVector
 
 # The particle sums of the Lenard-Bernstein coefficients add one term at a time to a running sum
 # and its error, which keeps the sum in the type of the state to a few ulp.
 using GeometricBase.Utils: compensated_summation
 
-using SimpleSplines
+using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Constraint,
+                     CyclicBandedLU, Dirichlet, Free, GeneralMesh, GradedMesh,
+                     KroneckerMass, Natural, Neumann, Periodic, PeriodicBSplineBasis,
+                     RandomMesh, RecombinedBSplineBasis, Robin, Spline, SplineQuadrature,
+                     TensorProductBasis, TensorProductQuadrature, UniformMesh, bases,
+                     basis_index, basis_integrals, basis_values, breakpoints,
+                     contract_workspace, degree, derivative_matrix, domain, evaluate!,
+                     evaluate_all, evaluate_all!, grid, l2_projection, l2_projection!,
+                     leftendpoint, local_width, mass_solve!, mass_workspace, meshwidth,
+                     nbasis, ncells, nodes, order, polynomial_reproduction,
+                     quadrature_grid_size, quadrature_nodes, quadrature_order,
+                     quadrature_weights, quadratures, rightendpoint, stiffness_matrix, ⊗
 import SimpleSplines: basis, coefficients, derivative, evaluate, mass_matrix, mass_operator
 
 # The reduced bases of a snapshot sweep are `ReducedBasisMethods`', and the parameter samples that
@@ -209,8 +223,6 @@ export AnisotropicBiMaxwellian, DoubleMaxwellian2D, BKWDistribution
 
 include("gridbased/moments.jl")
 
-export _apply_∫dv!
-
 include("gridbased/reduced_tensors.jl")
 
 export bracket_tensor, PotentialReducedTensor, VelocityReducedMatrix, FullyReducedTensor
@@ -352,5 +364,45 @@ include("rom/multimodal.jl")
 export build_spline_parity_factors, build_grid_parity_factors, tie_continuum_frontends!,
        dual_parity_modes, klimontovich_deposition, klimontovich_bridge_loss,
        kruskal_oberman_free_energy
+
+# The functions above that have no methods until a package extension loads, each group with its
+# extension and the packages that load it. A call of one of them while its extension is not
+# loaded raises a `MethodError`, and the error hint below names the packages to load.
+const _EXTENSION_FUNCTIONS = (
+    (:VlasovMethodsMakieExt, ("CairoMakie",),
+        (plot_distribution, plot_particles, plot_series, plot_groups, plot_damping,
+            plot_phase_space, plot_velocity_projections, animate_velocity_projections,
+            plot_collision_distribution, plot_drift, plot_entropy, plot_error,
+            plot_convergence, plot_cost, plot_landau_distribution, plot_landau_conservation,
+            plot_landau_entropy, plot_landau_moments, animate_landau_evolution,
+            animate_landau_comparison)),
+    (:VlasovMethodsHNNExt, ("AbstractNeuralNetworks", "GeometricOptimizers"), (train_hnn,)),
+    (:MultiModalAutoEncoderExt, ("GeometricMachineLearning",),
+        (build_spline_parity_factors, build_grid_parity_factors,
+            tie_continuum_frontends!, dual_parity_modes, klimontovich_deposition,
+            klimontovich_bridge_loss, kruskal_oberman_free_energy)))
+
+# Print the hint of a `MethodError` of a function of `_EXTENSION_FUNCTIONS` whose extension is not
+# loaded; print nothing for another function, or where the extension is loaded and the arguments
+# match none of its methods.
+function _extension_hint(io::IO, exception::MethodError)
+    for (extension, packages, functions) in _EXTENSION_FUNCTIONS
+        if exception.f in functions &&
+           Base.get_extension(VlasovMethods, extension) === nothing
+            name = nameof(exception.f)
+            print(io, "\n\n`", name,
+                "` has its methods in the package extension `", extension,
+                "`, which loads with ", join(packages, " and "), ": run `using ",
+                join(packages, ", "), "` first.")
+        end
+    end
+    return nothing
+end
+
+function __init__()
+    Base.Experimental.register_error_hint(MethodError) do io, exception, argtypes, kwargs
+        _extension_hint(io, exception)
+    end
+end
 
 end
