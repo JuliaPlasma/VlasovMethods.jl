@@ -1,16 +1,16 @@
-# The exit fixed-point update of `Picard_iterate_over_particles!`: the step with the update (the
-# package's step) against the step that keeps the accepted iterate `v_k` of the solve, on a 1D
-# two-Maxwellian sample of 1000 particles with unequal weights, 41 knots on [−6, 6], 50 steps of
-# `1e-2`, for each bracket and `abstol` in `1e-6`, `1e-7`, `1e-8`.
+# The exit fixed-point update of `CollisionIntegrator` (`MidpointScheme()`): the step with the
+# update (the package's `step!`) against the step that keeps the accepted iterate `v_k` of the
+# solve, on a 1D two-Maxwellian sample of 1000 particles with unequal weights, 41 knots on [−6, 6],
+# 50 steps of `1e-2`, for each bracket and `abstol` in `1e-6`, `1e-7`, `1e-8`.
 #
 #   julia --startup-file=no --project=scripts scripts/lenard_bernstein_metriplectic_exit_update.jl
 #
 # For each run it prints the largest relative energy drift `|E(t) − E(0)| / E(0)`, the largest
 # momentum drift `|P(t) − P(0)|`, and the error `‖v − v_ref‖_∞` of the final state against the
 # package's step at `abstol = 1e-13`. The step without the update repeats the guess and the solve
-# of `Picard_iterate_over_particles!` with its internal solver and options and keeps `v_k`. The
-# script exits non-zero where one step of the two differs by zero or by more than twice the
-# tolerance, so a removed update fails it.
+# of `CollisionIntegrator` with its internal solver and options and keeps `v_k`. The script exits
+# non-zero where one step of the two differs by zero or by more than twice the tolerance, so a
+# removed update fails it.
 
 using VlasovMethods, LinearAlgebra, Printf, Random
 const VM = VlasovMethods
@@ -35,59 +35,95 @@ function setup(bracket)
     return MetriplecticLenardBernstein(pd, CollisionEntropy(sd); bracket), v0
 end
 
-# The step that keeps the accepted iterate: the guess and the solve of the package's step, then
-# `v = v_k` and the field at `v` in column 1 of the history.
-function step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
-    params = (dist = mlb.distribution, ent = mlb.entropy, vn = vn, Δt = ΔT, mlb = mlb,
-        domain_error = mlb.picard.domain_error)
+# The step that keeps the accepted iterate: the guess and the solve of `step!(::CollisionIntegrator)`
+# with `MidpointScheme()`, then `v = xsol` without the exit fixed-point update.
+function step_without_update!(integrator::CollisionIntegrator)
+    model = integrator.model
+    vn = VM.state_array(model)
+    h = integrator.Δt
+    t = integrator.t
+    ti = integrator.step_count + 1
+    guess = integrator.guess
+
+    integrator.domain_error[] = nothing
+    solve_params = (
+        vn = vn,
+        v_mid = integrator.state_work,
+        v̇_mid = integrator.rhs_work,
+        model = model,
+        h = h,
+        norm = integrator.options.norm,
+        catch_domain_error = true,
+        domain_error = integrator.domain_error,
+        evals = Ref(0),
+        last_res = Ref(0.0),
+        last_x = integrator.last_x,
+        entropy_shift = 0.0,
+        Φw = nothing)
+
     if ti ≥ 4
-        VM.extrapolate!(t - 2ΔT, vm, view(H, :, 2), t - ΔT, vn, view(H, :, 1), t, v,
+        VM.extrapolate!(t - h, integrator.state_prev, integrator.rhs_history[2],
+            t, vn, integrator.rhs_history[1], t + h, guess,
             VM.HermiteExtrapolation())
     else
-        VM._mlb_startup_guess!(v, vn, t, ΔT, params, mlb)
+        VM._collision_startup_guess!(guess, vn, t, h, solve_params)
     end
-    method = VM._MLB_DEFAULT_METHOD
-    options = VM._mlb_options(Float64, abstol, 0.0, VM._member_iterations(method, 1000))
-    xsol, status = VM._run_solve!(mlb.picard.solver, v, params, options)
+    copyto!(integrator.x0, guess)
+    xsol, status = VM._run_solve!(
+        integrator.solver, integrator.x0, solve_params, integrator.options)
     status.code === VM.GeometricSolvers.SUCCESS || error("the solve did not converge")
-    xsol === v || copyto!(v, xsol)
-    H[:, 2] .= H[:, 1]
-    VM.collisional_vectorfield!(view(H, :, 1), v, mlb)
-    return v
+
+    copyto!(integrator.state_work, xsol)
+    VM.collisional_vectorfield!(integrator.rhs_work, integrator.state_work, model)
+    copyto!(integrator.state_prev, vn)
+    copyto!(vn, integrator.state_work)
+    copyto!(integrator.rhs_history[2], integrator.rhs_history[1])
+    copyto!(integrator.rhs_history[1], integrator.rhs_work)
+    integrator.step_count += 1
+    integrator.t += h
+    return copy(vn)
 end
 
 function run(bracket, abstol; update::Bool)
     mlb, v0 = setup(bracket)
     w = vec(mlb.distribution.particles.w)
-    vn, vm, H, v = copy(v0), copy(v0), zeros(N, 2), similar(v0)
-    E0, P0 = dot(w, v0 .^ 2) / 2, dot(w, v0)
+    integrator = CollisionIntegrator(
+        mlb, ΔT; scheme = MidpointScheme(), abstol, reltol = 0.0)
+    m0 = velocity_moments(v0, w)
+    E0, P0 = m0.energy, m0.momentum
     dE, dP = 0.0, 0.0
-    for ti in 1:NSTEPS
-        t = (ti - 1) * ΔT
+    for _ in 1:NSTEPS
         if update
-            Picard_iterate_over_particles!(v, vn, vm, H, ti, t, ΔT, abstol, 0.0, mlb)
+            step!(integrator)
         else
-            step_without_update!(v, vn, vm, H, ti, t, abstol, mlb)
+            step_without_update!(integrator)
         end
-        dE = max(dE, abs(dot(w, v .^ 2) / 2 - E0) / E0)
-        dP = max(dP, abs(dot(w, v) - P0))
-        vm .= vn
-        vn .= v
+        m = velocity_moments(mlb.distribution)
+        dE = max(dE, abs(m.energy - E0) / E0)
+        dP = max(dP, abs(m.momentum - P0))
     end
-    return (; v = vn, dE, dP)
+    return (; v = copy(mlb.distribution.particles.v[1, :]), dE, dP)
 end
 
-# The control: one step from the same state with both steps at `abstol = 1e-6`. The update moves
-# `v_k` by `−r(v_k)` plus a term of order `Δt` times that, so the two differ by more than zero (a
-# removed update gives zero) and by at most twice the tolerance of the residual's norm.
+# The control: one step from the same state with both steps at `abstol = 1e-6`, after setting
+# `step_count = 3` so Hermite extrapolation runs. The update moves `v_k` by `−r(v_k)` plus a term
+# of order `Δt` times that, so the two differ by more than zero (a removed update gives zero) and
+# by at most twice the tolerance of the residual's norm.
 function control(bracket)
     abstol = 1e-6
-    mlb, v0 = setup(bracket)
-    va = Picard_iterate_over_particles!(
-        similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol,
-        0.0, mlb)
-    mlb, v0 = setup(bracket)
-    vb = step_without_update!(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, abstol, mlb)
+    mlb_a, _ = setup(bracket)
+    integ_a = CollisionIntegrator(
+        mlb_a, ΔT; scheme = MidpointScheme(), abstol, reltol = 0.0)
+    integ_a.step_count = 3
+    step!(integ_a)
+    va = copy(mlb_a.distribution.particles.v[1, :])
+
+    mlb_b, _ = setup(bracket)
+    integ_b = CollisionIntegrator(
+        mlb_b, ΔT; scheme = MidpointScheme(), abstol, reltol = 0.0)
+    integ_b.step_count = 3
+    vb = step_without_update!(integ_b)
+
     gap = maximum(abs, va .- vb)
     0 < gap ≤ 2abstol ||
         error("$(nameof(typeof(bracket))): the step with the update differs " *

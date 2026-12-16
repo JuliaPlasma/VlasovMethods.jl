@@ -15,9 +15,9 @@
 #            `NormalDistribution`, which draws the particles (default 2, the
 #            first seed from 1 at which the conservative runs stay positive). The trajectory goes
 #            to `--runs-dir` beside the dump.
-#   landau   one `Picard_iterate_Landau_nls!` step of the two-dimensional Landau operator, to the
-#            tolerance `ABSTOL`. The solver step is profiled on the cell-centred lattice of
-#            `test/integration/landau_solver.jl`, where the projection stays positive.
+#   landau   one `CollisionIntegrator` (`MidpointScheme()`) step of the two-dimensional Landau
+#            operator, to the tolerance `ABSTOL`. The solver step is profiled on the cell-centred
+#            lattice of `test/integration/landau_solver.jl`, where the projection stays positive.
 
 include(joinpath(@__DIR__, "options.jl"))
 
@@ -26,6 +26,14 @@ using Printf
 using Profile
 using VlasovMethods
 
+function _flag_value_profile(args, flag, default)
+    i = findfirst(==(flag), args)
+    return i === nothing || i == length(args) ? default : args[i + 1]
+end
+
+const MODEL_NAMES = Dict("clb" => "clb", "landau" => "landau")
+choose(MODEL_NAMES, "--model", _flag_value_profile(ARGS, "--model", "clb"))
+
 const OPT = parse_arguments(ARGS; model = "clb", npart = 1000, nknot = 41, order = 4,
     tstep = 1e-3, final_time = 1e-3, seed = 2)
 const TSTEP = OPT.tstep
@@ -33,10 +41,12 @@ const TSPAN = (0.0, OPT.final_time)
 const DOMAINV = (-10.0, 10.0)
 
 # The particle lattice of `test/integration/landau_solver.jl`'s two-dimensional Landau step: 16
-# cell centres per velocity axis inside `[-2, 2]`, equal weights. The basis is quadratic over 16
-# cells where the test's is cubic over 8, and `Free` on the same interval, so that the projected
-# density is positive everywhere the operator reads it.
+# cell centres per velocity axis inside `[-2, 2]`, equal weights. The basis is quadratic over 8
+# cells (`M = 100` basis functions, so `2N = 512 > M - 1 = 99` and the stacked matrix `K` has full
+# rank) and `Free` on the same interval, so that the projected density is positive everywhere the
+# operator reads it.
 const N1 = 16
+const LANDAU_NCELL = 8
 const LANDAU_DOMAIN = (-2.0, 2.0)
 const ABSTOL = 1e-10
 
@@ -55,12 +65,9 @@ function step_clb(h5file, tspan = TSPAN)
     return VlasovMethods.run!(integrator, h5file)
 end
 
-"One Landau Picard step of the two-dimensional setup."
-function step_landau(landau, v_prev, ti)
-    rhs_prev = zeros(2, size(v_prev, 2), 2)
-    VlasovMethods.Picard_iterate_Landau_nls!(
-        landau, TSTEP, ti, 0.0, v_prev, copy(v_prev), rhs_prev; abstol = ABSTOL)
-
+"One Landau implicit-midpoint step of the two-dimensional setup."
+function step_landau(integrator)
+    step!(integrator)
     return nothing
 end
 
@@ -76,9 +83,10 @@ function landau_setup()
     pdist.particles.w[1, :] .= 1 / npart
 
     # `:nothing` is `Free()`, the condition `test/integration/landau_solver.jl` builds by hand.
-    sdist = SplineDistribution(1, 2, N1 + 1, 3, LANDAU_DOMAIN, 0, :nothing)
+    sdist = SplineDistribution(1, 2, LANDAU_NCELL + 1, 3, LANDAU_DOMAIN, 0, :nothing)
 
-    return Landau(pdist, CollisionEntropy(sdist)), copy(pdist.particles.v)
+    landau = Landau(pdist, CollisionEntropy(sdist))
+    return CollisionIntegrator(landau, TSTEP; scheme = MidpointScheme(), abstol = ABSTOL)
 end
 
 # Each profile warms the path it profiles first, so that the profile is of arithmetic and not of
@@ -100,16 +108,19 @@ function profile_clb()
 end
 
 function profile_landau()
-    landau, v_prev = landau_setup()
-    # one warm call of each branch of the solver
-    step_landau(landau, v_prev, 1)
-    step_landau(landau, v_prev, 4)
+    integrator = landau_setup()
+    # four warm steps cover both startup extrapolation (steps 1–3) and Hermite extrapolation (step 4)
+    for _ in 1:4
+        step_landau(integrator)
+    end
     Profile.Allocs.clear()
-    Profile.Allocs.@profile step_landau(landau, v_prev, 4)
+    Profile.Allocs.@profile step_landau(integrator)
 
-    return string("One `Picard_iterate_Landau_nls!` step of the two-dimensional Landau ",
-        "operator, on a ", N1, "^2 cell-centred lattice inside ", LANDAU_DOMAIN,
-        " with a quadratic `Free` basis, `ti = 4`, `abstol = ", ABSTOL, "`."),
+    return string(
+        "One `CollisionIntegrator` (`MidpointScheme()`) step of the two-dimensional ",
+        "Landau operator, on a ", N1, "^2 cell-centred lattice inside ", LANDAU_DOMAIN,
+        " with a quadratic `Free` basis, steady-state Hermite extrapolation, `abstol = ",
+        ABSTOL, "`."),
     String[]
 end
 
