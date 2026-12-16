@@ -653,10 +653,12 @@ _spline_lb_ode_scale(ν, n_μ, θ_μ, ::JeyakumarBracket) = -(ν * (n_μ / θ_μ
 @doc raw"""
     apply_bracket!(out, f̂, x, model::MetriplecticLenardBernstein{<:Any, <:Any, VD, <:SplineDistribution})
 
-Apply the symmetric positive semi-definite spline Lenard–Bernstein metric bracket
+Apply the symmetric spline Lenard–Bernstein metric bracket
 ``\mathbb{L}(\hat{f})\,x`` (``\mathbb{L}_{\mathrm{D}}`` for [`DoughertyBracket`](@ref) or
 ``\mathbb{L}_{\mathrm{J}} = (n_\mu / \theta_\mu)\,\mathbb{L}_{\mathrm{D}}`` for
 [`JeyakumarBracket`](@ref)) in ``O(Q)`` operations without allocating or forming a dense matrix.
+The bracket is positive semi-definite with `mobility = abs`, and with `mobility = identity`
+only where ``f_h`` is positive at every quadrature node.
 
 Validates array shapes, 1-based indexing, non-aliasing, finite `f̂`, positive mobility mass
 ``n_\mu``, and non-degenerate spread ``\theta_\mu > \epsilon\,\varepsilon_\mu`` before writing `out`.
@@ -815,7 +817,8 @@ function _apply_dg_rhs!(f̂̇::AbstractArray, f̂::AbstractArray{Tf}, ∇S::Abst
     n_μ, θ_μ = _spline_mlb_moments!(cache, f̂)
     _spline_mass_solve!(cache.J, sdist, ∇S, cache.mwork)
     _apply_normalized_lb!(cache.LJ, cache, cache.J, θ_μ)
-    if size(f̂̇) == size(sdist)
+    # The mass workspace has element type T: a wider output takes the solve in `cache.J`.
+    if size(f̂̇) == size(sdist) && eltype(f̂̇) === T
         _spline_mass_solve!(f̂̇, sdist, cache.LJ, cache.mwork)
     else
         _spline_mass_solve!(cache.J, sdist, cache.LJ, cache.mwork)
