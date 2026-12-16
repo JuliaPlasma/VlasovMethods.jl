@@ -2322,3 +2322,25 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-15, a limit of the form that the plan decided: the bounded fields run on the
   periodic helpers over copies with zero end rows, and each potential-only twin shares the body of
   its field
+
+### K270 · The alias preflight of `compute_dS!` and of the `collisional_vectorfield!` of `MetriplecticLenardBernstein` misses buffers that the call writes, so an aliased argument passes the checks and is overwritten.
+
+- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function _check_dS_workspace(x, name, dS, v, J)`
+- **evidence:** three cases pass the checks:
+  - `compute_dS!`, 1D and 2D: `_check_dS_workspace` checks each workspace (`buf`, `vals[k]`,
+    `ders[k]`) against `dS`, `v` and `J`, but no workspace and not `dS` against the particle
+    weights `pdist.particles.w`. A workspace that views the weights overwrites the weight of a
+    later particle during the loop, so the call returns a wrong gradient and leaves the particle
+    distribution changed.
+  - `collisional_vectorfield!`, 1D and 2D: a velocity input `v` that views `cache.rhs` passes.
+    The projection into `cache.rhs` clears it before it reads `v`
+    (`src/projections/distribution.jl` `function _projection!(rhs::AbstractVector, buf::AbstractVector,`
+    and `src/projections/distribution.jl` `function _projection!(rhs::AbstractArray, bufs::Tuple, work, velocities::AbstractMatrix,`),
+    so the velocities are overwritten, and on a spline domain that excludes zero they give a
+    particle-escape `DomainError`.
+  - `collisional_vectorfield!`, 1D and 2D: the output check compares `v̇` with `cache.dS` only
+    (`src/models/lenard_bernstein_metriplectic.jl` `@noinline function _throw_vf_cache_alias()`).
+    An output `v̇` that views `cache.rhs` is cleared by the projection before a `DomainError` of
+    out-of-domain velocities, where a separate output stays unchanged.
+- **kind:** defect
+- **found:** #236, CodeRabbit review threads 4949750573 and 4949750594

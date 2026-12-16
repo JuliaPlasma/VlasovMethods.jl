@@ -153,7 +153,9 @@ struct JeyakumarBracket <: LenardBernsteinBracket end
 
 The metriplectic Lenard–Bernstein collision operator on the particles of `distribution` in
 arbitrary velocity dimension ``d \ge 1``, with the entropy `entropy`, the collision frequency `ν`
-and the metric bracket `bracket`, a [`LenardBernsteinBracket`](@ref).
+and the metric bracket `bracket`, a [`LenardBernsteinBracket`](@ref). Throws an `ArgumentError`
+when `distribution` and the distribution of `entropy` differ in their position or velocity
+dimensions.
 
 The right-hand side of either bracket throws a `DomainError` when the velocities have no spread
 that the precision resolves: when
@@ -180,11 +182,20 @@ struct MetriplecticLenardBernstein{
             dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::D = 1.0,
             bracket::LenardBernsteinBracket = DoughertyBracket()) where {
             D, XD, VD}
-        cache = CacheDict(MLBCache(dist, ent.distribution))
+        sdist = ent.distribution
+        (xdim(sdist), vdim(sdist)) == (XD, VD) ||
+            _throw_mlb_dimension_mismatch((XD, VD), (xdim(sdist), vdim(sdist)))
+        cache = CacheDict(MLBCache(dist, sdist))
         solver = _dg_solver(eltype(dist.particles.v), length(dist.particles.v))
         new{D, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver),
             typeof(bracket)}(dist, ent, ν, cache, solver, bracket)
     end
+end
+
+@noinline function _throw_mlb_dimension_mismatch((XD, VD), (sXD, sVD))
+    throw(ArgumentError("MetriplecticLenardBernstein: the particle distribution has " *
+                        "$(XD) position and $(VD) velocity dimensions, the distribution of " *
+                        "the entropy $(sXD) and $(sVD)"))
 end
 
 @noinline function _throw_dS_size_mismatch(name, got, expected)
