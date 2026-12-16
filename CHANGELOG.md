@@ -32,9 +32,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   - `scripts/lenard_bernstein.jl` migrates to `CollisionIntegrator`, `src/` diagnostics, and
     unified plotting, adding `--discretisation particle|spline` and `--case skewed-bimodal` with
     analytical Mehler-kernel `L²` density error and `κ₃`, `κ₄` cumulant decay verification;
-    `scripts/pd_lb_*.jl`, `scripts/lenard_bernstein_metriplectic_exit_update.jl`, and
-    `scripts/profile.jl` migrate off removed script-local and plotting APIs (`scripts/collision_diagnostics.jl`
-    is replaced by `src/collisions/diagnostics.jl` and `VlasovMethodsMakieExt`).
+    `scripts/pd_lb_common.jl`, `scripts/pd_lb_fig3_6.jl`, `scripts/pd_lb_fig7_8.jl`,
+    `scripts/pd_lb_fig11.jl`, `scripts/lenard_bernstein_metriplectic_exit_update.jl`,
+    `scripts/landau_rank_cutoff.jl`, and `scripts/profile.jl` migrate off removed script-local,
+    driver, and plotting APIs (`scripts/collision_diagnostics.jl` is replaced by
+    `src/collisions/diagnostics.jl` and `VlasovMethodsMakieExt`).
   - `scripts/gate.jl` exercises all `pd_lb_*.jl`, `lenard_bernstein.jl` (particle and pure
     B-spline, including `skewed-bimodal`), and `landau.jl` (`pairwise`, `particle-spline`,
     `spline`, `ring`, `--rate-check`, `--compare`, `--plot-only`, early-stop, and invalid-CLI
@@ -42,8 +44,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   - Documentation adds `docs/src/manual/collision_diagnostics.md` and refreshes the collision
     manual, script, and library pages (`docs/make.jl`, `docs/src/index.md`,
     `docs/src/manual/{lenard_bernstein,landau,initial_conditions,methods,plotting}.md`,
-    `docs/src/scripts/{index,collisions}.md`, `docs/src/library/{index,models,landau}.md`) to
-    cover particle and pure B-spline operators, formulations, diagnostics, benchmarks, and unified
+    `docs/src/scripts/{index,collisions}.md`, `docs/src/library/{index,models}.md`) to cover
+    particle and pure B-spline operators, formulations, diagnostics, benchmarks, and unified
     drivers with zero stale references.
 - **`plot_conservation` unifies 1D and 2D conservation drift plotting across particle and spline
   collision runs**, dispatching on `NamedTuple` runs (`momentum` vector in 1D vs `2 × n` matrix in
