@@ -24,7 +24,7 @@ end
     times = tspan[1]:tstep:tspan[2]
 
     model = lenard_bernstein(M)
-    v₀ = copy(model.dist.particles.v[1, :])
+    v₀ = copy(model.distribution.particles.v[1, :])
     method = VlasovMethods.GeometricIntegrator(model, tspan, tstep)
     h5file = joinpath(mktempdir(), "geometric_integrator.hdf5")
     run!(method, h5file)
@@ -36,7 +36,7 @@ end
     @test z[:, 1] == v₀
     @test z[:, 2] != z[:, 1]
     # the last slice is the final integration state, written back into the model's particles
-    @test z[:, end] == model.dist.particles.v[1, :]
+    @test z[:, end] == model.distribution.particles.v[1, :]
     # each slice is the state of the same step of `integrate` on the same problem
     sol = GeometricIntegrators.integrate(
         VlasovMethods.GeometricIntegrator(lenard_bernstein(M), tspan, tstep).integrator)
@@ -55,7 +55,7 @@ end
     method = GeometricIntegrators.ImplicitMidpoint()
 
     model = lenard_bernstein(LenardBernstein)
-    v₀ = copy(model.dist.particles.v[1, :])
+    v₀ = copy(model.distribution.particles.v[1, :])
     equation = VlasovMethods.GeometricIntegrator(model, tspan, tstep, method).equation
     integrator = GeometricIntegrators.Integrators.GeometricIntegrator(equation, method;
         solver = VlasovMethods._lb_solver(method, model), max_iterations = 1, f_abstol = 0.0)
@@ -68,13 +68,13 @@ end
     @test length(records) == 3 &&
           all(occursin.([r"MAXITERS.* n=1\b", r"MAXITERS.* n=2\b", r"MAXITERS.* n=4\b"],
         [log.message for log in records]))
-    @test dist === model.dist
+    @test dist === model.distribution
 
     z = h5read(h5file, "z")
     @test size(z) == (length(v₀), 6)
     @test z[:, 1] == v₀
     @test z[:, 2] != z[:, 1]
-    @test z[:, end] == model.dist.particles.v[1, :]
+    @test z[:, end] == model.distribution.particles.v[1, :]
 end
 
 # Each return code of a step, as `run!` reads it: `nothing` and `SUCCESS` change nothing,
@@ -183,7 +183,7 @@ end
     method = VlasovMethods.GeometricIntegrator(model, tspan, tstep)
     @test ntime(method.equation) == length(tspan[1]:tstep:tspan[2]) == 62
     h5file = joinpath(mktempdir(), "geometric_integrator.hdf5")
-    @test run!(method, h5file) === model.dist
+    @test run!(method, h5file) === model.distribution
     z = h5read(h5file, "z")
     t = h5read(h5file, "t")
 
@@ -194,6 +194,6 @@ end
     @test ntime(sol) + 1 == (pkgversion(GeometricSolutions) ≥ v"0.7.1" ? 63 : 62)
     @test size(z, 2) == length(t) == ntime(sol) + 1
     @test t == [sol.t[n] for n in 0:ntime(sol)]
-    @test z[:, end] == model.dist.particles.v[1, :]
+    @test z[:, end] == model.distribution.particles.v[1, :]
     @test all(z[:, n + 1] == sol.q[n] for n in 0:ntime(sol))
 end

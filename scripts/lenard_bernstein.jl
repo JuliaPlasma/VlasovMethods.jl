@@ -220,25 +220,24 @@ function march(case, bracket, options; record, data = (;))
     dist.particles.v[1, :] .= z[:, end]
     return (initial, final = dist, t = collect(0:n) .* options.tstep, z, model, sdist,
         diagnostics = diagnostics(z, dist, sdist),
-        rhs! = (v̇, t, v) -> VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model))
+        rhs! = (v̇, t, v) -> VlasovMethods.collisional_vectorfield!(v̇, v, model))
 end
 
 """
-    frozen_rhs!(v̇, v, model, n₀, u₀, ε₀)
+    frozen_rhs!(v̇, v, model, n₀, u₀, θ₀)
 
 The equation of motion of the bracket of `model` at the velocities `v`, with the density, the
-mean and the energy moment of the bracket held at `n₀`, `u₀` and `ε₀` in place of the moments of
+mean and the temperature of the bracket held at `n₀`, `u₀` and `θ₀` in place of the moments of
 `v`, written into `v̇`.
 """
-function frozen_rhs!(v̇, v, model, n₀, u₀, ε₀)
+function frozen_rhs!(v̇, v, model, n₀, u₀, θ₀)
     cache = model.cache[Float64]
-    VlasovMethods._projection!(cache.rhs, cache.values, v, model.dist, cache.sdist)
-    VlasovMethods.compute_J!(cache.J, cache.g, cache.values, cache.sdist, model)
-    VlasovMethods.compute_dS!(
-        cache.dS, cache.values, cache.J, v, cache.sdist, model, model.dist)
-    w = view(model.dist.particles.w, 1, :)
-    VlasovMethods.bracket_rhs!(v̇, v, w, n₀, u₀, ε₀, cache.dS, sum(cache.dS),
-        dot(v, cache.dS), model.bracket)
+    pdist = model.distribution
+    VlasovMethods._projection!(cache.rhs, cache.values, v, pdist, cache.sdist)
+    VlasovMethods.compute_J!(cache.J, cache.sdist, cache)
+    VlasovMethods.compute_dS!(cache.dS, cache.values, cache.J, v, cache.sdist, pdist)
+    VlasovMethods.bracket_rhs!(v̇, v, pdist.particles.w, n₀, u₀, zero(u₀), θ₀, cache.dS,
+        sum(cache.dS), dot(v .- u₀, cache.dS), model.bracket)
     return v̇ .*= model.ν
 end
 
@@ -291,11 +290,10 @@ function relax_frozen(initial, bracket, options)
     T = [temperature(v, w)]
     v_mid = similar(v)
     v̇ = similar(v)
-    ε₀ = T₀ + u₀^2
 
     function frozen_residual!(y, x, p)
         p.v_mid .= (x .+ p.v) ./ 2
-        frozen_rhs!(p.v̇, p.v_mid, p.model, p.n₀, p.u₀, p.ε₀)
+        frozen_rhs!(p.v̇, p.v_mid, p.model, p.n₀, p.u₀, p.T₀)
         y .= x .- (p.v .+ p.h .* p.v̇)
         return y
     end
@@ -318,7 +316,7 @@ function relax_frozen(initial, bracket, options)
     x = similar(v)
     for _ in 1:n
         copyto!(x, v)
-        p = (model = model, v = v, v_mid = v_mid, v̇ = v̇, h = h, n₀ = n₀, u₀ = u₀, ε₀ = ε₀)
+        p = (model = model, v = v, v_mid = v_mid, v̇ = v̇, h = h, n₀ = n₀, u₀ = u₀, T₀ = T₀)
         xsol, status = VlasovMethods._run_solve!(solver, x, p, rate_options(v))
         if status.code !== GS.SUCCESS
             stalled += 1
@@ -326,7 +324,7 @@ function relax_frozen(initial, bracket, options)
         end
         # the fixed-point update at the iterate of the solve, as in `Picard_iterate_over_particles!`
         p.v_mid .= (xsol .+ v) ./ 2
-        frozen_rhs!(p.v̇, p.v_mid, model, n₀, u₀, ε₀)
+        frozen_rhs!(p.v̇, p.v_mid, model, n₀, u₀, T₀)
         v .+= h .* p.v̇
         push!(T, temperature(v, w))
     end

@@ -61,7 +61,7 @@ end
 
 function step_residual(v, v0, mlb, ::Type{T}) where {T}
     r = similar(v)
-    VlasovMethods.f!(r, v, v0, (dist = mlb.dist, ent = mlb.entropy), T(ΔT), mlb)
+    VlasovMethods.f!(r, v, v0, (dist = mlb.distribution, ent = mlb.entropy), T(ΔT), mlb)
     return r
 end
 
@@ -113,7 +113,7 @@ function seeded_setup()
     mlb, _ = metriplectic_setup(Float64)
     v0 = [-2 + (i - 0.5) * 4 / N for i in 1:N] .+
          (rand(StableRNG(20261010), N) .- 0.5) ./ 32
-    mlb.dist.particles.v[1, :] .= v0
+    mlb.distribution.particles.v[1, :] .= v0
     return mlb, v0
 end
 
@@ -167,12 +167,12 @@ end
     # `Σ w (v + v0) r` that of energy, up to the rounding of the sums.
     @testset "a Dougherty step converges and conserves momentum and energy" begin
         mlb, v0 = metriplectic_setup(Float64)
-        dmlb = MetriplecticLenardBernstein(mlb.dist, mlb.entropy)
+        dmlb = MetriplecticLenardBernstein(mlb.distribution, mlb.entropy)
         @test dmlb.bracket isa DoughertyBracket
         abstol = abstol_float64()
         v = solve_step(v0, dmlb, abstol, Float64)
         r = step_residual(v, v0, dmlb, Float64)
-        w = vec(dmlb.dist.particles.w)
+        w = vec(dmlb.distribution.particles.w)
         @test norm(r) ≤ abstol
         @test maximum(abs, v .- v0) > 100 * abstol
         @test abs(dot(w, v) - dot(w, v0)) ≤
@@ -202,8 +202,7 @@ end
         v = Picard_iterate_over_particles(
             step_args(v0, mlb, abstol_float64(), Float64; dv_history = dv_history)...)
         expected = similar(v)
-        VlasovMethods.collisional_vectorfield!(
-            expected, v, (dist = mlb.dist, ent = mlb.entropy), mlb)
+        VlasovMethods.collisional_vectorfield!(expected, v, mlb)
         @test dv_history[:, 1] == expected
         @test dv_history[:, 2] == previous
     end
@@ -217,15 +216,14 @@ end
         @testset "$(nameof(typeof(bracket)))" for bracket in (
             DoughertyBracket(), JeyakumarBracket())
             mlb, v0 = metriplectic_setup(Float64)
-            mlb = MetriplecticLenardBernstein(mlb.dist, mlb.entropy; bracket)
+            mlb = MetriplecticLenardBernstein(mlb.distribution, mlb.entropy; bracket)
             vm = v0 .- 5.0e-4 .* v0 .* (1 .+ sin.(1:N) ./ 2)
             v_k = 5 .* vm .- 4 .* v0
             v = similar(v0)
             Picard_iterate_over_particles!(
                 v, v0, vm, zeros(N, 2), 4, 0.0, ΔT, 1.0, 1.0e-50, mlb)
             f = similar(v0)
-            VlasovMethods.collisional_vectorfield!(
-                f, (v0 .+ v_k) ./ 2, (dist = mlb.dist, ent = mlb.entropy), mlb)
+            VlasovMethods.collisional_vectorfield!(f, (v0 .+ v_k) ./ 2, mlb)
             @test maximum(abs, v .- v_k) > 1.0e-3
             @test isapprox(v, v0 .+ ΔT .* f; rtol = 8 * eps(Float64))
         end
@@ -263,7 +261,7 @@ end
     @testset "a solve that meets a NaN throws the residual and the iteration count" begin
         mlb, v0 = metriplectic_setup(Float64)
         nanmlb = MetriplecticLenardBernstein(
-            mlb.dist, mlb.entropy; ν = NaN, bracket = mlb.bracket)
+            mlb.distribution, mlb.entropy; ν = NaN, bracket = mlb.bracket)
         caught = solve_outcome(step_args(v0, nanmlb, abstol_float64(), Float64; ti = 4)...)
         @test caught isa ErrorException
         message = caught === nothing ? "" : sprint(showerror, caught)
@@ -279,7 +277,7 @@ end
     @testset "an exception from the model reaches the caller" begin
         mlb, v0 = metriplectic_setup(Float64)
         fastmlb = MetriplecticLenardBernstein(
-            mlb.dist, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
+            mlb.distribution, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
         caught = solve_outcome(step_args(v0, fastmlb, abstol_float64(), Float64; ti = 4)...)
         @test caught isa DomainError
     end
@@ -508,7 +506,7 @@ end
         mlb, v0 = metriplectic_setup(Float64)
         function field(v)
             v̇ = similar(v)
-            VlasovMethods.collisional_vectorfield!(v̇, v, nothing, mlb)
+            VlasovMethods.collisional_vectorfield!(v̇, v, mlb)
             return v̇
         end
         v = 0.99 .* v0
@@ -551,7 +549,7 @@ end
         mlb, v0 = metriplectic_setup(Float64)
         abstol = abstol_float64()
         nanmlb = MetriplecticLenardBernstein(
-            mlb.dist, mlb.entropy; ν = NaN, bracket = mlb.bracket)
+            mlb.distribution, mlb.entropy; ν = NaN, bracket = mlb.bracket)
         caught = step_outcome(
             similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol, 1.0e-50,
             nanmlb)
@@ -560,7 +558,7 @@ end
         @test occursin("did not converge", message)
         @test occursin("iterations = 0", message)
         fastmlb = MetriplecticLenardBernstein(
-            mlb.dist, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
+            mlb.distribution, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
         caught = step_outcome(
             similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT, abstol, 1.0e-50,
             fastmlb)
@@ -655,7 +653,8 @@ end
         # The return code of a solve of `method` from the guess `x` at `abstol = 1e-12`, with the
         # residual and the options of the step.
         function solve_code(mlb, v0, x, method)
-            params = (dist = mlb.dist, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
+            params = (
+                dist = mlb.distribution, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
                 domain_error = new_domain_error())
             options = VlasovMethods._mlb_options(Float64, 1.0e-12, 1.0e-50,
                 VlasovMethods._member_iterations(method, 1000))
@@ -668,7 +667,8 @@ end
         @testset "the residual keeps the last DomainError it caught" begin
             mlb, v0 = metriplectic_setup(Float64)
             domain_error = new_domain_error()
-            params = (dist = mlb.dist, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
+            params = (
+                dist = mlb.distribution, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
                 domain_error = domain_error)
             y = similar(v0)
             VlasovMethods._mlb_residual!(y, 1.5 .* v0, params)
@@ -685,7 +685,8 @@ end
         @testset "the residual rethrows an exception other than a DomainError" begin
             mlb, v0 = metriplectic_setup(Float64)
             domain_error = new_domain_error()
-            params = (dist = mlb.dist, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
+            params = (
+                dist = mlb.distribution, ent = mlb.entropy, vn = v0, Δt = ΔT, mlb = mlb,
                 domain_error = domain_error)
             x = v0[1:(end - 1)]
             model_error = try
@@ -819,7 +820,7 @@ end
         @testset "the default method keeps the error of the model" begin
             mlb, v0 = metriplectic_setup(Float64)
             fastmlb = MetriplecticLenardBernstein(
-                mlb.dist, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
+                mlb.distribution, mlb.entropy; ν = 1e6, bracket = mlb.bracket)
             caught = step_outcome(similar(v0), v0, v0, zeros(N, 2), 4, 0.0, ΔT,
                 abstol_float64(), 1.0e-50, fastmlb)
             @test caught isa DomainError

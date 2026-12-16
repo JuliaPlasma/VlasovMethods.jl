@@ -32,8 +32,6 @@ function setup_1d1v(::Type{T}) where {T}
     return pdist, sdist
 end
 
-lb_params(model) = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
-
 function setup_1d2v(::Type{T}) where {T}
     rng = StableRNG(SEED)
     npart = N1^2
@@ -55,9 +53,7 @@ end
         model = LenardBernstein(pdist, CollisionEntropy(sdist))
         v = copy(v₀)
         v̇ = similar(v)
-        VlasovMethods.LB_rhs!(
-            v̇, v, (
-                ν = model.ν, idist = model.dist, fdist = model.ent.dist), 0.0)
+        VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(v̇, reference("collision_lb_reference.txt"); rtol = rtol(Float64))
     end
 
@@ -65,7 +61,7 @@ end
         model = ConservativeLenardBernstein(pdist, CollisionEntropy(sdist))
         v = copy(v₀)
         v̇ = similar(v)
-        VlasovMethods.CLB_rhs_GI!(v̇, 0.0, v, lb_params(model))
+        VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(v̇, reference("collision_clb_reference.txt"); rtol = rtol(Float64))
     end
 
@@ -73,7 +69,7 @@ end
         model = RescaledConservativeLenardBernstein(pdist, CollisionEntropy(sdist))
         v = copy(v₀)
         v̇ = similar(v)
-        VlasovMethods.RCLB_rhs_GI!(v̇, 0.0, v, lb_params(model))
+        VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(v̇, reference("collision_rclb_reference.txt"); rtol = rtol(Float64))
     end
 
@@ -82,7 +78,7 @@ end
             pdist, CollisionEntropy(sdist); bracket = JeyakumarBracket())
         v = copy(v₀)
         v̇ = similar(v)
-        VlasovMethods.collisional_vectorfield!(v̇, v, nothing, model)
+        VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(v̇, reference("collision_mlb_reference.txt"); rtol = rtol(Float64))
 
         # One Picard step, which exercises `f!`; `@inferred` pins its return type.
@@ -133,7 +129,7 @@ end
         @testset "$(nameof(M))" for M in (ConservativeLenardBernstein,
             RescaledConservativeLenardBernstein)
             model = M(pdist0, CollisionEntropy(sdist0))
-            @test VlasovMethods.xdim(model.dist) == 0
+            @test VlasovMethods.xdim(model.distribution) == 0
             @test VlasovMethods.GeometricIntegrator(model, (0.0, ΔT), ΔT) isa
                   VlasovMethods.GeometricIntegrator
         end
@@ -149,6 +145,7 @@ end
             ConservativeLenardBernstein(pdist, CollisionEntropy(sdist)),
             RescaledConservativeLenardBernstein(pdist, CollisionEntropy(sdist)),
             MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist)),
+            MetriplecticLenardBernstein(pdist2, CollisionEntropy(sdist2)),
             Landau(pdist2, CollisionEntropy(sdist2)))
         @testset "$(nameof(typeof(model)))" for model in models
             cache = model.cache[Float32]

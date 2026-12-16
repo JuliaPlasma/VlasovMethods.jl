@@ -19,6 +19,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`MetriplecticLenardBernstein` supports arbitrary velocity dimensions (`VD ≥ 1`, tested in 1D
+  and 2D) via the covariant Gram-determinant Dougherty and Jeyakumar brackets.** Both
+  `DoughertyBracket()` and `JeyakumarBracket()` conserve momentum and kinetic energy to round-off
+  for non-uniform weights and anisotropic velocities in `Float32` and `Float64`, with a
+  symmetric positive semi-definite bracket operator, zero allocations in `collisional_vectorfield!`
+  and `compute_J!`, exact `ForwardDiff.Dual` derivatives, and a two-pass compensated centred
+  temperature `θ_h = (1 / (d * n_h)) Σ w_γ |v_γ - u_h|²`, whose computation avoids catastrophic
+  cancellation at large drift velocities. The spread guard still throws a `DomainError` where
+  `θ_h ≤ eps(T) ε`, with `ε` the mean square speed, even where `θ_h` itself is computed accurately
+  (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`, K251), and so does a cloud of velocities
+  whose squares underflow or overflow (K246).
 - **A call of a function of a package extension that is not loaded names the packages to load.**
   The 20 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
   their methods in `VlasovMethodsMakieExt`, `VlasovMethodsHNNExt` and `MultiModalAutoEncoderExt`.
@@ -74,7 +85,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `RescaledConservativeLenardBernstein`, each stepped by its `GeometricIntegrator` through
   `integrate!` of `scripts/pd_lb_common.jl`; `dougherty` and `jeyakumar` are
   `MetriplecticLenardBernstein` with that bracket, stepped by the Picard solve of the former
-  metriplectic driver, and take `--maxiters`. The rate check of the temperature runs, as before,
+  metriplectic driver, and take `--maxiters`. `--quick --case shifted-normal --method dougherty`
+  stops at step 15 on a Picard solve that ends `MAXITERS`, where `main` completes (K252). The rate
+  check of the temperature runs, as before,
   with `--case shifted-normal` and a metriplectic method, and only there is `--tolerance` taken.
   The six MP-LB commands are now
   `lenard_bernstein.jl --case shifted-normal|double-maxwellian|uniform --method dougherty|jeyakumar`.
@@ -842,6 +855,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Lenard–Bernstein collision operators share `CollisionOperator <: VlasovModel`, unified fields
+  `distribution` and `entropy`, unified cache `LenardBernsteinCache`, and 3-argument
+  `collisional_vectorfield!(v̇, v, model)` (closes K24).** `LenardBernstein`,
+  `ConservativeLenardBernstein`, `RescaledConservativeLenardBernstein`, and
+  `MetriplecticLenardBernstein` all subtype `CollisionOperator`, rename their `dist` and `ent`
+  fields to `distribution` and `entropy` (with accessors `distribution(m)` and `entropy(m)` and no
+  deprecated aliases), and `CollisionEntropy` renames `dist` to `distribution`.
+  `LenardBernsteinCache` replaces `LBCache`, `CLBCache`, and `RCLBCache`, and dimension-agnostic
+  `compute_J!(J, sdist, cache)` moves into `src/entropies/collision_entropy.jl`. The obsolete
+  helpers `LB_rhs!` (K24), `LB_rhs_GI!`, `CLB_rhs_GI!`, `RCLB_rhs_GI!`, `compute_entropy`, and
+  `compute_dS_discrete_gradient!`, along with the 4-argument `collisional_vectorfield!` method on
+  `MetriplecticLenardBernstein`, are removed. Empty velocity arrays throw `DomainError`,
+  mismatched `v`, `v̇`, `dS`, `J`, or evaluation buffers throw `DimensionMismatch`, and
+  non-1-based arrays, aliased output/input buffers, or multi-dimensional calls on the 1D-only
+  Lenard–Bernstein operators throw `ArgumentError` before mutating output buffers. The aliasing
+  check of `MetriplecticLenardBernstein` covers `compute_dS!`, where `dS` aliasing `v` or `J`, or
+  an evaluation buffer (`buf`, `vals[k]`, `ders[k]`) aliasing `dS`, `v`, `J` or another evaluation
+  buffer throws, and `collisional_vectorfield!`, where an output `v̇` that aliases the entropy
+  gradient `cache.dS` throws before any write. `compute_J!` restricts its cache argument to
+  `EntropyCache` (which `MLBCache` subtypes).
 - **`_apply_∫dv!` is no longer exported.** It is the internal rectangle-rule stencil behind
   `velocity_moments`, and the only exported name with a leading underscore. Code that calls it
   imports it by name, `using VlasovMethods: _apply_∫dv!`, or qualifies it as

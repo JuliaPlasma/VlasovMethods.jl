@@ -1,28 +1,5 @@
-# The particles, the spline and the work arrays of a rescaled conservative Lenard–Bernstein
-# right-hand side in the element type `T` of a state, as `LBCache` holds them. A cache belongs
-# to one task.
-struct RCLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}, VT} <: Cache{T}
-    pdist::PT
-    sdist::ST
-
-    rhs::Vector{T}
-    values::VT
-
-    function RCLBCache{T}(pdist, sdist) where {T}
-        values = _local_buffers(sdist.basis, T)
-        new{T, typeof(pdist), typeof(sdist), typeof(values)}(
-            pdist, sdist, zeros(T, nbasis(sdist.basis)), values)
-    end
-end
-
-function RCLBCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) where {T}
-    RCLBCache{T}(pdist, sdist)
-end
-
-@collision_cache RCLBCache buffers
-
 @doc raw"""
-    RescaledConservativeLenardBernstein(dist, ent; ν = 1.0)
+    RescaledConservativeLenardBernstein(distribution, entropy; ν = 1.0)
 
 The conservative Lenard–Bernstein collision operator of
 [`ConservativeLenardBernstein`](@ref) in the rescaled parametrisation, in which the coefficient
@@ -47,16 +24,16 @@ not reproduce ``1``, ``v`` and ``v^2``.
 struct RescaledConservativeLenardBernstein{
     XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, T, CT <: CacheDict} <:
        CollisionOperator
-    dist::DT    # distribution function
-    ent::ET     # entropy 
-    ν::T        # collision frequency 
+    distribution::DT    # distribution function
+    entropy::ET         # entropy
+    ν::T                # collision frequency
 
     cache::CT
 
     function RescaledConservativeLenardBernstein(
             dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::T = 1.0) where {
             XD, VD, T}
-        cache = CacheDict(RCLBCache(dist, ent.dist))
+        cache = CacheDict(LenardBernsteinCache(dist, ent.distribution))
         new{XD, VD, typeof(dist), typeof(ent), T, typeof(cache)}(dist, ent, ν, cache)
     end
 end
@@ -135,21 +112,25 @@ function compute_coefficients_rclb(
     return A1, A2
 end
 
-# The coefficients are those of the rescaled parametrisation, `compute_coefficients_rclb`: the
-# conservative ones of `compute_coefficients` belong to `CLB_rhs_GI!`.
-function RCLB_rhs_GI!(v, t, q::AbstractArray{ST}, params) where {ST}
-    (; sdist, rhs, values) = params.model.cache[ST]
+# The coefficients are those of the rescaled parametrisation, `compute_coefficients_rclb`.
+function collisional_vectorfield!(
+        v̇::AbstractArray, v::AbstractArray{ST},
+        model::RescaledConservativeLenardBernstein) where {ST}
+    vdim(model.distribution) == 1 || _throw_vf_unsupported_vdim(model)
+    _check_vectorfield_dims(v̇, v, model)
+    (; sdist, rhs, values) = model.cache[ST]
 
-    fs = _projection!(rhs, values, q, params.idist, sdist)
+    fs = _projection!(rhs, values, v, model.distribution, sdist)
 
-    A1, A2 = compute_coefficients_rclb(sdist, params.idist, q, values)
+    A1, A2 = compute_coefficients_rclb(sdist, model.distribution, v, values)
+    ν = model.ν
 
-    for α in eachindex(v, q)
-        qα = q[α]
-        v[α] = -params.ν *
-               (A1 * evaluate!(values, fs, qα, 1) / evaluate!(values, fs, qα) + (A2 + qα))
+    for α in eachindex(v̇, v)
+        vα = v[α]
+        v̇[α] = -ν *
+               (A1 * evaluate!(values, fs, vα, 1) / evaluate!(values, fs, vα) + (A2 + vα))
     end
-    return v
+    return v̇
 end
 
 # The velocity space is 1D, in any spatial dimension: a scalar velocity and one weight per particle.
@@ -160,7 +141,7 @@ end
 
 The `GeometricIntegrator` that steps the particle velocities of the rescaled conservative
 Lenard–Bernstein model `model` over `tspan` with step `tstep`, in the state
-`copy(model.dist.particles.v[1, :])`.
+`copy(model.distribution.particles.v[1, :])`.
 
 `method` is any `GeometricIntegrators` method for an `ODEProblem`, given in the same position as
 in the constructor of `LenardBernstein`.
@@ -168,7 +149,7 @@ in the constructor of `LenardBernstein`.
 `solver` is the nonlinear solver of an implicit `method`, as for the `GeometricIntegrator` of
 [`ConservativeLenardBernstein`](@ref): for `ImplicitMidpoint()`, the default, GeometricSolvers'
 matrix-free Newton–GMRES with `maxiter = max(30, M + 3)` for the `M` basis functions of the
-spline of `model.ent` and the forcing fixed at `64eps(T)`; for every other method `nothing`.
+spline of `model.entropy` and the forcing fixed at `64eps(T)`; for every other method `nothing`.
 With every `solver`, `nothing` included, the residual test of a step is absolute,
 `f_reltol = 0`. `solver = nothing` with `ImplicitMidpoint()` takes the method's default of
 GeometricIntegratorsBase, GeometricSolvers' `Newton()` with a dense LU factorisation of the
@@ -177,12 +158,10 @@ Jacobian.
 function GeometricIntegrator(
         model::RescaledConservativeLenardBernstein{<:Any, 1}, tspan::Tuple, tstep::Real,
         method = Integrators.ImplicitMidpoint(); solver = _lb_solver(method, model))
-    # collect parameters
-    params = (ν = model.ν, idist = model.dist, fdist = model.ent.dist, model = model)
-    # create geometric problem
+    params = (model = model,)
     equ = GeometricEquations.ODEProblem(
-        RCLB_rhs_GI!,
-        tspan, tstep, copy(model.dist.particles.v[1, :]);
+        _collision_ode_rhs!,
+        tspan, tstep, copy(model.distribution.particles.v[1, :]);
         parameters = params)
 
     GeometricIntegrator(model, equ, _lb_integrator(equ, method, solver))

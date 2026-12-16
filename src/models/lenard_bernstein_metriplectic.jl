@@ -73,44 +73,68 @@ function MLBPicard{T}(n) where {T}
     MLBPicard{T, typeof(solver)}(solver, Ref{Union{Nothing, DomainError}}(nothing))
 end
 
-struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <: Cache{T}
+# The particles, spline and work arrays of a metriplectic Lenard–Bernstein operator in `VD`
+# velocity dimensions and element type `T`. Every array is concrete and typed in `T` so that
+# `CacheDict` lookup stays inferable and vector-field evaluations allocate nothing.
+struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
+    VT, RT, GT, BT, WT, MWT} <: EntropyCache{T}
     pdist::PT
     sdist::ST
 
-    v::Vector{T}
-
+    v::VT
     J::Vector{T}
-    dS::Vector{T}
-    dS_dg::Vector{T}
+    dS::VT
 
-    # The work arrays of the vector field: the squared velocities of the moments, the load
-    # vector of the projection, the samples of `1 + log|f_s|` at the quadrature nodes, and the
-    # values or derivatives of the basis functions that are non-zero at one point.
-    v²::Vector{T}
-    rhs::Vector{T}
-    g::Vector{T}
-    values::Vector{T}
+    rhs::RT
+    g::GT
+    values::BT
+    ders::BT
+    Jc::RT
+    work::WT
+    mwork::MWT
 
-    function MLBCache{T}(pdist, sdist) where {T}
+    function MLBCache{T}(
+            pdist::ParticleDistribution, sdist::SplineDistribution{T, <:Any, 1}) where {T}
         M = length(sdist)
         N = size(pdist.particles.v, 2)
 
-        # zeros(T, N), not zeros(N): `f!` writes the midpoint (vn .+ vp) ./ 2 into this
-        # buffer, and a Float64 buffer truncates it under any wider element type -- a dual
-        # number from a Jacobian, or extended precision.
         v = zeros(T, N)
-
         J = zeros(T, M)
         dS = zeros(T, N)
-        dS_dg = zeros(T, N)
 
-        v² = zeros(T, N)
         rhs = zeros(T, M)
         g = zeros(T, length(quadrature_nodes(sdist.quadrature)))
         values = _local_buffers(sdist.basis, T)
+        ders = _local_buffers(sdist.basis, T)
+        Jc = zeros(T, M)
 
-        new{T, typeof(pdist), typeof(sdist)}(
-            pdist, sdist, v, J, dS, dS_dg, v², rhs, g, values)
+        new{T, typeof(pdist), typeof(sdist), Vector{T}, Vector{T}, Vector{T},
+            typeof(values), Nothing, Nothing}(
+            pdist, sdist, v, J, dS, rhs, g, values, ders, Jc, nothing, nothing)
+    end
+
+    function MLBCache{T}(
+            pdist::ParticleDistribution, sdist::SplineDistribution{T, <:Any, VD}) where {
+            T, VD}
+        M = length(sdist)
+        N = size(pdist.particles.v, 2)
+        q = sdist.quadrature
+
+        v = zeros(T, VD, N)
+        J = zeros(T, M)
+        dS = zeros(T, VD, N)
+
+        rhs = zeros(T, size(sdist))
+        g = zeros(T, quadrature_grid_size(q)...)
+        values = _local_buffers(sdist.basis, T)
+        ders = _local_buffers(sdist.basis, T)
+        Jc = zeros(T, size(sdist))
+        work = contract_workspace(q, T)
+        mwork = mass_workspace(mass_operator(sdist), T)
+
+        new{T, typeof(pdist), typeof(sdist), Matrix{T}, Array{T, VD}, Array{T, VD},
+            typeof(values), typeof(work), typeof(mwork)}(
+            pdist, sdist, v, J, dS, rhs, g, values, ders, Jc, work, mwork)
     end
 end
 
@@ -118,7 +142,25 @@ function MLBCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) 
     MLBCache{T}(pdist, sdist)
 end
 
-@collision_cache MLBCache
+Base.eltype(::Type{<:MLBCache{T}}) where {T} = T
+
+function Cache(AT, c::MLBCache)
+    MLBCache{AT}(c.pdist, similar(AT, c.sdist))
+end
+
+function CacheType(
+        AT, c::MLBCache{<:Any, PT, <:SplineDistribution{<:Any, <:Any, 1}}) where {PT}
+    MLBCache{AT, PT, similar_type(AT, c.sdist), Vector{AT}, Vector{AT}, Vector{AT},
+        Vector{AT}, Nothing, Nothing}
+end
+
+function CacheType(
+        AT, c::MLBCache{<:Any, PT, <:SplineDistribution{<:Any, <:Any, VD}}) where {PT, VD}
+    MLBCache{AT, PT, similar_type(AT, c.sdist), Matrix{AT}, Array{AT, VD}, Array{AT, VD},
+        NTuple{VD, Vector{AT}},
+        SimpleSplines.ContractWorkspace{AT, SimpleSplines.KroneckerMassWorkspace{AT, VD}},
+        SimpleSplines.KroneckerMassWorkspace{AT, VD}}
+end
 
 # The solver of a new model, for the element type and the count of its particles.
 function _mlb_picard(pdist::ParticleDistribution{T}) where {T}
@@ -129,28 +171,30 @@ end
     LenardBernsteinBracket
 
 The metric bracket of [`MetriplecticLenardBernstein`](@ref): [`DoughertyBracket`](@ref) or
-[`JeyakumarBracket`](@ref). Both conserve momentum ``\sum_\gamma w_\gamma v_\gamma`` and energy
-``\sum_\gamma w_\gamma v_\gamma^2`` for any entropy gradient, and their right-hand sides differ
-by the factor ``n_h / (\varepsilon_h - u_h^2)`` in every term, so they share their equilibria.
+[`JeyakumarBracket`](@ref). Both conserve momentum ``\sum_\gamma w_\gamma v_\gamma`` and kinetic
+energy ``\frac{1}{2}\sum_\gamma w_\gamma |v_\gamma|^2`` in arbitrary velocity dimension ``d \ge 1``
+for any entropy gradient, and their right-hand sides differ by the factor ``n_h / \theta_h`` in
+every term, so they share their equilibria.
 """
 abstract type LenardBernsteinBracket end
 
 @doc raw"""
     DoughertyBracket()
 
-The bracket `eq:lb_bracket_discrete` of the metriplectic Lenard-Bernstein manuscript, with the
-kernel ``\varepsilon_h - u_h^2 + (v - u_h)(v' - u_h)``. Its equation of motion is
-`eq:semidiscrete_equations_of_motion`,
+The covariant ``d``-dimensional Gram-determinant Dougherty metric bracket. Its semi-discrete
+particle equation of motion is
 
 ```math
-\dot{v}_\gamma = \nu \left[ - (\varepsilon_h - u_h^2) \, \frac{S_\gamma}{w_\gamma}
-  + \frac{\varepsilon_h - u_h v_\gamma}{n_h} \sum_\beta S_\beta
-  + \frac{v_\gamma - u_h}{n_h} \sum_\beta v_\beta S_\beta \right] ,
+\dot{v}_\gamma = \nu \left[ -\theta_h \, \frac{S_\gamma}{w_\gamma}
+  + \frac{\theta_h}{n_h} \sum_\beta S_\beta
+  + \frac{v_\gamma - u_h}{d \, n_h} \sum_\beta (v_\beta - u_h) \cdot S_\beta \right] ,
 ```
 
-with ``S_\gamma = \partial S_h / \partial v_\gamma``, the moments ``n_h = \sum_\beta w_\beta``,
-``u_h = \sum_\beta w_\beta v_\beta / n_h`` and ``\varepsilon_h = \sum_\beta w_\beta v_\beta^2 / n_h``,
-and the weight ``w_\gamma`` of each particle. The default bracket of
+with ``S_\gamma = \partial S_h / \partial v_\gamma \in \mathbb{R}^d``, the moments
+``n_h = \sum_\beta w_\beta``, ``u_h = \sum_\beta w_\beta v_\beta / n_h``, and scalar temperature
+``\theta_h = \frac{1}{d \, n_h} \sum_\beta w_\beta |v_\beta - u_h|^2``, and the weight ``w_\gamma``
+of each particle. In ``d = 1`` this coincides identically with `eq:semidiscrete_equations_of_motion`
+of the metriplectic Lenard–Bernstein manuscript. The default bracket of
 [`MetriplecticLenardBernstein`](@ref).
 """
 struct DoughertyBracket <: LenardBernsteinBracket end
@@ -158,14 +202,12 @@ struct DoughertyBracket <: LenardBernsteinBracket end
 @doc raw"""
     JeyakumarBracket()
 
-The bracket of [`DoughertyBracket`](@ref) times ``n_h / (\varepsilon_h - u_h^2)``. Its
-equation of motion is `eq:semidiscrete_equations_of_motion` of the metriplectic
-Lenard-Bernstein manuscript times the same factor,
+The bracket of [`DoughertyBracket`](@ref) scaled by ``n_h / \theta_h``:
 
 ```math
-\dot{v}_\gamma = \nu \left[ - n_h \, \frac{S_\gamma}{w_\gamma}
-  + \frac{\varepsilon_h - u_h v_\gamma}{\varepsilon_h - u_h^2} \sum_\beta S_\beta
-  + \frac{v_\gamma - u_h}{\varepsilon_h - u_h^2} \sum_\beta v_\beta S_\beta \right] ,
+\dot{v}_\gamma = \nu \left[ -n_h \, \frac{S_\gamma}{w_\gamma}
+  + \sum_\beta S_\beta
+  + \frac{v_\gamma - u_h}{d \, \theta_h} \sum_\beta (v_\beta - u_h) \cdot S_\beta \right] ,
 ```
 
 in the notation of [`DoughertyBracket`](@ref).
@@ -173,23 +215,27 @@ in the notation of [`DoughertyBracket`](@ref).
 struct JeyakumarBracket <: LenardBernsteinBracket end
 
 @doc raw"""
-    MetriplecticLenardBernstein(dist, ent; ν = 1.0, bracket = DoughertyBracket())
+    MetriplecticLenardBernstein(distribution, entropy; ν = 1.0, bracket = DoughertyBracket())
 
-The metriplectic Lenard-Bernstein collision operator on the particles of `dist`, with the
-entropy `ent`, the collision frequency `ν` and the metric bracket `bracket`, a
-[`LenardBernsteinBracket`](@ref).
+The metriplectic Lenard–Bernstein collision operator on the particles of `distribution` in
+arbitrary velocity dimension ``d \ge 1``, with the entropy `entropy`, the collision frequency `ν`
+and the metric bracket `bracket`, a [`LenardBernsteinBracket`](@ref). Throws an `ArgumentError`
+when `distribution` and the distribution of `entropy` differ in their position or velocity
+dimensions.
 
 The right-hand side of either bracket throws a `DomainError` when the velocities have no spread
 that the precision resolves: when
-``\sum_\gamma w_\gamma (v_\gamma - u_h)^2 / n_h \le \epsilon \, \varepsilon_h`` with the machine
-epsilon ``\epsilon`` of the element type, as for one particle or all particles at one velocity,
-or when the computed ``\varepsilon_h - u_h^2`` is not positive. There
-``\varepsilon_h - u_h^2`` is zero, or a rounding residue of either sign.
+``\theta_h = \frac{1}{d n_h}\sum_\gamma w_\gamma |v_\gamma - u_h|^2 \le \epsilon \, \varepsilon_h``
+with ``\varepsilon_h = \frac{1}{n_h}\sum_\gamma w_\gamma |v_\gamma|^2`` and the machine epsilon
+``\epsilon`` of the element type, as for one particle or all particles at one velocity.
+
+The vector field `collisional_vectorfield!` takes every velocity dimension. The time stepper
+[`Picard_iterate_over_particles!`](@ref) steps a model of velocity dimension 1 only.
 """
 struct MetriplecticLenardBernstein{
     D, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict,
-    PST <: MLBPicard, BT <: LenardBernsteinBracket} <: VlasovModel
-    dist::DT
+    PST <: MLBPicard, BT <: LenardBernsteinBracket} <: CollisionOperator
+    distribution::DT
     entropy::ET
     ν::D
 
@@ -201,215 +247,423 @@ struct MetriplecticLenardBernstein{
             dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::D = 1.0,
             bracket::LenardBernsteinBracket = DoughertyBracket()) where {
             D, XD, VD}
-        cache = CacheDict(MLBCache(dist, ent.dist))
+        sdist = ent.distribution
+        (xdim(sdist), vdim(sdist)) == (XD, VD) ||
+            _throw_mlb_dimension_mismatch((XD, VD), (xdim(sdist), vdim(sdist)))
+        cache = CacheDict(MLBCache(dist, sdist))
         picard = _mlb_picard(dist)
         new{D, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(picard),
             typeof(bracket)}(dist, ent, ν, cache, picard, bracket)
     end
 end
 
-# The value at `x` of the spline `c` on the basis `b`, with the buffer `values`: the sum of
-# `SimpleSplines._evaluate_block!` in the same order, so the same value to the last bit, without
-# the buffer that the point evaluation allocates. On a `Dirichlet` or `Neumann` basis the block
-# of an end cell reaches past the basis, and those terms are skipped.
-function _spline_value!(values, b, c, x)
-    j₀ = evaluate_all!(values, b, x, 0)
-    s = zero(eltype(values))
-    for t in eachindex(values)
-        j = basis_index(b, j₀ + t - 1)
-        1 ≤ j ≤ nbasis(b) || continue
-        s += values[t] * c[j]
-    end
-    return s
+@noinline function _throw_mlb_dimension_mismatch((XD, VD), (sXD, sVD))
+    throw(ArgumentError("MetriplecticLenardBernstein: the particle distribution has " *
+                        "$(XD) position and $(VD) velocity dimensions, the distribution of " *
+                        "the entropy $(sXD) and $(sVD)"))
+end
+
+@noinline function _throw_dS_size_mismatch(name, got, expected)
+    throw(DimensionMismatch("compute_dS!: $(name) has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_dS_alias(name)
+    throw(ArgumentError("compute_dS!: output `dS` must not alias input `$(name)`"))
+end
+
+# The name of an argument, `:dS`, or of an evaluation buffer of one axis, `(:vals, k)`.
+_dS_slot(name::Symbol) = string(name)
+_dS_slot((name, k)::Tuple{Symbol, Int}) = "$(name)[$(k)]"
+
+@noinline function _throw_dS_workspace_alias(name, other)
+    throw(ArgumentError(
+        "compute_dS!: workspace `$(_dS_slot(name))` must not alias `$(_dS_slot(other))`"))
+end
+
+# Throws where the workspace `x`, named `name`, shares memory with `dS`, `v` or `J`.
+function _check_dS_workspace(x, name, dS, v, J)
+    Base.mightalias(x, dS) && _throw_dS_workspace_alias(name, :dS)
+    Base.mightalias(x, v) && _throw_dS_workspace_alias(name, :v)
+    Base.mightalias(x, J) && _throw_dS_workspace_alias(name, :J)
+    return nothing
 end
 
 @doc raw"""
-    compute_J!(J, g, values, sdist, ::MetriplecticLenardBernstein)
+    compute_dS!(dS, buf, J, v, sdist::SplineDistribution{<:Any, XD, 1}, pdist)
+    compute_dS!(dS, vals, ders, J, v, sdist::SplineDistribution{<:Any, XD, VD}, pdist)
 
-The vector
-``\mathbb{L}_k = \sum_i \mathbb{M}^{-1}_{ik} \int \varphi_i \, (1 + \log |f_s|) \, dv`` of
-`eq:defn_Lk` of the Landau and Lenard-Bernstein metriplectic manuscripts, which is exactly the
-``L^2`` projection of ``1 + \log |f_s|`` onto the basis.
+``\partial S_h / \partial v_{c,\alpha} = w_\alpha \sum_k \mathbb{L}_k \, \partial_{v_c}\varphi_k(v_\alpha)``,
+the entropy gradient with respect to particle velocities in one or several velocity dimensions.
 
-This discretisation projects ``1 + \log |f_s|`` onto the spline space and differentiates the
-*projection*, where `eq:velocity_ode` of the Lenard-Bernstein manuscript uses the pointwise
-ratio ``f_s'(v_\alpha)/f_s(v_\alpha)``. The two agree only up to the projection error of the
-logarithm. That is deliberate and is what makes this a genuine discrete-gradient system: `J`
-is ``\mathbb{M}^{-1}`` times ``\partial S_h / \partial f_i`` for the entropy
-``S_h = \int f_s \log |f_s| \, dv`` of `eq:disc_entropy`.
-
-``\log |f_s| = \frac{1}{2} \log (f_s^2)`` is defined where the ``L^2`` projection of a particle
-distribution undershoots below zero. A quadrature node where ``f_s`` is zero or not finite
-throws a `DomainError`.
-
-`g`, of the length of the quadrature nodes, and `values`, of the local width of the basis, are
-work arrays.
-"""
-function compute_J!(J, g, values, sdist::SplineDistribution{T, XD, 1},
-        ::MetriplecticLenardBernstein) where {T, XD}
-    q = sdist.quadrature
-    fs = sdist.spline
-    x = quadrature_nodes(q)
-
-    # Sampled on the quadrature grid the basis already carries, then contracted and solved
-    # against the mass operator -- which is what `l2_projection!` does.
-    for r in eachindex(x)
-        f = _spline_value!(values, fs.basis, fs.coefficients, x[r])
-        _check_log_defined(f, x[r])
-        g[r] = 1 + log(abs(f))
-    end
-
-    l2_projection!(J, q, g)
-    return J
-end
-
-@doc raw"""
-    compute_dS!(dS, buf, J, v, sdist, ::MetriplecticLenardBernstein, pdist)
-
-``\partial S_h / \partial v_\alpha = w_\alpha \sum_k \mathbb{L}_k \, \varphi_k'(v_\alpha)``,
-the Landau manuscript's `eq:entropy_derivative`.
-
-The weight ``w_\alpha`` is read from `pdist`, which is why the particle distribution is passed
-in: it equals ``1/N`` for every initialiser in `examples/` but not for the importance-sampling
-one, so `1/length(dS)` is not a substitute. `buf`, of the local width of the basis, is a work
-array.
+The weight ``w_\alpha`` is read from row 1 of `pdist.particles.w`. The evaluation buffers have
+the local width of the spline basis along each velocity axis so that a call allocates nothing.
+Throws a `DimensionMismatch` on wrong array or buffer sizes, and an `ArgumentError` on
+non-1-based indexing, when `dS` aliases `v` or `J`, or when an evaluation buffer aliases `dS`,
+`v`, `J` or another evaluation buffer, before writing to `dS`.
 """
 function compute_dS!(
-        dS, buf, J, v::AbstractArray{ST}, sdist::SplineDistribution{ST, XD, 1},
-        ::MetriplecticLenardBernstein, pdist::ParticleDistribution) where {ST, XD}
+        dS::AbstractVector, buf::AbstractVector, J::AbstractVector,
+        v::AbstractVector, sdist::SplineDistribution{<:Any, XD, 1},
+        pdist::ParticleDistribution) where {XD}
     b = sdist.basis
-    N = nbasis(b)
+    M = nbasis(b)
     w = pdist.particles.w
+    N = size(w, 2)
+    size(v) == (N,) || _throw_dS_size_mismatch(:v, size(v), (N,))
+    size(dS) == (N,) || _throw_dS_size_mismatch(:dS, size(dS), (N,))
+    size(J) == (M,) || _throw_dS_size_mismatch(:J, size(J), (M,))
+    lw = local_width(b)
+    size(buf) == (lw,) || _throw_dS_size_mismatch(:buf, size(buf), (lw,))
+    Base.require_one_based_indexing(dS, buf, J, v)
+    Base.mightalias(dS, v) && _throw_dS_alias(:v)
+    Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    _check_dS_workspace(buf, :buf, dS, v, J)
+    PT = typeof(eps(zero(eltype(dS))))
 
-    dS .= 0
-    for i in eachindex(dS)
+    fill!(dS, zero(eltype(dS)))
+    for i in eachindex(dS, v)
         j₀ = evaluate_all!(buf, b, v[i], 1)
+        wᵢ = PT(w[1, i])
+        acc = zero(eltype(dS))
         for t in eachindex(buf)
             j = basis_index(b, j₀ + t - 1)
-            1 ≤ j ≤ N || continue
-            dS[i] += w[1, i] * J[j] * buf[t]
+            1 ≤ j ≤ M || continue
+            acc += J[j] * buf[t]
+        end
+        dS[i] = wᵢ * acc
+    end
+    return dS
+end
+
+function compute_dS!(
+        dS::AbstractMatrix, vals::NTuple{VD, AbstractVector},
+        ders::NTuple{VD, AbstractVector}, J::AbstractVector,
+        v::AbstractMatrix, sdist::SplineDistribution{<:Any, XD, VD},
+        pdist::ParticleDistribution) where {XD, VD}
+    B = sdist.basis
+    bs = bases(B)
+    M = nbasis(B)
+    w = pdist.particles.w
+    N = size(w, 2)
+    size(v) == (VD, N) || _throw_dS_size_mismatch(:v, size(v), (VD, N))
+    size(dS) == (VD, N) || _throw_dS_size_mismatch(:dS, size(dS), (VD, N))
+    size(J) == (M,) || _throw_dS_size_mismatch(:J, size(J), (M,))
+    for k in 1:VD
+        lw = local_width(bs[k])
+        size(vals[k]) == (lw,) || _throw_dS_size_mismatch(:vals, size(vals[k]), (lw,))
+        size(ders[k]) == (lw,) || _throw_dS_size_mismatch(:ders, size(ders[k]), (lw,))
+        Base.require_one_based_indexing(vals[k], ders[k])
+    end
+    Base.require_one_based_indexing(dS, J, v)
+    Base.mightalias(dS, v) && _throw_dS_alias(:v)
+    Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    for k in 1:VD
+        _check_dS_workspace(vals[k], (:vals, k), dS, v, J)
+        _check_dS_workspace(ders[k], (:ders, k), dS, v, J)
+        for j in 1:VD
+            Base.mightalias(vals[k], ders[j]) &&
+                _throw_dS_workspace_alias((:vals, k), (:ders, j))
+            j > k || continue
+            Base.mightalias(vals[k], vals[j]) &&
+                _throw_dS_workspace_alias((:vals, k), (:vals, j))
+            Base.mightalias(ders[k], ders[j]) &&
+                _throw_dS_workspace_alias((:ders, k), (:ders, j))
+        end
+    end
+    lin = LinearIndices(B)
+    PT = typeof(eps(zero(eltype(dS))))
+
+    fill!(dS, zero(eltype(dS)))
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        j₀ = ntuple(k -> evaluate_all!(vals[k], bs[k], v[k, α], 0), Val(VD))
+        for k in 1:VD
+            evaluate_all!(ders[k], bs[k], v[k, α], 1)
+        end
+        for t in CartesianIndices(ntuple(k -> length(vals[k]), Val(VD)))
+            idx = ntuple(k -> basis_index(bs[k], j₀[k] + t[k] - 1), Val(VD))
+            inrange = true
+            for k in 1:VD
+                inrange &= (1 ≤ idx[k] ≤ size(B, k))
+            end
+            inrange || continue
+            Jval = J[lin[idx...]]
+            for c in 1:VD
+                prod_val = ders[c][t[c]]
+                for k in 1:VD
+                    k == c && continue
+                    prod_val *= vals[k][t[k]]
+                end
+                dS[c, α] += wα * Jval * prod_val
+            end
         end
     end
     return dS
 end
 
-@doc raw"""
-    compute_entropy(f, mlb::MetriplecticLenardBernstein)
-
-``S_h = \int f \log |f| \, dv``, the entropy of `eq:disc_entropy` for ``f = f_s``: the
-H-functional that decreases, and the quantity the manuscript's entropy figures report.
-
-Integrated on the Gauß-Legendre grid of the basis rather than adaptively, so that it is the
-same quadrature the discretisation itself uses. A node where `f` is zero or not finite throws a
-`DomainError`, because ``\log |f|`` is undefined there.
-"""
-function compute_entropy(f, mlb::MetriplecticLenardBernstein)
-    sdist = mlb.entropy.dist
-    q = sdist.quadrature
-    x = quadrature_nodes(q)
-    w = quadrature_weights(q)
-
-    S = zero(eltype(w))
-    for r in eachindex(x)
-        fr = f(x[r])
-        _check_log_defined(fr, x[r])
-        S += w[r] * fr * log(abs(fr))
+# Two-pass weighted particle moments `(n, u, δu, ε, θ)` with compensated mean correction
+# `δu = (1/n) Σ w_α (v_α - u)` and centred scalar temperature
+# `θ = (1 / (d * n)) Σ w_α |(v_α - u) - δu|²`. Subtracting `δu` from `(v_α - u)` eliminates both
+# catastrophic cancellation in `ε - |u|²` and the `O(eps(|u|))` residual mean of `v - u` when
+# `|u| ≫ √θ`.
+function compute_moments(v::AbstractVector{ST}, pdist::ParticleDistribution,
+        ::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+    w = pdist.particles.w
+    PT = typeof(eps(zero(ST)))
+    n = zero(PT)
+    u = zero(ST)
+    for α in eachindex(v)
+        wα = PT(w[1, α])
+        n += wα
+        u += wα * v[α]
     end
-    return S
+    u /= n
+
+    δu = zero(ST)
+    for α in eachindex(v)
+        δu += PT(w[1, α]) * (v[α] - u)
+    end
+    δu /= n
+
+    ε = zero(ST)
+    θ = zero(ST)
+    for α in eachindex(v)
+        wα = PT(w[1, α])
+        vα = v[α]
+        cα = (vα - u) - δu
+        ε += wα * (vα * vα)
+        θ += wα * (cα * cα)
+    end
+    ε /= n
+    θ /= n
+
+    return n, u, δu, ε, θ
 end
 
-function compute_dS_discrete_gradient!(dS_dg, dS_midpoint, v_new::AbstractArray{ST},
-        vn::AbstractArray{ST}, mlb::MetriplecticLenardBernstein) where {ST}
-    sdist = mlb.cache[ST].sdist
+function compute_moments(v::AbstractMatrix{ST}, pdist::ParticleDistribution,
+        ::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+    w = pdist.particles.w
+    PT = typeof(eps(zero(ST)))
+    n = zero(PT)
+    u = zero(SVector{VD, ST})
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        vα = SVector{VD, ST}(ntuple(c -> v[c, α], Val(VD)))
+        n += wα
+        u += wα * vα
+    end
+    u /= n
 
-    projection(vn, mlb.dist, sdist)
-    S_n = compute_entropy(x -> sdist.spline(x), mlb)
+    δu = zero(SVector{VD, ST})
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        vα = SVector{VD, ST}(ntuple(c -> v[c, α], Val(VD)))
+        δu += wα * (vα - u)
+    end
+    δu /= n
 
-    projection(v_new, mlb.dist, sdist)
-    S_n_plus_1 = compute_entropy(x -> sdist.spline(x), mlb)
+    ε = zero(ST)
+    θ = zero(ST)
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        vα = SVector{VD, ST}(ntuple(c -> v[c, α], Val(VD)))
+        cα = (vα - u) - δu
+        v2 = zero(ST)
+        c2 = zero(ST)
+        for c in 1:VD
+            v2 += vα[c] * vα[c]
+            c2 += cα[c] * cα[c]
+        end
+        ε += wα * v2
+        θ += wα * c2
+    end
+    ε /= n
+    θ /= (VD * n)
 
-    dS_dg .= dS_midpoint .+
-             (v_new .- vn) .* (S_n_plus_1 - S_n - dot(v_new .- vn, dS_midpoint)) ./
-             norm(v_new .- vn) .^ 2
+    return n, u, δu, ε, θ
 end
 
-# `v²`, of the length of `v`, is a work array for the squared velocities.
-function compute_moments(v::AbstractArray{ST}, v², pdist::ParticleDistribution,
-        ::MetriplecticLenardBernstein) where {ST}
-    n = sum(pdist.particles.w)
-    u = dot(pdist.particles.w, v) / n
-    v² .= v .^ 2
-    eps = dot(pdist.particles.w, v²) / n
-
-    return n, u, eps
+# The right-hand side of the covariant d-dimensional bracket, without the collision frequency:
+# the equation of motion of the bracket's docstring divided by `ν`.
+function bracket_rhs!(v̇::AbstractVector, v::AbstractVector, w, n, u, δu, θ, dS,
+        dS_sum, dS_c_sum, ::DoughertyBracket)
+    PT = typeof(eps(zero(eltype(v))))
+    θ_over_n = θ / n
+    for α in eachindex(v̇, v, dS)
+        wα = PT(w[1, α])
+        cα = (v[α] - u) - δu
+        v̇[α] = -θ * (dS[α] / wα) + θ_over_n * dS_sum + (cα / n) * dS_c_sum
+    end
+    return v̇
 end
 
-# The right-hand side of the bracket, without the collision frequency: the equation of motion of
-# the bracket's docstring divided by `ν`. `w` holds the weight of each particle, and `eps` is the
-# energy moment.
-function bracket_rhs!(v̇, v, w, n, u, eps, dS, dS_sum, dS_v_sum, ::DoughertyBracket)
-    v̇ .= .-(eps - u^2) ./ w .* dS .+ (eps .- u .* v) ./ n .* dS_sum .+
-         (v .- u) ./ n .* dS_v_sum
+function bracket_rhs!(v̇::AbstractVector, v::AbstractVector, w, n, u, δu, θ, dS,
+        dS_sum, dS_c_sum, ::JeyakumarBracket)
+    PT = typeof(eps(zero(eltype(v))))
+    for α in eachindex(v̇, v, dS)
+        wα = PT(w[1, α])
+        cα = (v[α] - u) - δu
+        v̇[α] = -n * (dS[α] / wα) + dS_sum + (cα / θ) * dS_c_sum
+    end
+    return v̇
 end
 
-function bracket_rhs!(v̇, v, w, n, u, eps, dS, dS_sum, dS_v_sum, ::JeyakumarBracket)
-    v̇ .= .-n ./ w .* dS .+ (eps .- u .* v) ./ (eps - u^2) .* dS_sum .+
-         (v .- u) ./ (eps - u^2) .* dS_v_sum
+function bracket_rhs!(v̇::AbstractMatrix, v::AbstractMatrix, w, n, u::SVector{VD},
+        δu::SVector{VD}, θ, dS, dS_sum::SVector{VD}, dS_c_sum, ::DoughertyBracket) where {VD}
+    PT = typeof(eps(zero(eltype(v))))
+    θ_over_n = θ / n
+    dn = VD * n
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        for c in 1:VD
+            cα = (v[c, α] - u[c]) - δu[c]
+            v̇[c, α] = -θ * (dS[c, α] / wα) + θ_over_n * dS_sum[c] +
+                      (cα / dn) * dS_c_sum
+        end
+    end
+    return v̇
+end
+
+function bracket_rhs!(v̇::AbstractMatrix, v::AbstractMatrix, w, n, u::SVector{VD},
+        δu::SVector{VD}, θ, dS, dS_sum::SVector{VD}, dS_c_sum, ::JeyakumarBracket) where {VD}
+    PT = typeof(eps(zero(eltype(v))))
+    dθ = VD * θ
+    for α in axes(v, 2)
+        wα = PT(w[1, α])
+        for c in 1:VD
+            cα = (v[c, α] - u[c]) - δu[c]
+            v̇[c, α] = -n * (dS[c, α] / wα) + dS_sum[c] +
+                      (cα / dθ) * dS_c_sum
+        end
+    end
+    return v̇
 end
 
 # Throws where the velocities have no spread that the precision resolves: where the two-pass
-# variance `σ²` is at most `eps(T) ε`, or where the computed `ε − u²` is not positive. For
-# particles at one velocity, `ε − u²` is zero or a rounding residue of either sign, which no fixed
-# multiple of `eps(T) ε` separates from a true spread, while their `σ²` is of order `eps(T)² v²`.
-# Just above that threshold, the residue of `ε − u²` can still make it zero or negative. The
-# right-hand sides divide by or multiply with `ε − u²`, which is positive wherever this passes, so
-# the Jeyakumar form stays finite and the Dougherty diagonal keeps its sign. An overflow of `v²`
-# that makes `σ²` and `ε` both infinite, or an underflow that makes both zero, throws too. A `NaN`
-# fails both comparisons and propagates.
-function _check_velocity_spread(v, w, n, u, ε)
-    σ² = zero(u)
-    for i in eachindex(v, w)
-        σ² += w[i] * (v[i] - u)^2
-    end
-    σ² /= n
-    (σ² ≤ eps(typeof(σ²)) * ε || ε - u^2 ≤ 0) && throw(DomainError(ε - u^2,
-        "the velocities have no spread that the precision resolves, so ε − u² of the " *
-        "metriplectic Lenard–Bernstein bracket is not positive"))
+# scalar temperature `θ = (1/(d n)) Σ w |v - u|²` is at most `eps(T) * ε`. An overflow of `v²`
+# that makes `θ` and `ε` both infinite, or an underflow that makes both zero, throws too. A `NaN`
+# fails the comparison and propagates.
+function _check_velocity_spread(θ, ε)
+    θ ≤ eps(typeof(θ)) * ε && throw(DomainError(θ,
+        "the velocities have no spread that the precision resolves, so the temperature θ_h " *
+        "of the metriplectic Lenard–Bernstein bracket is not positive"))
+    return nothing
+end
+
+@noinline function _throw_mlb_size_mismatch(name, got, expected)
+    throw(DimensionMismatch("metriplectic_rhs!: $(name) has size $(got), expected $(expected)"))
+end
+
+@noinline function _throw_mlb_empty(sz)
+    throw(DomainError(sz, "metriplectic_rhs!: velocity array must not be empty"))
+end
+
+@noinline function _throw_mlb_alias(name)
+    throw(ArgumentError("metriplectic_rhs!: output `v̇` must not alias input `$(name)`"))
+end
+
+function _check_metriplectic_dims(
+        v̇, v, dS, mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {VD}
+    size(v̇) == size(v) || _throw_mlb_size_mismatch(:v̇, size(v̇), size(v))
+    size(dS) == size(v) || _throw_mlb_size_mismatch(:dS, size(dS), size(v))
+    isempty(v) && _throw_mlb_empty(size(v))
+    N = size(mlb.distribution.particles.v, 2)
+    expected = VD == 1 ? (N,) : (VD, N)
+    size(v) == expected || _throw_mlb_size_mismatch(:v, size(v), expected)
+    Base.require_one_based_indexing(v̇, v, dS)
+    Base.mightalias(v̇, v) && _throw_mlb_alias(:v)
+    Base.mightalias(v̇, dS) && _throw_mlb_alias(:dS)
     return nothing
 end
 
 # The velocity field `ν 𝕃 dS` of the model's bracket at the velocities `v`, for the entropy
 # gradient `dS`, written into `v̇`.
-function metriplectic_rhs!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, dS,
-        mlb::MetriplecticLenardBernstein) where {ST}
-    cache = mlb.cache[ST]
-    w = view(mlb.dist.particles.w, 1, :)
+function metriplectic_rhs!(v̇::AbstractVector, v::AbstractVector{ST}, dS::AbstractVector,
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+    _check_metriplectic_dims(v̇, v, dS, mlb)
+    w = mlb.distribution.particles.w
 
-    ds_sum = sum(dS)
-    ds_v_sum = dot(v, dS)
+    n, u, δu, ε, θ = compute_moments(v, mlb.distribution, mlb)
+    _check_velocity_spread(θ, ε)
 
-    n, u, eps = compute_moments(v, cache.v², mlb.dist, mlb)
-    _check_velocity_spread(v, w, n, u, eps)
+    dS_sum = zero(eltype(dS))
+    dS_c_sum = zero(promote_type(ST, eltype(dS)))
+    for α in eachindex(v, dS)
+        sα = dS[α]
+        dS_sum += sα
+        dS_c_sum += ((v[α] - u) - δu) * sα
+    end
 
-    bracket_rhs!(v̇, v, w, n, u, eps, dS, ds_sum, ds_v_sum, mlb.bracket)
+    bracket_rhs!(v̇, v, w, n, u, δu, θ, dS, dS_sum, dS_c_sum, mlb.bracket)
 
     # Scale by the collision frequency, as every other collision model here does.
     v̇ .*= mlb.ν
+    return v̇
 end
 
-function collisional_vectorfield!(v̇::AbstractArray{ST}, v::AbstractArray{ST}, params,
-        mlb::MetriplecticLenardBernstein) where {ST}
-    cache = mlb.cache[ST]
+function metriplectic_rhs!(v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::AbstractMatrix,
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+    _check_metriplectic_dims(v̇, v, dS, mlb)
+    w = mlb.distribution.particles.w
 
+    n, u, δu, ε, θ = compute_moments(v, mlb.distribution, mlb)
+    _check_velocity_spread(θ, ε)
+
+    DT = eltype(dS)
+    dS_sum = zero(SVector{VD, DT})
+    dS_c_sum = zero(promote_type(ST, DT))
+    for α in axes(v, 2)
+        sα = SVector{VD, DT}(ntuple(c -> dS[c, α], Val(VD)))
+        dS_sum += sα
+        for c in 1:VD
+            dS_c_sum += ((v[c, α] - u[c]) - δu[c]) * sα[c]
+        end
+    end
+
+    bracket_rhs!(v̇, v, w, n, u, δu, θ, dS, dS_sum, dS_c_sum, mlb.bracket)
+
+    v̇ .*= mlb.ν
+    return v̇
+end
+
+# Arrays of a shape that no method above takes, such as a matrix for a 1D model or a vector for a
+# 2D model, throw the `DimensionMismatch` of the dimension check in place of a `MethodError`.
+function metriplectic_rhs!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
+        mlb::MetriplecticLenardBernstein)
+    _check_metriplectic_dims(v̇, v, dS, mlb)
+end
+
+@noinline function _throw_vf_cache_alias()
+    throw(ArgumentError(
+        "collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache"))
+end
+
+function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
+    _check_vectorfield_dims(v̇, v, mlb)
+    cache = mlb.cache[ST]
+    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
     sdist = cache.sdist
 
-    _projection!(cache.rhs, cache.values, v, mlb.dist, sdist)
-
-    compute_J!(cache.J, cache.g, cache.values, sdist, mlb)
-
-    compute_dS!(cache.dS, cache.values, cache.J, v, sdist, mlb, mlb.dist)
-
+    _projection!(cache.rhs, cache.values, v, mlb.distribution, sdist)
+    compute_J!(cache.J, sdist, cache)
+    compute_dS!(cache.dS, cache.values, cache.J, v, sdist, mlb.distribution)
     metriplectic_rhs!(v̇, v, cache.dS, mlb)
+    return v̇
+end
+
+function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
+    _check_vectorfield_dims(v̇, v, mlb)
+    cache = mlb.cache[ST]
+    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
+    sdist = cache.sdist
+
+    _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, sdist)
+    compute_J!(cache.J, sdist, cache)
+    compute_dS!(cache.dS, cache.values, cache.ders, cache.J, v, sdist, mlb.distribution)
+    metriplectic_rhs!(v̇, v, cache.dS, mlb)
+    return v̇
 end
 
 function f!(f::AbstractArray{T}, vn::AbstractArray{T}, vp, params,
@@ -417,7 +671,7 @@ function f!(f::AbstractArray{T}, vn::AbstractArray{T}, vp, params,
     v_midpoint = mlb.cache[T].v
     v_midpoint .= (vn .+ vp) ./ 2
 
-    collisional_vectorfield!(f, v_midpoint, params, mlb)
+    collisional_vectorfield!(f, v_midpoint, mlb)
 
     f .*= Δt
     f .-= (vn .- vp)
@@ -432,7 +686,7 @@ end
 # statically.
 function _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
     problemGNI = GeometricEquations.ODEProblem(
-        (v̇, t, v, params) -> collisional_vectorfield!(v̇, v, params, mlb),
+        (v̇, t, v, params) -> collisional_vectorfield!(v̇, v, mlb),
         (t, t+Δt), Δt, vn; parameters = params)::GeometricEquations.ODEProblem
     extrapolate!(t - Δt, vn, t, v, problemGNI, MidpointExtrapolation(5))
 end
@@ -492,7 +746,7 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
         method = _MLB_DEFAULT_METHOD) where {ST}
     length(v) == length(vn) || throw(DimensionMismatch(
         "the output `v` has $(length(v)) entries and `vn` has $(length(vn))"))
-    N = size(mlb.dist.particles.v, 2)
+    N = size(mlb.distribution.particles.v, 2)
     length(vn) == N || throw(DimensionMismatch(
         "`vn` has $(length(vn)) entries and the model has $(N) particles"))
     length(vn_minus_one) == N || throw(DimensionMismatch(
@@ -513,7 +767,7 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
     domain_error = cached ? mlb.picard.domain_error :
                    Ref{Union{Nothing, DomainError}}(nothing)
     domain_error[] = nothing
-    params = (dist = mlb.dist, ent = mlb.entropy, vn = vn, Δt = Δt, mlb = mlb,
+    params = (dist = mlb.distribution, ent = mlb.entropy, vn = vn, Δt = Δt, mlb = mlb,
         domain_error = domain_error)
 
     # use Hermite extrapolation to get an initial guess
@@ -545,9 +799,9 @@ function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{
     v_midpoint .= (vn .+ xsol) ./ 2
     @views dv_history[:, 2] .= dv_history[:, 1]
     v̇_midpoint = view(dv_history, :, 1)
-    collisional_vectorfield!(v̇_midpoint, v_midpoint, params, mlb)
+    collisional_vectorfield!(v̇_midpoint, v_midpoint, mlb)
     v .= vn .+ Δt .* v̇_midpoint
-    collisional_vectorfield!(v̇_midpoint, v, params, mlb)
+    collisional_vectorfield!(v̇_midpoint, v, mlb)
 
     return v
 end
