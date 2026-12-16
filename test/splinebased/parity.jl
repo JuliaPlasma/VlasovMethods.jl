@@ -12,6 +12,8 @@ using VlasovMethods: _averaged_bracket, _hamiltonian_values, _kinetic_shift,
                      _spline_1d1v_rhs!, _spline_energy, _spline_potential,
                      _tensor_mass_solve
 
+include("../helpers/reference_lowrank_path.jl")
+
 # standard-normal draws in Float64, rounded to T
 draw(rng, T, dims...) = T.(randn(rng, dims...))
 
@@ -664,6 +666,23 @@ end
         @test eltype(z_hom) === T
         @test norm(z_hom[:, end] .- vec(A_hom)) ≤ 64 * eps(T) * norm(A_hom)
     end
+end
+
+@testset "the fixed-point midpoint of spline ParitySplitting against the reference, $T" for T in (
+    Float64, Float32)
+    # On the odd pedestal of [-3, 3] each midpoint iterates more than twice, so the iterates and
+    # the midpoint pass through the arrays of the call many times. The reference makes new arrays
+    # for each (`test/helpers/reference_lowrank_path.jl`).
+    model() = spline_parity_model(T; V = 3.0, f = state_ped_odd(T))
+    method() = ParitySplitting(model(), (zero(T), T(0.03)), T(0.01);
+        stage2_solver = :fixedpoint)
+    z, _, _ = run_file(method())
+    calls = REFERENCE_CALLS[:parity_midpoint]
+    z_ref, _, _ = with_reference_path(() -> run_file(method()))
+    @test REFERENCE_CALLS[:parity_midpoint] - calls == 3
+    @test eltype(z) === T && all(isfinite, z)
+    @test z[:, end] != z[:, 1]
+    @test agree(z, z_ref)
 end
 
 @testset ":gmres on an odd-dominated state, ε = $ε, $T" for T in (Float64, Float32),

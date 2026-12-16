@@ -7,8 +7,8 @@
 # separable gradient h, with a and b coefficient vectors of the x and the v basis, the cyclic
 # average of the form of the spline Galerkin model is
 #   3 B̄ = P (q − r)ᵀ + Q (r − p)ᵀ + R (p − q)ᵀ,
-# with P = ∫ t h' f, Q = ∫ t h f', R = ∫ t' h f in x and p, q, r in v. `_x_integrals`,
-# `_v_integrals` and `_averaged_terms` of `spline_fields.jl` evaluate the same form at the one
+# with P = ∫ t h' f, Q = ∫ t h f', R = ∫ t' h f in x and p, q, r in v. `_x_integrals!`,
+# `_v_integrals!` and `_averaged_terms!` of `spline_fields.jl` evaluate the same form at the one
 # gradient ϕ ⊗ 1 + 1 ⊗ k₀, whose constant parts leave five products; neither part of a general
 # h is constant, so each term here has all six.
 

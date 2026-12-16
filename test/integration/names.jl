@@ -124,6 +124,7 @@ const REMOVED_EXPORTS = Symbol[
     :LB_rhs,
     :Picard_iterate_over_particles,
     :Picard_iterate_over_particles!,
+    :_apply_∫dv!,
     :run
 ]
 
