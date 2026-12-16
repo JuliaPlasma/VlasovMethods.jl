@@ -9,10 +9,10 @@ using VlasovMethods: LowRankFields1D1V, orthonormalize_v, orthonormalize_x
 include("../helpers/dense_parity.jl")
 include("../helpers/reference_lowrank_path.jl")
 
-# Every fixture lies on x ∈ [0, 4π), v ∈ [-7.5, 7.5], with `G` the Green's matrix of the model's
-# FFT backend. The expected values come from the dense transcription of the algorithm in
-# `test/helpers/dense_parity.jl`, from `ParitySplitting`, the full-rank parity splitting, or
-# from the conservation laws of the formulation.
+# Every fixture lies on x ∈ [0, 4π), v ∈ [-vmax, vmax] with vmax = 7.5 unless a test sets it,
+# with `G` the Green's matrix of the model's FFT backend. The expected values come from the dense
+# transcription of the algorithm in `test/helpers/dense_parity.jl`, from `ParitySplitting`, the
+# full-rank parity splitting, or from the conservation laws of the formulation.
 
 maxwellian(v) = exp(-v^2 / 2) / sqrt(2 * oftype(v, π))
 
@@ -20,9 +20,9 @@ maxwellian(v) = exp(-v^2 / 2) / sqrt(2 * oftype(v, π))
 # workspace of the fields
 function fixture(
         T; nx = 16, nv = 32, α = 0.2, β = 0.3, rank = (6, 6), background = nothing,
-        f₀ = (x, v) -> (1 + T(α) * cos(x / 2)) * maxwellian(v) * (1 + T(β) * v))
+        f₀ = (x, v) -> (1 + T(α) * cos(x / 2)) * maxwellian(v) * (1 + T(β) * v), vmax = 7.5)
     xd = (zero(T), T(4π))
-    dist = GridDistribution(zeros(T, nx, nv), xd, (T(-7.5), T(7.5)))
+    dist = GridDistribution(zeros(T, nx, nv), xd, (T(-vmax), T(vmax)))
     dist.values .= [f₀(x, v) for x in dist.x, v in dist.v]
     model = VlasovPoisson(dist, Potential(FFTWBasis(xd, nx)))
     Y = LowRankParityDistribution(dist, rank; background)
@@ -1014,8 +1014,8 @@ end
     na, nb = size(Xa, 2), size(V̂, 2)
     @test na != nb
     n = max(na, nb)
-    Xs = hcat(X⁻, VlasovMethods._pad(Xa, n))
-    Vs = hcat(V⁻, VlasovMethods._pad(V̂, n))
+    Xs = hcat(X⁻, reference_pad(Xa, n))
+    Vs = hcat(V⁻, reference_pad(V̂, n))
     Ss = zeros(T, r⁻ + n, r⁻ + n)
     Ss[1:r⁻, 1:r⁻] .= S⁻
     Ṡ = similar(Ss)
@@ -1188,12 +1188,173 @@ end
         Z = three_steps()
         calls = REFERENCE_CALLS[:midpoint_gmres]
         fields = REFERENCE_CALLS[:fields]
+        steps = REFERENCE_CALLS[:steps]
         Z_ref = with_reference_path(three_steps)
         @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3 * 3
         @test REFERENCE_CALLS[:fields] > fields
+        # two f⁻ substeps and one f⁺ step per step
+        @test REFERENCE_CALLS[:steps] - steps == 3 * 3
         @test Z !== Z_ref
         @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
         @test !isequal(factors(Z), factors(Y))
         @test agree(factors(Z), factors(Z_ref))
     end
+end
+
+const VM = VlasovMethods
+
+# a copy of the parity state Y with its own arrays, on the space `space` of the same size
+function copy_parity(Y, space = Y.plus.space)
+    part(p) = LowRankDistribution(space, copy(p.X), copy(p.S), copy(p.V); nfixed = p.nfixed)
+    return LowRankParityDistribution(copy(Y.f0), part(Y.plus), part(Y.minus))
+end
+
+@testset "the f⁻ block and the closures of the f⁺ step: whole-field columns and 0 bytes, $T" for T in (
+    Float32, Float64)
+    @info "check_bounds = $(Base.JLOptions().check_bounds)"
+    (; Y, field) = fixture(T; nx = 24, nv = 32, rank = (4, 3))
+    @test eltype(Y) === T
+    check_parity_blocks(Y, field)
+end
+
+@testset "the potential and the velocity range of the grid workspace, $T" for T in (
+    Float32, Float64)
+    (; Y, field) = fixture(T)
+    nx = size(Y)[1]
+    for (K, V) in ((Y.plus.X * Y.plus.S, Y.plus.V), (Y.minus.X, Y.minus.V * Y.minus.S'))
+        ϕ = VM._parity_potential!(Vector{T}(undef, nx), field, Y.f0, K, V)
+        @test eltype(ϕ) === T
+        @test agree(ϕ, VM._parity_potential(field, Y.f0, K, V))
+    end
+    Vg = hcat(Y.f0, Y.plus.V)
+    range = VM._velocity_range!(field, Vg)
+    @test eltype(range) === T
+    @test agree(range, reference_velocity_range(field, Vg))
+end
+
+@testset "one field under two weight widths against the reference, $T" for T in (Float64, Float32)
+    # The weighted truncation fills its moment bases in the store of the field on every call, so
+    # a step under σ = 2 after steps under σ = 1 takes the bases of σ = 2.
+    (; Y, field) = fixture(T)
+    @test eltype(Y) === T
+    one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
+    two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
+    lowrank_step!(copy_parity(Y), one_width, field, 0, T(0.05))
+    function three_steps()
+        local Z = copy_parity(Y)
+        for s in 1:3
+            lowrank_step!(Z, two_width, field, (s - 1) * T(0.05), T(0.05))
+        end
+        return Z
+    end
+    Z = three_steps()
+    calls = copy(REFERENCE_CALLS)
+    Z_ref = with_reference_path(three_steps)
+    # the f⁺ step of :fixedpoint, the default, iterates the midpoints of its K-, L- and S-step
+    @test two_width.stage2_solver === :fixedpoint
+    @test REFERENCE_CALLS[:parity_midpoint] - calls[:parity_midpoint] == 3 * 3
+    @test REFERENCE_CALLS[:steps] - calls[:steps] == 3 * 3
+    @test Z !== Z_ref
+    @test status(Z) && eltype(Z.plus.S) === T
+    @test agree(factors(Z), factors(Z_ref))
+end
+
+@testset "two velocity sides of one grid, one field object, $T" for T in (Float64, Float32)
+    # The field guard takes the same grid with a LinRange of v, whose nodes differ by round-off:
+    # on [-7.3, 7.3] in both precisions.
+    (; Y, field) = fixture(T; vmax = 7.3)
+    space = Y.plus.space
+    nv = size(Y)[2]
+    lin = GridFactorSpace(space.x, LinRange(first(space.v), last(space.v), nv))
+    @test any(collect(lin.v) .!= collect(space.v))
+    method = LowRankParitySplitting((6, 6); truncation = :weighted)
+    for Y₀ in (copy_parity(Y), copy_parity(Y, lin))
+        step() = lowrank_step!(copy_parity(Y₀, Y₀.plus.space), method, field, 0, T(0.05))
+        Z = step()
+        Z_ref = with_reference_path(step)
+        @test status(Z) && eltype(Z.plus.S) === T
+        @test agree(factors(Z), factors(Z_ref))
+    end
+end
+
+@testset "a rank that moves, against the reference, $T" for T in (Float64, Float32)
+    (; Y, field) = fixture(T)
+    method = LowRankParitySplitting((6, 6); minrank = (3, 2), tol = (1e-3, 1e-3))
+    function three_steps()
+        local Z = copy_parity(Y)
+        rs = [ranks(Z)]
+        for s in 1:3
+            lowrank_step!(Z, method, field, (s - 1) * T(0.05), T(0.05))
+            push!(rs, ranks(Z))
+        end
+        return Z, rs
+    end
+    (Z, rs) = three_steps()
+    (Z_ref, _) = with_reference_path(three_steps)
+    @test length(unique(rs)) > 1
+    @test status(Z) && eltype(Z.plus.S) === T
+    @test agree(factors(Z), factors(Z_ref))
+end
+
+@testset "held factors survive the next step, $T" for T in (Float64, Float32)
+    (; Y, field) = fixture(T)
+    for truncation in (:unweighted, :weighted), solver in (:fixedpoint, :gmres)
+
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
+        Z = copy_parity(Y)
+        lowrank_step!(Z, method, field, 0, T(0.05))
+        held = (Z.plus.X, Z.plus.S, Z.plus.V, Z.minus.X, Z.minus.S, Z.minus.V)
+        before = map(copy, held)
+        lowrank_step!(Z, method, field, T(0.05), T(0.05))
+        @test held == before
+        @test !isequal(factors(Z)[2:end], before)
+        @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
+    end
+end
+
+@testset "a :gmres step from a state with a NaN against the reference, $T" for T in (
+    Float64, Float32)
+    # `_midpoint_gmres` returns a copy of a start that is not finite, so the step does not throw
+    # and its status is false
+    (; Y, field) = fixture(T)
+    Y.plus.X[3, 2] = T(NaN)
+    @test eltype(Y) === T
+    for truncation in (:unweighted, :weighted)
+        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+        step() = lowrank_step!(copy_parity(Y), method, field, 0, T(0.05))
+        Z = step()
+        Z_ref = with_reference_path(step)
+        @test !status(Z)
+        @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
+        a, b = factors(Z), factors(Z_ref)
+        @test map(size, a) == map(size, b)
+        @test all(map((x, y) -> isnan.(x) == isnan.(y), a, b))
+        @test all(map((x, y) -> agree(x[.!isnan.(x)], y[.!isnan.(y)]), a, b))
+    end
+    # the start itself, not an Euler predictor from it, whose finite entries move
+    y₀ = Y.plus.X * Y.plus.S
+    y = VM._midpoint_gmres(y -> 2 .* y, y -> 2 .* y, y₀, T(0.05), "K";
+        tol = 64 * eps(T), max_iterations = 10)
+    @test y !== y₀ && isequal(y, y₀)
+end
+
+@testset "a weighted step of a Float16 state" begin
+    # The LU factor of the weighted truncation takes element types that LAPACK does not, so a
+    # Float16 state steps. `Potential(FFTWBasis)` refuses Float16, so the field takes the Green's
+    # matrix of the Float32 fixture, rounded to Float16.
+    T = Float16
+    xd = (zero(T), T(4π))
+    dist = GridDistribution(zeros(T, 16, 32), xd, (T(-7.5), T(7.5)))
+    dist.values .= [(1 + T(0.2) * cos(x / 2)) * maxwellian(v) * (1 + T(0.3) * v)
+                    for x in dist.x, v in dist.v]
+    Y = LowRankParityDistribution(dist, (6, 6))
+    field = LowRankFields1D1V(Y.plus.space, T.(fixture(Float32).G))
+    @test eltype(Y) === T
+    Z = copy_parity(Y)
+    lowrank_step!(
+        Z, LowRankParitySplitting((6, 6); truncation = :weighted), field, 0, T(0.05))
+    @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
+    @test status(Z)
+    @test all(isfinite, Z.plus.X) && all(isfinite, Z.minus.X)
+    @test !isequal(factors(Z), factors(Y))
 end

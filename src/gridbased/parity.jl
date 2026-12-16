@@ -430,7 +430,10 @@ function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
         throw(ErrorException(
             "$subject did not converge in 0 iterations: ‖r‖/‖y − $(origin_label)‖ = Inf"))
     end
-    y = y₀ .+ τ_T .* R(y₀ ./ 2 .+ y1 ./ 2)
+    # the midpoint and the two iterates in three arrays of this call, reused by every iteration;
+    # `R` reads the midpoint before it returns, and its result is read at once
+    mid = similar(y1)
+    y = y₀ .+ τ_T .* R(mid .= y₀ ./ 2 .+ y1 ./ 2)
     all(isfinite, y) || return y
     if max_iterations == 1
         _, ratio, converged = _parity_midpoint_check(y1, y, y₀, tol_T, floor_T)
@@ -439,13 +442,14 @@ function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
             "$subject did not converge in 1 iterations: ‖r‖/‖y − $(origin_label)‖ = $ratio"))
     end
     ratio = T(NaN)
+    ynext = similar(y)
     for _ in 2:max_iterations
-        ynext = y₀ .+ τ_T .* R(y₀ ./ 2 .+ y ./ 2)
+        ynext .= y₀ .+ τ_T .* R(mid .= y₀ ./ 2 .+ y ./ 2)
         all(isfinite, ynext) || return ynext
         r, ratio, converged = _parity_midpoint_check(y, ynext, y₀, tol_T, floor_T)
         converged && return y
         isfinite(r) || break
-        y = ynext
+        y, ynext = ynext, y
     end
     throw(ErrorException(
         "$subject did not converge in $max_iterations iterations: " *

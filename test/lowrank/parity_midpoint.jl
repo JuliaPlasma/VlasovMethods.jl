@@ -9,6 +9,9 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V
 
 const VM = VlasovMethods
 
+# A with zero columns up to n
+pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
+
 function make_grid_lr(::Type{T}; nx = 12, nv = 24, vmax = T(6), rank = (4, 4)) where {T}
     L = T(4π)
     basis = FFTWBasis((zero(T), L), nx)
@@ -120,8 +123,8 @@ end
     ϕ = randn(rng, T, nx)
 
     n = max(pp + pm, qp + qm)
-    Xs = VM._pad(hcat(Xp, Xm), n)
-    Vs = VM._pad(hcat(Vp, Vm), n)
+    Xs = pad(hcat(Xp, Xm), n)
+    Vs = pad(hcat(Vp, Vm), n)
     Ss_p = zeros(T, n, n)
     Ss_p[1:pp, 1:qp] .= Sp
     Ss_m = zeros(T, n, n)
@@ -151,8 +154,8 @@ end
         Xms = randn(rng, T, nxs, pm)
         Vms = randn(rng, T, nvs, qm)
         ϕs = randn(rng, T, nxs)
-        Xss = VM._pad(hcat(Xps, Xms), n)
-        Vss = VM._pad(hcat(Vps, Vms), n)
+        Xss = pad(hcat(Xps, Xms), n)
+        Vss = pad(hcat(Vps, Vms), n)
         ref_se2o = VM._sfield!(similar(Ss_p), Xss, Ss_p, Vss, fs, ϕs)[
             (pp + 1):(pp + pm), (qp + 1):(qp + qm)]
         ref_so2e = VM._sfield!(similar(Ss_m), Xss, Ss_m, Vss, fs, ϕs)[1:pp, 1:qp]
@@ -473,4 +476,27 @@ end
     @test isapprox(inv1_r.C2, inv0_r.C2; rtol = 1e-11)
     lowrank_step!(Y_r, meth_r, field_r, 0.1, -0.1)
     @test norm(GridDistribution(Y_r).values .- F0_r) / norm(F0_r) ≤ 1e-11
+end
+
+@testset "LowRankParityMidpoint weighted step of a Float16 state" begin
+    # The LU factor of the weighted truncation takes element types that LAPACK does not, so a
+    # Float16 state steps. `Potential(FFTWBasis)` refuses Float16, so the field takes the Green's
+    # matrix of the Float32 fixture, rounded to Float16.
+    T = Float16
+    _, model32, _, _ = make_grid_lr(Float32)
+    L, vmax = T(4π), T(6)
+    dist = GridDistribution(zeros(T, 12, 24), (zero(T), L), (-vmax, vmax))
+    dist.values .= [(one(T) + T(0.15) * cos(T(0.5) * x)) *
+                    (v^2 * exp(-v^2 / 2) / sqrt(T(2π))) *
+                    (one(T) + T(0.1) * v * sin(T(0.5) * x)) for x in dist.x, v in dist.v]
+    Y = LowRankParityDistribution(dist, (4, 4))
+    field = LowRankFields1D1V(Y.plus.space, T.(model32.work))
+    @test eltype(Y) === T
+    before = (copy(Y.plus.X), copy(Y.plus.S), copy(Y.minus.S))
+    lowrank_step!(
+        Y, LowRankParityMidpoint((4, 4); truncation = :weighted), field, 0, T(0.05))
+    @test eltype(Y.plus.S) === eltype(Y.plus.X) === eltype(Y.minus.V) === T
+    @test all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)
+    @test all(isfinite, Y.plus.X) && all(isfinite, Y.minus.X)
+    @test !isequal((Y.plus.X, Y.plus.S, Y.minus.S), before)
 end

@@ -3,7 +3,7 @@ module VlasovMethods
 using FFTW: FFTW, fft, fft!, ifft, ifft!, plan_fft, plan_fft!, plan_ifft, plan_ifft!
 using HDF5: HDF5, attributes, attrs, create_dataset, create_group, h5open
 using LinearAlgebra: LinearAlgebra, Diagonal, Hermitian, I, Symmetric, UpperTriangular,
-                     cholesky, dot, eigen, issuccess, ldiv!, lmul!, lu, lu!, mul!, norm, qr,
+                     cholesky, dot, eigen, issuccess, ldiv!, lmul!, lu!, mul!, norm, qr,
                      qr!, rank, rmul!, schur, svd, svd!, svdvals, transpose!, ×, ⋅
 using MultiIndexArrays: multiindex, linearindex, GridTensor, MultiIndexAxis,
                         MultiIndexLazyArray

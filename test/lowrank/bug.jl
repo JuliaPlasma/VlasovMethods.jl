@@ -241,15 +241,105 @@ end
             Y = three_steps()
             calls = REFERENCE_CALLS[:rk4]
             fields = REFERENCE_CALLS[:fields]
+            steps = REFERENCE_CALLS[:steps]
             Y_ref = with_reference_path(three_steps)
             @test REFERENCE_CALLS[:rk4] - calls == 3 * (method isa MidpointBUG ? 4 : 3)
             @test REFERENCE_CALLS[:fields] > fields
+            @test REFERENCE_CALLS[:steps] - steps == 3
             @test Y !== Y_ref
             @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
             @test !isequal(factors(Y), factors(fx.Y))
             @test agree(factors(Y), factors(Y_ref))
         end
     end
+end
+
+@testset "a rank that moves, held factors and warm steps on the field's arrays, $T" for T in (
+    Float64, Float32)
+    τ = T(0.05)
+    # the step arrays are keyed by their shapes: a rank that moves takes arrays of a new shape
+    fx = fixture(T, 16, 64; r = 4)
+    method = AugmentedBUG(1e-6; rmin = 2, rmax = 6)
+    function three_steps()
+        local Y = copy_state(fx.Y)
+        rs = [size(Y.S, 1)]
+        for s in 1:3
+            lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+            push!(rs, size(Y.S, 1))
+        end
+        return Y, rs
+    end
+    (Y, rs) = three_steps()
+    (Y_ref, _) = with_reference_path(three_steps)
+    @test length(unique(rs)) > 1
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    @test agree(factors(Y), factors(Y_ref))
+
+    # the factors that a step assigns to Y are its own, not arrays of the field
+    for method in (BUG(), AugmentedBUG(), MidpointBUG())
+        Y = copy_state(fx.Y)
+        lowrank_step!(Y, method, fx.w, zero(T), τ)
+        held = (Y.X, Y.S, Y.V)
+        before = map(copy, held)
+        lowrank_step!(Y, method, fx.w, τ, τ)
+        @test held == before
+        @test !isequal(factors(Y), before)
+        @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    end
+
+    # Each RK4 substep writes the stages that the field's store held before the step: at
+    # nx = 48, nv = 64, r = 16 the K-, L- and S-substeps have the shapes 48 × 16, 64 × 16 and
+    # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own;
+    # the final S-substep of MidpointBUG pads its core to 64 × 64. The stages are set to NaN
+    # after one step, and the next step overwrites every entry of each set.
+    fx = fixture(T, 48, 64; r = 16)
+    for (method, shapes) in ((BUG(), ((48, 16), (64, 16), (16, 16))),
+        (AugmentedBUG(), ((48, 16), (64, 16), (32, 32))),
+        (MidpointBUG(), ((48, 16), (64, 16), (32, 32), (64, 64))))
+        Y = copy_state(fx.Y)
+        lowrank_step!(Y, method, fx.w, zero(T), τ)
+        held = map(
+            s -> map(A -> fill!(A, T(NaN)), VlasovMethods._rk4_stages!(fx.w, zeros(T, s...))),
+            shapes)
+        lowrank_step!(Y, method, fx.w, τ, τ)
+        for stages in held
+            @test all(A -> eltype(A) === T && all(isfinite, A), stages)
+        end
+        @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    end
+
+    # On a new field, compiled on another one, the first step fills the field's arrays and the
+    # second step takes them, at nx = nv = r: the stages are the same arrays on every call. The
+    # ceiling is the three sets of five 64 × 64 stages that per-step stages of all three
+    # substeps cost; a single substep with per-step stages stays below it, and the sentinel
+    # above catches that case.
+    step!(Y, w, t) = lowrank_step!(Y, BUG(), w, t, τ)
+    warm = fixture(T, 64, 64; r = 64)
+    step!(copy_state(warm.Y), warm.w, zero(T))
+    fx = fixture(T, 64, 64; r = 64)
+    Y = copy_state(fx.Y)
+    first_step = @allocated step!(Y, fx.w, zero(T))
+    second_step = @allocated step!(Y, fx.w, τ)
+    @test second_step ≤ first_step
+    @test second_step < 3 * 5 * 64 * 64 * sizeof(T)
+    @test all(map(===, VlasovMethods._rk4_stages!(fx.w, Y.S),
+        VlasovMethods._rk4_stages!(fx.w, Y.S)))
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    two_steps() = (
+        local Z = copy_state(fx.Y); step!(Z, fx.w, zero(T)); step!(Z, fx.w, τ); Z)
+    @test agree(factors(two_steps()), factors(with_reference_path(two_steps)))
+
+    # At nx = 32 < nv = 64 the augmented bases have 32 and 64 columns, so the S-step pads the
+    # 32 × 64 core to 64 × 64 in an array of the store; that array starts as NaN here, and the
+    # step overwrites its padding with zeros before it reads it.
+    fx = fixture(T, 32, 64; r = 32)
+    Sn = fill!(VlasovMethods._buffer!(fx.w, :Sn, 64, 64), T(NaN))
+    one_step() = (
+        local Z = copy_state(fx.Y); lowrank_step!(Z, AugmentedBUG(), fx.w, 0, τ); Z)
+    Y = one_step()
+    @test all(isfinite, Sn)
+    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+    @test agree(factors(Y), factors(with_reference_path(one_step)))
 end
 
 @testset "orders on free streaming" begin
