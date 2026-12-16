@@ -19,6 +19,32 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Unified collision drivers (`scripts/landau.jl` and `scripts/lenard_bernstein.jl`), gate
+  (`scripts/gate.jl`), and collision documentation (`docs/src/manual/collision_diagnostics.md`):**
+  - `scripts/landau.jl` consolidates the three previous 2D Landau scripts (`landau_experiments.jl`,
+    `landau_cases.jl`, `landau_compare.jl`) into one driver supporting `--method
+    pairwise|particle-spline|spline|all`, `--case bimaxwellian|double-maxwellian|bkw|ring|all`,
+    `--gamma`, `--rate-check` (including off-diagonal shear `T12` decay on shifted rotated
+    bi-Maxwellians), `--compare` (accuracy-vs-wall-clock sweep across all three methods),
+    `--plot-only`, `--no-anim`, and `--quick`, validating all CLI flags before creating output
+    directories and recording HDF5 provenance (`commit`, `command`, `script`, option attributes,
+    `stopped_at`, `stop_reason`) via `write_record`.
+  - `scripts/lenard_bernstein.jl` migrates to `CollisionIntegrator`, `src/` diagnostics, and
+    unified plotting, adding `--discretisation particle|spline` and `--case skewed-bimodal` with
+    analytical Mehler-kernel `L²` density error and `κ₃`, `κ₄` cumulant decay verification;
+    `scripts/pd_lb_*.jl`, `scripts/lenard_bernstein_metriplectic_exit_update.jl`, and
+    `scripts/profile.jl` migrate off removed script-local and plotting APIs (`scripts/collision_diagnostics.jl`
+    is replaced by `src/collisions/diagnostics.jl` and `VlasovMethodsMakieExt`).
+  - `scripts/gate.jl` exercises all `pd_lb_*.jl`, `lenard_bernstein.jl` (particle and pure
+    B-spline, including `skewed-bimodal`), and `landau.jl` (`pairwise`, `particle-spline`,
+    `spline`, `ring`, `--rate-check`, `--compare`, `--plot-only`, early-stop, and invalid-CLI
+    directory-absence edges), enforcing zero direct Makie calls and neutral non-ranking wording.
+  - Documentation adds `docs/src/manual/collision_diagnostics.md` and refreshes the collision
+    manual, script, and library pages (`docs/make.jl`, `docs/src/index.md`,
+    `docs/src/manual/{lenard_bernstein,landau,initial_conditions,methods,plotting}.md`,
+    `docs/src/scripts/{index,collisions}.md`, `docs/src/library/{index,models,landau}.md`) to
+    cover particle and pure B-spline operators, formulations, diagnostics, benchmarks, and unified
+    drivers with zero stale references.
 - **`plot_conservation` unifies 1D and 2D conservation drift plotting across particle and spline
   collision runs**, dispatching on `NamedTuple` runs (`momentum` vector in 1D vs `2 × n` matrix in
   2D, single-run and multi-run overlays) as well as the generic `(t, quantities; labels, title)`

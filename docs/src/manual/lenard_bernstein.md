@@ -95,7 +95,7 @@ energy = [sum(w .* v[:, s] .^ 2) for s in axes(v, 2)]
 
 using CairoMakie
 CairoMakie.activate!(type = "png")
-plot_drift(t, (mass, momentum, energy))
+plot_conservation(t, (mass, momentum, energy))
 ```
 
 The momentum and the energy drift at the level of rounding. The mass does not change at all, so
@@ -124,32 +124,49 @@ panels = [(v = v[:, s], f = deepcopy(projection(v[:, s], pdist, sdist)),
 plot_velocity_projections(v₀, v̇₀, panels; vdomain = (-10.0, 10.0))
 ```
 
-## The metriplectic operator of the MP-LB manuscript
+## The metriplectic operator (particles and pure B-splines)
 
-The metriplectic formulation writes the collision operator as a symmetric bracket of the
-entropy. [`MetriplecticLenardBernstein`](@ref) discretises it on the particles:
+The metriplectic formulation writes the collision operator as a symmetric positive semi-definite
+metric bracket of the discrete entropy ``S_h = \int f_s \log |f_s| \, \mathrm{d}v``
+([`CollisionEntropy`](@ref)). [`MetriplecticLenardBernstein`](@ref) is a subtype of
+`CollisionOperator` that implements both the **particle** discretisation (1D and 2D
+velocity spaces) and the **pure B-spline Galerkin** discretisation (1D and 2D velocity spaces)
+under the same model type, bracket choices, and [`CollisionIntegrator`](@ref) /
+[`discrete_gradient_step!`](@ref) interface.
+
+Two metric brackets are implemented, which differ by a positive state-dependent scalar factor
+and share the same Maxwellian equilibria:
+
+  - [`DoughertyBracket`](@ref) (the default): kernel ``\theta I + c \otimes c`` in ``d`` velocity
+    dimensions (reducing to ``\theta + (v - u)(v' - u)`` in 1D), where ``u`` is the mean velocity,
+    ``c = v - u``, and ``\theta = \tfrac{1}{d} \mathrm{tr}(T)`` is the scalar temperature.
+  - [`JeyakumarBracket`](@ref): the Dougherty bracket multiplied by ``n / \theta``, so its
+    relaxation rate scales with ``\nu n / \theta`` whereas the Dougherty relaxation rate is
+    ``\nu``.
+
+### Particle discretisation (1D and 2D)
+
+On a [`ParticleDistribution`](@ref) of velocity dimension ``d \ge 1``, the covariant Gram
+bracket advances particle velocities via
 
 ```math
 \dot{v}_\gamma = \nu \sum_\beta \mathbb{G}_{\gamma\beta} \, \frac{\partial S_h}{\partial v_\beta} ,
-\qquad S_h = \int f_s \log |f_s| \, dv ,
+\qquad S_h = \int f_s \log |f_s| \, \mathrm{d}v .
 ```
 
-with the matrix ``\mathbb{G}`` of a metric bracket. The bracket conserves the momentum and the
-energy for any entropy gradient, and ``\mathbb{G}`` is negative semi-definite, so ``S_h``
-decreases. Two brackets are implemented, which differ by a factor in every term and share their
-equilibria:
-
-  - [`DoughertyBracket`](@ref), the bracket of the manuscript and the default;
-  - [`JeyakumarBracket`](@ref), the Dougherty bracket times ``n_h / (\varepsilon_h - u_h^2)``.
-
 The gradient ``\partial S_h / \partial v_\alpha`` differentiates the ``L^2`` projection of
-``1 + \log |f_s|`` ([`compute_J!`](@ref)), rather than the pointwise ratio
-``f_s'/f_s``. The entropy is defined where ``f_s`` is negative, so this operator needs no
-positive projection; a node where ``f_s`` is zero throws.
+``1 + \log |f_s|`` ([`compute_J!`](@ref)), rather than the pointwise ratio ``f_s'/f_s``. Because
+``\log |f_s|`` is defined wherever ``f_s \ne 0``, this operator does not stop when the ``L^2``
+projection undershoots below zero; only a quadrature node with ``f_s = 0`` throws a
+`DomainError`. Both momentum and kinetic energy lie in the null space of ``\mathbb{G}`` for any
+entropy gradient, and ``\mathbb{G}`` is symmetric negative semi-definite, so ``S_h`` decreases
+along exact trajectories.
 
-[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) advances the model by
-implicit-midpoint steps, solved by GeometricSolvers with an Anderson-accelerated fixed-point
-fallback by default, and owns the nonlinear solver workspace and extrapolation history:
+[`CollisionIntegrator`](@ref) advances particle `MetriplecticLenardBernstein` with
+[`MidpointScheme`](@ref) by default (Anderson-accelerated fixed-point fallback in
+`GeometricSolvers` with startup midpoint and cubic Hermite extrapolation) or with
+[`DiscreteGradientScheme`](@ref) (`GonzalezGradient()` or `AVFGradient(nq)`) for an exact
+discrete H-theorem:
 
 ```@example mplb
 using LinearAlgebra
@@ -194,6 +211,58 @@ end
 
 [`step!`](@ref) reads the particle weights from the model and updates the stored particle
 velocities in place once a step is accepted and validated. A solve that does not converge throws
-an error that names the return code, the residual and the evaluation count. The section
-[Metriplectic particle methods for the Lenard–Bernstein operator](@ref) runs the three tests of
-the manuscript for both brackets.
+an error that names the return code, the residual, and the evaluation count.
+
+### Pure B-spline Galerkin discretisation (1D and 2D)
+
+Passing a [`SplineDistribution`](@ref) directly as the state distribution constructs the pure
+B-spline Galerkin metriplectic operator:
+
+```julia
+sdist = SplineDistribution(1, 1, 37, 4, (-5.5, 6.5))
+initialize!(sdist, SkewedBimodal())
+model = MetriplecticLenardBernstein(sdist, CollisionEntropy(sdist);
+    ν = 1.0, bracket = DoughertyBracket(), mobility = abs)
+integrator = CollisionIntegrator(model, 0.02; abstol = 1e-10)
+run!(integrator, 20)
+```
+
+In the spline coefficient vector ``\mathbf{f} \in \mathbb{R}^M``, the semi-discrete equation is
+
+```math
+\mathbb{M} \dot{\mathbf{f}} = -\nu \, \mathbb{L}_{\mathrm{D}}(\mathbf{f}) \, \mathbb{M}^{-1}
+  \nabla_{\mathbf{f}} S_h(\mathbf{f}) ,
+```
+
+where ``\mathbb{L}_{\mathrm{D}}`` is factored in ``O(Q)`` operations as a sparse stiffness term
+minus a rank-``(d + 1)`` projection using the mobility-weighted moments ``(n_\mu, u_\mu, \theta_\mu)``
+with mobility ``\mu(f_h) = |f_h|`` (`mobility = abs`, the default, which keeps
+``\mathbb{L}_{\mathrm{D}}`` symmetric positive semi-definite even where ``f_h < 0``) or
+``\mu(f_h) = f_h`` (`mobility = identity`). On a clamped `Free()` basis of polynomial degree
+``p \ge 2``, the quadratic invariants ``\{1, v_1, \dots, v_d, |v|^2\}`` lie in the spline space,
+so mass, momentum, and kinetic energy are exact Casimirs of ``\mathbb{L}_{\mathrm{D}}`` (and of
+[`JeyakumarBracket`](@ref), which rescales by ``n_\mu / \theta_\mu``).
+
+[`CollisionIntegrator`](@ref) defaults to [`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))`
+solved by `GeometricSolvers.Newton` (dense `LUFactorization` for ``M \le 128`` and Kronecker
+frozen-stiffness preconditioned `GMRES` for larger ``M``), preserving mass, momentum, and energy
+to solver tolerance and guaranteeing discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)``.
+[`MidpointScheme`](@ref) and [`GonzalezGradient`](@ref) are also supported.
+
+## Related collision formulations
+
+Beside the particle and pure B-spline Lenard–Bernstein operators, VlasovMethods includes two
+further collision representations:
+
+  - **Grid-based reduced collision tensors**: `CollisionTensor` and
+    `ReducedCollisionTensor` (see [Grid-based reduced tensors](grid_tensors.md))
+    implement quadratic and cubic finite-difference collision stencils for Galerkin reduced-order
+    models.
+  - **Coadjoint-orbit Lindblad collisions**: [`CoadjointLindbladCollision`](@ref) (see
+    [Coadjoint-orbit library](../library/coadjoint.md)) provides dissipative Lindblad collision
+    steps for the coadjoint-orbit dynamical low-rank formulation.
+
+See [Collision diagnostics and benchmarks](collision_diagnostics.md) for the analytical
+Mehler-kernel and cumulant checks, and
+[Metriplectic Lenard–Bernstein runs](../scripts/collisions.md#Metriplectic-particle-and-spline-Lenard–Bernstein-runs)
+for the command-line driver `scripts/lenard_bernstein.jl`.
