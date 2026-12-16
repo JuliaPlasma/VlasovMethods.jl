@@ -10,6 +10,7 @@ back by `Ψₑ`:
 ```julia
 update!(f, X, w, t)     # deposit  Ψₓ X  and solve
 efield!(f, e, X)        # e = Ψₑ E(Ψₚ X)
+f(e, X, w, t)           # both at one X, with one lift where Ψₚ === Ψₓ
 ```
 
 A `DEIMElectricField` of a field basis `Ψₑ` with DEIM row indices `p` is the same path, lifted by
@@ -53,6 +54,18 @@ end
 function efield!(f::ReducedElectricField, E::AbstractVector, X::AbstractVector)
     mul!(f.y, f.Ψₚ, X)
     efield!(f.field, f.e, f.y)
+    mul!(E, f.Ψₑ, f.e)
+end
+
+# The combined call deposits and evaluates at one `X`, so where the evaluation basis is the
+# position basis itself, the lift `Ψₓ X` serves both and `f.y` stays untouched; any other `Ψₚ`,
+# such as the rows of a `DEIMElectricField`, lifts twice. `===` decides: a `Ψₚ` equal to `Ψₓ` in
+# value only lifts twice.
+function (f::ReducedElectricField)(E::AbstractVector, X::AbstractVector, w::AbstractVector, t)
+    f.Ψₚ === f.Ψₓ || return (update!(f, X, w, t); efield!(f, E, X))
+    mul!(f.x, f.Ψₓ, X)
+    update!(f.field, f.x, w, t)
+    efield!(f.field, f.e, f.x)
     mul!(E, f.Ψₑ, f.e)
 end
 
