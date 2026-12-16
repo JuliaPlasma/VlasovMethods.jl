@@ -2345,12 +2345,13 @@ has left the file, or that lived only on a merged branch, stays taken.
     later particle during the loop, so the call returns a wrong gradient and leaves the particle
     distribution changed.
   - `collisional_vectorfield!`, 1D and 2D: a velocity input `v` that views `cache.rhs` passes.
-    `_projection!` clears `cache.rhs` before it reads `v`
-    (`src/models/lenard_bernstein_metriplectic.jl` `_projection!(cache.rhs, cache.values, v, mlb.distribution, sdist)`
-    and `src/models/lenard_bernstein_metriplectic.jl` `_projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, sdist)`),
+    The projection into `cache.rhs` clears it before it reads `v`
+    (`src/projections/distribution.jl` `function _projection!(rhs::AbstractVector, buf::AbstractVector,`
+    and `src/projections/distribution.jl` `function _projection!(rhs::AbstractArray, bufs::Tuple, work, velocities::AbstractMatrix,`),
     so the velocities are overwritten, and on a spline domain that excludes zero they give a
     particle-escape `DomainError`.
-  - `collisional_vectorfield!`, 1D and 2D: the output check compares `v̇` with `cache.dS` only.
+  - `collisional_vectorfield!`, 1D and 2D: the output check compares `v̇` with `cache.dS` only
+    (`src/models/lenard_bernstein_metriplectic.jl` `@noinline function _throw_vf_cache_alias()`).
     An output `v̇` that views `cache.rhs` is cleared by the projection before a `DomainError` of
     out-of-domain velocities, where a separate output stays unchanged.
 - **kind:** defect
