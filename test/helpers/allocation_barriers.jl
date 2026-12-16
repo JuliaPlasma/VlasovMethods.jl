@@ -1,11 +1,12 @@
 # The `@allocated` barriers the electric-field, reduced-march, model, Landau-solver, moment,
-# collision and discrete-gradient test files share. It is included by `test/electric_field.jl`,
-# `test/particles/electric_field.jl`, `test/particles/time_marching.jl`,
+# collision, discrete-gradient and low-rank field test files share. It is included by
+# `test/electric_field.jl`, `test/particles/electric_field.jl`, `test/particles/time_marching.jl`,
 # `test/particles/reduced_equations.jl`, `test/models/vlasov_poisson.jl`,
 # `test/models/vlasov_with_external_fields.jl`, `test/models/landau.jl`,
 # `test/models/landau_pairwise.jl`, `test/integration/landau_solver.jl`,
-# `test/gridbased/moments.jl`, `test/gridbased/collisions.jl` and
-# `test/methods/discrete_gradient.jl`, and is listed in no `runtests.jl`.
+# `test/gridbased/moments.jl`, `test/gridbased/collisions.jl`,
+# `test/methods/discrete_gradient.jl` and `test/lowrank/fields.jl`, and is listed in no
+# `runtests.jl`.
 
 # `@allocated` through a fixed-arity barrier whose arguments have concrete types, so that a Julia
 # 1.11 closure or splat boxing is not counted. Each call runs once before it is measured.
@@ -50,4 +51,11 @@ end
 function _alloc_save(f::F, a::A, b::B, c::C, d::D, e::E, g::G,
         h::H) where {F, A, B, C, D, E, G, H}
     (f(a, b, c, d, e, g, h); @allocated f(a, b, c, d, e, g, h))
+end
+
+# A call of eight arguments: the block `_sfield!(Ṡ, X, S, V, w, ϕ, rows, cols)` of the low-rank
+# S-field and its potential-only twin `_sfield_potential!`.
+function _alloc8(f::F, a::A, b::B, c::C, d::D, e::E, g::G, h::H,
+        k::K) where {F, A, B, C, D, E, G, H, K}
+    (f(a, b, c, d, e, g, h, k); @allocated f(a, b, c, d, e, g, h, k))
 end

@@ -10,6 +10,7 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V, _basis, _basis_
                      _cholesky_qr, _spline_1d1v_rhs!
 
 include("../helpers/dense_spline_bug.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # Every spline fixture holds the cubic spline space of `nxc × nvc` cells on
 # x ∈ [0, 4π) × v ∈ [-25, 25], with the L² projection `F` of the shifted profile
@@ -373,5 +374,50 @@ end
         @test size(read(h5["V"])) == (100, 4, 6)
         @test eltype(read(h5["S"])) == T
         @test all(r -> 1 ≤ r ≤ 4, read(h5["rank"]))
+    end
+end
+
+# Three steps of `method` from the fixture `fx`, on a new state each time, so that the step and
+# the reference start from the same factors and share no array.
+function three_steps(method, fx, τ)
+    local Y = copy_state(fx.Y)
+    for s in 1:3
+        lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+    end
+    return Y
+end
+
+# The reference evaluates the K-, L- and S-fields and the potentials of the spline workspace with
+# new arrays on every call (`test/helpers/reference_lowrank_path.jl`); the steps evaluate them in
+# the scratch of the workspace, which each call reuses.
+@testset "three BUG steps on the spline fields against the reference, $T" for T in (Float64, Float32)
+    fx = fixture(T, 16, 13; r = 4)
+    τ = T(1e-3)
+    for method in (BUG(), AugmentedBUG(), MidpointBUG())
+        Y = three_steps(method, fx, τ)
+        fields = REFERENCE_CALLS[:fields]
+        Y_ref = with_reference_path(() -> three_steps(method, fx, τ))
+        @test REFERENCE_CALLS[:fields] > fields
+        @test Y !== Y_ref
+        @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
+        @test !isequal(factors(Y), factors(fx.Y))
+        @test agree(factors(Y), factors(Y_ref))
+    end
+end
+
+@testset "three projector-splitting steps on the spline fields against the reference, $T" for T in (
+    Float64, Float32)
+    fx = fixture(T, 16, 13; r = 4)
+    τ = T(1e-3)
+    for c in (:lie, :strang)
+        method = ProjectorSplitting(c)
+        Y = three_steps(method, fx, τ)
+        fields = REFERENCE_CALLS[:fields]
+        Y_ref = with_reference_path(() -> three_steps(method, fx, τ))
+        @test REFERENCE_CALLS[:fields] > fields
+        @test Y !== Y_ref
+        @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
+        @test !isequal(factors(Y), factors(fx.Y))
+        @test agree(factors(Y), factors(Y_ref))
     end
 end

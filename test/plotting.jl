@@ -4,8 +4,9 @@ using VlasovMethods
 
 # Every plotting function is declared in `src/plotting.jl` and every method of it is in
 # `ext/VlasovMethodsMakieExt.jl`. This file asserts the half of that split a caller without
-# CairoMakie has: no plotting name has a method, and each call raises the plain `MethodError` of a
-# function with no methods.
+# CairoMakie has: no plotting name has a method, and each call raises the `MethodError` of a
+# function with no methods. `test/integration/extension_hints.jl` checks the hint that its printed
+# form ends with.
 #
 # That half needs a fresh environment, because the environment this file runs in holds CairoMakie,
 # which is a test dependency. The check therefore runs in a subprocess whose own manifest has no
