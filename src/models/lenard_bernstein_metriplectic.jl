@@ -1,78 +1,3 @@
-# The default nonlinear solver of the metriplectic Lenard–Bernstein implicit midpoint step:
-# Type-II Anderson acceleration of depth 4 over undamped Picard, falling back to damped
-# Anderson acceleration of depth 8 with relaxed Pollock–Rebholz filters on stiff tail steps.
-const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(
-    GeometricSolvers.Anderson(4),
-    GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8;
-        c_s = 0.01, M_alpha = 1e4))
-
-# The residual of the fixed-point solve of one step, `x - vn - Δt·dv((x + vn)/2)`: `f!` writes its
-# negation, so the sign flips once, and `GeometricSolvers.Picard` steps `x ← x - ω F(x)`.
-# It reads the step's data from `params`, so that one solver serves every step. A trial point at
-# which the vector field throws a `DomainError` (a particle outside the velocity domain, an invalid
-# value of the projected distribution) gets a `NaN` residual, and the `Ref` `params.domain_error`
-# keeps that error. A line search or a trust region of `GeometricSolvers` rejects such a trial as
-# a failed step; `Picard`, `Anderson` and `Broyden` stop with `GeometricSolvers.NONFINITE`, and a
-# `Fallback` then runs its next member. Every other exception propagates.
-function _mlb_residual!(y, x, params)
-    try
-        f!(y, x, params.vn, params, params.Δt, params.mlb)
-    catch e
-        e isa DomainError || rethrow()
-        params.domain_error[] = e
-        fill!(y, NaN)
-        return y
-    end
-    y .*= -1
-    return y
-end
-
-# Pure fixed-point methods with `Static` globalization read no Jacobian or JVP; supplying this
-# stub lets `GeometricSolvers.init` skip ForwardDiff buffer preparation.
-function _mlb_no_jacobian!(j, x, params)
-    throw(ArgumentError("the fixed-point solve of the metriplectic Lenard–Bernstein step " *
-                        "evaluates no Jacobian"))
-end
-
-function _mlb_options(::Type{T}, abstol, reltol, maxiters) where {T}
-    GeometricSolvers.Options(T;
-        f_abstol = abstol,
-        f_reltol = reltol,
-        x_abstol = zero(T),
-        x_reltol = zero(T),
-        max_iterations = maxiters,
-        max_stalls = 10,
-        rate_test = false,
-        roundoff = false)
-end
-
-function _mlb_problem(method)
-    if _needs_jacobian(method)
-        return GeometricSolvers.NonlinearProblem(_mlb_residual!)
-    else
-        return GeometricSolvers.NonlinearProblem(_mlb_residual!, _mlb_no_jacobian!)
-    end
-end
-
-function _mlb_solver(x::Vector{T}, method, options) where {T}
-    GeometricSolvers.init(_mlb_problem(method), x, method, nothing; options = options)
-end
-
-# The cached `GeometricSolvers` solver of a model for iterates of length `n` and element type `T`,
-# built once for `_MLB_DEFAULT_METHOD`, and the `Ref` that its residual writes a `DomainError`
-# into. `solve!!` takes `options` directly on each step, so a change of `abstol`, `reltol` or
-# `maxiters` reuses the workspace without rebuilding it.
-struct MLBPicard{T, ST}
-    solver::ST
-    domain_error::Base.RefValue{Union{Nothing, DomainError}}
-end
-
-function MLBPicard{T}(n) where {T}
-    options = _mlb_options(T, zero(T), zero(T), 1)
-    solver = _mlb_solver(zeros(T, n), _MLB_DEFAULT_METHOD, options)
-    MLBPicard{T, typeof(solver)}(solver, Ref{Union{Nothing, DomainError}}(nothing))
-end
-
 # The particles, spline and work arrays of a metriplectic Lenard–Bernstein operator in `VD`
 # velocity dimensions and element type `T`. Every array is concrete and typed in `T` so that
 # `CacheDict` lookup stays inferable and vector-field evaluations allocate nothing.
@@ -84,6 +9,9 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     v::VT
     J::Vector{T}
     dS::VT
+    m::VT
+    ∇̄S::VT
+    f::VT
 
     rhs::RT
     g::GT
@@ -93,6 +21,9 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     work::WT
     mwork::MWT
 
+    x0::Vector{T}
+    last_x::Vector{T}
+
     function MLBCache{T}(
             pdist::ParticleDistribution, sdist::SplineDistribution{T, <:Any, 1}) where {T}
         M = length(sdist)
@@ -101,6 +32,9 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         v = zeros(T, N)
         J = zeros(T, M)
         dS = zeros(T, N)
+        m = zeros(T, N)
+        ∇̄S = zeros(T, N)
+        f = zeros(T, N)
 
         rhs = zeros(T, M)
         g = zeros(T, length(quadrature_nodes(sdist.quadrature)))
@@ -110,7 +44,8 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
         new{T, typeof(pdist), typeof(sdist), Vector{T}, Vector{T}, Vector{T},
             typeof(values), Nothing, Nothing}(
-            pdist, sdist, v, J, dS, rhs, g, values, ders, Jc, nothing, nothing)
+            pdist, sdist, v, J, dS, m, ∇̄S, f, rhs, g, values, ders, Jc, nothing, nothing,
+            Vector{T}(undef, N), Vector{T}(undef, N))
     end
 
     function MLBCache{T}(
@@ -123,6 +58,9 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         v = zeros(T, VD, N)
         J = zeros(T, M)
         dS = zeros(T, VD, N)
+        m = zeros(T, VD, N)
+        ∇̄S = zeros(T, VD, N)
+        f = zeros(T, VD, N)
 
         rhs = zeros(T, size(sdist))
         g = zeros(T, quadrature_grid_size(q)...)
@@ -134,7 +72,8 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
         new{T, typeof(pdist), typeof(sdist), Matrix{T}, Array{T, VD}, Array{T, VD},
             typeof(values), typeof(work), typeof(mwork)}(
-            pdist, sdist, v, J, dS, rhs, g, values, ders, Jc, work, mwork)
+            pdist, sdist, v, J, dS, m, ∇̄S, f, rhs, g, values, ders, Jc, work, mwork,
+            Vector{T}(undef, VD * N), Vector{T}(undef, VD * N))
     end
 end
 
@@ -160,11 +99,6 @@ function CacheType(
         NTuple{VD, Vector{AT}},
         SimpleSplines.ContractWorkspace{AT, SimpleSplines.KroneckerMassWorkspace{AT, VD}},
         SimpleSplines.KroneckerMassWorkspace{AT, VD}}
-end
-
-# The solver of a new model, for the element type and the count of its particles.
-function _mlb_picard(pdist::ParticleDistribution{T}) where {T}
-    MLBPicard{T}(size(pdist.particles.v, 2))
 end
 
 @doc raw"""
@@ -229,18 +163,19 @@ that the precision resolves: when
 with ``\varepsilon_h = \frac{1}{n_h}\sum_\gamma w_\gamma |v_\gamma|^2`` and the machine epsilon
 ``\epsilon`` of the element type, as for one particle or all particles at one velocity.
 
-The vector field `collisional_vectorfield!` takes every velocity dimension. The time stepper
-[`Picard_iterate_over_particles!`](@ref) steps a model of velocity dimension 1 only.
+The vector field `collisional_vectorfield!`, [`discrete_gradient_step!`](@ref), and
+[`CollisionIntegrator`](@ref) (with [`MidpointScheme`](@ref) or
+[`DiscreteGradientScheme`](@ref)) support arbitrary velocity dimensions ``d \ge 1``.
 """
 struct MetriplecticLenardBernstein{
     D, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy, CT <: CacheDict,
-    PST <: MLBPicard, BT <: LenardBernsteinBracket} <: CollisionOperator
+    ST, BT <: LenardBernsteinBracket} <: CollisionOperator
     distribution::DT
     entropy::ET
     ν::D
 
     cache::CT
-    picard::PST
+    solver::ST
     bracket::BT
 
     function MetriplecticLenardBernstein(
@@ -251,9 +186,9 @@ struct MetriplecticLenardBernstein{
         (xdim(sdist), vdim(sdist)) == (XD, VD) ||
             _throw_mlb_dimension_mismatch((XD, VD), (xdim(sdist), vdim(sdist)))
         cache = CacheDict(MLBCache(dist, sdist))
-        picard = _mlb_picard(dist)
-        new{D, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(picard),
-            typeof(bracket)}(dist, ent, ν, cache, picard, bracket)
+        solver = _dg_solver(eltype(dist.particles.v), length(dist.particles.v))
+        new{D, XD, VD, typeof(dist), typeof(ent), typeof(cache), typeof(solver),
+            typeof(bracket)}(dist, ent, ν, cache, solver, bracket)
     end
 end
 
@@ -576,9 +511,10 @@ function _check_metriplectic_dims(
     return nothing
 end
 
-# The velocity field `ν 𝕃 dS` of the model's bracket at the velocities `v`, for the entropy
-# gradient `dS`, written into `v̇`.
-function metriplectic_rhs!(v̇::AbstractVector, v::AbstractVector{ST}, dS::AbstractVector,
+# The bracket action `𝕃 dS` of the model's bracket at velocities `v` for the entropy gradient `dS`,
+# without the collision frequency `ν`, written into `v̇`.
+function _metriplectic_bracket!(
+        v̇::AbstractVector, v::AbstractVector{ST}, dS::AbstractVector,
         mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {ST}
     _check_metriplectic_dims(v̇, v, dS, mlb)
     w = mlb.distribution.particles.w
@@ -595,13 +531,11 @@ function metriplectic_rhs!(v̇::AbstractVector, v::AbstractVector{ST}, dS::Abstr
     end
 
     bracket_rhs!(v̇, v, w, n, u, δu, θ, dS, dS_sum, dS_c_sum, mlb.bracket)
-
-    # Scale by the collision frequency, as every other collision model here does.
-    v̇ .*= mlb.ν
     return v̇
 end
 
-function metriplectic_rhs!(v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::AbstractMatrix,
+function _metriplectic_bracket!(
+        v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::AbstractMatrix,
         mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {ST, VD}
     _check_metriplectic_dims(v̇, v, dS, mlb)
     w = mlb.distribution.particles.w
@@ -621,16 +555,110 @@ function metriplectic_rhs!(v̇::AbstractMatrix, v::AbstractMatrix{ST}, dS::Abstr
     end
 
     bracket_rhs!(v̇, v, w, n, u, δu, θ, dS, dS_sum, dS_c_sum, mlb.bracket)
+    return v̇
+end
 
+function _metriplectic_bracket!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
+        mlb::MetriplecticLenardBernstein)
+    _check_metriplectic_dims(v̇, v, dS, mlb)
+end
+
+function apply_bracket!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
+        mlb::MetriplecticLenardBernstein)
+    return _metriplectic_bracket!(v̇, v, dS, mlb)
+end
+
+# The velocity field `ν 𝕃 dS` of the model's bracket at the velocities `v`, for the entropy
+# gradient `dS`, written into `v̇`.
+function metriplectic_rhs!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
+        mlb::MetriplecticLenardBernstein)
+    _metriplectic_bracket!(v̇, v, dS, mlb)
+    # Scale by the collision frequency, as every other collision model here does.
     v̇ .*= mlb.ν
     return v̇
 end
 
-# Arrays of a shape that no method above takes, such as a matrix for a 1D model or a vector for a
-# 2D model, throw the `DimensionMismatch` of the dimension check in place of a `MethodError`.
-function metriplectic_rhs!(v̇::AbstractArray, v::AbstractArray, dS::AbstractArray,
-        mlb::MetriplecticLenardBernstein)
-    _check_metriplectic_dims(v̇, v, dS, mlb)
+@noinline function _throw_mlb_grad_alias(fn::Symbol, out::Symbol, inp::Symbol)
+    throw(ArgumentError("$(fn): output `$(out)` must not alias input `$(inp)`"))
+end
+
+function _check_mlb_state_size(
+        name::Symbol, a, mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {VD}
+    N = size(mlb.distribution.particles.v, 2)
+    expected = VD == 1 ? (N,) : (VD, N)
+    size(a) == expected || _throw_dg_size_mismatch(name, size(a), expected)
+    return nothing
+end
+
+_supports_discrete_gradient(::MetriplecticLenardBernstein) = true
+function _check_dg_size(name, a, mlb::MetriplecticLenardBernstein)
+    _check_mlb_state_size(name, a, mlb)
+end
+_dg_node_buffer(mlb::MetriplecticLenardBernstein, ::Type{T}) where {T} = mlb.cache[T].v
+_dg_grad_buffer(mlb::MetriplecticLenardBernstein, ::Type{T}) where {T} = mlb.cache[T].dS
+_model_dg_solver(mlb::MetriplecticLenardBernstein) = mlb.solver
+function _check_step_model(mlb::MetriplecticLenardBernstein)
+    _check_weights(view(mlb.distribution.particles.w, 1, :))
+end
+
+function entropy_value(v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+    _check_mlb_state_size(:v, v, mlb)
+    Base.require_one_based_indexing(v)
+    cache = mlb.cache[T]
+    _projection!(cache.rhs, cache.values, v, mlb.distribution, cache.sdist)
+    return CollisionEntropy(cache.sdist)()
+end
+
+function entropy_value(v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+    _check_mlb_state_size(:v, v, mlb)
+    Base.require_one_based_indexing(v)
+    cache = mlb.cache[T]
+    _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, cache.sdist)
+    return CollisionEntropy(cache.sdist)()
+end
+
+function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+    _check_mlb_state_size(:v, v, mlb)
+    _check_mlb_state_size(:∇S, ∇S, mlb)
+    Base.require_one_based_indexing(∇S, v)
+    Base.mightalias(∇S, v) && _throw_mlb_grad_alias(:entropy_gradient!, :∇S, :v)
+    cache = mlb.cache[T]
+    sdist = cache.sdist
+    _projection!(cache.rhs, cache.values, v, mlb.distribution, sdist)
+    compute_J!(cache.J, sdist, cache)
+    compute_dS!(∇S, cache.values, cache.J, v, sdist, mlb.distribution)
+    return ∇S
+end
+
+function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+    _check_mlb_state_size(:v, v, mlb)
+    _check_mlb_state_size(:∇S, ∇S, mlb)
+    Base.require_one_based_indexing(∇S, v)
+    Base.mightalias(∇S, v) && _throw_mlb_grad_alias(:entropy_gradient!, :∇S, :v)
+    cache = mlb.cache[T]
+    sdist = cache.sdist
+    _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, sdist)
+    compute_J!(cache.J, sdist, cache)
+    compute_dS!(∇S, cache.values, cache.ders, cache.J, v, sdist, mlb.distribution)
+    return ∇S
+end
+
+function _validate_accepted_state!(v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, 1}) where {T}
+    cache = mlb.cache[T]
+    _projection!(cache.rhs, cache.values, v, mlb.distribution, cache.sdist)
+    return nothing
+end
+
+function _validate_accepted_state!(v::AbstractArray{T},
+        mlb::MetriplecticLenardBernstein{<:Any, <:Any, VD}) where {T, VD}
+    cache = mlb.cache[T]
+    _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, cache.sdist)
+    return nothing
 end
 
 @noinline function _throw_vf_cache_alias()
@@ -664,167 +692,4 @@ function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
     compute_dS!(cache.dS, cache.values, cache.ders, cache.J, v, sdist, mlb.distribution)
     metriplectic_rhs!(v̇, v, cache.dS, mlb)
     return v̇
-end
-
-function f!(f::AbstractArray{T}, vn::AbstractArray{T}, vp, params,
-        Δt, mlb::MetriplecticLenardBernstein) where {T}
-    v_midpoint = mlb.cache[T].v
-    v_midpoint .= (vn .+ vp) ./ 2
-
-    collisional_vectorfield!(f, v_midpoint, mlb)
-
-    f .*= Δt
-    f .-= (vn .- vp)
-
-    return nothing
-end
-
-# The guess of the first three steps: a midpoint extrapolation of the vector field from
-# `(t - Δt, vn)` to `t`, written into `v`. It allocates. The `EquationProblem` constructor of
-# `GeometricEquations` sets the first type parameter of the problem with `eval`, so the
-# assertion `::GeometricEquations.ODEProblem` states it, and the `extrapolate!` call dispatches
-# statically.
-function _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
-    problemGNI = GeometricEquations.ODEProblem(
-        (v̇, t, v, params) -> collisional_vectorfield!(v̇, v, mlb),
-        (t, t+Δt), Δt, vn; parameters = params)::GeometricEquations.ODEProblem
-    extrapolate!(t - Δt, vn, t, v, problemGNI, MidpointExtrapolation(5))
-end
-
-"""
-    Picard_iterate_over_particles!(v, vn, vn_minus_one, dv_history, ti, t, Δt, abstol, reltol,
-        mlb::MetriplecticLenardBernstein; maxiters = 1000, method = _MLB_DEFAULT_METHOD)
-
-Solve one implicit-midpoint step of the metriplectic Lenard–Bernstein model from the velocities
-`vn` with `GeometricSolvers`, write the solved velocities into `v` and return `v`.
-
-`ti` counts the steps from 1, and `t` is the time of the guess. From the fourth step on, the
-guess is the Hermite extrapolation from `vn_minus_one` and `vn` with the derivatives in the
-columns 2 and 1 of `dv_history`. The first three steps (`ti < 4`) take the guess from a
-midpoint extrapolation of the vector field instead. On convergence `v` takes the fixed-point
-update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as in
-[`Picard_iterate_Landau_nls!`](@ref), so that `v` belongs to the vector field of its own step.
-The update is one undamped Picard step past `v_k`, so the stopping test bounds the residual at
-`v_k` and not at `v`: the residual at `v` is, to first order, `Δt/2` times the Jacobian of the
-vector field applied to the residual at `v_k`, and in a stiff step it can exceed `abstol`.
-After the solve, column 2 of `dv_history` takes column 1, and column 1 the vector field at `v`.
-`abstol` and `reltol` are the `f_abstol` and `f_reltol` of the `GeometricSolvers.Options`
-stopping test (with `x_abstol = x_reltol = 0`, `rate_test = false` and `roundoff = false`).
-`maxiters` is the step budget: the solve evaluates the residual at the guess and takes
-`maxiters - 1` outer iterations, its `max_iterations`. A `Fallback` of `m` members runs each
-member from the guess with `fld(maxiters - 1, m)` iterations, so a larger `maxiters` never gives
-a member fewer; the default `method` has two members, so the default `maxiters` gives each 499.
-
-`method` is any `GeometricSolvers` nonlinear method. The default is
-`GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
-The model `mlb` keeps the preallocated solver workspace for the default method and the element
-type of its particles, and the cache of `mlb` for the element type of `vn` keeps the work arrays
-of the vector field. A step with `ti ≥ 4` and the default method allocates nothing when `vn` has
-the element type of the particles of `mlb`; the guess of the first three steps allocates, and a
-custom `method` or a `vn` of another element type builds a solver on each call.
-
-A solve that does not return `GeometricSolvers.SUCCESS` throws an `ErrorException` with the
-return code, the residual and the iteration count. An exception of the model, such as the
-`DomainError` of a particle that leaves the velocity domain, reaches the caller unchanged, with
-one exception: the residual at a trial point where the model throws a `DomainError` is `NaN`.
-A globalization of `GeometricSolvers` (a line search, the dogleg, Levenberg–Marquardt) then
-shortens the step; `Picard`, `Anderson` and `Broyden` stop with `GeometricSolvers.NONFINITE`,
-and a `Fallback`, such as the default `method`, then runs its next member. A solve that does not
-return `GeometricSolvers.SUCCESS` after such a trial throws the last `DomainError` of its trials
-in place of the `ErrorException`. The field at the returned `v` is evaluated without this, so a
-`v` outside the domain throws the `DomainError` of the model.
-
-Throws a `DimensionMismatch` when `v` and `vn` differ in length, when `vn` or `vn_minus_one` has
-another length than the particle count of `mlb`, or when `dv_history` does not have one row per
-particle and two columns. Throws an `ArgumentError` when `v` shares memory with `vn`,
-`vn_minus_one` or `dv_history`, or when `vn` or `vn_minus_one` shares memory with `dv_history`.
-Each check runs before the step writes to any argument.
-"""
-function Picard_iterate_over_particles!(v::AbstractArray{ST}, vn::AbstractArray{ST},
-        vn_minus_one::AbstractArray{ST}, dv_history, ti, t, Δt, abstol, reltol,
-        mlb::MetriplecticLenardBernstein; maxiters::Int = 1000,
-        method = _MLB_DEFAULT_METHOD) where {ST}
-    length(v) == length(vn) || throw(DimensionMismatch(
-        "the output `v` has $(length(v)) entries and `vn` has $(length(vn))"))
-    N = size(mlb.distribution.particles.v, 2)
-    length(vn) == N || throw(DimensionMismatch(
-        "`vn` has $(length(vn)) entries and the model has $(N) particles"))
-    length(vn_minus_one) == N || throw(DimensionMismatch(
-        "`vn_minus_one` has $(length(vn_minus_one)) entries and the model has $(N) particles"))
-    size(dv_history) == (N, 2) || throw(DimensionMismatch(
-        "`dv_history` has size $(size(dv_history)) and the model has $(N) particles"))
-    Base.mightalias(v, vn) && throw(ArgumentError("the output `v` shares memory with `vn`"))
-    Base.mightalias(v, vn_minus_one) &&
-        throw(ArgumentError("the output `v` shares memory with `vn_minus_one`"))
-    Base.mightalias(v, dv_history) &&
-        throw(ArgumentError("the output `v` shares memory with `dv_history`"))
-    Base.mightalias(vn, dv_history) &&
-        throw(ArgumentError("`vn` shares memory with `dv_history`"))
-    Base.mightalias(vn_minus_one, dv_history) &&
-        throw(ArgumentError("`vn_minus_one` shares memory with `dv_history`"))
-
-    cached = method === _MLB_DEFAULT_METHOD && mlb.picard isa MLBPicard{ST}
-    domain_error = cached ? mlb.picard.domain_error :
-                   Ref{Union{Nothing, DomainError}}(nothing)
-    domain_error[] = nothing
-    params = (dist = mlb.distribution, ent = mlb.entropy, vn = vn, Δt = Δt, mlb = mlb,
-        domain_error = domain_error)
-
-    # use Hermite extrapolation to get an initial guess
-    if ti ≥ 4
-        extrapolate!(t - 2Δt, vn_minus_one, view(dv_history, :, 2), t - Δt, vn,
-            view(dv_history, :, 1), t, v, HermiteExtrapolation())
-    else
-        _mlb_startup_guess!(v, vn, t, Δt, params, mlb)
-    end
-
-    options = _mlb_options(ST, abstol, reltol, _member_iterations(method, maxiters))
-    xsol, status = if cached
-        _run_solve!(mlb.picard.solver, v, params, options)
-    else
-        _run_solve!(_mlb_solver(zeros(ST, N), method, options), v, params, options)
-    end
-
-    # A failed solve that met a trial outside the domain raises the last `DomainError` it met.
-    if status.code !== GeometricSolvers.SUCCESS
-        domain_error[] === nothing || throw(domain_error[])
-        error("the Picard solve of the metriplectic Lenard–Bernstein step did not converge " *
-              "($(status.code)): residual = $(status.fnorm), iterations = $(status.iterations)")
-    end
-
-    # Accept the fixed-point update `vn + Δt v̇((vn + v_k)/2)` at the accepted iterate `v_k`, as
-    # the Landau solvers do; column 1 of `dv_history` holds the midpoint field until it takes the
-    # field at `v`.
-    v_midpoint = mlb.cache[ST].v
-    v_midpoint .= (vn .+ xsol) ./ 2
-    @views dv_history[:, 2] .= dv_history[:, 1]
-    v̇_midpoint = view(dv_history, :, 1)
-    collisional_vectorfield!(v̇_midpoint, v_midpoint, mlb)
-    v .= vn .+ Δt .* v̇_midpoint
-    collisional_vectorfield!(v̇_midpoint, v, mlb)
-
-    return v
-end
-
-"""
-    Picard_iterate_over_particles(dv, vn, vn_minus_one, dv_history, ti, t, Δt, m, β, abstol,
-        reltol, mlb::MetriplecticLenardBernstein; maxiters = 1000, method = nothing)
-
-The step of [`Picard_iterate_over_particles!`](@ref) into a new vector, which it returns.
-When `method` is `nothing`, it uses `GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = β), m)`
-for `m ≥ 1` and `GeometricSolvers.Picard(; damping = β)` for `m == 0`. `dv` is ignored.
-"""
-function Picard_iterate_over_particles(dv::AbstractArray{ST}, vn::AbstractArray{ST},
-        vn_minus_one::AbstractArray{ST}, dv_history, ti, t, Δt, m, β,
-        abstol, reltol, mlb::MetriplecticLenardBernstein;
-        maxiters::Int = 1000, method = nothing) where {ST}
-    chosen = if method !== nothing
-        method
-    elseif m == 0
-        GeometricSolvers.Picard(; damping = β)
-    else
-        GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = β), m)
-    end
-    Picard_iterate_over_particles!(similar(vn), vn, vn_minus_one, dv_history, ti, t, Δt,
-        abstol, reltol, mlb; maxiters = maxiters, method = chosen)
 end

@@ -5,8 +5,8 @@ using StableRNGs
 using Test
 using VlasovMethods
 
-# One vector-field evaluation of each of the five collision operators, plus one Picard step of
-# the metriplectic operator (which exercises `f!`), on a StableRNGs-seeded input. The references
+# One vector-field evaluation of each of the five collision operators, plus one midpoint step
+# via `CollisionIntegrator` of the metriplectic operator, on a StableRNGs-seeded input. The references
 # in `test/data/` are written by `test/helpers/generate_collision_reference.jl`. A change that
 # moves code without changing arithmetic matches them to `rtol = 64*eps(T)`; the last bits vary
 # across Julia versions and platforms.
@@ -81,17 +81,15 @@ end
         VlasovMethods.collisional_vectorfield!(v̇, v, model)
         @test isapprox(v̇, reference("collision_mlb_reference.txt"); rtol = rtol(Float64))
 
-        # One Picard step, which exercises `f!`; `@inferred` pins its return type.
-        vstep = @inferred Picard_iterate_over_particles(
-            zeros(N), v, v, zeros(N, 2), 1, 0.0, ΔT, 3, 0.5, 3e-16 * sqrt(N), 1e-50, model)
-        @test isapprox(vstep, reference("collision_mlb_step_reference.txt"); rtol = rtol(Float64))
-
-        # A value pin cannot tell which `f!` method runs, so the dispatch is asserted:
-        # a metriplectic call reaches the `f!` typed on `MetriplecticLenardBernstein`.
-        m = which(VlasovMethods.f!,
-            (Vector{Float64}, Vector{Float64}, Vector{Float64},
-                NamedTuple, Float64, typeof(model)))
-        @test Base.unwrap_unionall(m.sig).parameters[end] === MetriplecticLenardBernstein
+        # One midpoint step via `CollisionIntegrator`; `@inferred` pins its return type.
+        integrator = CollisionIntegrator(
+            model, ΔT; scheme = MidpointScheme(), abstol = 3e-16 * sqrt(N))
+        res = @inferred step!(integrator)
+        @test res.residual ≤ 3e-16 * sqrt(N)
+        @test isapprox(
+            model.distribution.particles.v[1, :],
+            reference("collision_mlb_step_reference.txt");
+            rtol = rtol(Float64))
     end
 
     @testset "Landau" begin

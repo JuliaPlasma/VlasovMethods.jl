@@ -2,8 +2,8 @@ import GeometricSolvers
 using LinearAlgebra
 using OffsetArrays: OffsetArray
 using ParticleMethods: ParticleList
-using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
-                     TensorProductQuadrature
+using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature,
+                     TensorProductBasis, TensorProductQuadrature, nbasis
 using StableRNGs
 using StaticArrays: SVector
 using Test
@@ -816,4 +816,299 @@ end
     # Empty particles in Float32
     @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" discrete_gradient_step!(
         build(zeros(Float32, 2, 0), zeros(Float32, 0)), 2.0f-3; abstol = 1.0f-4)
+end
+
+# 1D and 2D MetriplecticLenardBernstein fixtures for generic discrete gradient tests.
+function mlb_dg_fixture_1d(::Type{T}; bracket = DoughertyBracket(), ν = one(T),
+        domain_bound = 2, ncells = 16, npart = 64) where {T}
+    rng = StableRNG(20261214)
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    pdist = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, npart); variables = vars))
+    xs = range(-1.8, 1.8; length = npart)
+    v = T[xs[i] + 0.02 * randn(rng) for i in 1:npart]
+    w_raw = [exp(-x^2 / (2 * 1.1^2)) + 0.15 + 0.05 * sin(2x) for x in xs]
+    pdist.particles.v[1, :] .= v
+    pdist.particles.w[1, :] .= T.(w_raw ./ sum(w_raw))
+    axis = BSplineBasis(UniformMesh(ncells, T(-domain_bound) .. T(domain_bound)), 3, Free())
+    sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
+    return MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist); ν = T(ν), bracket)
+end
+
+function mlb_dg_fixture_2d(::Type{T}; bracket = DoughertyBracket(), ν = one(T),
+        domain_bound = 4, ncells = 8) where {T}
+    v, w = fixture_particles(T)
+    npart = size(v, 2)
+    vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+    pdist = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, npart); variables = vars))
+    pdist.particles.v .= v
+    pdist.particles.w[1, :] .= w
+    axis = BSplineBasis(UniformMesh(ncells, T(-domain_bound) .. T(domain_bound)), 2, Free())
+    B = TensorProductBasis((axis, axis))
+    sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+    return MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist); ν = T(ν), bracket)
+end
+
+@testset "PairwiseLandau γ = 0 and γ = -3 discrete gradient in Float32 and Float64" begin
+    for T in (Float32, Float64), γ in (-3, 0),
+        rule in (GonzalezGradient(), AVFGradient(5))
+        model = fixture(T; γ = γ, ν = T(0.7))
+        vn = copy(model.distribution.particles.v)
+        w = weights(model)
+        Δt = T(1e-3)
+        abstol = T == Float32 ? T(2e-4) : T(1e-12)
+        S0 = VM.entropy_value(vn, model)
+        r = discrete_gradient_step!(model, Δt; abstol, gradient = rule)
+        v1 = copy(model.distribution.particles.v)
+        S1 = VM.entropy_value(v1, model)
+
+        @test eltype(v1) === T
+        @test r.residual isa T
+        @test r.residual ≤ abstol
+        @test v1 != vn
+        @test all(abs.(momentum(v1, w) .- momentum(vn, w)) .≤ momentum_bound(vn, w))
+        @test abs(energy(v1, w) - energy(vn, w)) ≤ energy_bound(vn, v1, Δt, abstol, w)
+        if rule isa GonzalezGradient
+            @test S1 ≤ S0 + 64 * eps(T) * abs(S0)
+        end
+        @test S1 < S0
+    end
+end
+
+@testset "generic metriplectic seam: state_array, entropy_value, entropy_gradient!, apply_bracket!" begin
+    for T in (Float32, Float64)
+        # PairwiseLandau: apply_bracket! omits ν and equals apply_G!
+        pw = fixture(T; ν = T(0.7))
+        vp = VM.state_array(pw)
+        @test vp === pw.distribution.particles.v
+        ∇Sp = similar(vp)
+        VM.entropy_gradient!(∇Sp, vp, pw)
+        bp = similar(vp)
+        gp = similar(vp)
+        VM.apply_bracket!(bp, vp, ∇Sp, pw)
+        VM.apply_G!(gp, vp, ∇Sp, pw)
+        @test bp == gp
+        vfp = similar(vp)
+        VM.collisional_vectorfield!(vfp, vp, pw)
+        @test isapprox(vfp, T(0.7) .* bp; rtol = 8 * eps(T))
+
+        # 1D and 2D MetriplecticLenardBernstein: apply_bracket! omits ν even at ν = 0
+        for (make_m, dim) in ((mlb_dg_fixture_1d, 1), (mlb_dg_fixture_2d, 2))
+            for bracket in (DoughertyBracket(), JeyakumarBracket())
+                m7 = make_m(T; bracket, ν = T(0.7))
+                m0 = make_m(T; bracket, ν = zero(T))
+                vm = VM.state_array(m7)
+                @test size(vm) == (dim == 1 ? (size(m7.distribution.particles.v, 2),) :
+                       size(m7.distribution.particles.v))
+                ∇Sm = similar(vm)
+                VM.entropy_gradient!(∇Sm, vm, m7)
+                bm7 = similar(vm)
+                bm0 = similar(vm)
+                rhs7 = similar(vm)
+                VM.apply_bracket!(bm7, vm, ∇Sm, m7)
+                VM.apply_bracket!(bm0, vm, ∇Sm, m0)
+                VM.metriplectic_rhs!(rhs7, vm, ∇Sm, m7)
+                @test bm7 == bm0
+                @test isapprox(rhs7, T(0.7) .* bm7; rtol = 8 * eps(T))
+                @test dot(∇Sm, bm7) < zero(T)
+            end
+        end
+    end
+end
+
+@testset "generic discrete_gradient! on 1D and 2D MetriplecticLenardBernstein, $T" for T in (
+    Float32, Float64)
+    for (make_m, dim) in ((mlb_dg_fixture_1d, 1), (mlb_dg_fixture_2d, 2))
+        mlb = make_m(T; bracket = DoughertyBracket(), ν = T(0.7))
+        v0 = copy(VM.state_array(mlb))
+        rng = StableRNG(41 + dim)
+        d = T.(randn(rng, size(v0)...))
+        d ./= norm(d, Inf)
+        v1 = v0 .+ T(1e-2) .* d
+
+        g0 = similar(v0)
+        VM.entropy_gradient!(g0, v0, mlb)
+        gd = similar(v0)
+        gm = similar(v0)
+
+        # Δv = 0 matches entropy_gradient! bit for bit
+        for rule in (GonzalezGradient(), AVFGradient(5))
+            VM.discrete_gradient!(gd, v0, copy(v0), mlb, rule)
+            @test gd == g0
+        end
+
+        # Gonzalez discrete gradient satisfies S(v1) - S(v0) = dot(v1 - v0, ∇̄S)
+        ΔS = VM.entropy_value(v1, mlb) - VM.entropy_value(v0, mlb)
+        VM.discrete_gradient!(gd, v0, v1, mlb, GonzalezGradient())
+        VM.entropy_gradient!(gm, (v0 .+ v1) ./ 2, mlb)
+        tol_id = T == Float32 ? T(1e-4) : T(1e-12)
+        @test eltype(gd) === T
+        @test abs(ΔS - dot(v1 .- v0, gd)) ≤ tol_id * max(abs(ΔS), one(T))
+        # Control: midpoint gradient without the Gonzalez correction breaks the identity
+        @test abs(ΔS - dot(v1 .- v0, gm)) > T(1e-6) * abs(ΔS)
+
+        # AVF discrete gradient approximates the identity and allocates 0 bytes
+        VM.discrete_gradient!(gd, v0, v1, mlb, AVFGradient(5))
+        @test eltype(gd) === T
+        @test abs(ΔS - dot(v1 .- v0, gd)) ≤
+              (T == Float32 ? T(1e-4) : T(1e-9)) *
+              max(abs(ΔS), one(T))
+        if Base.JLOptions().code_coverage == 0
+            @test _alloc5(VM.discrete_gradient!, gd, v0, v1, mlb, AVFGradient(5)) == 0
+        end
+        @inferred VM.discrete_gradient!(gd, v0, v1, mlb, AVFGradient(5))
+
+        # Cache buffer aliasing and silent narrowing into a narrower output buffer are refused
+        vcache = mlb.cache[T].v
+        gcache = mlb.cache[T].dS
+        for rule in (GonzalezGradient(), AVFGradient(5))
+            @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v0`" VM.discrete_gradient!(
+                gd, vcache, v1, mlb, rule)
+            @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v1`" VM.discrete_gradient!(
+                gd, v0, vcache, mlb, rule)
+        end
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v0`" VM.discrete_gradient!(
+            gd, gcache, v1, mlb, AVFGradient(5))
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v1`" VM.discrete_gradient!(
+            gd, v0, gcache, mlb, AVFGradient(5))
+        if T === Float64
+            gd32 = zeros(Float32, size(v0))
+            for rule in (GonzalezGradient(), AVFGradient(5))
+                @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Float32 cannot hold Float64 values without narrowing" VM.discrete_gradient!(
+                    gd32, v0, v1, mlb, rule)
+            end
+        end
+    end
+end
+
+@testset "generic discrete_gradient_step! on 1D and 2D MetriplecticLenardBernstein" begin
+    for T in (Float32, Float64),
+        (make_m, dim) in ((mlb_dg_fixture_1d, 1), (mlb_dg_fixture_2d, 2)),
+        bracket in (DoughertyBracket(), JeyakumarBracket()),
+        rule in (GonzalezGradient(), AVFGradient(5))
+        mlb = make_m(T; bracket, ν = T(0.7))
+        v0 = copy(VM.state_array(mlb))
+        w = weights(mlb)
+        Δt = T(1e-3)
+        abstol = T == Float32 ? T(2e-4) : T(1e-12)
+
+        S_prev = VM.entropy_value(v0, mlb)
+        P0 = dim == 1 ? dot(w, v0) : momentum(v0, w)
+        E0 = dim == 1 ? dot(w, v0 .^ 2) / 2 : energy(v0, w)
+        Pscale = dim == 1 ? sum(w .* abs.(v0)) :
+                 sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
+        Ebound = zero(T)
+
+        for _ in 1:3
+            vn = copy(VM.state_array(mlb))
+            r = discrete_gradient_step!(mlb, Δt; abstol, gradient = rule)
+            v1 = copy(VM.state_array(mlb))
+            @test eltype(v1) === T
+            @test r.residual isa T
+            @test r.residual ≤ abstol
+            @test 1 ≤ r.iterations ≤ 50
+            @test v1 != vn
+
+            S1 = VM.entropy_value(v1, mlb)
+            @test S1 < S_prev
+            if rule isa GonzalezGradient
+                @test S1 ≤ S_prev + 64 * eps(T) * abs(S_prev)
+                gd = similar(v1)
+                VM.discrete_gradient!(gd, vn, v1, mlb, GonzalezGradient())
+                Bg = similar(v1)
+                VM.apply_bracket!(Bg, (vn .+ v1) ./ 2, gd, mlb)
+                @test dot(gd, Bg) < zero(T)
+                tol_diss = T == Float32 ?
+                           abstol * sum(abs, gd) + 64 * eps(T) * abs(S_prev) :
+                           T(1e-8) * abs(S1 - S_prev)
+                @test abs((S1 - S_prev) - Δt * T(mlb.ν) * dot(gd, Bg)) ≤ tol_diss
+            end
+            fstep = (v1 .- vn) ./ Δt
+            Ebound += if dim == 1
+                Δt / 2 * abstol * sum(w .* abs.(fstep)) + 64 * eps(T) * E0
+            else
+                energy_bound(vn, v1, Δt, abstol, w)
+            end
+            S_prev = S1
+        end
+
+        vf = copy(VM.state_array(mlb))
+        Pf = dim == 1 ? dot(w, vf) : momentum(vf, w)
+        Ef = dim == 1 ? dot(w, vf .^ 2) / 2 : energy(vf, w)
+        @test all(abs.(Pf .- P0) .≤ 3 * 64 * eps(T) * Pscale)
+        @test abs(Ef - E0) ≤ Ebound
+    end
+end
+
+@testset "MetriplecticLenardBernstein discrete_gradient_step! rollback, failure, and allocations" begin
+    # Out-of-domain accepted state rollback without mutating `model.distribution.particles.v`.
+    # With `abstol = 1e10`, the first evaluation at `vn` (strictly inside the domain) is accepted
+    # by the solver, while the fixed-point update `vn + Δt * f(vn)` at `Δt = 1.0` leaves the
+    # domain so only the post-solve projection before write-back catches it.
+    for T in (Float32, Float64),
+        make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d),
+        rule in (AVFGradient(5), GonzalezGradient())
+        mlb = make_m(T; bracket = DoughertyBracket(), ν = one(T))
+        before = copy(mlb.distribution.particles.v)
+        @test throws_with(
+            () -> discrete_gradient_step!(mlb, one(T); abstol = T(1e10), gradient = rule),
+            DomainError, "domain")
+        @test eltype(mlb.distribution.particles.v) === T
+        @test mlb.distribution.particles.v == before
+    end
+
+    # Non-convergence throws without mutating particles: the default two-member Fallback makes
+    # 2 evaluations at max_iters = 1, and single-member Picard makes 2 evaluations at max_iters = 2.
+    for T in (Float32, Float64), make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
+
+        mlb = make_m(T; bracket = JeyakumarBracket())
+        before = copy(mlb.distribution.particles.v)
+        tight = T == Float32 ? T(1e-7) : T(1e-15)
+        @test throws_with(
+            () -> discrete_gradient_step!(mlb, T(1e-3); abstol = tight, max_iters = 1),
+            ErrorException, "did not converge in 2 evaluations")
+        @test eltype(mlb.distribution.particles.v) === T
+        @test mlb.distribution.particles.v == before
+        @test throws_with(
+            () -> discrete_gradient_step!(mlb, T(1e-3); abstol = tight, max_iters = 2,
+                method = GeometricSolvers.Picard()),
+            ErrorException, "did not converge in 2 evaluations")
+        @test mlb.distribution.particles.v == before
+    end
+
+    # Bad particle weights (≤ 0, NaN, Inf) and overflowing max_iters are refused before mutation
+    for T in (Float32, Float64), bad_w in (zero(T), -one(T), T(NaN), T(Inf))
+
+        mlb = mlb_dg_fixture_1d(T; bracket = DoughertyBracket())
+        before = copy(mlb.distribution.particles.v)
+        mlb.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" discrete_gradient_step!(
+            mlb, T(1e-3); abstol = T(1e-4))
+        @test mlb.distribution.particles.v == before
+    end
+    let mlb = mlb_dg_fixture_1d(Float32)
+        @test_throws r"^ArgumentError: max_iters exceeds typemax" discrete_gradient_step!(
+            mlb, 1.0f-3; abstol = 1.0f-4, max_iters = Int128(typemax(Int)) + 1)
+    end
+
+    # Unsupported non-metriplectic models are refused before any work
+    mlb1 = mlb_dg_fixture_1d(Float64)
+    lb = LenardBernstein(mlb1.distribution, mlb1.entropy)
+    @test throws_with(
+        () -> discrete_gradient_step!(lb, 1e-3; abstol = 1e-12),
+        ArgumentError, "does not support discrete gradient")
+
+    # Preallocated solver reuse and ≤ 1 KiB allocations with AVFGradient(5) in Float32 & Float64
+    for T in (Float32, Float64), make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
+
+        mlb = make_m(T; bracket = DoughertyBracket(), ν = T(0.7))
+        Δt = T(1e-3)
+        abstol = T == Float32 ? T(2e-4) : T(1e-12)
+        rule = AVFGradient(5)
+        bytes = dg_step_bytes(mlb, Δt, abstol, rule, VM._LANDAU_DEFAULT_METHOD)
+        if Base.JLOptions().code_coverage == 0
+            @test bytes ≤ 1024
+        end
+        custom_bytes = dg_step_bytes(mlb, Δt, abstol, rule, GeometricSolvers.Picard())
+        @test custom_bytes > 1024
+    end
 end

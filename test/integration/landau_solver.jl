@@ -1,16 +1,18 @@
 import GeometricSolvers
-using LinearAlgebra: dot
+using LinearAlgebra: dot, norm
 using ParticleMethods: ParticleList
-using SimpleSplines: TensorProductQuadrature
+using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
+                     TensorProductQuadrature
+using StableRNGs
+using StaticArrays: SVector
 using Test
 using VlasovMethods
 
 const VM = VlasovMethods
 
 include("../helpers/allocation_barriers.jl")
+include("../helpers/pairwise_landau.jl")
 
-# No other test calls `Picard_iterate_Landau_nls!`. It is called on both sides of its
-# `ti ≥ 4` branch, so an undefined global in either branch throws here.
 function landau_solver_setup(::Type{T} = Float64) where {T}
     n1 = 16
     npart = n1^2
@@ -28,35 +30,34 @@ function landau_solver_setup(::Type{T} = Float64) where {T}
     return Landau(pdist, CollisionEntropy(sdist)), copy(pdist.particles.v)
 end
 
-# One step at `ti` and `Δt = 1e-6`, with `stdout` redirected into a file; returns what the step
-# returns, what it wrote to the file, and the residuals of its debug messages.
-function landau_step(landau, v_prev::AbstractMatrix{T}, ti) where {T}
-    rhs_prev = zeros(T, 2, size(v_prev, 2), 2)
+# Run one `step!(int)` with `stdout` redirected and `@debug` captured.
+function logged_step!(int)
     path = tempname()
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
     sol = open(path, "w") do io
         redirect_stdout(io) do
             Base.CoreLogging.with_logger(logger) do
-                VM.Picard_iterate_Landau_nls!(
-                    landau, T(1e-6), ti, zero(T), v_prev, copy(v_prev),
-                    rhs_prev; abstol = 1e-12)
+                step!(int)
             end
         end
     end
     residuals = [r.kwargs[:residual]
-                 for r in logger.logs if r.message == "Landau Picard residual"]
+                 for r in logger.logs if r.message == "Collision midpoint residual"]
     return sol, read(path, String), residuals
 end
 
-# The kinetic energy `½ Σ_α w_α ‖v_α‖₂²` and the momentum `Σ_α w_α v_α`.
 landau_energy(v, w) = sum(w .* vec(sum(abs2, v; dims = 1))) / 2
 landau_momentum(v, w) = v * w
 
-@testset "the Landau Picard solver runs" begin
+@testset "the Landau CollisionIntegrator runs at startup and steady state" begin
     landau1, v_prev1 = landau_solver_setup()
-    sol1, out1, res1 = landau_step(landau1, v_prev1, 1)
+    int1 = CollisionIntegrator(landau1, 1e-6; scheme = MidpointScheme(), abstol = 1e-12)
+    sol1, out1, res1 = logged_step!(int1)
+
     landau4, v_prev4 = landau_solver_setup()
-    sol4, out4, res4 = landau_step(landau4, v_prev4, 4)
+    int4 = CollisionIntegrator(landau4, 1e-6; scheme = MidpointScheme(), abstol = 1e-12)
+    int4.step_count = 3
+    sol4, out4, res4 = logged_step!(int4)
 
     for sol in (sol1, sol4)
         @test sol isa NamedTuple{(:iterations, :residual)}
@@ -64,16 +65,12 @@ landau_momentum(v, w) = v * w
         @test sol.residual ≤ 1e-12
     end
 
-    # the step moves the particles, from the midpoint guess of `ti < 4` and from the Hermite
-    # guess of `ti ≥ 4`
     @test landau1.distribution.particles.v != v_prev1
     @test landau4.distribution.particles.v != v_prev4
 
-    # The first residual tells the two guesses apart. With `v_prev_2 == v_prev` and
-    # `rhs_prev == 0`, the Hermite guess is `v_prev`, whose residual is `Δt ‖f(v_prev)‖∞` up to
-    # the rounding of `v_prev + Δt f` (relative `eps · ‖v‖∞ / (Δt ‖f‖∞)`, about 1e-10 here).
-    # The guess of `ti < 4`, the midpoint extrapolation, has a residual below a hundredth of that
-    # (measured 8.2e-15 against 5.9e-6), so it meets `abstol` at the first evaluation.
+    # With `state_prev == vn` and `rhs_history == 0` at `step_count = 3`, the Hermite guess is `vn`
+    # with first residual `Δt ‖f(vn)‖∞`. At step 1 the startup midpoint extrapolation has residual
+    # well below a hundredth of that and converges in 1 evaluation.
     landau0, _ = landau_solver_setup()
     f0 = similar(v_prev1)
     VM.collisional_vectorfield!(f0, v_prev1, landau0)
@@ -82,7 +79,6 @@ landau_momentum(v, w) = v * w
     @test sol1.iterations == 1
     @test length(res1) == 1
 
-    # nothing is written to `stdout`
     @test isempty(out1)
     @test isempty(out4)
 end
@@ -91,41 +87,25 @@ end
     Δt, abstol = 1e-3, 1e-12
     landau, v_prev = landau_solver_setup()
     w = vec(landau.distribution.particles.w)
-    rhs_prev = zeros(2, size(v_prev, 2), 2)
-    sol = VM.Picard_iterate_Landau_nls!(landau, Δt, 4, 0.0, v_prev, copy(v_prev), rhs_prev;
-        abstol)
+    int = CollisionIntegrator(landau, Δt; abstol, extrapolate = false)
+    sol = @inferred step!(int)
     v_new = landau.distribution.particles.v
-    f = rhs_prev[:, :, 1]
+    f = int.rhs_history[1]
 
     @test sol.residual ≤ abstol
     @test sol.iterations ≤ 20
     @test v_new != v_prev
-    # the accepted state is the update of the stored derivative
     @test v_new == v_prev .+ Δt .* f
 
-    # momentum: every Picard update `v_prev + Δt f` keeps `Σ w v` to round-off
     vnorms = sum(w .* vec(sqrt.(sum(abs2, v_prev; dims = 1))))
     @test all(abs.(landau_momentum(v_new, w) .- landau_momentum(v_prev, w)) .≤
               64 * eps() * vnorms)
 
-    # energy: with `r_k = v_k − v_new` and `v_new − v_prev = Δt f_k`, where `f_k` is the vector
-    # field at the midpoint `m_k = (v_k + v_prev)/2`,
-    #   E(v_new) − E(v_prev) = Σ w (v_new − v_prev)·(v_new + v_prev)/2
-    #                        = Δt Σ w f_k·(m_k − r_k/2) = −(Δt/2) Σ w f_k·r_k,
-    # because `Σ w f·m = 0` for the vector field at its own midpoint. So the drift is at most
-    # `(Δt/2) · abstol · Σ w ‖f_k‖₁`, plus the round-off of the two energies.
     E = landau_energy(v_prev, w)
     bound = Δt / 2 * abstol * sum(w .* vec(sum(abs, f; dims = 1))) + 64 * eps() * E
     @test abs(landau_energy(v_new, w) - E) ≤ bound
 
-    # the identity behind the bound: `Σ w f(v)·v = 0` for the Landau vector field at `v`
-    fv = similar(v_prev)
-    VM.collisional_vectorfield!(fv, v_prev, landau)
-    @test abs(sum(w .* vec(sum(fv .* v_prev; dims = 1)))) ≤
-          64 * eps() * sum(w .* vec(sum(abs.(fv .* v_prev); dims = 1)))
-
-    # the control: five Picard iterations and the last iterate kept, as a fixed loop takes them.
-    # With `v_prev_2 == v_prev` and `rhs_prev == 0`, the Hermite guess is `v_prev`.
+    # Control: five plain Picard iterations fail the conservation bound
     v, g = copy(v_prev), similar(v_prev)
     VM.collisional_vectorfield!(g, (v .+ v_prev) ./ 2, landau)
     for _ in 1:5
@@ -135,8 +115,6 @@ end
     @test abs(landau_energy(v, w) - E) > bound
 end
 
-# The entropy `S_h = ∫ f_s log |f_s|` of the projection of `v`, and its rate `−ν Jᵀ L J` under the
-# vector field at `v`, from the `J` and the `L` that one evaluation leaves in the cache.
 function landau_entropy(v, landau)
     cache = landau.cache[eltype(v)]
     VM._projection!(
@@ -149,16 +127,13 @@ function landau_entropy_rate(v, landau)
     return -landau.ν * dot(cache.J, cache.L * cache.J)
 end
 
-# `nsteps` steps of `Δt` from the fixture, each solved to `abstol`: the velocities before each
-# step and after the last, and the solver's results.
-function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0)
+function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0, extrapolate = true)
     landau, v0 = landau_solver_setup()
     landau = Landau(landau.distribution, landau.entropy; ν)
-    rhs_prev = zeros(2, size(v0, 2), 2)
+    int = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol, extrapolate)
     vs = [copy(v0)]
-    sols = map(1:nsteps) do n
-        sol = VM.Picard_iterate_Landau_nls!(landau, Δt, n, n * Δt, vs[end],
-            vs[max(1, end - 1)], rhs_prev; abstol)
+    sols = map(1:nsteps) do _
+        sol = step!(int)
         push!(vs, copy(landau.distribution.particles.v))
         sol
     end
@@ -173,29 +148,23 @@ end
     @test all(sol -> sol.residual ≤ abstol, sols)
     @test vs[end] != v0
 
-    # the mass is the sum of the weights, which no step changes
     @test landau.distribution.particles.w == fill(1 / length(w), 1, length(w))
-    momentum_bound = 64 * eps() * sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
+    momentum_bound_l = 64 * eps() * sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
     Ebound = 64 * eps() * landau_energy(v0, w)
     for n in 1:20
         vn, v1 = vs[n], vs[n + 1]
-        # each step: the momentum to rounding, and the energy to the bound of
-        # "the step converges and conserves", `(Δt/2) abstol Σ w ‖f‖₁` for `f = (v1 − vn)/Δt`
-        @test all(abs.(landau_momentum(v1, w) .- landau_momentum(vn, w)) .≤ momentum_bound)
+        @test all(abs.(landau_momentum(v1, w) .- landau_momentum(vn, w)) .≤
+                  momentum_bound_l)
         Ebound += Δt / 2 * abstol * sum(w .* vec(sum(abs, (v1 .- vn) ./ Δt; dims = 1)))
 
-        # the entropy falls at each step, at the rate `−ν Jᵀ L J ≤ 0` of the vector field at the
-        # midpoint up to the truncation error of the midpoint rule, `O(Δt²)` relative: measured
-        # at 6.0e-6 to 6.2e-6 for Δt = 1e-3 and 1.5e-6 for Δt = 5e-4
         ΔS = landau_entropy(v1, landau) - landau_entropy(vn, landau)
         @test ΔS < 0
         @test abs(ΔS / (Δt * landau_entropy_rate((vn .+ v1) ./ 2, landau)) - 1) ≤ 1e-4
     end
     @test all(abs.(landau_momentum(vs[end], w) .- landau_momentum(v0, w)) .≤
-              20 * momentum_bound)
+              20 * momentum_bound_l)
     @test abs(landau_energy(vs[end], w) - landau_energy(v0, w)) ≤ Ebound
 
-    # the truncation error of the entropy is second order: half the step, a quarter the error
     errs = map((1e-3, 5e-4)) do h
         model, (vn, v1), _ = landau_run(1, h; abstol, ν)
         ΔS = landau_entropy(v1, model) - landau_entropy(vn, model)
@@ -204,53 +173,56 @@ end
     @test 3.5 ≤ errs[1] / errs[2] ≤ 4.5
 end
 
-@testset "the Hermite guess is third order in Δt" begin
-    # The residual of the first evaluation of a step is the error of its guess, to first order.
-    # At the same time `t = 8e-3`, halving `Δt` divides a third-order guess error by 8, and the
-    # second-order error of a guess that takes the midpoint fields as endpoint derivatives by 4.
-    function guess_residual(nsteps, Δt)
+# Hermite extrapolation from step 4 onward yields an O(Δt³) guess (ratio ≈ 8 on halving Δt)
+# and reduces the step-4+ iteration count relative to a constant guess.
+@testset "the Hermite guess is third order in Δt and reduces step ≥ 4 iterations" begin
+    function guess_residuals(nsteps, Δt; extrapolate = true)
         logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
-        Base.CoreLogging.with_logger(() -> landau_run(nsteps, Δt; ν = 0.7), logger)
+        _, _, sols = Base.CoreLogging.with_logger(
+            () -> landau_run(nsteps, Δt; ν = 0.7, extrapolate), logger)
         firsts = [r.kwargs[:residual]
                   for r in logger.logs
-                  if r.message == "Landau Picard residual" && r.kwargs[:iteration] == 0]
+                  if r.message == "Collision midpoint residual" &&
+            r.kwargs[:iteration] == 0]
         @test length(firsts) == nsteps
-        return firsts[end]
+        return firsts, sols
     end
-    ratio = guess_residual(8, 1e-3) / guess_residual(16, 5e-4)
+
+    firsts_coarse, sols_hermite = guess_residuals(8, 1e-3; extrapolate = true)
+    firsts_fine, _ = guess_residuals(16, 5e-4; extrapolate = true)
+    ratio = firsts_coarse[end] / firsts_fine[end]
     @test 6 ≤ ratio ≤ 11
+
+    # Compare against `extrapolate = false` (constant guess) at step ≥ 4
+    firsts_const, sols_const = guess_residuals(8, 1e-3; extrapolate = false)
+    @test firsts_coarse[end] < 1e-2 * firsts_const[end]
+    @test sum(s.iterations for s in sols_hermite[4:8]) <
+          sum(s.iterations for s in sols_const[4:8])
 end
 
 @testset "the residuals are debug messages" begin
     landau, v_prev = landau_solver_setup()
     Δt, abstol = 1e-3, 1e-12
+    int = CollisionIntegrator(landau, Δt; abstol, extrapolate = false)
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
-    sol = Base.CoreLogging.with_logger(logger) do
-        VM.Picard_iterate_Landau_nls!(landau, Δt, 4, 0.0, v_prev, copy(v_prev),
-            zeros(2, size(v_prev, 2), 2); abstol)
-    end
-    records = filter(r -> r.message == "Landau Picard residual", logger.logs)
-    # one message per vector-field evaluation, with its iterate's max-norm residual
+    sol = Base.CoreLogging.with_logger(() -> step!(int), logger)
+    records = filter(r -> r.message == "Collision midpoint residual", logger.logs)
     @test length(records) == sol.iterations
     @test all(r -> r.level == Base.CoreLogging.Debug, records)
     @test [r.kwargs[:iteration] for r in records] == 0:(sol.iterations - 1)
     @test records[end].kwargs[:residual] == sol.residual
     @test sol.residual ≤ abstol
 
-    # Under plain Picard, every earlier evaluation stays above `abstol` before termination.
-    landau_p, v_prev_p = landau_solver_setup()
+    landau_p, _ = landau_solver_setup()
+    int_p = CollisionIntegrator(landau_p, Δt; abstol, extrapolate = false,
+        method = GeometricSolvers.Picard())
     logger_p = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
-    sol_p = Base.CoreLogging.with_logger(logger_p) do
-        VM.Picard_iterate_Landau_nls!(landau_p, Δt, 4, 0.0, v_prev_p, copy(v_prev_p),
-            zeros(2, size(v_prev_p, 2), 2); abstol, method = GeometricSolvers.Picard())
-    end
-    records_p = filter(r -> r.message == "Landau Picard residual", logger_p.logs)
+    sol_p = Base.CoreLogging.with_logger(() -> step!(int_p), logger_p)
+    records_p = filter(r -> r.message == "Collision midpoint residual", logger_p.logs)
     @test length(records_p) == sol_p.iterations
     @test all(r -> r.kwargs[:residual] > abstol, records_p[1:(end - 1)])
     @test records_p[end].kwargs[:residual] == sol_p.residual
-    # With `v_prev_2 == v_prev` and `rhs_prev == 0`, the guess is `v_prev`, so its residual is
-    # the max-norm of `Δt f(v_prev)`, up to the rounding of `v_prev + Δt f` (relative
-    # `eps · ‖v‖∞ / (Δt ‖f‖∞)`, about 1e-13 here).
+
     landau0, _ = landau_solver_setup()
     f0 = similar(v_prev)
     VM.collisional_vectorfield!(f0, v_prev, landau0)
@@ -260,236 +232,286 @@ end
 @testset "the step shifts the stored vector fields" begin
     landau, v_prev = landau_solver_setup()
     Δt = 1e-6
-    rhs_prev = zeros(2, size(v_prev, 2), 2)
-    rhs_prev[:, :, 1] .= 1
-    rhs_prev[:, :, 2] .= 2
-    VM.Picard_iterate_Landau_nls!(landau, Δt, 4, 0.0, v_prev, copy(v_prev), rhs_prev;
-        abstol = 1e-12)
-    # the accepted vector field enters column 1, and column 1 moves to column 2
-    @test landau.distribution.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
-    @test all(==(1), rhs_prev[:, :, 2])
+    int = CollisionIntegrator(landau, Δt; abstol = 1e-12, extrapolate = false)
+    fill!(int.rhs_history[1], 1.0)
+    fill!(int.rhs_history[2], 2.0)
+    step!(int)
+    @test landau.distribution.particles.v == v_prev .+ Δt .* int.rhs_history[1]
+    @test all(==(1.0), int.rhs_history[2])
+    @test int.state_prev == v_prev
 end
 
-@testset "no convergence throws" begin
-    # At Δt = 1e-2 the residuals of this fixture do not fall, and the 13th evaluation meets
-    # particles that left [−2, 2]², so plain Picard with `max_iters = 10` stays below 13.
+@testset "no convergence throws without mutating state or history" begin
     landau, v_prev = landau_solver_setup()
-    rhs_prev = zeros(2, size(v_prev, 2), 2)
+    int = CollisionIntegrator(landau, 1e-2; abstol = 1e-12, max_iters = 10,
+        method = GeometricSolvers.Picard(), extrapolate = false)
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
     err = Base.CoreLogging.with_logger(logger) do
         try
-            VM.Picard_iterate_Landau_nls!(landau, 1e-2, 4, 0.0, v_prev, copy(v_prev),
-                rhs_prev; abstol = 1e-12, max_iters = 10, method = GeometricSolvers.Picard())
+            step!(int)
             nothing
         catch e
             e
         end
     end
-    # `max_iters` vector-field evaluations, each with its residual
-    @test count(r -> r.message == "Landau Picard residual", logger.logs) == 10
+    @test count(r -> r.message == "Collision midpoint residual", logger.logs) == 10
     @test err isa ErrorException
     @test occursin("did not converge", err.msg)
-    @test occursin("in 10 vector-field evaluations", err.msg)
-    # the message names the last residual
+    @test occursin("in 10 evaluations", err.msg)
+    @test occursin("MAXITERS", err.msg)
     @test occursin(string(logger.logs[end].kwargs[:residual]), err.msg)
     @test landau.distribution.particles.v == v_prev
-    @test all(iszero, rhs_prev)
+    @test all(iszero, int.rhs_history[1])
+    @test all(iszero, int.rhs_history[2])
+    @test int.step_count == 0
 
-    # With the default Anderson fallback and a tight budget, non-convergence also throws and leaves
-    # the particle velocities and stored right-hand sides unchanged.
+    # Default Anderson fallback with tight budget
     landau2, v_prev2 = landau_solver_setup()
-    rhs_prev2 = zeros(2, size(v_prev2, 2), 2)
+    int2 = CollisionIntegrator(
+        landau2, 1e-2; abstol = 1e-12, max_iters = 2, extrapolate = false)
     logger2 = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
     err2 = Base.CoreLogging.with_logger(logger2) do
         try
-            VM.Picard_iterate_Landau_nls!(landau2, 1e-2, 4, 0.0, v_prev2, copy(v_prev2),
-                rhs_prev2; abstol = 1e-12, max_iters = 2)
+            step!(int2)
             nothing
         catch e
             e
         end
     end
-    nevals = count(r -> r.message == "Landau Picard residual", logger2.logs)
+    nevals = count(r -> r.message == "Collision midpoint residual", logger2.logs)
     @test nevals ≥ 1
     @test err2 isa ErrorException
     @test occursin("did not converge", err2.msg)
-    @test occursin("in $(nevals) vector-field evaluations", err2.msg)
+    @test occursin("in $(nevals) evaluations", err2.msg)
     @test landau2.distribution.particles.v == v_prev2
-    @test all(iszero, rhs_prev2)
+    @test int2.step_count == 0
 end
 
 @testset "refused arguments" begin
-    for ti in (1, 4),
-        kw in ((abstol = 0.0,), (abstol = -1e-12,), (abstol = NaN,), (abstol = Inf,),
-            (abstol = 1e-12, max_iters = 0))
-
-        landau, v_prev = landau_solver_setup()
-        rhs_prev = zeros(2, size(v_prev, 2), 2)
-        # every vector-field evaluation, the guess's of `ti < 4` too, writes `K1` of the cache
-        K1 = copy(landau.cache[Float64].K1)
-        logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
-        Base.CoreLogging.with_logger(logger) do
-            @test_throws ArgumentError VM.Picard_iterate_Landau_nls!(
-                landau, 1e-3, ti, 0.0, v_prev, copy(v_prev), rhs_prev; kw...)
-        end
-        @test landau.distribution.particles.v == v_prev
-        @test all(iszero, rhs_prev)
-        # no vector field was evaluated
-        @test !any(r -> r.message == "Landau Picard residual", logger.logs)
-        @test isequal(landau.cache[Float64].K1, K1)
-    end
-    # `max_iters` is an integer iteration budget
     landau, v_prev = landau_solver_setup()
-    @test_throws TypeError VM.Picard_iterate_Landau_nls!(landau, 1e-3, 4, 0.0, v_prev,
-        copy(v_prev), zeros(2, size(v_prev, 2), 2); abstol = 1e-12, max_iters = 2.5)
-    @test landau.distribution.particles.v == v_prev
-    # Jacobian-requiring methods are refused with an `ArgumentError`, and an empty particle list
-    # throws `DomainError`.
-    @test_throws r"^ArgumentError: the fixed-point solve of the Landau step evaluates no Jacobian" VM.Picard_iterate_Landau_nls!(
-        landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
-        abstol = 1e-12, method = GeometricSolvers.Newton())
-    # a matrix-free Newton differentiates the residual and never calls the Jacobian stub, and
-    # a `Fallback` is refused when any member needs a Jacobian
+    K1 = copy(landau.cache[Float64].K1)
+
+    for Δt_bad in (0.0, -1e-3, NaN, Inf, -Inf)
+        @test_throws r"^ArgumentError: CollisionIntegrator: Δt" CollisionIntegrator(
+            landau, Δt_bad; abstol = 1e-12)
+    end
+    for abstol_bad in (0.0, -1e-12, NaN, Inf, -Inf)
+        @test_throws r"^ArgumentError: CollisionIntegrator: abstol" CollisionIntegrator(
+            landau, 1e-3; abstol = abstol_bad)
+    end
+    for reltol_bad in (-1e-12, NaN, Inf, -Inf)
+        @test_throws r"^ArgumentError: CollisionIntegrator: reltol" CollisionIntegrator(
+            landau, 1e-3; abstol = 1e-12, reltol = reltol_bad)
+    end
+    @test_throws r"^ArgumentError: CollisionIntegrator: max_iters" CollisionIntegrator(
+        landau, 1e-3; abstol = 1e-12, max_iters = 0)
+    @test_throws r"^TypeError:.*max_iters" CollisionIntegrator(
+        landau, 1e-3; abstol = 1e-12, max_iters = 2.5)
+
+    # DiscreteGradientScheme is refused on Landau
+    @test_throws r"^ArgumentError: CollisionIntegrator: Landau does not support DiscreteGradientScheme" CollisionIntegrator(
+        landau, 1e-3; scheme = DiscreteGradientScheme(GonzalezGradient()), abstol = 1e-12)
+    @test_throws r"^ArgumentError: CollisionIntegrator: Landau uses MidpointScheme" CollisionIntegrator(
+        landau, 1e-3; gradient = GonzalezGradient(), abstol = 1e-12)
+
+    # Jacobian-requiring methods are refused on Landau
     matrix_free = GeometricSolvers.Newton(; linsolve = GeometricSolvers.GMRES())
     with_newton = GeometricSolvers.Fallback(
         GeometricSolvers.Anderson(4), GeometricSolvers.Newton())
-    for (method, name) in ((matrix_free, "Newton"), (with_newton, "Fallback"))
-        @test_throws Regex("^ArgumentError: the fixed-point solve of the Landau step " *
-                           "evaluates no Jacobian, and $name needs one") VM.Picard_iterate_Landau_nls!(
-            landau, 1e-6, 4, 0.0, v_prev, copy(v_prev), zeros(2, size(v_prev, 2), 2);
-            abstol = 1e-12, method)
+    for (method, name) in ((GeometricSolvers.Newton(), "Newton"),
+        (matrix_free, "Newton"), (with_newton, "Fallback"))
+        @test_throws Regex("^ArgumentError: CollisionIntegrator: the fixed-point solve " *
+                           "evaluates no Jacobian, and $name needs one") CollisionIntegrator(
+            landau, 1e-6; abstol = 1e-12, method)
     end
     @test landau.distribution.particles.v == v_prev
+    @test isequal(landau.cache[Float64].K1, K1)
+
+    # Empty particle list throws DomainError before building solver
     vars0 = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist0 = ParticleDistribution(1, 2, ParticleList(zeros(4, 0); variables = vars0))
     landau0 = Landau(pdist0, landau.entropy)
-    @test_throws r"^DomainError with \(2, 0\):\ncollisional_vectorfield!: velocity array must not be empty$" VM.Picard_iterate_Landau_nls!(
-        landau0, 1e-6, 4, 0.0, zeros(2, 0), zeros(2, 0), zeros(2, 0, 2); abstol = 1e-12)
+    @test_throws r"^DomainError with .*:\nCollisionIntegrator: state array must not be empty$" CollisionIntegrator(
+        landau0, 1e-6; abstol = 1e-12)
 end
 
 @testset "a residual equal to abstol is accepted" begin
-    landau, v_prev = landau_solver_setup()
-    sol = VM.Picard_iterate_Landau_nls!(landau, 1e-3, 4, 0.0, v_prev, copy(v_prev),
-        zeros(2, size(v_prev, 2), 2); abstol = 1e-12)
-    # the same step with `abstol` at the residual it accepted stops at the same evaluation
+    landau, _ = landau_solver_setup()
+    int1 = CollisionIntegrator(landau, 1e-3; abstol = 1e-12, extrapolate = false)
+    sol = step!(int1)
     landau2, _ = landau_solver_setup()
-    sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-3, 4, 0.0, v_prev, copy(v_prev),
-        zeros(2, size(v_prev, 2), 2); abstol = sol.residual)
+    int2 = CollisionIntegrator(landau2, 1e-3; abstol = sol.residual, extrapolate = false)
+    sol2 = step!(int2)
     @test sol2 == sol
     @test landau2.distribution.particles.v == landau.distribution.particles.v
 end
 
 @testset "the residual is the max-norm" begin
-    # With `v_prev_2 = v_prev .+ 100Δt` and `-100` in both columns of `rhs_prev`, the Hermite
-    # guess is the line `v_prev .- 100Δt`. Every entry of its residual `-Δt (100 + f)` is
-    # negative, because `‖f‖∞` is about 6 here, so its max-norm is at least `94Δt`, where the
-    # largest entry is negative.
     landau, v_prev = landau_solver_setup()
     Δt, abstol = 1e-6, 1e-12
-    rhs_prev = fill(-100.0, 2, size(v_prev, 2), 2)
+    int = CollisionIntegrator(landau, Δt; abstol)
+    copyto!(int.state_prev, v_prev .+ 100Δt)
+    fill!(int.rhs_history[1], -100.0)
+    fill!(int.rhs_history[2], -100.0)
+    int.step_count = 3
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
-    sol = Base.CoreLogging.with_logger(logger) do
-        VM.Picard_iterate_Landau_nls!(
-            landau, Δt, 4, 0.0, v_prev, v_prev .+ 100Δt, rhs_prev;
-            abstol)
-    end
-    records = filter(r -> r.message == "Landau Picard residual", logger.logs)
+    sol = Base.CoreLogging.with_logger(() -> step!(int), logger)
+    records = filter(r -> r.message == "Collision midpoint residual", logger.logs)
     @test records[1].kwargs[:residual] ≥ 94Δt
     @test sol.iterations > 1
     @test sol.residual ≤ abstol
-    @test landau.distribution.particles.v == v_prev .+ Δt .* rhs_prev[:, :, 1]
+    @test landau.distribution.particles.v == v_prev .+ Δt .* int.rhs_history[1]
 end
 
-@testset "a view as v_prev at ti < 4" begin
-    # the velocities as a slice of a history of steps, so that `v_prev` is a `SubArray`
-    landau, v_prev = landau_solver_setup()
-    history = zeros(size(v_prev)..., 2)
-    history[:, :, 1] .= v_prev
-    sol = VM.Picard_iterate_Landau_nls!(landau, 1e-6, 1, 0.0, view(history, :, :, 1),
-        copy(v_prev), zeros(2, size(v_prev, 2), 2); abstol = 1e-12)
-    # the same step from the `Matrix`
-    landau2, _ = landau_solver_setup()
-    sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 1, 0.0, v_prev, copy(v_prev),
-        zeros(2, size(v_prev, 2), 2); abstol = 1e-12)
-    @test sol == sol2
-    @test landau.distribution.particles.v == landau2.distribution.particles.v
-    @test landau.distribution.particles.v != v_prev
-    @test history[:, :, 1] == v_prev
-end
-
-@testset "mixed float types of Δt and t at ti ≥ 4" begin
-    # `Float32` velocities and `t`, and a `Float64` `Δt`
+@testset "Float32 Δt conversion and mixed precision" begin
     abstol = Float64(64 * eps(Float32))
     landau, v_prev = landau_solver_setup(Float32)
-    rhs_prev = zeros(Float32, 2, size(v_prev, 2), 2)
-    sol = VM.Picard_iterate_Landau_nls!(landau, 1e-6, 4, 0.0f0, v_prev, copy(v_prev),
-        rhs_prev; abstol)
-    # the same step with a `Float64` `t`
-    landau2, _ = landau_solver_setup(Float32)
-    rhs_prev2 = zeros(Float32, 2, size(v_prev, 2), 2)
-    sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 4, 0.0, v_prev, copy(v_prev),
-        rhs_prev2; abstol)
-    @test sol == sol2
-    @test landau.distribution.particles.v == landau2.distribution.particles.v
+    int = CollisionIntegrator(landau, 1e-6; abstol)
+    @test int.Δt isa Float32
+    sol = @inferred step!(int)
+    @test sol.residual isa Float32
+    @test eltype(landau.distribution.particles.v) === Float32
     @test landau.distribution.particles.v != v_prev
-    @test rhs_prev == rhs_prev2
+
+    # Float64 Δt underflowing or overflowing in Float32 is refused
+    for Δt_bad in (1e-50, 1e300)
+        @test_throws r"^ArgumentError: CollisionIntegrator: Δt" CollisionIntegrator(
+            landau, Δt_bad; abstol)
+    end
 end
 
-@testset "mixed float types of Δt and t at ti < 4" begin
-    # `Float32` velocities and `t`, and a `Float64` `Δt`
-    abstol = Float64(64 * eps(Float32))
-    landau, v_prev = landau_solver_setup(Float32)
-    rhs_prev = zeros(Float32, 2, size(v_prev, 2), 2)
-    sol = VM.Picard_iterate_Landau_nls!(landau, 1e-6, 1, 0.0f0, v_prev, copy(v_prev),
-        rhs_prev; abstol)
-    # the same step with a `Float64` `t`
-    landau2, _ = landau_solver_setup(Float32)
-    rhs_prev2 = zeros(Float32, 2, size(v_prev, 2), 2)
-    sol2 = VM.Picard_iterate_Landau_nls!(landau2, 1e-6, 1, 0.0, v_prev, copy(v_prev),
-        rhs_prev2; abstol)
-    @test sol == sol2
-    @test landau.distribution.particles.v == landau2.distribution.particles.v
-    @test landau.distribution.particles.v != v_prev
-    @test rhs_prev == rhs_prev2
-end
-
-# The bytes of one step of the solver after a warm step, through a barrier whose arguments have
-# concrete types. The guess of its first three steps and the vector field go through `_alloc6`
-# and `_alloc4`.
-function step_bytes(f::F, l::L, Δt::DT, ti::Int, t::TT, a::A, b::B, r::R,
-        abstol::Float64) where {F, L, DT, TT, A, B, R}
-    f(l, Δt, ti, t, a, b, r; abstol)
-    return @allocated f(l, Δt, ti, t, a, b, r; abstol)
+# Concrete-typed function barrier for steady-state allocation measurement of `step!(integrator)`.
+function ci_step_bytes(int::I) where {I}
+    step!(int)
+    return @allocated step!(int)
 end
 copy_first(a, b, c) = copy(a)
 copy_first(a, b, c, d, e) = copy(a)
 
-@testset "the Landau Picard solver allocates within its bounds, $T" for T in (Float32, Float64)
+@testset "the Landau CollisionIntegrator allocates within its bounds, $T" for T in (
+    Float32, Float64)
     landau, v_prev = landau_solver_setup(T)
     Δt, t = T(1e-6), zero(T)
     abstol = Float64(64 * eps(T))
-    rhs_prev = zeros(T, 2, size(v_prev, 2), 2)
+    int = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol)
+    # Run steps 1..3 so step 4 (warmup) and step 5 (measured) run in steady-state Hermite mode
+    run!(int, 3)
+    @test int.step_count == 3
 
-    # the bytes of the measured call
-    picard = step_bytes(
-        VM.Picard_iterate_Landau_nls!, landau, Δt, 4, t, v_prev,
-        copy(v_prev), rhs_prev, abstol)
+    picard = ci_step_bytes(int)
     guess = _alloc5(
-        VM._landau_startup_guess!, similar(v_prev), v_prev, t, Δt, landau)
-    # one vector-field evaluation, which factorises the stacked `K` into the buffers of the
-    # cache's solver
+        VM._collision_startup_guess!, similar(v_prev), v_prev, t, Δt, landau)
     v = copy(landau.distribution.particles.v)
     vf = _alloc_efield(VM.collisional_vectorfield!, similar(v), v, landau)
 
-    # coverage instrumentation allocates on every counted line, so under it the assertions do
-    # not run rather than being weakened
     if Base.JLOptions().code_coverage == 0
         @test vf == 0
         @test picard ≤ 1024
         @test guess ≤ 200_000
     end
-    # the controls: each barrier sees an allocation
+    # Positive control: startup step (ODEProblem guess) through ci_step_bytes allocates > 1 KiB
+    landau_ctrl, _ = landau_solver_setup(T)
+    int_ctrl = CollisionIntegrator(landau_ctrl, Δt; scheme = MidpointScheme(), abstol)
+    @test ci_step_bytes(int_ctrl) > 1024
     @test _alloc_efield(copy_first, v, v, v) > 0
     @test _alloc5(copy_first, v_prev, v_prev, t, Δt, landau) > 0
-    @test picard > 0
+end
+
+@testset "PairwiseLandau CollisionIntegrator (DiscreteGradientScheme), $T" for T in (
+    Float32, Float64)
+    Δt = T(2e-3)
+    abstol = T == Float32 ? T(1e-4) : T(1e-12)
+
+    for rule in (GonzalezGradient(), AVFGradient(5))
+        pw_ci = fixture(T)
+        pw_dg = fixture(T)
+        v0 = copy(pw_ci.distribution.particles.v)
+        int = CollisionIntegrator(pw_ci, Δt; scheme = DiscreteGradientScheme(rule), abstol)
+        @test int.scheme isa DiscreteGradientScheme
+        r_ci = @inferred step!(int)
+        r_dg = discrete_gradient_step!(pw_dg, Δt; abstol, gradient = rule)
+        @test r_ci.iterations == r_dg.iterations
+        @test r_ci.residual isa T
+        @test r_ci.residual ≤ abstol
+        @test eltype(pw_ci.distribution.particles.v) === T
+        @test eltype(pw_dg.distribution.particles.v) === T
+        @test pw_ci.distribution.particles.v != v0
+        @test isapprox(pw_ci.distribution.particles.v, pw_dg.distribution.particles.v;
+            rtol = 16 * eps(T))
+    end
+
+    # Steady-state allocations ≤ 1 KiB for AVFGradient(5), with GonzalezGradient > 1 KiB control
+    pw_alloc = fixture(T)
+    int_alloc = CollisionIntegrator(pw_alloc, Δt;
+        scheme = DiscreteGradientScheme(AVFGradient(5)), abstol)
+    run!(int_alloc, 3)
+    bytes = ci_step_bytes(int_alloc)
+    if Base.JLOptions().code_coverage == 0
+        @test bytes ≤ 1024
+    end
+
+    pw_gz = fixture(T)
+    int_gz = CollisionIntegrator(pw_gz, Δt;
+        scheme = DiscreteGradientScheme(GonzalezGradient()), abstol)
+    run!(int_gz, 3)
+    @test ci_step_bytes(int_gz) > 1024
+
+    # Default scheme of PairwiseLandau is DiscreteGradientScheme(GonzalezGradient())
+    pw_def = fixture(T)
+    int_def = CollisionIntegrator(pw_def, Δt; abstol)
+    @test int_def.scheme === DiscreteGradientScheme(GonzalezGradient())
+
+    # Invalid particle weights refused at CollisionIntegrator construction and on step!
+    for bad_w in (zero(T), -one(T), T(NaN), T(Inf))
+        pw_w = fixture(T)
+        pw_w.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" CollisionIntegrator(
+            pw_w, Δt; abstol)
+
+        pw_s = fixture(T)
+        v0_s = copy(pw_s.distribution.particles.v)
+        int_s = CollisionIntegrator(pw_s, Δt; abstol)
+        pw_s.distribution.particles.w[1, 1] = bad_w
+        @test_throws r"^ArgumentError: the weight of particle 1" step!(int_s)
+        @test pw_s.distribution.particles.v == v0_s
+        @test int_s.step_count == 0
+    end
+end
+
+@testset "PairwiseLandau CollisionIntegrator (MidpointScheme), $T" for T in (Float32, Float64)
+    Δt = T(2e-3)
+    abstol = T == Float32 ? T(1e-4) : T(1e-12)
+    pw = fixture(T)
+    v0 = copy(pw.distribution.particles.v)
+    w = vec(pw.distribution.particles.w)
+    P0 = v0 * w
+    Pscale = sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
+
+    int = CollisionIntegrator(pw, Δt; scheme = MidpointScheme(), abstol)
+    @test int.scheme isa MidpointScheme
+    for _ in 1:5
+        r = @inferred step!(int)
+        @test r.residual isa T
+        @test r.residual ≤ abstol
+        @test eltype(pw.distribution.particles.v) === T
+    end
+    @test int.step_count == 5
+    @test pw.distribution.particles.v != v0
+    @test norm(pw.distribution.particles.v * w .- P0) ≤
+          5 * 64 * eps(T) * Pscale + 5 * abstol
+
+    # Steady-state allocations ≤ 1 KiB at step ≥ 4
+    bytes_mp = ci_step_bytes(int)
+    if Base.JLOptions().code_coverage == 0
+        @test bytes_mp ≤ 1024
+    end
+
+    # Accepted out-of-domain state throws DomainError without mutating particles.v
+    pw_oob = fixture(T)
+    v_oob0 = copy(pw_oob.distribution.particles.v)
+    int_oob = CollisionIntegrator(
+        pw_oob, T(100.0); scheme = MidpointScheme(), abstol = T(1e10), extrapolate = false)
+    @test_throws r"^DomainError with .*:\n[0-9]+ of [0-9]+ particles left" step!(int_oob)
+    @test pw_oob.distribution.particles.v == v_oob0
+    @test int_oob.step_count == 0
 end

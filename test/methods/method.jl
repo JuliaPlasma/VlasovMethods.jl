@@ -1,4 +1,6 @@
 import GeometricSolvers
+using ParticleMethods: ParticleList
+using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis
 using Test
 using VlasovMethods
 
@@ -40,4 +42,173 @@ end
         GS.Fallback(GS.Anderson(4), GS.Newton()))
         @test VM._needs_jacobian(method)
     end
+end
+
+@testset "CollisionIntegrator and discrete_gradient_step! split Fallback budgets via _member_iterations" begin
+    npart = 64
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    pdist = ParticleDistribution(1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+    pdist.particles.v[1, :] .= collect(range(-2.0, 2.0; length = npart))
+    pdist.particles.w[1, :] .= 1.0 / npart
+    axis = BSplineBasis(UniformMesh(16, -2.0 .. 2.0), 3, Free())
+    sdist = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
+    mlb = MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist); bracket = JeyakumarBracket())
+
+    two = GS.Fallback(GS.Picard(; damping = 1e-3), GS.Anderson(4))
+    three = GS.Fallback(GS.Picard(; damping = 1e-3), GS.Picard(; damping = 1e-3), GS.Anderson(4))
+    for scheme in (MidpointScheme(), DiscreteGradientScheme(GonzalezGradient()))
+        for (m, budget) in ((GS.Picard(), 10), (two, 11), (three, 13))
+            int = CollisionIntegrator(
+                mlb, 1e-3; scheme, abstol = 1e-12, max_iters = budget,
+                method = m)
+            @test int.options.max_iterations == VM._member_iterations(m, budget)
+        end
+    end
+
+    # Live budget enforcement: a slow first member fails, and the fast second member converges
+    # only when `fld(max_iters - 1, 2)` reaches the budget `k - 1` it needs alone.
+    slow = GS.Picard(; damping = 1e-3)
+    fast = GS.Anderson(GS.Picard(; damping = 0.5), 3)
+    fallback = GS.Fallback(slow, fast)
+    abstol = 3.0e-16 * sqrt(npart)
+    function converges(method, max_iters; dg = false)
+        pd = ParticleDistribution(1, 1, ParticleList(zeros(Float64, 3, npart); variables = vars))
+        pd.particles.v[1, :] .= collect(range(-2.0, 2.0; length = npart))
+        pd.particles.w[1, :] .= 1.0 / npart
+        sd = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(nbasis(axis)))
+        m = MetriplecticLenardBernstein(pd, CollisionEntropy(sd); bracket = JeyakumarBracket())
+        try
+            if dg
+                discrete_gradient_step!(m, 1e-3; abstol = 1e-12, max_iters, method)
+            else
+                int = CollisionIntegrator(
+                    m, 1e-3; scheme = MidpointScheme(), abstol, max_iters,
+                    method, extrapolate = false)
+                step!(int)
+            end
+            return true
+        catch e
+            e isa ErrorException || rethrow()
+            return false
+        end
+    end
+
+    k_mp = findfirst(n -> converges(fast, n; dg = false), 1:60)
+    @test k_mp !== nothing && k_mp ≥ 3
+    @test !converges(slow, k_mp; dg = false)
+    @test !converges(fallback, 2 * (k_mp - 1); dg = false)
+    @test converges(fallback, 2 * (k_mp - 1) + 1; dg = false)
+
+    k_dg = findfirst(n -> converges(fast, n; dg = true), 1:60)
+    @test k_dg !== nothing && k_dg ≥ 3
+    @test !converges(slow, k_dg; dg = true)
+    @test !converges(fallback, 2 * (k_dg - 1); dg = true)
+    @test converges(fallback, 2 * (k_dg - 1) + 1; dg = true)
+end
+
+@testset "CollisionIntegrator MidpointScheme steps non-metriplectic CollisionOperators through Hermite startup" begin
+    npart = 64
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    for T in (Float32, Float64)
+        axis = BSplineBasis(UniformMesh(8, T(-2.0) .. T(2.0)), 3, Free())
+        abstol = T == Float32 ? T(1e-5) : T(1e-10)
+        for M in (LenardBernstein, ConservativeLenardBernstein,
+            RescaledConservativeLenardBernstein)
+            pd = ParticleDistribution(
+                1, 1, ParticleList(zeros(T, 3, npart); variables = vars))
+            v0 = collect(range(T(-1.5), T(1.5); length = npart))
+            pd.particles.v[1, :] .= v0
+            pd.particles.w[1, :] .= one(T) / npart
+            sd = SplineDistribution(
+                1, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
+            model = M(pd, CollisionEntropy(sd); ν = one(T))
+            int = CollisionIntegrator(model, T(1e-4); scheme = MidpointScheme(), abstol)
+            for _ in 1:5
+                r = step!(int)
+                @test r.residual isa T
+                @test r.residual ≤ abstol
+                @test eltype(model.distribution.particles.v) === T
+            end
+            @test int.step_count == 5
+            @test model.distribution.particles.v[1, :] != v0
+        end
+    end
+end
+
+@testset "CollisionIntegrator accepted-state out-of-domain rollback on non-metriplectic operators, $T" for T in (
+    Float32, Float64)
+    npart = 64
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    # Case 1: loose abstol accepts initial iterate whose endpoint leaves the domain
+    axis1 = BSplineBasis(UniformMesh(8, T(-2.0) .. T(2.0)), 3, Free())
+    for M in (LenardBernstein, ConservativeLenardBernstein,
+        RescaledConservativeLenardBernstein)
+        pd = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, npart); variables = vars))
+        pd.particles.v[1, :] .= collect(range(T(-1.99), T(1.99); length = npart))
+        pd.particles.w[1, :] .= one(T) / npart
+        sd = SplineDistribution(
+            1, 1, axis1, SplineQuadrature(axis1), zeros(T, nbasis(axis1)))
+        model = M(pd, CollisionEntropy(sd); ν = T(100.0))
+        v0 = copy(model.distribution.particles.v)
+        int = CollisionIntegrator(
+            model, one(T); scheme = MidpointScheme(), abstol = T(1e10), extrapolate = false)
+        @test_throws r"^DomainError with .*:\n[0-9]+ of [0-9]+ particles left" step!(int)
+        @test eltype(model.distribution.particles.v) === T
+        @test model.distribution.particles.v == v0
+        @test int.step_count == 0
+    end
+
+    # Case 2: tight abstol on LenardBernstein where v_mid stays inside [-2.02, 2.02] while
+    # accepted endpoint vn + h * f leaves the domain
+    axis2 = BSplineBasis(UniformMesh(8, T(-2.02) .. T(2.02)), 3, Free())
+    abstol_tight = T == Float32 ? T(1e-5) : T(1e-12)
+    pd = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, npart); variables = vars))
+    vs = collect(range(T(-2.0), T(2.0); length = npart))
+    pd.particles.v[1, :] .= vs
+    w_raw = exp.(-T(3) .* vs .^ 2) .+ T(0.01)
+    pd.particles.w[1, :] .= w_raw ./ sum(w_raw)
+    sd = SplineDistribution(
+        1, 1, axis2, SplineQuadrature(axis2), zeros(T, nbasis(axis2)))
+    model = LenardBernstein(pd, CollisionEntropy(sd); ν = one(T))
+    v0 = copy(model.distribution.particles.v)
+    int = CollisionIntegrator(
+        model, T(0.02); scheme = MidpointScheme(), abstol = abstol_tight,
+        extrapolate = false)
+    @test_throws r"^DomainError with .*:\n[0-9]+ of [0-9]+ particles left" step!(int)
+    @test eltype(model.distribution.particles.v) === T
+    @test model.distribution.particles.v == v0
+    @test int.step_count == 0
+end
+
+@testset "CollisionIntegrator large max_iters clamping and scaled L2 residual norm, $T" for T in (
+    Float32, Float64)
+    npart = 32
+    vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
+    pd = ParticleDistribution(1, 1, ParticleList(zeros(T, 3, npart); variables = vars))
+    pd.particles.v[1, :] .= collect(range(T(-2.0), T(2.0); length = npart))
+    pd.particles.w[1, :] .= one(T) / npart
+    axis = BSplineBasis(UniformMesh(8, T(-2.5) .. T(2.5)), 3, Free())
+    sd = SplineDistribution(1, 1, axis, SplineQuadrature(axis), zeros(T, nbasis(axis)))
+    mlb = MetriplecticLenardBernstein(pd, CollisionEntropy(sd); ν = one(T))
+
+    int_max = CollisionIntegrator(mlb, T(1e-3); max_iters = typemax(Int))
+    @test int_max.max_iters == typemax(Int)
+    @test int_max.options.max_iterations == typemax(Int32)
+
+    over32 = Int(typemax(Int32)) + 2
+    int_pic = CollisionIntegrator(
+        mlb, T(1e-3); method = GS.Picard(), max_iters = over32)
+    @test int_pic.max_iters == over32
+    @test int_pic.options.max_iterations == typemax(Int32)
+
+    @test_throws r"^ArgumentError: CollisionIntegrator: max_iters exceeds typemax" CollisionIntegrator(
+        mlb, T(1e-3); max_iters = Int128(typemax(Int)) + 1)
+
+    # Scaled L2 residual norm avoids overflow above sqrt(floatmax(T))
+    big_val = T == Float32 ? T(1e25) : T(1e160)
+    y_big = fill(big_val, 4)
+    rn = VM._residual_norm(y_big, GS.L2Norm())
+    @test rn isa T
+    @test isfinite(rn)
+    @test isapprox(rn, T(2) * big_val; rtol = 8 * eps(T))
 end

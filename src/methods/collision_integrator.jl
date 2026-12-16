@@ -1,0 +1,533 @@
+"""
+    CollisionScheme
+
+Abstract supertype of the time-stepping schemes accepted by [`CollisionIntegrator`](@ref):
+[`MidpointScheme`](@ref) and [`DiscreteGradientScheme`](@ref).
+"""
+abstract type CollisionScheme end
+
+"""
+    MidpointScheme()
+
+Implicit midpoint collision stepping scheme for [`CollisionIntegrator`](@ref). Solves
+``v^{n+1} - v^n = \\Delta t \\, f\\big((v^n + v^{n+1})/2\\big)`` using `GeometricSolvers`,
+with optional startup midpoint extrapolation (steps 1–3) and cubic Hermite extrapolation from
+step 4 onward.
+"""
+struct MidpointScheme <: CollisionScheme end
+
+"""
+    DiscreteGradientScheme(gradient::DiscreteGradient = GonzalezGradient())
+
+Discrete-gradient collision stepping scheme for [`CollisionIntegrator`](@ref). Advances a
+metriplectic collision operator via
+``(v^{n+1} - v^n)/\\Delta t = \\nu \\, \\mathbb{G}((v^n + v^{n+1})/2) \\, \\bar{\\nabla} S_h(v^n, v^{n+1})``
+using the discrete gradient rule `gradient` ([`GonzalezGradient`](@ref) or
+[`AVFGradient`](@ref)).
+"""
+struct DiscreteGradientScheme{GT <: DiscreteGradient} <: CollisionScheme
+    gradient::GT
+end
+DiscreteGradientScheme() = DiscreteGradientScheme(GonzalezGradient())
+
+# Model- and scheme-specific dispatch traits for `CollisionIntegrator`.
+function _default_scheme(::PairwiseLandau, gradient::Nothing)
+    DiscreteGradientScheme(GonzalezGradient())
+end
+function _default_scheme(::PairwiseLandau, gradient::DiscreteGradient)
+    DiscreteGradientScheme(gradient)
+end
+_default_scheme(::Landau, ::Nothing) = MidpointScheme()
+function _default_scheme(::Landau, ::DiscreteGradient)
+    throw(ArgumentError("CollisionIntegrator: Landau uses MidpointScheme and does not accept a discrete gradient"))
+end
+_default_scheme(::MetriplecticLenardBernstein, ::Nothing) = MidpointScheme()
+function _default_scheme(::MetriplecticLenardBernstein, gradient::DiscreteGradient)
+    DiscreteGradientScheme(gradient)
+end
+_default_scheme(::CollisionOperator, ::Nothing) = MidpointScheme()
+function _default_scheme(model::CollisionOperator, gradient::DiscreteGradient)
+    _supports_discrete_gradient(model) || throw(ArgumentError(
+        "CollisionIntegrator: $(nameof(typeof(model))) does not support DiscreteGradientScheme"))
+    return DiscreteGradientScheme(gradient)
+end
+
+_default_method(::MetriplecticLenardBernstein, ::MidpointScheme) = _MLB_DEFAULT_METHOD
+_default_method(::CollisionOperator, ::CollisionScheme) = _LANDAU_DEFAULT_METHOD
+
+_default_max_iters(::MetriplecticLenardBernstein, ::MidpointScheme) = 1000
+_default_max_iters(::CollisionOperator, ::CollisionScheme) = 100
+
+_default_solver_norm(::MetriplecticLenardBernstein) = GeometricSolvers.L2Norm()
+_default_solver_norm(::CollisionOperator) = GeometricSolvers.MaxNorm()
+
+_allows_jacobian(::MetriplecticLenardBernstein, ::MidpointScheme) = true
+_allows_jacobian(::CollisionOperator, ::CollisionScheme) = false
+
+_catch_trial_domain_error(::MetriplecticLenardBernstein) = true
+_catch_trial_domain_error(::CollisionOperator) = false
+
+_endpoint_rhs_history(::MetriplecticLenardBernstein) = true
+_endpoint_rhs_history(::CollisionOperator) = false
+
+function _validate_accepted_state!(v::AbstractArray{T},
+        model::Union{LenardBernstein, ConservativeLenardBernstein,
+            RescaledConservativeLenardBernstein}) where {T}
+    (; sdist, rhs, values) = model.cache[T]
+    _projection!(rhs, values, v, model.distribution, sdist)
+    return nothing
+end
+
+function _midpoint_no_jacobian!(j, x, params)
+    throw(ArgumentError("the fixed-point solve of the collision midpoint step evaluates no Jacobian"))
+end
+
+function _residual_norm(y, ::GeometricSolvers.L2Norm)
+    return norm(y)
+end
+
+function _residual_norm(y, ::GeometricSolvers.MaxNorm)
+    T = eltype(y)
+    res = zero(T)
+    @inbounds for i in eachindex(y)
+        a = abs(y[i])
+        if isnan(a) || a > res
+            res = a
+        end
+    end
+    return res
+end
+
+# Midpoint residual `F(x) = x - (vn + h * f((x + vn)/2))` on the flattened state vector `x`.
+# When `eltype(x)` differs from the primal element type (e.g. `ForwardDiff.Dual` during a
+# Jacobian evaluation), the midpoint is formed in `model.cache[ST].v` and `y` is written
+# directly without mutating the primal `last_x` or `last_res` trackers.
+function _midpoint_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
+    T = eltype(p.vn)
+    v_mid = ST === T ? p.v_mid : p.model.cache[ST].v
+    k_mid = 0
+    @inbounds for idx in eachindex(v_mid, p.vn)
+        k_mid += 1
+        v_mid[idx] = (x[k_mid] + p.vn[idx]) / 2
+    end
+
+    if ST === T
+        if p.catch_domain_error
+            try
+                collisional_vectorfield!(p.v̇_mid, v_mid, p.model)
+            catch e
+                e isa DomainError || rethrow()
+                p.domain_error[] = e
+                fill!(y, T(NaN))
+                k = p.evals[]
+                p.evals[] = k + 1
+                p.last_res[] = T(NaN)
+                copyto!(p.last_x, x)
+                return y
+            end
+        else
+            collisional_vectorfield!(p.v̇_mid, v_mid, p.model)
+        end
+
+        k_idx = 0
+        @inbounds for idx in eachindex(p.vn, p.v̇_mid)
+            k_idx += 1
+            y[k_idx] = x[k_idx] - (p.vn[idx] + p.h * p.v̇_mid[idx])
+        end
+        res = _residual_norm(y, p.norm)
+        k = p.evals[]
+        p.evals[] = k + 1
+        p.last_res[] = res
+        copyto!(p.last_x, x)
+        @debug "Collision midpoint residual" iteration=k residual=res
+        return y
+    else
+        y_mat = reshape(y, size(p.vn))
+        if p.catch_domain_error
+            try
+                collisional_vectorfield!(y_mat, v_mid, p.model)
+            catch e
+                e isa DomainError || rethrow()
+                p.domain_error[] = e
+                fill!(y, ST(NaN))
+                return y
+            end
+        else
+            collisional_vectorfield!(y_mat, v_mid, p.model)
+        end
+        k_idx = 0
+        @inbounds for idx in eachindex(p.vn)
+            k_idx += 1
+            y[k_idx] = x[k_idx] - (p.vn[idx] + p.h * y[k_idx])
+        end
+        return y
+    end
+end
+
+function _midpoint_problem(method)
+    if _needs_jacobian(method)
+        return GeometricSolvers.NonlinearProblem(_midpoint_residual!)
+    else
+        return GeometricSolvers.NonlinearProblem(_midpoint_residual!, _midpoint_no_jacobian!)
+    end
+end
+
+function _midpoint_solver(::Type{T}, n::Int, method, options) where {T}
+    GeometricSolvers.init(
+        _midpoint_problem(method), zeros(T, n), method, nothing; options = options)
+end
+
+# Startup guess of steps 1–3 for `MidpointScheme`: midpoint extrapolation of the vector field
+# from `(t, vn)` to `t + h`, written into `v`. The `EquationProblem` constructor of
+# `GeometricEquations` sets its first type parameter with `eval`, so the `::ODEProblem`
+# assertion keeps `extrapolate!` statically dispatched.
+function _collision_startup_guess!(v, vn, t, h, model)
+    tp, hp = promote(t, h)
+    prob = GeometricEquations.ODEProblem(
+        (v̇, t, x, _) -> collisional_vectorfield!(v̇, x, model),
+        (tp, tp + hp), hp, copy(vn))::GeometricEquations.ODEProblem
+    extrapolate!(tp, vn, tp + hp, v, prob, MidpointExtrapolation(5))
+    return v
+end
+
+"""
+    CollisionIntegrator(model::CollisionOperator, Δt;
+        scheme = nothing, abstol = nothing, reltol = 0, max_iters = nothing,
+        method = nothing, gradient = nothing, extrapolate = nothing)
+
+Unified time integrator for collision operators, dispatching across [`MidpointScheme`](@ref)
+and [`DiscreteGradientScheme`](@ref) for [`MetriplecticLenardBernstein`](@ref) (1D and 2D),
+[`Landau`](@ref) (midpoint), and [`PairwiseLandau`](@ref) (discrete gradient and midpoint).
+
+Owns its own nonlinear solver workspace, working arrays (`state_work`, `rhs_work`, `guess`,
+`x0`, `last_x`), and history buffers (`state_prev`, `rhs_history`). Advance one step with
+[`step!`](@ref) or multiple steps with [`run!`](@ref).
+
+# Defaults
+
+- `scheme`: `DiscreteGradientScheme(GonzalezGradient())` for `PairwiseLandau`,
+  `MidpointScheme()` for `Landau` and `MetriplecticLenardBernstein` (or
+  `DiscreteGradientScheme(gradient)` when `gradient` is supplied).
+- `abstol`: `1024 * eps(T)` in the state element type `T`.
+- `reltol`: `zero(T)`.
+- `max_iters`: `1000` for `MetriplecticLenardBernstein` with `MidpointScheme()`, `100`
+  otherwise.
+- `method`: Anderson(4) with damped Anderson fallback (`_MLB_DEFAULT_METHOD` for
+  `MetriplecticLenardBernstein` midpoint, `_LANDAU_DEFAULT_METHOD` otherwise).
+- `extrapolate`: `true` for `MidpointScheme()` (startup midpoint extrapolation on steps 1–3,
+  cubic Hermite extrapolation from step 4 onward), `false` for `DiscreteGradientScheme`.
+
+# Errors
+
+Throws `ArgumentError` before allocating a solver if `Δt` is non-positive or non-finite in the
+state element type `T`, if `abstol` or `reltol` is negative, non-finite in `T`, or positive
+while underflowing to zero in `T`, if both tolerances are zero in `T`, if `max_iters < 1` or
+`max_iters > typemax(Int)`, if `scheme`/`gradient`/`extrapolate` options conflict, or if a
+Jacobian-requiring `method` is passed to a fixed-point scheme. Throws `DomainError` if the
+model's state array is empty.
+"""
+mutable struct CollisionIntegrator{
+    MT <: CollisionOperator,
+    SCT <: CollisionScheme,
+    T <: AbstractFloat,
+    AT <: AbstractArray{T},
+    SOLT,
+    OPT,
+    MMT
+} <: VlasovMethod
+    const model::MT
+    const scheme::SCT
+    const Δt::T
+    const abstol::T
+    const reltol::T
+    const max_iters::Int
+    const method::MMT
+    const extrapolate::Bool
+    const state_prev::AT
+    const rhs_history::Tuple{AT, AT}
+    const state_work::AT
+    const rhs_work::AT
+    const guess::AT
+    const x0::Vector{T}
+    const last_x::Vector{T}
+    const solver::SOLT
+    const options::OPT
+    const domain_error::Base.RefValue{Union{Nothing, DomainError}}
+    step_count::Int
+    t::T
+end
+
+function CollisionIntegrator(model::CollisionOperator, Δt::Real;
+        scheme::Union{Nothing, CollisionScheme} = nothing,
+        abstol::Union{Nothing, Real} = nothing,
+        reltol::Real = 0,
+        max_iters::Union{Nothing, Integer} = nothing,
+        method = nothing,
+        gradient::Union{Nothing, DiscreteGradient} = nothing,
+        extrapolate::Union{Nothing, Bool} = nothing)
+    resolved_scheme = if scheme === nothing
+        _default_scheme(model, gradient)
+    elseif scheme isa DiscreteGradientScheme
+        gradient === nothing || throw(ArgumentError(
+            "CollisionIntegrator: pass `gradient` either inside DiscreteGradientScheme(gradient) " *
+            "or as the `gradient` keyword, not both"))
+        _supports_discrete_gradient(model) || throw(ArgumentError(
+            "CollisionIntegrator: $(nameof(typeof(model))) does not support DiscreteGradientScheme"))
+        scheme
+    else
+        gradient === nothing || throw(ArgumentError(
+            "CollisionIntegrator: MidpointScheme does not use a discrete gradient"))
+        scheme
+    end
+
+    resolved_extrapolate = if extrapolate === nothing
+        resolved_scheme isa MidpointScheme
+    else
+        if resolved_scheme isa DiscreteGradientScheme && extrapolate
+            throw(ArgumentError(
+                "CollisionIntegrator: DiscreteGradientScheme does not support extrapolation"))
+        end
+        extrapolate
+    end
+
+    vn = state_array(model)
+    T = eltype(vn)
+    h = T(Δt)
+    isfinite(h) && h > 0 || throw(ArgumentError(
+        "CollisionIntegrator: Δt must be finite and positive in $T, got $Δt"))
+
+    raw_abstol = abstol === nothing ? 1024 * eps(T) : abstol
+    isfinite(raw_abstol) && raw_abstol ≥ 0 || throw(ArgumentError(
+        "CollisionIntegrator: abstol must be finite and non-negative, got $raw_abstol"))
+    isfinite(reltol) && reltol ≥ 0 || throw(ArgumentError(
+        "CollisionIntegrator: reltol must be finite and non-negative, got $reltol"))
+    abstol_T = T(raw_abstol)
+    reltol_T = T(reltol)
+    isfinite(abstol_T) || throw(ArgumentError(
+        "CollisionIntegrator: abstol must be finite in $T, got $raw_abstol"))
+    isfinite(reltol_T) || throw(ArgumentError(
+        "CollisionIntegrator: reltol must be finite in $T, got $reltol"))
+    (raw_abstol == 0 || abstol_T > 0) || throw(ArgumentError(
+        "CollisionIntegrator: abstol = $raw_abstol underflows to zero in $T"))
+    (reltol == 0 || reltol_T > 0) || throw(ArgumentError(
+        "CollisionIntegrator: reltol = $reltol underflows to zero in $T"))
+    (abstol_T > 0 || reltol_T > 0) || throw(ArgumentError(
+        "CollisionIntegrator: abstol must be positive in $T when reltol is zero, got abstol = $raw_abstol"))
+
+    if max_iters !== nothing
+        max_iters ≥ 1 || throw(ArgumentError(
+            "CollisionIntegrator: max_iters must be at least 1, got $max_iters"))
+        max_iters ≤ typemax(Int) || throw(ArgumentError(
+            "CollisionIntegrator: max_iters exceeds typemax(Int), got $max_iters"))
+    end
+    resolved_max_iters = max_iters === nothing ?
+                         _default_max_iters(model, resolved_scheme) : Int(max_iters)
+
+    resolved_method = method === nothing ? _default_method(model, resolved_scheme) : method
+    !_allows_jacobian(model, resolved_scheme) && _needs_jacobian(resolved_method) &&
+        throw(ArgumentError(
+            "CollisionIntegrator: the fixed-point solve evaluates no Jacobian, and " *
+            "$(nameof(typeof(resolved_method))) needs one"))
+
+    isempty(vn) && throw(DomainError(size(vn),
+        "CollisionIntegrator: state array must not be empty"))
+    _check_step_model(model)
+
+    norm_choice = resolved_scheme isa DiscreteGradientScheme ?
+                  GeometricSolvers.MaxNorm() : _default_solver_norm(model)
+    options = _collision_options(
+        T, abstol_T, reltol_T, _member_iterations(resolved_method, resolved_max_iters),
+        norm_choice)
+
+    n = length(vn)
+    solver = if resolved_scheme isa DiscreteGradientScheme
+        _dg_solver(T, n, resolved_method)
+    else
+        _midpoint_solver(T, n, resolved_method, options)
+    end
+
+    state_prev = copy(vn)
+    rhs_history = (zero(state_prev), zero(state_prev))
+    state_work = zero(state_prev)
+    rhs_work = zero(state_prev)
+    guess = zero(state_prev)
+    x0 = Vector{T}(undef, n)
+    last_x = Vector{T}(undef, n)
+    domain_error = Ref{Union{Nothing, DomainError}}(nothing)
+
+    return CollisionIntegrator{typeof(model), typeof(resolved_scheme), T,
+        typeof(state_prev), typeof(solver), typeof(options), typeof(resolved_method)}(
+        model, resolved_scheme, h, abstol_T, reltol_T, resolved_max_iters, resolved_method,
+        resolved_extrapolate, state_prev, rhs_history, state_work, rhs_work, guess, x0,
+        last_x, solver, options, domain_error, 0, zero(T))
+end
+
+"""
+    step!(integrator::CollisionIntegrator) -> NamedTuple{(:iterations, :residual)}
+
+Advance `integrator` by one step of size `integrator.Δt`, updating `state_array(integrator.model)`
+and the integrator's step counter, time, and history buffers in place.
+
+Throws `ErrorException` naming the solver status code, evaluation count, and last residual on
+non-convergence, or rethrows the model's `DomainError` when an iterate or accepted state leaves
+the valid domain. On any error the stored state, history buffers, `step_count`, and `t` remain
+unchanged.
+"""
+function step!(integrator::CollisionIntegrator{
+        MT, <:DiscreteGradientScheme, T}) where {MT, T}
+    model = integrator.model
+    _check_step_model(model)
+    vn = state_array(model)
+    h = integrator.Δt
+    res = _dg_solve_step!(
+        vn, integrator.state_work, integrator.guess, integrator.rhs_work,
+        integrator.x0, integrator.last_x, integrator.solver, integrator.options,
+        model, integrator.scheme.gradient, h, integrator.abstol, integrator.reltol)
+    copyto!(integrator.state_prev, vn)
+    copyto!(vn, integrator.state_work)
+    integrator.step_count += 1
+    integrator.t += h
+    return res
+end
+
+function step!(integrator::CollisionIntegrator{MT, MidpointScheme, T}) where {MT, T}
+    model = integrator.model
+    _check_step_model(model)
+    vn = state_array(model)
+    h = integrator.Δt
+    t = integrator.t
+    ti = integrator.step_count + 1
+    guess = integrator.guess
+
+    if integrator.extrapolate
+        if ti ≥ 4
+            if _endpoint_rhs_history(model)
+                extrapolate!(t - h, integrator.state_prev, integrator.rhs_history[2],
+                    t, vn, integrator.rhs_history[1], t + h, guess,
+                    HermiteExtrapolation())
+            else
+                # `rhs_history` holds the midpoint vector fields `s₁` of `[t - h, t]` and `s₂`
+                # of `[t - 2h, t - h]`. Linear extrapolation gives endpoint derivatives
+                # `(3s₁ - s₂)/2` at `t` and `(s₁ + s₂)/2` at `t - h`, written into `state_work`
+                # and `rhs_work` which the residual overwrites before reading.
+                s₁ = integrator.rhs_history[1]
+                s₂ = integrator.rhs_history[2]
+                ẋ₁ = integrator.state_work
+                ẋ₂ = integrator.rhs_work
+                @. ẋ₁ = (3 * s₁ - s₂) / 2
+                @. ẋ₂ = (s₁ + s₂) / 2
+                extrapolate!(t - h, integrator.state_prev, ẋ₂, t, vn, ẋ₁, t + h, guess,
+                    HermiteExtrapolation())
+            end
+        else
+            _collision_startup_guess!(guess, vn, t, h, model)
+        end
+    else
+        copyto!(guess, vn)
+    end
+
+    catch_de = _catch_trial_domain_error(model)
+    integrator.domain_error[] = nothing
+    evals = Ref(0)
+    last_res = Ref(zero(T))
+    solve_params = (
+        vn = vn,
+        v_mid = integrator.state_work,
+        v̇_mid = integrator.rhs_work,
+        model = model,
+        h = h,
+        norm = integrator.options.norm,
+        catch_domain_error = catch_de,
+        domain_error = integrator.domain_error,
+        evals = evals,
+        last_res = last_res,
+        last_x = integrator.last_x)
+
+    copyto!(integrator.x0, guess)
+    xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)
+
+    if status.code !== GeometricSolvers.SUCCESS
+        if catch_de && integrator.domain_error[] !== nothing
+            throw(integrator.domain_error[])
+        end
+        error(
+            "the collision midpoint iteration did not converge in $(evals[]) evaluations ",
+            "($(status.code)): the last residual is $(last_res[]), above ",
+            _tolerance_description(integrator.abstol, integrator.reltol))
+    end
+
+    if xsol != integrator.last_x
+        scratch = Base.mightalias(integrator.x0, xsol) ? similar(xsol) : integrator.x0
+        _midpoint_residual!(scratch, xsol, solve_params)
+    end
+
+    # Compute and validate the accepted state before mutating `vn` or history buffers.
+    integrator.state_work .= vn .+ h .* integrator.rhs_work
+    if _endpoint_rhs_history(model)
+        collisional_vectorfield!(integrator.rhs_work, integrator.state_work, model)
+    else
+        _validate_accepted_state!(integrator.state_work, model)
+    end
+
+    copyto!(integrator.state_prev, vn)
+    copyto!(vn, integrator.state_work)
+    copyto!(integrator.rhs_history[2], integrator.rhs_history[1])
+    copyto!(integrator.rhs_history[1], integrator.rhs_work)
+    integrator.step_count += 1
+    integrator.t += h
+    return (iterations = evals[], residual = last_res[])
+end
+
+"""
+    run!(integrator::CollisionIntegrator, nsteps::Integer)
+    run!(integrator::CollisionIntegrator, h5file::AbstractString, nsteps::Integer)
+    run!(integrator::CollisionIntegrator, h5file::AbstractString; nsteps::Integer)
+
+Advance `integrator` by `nsteps` steps using [`step!`](@ref) and return
+`integrator.model.distribution`. When `h5file` is given, write every state (including the
+initial state) to dataset `z` and the corresponding times to dataset `t`, closing the file on
+return or error.
+
+`nsteps == 0` returns cleanly without mutating state or calling the nonlinear solver.
+`nsteps < 0` throws an `ArgumentError`.
+"""
+function run!(integrator::CollisionIntegrator, nsteps::Integer)
+    nsteps ≥ 0 || throw(ArgumentError("run!: nsteps must be non-negative, got $nsteps"))
+    for _ in 1:nsteps
+        step!(integrator)
+    end
+    return integrator.model.distribution
+end
+
+function run!(integrator::CollisionIntegrator, h5file::AbstractString, nsteps::Integer)
+    nsteps ≥ 0 || throw(ArgumentError("run!: nsteps must be non-negative, got $nsteps"))
+    nsteps < typemax(Int) || throw(ArgumentError(
+        "run!: nsteps must be less than typemax(Int), got $nsteps"))
+    nsteps_int = Int(nsteps)
+    state = state_array(integrator.model)
+    T = eltype(state)
+    sz = size(state)
+    nt = Base.checked_add(nsteps_int, 1)
+    colons = ntuple(_ -> Colon(), Val(ndims(state)))
+
+    h5 = h5open(h5file, "w")
+    try
+        h5z = create_dataset(
+            h5, "z", T, ((sz..., nt), (sz..., -1)), chunk = (sz..., 1))
+        h5t = create_dataset(h5, "t", T, ((nt,), (-1,)), chunk = (1,))
+        h5z[colons..., 1] = collect(state)
+        h5t[1] = integrator.t
+        for n in 1:nsteps_int
+            step!(integrator)
+            h5z[colons..., n + 1] = collect(state)
+            h5t[n + 1] = integrator.t
+        end
+    finally
+        close(h5)
+    end
+    return integrator.model.distribution
+end
+
+function run!(integrator::CollisionIntegrator, h5file::AbstractString; nsteps::Integer)
+    return run!(integrator, h5file, nsteps)
+end

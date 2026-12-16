@@ -39,14 +39,15 @@ Newton–GMRES, and `solver = nothing` takes the dense Newton method of Geometri
     `GeometricIntegrators` exports a function `GeometricIntegrator` as well. Where both packages
     are loaded with `using`, write `VlasovMethods.GeometricIntegrator(model, tspan, tstep)`.
 
-The models of the metriplectic and the Landau operators are not advanced by `run!`. Each has a
-step function, which the caller calls once per time step:
+The metriplectic and Landau collision operators are advanced by [`CollisionIntegrator`](@ref)
+(via [`step!`](@ref) or [`run!`](@ref)), and metriplectic operators also support standalone
+[`discrete_gradient_step!`](@ref):
 
-| model | step function | scheme |
+| model | integrator / step | scheme |
 |:--|:--|:--|
-| [`MetriplecticLenardBernstein`](@ref) | [`Picard_iterate_over_particles!`](@ref) | implicit midpoint rule, Picard iteration |
-| [`Landau`](@ref) | [`Picard_iterate_Landau_nls!`](@ref) | implicit midpoint rule, Picard iteration |
-| [`PairwiseLandau`](@ref) | [`discrete_gradient_step!`](@ref) | discrete gradient method, fixed-point iteration |
+| [`MetriplecticLenardBernstein`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) or [`DiscreteGradientScheme`](@ref) |
+| [`Landau`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) |
+| [`PairwiseLandau`](@ref) | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) | [`DiscreteGradientScheme`](@ref) or [`MidpointScheme`](@ref) |
 
 The pages of these models show the loop.
 

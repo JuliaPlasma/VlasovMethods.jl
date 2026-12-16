@@ -1,13 +1,3 @@
-@noinline function _throw_weight(i, wi)
-    throw(ArgumentError("the weight of particle $i is $wi; the pairwise scheme divides by " *
-                        "the weights, which must be positive and finite"))
-end
-function _check_weights(w)
-    i = findfirst(x -> !(isfinite(x) && x > 0), w)
-    isnothing(i) || _throw_weight(i, w[i])
-    return nothing
-end
-
 @noinline function _throw_pairwise_alias(fn::Symbol, out::Symbol, inp::Symbol)
     throw(ArgumentError("$(fn): output `$(out)` must not alias input `$(inp)`"))
 end
@@ -139,7 +129,7 @@ the minimum of 5 calls after a warm call in a cold process: `apply_G!` takes 0.3
 `N = 400` and 5.75 ms at `N = 1600`, 2.25 ns per pair, at a load of about 10; the gradient
 ``\nabla S_h`` takes 0.08 ms and 0.27 ms, and ``S_h`` 0.05 ms and 0.10 ms, at a load of about 11.
 
-The time integrator is [`discrete_gradient_step!`](@ref).
+The time integrators are [`discrete_gradient_step!`](@ref) and [`CollisionIntegrator`](@ref).
 """
 struct PairwiseLandau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
@@ -221,10 +211,32 @@ end
 
 # S_h of the projection of the particles at the velocities `v`, on the cache's spline
 # distribution, evaluated right after its own projection.
-function _entropy(v::AbstractArray{T}, model::PairwiseLandau) where {T}
+function entropy_value(v::AbstractArray{T}, model::PairwiseLandau) where {T}
+    _check_size(:v, v, model)
+    Base.require_one_based_indexing(v)
     cache = model.cache[T]
     _projection!(cache.rhs, cache.values, cache.mwork, v, model.distribution, cache.sdist)
     return CollisionEntropy(cache.sdist)()
+end
+
+_supports_discrete_gradient(::PairwiseLandau) = true
+_check_dg_size(name, a, model::PairwiseLandau) = _check_size(name, a, model)
+_dg_node_buffer(model::PairwiseLandau, ::Type{T}) where {T} = model.cache[T].v
+_dg_grad_buffer(model::PairwiseLandau, ::Type{T}) where {T} = model.cache[T].v̇
+_model_dg_solver(model::PairwiseLandau) = model.solver
+function _check_step_model(model::PairwiseLandau)
+    _check_weights(view(model.distribution.particles.w, 1, :))
+end
+
+function _validate_accepted_state!(v::AbstractArray{T}, model::PairwiseLandau) where {T}
+    cache = model.cache[T]
+    _projection!(cache.rhs, cache.values, cache.mwork, v, model.distribution, cache.sdist)
+    return nothing
+end
+
+function apply_bracket!(y::AbstractArray, v::AbstractArray, x::AbstractArray,
+        model::PairwiseLandau)
+    return apply_G!(y, v, x, model)
 end
 
 # `apply_G!` meets each repeated pair first with `γ < β`: the pair of the smallest index with a

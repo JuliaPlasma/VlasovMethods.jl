@@ -124,29 +124,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** #62
 
-### K36 · A metriplectic Picard step whose particles leave the velocity domain stops with the model's `DomainError`.
+### K36 · A metriplectic midpoint step whose particles leave the velocity domain stops with the model's `DomainError`.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `xsol, status = if cached`
-- **evidence:** With `ν = 1e6` at `ti = 4`, all 64 particles leave the `-2.0 .. 2.0` velocity
+- **location:** `src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`
+- **evidence:** With `ν = 1e6` at `step_count = 3`, all 64 particles leave the `-2.0 .. 2.0` velocity
   support and `_projection!` throws `DomainError: … 64 of 64 particles left the velocity domain …`
-  from inside the solve (`src/models/lenard_bernstein_metriplectic.jl` `xsol, status = if cached`).
+  from inside the solve (`src/methods/collision_integrator.jl` `xsol, status = _run_solve!(integrator.solver, integrator.x0, solve_params, integrator.options)`).
   The residual returns `NaN` there and keeps the error, both members of the default `Fallback` stop
   `NONFINITE`, and the step throws that `DomainError`
-  (`src/models/lenard_bernstein_metriplectic.jl` `domain_error[] === nothing || throw(domain_error[])`),
+  (`src/methods/collision_integrator.jl` `if catch_de && integrator.domain_error[] !== nothing`),
   so the caller sees it and not the residual-and-count `ErrorException` the author decided for a
   solve that does not converge or meets a `NaN`. The error is loud, so the solve never returns in
   silence.
 - **kind:** found late
-- **found:** 2026-10-04
-
-### K42 · `Picard_iterate_over_particles` takes `dv` and ignores it.
-
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `function Picard_iterate_over_particles(dv::AbstractArray{ST}`
-- **evidence:** The wrapper does not read `dv` after its signature; it passes the other arguments
-  to `Picard_iterate_over_particles!`, forwarding `m` and `β` to `GeometricSolvers.Anderson` or
-  `GeometricSolvers.Picard` when `method === nothing`. `dv` stays so that call sites do not
-  change. Removing it is an API change.
-- **kind:** dead code
 - **found:** 2026-10-04
 
 ### K48 · The collision test and its reference generator define the same fixture twice.
@@ -160,16 +150,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   change to one copy that is not made in the other makes the test compare against references
   from a different input. A shared file is not a simple fix: the generator runs on the tree
   whose arithmetic is the reference, which can be a tree without the shared file.
-- **kind:** missing test
-- **found:** #69
-
-### K49 · The `which(f!, …)` assertion of the metriplectic collision test cannot fail.
-
-- **location:** `test/integration/collision_operators.jl` `m = which(VlasovMethods.f!,`
-- **evidence:** `f!` has one method (`src/models/lenard_bernstein_metriplectic.jl` `function f!(f::AbstractArray{T},`),
-  and its last argument is `mlb::MetriplecticLenardBernstein`. So `which(VlasovMethods.f!, …)`
-  either returns that method, and the `@test` passes, or throws a `MethodError`. The value pin
-  above it already runs `f!` through the Picard step. Whether to keep the assertion is open.
 - **kind:** missing test
 - **found:** #69
 
@@ -1101,8 +1081,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/methods/method.jl` `function _run_solve!(`
 - **evidence:** `_run_solve!` (`src/methods/method.jl` `function _run_solve!(`) reads `solver.state`, `solver.prob` and `solver.method` of a
-  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The Landau step reads
-  `src/methods/Landau_solver.jl` `landau.solver.x`. `_needs_jacobian` reads
+  `GeometricSolvers.NonlinearSolver` and assigns `solver.state`. The discrete-gradient
+  step reads `src/methods/discrete_gradient.jl` `cached_solver.x isa Vector{T}`. `_needs_jacobian` reads
   `Anderson.member`, `Broyden.member` and `Fallback.members` (`src/methods/method.jl` `_needs_jacobian(m::GeometricSolvers.Anderson)`), and
   `_member_count` reads `Fallback.members` (`src/methods/method.jl` `_member_count(m::GeometricSolvers.Fallback)`). `relax_frozen` of
   `scripts/lenard_bernstein.jl` calls `_run_solve!`. In GeometricSolvers 0.1.0,
@@ -1115,28 +1095,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** upstream
 - **found:** #171
 
-### K160 · The empty-particle guards of the Landau steps call the vector field and depend on it to throw.
+### K160 · The empty-particle guard of `discrete_gradient_step!` calls the discrete gradient and depends on the model to throw.
 
-- **location:** `src/methods/Landau_solver.jl` `if isempty(v_guess)`
-- **evidence:** `Picard_iterate_Landau_nls!` (`src/methods/Landau_solver.jl` `if isempty(v_guess)`) and `discrete_gradient_step!`
-  (`src/methods/discrete_gradient.jl` `if isempty(vn)`) evaluate the vector field on an empty particle list
-  only so that the model throws its `DomainError` before a solver of length 0 is built.
-  `_landau_solver` returns `nothing` for zero particles, so a vector field that did not throw
-  would let the Landau step go on to `nothing.state`. The "refused arguments" testset of
-  `test/integration/landau_solver.jl` asserts the `DomainError` of the model.
+- **location:** `src/methods/discrete_gradient.jl` `if isempty(vn)`
+- **evidence:** `discrete_gradient_step!` (`src/methods/discrete_gradient.jl` `if isempty(vn)`)
+  evaluates `discrete_gradient!` on an empty particle list only so that the model throws its
+  `DomainError` before a solver of length 0 is built. `_dg_solver` returns `nothing` for zero
+  particles, so a model whose projection did not throw would let the step go on to
+  `nothing.state`. The "the errors of the model pass through the step" testset of
+  `test/methods/discrete_gradient.jl` asserts the `DomainError` of the model.
 - **kind:** defect
-- **found:** #171
-
-### K161 · The messages of the Landau and metriplectic Lenard–Bernstein steps name a Picard solve, where the default method is an Anderson fallback.
-
-- **location:** `src/methods/Landau_solver.jl` `error("the Landau Picard iteration did not converge`
-- **evidence:** `Picard_iterate_Landau_nls!` throws "the Landau Picard iteration did not
-  converge" (`src/methods/Landau_solver.jl` `error("the Landau Picard iteration did not converge`) and sends each residual as the `@debug` message "Landau Picard residual";
-  `Picard_iterate_over_particles!` throws "the Picard solve of the metriplectic Lenard–Bernstein
-  step did not converge" (`src/models/lenard_bernstein_metriplectic.jl` `error("the Picard solve of the metriplectic Lenard–Bernstein step did not converge`). The default
-  method of each step is a `GeometricSolvers.Fallback` of two `Anderson` methods. Tests match
-  these texts, and the functions keep "Picard" in their names.
-- **kind:** docs
 - **found:** #171
 
 ### K162 · `relax_frozen` of the Lenard–Bernstein driver reaches names that VlasovMethods does not export, and gives each member of the fallback the whole `RATE_SOLVER_ITERATIONS`.
@@ -1195,18 +1163,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #176
 
-### K172 · The testset "the stored derivative is the field at the solved iterate" checks the field at the returned `v`, which the metriplectic step takes one fixed-point update past the solved iterate `v_k`.
-
-- **location:** `test/integration/metriplectic_solve.jl` `@testset "the stored derivative is the field at the solved iterate"`
-- **evidence:** `Picard_iterate_over_particles!` returns `v = vn + Δt v̇((vn + v_k)/2)`
-  (`src/models/lenard_bernstein_metriplectic.jl` `v .= vn .+ Δt .* v̇_midpoint`) and stores the
-  field at that `v` in column 1 of `dv_history`
-  (`src/models/lenard_bernstein_metriplectic.jl` `collisional_vectorfield!(v̇_midpoint, v, mlb)`).
-  The testset compares column 1 with the field at the returned `v`, which is right; its name and
-  its comment say "solved iterate".
-- **kind:** docs
-- **found:** #177
-
 ### K173 · `scripts/lenard_bernstein_metriplectic_exit_update.jl` rebuilds the metriplectic step without the exit update from names that VlasovMethods does not export, so its "without" column can drift from the package's step.
 
 - **location:** `scripts/lenard_bernstein_metriplectic_exit_update.jl:40`
@@ -1218,16 +1174,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #177
 
-### K174 · The exit update of the metriplectic Lenard–Bernstein step can leave a residual above `abstol` in a stiff step.
+### K174 · The exit update of the metriplectic Lenard–Bernstein midpoint step can leave a residual above `abstol` in a stiff step.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `v .= vn .+ Δt .* v̇_midpoint`
-- **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and returns
-  `v = vn + Δt v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
-  order `(Δt/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
+- **location:** `src/methods/collision_integrator.jl` `integrator.state_work .= vn .+ h .* integrator.rhs_work`
+- **evidence:** the step accepts the iterate `v_k` at `‖r(v_k)‖ ≤ abstol` and writes
+  `v = vn + h v̇((vn + v_k)/2)`, one undamped Picard step past `v_k`, whose residual is to first
+  order `(h/2) J r(v_k)`. With `abstol = 1e-10`, `Δt = 1e-3` and 64 particles, every solve
   returns `SUCCESS` and `‖r(v)‖ / abstol` is 1.83 (`DoughertyBracket`, `ν = 10`), 1.77
   (`JeyakumarBracket`, `ν = 10`), 7.78 (`JeyakumarBracket`, `ν = 30`) and 5.32
-  (`JeyakumarBracket`, `ν = 100`). The docstring states the bound. A guard, such as a second
-  residual test after the update or no update in a stiff step, is left to its own change.
+  (`JeyakumarBracket`, `ν = 100`). A guard, such as a second residual test after the update or no
+  update in a stiff step, is left to its own change.
 - **kind:** defect
 - **found:** #177
 
@@ -2153,7 +2109,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K252 · On #236, `scripts/lenard_bernstein.jl --quick --case shifted-normal --method dougherty` stops at step 15 with the `ErrorException` of a Picard solve that ends `MAXITERS`, where `main` completes all 63 steps.
 
-- **location:** `src/models/lenard_bernstein_metriplectic.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
+- **location:** `src/methods/method.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
 - **evidence:** The run stops with "the Picard solve of the metriplectic Lenard–Bernstein step did
   not converge (MAXITERS): residual = 1.2591811688541521e-5, iterations = 998"; the same command
   on `main` (`127567fa`) completes, and its rate check gives the same fitted rate on both trees
@@ -2181,7 +2137,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/methods/discrete_gradient.jl` `isfinite(abstol) && abstol > 0 ||`
 - **evidence:** `discrete_gradient_step!` converts `Δt` to `T` before its finiteness and
   positivity check, but checks `abstol` in its input type (`src/methods/discrete_gradient.jl`
-  `isfinite(abstol) && abstol > 0 ||`) before `_landau_options(T, abstol, ...)` converts it to
+  `isfinite(abstol) && abstol > 0 ||`) before `_collision_options(T, abstol, ...)` converts it to
   `T(abstol)`. On a `Float32` `PairwiseLandau` model, `abstol = 1e300` overflows to
   `f_abstol = Inf32` and returns `(iterations = 1, …)` whatever the residual, at `γ = -3` and
   at `γ = 0`. `abstol = 1e-50` also passes the guard and underflows to `f_abstol = 0.0f0`: the

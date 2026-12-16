@@ -19,6 +19,31 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
+  (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
+  working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching
+  across `MidpointScheme()` and `DiscreteGradientScheme(gradient)` with ≤ 1 KiB steady-state
+  allocations from step 4 onward in `Float32` and `Float64` for `MidpointScheme()` and
+  `AVFGradient` `DiscreteGradientScheme` on default methods.
+- **`MidpointScheme` selects implicit-midpoint collision stepping in `CollisionIntegrator`**,
+  with optional startup midpoint extrapolation (steps 1–3) and cubic Hermite extrapolation from
+  step 4 onward, preserving `MetriplecticLenardBernstein` trial `DomainError` fallback recovery
+  and `Landau` max-norm fixed-point solving.
+- **`DiscreteGradientScheme` selects discrete-gradient collision stepping in `CollisionIntegrator`**,
+  wrapping `GonzalezGradient()` or `AVFGradient(nq)` for any metriplectic `CollisionOperator`
+  implementing `state_array`, `entropy_value`, `entropy_gradient!`, and `apply_bracket!`
+  (1D/2D `MetriplecticLenardBernstein` with `DoughertyBracket` or `JeyakumarBracket`, and
+  `PairwiseLandau`).
+- **`step!` advances a `CollisionIntegrator` by one step in place** and returns
+  `(iterations = …, residual = …)`, validating accepted states before updating stored particle
+  velocities and leaving state and history buffers untouched on non-convergence or `DomainError`;
+  `run!(integrator, nsteps)` and `run!(integrator, h5file, nsteps)` advance multiple steps (with
+  `nsteps == 0` returning cleanly without mutating state or calling the solver).
+- **Generic `discrete_gradient!` and `discrete_gradient_step!` support 1D and 2D
+  `MetriplecticLenardBernstein` (both `DoughertyBracket` and `JeyakumarBracket`) in addition to
+  `PairwiseLandau`**, in `Float32` and `Float64`, conserving momentum and kinetic energy and
+  satisfying the discrete H-theorem via the unified `state_array`, `entropy_value`,
+  `entropy_gradient!`, and `apply_bracket!` (without `ν`) interface.
 - **`MetriplecticLenardBernstein` supports arbitrary velocity dimensions (`VD ≥ 1`, tested in 1D
   and 2D) via the covariant Gram-determinant Dougherty and Jeyakumar brackets.** Both
   `DoughertyBracket()` and `JeyakumarBracket()` conserve momentum and kinetic energy to round-off
@@ -855,6 +880,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`Picard_iterate_over_particles` is removed with no deprecated alias (closes K42).** Use
+  `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
+- **`Picard_iterate_over_particles!` is removed with no deprecated alias (closes K49, K161, K172).**
+  Use `CollisionIntegrator(model, Δt; scheme = MidpointScheme(), ...)` with `step!` or `run!`.
+  `Picard_iterate_Landau_nls!` and `src/methods/Landau_solver.jl` are likewise removed and
+  folded into `src/methods/collision_integrator.jl`, `MetriplecticLenardBernstein` replaces its
+  `picard` field with a preallocated discrete-gradient `solver` field, and `Landau` drops its
+  standalone `solver` field.
 - **`Landau` and `PairwiseLandau` subtype `CollisionOperator`, rename `dist` to `distribution`,
   decouple `PairwiseLandau` onto `PairwiseLandauCache`, and unify `collisional_vectorfield!(v̇, v, model)`
   to three arguments (closes K159, K168).** `Landau` replaces its `dist` field with `distribution`

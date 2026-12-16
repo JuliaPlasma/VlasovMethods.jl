@@ -147,10 +147,9 @@ The gradient ``\partial S_h / \partial v_\alpha`` differentiates the ``L^2`` pro
 ``f_s'/f_s``. The entropy is defined where ``f_s`` is negative, so this operator needs no
 positive projection; a node where ``f_s`` is zero throws.
 
-[`Picard_iterate_over_particles!`](@ref) takes one implicit-midpoint step, solved by
-GeometricSolvers with an Anderson-accelerated fixed-point fallback by default. The caller keeps
-the two previous states and a history of two vector fields, from which the step extrapolates its
-initial guess:
+[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) advances the model by
+implicit-midpoint steps, solved by GeometricSolvers with an Anderson-accelerated fixed-point
+fallback by default, and owns the nonlinear solver workspace and extrapolation history:
 
 ```@example mplb
 using LinearAlgebra
@@ -167,22 +166,20 @@ sdist = SplineDistribution(1, 1, 21, 4, (-10.0, 10.0))
 model = MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist);
     ν = 1.0, bracket = DoughertyBracket())
 
-function march(model, v₀, Δt, nsteps)
+function march(model, Δt, nsteps)
+    v₀ = copy(model.distribution.particles.v[1, :])
     v = zeros(length(v₀), nsteps + 1)
     v[:, 1] = v₀
     abstol = 8 * eps() * norm(v₀)
-    history = zeros(length(v₀), 2)
-    vnew, vn, vn_minus_one = similar(v₀), copy(v₀), copy(v₀)
+    integrator = CollisionIntegrator(model, Δt; scheme = MidpointScheme(), abstol)
     for k in 1:nsteps
-        Picard_iterate_over_particles!(vnew, vn, vn_minus_one, history, k, k * Δt, Δt,
-            abstol, 1e-50, model)
-        v[:, k + 1] = vnew
-        vnew, vn, vn_minus_one = vn_minus_one, vnew, vn
+        step!(integrator)
+        v[:, k + 1] = model.distribution.particles.v[1, :]
     end
     return v
 end
 
-v = march(model, pdist.particles.v[1, :], 1e-3, 30)
+v = march(model, 1e-3, 30)
 
 w = pdist.particles.w[1, :]
 entropy = CollisionEntropy(sdist)
@@ -195,8 +192,8 @@ end
  entropy_decreases = issorted(S; rev = true))
 ```
 
-The step reads the particle weights from the model, and it does not write the particles: the
-caller keeps the velocities. A solve that does not converge throws an error that names the return
-code, the residual and the iteration count. The section
+[`step!`](@ref) reads the particle weights from the model and updates the stored particle
+velocities in place once a step is accepted and validated. A solve that does not converge throws
+an error that names the return code, the residual and the evaluation count. The section
 [Metriplectic particle methods for the Lenard–Bernstein operator](@ref) runs the three tests of
 the manuscript for both brackets.
