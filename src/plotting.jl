@@ -275,7 +275,7 @@ Each top-row panel draws the spline density `f` and its dashed derivative `df` o
 `vdomain` (and, for particle panels, the normalised 80-bin histogram of `v` on `vdomain`), with the
 legend in the top-left corner of the first column. Each bottom-row panel spans `vdomain`
 horizontally and draws `v̇` against `v` as a scatter of marker size 2 (particle panels) or
-`rhs` on `vgrid` as a curve (pure B-spline panels) with independent vertical limits fitted to that
+`rhs` on `vdomain` as a curve (pure B-spline panels) with independent vertical limits fitted to that
 column, so a multi-panel initial/final plot zooms in on the final right-hand side's vertical scale.
 
 # Throws
