@@ -9,7 +9,8 @@ using VlasovMethods: SAcceleration, VAcceleration, projection!, update_potential
                      _electric_field
 
 # `ParticleDistribution(xdim, vdim, npart)` always fills `Float64` zeros, so the `Float32` case
-# builds its `ParticleList` from a `Float32` matrix, with the same variables.
+# builds its `ParticleList` from a `Float32` matrix, with `w` as a variable row beside `x`, `v`
+# and `z`.
 function particle_distribution(::Type{T}, npart) where {T}
     z = zeros(T, 3, npart)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
