@@ -192,17 +192,28 @@ their own, except for what they removed and narrowed, which is listed in full be
   smaller lattice and fewer steps. A run that stops early, on a `DomainError` or on a solve that
   does not converge, keeps its reached steps in the record with `stopped_at` and `stop_reason`,
   and the script exits `1` after it has written all its files.
-- **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the right-hand
-  side and the spline projection of a collision run as an animation**, one frame per element of
-  `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. Each frame has the
-  fields of a panel of `plot_velocity_projections` and the right-hand side `v̇` at its `v`. Both
-  panels keep one set of limits over the whole animation, taken from all frames, so that the
-  frames compare. The right-hand side of a relaxing cloud shrinks by orders of magnitude (about
-  40 times from `t = 0` to `t = 0.5` under `LenardBernstein` from the normal distribution of
+- **`animate_velocity_projections(path, frames; vdomain, framerate = 10)` writes the spline
+  projection and the right-hand side of a collision run as an animation**, one frame per element
+  of `frames`, into `path`, whose extension (`.gif`, `.mp4`) selects the format. The solution
+  panel (the spline projection, its derivative and, for particle frames, the histogram) is on the
+  left and the right-hand side on the right. Each frame has the fields of a panel of
+  `plot_velocity_projections` and the right-hand side `v̇` at its `v`. Both panels keep one set
+  of limits over the whole animation, taken from all frames, so that the frames compare. The
+  right-hand side of a relaxing cloud shrinks by orders of magnitude (about 40 times from
+  `t = 0` to `t = 0.5` under `LenardBernstein` from the normal distribution of
   `scripts/lenard_bernstein.jl`, on its former basis of 41 knots), so its later frames lie close
   to zero.
-- **`plot_velocity_projections` takes `rhs_title`**, by default the former fixed title
+- **A panel of `plot_velocity_projections` takes the optional field `rhs_title`**, by default
+  `"right-hand side at "` followed by the `title` of the panel, where the title was the fixed
   `"right-hand side at t = 0"`, so that a right-hand side evaluated at another time names it.
+- **`plot_velocity_projections` and `animate_velocity_projections` draw pure B-spline
+  distributions as well as particle clouds.** A panel or frame with `v = nothing` (or without a
+  field `v`) and a callable `rhs`, the time derivative `∂ₜf_s(v)`, takes the place of the fields
+  `v` and `v̇` of a particle panel. Its solution panel draws the spline `f` and its dashed
+  derivative `df` without a histogram, and its right-hand side panel draws `rhs` over `vdomain`
+  as a curve, where a particle panel draws `v̇` against `v` as a scatter. The frames of one
+  animation are all particle frames or all pure B-spline frames, and a mixture throws an
+  `ArgumentError`.
 - **`scripts/lenard_bernstein.jl` is the one Lenard–Bernstein driver: it absorbs
   `scripts/lenard_bernstein_metriplectic.jl`, which is removed, and runs every pair of
   `--case normal|shifted-normal|double-maxwellian|uniform` and
@@ -1003,13 +1014,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
-- **`plot_velocity_projections` now takes `plot_velocity_projections(panels; vdomain)` and draws
-  each right-hand side directly below its solution panel with independent vertical limits**,
-  supporting both particle panels (`v`, `v̇`, `f`, `df`, `title`) and pure B-spline panels
-  (`v = nothing`, `rhs`, `f`, `df`, `title`). **`animate_velocity_projections` places the solution
-  panel on the left and the right-hand side on the right** and supports pure B-spline frames;
-  `scripts/lenard_bernstein.jl` now writes `_projections_{initial,final,initial_final}.pdf` and
-  `_projections.gif` for pure B-spline runs as well as particle runs.
+- **`plot_velocity_projections(v, v̇, panels; vdomain)` is replaced by
+  `plot_velocity_projections(panels; vdomain)`: the positional arguments `v` and `v̇` are
+  removed, with no deprecated alias.** The figure has one column per panel, with the solution on
+  top and its right-hand side directly below, each right-hand side panel with its own vertical
+  limits, in `700 * length(panels) × 700` pixels. It was one row of `1600 × 450` pixels with a
+  single right-hand side panel first, drawn from the one `v` and `v̇`.
+  Use `plot_velocity_projections(panels; vdomain)`, with `v̇` and the optional `rhs_title` as
+  fields of each panel.
 - **`plot_collision_distribution` is removed with no deprecated alias.** Use
   `plot_distribution(f_init, f_final; xdomain, vdomain, nx = 100, nv = 100)`.
 - **`plot_drift` is removed with no deprecated alias.** Use
@@ -1514,6 +1526,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/lenard_bernstein.jl` writes the projection figures for pure B-spline runs as well as
+  for particle runs**: `<stem>_projections_initial_final.pdf`, `<stem>_projections_initial.pdf`,
+  `<stem>_projections_final.pdf` and the animation `<stem>_projections.gif`, each showing the
+  spline `f`, its derivative and the right-hand side `∂ₜf_s` over the velocity domain. The three
+  PDF figures put the right-hand side below the solution; the animation puts it to the right.
 - **The skewed-bimodal Mehler check of `scripts/lenard_bernstein.jl` takes tolerances derived from
   the discretisation error, and `scripts/gate.jl` checks them.** The pure B-spline check passes
   where the `L²` error of the final density against `mehler_density` is below `2.2e-4` (it was

@@ -542,11 +542,8 @@ end
 # of their width, or by 0.05 where every value is zero.
 function _padded_limits(values)
     lo, hi = extrema(Iterators.filter(isfinite, values); init = (0.0, 0.0))
-    span = hi - lo
-    pad = (hi > lo && isfinite(span) ? span : 1.0) / 20
-    ylo = isfinite(lo - pad) && isfinite(hi - (lo - pad)) ? lo - pad : lo
-    yhi = isfinite(hi + pad) && isfinite((hi + pad) - ylo) ? hi + pad : hi
-    return (ylo, yhi)
+    pad = (hi > lo ? hi - lo : 1.0) / 20
+    return (lo - pad, hi + pad)
 end
 
 # The largest bar of the histogram of `v` on `edges`, normalised as a probability density as
@@ -574,77 +571,78 @@ function _velocity_projection_animation(frames; vdomain)
         _validate_projection_entry(frame, "frame")
     end
     vgrid, edges = _velocity_grids(vdomain)
-    xlimits = (first(vgrid), last(vgrid))
 
     current = Observable(1)
     show!(i) = (current[] = i)
-    common(evaluated, key) = mapreduce(d -> eltype(d[key]), promote_type, evaluated)
     fig = Figure(size = (1200, 450))
-    if has_particles
-        let
-            # every frame is evaluated before the first is drawn, so that the limits hold all of them
-            evaluated = map(frame_list) do frame
-                (v = frame.v, v̇ = frame.v̇, f = frame.f.(vgrid), df = frame.df.(vgrid),
-                    title = string(frame.title))
-            end
-            # each series is a `Vector` of one element type over all frames: an observable keeps the type
-            # of the first frame it shows and converts every later frame to it
-            Tv = common(evaluated, :v)
-            Tv̇ = common(evaluated, :v̇)
-            Tf = common(evaluated, :f)
-            Tdf = common(evaluated, :df)
-            data = map(evaluated) do d
-                (v = Vector{Tv}(d.v), points = Point2{promote_type(Tv, Tv̇)}.(d.v, d.v̇),
-                    f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), title = d.title)
-            end
-            densities = (_largest_density(frame.v, edges) for frame in data)
-            projection_limits = _padded_limits(Iterators.flatten((densities,
-                (y for frame in data for y in frame.f),
-                (y for frame in data for y in frame.df))))
-            rhs_limits = (_padded_limits(v for frame in frame_list for v in frame.v),
-                _padded_limits(v̇ for frame in frame_list for v̇ in frame.v̇))
+    draw! = has_particles ? _particle_projection_animation! : _spline_projection_animation!
+    indices = draw!(fig, current, frame_list, vgrid, edges)
+    return fig, indices, show!
+end
 
-            frame = lift(i -> data[i], current)
-            ax = Axis(
-                fig[1, 1]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
-                limits = (xlimits, projection_limits))
-            _projection_panel!(ax, lift(d -> d.v, frame), lift(d -> d.f, frame),
-                lift(d -> d.df, frame), vgrid, edges; legend = true)
-            rhs = Axis(fig[1, 2]; xlabel = "v", ylabel = "v̇",
-                title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
-            scatter!(rhs, lift(d -> d.points, frame); markersize = 2)
-            return fig, eachindex(data), show!
-        end
-    else
-        let
-            evaluated = map(frame_list) do frame
-                (f = frame.f.(vgrid), df = frame.df.(vgrid), rhs = frame.rhs.(vgrid),
-                    title = string(frame.title))
-            end
-            Tf = common(evaluated, :f)
-            Tdf = common(evaluated, :df)
-            Trhs = common(evaluated, :rhs)
-            data = map(evaluated) do d
-                (f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), rhs = Vector{Trhs}(d.rhs),
-                    title = d.title)
-            end
-            projection_limits = _padded_limits(Iterators.flatten((
-                (y for frame in data for y in frame.f),
-                (y for frame in data for y in frame.df))))
-            rhs_limits = (xlimits, _padded_limits(y for frame in data for y in frame.rhs))
+# The element type of the series `key` over all evaluated frames. Each series is a `Vector` of
+# one element type over all frames: an observable keeps the type of the first frame it shows and
+# converts every later frame to it.
+_common_eltype(evaluated, key) = mapreduce(d -> eltype(d[key]), promote_type, evaluated)
 
-            frame = lift(i -> data[i], current)
-            ax = Axis(
-                fig[1, 1]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
-                limits = (xlimits, projection_limits))
-            _projection_panel!(ax, nothing, lift(d -> d.f, frame), lift(d -> d.df, frame),
-                vgrid, edges; legend = true)
-            rhs = Axis(fig[1, 2]; xlabel = "v", ylabel = "∂ₜf",
-                title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
-            lines!(rhs, vgrid, lift(d -> d.rhs, frame); color = :steelblue)
-            return fig, eachindex(data), show!
-        end
+# The two panels of an animation of particle frames in `fig`, showing the frame of index
+# `current[]`, and the indices of the frames. Every frame is evaluated before the first is drawn,
+# so that the limits hold all of them.
+function _particle_projection_animation!(fig, current, frame_list, vgrid, edges)
+    evaluated = map(frame_list) do frame
+        (v = frame.v, v̇ = frame.v̇, f = frame.f.(vgrid), df = frame.df.(vgrid),
+            title = string(frame.title))
     end
+    Tv, Tv̇ = _common_eltype(evaluated, :v), _common_eltype(evaluated, :v̇)
+    Tf, Tdf = _common_eltype(evaluated, :f), _common_eltype(evaluated, :df)
+    data = map(evaluated) do d
+        (v = Vector{Tv}(d.v), points = Point2{promote_type(Tv, Tv̇)}.(d.v, d.v̇),
+            f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), title = d.title)
+    end
+    densities = (_largest_density(frame.v, edges) for frame in data)
+    projection_limits = _padded_limits(Iterators.flatten((densities,
+        (y for frame in data for y in frame.f), (y for frame in data for y in frame.df))))
+    rhs_limits = (_padded_limits(v for frame in frame_list for v in frame.v),
+        _padded_limits(v̇ for frame in frame_list for v̇ in frame.v̇))
+
+    frame = lift(i -> data[i], current)
+    ax = Axis(fig[1, 1]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
+        limits = ((first(vgrid), last(vgrid)), projection_limits))
+    _projection_panel!(ax, lift(d -> d.v, frame), lift(d -> d.f, frame),
+        lift(d -> d.df, frame), vgrid, edges; legend = true)
+    rhs = Axis(fig[1, 2]; xlabel = "v", ylabel = "v̇",
+        title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
+    scatter!(rhs, lift(d -> d.points, frame); markersize = 2)
+    return eachindex(data)
+end
+
+# The two panels of an animation of pure B-spline frames in `fig`, showing the frame of index
+# `current[]`, and the indices of the frames.
+function _spline_projection_animation!(fig, current, frame_list, vgrid, edges)
+    evaluated = map(frame_list) do frame
+        (f = frame.f.(vgrid), df = frame.df.(vgrid), rhs = frame.rhs.(vgrid),
+            title = string(frame.title))
+    end
+    Tf, Tdf = _common_eltype(evaluated, :f), _common_eltype(evaluated, :df)
+    Trhs = _common_eltype(evaluated, :rhs)
+    data = map(evaluated) do d
+        (f = Vector{Tf}(d.f), df = Vector{Tdf}(d.df), rhs = Vector{Trhs}(d.rhs),
+            title = d.title)
+    end
+    xlimits = (first(vgrid), last(vgrid))
+    projection_limits = _padded_limits(Iterators.flatten((
+        (y for frame in data for y in frame.f), (y for frame in data for y in frame.df))))
+    rhs_limits = (xlimits, _padded_limits(y for frame in data for y in frame.rhs))
+
+    frame = lift(i -> data[i], current)
+    ax = Axis(fig[1, 1]; xlabel = "v", ylabel = "f", title = lift(d -> d.title, frame),
+        limits = (xlimits, projection_limits))
+    _projection_panel!(ax, nothing, lift(d -> d.f, frame), lift(d -> d.df, frame),
+        vgrid, edges; legend = true)
+    rhs = Axis(fig[1, 2]; xlabel = "v", ylabel = "∂ₜf",
+        title = lift(d -> "right-hand side at " * d.title, frame), limits = rhs_limits)
+    lines!(rhs, vgrid, lift(d -> d.rhs, frame); color = :steelblue)
+    return eachindex(data)
 end
 
 function VlasovMethods.animate_velocity_projections(path::AbstractString, frames;

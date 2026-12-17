@@ -741,12 +741,19 @@ end
     @test ax_sol1.layoutobservables.suggestedbbox[].origin[1] <
           ax_sol2.layoutobservables.suggestedbbox[].origin[1]
 
-    # column 2 right-hand side zooms independently to the final state's much smaller y-scale
-    lim1 = ax_rhs1.finallimits[]
-    lim2 = ax_rhs2.finallimits[]
-    @test lim1.widths[2] ≈ 6.6 atol = 1e-4
-    @test lim2.widths[2] ≈ 0.033 atol = 1e-4
-    @test lim2.widths[2] < lim1.widths[2] / 100
+    # every panel spans `vdomain` horizontally; each right-hand side panel spans its own `v̇`
+    # vertically, widened by 5 % of the width on both sides: -3 to 3 by 0.3, and -0.02 to 0.01 by
+    # 0.0015. The limits are computed in `T`, so they hold to a few ulps of `T`.
+    rtol = 8 * eps(T)
+    for ax in axes
+        @test all(isapprox.(
+            (ax.finallimits[].origin[1], ax.finallimits[].widths[1]), (-2, 4);
+            rtol))
+    end
+    for (ax, (ylo, height)) in ((ax_rhs1, (-3.3, 6.6)), (ax_rhs2, (-0.0215, 0.033)))
+        @test ax.finallimits[].origin[2] ≈ ylo rtol = rtol
+        @test ax.finallimits[].widths[2] ≈ height rtol = rtol
+    end
 
     vgrid = range(T(-2), T(2); length = 201)
     for (ax_sol, ax_rhs, panel) in ((ax_sol1, ax_rhs1, panels[1]), (
@@ -803,7 +810,14 @@ end
     @test srhs2 isa Lines
     @test last.(srhs1[1][]) ≈ spline_panels[1].rhs.(vgrid)
     @test last.(srhs2[1][]) ≈ spline_panels[2].rhs.(vgrid)
-    @test saxes[4].finallimits[].widths[2] < saxes[2].finallimits[].widths[2] / 50
+    # -4 to 4 widened by 0.4, and -0.04 to 0.04 widened by 0.004, over `vdomain`
+    for (ax, (ylo, height)) in ((saxes[2], (-4.4, 8.8)), (saxes[4], (-0.044, 0.088)))
+        @test all(isapprox.(
+            (ax.finallimits[].origin[1], ax.finallimits[].widths[1]), (-2, 4);
+            rtol))
+        @test ax.finallimits[].origin[2] ≈ ylo rtol = rtol
+        @test ax.finallimits[].widths[2] ≈ height rtol = rtol
+    end
     sfile = tempname() * ".png"
     save(sfile, sfig)
     @test filesize(sfile) > 0

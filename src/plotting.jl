@@ -246,7 +246,7 @@ function plot_phase_space end
 @doc raw"""
     plot_velocity_projections(panels; vdomain) -> Figure
 
-Draw one column per element of `panels` with the velocity distribution in the top row and the
+One column per element of `panels`, with the velocity distribution in the top row and the
 model's right-hand side directly below it in the bottom row, in a `Figure` of
 `700 * length(panels) × 700` pixels.
 
@@ -289,9 +289,9 @@ function plot_velocity_projections end
 @doc raw"""
     animate_velocity_projections(path, frames; vdomain, framerate = 10) -> path
 
-Record the frames of a 1D collision run into `path`: in each frame, the solution panel sits on the
-left and the model's right-hand side sits on the right, in a `Figure` of `1200 × 450` pixels. The
-extension of `path`, such as `.gif` or `.mp4`, selects the format.
+The frames of a 1D collision run as an animation in the file `path`: in each frame, the solution
+panel on the left and the model's right-hand side on the right, in a `Figure` of `1200 × 450`
+pixels. The extension of `path`, such as `.gif` or `.mp4`, selects the format.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
@@ -317,7 +317,8 @@ spans `vdomain` horizontally and the range of every value of the histograms (if 
 across all frames vertically; the right panel spans all `v` (or `vdomain` for pure B-spline frames)
 horizontally and all right-hand-side values vertically. Each range includes zero and is widened on
 both sides by 5 % of its width, or by 0.05 where all values are zero. Non-finite values are
-ignored.
+ignored. The right-hand side of a relaxing distribution can shrink by orders of magnitude, so its
+later frames can lie close to zero on the right panel.
 
 # Throws
 
