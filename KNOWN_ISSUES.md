@@ -2186,6 +2186,37 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
+### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+
+- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
+- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
+  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
+  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
+  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
+  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
+  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
+  resolved above eps * ε_μ`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
+- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
+  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
+  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
+  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
+  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
+  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
+  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
+  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
+  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
+  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
+  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
+  `1.54e-13` at `M = 100`).
+- **kind:** found late
+- **found:** 2026-12-15
+
 ### K264 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
 
 - **location:** `src/examples/skewed_bimodal.jl` `function density(params::SkewedBimodal{K, P}, v::Real)`
@@ -2218,35 +2249,26 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-14
 
-### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+### K266 · Upstream `Makie.Axis` and `Makie.Colorbar` throw on finite limits whose span overflows `Float64` or whose color range reaches `≳ 1e307`.
 
-- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
-- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
-  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
-  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
-  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
-  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
-  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
-  resolved above eps * ε_μ`.
-- **kind:** found late
-- **found:** 2026-12-14
-
-### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
-
-- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
-- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
-  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
-  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
-  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
-  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
-  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
-  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
-  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
-  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
-  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
-  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
-  `1.54e-13` at `M = 100`).
-- **kind:** found late
+- **location:** `Makie` v0.24.17, `src/makielayout/blocks/axis.jl:737` and `src/tick_format.jl:69`; `PlotUtils` v1.5.1, `src/ticks.jl:194`
+- **evidence:** Reproduced identically on raw `CairoMakie` v0.15.17 (`Makie` v0.24.17, `PlotUtils`
+  v1.5.1) without `VlasovMethods` wrappers:
+  (a) `Makie.Axis` forms `HyperRectangle` `widths = hi - lo`, so any finite interval with
+  `hi - lo > floatmax(Float64)` (such as `Axis(fig[1, 1]; limits = (-1e308, 1e308, 0.0, 1.0))`
+  with `lines!(ax, [-1e308, 1e308], [0.0, 1.0])`) overflows the upper bound to `Inf` and throws
+  `ErrorException: Invalid x-limits (-1.0e308, Inf) for scale identity which is defined on the
+  interval -Inf .. Inf (open)` in `validate_limits_for_scales` (`Makie` v0.24.17,
+  `src/makielayout/blocks/axis.jl:737`).
+  (b) `Makie.Colorbar` logs `Warning: No strict ticks found` (`PlotUtils` v1.5.1,
+  `src/ticks.jl:194`) and throws `ArgumentError: No value arguments present` in `_split_scientific`
+  (`Makie` v0.24.17, `src/tick_format.jl:69`) when `colorrange` reaches `≳ 1e307` (reproduced with
+  `heatmap!(ax, [-1.0, 1.0], [-1.0, 1.0], ...; colorrange = (0.0, floatmax(Float64)))` and
+  `colorrange = (-1e308, 1e308)` followed by `Colorbar(fig[1, 2], hm)` and `save`).
+  `ext/collision_plotting.jl` (`function _safe_padded_limits(` and
+  `function _add_2d_legend_and_colorbar!(`) preserves finite spans when `hi - lo` is finite and
+  leaves valid caller inputs unclipped in code.
+- **kind:** upstream
 - **found:** 2026-12-15
 
 ### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.

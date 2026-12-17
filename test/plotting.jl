@@ -33,15 +33,19 @@ using VlasovMethods
         @assert Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt) === nothing
         const PLOTTING = (VlasovMethods.plot_distribution, VlasovMethods.plot_particles,
             VlasovMethods.plot_series, VlasovMethods.plot_groups, VlasovMethods.plot_damping,
-            VlasovMethods.plot_phase_space, VlasovMethods.plot_collision_distribution,
-            VlasovMethods.plot_drift, VlasovMethods.plot_entropy, VlasovMethods.plot_error,
+            VlasovMethods.plot_phase_space, VlasovMethods.plot_conservation,
+            VlasovMethods.plot_entropy, VlasovMethods.plot_moments, VlasovMethods.plot_error,
             VlasovMethods.plot_convergence, VlasovMethods.plot_cost,
             VlasovMethods.plot_velocity_projections, VlasovMethods.animate_velocity_projections,
-            VlasovMethods.plot_landau_distribution, VlasovMethods.plot_landau_conservation,
-            VlasovMethods.plot_landau_entropy, VlasovMethods.plot_landau_moments,
-            VlasovMethods.animate_landau_evolution, VlasovMethods.animate_landau_comparison)
+            VlasovMethods.animate_collision_evolution,
+            VlasovMethods.animate_collision_comparison)
         for f in PLOTTING
             @assert isempty(methods(f)) "\$f has a method"
+        end
+        for removed in (:plot_collision_distribution, :plot_drift,
+            :plot_landau_distribution, :plot_landau_conservation, :plot_landau_entropy,
+            :plot_landau_moments, :animate_landau_evolution, :animate_landau_comparison)
+            @assert !isdefined(VlasovMethods, removed) "\$removed is still defined"
         end
 
         grid = VlasovMethods.GridDistribution(4, 3, (0.0, 1.0), (-1.0, 1.0))
@@ -57,10 +61,16 @@ using VlasovMethods
                 (t = [0.0, 1.0], y = [0.5, 0.3], label = "b")),
             () -> VlasovMethods.plot_phase_space(zeros(2, 1, 1), [1]; xdomain = (0.0, 1.0),
                 titles = ["a"]),
-            () -> VlasovMethods.plot_collision_distribution(particles, particles;
+            () -> VlasovMethods.plot_distribution(particles, particles;
                 xdomain = (0.0, 1.0), vdomain = (-1.0, 1.0)),
-            () -> VlasovMethods.plot_drift([0.0, 1.0], ([1.0, 1.0], [1.0, 1.0], [1.0, 1.0])),
+            () -> VlasovMethods.plot_conservation([0.0, 1.0], ([1.0, 1.0], [1.0, 1.0], [1.0, 1.0])),
+            () -> VlasovMethods.plot_conservation(
+                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0])),
             () -> VlasovMethods.plot_entropy([0.0, 1.0], [0.5, 0.4]),
+            () -> VlasovMethods.plot_entropy((t = [0.0, 1.0], entropy = [-1.0, -1.1])),
+            () -> VlasovMethods.plot_moments(
+                (t = [0.0, 1.0], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0]);
+                case = "bimaxwellian"),
             () -> VlasovMethods.plot_error([0.0, 1.0], [0.1, 0.2], [0.1, 0.2]),
             () -> VlasovMethods.plot_convergence([0.2, 0.1], [0.04, 0.01]),
             () -> VlasovMethods.plot_cost([1.0, 2.0], [0.04, 0.01]),
@@ -70,23 +80,17 @@ using VlasovMethods
             () -> VlasovMethods.animate_velocity_projections("a.gif",
                 [(v = [0.0, 1.0], v̇ = [0.5, 0.4], f = identity, df = identity, title = "a")];
                 vdomain = (-1.0, 1.0)),
-            () -> VlasovMethods.plot_landau_distribution(zeros(2, 4), zeros(2, 4),
+            () -> VlasovMethods.plot_distribution(zeros(2, 4), zeros(2, 4),
                 fill(0.25, 4), zeros(4, 4), zeros(4, 4), range(-1.0, 1.0; length = 4),
                 range(-1.0, 1.0; length = 5); domain = 1.0),
-            () -> VlasovMethods.plot_landau_conservation(
-                (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0])),
-            () -> VlasovMethods.plot_landau_entropy((t = [0.0, 1.0], entropy = [-1.0, -1.1])),
-            () -> VlasovMethods.plot_landau_moments(
-                (t = [0.0, 1.0], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0]);
-                case = "bimaxwellian"),
-            () -> VlasovMethods.animate_landau_evolution("a.gif",
+            () -> VlasovMethods.animate_collision_evolution("a.gif",
                 (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0],
                     entropy = [-1.0, -1.1], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0],
                     domain = 1.0, edges = range(-1.0, 1.0; length = 5),
                     grid_v = range(-1.0, 1.0; length = 4)),
                 [(index = 1, t = 0.0, v = zeros(2, 4), w = fill(0.25, 4), fs = zeros(4, 4))];
                 case = "bimaxwellian"),
-            () -> VlasovMethods.animate_landau_comparison("a.gif",
+            () -> VlasovMethods.animate_collision_comparison("a.gif",
                 (t = [0.0, 1.0], mass = [1.0, 1.0], momentum = zeros(2, 2), energy = [1.0, 1.0],
                     entropy = [-1.0, -1.1], T11 = [0.5, 0.4], T22 = [0.3, 0.4], M4 = [1.0, 1.0],
                     domain = 1.0, edges = range(-1.0, 1.0; length = 5),
@@ -132,19 +136,17 @@ end
     @test occursin("package extension", string(@doc VlasovMethods.plot_series))
     @test occursin("load `CairoMakie`", string(@doc VlasovMethods.plot_series))
     for doc in (@doc(VlasovMethods.plot_groups), @doc(VlasovMethods.plot_damping),
-        @doc(VlasovMethods.plot_phase_space), @doc(VlasovMethods.plot_collision_distribution),
-        @doc(VlasovMethods.plot_drift), @doc(VlasovMethods.plot_entropy),
+        @doc(VlasovMethods.plot_phase_space), @doc(VlasovMethods.plot_conservation),
+        @doc(VlasovMethods.plot_entropy), @doc(VlasovMethods.plot_moments),
         @doc(VlasovMethods.plot_error), @doc(VlasovMethods.plot_convergence),
-        @doc(VlasovMethods.plot_cost), @doc(VlasovMethods.plot_velocity_projections),
-        @doc(VlasovMethods.plot_landau_distribution), @doc(VlasovMethods.plot_landau_conservation),
-        @doc(VlasovMethods.plot_landau_entropy), @doc(VlasovMethods.plot_landau_moments))
+        @doc(VlasovMethods.plot_cost), @doc(VlasovMethods.plot_velocity_projections))
         @test occursin("package extension", string(doc))
         @test occursin("load `CairoMakie`", string(doc))
         @test occursin("-> Figure", string(doc))
     end
     for doc in (@doc(VlasovMethods.animate_velocity_projections),
-        @doc(VlasovMethods.animate_landau_evolution),
-        @doc(VlasovMethods.animate_landau_comparison))
+        @doc(VlasovMethods.animate_collision_evolution),
+        @doc(VlasovMethods.animate_collision_comparison))
         s = string(doc)
         @test occursin("package extension", s)
         @test occursin("load `CairoMakie`", s)

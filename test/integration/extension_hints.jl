@@ -2,15 +2,14 @@ using TOML
 using Test
 using VlasovMethods
 
-# The 28 functions that the package declares and its extensions give methods, by group: the
+# The 24 functions that the package declares and its extensions give methods, by group: the
 # plotting functions of `VlasovMethodsMakieExt`, the trainer of `VlasovMethodsHNNExt` and the
 # multi-modal frontends of `MultiModalAutoEncoderExt`.
 const PLOTTING = (:plot_distribution, :plot_particles, :plot_series, :plot_groups,
     :plot_damping, :plot_phase_space, :plot_velocity_projections,
-    :animate_velocity_projections, :plot_collision_distribution, :plot_drift, :plot_entropy,
-    :plot_error, :plot_convergence, :plot_cost, :plot_landau_distribution,
-    :plot_landau_conservation, :plot_landau_entropy, :plot_landau_moments,
-    :animate_landau_evolution, :animate_landau_comparison)
+    :animate_velocity_projections, :plot_conservation, :plot_entropy, :plot_moments,
+    :plot_error, :plot_convergence, :plot_cost, :animate_collision_evolution,
+    :animate_collision_comparison)
 const HNN = (:train_hnn,)
 const MULTIMODAL = (:build_spline_parity_factors, :build_grid_parity_factors,
     :tie_continuum_frontends!, :dual_parity_modes, :klimontovich_deposition,
