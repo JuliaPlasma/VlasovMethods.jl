@@ -52,14 +52,16 @@ end
     return m, e + 1
 end
 
-@inline function _norm_frexp(s::T, e_ref::Int) where {T <: AbstractFloat}
+# Exponents are `Integer`: `frexp(::BigFloat)` returns a C `long`, an `Int32` on Windows.
+@inline function _norm_frexp(s::T, e_ref::Integer) where {T <: AbstractFloat}
     iszero(s) && return zero(T), 0
     isfinite(s) || return s, 0
     m, es = frexp(s)
     return m, e_ref + es
 end
 
-@inline function _add_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+@inline function _add_frexp(
+        m1::T, e1::Integer, m2::T, e2::Integer) where {T <: AbstractFloat}
     iszero(m1) && return m2, e2
     iszero(m2) && return m1, e1
     if e1 ≥ e2
@@ -69,12 +71,14 @@ end
     end
 end
 
-@inline function _div_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+@inline function _div_frexp(
+        m1::T, e1::Integer, m2::T, e2::Integer) where {T <: AbstractFloat}
     iszero(m1) && return zero(T), 0
     return _norm_frexp(m1 / m2, e1 - e2)
 end
 
-@inline function _sumsq_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+@inline function _sumsq_frexp(
+        m1::T, e1::Integer, m2::T, e2::Integer) where {T <: AbstractFloat}
     if iszero(m1)
         iszero(m2) && return zero(T), 0
         return _norm_frexp(m2 * m2, 2 * e2)
@@ -87,14 +91,15 @@ end
     return _norm_frexp(s1 * s1 + s2 * s2, 2 * e)
 end
 
-@inline function _hypot_frexp(m1::T, e1::Int, m2::T, e2::Int) where {T <: AbstractFloat}
+@inline function _hypot_frexp(
+        m1::T, e1::Integer, m2::T, e2::Integer) where {T <: AbstractFloat}
     iszero(m1) && return abs(m2), e2
     iszero(m2) && return abs(m1), e1
     e = max(e1, e2)
     return _norm_frexp(hypot(ldexp(m1, e1 - e), ldexp(m2, e2 - e)), e)
 end
 
-@inline function _sqrt_frexp(m::T, e::Int) where {T <: AbstractFloat}
+@inline function _sqrt_frexp(m::T, e::Integer) where {T <: AbstractFloat}
     iszero(m) && return zero(T), 0
     if iseven(e)
         return _norm_frexp(sqrt(m), e >> 1)
@@ -2010,7 +2015,7 @@ end
 end
 
 @inline function _passes_decay_filter(
-        τ::T, m::T, e::Int, m0::T, e0::Int, thr::T) where {T <: AbstractFloat}
+        τ::T, m::T, e::Integer, m0::T, e0::Integer, thr::T) where {T <: AbstractFloat}
     (isfinite(τ) && isfinite(m) && m > zero(T)) || return false
     isfinite(m0) || return false
     (iszero(m0) || iszero(thr)) && return true
@@ -2018,7 +2023,8 @@ end
     return ldexp(m, e - e0 - ethr) > m0 * mthr
 end
 
-function _log_decay_rate(::Type{T}, t, g_pairs, m0::T, e0::Int, threshold::Real) where {T}
+function _log_decay_rate(
+        ::Type{T}, t, g_pairs, m0::T, e0::Integer, threshold::Real) where {T}
     thr = T(threshold)
     log2T = log(T(2))
 
