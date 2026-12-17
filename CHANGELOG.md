@@ -1020,6 +1020,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`run!(::SplittingMethod, h5file)`, and `run!(::GeometricIntegrator, h5file)` of a model of a
+  `ParticleDistribution`, write a `ParticleTrajectory` of ParticleMethods 0.3 at the root group of
+  the file, in place of the dataset `z`.** The rows of the variables, the parameters and the
+  species of the model's list are written once, and the matrix of the list and the time once per
+  step, one step per time of the solution of the same problem, the initial state included. A file
+  of a splitting run now holds its times, and every step holds the weights of the particles. Read
+  a run with `h5open(h5file, "r")` and `ParticleTrajectory(h5)`: `traj[s].z` replaces
+  `z[:, :, s]` of a `SplittingMethod`, `traj[s].v[1, :]` replaces `z[:, s]` of a Lenard–Bernstein
+  `GeometricIntegrator`, and `timesteps(traj)` replaces `t`. A grid model's `GeometricIntegrator`
+  still writes `z` and `t`. The steps before a step that throws stay in the file, which is closed.
+  The tests, the manual pages `external_fields.md`, `getting_started.md`, `lenard_bernstein.md`,
+  `vlasov_poisson.md` and `methods.md`, and the docstring of `plot_phase_space` read the
+  trajectory.
 - **`plot_velocity_projections(v, v̇, panels; vdomain)` is replaced by
   `plot_velocity_projections(panels; vdomain)`: the positional arguments `v` and `v̇` are
   removed, with no deprecated alias.** The figure has one column per panel, with the solution on
