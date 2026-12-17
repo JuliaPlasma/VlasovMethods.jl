@@ -1968,9 +1968,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `h5load` of its own and adds its methods to GeometricBase's; the `h5save` and `h5load` of this
   package are ReducedComplexityModeling's, and no file of `src/`, `ext/`, `test/` or `scripts/`
   saves or loads a `ParticleList`. None of them uses the other parts that 0.3 removes or changes:
-  the field `particles` of a `ParticleList`, its field-wise constructor, the type of its species
-  index, `eachparticle` and `chargeweights`. The full suite passes with ParticleMethods 0.3.0. No
-  other bound changes, and no API or result of this package changes.
+  the field `particles` of a `ParticleList` and `eachparticle`, its field-wise constructor and type
+  parameters, the type of its species index, `chargeweights` and `ChargeWeights`, a single index
+  other than an integer, `propertynames`, and the order of its parameters. The full suite passes
+  with ParticleMethods 0.3.0. No other bound changes, and no API or result of this package changes.
 - **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
   was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
   each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
