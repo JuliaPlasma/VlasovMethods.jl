@@ -8,17 +8,17 @@
 # argument the script runs every part. The parts are independent, so they can run in processes
 # of their own.
 #
-# Mehler check (`lenard_bernstein.jl --discretisation spline --case skewed-bimodal`, at its final
-# time `0.4` and at the `0.2` of `--quick`): for each bracket, the run at the defaults (39 cubic
-# basis functions on (-5.5, 6.5), `h = 2e-2`), the run at `h / 2`, the run on the mesh of half the
-# cell width (75 basis functions), and the run on the wider domain (-7.5, 8.5) at the same cell
-# width (51 basis functions). The midpoint and AVF steps are of second order in time and the cubic
-# splines of fourth order in the cell width, so the Richardson estimates of these two error parts
-# are `e_t = (4/3)·|q(h) − q(h/2)|` and `e_x = (16/15)·|q(M) − q(M')|`. The truncation of the
-# velocity domain decays faster than any power of its width, so its estimate is
-# `e_L = |q(L) − q(L')|`. `q` is the final density in the `L²` norm for the `L²` error, and the
-# `κ₃` and `κ₄` rates as differences relative to their closed forms. The derived bound is
-# `2·(e_t + e_x + e_L)`, the factor 2 for the asymptotic estimates.
+# Mehler check (`lenard_bernstein.jl --discretisation spline --case skewed-bimodal`, at the
+# transient horizon `0.4` and at the `0.2` of `--quick`): for each bracket, the run at the
+# defaults (39 cubic basis functions on (-5.5, 6.5), `h = 2e-2`), the run at `h / 2`, the run on
+# the mesh of half the cell width (75 basis functions), and the run on the wider domain
+# (-7.5, 8.5) at the same cell width (51 basis functions). The midpoint and AVF steps are of
+# second order in time and the cubic splines of fourth order in the cell width, so the Richardson
+# estimates of these two error parts are `e_t = (4/3)·|q(h) − q(h/2)|` and
+# `e_x = (16/15)·|q(M) − q(M')|`. The truncation of the velocity domain decays faster than any
+# power of its width, so its estimate is `e_L = |q(L) − q(L')|`. `q` is the final density in the
+# `L²` norm for the `L²` error, and the `κ₃` and `κ₄` rates as differences relative to their closed
+# forms. The derived bound is `2·(e_t + e_x + e_L)`, the factor 2 for the asymptotic estimates.
 #
 # Rate check (`landau.jl --gamma 0 --rate-check`): for each method, the three rates at the
 # resolution of the check (aligned: 60 × 60 lattice, 16 cells per axis; rotated: 40 × 40, 12

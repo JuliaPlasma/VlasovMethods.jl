@@ -285,7 +285,7 @@ julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --ca
 julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --case skewed-bimodal --method jeyakumar
 ```
 
-With Julia 1.13.5 on 2026-12-16, each of the eight commands runs to its final time and exits 0.
+With Julia 1.13.5 on 2026-12-17, each of the eight commands runs to its final time and exits 0.
 The rate checks of the two `shifted-normal` runs fit `λ = 1.991224` against `2`
 (`dougherty`, relative difference `4.4e-3`) and `λ = 0.995023` against `1` (`jeyakumar`,
 `5.0e-3`). The Mehler checks of the two pure B-spline runs give the ``L^2`` errors `4.4e-5`
@@ -333,8 +333,9 @@ Both bounds come from the discretisation error. `scripts/collision_tolerances.jl
 time error by halving the step, the cell-width error by refining the mesh from 39 to 75 basis
 functions, and the domain-truncation error by widening the domain to `(-7.5, 8.5)`, each by
 Richardson extrapolation, and takes twice the sum of the three estimates. Over both brackets at
-the final times `0.4` and `0.2` (`--quick`), the largest bounds are `2.13e-4` for the ``L^2``
-error and `1.48e-2` for the relative difference of a rate; the two tolerances round them up.
+the transient horizon `0.4` and at `0.2` (`--quick`), the largest bounds are `2.13e-4` for the
+``L^2`` error and `1.48e-2` for the relative difference of a rate; the two tolerances round them
+up.
 The controls lie outside them: the control ``L^2`` errors are `4.0e-2` or more, and the rates
 differ from the control rates by `0.20` or more.
 
@@ -379,9 +380,10 @@ times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` end
 particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
 `particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
 iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
-numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` and
-`double-maxwellian` at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`,
-and `t = 0.5` for every method on `ring` at `γ = 0`.
+numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final
+times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` and `double-maxwellian` at `γ = −3`,
+`t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and `t = 0.5` for every method on
+`ring` at `γ = 0`.
 
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and

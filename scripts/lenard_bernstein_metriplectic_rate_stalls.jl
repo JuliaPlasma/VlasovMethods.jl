@@ -15,7 +15,7 @@ include(joinpath(@__DIR__, "lenard_bernstein.jl"))
 end
 
 using LinearAlgebra, Printf
-using .MPLB: CASES, METHODS, RATE_TEMPERATURE, RATE_SOLVER_ITERATIONS,
+using .MPLB: CASES, METHODS, RATE_TEMPERATURE, RATE_FINAL_TIME, RATE_SOLVER_ITERATIONS,
              RATE_SOLVER_TOLERANCE, frozen_rhs!, temperature,
              relax_frozen, initial_distribution, with_seed, spline_distribution, nsteps,
              MetriplecticLenardBernstein, CollisionEntropy
@@ -33,7 +33,7 @@ function probe(initial, bracket, options)
     T₀ = RATE_TEMPERATURE
     model = MetriplecticLenardBernstein(dist,
         CollisionEntropy(spline_distribution(options.nbasis)); ν = options.nu, bracket)
-    n = nsteps(options.final_time, options.tstep)
+    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
     h = options.tstep
     v = u₀ .+ (v₀ .- u₀) .* sqrt(T₀ / (2 * temperature(v₀, w)))
     v̇ = similar(v)

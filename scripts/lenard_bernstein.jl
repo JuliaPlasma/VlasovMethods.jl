@@ -366,13 +366,13 @@ function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
     d = run.diagnostics
     ν_eff = effective_nu(method_name, options.nu, first(d.mass), first(d.temperature))
     t_target = min(last(run.t), MEHLER_CHECK_TIME)
-    k = max(2, searchsortedlast(run.t, t_target + 1e-12))
+    k = min(length(run.t), max(2, searchsortedlast(run.t, t_target + 1e-12)))
     t_check = run.t[k]
     check_sdist = deepcopy(run.sdist)
     if disc_name == "particle"
-        projection(copy(run.z[:, k]), run.final, check_sdist)
+        projection(@view(run.z[:, k]), run.final, check_sdist)
     else
-        check_sdist.coefficients .= run.z[:, k]
+        check_sdist.coefficients .= @view(run.z[:, k])
     end
     err = density_errors(check_sdist, v -> mehler_density(example, v, t_check; ν = ν_eff))
     # The control: the density of the other bracket's `ν_eff`, which the check must reject.
@@ -381,8 +381,9 @@ function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
         first(d.mass), first(d.temperature))
     ctrl_l2 = density_errors(check_sdist,
         v -> mehler_density(example, v, t_check; ν = ν_ctrl)).L2
-    r3 = decay_rate(run.t[1:k], d.kappa3[1:k])
-    r4 = decay_rate(run.t[1:k], d.kappa4[1:k])
+    t_win = @view run.t[1:k]
+    r3 = decay_rate(t_win, @view d.kappa3[1:k])
+    r4 = decay_rate(t_win, @view d.kappa4[1:k])
     closed3 = 3.0 * ν_eff
     closed4 = 4.0 * ν_eff
     diff3 = abs(r3 - closed3) / closed3
@@ -587,7 +588,7 @@ temperature(v, w) = velocity_moments(v, w).temperature
 The rate check's run: the particles of `initial` scaled about their mean to the temperature
 `T₀ / 2`, with `T₀ = RATE_TEMPERATURE`, and marched by the implicit midpoint rule on
 `frozen_rhs!` of `bracket` with the density and the mean of `initial` and the temperature `T₀`,
-for the steps of `options`.
+to `min(options.final_time, RATE_FINAL_TIME)` at the step `options.tstep`.
 """
 function relax_frozen(initial, bracket, options)
     GS = GeometricSolvers
