@@ -29,7 +29,8 @@ makedocs(;
         ],
         "Collision operators" => [
             "Lenard–Bernstein collisions" => "manual/lenard_bernstein.md",
-            "Landau collisions" => "manual/landau.md"
+            "Landau collisions" => "manual/landau.md",
+            "Collision diagnostics and benchmarks" => "manual/collision_diagnostics.md"
         ],
         "Model reduction" => [
             "Grid-based reduced tensors" => "manual/grid_tensors.md",

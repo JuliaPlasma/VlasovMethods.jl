@@ -53,7 +53,7 @@ relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig3_5.hdf5")
 d = relaxed.diagnostics
 write_run("pd_lb_fig3_5.hdf5", OPT, relaxed)
 save_distribution("pd_lb_fig3.pdf", relaxed, EXAMPLE.domain)
-save_figure("pd_lb_fig4.pdf", plot_drift(relaxed.t, (d.mass, d.momentum, d.energy)))
+save_figure("pd_lb_fig4.pdf", plot_conservation(relaxed.t, (d.mass, d.momentum, d.energy)))
 save_figure("pd_lb_fig5.pdf", plot_entropy(relaxed.t, d.entropy))
 
 const OPT6 = merge(OPT, (; npart = OPT.npart_fig6))

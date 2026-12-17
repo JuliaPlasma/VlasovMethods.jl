@@ -80,5 +80,16 @@ function choose(choices, argument, value)
     end
 end
 
+"""
+    flag_value(args, flag, default)
+
+The argument after the first `flag` in `args`, or `default` where `flag` is not given or is the
+last argument. `parse_arguments` checks the command line itself afterwards.
+"""
+function flag_value(args, flag, default)
+    i = findfirst(==(flag), args)
+    return i === nothing || i == length(args) ? default : args[i + 1]
+end
+
 runs_path(name) = joinpath(RUNS_DIR[], name)
 results_path(name) = joinpath(RESULTS_DIR[], name)

@@ -37,14 +37,14 @@
 # value, against their closed forms as dashed lines. This script draws no `κ₅`: its initial value
 # is sampling noise, because the bi-Maxwellian is symmetric.
 #
-# `--quick` takes 200 particles, the step 1e-2 and the final time 0.1.
+# `--quick` takes 200 particles, the step 1e-2, the final time 0.1, and seed 2.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
 const QUICK, OPT = pd_lb_options(ARGS;
     paper = (npart = 1000, nbasis = 41, tstep = 5e-3, final_time = 1.0, nu = 1.0, seed = 1,
         tolerance = 0.05, knots = "tails8"),
-    quick = (npart = 200, tstep = 1e-2, final_time = 0.1))
+    quick = (npart = 200, tstep = 1e-2, final_time = 0.1, seed = 2))
 
 const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = OPT.seed)
 
@@ -54,23 +54,13 @@ function implicit_midpoint(model::LenardBernstein, tspan, tstep)
         GeometricIntegrators.Integrators.ImplicitMidpoint())
 end
 
-# The fourth cumulant `μ₄ − 3 μ₂²` of the velocities `v` with the weights `w`.
-function fourth_cumulant(v, w)
-    n = sum(w)
-    c = v .- sum(w .* v) / n
-    μ₂ = sum(w .* c .^ 2) / n
-    μ₄ = sum(w .* c .^ 4) / n
-    return μ₄ - 3 * μ₂^2
-end
-
 @printf("pd_lb_fig11: %s run, %d particles, M = %d, h = %g, t = %g, seed %d, %s knots\n",
     QUICK ? "quick" : "paper", OPT.npart, OPT.nbasis, OPT.tstep, OPT.final_time, OPT.seed,
     OPT.knots)
 
 relaxed = relax(EXAMPLE, OPT.npart, OPT; record = "pd_lb_fig11.hdf5",
     model = LenardBernstein, integrator = implicit_midpoint)
-w = relaxed.initial.particles.w[1, :]
-κ₄ = [fourth_cumulant(v, w) for v in eachcol(relaxed.z)]
+κ₄ = relaxed.diagnostics.kappa4
 closed = first(κ₄) .* exp.(-4 * OPT.nu .* relaxed.t)
 relative = abs.(κ₄ .- closed) ./ abs.(closed)
 

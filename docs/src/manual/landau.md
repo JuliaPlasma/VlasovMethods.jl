@@ -22,15 +22,16 @@ The exponent ``\gamma = -3`` is the Coulomb case, and ``\gamma = 0`` gives the M
 [`kernel`](@ref) evaluates ``U``. The operator conserves the mass, the momentum and the energy,
 and it decreases the entropy ``\int f \log f \, dv``.
 
-The MP-L manuscript writes the operator as a metric bracket and discretises it on particles. The
-package implements both of its methods. Both project the particles onto a spline ``f_s`` of two
-velocity dimensions, and both use the gradient of the discrete entropy
-``S_h = \int f_s \log |f_s| \, dv``.
+The package implements three 2D Landau discretisations under the common
+`CollisionOperator` and [`CollisionIntegrator`](@ref) interface. All three share the
+kernel [`kernel`](@ref) and the discrete collision entropy
+``S_h = \int f_s \log |f_s| \, \mathrm{d}v`` ([`CollisionEntropy`](@ref)):
 
-| model | method | vector field | time integrator |
+| model | discretisation | vector field | default time integrator |
 |:--|:--|:--|:--|
-| [`PairwiseLandau`](@ref) | main text | ``\nu \, \mathbb{G}(v) \nabla S_h(v)``, summed over particle pairs | [`discrete_gradient_step!`](@ref) |
-| [`Landau`](@ref) | appendix | minimum-norm solve with the spline matrix ``\mathbb{L}`` | [`CollisionIntegrator`](@ref) ([`MidpointScheme`](@ref)) |
+| [`PairwiseLandau`](@ref) | particle-pair (MP-L main text) | ``\nu \, \mathbb{G}(v) \nabla S_h(v)``, summed over particle pairs | [`CollisionIntegrator`](@ref) with [`DiscreteGradientScheme`](@ref)`(`[`GonzalezGradient`](@ref)`())` |
+| [`Landau`](@ref)`(pdist, ent)` | particle-spline (MP-L appendix) | minimum-norm solve ``-\nu \mathbb{K}^+ \mathbb{L} \mathbb{L}_k`` | [`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref)`()` |
+| [`Landau`](@ref)`(sdist, ent)` | pure B-spline Galerkin | ``-\nu \mathbb{M}^{-1} \mathbb{L}_{\mathrm{L}}(\mathbf{f}) \mathbb{M}^{-1} \nabla S_h`` (`:sparsified` or `:dense`) | [`CollisionIntegrator`](@ref) with [`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))` |
 
 ## The particle-pair method
 
@@ -107,9 +108,10 @@ that does not reach `abstol` in `max_iters` iterations throws an `ErrorException
 the particles keep the velocities of the last accepted step. The docstring of
 [`discrete_gradient_step!`](@ref) lists the residual floor that bounds a useful `abstol`.
 
-## The spline method
+## The particle-spline method (MP-L appendix)
 
-[`Landau`](@ref) is the method of the appendix of MP-L. It assembles the spline matrix
+[`Landau`](@ref) constructed with a [`ParticleDistribution`](@ref) is the method of the appendix
+of MP-L. It assembles the spline matrix
 
 ```math
 \mathbb{L}_{ij} = \frac{1}{2} \int\!\!\int
@@ -134,12 +136,11 @@ the number of its singular values above the rounding level `√max(M, dN) eps σ
 below ``M - 1``, the evaluation of the vector field throws a `DomainError` that names the rank and
 the number of basis functions with no particle in their support.
 
-[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) advances `Landau` by implicit-midpoint
-steps, solved by GeometricSolvers with an Anderson-accelerated fixed-point fallback by default.
-The implicit midpoint rule is the appendix's choice. It is not a discrete gradient, so no discrete
-H-theorem holds for the spline method: the entropy of a step need not decrease. The discrete
-H-theorem holds for the particle-pair method with its discrete gradient step. The integrator owns
-the nonlinear solver workspace and extrapolation history:
+[`CollisionIntegrator`](@ref) with [`MidpointScheme`](@ref) advances particle `Landau` by
+implicit-midpoint steps, solved by GeometricSolvers with an Anderson-accelerated fixed-point
+fallback by default. The implicit midpoint rule is not a discrete gradient, so no discrete
+H-theorem holds for the particle-spline method. The integrator owns the nonlinear solver
+workspace and extrapolation history:
 
 ```julia
 landau = Landau(dist, CollisionEntropy(sdist); γ = -3, ν = 1.0)
@@ -147,11 +148,72 @@ integrator = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol 
 run!(integrator, nsteps)
 ```
 
+## The pure B-spline Galerkin method
+
+Passing a 2D [`SplineDistribution`](@ref) directly as the state distribution constructs the pure
+B-spline metriplectic Landau operator, advancing the spline coefficients ``\mathbf{f} \in \mathbb{R}^M``
+without particles:
+
+```math
+\mathbb{M} \dot{\mathbf{f}} = -\nu \, \mathbb{L}_{\mathrm{L}}(\mathbf{f}) \, \mathbb{M}^{-1}
+  \nabla_{\mathbf{f}} S_h(\mathbf{f}) ,
+```
+
+where the symmetric positive semi-definite Landau bracket matrix is
+
+```math
+\bigl(\mathbb{L}_{\mathrm{L}}(\mathbf{f})\bigr)_{ij} = \frac{1}{2} \int\!\!\int
+  \mu(f_h(v)) \, \mu(f_h(v')) \,
+  \bigl(\nabla \varphi_i(v) - \nabla \varphi_i(v')\bigr)^{\!\top} U(v - v')
+  \bigl(\nabla \varphi_j(v) - \nabla \varphi_j(v')\bigr) \, \mathrm{d}v \, \mathrm{d}v' .
+```
+
+Two formulations and two mobility choices are selectable by keyword arguments:
+
+  - `formulation = :sparsified` (the default): matrix-free ``(A, K)`` evaluation in ``O(Q + M)``
+    storage, exploiting the antisymmetry of ``\nabla \varphi(v) - \nabla \varphi(v')`` without
+    forming the dense ``M \times M`` matrix ``\mathbb{L}_{\mathrm{L}}``.
+  - `formulation = :dense`: chunked reference assembly in ``O(Q \cdot \text{chunk} + M^2)``
+    storage, agreeing with `:sparsified` to machine precision (and exposing
+    `assemble_bracket_matrix!` for spectral and Casimir diagnostics).
+  - `mobility = abs` (the default): ``\mu(f_h) = |f_h|``, keeping ``\mathbb{L}_{\mathrm{L}}``
+    symmetric positive semi-definite even where ``f_h`` undershoots below zero.
+  - `mobility = identity`: signed Kraus–Hirvijoki mobility ``\mu(f_h) = f_h`` (M. Kraus and
+    E. Hirvijoki, Phys. Plasmas 24, 102311, 2017,
+    [doi:10.1063/1.4998610](https://doi.org/10.1063/1.4998610)).
+
+On a clamped `Free()` B-spline basis of degree ``p \ge 2``, mass, momentum, and kinetic energy
+are exact Casimirs of ``\mathbb{L}_{\mathrm{L}}``. [`CollisionIntegrator`](@ref) defaults to
+[`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))` solved by
+`GeometricSolvers.Newton` (dense `LUFactorization` for ``M \le 128`` and Kronecker
+frozen-stiffness preconditioned `GMRES` for larger ``M``), preserving all collision invariants.
+The discrete entropy decay ``S_h(\mathbf{f}^{n+1}) \le S_h(\mathbf{f}^n)`` holds for
+[`AVFGradient`](@ref) to the quadrature error of its Gauss–Legendre rule, and for
+[`GonzalezGradient`](@ref) to rounding:
+
+```julia
+sdist = SplineDistribution(1, 2, 9, 3, (-2.5, 2.5))
+initialize!(sdist, AnisotropicBiMaxwellian(0.5, 0.3))
+model = Landau(sdist, CollisionEntropy(sdist);
+    γ = -3, ν = 1.0, formulation = :sparsified, mobility = abs)
+integrator = CollisionIntegrator(model, 5e-3; abstol = 1e-10)
+run!(integrator, 20)
+```
+
 ## The reference cases
 
-The three two-dimensional initial conditions of [Initial conditions](initial_conditions.md) are
-the reference cases of the operator: the [`AnisotropicBiMaxwellian`](@ref), whose temperatures
-isotropise at the closed rate ``8`` for ``\gamma = 0``, the [`DoubleMaxwellian2D`](@ref), and the
-[`BKWDistribution`](@ref), an exact solution for ``\gamma = 0``. The script
-`scripts/reference_forms.jl` derives their closed forms, and
-[Particle methods for the Landau operator](@ref) runs them under both methods.
+Four two-dimensional initial conditions of [Initial conditions](initial_conditions.md) serve as
+reference cases for all three Landau methods:
+
+  - [`AnisotropicBiMaxwellian`](@ref) (aligned or shifted and rotated with `mean` and `angle`):
+    for ``\gamma = 0``, both ``T_{11} - T_{22}`` and the off-diagonal shear ``T_{12}`` decay at
+    the exact rate ``8 \nu n_0``;
+  - [`DoubleMaxwellian2D`](@ref): two-stream relaxation to an isotropic Maxwellian;
+  - [`BKWDistribution`](@ref): exact analytical solution for ``\gamma = 0``
+    ([`bkw_density`](@ref), [`bkw_fourth_moment`](@ref), [`bkw_entropy`](@ref));
+  - [`RingDistribution`](@ref): radially symmetric ring relaxation without axial preference.
+
+See [Collision diagnostics and benchmarks](collision_diagnostics.md) for the exact diagnostic
+formulas, `scripts/reference_forms.jl` for the closed-form Maxwell-molecule derivations, and
+[Unified Landau driver](../scripts/collisions.md#Unified-Landau-driver) for running all three
+methods from `scripts/landau.jl`.
