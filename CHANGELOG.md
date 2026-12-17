@@ -635,6 +635,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **`mehler_density`, the `density` of `AnisotropicBiMaxwellian`, `velocity_moments`,
+  `decay_rate` and `anisotropy_decay_rate` evaluate in `BigFloat` on Windows.**
+  `frexp(::BigFloat)` returns its exponent as a C `long`, which is `Int32` on Windows, and the
+  scale-safe mantissa-exponent helpers of `src/collisions/diagnostics.jl` accepted only an `Int`
+  exponent, so every function that reaches them with a `BigFloat` stopped with a `MethodError`
+  there. The helpers and the exponential decay-rate fit take any `Integer` exponent.
 - **`test/helpers/generate_collision_reference.jl` regenerates the pinned collision references
   again.** It called the removed `Picard_iterate_over_particles` and stopped with an
   `UndefVarError`, so the reference of the metriplectic midpoint step could not be rewritten. It

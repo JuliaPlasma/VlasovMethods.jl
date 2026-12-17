@@ -923,6 +923,25 @@ end
         v, w, T[1.0, 0.0], edges)
 end
 
+@testset "scale-safe frexp helpers take an Int32 exponent, $T" for T in (Float64, BigFloat)
+    # `frexp(::BigFloat)` returns a C `long`, which is `Int32` on Windows; the helpers take it
+    # on every OS. Each expected value is exact: the operands are powers of two times 3/4 or 1/2.
+    V = VlasovMethods
+    E = Int32
+    @test V._norm_frexp(T(6), E(3)) == (T(0.75), 6)                      # 6 * 2^3 = 48
+    @test V._add_frexp(T(0.5), E(1), T(0.5), E(2)) == (T(0.75), 2)       # 1 + 2 = 3
+    @test V._div_frexp(T(0.75), E(2), T(0.5), E(1)) == (T(0.75), 2)      # 3 / 1 = 3
+    @test V._sumsq_frexp(T(0.75), E(2), T(0.5), E(3)) == (T(0.78125), 5) # 3^2 + 4^2 = 25
+    @test V._hypot_frexp(T(0.75), E(2), T(0.5), E(3)) == (T(0.625), 3)   # hypot(3, 4) = 5
+    @test V._sqrt_frexp(T(0.5), E(5)) == (T(0.5), 3)                     # sqrt(16) = 4
+    @test V._sqrt_frexp(T(0.5), E(6)) == (sqrt(T(2)) / 2, 3)            # sqrt(32)
+
+    # |y_k| = 2^-k at t_k = k decays at the rate log(2)
+    pairs = [(T(0.5), E(1 - k)) for k in 0:4]
+    rate = V._log_decay_rate(T, 0:4, pairs, T(0.5), E(1), 1e-12)
+    @test isapprox(rate, log(T(2)); rtol = 8 * eps(T))
+end
+
 @testset "mehler_density conservation and exact cumulant decay, $T" for T in (Float64, Float32)
     # Non-unit total mass, asymmetric weights, distinct variances, non-unit ν
     weights = (T(1.05), T(0.45))
