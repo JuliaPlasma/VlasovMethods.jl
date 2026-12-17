@@ -1557,9 +1557,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   the Mehler and cumulant check runs over `t ≤ 0.4`, so the longer runs do not change what those
   checks compare. `scripts/landau.jl` defaults to `T = 10` for `bkw` and for `spline` on
   `double-maxwellian` at `γ = -3`. On `double-maxwellian` at `γ = -3`, `pairwise` and
-  `particle-spline` default to `T = 1` (it was `T = 5`), below the times near `t = 1.362` and
-  `t = 1.386` where a particle leaves `[-3, 3]²` and the runs stop (K276), so their default runs
-  exit 0.
+  `particle-spline` default to `T = 1`, below the times near `t = 1.362` and `t = 1.386` where a
+  particle leaves `[-3, 3]²` and the runs stop (K276), so their default runs exit 0.
 - **`scripts/lenard_bernstein.jl` prints the time of the Mehler check and records it as the HDF5
   attribute `mehler_check_time`**, the last step at or before `min(T, 0.4)`, so that a record of a
   run to `T = 2` says at which time its `mehler_l2_error` and cumulant rates hold.

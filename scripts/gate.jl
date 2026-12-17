@@ -765,8 +765,7 @@ function run_unit_checks()
     # The two caps of the transient window: the quick runs end before both, so only these reach
     # them. The skewed-bimodal spline run at its paper step to `t = 0.6` must check the Mehler
     # density at `MEHLER_CHECK_TIME = 0.4`, with the same result as the run to `t = 0.4`.
-    let case = MPLB.CASES["skewed-bimodal"],
-        options = (nbasis = 39, tstep = 2e-2, nu = 1.0),
+    let case = MPLB.CASES["skewed-bimodal"], options = case.spline_paper,
         check_at(T) = MPLB.mehler_check(case.example,
             MPLB.march_spline(case, DoughertyBracket(), (; options..., final_time = T);
                 record = "unused.hdf5"),
