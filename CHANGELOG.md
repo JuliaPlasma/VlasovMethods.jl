@@ -19,6 +19,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Extended default final times in the collision drivers**: `scripts/lenard_bernstein.jl` defaults
+  to `normal` `T = 2`, `shifted-normal` `T = 5`, `double-maxwellian` `T = 10`, `uniform` `T = 5`,
+  and `skewed-bimodal` `T = 2` (capping the frozen-coefficient rate check at `t ≤ 1` and evaluating
+  the Mehler/cumulant check over the transient window `t ≤ 0.4`); `scripts/landau.jl` defaults to
+  `T = 10` for `bkw` and `double-maxwellian` at `γ = -3`.
 - **Unified collision drivers (`scripts/landau.jl` and `scripts/lenard_bernstein.jl`), gate
   (`scripts/gate.jl`), and collision documentation (`docs/src/manual/collision_diagnostics.md`):**
   - `scripts/landau.jl` consolidates the three previous 2D Landau scripts (`landau_experiments.jl`,

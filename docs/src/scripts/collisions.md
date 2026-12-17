@@ -236,18 +236,21 @@ directory is created.
 
 `--case` selects the initial condition and its defaults:
 
-  - `normal` (the default): `NormalDistribution()` (1000 particles, `h = 1e-2`, `t = 1`,
-    `--seed 2`; `--quick` uses `t = 0.1`, `--seed 3`);
-  - `shifted-normal`: `ShiftedNormalV((-5, 5), 2)` (1000 particles, `h = 8e-4`, `t = 1`,
-    `--seed 1`; `--quick` uses 200 particles, `t = 0.05`, `--seed 2`);
+  - `normal` (the default): `NormalDistribution()` (1000 particles, `h = 1e-2`, `t = 2`,
+    `--seed 2`; pure B-spline: 33 cubic basis functions on `(-5, 5)`, `h = 2e-2`, `t = 2`;
+    `--quick` uses `t = 0.1`, `--seed 3`);
+  - `shifted-normal`: `ShiftedNormalV((-5, 5), 2)` (1000 particles, `h = 8e-4`, `t = 5`,
+    `--seed 1`; pure B-spline: 33 cubic basis functions on `(-3, 7)`, `h = 2e-2`, `t = 5`;
+    `--quick` uses 200 particles, `t = 0.05`, `--seed 2`);
   - `double-maxwellian`: `DoubleMaxwellian(; domain = (-5, 5), shift = 2)` (1000 particles,
-    `h = 8e-4`, `t = 5`, `--seed 1`; `--quick` uses `t = 0.05`);
+    `h = 8e-4`, `t = 10`, `--seed 1`; pure B-spline: 39 cubic basis functions on `(-6.5, 6.5)`,
+    `h = 2e-2`, `t = 10`; `--quick` uses `t = 0.05`);
   - `uniform` (`particle` only): `UniformDistribution((0, 1), (-2, 2))` (200 particles,
-    `h = 1e-4`, `t = 1`, `--seed 1`; `--quick` uses `h = 1e-3`, `t = 0.05`);
-  - `skewed-bimodal`: [`SkewedBimodal`](@ref) (particle: 1000 particles, `h = 2e-3`, `t = 0.4`;
-    pure B-spline: 39 cubic basis functions on `(-5.5, 6.5)`, `h = 2e-2`, `t = 0.4`, with
+    `h = 1e-4`, `t = 5`, `--seed 1`; `--quick` uses `h = 1e-3`, `t = 0.05`);
+  - `skewed-bimodal`: [`SkewedBimodal`](@ref) (particle: 1000 particles, `h = 2e-3`, `t = 2`;
+    pure B-spline: 39 cubic basis functions on `(-5.5, 6.5)`, `h = 2e-2`, `t = 2`, with
     closed-form [`mehler_density`](@ref) ``L^2`` error and ``\kappa_3, \kappa_4`` cumulant decay
-    checks).
+    checks evaluated over the transient window ``t \le 0.4``).
 
 `--method` takes `dougherty` ([`DoughertyBracket`](@ref), spline default) or `jeyakumar`
 ([`JeyakumarBracket`](@ref)) for [`MetriplecticLenardBernstein`](@ref), stepped by
@@ -299,9 +302,9 @@ particle (K274).
 ### The frozen-coefficient rate check and Mehler verification
 
 With `--discretisation particle --case shifted-normal` and a metriplectic method (`dougherty` or
-`jeyakumar`), the driver first runs the frozen-coefficient Ornstein–Uhlenbeck rate check at
-``T_0 = 2`` and density ``n_0 = 1``, scaling the initial sample to temperature ``T_0 / 2 = 1``
-and fitting ``\lambda`` to ``\ln(T_0 - T(t))`` against
+`jeyakumar`), the driver first runs the frozen-coefficient Ornstein–Uhlenbeck rate check on
+``[0, \min(T, 1)]`` at ``T_0 = 2`` and density ``n_0 = 1``, scaling the initial sample to
+temperature ``T_0 / 2 = 1`` and fitting ``\lambda`` to ``\ln(T_0 - T(t))`` against
 
 ```math
 \lambda_\mathrm{Dougherty} = 2 \nu , \qquad
@@ -314,9 +317,9 @@ attributes in HDF5, exiting non-zero if the fit misses its closed form by more t
 Each step solves the implicit midpoint rule using the same `GeometricSolvers` Anderson-accelerated
 fallback as [`CollisionIntegrator`](@ref).
 
-With `--case skewed-bimodal`, the driver verifies the final spline density against
+With `--case skewed-bimodal`, the driver verifies the spline density at ``\min(T, 0.4)`` against
 [`mehler_density`](@ref) ([`density_errors`](@ref)) and fits the decay rates of ``\kappa_3`` and
-``\kappa_4`` ([`decay_rate`](@ref)) against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}``
+``\kappa_4`` ([`decay_rate`](@ref)) over ``[0, \min(T, 0.4)]`` against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}``
 (``\nu_\mathrm{eff} = \nu`` for `dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for
 `jeyakumar`), recording the errors and rates as HDF5 attributes. As a control, it computes the
 ``L^2`` error against the density of the other bracket's ``\nu_\mathrm{eff}``, which it prints and
@@ -376,9 +379,9 @@ times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` end
 particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
 `particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
 iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
-numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final
-times: `t = 5` at `γ = −3` and `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and
-`t = 0.5` for every method on `ring` at `γ = 0`.
+numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` and
+`double-maxwellian` at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`,
+and `t = 0.5` for every method on `ring` at `γ = 0`.
 
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and

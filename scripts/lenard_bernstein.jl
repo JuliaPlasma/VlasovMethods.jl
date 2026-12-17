@@ -48,43 +48,43 @@ const CASES = Dict(
     "normal" =>
         (example = NormalDistribution(), xdomain = NormalDistribution().domain,
             spline_vdomain = (-5.0, 5.0),
-            paper = (npart = 1000, nbasis = 41, tstep = 1e-2, final_time = 1.0, nu = 1.0,
+            paper = (npart = 1000, nbasis = 41, tstep = 1e-2, final_time = 2.0, nu = 1.0,
                 seed = 2),
             quick = (final_time = 0.1, seed = 3),
-            spline_paper = (nbasis = 33, tstep = 2e-2, final_time = 1.0, nu = 1.0),
+            spline_paper = (nbasis = 33, tstep = 2e-2, final_time = 2.0, nu = 1.0),
             spline_quick = (final_time = 0.1,)),
     "shifted-normal" =>
         (example = ShiftedNormalV((-5.0, 5.0), 2.0), xdomain = (-5.0, 5.0),
             spline_vdomain = (-3.0, 7.0),
-            paper = (npart = 1000, nbasis = 41, tstep = 8e-4, final_time = 1.0, nu = 1.0,
+            paper = (npart = 1000, nbasis = 41, tstep = 8e-4, final_time = 5.0, nu = 1.0,
                 seed = 1),
             quick = (npart = 200, final_time = 0.05, seed = 2),
-            spline_paper = (nbasis = 33, tstep = 2e-2, final_time = 1.0, nu = 1.0),
+            spline_paper = (nbasis = 33, tstep = 2e-2, final_time = 5.0, nu = 1.0),
             spline_quick = (final_time = 0.1,)),
     "double-maxwellian" =>
         (example = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0),
             xdomain = (-5.0, 5.0),
             spline_vdomain = (-6.5, 6.5),
-            paper = (npart = 1000, nbasis = 41, tstep = 8e-4, final_time = 5.0, nu = 1.0,
+            paper = (npart = 1000, nbasis = 41, tstep = 8e-4, final_time = 10.0, nu = 1.0,
                 seed = 1),
             quick = (final_time = 0.05,),
-            spline_paper = (nbasis = 39, tstep = 2e-2, final_time = 1.0, nu = 1.0),
+            spline_paper = (nbasis = 39, tstep = 2e-2, final_time = 10.0, nu = 1.0),
             spline_quick = (final_time = 0.1,)),
     "uniform" =>
         (example = UniformDistribution((0.0, 1.0), (-2.0, 2.0)), xdomain = (0.0, 1.0),
             spline_vdomain = (-5.0, 5.0),
             paper = (npart = 200, nbasis = 41, tstep = 1e-4,
-                final_time = 1.0, nu = 1.0, seed = 1),
+                final_time = 5.0, nu = 1.0, seed = 1),
             quick = (tstep = 1e-3, final_time = 0.05),
             spline_paper = NamedTuple(),
             spline_quick = NamedTuple()),
     "skewed-bimodal" =>
         (example = SkewedBimodal(; seed = 1), xdomain = (-5.0, 5.0),
             spline_vdomain = (-5.5, 6.5),
-            paper = (npart = 1000, nbasis = 41, tstep = 2e-3, final_time = 0.4, nu = 1.0,
+            paper = (npart = 1000, nbasis = 41, tstep = 2e-3, final_time = 2.0, nu = 1.0,
                 seed = 1),
             quick = (npart = 200, tstep = 1e-3, final_time = 0.05),
-            spline_paper = (nbasis = 39, tstep = 2e-2, final_time = 0.4, nu = 1.0),
+            spline_paper = (nbasis = 39, tstep = 2e-2, final_time = 2.0, nu = 1.0),
             spline_quick = (final_time = 0.2,)))
 
 # The model of each integrator method, and the bracket of each metriplectic one.
@@ -105,17 +105,20 @@ const FIGURE_FORMAT = "pdf"
 # differ by two.
 const RATE_CASE = "shifted-normal"
 const RATE_TEMPERATURE = 2.0
+const RATE_FINAL_TIME = 1.0
 const RATE_TOLERANCE = 0.05
 
 # The tolerances of the pure B-spline skewed-bimodal Mehler check: twice the Richardson estimate
 # of the time, cell-width and domain-truncation errors (`scripts/collision_tolerances.jl`), the
-# largest over both brackets at the final times `0.4` and `0.2` (`--quick`), rounded up. The
-# derived `L²` bounds are `1.24e-4` and `7.4e-5` at `t = 0.4` and `2.13e-4` and `1.09e-4` at
-# `t = 0.2` (Dougherty, Jeyakumar), against the errors `4.4e-5`, `2.6e-5`, `9.3e-5` and `3.7e-5`;
-# the derived rate bounds are `1.48e-2`, `2.0e-3`, `3.9e-3` and `1.0e-3`, against the largest
-# relative differences `5.7e-3`, `4.1e-4`, `7.1e-4` and `2.3e-4`. Each control lies outside its
-# bound: the density of the other bracket's `ν_eff` (`L²` error `4.0e-2` or more) and the closed
-# forms `2ν_eff` and `5ν_eff` (relative differences `0.20` or more).
+# largest over both brackets at the transient horizon `MEHLER_CHECK_TIME = 0.4` and at `0.2`
+# (`--quick`), rounded up. The derived `L²` bounds are `1.24e-4` and `7.4e-5` at `t = 0.4` and
+# `2.13e-4` and `1.09e-4` at `t = 0.2` (Dougherty, Jeyakumar), against the errors `4.4e-5`,
+# `2.6e-5`, `9.3e-5` and `3.7e-5`; the derived rate bounds are `1.48e-2`, `2.0e-3`, `3.9e-3` and
+# `1.0e-3`, against the largest relative differences `5.7e-3`, `4.1e-4`, `7.1e-4` and `2.3e-4`.
+# Each control lies outside its bound: the density of the other bracket's `ν_eff` (`L²` error
+# `4.0e-2` or more) and the closed forms `2ν_eff` and `5ν_eff` (relative differences `0.20` or
+# more).
+const MEHLER_CHECK_TIME = 0.4
 const MEHLER_RATE_TOLERANCE = 1.5e-2
 const MEHLER_L2_TOLERANCE = 2.2e-4
 
@@ -241,7 +244,7 @@ function march(case, bracket, options; record, data = (;))
     sdist = spline_distribution(options.nbasis)
     model = MetriplecticLenardBernstein(dist, CollisionEntropy(sdist); ν = options.nu, bracket)
 
-    n = nsteps(options.final_time, options.tstep)
+    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
     z = zeros(options.npart, n + 1)
     z[:, 1] = dist.particles.v[1, :]
     abstol = SOLVER_SCALE * eps() * norm(z[:, 1])
@@ -328,7 +331,7 @@ function march_spline(case, bracket, options; record)
     integrator = CollisionIntegrator(model, options.tstep;
         abstol = SPLINE_ABSTOL, max_iters)
 
-    n = nsteps(options.final_time, options.tstep)
+    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
     z = zeros(options.nbasis, n + 1)
     z[:, 1] = sdist.coefficients
     reached = 0
@@ -354,25 +357,32 @@ end
 """
     mehler_check(example::SkewedBimodal, run, method_name, disc_name, options) -> NamedTuple
 
-Verify the final spline density against `mehler_density` (`density_errors`) and fit the
-exponential decay rates of `κ₃` and `κ₄` (`decay_rate`) against `3 ν_eff` and `4 ν_eff`.
+Verify the spline density at `min(last(run.t), MEHLER_CHECK_TIME)` against `mehler_density`
+(`density_errors`) and fit the exponential decay rates of `κ₃` and `κ₄` (`decay_rate`) over that
+transient window against `3 ν_eff` and `4 ν_eff`.
 """
 function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
         disc_name::AbstractString, options)
     d = run.diagnostics
     ν_eff = effective_nu(method_name, options.nu, first(d.mass), first(d.temperature))
+    t_target = min(last(run.t), MEHLER_CHECK_TIME)
+    k = max(2, searchsortedlast(run.t, t_target + 1e-12))
+    t_check = run.t[k]
+    check_sdist = deepcopy(run.sdist)
     if disc_name == "particle"
-        projection(copy(run.final.particles.v[1, :]), run.final, run.sdist)
+        projection(copy(run.z[:, k]), run.final, check_sdist)
+    else
+        check_sdist.coefficients .= run.z[:, k]
     end
-    err = density_errors(run.sdist, v -> mehler_density(example, v, last(run.t); ν = ν_eff))
+    err = density_errors(check_sdist, v -> mehler_density(example, v, t_check; ν = ν_eff))
     # The control: the density of the other bracket's `ν_eff`, which the check must reject.
     ν_ctrl = effective_nu(
         method_name == "dougherty" ? "jeyakumar" : "dougherty", options.nu,
         first(d.mass), first(d.temperature))
-    ctrl_l2 = density_errors(run.sdist,
-        v -> mehler_density(example, v, last(run.t); ν = ν_ctrl)).L2
-    r3 = decay_rate(run.t, d.kappa3)
-    r4 = decay_rate(run.t, d.kappa4)
+    ctrl_l2 = density_errors(check_sdist,
+        v -> mehler_density(example, v, t_check; ν = ν_ctrl)).L2
+    r3 = decay_rate(run.t[1:k], d.kappa3[1:k])
+    r4 = decay_rate(run.t[1:k], d.kappa4[1:k])
     closed3 = 3.0 * ν_eff
     closed4 = 4.0 * ν_eff
     diff3 = abs(r3 - closed3) / closed3
@@ -591,7 +601,7 @@ function relax_frozen(initial, bracket, options)
     model = MetriplecticLenardBernstein(dist,
         CollisionEntropy(spline_distribution(options.nbasis)); ν = options.nu, bracket)
 
-    n = nsteps(options.final_time, options.tstep)
+    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
     h = options.tstep
     v = u₀ .+ (v₀ .- u₀) .* sqrt(T₀ / (2 * m₀.temperature))
     T = [temperature(v, w)]
