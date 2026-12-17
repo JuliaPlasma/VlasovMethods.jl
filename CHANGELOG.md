@@ -1555,10 +1555,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   `T = 5` and `skewed-bimodal` `T = 2`, for particle and pure B-spline runs alike (`--quick` is
   unchanged). The frozen-coefficient rate check stays capped at `t ≤ 1` (`RATE_FINAL_TIME`) and
   the Mehler and cumulant check runs over `t ≤ 0.4`, so the longer runs do not change what those
-  checks compare. `scripts/landau.jl` defaults to `T = 10` for `bkw` and for `double-maxwellian`
-  at `γ = -3`. On `double-maxwellian` at `γ = -3`, only `spline` reaches `T = 10`: `pairwise` and
-  `particle-spline` stop near `t = 1.362` and `t = 1.386`, where a particle leaves `[-3, 3]²`, and
-  exit non-zero, as they already did at the previous default `T = 5` (K276).
+  checks compare. `scripts/landau.jl` defaults to `T = 10` for `bkw` and for `spline` on
+  `double-maxwellian` at `γ = -3`. On `double-maxwellian` at `γ = -3`, `pairwise` and
+  `particle-spline` default to `T = 1`, below the times near `t = 1.362` and `t = 1.386` where a
+  particle leaves `[-3, 3]²` and the runs stop (K276), so their default runs exit 0.
+- **`scripts/lenard_bernstein.jl` prints the time of the Mehler check and records it as the HDF5
+  attribute `mehler_check_time`**, the last step at or before `min(T, 0.4)`, so that a record of a
+  run to `T = 2` says at which time its `mehler_l2_error` and cumulant rates hold.
+  `scripts/gate.jl` checks that the quick skewed-bimodal pure B-spline runs print and record
+  `t = 0.2`, and adds two checks that reach the caps of the transient window, which the quick runs
+  end before: `mehler_check` of a skewed-bimodal spline run to `t = 0.6` checks at `t = 0.4` with
+  the result of the run to `t = 0.4`, and the rate check `relax_frozen` at `T = 2` and the step
+  `0.25` ends at `RATE_FINAL_TIME = 1` after 4 steps. Removing either cap fails the gate.
 - **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
   of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
   GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and
