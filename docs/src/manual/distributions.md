@@ -47,15 +47,15 @@ dist.particles.z
 
 The particles are a `ParticleList` of
 [ParticleMethods](https://github.com/JuliaGNI/ParticleMethods.jl). It stores one matrix with
-one column per particle, and gives four views of it:
+one column per particle, and gives three views of it:
 
   - `particles.x`, the `xdim × N` positions,
   - `particles.v`, the `vdim × N` velocities,
-  - `particles.z`, the `(xdim + vdim) × N` phase-space coordinates, positions first,
-  - `particles.w`, the `1 × N` weights.
+  - `particles.z`, the `(xdim + vdim) × N` phase-space coordinates, positions first.
 
-A write to one view changes the others. The splitting methods advance `particles.z`, and the
-collision operators advance `particles.v`.
+A write to one view changes the others. The weights `particles.w` are a per-particle parameter of
+the list, a `1 × N` matrix stored beside the views, because no method changes them during a run.
+The splitting methods advance `particles.z`, and the collision operators advance `particles.v`.
 
 ## Splines in velocity
 
