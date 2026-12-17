@@ -1020,6 +1020,16 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **The weights of `ParticleDistribution(xdim, vdim, npart)` are a per-particle parameter, not a
+  variable.** The list holds a matrix of `xdim + vdim` rows with the variables `x`, `v` and `z`,
+  and the weights as the per-particle parameter `w = zeros(1, npart)` of ParticleMethods 0.3, so
+  that a constant weight is stored once and not with every state. `size(dist)` is
+  `(xdim + vdim, npart)`, where it was `(xdim + vdim + 1, npart)`, and `w` is no key of
+  `dist.particles.indices`. `dist.particles.w` is a `Matrix{Float64}` of size `(1, npart)`, so
+  `w[1, n]`, `w[1, :] .= …` and `sum(w)` work as before. A caller's `particle_parameters` are
+  stored beside `w`; one that names `w` throws an `ArgumentError`. A scheme that changes the
+  weights passes a `ParticleList` with `w` as a variable to `ParticleDistribution(xdim, vdim,
+  particles)`, which wraps any list as before.
 - **`plot_velocity_projections(v, v̇, panels; vdomain)` is replaced by
   `plot_velocity_projections(panels; vdomain)`: the positional arguments `v` and `v̇` are
   removed, with no deprecated alias.** The figure has one column per panel, with the solution on
