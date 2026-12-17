@@ -230,7 +230,7 @@ function case_defaults(case::AbstractString, method::AbstractString, gamma::Real
             1e-3
         end
         return (extent = 2.7, domain = 3.0, tstep = dt,
-            final_time = is_maxwell ? 1.0 : 5.0)
+            final_time = is_maxwell ? 1.0 : 10.0)
     elseif case == "bkw"
         dt = if method == "spline"
             5e-3
@@ -240,7 +240,7 @@ function case_defaults(case::AbstractString, method::AbstractString, gamma::Real
             1e-2
         end
         return (extent = 2.9, domain = 3.2, tstep = dt,
-            final_time = is_maxwell ? 1.0 : 5.0)
+            final_time = is_maxwell ? 1.0 : 10.0)
     elseif case == "ring"
         dt = if method == "spline"
             5e-4

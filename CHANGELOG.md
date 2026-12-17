@@ -1539,17 +1539,26 @@ their own, except for what they removed and narrowed, which is listed in full be
   PDF figures put the right-hand side below the solution; the animation puts it to the right.
 - **The skewed-bimodal Mehler check of `scripts/lenard_bernstein.jl` takes tolerances derived from
   the discretisation error, and `scripts/gate.jl` checks them.** The pure B-spline check passes
-  where the `L²` error of the final density against `mehler_density` is below `2.2e-4` (it was
-  `5e-3`) and the `κ₃` and `κ₄` rates are within `1.5e-2` of their closed forms (the default of
+  where the `L²` error of the density at `t = 0.4` against `mehler_density` is below `2.2e-4` (it
+  was `5e-3`) and the `κ₃` and `κ₄` rates are within `1.5e-2` of their closed forms (the default of
   `--tolerance`; it was `0.02`). Each bound is twice the sum of the Richardson estimates of the time,
   cell-width and domain-truncation errors, which the new `scripts/collision_tolerances.jl`
-  computes for both brackets at the final times `0.4` and `0.2` of `--quick`, together with the
+  computes for both brackets at `t = 0.4` and at the `0.2` of `--quick`, together with the
   controls that must lie outside the bounds. A new `L²` control against the Mehler density of the
   other bracket's `ν_eff` is printed, recorded as `mehler_control_l2_error`, and must lie at or
   above the bound, so a check that cannot tell the brackets apart fails. The rate-check tolerance
   `0.02` of `scripts/landau.jl` stays: it is an empirical literal, documented as such, because the
   bound derived by the same script (`7.5e-2` at the largest) is looser than the largest measured
   difference `5.3e-3`, and each control differs by `0.99` or more.
+- **The collision drivers run to longer default final times**: `scripts/lenard_bernstein.jl`
+  defaults to `normal` `T = 2`, `shifted-normal` `T = 5`, `double-maxwellian` `T = 10`, `uniform`
+  `T = 5` and `skewed-bimodal` `T = 2`, for particle and pure B-spline runs alike (`--quick` is
+  unchanged). The frozen-coefficient rate check stays capped at `t ≤ 1` (`RATE_FINAL_TIME`) and
+  the Mehler and cumulant check runs over `t ≤ 0.4`, so the longer runs do not change what those
+  checks compare. `scripts/landau.jl` defaults to `T = 10` for `bkw` and for `double-maxwellian`
+  at `γ = -3`. On `double-maxwellian` at `γ = -3`, only `spline` reaches `T = 10`: `pairwise` and
+  `particle-spline` stop near `t = 1.362` and `t = 1.386`, where a particle leaves `[-3, 3]²`, and
+  exit non-zero, as they already did at the previous default `T = 5` (K276).
 - **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
   of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
   GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and
