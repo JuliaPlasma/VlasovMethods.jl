@@ -1003,6 +1003,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`plot_velocity_projections` now takes `plot_velocity_projections(panels; vdomain)` and draws
+  each right-hand side directly below its solution panel with independent vertical limits**,
+  supporting both particle panels (`v`, `v̇`, `f`, `df`, `title`) and pure B-spline panels
+  (`v = nothing`, `rhs`, `f`, `df`, `title`). **`animate_velocity_projections` places the solution
+  panel on the left and the right-hand side on the right** and supports pure B-spline frames;
+  `scripts/lenard_bernstein.jl` now writes `_projections_{initial,final,initial_final}.pdf` and
+  `_projections.gif` for pure B-spline runs as well as particle runs.
 - **`plot_collision_distribution` is removed with no deprecated alias.** Use
   `plot_distribution(f_init, f_final; xdomain, vdomain, nx = 100, nv = 100)`.
 - **`plot_drift` is removed with no deprecated alias.** Use

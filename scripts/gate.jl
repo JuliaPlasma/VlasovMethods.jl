@@ -317,7 +317,9 @@ const MPLB_SPLINE_RUNS = (
     ("skewed-bimodal", "dougherty"),
     ("skewed-bimodal", "jeyakumar"),
     ("normal", "dougherty"))
-const MPLB_SPLINE_FIGURES = ("initial_final_distribution.pdf", "conservation.pdf",
+const MPLB_SPLINE_FIGURES = (
+    "initial_final_distribution.pdf", "projections_initial_final.pdf",
+    "projections_initial.pdf", "projections_final.pdf", "projections.gif", "conservation.pdf",
     "entropy.pdf", "moments.pdf", "evolution.gif")
 const MPLB_RATE_TOLERANCE = 0.05
 # The bounds of the driver's Mehler check (`MEHLER_*_TOLERANCE` in `scripts/lenard_bernstein.jl`),

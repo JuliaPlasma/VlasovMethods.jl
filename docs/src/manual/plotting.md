@@ -28,8 +28,8 @@ the examples of this manual use them too.
 | [`plot_groups`](@ref) | groups of series, one colour per group |
 | [`plot_damping`](@ref) | the peaks of ``\log \lvert E_1 \rvert`` of damping runs with their fitted rates |
 | [`plot_phase_space`](@ref) | the particles of a trajectory at several time slices, one panel each |
-| [`plot_velocity_projections`](@ref) | the right-hand side of a collision model and the spline projections of the particles |
-| [`animate_velocity_projections`](@ref) | the right-hand side and the spline projection at every frame of a collision run, as an animation |
+| [`plot_velocity_projections`](@ref) | one column per time slice with the particle/spline velocity distribution on top and its right-hand side directly below (independent vertical limits per column) |
+| [`animate_velocity_projections`](@ref) | the particle/spline velocity distribution on the left and its right-hand side on the right across frames of a 1D collision run, as an animation |
 
 ## The collision figures
 

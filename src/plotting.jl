@@ -244,12 +244,11 @@ axis. A non-finite velocity draws no marker.
 function plot_phase_space end
 
 @doc raw"""
-    plot_velocity_projections(v, v̇, panels; vdomain,
-        rhs_title = "right-hand side at t = 0") -> Figure
+    plot_velocity_projections(panels; vdomain) -> Figure
 
-The right-hand side `v̇` of a velocity-only collision model at the velocities `v` as a scatter,
-then one panel per element of `panels` with the particles' histogram, the spline projection and
-its derivative, in a row of panels of one `Figure` of `1600 × 450` pixels.
+Draw one column per element of `panels` with the velocity distribution in the top row and the
+model's right-hand side directly below it in the bottom row, in a `Figure` of
+`700 * length(panels) × 700` pixels.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
@@ -257,36 +256,42 @@ Defined in a package extension: load `CairoMakie` to make it available.
 using VlasovMethods, CairoMakie
 panels = map((1, length(t))) do s
     f = deepcopy(projection(z[:, s], dist, sdist))
-    (v = z[:, s], f = f, df = derivative(f), title = "t = $(t[s])")
+    (v = z[:, s], v̇ = v̇[:, s], f = f, df = derivative(f), title = "t = $(t[s])")
 end
-fig = plot_velocity_projections(v₀, v̇₀, panels; vdomain = (-10.0, 10.0))
+fig = plot_velocity_projections(panels; vdomain = (-10.0, 10.0))
 ```
 
 `projection` writes into `sdist` and returns its spline, so a panel keeps a copy: without the
 `deepcopy`, every panel draws the last projection.
 
-The first panel, titled `rhs_title`, draws `v̇` against `v` with markers of size 2; a `v̇`
-evaluated at another time than `t = 0` takes a title that names that time. Each element of
-`panels` has the fields `v`, the particle velocities, `f` and `df`, two callables such as a spline
-projection and its `derivative`, and `title`. Its panel draws the histogram of `v` on 80 equal
-bins of `vdomain`, normalised as a probability density, and `f` and `df` on 201 points of
-`vdomain`, `df` dashed; the first of these panels carries the legend in its top left corner.
+Each element of `panels` is either:
+- a **particle panel** with fields `v` (particle velocities), `v̇` (right-hand side at `v`),
+  `f` and `df` (callables such as the spline projection and its `derivative`), `title`, and
+  optional `rhs_title` (defaulting to `"right-hand side at " * string(panel.title)`); or
+- a **pure B-spline panel** with `v = nothing` (or no `v` field), `rhs` (callable ``\partial_t f_s(v)``),
+  `f`, `df`, `title`, and optional `rhs_title`.
+
+Each top-row panel draws the spline density `f` and its dashed derivative `df` on 201 points of
+`vdomain` (and, for particle panels, the normalised 80-bin histogram of `v` on `vdomain`), with the
+legend in the top-left corner of the first column. Each bottom-row panel spans `vdomain`
+horizontally and draws `v̇` against `v` as a scatter of marker size 2 (particle panels) or
+`rhs` on `vgrid` as a curve (pure B-spline panels) with independent vertical limits fitted to that
+column, so a multi-panel initial/final plot zooms in on the final right-hand side's vertical scale.
 
 # Throws
 
-- `ArgumentError` when `v`, `v̇` or the `v` of a panel holds no value, when `panels` holds no
-  panel, and when `vdomain` is empty or reversed.
-- `DimensionMismatch` when `v̇` is not as long as `v`.
+- `ArgumentError` when `panels` holds no panel, when a particle panel's `v` is empty or lacks `v̇`,
+  when a pure B-spline panel lacks `rhs`, and when `vdomain` is empty or reversed.
+- `DimensionMismatch` when a particle panel's `v̇` is not as long as its `v`.
 """
 function plot_velocity_projections end
 
 @doc raw"""
     animate_velocity_projections(path, frames; vdomain, framerate = 10) -> path
 
-The frames of a collision run as an animation in the file `path`: in each frame, the right-hand
-side of the model as a scatter and the particles' histogram, the spline projection and its
-derivative, the two panels of [`plot_velocity_projections`](@ref), in a `Figure` of
-`1200 × 450` pixels. The extension of `path`, such as `.gif` or `.mp4`, selects the format.
+Record the frames of a 1D collision run into `path`: in each frame, the solution panel sits on the
+left and the model's right-hand side sits on the right, in a `Figure` of `1200 × 450` pixels. The
+extension of `path`, such as `.gif` or `.mp4`, selects the format.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
@@ -299,27 +304,27 @@ end
 animate_velocity_projections("projections.gif", frames; vdomain = (-10.0, 10.0))
 ```
 
-Each element of `frames` has the fields `v`, the particle velocities, `v̇`, the right-hand side
-at `v`, `f` and `df`, two callables such as a spline projection and its `derivative`, and
-`title`, such as the time of the frame. The left panel, titled "right-hand side at " followed by
-`title`, draws `v̇` against `v` with markers of size 2; the right panel, titled `title`, draws the
-histogram of `v` on 80 equal bins of `vdomain`, normalised as a probability density, and `f` and
-`df` on 201 points of `vdomain`, `df` dashed, with the legend in its top left corner. The animation
-shows `framerate` frames per second.
+Each element of `frames` is either a particle frame (`v`, `v̇`, `f`, `df`, `title`) or a pure
+B-spline frame (`v = nothing` or omitted, `rhs`, `f`, `df`, `title`). The left panel, titled
+`title`, draws `f` and dashed `df` on 201 points of `vdomain` (plus the 80-bin normalised histogram
+of `v` for particle frames), with the legend in its top-left corner. The right panel, titled
+`"right-hand side at "` followed by `title`, draws `v̇` against `v` with markers of size 2 (particle
+frames) or `rhs` on `vdomain` as a curve (pure B-spline frames). The animation shows `framerate`
+frames per second.
 
-The limits of both panels are fixed over the animation, so that a frame can be compared with the
-others. The left panel spans the range of every `v` of all frames horizontally and of every `v̇`
-vertically; the right panel spans `vdomain` horizontally and the range of every value of the
-histograms, `f` and `df` of all frames vertically. Each range includes zero and is widened on
-both sides by 5 % of its width, or, where all its values are zero, by 0.05. A non-finite value
-has no place on an axis and does not count. The right-hand side of a relaxing distribution can
-shrink by orders of magnitude, so its later frames can lie close to zero on the left panel.
+The limits of both panels are fixed over the animation so frames compare directly. The left panel
+spans `vdomain` horizontally and the range of every value of the histograms (if any), `f`, and `df`
+across all frames vertically; the right panel spans all `v` (or `vdomain` for pure B-spline frames)
+horizontally and all right-hand-side values vertically. Each range includes zero and is widened on
+both sides by 5 % of its width, or by 0.05 where all values are zero. Non-finite values are
+ignored.
 
 # Throws
 
-- `ArgumentError` when `frames` holds no frame, when the `v` of a frame holds no value, and when
-  `vdomain` is empty or reversed.
-- `DimensionMismatch` when the `v̇` of a frame is not as long as its `v`.
+- `ArgumentError` when `frames` holds no frame, when `frames` mixes particle and pure B-spline
+  entries, when a particle frame's `v` is empty or lacks `v̇`, when a pure B-spline frame lacks
+  `rhs`, and when `vdomain` is empty or reversed.
+- `DimensionMismatch` when a particle frame's `v̇` is not as long as its `v`.
 """
 function animate_velocity_projections end
 

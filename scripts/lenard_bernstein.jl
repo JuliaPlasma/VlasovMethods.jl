@@ -347,7 +347,8 @@ function march_spline(case, bracket, options; record)
         rethrow()
     end
     return (initial, final = sdist, t = collect(0:n) .* options.tstep, z, model, sdist,
-        vdomain, diagnostics = diagnostics_spline(z, sdist))
+        vdomain, diagnostics = diagnostics_spline(z, sdist),
+        rhs! = (ċ, t, c) -> VlasovMethods.collisional_vectorfield!(ċ, c, model))
 end
 
 """
@@ -421,13 +422,10 @@ function save_particle_diagnostics(stem, extension, run; rhs!, xdomain, vdomain,
     frames = map(frame_at, slices)
     first_frame, last_frame = frame_at(1), frame_at(length(t))
     save_fig("projections_initial_final",
-        plot_velocity_projections(first_frame.v, first_frame.v̇, [first_frame, last_frame];
-            vdomain, rhs_title = "right-hand side at " * first_frame.title))
+        plot_velocity_projections([first_frame, last_frame]; vdomain))
     for (name, frame) in (("projections_initial", first_frame),
         ("projections_final", last_frame))
-        save_fig(name,
-            plot_velocity_projections(frame.v, frame.v̇, [frame];
-                vdomain, rhs_title = "right-hand side at " * frame.title))
+        save_fig(name, plot_velocity_projections([frame]; vdomain))
     end
     save_result("_projections.gif",
         path -> animate_velocity_projections(path, frames; vdomain))
@@ -481,6 +479,31 @@ function save_spline_diagnostics(stem, extension, run; case_name, method_name, e
         plot_distribution(initial, final; vdomain, ref_init, ref_final, ref_label,
             title = "$(case_name) — $(lbl)"))
 
+    slices = frame_slices(length(t), nframes)
+    work = deepcopy(sdist)
+    rhs_work = deepcopy(sdist)
+    ċ = similar(sdist.coefficients)
+    function spline_proj_frame_at(slice)
+        c = z[:, slice]
+        work.coefficients .= c
+        run.rhs!(ċ, t[slice], c)
+        rhs_work.coefficients .= ċ
+        f = deepcopy(work.spline)
+        rhs_f = deepcopy(rhs_work.spline)
+        title = @sprintf("t = %.2f", t[slice])
+        return (v = nothing, rhs = rhs_f, f = f, df = derivative(f), title = title)
+    end
+    proj_frames = map(spline_proj_frame_at, slices)
+    first_proj, last_proj = spline_proj_frame_at(1), spline_proj_frame_at(length(t))
+    save_fig("projections_initial_final",
+        plot_velocity_projections([first_proj, last_proj]; vdomain))
+    for (name, frame) in (("projections_initial", first_proj),
+        ("projections_final", last_proj))
+        save_fig(name, plot_velocity_projections([frame]; vdomain))
+    end
+    save_result("_projections.gif",
+        path -> animate_velocity_projections(path, proj_frames; vdomain))
+
     rec = (
         t = t,
         mass = d.mass,
@@ -510,8 +533,6 @@ function save_spline_diagnostics(stem, extension, run; case_name, method_name, e
     save_fig("moments", plot_moments(rec; case = case_name, nu = ν_eff,
         title = "$(case_name) — $(lbl)"))
 
-    slices = frame_slices(length(t), nframes)
-    work = deepcopy(sdist)
     frames = map(slices) do idx
         work.coefficients .= z[:, idx]
         fs = [evaluate(work, 0.0, v) for v in rec.grid_v]

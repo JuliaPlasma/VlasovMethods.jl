@@ -713,32 +713,45 @@ end
     @test first.(points) == [first(XDOMAIN), 0.5]
 end
 
-@testset "plot_velocity_projections draws the right-hand side and one panel per slice, $T" for T in (Float64, Float32)
-    v = T[-1, 0, 2]
-    v̇ = T[0.5, 0, -1]
+@testset "plot_velocity_projections draws each right-hand side below its solution, $T" for T in (Float64, Float32)
     f(x) = 1 - x^2 / 4
     df(x) = -x / 2
-    panels = [(v = T[-1, 0, 2], f, df, title = "t = 0.00"),
-        (v = T[0.5, 1, 1.5, 3], f = x -> 2f(x), df = x -> 2df(x), title = "t = 1.00")]
-    fig = plot_velocity_projections(v, v̇, panels; vdomain = (T(-2), T(2)))
+    panels = [
+        (v = T[-1, 0, 1.5], v̇ = T[3, 0, -3], f, df, title = "t = 0.00"),
+        (v = T[-0.5, 0.5, 1, 1.5], v̇ = T[0.01, 0, -0.02, 0.005],
+            f = x -> 2f(x), df = x -> 2df(x), title = "t = 1.00")]
+    fig = plot_velocity_projections(panels; vdomain = (T(-2), T(2)))
     @test fig isa Figure
-    @test fig.scene.viewport[].widths == [1600, 450]
+    @test fig.scene.viewport[].widths == [1400, 700]
     axes = filter(c -> c isa Axis, fig.content)
-    @test length(axes) == 3
+    @test length(axes) == 4
+    # order of creation: (sol 1, rhs 1, sol 2, rhs 2), with row 1 solution and row 2 rhs
+    ax_sol1, ax_rhs1, ax_sol2, ax_rhs2 = axes
     @test [ax.title[] for ax in axes] ==
-          ["right-hand side at t = 0", "t = 0.00", "t = 1.00"]
-    @test [ax.xlabel[] for ax in axes] == ["v", "v", "v"]
-    @test [ax.ylabel[] for ax in axes] == ["v̇", "f", "f"]
+          ["t = 0.00", "right-hand side at t = 0.00",
+        "t = 1.00", "right-hand side at t = 1.00"]
+    @test [ax.xlabel[] for ax in axes] == ["v", "v", "v", "v"]
+    @test [ax.ylabel[] for ax in axes] == ["f", "v̇", "f", "v̇"]
 
-    rhs = only(axes[1].scene.plots)
-    @test rhs isa Scatter
-    @test all(==(2), rhs.markersize[])
-    @test first.(rhs[1][]) == v
-    @test last.(rhs[1][]) == v̇
+    # solution panels sit in row 1 above their right-hand-side panels in row 2
+    @test ax_sol1.layoutobservables.suggestedbbox[].origin[2] >
+          ax_rhs1.layoutobservables.suggestedbbox[].origin[2]
+    @test ax_sol2.layoutobservables.suggestedbbox[].origin[2] >
+          ax_rhs2.layoutobservables.suggestedbbox[].origin[2]
+    @test ax_sol1.layoutobservables.suggestedbbox[].origin[1] <
+          ax_sol2.layoutobservables.suggestedbbox[].origin[1]
+
+    # column 2 right-hand side zooms independently to the final state's much smaller y-scale
+    lim1 = ax_rhs1.finallimits[]
+    lim2 = ax_rhs2.finallimits[]
+    @test lim1.widths[2] ≈ 6.6 atol = 1e-4
+    @test lim2.widths[2] ≈ 0.033 atol = 1e-4
+    @test lim2.widths[2] < lim1.widths[2] / 100
 
     vgrid = range(T(-2), T(2); length = 201)
-    for (ax, panel) in zip(axes[2:3], panels)
-        histogram, projection, derivative = ax.scene.plots
+    for (ax_sol, ax_rhs, panel) in ((ax_sol1, ax_rhs1, panels[1]), (
+        ax_sol2, ax_rhs2, panels[2]))
+        histogram, projection, derivative = ax_sol.scene.plots
         @test histogram isa Hist
         @test histogram[1][] == panel.v
         @test histogram.bins[] == range(T(-2), T(2); length = 81)
@@ -750,6 +763,12 @@ end
         @test projection.linestyle[] === nothing
         @test derivative.linestyle[] == Makie.to_linestyle(:dash)
         @test last.(derivative[1][]) ≈ panel.df.(vgrid)
+
+        rhs_plot = only(ax_rhs.scene.plots)
+        @test rhs_plot isa Scatter
+        @test all(==(2), rhs_plot.markersize[])
+        @test first.(rhs_plot[1][]) == panel.v
+        @test last.(rhs_plot[1][]) == panel.v̇
     end
     # the legend sits in the first projection panel only
     @test count(c -> c isa Legend, fig.content) == 1
@@ -757,30 +776,56 @@ end
     file = tempname() * ".png"
     save(file, fig)
     @test filesize(file) > 0
+    rm(file)
 
-    draw(v, v̇, panels; vdomain = (-2, 2)) = () -> plot_velocity_projections(v, v̇, panels; vdomain)
-    @test_throws ArgumentError draw(T[], T[], panels)()
-    @test occursin("`v` holds no value", message_of(draw(T[], T[], panels)))
-    @test_throws DimensionMismatch draw(v, v̇[1:2], panels)()
-    @test occursin("`v̇` is shorter than `v`", message_of(draw(v, v̇[1:2], panels)))
-    @test_throws ArgumentError draw(v, v̇, empty(panels))()
-    @test occursin("`panels` holds no panel", message_of(draw(v, v̇, empty(panels))))
-    @test_throws ArgumentError draw(v, v̇, [(panels[1]..., v = T[])])()
-    @test occursin("the `v` of a panel holds no value",
-        message_of(draw(v, v̇, [(panels[1]..., v = T[])])))
+    # single panel with custom rhs_title
+    single = plot_velocity_projections(
+        [(panels[2]..., rhs_title = "custom rhs at t = 1.00")]; vdomain = (T(-2), T(2)))
+    @test single.scene.viewport[].widths == [700, 700]
+    @test [ax.title[] for ax in single.content if ax isa Axis] ==
+          ["t = 1.00", "custom rhs at t = 1.00"]
+
+    # pure B-spline panels (v = nothing, callable rhs)
+    spline_panels = [
+        (v = nothing, rhs = x -> T(-2) * x, f, df, title = "t = 0.00"),
+        (v = nothing, rhs = x -> T(-0.02) * x,
+            f = x -> T(0.5) * f(x), df = x -> T(0.5) * df(x),
+            title = "t = 1.00")]
+    sfig = plot_velocity_projections(spline_panels; vdomain = (T(-2), T(2)))
+    saxes = filter(c -> c isa Axis, sfig.content)
+    @test length(saxes) == 4
+    @test [ax.ylabel[] for ax in saxes] == ["f", "∂ₜf", "f", "∂ₜf"]
+    @test length(saxes[1].scene.plots) == 2
+    @test all(p -> p isa Lines, saxes[1].scene.plots)
+    srhs1 = only(saxes[2].scene.plots)
+    srhs2 = only(saxes[4].scene.plots)
+    @test srhs1 isa Lines
+    @test srhs2 isa Lines
+    @test last.(srhs1[1][]) ≈ spline_panels[1].rhs.(vgrid)
+    @test last.(srhs2[1][]) ≈ spline_panels[2].rhs.(vgrid)
+    @test saxes[4].finallimits[].widths[2] < saxes[2].finallimits[].widths[2] / 50
+    sfile = tempname() * ".png"
+    save(sfile, sfig)
+    @test filesize(sfile) > 0
+    rm(sfile)
+
+    draw(ps; vdomain = (-2, 2)) = () -> plot_velocity_projections(ps; vdomain)
+    @test_throws r"^ArgumentError: `panels` holds no panel$" draw(empty(panels))()
+    @test_throws r"^ArgumentError: the `v` of a panel holds no value$" draw(
+        [(panels[1]..., v = T[], v̇ = T[])])()
+    @test_throws r"^ArgumentError: a particle panel must hold `v̇`$" draw(
+        [(v = T[-1, 0], f, df, title = "t = 0")])()
+    @test_throws r"^DimensionMismatch: `v̇` is shorter than `v`: it holds 2 values, and `v` holds 3$" draw(
+        [(panels[1]..., v̇ = panels[1].v̇[1:2])])()
+    @test_throws r"^ArgumentError: a spline panel must hold `rhs`$" draw(
+        [(v = nothing, f, df, title = "t = 0")])()
     for vdomain in ((2, -2), (1, 1))
-        @test_throws ArgumentError draw(v, v̇, panels; vdomain)()
-        @test occursin("`vdomain` is empty or reversed", message_of(draw(v, v̇, panels; vdomain)))
+        @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" draw(
+            panels; vdomain)()
     end
-
-    # a right-hand side at another time names that time
-    titled = plot_velocity_projections(v, v̇, panels[2:2]; vdomain = (T(-2), T(2)),
-        rhs_title = "right-hand side at t = 1.00")
-    @test [ax.title[] for ax in titled.content if ax isa Axis] ==
-          ["right-hand side at t = 1.00", "t = 1.00"]
 end
 
-@testset "animate_velocity_projections shows one frame at a time, $T" for T in (Float64, Float32)
+@testset "animate_velocity_projections shows solution on the left and right-hand side on the right, $T" for T in (Float64, Float32)
     ext = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
     f(x) = 1 - x^2 / 4
     df(x) = -x / 2
@@ -797,8 +842,11 @@ end
     fig, indices, show! = ext._velocity_projection_animation(frames; vdomain)
     @test indices == 1:2
     @test fig.scene.viewport[].widths == [1200, 450]
-    rhs, ax = filter(c -> c isa Axis, fig.content)
+    ax, rhs = filter(c -> c isa Axis, fig.content)
     @test count(c -> c isa Legend, fig.content) == 1
+    # solution panel sits to the left of the right-hand-side panel
+    @test ax.layoutobservables.suggestedbbox[].origin[1] <
+          rhs.layoutobservables.suggestedbbox[].origin[1]
     # zero to 10 and -2, widened by 5 % of the width 12 on both sides, for every frame
     limits = ((T(-2), T(2)), (-2.6, 10.6))
     # the right-hand side panel: v from -1 to 1.5, widened by 0.125, and v̇ from -3 to 3, widened
@@ -808,8 +856,8 @@ end
     for i in (2, 1, 2)
         frame = frames[i]
         show!(i)
-        @test rhs.title[] == "right-hand side at " * frame.title
         @test ax.title[] == frame.title
+        @test rhs.title[] == "right-hand side at " * frame.title
         points = only(rhs.scene.plots)
         @test points isa Scatter
         @test first.(points[1][]) == frame.v
@@ -822,7 +870,7 @@ end
         @test last.(derivative[1][]) ≈ frame.df.(vgrid)
         @test derivative.linestyle[] == Makie.to_linestyle(:dash)
         # both panels draw the limits of all frames, whichever frame they show
-        for (panel, (xlimits, ylimits)) in ((rhs, rhs_limits), (ax, limits))
+        for (panel, (xlimits, ylimits)) in ((ax, limits), (rhs, rhs_limits))
             drawn = panel.finallimits[]
             @test all(isapprox.(drawn.origin, (first(xlimits), first(ylimits)); atol = 1e-5))
             @test all(isapprox.(drawn.widths,
@@ -835,18 +883,42 @@ end
     file = tempname() * ".gif"
     @test animate_velocity_projections(file, frames; vdomain, framerate = 2) == file
     @test filesize(file) > 0
+    rm(file)
 
-    animate(frames; vdomain = vdomain) = () -> animate_velocity_projections(file, frames; vdomain)
+    # pure B-spline frames (solution on left, ∂ₜf curve on right)
+    sframes = [
+        (v = nothing, rhs = x -> T(-2) * x, f, df, title = "t = 0.00"),
+        (v = nothing, rhs = x -> T(-0.1) * x,
+            f = x -> T(0.5) * f(x), df = x -> T(0.5) * df(x),
+            title = "t = 1.00")]
+    sfig, sindices, sshow! = ext._velocity_projection_animation(sframes; vdomain)
+    @test sindices == 1:2
+    sax, srhs = filter(c -> c isa Axis, sfig.content)
+    @test sax.ylabel[] == "f"
+    @test srhs.ylabel[] == "∂ₜf"
+    @test sax.layoutobservables.suggestedbbox[].origin[1] <
+          srhs.layoutobservables.suggestedbbox[].origin[1]
+    sshow!(2)
+    @test last.(only(srhs.scene.plots)[1][]) ≈ sframes[2].rhs.(vgrid)
+    sfile = tempname() * ".gif"
+    @test animate_velocity_projections(sfile, sframes; vdomain, framerate = 2) == sfile
+    @test filesize(sfile) > 0
+    rm(sfile)
+
+    animate(fs; vdomain = vdomain) = () -> animate_velocity_projections(file, fs; vdomain)
     @test_throws r"^ArgumentError: `frames` holds no frame$" animate(empty(frames))()
     @test_throws r"^ArgumentError: the `v` of a frame holds no value$" animate([(
         frames[1]..., v = T[], v̇ = T[])])()
     @test_throws r"^DimensionMismatch: `v̇` is shorter than `v`: it holds 1 values, and `v` holds 4$" animate([(
         frames[1]..., v̇ = T[1])])()
+    @test_throws r"^ArgumentError: `frames` cannot mix particle and spline entries$" animate(
+        Any[frames[1], sframes[1]])()
+    @test_throws r"^ArgumentError: a spline frame must hold `rhs`$" animate(
+        [(v = nothing, f, df, title = "t = 0")])()
     for vdomain in ((2, -2), (1, 1))
         @test_throws r"^ArgumentError: `vdomain` is empty or reversed: \(\d+, -?\d+\)$" animate(
             frames; vdomain)()
     end
-    rm(file)
 end
 
 @testset "animate_velocity_projections shows frames whose series differ in type" begin
@@ -861,7 +933,7 @@ end
     vdomain = (-2.0, 2.0)
 
     fig, _, show! = ext._velocity_projection_animation(frames; vdomain)
-    rhs, ax = filter(c -> c isa Axis, fig.content)
+    ax, rhs = filter(c -> c isa Axis, fig.content)
     for i in (2, 1, 2)
         frame = frames[i]
         show!(i)
