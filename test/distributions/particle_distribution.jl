@@ -26,7 +26,7 @@ domainx = (-5.0, 5.0)
         dist = initialize!(ParticleDistribution(1, 1, np), NormalDistribution())
 
         @test eltype(dist) == Float64
-        @test size(dist) == (3, np)
+        @test size(dist) == (2, np)
         @test length(dist.particles.v) == np
 
         @test mean(dist.particles.v) ≈ 0.0 atol = 3.5/sqrt(np)
@@ -74,7 +74,7 @@ end
             dist = initialize!(ParticleDistribution(1, 1, np), ShiftedNormalV(domainx, shift))
 
             @test eltype(dist) == Float64
-            @test size(dist) == (3, np)
+            @test size(dist) == (2, np)
             @test length(dist.particles.v) == np
 
             @test mean(dist.particles.v) ≈ shift atol = 3.5/sqrt(np)
@@ -89,7 +89,7 @@ end
             dist = initialize!(ParticleDistribution(1, 1, np), DoubleMaxwellian(shift = shift))
 
             @test eltype(dist) == Float64
-            @test size(dist) == (3, np)
+            @test size(dist) == (2, np)
             @test length(dist.particles.v) == np
 
             @test mean(dist.particles.v) ≈ 0.0 atol = 3.5/sqrt(np)
@@ -106,7 +106,7 @@ end
             dist = initialize!(ParticleDistribution(1, 1, np), UniformDistribution(domainx, domainv))
 
             @test eltype(dist) == Float64
-            @test size(dist) == (3, np)
+            @test size(dist) == (2, np)
             @test length(dist.particles.v) == np
 
             @test mean(dist.particles.v) ≈ (domainv[1] + domainv[2])/2 atol = 3.5/sqrt(np)
@@ -125,7 +125,7 @@ end
                     ShiftedUniformDistribution(domainx, domainv, shift))
 
                 @test eltype(dist) == Float64
-                @test size(dist) == (3, np)
+                @test size(dist) == (2, np)
                 @test length(dist.particles.v) == np
 
                 @test mean(dist.particles.v) ≈ (domainv[1] + domainv[2])/2 + shift atol = 3.5/sqrt(np)
@@ -135,8 +135,10 @@ end
     end
 end
 
-# The 1D1V distribution of `np` particles of the element type `T`, in the layout of
-# `ParticleDistribution(1, 1, np)`, which is always `Float64`.
+# The 1D1V distribution of `np` particles of the element type `T`, built by the second form from a
+# list with the weight `w` as a variable row: the positions and velocities of
+# `ParticleDistribution(1, 1, np)`, which is always `Float64` and holds `w` as a per-particle
+# parameter.
 function particle_distribution(::Type{T}, np) where {T}
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
     return ParticleDistribution(1, 1, ParticleList(zeros(T, 3, np); variables = vars))
@@ -177,4 +179,57 @@ end
     @test initialize!(dist, params) === dist
     @test all(==(1 / 100), dist.particles.w)
     @test all(abs.(dist.particles.v) .≤ params.b)
+end
+
+# The first form stores the weight once, as the per-particle parameter `w`, a `1 × N` matrix beside
+# the matrix of the variables `x`, `v` and `z`. The second form wraps any list, one with `w` as a
+# variable included.
+@testset "the weight is a per-particle parameter" begin
+    dist = ParticleDistribution(1, 2, 5)
+    @test size(dist) == (3, 5)
+    @test size(dist.particles.list) == (3, 5)
+    @test keys(dist.particles.indices) == (:v, :x, :z)
+    @test :w ∉ keys(dist.particles.indices)
+    @test dist.particles.w isa Matrix{Float64}
+    @test size(dist.particles.w) == (1, 5)
+    @test size(dist.particles[2].w) == (1,)
+
+    # A write `w[1, n] = …`, as the examples do, changes the weight of particle `n` and no variable.
+    dist.particles.w[1, 3] = 0.5
+    @test dist.particles[3].w == [0.5]
+    @test dist.particles.w == [0.0 0.0 0.5 0.0 0.0]
+    @test all(iszero, dist.particles.list)
+
+    # The second form keeps a list with `w` as a variable row.
+    base = particle_distribution(Float64, 4)
+    @test size(base) == (3, 4)
+    @test :w in keys(base.particles.indices)
+    @test size(base.particles.w) == (1, 4)
+
+    # An example gives the same particles on the first form as on the base layout.
+    for example in (ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1),
+        DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
+        new = initialize!(ParticleDistribution(1, 1, 200), example)
+        old = initialize!(particle_distribution(Float64, 200), example)
+        @test new.particles.x == old.particles.x
+        @test new.particles.v == old.particles.v
+        @test new.particles.w == old.particles.w
+        @test sum(new.particles.w) ≈ 1
+    end
+
+    # The edges: no particle, one particle, and a caller's per-particle parameter beside `w`.
+    empty = ParticleDistribution(1, 1, 0)
+    @test size(empty) == (2, 0)
+    @test size(empty.particles.w) == (1, 0)
+
+    one_particle = ParticleDistribution(1, 1, 1)
+    @test one_particle.particles[1].w == [0.0]
+
+    charged = ParticleDistribution(1, 1, 3; particle_parameters = (q = [1.0 2.0 3.0],))
+    @test charged.particles.q == [1.0 2.0 3.0]
+    @test charged.particles.w == zeros(1, 3)
+    @test charged.particles[2].q == [2.0]
+
+    @test_throws r"^ArgumentError: ParticleDistribution sets the per-particle parameter w" ParticleDistribution(
+        1, 1, 3; particle_parameters = (w = ones(1, 3),))
 end
