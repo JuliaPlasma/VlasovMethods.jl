@@ -1962,6 +1962,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   round-off only. The test groups `core` and `quality` passed with PoissonSolvers 0.6.2, 0.7.1,
   0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them; only 0.9.1 and later 0.9
   releases remain admitted.
+- **The `ParticleMethods` compat bound moves from `0.2` to `0.3` (compat only).** ParticleMethods
+  0.3 adds per-particle parameters and `ParticleTrajectory`, which the weight of a `ParticleList`
+  and the trajectory output of `run!` will build on. No file of `src/`, `ext/`, `test/` or
+  `scripts/` calls `ParticleMethods.h5save` or `ParticleMethods.h5load`, which 0.3 removes, and
+  the full suite passes with ParticleMethods 0.3.0. No other bound changes, and no API or result
+  of this package changes.
 - **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
   was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
   each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the

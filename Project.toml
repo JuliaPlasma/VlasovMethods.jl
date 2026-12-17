@@ -79,9 +79,8 @@ LinearAlgebra = "1"
 # 0.1.2 is the floor ReducedBasisMethods 0.5 needs; the Downgrade job cannot resolve 0.1.1.
 MultiIndexArrays = "0.1.2"
 Parameters = "0.12, 0.13"
-# 0.2 stores each variable of a `ParticleList` as a lazy `eachslice`; 0.1.2 holds one view per
-# particle, which the Lenard–Bernstein integrator's memory bound does not admit at Float32, N = 200.
-ParticleMethods = "0.2"
+# 0.3 is the first ParticleMethods with per-particle parameters and `ParticleTrajectory`.
+ParticleMethods = "0.3"
 # 0.9.1 is the first PoissonSolvers that admits SimpleSplines 0.6.
 PoissonSolvers = "0.9.1"
 # 1.5.0 is the floor GeometricMachineLearning 0.10 needs, which the tests load; the Downgrade job
