@@ -39,16 +39,19 @@ Newton–GMRES, and `solver = nothing` takes the dense Newton method of Geometri
     `GeometricIntegrators` exports a function `GeometricIntegrator` as well. Where both packages
     are loaded with `using`, write `VlasovMethods.GeometricIntegrator(model, tspan, tstep)`.
 
-The metriplectic and Landau collision operators are advanced by [`CollisionIntegrator`](@ref)
-(via [`step!`](@ref) or [`run!`](@ref)), and metriplectic operators also support standalone
-[`discrete_gradient_step!`](@ref):
+The metriplectic and Landau collision operators (subtypes of `CollisionOperator`) share
+[`collisional_vectorfield!`](@ref) and are advanced by [`CollisionIntegrator`](@ref) (via
+[`step!`](@ref) or [`run!`](@ref)). All metriplectic models also support standalone
+[`discrete_gradient_step!`](@ref) with [`GonzalezGradient`](@ref) or [`AVFGradient`](@ref):
 
-| model | integrator / step | scheme |
-|:--|:--|:--|
-| [`MetriplecticLenardBernstein`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) or [`DiscreteGradientScheme`](@ref) |
-| [`Landau`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) |
-| [`PairwiseLandau`](@ref) | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) | [`DiscreteGradientScheme`](@ref) or [`MidpointScheme`](@ref) |
-| [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref) | [`CollisionIntegrator`](@ref) | [`MidpointScheme`](@ref) |
+| model | discretisation | default scheme | supported schemes |
+|:--|:--|:--|:--|
+| [`MetriplecticLenardBernstein`](@ref) | particles (1V/2V) | [`MidpointScheme`](@ref)`()` | `MidpointScheme()`, [`DiscreteGradientScheme`](@ref) (`GonzalezGradient`, `AVFGradient`) |
+| [`MetriplecticLenardBernstein`](@ref) | pure B-spline (1V/2V) | `DiscreteGradientScheme(AVFGradient(5))` | `DiscreteGradientScheme`, `MidpointScheme()` |
+| [`Landau`](@ref) | particle-spline (2V) | `MidpointScheme()` | `MidpointScheme()` |
+| [`Landau`](@ref) | pure B-spline (2V) | `DiscreteGradientScheme(AVFGradient(5))` | `DiscreteGradientScheme`, `MidpointScheme()` |
+| [`PairwiseLandau`](@ref) | particle-pair (2V) | `DiscreteGradientScheme(GonzalezGradient())` | `DiscreteGradientScheme` (`GonzalezGradient`, `AVFGradient`), `MidpointScheme()` |
+| [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref) | particles | `MidpointScheme()` | `MidpointScheme()` |
 
 The pages of these models show the loop. The three Lenard–Bernstein operators of the last row
 are also advanced by [`GeometricIntegrator`](@ref), in the table above.

@@ -1,6 +1,6 @@
 # Regenerate the reference outputs of the collision-operator pins, one vector-field evaluation
-# of each of the five operators on a StableRNGs-seeded input, plus one Picard step of the
-# metriplectic operator (which exercises `f!`).
+# of each of the five operators on a StableRNGs-seeded input, plus one midpoint step of the
+# metriplectic operator by `CollisionIntegrator` with `MidpointScheme()`.
 #
 # The pins compare against the tree this runs on, so run it on a tree whose arithmetic is the
 # intended reference:
@@ -66,9 +66,10 @@ v̇ = similar(v)
 VlasovMethods.collisional_vectorfield!(v̇, v, mlb)
 write_reference("collision_mlb_reference.txt", v̇)
 
-vstep = Picard_iterate_over_particles(
-    zeros(N), v, v, zeros(N, 2), 1, 0.0, 1e-3, 3, 0.5, 3e-16 * sqrt(N), 1e-50, mlb)
-write_reference("collision_mlb_step_reference.txt", vstep)
+integrator = CollisionIntegrator(
+    mlb, 1e-3; scheme = MidpointScheme(), abstol = 3e-16 * sqrt(N))
+step!(integrator)
+write_reference("collision_mlb_step_reference.txt", mlb.distribution.particles.v[1, :])
 
 # --- Landau (1D2V) ----------------------------------------------------------------
 function setup_1d2v(::Type{T}) where {T}

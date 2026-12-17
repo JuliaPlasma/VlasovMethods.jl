@@ -26,8 +26,8 @@ function and the data of its equation, and a method advances it in time.
 | [`LenardBernstein`](@ref) | Lenard–Bernstein collision operator | particles and spline | [`GeometricIntegrator`](@ref) |
 | [`ConservativeLenardBernstein`](@ref) | conservative Lenard–Bernstein operator | particles and spline | [`GeometricIntegrator`](@ref) |
 | [`RescaledConservativeLenardBernstein`](@ref) | the same, rescaled in time | particles and spline | [`GeometricIntegrator`](@ref) |
-| [`MetriplecticLenardBernstein`](@ref) | metriplectic Lenard–Bernstein operator | particles and spline | [`CollisionIntegrator`](@ref) |
-| [`Landau`](@ref) | Landau operator, spline method, 2V | particles and spline | [`CollisionIntegrator`](@ref) |
+| [`MetriplecticLenardBernstein`](@ref) | metriplectic Lenard–Bernstein operator, 1V/2V | particles or pure B-spline | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) |
+| [`Landau`](@ref) | Landau operator, spline and particle-appendix methods, 2V | particles or pure B-spline | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) |
 | [`PairwiseLandau`](@ref) | Landau operator, particle-pair method, 2V | particles and spline | [`CollisionIntegrator`](@ref), [`discrete_gradient_step!`](@ref) |
 
 Around the models, the package provides
@@ -53,8 +53,9 @@ The sections introduce the package from the bottom up.
   - **Collisionless models**: [Running a model](manual/methods.md) describes the methods, the time
     integrators and the files that a run writes; [Vlasov–Poisson](manual/vlasov_poisson.md) and
     [External electromagnetic fields](manual/external_fields.md) describe the models.
-  - **Collision operators**: [Lenard–Bernstein collisions](manual/lenard_bernstein.md) and
-    [Landau collisions](manual/landau.md).
+  - **Collision operators**: [Lenard–Bernstein collisions](manual/lenard_bernstein.md),
+    [Landau collisions](manual/landau.md), and
+    [Collision diagnostics and benchmarks](manual/collision_diagnostics.md).
   - **Model reduction**: [Grid-based reduced tensors](manual/grid_tensors.md),
     [Reduced-order models](manual/reduced_order.md) and
     [Multi-modal autoencoder frontends](manual/autoencoder.md).

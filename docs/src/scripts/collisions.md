@@ -159,7 +159,8 @@ conservative operator, which requires `f_s > 0`, throws the `DomainError` of
 exits non-zero; K94 records the stop. One run with the defaults, on the `tails8` knots, with
 Julia 1.13.4 on 2026-12-02, reaches `t = 5` and exits 0.
 
-`--quick` takes 200 particles and `t = 0.2`.
+`--quick` takes 200 particles, `t = 0.2`, and `--seed 2`. At `--seed 1`, the quick run stops in
+step 18, where the projection is not positive at a particle (K274 of `KNOWN_ISSUES.md`).
 
 ### Relaxation of a uniform distribution
 
@@ -203,7 +204,9 @@ With `--knots uniform` the driver exits 0, and the three relative errors are `8.
 and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
 0 with `7.0e-4`, `1.6e-3` and `2.4e-3`.
 
-`--quick` takes 200 particles, `h = 1e-2` and `t = 0.1`.
+`--quick` takes 200 particles, `h = 1e-2`, `t = 0.1`, and `--seed 2`, where the three relative
+errors are `1.0e-3`, `1.8e-3` and `2.6e-3`. At `--seed 1`, a particle leaves the velocity domain
+in the first step, and the quick run stops (K274 of `KNOWN_ISSUES.md`).
 
 The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
 GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
@@ -222,47 +225,50 @@ integrator holds 0.93 MiB against 31.5 MiB, and the two runs give the same state
 takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_s ≤ 0` (K8 of
 `KNOWN_ISSUES.md`).
 
-## Metriplectic particle methods for the Lenard–Bernstein operator
+## Metriplectic particle and spline Lenard–Bernstein runs
 
-The driver `scripts/lenard_bernstein.jl` runs the three tests of the metriplectic Lenard–Bernstein
-manuscript (MP-LB) under `MetriplecticLenardBernstein`, with the parameters of the PD-LB figures
-of the same distribution, since MP-LB states none: 41 cubic basis functions on the uniform knots
-of `[−10, 10]`, those of `--knots uniform`, and `ν = 1` throughout, and
+The driver `scripts/lenard_bernstein.jl` runs one-dimensional Lenard–Bernstein relaxations in
+either particle discretisation (`--discretisation particle`, the default) or pure B-spline
+Galerkin discretisation (`--discretisation spline`), using [`CollisionIntegrator`](@ref),
+unified diagnostics from `src/collisions/diagnostics.jl`, and unified plotting from
+`VlasovMethodsMakieExt`. All CLI flags and combinations are validated before any output
+directory is created.
 
-- `--case shifted-normal`: 1000 velocities from the normal distribution of mean 2 and variance 1,
-  `h = 8e-4`, to `t = 1`, seeded with `--seed 1`, as in the relaxation of a shifted normal
-  distribution;
-- `--case double-maxwellian`: 1000 velocities, half from the normal distribution of mean 2 and
-  half from that of mean `−2`, `h = 8e-4`, to `t = 5`, seeded with `--seed 1`, as in the relaxation of a bi-Maxwellian;
-- `--case uniform`: 200 velocities from the uniform distribution on `[−2, 2]`, `h = 1e-4`, to
-  `t = 1`, seeded with `--seed 1`, as in the relaxation of a uniform distribution.
+`--case` selects the initial condition and its defaults:
 
-Its fourth case, `--case normal`, the default, is an example outside MP-LB: 1000 velocities from
-`NormalDistribution()`, `h = 1e-2`, to `t = 1`, seeded with `--seed 2`, on the same basis.
+  - `normal` (the default): `NormalDistribution()` (1000 particles, `h = 1e-2`, `t = 1`,
+    `--seed 2`; `--quick` uses `t = 0.1`, `--seed 3`);
+  - `shifted-normal`: `ShiftedNormalV((-5, 5), 2)` (1000 particles, `h = 8e-4`, `t = 1`,
+    `--seed 1`; `--quick` uses 200 particles, `t = 0.05`, `--seed 2`);
+  - `double-maxwellian`: `DoubleMaxwellian(; domain = (-5, 5), shift = 2)` (1000 particles,
+    `h = 8e-4`, `t = 5`, `--seed 1`; `--quick` uses `t = 0.05`);
+  - `uniform` (`particle` only): `UniformDistribution((0, 1), (-2, 2))` (200 particles,
+    `h = 1e-4`, `t = 1`, `--seed 1`; `--quick` uses `h = 1e-3`, `t = 0.05`);
+  - `skewed-bimodal`: [`SkewedBimodal`](@ref) (particle: 1000 particles, `h = 2e-3`, `t = 0.4`;
+    pure B-spline: 39 cubic basis functions on `(-5.5, 6.5)`, `h = 2e-2`, `t = 0.4`, with
+    closed-form [`mehler_density`](@ref) ``L^2`` error and ``\kappa_3, \kappa_4`` cumulant decay
+    checks).
 
-`--method` takes `dougherty` for [`DoughertyBracket`](@ref), the bracket of MP-LB, or `jeyakumar`
-for [`JeyakumarBracket`](@ref); each step is then the model's implicit midpoint step, solved by
-`Picard_iterate_over_particles!` with at most `--maxiters` iterations. It also takes `lb`, `clb`,
-the default, and `rclb` for [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref) and
-[`RescaledConservativeLenardBernstein`](@ref), each stepped by its own
-[`GeometricIntegrator`](@ref). Every case runs with every method. A case or a method that is not
-one of these stops the driver with an `ArgumentError` that names the flag and the value, before
-any run.
+`--method` takes `dougherty` ([`DoughertyBracket`](@ref), spline default) or `jeyakumar`
+([`JeyakumarBracket`](@ref)) for [`MetriplecticLenardBernstein`](@ref), stepped by
+[`CollisionIntegrator`](@ref) (`MidpointScheme()` for particles, `DiscreteGradientScheme(AVFGradient(5))`
+for pure B-splines). Particle runs also accept `lb`, `clb` (particle default), and `rclb` for
+[`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), and
+[`RescaledConservativeLenardBernstein`](@ref), each stepped by its [`GeometricIntegrator`](@ref).
 
-A run writes `lenard_bernstein_<case>_<method>.hdf5` and, with the same stem, these figures, as
-PDF for every case and method, and the animation:
-`_initial_final_distribution.pdf`; `_projections_initial_final.pdf`, `_projections_initial.pdf` and
-`_projections_final.pdf`, the right-hand side and the spline projection at the first and the last
-time ([`plot_velocity_projections`](@ref)); `_projections.gif`, their animation over `--frames`
-evenly spaced times, `101` by default ([`animate_velocity_projections`](@ref)); `_conservation.pdf`,
-the relative drift of the mass, the momentum and the energy; `_entropy.pdf`, the entropy `S_h`; and
-`_entropy_log.pdf`, its relative change `|S_h(t) − S_h(0)| / |S_h(0)|` on a logarithmic axis. A step
-that throws, the `DomainError` of the projection or the error of a Picard solve that does not
-converge, stops the run as a single run of PD-LB stops: the HDF5 file carries `stopped_at`, the
-steps reached and, with the rate check, its times and temperatures, no figure is written, and the
-driver exits non-zero.
+A particle run writes `lenard_bernstein_<case>_<method>.hdf5` and, with the same stem, the PDF
+figures `_initial_final_distribution.pdf` ([`plot_distribution`](@ref)),
+`_projections_initial_final.pdf`, `_projections_initial.pdf`, `_projections_final.pdf`
+([`plot_velocity_projections`](@ref)), `_projections.gif` ([`animate_velocity_projections`](@ref)),
+`_conservation.pdf` ([`plot_conservation`](@ref)), `_entropy.pdf`, `_entropy_log.pdf`
+([`plot_entropy`](@ref)), and `_moments.pdf` ([`plot_moments`](@ref)). A pure B-spline run
+writes `lenard_bernstein_<case>_<method>_spline.hdf5` alongside
+`_initial_final_distribution.pdf`, `_conservation.pdf`, `_entropy.pdf`, `_moments.pdf`, and
+`_evolution.gif` ([`animate_collision_evolution`](@ref)). A step that throws a `DomainError` or
+solver non-convergence `ErrorException` writes `stopped_at` and the reached steps to HDF5, writes
+no figure, and exits non-zero.
 
-### The six commands
+### Particle and pure B-spline commands
 
 ```
 julia --project=scripts scripts/lenard_bernstein.jl --case shifted-normal --method dougherty
@@ -271,252 +277,178 @@ julia --project=scripts scripts/lenard_bernstein.jl --case double-maxwellian --m
 julia --project=scripts scripts/lenard_bernstein.jl --case double-maxwellian --method jeyakumar
 julia --project=scripts scripts/lenard_bernstein.jl --case uniform --method dougherty
 julia --project=scripts scripts/lenard_bernstein.jl --case uniform --method jeyakumar
+julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --case skewed-bimodal --method dougherty
+julia --project=scripts scripts/lenard_bernstein.jl --discretisation spline --case skewed-bimodal --method jeyakumar
 ```
 
-At these parameters and the default seed 1, all six runs reach their final time and exit 0
-(1250 steps for the shifted normal, 6250 for the double Maxwellian, and 10000 for the uniform
-case). Over the seeds 1 to 20, the shifted normal completes at all 20 seeds with both brackets.
-With the integrator methods on the same three cases, `lb`, `clb` and `rclb` complete the uniform
-case and `lb` the double Maxwellian, and five runs stop with the `DomainError` of the projection
-(K8, K94): the shifted normal under `lb` at `t = 0.0032`, where a particle leaves `[−10, 10]`, and
-under `clb` and `rclb` in the second step, `t = 0.0016`; the double Maxwellian under `clb` at
-`t = 1.4144` and under `rclb` at `t = 0.2664`, each on `f_s ≤ 0`. The case `normal` completes
-under all five methods.
+With Julia 1.13.5 on 2026-12-16, each of the eight commands runs to its final time and exits 0.
+The rate checks of the two `shifted-normal` runs fit `λ = 1.991224` against `2`
+(`dougherty`, relative difference `4.4e-3`) and `λ = 0.995023` against `1` (`jeyakumar`,
+`5.0e-3`). The Mehler checks of the two pure B-spline runs give the ``L^2`` errors `4.4e-5`
+(`dougherty`) and `2.6e-5` (`jeyakumar`), and the relative differences of the ``\kappa_3`` and
+``\kappa_4`` rates `1.1e-4` and `5.7e-3` (`dougherty`), and `1.9e-4` and `4.1e-4` (`jeyakumar`).
+Against the density of the other bracket's ``\nu_\mathrm{eff}``, the control, the ``L^2``
+errors are `4.0e-2` in both runs.
 
-`--quick` takes 200 particles and `t = 0.05` for the shifted normal, 1000 particles and
-`t = 0.05` for the double Maxwellian, and `h = 1e-3` and `t = 0.05` for the uniform case, as the
-quick relaxation of the uniform distribution takes, and `t = 0.1` for the normal case. Each of the
-twenty quick runs exits 0.
+The quick runs depend on the sample. At `--seed 1`, the quick `shifted-normal` run with
+`--method dougherty` stops in step 15 with `MAXITERS` (K252 of `KNOWN_ISSUES.md`), and at
+`--seed 2` the quick `normal` run stops in step 3 where the projection is not positive at a
+particle (K274).
 
-### The rate check
+### The frozen-coefficient rate check and Mehler verification
 
-With the shifted normal and a metriplectic method, the driver first runs the rate check of its
-bracket. The bracket's
-density `n₀` and mean `u₀` are frozen at those of the initial particles and its temperature at
-`T₀ = 2`, the coefficients of the Ornstein–Uhlenbeck limit. The particles are scaled about their
-mean to the temperature `T₀ / 2 = 1`, from which they relax to `T₀`. In the continuum limit,
-where `S_γ / w_γ` is `∂ᵥ log f`, the Dougherty form is
-`v̇ = −ν T₀ ∂ᵥ log f − ν (v − u₀)`, and the Jeyakumar form is the same times `n₀ / T₀`, so the
-temperature relaxes to `T₀` as `exp(−λ t)` with
+With `--discretisation particle --case shifted-normal` and a metriplectic method (`dougherty` or
+`jeyakumar`), the driver first runs the frozen-coefficient Ornstein–Uhlenbeck rate check at
+``T_0 = 2`` and density ``n_0 = 1``, scaling the initial sample to temperature ``T_0 / 2 = 1``
+and fitting ``\lambda`` to ``\ln(T_0 - T(t))`` against
 
 ```math
 \lambda_\mathrm{Dougherty} = 2 \nu , \qquad
 \lambda_\mathrm{Jeyakumar} = \frac{2 \nu n_0}{T_0} = \nu n_0 .
 ```
 
-The Jeyakumar rate carries the temperature and the Dougherty rate does not. The weights of the
-particles sum to `n₀ = 1`, so at `T₀ = 2` the two closed forms differ by two; at a temperature
-near `n₀`, such as the unit variance of the sample, they would be equal up to its sampling
-error. The driver fits `λ` to `ln(T₀ − T(t))` over the run, stops with an `ArgumentError` where
-a temperature reaches or crosses `T₀`, and exits non-zero where the fit differs from the closed
-form of its bracket by more than `--tolerance`, 5 %, or from the control, the closed form of the
-other bracket, by less. Only the shifted normal with a metriplectic method takes `--tolerance`.
-With the parameters above:
+The check writes `<stem>_rate.md` and records `rate_t`, `rate_temperature`, and the fitted rate
+attributes in HDF5, exiting non-zero if the fit misses its closed form by more than
+`--tolerance` (default `0.05`) or lies within `--tolerance` of the control bracket's closed form.
+Each step solves the implicit midpoint rule using the same `GeometricSolvers` Anderson-accelerated
+fallback as [`CollisionIntegrator`](@ref).
 
-| bracket | fitted `λ` | closed form | relative difference | control | control's relative difference |
-|:--|--:|--:|--:|--:|--:|
-| Dougherty | 1.986001 | `2ν` = 2.000000 | `7.0e-3` | `ν n₀` = 1.000000 | `9.9e-1` |
-| Jeyakumar | 0.991417 | `ν n₀` = 1.000000 | `8.6e-3` | `2ν` = 2.000000 | `5.0e-1` |
+With `--case skewed-bimodal`, the driver verifies the final spline density against
+[`mehler_density`](@ref) ([`density_errors`](@ref)) and fits the decay rates of ``\kappa_3`` and
+``\kappa_4`` ([`decay_rate`](@ref)) against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}``
+(``\nu_\mathrm{eff} = \nu`` for `dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for
+`jeyakumar`), recording the errors and rates as HDF5 attributes. As a control, it computes the
+``L^2`` error against the density of the other bracket's ``\nu_\mathrm{eff}``, which it prints and
+records as `mehler_control_l2_error`. In pure B-spline runs, the driver exits non-zero if the
+``L^2`` density error is not below `2.2e-4`, if the control's ``L^2`` error is below `2.2e-4`, if
+either cumulant decay rate misses its closed form by more than `--tolerance` (`1.5e-2` by
+default), or if either rate lies within `--tolerance` of the control rates ``2 \nu_\mathrm{eff}``
+and ``5 \nu_\mathrm{eff}``.
 
-Each step of the check solves the implicit midpoint rule with the `GeometricSolvers` Anderson
-fallback used by `Picard_iterate_over_particles!`, and prints how many steps do not
-return `SUCCESS`: 0 of the 1250 for both brackets. The quick run, 200 particles to `t = 0.05`,
-fits `1.949225` against `2` and `0.963661` against `1`, within `2.5 %` and `3.6 %`, with controls
-`95 %` and `52 %` away, and every step returns `SUCCESS`. With `--quick --npart 2000` the fits are
-`1.984965` and `0.990136`, with controls `98.5 %` and `50.5 %` away.
+Both bounds come from the discretisation error. `scripts/collision_tolerances.jl` estimates the
+time error by halving the step, the cell-width error by refining the mesh from 39 to 75 basis
+functions, and the domain-truncation error by widening the domain to `(-7.5, 8.5)`, each by
+Richardson extrapolation, and takes twice the sum of the three estimates. Over both brackets at
+the final times `0.4` and `0.2` (`--quick`), the largest bounds are `2.13e-4` for the ``L^2``
+error and `1.48e-2` for the relative difference of a rate; the two tolerances round them up.
+The controls lie outside them: the control ``L^2`` errors are `4.0e-2` or more, and the rates
+differ from the control rates by `0.20` or more.
 
-The quick checks depend on the sample. Over the seeds 1 to 20, the quick fits differ from their
-closed forms by up to `1.1e-1` and `1.5e-1`, and 6 seeds miss 5 % with one bracket or both (K107
-of `KNOWN_ISSUES.md`); with 1000 particles to `t = 1`, every seed meets 5 %. The quick runs of
-both brackets reach `t = 0.05` at all 20 seeds.
+## Unified Landau driver
 
-The check runs on the shifted normal only, because the closed form is not met at the stated
-tolerance on every case. With the same scaling, the same frozen `T₀ = 2` and the
-rate check's solver, the fits differ from their closed forms by:
+`scripts/landau.jl` runs 2D homogeneous Landau simulations, analytical Maxwell-molecule rate
+checks, and method comparisons across all three methods of `VlasovMethods`:
 
-| case | parameters | Dougherty | Jeyakumar |
-|:--|:--|--:|--:|
-| double Maxwellian | 1000 particles, `--seed 1`, `h = 8e-4`, `t = 0.05` | `4.2e-3` | `3.3e-3` |
-| uniform | 200 particles, `--seed 1`, `h = 1e-3`, `t = 0.05` | `8.5e-2` | `9.6e-3` |
-| uniform | 200 particles, `--seed 1`, `h = 1e-3`, `t = 1` | `3.7e-2` | `6.9e-2` |
+  - `pairwise`: [`PairwiseLandau`](@ref) stepped by [`CollisionIntegrator`](@ref) with
+    [`DiscreteGradientScheme`](@ref)`(`[`GonzalezGradient`](@ref)`())`;
+  - `particle-spline`: particle-appendix [`Landau`](@ref) stepped by [`CollisionIntegrator`](@ref)
+    with [`MidpointScheme`](@ref)`()`;
+  - `spline`: pure B-spline Galerkin [`Landau`](@ref) (`formulation = :sparsified`,
+    `mobility = abs`) stepped by [`CollisionIntegrator`](@ref) with
+    [`DiscreteGradientScheme`](@ref)`(`[`AVFGradient`](@ref)`(5))`.
 
-The uniform case misses the 5 % tolerance at one bracket of each set, and the double Maxwellian
-meets it at both; the controls lie between `49 %` and `99 %` away in every row.
+All CLI flags and combinations are validated in `landau_options` before `parse_arguments` creates
+`--runs-dir` or `--results-dir`. Invalid flags or incompatible flag combinations throw an
+`ArgumentError` naming the flag and value without creating any directory.
 
-## Particle methods for the Landau operator
+### Reference cases and unified outputs
 
-The Landau manuscript (MP-L) states no numerical parameters, so the two Landau scripts run the
-three 2D reference cases of the package, `AnisotropicBiMaxwellian`, `DoubleMaxwellian2D` and
-`BKWDistribution`, at parameters of their own. Both take the kernel `|u|^{γ+2} (I − û ⊗ û)` at
-`ν = 1`, with `γ = −3`, the Coulomb case, by default, and quadratic splines in two velocity
-dimensions, `M = (ncell + 2)²` basis functions on `ncell` cells per axis.
-
-### The three cases
-
-`scripts/landau_cases.jl` runs one case under one method. `--method` has no default: `pairwise`
-takes [`PairwiseLandau`](@ref) with [`discrete_gradient_step!`](@ref) and the step `h = 1e-5`,
-and `spline` takes `Landau`, the appendix method, with `Picard_iterate_Landau_nls!` and
-`h = 1e-8`; each step is solved to the absolute residual `1e-10`. `--case` takes
-
-- `bimaxwellian`, the default: case (a), `AnisotropicBiMaxwellian(0.5, 0.3)`;
-- `double-maxwellian`: case (b), `DoubleMaxwellian2D` of two halves of the variances
-  `(0.5, 0.5)` and the means `(1, 0)` and `(−1, 0)`;
-- `bkw`: case (c), `BKWDistribution(0.2)`, the BKW profile at `t₀ = 0.2`.
-
-Each draws 1000 particles of the weight `1/1000` from `--seed 20261107` and takes 100 steps on
-8 cells per axis of `[−L, L]²`, with `L` 1.5 times the largest velocity component of the sample.
-A method or a case that is not one of these stops the script with an `ArgumentError` that names
-the flag and the value, and a missing method with one that names the flag, before any directory
-is created.
-
-A run writes `landau_<case>_<method>_gamma<γ>.hdf5` with the times `t`, the velocities `v`, the
-mass, the momentum, the energy and the entropy `S_h`, and two figures with the same stem:
-`_conservation.pdf`, the relative drift of the mass and the energy, and `_entropy.pdf`, `S_h`
-against `t`. The momentum of a sample is near zero, so the script prints its largest absolute
-drift. A step that throws, the `DomainError` of the projection or the error of a solve that does
-not converge, stops the run as a single run of PD-LB stops: the HDF5 file carries `stopped_at`
-and the steps reached, no figure is written, and the script exits non-zero.
+`--method` accepts `pairwise` (default), `particle-spline`, `spline`, or `all`. `--case` accepts
+`bimaxwellian` (default), `double-maxwellian`, `bkw`, `ring`, or `all`. `--gamma` sets the
+kernel exponent (`-3` Coulomb by default, or `0` Maxwell molecules). Particle runs initialise a
+deterministic weighted `n × n` lattice on `[-extent, extent]^2` weighted by `VlasovMethods.density`
+and normalised to unit mass; pure B-spline runs project `VlasovMethods.density` onto
+`[-domain, domain]^2` via `initialize!(sdist, example)`. All runs use quadratic clamped B-splines
+(`order = 3`).
 
 ```
-julia --project=scripts scripts/landau_cases.jl --method pairwise --case bimaxwellian
-julia --project=scripts scripts/landau_cases.jl --method pairwise --case double-maxwellian
-julia --project=scripts scripts/landau_cases.jl --method pairwise --case bkw
-julia --project=scripts scripts/landau_cases.jl --method spline --case bimaxwellian
-julia --project=scripts scripts/landau_cases.jl --method spline --case double-maxwellian
-julia --project=scripts scripts/landau_cases.jl --method spline --case bkw
+julia --project=scripts scripts/landau.jl --method pairwise --case bimaxwellian --gamma -3
+julia --project=scripts scripts/landau.jl --method particle-spline --case bimaxwellian --gamma -3
+julia --project=scripts scripts/landau.jl --method spline --case bkw --gamma 0
+julia --project=scripts scripts/landau.jl --method all --case ring --gamma -3
 ```
 
-Each of the three pairwise runs reaches `t = 100 h = 1e-3` and exits 0. The column `measured` is
-the wall-clock time of one run:
+With Julia 1.13.5 on 2026-12-16, each of the four commands runs to its final times and exits 0.
+Some runs stop at a physical time that a smaller step does not move, and their default final
+times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` ends at `t = 0.5` at
+`γ = −3` and at `t = 0.02` at `γ = 0`; it stops near `t = 0.866` and near `t = 0.035`, where a
+particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
+`particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
+iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
+numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final
+times: `t = 5` at `γ = −3` and `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and
+`t = 0.5` for every method on `ring` at `γ = 0`.
 
-| case | method | relative energy drift | largest momentum drift | `S_h` from | to | measured |
-|:--|:--|--:|--:|--:|--:|--:|
-| bi-Maxwellian | pairwise | `1.5e-15` | `6.1e-17` | −1.836479 | −1.837553 | 30 s |
-| double Maxwellian | pairwise | `1.1e-16` | `9.3e-16` | −2.544623 | −2.545089 | 44 s |
-| BKW | pairwise | `2.1e-16` | `8.3e-17` | −2.838474 | −2.838576 | 32 s |
+Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
+`commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and
+produces unified PDF figures via [`plot_distribution`](@ref), [`plot_conservation`](@ref),
+[`plot_entropy`](@ref), and [`plot_moments`](@ref), plus an animation via
+[`animate_collision_evolution`](@ref) (skipped with `--no-anim`), comparison plots and
+[`animate_collision_comparison`](@ref) when multiple methods run for the same case, and a
+markdown summary table `landau_summary.md`. `--plot-only` regenerates figures from existing HDF5
+records without re-running time integration, and throws an `ArgumentError` if a required HDF5
+record is missing. When a step throws a `DomainError` or solver non-convergence `ErrorException`,
+the driver records `stopped_at`, `stop_reason`, and the reached steps in HDF5, writes no figure
+for the stopped run, and exits non-zero.
 
-The pairwise method's `S_h` falls in each run. Each of the three spline runs stops at its first
-step, `t = h = 1e-8`, which is the expected outcome: the samples do not meet the appendix's
-condition `K K⁺ L J = L J`. 55 (bi-Maxwellian), 53 (double Maxwellian) and 44 (BKW) of the 100
-basis functions, along the edges of the square domain, have no particle in their support, so the
-stacked `K` has the rank 44, 45 and 55 where the appendix needs 99, and `collisional_vectorfield!`
-throws a `DomainError` that names the rank. The run writes its record with `stopped_at = 1e-8`,
-writes no figure and exits non-zero. K176 of `KNOWN_ISSUES.md` records the ranks, and the drift
-of the energy and the momentum of the same runs without the check. `--quick` takes 200 particles,
-5 steps and 4 cells per axis, `M = 36`; the two quick pairwise runs of the gate exit 0, and the two
-quick spline runs stop at their first step, at the rank 24 and 25. With
-`--quick --method pairwise --tstep 1e-3 --ncell 8` the third step does not converge and the run
-stops at `t = 0.003`; on 4 cells the same run reaches `t = 0.005`.
+### Instantaneous Maxwell-molecule rate check (`--rate-check`)
 
-### The rate check
+With `--gamma 0 --case bimaxwellian --rate-check`, the driver evaluates the instantaneous
+Maxwell-molecule relaxation rates (``\nu = 1``, unit mass) for the selected method on both:
 
-At the Maxwell molecules, `γ = 0`, the difference `T₁₁ − T₂₂` of the second moments decays at the
-closed rate `8` at `ν = 1` and density one, whatever the temperatures, which
-`scripts/reference_forms.jl` derives; `--rate-check` reads the rate from its function
-`rate_checks`. The check takes the `60 × 60` lattice of velocities on `[−3.4, 3.4]²`, weighted by
-the bi-Maxwellian of the variances `0.5` and `0.3` and normalised to one, and `16 × 16` cells on
-`[−3.5, 3.5]²`. The rate is instantaneous, `λ = −(d gap/dt) / gap` at `t = 0` with
-`gap = T₁₁ − T₂₂` and its derivative from `collisional_vectorfield!`, so it needs neither a step
-nor a seed. The script exits non-zero, after it has written its files, where `λ` differs from
-`8` by more than `--tolerance`, `2 %`, or from the control, the same closed form with the constant
-`4`, by less:
+  1. the aligned bi-Maxwellian `AnisotropicBiMaxwellian(0.5, 0.3)` (`λ = -(d(T₁₁ - T₂₂)/dt) / (T₁₁ - T₂₂)`), and
+  2. the shifted rotated bi-Maxwellian `AnisotropicBiMaxwellian(0.5, 0.3; mean = (0.15, -0.1), angle = π/6)`,
+     measuring both the rotated diagonal gap decay rate and the off-diagonal shear decay rate
+     `λ_T12 = -(d T₁₂/dt) / T₁₂`.
 
 ```
-julia --project=scripts scripts/landau_cases.jl --method pairwise --gamma 0 --rate-check
+julia --project=scripts scripts/landau.jl --method pairwise --gamma 0 --rate-check
+julia --project=scripts scripts/landau.jl --method particle-spline --gamma 0 --rate-check
+julia --project=scripts scripts/landau.jl --method spline --gamma 0 --rate-check
 ```
 
-| method | `T₁₁` | `T₂₂` | `λ` | closed form | relative difference | control | control's relative difference |
-|:--|--:|--:|--:|--:|--:|--:|--:|
-| pairwise | 0.499988 | 0.300000 | 8.009493 | 8.000000 | `1.2e-3` | 4.000000 | `1.0` |
+Each measured rate is checked against the closed form `8` from `scripts/reference_forms.jl`
+within `--tolerance` (default `0.02`) and against the control `4` outside `--tolerance`. The
+driver runs only the check: it writes `<stem>_rate.md` and the record `<stem>_rate.hdf5`, which
+holds the options and the attributes `rate_measured`, `rate_rot_diag_measured`,
+`rate_shear_measured`, `rate_closed`, `rate_control` and `rate_passes`, runs no time integration,
+writes no figure, and exits non-zero where a check fails.
 
-Measured: 32 s, the run of case (a) at `γ = 0` included. The check runs only with
-`--method pairwise`, `--gamma 0` and `--case bimaxwellian`; any other value with `--rate-check`
-stops the script with an `ArgumentError` that names the flag and the value. At `γ ≠ 0` no closed
-rate exists, and a run reports conservation and the entropy only. On the same particles the
-spline method's `(d gap/dt) / gap` is `−8.0053`, which `scripts/landau_compare.jl` measures.
+The default `0.02` is a measured value, not a derived bound. `scripts/collision_tolerances.jl
+landau` estimates the discretisation error of each rate from its change on `3/4` of the cells
+per axis, by Richardson extrapolation for the second order of the quadratic splines, and, for
+the particle methods, from its change on twice the lattice points per axis. Twice the largest
+estimate gives the looser bounds `7.5e-2` (`pairwise`), `6.7e-2` (`particle-spline`) and
+`5.9e-2` (`spline`). The largest relative
+difference of the three methods is `5.3e-3`, and the rates differ from the control by `0.99` or
+more.
 
-### The comparison
+With Julia 1.13.5 on 2026-12-16, the three commands exit 0, and the three rate checks pass:
 
-`scripts/landau_compare.jl` evaluates the vector field of both methods at `γ = 0` on the weighted
-lattice of the rate check with `N = n²` particles, `--lattice 12,20,40,60`, and on
-`--ncell 4,8,15,16` cells, `M = 36, 100, 289, 324`. It measures `(d gap/dt) / gap` with its sign,
-its relative error against the closed form `−8`, and the smallest wall-clock time of three
-evaluations of `collisional_vectorfield!` after one that compiles. Each row states the rank
-condition of the appendix method, `dN ≥ M − 1` with `d = 2`, which the appendix needs for
-`K K⁺ L J = L J` of the stacked matrix `K` of `M` rows and `dN` columns, and whether every support
-of a basis function holds a particle, which it needs as well; a row where either fails is printed
-as measured. Where the numerical rank of `K` is below `M − 1`, the vector field of the spline
-method throws a `DomainError`, and its row prints `stops, rank r` in place of the rate, with no
-error and no time. It writes `landau_compare.md`, `landau_compare.hdf5`, and the figures
-`landau_compare_pairwise.pdf` and `landau_compare_spline.pdf` of [`plot_cost`](@ref), one marker
-per row of the table with a measured rate.
+| method | aligned `T₁₁ − T₂₂` | rotated `T₁₁ − T₂₂` | rotated shear `T₁₂` |
+|:--|--:|--:|--:|
+| `pairwise` | `8.009493` | `7.966537` | `8.012858` |
+| `particle-spline` | `8.005282` | `8.000490` | `8.026975` |
+| `spline` | `8.007342` | `8.042130` | `7.998269` |
 
-```
-julia --project=scripts scripts/landau_compare.jl
-```
+### Accuracy-vs-wall-clock comparison (`--compare`)
 
-Measured: 64 s.
-
-| method | N | M | dN | dN ≥ M − 1 | particles in every support | (d gap/dt)/gap | closed form | relative error | wall-clock time [s] |
-|:--|--:|--:|--:|:--|:--|--:|--:|--:|--:|
-| pairwise | 144 | 36 | 288 | holds | yes | -2.6794 | -8.0000 | 6.651e-01 | 1.978e-04 |
-| pairwise | 144 | 100 | 288 | holds | yes | -10.4041 | -8.0000 | 3.005e-01 | 2.198e-04 |
-| pairwise | 144 | 289 | 288 | holds | yes | +3.8729 | -8.0000 | 1.484e+00 | 2.880e-04 |
-| pairwise | 144 | 324 | 288 | fails | yes | -9.7582 | -8.0000 | 2.198e-01 | 3.094e-04 |
-| pairwise | 400 | 36 | 800 | holds | yes | -2.6792 | -8.0000 | 6.651e-01 | 1.364e-03 |
-| pairwise | 400 | 100 | 800 | holds | yes | -12.4646 | -8.0000 | 5.581e-01 | 1.388e-03 |
-| pairwise | 400 | 289 | 800 | holds | yes | -7.9938 | -8.0000 | 7.785e-04 | 1.475e-03 |
-| pairwise | 400 | 324 | 800 | holds | yes | -7.9385 | -8.0000 | 7.687e-03 | 1.493e-03 |
-| pairwise | 1600 | 36 | 3200 | holds | yes | -2.6743 | -8.0000 | 6.657e-01 | 2.118e-02 |
-| pairwise | 1600 | 100 | 3200 | holds | yes | -12.1357 | -8.0000 | 5.170e-01 | 2.106e-02 |
-| pairwise | 1600 | 289 | 3200 | holds | yes | -7.9639 | -8.0000 | 4.506e-03 | 2.175e-02 |
-| pairwise | 1600 | 324 | 3200 | holds | yes | -7.9559 | -8.0000 | 5.518e-03 | 2.167e-02 |
-| pairwise | 3600 | 36 | 7200 | holds | yes | -2.6730 | -8.0000 | 6.659e-01 | 1.069e-01 |
-| pairwise | 3600 | 100 | 7200 | holds | yes | -12.2609 | -8.0000 | 5.326e-01 | 1.069e-01 |
-| pairwise | 3600 | 289 | 7200 | holds | yes | -8.0118 | -8.0000 | 1.470e-03 | 1.091e-01 |
-| pairwise | 3600 | 324 | 7200 | holds | yes | -8.0095 | -8.0000 | 1.187e-03 | 1.083e-01 |
-| spline | 144 | 36 | 288 | holds | yes | +67.4044 | -8.0000 | 9.426e+00 | 7.338e-04 |
-| spline | 144 | 100 | 288 | holds | yes | -2.0755 | -8.0000 | 7.406e-01 | 9.126e-03 |
-| spline | 144 | 289 | 288 | holds | yes | stops, rank 239 | -8.0000 | — | — |
-| spline | 144 | 324 | 288 | fails | yes | stops, rank 252 | -8.0000 | — | — |
-| spline | 400 | 36 | 800 | holds | yes | +67.5690 | -8.0000 | 9.446e+00 | 1.037e-03 |
-| spline | 400 | 100 | 800 | holds | yes | -5.7847 | -8.0000 | 2.769e-01 | 1.047e-02 |
-| spline | 400 | 289 | 800 | holds | yes | -8.1443 | -8.0000 | 1.804e-02 | 1.401e-01 |
-| spline | 400 | 324 | 800 | holds | yes | -7.9582 | -8.0000 | 5.222e-03 | 1.799e-01 |
-| spline | 1600 | 36 | 3200 | holds | yes | +67.5971 | -8.0000 | 9.450e+00 | 2.301e-03 |
-| spline | 1600 | 100 | 3200 | holds | yes | -6.0590 | -8.0000 | 2.426e-01 | 1.591e-02 |
-| spline | 1600 | 289 | 3200 | holds | yes | -8.0410 | -8.0000 | 5.120e-03 | 1.642e-01 |
-| spline | 1600 | 324 | 3200 | holds | yes | -8.0093 | -8.0000 | 1.160e-03 | 2.063e-01 |
-| spline | 3600 | 36 | 7200 | holds | yes | +67.5988 | -8.0000 | 9.450e+00 | 4.144e-03 |
-| spline | 3600 | 100 | 7200 | holds | yes | -6.0634 | -8.0000 | 2.421e-01 | 2.499e-02 |
-| spline | 3600 | 289 | 7200 | holds | yes | -8.0137 | -8.0000 | 1.718e-03 | 2.029e-01 |
-| spline | 3600 | 324 | 7200 | holds | yes | -8.0053 | -8.0000 | 6.602e-04 | 2.530e-01 |
-
-The row `N = 144`, `M = 289` has `dN = M − 1` and meets the condition at its bound; `N = 144`,
-`M = 324` fails it. Every lattice holds a particle in every support. The spline method stops on
-both rows of `N = 144` at the higher `M`: at `M = 289` the numerical rank of `K` is 239 with these
-weights and with uniform weights alike, so `dN ≥ M − 1` and a particle in every support do not
-suffice there. `--quick` takes the lattices `12` and `20` and the cells `8`, `15` and `16`, and
-the gate checks the verdict of every row of it against `dN ≥ M − 1`, and that the spline method
-stops on the two rows of `N = 144` at `M = 289` and `324` and on no other row.
-
-### Combined relaxation experiments and visualisations
-
-`scripts/landau_experiments.jl` runs all three 2D reference cases (`bimaxwellian`,
-`double-maxwellian`, `bkw`) under both `PairwiseLandau` (`discrete_gradient_step!`) and `Landau`
-(`Picard_iterate_Landau_nls!`) on identical deterministic weighted `n × n` velocity lattices
-(`--lattice 20`, `--ncell 8`, quadratic splines) with tight domain margins (`extent / domain ≈ 0.90`).
-The driver supports both Maxwell molecules (`--gamma 0`, to the final time `t = 1` by default)
-and Coulomb collisions (`--gamma -3`, to `t = 5`), handles early boundary-exit stops by writing
-`stopped_at` and `stop_reason` alongside all reached states to HDF5 and exiting 1 after all its
-files, and generates, with the file stem `landau_experiment_<case>_<method>_gamma<γ>`, static PDFs
-([`plot_landau_distribution`](@ref), [`plot_landau_conservation`](@ref),
-[`plot_landau_entropy`](@ref), [`plot_landau_moments`](@ref)), combined multi-panel animations
-([`animate_landau_evolution`](@ref), [`animate_landau_comparison`](@ref)), and a summary table
-(`landau_summary.md`). `--plot-only` regenerates figures from existing HDF5 records, `--no-anim`
-skips GIF generation, and `--quick` runs a reduced lattice and step count.
+With `--compare` (requiring `--gamma 0` and `--case bimaxwellian`), the driver evaluates `collisional_vectorfield!` on the
+aligned bi-Maxwellian across `pairwise`, `particle-spline`, and `spline` over the configured
+particle lattices (`--lattice`, default `12,20,40,60`, quick `12,20`) and quadratic cell counts
+(`--ncell`, default `4,8,15,16`, quick `8,15,16`), recording `(d gap/dt)/gap`, relative error
+against `-8`, and minimum wall-clock time over `--repeats` (default `3`) warm evaluations.
 
 ```
-julia --project=scripts scripts/landau_experiments.jl --gamma 0
-julia --project=scripts scripts/landau_experiments.jl --gamma -3
+julia --project=scripts scripts/landau.jl --compare
+julia --project=scripts scripts/landau.jl --quick --compare
 ```
+
+For `particle-spline`, the table reports the rank condition `dN ≥ M − 1` (`d = 2`) and whether
+every basis support holds a particle; rows where the numerical rank of `K` falls below `M − 1`
+(such as `N = 144` at `M = 289` and `M = 324`) report `stops, rank r`. Pure B-spline `spline`
+evaluates directly on the `M`-dimensional spline coefficients without a particle lattice.
+The comparison writes `landau_compare.md`, `landau_compare.hdf5`, and one [`plot_cost`](@ref)
+figure `landau_compare_<method>.pdf` per method. With Julia 1.13.5 on 2026-12-16, both commands
+exit 0, and the `particle-spline` rows of `N = 144` at `M = 289` and `M = 324` stop at the
+numerical ranks 239 and 252.

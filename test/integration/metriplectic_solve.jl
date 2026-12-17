@@ -13,7 +13,7 @@ const VM = VlasovMethods
 
 # One midpoint step of the metriplectic Lenard–Bernstein model. The reference is the result of
 # the `NonlinearSolve` solve at commit `8419ed7`; `test/helpers/generate_metriplectic_reference.jl`
-# writes it in a scratch environment with `NLsolve` and `LineSearches`.
+# takes the same step with `CollisionIntegrator` and reproduces it within `2·abstol`.
 const N = 64
 const NKNOT = 17
 const ΔT = 1e-3

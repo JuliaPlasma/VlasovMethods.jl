@@ -643,16 +643,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-11-20
 
-### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the default seed but not at every seed.
+### K107 · The quick rate check of the metriplectic shifted normal meets its tolerance of 5 % at the quick default seed but not at every seed.
 
 - **location:** `scripts/gate.jl` `const MPLB_RATE_TOLERANCE`
 - **evidence:** the gate checks that the fitted rate of each quick shifted normal run, 200
   particles to `t = 0.05`, lies within `MPLB_RATE_TOLERANCE = 0.05` of its closed form (`scripts/gate.jl` `check(difference ≤ MPLB_RATE_TOLERANCE`),
-  and the driver exits non-zero at its default `--tolerance 0.05`. At the default seed 1 the fits
-  differ by `2.5e-2` (Dougherty) and `3.6e-2` (Jeyakumar). Over the seeds 1 to 20 they differ by
-  `4.7e-3` to `1.1e-1` and `3.0e-3` to `1.5e-1`, and 6 seeds miss 5 % with one bracket or both
-  (2, 6, 9, 14, 16, 19); the controls stay `0.78` and `0.49` away or more. At the manuscript's
-  1000 particles to `t = 1`, every seed from 1 to 20 meets 5 %, with differences below `1e-2`.
+  and the driver exits non-zero at its default `--tolerance 0.05`. At the quick default seed 2 of
+  `scripts/lenard_bernstein.jl` the fits differ by `3.900e-2` (Dougherty) and `1.259e-2`
+  (Jeyakumar), Julia 1.13.5. At the seed 1, the Dougherty fit differs by `4.466e-3`, and the run
+  then stops in its march (K252). With the solve of 2026-11-20, the fits at the seed 1 differed by
+  `2.5e-2` and `3.6e-2`, and over the seeds 1 to 20 by `4.7e-3` to `1.1e-1` and `3.0e-3` to
+  `1.5e-1`; 6 seeds missed 5 % with one bracket or both (2, 6, 9, 14, 16, 19), and the controls
+  stayed `0.78` and `0.49` away or more. At the manuscript's 1000 particles to `t = 1`, every seed
+  from 1 to 20 met 5 %, with differences below `1e-2`.
 - **kind:** defect
 - **found:** 2026-11-20
 
@@ -1111,9 +1114,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `scripts/lenard_bernstein.jl` `VlasovMethods._MLB_DEFAULT_METHOD`
 - **evidence:** the function reads `scripts/lenard_bernstein.jl` `VlasovMethods._MLB_DEFAULT_METHOD`,
-  `scripts/lenard_bernstein.jl` `VlasovMethods._mlb_no_jacobian!` and `scripts/lenard_bernstein.jl` `VlasovMethods._run_solve!`. It builds
+  `scripts/lenard_bernstein.jl` `VlasovMethods._midpoint_no_jacobian!` and `scripts/lenard_bernstein.jl` `VlasovMethods._run_solve!`. It builds
   its own solve on the frozen right-hand side, with `max_iterations = RATE_SOLVER_ITERATIONS` for
-  each member, where `Picard_iterate_over_particles!` shares `maxiters` between the members.
+  each member, where `CollisionIntegrator` shares `max_iters` between the members through
+  `_member_iterations`.
   With the shared budget, `fld(999, 2) = 499` iterations for each member,
   `scripts/lenard_bernstein_metriplectic_rate_stalls.jl` finds that `relax_frozen` stalls on 1 of
   1250 steps under the Jeyakumar form (residual `2.09e-5`) and on none under the Dougherty form.
@@ -1148,7 +1152,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 - **location:** `src/models/landau.jl` `function _stacked_solver(`
 - **evidence:** `julia --startup-file=no --project=scripts scripts/landau_rank_cutoff.jl` (Julia
-  1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau_compare.jl` with 16 quadratic
+  1.13.4, aarch64 macOS), on the weighted lattice of `scripts/landau.jl --compare` with 16 quadratic
   cells per axis, `M = 324`. The SVD solve counts the singular values above `√max(M, 2N) eps σ₁`:
   `6.28e-15 σ₁` at `N = 400`, where four singular values sit at `5.6e-14 σ₁`, and `1.88e-14 σ₁` at
   `N = 3600`, where the four sit at `9.1e-14 σ₁`. Both take the rank 323 = `M − 1`, and the
@@ -1165,12 +1169,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K173 · `scripts/lenard_bernstein_metriplectic_exit_update.jl` rebuilds the metriplectic step without the exit update from names that VlasovMethods does not export, so its "without" column can drift from the package's step.
 
-- **location:** `scripts/lenard_bernstein_metriplectic_exit_update.jl:40`
+- **location:** `scripts/lenard_bernstein_metriplectic_exit_update.jl` `function step_without_update!(`
 - **evidence:** `step_without_update!` repeats the guess and the solve of
-  `Picard_iterate_over_particles!` with `VM._mlb_startup_guess!` (`:47`), `VM._mlb_options` and
-  `VM._member_iterations` (`:50`) and `VM._run_solve!` (`:51`), and keeps the accepted iterate. A
-  change of the package's guess, options or solver does not reach this copy, and nothing checks
-  that the two agree. A step that cannot drift needs a switch of the package's step.
+  `step!(::CollisionIntegrator)` with `MidpointScheme()` and keeps the accepted iterate. It reads
+  the integrator's fields `state_work`, `rhs_work`, `rhs_history`, `state_prev`, `guess`, `x0`,
+  `last_x`, `domain_error`, `options` and `solver`, calls `VM.extrapolate!`,
+  `VM._collision_startup_guess!` and `VM._run_solve!`, and builds the `solve_params` `NamedTuple`
+  of the package's step field for field. A change of the package's guess, options, solver or
+  solve parameters does not reach this copy, and nothing checks that the two agree. A step that
+  cannot drift needs a switch of the package's step that skips the exit update.
 - **kind:** defect
 - **found:** #177
 
@@ -1187,26 +1194,25 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #177
 
-### K176 · Every run of the spline method in `scripts/landau_cases.jl` stops at its first step, because its sample leaves supports empty and the stacked `K` below the rank `M − 1`.
+### K176 · The particle-appendix `Landau` stops where its particles leave the stacked `K` below the rank `M − 1`, which empty supports and too few particles for the basis both cause.
 
-- **location:** `scripts/landau_cases.jl:99`
+- **location:** `scripts/landau.jl` `stops_at_rank(e) =`
 - **evidence:** `collisional_vectorfield!` of `Landau` throws a `DomainError` where the numerical
   rank of the stacked `K = [K₁ K₂]` is below `M − 1`, which the appendix needs for
-  `K K⁺ L J = L J`. At the seed `20261107`, the full runs (1000 particles, 8 quadratic cells per
-  axis on a domain of `DOMAIN_MARGIN = 1.5` times the largest velocity component, `M = 100`)
-  leave 55 (`bimaxwellian`), 53 (`double-maxwellian`) and 44 (`bkw`) supports empty, along the
-  edges of the square domain, at the rank 44, 45 and 55; the quick runs (200 particles, 4 cells,
-  `M = 36`) leave 10, 9 and 9 empty, at the rank 24, 25 and 25. Each run writes its record with
-  `stopped_at = h` and exits non-zero, which the gate checks for the two quick spline runs. A
-  smaller margin does not close the gap: at `DOMAIN_MARGIN = 1.0` the full runs leave 29, 26 and
-  12 supports empty and the quick runs 2, 3 and 2. Without the check, the same full runs go on at
-  these ranks, with `‖K K⁺ LJ − LJ‖ / ‖LJ‖` of `0.023` to `0.027` at the first evaluation, and
-  drift the energy by up to `6.1e-8` and the momentum by up to `3.4e-9` over 100 steps, where
-  `PairwiseLandau` keeps both below `2e-15`. The spline rows of `N = 144` at `M = 289` and
-  `M = 324` of `scripts/landau_compare.jl` stop too, at the rank 239 and 252, with a particle in
-  every support: at `M = 289` the `12 × 12` lattice has the rank 239 with uniform weights as well.
-  The spline method needs a sample or a velocity domain that fills every support, which none of
-  the three cases gives.
+  `K K⁺ L J = L J`. `julia --project=scripts scripts/landau.jl --compare` (Julia 1.13.5) reports
+  the `particle-spline` rows of `N = 144` at `M = 289` and `M = 324` as `stops, rank 239` and
+  `stops, rank 252`, with a particle in every support: at `M = 289` the `12 × 12` lattice has the
+  rank 239 with uniform weights as well. Random samples leave supports empty along the edges of a
+  square domain. With the seed `20261107`, 1000 particles on 8 quadratic cells per axis, on a
+  domain of 1.5 times the largest velocity component (`M = 100`), left 55 (`bimaxwellian`), 53
+  (`double-maxwellian`) and 44 (`bkw`) supports empty, at the rank 44, 45 and 55, and 200
+  particles on 4 cells (`M = 36`) left 10, 9 and 9 empty, at the rank 24, 25 and 25; a domain of
+  1.0 times the largest component left 29, 26 and 12, and 2, 3 and 2. Without the check, the same
+  1000-particle runs went on at these ranks, with `‖K K⁺ LJ − LJ‖ / ‖LJ‖` of `0.023` to `0.027`
+  at the first evaluation, and drifted the energy by up to `6.1e-8` and the momentum by up to
+  `3.4e-9` over 100 steps, where `PairwiseLandau` kept both below `2e-15`. The method needs a
+  sample or a velocity domain that fills every support; the rank condition `dN ≥ M − 1` with
+  `d = 2` is necessary and, as the row `M = 289` shows, not sufficient.
 - **kind:** defect
 - **found:** 2026-12-01, a limit of the decided form: `collisional_vectorfield!` throws where the
   numerical rank of `K` is below `M − 1`, and the scripts report the throw rather than hide it
@@ -2107,15 +2113,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #236 (review 6322795643, finding 3); the threshold stays in #236 by decision
 
-### K252 · On #236, `scripts/lenard_bernstein.jl --quick --case shifted-normal --method dougherty` stops at step 15 with the `ErrorException` of a Picard solve that ends `MAXITERS`, where `main` completes all 63 steps.
+### K252 · `scripts/lenard_bernstein.jl --quick --case shifted-normal --method dougherty --seed 1` stops at step 15 with the `ErrorException` of a midpoint solve that ends `MAXITERS`, a round-off-sensitive solve.
 
 - **location:** `src/methods/method.jl` `const _MLB_DEFAULT_METHOD = GeometricSolvers.Fallback(`
-- **evidence:** The run stops with "the Picard solve of the metriplectic Lenard–Bernstein step did
+- **evidence:** With `CollisionIntegrator`, Julia 1.13.5, the run prints the rate check `λ =
+  1.991068` (relative difference `4.466e-3`), then stops with "the collision midpoint iteration
+  did not converge in 1474 evaluations (MAXITERS): the last residual is 0.000724635912239103,
+  above abstol = 5.719755437044565e-14", "the operator stops at t = 0.012, after 14 steps", and
+  exits 1. The quick default seed of the case is 2, where the run completes (K107). The stop
+  appeared on #236 with the Picard step that the package had before `CollisionIntegrator`: there
+  the run stopped with "the Picard solve of the metriplectic Lenard–Bernstein step did
   not converge (MAXITERS): residual = 1.2591811688541521e-5, iterations = 998"; the same command
-  on `main` (`127567fa`) completes, and its rate check gives the same fitted rate on both trees
-  (`λ = 1.991068`). The Dougherty field of the two trees agrees at the initial state and at the
+  on `main` (`127567fa`) completed, and its rate check gave the same fitted rate on both trees
+  (`λ = 1.991068`). The Dougherty field of the two trees agreed at the initial state and at the
   last stored state, step 14, to `3.6e-15` and `1.6e-14` of its largest entry. From the stored
-  state of step 14, the step of `Picard_iterate_over_particles!` gives:
+  state of step 14, that Picard step gave:
 
   ```text
                       main      #236
@@ -2124,10 +2136,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   Anderson(4), 499    —         MAXITERS, residual 1.25e-5
   ```
 
-  The first member of the fallback, `Anderson(4)`, gets 499 of the 998 iterations; on #236 it
-  needs more from this state, and the damped second member ends at `1.26e-5`. A field that
+  The first member of the fallback, `Anderson(4)`, got 499 of the 998 iterations; on #236 it
+  needed more from this state, and the damped second member ended at `1.26e-5`. A field that
   differs by round-off moves the step across the iteration budget of the first member, so the
-  stop is a round-off-sensitive solve, not a changed field. `--method jeyakumar` completes on both
+  stop is a round-off-sensitive solve, not a changed field. `--method jeyakumar` completed on both
   trees. Julia 1.13.5, GeometricSolvers 0.1.9.
 - **kind:** defect
 - **found:** #236, in the check that the migrated scripts run
@@ -2186,6 +2198,37 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-14
 
+### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+
+- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
+- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
+  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
+  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
+  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
+  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
+  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
+  resolved above eps * ε_μ`.
+- **kind:** found late
+- **found:** 2026-12-14
+
+### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
+
+- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
+- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
+  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
+  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
+  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
+  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
+  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
+  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
+  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
+  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
+  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
+  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
+  `1.54e-13` at `M = 100`).
+- **kind:** found late
+- **found:** 2026-12-15
+
 ### K264 · `density` for `SkewedBimodal` and `DoubleMaxwellian2D` loses accuracy or underflows to zero on `nextfloat(zero(T))` variances when the true tail density is normal-scale.
 
 - **location:** `src/examples/skewed_bimodal.jl` `function density(params::SkewedBimodal{K, P}, v::Real)`
@@ -2218,35 +2261,26 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-14
 
-### K262 · `_spline_mlb_moments!` squares unscaled quadrature coordinates `pa` and `ca`, so extreme velocity domain scales overflow `ε_μ` and `θ_μ` to `Inf` and throw `DomainError`.
+### K266 · Upstream `Makie.Axis` and `Makie.Colorbar` throw on finite limits whose span overflows `Float64` or whose color range reaches `≳ 1e307`.
 
-- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl` `v2 += pa[c] * pa[c]`
-- **evidence:** `_spline_mlb_moments!` (`src/splinebased/metriplectic_lenard_bernstein.jl`
-  `function _spline_mlb_moments!(`) rescales the mobility weights `s` via `ldexp` before summing
-  `n_μ`, but accumulates `v2 += pa[c] * pa[c]` and `c2 += ca[c] * ca[c]` without rescaling the
-  velocity coordinates. On a 1D clamped quadratic mesh of 4 cells over `Float32(-1e20) .. Float32(1e20)`
-  or `-1e160 .. 1e160` (`Float64`) with constant unit coefficients, `apply_bracket!` throws
-  `DomainError with Inf: spline MetriplecticLenardBernstein: mobility-weighted spread θ_μ is not
-  resolved above eps * ε_μ`.
-- **kind:** found late
-- **found:** 2026-12-14
-
-### K263 · Pure B-spline 2D `Landau` discrete-gradient Newton stepping with `AVFGradient(5)` fails with `MAXITERS` at `Δt = 0.1` (`γ = 0`) when the trial step crosses `f_h ≤ 0` in the tail.
-
-- **location:** `src/splinebased/metriplectic_landau.jl` `function _apply_dg_rhs!(`
-- **evidence:** On a 2D clamped quadratic mesh over `[-5, 5]^2` with Greville-interpolated
-  `f(vx, vy) = exp(-0.5 * (vx^2 + vy^2)) + 0.3 * exp(-((vx - 1.2)^2 + vy^2)) + 0.02`,
-  `Landau(sd, CollisionEntropy(sd); ν = 1.0, γ = 0, formulation = :sparsified)`, and
-  `CollisionIntegrator(lan, 0.1)` (default `DiscreteGradientScheme(AVFGradient(5))`), the initial
-  explicit Euler estimate `f_0 + 0.1 * ḟ_0` drops from `min(f_0) = 0.02` to `-2.01`
-  (`max(|ḟ_0|) = 28.96`), crossing the `log|f_h|` singularity at `f_h = 0` in the tail. Both
-  `16 × 16` (`M = 324`, preconditioned `GMRES`) and `8 × 8` (`M = 100`, dense `LUFactorization`)
-  fail to converge at `Δt = 0.1` (`MAXITERS` after `191` evaluations with residual `0.862` at
-  `M = 324`, and after `195` evaluations with residual `2.22e5` at `M = 100`, above
-  `abstol = 2.27e-13`). Reducing the step to `Δt = 0.01` converges cleanly on both meshes
-  (`10` evaluations to residual `4.35e-14` at `M = 324`, and `7` evaluations to residual
-  `1.54e-13` at `M = 100`).
-- **kind:** found late
+- **location:** `Makie` v0.24.17, `src/makielayout/blocks/axis.jl:737` and `src/tick_format.jl:69`; `PlotUtils` v1.5.1, `src/ticks.jl:194`
+- **evidence:** Reproduced identically on raw `CairoMakie` v0.15.17 (`Makie` v0.24.17, `PlotUtils`
+  v1.5.1) without `VlasovMethods` wrappers:
+  (a) `Makie.Axis` forms `HyperRectangle` `widths = hi - lo`, so any finite interval with
+  `hi - lo > floatmax(Float64)` (such as `Axis(fig[1, 1]; limits = (-1e308, 1e308, 0.0, 1.0))`
+  with `lines!(ax, [-1e308, 1e308], [0.0, 1.0])`) overflows the upper bound to `Inf` and throws
+  `ErrorException: Invalid x-limits (-1.0e308, Inf) for scale identity which is defined on the
+  interval -Inf .. Inf (open)` in `validate_limits_for_scales` (`Makie` v0.24.17,
+  `src/makielayout/blocks/axis.jl:737`).
+  (b) `Makie.Colorbar` logs `Warning: No strict ticks found` (`PlotUtils` v1.5.1,
+  `src/ticks.jl:194`) and throws `ArgumentError: No value arguments present` in `_split_scientific`
+  (`Makie` v0.24.17, `src/tick_format.jl:69`) when `colorrange` reaches `≳ 1e307` (reproduced with
+  `heatmap!(ax, [-1.0, 1.0], [-1.0, 1.0], ...; colorrange = (0.0, floatmax(Float64)))` and
+  `colorrange = (-1e308, 1e308)` followed by `Colorbar(fig[1, 2], hm)` and `save`).
+  `ext/collision_plotting.jl` (`function _safe_padded_limits(` and
+  `function _add_2d_legend_and_colorbar!(`) preserves finite spans when `hi - lo` is finite and
+  leaves valid caller inputs unclipped in code.
+- **kind:** upstream
 - **found:** 2026-12-15
 
 ### K258 · The seeded test fixtures `poisson_field` and `orthogonal` draw typed random numbers, so each `Float32` fixture is another sample than the `Float64` fixture, not its rounding.
@@ -2453,3 +2487,40 @@ has left the file, or that lived only on a merged branch, stays taken.
   of the buffer type.
 - **kind:** defect
 - **found:** #246, CodeRabbit review 6378005595 (nitpick)
+
+### K274 · The quick runs of `pd_lb_fig11.jl`, of `pd_lb_fig7_8.jl` and of the `normal` case of `lenard_bernstein.jl` stop at the seeds 1, 1 and 2, so `scripts/gate.jl` passes them only at the quick seeds 2, 2 and 3.
+
+- **location:** `scripts/gate.jl` `(npart = 200, final_time = 0.2, seed = 2, knots = "tails8")]),`
+- **evidence:** Julia 1.13.5, at `fa6a662e`:
+  `pd_lb_fig11.jl --quick --seed 1` throws "DomainError with -10.0 .. 10.0", 1 of 200 particles
+  left the velocity domain, "the operator stops at t = 0.01, after 0 steps", exit 1;
+  `pd_lb_fig7_8.jl --quick --seed 1` throws the `DomainError` of a projection that is not positive
+  at a particle (`-0.0002368538854221304`), "the operator stops at t = 0.0144, after 17 steps",
+  exit 1; `lenard_bernstein.jl --quick --case normal --seed 2` throws the same `DomainError`
+  (`-0.0011712279031631696`), "the operator stops at t = 0.03, after 2 steps", exit 1. At the
+  quick seeds the three runs exit 0. The stops come from the check of a particle that leaves the
+  velocity domain and from the positivity check of the projection (K8, K94), not from the
+  drivers; the quick `shifted-normal` run with `--method dougherty` stops at the seed 1 too
+  (K252). A gate that reads a stop with a consistent record as a pass, as it reads the sweeps of
+  `pd_lb_fig1_2.jl`, would not depend on the sample (K106).
+- **kind:** defect
+- **found:** #251, review 6377697626 (finding 2)
+
+### K275 · On the lattices of `scripts/landau.jl`, `pairwise` stops on `bimaxwellian` and `pairwise` and `particle-spline` stop on `ring` at a physical time that does not move with the step, so the driver's default final times stop short of these times.
+
+- **location:** `scripts/landau.jl` `function case_defaults(`
+- **evidence:** Julia 1.13.5, at `ab21b183`, with the lattice `20 × 20` and `ncell = 8`:
+  `pairwise` on `bimaxwellian` at `γ = 0` stops near `t = 0.0352` at the steps `1e-4`, `2.5e-4`
+  and `5e-4`, with the `DomainError` of a particle that leaves `[−2.25, 2.25]²`; at `γ = −3` it
+  stops near `t = 0.866` at the steps `2.5e-4`, `5e-4` and `1e-3`. On `ring` at `γ = −3`,
+  `pairwise` stops near `t = 0.00324` at the steps `1e-5` and `2e-5`, where the discrete gradient
+  iteration ends `MAXITERS`, and `particle-spline` stops at `t = 0.068` (step `2e-5`) and
+  `t = 0.0712` (step `5e-5`), where the stacked `K` of 100 rows has the numerical rank 95 (K176).
+  A smaller step does not move these times, and a change of `--extent`, `--domain` or `--ncell`
+  moves them erratically: `pairwise` on `ring` with `--ncell 4` reaches `t = 0.05`, and
+  `particle-spline` with `--ncell 6` reaches `t = 0.2`. The defaults end below each stop:
+  `t = 0.02` and `t = 0.5` for `pairwise` on `bimaxwellian` at `γ = 0` and `γ = −3`, and
+  `t = 0.002` for `pairwise` and `t = 0.04` for `particle-spline` on `ring` at `γ = −3`. The
+  relaxation of these runs to their equilibrium is not reached.
+- **kind:** defect
+- **found:** #251, review 6377697626 (findings 1 and 15)

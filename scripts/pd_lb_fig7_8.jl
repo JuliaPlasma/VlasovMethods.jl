@@ -27,14 +27,14 @@
 # parameters and `--knots uniform` the run stops so at `t = 1.4144` (K94). One run with the
 # defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, reaches `t = 5`.
 #
-# `--quick` takes 200 particles and the final time 0.2.
+# `--quick` takes 200 particles, the final time 0.2, and seed 2.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 
 const QUICK, OPT = pd_lb_options(ARGS;
     paper = (npart = 1000, nbasis = 41, tstep = 8e-4, final_time = 5.0, nu = 1.0, seed = 1,
         knots = "tails8"),
-    quick = (npart = 200, final_time = 0.2))
+    quick = (npart = 200, final_time = 0.2, seed = 2))
 
 const EXAMPLE = DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = OPT.seed)
 

@@ -3,10 +3,15 @@
 # installed, and each name is a function with no methods until `CairoMakie` is loaded.
 
 @doc raw"""
-    plot_distribution(dist) -> Figure
-    plot_distribution(dist; xdomain, vdomain, nx = 100, nv = 100) -> Figure
+    plot_distribution(dist::GridDistribution) -> Figure
+    plot_distribution(dist::ParticleDistribution; xdomain, vdomain, nx = 100, nv = 100) -> Figure
+    plot_distribution(dist::SplineDistribution; ...) -> Figure
+    plot_distribution(f_init, f_final; ...) -> Figure
+    plot_distribution(pdist::ParticleDistribution, sdist::SplineDistribution; ...) -> Figure
+    plot_distribution(f_init, f_final, grid_v; ...) -> Figure
+    plot_distribution(v_init, v_final, w, f_init, f_final, grid_v[, edges]; domain, ...) -> Figure
 
-A phase-space portrait of `dist` on one axis, `x` horizontally and `v` vertically.
+A phase-space or velocity-space portrait of one distribution or an initial/final comparison pair.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
@@ -15,34 +20,49 @@ using VlasovMethods, CairoMakie
 fig = plot_distribution(dist)
 ```
 
-The one-argument method takes a [`GridDistribution`](@ref) and draws `dist.values` as a single
-heatmap whose cells are centred on the grid's nodes, untransposed: the columns of the matrix are
-the `v` nodes, so the figure and the matrix have the same orientation. The drawn `x` and `v`
-ranges therefore extend half a cell width past the first and the last node of each grid.
+The one-argument method for a [`GridDistribution`](@ref) draws `dist.values` as a single heatmap
+whose cells are centred on the grid's nodes, untransposed: the columns of the matrix are the `v`
+nodes, so the figure and the matrix have the same orientation.
 
-The method with the two keywords takes a `ParticleDistribution` of one position and one
-velocity dimension and draws the weighted particle histogram on `nx × nv` cells of `xdomain`
-and `vdomain`. Cell `(i, j)` holds
+The method for a 1D1V `ParticleDistribution` with `xdomain` and `vdomain` draws the weighted
+particle histogram on `nx × nv` cells (`nx = 100, nv = 100`), with periodic wrapping in `x` and
+bounded half-open cells in `v`. Non-finite positions, velocities, or weights are dropped.
 
-```math
-F_{ij} = \frac{1}{h_x h_v} \sum_k w_k ,
-```
+The one-argument methods for a [`SplineDistribution`](@ref) render:
+- in 1D: the spline curve ``f_s(v)`` on `npoints = 201` points of `vdomain` (defaulting to the
+  basis domain), with an optional dashed magenta ``f_s = 0`` line when ``f_s`` takes negative
+  values, an optional reference overlay (`ref`, `ref_label`), and an optional weighted particle
+  histogram (`particles`, `nbins = 80`);
+- in 2D: the spline density heatmap on `npoints × npoints` (`npoints = 65`) points of
+  `[-domain, domain]^2` (defaulting to the basis domain), overlaid with `nlevels = 6` white
+  contours, a dashed magenta ``f_s = 0`` contour where ``f_s`` takes negative values, optional
+  dotted orange reference contours (`ref`, `ref_label`), and a colourbar.
 
-summed over the particles that fall in it, with ``h_x = (x_b - x_a) / n_x`` and
-``h_v = (v_b - v_a) / n_v``, so the histogram integrates to the total weight of the particles
-it keeps. A cell is half-open, `[x_a + (i-1) h_x, x_a + i h_x)` and likewise in `v`.
+Two-argument methods draw initial/final pairs or particle-vs-spline comparisons:
+- `(f_init::ParticleDistribution, f_final::ParticleDistribution; xdomain, vdomain, nx = 100, nv = 100, title = "")`
+  draws two phase-space panels titled `initial` and `final` overlaid with the Maxwellian carrying
+  the mass, momentum, and energy of `f_init`;
+- `(f_init::SplineDistribution, f_final::SplineDistribution; ...)` draws side-by-side 1D curves or
+  2D heatmaps with contours and optional reference overlays (`ref_init`, `ref_final`);
+- `(pdist::ParticleDistribution, sdist::SplineDistribution; ...)` overlays weighted particle
+  histograms with the spline distribution in 1D or 2D.
 
-`xdomain` is periodic and `x` wraps into it. `vdomain` is bounded, and a particle outside it —
-`v < v_a` or `v >= v_b` — is dropped from the histogram rather than clamped into an end cell,
-and so is a particle with a non-finite `v`, which no cell holds. A particle with a non-finite
-`x`, which the wrap cannot place, is dropped as well, and so is a particle with a non-finite
-weight, which would make its whole cell `NaN` or infinite.
-A distribution with no particles throws an `ArgumentError`, and so does a cell count that is not
-positive, or a domain that does not run from its lower to its upper end or has an end that is not
-finite.
+Array-based methods render sampled 1D curves `(f_init, f_final, grid_v; ...)` or 2D fields
+`(f_init, f_final, grid_v; domain, ...)` and
+`(v_init, v_final, w, f_init, f_final, grid_v[, edges]; domain, ...)`. Passing `nothing` for
+`v_init`, `v_final`, and `w` (or using the 3-argument form) draws pure-spline 2D heatmaps directly
+without calling [`weighted_histogram_2d`](@ref).
 
-There are no other keywords, and the two domains are required. Use the returned `Figure` to set
-a title, a size or an axis label.
+# Throws
+
+- `ArgumentError` when a distribution holds no particles, when a domain is non-finite, empty, or
+  reversed, when `domain` is not positive and finite, when `npoints < 2`, when `nx`, `nv`, `nbins`,
+  or `nlevels` is not positive, when `grid_v` or `edges` has fewer than two strictly increasing
+  finite points, when `f_init` has no positive mass or temperature for a Maxwellian contour, when
+  `ref` is neither a matching array nor callable, or when particle arrays are given without
+  matching `w` and `edges`.
+- `DimensionMismatch` when sampled field or reference arrays do not match `grid_v`, or when
+  particle velocity matrices do not match `2 × length(w)`.
 """
 function plot_distribution end
 
@@ -304,111 +324,146 @@ shrink by orders of magnitude, so its later frames can lie close to zero on the 
 function animate_velocity_projections end
 
 @doc raw"""
-    plot_collision_distribution(f, g; xdomain, vdomain, nx = 100, nv = 100) -> Figure
+    plot_conservation(runs; title = "") -> Figure
+    plot_conservation(t, quantities; labels = ("mass", "momentum", "energy"), title = "") -> Figure
 
-The initial distribution `f` and the final distribution `g` of a collision run, in two panels of
-one `Figure`, titled `initial` and `final`, with the Maxwellian of `f` drawn on each as a contour.
-
-Defined in a package extension: load `CairoMakie` to make it available.
-
-```julia
-using VlasovMethods, CairoMakie
-fig = plot_collision_distribution(f, g; xdomain = (0.0, 1.0), vdomain = (-10.0, 10.0))
-```
-
-`f` and `g` are `ParticleDistribution`s of one position and one velocity dimension, and of one
-element type. Each panel
-is the weighted particle histogram of [`plot_distribution`](@ref) on `nx × nv` cells of
-`xdomain` and `vdomain`, with the same cells, the same normalisation and the same particles
-dropped, so each integrates to the total weight of the particles it keeps.
-
-The contour is the Maxwellian that carries the mass, the momentum and the energy of `f`,
-evaluated on the cell centres,
-
-```math
-M(x, v) = \frac{n}{\sqrt{2 \pi T}} \exp\left( - \frac{(v - u)^2}{2 T} \right) , \qquad
-n = \frac{W}{x_b - x_a} , \quad
-u = \frac{1}{W} \sum_k w_k v_k , \quad
-T = \frac{1}{W} \sum_k w_k (v_k - u)^2 ,
-```
-
-with ``W = \sum_k w_k``, the sums running over the particles of `f` whose position, velocity and
-weight are finite. A collision operator that conserves mass, momentum and energy relaxes a
-spatially uniform `f` towards this Maxwellian, so the final panel shows how close `g` has come to
-it.
-
-# Throws
-
-- `ArgumentError` when `nx` or `nv` is not positive, when a domain does not run from its lower
-  to its upper end or has an end that is not finite, when `f` or `g` holds no particle, and when
-  `f` has no positive mass or no positive temperature, which leaves no Maxwellian to draw.
-"""
-function plot_collision_distribution end
-
-@doc raw"""
-    plot_drift(t, (mass, momentum, energy); labels = ("mass", "momentum", "energy")) -> Figure
-
-The relative drift of each conserved quantity against `t`, one line per quantity, on a
-logarithmic `y` axis.
+Conservation drifts against time `t` on a logarithmic `y` axis, for 1D or 2D collision runs or an
+arbitrary tuple of time series.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
 ```julia
 using VlasovMethods, CairoMakie
-fig = plot_drift(t, (mass, momentum, energy))
+fig = plot_conservation((t = t, mass = mass, momentum = momentum, energy = energy,
+    label = "Pairwise Landau"))
+fig = plot_conservation(t, (mass, momentum, energy))
 ```
 
-Each element of the second argument is the series of one quantity ``Q`` at the times `t`, and
-its line is the drift relative to the initial value, ``|Q(t) - Q(t_1)| / |Q(t_1)|``.
-`labels` names the lines in a legend, one label per quantity, in the same order; the default
-names three, so fewer or more quantities need their own.
+In the `NamedTuple` form, `runs` is either a single `NamedTuple` or a non-empty collection of
+`NamedTuple`s, each carrying `t`, `mass`, `momentum` (length-`n` vector in 1D or `2 × n` matrix in
+2D), `energy`, and an optional `label`. Mass and energy are drawn as relative drifts
+``|\Delta M| / |M_0|`` and ``|\Delta E| / |E_0|``; momentum is drawn as absolute drift
+``|\Delta P|`` (1D) or Euclidean drift ``\|\Delta P\|_2`` (2D). Multiple runs overlay on the same
+axis.
 
-The drift at `t[1]` is zero, which a logarithmic axis cannot show. A zero drift is dropped from a
-line that has a positive drift, as a pair whose time or drift is `NaN` or `Inf` is, and the rest
-of the line is drawn. The line of a quantity whose drift is zero at every time, a quantity
-conserved exactly, is drawn one decade below the smallest positive drift on the axis, or at the
-smallest positive value of the element type, `floatmin`, where no drift is positive. A series of
-one value has the single drift zero, and is refused. Where every value on the axis is the same
-`c`, as where each quantity is conserved exactly, the axis spans a decade on each side of `c`,
-within the positive finite `Float64`s. Makie's own limits would span the decades between `c²` and
-one, and `c²` is zero for `floatmin` of `Float64`, so the figure would not save.
+In the two-argument form `(t, quantities; labels = ("mass", "momentum", "energy"), title = "")`,
+each element ``Q`` of `quantities` is drawn as its relative drift ``|Q(t) - Q(t_1)| / |Q(t_1)|``
+with one legend entry per label.
 
-The `t` axis spans `t[1]` to `t[end]` exactly, with no padding, so that it starts at the initial
-time, although the drift there is dropped, as for [`plot_series`](@ref).
+Pairs whose time or drift is `NaN` or `Inf` are dropped. Zero drifts in a series that also takes
+positive values are dropped in the two-argument form and clamped to one decade below the smallest
+positive finite drift in the `NamedTuple` form; a quantity whose drift is identically zero is drawn
+at one decade below the smallest positive drift on the axis, or at `1e-17` (`NamedTuple` form) or
+`floatmin` (two-argument form) when every drift is zero, with finite positive logarithmic limits so
+saving always succeeds. In the two-argument form, where every value on the axis is the same, as
+where every drift is zero, the axis spans a decade on each side of it. The `t` axis spans
+`[first(t), last(t)]` (or `[min(t), max(t)]` across runs) with zero horizontal padding.
 
 # Throws
 
-- `ArgumentError` when the second argument holds no quantity, when `t` or a quantity holds no
-  value, when the initial value of a quantity is zero or not finite, so that its relative drift is
-  not defined, when no pair of time and drift is finite, and when a drift is the single value
-  zero.
-- `DimensionMismatch` when a quantity is not as long as `t`, and when `labels` does not hold one
-  label per quantity; the message names the shorter one.
+- `ArgumentError` when `runs` or `quantities` is empty, when a `NamedTuple` run holds fewer than
+  two time steps, when `t` or a series in the two-argument form is empty or holds the single drift
+  zero, when an initial mass, energy, or quantity value is zero or non-finite, when initial
+  momentum is non-finite, or when no finite pair remains.
+- `DimensionMismatch` when diagnostic arrays differ in length from `t`, when 2D `momentum` does not
+  have two rows, or when `labels` does not match `quantities`.
 """
-function plot_drift end
+function plot_conservation end
 
 @doc raw"""
-    plot_entropy(t, S) -> Figure
+    plot_entropy(t, S; title = "") -> Figure
+    plot_entropy(runs; title = "") -> Figure
 
-The entropy ``S_h`` against `t`, on a linear axis.
+Discrete collision entropy diagnostics against time `t`.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
 ```julia
 using VlasovMethods, CairoMakie
 fig = plot_entropy(t, S)
+fig = plot_entropy((t = t, entropy = S, label = "Pairwise Landau"))
 ```
 
-A pair whose time or entropy is `NaN` or `Inf` is dropped, and the rest of the line is drawn. A
-series of one value is drawn as a marker. The `t` axis spans `t[1]` to `t[end]` exactly, as for
-[`plot_series`](@ref).
+The two-argument method `plot_entropy(t, S)` draws ``S_h(t)`` on a single linear axis; pairs with
+non-finite time or entropy are dropped, a single-point series is drawn as a marker, and the `t`
+axis spans `t[1]` to `t[end]` as for [`plot_series`](@ref).
+
+The `NamedTuple` method accepts a single `NamedTuple` or a non-empty collection of `NamedTuple`s,
+each carrying `t`, `entropy`, an optional `label`, and an optional `relative_entropy`
+(``H(f \mid f_{\mathrm{eq}})``). For a single run, the panels draw ``S_h(t)``, the per-step
+increments ``\Delta S_h = S_h(t_k) - S_h(t_{k-1})`` at each step whose `t[k]`, `entropy[k - 1]`
+and `entropy[k]` are finite, and (when `relative_entropy` is provided)
+``H(f \mid f_{\mathrm{eq}})`` over the span of its own finite pairs. For multiple runs, the
+panels overlay ``S_h(t)`` and draw the difference ``S_h^{(1)} - S_h^{(2)}`` on the common overlapping time grid (plus overlaid
+`relative_entropy` when provided).
 
 # Throws
 
-- `ArgumentError` when `t` or `S` holds no value, and when no pair of `t` and `S` is finite.
-- `DimensionMismatch` when `t` and `S` differ in length; the message names the shorter one.
+- `ArgumentError` when `runs`, `t`, or `S` is empty, when a `NamedTuple` run holds fewer than two
+  time steps, when no finite `(t, entropy)` pair remains (or fewer than two finite pairs for
+  `NamedTuple` runs), or when two compared runs share no overlapping time interval.
+- `DimensionMismatch` when `entropy` or `relative_entropy` differs in length from `t`.
 """
 function plot_entropy end
+
+@doc raw"""
+    plot_moments(runs; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2, title = "") -> Figure
+
+Two-panel velocity-moment and cumulant relaxation diagnostics for one or more 1D or 2D collision
+runs against time `t`.
+
+Defined in a package extension: load `CairoMakie` to make it available.
+
+```julia
+using VlasovMethods, CairoMakie
+fig = plot_moments((t = t, T11 = T11, T22 = T22, M4 = M4, label = "Pairwise Landau");
+    case = "bimaxwellian", gamma = 0.0)
+```
+
+For 1D runs (carrying `kappa3` and/or `kappa4`, or `temperature`), the plotted panels are selected
+by the run's fields, `nu` sets the analytical decay rate when positive, and `gamma` and `bkw_t0`
+are validated and apply only to 2D cases:
+- when cumulants `kappa3`/`kappa4` are present (such as `"skewed-bimodal"` or
+  `"double-maxwellian"`), the left panel draws ``\kappa_3(t)`` and ``\kappa_4(t)`` alongside the
+  exact exponential relaxation ``e^{-3\nu (t - t_1)}`` and ``e^{-4\nu (t - t_1)}`` (for `nu > 0`),
+  and the right panel draws ``|\kappa_3|`` and ``|\kappa_4|`` on a logarithmic axis with fitted
+  [`decay_rate`](@ref) annotations;
+- when only `temperature` is provided, the left panel draws ``T(t)`` and the right panel draws
+  either ``|T(t) - T_{\mathrm{eq}}|`` (or ``|T(t) - T(t_1)|``) on a logarithmic axis for a single
+  run or ``T^{(1)} - T^{(2)}`` on the common time grid for two runs. The optional run field
+  `T_eq` adds the line ``T = T_{\mathrm{eq}}`` to the left panel and, for a single run with
+  `nu > 0`, the curve ``|T(t_1) - T_{\mathrm{eq}}| \, e^{-2\nu (t - t_1)}`` to the right panel.
+
+Here ``t_1`` is the first time with a finite value of the series. The exact curves
+``e^{-3\nu (t - t_1)}``, ``e^{-4\nu (t - t_1)}`` and ``e^{-2\nu (t - t_1)}`` hold for the linear
+Lenard–Bernstein (Ornstein–Uhlenbeck) operator with a fixed mean velocity and a fixed temperature
+(``T_{\mathrm{eq}}`` for the temperature curve); for another operator they do not hold in general.
+
+For 2D runs (carrying `T11`, `T22`, `M4`, and optional `T12` and `mass`):
+- for `case == "bkw"`, the left panel draws ``M_4(t)`` against [`bkw_fourth_moment`](@ref) (when
+  `gamma == 0`) and the Maxwellian limit ``8 T_{\mathrm{eq}}^2`` (when finite), and the right panel
+  draws the relative error against the exact curve (`gamma == 0`), the method difference
+  ``M_4^{(1)} - M_4^{(2)}`` (multi-run, `gamma != 0`), or ``T_{11}, T_{22}`` (single run,
+  `gamma != 0`);
+- for `case == "ring"`, the left panel draws ``M_4(t)`` with the Maxwellian limit
+  ``8 T_{\mathrm{eq}}^2`` (when finite) and the right panel draws ``|M_4(t) - 8 T_{\mathrm{eq}}^2|``
+  (or ``|M_4(t) - M_4(t_1)|`` when ``8 T_{\mathrm{eq}}^2`` overflows) on a logarithmic axis with
+  fitted [`decay_rate`](@ref) annotations;
+- for any other non-empty `case` string (anisotropic cases such as `"bimaxwellian"` or
+  `"double-maxwellian"`), the left panel draws ``T_{11}(t)``, ``T_{22}(t)``, and optional
+  ``T_{12}(t)`` against the analytical ``\lambda = 8\nu n`` curves (when `gamma == 0`, with ``n``
+  taken from `mass[1]` when present, else `1`), and the right panel draws ``|T_{11} - T_{22}|``
+  (and optional ``|T_{12}|``) on a logarithmic axis with [`anisotropy_decay_rate`](@ref) fits.
+
+# Throws
+
+- `ArgumentError` when `runs` is empty, when `case` is empty, when any run holds fewer than two
+  time steps, when 1D and 2D runs are mixed, when compared 1D runs do not share compatible moment
+  fields, when a 2D run lacks `M4`, when `gamma` is non-finite or `nu` or `bkw_t0` is negative or
+  non-finite, or when compared runs share no overlapping time interval.
+- `DimensionMismatch` when any moment array differs in length from `t`.
+"""
+function plot_moments end
 
 @doc raw"""
     plot_error(t, err, closed) -> Figure
@@ -426,7 +481,7 @@ fig = plot_error(t, abs.(T_run .- T_closed), T_closed)
 A pair whose time or value is `NaN` or `Inf` is dropped, and the rest of the line is drawn. A zero
 is dropped from a series that has a positive value; a series that is zero at every time is drawn
 one decade below the smallest positive value on the axis, or at `floatmin` of its element type
-where no value is positive, as [`plot_drift`](@ref) describes. A series of one value is drawn as
+where no value is positive, as [`plot_conservation`](@ref) describes. A series of one value is drawn as
 a marker. Where every value on the axis is the same, as where both series are zero, the axis
 spans a decade on each side of it. The `t` axis spans `t[1]` to `t[end]` exactly, as for
 [`plot_series`](@ref).
@@ -459,7 +514,7 @@ three significant digits.
 
 A pair whose `h` or `err` is `NaN` or `Inf` is dropped, and so is a pair with a zero, which has no
 logarithm: it is neither drawn nor fitted. Where every error is the same value, as for an error that does not depend on
-`h`, the `y` axis spans a decade on each side of it, as [`plot_drift`](@ref) describes.
+`h`, the `y` axis spans a decade on each side of it, as [`plot_conservation`](@ref) describes.
 
 # Throws
 
@@ -486,7 +541,7 @@ fig = plot_cost(seconds, errors)
 A run whose cost or error is `NaN` or `Inf` is dropped. A run with a zero cost or error is dropped
 where that series has a positive value; a series that is zero in every run is drawn at `floatmin`
 of its element type. An axis whose every value is the same, such as an error that is zero in
-every run, spans a decade on each side of it, as [`plot_drift`](@ref) describes.
+every run, spans a decade on each side of it, as [`plot_conservation`](@ref) describes.
 
 # Throws
 
@@ -499,179 +554,75 @@ every run, spans a decade on each side of it, as [`plot_drift`](@ref) describes.
 function plot_cost end
 
 @doc raw"""
-    plot_landau_distribution(v_init, v_final, w, f_init, f_final, grid_v, edges;
-        domain, title = "", subtitle_init = "Initial", subtitle_final = "Final",
-        ref_init = nothing, ref_final = nothing, ref_label = "eq. Maxwellian",
-        nlevels = 6) -> Figure
-
-The initial and final 2D velocity distributions of a Landau collision run, drawn side by side on
-`[-domain, domain]^2` with a shared colourbar (`Density f(v₁, v₂)`).
-
-Defined in a package extension: load `CairoMakie` to make it available.
-
-```julia
-using VlasovMethods, CairoMakie
-fig = plot_landau_distribution(v_init, v_final, w, f_init, f_final, grid_v, edges; domain = 3.2)
-```
-
-Each panel draws the weighted 2D particle histogram of [`weighted_histogram_2d`](@ref) on `edges`,
-overlaid with solid white contours of the spline projection (`f_init`, `f_final`) sampled on
-`grid_v × grid_v`, a dashed magenta ``f_s = 0`` contour where the spline projection takes negative
-values, and optional dotted orange analytical contours (`ref_init`, `ref_final`) labelled
-`ref_label`.
-
-# Throws
-
-- `ArgumentError` when `domain` is not positive and finite, when `nlevels < 1`, or when `grid_v`
-  or `edges` has fewer than two points.
-- `DimensionMismatch` when `v_init` or `v_final` does not match `2 × length(w)`, or when `f_init`,
-  `f_final`, or a provided reference array does not match `length(grid_v) × length(grid_v)`.
-"""
-function plot_landau_distribution end
-
-@doc raw"""
-    plot_landau_conservation(runs; title = "") -> Figure
-
-The conservation drifts of one or more 2D Landau runs against time `t` on a logarithmic `y` axis:
-relative kinetic energy drift ``|\Delta E| / E_0``, Euclidean momentum drift ``\|\Delta P\|_2``,
-and relative mass drift ``|\Delta M| / M_0``.
-
-Defined in a package extension: load `CairoMakie` to make it available.
-
-```julia
-using VlasovMethods, CairoMakie
-fig = plot_landau_conservation((t = t, mass = mass, momentum = momentum, energy = energy,
-    label = "Pairwise Landau"))
-```
-
-`runs` is either a single `NamedTuple` or a non-empty collection of `NamedTuple`s, each carrying
-`t`, `mass`, `momentum` (`2 × n`), `energy`, and an optional `label`. The horizontal axis spans
-the full time range `[min(t), max(t)]` with zero horizontal margin. Quantities whose drift is zero
-at every time are drawn one decade below the smallest positive drift on the axis.
-
-# Throws
-
-- `ArgumentError` when `runs` is empty, when any run holds fewer than two time steps, or when an
-  initial mass or energy is zero or non-finite.
-- `DimensionMismatch` when the diagnostic arrays of a run do not match `length(t)` or `momentum`
-  does not have two rows.
-"""
-function plot_landau_conservation end
-
-@doc raw"""
-    plot_landau_entropy(runs; title = "") -> Figure
-
-Two-panel discrete collision entropy diagnostics for one or two 2D Landau runs against time `t`:
-the left panel draws ``S_h(t)``; the right panel draws single-step entropy increments
-``\Delta S_h = S_h(t_k) - S_h(t_{k-1})`` for a single run, or the method difference
-``S_h^{(1)} - S_h^{(2)}`` on the common time grid when two runs are passed.
-
-Defined in a package extension: load `CairoMakie` to make it available.
-
-```julia
-using VlasovMethods, CairoMakie
-fig = plot_landau_entropy((t = t, entropy = S, label = "Pairwise Landau"))
-```
-
-`runs` is either a single `NamedTuple` or a non-empty collection of `NamedTuple`s, each carrying
-`t`, `entropy`, and an optional `label`. Each time axis spans `[min(t), max(t)]` with zero
-horizontal margin.
-
-# Throws
-
-- `ArgumentError` when `runs` is empty or when a run holds fewer than two time steps.
-- `DimensionMismatch` when `t` and `entropy` of a run differ in length.
-"""
-function plot_landau_entropy end
-
-@doc raw"""
-    plot_landau_moments(runs; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2, title = "") -> Figure
-
-Two-panel velocity-moment diagnostics for one or more 2D Landau runs against time `t`, spanning
-`[min(t), max(t)]` with zero horizontal margin.
-
-Defined in a package extension: load `CairoMakie` to make it available.
-
-```julia
-using VlasovMethods, CairoMakie
-fig = plot_landau_moments((t = t, T11 = T11, T22 = T22, M4 = M4, label = "Pairwise Landau");
-    case = "bimaxwellian", gamma = 0.0)
-```
-
-For `case == "bkw"`, the left panel draws the fourth moment ``M_4(t)`` against the analytical
-Maxwell-molecule curve [`bkw_fourth_moment`](@ref) (when `gamma == 0`) and the Maxwellian limit
-``8 T_{\mathrm{eq}}^2``; the right panel draws the relative error against the exact curve (when
-`gamma == 0`), the method difference ``M_4^{(1)} - M_4^{(2)}`` (when comparing two runs at
-`gamma != 0`), or ``T_{11}(t)`` and ``T_{22}(t)`` (for a single run at `gamma != 0`).
-
-For anisotropic cases such as `"bimaxwellian"` and `"double-maxwellian"`, the left panel draws
-``T_{11}(t)`` and ``T_{22}(t)`` (with the exact ``\lambda = 8\nu`` curves when `gamma == 0`), and
-the right panel draws ``|T_{11} - T_{22}|`` on a logarithmic axis together with the exponential
-decay rate from [`anisotropy_decay_rate`](@ref).
-
-The exact curves hold for the Maxwell molecules at density one, a run whose mass is one. The
-anisotropy decays as ``e^{-8\nu (t - t_1)}`` from the first time ``t_1`` of the first run, and the
-exact BKW curve takes `t = 0` as the BKW time `bkw_t0`.
-
-# Throws
-
-- `ArgumentError` when `runs` is empty or when a run holds fewer than two time steps.
-- `DimensionMismatch` when `T11`, `T22`, or `M4` of a run differs in length from `t`.
-"""
-function plot_landau_moments end
-
-@doc raw"""
-    animate_landau_evolution(path, run, frames; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2,
+    animate_collision_evolution(path, run, frames; case, gamma = 0.0, nu = 1.0, bkw_t0 = 0.2,
         title = "", ref_label = "eq. Maxwellian", framerate = 12) -> path
 
-Records a combined four-panel animation of a single 2D Landau run into `path` (`.gif` or `.mp4`):
-the 2D weighted particle histogram with spline projection contours and fixed colourbar (top left),
-live conservation drifts (top right), live discrete entropy ``S_h(t)`` (bottom left), and live
-velocity moments (bottom right).
+Records a four-panel evolution animation of a single 1D or 2D collision run into `path` (`.gif` or
+`.mp4`): the velocity distribution (top left), live conservation drifts (top right), live discrete
+entropy ``S_h(t)`` (bottom left), and live velocity moments or cumulants (bottom right).
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
 ```julia
 using VlasovMethods, CairoMakie
-animate_landau_evolution("landau.gif", run, frames; case = "bkw", gamma = -3.0)
+animate_collision_evolution("collision.gif", run, frames; case = "bkw", gamma = -3.0)
 ```
 
-`run` is a `NamedTuple` carrying `t`, `mass`, `momentum`, `energy`, `entropy`, `T11`, `T22`,
-`M4`, `domain`, `edges`, `grid_v`, and optional `label`. Each element of `frames` carries `index`,
-`t`, `v` (`2 × N`), `w` (`N`), `fs` (`length(grid_v) × length(grid_v)`), and optional `ref`
-(matrix of the same size or `nothing`).
+`run` is a `NamedTuple` carrying `t`, `mass`, `momentum` (vector in 1D, `2 × n` matrix in 2D),
+`energy`, `entropy`, `grid_v`, `domain` (a positive scalar half-width, or in 1D also a 2-tuple
+`(va, vb)` or `vdomain`), optional `edges` (required when frames carry particles), optional
+`label`, and the 1D (`kappa3`/`kappa4`/`temperature`) or 2D (`T11`, `T22`, `M4`) moment histories.
+In 2D, `case` selects `"bkw"`, `"ring"`, or anisotropic second moments (any other non-empty
+string); `gamma` and `bkw_t0` apply to 2D cases and are validated on all calls.
+
+Each element of `frames` carries 1-based `index`, `t`, `fs` (length `length(grid_v)` in 1D or
+`length(grid_v) × length(grid_v)` in 2D), optional `v` and `w` (`nothing` for pure-spline frames),
+and optional `ref`. Pure-spline frames render the spline curve (1D) or heatmap (2D) directly
+without calling [`weighted_histogram_2d`](@ref), with a dashed magenta ``f_s = 0`` indicator where
+undershoots occur.
 
 # Throws
 
-- `ArgumentError` when `frames` is empty, when `run.t` has fewer than two entries, when `domain`
-  is not positive and finite, or when `framerate < 1`.
-- `DimensionMismatch` when a frame array does not match the grid or weight dimensions.
+- `ArgumentError` when `frames` is empty, when `case` is empty, when `gamma`, `nu`, or `bkw_t0` is
+  invalid, when `run` lacks required fields or `run.t` has fewer than two entries, when `domain` is
+  not positive and finite (or not a valid 1D interval), when `framerate < 1`, when `v` is provided
+  without `w` (or vice versa), when particle and pure-spline frames are mixed, when particle frames
+  lack `run.edges`, or when a frame index is non-integer or out of bounds.
+- `DimensionMismatch` when any history or frame array does not match `run.t`, `run.grid_v`, or the
+  particle velocity and weight dimensions.
 """
-function animate_landau_evolution end
+function animate_collision_evolution end
 
 @doc raw"""
-    animate_landau_comparison(path, run1, run2, frames; case, gamma = 0.0, nu = 1.0,
+    animate_collision_comparison(path, run1, run2, frames; case, gamma = 0.0, nu = 1.0,
         bkw_t0 = 0.2, title = "", ref_label = "eq. Maxwellian", framerate = 12) -> path
 
-Records a combined six-panel comparison animation of two 2D Landau runs into `path` (`.gif` or
-`.mp4`): the 2D velocity distributions of `run1` and `run2` with a shared colourbar and contours,
-the spline difference ``f_{s,1} - f_{s,2}`` on a symmetric diverging colourbar, and synchronized
-live panels for conservation drifts, discrete entropy ``S_h(t)``, and velocity moments.
+Records a six-panel comparison animation of two 1D or 2D collision runs into `path` (`.gif` or
+`.mp4`): the velocity distributions of `run1` and `run2`, their spline difference
+``f_{s,1} - f_{s,2}``, and synchronized live panels for conservation drifts, discrete entropy
+``S_h(t)``, and velocity moments or cumulants.
 
 Defined in a package extension: load `CairoMakie` to make it available.
 
 ```julia
 using VlasovMethods, CairoMakie
-animate_landau_comparison("compare.gif", run1, run2, frames; case = "bkw", gamma = -3.0)
+animate_collision_comparison("compare.gif", run1, run2, frames; case = "bkw", gamma = -3.0)
 ```
 
-`run1` and `run2` have the fields of [`animate_landau_evolution`](@ref). Each element of `frames`
-carries `t`, `idx1`, `idx2`, `v1`, `w1`, `fs1`, `v2`, `w2`, `fs2`, and optional `ref`.
+`run1` and `run2` have the fields of [`animate_collision_evolution`](@ref) and must share the same
+velocity dimensionality, matching `domain` and `grid_v`, and overlapping time intervals. Each
+element of `frames` carries `t`, 1-based `idx1` and `idx2`, `fs1`, `fs2`, optional `v1`/`w1` and
+`v2`/`w2` (independently allowed to be `nothing` for particle-vs-spline or spline-vs-spline
+comparisons), and optional `ref`.
 
 # Throws
 
-- `ArgumentError` when `frames` is empty, when `run1.t` or `run2.t` has fewer than two entries,
-  when `domain` is not positive and finite, or when `framerate < 1`.
-- `DimensionMismatch` when a frame array does not match the grid or weight dimensions.
+- `ArgumentError` when `frames` is empty, when `case` is empty, when `gamma`, `nu`, or `bkw_t0` is
+  invalid, when either run lacks required fields or holds fewer than two times, when `run1` and
+  `run2` differ in dimensionality, `domain`, or `grid_v` values, or share no overlapping time
+  interval, when `domain` is invalid, when `framerate < 1`, when a frame index is non-integer or
+  out of bounds, or when particle/weight presence is inconsistent.
+- `DimensionMismatch` when any history or frame array does not match the grid or particle velocity
+  and weight dimensions.
 """
-function animate_landau_comparison end
+function animate_collision_comparison end

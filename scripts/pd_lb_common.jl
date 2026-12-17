@@ -1,9 +1,8 @@
-# The part that the drivers of the Lenard–Bernstein manuscript's figures share: `pd_lb_fig1_2.jl`,
-# `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`, and the driver of
-# the metriplectic manuscript's tests and the Lenard–Bernstein example, `lenard_bernstein.jl`.
+# The part that the collision drivers share: `pd_lb_fig1_2.jl`, `pd_lb_fig3_6.jl`,
+# `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl`, `pd_lb_fig11.jl`, `lenard_bernstein.jl`, and `landau.jl`.
 # Each driver includes this file first. It holds the command line with `--quick`, the spline basis
-# of `M` basis functions, the time stepping, the HDF5 record and the saving of a figure, and
-# includes the diagnostics of `collision_diagnostics.jl`.
+# of `M` basis functions, the time stepping, the diagnostics, the HDF5 record and the saving of a
+# figure.
 #
 # The knots of the basis are the option `--knots` of the five figure drivers (`DRIVER_KNOTS`).
 # The default of `pd_lb_fig3_6.jl`, `pd_lb_fig7_8.jl`, `pd_lb_fig9_10.jl` and `pd_lb_fig11.jl`,
@@ -24,7 +23,6 @@
 const STARTED = time()
 
 include(joinpath(@__DIR__, "options.jl"))
-include(joinpath(@__DIR__, "collision_diagnostics.jl"))
 
 using Printf
 
@@ -63,14 +61,17 @@ the flag `--quick` replaces them with, for the short run of `scripts/gate.jl`. `
 value. Every other flag goes to `parse_arguments`, which also creates `--runs-dir` and
 `--results-dir`.
 Where the options hold `knots`, a value that `DRIVER_KNOTS` does not name throws its
-`ArgumentError` here, before the driver draws a sample.
+`ArgumentError` before `parse_arguments` creates any directory.
 """
 function pd_lb_options(args; paper::NamedTuple, quick::NamedTuple)
     n = count(==("--quick"), args)
     n ≤ 1 || throw(ArgumentError("`--quick` is given twice"))
     defaults = n == 1 ? merge(paper, quick) : paper
-    options = parse_arguments(filter(!=("--quick"), args); defaults...)
-    hasproperty(options, :knots) && choose(DRIVER_KNOTS, "--knots", options.knots)
+    rest = filter(!=("--quick"), args)
+    if hasproperty(defaults, :knots)
+        choose(DRIVER_KNOTS, "--knots", flag_value(rest, "--knots", defaults.knots))
+    end
+    options = parse_arguments(rest; defaults...)
     return n == 1, options
 end
 
@@ -200,6 +201,57 @@ end
 function with_seed(example::UniformDistribution, seed)
     return UniformDistribution(example.xdomain, example.vdomain; seed)
 end
+function with_seed(example::SkewedBimodal, seed)
+    return SkewedBimodal(example.weights, example.means, example.variances; seed)
+end
+
+"""
+    diagnostics(z, dist, sdist) -> NamedTuple
+
+The 1D velocity moments (`mass`, `momentum`, `energy`, `temperature`, `kappa3`, `kappa4`) from
+`VlasovMethods.velocity_moments` and the discrete collision entropy `S_h = ∫ f_s log|f_s| dv` of
+the projection onto `sdist`, at each column of `z`. `dist` gives the weights, which no step
+changes; the projection overwrites the coefficients of `sdist`.
+"""
+function diagnostics(z, dist, sdist)
+    w = dist.particles.w[1, :]
+    entropy = CollisionEntropy(sdist)
+    nt = size(z, 2)
+    mass = Vector{Float64}(undef, nt)
+    momentum = Vector{Float64}(undef, nt)
+    energy = Vector{Float64}(undef, nt)
+    temperature = Vector{Float64}(undef, nt)
+    kappa3 = Vector{Float64}(undef, nt)
+    kappa4 = Vector{Float64}(undef, nt)
+    S = Vector{Float64}(undef, nt)
+    for k in 1:nt
+        v = z[:, k]
+        m = velocity_moments(v, w)
+        mass[k] = m.mass
+        momentum[k] = m.momentum
+        energy[k] = m.energy
+        temperature[k] = m.temperature
+        kappa3[k] = m.kappa3
+        kappa4[k] = m.kappa4
+        projection(v, dist, sdist)
+        S[k] = entropy()
+    end
+    return (; mass, momentum, energy, temperature, kappa3, kappa4, entropy = S)
+end
+
+"""
+    frame_slices(n, nframes) -> Vector{Int}
+
+`min(n, nframes)` of the time slices `1:n`, evenly spaced, the first and the last included where
+`nframes ≥ 2`, and the first alone where `nframes = 1`. A spacing of at least one slice keeps the
+rounded slices distinct. An `ArgumentError` where `nframes < 1`.
+"""
+function frame_slices(n, nframes)
+    nframes ≥ 1 ||
+        throw(ArgumentError("an animation needs at least one frame, and `nframes` is $(nframes)"))
+    nframes == 1 && return [1]
+    return round.(Int, range(1, n; length = min(n, nframes)))
+end
 
 """
     nsteps(final_time, tstep)
@@ -295,7 +347,7 @@ function write_record(name, options; datasets...)
         attributes["command"] = COMMAND
         attributes["script"] = SCRIPT
         for (key, value) in pairs(options)
-            attributes[String(key)] = value
+            attributes[String(key)] = value isa Bool ? Int(value) : value
         end
         for (key, value) in pairs(datasets)
             file[String(key)] = value
@@ -331,11 +383,11 @@ end
     save_distribution(name, relaxed, xdomain)
 
 The initial and the final particles of a run of `relax` as the figure of
-`plot_collision_distribution` on `xdomain` and `VELOCITY_DOMAIN`, saved as `name`.
+`plot_distribution` on `xdomain` and `VELOCITY_DOMAIN`, saved as `name`.
 """
 function save_distribution(name, relaxed, xdomain)
     return save_figure(name,
-        plot_collision_distribution(relaxed.initial, relaxed.final; xdomain,
+        plot_distribution(relaxed.initial, relaxed.final; xdomain,
             vdomain = VELOCITY_DOMAIN))
 end
 

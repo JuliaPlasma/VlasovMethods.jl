@@ -11,8 +11,8 @@ module, as `VlasovMethods.compute_coefficients`.
 | page | parts of the manual |
 |:--|:--|
 | [Distributions and projections](distributions.md) | distribution functions, initial conditions, projections |
-| [Models and methods](models.md) | methods, Vlasov–Poisson, external fields, Lenard–Bernstein collisions |
-| [Landau collisions](landau.md) | both Landau methods and their time integrators |
+| [Models and methods](models.md) | methods, `CollisionIntegrator`, Vlasov–Poisson, external fields, `CollisionOperator`, Lenard–Bernstein collisions (particle and pure B-spline) |
+| [Landau collisions](landau.md) | particle and pure B-spline Landau operators, discrete gradients, and collision diagnostics |
 | [Reduction](reduction.md) | grid reduced tensors, reduced-order models, autoencoder frontends |
 | [Dynamical low rank](lowrank.md) | low-rank distributions, the grid factor space, the factored fields, the projector splitting |
 | [Coadjoint-orbit low rank](coadjoint.md) | coadjoint-orbit bases, distributions, invariants, phase-space readouts, split-step integrators |

@@ -26,6 +26,7 @@ Lenard–Bernstein runs.
 | [`UniformDistribution`](@ref)`(xdomain, vdomain)` | uniform on `xdomain` | uniform on `vdomain`, every component | ``1/N`` |
 | [`ShiftedUniformDistribution`](@ref)`(xdomain, vdomain, shift)` | uniform on `xdomain` | uniform on `vdomain` moved by `shift`, first component | ``1/N`` |
 | [`DoubleMaxwellian`](@ref)`(; domain, shift)` | uniform on `domain` | half normal of mean `+shift`, half of mean `-shift` | ``1/N`` |
+| [`SkewedBimodal`](@ref)`(; weights, means, variances)` | not written | asymmetric two-Gaussian mixture (default weights `(0.7, 0.3)`, means `(-0.8, 1.8)`, variances `(0.55, 0.75)`) | ``1/N`` |
 | [`SumMaxwellian`](@ref)`(; mean_one, var_one, mean_two, var_two)` | not written | half from each of two normals | ``1/N`` |
 | [`Bump`](@ref)`(; a, b)` | not written | the smooth top hat on ``[-b, b]``, accept–reject | ``1/N`` |
 | [`BumpOnTail`](@ref)`(; ε, κ, α, σ, v₀)` | Sobol, accept–reject or importance sampling | bulk and tail by the inverse CDF | ``L/N`` or ``f_x(x) L/N`` |
@@ -79,16 +80,23 @@ plot_distribution(accepted; xdomain = (0.0, 2π / params.κ), vdomain = (-4.0, 7
 
 ## The two-dimensional reference cases
 
-These examples fill the two velocity components of a particle distribution of `vdim = 2`. They
-are the three reference cases of the Landau operator. Each holds its own seed and draws from
-`Random.MersenneTwister(seed)`, so a sample does not depend on the state of the global generator.
-None of them writes the positions.
+These examples fill the two velocity components of a particle distribution of `vdim = 2`, and
+also support direct ``L^2`` projection onto a 2D [`SplineDistribution`](@ref) via
+`initialize!(sdist, example)` (and pointwise evaluation via `VlasovMethods.density(example, v)`).
+Each holds its own seed and draws from `Random.MersenneTwister(seed)`, so a sample does not
+depend on the state of the global generator. None of them writes the positions.
 
 | example | density | moments |
 |:--|:--|:--|
-| [`AnisotropicBiMaxwellian`](@ref)`(σ1², σ2²)` | a centred Gaussian of the variances `σ1²` and `σ2²` | the temperatures isotropise |
+| [`AnisotropicBiMaxwellian`](@ref)`(σ1², σ2²; mean, angle)` | Gaussian of principal variances `σ1²`, `σ2²`, optional drift `mean` and rotation `angle` | ``T_{11} - T_{22}`` and shear ``T_{12}`` decay at rate ``8 \nu n_0`` for ``\gamma = 0`` |
 | [`DoubleMaxwellian2D`](@ref)`(; weights, variances, means)` | the sum of two Gaussians | relaxes to the Maxwellian of the mixture |
 | [`BKWDistribution`](@ref)`(t₀)` | the BKW solution at the time `t₀` | an exact solution at ``\gamma = 0`` |
+| [`RingDistribution`](@ref)`(r0, σ)` | radially symmetric ring ``\propto \exp(-(\lvert v \rvert - r_0)^2 / (2\sigma^2))`` | isotropic radial relaxation without axial preference |
+
+The 1D examples [`NormalDistribution`](@ref), [`ShiftedNormalV`](@ref),
+[`DoubleMaxwellian`](@ref), and [`SkewedBimodal`](@ref) likewise support
+`initialize!(sdist, example)` and `VlasovMethods.density(example, v)` for pure B-spline
+Lenard–Bernstein runs.
 
 The constructors check their parameters. A variance that is not positive, or weights that do not
 sum to one, throw an `ArgumentError`, and a distribution of other than two velocity components

@@ -19,6 +19,53 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### New Features
 
+- **Unified collision drivers (`scripts/landau.jl` and `scripts/lenard_bernstein.jl`), gate
+  (`scripts/gate.jl`), and collision documentation (`docs/src/manual/collision_diagnostics.md`):**
+  - `scripts/landau.jl` consolidates the three previous 2D Landau scripts (`landau_experiments.jl`,
+    `landau_cases.jl`, `landau_compare.jl`) into one driver supporting `--method
+    pairwise|particle-spline|spline|all`, `--case bimaxwellian|double-maxwellian|bkw|ring|all`,
+    `--gamma`, `--rate-check` (including off-diagonal shear `T12` decay on shifted rotated
+    bi-Maxwellians), `--compare` (accuracy-vs-wall-clock sweep across all three methods),
+    `--plot-only`, `--no-anim`, and `--quick`, validating all CLI flags before creating output
+    directories and recording HDF5 provenance (`commit`, `command`, `script`, option attributes,
+    `stopped_at`, `stop_reason`) via `write_record`.
+  - `scripts/lenard_bernstein.jl` migrates to `CollisionIntegrator`, `src/` diagnostics, and
+    unified plotting, adding `--discretisation particle|spline` and `--case skewed-bimodal` with
+    analytical Mehler-kernel `L²` density error and `κ₃`, `κ₄` cumulant decay verification;
+    `scripts/pd_lb_common.jl`, `scripts/pd_lb_fig3_6.jl`, `scripts/pd_lb_fig7_8.jl`,
+    `scripts/pd_lb_fig11.jl`, `scripts/lenard_bernstein_metriplectic_exit_update.jl`,
+    `scripts/landau_rank_cutoff.jl`, and `scripts/profile.jl` migrate off removed script-local,
+    driver, and plotting APIs (`scripts/collision_diagnostics.jl` is replaced by
+    `src/collisions/diagnostics.jl` and `VlasovMethodsMakieExt`).
+  - `scripts/gate.jl` exercises all `pd_lb_*.jl`, `lenard_bernstein.jl` (particle and pure
+    B-spline, including `skewed-bimodal`), and `landau.jl` (`pairwise`, `particle-spline`,
+    `spline`, `ring`, `--rate-check`, `--compare`, `--plot-only`, early-stop, and invalid-CLI
+    directory-absence edges), enforcing zero direct Makie calls and neutral non-ranking wording.
+  - Documentation adds `docs/src/manual/collision_diagnostics.md` and refreshes the collision
+    manual, script, and library pages (`docs/make.jl`, `docs/src/index.md`,
+    `docs/src/manual/{lenard_bernstein,landau,initial_conditions,methods,plotting}.md`,
+    `docs/src/scripts/{index,collisions}.md`, `docs/src/library/{index,models}.md`) to cover
+    particle and pure B-spline operators, formulations, diagnostics, benchmarks, and unified
+    drivers with zero stale references.
+- **`plot_conservation` unifies 1D and 2D conservation drift plotting across particle and spline
+  collision runs**, dispatching on `NamedTuple` runs (`momentum` vector in 1D vs `2 × n` matrix in
+  2D, single-run and multi-run overlays) as well as the generic `(t, quantities; labels, title)`
+  relative-drift form, with zero-drift floor clamping and finite positive logarithmic axis limits.
+- **`plot_moments` unifies 1D and 2D velocity-moment and cumulant relaxation diagnostics**,
+  plotting 1D cumulants (`kappa3`, `kappa4`) or `temperature` against analytical exponential decay
+  and 2D fourth moments (`bkw`, `ring`) or anisotropic second moments (`T11`, `T22`, optional `T12`)
+  against `bkw_fourth_moment` and the Maxwell-molecule rate `λ = 8νn`.
+- **`animate_collision_evolution` records four-panel 1D and 2D collision evolution animations**
+  (velocity distribution, conservation drifts, discrete entropy `S_h`, and velocity moments or
+  cumulants) for both particle runs and pure B-spline runs (`v = nothing`, `w = nothing`).
+- **`animate_collision_comparison` records six-panel 1D and 2D comparison animations** for two
+  collision runs and their spline difference `f_{s,1} - f_{s,2}`, supporting particle-vs-particle,
+  particle-vs-spline, and spline-vs-spline comparisons independently per run.
+- **`plot_distribution` and `plot_entropy` extend via multiple dispatch to 1D and 2D
+  `SplineDistribution`s, pure-spline arrays, and multi-run `NamedTuple` collision histories**,
+  rendering dashed magenta `f_s = 0` undershoot contours/lines, particle-vs-spline overlays,
+  single-step entropy increments `ΔS_h`, multi-run differences on the overlapping time grid, and
+  optional relative entropy `H(f | f_eq)` panels, while preserving one-point `plot_entropy(t, S)`.
 - **Pure B-spline metriplectic `MetriplecticLenardBernstein` and `Landau` collision operators
   dispatch directly on `SplineDistribution`**, using the same model types, brackets
   (`DoughertyBracket`, `JeyakumarBracket`), discrete gradients (`AVFGradient`,
@@ -81,7 +128,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   (12 particles at `u ± δ` with `u = 100` and `δ = 1e-6`, K251), and so does a cloud of velocities
   whose squares underflow or overflow (K246).
 - **A call of a function of a package extension that is not loaded names the packages to load.**
-  The 20 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
+  The 16 plotting functions, `train_hnn` and the 7 frontends of the multi-modal autoencoder have
   their methods in `VlasovMethodsMakieExt`, `VlasovMethodsHNNExt` and `MultiModalAutoEncoderExt`.
   Where such a call raises a `MethodError` and its extension is not loaded, the printed error ends
   with a hint that names the extension and its packages: for `train_hnn`, "which loads with
@@ -135,12 +182,6 @@ their own, except for what they removed and narrowed, which is listed in full be
   anisotropy, `commensurate_bin_edges` gives histogram bin edges commensurate with a uniform
   lattice, `weighted_histogram_2d` gives a weighted 2D histogram, and `bkw_fourth_moment` is the
   closed-form fourth moment of the 2D BKW solution of the Maxwell molecules.
-- **`plot_landau_distribution`, `plot_landau_conservation`, `plot_landau_entropy` and
-  `plot_landau_moments` draw a 2D Landau run, and `animate_landau_evolution` and
-  `animate_landau_comparison` animate it**, as methods of the CairoMakie extension, all exported.
-  The four plotting functions each return a `Figure`; the two animation functions each write an
-  animation and return its path. The exact anisotropy curves of `plot_landau_moments` hold for
-  the Maxwell molecules at density one, and they decay from the first time of the first run.
 - **`scripts/landau_experiments.jl` runs the three 2D Landau reference cases under both
   `PairwiseLandau` and `Landau`**: `bimaxwellian`, `double-maxwellian` and `bkw`, each method on
   the same deterministic weighted lattice. A run writes the HDF5 record
@@ -596,6 +637,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **`test/helpers/generate_collision_reference.jl` regenerates the pinned collision references
+  again.** It called the removed `Picard_iterate_over_particles` and stopped with an
+  `UndefVarError`, so the reference of the metriplectic midpoint step could not be rewritten. It
+  takes that step with `CollisionIntegrator(model, Δt; scheme = MidpointScheme())` and `step!`.
+  The regenerated files in `test/data/` agree with the committed ones to a relative `6.7e-16` at
+  most, below the `64 eps` tolerance of the pins.
+- **`scripts/landau.jl --rate-check` runs the rate check and nothing else.** It writes
+  `<stem>_rate.md` and the record `<stem>_rate.hdf5`, runs no time integration, writes no figure,
+  and exits non-zero where a check fails. It ran the bimaxwellian `γ = 0` case afterwards, so its
+  exit status also depended on that run, which stops early at the default final time (K275).
+- **Every documented `scripts/landau.jl` command exits 0: the default final times end below the
+  times at which some runs stop (K275).** `pairwise` on `bimaxwellian` ends at `t = 0.02` at
+  `γ = 0` and at `t = 0.5` at `γ = −3`; on `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
+  `particle-spline` at `t = 0.04`. These runs stop at a time that no smaller step moves, so the
+  relaxation of these runs to their equilibrium is not reached with the defaults; K275 holds the
+  stopping times. The other cases and methods keep their final times.
 - **The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)`
   allocates its coefficients in the floating-point type of its mesh.** It allocated them with
   `zeros(Float64, …)`, so a `Float32` `domain` gave `Float64` coefficients on a `Float32` basis.
@@ -651,10 +708,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   a segmentation fault. All three now throw a `DimensionMismatch`, with the messages of the shape
   check of `coadjoint_step!`.
 - **A time axis spans the whole run, from its first to its last time, with no padding.**
-  `plot_series`, `plot_groups`, `plot_drift`, `plot_entropy` and `plot_error` set the limits of
+  `plot_series`, `plot_groups`, `plot_conservation`, `plot_entropy` and `plot_error` set the limits of
   their `x` axis to `t[1]` and `t[end]`, and `plot_damping` to the smallest first and the largest
   last time of its runs. Before, Makie fitted the axis to the drawn points and padded it by 5 % on
-  each side, so a run's figure started before its initial time. `plot_drift` and `plot_error`,
+  each side, so a run's figure started before its initial time. `plot_conservation(t, quantities)` and `plot_error`,
   which drop the zero drift or error at `t[1]` from a logarithmic axis, fitted their axis to the
   times from `t[2]`, so it started before or after `t[1]` with the number of times: after it for
   fewer than 22 evenly spaced times. `plot_damping` cuts its dashed `reference` line at that span
@@ -946,6 +1003,24 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`plot_collision_distribution` is removed with no deprecated alias.** Use
+  `plot_distribution(f_init, f_final; xdomain, vdomain, nx = 100, nv = 100)`.
+- **`plot_drift` is removed with no deprecated alias.** Use
+  `plot_conservation(t, quantities; labels, title)` or `plot_conservation(runs; title)`.
+- **`plot_landau_distribution` is removed with no deprecated alias.** Use
+  `plot_distribution(v_init, v_final, w, f_init, f_final, grid_v[, edges]; domain, ...)` or
+  `plot_distribution(f_init, f_final, grid_v; domain, ...)` for pure-spline distributions.
+- **`plot_landau_conservation` is removed with no deprecated alias.** Use
+  `plot_conservation(runs; title)`.
+- **`plot_landau_entropy` is removed with no deprecated alias.** Use
+  `plot_entropy(runs; title)`.
+- **`plot_landau_moments` is removed with no deprecated alias.** Use
+  `plot_moments(runs; case, gamma, nu, bkw_t0, title)`.
+- **`animate_landau_evolution` is removed with no deprecated alias.** Use
+  `animate_collision_evolution(path, run, frames; case, gamma, nu, bkw_t0, title, ref_label, framerate)`.
+- **`animate_landau_comparison` is removed with no deprecated alias.** Use
+  `animate_collision_comparison(path, run1, run2, frames; case, gamma, nu, bkw_t0, title, ref_label, framerate)`.
+  `ext/landau_plotting.jl` is replaced by `ext/collision_plotting.jl`.
 - **`velocity_moments_2d` is removed in favour of multiple dispatch on `velocity_moments`.**
   `src/particles/landau_diagnostics.jl` is replaced by `src/collisions/diagnostics.jl` with no
   deprecated alias: callers compute 1D and 2D particle, spline, and array moments through
@@ -1432,6 +1507,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **The skewed-bimodal Mehler check of `scripts/lenard_bernstein.jl` takes tolerances derived from
+  the discretisation error, and `scripts/gate.jl` checks them.** The pure B-spline check passes
+  where the `L²` error of the final density against `mehler_density` is below `2.2e-4` (it was
+  `5e-3`) and the `κ₃` and `κ₄` rates are within `1.5e-2` of their closed forms (the default of
+  `--tolerance`; it was `0.02`). Each bound is twice the sum of the Richardson estimates of the time,
+  cell-width and domain-truncation errors, which the new `scripts/collision_tolerances.jl`
+  computes for both brackets at the final times `0.4` and `0.2` of `--quick`, together with the
+  controls that must lie outside the bounds. A new `L²` control against the Mehler density of the
+  other bracket's `ν_eff` is printed, recorded as `mehler_control_l2_error`, and must lie at or
+  above the bound, so a check that cannot tell the brackets apart fails. The rate-check tolerance
+  `0.02` of `scripts/landau.jl` stays: it is an empirical literal, documented as such, because the
+  bound derived by the same script (`7.5e-2` at the largest) is looser than the largest measured
+  difference `5.3e-3`, and each control differs by `0.99` or more.
 - **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
   of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
   GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and
@@ -1605,6 +1693,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **A new test checks that the endpoint Hermite guess of the `MetriplecticLenardBernstein`
   midpoint path is third order**: the first residual falls by a factor of about 8 when `Δt` is
   halved.
+- **The reference generators `test/helpers/generate_metriplectic_reference.jl` and
+  `generate_metriplectic_trajectory.jl` take their steps with `CollisionIntegrator` and
+  `MidpointScheme()`**, at the absolute tolerance `3e-16·√N` of the committed solves, so the data
+  in `test/data/` can be regenerated with the current API. They reproduce the committed files and
+  throw where the step (the trajectory: step `k`) differs by more than `2·abstol` (`2k·abstol`).
+  On Julia 1.13.5 the largest differences are `0.65·abstol` and `0.56·abstol`; the data is
+  unchanged.
 - **The seven Newton–GMRES solves build their forcing in the element type of the state, and the
   results do not change in `Float64` or in `Float32`.** The solves of the grid and spline
   `ParitySplitting` and `ParityMidpoint`, of `LowRankParitySplitting` and `LowRankParityMidpoint`,
