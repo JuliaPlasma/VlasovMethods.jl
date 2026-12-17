@@ -1,8 +1,10 @@
+using GeometricBase: timesteps
 using GeometricIntegrators: GeometricIntegrators
 using GeometricEquations: ntime
 using GeometricSolutions: GeometricSolutions
 using GeometricSolvers: GeometricSolvers
-using HDF5: h5read
+using HDF5: h5open
+using ParticleMethods: ParticleTrajectory
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis, (..)
 using Test
 using VlasovMethods
@@ -27,21 +29,26 @@ end
     v₀ = copy(model.distribution.particles.v[1, :])
     method = VlasovMethods.GeometricIntegrator(model, tspan, tstep)
     h5file = joinpath(mktempdir(), "geometric_integrator.hdf5")
-    run!(method, h5file)
-    z = h5read(h5file, "z")
-    t = h5read(h5file, "t")
-
-    @test size(z) == (length(v₀), length(times))
-    @test t ≈ times
-    @test z[:, 1] == v₀
-    @test z[:, 2] != z[:, 1]
-    # the last slice is the final integration state, written back into the model's particles
-    @test z[:, end] == model.distribution.particles.v[1, :]
-    # each slice is the state of the same step of `integrate` on the same problem
+    @test run!(method, h5file) === model.distribution
     sol = GeometricIntegrators.integrate(
         VlasovMethods.GeometricIntegrator(lenard_bernstein(M), tspan, tstep).integrator)
     @test ntime(sol) + 1 == length(times)
-    @test all(z[:, n + 1] == sol.q[n] for n in 0:ntime(sol))
+
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == length(times)
+        @test timesteps(traj) ≈ times
+        @test timesteps(traj) == [sol.t[n] for n in 0:ntime(sol)]
+        @test traj[1].v[1, :] == v₀
+        @test traj[2].v[1, :] != traj[1].v[1, :]
+        # the positions and the weights do not change
+        @test traj[1].x == traj[end].x == model.distribution.particles.x
+        @test traj[1].w == traj[end].w == model.distribution.particles.w
+        # the last step is the final integration state, written back into the model's particles
+        @test traj[end].v[1, :] == model.distribution.particles.v[1, :]
+        # each step is the state of the same step of `integrate` on the same problem
+        @test all(traj[n + 1].v[1, :] == sol.q[n] for n in 0:ntime(sol))
+    end
 end
 
 # One Newton iteration and no absolute residual bound end every step of the implicit midpoint rule
@@ -70,11 +77,13 @@ end
         [log.message for log in records]))
     @test dist === model.distribution
 
-    z = h5read(h5file, "z")
-    @test size(z) == (length(v₀), 6)
-    @test z[:, 1] == v₀
-    @test z[:, 2] != z[:, 1]
-    @test z[:, end] == model.distribution.particles.v[1, :]
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == 6
+        @test traj[1].v[1, :] == v₀
+        @test traj[2].v[1, :] != traj[1].v[1, :]
+        @test traj[end].v[1, :] == model.distribution.particles.v[1, :]
+    end
 end
 
 # Each return code of a step, as `run!` reads it: `nothing` and `SUCCESS` change nothing,
@@ -184,16 +193,18 @@ end
     @test ntime(method.equation) == length(tspan[1]:tstep:tspan[2]) == 62
     h5file = joinpath(mktempdir(), "geometric_integrator.hdf5")
     @test run!(method, h5file) === model.distribution
-    z = h5read(h5file, "z")
-    t = h5read(h5file, "t")
 
-    # the slices are the states of `integrate` on the same problem, at the times of its solution
+    # the steps are the states of `integrate` on the same problem, at the times of its solution
     sol = GeometricIntegrators.integrate(
         VlasovMethods.GeometricIntegrator(
         lenard_bernstein(LenardBernstein), tspan, tstep).integrator)
     @test ntime(sol) + 1 == (pkgversion(GeometricSolutions) ≥ v"0.7.1" ? 63 : 62)
-    @test size(z, 2) == length(t) == ntime(sol) + 1
-    @test t == [sol.t[n] for n in 0:ntime(sol)]
-    @test z[:, end] == model.distribution.particles.v[1, :]
-    @test all(z[:, n + 1] == sol.q[n] for n in 0:ntime(sol))
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == ntime(sol) + 1
+        @test timesteps(traj) == [sol.t[n] for n in 0:ntime(sol)]
+        @test traj[1].x == traj[end].x
+        @test traj[end].v[1, :] == model.distribution.particles.v[1, :]
+        @test all(traj[n + 1].v[1, :] == sol.q[n] for n in 0:ntime(sol))
+    end
 end
