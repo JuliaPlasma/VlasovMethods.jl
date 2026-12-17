@@ -1563,11 +1563,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`scripts/lenard_bernstein.jl` prints the time of the Mehler check and records it as the HDF5
   attribute `mehler_check_time`**, the last step at or before `min(T, 0.4)`, so that a record of a
   run to `T = 2` says at which time its `mehler_l2_error` and cumulant rates hold.
-  `scripts/gate.jl` checks that the quick pure B-spline runs print and record `t = 0.2`, and adds
-  two checks that reach the caps of the transient window, which the quick runs end before:
-  `mehler_check` of a skewed-bimodal spline run to `t = 0.6` checks at `t = 0.4` with the result
-  of the run to `t = 0.4`, and the rate check `relax_frozen` at `T = 2` and the step `0.25` ends at
-  `RATE_FINAL_TIME = 1` after 4 steps. Removing either cap fails the gate.
+  `scripts/gate.jl` checks that the quick skewed-bimodal pure B-spline runs print and record
+  `t = 0.2`, and adds two checks that reach the caps of the transient window, which the quick runs
+  end before: `mehler_check` of a skewed-bimodal spline run to `t = 0.6` checks at `t = 0.4` with
+  the result of the run to `t = 0.4`, and the rate check `relax_frozen` at `T = 2` and the step
+  `0.25` ends at `RATE_FINAL_TIME = 1` after 4 steps. Removing either cap fails the gate.
 - **`scripts/geometric_integrators_scaling.jl` records the version of GeometricSolvers in place
   of SimpleSolvers.** The implicit midpoint step of GeometricIntegrators 0.21 runs
   GeometricSolvers' Newton; SimpleSolvers is no dependency of GeometricIntegrators 0.21 and

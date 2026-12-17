@@ -2535,8 +2535,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   exits 1; with `--tstep 5e-4 --final-time 1.5` it stops at step 2723 (`t = 1.3615`).
   `--method particle-spline` stops at `t = 1.386` at the default step `1e-3` and at `t = 1.385` at
   `5e-4`. `--method spline` reaches `t = 10`. With `--final-time 5`, `pairwise` stops at the same
-  `t = 1.362`. The defaults end below the stop: `t = 1` for `pairwise` and `particle-spline`, where
-  both runs reach `t = 1` and exit 0. The relaxation of these runs to their equilibrium is not
-  reached.
+  `t = 1.362`. At `6f67c05`, the defaults end below the stop: `t = 1` for `pairwise` and
+  `particle-spline`, where both runs reach `t = 1` and exit 0. The relaxation of these runs to
+  their equilibrium is not reached.
 - **kind:** defect
 - **found:** #256, review comment 7812038006 (finding 1)
