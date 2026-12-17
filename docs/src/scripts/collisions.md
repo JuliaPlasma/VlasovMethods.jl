@@ -262,11 +262,12 @@ figures `_initial_final_distribution.pdf` ([`plot_distribution`](@ref)),
 ([`plot_velocity_projections`](@ref)), `_projections.gif` ([`animate_velocity_projections`](@ref)),
 `_conservation.pdf` ([`plot_conservation`](@ref)), `_entropy.pdf`, `_entropy_log.pdf`
 ([`plot_entropy`](@ref)), and `_moments.pdf` ([`plot_moments`](@ref)). A pure B-spline run
-writes `lenard_bernstein_<case>_<method>_spline.hdf5` alongside
-`_initial_final_distribution.pdf`, `_conservation.pdf`, `_entropy.pdf`, `_moments.pdf`, and
-`_evolution.gif` ([`animate_collision_evolution`](@ref)). A step that throws a `DomainError` or
-solver non-convergence `ErrorException` writes `stopped_at` and the reached steps to HDF5, writes
-no figure, and exits non-zero.
+writes `lenard_bernstein_<case>_<method>_spline.hdf5` alongside `_initial_final_distribution.pdf`,
+`_projections_initial_final.pdf`, `_projections_initial.pdf`, `_projections_final.pdf`,
+`_projections.gif`, `_conservation.pdf`, `_entropy.pdf`, `_moments.pdf`, and `_evolution.gif`
+([`animate_collision_evolution`](@ref)). A step that throws a `DomainError` or solver
+non-convergence `ErrorException` writes `stopped_at` and the reached steps to HDF5, writes no
+figure, and exits non-zero.
 
 ### Particle and pure B-spline commands
 

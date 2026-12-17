@@ -74,8 +74,8 @@ using VlasovMethods
             () -> VlasovMethods.plot_error([0.0, 1.0], [0.1, 0.2], [0.1, 0.2]),
             () -> VlasovMethods.plot_convergence([0.2, 0.1], [0.04, 0.01]),
             () -> VlasovMethods.plot_cost([1.0, 2.0], [0.04, 0.01]),
-            () -> VlasovMethods.plot_velocity_projections([0.0, 1.0], [0.5, 0.4],
-                [(v = [0.0, 1.0], f = identity, df = identity, title = "a")];
+            () -> VlasovMethods.plot_velocity_projections(
+                [(v = [0.0, 1.0], v̇ = [0.5, 0.4], f = identity, df = identity, title = "a")];
                 vdomain = (-1.0, 1.0)),
             () -> VlasovMethods.animate_velocity_projections("a.gif",
                 [(v = [0.0, 1.0], v̇ = [0.5, 0.4], f = identity, df = identity, title = "a")];

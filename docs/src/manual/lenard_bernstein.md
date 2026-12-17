@@ -113,15 +113,15 @@ The right-hand side at a given state shows how the operator moves each particle.
 field of the method is `method.equation.equation.v`:
 
 ```@example clb
-v₀ = copy(v[:, 1])
-v̇₀ = zero(v₀)
 problem = method.equation
-problem.equation.v(v̇₀, t[1], v₀, problem.parameters)
-
-panels = [(v = v[:, s], f = deepcopy(projection(v[:, s], pdist, sdist)),
-           df = derivative(deepcopy(projection(v[:, s], pdist, sdist))),
-           title = "t = $(t[s])") for s in (1, length(t))]
-plot_velocity_projections(v₀, v̇₀, panels; vdomain = (-10.0, 10.0))
+panels = map((1, length(t))) do s
+    vₛ = copy(v[:, s])
+    v̇ₛ = zero(vₛ)
+    problem.equation.v(v̇ₛ, t[s], vₛ, problem.parameters)
+    fₛ = deepcopy(projection(vₛ, pdist, sdist))
+    (v = vₛ, v̇ = v̇ₛ, f = fₛ, df = derivative(fₛ), title = "t = $(t[s])")
+end
+plot_velocity_projections(panels; vdomain = (-10.0, 10.0))
 ```
 
 ## The metriplectic operator (particles and pure B-splines)
