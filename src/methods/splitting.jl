@@ -52,9 +52,10 @@ The root group of the file holds a `ParticleTrajectory` of ParticleMethods, with
 of the solution that `GeometricIntegrators.integrate` returns for the same problem, the initial
 state included: `traj[s]` is the particle list of the model at the `s`-th time, and
 `timesteps(traj)` are the times. The rows of the variables, the parameters and the species of the
-model's list are written once, and the matrix of the list once per step. The file is created, or overwritten, and closed on return, also when a step throws;
-the steps before that step stay in the file, and the model is not changed. Open it with
-`h5open(h5file, "r")` and read the trajectory with `ParticleTrajectory(h5)`.
+model's list are written once, and the matrix of the list once per step. The file is created, or
+overwritten, and closed on return, also when a step throws; the steps before that step stay in the
+file, and the model is not changed. Open it with `h5open(h5file, "r")` and read the trajectory
+with `ParticleTrajectory(h5)`.
 """
 function run!(method::SplittingMethod, h5file)
     # The time grid of a `Solution` of the same problem, built by the constructor that

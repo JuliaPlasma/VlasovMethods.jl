@@ -31,11 +31,11 @@ state is the first row of `particles.v`, the root group holds a `ParticleTraject
 ParticleMethods: `traj[s]` is the particle list of the model at the `s`-th time, with the state in
 the first row of `v`, and `timesteps(traj)` are the times; the rows of the variables, the
 parameters and the species of the model's list are written once, and the matrix of the list once
-per step. Open the file with `h5open(h5file, "r")` and read the
-trajectory with `ParticleTrajectory(h5)`. For a grid model, the file holds the dataset `z` of the
-size `(n, ntime)`, one column per state, and the dataset `t` of the `ntime` times. The file is
-created, or overwritten, and closed on return, also when a step throws. A progress bar is shown for
-a run of more than five seconds.
+per step. Open the file with `h5open(h5file, "r")` and read the trajectory with
+`ParticleTrajectory(h5)`. For a grid model, the file holds the dataset `z` of the size
+`(n, ntime)`, one column per state, and the dataset `t` of the `ntime` times. The file is created,
+or overwritten, and closed on return, also when a step throws. A progress bar is shown for a run
+of more than five seconds.
 
 A step of a method that solves a nonlinear system returns the `GeometricSolvers.SolverStatus` of
 its solve. A step whose status is `NONFINITE` or `SINGULAR` ends the run with an `ErrorException`

@@ -69,9 +69,9 @@ size(z)
 
 [`run!`](@ref) writes a `ParticleTrajectory` of ParticleMethods, whose step `traj[s]` is the
 particle list at the time slice `s`. The array `z` holds the positions in `z[1, :, s]` and the
-velocities in `z[2, :, s]`. `VlasovHamiltonian(model)` evaluates the energy ``H`` of a state, with the field
-energy integrated by the Gauß quadrature of the spline basis. The splitting method does not
-conserve ``H`` exactly, but its error stays bounded:
+velocities in `z[2, :, s]`. `VlasovHamiltonian(model)` evaluates the energy ``H`` of a state,
+with the field energy integrated by the Gauß quadrature of the spline basis. The splitting method
+does not conserve ``H`` exactly, but its error stays bounded:
 
 ```@example vp-particles
 H = VlasovMethods.VlasovHamiltonian(model)

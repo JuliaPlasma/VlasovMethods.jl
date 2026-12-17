@@ -230,10 +230,11 @@ fig = plot_phase_space(z, [1, 67, 134, 201]; xdomain = (0.0, 1.0),
 
 `z` is the `(2, npart, ntime)` array of the states `traj[s].z` of the trajectory that
 `run!(::SplittingMethod, h5file)` of a 1D1V model writes: `z[1, :, s]` holds the positions and
-`z[2, :, s]` the velocities at time slice `s`. Panel `i` draws slice `slices[i]`, with the positions wrapped into the periodic
-`xdomain`, under the title `titles[i]`. Each particle keeps one colour in every panel: steel blue
-where its velocity at the first time slice, `z[2, k, 1]`, is not negative, and fire brick where it
-is, so that the filamentation of each half of the cloud reads apart. Every panel is limited to
+`z[2, :, s]` the velocities at time slice `s`. Panel `i` draws slice `slices[i]`, with the
+positions wrapped into the periodic `xdomain`, under the title `titles[i]`. Each particle keeps
+one colour in every panel: steel blue where its velocity at the first time slice, `z[2, k, 1]`, is
+not negative, and fire brick where it is, so that the filamentation of each half of the cloud
+reads apart. Every panel is limited to
 `xdomain` horizontally and to `[-v_max, v_max]` vertically, with `v_max` the largest finite `|v|`
 of all the slices in `slices` rounded up to an integer, and only the first panel labels its `v`
 axis. A non-finite velocity draws no marker.
