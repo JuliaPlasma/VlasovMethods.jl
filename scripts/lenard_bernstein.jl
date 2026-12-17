@@ -244,7 +244,7 @@ function march(case, bracket, options; record, data = (;))
     sdist = spline_distribution(options.nbasis)
     model = MetriplecticLenardBernstein(dist, CollisionEntropy(sdist); ν = options.nu, bracket)
 
-    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
+    n = nsteps(options.final_time, options.tstep)
     z = zeros(options.npart, n + 1)
     z[:, 1] = dist.particles.v[1, :]
     abstol = SOLVER_SCALE * eps() * norm(z[:, 1])
@@ -331,7 +331,7 @@ function march_spline(case, bracket, options; record)
     integrator = CollisionIntegrator(model, options.tstep;
         abstol = SPLINE_ABSTOL, max_iters)
 
-    n = nsteps(min(options.final_time, RATE_FINAL_TIME), options.tstep)
+    n = nsteps(options.final_time, options.tstep)
     z = zeros(options.nbasis, n + 1)
     z[:, 1] = sdist.coefficients
     reached = 0
