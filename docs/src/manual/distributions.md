@@ -46,7 +46,7 @@ dist.particles.z
 ```
 
 The particles are a `ParticleList` of
-[ParticleMethods](https://github.com/JuliaPlasma/ParticleMethods.jl). It stores one matrix with
+[ParticleMethods](https://github.com/JuliaGNI/ParticleMethods.jl). It stores one matrix with
 one column per particle, and gives four views of it:
 
   - `particles.x`, the `xdim × N` positions,

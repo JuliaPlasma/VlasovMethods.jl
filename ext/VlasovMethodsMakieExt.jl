@@ -31,10 +31,7 @@ function _histogram(dist::ParticleDistribution{DT, 1, 1}, xdomain, vdomain,
         throw(ArgumentError("each domain must have finite ends"))
     first(xdomain) < last(xdomain) && first(vdomain) < last(vdomain) ||
         throw(ArgumentError("each domain must run from its lower to its upper end"))
-    # `isempty` iterates a `ParticleList` and raises `BoundsError` on an empty list, so the
-    # particle methods check its length directly. ParticleMethods K2 records the defect; the
-    # fix is on its `main` and is not released.
-    iszero(length(dist.particles)) && throw(ArgumentError("no particles to plot"))
+    isempty(dist.particles) && throw(ArgumentError("no particles to plot"))
 
     xa, xb = first(xdomain), last(xdomain)
     va, vb = first(vdomain), last(vdomain)
@@ -72,7 +69,7 @@ end
 
 function VlasovMethods.plot_particles(dist::ParticleDistribution{DT, 1, 1};
         xdomain, vdomain) where {DT}
-    iszero(length(dist.particles)) && throw(ArgumentError("no particles to plot"))
+    isempty(dist.particles) && throw(ArgumentError("no particles to plot"))
 
     xa, xb = first(xdomain), last(xdomain)
 

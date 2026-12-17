@@ -574,8 +574,8 @@ function VlasovMethods.plot_distribution(
         f_final::ParticleDistribution{DT2, 1, 1};
         xdomain, vdomain, nx::Integer = 100, nv::Integer = 100,
         title::AbstractString = "") where {DT1, DT2}
-    iszero(length(f_init.particles)) && throw(ArgumentError("`f_init` holds no particle"))
-    iszero(length(f_final.particles)) && throw(ArgumentError("`f_final` holds no particle"))
+    isempty(f_init.particles) && throw(ArgumentError("`f_init` holds no particle"))
+    isempty(f_final.particles) && throw(ArgumentError("`f_final` holds no particle"))
     h_init = _histogram(f_init, xdomain, vdomain, nx, nv)
     h_final = _histogram(f_final, xdomain, vdomain, nx, nv)
     n, u, T = _maxwellian_moments(f_init, xdomain)
@@ -615,7 +615,7 @@ function VlasovMethods.plot_distribution(dist::SplineDistribution{DT, XD, 1};
     ax = Axis(fig[1, 1]; xlabel = "v", ylabel = "f(v)", title = String(title))
     has_legend = false
     if particles !== nothing
-        iszero(length(particles.particles)) &&
+        isempty(particles.particles) &&
             throw(ArgumentError("`particles` holds no particle"))
         ed = collect(range(va, vb; length = nb + 1))
         centers, widths, heights = _weighted_histogram_1d(
@@ -842,7 +842,7 @@ function VlasovMethods.plot_distribution(
         domain = nothing, npoints::Integer = 65, edges = nothing,
         ref = nothing, ref_label::AbstractString = "eq. Maxwellian",
         nlevels::Integer = 6, title::AbstractString = "") where {DT1, XD1, DT2, XD2}
-    iszero(length(pdist.particles)) && throw(ArgumentError("`pdist` holds no particle"))
+    isempty(pdist.particles) && throw(ArgumentError("`pdist` holds no particle"))
     np = _check_positive_int(npoints, "npoints")
     np ≥ 2 || throw(ArgumentError("npoints must be at least 2, got $npoints"))
     nl = _check_positive_int(nlevels, "nlevels")
