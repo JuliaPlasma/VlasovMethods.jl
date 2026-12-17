@@ -241,16 +241,17 @@ directory is created.
     `--quick` uses `t = 0.1`, `--seed 3`);
   - `shifted-normal`: `ShiftedNormalV((-5, 5), 2)` (1000 particles, `h = 8e-4`, `t = 5`,
     `--seed 1`; pure B-spline: 33 cubic basis functions on `(-3, 7)`, `h = 2e-2`, `t = 5`;
-    `--quick` uses 200 particles, `t = 0.05`, `--seed 2`);
+    `--quick` uses 200 particles, `t = 0.05`, `--seed 2`, and `t = 0.1` for pure B-spline);
   - `double-maxwellian`: `DoubleMaxwellian(; domain = (-5, 5), shift = 2)` (1000 particles,
     `h = 8e-4`, `t = 10`, `--seed 1`; pure B-spline: 39 cubic basis functions on `(-6.5, 6.5)`,
-    `h = 2e-2`, `t = 10`; `--quick` uses `t = 0.05`);
+    `h = 2e-2`, `t = 10`; `--quick` uses `t = 0.05`, and `t = 0.1` for pure B-spline);
   - `uniform` (`particle` only): `UniformDistribution((0, 1), (-2, 2))` (200 particles,
     `h = 1e-4`, `t = 5`, `--seed 1`; `--quick` uses `h = 1e-3`, `t = 0.05`);
   - `skewed-bimodal`: [`SkewedBimodal`](@ref) (particle: 1000 particles, `h = 2e-3`, `t = 2`;
     pure B-spline: 39 cubic basis functions on `(-5.5, 6.5)`, `h = 2e-2`, `t = 2`, with
     closed-form [`mehler_density`](@ref) ``L^2`` error and ``\kappa_3, \kappa_4`` cumulant decay
-    checks evaluated over the transient window ``t \le 0.4``).
+    checks evaluated over the transient window ``t \le 0.4``; `--quick` uses 200 particles,
+    `h = 1e-3`, `t = 0.05`, and `t = 0.2` for pure B-spline).
 
 `--method` takes `dougherty` ([`DoughertyBracket`](@ref), spline default) or `jeyakumar`
 ([`JeyakumarBracket`](@ref)) for [`MetriplecticLenardBernstein`](@ref), stepped by
@@ -317,13 +318,14 @@ attributes in HDF5, exiting non-zero if the fit misses its closed form by more t
 Each step solves the implicit midpoint rule using the same `GeometricSolvers` Anderson-accelerated
 fallback as [`CollisionIntegrator`](@ref).
 
-With `--case skewed-bimodal`, the driver verifies the spline density at ``\min(T, 0.4)`` against
-[`mehler_density`](@ref) ([`density_errors`](@ref)) and fits the decay rates of ``\kappa_3`` and
-``\kappa_4`` ([`decay_rate`](@ref)) over ``[0, \min(T, 0.4)]`` against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}``
-(``\nu_\mathrm{eff} = \nu`` for `dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for
-`jeyakumar`), recording the errors and rates as HDF5 attributes. As a control, it computes the
-``L^2`` error against the density of the other bracket's ``\nu_\mathrm{eff}``, which it prints and
-records as `mehler_control_l2_error`. In pure B-spline runs, the driver exits non-zero if the
+With `--case skewed-bimodal`, the driver verifies the spline density at the last step at or before
+``\min(T, 0.4)`` against [`mehler_density`](@ref) ([`density_errors`](@ref)) and fits the decay
+rates of ``\kappa_3`` and ``\kappa_4`` ([`decay_rate`](@ref)) over the steps up to that time
+against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}`` (``\nu_\mathrm{eff} = \nu`` for
+`dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for `jeyakumar`), recording the errors and
+rates as HDF5 attributes. The window ends at `0.4` because the tolerances below are derived on it.
+As a control, it computes the ``L^2`` error against the density of the other bracket's
+``\nu_\mathrm{eff}``, which it prints and records as `mehler_control_l2_error`. In pure B-spline runs, the driver exits non-zero if the
 ``L^2`` density error is not below `2.2e-4`, if the control's ``L^2`` error is below `2.2e-4`, if
 either cumulant decay rate misses its closed form by more than `--tolerance` (`1.5e-2` by
 default), or if either rate lies within `--tolerance` of the control rates ``2 \nu_\mathrm{eff}``
@@ -380,10 +382,12 @@ times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` end
 particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
 `particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
 iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
-numerical rank 95 (K176). These runs do not reach the equilibrium. The other runs keep their final
-times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` and `double-maxwellian` at `γ = −3`,
-`t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and `t = 0.5` for every method on
-`ring` at `γ = 0`.
+numerical rank 95 (K176). These runs do not reach the equilibrium. On `double-maxwellian` at
+`γ = −3`, `pairwise` and `particle-spline` stop near `t = 1.362` and `t = 1.386`, where a particle
+leaves `[−3, 3]²`, before their default final time `t = 10`, and exit non-zero (K276). The other
+runs keep their final times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` at `γ = −3`,
+`t = 10` for `spline` on `double-maxwellian` at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline`
+on `ring` at `γ = −3`, and `t = 0.5` for every method on `ring` at `γ = 0`.
 
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and

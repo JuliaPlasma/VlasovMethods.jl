@@ -357,9 +357,9 @@ end
 """
     mehler_check(example::SkewedBimodal, run, method_name, disc_name, options) -> NamedTuple
 
-Verify the spline density at `min(last(run.t), MEHLER_CHECK_TIME)` against `mehler_density`
-(`density_errors`) and fit the exponential decay rates of `κ₃` and `κ₄` (`decay_rate`) over that
-transient window against `3 ν_eff` and `4 ν_eff`.
+Verify the spline density at the last step at or before `min(last(run.t), MEHLER_CHECK_TIME)`
+against `mehler_density` (`density_errors`) and fit the exponential decay rates of `κ₃` and `κ₄`
+(`decay_rate`) over the steps up to that time against `3 ν_eff` and `4 ν_eff`.
 """
 function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
         disc_name::AbstractString, options)
