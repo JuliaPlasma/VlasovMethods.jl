@@ -51,8 +51,10 @@ The metriplectic and Landau collision operators (subtypes of `CollisionOperator`
 | [`Landau`](@ref) | particle-spline (2V) | `MidpointScheme()` | `MidpointScheme()` |
 | [`Landau`](@ref) | pure B-spline (2V) | `DiscreteGradientScheme(AVFGradient(5))` | `DiscreteGradientScheme`, `MidpointScheme()` |
 | [`PairwiseLandau`](@ref) | particle-pair (2V) | `DiscreteGradientScheme(GonzalezGradient())` | `DiscreteGradientScheme` (`GonzalezGradient`, `AVFGradient`), `MidpointScheme()` |
+| [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref) | particles | `MidpointScheme()` | `MidpointScheme()` |
 
-The pages of these models show the loop.
+The pages of these models show the loop. The three Lenard–Bernstein operators of the last row
+are also advanced by [`GeometricIntegrator`](@ref), in the table above.
 
 ## The output of `run!`
 

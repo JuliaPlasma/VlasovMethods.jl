@@ -90,8 +90,10 @@ their own, except for what they removed and narrowed, which is listed in full be
     with ≤ 1 KiB warm step allocations while conserving mass, momentum, and kinetic energy and
     satisfying the discrete H-theorem in `Float32` and `Float64`.
 - **`CollisionIntegrator` unifies collision time stepping across `MetriplecticLenardBernstein`
-  (1D and 2D), `Landau`, and `PairwiseLandau`.** It owns its nonlinear solver workspace,
-  working buffers, and history buffers (`state_prev`, `rhs_history`, `state_work`), dispatching
+  (1D and 2D), `Landau`, `PairwiseLandau`, and the non-metriplectic `LenardBernstein`,
+  `ConservativeLenardBernstein` and `RescaledConservativeLenardBernstein`, which it steps with
+  `MidpointScheme()`.** It owns its nonlinear solver workspace, working buffers, and history
+  buffers (`state_prev`, `rhs_history`, `state_work`), dispatching
   across `MidpointScheme()` and `DiscreteGradientScheme(gradient)` with ≤ 1 KiB steady-state
   allocations from step 4 onward in `Float32` and `Float64` for `MidpointScheme()` and
   `AVFGradient` `DiscreteGradientScheme` on default methods.
@@ -754,11 +756,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   `SumMaxwellian(mean_one = 0, var_two = 2.5)` an `InexactError`, because the element type was
   that of the defaults or of `mean_one` alone.
 - **The Landau step starts from a third-order guess.** From the fourth step on,
-  `Picard_iterate_Landau_nls!` extrapolates the guess by Hermite interpolation, and took the
-  midpoint vector fields of the last two steps as the derivatives at their end points, which made
-  the guess second order in `Δt`. It takes the linear extrapolations of the two midpoint fields to
-  the end points, `(3s₁ - s₂)/2` and `(s₁ + s₂)/2`, at no extra vector-field evaluation, and the
-  guess is third order. On the 256-particle fixture of `test/integration/landau_solver.jl`
+  the Landau midpoint path of `CollisionIntegrator` with `MidpointScheme` (which replaces
+  `Picard_iterate_Landau_nls!`, see Breaking Changes) extrapolates the guess by Hermite
+  interpolation. `Picard_iterate_Landau_nls!` took the midpoint vector fields of the last two
+  steps as the derivatives at their end points, which made the guess second order in `Δt`. The
+  path takes the linear extrapolations of the two midpoint fields to the end points,
+  `(3s₁ - s₂)/2` and `(s₁ + s₂)/2`, at no extra vector-field evaluation, and the guess is third
+  order. On the 256-particle fixture of `test/integration/landau_solver.jl`
   (`ν = 0.7`, `abstol = 1e-12`), the default method takes 6 instead of 8 evaluations per step at
   `Δt = 1e-3` from the fourth step on. Over 20 steps, the states agree with those of the old guess
   to `4e-14`.
@@ -1171,8 +1175,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   SimpleSolvers is removed.** The module loads GeometricSolvers with `import GeometricSolvers`
   for its nonlinear and linear solves: `ParitySplitting` calls it for its `f⁺` solve,
   `ImplicitMidpointSubsteps` for the solves of its substeps, `GalerkinMidpoint` for its
-  Newton–GMRES solve, `MetriplecticLenardBernstein` for `Picard_iterate_over_particles!`,
-  `Landau` for `Picard_iterate_Landau_nls!`, and `PairwiseLandau` for `discrete_gradient_step!`.
+  Newton–GMRES solve, `MetriplecticLenardBernstein` and `Landau` for the `MidpointScheme` of
+  `CollisionIntegrator`, and `PairwiseLandau` for `discrete_gradient_step!`.
   GeometricSolvers 0.1.0 requires Julia 1.13, so a caller on Julia 1.12 can no longer install
   this release. GeometricSolvers is bounded by `"0.1.8"` from the General registry, with
   `[sources]` removed. 0.1.8 is the first release that declares `GMRESWorkspace`, `GMRESInfo`,
@@ -1184,13 +1188,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   `SimpleSolvers` is removed from `[deps]` and `[compat]` (closing K41 of
   `KNOWN_ISSUES.md`).
 - **Particle collision nonlinear solvers move to `GeometricSolvers` with Anderson acceleration.**
-  - `Picard_iterate_over_particles!` and `scripts/lenard_bernstein.jl`'s
-    `relax_frozen` replace `SimpleSolvers.FixedPointSolver` and damped Picard with
-    `GeometricSolvers.solve!!`, defaulting to
+  - The `MetriplecticLenardBernstein` midpoint path of `CollisionIntegrator` with
+    `MidpointScheme` (which replaces `Picard_iterate_over_particles!` and its wrapper, see
+    Breaking Changes) and `scripts/lenard_bernstein.jl`'s `relax_frozen` replace
+    `SimpleSolvers.FixedPointSolver` and damped Picard with `GeometricSolvers.solve!!`,
+    defaulting to
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 8; c_s = 0.01, M_alpha = 1e4))`.
-    An optional `method` keyword overrides the nonlinear solver, and the wrapper
-    `Picard_iterate_over_particles` forwards its `m` and `β` arguments into `Anderson` or `Picard`
-    when `method === nothing` (updating K42). `maxiters` changes meaning: it is a step budget,
+    An optional `method` keyword overrides the nonlinear solver. The `m` and `β` arguments that
+    the wrapper `Picard_iterate_over_particles` forwarded into `Anderson` or `Picard` have no
+    counterpart: the wrapper is removed. The iteration limit (`max_iters` of
+    `CollisionIntegrator`, `maxiters` of `relax_frozen`) changes meaning: it is a step budget,
     where it was the `max_iterations` of the solve. The solve evaluates the residual at the guess
     and takes `maxiters - 1` outer iterations, so a plain `Picard` makes at most `maxiters`
     vector-field evaluations. A `Fallback` of `m` members runs every member, each from the guess,
@@ -1214,9 +1221,10 @@ their own, except for what they removed and narrowed, which is listed in full be
     `1e-6`). Momentum holds to `8e-16` with and without. The update costs one
     vector-field evaluation per step, and a step with `ti ≥ 4` and the default method still
     allocates nothing. The rate check of `relax_frozen` gives the same fitted rates to six digits.
-  - `Picard_iterate_Landau_nls!` and `discrete_gradient_step!` replace their hand-written Picard
-    loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an optional `method`
-    keyword defaulting to
+  - The `Landau` midpoint path of `CollisionIntegrator` with `MidpointScheme` (which replaces
+    `Picard_iterate_Landau_nls!`, see Breaking Changes) and `discrete_gradient_step!` replace
+    their hand-written Picard loops with `GeometricSolvers` using `GeometricSolvers.MaxNorm()`, an
+    optional `method` keyword defaulting to
     `GeometricSolvers.Fallback(GeometricSolvers.Anderson(4), GeometricSolvers.Anderson(GeometricSolvers.Picard(; damping = 0.5), 6; c_s = 0.01, M_alpha = 1e4))`,
     and a final fixed-point update on acceptance so momentum conservation stays at round-off.
     The `max_iters` keyword of both changes meaning: it is a solver-step budget, where it was the
@@ -1287,10 +1295,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   so `Y` stays unchanged; non-finite states or Euler predictors return without throwing so
   truncation reports `status = false`, while finite residual-scale overflow throws an
   `ErrorException`.
-- **A globalized Newton step of `Picard_iterate_over_particles!` backs off from a trial outside
-  the velocity domain, and the default method runs its second member after such a trial.** The
-  residual of the solve is `NaN` at a trial point where the model throws a `DomainError` (a
-  particle outside the velocity domain, an invalid value of the projected distribution), for
+- **A globalized Newton step of the `MetriplecticLenardBernstein` midpoint path of
+  `CollisionIntegrator` backs off from a trial outside the velocity domain, and the default method
+  runs its second member after such a trial.** The residual of the solve is `NaN` at a trial point
+  where the model throws a `DomainError` (a particle outside the velocity domain, an invalid value
+  of the projected distribution), for
   every `method`, where the solve stopped on the first such trial before. A globalization of
   GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) then shortens the step.
   `Picard`, `Anderson` and `Broyden` stop `NONFINITE` at the first `NaN` residual, and a
@@ -1299,8 +1308,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   (`NONFINITE`, `MAXITERS`, `STALLED`) throws the last `DomainError` of the model that its trials
   met, and an accepted state outside the domain throws the `DomainError` of the model too (K36);
   a failed solve without such a trial throws the "did not converge" error as before. The default
-  step at `ti ≥ 4` still allocates 0 bytes. `Picard_iterate_Landau_nls!` and
-  `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change.
+  step at `ti ≥ 4` still allocates 0 bytes. The `Landau` midpoint path of `CollisionIntegrator`
+  and `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change;
+  the trial `DomainError` is caught for particle `MetriplecticLenardBernstein` and for the pure
+  B-spline models (`_catch_trial_domain_error`), and not for particle `Landau`.
   `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
   `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
   converge to the root of the default method. This does not address the positivity failures K8
@@ -1658,8 +1669,36 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ParitySplitting` step of 2 906 048 bytes (93 %); the `solve!` path allocates 0 bytes. The
   times vary with the load of the machine and the script reports them only. `src/` is unchanged.
 
+### Documentation
+
+- **The docstring of `discrete_gradient_step!` again has a `# Tolerance` section, and its
+  `# Structure` section again says where the H-theorem holds.** `# Tolerance` names the residual
+  floor that `abstol` must exceed; for `GonzalezGradient` the floor grows as the displacement
+  `|Δv|` falls, so near equilibrium a run with the default gradient can stop with `MAXITERS`
+  (K271). `# Structure` says that the H-theorem holds for the fixed point of the iteration, and
+  that the accepted state differs from the accepted iterate by the residual, of at most `abstol`.
+- **The docstring of `CollisionIntegrator` and the manual page "methods" name the three
+  non-metriplectic Lenard–Bernstein operators** `LenardBernstein`, `ConservativeLenardBernstein`
+  and `RescaledConservativeLenardBernstein`, which `CollisionIntegrator` steps with
+  `MidpointScheme()`.
+
 ### Internal
 
+- **Four `_default_scheme` methods of `CollisionIntegrator` that repeated the generic
+  `CollisionOperator` methods are removed.** The resolved default scheme of every model and
+  gradient is unchanged, and a test pins it for the particle models.
+- **The `Float32` and `Float64` identity checks of `GonzalezGradient` and `AVFGradient` on
+  `MetriplecticLenardBernstein` take their bounds from rounding.** The bounds follow from the
+  rounding of the two entropies and of the dot product, and for `AVFGradient` also from its
+  quadrature error, estimated against the 32-point rule, with `|Δv| = 0.25` in `Float32`. A mutant
+  that evaluates the gradient at the midpoint fails in both precisions.
+- **The momentum bounds of the midpoint tests of `test/integration/landau_solver.jl` and
+  `test/integration/metriplectic_solve.jl` no longer add `abstol` terms**, because the momentum of
+  the accepted state is conserved to rounding. The 2D Dougherty midpoint test asserts the energy
+  bound `(Δt/2) · abstol · Σ w‖f‖₁` plus rounding.
+- **A new test checks that the endpoint Hermite guess of the `MetriplecticLenardBernstein`
+  midpoint path is third order**: the first residual falls by a factor of about 8 when `Δt` is
+  halved.
 - **The reference generators `test/helpers/generate_metriplectic_reference.jl` and
   `generate_metriplectic_trajectory.jl` take their steps with `CollisionIntegrator` and
   `MidpointScheme()`**, at the absolute tolerance `3e-16·√N` of the committed solves, so the data
