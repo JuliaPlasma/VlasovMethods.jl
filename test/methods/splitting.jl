@@ -48,6 +48,25 @@ include("../helpers/external_fields.jl")
     end
 end
 
+# The first step is the initial state of the problem, which the method copied from the model's
+# particles when it was built; a later change of the particles reaches neither.
+@testset "run!(::SplittingMethod, h5file) writes the initial state of the problem, $T" for T in (
+    Float64, Float32)
+    x₀ = SVector{3, T}(0.3, -0.2, 0.1)
+    v₀ = SVector{3, T}(0.7, 0.4, 0.25)
+    field = UniformField(zero(SVector{3, T}), SVector{3, T}(0, 0, 1))
+    model = VlasovWithExternalFields(one_particle(T, x₀, v₀), field)
+    method = SplittingMethod(model, (zero(T), one(T)), T(0.1))
+    z₀ = copy(method.equation.ics.q)
+    model.distribution.particles.z .= 0
+
+    h5file = joinpath(mktempdir(), "splitting_initial.hdf5")
+    run!(method, h5file)
+    h5open(h5file, "r") do h5
+        @test ParticleTrajectory(h5)[1].z == z₀
+    end
+end
+
 # A field that throws at the time `t_fail` or later. The Lorentz kick of a step reads the field at
 # the start of the step, so a step of `0.1` from zero throws at the third step for `t_fail = 0.15`.
 struct FailingField{T}

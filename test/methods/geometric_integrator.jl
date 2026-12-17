@@ -5,6 +5,7 @@ using GeometricSolutions: GeometricSolutions
 using GeometricSolvers: GeometricSolvers
 using HDF5: h5open
 using ParticleMethods: ParticleTrajectory
+using PoissonSolvers: FFTWBasis, Potential
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis, (..)
 using Test
 using VlasovMethods
@@ -49,6 +50,48 @@ end
         # each step is the state of the same step of `integrate` on the same problem
         @test all(traj[n + 1].v[1, :] == sol.q[n] for n in 0:ntime(sol))
     end
+end
+
+# The first step is the initial state of the problem, which the method copied from the model's
+# particles when it was built; a later change of the particles reaches neither.
+@testset "run! of a GeometricIntegrator writes the initial state of the problem" begin
+    model = lenard_bernstein(LenardBernstein)
+    method = VlasovMethods.GeometricIntegrator(model, (0.0, 2e-3), 1e-3)
+    v₀ = copy(method.equation.ics.q)
+    model.distribution.particles.v .= 0
+
+    h5file = joinpath(mktempdir(), "geometric_integrator_initial.hdf5")
+    run!(method, h5file)
+    h5open(h5file, "r") do h5
+        @test ParticleTrajectory(h5)[1].v[1, :] == v₀
+    end
+end
+
+# A grid model holds no particles: `run!` writes the dataset `z`, one column per state, and the
+# dataset `t` of the times of the solution of the same problem.
+@testset "run! of a GeometricIntegrator of a grid model writes z and t" begin
+    k, nx, nv = 0.5, 8, 17
+    basis = FFTWBasis((0.0, 2π / k), nx)
+    x = basis.xgrid[1:nx]
+    v = range(-6.0, 6.0; length = nv)
+    values = (1 .+ 0.01 .* cos.(k .* x)) .* exp.(-v' .^ 2 ./ 2) ./ sqrt(2π)
+    grid_model() = VlasovPoisson(
+        GridDistribution(copy(values), (0.0, 2π / k), (-6.0, 6.0)), Potential(basis))
+    build(model) = VlasovMethods.GeometricIntegrator(
+        model, (0.0, 0.3), 0.1, GeometricIntegrators.RK4())
+
+    model = grid_model()
+    h5file = joinpath(mktempdir(), "geometric_integrator_grid.hdf5")
+    @test run!(build(model), h5file) === model.distribution
+    z, t = h5open(h5file, "r") do h5
+        read(h5["z"]), read(h5["t"])
+    end
+
+    sol = GeometricIntegrators.integrate(build(grid_model()).integrator)
+    @test size(z) == (nx * nv, ntime(sol) + 1)
+    @test t == [sol.t[n] for n in 0:ntime(sol)]
+    @test all(z[:, n + 1] == vec(sol.q[n]) for n in 0:ntime(sol))
+    @test z[:, end] == vec(model.distribution.values)
 end
 
 # One Newton iteration and no absolute residual bound end every step of the implicit midpoint rule
