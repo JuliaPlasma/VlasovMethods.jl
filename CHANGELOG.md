@@ -1970,6 +1970,23 @@ their own, except for what they removed and narrowed, which is listed in full be
   round-off only. The test groups `core` and `quality` passed with PoissonSolvers 0.6.2, 0.7.1,
   0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them; only 0.9.1 and later 0.9
   releases remain admitted.
+- **The `ParticleMethods` compat bound moves from `0.2` to `0.3` (compat only).** ParticleMethods
+  0.3 adds per-particle parameters and `ParticleTrajectory`, which the weight of a `ParticleList`
+  and the trajectory output of `run!` will build on. ParticleMethods 0.3 defines no `h5save` and
+  `h5load` of its own and adds its methods to GeometricBase's; the `h5save` and `h5load` of this
+  package are ReducedComplexityModeling's, and no file of `src/`, `ext/`, `test/` or `scripts/`
+  saves or loads a `ParticleList`. None of them uses the other parts that 0.3 removes or changes:
+  the field `particles` of a `ParticleList` and `eachparticle`, its field-wise constructor and type
+  parameters, the type of its species index, `chargeweights` and `ChargeWeights`, a single index
+  other than an integer, `propertynames`, and the order of its parameters. The full suite passes
+  with ParticleMethods 0.3.0. No other bound changes, and no API or result of this package changes.
+- **The plotting extension checks for an empty `ParticleList` with `isempty`.** ParticleMethods
+  0.1.2 raised `BoundsError` from `isempty` on an empty list, so `plot_distribution`,
+  `plot_particles` and the collision plots of `ext/collision_plotting.jl` tested
+  `iszero(length(...))`, and a comment called the fix unreleased. ParticleMethods 0.2.0 and 0.3.0
+  return `true`, and the six checks use `isempty`; an empty distribution still raises the same
+  `ArgumentError`. The link to ParticleMethods in `docs/src/manual/distributions.md` names its
+  repository, `JuliaGNI`, in place of `JuliaPlasma`.
 - **The `ParticleMethods` compat floor rises from `0.1.2` to `0.2` (compat only).** The bound
   was `"0.1.2, 0.2"`. A `ParticleList` of ParticleMethods 0.1.2 holds one `view` per particle for
   each variable, 48 bytes each; 0.2.0 holds a lazy `eachslice`. Under the lowest versions, the
