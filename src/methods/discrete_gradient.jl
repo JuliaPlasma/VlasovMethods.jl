@@ -508,7 +508,9 @@ energy ``\frac{1}{2}\sum_\alpha w_\alpha |v_\alpha|^2`` up to the step residual 
 ``(\Delta t / 2) \, \text{abstol} \sum_\alpha w_\alpha \|f_\alpha\|_1`` plus round-off.
 The discrete gradient gives ``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h``
 (`eq:disc_grad_props`), and so the discrete H-theorem: ``S_h`` does not increase, because the
-metric bracket is negative semi-definite and ``\Delta t > 0``.
+metric bracket is negative semi-definite and ``\Delta t > 0``. The H-theorem holds for the
+fixed point of the iteration; the accepted state differs from the accepted iterate by the
+residual, of at most `abstol`.
 
 # The discrete gradients
 
@@ -522,6 +524,24 @@ Gauß–Legendre rule, and takes that identity to the quadrature error and not t
 comes from the midpoint bracket and the weights. The H-theorem holds for
 [`GonzalezGradient`](@ref) to rounding, and for [`AVFGradient`](@ref) to the quadrature error of
 its identity.
+
+# Tolerance
+
+The residual stalls at the rounding of one evaluation, and `abstol` must lie above that floor,
+or the step runs to `max_iters` and throws. On the fixture of `test/helpers/pairwise_landau.jl`
+(144 particles on ``[-4, 4]^2``, `γ = -3`), the residuals of the 20th to the 30th evaluation lie
+between `1.1e-15` and `1.6e-14` in `Float64` and between `3.6e-7` and `1.5e-5` in `Float32`, for
+`Δt` from `5e-5` to `8e-3`; for `γ = 0` at `Δt = 5e-5`, between `1.1e-14` and `5.3e-14` in
+`Float64` and up to `8.1e-5` in `Float32`. The iteration contracts by a factor of about 100 per
+evaluation at `Δt = 2e-3` and `γ = -3`, and more slowly for `γ = 0`. The manuscript's stall "at
+about ``10^{-11}``" is the same floor in the relative increment
+``\|v_{k+1} - v_k\| / \|v_{k+1} - v^n\|``.
+
+For [`GonzalezGradient`](@ref), the floor grows as the step's displacement ``|\Delta v|`` falls:
+the correction ``(S_h(v^{n+1}) - S_h(v^n) - \Delta v \cdot \nabla S_h)/|\Delta v|^2`` divides the
+rounding of the two entropies, of order ``\varepsilon |S_h|``, by ``|\Delta v|``. Near
+equilibrium this floor can exceed `abstol`, and the step then throws. The
+[`AVFGradient`](@ref) evaluates no ``S_h``, so this mechanism does not apply to it.
 
 # Errors
 

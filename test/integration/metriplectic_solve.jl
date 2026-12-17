@@ -154,8 +154,7 @@ end
         w = vec(mlb.distribution.particles.w)
         @test norm(r) ≤ abstol
         @test maximum(abs, v .- v0) > 100 * abstol
-        @test abs(dot(w, v) - dot(w, v0)) ≤
-              norm(w) * norm(r) + 64 * eps(T) * dot(w, abs.(v0))
+        @test abs(dot(w, v) - dot(w, v0)) ≤ 64 * eps(T) * dot(w, abs.(v0))
         @test abs(dot(w, v .^ 2) - dot(w, v0 .^ 2)) ≤
               norm(w .* (v .+ v0)) * norm(r) + 64 * eps(T) * dot(w, v0 .^ 2)
 
@@ -169,9 +168,19 @@ end
         @test res2.residual ≤ abstol2
         @test v2 != v0_2
         w2 = vec(mlb2.distribution.particles.w)
+        # The accepted state `vⁿ + Δt f(m_k)` conserves momentum to rounding whatever the
+        # residual, because `Σ w f = 0` at any midpoint `m_k`.
         @test norm(v2 * w2 .- v0_2 * w2) ≤
-              64 * eps(T) * sum(w2 .* vec(sqrt.(sum(abs2, v0_2; dims = 1)))) +
-              norm(w2) * abstol2
+              64 * eps(T) * sum(w2 .* vec(sqrt.(sum(abs2, v0_2; dims = 1))))
+        # With `Σ w f ⋅ m_k = 0` at the same midpoint, the energy changes by
+        # `-(Δt/2) Σ w f ⋅ r_k`, at most `(Δt/2) abstol Σ w ‖f‖₁` with the solver residual
+        # `‖r_k‖₂ ≤ abstol`, plus rounding.
+        f2 = (v2 .- v0_2) ./ T(ΔT)
+        E0_2 = dot(w2, vec(sum(abs2, v0_2; dims = 1))) / 2
+        E2 = dot(w2, vec(sum(abs2, v2; dims = 1))) / 2
+        @test abs(E2 - E0_2) ≤
+              T(ΔT) / 2 * abstol2 * dot(w2, vec(sum(abs, f2; dims = 1))) +
+              64 * eps(T) * E0_2
     end
 
     @testset "DiscreteGradientScheme via CollisionIntegrator (1D and 2D, $T)" for T in (
@@ -249,6 +258,34 @@ end
             @test maximum(abs, v .- v_k) > 1.0e-3
             @test isapprox(v, v0 .+ ΔT .* f; rtol = 8 * eps(Float64))
         end
+    end
+
+    # From step 4 the guess is the cubic Hermite extrapolation of the last two states and their
+    # endpoint vector fields, an O(Δt⁴) guess, so the first residual is the O(Δt³) local error
+    # of the midpoint step: halving Δt divides it by about 8. A guess with the two derivatives
+    # swapped is O(Δt²), and the constant guess `vn` gives `Δt f`, which halving divides by 2.
+    @testset "the endpoint Hermite guess is third order in Δt" begin
+        function first_residuals(nsteps, Δt)
+            mlb, _ = seeded_setup()
+            int = CollisionIntegrator(mlb, Δt; scheme = MidpointScheme(),
+                abstol = abstol_float64(), extrapolate = true)
+            logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
+            Base.CoreLogging.with_logger(logger) do
+                for _ in 1:nsteps
+                    step!(int)
+                end
+            end
+            return [r.kwargs[:residual]
+                    for r in logger.logs
+                    if r.message == "Collision midpoint residual" &&
+                r.kwargs[:iteration] == 0]
+        end
+
+        coarse = first_residuals(8, 2ΔT)
+        fine = first_residuals(16, ΔT)
+        @test length(coarse) == 8
+        @test length(fine) == 16
+        @test 6 ≤ coarse[end] / fine[end] ≤ 11
     end
 
     @testset "a non-converging solve throws without mutating state or history" begin
