@@ -1,7 +1,7 @@
 using GeometricIntegrators: GeometricIntegrators
 using GeometricEquations: ntime
-using HDF5: h5read
-using ParticleMethods: ParticleList
+using HDF5: h5open
+using ParticleMethods: ParticleList, ParticleTrajectory
 using PoissonSolvers
 using Test
 using VlasovMethods
@@ -269,19 +269,27 @@ end
         z₀ = copy(model.distribution.particles.z)
         method = SplittingMethod(model, tspan, tstep)
         h5file = joinpath(mktempdir(), "vlasov_poisson.hdf5")
-        run!(method, h5file)
-        z = h5read(h5file, "z")
-        @test size(z) == (2, npart, ntime(method.equation) + 1)
-        @test z[:, :, 1] == z₀
-        # the run is written out step by step, not shifted by one from the initial slice
-        @test z[:, :, 2] != z[:, :, 1]
-        # the last slice is the final integration state, written back into the model's particles
-        @test z[:, :, end] == model.distribution.particles.z
-        # each slice is the state of the same step of `integrate` on the same problem
+        @test run!(method, h5file) === model.distribution
         sol = GeometricIntegrators.integrate(
             SplittingMethod(vlasov_poisson(T; npart), tspan, tstep).integrator)
-        same = [z[:, :, n + 1] == sol.q[n] for n in 0:ntime(method.equation)]
-        @test all(same)
+        h5open(h5file, "r") do h5
+            traj = ParticleTrajectory(h5)
+            @test length(traj) == ntime(method.equation) + 1
+            @test size(traj[1:length(traj)]) == (3, npart, ntime(method.equation) + 1)
+            @test traj[1].z == z₀
+            # the run is written out step by step, not shifted by one from the initial step
+            @test traj[2].z != traj[1].z
+            # the last step is the final integration state, written back into the model's
+            # particles
+            @test traj[end].z == model.distribution.particles.z
+            # every step holds the weights of the model
+            w = model.distribution.particles.w
+            @test !iszero(w)
+            @test all(traj[k].w == w for k in (1, 2, length(traj)))
+            # each step is the state of the same step of `integrate` on the same problem
+            same = [traj[n + 1].z == sol.q[n] for n in 0:ntime(method.equation)]
+            @test all(same)
+        end
     end
 
     @testset "the right-hand side does not allocate" begin

@@ -1,7 +1,9 @@
+using GeometricBase: timesteps
 using GeometricEquations: ntime
 using GeometricIntegrators: GeometricIntegrators
 using GeometricSolutions: GeometricSolutions
-using HDF5: h5read
+using HDF5: h5open
+using ParticleMethods: ParticleTrajectory
 using StaticArrays
 using Test
 using VlasovMethods
@@ -32,13 +34,57 @@ include("../helpers/external_fields.jl")
 
     h5file = joinpath(mktempdir(), "splitting.hdf5")
     @test run!(method, h5file) === model.distribution
-    h5z = h5read(h5file, "z")
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
 
-    # one slice per time point of the solution, the initial state at the first of them
-    @test size(h5z, 3) == length(sol.t)
-    @test h5z[:, :, 1] == sol.q[0]
-    @test all(h5z[:, :, n + 1] == sol.q[n] for n in 1:(length(sol.t) - 1))
-    # the last slice is the state the run leaves in the model's particles
-    @test h5z[:, :, end] == sol.q[end]
-    @test h5z[:, :, end] == model.distribution.particles.z
+        # one step per time point of the solution, the initial state at the first of them
+        @test length(traj) == length(sol.t)
+        @test traj[1].z == sol.q[0]
+        @test all(traj[n + 1].z == sol.q[n] for n in 1:ntime(sol))
+        @test timesteps(traj) == [sol.t[n] for n in 0:ntime(sol)]
+        # the last step is the state the run leaves in the model's particles
+        @test traj[end].z == sol.q[end]
+        @test traj[end].z == model.distribution.particles.z
+    end
+end
+
+# A field that throws at the time `t_fail` or later. The Lorentz kick of a step reads the field at
+# the start of the step, so a step of `0.1` from zero throws at the third step for `t_fail = 0.15`.
+struct FailingField{T}
+    t_fail::T
+end
+
+function VlasovMethods.electric_field(field::FailingField, t, x::SVector{3, T}) where {T}
+    t ≥ field.t_fail && error("the field fails at t = $t")
+    return zero(SVector{3, T})
+end
+
+function VlasovMethods.magnetic_field(::FailingField, t, x::SVector{3, T}) where {T}
+    SVector{3, T}(0, 0, 1)
+end
+
+@testset "run!(::SplittingMethod, h5file) keeps the steps before a step that throws, $T" for T in (
+    Float64, Float32)
+    x₀ = SVector{3, T}(0.3, -0.2, 0.1)
+    v₀ = SVector{3, T}(0.7, 0.4, 0.25)
+    tspan, tstep = (zero(T), one(T)), T(0.1)
+    model = VlasovWithExternalFields(one_particle(T, x₀, v₀), FailingField(T(0.15)))
+    z₀ = copy(model.distribution.particles.z)
+    method = SplittingMethod(model, tspan, tstep)
+    # the same field before `t_fail`, with no failure
+    uniform = UniformField(zero(SVector{3, T}), SVector{3, T}(0, 0, 1))
+    sol = GeometricIntegrators.integrate(SplittingMethod(
+        VlasovWithExternalFields(one_particle(T, x₀, v₀), uniform), tspan, tstep).integrator)
+
+    h5file = joinpath(mktempdir(), "splitting_fails.hdf5")
+    @test_throws r"^the field fails at t = " run!(method, h5file)
+    # the model is not changed
+    @test model.distribution.particles.z == z₀
+    # the file was closed: it opens read-only, and holds the initial state and two steps
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == 3
+        @test all(traj[n + 1].z == sol.q[n] for n in 0:2)
+        @test timesteps(traj) == [sol.t[n] for n in 0:2]
+    end
 end

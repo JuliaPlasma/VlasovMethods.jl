@@ -41,11 +41,6 @@ function _splitting_method(model, fields::Tuple, solutions::Tuple, params, tspan
     return SplittingMethod(model, equ, int)
 end
 
-# solution storage
-function copy_to_hdf5(h5z, z, n)
-    h5z[:, :, n + 1] = z
-end
-
 """
     run!(method::SplittingMethod, h5file)
 
@@ -53,19 +48,15 @@ Advance the splitting method `method` over its time span, write every state into
 `h5file`, copy the final state into `method.model.distribution.particles.z`, and return that
 distribution.
 
-The file holds the dataset `z` of the size `(nd, npart, ntime)`: `z[:, :, s]` is the state of
-the particles at the `s`-th time of the solution that `GeometricIntegrators.integrate` returns for
-the same problem, the initial state included. The file is created, or overwritten, and closed on
-return, also when a step throws.
+The root group of the file holds a `ParticleTrajectory` of ParticleMethods, with one step per time
+of the solution that `GeometricIntegrators.integrate` returns for the same problem, the initial
+state included: `traj[s]` is the particle list of the model at the `s`-th time, and
+`timesteps(traj)` are the times. The variables, parameters and species of the model's list are
+written once. The file is created, or overwritten, and closed on return, also when a step throws;
+the steps before that step stay in the file, and the model is not changed. Open it with
+`h5open(h5file, "r")` and read the trajectory with `ParticleTrajectory(h5)`.
 """
 function run!(method::SplittingMethod, h5file)
-    # initial conditions
-    z₀ = method.equation.ics.q
-
-    # dimensions and number of particles
-    nd = size(z₀, 1)
-    np = size(z₀, 2)
-
     # The time grid of a `Solution` of the same problem, built by the constructor that
     # `GeometricSolutions` builds it with, so a run holds one state per time of
     # `GeometricIntegrators.integrate`, the initial one included. `times[n]` is the time after `n`
@@ -77,23 +68,23 @@ function run!(method::SplittingMethod, h5file)
     t₁ = GeometricEquations.finaltime(prob)
     times = GeometricIntegrators.TimeSeries(t₀, t₁, GeometricEquations.timestep(prob))
 
-    # create HDF5 file and copy initial conditions. A chunk dimension of zero is invalid, and a
-    # zero-particle run has one: the dataset itself may be empty, its chunk may not.
-    h5 = h5open(h5file, "w")
-    h5z = create_dataset(
-        h5, "z", eltype(z₀), ((nd, np, length(times)), (nd, np, -1)),
-        chunk = (nd, max(np, 1), 1))
-    copy_to_hdf5(h5z, z₀, 0)
+    # Each state is written through a copy of the model's list, so the file holds the model's
+    # variables, parameters and species, and the model changes only at the end of the run.
+    buffer = deepcopy(method.model.distribution.particles)
+    copy!(buffer.z, prob.ics.q)
 
     # One solution step is advanced through the run and written out after each step, so only one
     # state is held. The step times are those of a `Solution` of the same problem.
     solstep = GeometricIntegrators.GeometricIntegratorsBase.solutionstep(
         method.integrator, GeometricEquations.initialstate(prob))
+    h5 = h5open(h5file, "w")
     try
+        traj = ParticleMethods.ParticleTrajectory(h5, buffer, t₀, length(times))
         for n in 1:(length(times) - 1)
             GeometricIntegrators.reset!(solstep, times[n])
             GeometricIntegrators.integrate!(solstep, method.integrator)
-            copy_to_hdf5(h5z, solstep.q, n)
+            copy!(buffer.z, solstep.q)
+            push!(traj, buffer, times[n])
         end
     finally
         # close HDF5 file
