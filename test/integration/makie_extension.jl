@@ -2315,6 +2315,81 @@ end
     end
 end
 
+@testset "the collision figures draw the values that their runs determine" begin
+    axes_of(fig) = [c for c in fig.content if c isa Axis]
+    labelled(ax, prefix) = only(p
+    for p in ax.scene.plots
+    if haskey(p.attributes, :label) && p.label[] isa AbstractString &&
+           startswith(p.label[], prefix))
+    # The inputs below are dyadic, so each drawn value is exact up to the rounding of one
+    # subtraction and one division or one histogram sum.
+    rtol = 8 * eps()
+
+    # plot_conservation: the mass drift is relative to a mass of 2, the momentum changes in its
+    # second component only, and each quantity drifts by its own amount. The drift at t = 0 is
+    # zero and is drawn at the floor, so the later samples carry the values.
+    run = (t = [0.0, 1.0, 2.0], mass = [2.0, 2.25, 2.5], energy = [4.0, 5.0, 7.0],
+        momentum = [0.5 0.5 0.5; 0.0 0.375 -0.5])
+    energy, momentum, mass = only(axes_of(plot_conservation(run))).scene.plots
+    for (series, drift) in ((mass, [0.125, 0.25]), (momentum, [0.375, 0.5]),
+        (energy, [0.25, 0.75]))
+        @test first.(series[1][]) == run.t
+        @test isapprox(last.(series[1][])[2:end], drift; rtol)
+    end
+
+    # plot_distribution(particles, spline): the histogram of 4 bins of width 2 is the weight in
+    # each bin divided by the width
+    sd = SplineDistribution(1, 1, 17, 4, (-4.0, 4.0), 0, Free())
+    initialize!(sd, NormalDistribution())
+    pd = ParticleDistribution(1, 1,
+        ParticleList(zeros(1, 3), [-3.5 0.5 0.75], [1.0 0.5 0.25]))
+    ax = only(axes_of(plot_distribution(pd, sd; vdomain = (-4.0, 4.0), nbins = 4)))
+    bars = only(p for p in ax.scene.plots if p isa BarPlot)
+    @test isapprox(first.(bars[1][]), [-3.0, -1.0, 1.0, 3.0]; rtol)
+    @test isapprox(last.(bars[1][]), [0.5, 0.0, 0.375, 0.0]; rtol)
+
+    # plot_entropy: the per-step change is S(t_k) − S(t_{k−1}), with its sign, and a step
+    # with a non-finite end has no change: the change from t = 0 to t = 2 is not a step
+    for (entropy, t_steps, steps) in (
+        ([-1.0, -0.75, -0.25, -0.5], [1.0, 2.0, 3.0],
+        [0.25, 0.5, -0.25]),
+        ([-1.0, NaN, -0.25, -0.5], [3.0], [-0.25]))
+        _, ax_step = axes_of(plot_entropy((; t = [0.0, 1.0, 2.0, 3.0], entropy)))
+        step = first(ax_step.scene.plots)
+        @test first.(step[1][]) == t_steps
+        @test isapprox(last.(step[1][]), steps; rtol)
+    end
+    # the relative entropy has a value at t = 0 where the entropy has none, and its axis
+    # spans it
+    _, _, ax_rel = axes_of(plot_entropy((t = [0.0, 1.0, 2.0],
+        entropy = [NaN, -2.0, -3.0], relative_entropy = [0.375, 0.25, 0.125])))
+    @test first(ax_rel.limits[]) == (0.0, 2.0)
+
+    # plot_moments in 1D: the exact curves decay at 3ν and 4ν for the cumulants and at 2ν for
+    # the temperature gap, from the first time of the run. The rounding of the exponent
+    # `m ν (t − t₁)`, at most `4ν t₁` in size, carries into the curve relative to its value; the
+    # gap `T(t₁) − T_eq` is a difference of two values near 1, so its absolute rounding of a few
+    # `eps(1.0)` carries into the temperature curve relative to the gap.
+    ν = 0.7
+    t = collect(range(0.5, 2.0; length = 7))
+    rtol_exp = 8 * eps() * (1 + 4ν * last(t))
+    ax_κ, _ = axes_of(plot_moments(
+        (t = t, kappa3 = 0.5 .* exp.(-3ν .* t), kappa4 = 0.8 .* exp.(-4ν .* t));
+        case = "skewed-bimodal", nu = ν))
+    for (prefix, m, c) in (("exact exp(−3ν", 3, 0.5), ("exact exp(−4ν", 4, 0.8))
+        for (τ, y) in labelled(ax_κ, prefix)[1][]
+            @test isapprox(y, c * exp(-m * ν * τ); rtol = rtol_exp)
+        end
+    end
+    _, ax_gap = axes_of(plot_moments(
+        (t = t, temperature = 1.0 .+ 0.2 .* exp.(-2ν .* t), T_eq = 1.0);
+        case = "double-maxwellian", nu = ν))
+    gap₁ = 0.2 * exp(-2ν * first(t))
+    for (τ, y) in labelled(ax_gap, "exact")[1][]
+        @test isapprox(y, 0.2 * exp(-2ν * τ); rtol = rtol_exp + 8 * eps(1.0) / gap₁)
+    end
+end
+
 # The `x` limits that are set on the first axis of `fig`, and the span that is drawn once `fig` is
 # saved, as `(lo, hi)`.
 function time_limits(fig)

@@ -355,8 +355,9 @@ positive values are dropped in the two-argument form and clamped to one decade b
 positive finite drift in the `NamedTuple` form; a quantity whose drift is identically zero is drawn
 at one decade below the smallest positive drift on the axis, or at `1e-17` (`NamedTuple` form) or
 `floatmin` (two-argument form) when every drift is zero, with finite positive logarithmic limits so
-saving always succeeds. The `t` axis spans `[first(t), last(t)]` (or `[min(t), max(t)]` across
-runs) with zero horizontal padding.
+saving always succeeds. In the two-argument form, where every value on the axis is the same, as
+where every drift is zero, the axis spans a decade on each side of it. The `t` axis spans
+`[first(t), last(t)]` (or `[min(t), max(t)]` across runs) with zero horizontal padding.
 
 # Throws
 
@@ -390,9 +391,10 @@ axis spans `t[1]` to `t[end]` as for [`plot_series`](@ref).
 The `NamedTuple` method accepts a single `NamedTuple` or a non-empty collection of `NamedTuple`s,
 each carrying `t`, `entropy`, an optional `label`, and an optional `relative_entropy`
 (``H(f \mid f_{\mathrm{eq}})``). For a single run, the panels draw ``S_h(t)``, the per-step
-increments ``\Delta S_h = S_h(t_k) - S_h(t_{k-1})``, and (when `relative_entropy` is provided)
-``H(f \mid f_{\mathrm{eq}})``. For multiple runs, the panels overlay ``S_h(t)`` and draw the
-difference ``S_h^{(1)} - S_h^{(2)}`` on the common overlapping time grid (plus overlaid
+increments ``\Delta S_h = S_h(t_k) - S_h(t_{k-1})`` at each step whose `t[k]`, `entropy[k - 1]`
+and `entropy[k]` are finite, and (when `relative_entropy` is provided)
+``H(f \mid f_{\mathrm{eq}})`` over the span of its own finite pairs. For multiple runs, the
+panels overlay ``S_h(t)`` and draw the difference ``S_h^{(1)} - S_h^{(2)}`` on the common overlapping time grid (plus overlaid
 `relative_entropy` when provided).
 
 # Throws
@@ -428,7 +430,14 @@ are validated and apply only to 2D cases:
   [`decay_rate`](@ref) annotations;
 - when only `temperature` is provided, the left panel draws ``T(t)`` and the right panel draws
   either ``|T(t) - T_{\mathrm{eq}}|`` (or ``|T(t) - T(t_1)|``) on a logarithmic axis for a single
-  run or ``T^{(1)} - T^{(2)}`` on the common time grid for two runs.
+  run or ``T^{(1)} - T^{(2)}`` on the common time grid for two runs. The optional run field
+  `T_eq` adds the line ``T = T_{\mathrm{eq}}`` to the left panel and, for a single run with
+  `nu > 0`, the curve ``|T(t_1) - T_{\mathrm{eq}}| \, e^{-2\nu (t - t_1)}`` to the right panel.
+
+Here ``t_1`` is the first time with a finite value of the series. The exact curves
+``e^{-3\nu (t - t_1)}``, ``e^{-4\nu (t - t_1)}`` and ``e^{-2\nu (t - t_1)}`` hold for the linear
+Lenard–Bernstein (Ornstein–Uhlenbeck) operator with a fixed mean velocity and a fixed temperature
+(``T_{\mathrm{eq}}`` for the temperature curve); for another operator they do not hold in general.
 
 For 2D runs (carrying `T11`, `T22`, `M4`, and optional `T12` and `mass`):
 - for `case == "bkw"`, the left panel draws ``M_4(t)`` against [`bkw_fourth_moment`](@ref) (when

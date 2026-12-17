@@ -1158,10 +1158,16 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         xlims!(ax1, t_lo, t_hi)
         _safe_ylims!(ax1, 1e-6, S)
 
-        dS = diff(S)
+        # a step whose time or either entropy value is not finite has no increment
+        tv = _vec_f64(run_list[1].t, "t")
+        Sv = _vec_f64(run_list[1].entropy, "entropy")
+        steps = [k
+                 for k in 2:length(tv)
+                 if isfinite(tv[k]) && isfinite(Sv[k - 1]) && isfinite(Sv[k])]
+        dS = Sv[steps] .- Sv[steps .- 1]
         ax2 = Axis(fig[1, 2]; xlabel = "t", ylabel = "ΔS_h = S_h(t_k) − S_h(t_{k−1})",
             title = "Per-step entropy change", xautolimitmargin = (0.0f0, 0.0f0))
-        _series!(ax2, t[2:end], dS; color = :firebrick, linewidth = 1.6)
+        _series!(ax2, tv[steps], dS; color = :firebrick, linewidth = 1.6)
         hlines!(ax2, [0.0]; color = :black, linestyle = :dot, linewidth = 1.0)
         xlims!(ax2, t_lo, t_hi)
         _safe_ylims!(ax2, 1e-6, dS, 0.0)
@@ -1189,7 +1195,8 @@ function VlasovMethods.plot_entropy(runs; title::AbstractString = "")
         _safe_ylims!(ax2, 1e-6, diff_S, 0.0)
     end
 
-    has_rel && _plot_relative_entropy_panel!(fig, 3, run_list, rel_pairs, t_lo, t_hi)
+    has_rel && _plot_relative_entropy_panel!(fig, 3, run_list, rel_pairs,
+        _collision_time_span([p[1] for p in rel_pairs if p[1] !== nothing])...)
     return fig
 end
 
@@ -1303,24 +1310,24 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                 t0_3, y0_3 = k3_data[1][1][1], k3_data[1][2][1]
                 ex3 = y0_3 .* exp.(-3.0 * νf .* (t_ref .- t0_3))
                 lines!(ax1, t_ref, ex3; color = :black, linestyle = :dot, linewidth = 1.3,
-                    label = "exact exp(−3νt)")
+                    label = "exact exp(−3ν(t − t₁))")
                 push!(ax1_vals, ex3)
                 if abs(y0_3) > 0
                     lines!(ax2, t_ref, _collision_clip_log(abs.(ex3), cfloor);
                         color = :black, linestyle = :dot, linewidth = 1.4,
-                        label = "exact exp(−3νt)")
+                        label = "exact exp(−3ν(t − t₁))")
                 end
             end
             if k4_data[1] !== nothing
                 t0_4, y0_4 = k4_data[1][1][1], k4_data[1][2][1]
                 ex4 = y0_4 .* exp.(-4.0 * νf .* (t_ref .- t0_4))
                 lines!(ax1, t_ref, ex4; color = :gray35, linestyle = :dashdot,
-                    linewidth = 1.3, label = "exact exp(−4νt)")
+                    linewidth = 1.3, label = "exact exp(−4ν(t − t₁))")
                 push!(ax1_vals, ex4)
                 if abs(y0_4) > 0
                     lines!(ax2, t_ref, _collision_clip_log(abs.(ex4), cfloor);
                         color = :gray35, linestyle = :dashdot, linewidth = 1.4,
-                        label = "exact exp(−4νt)")
+                        label = "exact exp(−4ν(t − t₁))")
                 end
             end
         end
@@ -1388,7 +1395,7 @@ function _plot_moments_1d(run_list, νf::Float64, title::AbstractString)
                     _collision_clip_log(
                         gap[1] .* exp.(-2.0 * νf .* (t_ref .- tT[1])), gfloor);
                     color = :black, linestyle = :dot, linewidth = 1.5,
-                    label = "exact exp(−2νt)")
+                    label = "exact exp(−2ν(t − t₁))")
             end
             xlims!(ax2, t_lo, t_hi)
             ylims!(ax2, glo, ghi)
@@ -1930,7 +1937,10 @@ function _animate_collision_evolution_1d(
     if has_k3 || has_k4
         k3 = has_k3 ? _vec_f64(run.kappa3, "kappa3") : nothing
         k4 = has_k4 ? _vec_f64(run.kappa4, "kappa4") : nothing
-        mlo, mhi = _finite_extrema(k3, k4; default = (-1.0, 1.0))
+        t_ref = collect(range(t_lo, t_hi; length = 200))
+        ex3 = νf > 0 && k3 !== nothing ?
+              k3[1] .* exp.(-3.0 * νf .* (t_ref .- t_all[1])) : nothing
+        mlo, mhi = _finite_extrema(k3, k4, ex3; default = (-1.0, 1.0))
         m_ylo, m_yhi = _safe_padded_limits(mlo, mhi, 0.05)
         ax_mom = Axis(fig[2, 2]; xlabel = "t", ylabel = "Cumulants",
             title = "1D cumulant relaxation",
@@ -1946,9 +1956,8 @@ function _animate_collision_evolution_1d(
             lines!(ax_mom, lift(i -> t_all[1:i], idx_obs), lift(i -> k4[1:i], idx_obs);
                 color = :darkorange, linewidth = 2.2, linestyle = :dash, label = "κ₄")
         end
-        if νf > 0 && k3 !== nothing
-            t_ref = collect(range(t_lo, t_hi; length = 200))
-            lines!(ax_mom, t_ref, k3[1] .* exp.(-3.0 * νf .* (t_ref .- t_all[1]));
+        if ex3 !== nothing
+            lines!(ax_mom, t_ref, ex3;
                 color = :black, linestyle = :dot, linewidth = 1.2, label = "exact")
         end
         vlines!(ax_mom, lift(t -> [t], t_cur); color = (:gray30, 0.6), linestyle = :dash)
