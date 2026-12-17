@@ -323,7 +323,8 @@ With `--case skewed-bimodal`, the driver verifies the spline density at the last
 rates of ``\kappa_3`` and ``\kappa_4`` ([`decay_rate`](@ref)) over the steps up to that time
 against ``3 \nu_\mathrm{eff}`` and ``4 \nu_\mathrm{eff}`` (``\nu_\mathrm{eff} = \nu`` for
 `dougherty`, ``\nu_\mathrm{eff} = \nu n_0 / \theta_0`` for `jeyakumar`), recording the errors and
-rates as HDF5 attributes. The window ends at `0.4` because the tolerances below are derived on it.
+rates as HDF5 attributes. It prints the time of the check and records it as
+`mehler_check_time`. The window ends at `0.4` because the tolerances below are derived on it.
 As a control, it computes the ``L^2`` error against the density of the other bracket's
 ``\nu_\mathrm{eff}``, which it prints and records as `mehler_control_l2_error`. In pure B-spline runs, the driver exits non-zero if the
 ``L^2`` density error is not below `2.2e-4`, if the control's ``L^2`` error is below `2.2e-4`, if
@@ -382,12 +383,12 @@ times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` end
 particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
 `particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
 iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
-numerical rank 95 (K176). These runs do not reach the equilibrium. On `double-maxwellian` at
-`γ = −3`, `pairwise` and `particle-spline` stop near `t = 1.362` and `t = 1.386`, where a particle
-leaves `[−3, 3]²`, before their default final time `t = 10`, and exit non-zero (K276). The other
-runs keep their final times: `t = 5` on `bimaxwellian` and `t = 10` on `bkw` at `γ = −3`,
-`t = 10` for `spline` on `double-maxwellian` at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline`
-on `ring` at `γ = −3`, and `t = 0.5` for every method on `ring` at `γ = 0`.
+numerical rank 95 (K176). On `double-maxwellian` at `γ = −3`, `pairwise` and `particle-spline`
+end at `t = 1`; they stop near `t = 1.362` and `t = 1.386`, where a particle leaves `[−3, 3]²`
+(K276). These runs do not reach the equilibrium. The other runs keep their final times: `t = 5`
+on `bimaxwellian` and `t = 10` on `bkw` at `γ = −3`, `t = 10` for `spline` on `double-maxwellian`
+at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and `t = 0.5` for
+every method on `ring` at `γ = 0`.
 
 Each completed run writes `landau_<case>_<method>_gamma<γ>.hdf5` into `--runs-dir` (carrying
 `commit`, `command`, `script`, and all option attributes, with booleans encoded as `Int`) and

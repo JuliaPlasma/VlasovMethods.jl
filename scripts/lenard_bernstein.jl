@@ -396,7 +396,8 @@ function mehler_check(example::SkewedBimodal, run, method_name::AbstractString,
     passes = err.L2 < MEHLER_L2_TOLERANCE && ctrl_l2 ≥ MEHLER_L2_TOLERANCE &&
              diff3 ≤ tol && diff4 ≤ tol &&
              ctrl_diff3 > tol && ctrl_diff4 > tol
-    return (; ν_eff, L1 = err.L1, L2 = err.L2, Linf = err.Linf, control_L2 = ctrl_l2,
+    return (;
+        ν_eff, t_check, L1 = err.L1, L2 = err.L2, Linf = err.Linf, control_L2 = ctrl_l2,
         kappa3_rate = r3, kappa3_closed = closed3, kappa3_diff = diff3,
         kappa4_rate = r4, kappa4_closed = closed4, kappa4_diff = diff4, passes)
 end
@@ -736,13 +737,14 @@ function main(args)
         mehler = nothing
         if case_name == "skewed-bimodal"
             mehler = mehler_check(case.example, relaxed, method_name, disc_name, options)
-            @printf("  mehler check: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
-                mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
+            @printf("  mehler check at t = %g: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
+                mehler.t_check, mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
                 mehler.kappa4_rate, mehler.kappa4_closed, mehler.kappa4_diff)
             @printf("  control: the other bracket's Mehler density, L2 error %.3e\n",
                 mehler.control_L2)
             attributes = merge(attributes,
                 (
+                    mehler_check_time = mehler.t_check,
                     mehler_l1_error = mehler.L1,
                     mehler_l2_error = mehler.L2,
                     mehler_linf_error = mehler.Linf,
@@ -797,13 +799,14 @@ function main(args)
 
     if case_name == "skewed-bimodal" && method_name != "lb"
         mehler = mehler_check(case.example, relaxed, method_name, disc_name, options)
-        @printf("  mehler check: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
-            mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
+        @printf("  mehler check at t = %g: L2 error %.3e, κ₃ rate %.6f (closed %.6f, rel diff %.3e), κ₄ rate %.6f (closed %.6f, rel diff %.3e)\n",
+            mehler.t_check, mehler.L2, mehler.kappa3_rate, mehler.kappa3_closed, mehler.kappa3_diff,
             mehler.kappa4_rate, mehler.kappa4_closed, mehler.kappa4_diff)
         @printf("  control: the other bracket's Mehler density, L2 error %.3e\n",
             mehler.control_L2)
         attributes = merge(attributes,
             (
+                mehler_check_time = mehler.t_check,
                 mehler_l1_error = mehler.L1,
                 mehler_l2_error = mehler.L2,
                 mehler_linf_error = mehler.Linf,
