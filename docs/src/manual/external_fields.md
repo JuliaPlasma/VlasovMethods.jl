@@ -55,7 +55,7 @@ The example below follows one particle of the charge ``-1`` in the uniform field
 ```@example gyro
 using HDF5
 using VlasovMethods
-using VlasovMethods.ParticleMethods: ParticleTrajectory
+using ParticleMethods: ParticleTrajectory
 
 dist = ParticleDistribution(3, 3, 1)
 dist.particles.x .= [1.0, 0.0, 0.0]

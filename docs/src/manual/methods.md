@@ -76,7 +76,8 @@ A trajectory is read from the open file:
 
 ```julia
 using HDF5
-using VlasovMethods.ParticleMethods: ParticleTrajectory, timesteps
+using GeometricIntegrators: timesteps
+using ParticleMethods: ParticleTrajectory
 
 h5open(h5file, "r") do h5
     traj = ParticleTrajectory(h5)

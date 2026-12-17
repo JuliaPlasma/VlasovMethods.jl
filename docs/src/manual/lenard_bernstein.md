@@ -73,7 +73,8 @@ exactly, so the conservative operators keep the momentum and the energy to round
 using HDF5
 using Random
 using VlasovMethods
-using VlasovMethods.ParticleMethods: ParticleTrajectory, timesteps
+using GeometricIntegrators: timesteps
+using ParticleMethods: ParticleTrajectory
 
 Random.seed!(1)
 pdist = ParticleDistribution(1, 1, 200)

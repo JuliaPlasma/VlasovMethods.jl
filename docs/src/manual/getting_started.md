@@ -17,7 +17,7 @@ The first run advances 10 000 particles in their own electrostatic field on the 
 using HDF5
 using PoissonSolvers
 using VlasovMethods
-using VlasovMethods.ParticleMethods: ParticleTrajectory
+using ParticleMethods: ParticleTrajectory
 
 # the distribution: 10 000 particles of one position and one velocity component, drawn with the
 # seed 42
@@ -67,7 +67,8 @@ distribution beside the particles, onto which it projects the particles at every
 using HDF5
 using Random
 using VlasovMethods
-using VlasovMethods.ParticleMethods: ParticleTrajectory, timesteps
+using GeometricIntegrators: timesteps
+using ParticleMethods: ParticleTrajectory
 
 Random.seed!(1)
 

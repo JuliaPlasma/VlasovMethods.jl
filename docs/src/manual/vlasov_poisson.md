@@ -50,7 +50,7 @@ symmetric Strang composition, which is of second order.
 using HDF5
 using PoissonSolvers
 using VlasovMethods
-using VlasovMethods.ParticleMethods: ParticleTrajectory
+using ParticleMethods: ParticleTrajectory
 
 dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution(seed = 42))
 potential = Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16))

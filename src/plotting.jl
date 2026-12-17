@@ -219,7 +219,7 @@ Defined in a package extension: load `CairoMakie` to make it available.
 
 ```julia
 using HDF5, VlasovMethods, CairoMakie
-using VlasovMethods.ParticleMethods: ParticleTrajectory
+using ParticleMethods: ParticleTrajectory
 z = h5open(file, "r") do h5
     traj = ParticleTrajectory(h5)
     stack(traj[s].z for s in eachindex(traj))
