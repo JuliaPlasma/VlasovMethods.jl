@@ -55,6 +55,7 @@ The example below follows one particle of the charge ``-1`` in the uniform field
 ```@example gyro
 using HDF5
 using VlasovMethods
+using VlasovMethods.ParticleMethods: ParticleTrajectory
 
 dist = ParticleDistribution(3, 3, 1)
 dist.particles.x .= [1.0, 0.0, 0.0]
@@ -67,11 +68,18 @@ method = SplittingMethod(model, (0.0, 20π), 2π / 32)
 
 h5file = tempname() * ".hdf5"
 run!(method, h5file)
-z = h5read(h5file, "z")
+z = h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    stack(traj[s].z for s in eachindex(traj))
+end
 
 speed = [sqrt(sum(abs2, z[4:6, 1, s])) for s in axes(z, 3)]
 (speed_drift = maximum(speed) - minimum(speed), final_position = z[1:3, 1, end])
 ```
+
+[`run!`](@ref) writes a `ParticleTrajectory` of ParticleMethods into the file. `traj[s]` reads
+the particle list of the `s`-th time, and `z[:, 1, s]` holds the position and the velocity of the
+particle at that time.
 
 The particle gyrates on the unit circle about the ``z`` axis and drifts along it with the
 velocity ``0.1``. The speed is constant to rounding, and after ten periods the particle is back

@@ -50,6 +50,7 @@ symmetric Strang composition, which is of second order.
 using HDF5
 using PoissonSolvers
 using VlasovMethods
+using VlasovMethods.ParticleMethods: ParticleTrajectory
 
 dist = initialize!(ParticleDistribution(1, 1, 10_000), NormalDistribution(seed = 42))
 potential = Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16))
@@ -59,12 +60,16 @@ method = SplittingMethod(model, (0.0, 4.0), 0.1)
 h5file = tempname() * ".hdf5"
 run!(method, h5file)
 
-z = h5read(h5file, "z")
+z = h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    stack(traj[s].z for s in eachindex(traj))
+end
 size(z)
 ```
 
-The dataset `z` holds the positions in `z[1, :, s]` and the velocities in `z[2, :, s]` at the
-time slice `s`. `VlasovHamiltonian(model)` evaluates the energy ``H`` of a state, with the field
+[`run!`](@ref) writes a `ParticleTrajectory` of ParticleMethods, whose step `traj[s]` is the
+particle list at the time slice `s`. The array `z` holds the positions in `z[1, :, s]` and the
+velocities in `z[2, :, s]`. `VlasovHamiltonian(model)` evaluates the energy ``H`` of a state, with the field
 energy integrated by the Gauß quadrature of the spline basis. The splitting method does not
 conserve ``H`` exactly, but its error stays bounded:
 

@@ -29,8 +29,9 @@ The file holds one state per time of the solution that `GeometricIntegrators.int
 for the same problem, the initial state included. For a model of a `ParticleDistribution`, whose
 state is the first row of `particles.v`, the root group holds a `ParticleTrajectory` of
 ParticleMethods: `traj[s]` is the particle list of the model at the `s`-th time, with the state in
-the first row of `v`, and `timesteps(traj)` are the times; the variables, parameters and species of
-the model's list are written once. Open the file with `h5open(h5file, "r")` and read the
+the first row of `v`, and `timesteps(traj)` are the times; the rows of the variables, the
+parameters and the species of the model's list are written once, and the matrix of the list once
+per step. Open the file with `h5open(h5file, "r")` and read the
 trajectory with `ParticleTrajectory(h5)`. For a grid model, the file holds the dataset `z` of the
 size `(n, ntime)`, one column per state, and the dataset `t` of the `ntime` times. The file is
 created, or overwritten, and closed on return, also when a step throws. A progress bar is shown for

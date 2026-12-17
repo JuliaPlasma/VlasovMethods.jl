@@ -17,6 +17,7 @@ The first run advances 10 000 particles in their own electrostatic field on the 
 using HDF5
 using PoissonSolvers
 using VlasovMethods
+using VlasovMethods.ParticleMethods: ParticleTrajectory
 
 # the distribution: 10 000 particles of one position and one velocity component, drawn with the
 # seed 42
@@ -33,11 +34,16 @@ h5file = tempname() * ".hdf5"
 run!(method, h5file);
 ```
 
-[`run!`](@ref) writes the trajectory into `h5file` and returns the distribution with the final
-state. The dataset `z` holds the positions and the velocities of all particles at all 41 times:
+[`run!`](@ref) writes the trajectory into `h5file`, as a `ParticleTrajectory` of ParticleMethods,
+and returns the distribution with the final state. The trajectory holds the particle list of the
+model at all 41 times; `traj[s].z` holds the positions and the velocities of all particles at the
+`s`-th time:
 
 ```@example start-vp
-z = h5read(h5file, "z")
+z = h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    stack(traj[s].z for s in eachindex(traj))
+end
 size(z)
 ```
 
@@ -61,6 +67,7 @@ distribution beside the particles, onto which it projects the particles at every
 using HDF5
 using Random
 using VlasovMethods
+using VlasovMethods.ParticleMethods: ParticleTrajectory, timesteps
 
 Random.seed!(1)
 
@@ -78,8 +85,11 @@ method = VlasovMethods.GeometricIntegrator(model, (0.0, 0.5), 0.02)
 h5file = tempname() * ".hdf5"
 run!(method, h5file)
 
-v = h5read(h5file, "z")
-t = h5read(h5file, "t")
+# the velocities of all particles at all times, and the times
+v, t = h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    stack(traj[s].v[1, :] for s in eachindex(traj)), timesteps(traj)
+end
 size(v)
 ```
 
