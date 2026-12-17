@@ -2525,15 +2525,18 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #251, review 6377697626 (findings 1 and 15)
 
-### K276 · On `double-maxwellian` at `γ = −3`, `pairwise` and `particle-spline` of `scripts/landau.jl` stop where a particle leaves `[−3, 3]²`, at a physical time that does not move with the step and lies below the default final time `t = 10`, so the default runs exit non-zero.
+### K276 · On `double-maxwellian` at `γ = −3`, `pairwise` and `particle-spline` of `scripts/landau.jl` stop where a particle leaves `[−3, 3]²`, at a physical time that does not move with the step, so the driver's default final times stop short of this time.
 
 - **location:** `scripts/landau.jl` `function case_defaults(`
 - **evidence:** Julia 1.13.5, at `41f48af9`, with the lattice `20 × 20`, `ncell = 8`, `extent = 2.7`
-  and `domain = 3.0`: `landau.jl --method pairwise --case double-maxwellian --gamma -3 --no-anim`
+  and `domain = 3.0`:
+  `landau.jl --method pairwise --case double-maxwellian --gamma -3 --no-anim --final-time 10`
   prints `STOPPED at step 1362 (t = 1.362): DomainError with (-3.0 .. 3.0) × (-3.0 .. 3.0)` and
   exits 1; with `--tstep 5e-4 --final-time 1.5` it stops at step 2723 (`t = 1.3615`).
   `--method particle-spline` stops at `t = 1.386` at the default step `1e-3` and at `t = 1.385` at
   `5e-4`. `--method spline` reaches `t = 10`. With `--final-time 5`, `pairwise` stops at the same
-  `t = 1.362`. The relaxation of these runs to their equilibrium is not reached.
+  `t = 1.362`. The defaults end below the stop: `t = 1` for `pairwise` and `particle-spline`, where
+  both runs reach `t = 1` and exit 0. The relaxation of these runs to their equilibrium is not
+  reached.
 - **kind:** defect
 - **found:** #256, review comment 7812038006 (finding 1)

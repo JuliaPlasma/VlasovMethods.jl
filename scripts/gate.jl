@@ -87,7 +87,11 @@
 #
 # The gate also includes `lenard_bernstein.jl` and `pd_lb_common.jl` directly to unit-check
 # `fit_rate`, `flag_value`, `frame_slices`, `lb_options`, `march`, `pd_lb_options`, `nsteps`, and
-# `spline_distribution`.
+# `spline_distribution`, and the two caps that the quick runs end before: `mehler_check` of a
+# skewed-bimodal spline run to `t = 0.6` checks at `MEHLER_CHECK_TIME = 0.4`, with the result of
+# the run to `0.4`, and `relax_frozen` at `T = 2` and the step `0.25` ends at
+# `RATE_FINAL_TIME = 1`. The quick skewed-bimodal spline runs print and record
+# (`mehler_check_time`) the time of the Mehler check, `t = 0.2`.
 #
 # `landau.jl` runs with `--quick --no-anim` across `pairwise`, `particle-spline`, and `spline`
 # (`LANDAU_RUNS`, covering `bimaxwellian`, `bkw`, and `ring`), plus `--gamma 0 --rate-check` (for
@@ -329,7 +333,7 @@ const MPLB_MEHLER_RATE_TOLERANCE = 1.5e-2
 const MPLB_MEHLER_L2_TOLERANCE = 2.2e-4
 const RATE_ROW = r"^  rate check: fitted λ = (\S+), closed form (\S+), relative difference \S+$"m
 const CONTROL_ROW = r"^  control: the other form's rate (\S+), relative difference \S+$"m
-const MEHLER_ROW = r"^  mehler check: L2 error (\S+), κ₃ rate (\S+) \(closed (\S+), rel diff (\S+)\), κ₄ rate (\S+) \(closed (\S+), rel diff (\S+)\)$"m
+const MEHLER_ROW = r"^  mehler check at t = (\S+): L2 error (\S+), κ₃ rate (\S+) \(closed (\S+), rel diff (\S+)\), κ₄ rate (\S+) \(closed (\S+), rel diff (\S+)\)$"m
 const MEHLER_CONTROL_ROW = r"^  control: the other bracket's Mehler density, L2 error (\S+)$"m
 const MPLB_REFUSED = [
     "--quick --case maxwellian" => "unknown --case `maxwellian`",
@@ -758,6 +762,35 @@ function run_unit_checks()
             "march returns the initial particles at the first column of z and the final ones at " *
             "the last")
     end
+    # The two caps of the transient window: the quick runs end before both, so only these reach
+    # them. The skewed-bimodal spline run at its paper step to `t = 0.6` must check the Mehler
+    # density at `MEHLER_CHECK_TIME = 0.4`, with the same result as the run to `t = 0.4`.
+    let case = MPLB.CASES["skewed-bimodal"],
+        options = (nbasis = 39, tstep = 2e-2, nu = 1.0),
+        check_at(T) = MPLB.mehler_check(case.example,
+            MPLB.march_spline(case, DoughertyBracket(), (; options..., final_time = T);
+                record = "unused.hdf5"),
+            "dougherty", "spline", options)
+
+        long, short = check_at(0.6), check_at(MPLB.MEHLER_CHECK_TIME)
+        check(
+            long.t_check == short.t_check == MPLB.MEHLER_CHECK_TIME &&
+                (long.L2, long.kappa3_rate, long.kappa4_rate) ==
+                (short.L2, short.kappa3_rate, short.kappa4_rate),
+            "mehler_check of a spline run to t = 0.6 checks at t = $(long.t_check) with the " *
+            "result of the run to t = $(MPLB.MEHLER_CHECK_TIME)")
+    end
+    # The rate check at `T = 2` and the step `0.25` must stop at `RATE_FINAL_TIME = 1`, 4 steps.
+    let initial = initial_distribution(MPLB_EXAMPLES["shifted-normal"][1], 200),
+        run = MPLB.relax_frozen(initial, DoughertyBracket(),
+            (nbasis = 41, nu = 1.0, final_time = 2.0, tstep = 0.25))
+
+        check(
+            length(run.t) == nsteps(MPLB.RATE_FINAL_TIME, 0.25) + 1 &&
+                last(run.t) == MPLB.RATE_FINAL_TIME,
+            "relax_frozen at T = 2 and h = 0.25 ends at t = $(last(run.t)) after " *
+            "$(length(run.t) - 1) steps")
+    end
 
     println("the options of lenard_bernstein.jl")
     for (args, refused) in MPLB_REFUSED
@@ -1127,7 +1160,13 @@ function run_gate()
         if case == "skewed-bimodal"
             m = match(MEHLER_ROW, run_output)
             if check(m !== nothing, "it prints the Mehler L² and κ₃/κ₄ cumulant check")
-                l2, r3, c3, d3, r4, c4, d4 = parse.(Float64, m.captures)
+                t_check, l2, r3, c3, d3, r4, c4, d4 = parse.(Float64, m.captures)
+                # The quick spline run ends at `t = 0.2`, inside the window of the check.
+                check(
+                    t_check == 0.2 &&
+                        h5open(f -> HDF5.attrs(f)["mehler_check_time"], run_record, "r") ==
+                        t_check,
+                    "it prints and records the time of the Mehler check, t = 0.2: $(t_check)")
                 check(l2 < MPLB_MEHLER_L2_TOLERANCE,
                     "Mehler L² error $(l2) lies below $(MPLB_MEHLER_L2_TOLERANCE)")
                 check(d3 ≤ MPLB_MEHLER_RATE_TOLERANCE && d4 ≤ MPLB_MEHLER_RATE_TOLERANCE,

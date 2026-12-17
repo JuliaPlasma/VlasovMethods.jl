@@ -204,7 +204,9 @@ end
 # `particle-spline` on `ring` lie below the times at which these runs stop, which do not move
 # with the step (K275 of `KNOWN_ISSUES.md`): `pairwise` stops near `t = 0.035` on `bimaxwellian`
 # at `γ = 0` and near `t = 0.866` at `γ = −3`, and on `ring` at `γ = −3` `pairwise` stops near
-# `t = 0.0032` and `particle-spline` near `t = 0.068`.
+# `t = 0.0032` and `particle-spline` near `t = 0.068`. On `double-maxwellian` at `γ = −3`,
+# `pairwise` and `particle-spline` end at `t = 1`, below their stops near `t = 1.362` and
+# `t = 1.386` (K276).
 function case_defaults(case::AbstractString, method::AbstractString, gamma::Real)
     is_maxwell = gamma == 0
     if case == "bimaxwellian"
@@ -229,8 +231,8 @@ function case_defaults(case::AbstractString, method::AbstractString, gamma::Real
         else
             1e-3
         end
-        return (extent = 2.7, domain = 3.0, tstep = dt,
-            final_time = is_maxwell ? 1.0 : 10.0)
+        final_time = is_maxwell || method != "spline" ? 1.0 : 10.0
+        return (extent = 2.7, domain = 3.0, tstep = dt, final_time)
     elseif case == "bkw"
         dt = if method == "spline"
             5e-3
