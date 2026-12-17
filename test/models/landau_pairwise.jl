@@ -357,11 +357,31 @@ end
     @test_throws r"^ArgumentError: apply_G!: output `y` must not alias input `x`$" VM.apply_G!(
         view(buf_x, :, 2:(N + 1)), v, view(buf_x, :, 1:N), model)
     @test buf_x[:, 1:N] == x && buf_x[:, N + 1] == [99.0, 99.0]
-    # Control: disjoint views into the same backing buffer succeed
+    # Control: disjoint views into the same backing buffer succeed, with the vector field of the
+    # plain matrix up to rounding. Views and matrices compile to different specializations, whose
+    # `muladd`s (the 2 × 2 kernel products of StaticArrays) and BLAS kernels may round
+    # differently, so the bound is 8 eps of the magnitude of the summed terms,
+    # ν Σ_β |U_γβ| (w_β / w_γ g_γ + g_β), with g = |K|ᵀ|J| that of the terms of ∇S.
     ref_vf = VM.collisional_vectorfield!(similar(v), v, model)
     disjoint = hcat(copy(v), zeros(2, N))
     VM.collisional_vectorfield!(view(disjoint, :, (N + 1):(2N)), view(disjoint, :, 1:N), model)
-    @test view(disjoint, :, (N + 1):(2N)) == ref_vf
+    cache = model.cache[Float64]
+    gradS(v, model)
+    g = permutedims(hcat(abs.(transpose(cache.K1)) * abs.(cache.J),
+        abs.(transpose(cache.K2)) * abs.(cache.J)))
+    wv = view(model.distribution.particles.w, 1, :)
+    scale = zeros(2, N)
+    for γ in 1:N, β in 1:N
+
+        β == γ && continue
+        scale[:, γ] .+= abs.(VM.kernel(v[:, γ], v[:, β], model.γ)) *
+                        (wv[β] / wv[γ] .* g[:, γ] .+ g[:, β])
+    end
+    tol = 8 * eps() * model.ν .* scale
+    @test all(abs.(view(disjoint, :, (N + 1):(2N)) .- ref_vf) .≤ tol)
+    bumped = copy(ref_vf)
+    bumped[1, 1] += 2 * tol[1, 1]
+    @test !all(abs.(bumped .- ref_vf) .≤ tol)
 
     @test model.distribution.particles.v == v
 end
