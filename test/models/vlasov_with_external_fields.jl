@@ -1,6 +1,7 @@
 using GeometricIntegrators: GeometricIntegrators
-using HDF5: h5read
+using HDF5: h5open
 using LinearAlgebra: ⋅
+using ParticleMethods: ParticleTrajectory
 using Random
 using StaticArrays
 using Test
@@ -185,16 +186,15 @@ end
             @test all(isfinite, sol.q[end])
             @test length(sol.t) == 11
 
-            # `run!` serves the empty list too: its chunk has no zero extent, and the dataset
-            # holds one slice per time point, the last of them the model's own state.
-            h5file = tempname() * ".h5"
-            try
-                @test run!(method, h5file) === model.distribution
-                h5z = h5read(h5file, "z")
-                @test size(h5z) == (6, npart, 11)
-                @test h5z[:, :, end] == model.distribution.particles.z
-            finally
-                rm(h5file; force = true)
+            # `run!` serves the empty list too: the trajectory holds one step per time point, of
+            # the 7 rows of the list, the last of them the model's own state.
+            h5file = joinpath(mktempdir(), "vacuum.hdf5")
+            @test run!(method, h5file) === model.distribution
+            h5open(h5file, "r") do h5
+                traj = ParticleTrajectory(h5)
+                @test length(traj) == 11
+                @test size(traj[1:11]) == (7, npart, 11)
+                @test traj[end].z == model.distribution.particles.z
             end
         end
     end

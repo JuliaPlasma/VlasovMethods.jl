@@ -25,15 +25,22 @@ end
 Advance the method `int` over its time span, write every state into the HDF5 file `h5file`, copy
 the final state into the distribution of the model, and return that distribution.
 
-The file holds the dataset `z` of the size `(n, ntime)`, one column per state, and the dataset
-`t` of the `ntime` times of the solution that `GeometricIntegrators.integrate` returns for the same
-problem, the initial time included. The file is created, or overwritten, and closed on return, also
-when a step throws. A progress bar is shown for a run of more than five seconds.
+The file holds one state per time of the solution that `GeometricIntegrators.integrate` returns
+for the same problem, the initial state included. For a model of a `ParticleDistribution`, whose
+state is the first row of `particles.v`, the root group holds a `ParticleTrajectory` of
+ParticleMethods: `traj[s]` is the particle list of the model at the `s`-th time, with the state in
+the first row of `v`, and `timesteps(traj)` are the times; the rows of the variables, the
+parameters, the per-particle parameters and the species of the model's list are written once, and
+the matrix of the list once per step. Open the file with `h5open(h5file, "r")` and read the
+trajectory with `ParticleTrajectory(h5)`. For a grid model, the file holds the dataset `z` of the
+size `(n, ntime)`, one column per state, and the dataset `t` of the `ntime` times. The file is
+created, or overwritten, and closed on return, also when a step throws. A progress bar is shown
+for a run of more than five seconds.
 
 A step of a method that solves a nonlinear system returns the `GeometricSolvers.SolverStatus` of
 its solve. A step whose status is `NONFINITE` or `SINGULAR` ends the run with an `ErrorException`
-that names the code and the step `n`: the columns of `z` before that step hold their states, the
-state of that step is not written, and the model is not changed. Any other failed status, such as
+that names the code and the step `n`: the states before that step stay in the file, the state of
+that step is not written, and the model is not changed. Any other failed status, such as
 `MAXITERS`, `STALLED` or `LINESEARCH_FAILED`, counts as a failure of the run and is logged by a
 warning that names the code and the step at the failures 1, 2, 4, 8, … of the run; the run goes
 on and writes the state.
@@ -44,22 +51,10 @@ function run!(int::GeometricIntegrator, h5file)
     t₀ = GeometricEquations.initialtime(prob)
     z₀ = prob.ics.q
 
-    # the length of the state
-    np = size(z₀, 1)
-
     # The time grid of a `Solution` of the same problem, as in `run!(::SplittingMethod, h5file)`:
     # one time per state, the initial one included, and `times[n]` the time after `n` steps.
     times = GeometricIntegrators.TimeSeries(
         t₀, GeometricEquations.finaltime(prob), GeometricEquations.timestep(prob))
-
-    # create HDF5 file and copy initial conditions
-    h5 = h5open(h5file, "w")
-    h5z = create_dataset(
-        h5, "z", eltype(z₀), ((np, length(times)), (np, -1)), chunk = (np, 1))
-    h5t = create_dataset(
-        h5, "t", eltype(t₀), ((length(times),), (-1,)), chunk = (1,))
-    h5z[:, 1] = z₀
-    h5t[1] = t₀
 
     # One solution step is advanced through the run and written out after each step, as in
     # `run!(::SplittingMethod, h5file)`.
@@ -68,13 +63,14 @@ function run!(int::GeometricIntegrator, h5file)
 
     # loop over time steps showing progress bar
     failures = 0
+    h5 = h5open(h5file, "w")
     try
+        output = _create_output(int.model.distribution, h5, z₀, t₀, length(times))
         @showprogress 5 for n in 1:(length(times) - 1)
             GeometricIntegrators.reset!(solstep, times[n])
             status = GeometricIntegrators.integrate!(solstep, int.integrator)
             failures = _check_status(status, n, failures)
-            h5z[:, n + 1] = solstep.q
-            h5t[n + 1] = times[n]
+            _write_output!(int.model.distribution, output, solstep.q, n, times[n])
         end
     finally
         # close HDF5 file
@@ -82,6 +78,39 @@ function run!(int::GeometricIntegrator, h5file)
     end
 
     return _write_back!(int.model, solstep.q)
+end
+
+# The output of `run!` in the file `h5`, with the initial state `z₀` at the time `t₀` and room for
+# `nsteps` states. A particle model steps the first row of `particles.v`: its output is a
+# `ParticleTrajectory` at the root group, written through a copy of the model's list, so the file
+# holds the model's variables, parameters and species, and the model changes only at the end of the
+# run. Any other model, a grid model, writes the datasets `z` and `t`.
+function _create_output(dist::ParticleDistribution, h5, z₀, t₀, nsteps)
+    buffer = deepcopy(dist.particles)
+    buffer.v[1, :] .= z₀
+    return (ParticleMethods.ParticleTrajectory(h5, buffer, t₀, nsteps), buffer)
+end
+
+function _create_output(dist, h5, z₀, t₀, nsteps)
+    np = size(z₀, 1)
+    h5z = create_dataset(h5, "z", eltype(z₀), ((np, nsteps), (np, -1)), chunk = (np, 1))
+    h5t = create_dataset(h5, "t", eltype(t₀), ((nsteps,), (-1,)), chunk = (1,))
+    h5z[:, 1] = z₀
+    h5t[1] = t₀
+    return (h5z, h5t)
+end
+
+# Write the state `q` after step `n`, at the time `t`, into the output of `_create_output`.
+function _write_output!(::ParticleDistribution, (traj, buffer), q, n, t)
+    buffer.v[1, :] .= q
+    push!(traj, buffer, t)
+    return nothing
+end
+
+function _write_output!(dist, (h5z, h5t), q, n, t)
+    h5z[:, n + 1] = q
+    h5t[n + 1] = t
+    return nothing
 end
 
 # The status of step `n` of `run!`, and the count `failures` of the failed steps before it; returns
