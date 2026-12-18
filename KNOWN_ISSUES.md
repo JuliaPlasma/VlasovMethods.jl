@@ -2550,8 +2550,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   gives `ParticleTrajectory{Float64, Float64, NamedTuple{names, T}} where {names, T<:Tuple}`.
   The step loop of `run!(::SplittingMethod, h5file)` therefore calls `push!(traj, buffer, t)`
   dynamically, once per step, beside two HDF5 writes and a flush; `push!` itself infers. In
-  `run!(::GeometricIntegrator, h5file)` the call of `_write_output!` is the function barrier, so
-  its count of dynamic calls per step does not change. Both `run!` methods return a concrete type.
+  `run!(::GeometricIntegrator, h5file)` the trajectory is read only inside `_write_output!`, whose
+  call is dynamic already because `solstep.q` does not infer, so the count of dynamic calls per
+  step does not change. Both `run!` methods return a concrete type.
   The fix is an inferable constructor in ParticleMethods.
 - **kind:** upstream
 - **found:** 2026-12-18, the pre-PR verification of the trajectory output of `run!`
