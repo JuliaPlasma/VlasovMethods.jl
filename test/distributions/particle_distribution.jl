@@ -201,12 +201,13 @@ end
     @test all(iszero, dist.particles.list)
 
     # The second form keeps a list with `w` as a variable row.
-    base = particle_distribution(Float64, 4)
-    @test size(base) == (3, 4)
-    @test :w in keys(base.particles.indices)
-    @test size(base.particles.w) == (1, 4)
+    wvar = particle_distribution(Float64, 4)
+    @test size(wvar) == (3, 4)
+    @test :w in keys(wvar.particles.indices)
+    @test size(wvar.particles.w) == (1, 4)
 
-    # An example gives the same particles on the first form as on the base layout.
+    # An example gives the same particles on the first form as on the second form with a list that
+    # holds `w` as a variable row.
     for example in (ShiftedNormalV((-5.0, 5.0), 2.0; seed = 1),
         DoubleMaxwellian(; domain = (-5.0, 5.0), shift = 2.0, seed = 1))
         new = initialize!(ParticleDistribution(1, 1, 200), example)
