@@ -1750,6 +1750,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **`compute_coefficients` of `ConservativeLenardBernstein` reads the weights through a row
+  view, `view(particle_dist.particles.w, 1, :)`**, so that the weights as a per-particle
+  `Matrix` (see Breaking Changes) do not slow it down. Indexed as `w[1, α]` in the loop, the
+  `Matrix` made `compute_coefficients` about 25 % slower and the vector field about 10 % slower
+  than on `aaa82a5`, where `w` was a row of the particle matrix, at N = 1 000 and N = 10 000.
+  With the row view the times are those of `aaa82a5` again, and the coefficients and the vector
+  field are unchanged.
 - **Four `_default_scheme` methods of `CollisionIntegrator` that repeated the generic
   `CollisionOperator` methods are removed.** The resolved default scheme of every model and
   gradient is unchanged, and a test pins it for the particle models.

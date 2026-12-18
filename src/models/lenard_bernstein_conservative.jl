@@ -116,7 +116,8 @@ function compute_coefficients(
         vp::AbstractArray{VT},
         values::AbstractVector = _local_buffers(
             distribution.basis, promote_type(eltype(distribution.spline), VT))) where {VT}
-    w = particle_dist.particles.w
+    # a row view: `w[1, α]` on a stored `Matrix` makes this loop about a quarter slower
+    w = view(particle_dist.particles.w, 1, :)
     fs = distribution.spline
 
     n = zero(VT)
@@ -135,7 +136,7 @@ function compute_coefficients(
     εB2 = zero(BT)
 
     for α in eachindex(vp)
-        wα = VT(w[1, α])
+        wα = VT(w[α])
         vα = vp[α]
         fα = evaluate!(values, fs, vα)
 
