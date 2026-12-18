@@ -1117,9 +1117,9 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **The re-exported B-spline bases are those of SimpleSplines 0.9.** The `[compat]` bounds move
   from SimpleSplines 0.4 to `"0.9"`, from PoissonSolvers `"0.9.1"` to `"0.12"` and from
   GeometricBrackets `"0.4.2"` to `"0.5"`, the first releases of the two that admit SimpleSplines
-  0.9; the GeometricBase floor rises from 0.15.5 to 0.15.7, which both require. SimpleSplines 0.6.4
-  is the first with `CyclicBandedLU` and the overflow-free mass-matrix defect bound (see Bug
-  Fixes). In SimpleSplines 0.6
+  0.9; the GeometricBase floor rises from 0.15.5 to 0.15.7, which SimpleSplines 0.9 and
+  GeometricBrackets 0.5 require. SimpleSplines 0.6.4 is the first with both `CyclicBandedLU` and
+  the overflow-free mass-matrix defect bound (see Bug Fixes). In SimpleSplines 0.6
   `BSplineBasis`, `PeriodicBSplineBasis` and `RecombinedBSplineBasis`, which VlasovMethods
   re-exports, subtype SimpleSplines' `AbstractSplineBasis` and no longer
   `CompactBasisFunctions.Basis` or `QuasiArrays.AbstractQuasiMatrix`: code that dispatches on
