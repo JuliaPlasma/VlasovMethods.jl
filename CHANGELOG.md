@@ -1114,13 +1114,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   1 and 2. A `Float32` `domain` with an integer or `Float32` `length_big_cell > 0` gives
   `Float32`; with a `Float64` `length_big_cell > 0` the mesh promotes to `Float64`. An integer or
   `Float64` `domain` gives `Float64`, as before.
-- **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
-  from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
-  defect bound (see Bug Fixes). In SimpleSplines 0.6
+- **The re-exported B-spline bases are those of SimpleSplines 0.9.** The `[compat]` bounds move
+  from SimpleSplines 0.4 to `"0.9"`, from PoissonSolvers `"0.9.1"` to `"0.12"` and from
+  GeometricBrackets `"0.4.2"` to `"0.5"`, the first releases of the two that admit SimpleSplines
+  0.9; the GeometricBase floor rises from 0.15.5 to 0.15.7, which both require. SimpleSplines 0.6.4
+  is the first with `CyclicBandedLU` and the overflow-free mass-matrix defect bound (see Bug
+  Fixes). In SimpleSplines 0.6
   `BSplineBasis`, `PeriodicBSplineBasis` and `RecombinedBSplineBasis`, which VlasovMethods
   re-exports, subtype SimpleSplines' `AbstractSplineBasis` and no longer
   `CompactBasisFunctions.Basis` or `QuasiArrays.AbstractQuasiMatrix`: code that dispatches on
   those supertypes for these bases dispatches on `SimpleSplines.AbstractBSplineBasis` instead.
+  In SimpleSplines 0.9 a one-dimensional basis has no `axes`, `size`, `length` or `ndims` and no
+  lazy derivative `b'`, and `grid` is removed: use `eachindex(b)`, `nbasis(b)`,
+  `evaluate(b, j, x, d)` and `nodes(b)`. The re-exported `nbasis` is GeometricBase's generic.
+  VlasovMethods used none of these names except an unused import of `grid`, and its results do
+  not change.
 - **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
   reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
   `GeometricIntegratorsBase` by `"0.8"`, `GeometricBase` by `"0.15.5"`, `GeometricEquations` by
