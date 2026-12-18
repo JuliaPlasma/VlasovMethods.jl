@@ -156,12 +156,12 @@ end
     gi = VlasovMethods.GeometricIntegrator(model, failing, integrator(failing))
     # The garbage collector is off from the run to the count of the open handles of the file, so
     # that no finalizer closes a handle that `run!` leaves open.
-    GC.enable(false)
+    gc_enabled = GC.enable(false)
     nhandles = try
         @test_throws r"^GeometricSolvers returned NONFINITE at step n=3 " run!(gi, h5file)
         h5open(h5 -> HDF5.API.h5f_get_obj_count(h5, HDF5.API.H5F_OBJ_FILE), h5file, "r")
     finally
-        GC.enable(true)
+        GC.enable(gc_enabled)
     end
     @test nhandles == 1
     @test model.distribution.particles.v[1, :] == v₀

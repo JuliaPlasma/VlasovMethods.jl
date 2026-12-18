@@ -1030,10 +1030,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   per-particle parameter. Read a run with `h5open(h5file, "r")` and `ParticleTrajectory(h5)`:
   `traj[s].z` replaces `z[:, :, s]` of a `SplittingMethod`, `traj[s].v[1, :]` replaces `z[:, s]`
   of a Lenard–Bernstein `GeometricIntegrator`, and `timesteps(traj)` replaces `t`. A grid model's
-  `GeometricIntegrator` still writes `z` and `t`. The steps before a step that throws stay in the
-  file, which is closed. The tests, the manual pages `external_fields.md`, `getting_started.md`,
+  `GeometricIntegrator` still writes `z` and `t`, and so does `run!(integrator, h5file, nsteps)`
+  of a `CollisionIntegrator`, also for a model of a `ParticleDistribution`. The steps before a
+  step that throws stay in the file, which is closed. The tests, the script
+  `scripts/vlasov_poisson.jl`, the manual pages `external_fields.md`, `getting_started.md`,
   `lenard_bernstein.md`, `vlasov_poisson.md` and `methods.md`, and the docstring of
-  `plot_phase_space` read the trajectory.
+  `plot_phase_space` read the trajectory; `scripts/Project.toml` adds ParticleMethods for the
+  script.
 - **`plot_velocity_projections(v, v̇, panels; vdomain)` is replaced by
   `plot_velocity_projections(panels; vdomain)`: the positional arguments `v` and `v̇` are
   removed, with no deprecated alias.** The figure has one column per panel, with the solution on

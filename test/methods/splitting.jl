@@ -103,12 +103,12 @@ end
     h5file = joinpath(mktempdir(), "splitting_fails.hdf5")
     # The garbage collector is off from the run to the count of the open handles of the file, so
     # that no finalizer closes a handle that `run!` leaves open.
-    GC.enable(false)
+    gc_enabled = GC.enable(false)
     nhandles = try
         @test_throws r"^the field fails at t = " run!(method, h5file)
         h5open(h5 -> HDF5.API.h5f_get_obj_count(h5, HDF5.API.H5F_OBJ_FILE), h5file, "r")
     finally
-        GC.enable(true)
+        GC.enable(gc_enabled)
     end
     # the file was closed: only the handle of the reader is open
     @test nhandles == 1

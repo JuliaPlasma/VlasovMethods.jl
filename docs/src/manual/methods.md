@@ -72,6 +72,8 @@ state included.
     `dist.particles.v`.
   - A `GeometricIntegrator` of a grid model writes the dataset `z` of the size `(n, ntime)`, one
     column per time, and the dataset `t` of the times.
+  - `run!(integrator, h5file, nsteps)` of a [`CollisionIntegrator`](@ref) writes the datasets `z`
+    and `t` too, also for a model of a `ParticleDistribution`.
 
 A trajectory is read from the open file:
 
