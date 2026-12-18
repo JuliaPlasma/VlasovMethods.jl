@@ -64,11 +64,12 @@ state included.
 
   - A `SplittingMethod`, and a `GeometricIntegrator` of a model of a `ParticleDistribution`,
     write a `ParticleTrajectory` of ParticleMethods at the root group of the file. The rows of the
-    variables, the parameters and the species of the model's list are written once, and the
-    matrix of the list and the time once per step. `traj[s]` is the particle list at the time
-    slice `s`, and `timesteps(traj)` are the times. A `SplittingMethod` steps
-    `dist.particles.z`, the positions and the velocities; a `GeometricIntegrator` of a
-    Lenard–Bernstein model steps the first row of `dist.particles.v`.
+    variables, the parameters, the per-particle parameters and the species of the model's list
+    are written once, and the matrix of the list and the time once per step. `traj[s]` is the
+    particle list at the time slice `s`, and `timesteps(traj)` are the times. A
+    `SplittingMethod` steps `dist.particles.z`, the positions and the velocities; a
+    `GeometricIntegrator` of a Lenard–Bernstein model steps the first row of
+    `dist.particles.v`.
   - A `GeometricIntegrator` of a grid model writes the dataset `z` of the size `(n, ntime)`, one
     column per time, and the dataset `t` of the times.
 

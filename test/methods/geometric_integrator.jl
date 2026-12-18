@@ -1,9 +1,9 @@
 using GeometricBase: timesteps
 using GeometricIntegrators: GeometricIntegrators
-using GeometricEquations: ntime
+using GeometricEquations: GeometricEquations, ntime
 using GeometricSolutions: GeometricSolutions
 using GeometricSolvers: GeometricSolvers
-using HDF5: h5open
+using HDF5: HDF5, h5open
 using ParticleMethods: ParticleTrajectory
 using PoissonSolvers: FFTWBasis, Potential
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, nbasis, (..)
@@ -126,6 +126,50 @@ end
         @test traj[1].v[1, :] == v₀
         @test traj[2].v[1, :] != traj[1].v[1, :]
         @test traj[end].v[1, :] == model.distribution.particles.v[1, :]
+    end
+end
+
+# The right-hand side of the Lenard–Bernstein model turns to `NaN` from the time `2.2e-3`, so the
+# Newton solve of the implicit midpoint rule returns `NONFINITE` at the third step of `1e-3`.
+# `run!` throws, closes the file, leaves the model's particles as they were, and keeps the initial
+# state and two steps in the file.
+@testset "run! of a GeometricIntegrator keeps the steps before a NONFINITE step" begin
+    tspan = (0.0, 5e-3)
+    tstep = 1e-3
+    method = GeometricIntegrators.ImplicitMidpoint()
+
+    model = lenard_bernstein(LenardBernstein)
+    v₀ = copy(model.distribution.particles.v[1, :])
+    equation = VlasovMethods.GeometricIntegrator(model, tspan, tstep, method).equation
+    function v_fail(v̇, t, q, params)
+        equation.equation.v(v̇, t, q, params)
+        t ≥ 2.2e-3 && (v̇ .= NaN)
+        return nothing
+    end
+    integrator(equ) = GeometricIntegrators.Integrators.GeometricIntegrator(
+        equ, method; solver = VlasovMethods._lb_solver(method, model))
+    failing = GeometricEquations.ODEProblem(
+        v_fail, tspan, tstep, copy(equation.ics.q); parameters = equation.parameters)
+    sol = GeometricIntegrators.integrate(integrator(equation))
+
+    h5file = joinpath(mktempdir(), "geometric_integrator_nonfinite.hdf5")
+    gi = VlasovMethods.GeometricIntegrator(model, failing, integrator(failing))
+    # The garbage collector is off from the run to the count of the open handles of the file, so
+    # that no finalizer closes a handle that `run!` leaves open.
+    GC.enable(false)
+    nhandles = try
+        @test_throws r"^GeometricSolvers returned NONFINITE at step n=3 " run!(gi, h5file)
+        h5open(h5 -> HDF5.API.h5f_get_obj_count(h5, HDF5.API.H5F_OBJ_FILE), h5file, "r")
+    finally
+        GC.enable(true)
+    end
+    @test nhandles == 1
+    @test model.distribution.particles.v[1, :] == v₀
+    h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == 3
+        @test all(traj[n + 1].v[1, :] == sol.q[n] for n in 0:2)
+        @test timesteps(traj) == [sol.t[n] for n in 0:2]
     end
 end
 

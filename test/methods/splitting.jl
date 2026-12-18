@@ -2,7 +2,7 @@ using GeometricBase: timesteps
 using GeometricEquations: ntime
 using GeometricIntegrators: GeometricIntegrators
 using GeometricSolutions: GeometricSolutions
-using HDF5: h5open
+using HDF5: HDF5, h5open
 using ParticleMethods: ParticleTrajectory
 using StaticArrays
 using Test
@@ -19,7 +19,10 @@ include("../helpers/external_fields.jl")
     x₀ = SVector{3, T}(0.3, -0.2, 0.1)
     v₀ = SVector{3, T}(0.7, 0.4, 0.25)
     field = UniformField(zero(SVector{3, T}), SVector{3, T}(0, 0, B₀))
-    model = VlasovWithExternalFields(one_particle(T, x₀, v₀), field; charge = q, mass = m)
+    # a weight other than the helper's zero, which the external fields do not read
+    dist = one_particle(T, x₀, v₀)
+    dist.particles.w .= T(0.75)
+    model = VlasovWithExternalFields(dist, field; charge = q, mass = m)
     method = SplittingMethod(model, (zero(T), prevfloat(10 * T_g)), T_g / 32)
 
     # `T_g/32` is exact, and `10 * T_g` is half an ulp or less off `320Δt`. The span ends one ulp
@@ -45,6 +48,8 @@ include("../helpers/external_fields.jl")
         # the last step is the state the run leaves in the model's particles
         @test traj[end].z == sol.q[end]
         @test traj[end].z == model.distribution.particles.z
+        # every step holds the weights of the model's list
+        @test all(traj[k].w == model.distribution.particles.w for k in eachindex(traj))
     end
 end
 
@@ -96,10 +101,20 @@ end
         VlasovWithExternalFields(one_particle(T, x₀, v₀), uniform), tspan, tstep).integrator)
 
     h5file = joinpath(mktempdir(), "splitting_fails.hdf5")
-    @test_throws r"^the field fails at t = " run!(method, h5file)
+    # The garbage collector is off from the run to the count of the open handles of the file, so
+    # that no finalizer closes a handle that `run!` leaves open.
+    GC.enable(false)
+    nhandles = try
+        @test_throws r"^the field fails at t = " run!(method, h5file)
+        h5open(h5 -> HDF5.API.h5f_get_obj_count(h5, HDF5.API.H5F_OBJ_FILE), h5file, "r")
+    finally
+        GC.enable(true)
+    end
+    # the file was closed: only the handle of the reader is open
+    @test nhandles == 1
     # the model is not changed
     @test model.distribution.particles.z == z₀
-    # the file was closed: it opens read-only, and holds the initial state and two steps
+    # the file holds the initial state and two steps
     h5open(h5file, "r") do h5
         traj = ParticleTrajectory(h5)
         @test length(traj) == 3
