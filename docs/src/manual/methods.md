@@ -62,11 +62,31 @@ are also advanced by [`GeometricIntegrator`](@ref), in the table above.
 of the solution that `GeometricIntegrators.integrate` returns for the same problem, the initial
 state included.
 
-  - A `SplittingMethod` writes the dataset `z` of the size `(nd, npart, ntime)`. `z[:, :, s]` is
-    the state `dist.particles.z` at the time slice `s`: the positions in the first rows and the
-    velocities in the last rows.
-  - A `GeometricIntegrator` writes the dataset `z` of the size `(n, ntime)`, one column per time,
-    and the dataset `t` of the times.
+  - A `SplittingMethod`, and a `GeometricIntegrator` of a model of a `ParticleDistribution`,
+    write a `ParticleTrajectory` of ParticleMethods at the root group of the file. The rows of the
+    variables, the parameters, the per-particle parameters and the species of the model's list
+    are written once, and the matrix of the list and the time once per step. `traj[s]` is the
+    particle list at the time slice `s`, and `timesteps(traj)` are the times. A
+    `SplittingMethod` steps `dist.particles.z`, the positions and the velocities; a
+    `GeometricIntegrator` of a Lenard–Bernstein model steps the first row of
+    `dist.particles.v`.
+  - A `GeometricIntegrator` of a grid model writes the dataset `z` of the size `(n, ntime)`, one
+    column per time, and the dataset `t` of the times.
+  - `run!(integrator, h5file, nsteps)` of a [`CollisionIntegrator`](@ref) writes the datasets `z`
+    and `t` too, also for a model of a `ParticleDistribution`.
+
+A trajectory is read from the open file:
+
+```julia
+using HDF5
+using GeometricIntegrators: timesteps
+using ParticleMethods: ParticleTrajectory
+
+h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    (length(traj), timesteps(traj), traj[end].z)
+end
+```
 
 The run holds one state in memory at a time, so the length of a run is limited by the disk, not by
 the memory. After the last step, `run!` copies the final state into the distribution of the model

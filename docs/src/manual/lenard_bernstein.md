@@ -73,6 +73,8 @@ exactly, so the conservative operators keep the momentum and the energy to round
 using HDF5
 using Random
 using VlasovMethods
+using GeometricIntegrators: timesteps
+using ParticleMethods: ParticleTrajectory
 
 Random.seed!(1)
 pdist = ParticleDistribution(1, 1, 200)
@@ -83,10 +85,14 @@ sdist = SplineDistribution(1, 1, 21, 4, (-10.0, 10.0))
 model = ConservativeLenardBernstein(pdist, CollisionEntropy(sdist); ν = 1.0)
 method = VlasovMethods.GeometricIntegrator(model, (0.0, 0.5), 0.02)
 
+# `run!` writes a `ParticleTrajectory` of the particle list; `traj[s].v` holds the velocities at
+# the `s`-th time
 h5file = tempname() * ".hdf5"
 run!(method, h5file)
-v = h5read(h5file, "z")
-t = h5read(h5file, "t")
+v, t = h5open(h5file, "r") do h5
+    traj = ParticleTrajectory(h5)
+    stack(traj[s].v[1, :] for s in eachindex(traj)), timesteps(traj)
+end
 
 w = pdist.particles.w[1, :]
 mass = [sum(w) for s in axes(v, 2)]

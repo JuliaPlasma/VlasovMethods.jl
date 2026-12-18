@@ -12,7 +12,9 @@ include(joinpath(@__DIR__, "options.jl"))
 using Printf
 
 using CairoMakie
+using GeometricIntegrators: timesteps
 using HDF5
+using ParticleMethods: ParticleTrajectory
 using PoissonSolvers
 using VlasovMethods
 
@@ -46,11 +48,15 @@ function main(o)
     @printf("vlasov_poisson: %d particles, %d cells, order %d, dt = %g, t ∈ %s\n",
         o.npart, o.ncells, o.order, o.tstep, tspan)
 
-    # `z` is `(nd, npart, ntime)`; the two rows are `x` and `v`. `run!(::SplittingMethod, h5file)`
-    # writes the trajectory alone, so the time of a slice is the step count times the step size.
-    z = h5read(h5file, "z")
+    # `z` is `(nd, npart, ntime)`, the states `traj[s].z` of the `ParticleTrajectory` that
+    # `run!(::SplittingMethod, h5file)` writes; the two rows are `x` and `v`, and `t` holds the
+    # time of each slice.
+    z, t = h5open(h5file, "r") do h5
+        traj = ParticleTrajectory(h5)
+        (stack(traj[s].z for s in eachindex(traj)), timesteps(traj))
+    end
     @printf("  wrote %s (%d time slices)\n", h5file, size(z, 3))
-    slice_time(slice) = tspan[1] + (slice - 1) * o.tstep
+    slice_time(slice) = t[slice]
 
     # the figure shows the same cloud at four evenly spaced times, so that the filamentation the
     # scheme is meant to resolve is visible rather than asserted

@@ -1021,6 +1021,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`run!(::SplittingMethod, h5file)`, and `run!(::GeometricIntegrator, h5file)` of a model of a
+  `ParticleDistribution`, write a `ParticleTrajectory` of ParticleMethods 0.3 at the root group of
+  the file, in place of the dataset `z`.** The rows of the variables, the parameters, the
+  per-particle parameters and the species of the model's list are written once, and the matrix of
+  the list and the time once per step, one step per time of the solution of the same problem, the
+  initial state included. A file of a splitting run now holds its times, and `traj[s].w` holds the
+  weights of the particles: a row of each step where `w` is a variable, written once where it is a
+  per-particle parameter. Read a run with `h5open(h5file, "r")` and `ParticleTrajectory(h5)`:
+  `traj[s].z` replaces `z[:, :, s]` of a `SplittingMethod`, `traj[s].v[1, :]` replaces `z[:, s]`
+  of a Lenard–Bernstein `GeometricIntegrator`, and `timesteps(traj)` replaces `t`. A grid model's
+  `GeometricIntegrator` still writes `z` and `t`, and so does `run!(integrator, h5file, nsteps)`
+  of a `CollisionIntegrator`, also for a model of a `ParticleDistribution`. The steps before a
+  step that throws stay in the file, which is closed. The tests, the script
+  `scripts/vlasov_poisson.jl`, the manual pages `external_fields.md`, `getting_started.md`,
+  `lenard_bernstein.md`, `vlasov_poisson.md` and `methods.md`, and the docstring of
+  `plot_phase_space` read the trajectory; `scripts/Project.toml` adds ParticleMethods for the
+  script.
 - **The weights of `ParticleDistribution(xdim, vdim, npart)` are a per-particle parameter, not a
   variable.** The list holds a matrix of `xdim + vdim` rows with the variables `x`, `v` and `z`,
   and the weights as the per-particle parameter `w = zeros(1, npart)` of ParticleMethods 0.3, so
