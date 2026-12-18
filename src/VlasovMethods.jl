@@ -30,7 +30,7 @@ using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Co
                      TensorProductBasis, TensorProductQuadrature, UniformMesh, bases,
                      basis_index, basis_integrals, basis_values, breakpoints,
                      contract_workspace, degree, derivative_matrix, domain, evaluate!,
-                     evaluate_all, evaluate_all!, grid, l2_projection, l2_projection!,
+                     evaluate_all, evaluate_all!, l2_projection, l2_projection!,
                      leftendpoint, local_width, mass_solve!, mass_workspace, meshwidth,
                      nbasis, ncells, nodes, order, polynomial_reproduction,
                      quadrature_grid_size, quadrature_nodes, quadrature_order,

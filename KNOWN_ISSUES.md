@@ -2541,6 +2541,30 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #256, review comment 7812038006 (finding 1)
 
+### K277 · A caller's `variables` keyword replaces the variables of `ParticleDistribution(xdim, vdim, npart)` without a check.
+
+- **location:** `src/distributions/particle_distribution.jl`
+  `list = ParticleList(z; variables = vars, particle_parameters = pparams, kwargs...)`
+- **evidence:** The later keyword wins, so `kwargs` overrides the constructor's `vars`.
+  `ParticleDistribution(1, 1, 3; variables = (x = 1:1,))` builds a list whose
+  `keys(d.particles.indices)` are `(:x,)` over the `(2, 3)` matrix: `v` and `z` are gone, and no
+  error is thrown. The fix refuses `variables` in `kwargs` with an `ArgumentError`, as the
+  constructor does for a caller's `w` in `particle_parameters`.
+- **kind:** found late
+- **found:** 2026-12-18
+
+### K278 · No test passes a keyword other than `particle_parameters` through `ParticleDistribution(xdim, vdim, npart; kwargs...)` to the `ParticleList` constructor.
+
+- **location:** `test/distributions/particle_distribution.jl`
+  `@testset "the weight is a per-particle parameter" begin`
+- **evidence:** The docstring says the first form passes `kwargs` to the `ParticleList`
+  constructor. The call works: `ParticleDistribution(1, 1, 3; parameters = (m = 2.0,)).particles.m`
+  is `2.0`. No test of the suite makes such a call, so a constructor that drops `kwargs` passes
+  every test. The test to add is
+  `@test ParticleDistribution(1, 1, 3; parameters = (m = 2.0,)).particles.m == 2.0`.
+- **kind:** missing test
+- **found:** 2026-12-18
+
 ### K279 · The `ParticleTrajectory` that `run!(::SplittingMethod, h5file)` and the particle `run!(::GeometricIntegrator, h5file)` create has no concrete type, because the ParticleMethods 0.3 constructor reads its `NamedTuple` parameter back from the file and does not infer it.
 
 - **location:** `src/methods/splitting.jl`

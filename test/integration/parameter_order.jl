@@ -13,7 +13,8 @@ function typeparameter(x, name::Symbol)
 end
 
 # `ParticleDistribution(xdim, vdim, npart)` always fills `Float64` zeros, so the `Float32` case
-# builds its `ParticleList` from a `Float32` matrix, with the same variables.
+# builds its `ParticleList` from a `Float32` matrix, with `w` as a variable row beside `x`, `v` and
+# `z`.
 function particle_distribution(::Type{T}, xdim, vdim, npart) where {T}
     z = zeros(T, xdim + vdim + 1, npart)
     vars = (

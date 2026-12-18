@@ -11,14 +11,18 @@ f_p(x, v) = \sum_{\alpha = 1}^{N} w_\alpha \, \delta(x - x_\alpha) \, \delta(v -
 with `xdim` position and `vdim` velocity components per particle. It is a
 `DistributionFunction{DT, xdim, vdim}`, beside `SplineDistribution` and `GridDistribution`.
 
-The field `particles` is a `ParticleList` of ParticleMethods with the variables `x`, the
-`xdim × N` positions, `v`, the `vdim × N` velocities, `z`, the `(xdim + vdim) × N` phase-space
-coordinates, positions first, and `w`, the `1 × N` weights. All four are views of one
-`(xdim + vdim + 1) × N` matrix, so a write to one of them changes the others.
+The field `particles` is a `ParticleList` of ParticleMethods. The first form gives it the
+variables `x`, the `xdim × N` positions, `v`, the `vdim × N` velocities, and `z`, the
+`(xdim + vdim) × N` phase-space coordinates, positions first. All three are views of one
+`(xdim + vdim) × N` matrix, so a write to one of them changes the others. The weights `w` are a
+per-particle parameter of the list, a `1 × N` matrix stored beside the variables, because no
+method of this package changes them during a run; `w[1, n]` is the weight of particle `n`.
 
-The first form allocates `npart` particles of `Float64` zeros and passes `kwargs` to the
-`ParticleList` constructor. The second form wraps an existing list, whose element type is the
-element type of the distribution.
+The first form allocates `npart` particles of `Float64` zeros, with zero weights, and passes
+`kwargs` to the `ParticleList` constructor. A caller's `particle_parameters` are stored beside
+`w`; one that names `w` throws an `ArgumentError`. The second form wraps an existing list, whose
+element type is the element type of the distribution. Its list may hold `w` as a variable, for a
+scheme that changes the weights.
 
 ```julia
 dist = ParticleDistribution(1, 1, 1000)
@@ -34,15 +38,19 @@ struct ParticleDistribution{DT, XD, VD, PT <: ParticleList{DT}} <:
     end
 end
 
-function ParticleDistribution(xdim, vdim, npart::Int; kwargs...)
-    z = zeros(xdim+vdim+1, npart)
+function ParticleDistribution(
+        xdim, vdim, npart::Int; particle_parameters = NamedTuple(), kwargs...)
+    haskey(particle_parameters, :w) && throw(ArgumentError(
+        "ParticleDistribution sets the per-particle parameter w; write the weights into " *
+        "dist.particles.w, or pass a ParticleList to the second form"))
+    z = zeros(xdim+vdim, npart)
     vars = (
         x = 1:xdim,
         v = (xdim + 1):(xdim + vdim),
-        z = 1:(xdim + vdim),
-        w = (xdim + vdim + 1):(xdim + vdim + 1)
+        z = 1:(xdim + vdim)
     )
-    list = ParticleList(z; variables = vars, kwargs...)
+    pparams = merge(particle_parameters, (w = zeros(1, npart),))
+    list = ParticleList(z; variables = vars, particle_parameters = pparams, kwargs...)
     ParticleDistribution(xdim, vdim, list)
 end
 

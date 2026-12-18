@@ -243,7 +243,8 @@ end
 
 function SplittingMethod(
         model::VlasovPoisson{1, 1, <:ParticleDistribution}, tspan::Tuple, tstep::Real)
-    # the live view of the model's own weights, so that the deposit sees a change to them
+    # the model's own weights (the stored array or the live view), so that the deposit sees a
+    # change to them
     params = (w = model.distribution.particles.w,)
     _splitting_method(model, (v_advection!, VAcceleration(model)),
         (s_advection!, SAcceleration(model)), params, tspan, tstep, GeometricIntegrators.Strang())
