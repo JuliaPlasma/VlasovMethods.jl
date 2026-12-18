@@ -705,7 +705,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   | `coadjoint_maxwell_step!` | Float32 | 256 | 6668544 | 2.13 | 0 | 1.18 |
 
   The `[compat]` floors rise to `SimpleSplines = "0.6.4"`, `GeometricBrackets = "0.4.2"` and
-  `PoissonSolvers = "0.9.1"`. The last two are the first versions that admit SimpleSplines 0.6.
+  `PoissonSolvers = "0.9.1"`; the entry on SimpleSplines 0.9 under Breaking Changes raises them
+  further. The last two are the first versions that admit SimpleSplines 0.6.
   SimpleSplines 0.6.1 is the first with `CyclicBandedLU`; 0.6.2 and 0.6.3 refuse the invertible mass
   matrix on a domain of very wide cells because their circulance defect bound overflows, and 0.6.4
   bounds it without overflow (K244): with 0.6.2, `CoadjointSplineBasis((-floatmax(T) / 64, 0), 16,
@@ -1124,20 +1125,34 @@ their own, except for what they removed and narrowed, which is listed in full be
   1 and 2. A `Float32` `domain` with an integer or `Float32` `length_big_cell > 0` gives
   `Float32`; with a `Float64` `length_big_cell > 0` the mesh promotes to `Float64`. An integer or
   `Float64` `domain` gives `Float64`, as before.
-- **The re-exported B-spline bases are those of SimpleSplines 0.6.4.** The `[compat]` floor rises
-  from SimpleSplines 0.4 to 0.6.4 for its `CyclicBandedLU` and its overflow-free mass-matrix
-  defect bound (see Bug Fixes). In SimpleSplines 0.6
+- **The re-exported B-spline bases are those of SimpleSplines 0.9.** Against `v0.5.1`, the
+  `[compat]` bounds move from SimpleSplines `"0.4, 0.5"` to `"0.9"`, from PoissonSolvers
+  `"0.6.2, 0.7"` to `"0.12"`, from GeometricBrackets `"0.3.2, 0.4"` to `"0.5"` and from
+  GeometricBase `"0.15.1"` to `"0.15.7"`. PoissonSolvers 0.12 and GeometricBrackets 0.5 are the
+  first releases of the two that admit SimpleSplines 0.9 and no other SimpleSplines; SimpleSplines
+  0.9 and GeometricBrackets 0.5 require GeometricBase 0.15.7. These raise the floors that the
+  entry of the spline steps (K226, K244) under Bug Fixes, the entry on PoissonSolvers 0.9.1 under
+  Internal and the entry of GeometricIntegrators 0.21 below set: SimpleSplines `"0.6.4"`,
+  GeometricBrackets `"0.4.2"`, PoissonSolvers `"0.9.1"` and GeometricBase `"0.15.5"`.
+  SimpleSplines 0.9 keeps both `CyclicBandedLU` and the overflow-free mass-matrix defect bound
+  that the entry of the spline steps (K226, K244) relies on (see Bug Fixes). In SimpleSplines 0.6
   `BSplineBasis`, `PeriodicBSplineBasis` and `RecombinedBSplineBasis`, which VlasovMethods
   re-exports, subtype SimpleSplines' `AbstractSplineBasis` and no longer
   `CompactBasisFunctions.Basis` or `QuasiArrays.AbstractQuasiMatrix`: code that dispatches on
   those supertypes for these bases dispatches on `SimpleSplines.AbstractBSplineBasis` instead.
+  In SimpleSplines 0.9 a one-dimensional basis has no `axes`, `size`, `length` or `ndims` and no
+  lazy derivative `b'`, and `grid` is removed: use `eachindex(b)`, `nbasis(b)`,
+  `evaluate(b, j, x, d)` and `nodes(b)`. The re-exported `nbasis` is GeometricBase's generic.
+  VlasovMethods used none of these names except an unused import of `grid`, and its results do
+  not change.
 - **The package moves to GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8, and `run!`
   reads the status of each step.** `[compat]` bounds `GeometricIntegrators` by `"0.21"`,
-  `GeometricIntegratorsBase` by `"0.8"`, `GeometricBase` by `"0.15.5"`, `GeometricEquations` by
-  `"0.21.9"` and `ReducedComplexityModeling` by `"0.6.1"` (the first that admits GeometricSolutions
-  0.7), and `test/Project.toml` bounds `GeometricSolutions` by `"0.7.4"`; these raise the floors
-  that the entry of GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that
-  GeometricIntegrators 0.21 and GeometricIntegratorsBase 0.8 require. GeometricSolvers stays at
+  `GeometricIntegratorsBase` by `"0.8"`, `GeometricBase` by `"0.15.5"` (the entry above raises it
+  to `"0.15.7"`), `GeometricEquations` by `"0.21.9"` and `ReducedComplexityModeling` by `"0.6.1"`
+  (the first that admits GeometricSolutions 0.7), and `test/Project.toml` bounds
+  `GeometricSolutions` by `"0.7.4"`; these raise the floors that the entry of
+  GeometricIntegratorsBase `0.7.3` under Internal sets, to the floors that GeometricIntegrators 0.21
+  and GeometricIntegratorsBase 0.8 require. GeometricSolvers stays at
   `"0.1.8"` (the entry on `[compat] julia` below), above the 0.1.5 that GeometricIntegrators 0.21
   requires. An environment on GeometricIntegrators 0.19 or 0.20 does not resolve this version.
   GeometricIntegratorsBase 0.8 drops its GeometricSolvers extension: the `solver` field of the
@@ -1966,7 +1981,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.1.6. The floor of GeometricBase rises with it, from `0.15.1` to `0.15.4`, the lowest version
   that GeometricIntegratorsBase 0.7.3 admits, so that the `[compat]` floor names a version that
   resolves.
-- **`[compat]` bounds PoissonSolvers at 0.9.1 (compat only).** The bound is
+- **`[compat]` raises the PoissonSolvers floor to 0.9.1 (compat only).** The entry sets
   `PoissonSolvers = "0.9.1"`, where it was `"0.6.2, 0.7"`; PoissonSolvers 0.6.2 and 0.7 are no
   longer admitted, and the reason for the floor is in the K226 entry under Bug Fixes. No code
   changes for 0.9, which carries the changes of 0.8. PoissonSolvers 0.8 adds the 2D tensor-product
@@ -1978,8 +1993,8 @@ their own, except for what they removed and narrowed, which is listed in full be
   deflates a periodic 1D spline solve on a non-uniform mesh with the mass; the spline models solve a
   load of zero mean and shift the result to `∫φ dx = 0` themselves, so their potential changes by
   round-off only. The test groups `core` and `quality` passed with PoissonSolvers 0.6.2, 0.7.1,
-  0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them; only 0.9.1 and later 0.9
-  releases remain admitted.
+  0.8.0 and 0.9.1 on Julia 1.13.4, while the bound still admitted them. The entry on SimpleSplines
+  0.9 under Breaking Changes raises the bound to `"0.12"`, which admits no 0.9 release.
 - **The `ParticleMethods` compat bound moves from `0.2` to `0.3` (compat only).** ParticleMethods
   0.3 adds per-particle parameters and `ParticleTrajectory`, which the weight of a `ParticleList`
   and the trajectory output of `run!` will build on. ParticleMethods 0.3 defines no `h5save` and
