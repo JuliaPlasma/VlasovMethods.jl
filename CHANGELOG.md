@@ -2130,6 +2130,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   result with the reference, in place of its factors: the trailing columns of `X` and `V` belong to
   singular values of `S` far below the largest, so the order of the products of the potential-only
   K-field changes them by more than `8 * eps(T)`, while the grid values agree to `8 * eps(T)`.
+- **A new testset of `test/methods/splitting.jl` runs `run!(::SplittingMethod, h5file)` on a
+  model of `ParticleDistribution(xdim, vdim, npart)`, whose weights are a per-particle parameter
+  (test-only).** It checks that the file holds `w` once, as a per-particle parameter and not as a
+  variable, that each step holds the `xdim + vdim` rows of the state, that the first and the last
+  step carry the model's weights, and that the trajectory has one step per time of the solution.
+  A `run!` that writes `w` as a row of each step, and one that drops `w`, both fail it.
 
 ## [0.5.1] — 2026-11-25
 
