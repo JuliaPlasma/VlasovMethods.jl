@@ -2540,3 +2540,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   their equilibrium is not reached.
 - **kind:** defect
 - **found:** #256, review comment 7812038006 (finding 1)
+
+### K279 · The `ParticleTrajectory` that `run!(::SplittingMethod, h5file)` and the particle `run!(::GeometricIntegrator, h5file)` create has no concrete type, because the ParticleMethods 0.3 constructor reads its `NamedTuple` parameter back from the file and does not infer it.
+
+- **location:** `src/methods/splitting.jl`
+  `traj = ParticleMethods.ParticleTrajectory(h5, buffer, t₀, length(times))`
+- **evidence:** Julia 1.13.5, ParticleMethods 0.3:
+  `Base.return_types(ParticleMethods.ParticleTrajectory, (HDF5.File, typeof(buffer), Float64, Int))`
+  gives `ParticleTrajectory{Float64, Float64, NamedTuple{names, T}} where {names, T<:Tuple}`.
+  The step loop of `run!(::SplittingMethod, h5file)` therefore calls `push!(traj, buffer, t)`
+  dynamically, once per step, beside two HDF5 writes and a flush; `push!` itself infers. In
+  `run!(::GeometricIntegrator, h5file)` the call of `_write_output!` is the function barrier, so
+  its count of dynamic calls per step does not change. Both `run!` methods return a concrete type.
+  The fix is an inferable constructor in ParticleMethods.
+- **kind:** upstream
+- **found:** 2026-12-18, the pre-PR verification of the trajectory output of `run!`
