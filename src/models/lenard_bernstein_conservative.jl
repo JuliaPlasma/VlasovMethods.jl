@@ -116,7 +116,8 @@ function compute_coefficients(
         vp::AbstractArray{VT},
         values::AbstractVector = _local_buffers(
             distribution.basis, promote_type(eltype(distribution.spline), VT))) where {VT}
-    # a row view: `w[1, α]` on a stored `Matrix` makes this loop about a quarter slower
+    # a row view: `w[1, α]` on a stored `Matrix`, beside the `DomainError` message built in the
+    # loop, compiles to a slower loop
     w = view(particle_dist.particles.w, 1, :)
     fs = distribution.spline
 
