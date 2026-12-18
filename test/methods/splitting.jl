@@ -53,6 +53,38 @@ include("../helpers/external_fields.jl")
     end
 end
 
+# A model of the first `ParticleDistribution` form, whose weights are a per-particle parameter and
+# no row of the state: the file holds them once, beside the variables, and each step holds the
+# `xdim + vdim` rows of the state only.
+@testset "run!(::SplittingMethod, h5file) with the weights as a per-particle parameter" begin
+    xdim, vdim, npart = 3, 3, 4
+    dist = ParticleDistribution(xdim, vdim, npart)
+    dist.particles.z .= reshape(range(-1.1, 1.3; length = (xdim + vdim) * npart),
+        xdim + vdim, npart)
+    dist.particles.w .= [0.1 0.25 0.4 0.75]
+    w₀ = copy(dist.particles.w)
+    field = UniformField(SVector(0.1, -0.2, 0.05), SVector(0.3, 0.2, 1.7))
+    model = VlasovWithExternalFields(dist, field; charge = 2.0, mass = 3.0)
+    method = SplittingMethod(model, (0.0, 0.5), 0.1)
+    sol = GeometricIntegrators.integrate(method.integrator)
+
+    h5file = joinpath(mktempdir(), "splitting_weights.hdf5")
+    run!(method, h5file)
+    h5open(h5file, "r") do h5
+        # `w` is stored once, as a per-particle parameter, and is no variable
+        @test haskey(h5["particle_parameters"], "w")
+        @test read(h5["particle_parameters"]["w"]) == w₀
+        @test !haskey(h5["variables"], "w")
+        @test size(h5["particles"]) == (xdim + vdim, npart, length(sol.t))
+
+        traj = ParticleTrajectory(h5)
+        @test length(traj) == length(sol.t)
+        @test all(size(traj[k].list) == (xdim + vdim, npart) for k in eachindex(traj))
+        @test traj[1].w == traj[end].w == model.distribution.particles.w == w₀
+        @test traj[end].z == sol.q[end]
+    end
+end
+
 # The first step is the initial state of the problem, which the method copied from the model's
 # particles when it was built; a later change of the particles reaches neither.
 @testset "run!(::SplittingMethod, h5file) writes the initial state of the problem, $T" for T in (
