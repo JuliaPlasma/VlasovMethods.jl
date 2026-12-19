@@ -619,7 +619,7 @@ function entropy_value(v::AbstractArray{T},
     Base.require_one_based_indexing(v)
     cache = mlb.cache[T]
     _projection!(cache.rhs, cache.values, v, mlb.distribution, cache.sdist)
-    return CollisionEntropy(cache.sdist)()
+    return _collision_entropy!(cache.values, CollisionEntropy(cache.sdist))
 end
 
 function entropy_value(v::AbstractArray{T},
@@ -628,7 +628,7 @@ function entropy_value(v::AbstractArray{T},
     Base.require_one_based_indexing(v)
     cache = mlb.cache[T]
     _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, cache.sdist)
-    return CollisionEntropy(cache.sdist)()
+    return _collision_entropy!(cache.values, CollisionEntropy(cache.sdist))
 end
 
 function entropy_gradient!(∇S::AbstractArray, v::AbstractArray{T},

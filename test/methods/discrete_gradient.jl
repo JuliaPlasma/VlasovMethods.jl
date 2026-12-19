@@ -1124,3 +1124,194 @@ end
         @test custom_bytes > 1024
     end
 end
+
+# The Gonzalez gradient through the public `discrete_gradient!` in every residual of a step: a
+# step with this rule evaluates S_h at vⁿ and at the iterate in each residual, the reference of
+# the step that takes S_h(vⁿ) once.
+struct PublicGonzalez <: VM.DiscreteGradient end
+function VM.discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray, v1::AbstractArray,
+        model::VM.CollisionOperator, ::PublicGonzalez)
+    return VM.discrete_gradient!(∇̄S, v0, v1, model, GonzalezGradient())
+end
+
+# A step size and a tolerance at which a step of the fixture evaluates its residual at least 3
+# times: 4 times in `Float32` and more in `Float64`.
+dg_step_parameters(::Type{Float32}) = (8.0f-3, 1.0f-5)
+dg_step_parameters(::Type{Float64}) = (2e-3, 1e-12)
+
+@testset "a Gonzalez step equals the step that evaluates S_h(vⁿ) in every residual, $T" for T in (
+    Float32, Float64)
+    Δt, abstol = dg_step_parameters(T)
+    model = fixture(T)
+    ref = fixture(T)
+    vn = copy(model.distribution.particles.v)
+    for _ in 1:3
+        r = discrete_gradient_step!(model, Δt; abstol, gradient = GonzalezGradient())
+        rr = discrete_gradient_step!(ref, Δt; abstol, gradient = PublicGonzalez())
+        @test r.iterations ≥ 3
+        @test r == rr
+        @test model.distribution.particles.v == ref.distribution.particles.v
+    end
+    @test eltype(model.distribution.particles.v) === T
+    @test model.distribution.particles.v != vn
+
+    # the same through the step of the `CollisionIntegrator`
+    model = fixture(T)
+    ref = fixture(T)
+    int = CollisionIntegrator(model, Δt; scheme = DiscreteGradientScheme(), abstol)
+    int_ref = CollisionIntegrator(
+        ref, Δt; scheme = DiscreteGradientScheme(PublicGonzalez()), abstol)
+    for _ in 1:3
+        @test step!(int) == step!(int_ref)
+        @test model.distribution.particles.v == ref.distribution.particles.v
+    end
+    @test model.distribution.particles.v != vn
+end
+
+# A pure B-spline 1D `MetriplecticLenardBernstein` on cubic splines of 16 cells of [-5, 5], with
+# the projection of a shifted Gaussian plus 0.01; with `zero_block`, the first four coefficients
+# are zero, so that f_s is zero at the first quadrature nodes.
+function spline_mlb_1d(::Type{T}; zero_block = false) where {T}
+    basis = BSplineBasis(UniformMesh(16, T(-5) .. T(5)), 3, Free())
+    sd = SplineDistribution(1, 1, basis, SplineQuadrature(basis), zeros(T, nbasis(basis)))
+    project_function(v -> exp(-(v[1] - 0.3)^2 / 1.2) / sqrt(1.2π) + 0.01, sd)
+    zero_block && (sd.coefficients[1:4] .= 0)
+    return MetriplecticLenardBernstein(sd, CollisionEntropy(sd); ν = T(0.8))
+end
+
+@testset "a Newton step of a pure B-spline model with the Gonzalez gradient, $T" for T in (
+    Float32, Float64)
+    Δt = T(0.15)
+    abstol = T == Float32 ? T(1e-5) : T(1e-12)
+    model = spline_mlb_1d(T)
+    ref = spline_mlb_1d(T)
+    f0 = copy(model.distribution.coefficients)
+    r = discrete_gradient_step!(model, Δt; abstol, gradient = GonzalezGradient())
+    rr = discrete_gradient_step!(ref, Δt; abstol, gradient = PublicGonzalez())
+    @test r == rr
+    @test r.residual ≤ abstol
+    @test eltype(model.distribution.coefficients) === T
+    @test model.distribution.coefficients != f0
+    @test model.distribution.coefficients == ref.distribution.coefficients
+
+    # f_s zero at a node: the same `DomainError` as the reference, and the state untouched
+    model = spline_mlb_1d(T; zero_block = true)
+    ref = spline_mlb_1d(T; zero_block = true)
+    f0 = copy(model.distribution.coefficients)
+    err(m, g) =
+        try
+            discrete_gradient_step!(m, Δt; abstol, gradient = g)
+            nothing
+        catch e
+            e
+        end
+    e = err(model, GonzalezGradient())
+    @test e isa DomainError
+    @test sprint(showerror, e) == sprint(showerror, err(ref, PublicGonzalez()))
+    @test occursin("the projected distribution is zero or not finite", sprint(showerror, e))
+    @test model.distribution.coefficients == f0
+end
+
+# The bytes of a warm call of `f` of two arguments, through a barrier of concrete types.
+alloc2(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
+call_entropy(sd) = CollisionEntropy(sd)()
+copy_first_2(a, b) = copy(a)
+
+@testset "the entropy of a particle model allocates nothing, $T" for T in (Float32, Float64)
+    @test alloc2(copy_first_2, zeros(T, 8), 0) > 0
+    @test _alloc_energy(copy, zeros(T, 8)) > 0
+    pw = fixture(T)
+    v = copy(pw.distribution.particles.v)
+    S = VM.entropy_value(v, pw)
+    @test S isa T
+    @test S == Sh(v, pw)
+    sd = pw.cache[T].sdist
+    v1 = v .+ T.(1e-3 .* randn(StableRNG(12), size(v)...))
+    g = similar(v)
+    if Base.JLOptions().code_coverage == 0
+        @test alloc2(VM.entropy_value, v, pw) == 0
+        @test _alloc_energy(call_entropy, sd) < 1024
+        @test _alloc5(VM.discrete_gradient!, g, v, v1, pw, GonzalezGradient()) == 0
+    end
+    for make_m in (mlb_dg_fixture_1d, mlb_dg_fixture_2d)
+        mlb = make_m(T)
+        vm = copy(VM.state_array(mlb))
+        vm1 = vm .+ T.(1e-3 .* randn(StableRNG(13), size(vm)...))
+        gm = similar(vm)
+        @test VM.entropy_value(vm, mlb) isa T
+        if Base.JLOptions().code_coverage == 0
+            @test alloc2(VM.entropy_value, vm, mlb) == 0
+            @test _alloc_energy(call_entropy, mlb.cache[T].sdist) < 1024
+            @test _alloc5(VM.discrete_gradient!, gm, vm, vm1, mlb, GonzalezGradient()) == 0
+        end
+    end
+end
+
+# A `PairwiseLandau` that counts its evaluations of S_h, and those at a state equal to `vn`.
+struct CountingModel{MT, DT, CT, D, ST} <: VM.CollisionOperator
+    inner::MT
+    distribution::DT
+    cache::CT
+    ν::D
+    solver::ST
+    vn::Matrix{Float64}
+    evals::Base.RefValue{Int}
+    at_vn::Base.RefValue{Int}
+end
+function CountingModel(inner)
+    vn = Float64.(inner.distribution.particles.v)
+    return CountingModel(inner, inner.distribution, inner.cache, inner.ν, inner.solver, vn,
+        Ref(0), Ref(0))
+end
+function VM.entropy_value(v::AbstractArray, m::CountingModel)
+    m.evals[] += 1
+    v == m.vn && (m.at_vn[] += 1)
+    return VM.entropy_value(v, m.inner)
+end
+function VM.entropy_gradient!(∇S::AbstractArray, v::AbstractArray, m::CountingModel)
+    VM.entropy_gradient!(∇S, v, m.inner)
+end
+function VM.apply_bracket!(y::AbstractArray, v::AbstractArray, x::AbstractArray,
+        m::CountingModel)
+    VM.apply_bracket!(y, v, x, m.inner)
+end
+VM._supports_discrete_gradient(::CountingModel) = true
+VM._check_dg_size(name, a, m::CountingModel) = VM._check_dg_size(name, a, m.inner)
+VM._dg_node_buffer(m::CountingModel, ::Type{T}) where {T} = VM._dg_node_buffer(m.inner, T)
+VM._model_dg_solver(m::CountingModel) = VM._model_dg_solver(m.inner)
+VM._check_step_model(m::CountingModel) = VM._check_step_model(m.inner)
+function VM._validate_accepted_state!(v::AbstractArray, m::CountingModel)
+    VM._validate_accepted_state!(v, m.inner)
+end
+
+@testset "a Gonzalez step evaluates S_h at vⁿ at most once, $T" for T in (Float32, Float64)
+    Δt, abstol = dg_step_parameters(T)
+
+    # the public gradient: none at v1 == v0, two otherwise
+    cm = CountingModel(fixture(T))
+    v0 = copy(cm.distribution.particles.v)
+    g = similar(v0)
+    VM.discrete_gradient!(g, v0, copy(v0), cm, GonzalezGradient())
+    @test cm.evals[] == 0
+    v1 = v0 .+ T.(1e-3 .* randn(StableRNG(11), 2, size(v0, 2)))
+    VM.discrete_gradient!(g, v0, v1, cm, GonzalezGradient())
+    @test cm.evals[] == 2
+    @test cm.at_vn[] == 1
+
+    # a step: the counted model takes the step of the model it wraps
+    cm = CountingModel(fixture(T))
+    ref = fixture(T)
+    r = discrete_gradient_step!(cm, Δt; abstol, gradient = GonzalezGradient())
+    @test r == discrete_gradient_step!(ref, Δt; abstol, gradient = GonzalezGradient())
+    @test cm.distribution.particles.v == ref.distribution.particles.v
+    k = r.iterations
+    @test k ≥ 3
+    @test cm.at_vn[] ≤ 1
+    @test cm.evals[] ≤ k + 1
+
+    # the control: the rule that evaluates S_h(vⁿ) in every residual exceeds both bounds
+    cm = CountingModel(fixture(T))
+    r = discrete_gradient_step!(cm, Δt; abstol, gradient = PublicGonzalez())
+    @test cm.at_vn[] > 1
+    @test cm.evals[] > r.iterations + 1
+end

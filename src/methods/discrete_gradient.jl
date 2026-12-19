@@ -48,9 +48,8 @@ The [`GonzalezGradient`](@ref) of the entropy `S_h` of a metriplectic `Collision
 [`MetriplecticLenardBernstein`](@ref), or pure B-spline 2D [`Landau`](@ref)) between the
 states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit
 for bit. A call evaluates `∇S_h` at the midpoint and, where `v1 ≠ v0`, `S_h` at `v1` and `v0`
-via `entropy_value`. For particle models a call allocates nothing at `v1 == v0` and allocates
-on the two evaluations of `S_h` by [`CollisionEntropy`](@ref) otherwise; for pure B-spline
-models it allocates nothing. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on
+via `entropy_value`, which evaluates the spline into the buffers of the model's cache. A call
+allocates nothing, for particle and pure B-spline models alike. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on
 non-1-based indexing, a narrowing output element type, or aliasing with inputs or model cache
 buffers.
 """
@@ -63,7 +62,7 @@ end
 # `S0`, which takes the value at its first evaluation, so that the residuals of one step, whose
 # `v0` is the step's fixed `vⁿ`, evaluate S_h(vⁿ) at most once.
 _entropy_at_start(::Nothing, v0, model) = entropy_value(v0, model)
-function _entropy_at_start(S0::Base.RefValue, v0, model)
+function _entropy_at_start(S0::Ref, v0, model)
     s = S0[]
     s === nothing || return s
     s = entropy_value(v0, model)

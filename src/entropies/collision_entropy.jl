@@ -8,7 +8,8 @@ end
 
 distribution(ent::CollisionEntropy) = ent.distribution
 
-# One method per velocity dimensionality, because the two quadratures report their grid
+# `_collision_entropy!` has one method per velocity dimensionality, because the two quadratures
+# report their grid
 # differently and must not be conflated: a `SplineQuadrature` returns the nodes as a plain
 # vector, a `TensorProductQuadrature` as a tuple of per-axis vectors. Splatting the former into
 # `Iterators.product` produces one point of as many components as there are nodes.
@@ -29,8 +30,19 @@ collision operators. ``\log |f_s|`` equals ``\log (f_s)`` where ``f_s > 0``, and
 defined where the ``L^2`` projection of a particle distribution undershoots below zero. A node
 where ``f_s`` is zero or not finite throws a `DomainError`, because ``\log |f_s|`` is undefined
 there.
+
+The spline is evaluated at each node into one buffer per velocity axis, of the length of the
+support of a basis function, which a call allocates once.
 """
-function (ent::CollisionEntropy{XD, 1})() where {XD}
+function (ent::CollisionEntropy)()
+    sdist = ent.distribution
+    return _collision_entropy!(_local_buffers(sdist.basis, eltype(sdist)), ent)
+end
+
+# S_h of `ent`, with the spline evaluated into `values`, the per-axis buffers of
+# `_local_buffers(sdist.basis, eltype(sdist))`; the `entropy_value` of a particle model passes
+# those of its cache, so that it allocates nothing.
+function _collision_entropy!(values, ent::CollisionEntropy{XD, 1}) where {XD}
     sdist = ent.distribution
     q = sdist.quadrature
     fs = sdist.spline
@@ -39,24 +51,25 @@ function (ent::CollisionEntropy{XD, 1})() where {XD}
 
     S = zero(eltype(sdist))
     for r in eachindex(x)
-        f = fs(x[r])
+        f = _spline_value!(values, fs.basis, fs.coefficients, x[r])
         _check_log_defined(f, x[r])
         S += w[r] * f * log(abs(f))
     end
     return S
 end
 
-function (ent::CollisionEntropy{XD, VD})() where {XD, VD}
+function _collision_entropy!(values, ent::CollisionEntropy{XD, VD}) where {XD, VD}
     sdist = ent.distribution
     q = sdist.quadrature
     fs = sdist.spline
     X = quadrature_nodes(q)
     W = quadrature_weights(q)
+    PT = typeof(eps(zero(eltype(sdist))))
 
     S = zero(eltype(sdist))
     for idx in CartesianIndices(map(length, X))
         pt = ntuple(k -> X[k][idx[k]], VD)
-        f = fs(pt)
+        f = evaluate!(values, fs.basis, fs.coefficients, map(PT, pt))
         _check_log_defined(f, pt)
         S += prod(ntuple(k -> W[k][idx[k]], VD)) * f * log(abs(f))
     end

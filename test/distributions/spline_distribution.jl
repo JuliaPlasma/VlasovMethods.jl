@@ -314,6 +314,30 @@ end
     @test isapprox(CollisionEntropy(sd2)(), S2; rtol = 1e-12)
 end
 
+# The entropy against the sum over the nodes of the point evaluation `fs(p)`, to 8 eps(T) times
+# the sum of the absolute values of its terms, in one and two velocity dimensions.
+@testset "the entropy is the sum of the point evaluations, $T" for T in (Float32, Float64)
+    sd1 = SplineDistribution(1, 1, 9, 3, (T(-4), T(4)), 0, Free())
+    project_function(v -> exp(-4v^2), sd1)
+    x = quadrature_nodes(sd1.quadrature)
+    w = quadrature_weights(sd1.quadrature)
+    terms1 = [w[r] * sd1.spline(x[r]) * log(abs(sd1.spline(x[r]))) for r in eachindex(x)]
+    S1 = CollisionEntropy(sd1)()
+    @test S1 isa T
+    @test abs(S1 - foldl(+, terms1)) ≤ 8 * eps(T) * sum(abs, terms1)
+
+    sd2 = SplineDistribution(1, 2, 7, 3, (T(-4), T(4)), 0, Free())
+    project_function(v -> exp(-(v[1]^2 + 2v[2]^2) / 2) / (2π) + v[1] / 50, sd2)
+    X = quadrature_nodes(sd2.quadrature)
+    W = quadrature_weights(sd2.quadrature)
+    terms2 = [W[1][i] * W[2][j] * sd2.spline((X[1][i], X[2][j])) *
+              log(abs(sd2.spline((X[1][i], X[2][j]))))
+              for i in eachindex(X[1]), j in eachindex(X[2])]
+    S2 = CollisionEntropy(sd2)()
+    @test S2 isa T
+    @test abs(S2 - foldl(+, terms2)) ≤ 8 * eps(T) * sum(abs, terms2)
+end
+
 # log|f_s| is -Inf at a zero of f_s and undefined at a non-finite value, so the entropy and the
 # vector 𝕃 of `compute_J!` refuse both.
 @testset "a zero projection throws" begin
