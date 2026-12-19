@@ -1247,27 +1247,35 @@ copy_first_2(a, b) = copy(a)
     end
 end
 
-# A `PairwiseLandau` that counts its evaluations of S_h, and those at a state equal to `vn`.
-struct CountingModel{MT, DT, CT, D, ST} <: VM.CollisionOperator
+# A collision model, a `PairwiseLandau` or a pure B-spline model, that counts its evaluations of
+# S_h, those at a state equal to `vn`, and those at a state of another element type (the dual
+# numbers of a Newton Jacobian); `catch_de` selects the branch of the residual that catches a
+# `DomainError`.
+struct CountingModel{MT, DT, CT, D, ST, VT} <: VM.CollisionOperator
     inner::MT
     distribution::DT
     cache::CT
     ν::D
     solver::ST
-    vn::Matrix{Float64}
+    vn::VT
+    catch_de::Bool
     evals::Base.RefValue{Int}
     at_vn::Base.RefValue{Int}
+    other_type::Base.RefValue{Int}
 end
-function CountingModel(inner)
-    vn = Float64.(inner.distribution.particles.v)
+function CountingModel(inner; catch_de = false)
+    vn = Float64.(VM.state_array(inner))
     return CountingModel(inner, inner.distribution, inner.cache, inner.ν, inner.solver, vn,
-        Ref(0), Ref(0))
+        catch_de, Ref(0), Ref(0), Ref(0))
 end
 function VM.entropy_value(v::AbstractArray, m::CountingModel)
     m.evals[] += 1
     v == m.vn && (m.at_vn[] += 1)
+    eltype(v) === eltype(VM.state_array(m.inner)) || (m.other_type[] += 1)
     return VM.entropy_value(v, m.inner)
 end
+VM._catch_trial_domain_error(m::CountingModel) = m.catch_de
+VM._apply_dg_rhs!(f, v, ∇̄S, ν, m::CountingModel) = VM._apply_dg_rhs!(f, v, ∇̄S, ν, m.inner)
 function VM.entropy_gradient!(∇S::AbstractArray, v::AbstractArray, m::CountingModel)
     VM.entropy_gradient!(∇S, v, m.inner)
 end
@@ -1314,4 +1322,105 @@ end
     r = discrete_gradient_step!(cm, Δt; abstol, gradient = PublicGonzalez())
     @test cm.at_vn[] > 1
     @test cm.evals[] > r.iterations + 1
+end
+
+@testset "a Gonzalez step that catches a DomainError evaluates S_h at vⁿ at most once, $T" for T in (
+    Float32, Float64)
+    Δt, abstol = dg_step_parameters(T)
+    cm = CountingModel(fixture(T); catch_de = true)
+    @test VM._catch_trial_domain_error(cm)
+    ref = fixture(T)
+    r = discrete_gradient_step!(cm, Δt; abstol, gradient = GonzalezGradient())
+    @test r == discrete_gradient_step!(ref, Δt; abstol, gradient = GonzalezGradient())
+    @test cm.distribution.particles.v == ref.distribution.particles.v
+    @test eltype(cm.distribution.particles.v) === T
+    k = r.iterations
+    @test k ≥ 3
+    @test cm.at_vn[] ≤ 1
+    @test cm.evals[] ≤ k + 1
+
+    # the control: the rule that evaluates S_h(vⁿ) in every residual
+    cm = CountingModel(fixture(T); catch_de = true)
+    discrete_gradient_step!(cm, Δt; abstol, gradient = PublicGonzalez())
+    @test cm.at_vn[] > 1
+end
+
+# The residuals of a Newton step evaluate S_h at the primal iterates and, for the Jacobian, at
+# dual numbers: `other_type` counts the second, which reach the dual branch of the residual.
+@testset "a Newton step of a pure B-spline model evaluates S_h at vⁿ at most once, $T, catch_de = $catch_de" for T in (
+        Float32, Float64),
+    catch_de in (true, false)
+
+    Δt = T(0.15)
+    abstol = T == Float32 ? T(1e-5) : T(1e-12)
+    cm = CountingModel(spline_mlb_1d(T); catch_de)
+    @test VM._catch_trial_domain_error(cm) == catch_de
+    ref = spline_mlb_1d(T)
+    f0 = copy(ref.distribution.coefficients)
+    r = discrete_gradient_step!(cm, Δt; abstol, gradient = GonzalezGradient())
+    @test r == discrete_gradient_step!(ref, Δt; abstol, gradient = GonzalezGradient())
+    @test cm.distribution.coefficients == ref.distribution.coefficients
+    @test eltype(cm.distribution.coefficients) === T
+    @test cm.distribution.coefficients != f0
+    @test cm.other_type[] ≥ 1
+    @test cm.at_vn[] ≤ 1
+    @test cm.evals[] - cm.other_type[] ≤ r.iterations + 1
+
+    # the control: the rule that evaluates S_h(vⁿ) in every residual, the dual ones included
+    cm = CountingModel(spline_mlb_1d(T); catch_de)
+    discrete_gradient_step!(cm, Δt; abstol, gradient = PublicGonzalez())
+    @test cm.at_vn[] > cm.other_type[] ≥ 1
+end
+
+# A `PairwiseLandau` whose S_h is evaluated in `Float64` whatever the element type of the state.
+struct WideEntropyModel{MT, DT, CT, D, ST} <: VM.CollisionOperator
+    inner::MT
+    distribution::DT
+    cache::CT
+    ν::D
+    solver::ST
+end
+function WideEntropyModel(inner)
+    WideEntropyModel(inner, inner.distribution, inner.cache, inner.ν, inner.solver)
+end
+function VM.entropy_value(v::AbstractArray, m::WideEntropyModel)
+    VM.entropy_value(Float64.(v), m.inner)
+end
+function VM.entropy_gradient!(∇S::AbstractArray, v::AbstractArray, m::WideEntropyModel)
+    VM.entropy_gradient!(∇S, v, m.inner)
+end
+function VM.apply_bracket!(y::AbstractArray, v::AbstractArray, x::AbstractArray,
+        m::WideEntropyModel)
+    VM.apply_bracket!(y, v, x, m.inner)
+end
+VM._supports_discrete_gradient(::WideEntropyModel) = true
+VM._check_dg_size(name, a, m::WideEntropyModel) = VM._check_dg_size(name, a, m.inner)
+function VM._dg_node_buffer(m::WideEntropyModel, ::Type{T}) where {T}
+    VM._dg_node_buffer(m.inner, T)
+end
+VM._model_dg_solver(m::WideEntropyModel) = VM._model_dg_solver(m.inner)
+VM._check_step_model(m::WideEntropyModel) = VM._check_step_model(m.inner)
+function VM._validate_accepted_state!(v::AbstractArray, m::WideEntropyModel)
+    VM._validate_accepted_state!(v, m.inner)
+end
+
+@testset "a Gonzalez step keeps S_h(vⁿ) in the type of the entropy, $T" for T in (
+    Float32, Float64)
+    Δt, abstol = dg_step_parameters(T)
+    a = WideEntropyModel(fixture(T))
+    b = WideEntropyModel(fixture(T))
+    v = copy(a.distribution.particles.v)
+    @test VM.entropy_value(v, a) isa Float64
+    for _ in 1:3
+        r = discrete_gradient_step!(a, Δt; abstol, gradient = GonzalezGradient())
+        @test r == discrete_gradient_step!(b, Δt; abstol, gradient = PublicGonzalez())
+        @test a.distribution.particles.v == b.distribution.particles.v
+    end
+    @test eltype(a.distribution.particles.v) === T
+    @test a.distribution.particles.v != v
+
+    # the holder of S_h(vⁿ): one for the Gonzalez gradient only
+    pw = fixture(T)
+    @test VM._entropy_at_start_ref(GonzalezGradient(), v, pw) isa Ref{Union{Nothing, T}}
+    @test VM._entropy_at_start_ref(AVFGradient(5), v, pw) === nothing
 end

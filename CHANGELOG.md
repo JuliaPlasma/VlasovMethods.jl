@@ -24,10 +24,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   the coupled term of `compute_L!` also sums `A^{cd}_a = Σ_b s_b U^{cd}_{ab}`, in the order over
   `b` of before, so the `Q²` kernel evaluations are paid once instead of twice; the sums are
   bitwise the same, and `𝕃` moves by round-off, because the first term is now added after the
-  second. The residual of `discrete_gradient_step!` and of the `CollisionIntegrator` step with
-  the `GonzalezGradient` takes `S_h(vⁿ)` at its first evaluation and reuses it in every later
-  residual, in every member of a `Fallback` and in the dual branch; the accepted state is
-  bitwise that of before, and the public `discrete_gradient!` keeps its signature and result.
+  second: against `775e1c40`, by at most `83 eps(T) max|𝕃|` on the cubic fixture of
+  `test/models/landau.jl` (`Q = 1600`) and `5 eps(T) max|𝕃|` on its linear fixture (`Q = 36`),
+  for `γ = -3` and `0` in `Float32` and `Float64`. The residual of `discrete_gradient_step!`
+  and of the `CollisionIntegrator` step with the `GonzalezGradient` takes `S_h(vⁿ)` at its
+  first evaluation and reuses it in every later residual, in every member of a `Fallback` and
+  in the dual branch, where `entropy_value` returns the element type of the state, as every
+  model of the package does; the accepted state is bitwise that of before, and the public
+  `discrete_gradient!` keeps its signature and result.
   `CollisionEntropy` evaluates the spline into one buffer per axis instead of one per node, and
   the `entropy_value` of `PairwiseLandau` and of the particle `MetriplecticLenardBernstein`
   passes the buffer of its cache. `scripts/landau_assembly_cost.jl` measures the three on the

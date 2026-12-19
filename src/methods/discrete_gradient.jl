@@ -60,13 +60,14 @@ end
 
 # S_h(v0) of the Gonzalez gradient: evaluated where `S0` is `nothing`; else read from the `Ref`
 # `S0`, which takes the value at its first evaluation, so that the residuals of one step, whose
-# `v0` is the step's fixed `vⁿ`, evaluate S_h(vⁿ) at most once.
+# `v0` is the step's fixed `vⁿ`, evaluate S_h(vⁿ) at most once. A value of another type than the
+# `Ref`'s, such as an entropy wider than the state, is not kept, so that it is not rounded.
 _entropy_at_start(::Nothing, v0, model) = entropy_value(v0, model)
-function _entropy_at_start(S0::Ref, v0, model)
+function _entropy_at_start(S0::Ref{Union{Nothing, T}}, v0, model) where {T}
     s = S0[]
     s === nothing || return s
     s = entropy_value(v0, model)
-    S0[] = s
+    s isa T && (S0[] = s)
     return s
 end
 
@@ -305,6 +306,13 @@ end
     return hasfield(P, :Φw) ? p.Φw : nothing
 end
 
+# The holder of the step's S_h(vⁿ): a `Ref` of the state's element type for the Gonzalez
+# gradient, and `nothing` for a gradient that evaluates no S_h.
+_entropy_at_start_ref(::DiscreteGradient, vn, model) = nothing
+function _entropy_at_start_ref(::GonzalezGradient, vn, model)
+    return Ref{Union{Nothing, eltype(vn)}}(nothing)
+end
+
 @inline function _solve_entropy_at_start(p::P) where {P}
     return hasfield(P, :S0) ? p.S0 : nothing
 end
@@ -467,7 +475,7 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         last_x = last_x,
         entropy_shift = entropy_shift,
         Φw = Φw,
-        S0 = Ref{Union{Nothing, eltype(solve_vn)}}(nothing))
+        S0 = _entropy_at_start_ref(gradient, solve_vn, model))
 
     copyto!(x0, solve_vn)
     xsol, status = _run_solve!(solver, x0, solve_params, solve_options)
@@ -591,12 +599,13 @@ state is untouched.
 # Cost
 
 With the default `method`, a step reuses the model's preallocated solver workspace and cache work
-arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step with
-[`AVFGradient`](@ref) or [`GonzalezGradient`](@ref) allocates at most 1 KiB. A custom `method`
-builds a fresh solver without mutating the cached one. With [`GonzalezGradient`](@ref), a step
-evaluates ``S_h(z^n)`` at most once, for all its evaluations of ``f`` and every member of a
-`Fallback`, and ``S_h`` at the iterate once per evaluation of ``f`` at an iterate other than
-``z^n``.
+arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step of a
+particle model with [`AVFGradient`](@ref) or [`GonzalezGradient`](@ref) allocates at most
+1 KiB. A custom `method` builds a fresh solver without mutating the cached one. With
+[`GonzalezGradient`](@ref), the evaluations of ``f`` of a step, in every member of a `Fallback`
+and in a Jacobian, evaluate ``S_h(z^n)`` at most once where `entropy_value` returns the element
+type of the state, and ``S_h`` at the iterate once per evaluation of ``f`` at an iterate other
+than ``z^n``.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),
