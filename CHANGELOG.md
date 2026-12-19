@@ -15,6 +15,23 @@ makes it worth keeping. The 69 commits from `v0.2.1` to this file's first commit
 their own, except for what they removed and narrowed, which is listed in full below against
 `v0.2.1`: four exports leave `names(VlasovMethods)` and eight `[compat]` entries lost versions.
 
+## [Unreleased]
+
+### Internal
+
+- **The public-access checks of ExplicitImports run on the package module (K82, in part).**
+  `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and
+  `check_all_explicit_imports_are_public` for `VlasovMethods`. The 12 qualified accesses of
+  internals of Base, LinearAlgebra, FFTW and HDF5 that have no public spelling (among them
+  `Base.Experimental.register_error_hint`, the documented route for an error hint) are on the
+  `ignore` list of the access check. `Base.checked_add` and `Base.mul_with_overflow` are now
+  spelled `Base.Checked.checked_add` and `Base.Checked.mul_with_overflow`, their public names.
+  The imports of `multiindex` and `linearindex` of MultiIndexArrays and of `TanhActivation` of
+  AbstractNeuralNetworks, which those packages do not declare public, are on the `ignore` list of
+  the import check, and K82 keeps them.
+- **`[compat]`: GeometricIntegratorsBase 0.8.2.** It is the first release that declares
+  `solutionstep` public, which the qualified-access check requires.
+
 ## [0.6.0] — 2026-12-19
 
 ### New Features

@@ -21,9 +21,18 @@ const MAKIE_EXT = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
     @test check_all_explicit_imports_via_owners(VlasovMethods) === nothing
     @test check_all_qualified_accesses_via_owners(VlasovMethods) === nothing
     @test check_no_self_qualified_accesses(VlasovMethods) === nothing
-    # `check_all_explicit_imports_are_public` and `check_all_qualified_accesses_are_public` fail
-    # for the package module and are left out: it takes names that their modules do not declare
-    # public (K82 in KNOWN_ISSUES.md).
+    # Each explicit import and each qualified access names a public name, except the internals
+    # of Base, LinearAlgebra, FFTW and HDF5 below, and the imports of `multiindex`, `linearindex`
+    # and `TanhActivation`, which MultiIndexArrays and AbstractNeuralNetworks do not declare
+    # public (K82 in KNOWN_ISSUES.md). None of the internals has a public spelling.
+    # `Base.Experimental.register_error_hint` is the route that Julia documents for an error
+    # hint.
+    @test check_all_qualified_accesses_are_public(VlasovMethods;
+        ignore = (:Callable, :Experimental, :RefValue, :liblapack_name, :mightalias,
+            :register_error_hint, :BlasInt, Symbol("@blasfunc"), :RODFT00, :plan_r2r!, :r2r!,
+            :H5DataStore)) === nothing
+    @test check_all_explicit_imports_are_public(VlasovMethods;
+        ignore = (:multiindex, :linearindex, :TanhActivation)) === nothing
 
     # The multi-modal extension imports each name explicitly, from the module that owns it and
     # declares it public, imports nothing it does not use, and qualifies no name with its own

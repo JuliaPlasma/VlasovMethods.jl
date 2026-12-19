@@ -326,29 +326,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** #101
 
-### K82 · The package module imports names that their modules do not declare public.
+### K82 · The package imports three names that their modules do not declare public.
 
-- **location:** `src/VlasovMethods.jl`
-- **evidence:** with ExplicitImports 1.15.0 and `GeometricMachineLearning` loaded,
-  `check_all_qualified_accesses_are_public(VlasovMethods)` names 16 qualified accesses
-  (Julia 1.13.5, SimpleSplines 0.6.6, GeometricSolvers 0.1.9), each with the file it occurs in:
-  `Base.Callable`, `Base.Experimental`, `Base.Experimental.register_error_hint`,
-  `Base.RefValue`, `Base.liblapack_name`, `Base.mightalias`, `Base.Checked.mul_with_overflow`,
-  `LinearAlgebra.BlasInt`, `LinearAlgebra.BLAS.@blasfunc`, `FFTW.RODFT00`, `FFTW.plan_r2r!`,
-  `FFTW.r2r!`, `GeometricIntegratorsBase.solutionstep`, `HDF5.H5DataStore`,
-  `PoissonSolvers.rhs` and `PoissonSolvers.update!`. The count depends on the resolved versions:
-  with an earlier SimpleSplines that does not declare them public, it also names
-  `SimpleSplines.ContractWorkspace` and `SimpleSplines.KroneckerMassWorkspace`, 18 in all. The
-  two accesses of `Base.Experimental` register the error hint of `__init__`, which is the route
-  that Julia documents for an error hint.
-  `check_all_explicit_imports_are_public(VlasovMethods)` names `TanhActivation` of
-  `ext/VlasovMethodsHNNExt.jl`, and `multiindex` and `linearindex` of `MultiIndexArrays` in
-  `src/VlasovMethods.jl`. `test/quality/explicit_imports.jl` checks
-  the implicit imports, the stale imports and the owners of the package, the implicit, stale,
-  owner and public checks of `MultiModalAutoEncoderExt` and the implicit and stale checks of
-  `VlasovMethodsMakieExt`, and leaves the public checks of the package out, with a comment that
-  names this entry.
-- **kind:** defect
+- **location:** `src/VlasovMethods.jl` `using MultiIndexArrays:`
+- **evidence:** with ExplicitImports 1.15, MultiIndexArrays 0.1.3, AbstractNeuralNetworks 0.10.1
+  and Julia 1.13, `check_all_explicit_imports_are_public(VlasovMethods)` names `multiindex` and
+  `linearindex`, imported at `src/VlasovMethods.jl` `using MultiIndexArrays:`, and
+  `TanhActivation`, imported at `ext/VlasovMethodsHNNExt.jl` `using AbstractNeuralNetworks:`.
+  MultiIndexArrays exports neither function and declares nothing public; AbstractNeuralNetworks
+  0.11 exports `IdentityActivation`, `SigmoidActivation` and the other activations, but not
+  `TanhActivation`. `test/quality/explicit_imports.jl` runs the check with these three names on
+  its `ignore` list. The fix is a `public` declaration or an export upstream, then a compat floor
+  here and the removal of the names from the list.
+- **kind:** upstream
 - **found:** 2026-11-03
 
 ### K83 · The odd latent coordinates of the tied grid and low-rank frontends agree with the spline frontend at a lower order than the even ones.
