@@ -25,9 +25,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   internals of Base, LinearAlgebra, FFTW and HDF5 that have no public spelling (among them
   `Base.Experimental.register_error_hint`, the documented route for an error hint) are on the
   `ignore` list of the access check. `Base.checked_add` and `Base.mul_with_overflow` are now
-  spelled `Base.Checked.checked_add` and `Base.Checked.mul_with_overflow`, their public names. The imports of `multiindex` and `linearindex` of
-  MultiIndexArrays and of `TanhActivation` of AbstractNeuralNetworks, which those packages do not
-  declare public, are on the `ignore` list of the import check, and K82 keeps them.
+  spelled `Base.Checked.checked_add` and `Base.Checked.mul_with_overflow`, their public names.
+  The imports of `multiindex` and `linearindex` of MultiIndexArrays and of `TanhActivation` of
+  AbstractNeuralNetworks, which those packages do not declare public, are on the `ignore` list of
+  the import check, and K82 keeps them.
 - **`[compat]`: GeometricIntegratorsBase 0.8.2.** It is the first release that declares
   `solutionstep` public, which the qualified-access check requires.
 
