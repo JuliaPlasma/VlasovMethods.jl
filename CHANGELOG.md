@@ -15,7 +15,7 @@ makes it worth keeping. The 69 commits from `v0.2.1` to this file's first commit
 their own, except for what they removed and narrowed, which is listed in full below against
 `v0.2.1`: four exports leave `names(VlasovMethods)` and eight `[compat]` entries lost versions.
 
-## [Unreleased]
+## [0.6.0] — 2026-12-19
 
 ### New Features
 
@@ -645,6 +645,238 @@ their own, except for what they removed and narrowed, which is listed in full be
   `solver_tol = 0` stops its L-substep at `6.63e-8`, while the default tolerances pass. A tolerance
   relative to the solve's scale, such as `solver_tol = kl_solver_tol = 4eps(T)` in
   `LowRankParityMidpoint`, passes on that state in `Float64` and `Float32` (K242).
+- **Newton–GMRES Stage-2 solver for `LowRankParitySplitting` (K185).** `LowRankParitySplitting`
+  now accepts the keywords `stage2_solver::Symbol = :fixedpoint` (`:fixedpoint` or `:gmres`),
+  `solver_tol::Union{Nothing, Real} = nothing` (defaulting at step time to `4096 * eps(T)` for
+  `:fixedpoint` and `64 * eps(T)` for `:gmres` in the state's element type `T`), and
+  `max_iterations::Integer = 10`, keeping `:fixedpoint` as the default so existing grid and spline
+  callers keep their exact path unchanged. Under `stage2_solver = :gmres`, all three Stage-2
+  substeps (`K`, `L`, and `S`) solve the affine implicit-midpoint equation with
+  `GeometricSolvers.Newton` and matrix-free `GMRES` (`maxiter = 100`, `restart = 30`,
+  `FixedForcing(1e-3)`) using exact potential-only Jacobian–vector products (`_kfield_potential!`,
+  `_lfield_potential!`, and `_sfield_potential!`) on both `LowRankFields1D1V` (periodic closure)
+  and `SplineLowRankFields1D1V` (both `UnshiftedKineticEnergy` and `ShiftedKineticEnergy`), with
+  no `nx × nv` array allocation (`< nx * nv ÷ 2` elements per allocation at `512 × 512`, rank
+  `(4, 4)` under `Profile.Allocs`). Non-convergence on any substep throws an `ErrorException`
+  naming the substep, status code, residual norm, and iteration count while rolling back `Y.minus`
+  so `Y` stays unchanged; non-finite states or Euler predictors return without throwing so
+  truncation reports `status = false`, while finite residual-scale overflow throws an
+  `ErrorException`.
+- **A globalized Newton step of the `MetriplecticLenardBernstein` midpoint path of
+  `CollisionIntegrator` backs off from a trial outside the velocity domain, and the default method
+  runs its second member after such a trial.** The residual of the solve is `NaN` at a trial point
+  where the model throws a `DomainError` (a particle outside the velocity domain, an invalid value
+  of the projected distribution), for
+  every `method`, where the solve stopped on the first such trial before. A globalization of
+  GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) then shortens the step.
+  `Picard`, `Anderson` and `Broyden` stop `NONFINITE` at the first `NaN` residual, and a
+  `Fallback` runs its next member, so the default `method` now tries its damped second member
+  when the first leaves the domain. A solve that does not return `SUCCESS` after such a trial
+  (`NONFINITE`, `MAXITERS`, `STALLED`) throws the last `DomainError` of the model that its trials
+  met, and an accepted state outside the domain throws the `DomainError` of the model too (K36);
+  a failed solve without such a trial throws the "did not converge" error as before. The default
+  step at `ti ≥ 4` still allocates 0 bytes. The `Landau` midpoint path of `CollisionIntegrator`
+  and `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change;
+  the trial `DomainError` is caught for particle `MetriplecticLenardBernstein` and for the pure
+  B-spline models (`_catch_trial_domain_error`), and not for particle `Landau`.
+  `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
+  `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
+  converge to the root of the default method. This does not address the positivity failures K8
+  and K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity
+  domain" checks each case.
+- **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
+  UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
+  `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on
+  any velocity domain.
+- **`ShiftedKineticEnergy`** is the opt-in shifted kinetic-energy gauge (`energy_gauge =
+  ShiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
+  `SplineLowRankFields1D1V` on a symmetric velocity domain `[-V, V]`. It uses
+  `h̃ = ϕ(x) + (v² - V²)/2`, eliminating the `O(V² / (h_x h_v))` boundary-streaming stiffness of the
+  cyclically averaged spline bracket while conserving the shifted quadratic energy
+  `H̃ = H - (V²/2) M` and the `L²` norm and preserving the boundary mass flux; it propagates to
+  `GalerkinMidpoint` and `ImplicitMidpointSubsteps` automatically. Requires exact endpoint symmetry
+  (`leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))`) on any uniform or nonuniform
+  symmetric velocity mesh, throwing an `ArgumentError` otherwise; invalid `energy_gauge` values
+  throw a `TypeError`.
+- **`ParitySplitting` on `TensorSplineDistribution`** extends the full-order parity Strang
+  splitting to the spline 1D1V Vlasov–Poisson model on a clamped `Free()` `BSplineBasis` over a
+  symmetric `UniformMesh` `[-V, V]`, supporting both `UnshiftedKineticEnergy` and
+  `ShiftedKineticEnergy` gauges. It accepts a default `x`-mean background, a velocity vector
+  `f0(v)`, or an `x`-dependent `R_v`-even `nx × nv` matrix background `f0(x, v)` (via new matrix
+  overloads of `parity_split` and `parity_merge`), and selects the Stage 2 midpoint linear solver
+  through `stage2_solver` (`:fixedpoint` by default with `tol = 4096 * eps(T)`, or `:gmres` using
+  GeometricSolvers' `Newton` + `GMRES` with the exact affine JVP and `tol = 64 * eps(T)`).
+  `run!(method, h5file)` writes the HDF5 `z` and `t` datasets in `T`, closes the file on any
+  error, and leaves `model.distribution.coefficients` untouched when Stage 2 fails to converge.
+- **`ParitySplitting`** is the parity Strang splitting of the grid 1D1V Vlasov–Poisson model, at
+  full rank on the grid. On a velocity grid symmetric about 0 it writes the state as
+  `f = 1 ⊗ f0 + f⁺ + f⁻`, with an even background `f0` over `v`, and takes a step as a half step
+  of the odd part `f⁻`, an implicit midpoint step of the even part `f⁺` with `f⁻` frozen, and a
+  second half step of `f⁻`. The discrete energy depends on `f⁺` alone and the `f⁺` step is
+  skew-gradient for it, so the splitting keeps the energy to the tolerance of the `f⁺` solve; it
+  is of second order and keeps the mass. The `f⁺` solve is GeometricSolvers' `Newton` with the
+  matrix-free `GMRES` and a Jacobian–vector product, to the residual test
+  `‖F‖₂ ≤ tol ‖1 ⊗ f0 + f⁺ + f⁻‖₂` with `tol = 4eps(T)` by default; a solve that does not converge
+  throws an `ErrorException`. `ParitySplitting(model, tspan, tstep; background, tol,
+  max_iterations)` refuses a velocity grid that is not symmetric, a background that is not even,
+  depends on `x`, or is not a vector of `nv` values, non-finite input, a step that is not finite
+  and positive, a time span that is not finite or runs backward, a negative or `NaN` tolerance,
+  and an iteration limit outside `0:typemax(Int32)`. `run!(method, h5file)` writes the HDF5
+  layout of `run!(::GeometricIntegrator, h5file)` on the same time grid.
+- **`parity_split`** splits grid values `f` into the even part `f⁺` about a background `f0` and
+  the odd part `f⁻`, by the reflection `v ↦ -v` of the velocity nodes.
+- **`parity_merge`** returns `1 ⊗ f0 + f⁺ + f⁻`, and inverts `parity_split`.
+- **`LowRankParityDistribution`** is the state of the parity splitting in low-rank form: the even
+  background `f0` and two `LowRankDistribution`s, the even part `f⁺` with the fixed velocity
+  modes `{1, v²}` (`nfixed = 2`) and the odd part `f⁻` with the fixed mode `v` (`nfixed = 1`).
+  Every column of the two velocity bases is even or odd bit for bit, by a weighted QR on the half
+  grid. `LowRankParityDistribution(dist, (r⁺, r⁻); background)` factorises a `GridDistribution`
+  with the background rule of `ParitySplitting`, and keeps the density, the momentum and the
+  kinetic energy at every x node; it refuses a velocity grid that is not symmetric, a background
+  that is not even, depends on `x` or is not a vector of `nv` values, non-finite input, and ranks
+  outside `2:min(nx, cld(nv, 2))` and `1:min(nx, fld(nv, 2))`. `GridDistribution(Y)` forms the
+  values.
+- **`LowRankParitySplitting`** is the low-rank parity splitting, a method for `lowrank_step!` on
+  a `LowRankParityDistribution`: a half step of `f⁻` that adds the exact low-rank increment of its
+  constant right-hand side, a step of `f⁺` with `f⁻` frozen that is an augmented BUG step with its
+  S-step on the closed spatial space `[X̂, 1, G X̂]`, and a second half step of `f⁻`. Its substeps
+  are implicit midpoint steps, solved by fixed-point iterations until the residual of an iterate
+  is at most `4096 eps(T)` of its increment plus `4 eps(T)` of the start; on the grid two
+  iterations solve each substep exactly, and a substep stops there after one residual check. A
+  substep whose residual is above that after 10 iterations throws an `ErrorException` that names
+  the substep, and the step then leaves the state as it was. Its truncations keep the moments of
+  the fixed modes exactly and leave an upper triangular `S`, so on the grid the step keeps the
+  energy and the mass to round-off by its formulation; it keeps `nfixed`, and evaluates its
+  fields on the factors without a reconstruction of `f`; its workspace depends on the augmented
+  ranks. `LowRankParitySplitting(rank; tol, minrank)` takes the ranks, the
+  tolerances relative to the norm of each part, and the least ranks of `f⁺` and `f⁻`; the ranks
+  stay fixed by default, and a tolerance of 1 or more keeps the least rank. On the grid the step
+  runs on the fields of the periodic velocity closure only, and refuses another closure. It
+  refuses a state with a rank below `minrank`. A step of `τ = 0` returns the state unchanged. A
+  substep that leaves a non-finite core does not throw: its part keeps the rank that it has at
+  the start of the substep, with a core of `NaN`.
+- **`LowRankParitySplitting` steps a spline state.** `LowRankParityDistribution(dist, (r⁺, r⁻);
+  background)` factorises the coefficients of a `TensorSplineDistribution` on its
+  `SplineFactorSpace`, with a clamped velocity basis of a uniform mesh of a symmetric interval,
+  where the reversal of the velocity coefficients is the reflection `v ↦ -v`. Its fixed modes are
+  the L² projections of `{1, v²}` and `v`, its velocity bases are orthonormal in the mass matrix
+  `Mv` and even or odd bit for bit, and it keeps the density, the momentum and the kinetic-energy
+  coefficients `F Mv c` of the coefficients `F`, for `c` those of `1`, `v` and `v²`; it refuses
+  what the grid factorisation refuses, and a velocity basis that is not symmetric.
+  `TensorSplineDistribution(Y)` forms the coefficients. `lowrank_step!(Y,
+  LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
+  step of the grid with the L² inner products of the space and the factored fields of the spline
+  Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
+  factor of about 2 from `nx = nv = 256` to `512`, and no single allocation holds `nx nv / 2`
+  elements or more. Over 400 steps of `τ = 1e-3` from the state
+  `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
+  the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
+  in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
+  model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
+  explicit increment, so the step is stable only for small `τ` against the spectral radius of
+  the field, 523 at that state. A mismatched built-in workspace (wrong kind, element type, or
+  grid/spline space) throws an `ArgumentError` before any substep.
+- **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
+  method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
+  makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
+  gradient projected onto the factors that the substep keeps fixed, `P_V h`, `P_X P_V h` and
+  `P_X h`, so each substep keeps the discrete Hamiltonian and the L² norm up to the tolerance of
+  its solve. `:lie` is K(τ) S(τ) L(τ), and `:strang` the symmetric K(τ/2) S(τ/2) L(τ) S(τ/2)
+  K(τ/2) with self-consistent fields, in place of the frozen-potential Strang of the RK4
+  substeps. `projected = false` takes the plain gradient, which does not keep the energy: the
+  control. Each substep solves with GeometricSolvers' `Newton` and `GMRES` under
+  `EisenstatWalkerChoice2`, through the analytic product of the quadratic field, from the explicit
+  Euler predictor, with the residual test `‖R‖₂ ≤ tol ‖y₀‖₂`
+  (`f_reltol = 0, rate_test = false`); `tol` is `32 eps(T)` by default, and `max_iterations` 50.
+  A solve that does not return `SUCCESS` throws an `ErrorException` that names the substep, the
+  return code and `‖R‖₂/‖y₀‖₂`, and leaves the state as it was. A step refuses, with an
+  `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
+  type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
+  outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
+  `SplineLowRankFields1D1V`, a workspace whose kind, element type, or grid/spline space does not
+  match the state's factor space, and a field of the `BoundedVelocityClosure`. The fields are
+  evaluated on the factors for a separable gradient of
+  rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
+  fixed once for its solve.
+  Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
+  at rank 4, the largest relative drift of the energy and of the L² norm stays below
+  `8 · (substeps per step) · (steps) · eps(T)`, in `Float64` at `tol = 1e-14` and in `Float32` at
+  the default `tol`; the plain-gradient control drifts by more than ten times that.
+- **`ProjectorSplitting` takes the keyword `substeps`**, stored in the field `substeps` whose type
+  is the new second type parameter, `ProjectorSplitting{C, B}`. Its default `nothing` keeps the RK4
+  substeps and their results; `ProjectorSplitting{:lie}` and `ProjectorSplitting{:strang}` still
+  match every `B`. Any other value than `nothing` or an `ImplicitMidpointSubsteps` throws an
+  `ArgumentError`.
+- **`TensorSplineDistribution`** is a 1D1V distribution `f(x, v) = Σᵢⱼ A[i, j] Bᵢ(x) Cⱼ(v)` on a
+  periodic B-spline basis in `x` and a B-spline basis in `v` that reproduces `v²`, such as a
+  clamped (`Free()`) cubic basis, with the `nx × nv` coefficient matrix `A` in the layout of a
+  `GridDistribution`'s values. It is built from a coefficient matrix or as the L² projection of a
+  function `f(x, v)`. `evaluate(dist, x, v)` evaluates it at real numbers or at one-element
+  vectors, and `dist(x, v)` or `dist([x], [v])` at those of its element type.
+  `VlasovPoisson(dist, potential)` on it, with a `PoissonSolverSpline` potential on its x-basis,
+  is the spline Galerkin model of 1D1V Vlasov–Poisson whose field is the cyclic average of the
+  Galerkin form `T(a, b, c) = ∫∫ a {b, c} dx dv`: on clamped velocity splines `T` keeps boundary
+  terms in `v`, and the average is totally antisymmetric, so the field keeps the quadratic energy.
+  The mass is not kept where `f` reaches the ends of the velocity domain: its rate is the boundary
+  flux `(1/3) ∫ φ' (f(x, V) − f(x, −V)) dx`.
+- **`GalerkinMidpoint`** is the implicit midpoint rule of the spline Galerkin model, with a
+  Newton–GMRES solve on GeometricSolvers to `‖F‖₂ ≤ tol ‖A‖₂`, `tol = 4eps(T)` by default. It keeps
+  the energy to the solve. The four files `test/verification/spline_galerkin_*.jl`, in a test
+  group `galerkin` of their own, assert a relative energy drift of at most `1e-12` in `Float64`
+  and `1e-4` in `Float32` over 10⁴ steps of `τ = 0.05` from a Landau state on 16 × 100 splines of
+  `[0, 4π) × [−25, 25]`, and the Landau and two-stream rates on 64 × 128 splines. The group runs
+  on Ubuntu × Julia 1 for a pull request and a push, and on every entry for the weekly, tag and
+  manual runs. `run!(method, h5file)` writes the states and the times as
+  `run!(::GeometricIntegrator, h5file)` does, and a solve that does not converge raises an error
+  that names its return code.
+- **`SplineFactorSpace`** is the second factor space of `LowRankDistribution`: the coefficient
+  vectors of the periodic x-basis and of the velocity basis of a `TensorSplineDistribution`, with
+  the L² inner products of the two mass matrices. `SplineFactorSpace(xbasis, vbasis)` and
+  `SplineFactorSpace(dist)` take the bases that `TensorSplineDistribution` takes and refuse the
+  others with the same exception types; the factors are orthonormal in the mass matrices, by the
+  Householder QR of the upper Cholesky factor times the factor.
+  `LowRankDistribution(space, F, r; fixed)` and
+  `LowRankDistribution(dist::TensorSplineDistribution, r; fixed)` factorise a coefficient matrix
+  with the algorithm of the grid factorisation in the L² norm, so the velocity modes of `fixed`,
+  such as the coefficients of `1`, `v` and `v²`, keep their moments; `TensorSplineDistribution(d)`
+  forms the coefficients `X S Vᵀ`. The unexported workspace `SplineLowRankFields1D1V(space)` adds
+  methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
+  the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
+  methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
+  `LowRankParitySplitting` steps one too, as its own entry says.
+  The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
+  mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
+  `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
+  `Free()` velocity basis of a uniform mesh of a symmetric interval. It throws an `ArgumentError`
+  for any other basis, a `RecombinedBSplineBasis` included: a one-sided basis such as
+  `(Constraint(0,0,0,1), Free())` of degree 3 reproduces `v²` and passes the constructor, but its
+  reversed coefficients do not represent `f(-v)`. The fields on factors of one parity have the
+  grading of the parity splitting.
+- **`BUG`, `AugmentedBUG` and `MidpointBUG`** step a low-rank spline state,
+  `lowrank_step!(Y, method, w, t, τ)` with `Y` on a `SplineFactorSpace` and the workspace
+  `w = SplineLowRankFields1D1V(space)` of the same element type. The algorithm is that of the
+  grid with the weights of the grid replaced by the inner products of the space: the bases are
+  orthonormal in the mass matrices, the S-steps start from `(X̂ᵀ Mx X) S (Vᵀ Mv V̂)`, and the
+  tolerance of `AugmentedBUG(tol; rmin, rmax)` bounds the L² norm of the discarded part. The
+  contract of the grid step holds, its non-finite τ, its rank bounds and its non-finite cores
+  included, and `LowRankIntegrator` and `run!` run a spline state. The grid steps keep their
+  arithmetic. The unexported `_cholesky_qr` of the spline space returns the full basis of a
+  direction for a matrix of more columns than functions, which the augmented bases need for
+  `2r > nx`; `orthonormalize_x` and `orthonormalize_v` still refuse such a matrix with the same
+  `ArgumentError`.
+- **`ImplicitMidpointSubsteps` steps a low-rank spline state**:
+  `lowrank_step!(Y, ProjectorSplitting(c; substeps = ImplicitMidpointSubsteps()), w, t, τ)` with
+  `Y` on a `SplineFactorSpace` and `w = SplineLowRankFields1D1V(space)`. The step code, the
+  solves and the compositions are those of the grid; new methods of the internal substep fields,
+  products and caches for the spline workspace evaluate the cyclically averaged spline bracket at
+  a separable gradient on the factors, without the `nx × nv` array, at the projected gradient
+  `Q Ĥ`, `Ĥ = ϕ ⊗ 1 + 1 ⊗ c_k` in coefficients, with the projections `P_V b = V Vᵀ Mv b` and
+  `P_X a = X Xᵀ Mx a` in the mass matrices. Each substep keeps the energy of the spline model and
+  the L² norm `tr(Fᵀ Mx F Mv)` up to the tolerance of its solve; a test bounds the drift over
+  200 steps by `8 · s · N · tol`, with `s` substeps per step. A step refuses a grid workspace on
+  a spline state and a spline workspace on a grid state with an `ArgumentError` that starts
+  "ImplicitMidpointSubsteps takes a field of the state's factor space", and a field of another
+  type with one that names both workspace types.
 
 ### Bug Fixes
 
@@ -1336,241 +1568,6 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`SplineLowRankFields1D1V` has the new fields `scratch` and `buffers`**, as
   `LowRankFields1D1V` has. The type parameters and the constructor are unchanged, and one
   workspace serves one task at a time.
-
-### New Features
-
-- **Newton–GMRES Stage-2 solver for `LowRankParitySplitting` (K185).** `LowRankParitySplitting`
-  now accepts the keywords `stage2_solver::Symbol = :fixedpoint` (`:fixedpoint` or `:gmres`),
-  `solver_tol::Union{Nothing, Real} = nothing` (defaulting at step time to `4096 * eps(T)` for
-  `:fixedpoint` and `64 * eps(T)` for `:gmres` in the state's element type `T`), and
-  `max_iterations::Integer = 10`, keeping `:fixedpoint` as the default so existing grid and spline
-  callers keep their exact path unchanged. Under `stage2_solver = :gmres`, all three Stage-2
-  substeps (`K`, `L`, and `S`) solve the affine implicit-midpoint equation with
-  `GeometricSolvers.Newton` and matrix-free `GMRES` (`maxiter = 100`, `restart = 30`,
-  `FixedForcing(1e-3)`) using exact potential-only Jacobian–vector products (`_kfield_potential!`,
-  `_lfield_potential!`, and `_sfield_potential!`) on both `LowRankFields1D1V` (periodic closure)
-  and `SplineLowRankFields1D1V` (both `UnshiftedKineticEnergy` and `ShiftedKineticEnergy`), with
-  no `nx × nv` array allocation (`< nx * nv ÷ 2` elements per allocation at `512 × 512`, rank
-  `(4, 4)` under `Profile.Allocs`). Non-convergence on any substep throws an `ErrorException`
-  naming the substep, status code, residual norm, and iteration count while rolling back `Y.minus`
-  so `Y` stays unchanged; non-finite states or Euler predictors return without throwing so
-  truncation reports `status = false`, while finite residual-scale overflow throws an
-  `ErrorException`.
-- **A globalized Newton step of the `MetriplecticLenardBernstein` midpoint path of
-  `CollisionIntegrator` backs off from a trial outside the velocity domain, and the default method
-  runs its second member after such a trial.** The residual of the solve is `NaN` at a trial point
-  where the model throws a `DomainError` (a particle outside the velocity domain, an invalid value
-  of the projected distribution), for
-  every `method`, where the solve stopped on the first such trial before. A globalization of
-  GeometricSolvers (a line search, the dogleg, Levenberg–Marquardt) then shortens the step.
-  `Picard`, `Anderson` and `Broyden` stop `NONFINITE` at the first `NaN` residual, and a
-  `Fallback` runs its next member, so the default `method` now tries its damped second member
-  when the first leaves the domain. A solve that does not return `SUCCESS` after such a trial
-  (`NONFINITE`, `MAXITERS`, `STALLED`) throws the last `DomainError` of the model that its trials
-  met, and an accepted state outside the domain throws the `DomainError` of the model too (K36);
-  a failed solve without such a trial throws the "did not converge" error as before. The default
-  step at `ti ≥ 4` still allocates 0 bytes. The `Landau` midpoint path of `CollisionIntegrator`
-  and `discrete_gradient_step!` refuse every method that reads a Jacobian, so they do not change;
-  the trial `DomainError` is caught for particle `MetriplecticLenardBernstein` and for the pure
-  B-spline models (`_catch_trial_domain_error`), and not for particle `Landau`.
-  `Backtracking` ends `MAXITERS` after such a trial (K182); on the fixtures of
-  `test/integration/metriplectic_solve.jl`, `DogLeg`, `LevenbergMarquardt` and `StrongWolfe`
-  converge to the root of the default method. This does not address the positivity failures K8
-  and K94, where the exact solution has `f_s ≤ 0`. The testset "a trial outside the velocity
-  domain" checks each case.
-- **`UnshiftedKineticEnergy`** is the default kinetic-energy gauge (`energy_gauge =
-  UnshiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
-  `SplineLowRankFields1D1V`, keeping the unshifted Hamiltonian `h = ϕ(x) + v²/2` and energy `H` on
-  any velocity domain.
-- **`ShiftedKineticEnergy`** is the opt-in shifted kinetic-energy gauge (`energy_gauge =
-  ShiftedKineticEnergy()`) of `VlasovPoisson(::TensorSplineDistribution, ::Potential)` and
-  `SplineLowRankFields1D1V` on a symmetric velocity domain `[-V, V]`. It uses
-  `h̃ = ϕ(x) + (v² - V²)/2`, eliminating the `O(V² / (h_x h_v))` boundary-streaming stiffness of the
-  cyclically averaged spline bracket while conserving the shifted quadratic energy
-  `H̃ = H - (V²/2) M` and the `L²` norm and preserving the boundary mass flux; it propagates to
-  `GalerkinMidpoint` and `ImplicitMidpointSubsteps` automatically. Requires exact endpoint symmetry
-  (`leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))`) on any uniform or nonuniform
-  symmetric velocity mesh, throwing an `ArgumentError` otherwise; invalid `energy_gauge` values
-  throw a `TypeError`.
-- **`ParitySplitting` on `TensorSplineDistribution`** extends the full-order parity Strang
-  splitting to the spline 1D1V Vlasov–Poisson model on a clamped `Free()` `BSplineBasis` over a
-  symmetric `UniformMesh` `[-V, V]`, supporting both `UnshiftedKineticEnergy` and
-  `ShiftedKineticEnergy` gauges. It accepts a default `x`-mean background, a velocity vector
-  `f0(v)`, or an `x`-dependent `R_v`-even `nx × nv` matrix background `f0(x, v)` (via new matrix
-  overloads of `parity_split` and `parity_merge`), and selects the Stage 2 midpoint linear solver
-  through `stage2_solver` (`:fixedpoint` by default with `tol = 4096 * eps(T)`, or `:gmres` using
-  GeometricSolvers' `Newton` + `GMRES` with the exact affine JVP and `tol = 64 * eps(T)`).
-  `run!(method, h5file)` writes the HDF5 `z` and `t` datasets in `T`, closes the file on any
-  error, and leaves `model.distribution.coefficients` untouched when Stage 2 fails to converge.
-- **`ParitySplitting`** is the parity Strang splitting of the grid 1D1V Vlasov–Poisson model, at
-  full rank on the grid. On a velocity grid symmetric about 0 it writes the state as
-  `f = 1 ⊗ f0 + f⁺ + f⁻`, with an even background `f0` over `v`, and takes a step as a half step
-  of the odd part `f⁻`, an implicit midpoint step of the even part `f⁺` with `f⁻` frozen, and a
-  second half step of `f⁻`. The discrete energy depends on `f⁺` alone and the `f⁺` step is
-  skew-gradient for it, so the splitting keeps the energy to the tolerance of the `f⁺` solve; it
-  is of second order and keeps the mass. The `f⁺` solve is GeometricSolvers' `Newton` with the
-  matrix-free `GMRES` and a Jacobian–vector product, to the residual test
-  `‖F‖₂ ≤ tol ‖1 ⊗ f0 + f⁺ + f⁻‖₂` with `tol = 4eps(T)` by default; a solve that does not converge
-  throws an `ErrorException`. `ParitySplitting(model, tspan, tstep; background, tol,
-  max_iterations)` refuses a velocity grid that is not symmetric, a background that is not even,
-  depends on `x`, or is not a vector of `nv` values, non-finite input, a step that is not finite
-  and positive, a time span that is not finite or runs backward, a negative or `NaN` tolerance,
-  and an iteration limit outside `0:typemax(Int32)`. `run!(method, h5file)` writes the HDF5
-  layout of `run!(::GeometricIntegrator, h5file)` on the same time grid.
-- **`parity_split`** splits grid values `f` into the even part `f⁺` about a background `f0` and
-  the odd part `f⁻`, by the reflection `v ↦ -v` of the velocity nodes.
-- **`parity_merge`** returns `1 ⊗ f0 + f⁺ + f⁻`, and inverts `parity_split`.
-- **`LowRankParityDistribution`** is the state of the parity splitting in low-rank form: the even
-  background `f0` and two `LowRankDistribution`s, the even part `f⁺` with the fixed velocity
-  modes `{1, v²}` (`nfixed = 2`) and the odd part `f⁻` with the fixed mode `v` (`nfixed = 1`).
-  Every column of the two velocity bases is even or odd bit for bit, by a weighted QR on the half
-  grid. `LowRankParityDistribution(dist, (r⁺, r⁻); background)` factorises a `GridDistribution`
-  with the background rule of `ParitySplitting`, and keeps the density, the momentum and the
-  kinetic energy at every x node; it refuses a velocity grid that is not symmetric, a background
-  that is not even, depends on `x` or is not a vector of `nv` values, non-finite input, and ranks
-  outside `2:min(nx, cld(nv, 2))` and `1:min(nx, fld(nv, 2))`. `GridDistribution(Y)` forms the
-  values.
-- **`LowRankParitySplitting`** is the low-rank parity splitting, a method for `lowrank_step!` on
-  a `LowRankParityDistribution`: a half step of `f⁻` that adds the exact low-rank increment of its
-  constant right-hand side, a step of `f⁺` with `f⁻` frozen that is an augmented BUG step with its
-  S-step on the closed spatial space `[X̂, 1, G X̂]`, and a second half step of `f⁻`. Its substeps
-  are implicit midpoint steps, solved by fixed-point iterations until the residual of an iterate
-  is at most `4096 eps(T)` of its increment plus `4 eps(T)` of the start; on the grid two
-  iterations solve each substep exactly, and a substep stops there after one residual check. A
-  substep whose residual is above that after 10 iterations throws an `ErrorException` that names
-  the substep, and the step then leaves the state as it was. Its truncations keep the moments of
-  the fixed modes exactly and leave an upper triangular `S`, so on the grid the step keeps the
-  energy and the mass to round-off by its formulation; it keeps `nfixed`, and evaluates its
-  fields on the factors without a reconstruction of `f`; its workspace depends on the augmented
-  ranks. `LowRankParitySplitting(rank; tol, minrank)` takes the ranks, the
-  tolerances relative to the norm of each part, and the least ranks of `f⁺` and `f⁻`; the ranks
-  stay fixed by default, and a tolerance of 1 or more keeps the least rank. On the grid the step
-  runs on the fields of the periodic velocity closure only, and refuses another closure. It
-  refuses a state with a rank below `minrank`. A step of `τ = 0` returns the state unchanged. A
-  substep that leaves a non-finite core does not throw: its part keeps the rank that it has at
-  the start of the substep, with a core of `NaN`.
-- **`LowRankParitySplitting` steps a spline state.** `LowRankParityDistribution(dist, (r⁺, r⁻);
-  background)` factorises the coefficients of a `TensorSplineDistribution` on its
-  `SplineFactorSpace`, with a clamped velocity basis of a uniform mesh of a symmetric interval,
-  where the reversal of the velocity coefficients is the reflection `v ↦ -v`. Its fixed modes are
-  the L² projections of `{1, v²}` and `v`, its velocity bases are orthonormal in the mass matrix
-  `Mv` and even or odd bit for bit, and it keeps the density, the momentum and the kinetic-energy
-  coefficients `F Mv c` of the coefficients `F`, for `c` those of `1`, `v` and `v²`; it refuses
-  what the grid factorisation refuses, and a velocity basis that is not symmetric.
-  `TensorSplineDistribution(Y)` forms the coefficients. `lowrank_step!(Y,
-  LowRankParitySplitting(rank), VlasovMethods.SplineLowRankFields1D1V(space), t, τ)` takes the
-  step of the grid with the L² inner products of the space and the factored fields of the spline
-  Galerkin model, without an `nx × nv` array: the bytes of a step at rank (4, 4) grow by a
-  factor of about 2 from `nx = nv = 256` to `512`, and no single allocation holds `nx nv / 2`
-  elements or more. Over 400 steps of `τ = 1e-3` from the state
-  `(1 + 0.2 cos(x/2)) M(v) (1 + 0.3 v)` on 16 × 32 cubic splines of [0, 4π) × [−7.5, 7.5] at
-  the ranks (6, 6), (4, 4) and (2, 1), the energy of the spline model drifts by at most 1.1e-14
-  in Float64 and 1.3e-5 in Float32. The mass is not kept: the averaged bracket of the spline
-  model moves it by the boundary flux at `±V`, where `f` does not vanish. The `f⁻` substep is an
-  explicit increment, so the step is stable only for small `τ` against the spectral radius of
-  the field, 523 at that state. A mismatched built-in workspace (wrong kind, element type, or
-  grid/spline space) throws an `ArgumentError` before any substep.
-- **`ImplicitMidpointSubsteps`, implicit-midpoint substeps of `ProjectorSplitting`**, a reference
-  method for the energy. `ProjectorSplitting(composition; substeps = ImplicitMidpointSubsteps())`
-  makes each K-, S- and L-substep one implicit-midpoint step of the bracket at the Hamiltonian
-  gradient projected onto the factors that the substep keeps fixed, `P_V h`, `P_X P_V h` and
-  `P_X h`, so each substep keeps the discrete Hamiltonian and the L² norm up to the tolerance of
-  its solve. `:lie` is K(τ) S(τ) L(τ), and `:strang` the symmetric K(τ/2) S(τ/2) L(τ) S(τ/2)
-  K(τ/2) with self-consistent fields, in place of the frozen-potential Strang of the RK4
-  substeps. `projected = false` takes the plain gradient, which does not keep the energy: the
-  control. Each substep solves with GeometricSolvers' `Newton` and `GMRES` under
-  `EisenstatWalkerChoice2`, through the analytic product of the quadratic field, from the explicit
-  Euler predictor, with the residual test `‖R‖₂ ≤ tol ‖y₀‖₂`
-  (`f_reltol = 0, rate_test = false`); `tol` is `32 eps(T)` by default, and `max_iterations` 50.
-  A solve that does not return `SUCCESS` throws an `ErrorException` that names the substep, the
-  return code and `‖R‖₂/‖y₀‖₂`, and leaves the state as it was. A step refuses, with an
-  `ArgumentError` and before any solve, a non-finite `τ` and a `τ` that is zero in the element
-  type of the state (`1e-50` in `Float32`), a non-finite entry of `X`, `S` or `V`, a `tol`
-  outside `[eps(T), 1)`, a field of another type than `LowRankFields1D1V` and
-  `SplineLowRankFields1D1V`, a workspace whose kind, element type, or grid/spline space does not
-  match the state's factor space, and a field of the `BoundedVelocityClosure`. The fields are
-  evaluated on the factors for a separable gradient of
-  rank 2, without the `nx × nv` array; each substep computes the terms of the factor that it keeps
-  fixed once for its solve.
-  Over 10⁴ steps of `τ = 0.05` on an 8 × 16 grid
-  at rank 4, the largest relative drift of the energy and of the L² norm stays below
-  `8 · (substeps per step) · (steps) · eps(T)`, in `Float64` at `tol = 1e-14` and in `Float32` at
-  the default `tol`; the plain-gradient control drifts by more than ten times that.
-- **`ProjectorSplitting` takes the keyword `substeps`**, stored in the field `substeps` whose type
-  is the new second type parameter, `ProjectorSplitting{C, B}`. Its default `nothing` keeps the RK4
-  substeps and their results; `ProjectorSplitting{:lie}` and `ProjectorSplitting{:strang}` still
-  match every `B`. Any other value than `nothing` or an `ImplicitMidpointSubsteps` throws an
-  `ArgumentError`.
-- **`TensorSplineDistribution`** is a 1D1V distribution `f(x, v) = Σᵢⱼ A[i, j] Bᵢ(x) Cⱼ(v)` on a
-  periodic B-spline basis in `x` and a B-spline basis in `v` that reproduces `v²`, such as a
-  clamped (`Free()`) cubic basis, with the `nx × nv` coefficient matrix `A` in the layout of a
-  `GridDistribution`'s values. It is built from a coefficient matrix or as the L² projection of a
-  function `f(x, v)`. `evaluate(dist, x, v)` evaluates it at real numbers or at one-element
-  vectors, and `dist(x, v)` or `dist([x], [v])` at those of its element type.
-  `VlasovPoisson(dist, potential)` on it, with a `PoissonSolverSpline` potential on its x-basis,
-  is the spline Galerkin model of 1D1V Vlasov–Poisson whose field is the cyclic average of the
-  Galerkin form `T(a, b, c) = ∫∫ a {b, c} dx dv`: on clamped velocity splines `T` keeps boundary
-  terms in `v`, and the average is totally antisymmetric, so the field keeps the quadratic energy.
-  The mass is not kept where `f` reaches the ends of the velocity domain: its rate is the boundary
-  flux `(1/3) ∫ φ' (f(x, V) − f(x, −V)) dx`.
-- **`GalerkinMidpoint`** is the implicit midpoint rule of the spline Galerkin model, with a
-  Newton–GMRES solve on GeometricSolvers to `‖F‖₂ ≤ tol ‖A‖₂`, `tol = 4eps(T)` by default. It keeps
-  the energy to the solve. The four files `test/verification/spline_galerkin_*.jl`, in a test
-  group `galerkin` of their own, assert a relative energy drift of at most `1e-12` in `Float64`
-  and `1e-4` in `Float32` over 10⁴ steps of `τ = 0.05` from a Landau state on 16 × 100 splines of
-  `[0, 4π) × [−25, 25]`, and the Landau and two-stream rates on 64 × 128 splines. The group runs
-  on Ubuntu × Julia 1 for a pull request and a push, and on every entry for the weekly, tag and
-  manual runs. `run!(method, h5file)` writes the states and the times as
-  `run!(::GeometricIntegrator, h5file)` does, and a solve that does not converge raises an error
-  that names its return code.
-- **`SplineFactorSpace`** is the second factor space of `LowRankDistribution`: the coefficient
-  vectors of the periodic x-basis and of the velocity basis of a `TensorSplineDistribution`, with
-  the L² inner products of the two mass matrices. `SplineFactorSpace(xbasis, vbasis)` and
-  `SplineFactorSpace(dist)` take the bases that `TensorSplineDistribution` takes and refuse the
-  others with the same exception types; the factors are orthonormal in the mass matrices, by the
-  Householder QR of the upper Cholesky factor times the factor.
-  `LowRankDistribution(space, F, r; fixed)` and
-  `LowRankDistribution(dist::TensorSplineDistribution, r; fixed)` factorise a coefficient matrix
-  with the algorithm of the grid factorisation in the L² norm, so the velocity modes of `fixed`,
-  such as the coefficients of `1`, `v` and `v²`, keep their moments; `TensorSplineDistribution(d)`
-  forms the coefficients `X S Vᵀ`. The unexported workspace `SplineLowRankFields1D1V(space)` adds
-  methods of `_kfield!`, `_lfield!`, `_sfield!` and `_potential!` that evaluate the projections of
-  the field of the spline Galerkin model on the factors, without the `nx × nv` array, and the
-  methods through which `lowrank_step!(Y, ProjectorSplitting(c), w, t, τ)` steps a spline state;
-  `LowRankParitySplitting` steps one too, as its own entry says.
-  The projected field keeps the energy when `1` and `v²` lie in the span of `V`, and moves the
-  mass at the full-order mass rate, one third of the boundary flux, when `1` does. The unexported
-  `reflect_v(space, A)` reverses velocity coefficients, the reflection `v ↦ -v` on the clamped
-  `Free()` velocity basis of a uniform mesh of a symmetric interval. It throws an `ArgumentError`
-  for any other basis, a `RecombinedBSplineBasis` included: a one-sided basis such as
-  `(Constraint(0,0,0,1), Free())` of degree 3 reproduces `v²` and passes the constructor, but its
-  reversed coefficients do not represent `f(-v)`. The fields on factors of one parity have the
-  grading of the parity splitting.
-- **`BUG`, `AugmentedBUG` and `MidpointBUG`** step a low-rank spline state,
-  `lowrank_step!(Y, method, w, t, τ)` with `Y` on a `SplineFactorSpace` and the workspace
-  `w = SplineLowRankFields1D1V(space)` of the same element type. The algorithm is that of the
-  grid with the weights of the grid replaced by the inner products of the space: the bases are
-  orthonormal in the mass matrices, the S-steps start from `(X̂ᵀ Mx X) S (Vᵀ Mv V̂)`, and the
-  tolerance of `AugmentedBUG(tol; rmin, rmax)` bounds the L² norm of the discarded part. The
-  contract of the grid step holds, its non-finite τ, its rank bounds and its non-finite cores
-  included, and `LowRankIntegrator` and `run!` run a spline state. The grid steps keep their
-  arithmetic. The unexported `_cholesky_qr` of the spline space returns the full basis of a
-  direction for a matrix of more columns than functions, which the augmented bases need for
-  `2r > nx`; `orthonormalize_x` and `orthonormalize_v` still refuse such a matrix with the same
-  `ArgumentError`.
-- **`ImplicitMidpointSubsteps` steps a low-rank spline state**:
-  `lowrank_step!(Y, ProjectorSplitting(c; substeps = ImplicitMidpointSubsteps()), w, t, τ)` with
-  `Y` on a `SplineFactorSpace` and `w = SplineLowRankFields1D1V(space)`. The step code, the
-  solves and the compositions are those of the grid; new methods of the internal substep fields,
-  products and caches for the spline workspace evaluate the cyclically averaged spline bracket at
-  a separable gradient on the factors, without the `nx × nv` array, at the projected gradient
-  `Q Ĥ`, `Ĥ = ϕ ⊗ 1 + 1 ⊗ c_k` in coefficients, with the projections `P_V b = V Vᵀ Mv b` and
-  `P_X a = X Xᵀ Mx a` in the mass matrices. Each substep keeps the energy of the spline model and
-  the L² norm `tr(Fᵀ Mx F Mv)` up to the tolerance of its solve; a test bounds the drift over
-  200 steps by `8 · s · N · tol`, with `s` substeps per step. A step refuses a grid workspace on
-  a spline state and a spline workspace on a grid state with an `ArgumentError` that starts
-  "ImplicitMidpointSubsteps takes a field of the state's factor space", and a field of another
-  type with one that names both workspace types.
 
 ### Scripts
 
