@@ -583,7 +583,7 @@ function run!(integrator::CollisionIntegrator, h5file::AbstractString, nsteps::I
     state = state_array(integrator.model)
     T = eltype(state)
     sz = size(state)
-    nt = Base.checked_add(nsteps_int, 1)
+    nt = Base.Checked.checked_add(nsteps_int, 1)
     colons = ntuple(_ -> Colon(), Val(ndims(state)))
 
     h5 = h5open(h5file, "w")

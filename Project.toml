@@ -64,7 +64,9 @@ GeometricEquations = "0.21.9"
 # `GeometricIntegrator` is a GeometricSolvers `NonlinearSolver` and whose step returns its
 # `GeometricSolvers.SolverStatus`, which `run!` reads.
 GeometricIntegrators = "0.21"
-GeometricIntegratorsBase = "0.8"
+# 0.8.2 is the first GeometricIntegratorsBase that declares `solutionstep` public, which the
+# public-access check of `test/quality/explicit_imports.jl` requires.
+GeometricIntegratorsBase = "0.8.2"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
 # of the 0.10 line, against which it is tested.
 GeometricMachineLearning = "0.10"
