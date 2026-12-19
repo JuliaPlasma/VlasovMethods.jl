@@ -465,7 +465,7 @@ end
             mlb_ctrl, T(ΔT); scheme = MidpointScheme(), abstol = abstol_ctrl)
         @test integrator_step_bytes(int_ctrl) > 1024
 
-        # AVFGradient(5) DiscreteGradientScheme in 1D and 2D, with GonzalezGradient > 1 KiB control
+        # AVFGradient(5) and GonzalezGradient DiscreteGradientScheme in 1D and 2D
         for setup_fn in (metriplectic_setup, metriplectic_setup_2d)
             dt_dg = setup_fn === metriplectic_setup_2d ? T(1e-4) : T(ΔT)
             mlb_dg, _ = setup_fn(T; bracket = DoughertyBracket())
@@ -482,7 +482,9 @@ end
             int_gz = CollisionIntegrator(mlb_gz, dt_dg;
                 scheme = DiscreteGradientScheme(GonzalezGradient()), abstol = abstol_dg)
             run!(int_gz, 3)
-            @test integrator_step_bytes(int_gz) > 1024
+            if Base.JLOptions().code_coverage == 0
+                @test integrator_step_bytes(int_gz) ≤ 1024
+            end
         end
     end
 
