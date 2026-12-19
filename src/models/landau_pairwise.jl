@@ -71,7 +71,7 @@ end
 @collision_cache PairwiseLandauCache
 
 @doc raw"""
-    PairwiseLandau(distribution, entropy; ν = 1.0, γ = -3)
+    PairwiseLandau(distribution, entropy; ν = one(eltype(distribution)), γ = -3)
 
 The particle-pair Landau scheme of the Landau manuscript's main text: the gradient system
 
@@ -143,7 +143,7 @@ struct PairwiseLandau{
     solver::LST
 
     function PairwiseLandau(dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;
-            ν::D = 1.0, γ::G = -3) where {D, G <: Real, XD, VD}
+            ν::D = one(eltype(dist)), γ::G = -3) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ, :PairwiseLandau)
         _check_weights(view(dist.particles.w, 1, :))
         cache = CacheDict(PairwiseLandauCache(dist, ent.distribution))

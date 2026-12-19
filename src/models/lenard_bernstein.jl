@@ -1,5 +1,5 @@
 @doc raw"""
-    LenardBernstein(distribution, entropy; ν = 1.0)
+    LenardBernstein(distribution, entropy; ν = one(eltype(distribution)))
 
 The Lenard–Bernstein collision operator on the particles of `distribution`, with the entropy
 `entropy`, a [`CollisionEntropy`](@ref) of a `SplineDistribution`, and the collision frequency `ν`.
@@ -28,8 +28,8 @@ struct LenardBernstein{
     cache::CT
 
     function LenardBernstein(
-            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::T = 1.0) where {
-            XD, VD, T}
+            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;
+            ν::T = one(eltype(dist))) where {XD, VD, T}
         cache = CacheDict(LenardBernsteinCache(dist, ent.distribution))
         new{XD, VD, typeof(dist), typeof(ent), T, typeof(cache)}(dist, ent, ν, cache)
     end

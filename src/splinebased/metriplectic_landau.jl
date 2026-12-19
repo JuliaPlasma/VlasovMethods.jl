@@ -124,7 +124,7 @@ end
 
 @doc raw"""
     Landau(distribution::SplineDistribution{T, XD, 2}, entropy::CollisionEntropy;
-        γ = -3, ν = 1.0, formulation = :sparsified, mobility = abs)
+        γ = -3, ν = one(T), formulation = :sparsified, mobility = abs)
 
 Pure B-spline Galerkin metriplectic 2D Landau collision operator on `distribution`:
 
@@ -150,7 +150,7 @@ Kraus–Hirvijoki mobility on positive ``f_h``. Logs a warning once if
 """
 function Landau(
         dist::SplineDistribution{T, XD, VD}, ent::CollisionEntropy;
-        γ::G = -3, ν::D = 1.0, formulation::Symbol = :sparsified,
+        γ::G = -3, ν::D = one(T), formulation::Symbol = :sparsified,
         mobility::MT = abs) where {T, XD, VD, G <: Real, D, MT}
     VD == 2 || throw(ArgumentError(
         "Landau: pure spline Landau requires 2D velocity space (VD == 2), got VD = $(VD)"))
