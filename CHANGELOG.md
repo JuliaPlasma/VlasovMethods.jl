@@ -19,6 +19,33 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
+  `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of
+  the coupled term of `compute_L!` also sums `A^{cd}_a = Σ_b s_b U^{cd}_{ab}`, in the order over
+  `b` of before, so the `Q²` kernel evaluations are paid once instead of twice; the sums are
+  bitwise the same, and `𝕃` moves by round-off, because the first term is now added after the
+  second. The residual of `discrete_gradient_step!` and of the `CollisionIntegrator` step with
+  the `GonzalezGradient` takes `S_h(vⁿ)` at its first evaluation and reuses it in every later
+  residual, in every member of a `Fallback` and in the dual branch; the accepted state is
+  bitwise that of before, and the public `discrete_gradient!` keeps its signature and result.
+  `CollisionEntropy` evaluates the spline into one buffer per axis instead of one per node, and
+  the `entropy_value` of `PairwiseLandau` and of the particle `MetriplecticLenardBernstein`
+  passes the buffer of its cache. `scripts/landau_assembly_cost.jl` measures the three on the
+  pairwise fixture (144 particles, quadratic splines on 8 × 8 cells, `Q = 576`, `Float64`),
+  with the bytes of one warm call and the median of 20 calls after `GC.gc()`. The base column
+  is the same script run in the test environment of an export of `775e1c40`, the head column in
+  the environment of `scripts/` on `d9314005`, both with Julia 1.13.5, one BLAS thread, a cold
+  process each, under a load average of about 11:
+
+  | call | base bytes | head bytes | base median | head median |
+  |:--|--:|--:|--:|--:|
+  | `compute_L!` (`Landau`) | 0 | 0 | 3.10 ms | 2.82 ms |
+  | `entropy_value` (`PairwiseLandau`) | 92 160 | 0 | 0.034 ms | 0.027 ms |
+  | `discrete_gradient_step!` (Gonzalez, 8 residuals) | 1 290 288 | 80 | 1.29 ms | 1.04 ms |
+
+  The bytes are firm; the times depend on the load of the machine. The environment of
+  `scripts/` adds StableRNGs, from which the fixture draws its particles.
+
 - **The public-access checks of ExplicitImports run on the package module (K82, in part).**
   `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and
   `check_all_explicit_imports_are_public` for `VlasovMethods`. The 12 qualified accesses of
