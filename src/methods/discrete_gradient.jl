@@ -63,7 +63,7 @@ end
 # `v0` is the step's fixed `vⁿ`, evaluate S_h(vⁿ) at most once. A value of another type than the
 # `Ref`'s, such as an entropy wider than the state, is not kept, so that it is not rounded.
 _entropy_at_start(::Nothing, v0, model) = entropy_value(v0, model)
-function _entropy_at_start(S0::Ref{Union{Nothing, T}}, v0, model) where {T}
+function _entropy_at_start(S0::Ref{Union{Nothing, T}}, v0::AbstractArray{T}, model) where {T}
     s = S0[]
     s === nothing || return s
     s = entropy_value(v0, model)
