@@ -341,10 +341,10 @@ end
 
 # The residual `F(x) = x - (vn + h * f_dg(vn, x))` of one discrete-gradient step on the
 # flattened state vector `x`. Writes `x` into `m`, evaluates the discrete gradient (the Gonzalez
-# one with the `S0` of `p`, where `p` has one), converts `m`
-# in place to the midpoint `(vn + x)/2`, and applies `_apply_dg_rhs!`. When `ST !== eltype(vn)`
-# (e.g. `ForwardDiff.Dual` during a Newton Jacobian evaluation), uses the model's `cache[ST]`
-# work arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
+# one with the `S0` of `p`, where `p` has one), converts `m` in place to the midpoint
+# `(vn + x)/2`, and applies `_apply_dg_rhs!`. When `ST !== eltype(vn)` (e.g.
+# `ForwardDiff.Dual` during a Newton Jacobian evaluation), uses the model's `cache[ST]` work
+# arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
 function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
     T = eltype(p.vn)
     shift = _solve_entropy_shift(p, T)
@@ -592,10 +592,11 @@ state is untouched.
 
 With the default `method`, a step reuses the model's preallocated solver workspace and cache work
 arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step with
-[`AVFGradient`](@ref) allocates at most 1 KiB. A custom `method` builds a fresh solver without
-mutating the cached one. With [`GonzalezGradient`](@ref), a step evaluates ``S_h(z^n)`` at most
-once, for all its evaluations of ``f`` and every member of a `Fallback`, and ``S_h`` at the
-iterate once per evaluation of ``f`` at an iterate other than ``z^n``.
+[`AVFGradient`](@ref) or [`GonzalezGradient`](@ref) allocates at most 1 KiB. A custom `method`
+builds a fresh solver without mutating the cached one. With [`GonzalezGradient`](@ref), a step
+evaluates ``S_h(z^n)`` at most once, for all its evaluations of ``f`` and every member of a
+`Fallback`, and ``S_h`` at the iterate once per evaluation of ``f`` at an iterate other than
+``z^n``.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),
