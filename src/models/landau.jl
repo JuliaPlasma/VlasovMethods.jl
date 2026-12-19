@@ -461,9 +461,11 @@ with ``s_a = w_a |f_s(v_a)|`` and ``D^c`` the gradient tables above. This is an 
 an approximation: the same quadrature sum, rearranged.
 
 Both terms are products of sparse ``M \times Q`` factors, which hold a few stored entries per
-grid point. The first is a single pass over the grid; the second is the genuinely coupled one,
-and its ``Q \times Q`` kernel is built and consumed in row blocks of `_LANDAU_CHUNK = 256`
-rows, or `Q` where `Q < 256`, so that nothing of that size is ever held.
+grid point. The second is the genuinely coupled one, and its ``Q \times Q`` kernel is built and
+consumed in row blocks of `_LANDAU_CHUNK = 256` rows, or `Q` where `Q < 256`, so that nothing
+of that size is ever held. The sweep that builds a block also sums ``A^{cd}_a`` over ``b`` for
+the rows ``a`` of the block, and the first term, a single pass over the grid, follows the
+sweep.
 
 # Buffers
 
@@ -474,8 +476,9 @@ same object raises an `ArgumentError`; `collisional_vectorfield!` passes the cac
 distribution itself, and `similar` keeps the quadrature.
 
 ``U^{cd}`` is symmetric in ``(c,d)``, so each block is swept once and its three independent
-components serve all four contractions. The whole assembly therefore costs ``O(Q^2)`` kernel
-evaluations, two sweeps of the grid pairs in total: one for ``A^{cd}`` and one for the blocks.
+components serve all four contractions and ``A^{cd}``. The whole assembly therefore costs
+``Q^2`` kernel evaluations, one sweep of the grid pairs: one evaluation per ordered pair of
+grid points.
 """
 function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         landau::_ParticleLandau) where {T, XD}
@@ -508,52 +511,20 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     # The tabulations of the cache's quadrature grid, which `LandauCache` builds once.
     D = cache.D
 
-    # A^{cd}_a = Σ_b s_b U^{cd}(v_a, v_b). Symmetric in (c,d), so three components.
+    # A^{cd}_a = Σ_b s_b U^{cd}(v_a, v_b), symmetric in (c,d), so three components. The sweep
+    # of the second term below forms them for the rows of each block.
     A11 = cache.A11
     A12 = cache.A12
     A22 = cache.A22
-    for a in 1:Q
-        t11 = zero(T)
-        t12 = zero(T)
-        t22 = zero(T)
-        for b in 1:Q
-            U = kernel(pts[a], pts[b], landau)
-            sb = s[b]
-            t11 += sb * U[1, 1]
-            t12 += sb * U[1, 2]
-            t22 += sb * U[2, 2]
-        end
-        A11[a] = t11
-        A12[a] = t12
-        A22[a] = t22
-    end
-
-    Acd = ((A11, A12), (A12, A22))
 
     fill!(L, zero(T))
-
-    # First term: a diagonal weighting of the grid, one contraction per component pair. Each
-    # grid point a adds the outer product of the stored entries of column a of D^c and D^d.
-    sA = cache.sA
-    for c in 1:2, d in 1:2
-
-        sA .= s .* Acd[c][d]
-        Dc, Dd = D[c], D[d]
-        for a in 1:Q, kd in nzrange(Dd, a)
-
-            j = rowvals(Dd)[kd]
-            w = sA[a] * nonzeros(Dd)[kd]
-            for kc in nzrange(Dc, a)
-                L[rowvals(Dc)[kc], j] += nonzeros(Dc)[kc] * w
-            end
-        end
-    end
 
     # Second term: the coupled one. Xc = D^c diag(s) has the sparsity pattern of D^c, so its
     # stored values are rescaled in place. The Q×Q kernel is built in row blocks so that only
     # `chunk × Q` of it exists at a time, with `chunk` the number of rows of the cache's
     # blocks. One sweep per block fills all three independent components -- the kernel is
-    # symmetric in (c,d) -- and the four contractions are read off them. Calling `kernel`
+    # symmetric in (c,d) -- and the four contractions are read off them; the same sweep sums
+    # A^{cd}_a over b in increasing order for the rows a of the block. Calling `kernel`
     # inside the (c,d) loop instead would sweep the Q² pairs four more times and discard
     # three components of every result.
     Xs = cache.X
@@ -579,12 +550,22 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         Ub12 = view(U12, :, 1:nb)
         Ub22 = view(U22, :, 1:nb)
         for (ii, a) in enumerate(lo:hi)
+            t11 = zero(T)
+            t12 = zero(T)
+            t22 = zero(T)
             @inbounds for b in 1:Q
                 U = kernel(pts[a], pts[b], landau)
                 Ub11[b, ii] = U[1, 1]
                 Ub12[b, ii] = U[1, 2]
                 Ub22[b, ii] = U[2, 2]
+                sb = s[b]
+                t11 += sb * U[1, 1]
+                t12 += sb * U[1, 2]
+                t22 += sb * U[2, 2]
             end
+            A11[a] = t11
+            A12[a] = t12
+            A22[a] = t22
         end
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
@@ -613,6 +594,24 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
                 @inbounds @simd for i in 1:M
                     L[i, j] -= x * XU[i, b]
                 end
+            end
+        end
+    end
+
+    # First term: a diagonal weighting of the grid, one contraction per component pair. Each
+    # grid point a adds the outer product of the stored entries of column a of D^c and D^d.
+    Acd = ((A11, A12), (A12, A22))
+    sA = cache.sA
+    for c in 1:2, d in 1:2
+
+        sA .= s .* Acd[c][d]
+        Dc, Dd = D[c], D[d]
+        for a in 1:Q, kd in nzrange(Dd, a)
+
+            j = rowvals(Dd)[kd]
+            w = sA[a] * nonzeros(Dd)[kd]
+            for kc in nzrange(Dc, a)
+                L[rowvals(Dc)[kc], j] += nonzeros(Dc)[kc] * w
             end
         end
     end
