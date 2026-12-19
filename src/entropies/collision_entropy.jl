@@ -9,10 +9,10 @@ end
 distribution(ent::CollisionEntropy) = ent.distribution
 
 # `_collision_entropy!` has one method per velocity dimensionality, because the two quadratures
-# report their grid
-# differently and must not be conflated: a `SplineQuadrature` returns the nodes as a plain
-# vector, a `TensorProductQuadrature` as a tuple of per-axis vectors. Splatting the former into
-# `Iterators.product` produces one point of as many components as there are nodes.
+# report their grid differently and must not be conflated: a `SplineQuadrature` returns the
+# nodes as a plain vector, a `TensorProductQuadrature` as a tuple of per-axis vectors.
+# Splatting the former into `Iterators.product` produces one point of as many components as
+# there are nodes.
 @doc raw"""
     (ent::CollisionEntropy)()
 
@@ -31,8 +31,8 @@ defined where the ``L^2`` projection of a particle distribution undershoots belo
 where ``f_s`` is zero or not finite throws a `DomainError`, because ``\log |f_s|`` is undefined
 there.
 
-The spline is evaluated at each node into one buffer per velocity axis, of the length of the
-support of a basis function, which a call allocates once.
+The spline is evaluated at each node into one buffer per velocity axis, which holds the values
+of the basis functions that are nonzero at a point and which a call allocates once.
 """
 function (ent::CollisionEntropy)()
     sdist = ent.distribution

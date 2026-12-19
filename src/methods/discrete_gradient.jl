@@ -49,9 +49,9 @@ The [`GonzalezGradient`](@ref) of the entropy `S_h` of a metriplectic `Collision
 states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit
 for bit. A call evaluates `∇S_h` at the midpoint and, where `v1 ≠ v0`, `S_h` at `v1` and `v0`
 via `entropy_value`, which evaluates the spline into the buffers of the model's cache. A call
-allocates nothing, for particle and pure B-spline models alike. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on
-non-1-based indexing, a narrowing output element type, or aliasing with inputs or model cache
-buffers.
+allocates nothing, for particle and pure B-spline models alike. Throws `DimensionMismatch` on
+wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing output element type, or
+aliasing with inputs or model cache buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
         v1::AbstractArray{T1}, model::CollisionOperator, ::GonzalezGradient) where {T0, T1}
