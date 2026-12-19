@@ -22,15 +22,15 @@ const MAKIE_EXT = Base.get_extension(VlasovMethods, :VlasovMethodsMakieExt)
     @test check_all_qualified_accesses_via_owners(VlasovMethods) === nothing
     @test check_no_self_qualified_accesses(VlasovMethods) === nothing
     # Each explicit import and each qualified access names a public name, except the internals
-    # of Base, LinearAlgebra, FFTW and HDF5 below, for which those packages declare no public
-    # alternative, and the imports of `multiindex`, `linearindex` and `TanhActivation`, which
-    # MultiIndexArrays and AbstractNeuralNetworks do not declare public (K82 in KNOWN_ISSUES.md).
+    # of Base, LinearAlgebra, FFTW and HDF5 below, and the imports of `multiindex`, `linearindex`
+    # and `TanhActivation`, which MultiIndexArrays and AbstractNeuralNetworks do not declare
+    # public (K82 in KNOWN_ISSUES.md). None of the internals has a public spelling.
     # `Base.Experimental.register_error_hint` is the route that Julia documents for an error
     # hint.
     @test check_all_qualified_accesses_are_public(VlasovMethods;
-        ignore = (:Callable, :Experimental, :RefValue, :checked_add, :liblapack_name,
-            :mightalias, :mul_with_overflow, :register_error_hint, :BlasInt,
-            Symbol("@blasfunc"), :RODFT00, :plan_r2r!, :r2r!, :H5DataStore)) === nothing
+        ignore = (:Callable, :Experimental, :RefValue, :liblapack_name, :mightalias,
+            :register_error_hint, :BlasInt, Symbol("@blasfunc"), :RODFT00, :plan_r2r!, :r2r!,
+            :H5DataStore)) === nothing
     @test check_all_explicit_imports_are_public(VlasovMethods;
         ignore = (:multiindex, :linearindex, :TanhActivation)) === nothing
 

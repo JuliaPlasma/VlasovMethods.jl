@@ -201,8 +201,8 @@ struct CoadjointFourierBasis3D{T <: Union{Float32, Float64}} <: AbstractCoadjoin
         Nx_int = _validate_axis_size_3d(Nx, "x")
         Ny_int = _validate_axis_size_3d(Ny, "y")
         Nz_int = _validate_axis_size_3d(Nz, "z")
-        nxy, ov1 = Base.mul_with_overflow(Nx_int, Ny_int)
-        _, ov2 = Base.mul_with_overflow(nxy, Nz_int)
+        nxy, ov1 = Base.Checked.mul_with_overflow(Nx_int, Ny_int)
+        _, ov2 = Base.Checked.mul_with_overflow(nxy, Nz_int)
         !(ov1 || ov2) || throw(ArgumentError(
             "CoadjointFourierBasis3D: grid size ($Nx_int, $Ny_int, $Nz_int) overflows Int"))
         ax, bx, Lx, hx, hvx = _check_coadjoint_axis_3d(
