@@ -234,6 +234,8 @@ end
     pm, kinetic, F0, fp0, fm0, τ = grid_midpoint_step_args(model, T(0.1))
     buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
     @test buffers.solver isa GeometricSolvers.NonlinearSolver
+    @test buffers.solver.method.linsolve.maxiter == 100
+    @test buffers.solver.method.linsolve.restart == 30
     solver0 = buffers.solver
 
     fp1, fm1 = VlasovMethods._grid_parity_midpoint_step(
@@ -251,11 +253,9 @@ end
     # Shared buffers with arrays of another type (view or other precision) raise
     # GeometricSolvers' ArgumentError
     OtherT = T === Float64 ? Float32 : Float64
-    # ast-grep-ignore: test-throws-bare-type
-    @test_throws ArgumentError VlasovMethods._grid_parity_midpoint_step(
+    @test_throws r"^ArgumentError: `solve!` needs parameters of type " VlasovMethods._grid_parity_midpoint_step(
         pm, kinetic, F0, view(fp0, :, :), fm0, τ, buffers)
-    # ast-grep-ignore: test-throws-bare-type
-    @test_throws ArgumentError VlasovMethods._grid_parity_midpoint_step(
+    @test_throws r"^ArgumentError: `solve!` needs an iterate like the template given to `init`" VlasovMethods._grid_parity_midpoint_step(
         pm, kinetic, F0, OtherT.(fp0), fm0, τ, buffers)
 end
 
@@ -264,12 +264,15 @@ end
     _, model = make_grid_model(T; nx = 32, nv = 64)
     pm, kinetic, F0, fp, fm, τ = grid_midpoint_step_args(model, T(0.05))
     buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    b_buffers = _measure_step_alloc(() -> VlasovMethods._grid_parity_midpoint_buffers(pm))
     b_shared = _measure_step_alloc(
         () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ, buffers))
     b_fresh = _measure_step_alloc(
         () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ))
+    @test b_buffers > 0
     @test b_fresh > 0
     @test b_shared ≤ b_fresh ÷ 2
+    @test b_shared ≤ b_buffers ÷ 2
 end
 
 @testset "Grid ParityMidpoint four steps: shared vs fresh buffers ($T)" for T in (

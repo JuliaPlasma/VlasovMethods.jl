@@ -2596,3 +2596,20 @@ has left the file, or that lived only on a merged branch, stays taken.
   test/quality/jet.jl` prints only the constructions of two models).
 - **kind:** missing test
 - **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step
+
+### K283 · A mixed-precision step size `τ` on a `Float32` grid parity method promotes `fm` to `Float64` in `_grid_parity_midpoint_step` and makes `_parity_step` throw `ArgumentError`.
+
+- **location:** `src/gridbased/parity_midpoint.jl` `fm_new = fm .+ τ .* reshape(q, nx, nv)`
+- **evidence:** With a `Float64` `τ = 0.05` on a `Float32` model (`make_grid_model(Float32)`),
+  `_grid_parity_midpoint_step` (`src/gridbased/parity_midpoint.jl`
+  `function _grid_parity_midpoint_step(`) converts `τ = T(τ)` for the solver parameters `p` but
+  leaves `τ` unconverted in `fm_new = fm .+ τ .* reshape(q, nx, nv)`, returning
+  `(Matrix{Float32}, Matrix{Float64})` (already on `624a8a6f`). Under `ParitySplitting{Float32}`,
+  `_parity_fminus_step` (`src/gridbased/parity.jl` `function _parity_fminus_step(`) promotes `fm`
+  to `Vector{Float64}`, so `_parity_step` throws `ArgumentError` inside `_parity_fplus_step`
+  (`src/gridbased/parity.jl` `function _parity_fplus_step(`), because the reused solver requires
+  `p.fm::Vector{Float32}` and converts no mismatched array type. `run!` passes `method.tstep::T`,
+  so neither path reaches this through `run!`.
+- **kind:** defect
+- **found:** 2026-12-20, the critic of the pull request that reuses one GeometricSolvers solver
+  per run in the grid parity steps
