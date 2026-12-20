@@ -1,3 +1,4 @@
+import GeometricSolvers
 using HDF5: h5open
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential
@@ -221,4 +222,73 @@ end
     fp_z, fm_z = VlasovMethods._grid_parity_midpoint_step(
         pm_z, kin_z, zeros(Float32, 8, 16), zeros(Float32, 8, 16), zeros(Float32, 8, 16), 0.1f0)
     @test iszero(fp_z) && iszero(fm_z)
+end
+
+function _measure_step_alloc(f::F) where {F}
+    f()
+    return @allocated f()
+end
+
+@testset "Grid ParityMidpoint buffers hold and reuse one solver ($T)" for T in (
+    Float32, Float64)
+    _, model = make_grid_model(T)
+    pm, kinetic, F0, fp0, fm0, τ = grid_midpoint_step_args(model, T(0.1))
+    buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    @test buffers.solver isa GeometricSolvers.NonlinearSolver
+    solver0 = buffers.solver
+
+    fp1, fm1 = VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp0, fm0, τ, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp1) === T && eltype(fm1) === T
+    @test norm(fp1 .- fp0) > T(1e-3) * norm(fp0)
+
+    fp2, fm2 = VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp1, fm1, τ, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp2) === T && eltype(fm2) === T
+    @test norm(fp2 .- fp1) > T(1e-3) * norm(fp1)
+
+    # Shared buffers with arrays of another type (view or other precision) raise
+    # GeometricSolvers' ArgumentError
+    OtherT = T === Float64 ? Float32 : Float64
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws ArgumentError VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, view(fp0, :, :), fm0, τ, buffers)
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws ArgumentError VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, OtherT.(fp0), fm0, τ, buffers)
+end
+
+@testset "Grid ParityMidpoint step allocation on shared buffers ($T)" for T in (
+    Float32, Float64)
+    _, model = make_grid_model(T; nx = 32, nv = 64)
+    pm, kinetic, F0, fp, fm, τ = grid_midpoint_step_args(model, T(0.05))
+    buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    b_shared = _measure_step_alloc(
+        () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ, buffers))
+    b_fresh = _measure_step_alloc(
+        () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ))
+    @test b_fresh > 0
+    @test b_shared ≤ b_fresh ÷ 2
+end
+
+@testset "Grid ParityMidpoint four steps: shared vs fresh buffers ($T)" for T in (
+    Float32, Float64)
+    _, model = make_grid_model(T)
+    pm, kinetic, F0, fp0, fm0, τ = grid_midpoint_step_args(model, T(0.1))
+    buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+    fp_s, fm_s = copy(fp0), copy(fm0)
+    fp_f, fm_f = copy(fp0), copy(fm0)
+    for _ in 1:4
+        fp_s, fm_s = VlasovMethods._grid_parity_midpoint_step(
+            pm, kinetic, F0, fp_s, fm_s, τ, buffers)
+        fp_f, fm_f = VlasovMethods._grid_parity_midpoint_step(
+            pm, kinetic, F0, fp_f, fm_f, τ)
+        @test eltype(fp_s) === T && eltype(fm_s) === T
+        @test fp_s == fp_f
+        @test fm_s == fm_f
+    end
+    @test norm(fp_s .- fp0) > T(1e-3) * norm(fp0)
+    @test norm(fm_s .- fm0) > T(1e-3) * norm(fm0)
 end
