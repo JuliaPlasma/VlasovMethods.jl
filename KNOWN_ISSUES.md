@@ -2596,3 +2596,26 @@ has left the file, or that lived only on a merged branch, stays taken.
   test/quality/jet.jl` prints only the constructions of two models).
 - **kind:** missing test
 - **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step
+
+### K283 · Order-4 Yoshida junctions recompute the initial potential of the 1D spline step, the explicit 1D2V Maxwell spline step and the implicit 1D2V Maxwell step, although the preceding substep leaves it in the workspace.
+
+- **location:** `src/coadjoint/integrator.jl` `function _spline_pade22_potential!(`
+- **evidence:** At the end of a Padé-[2/2] potential substep in
+  `src/coadjoint/integrator.jl` `function _spline_pade22_potential!(`
+  (`_spline_density_potential!(ϕ_next, data, basis, C_next, Λ)`), `data.ϕ_next` holds the Poisson
+  potential of the accepted end orbitals `C = C_next`. At a Yoshida junction the next substep
+  starts from the same `C` and immediately recomputes `data.ϕ_n` through
+  `_spline_density_potential!(ϕ_n, data, basis, C, Λ)`, which is bitwise equal to `data.ϕ_next`.
+  The same holds in `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
+  (`_maxwell_spline_density_potential!(ϕ_next, data, basis, C_next, Λ, q)` followed at the next
+  Yoshida substep by `_maxwell_spline_density_potential!(ϕ_n, data, basis, C, Λ, q)`, because the
+  intervening electromagnetic substeps leave `C` and `data.ϕ_next` unchanged), and in
+  `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
+  (`_maxwell_implicit_potential!(ϕ1, st, data, U1)` followed at the next Yoshida substep by
+  `_maxwell_implicit_potential!(ϕ0, st, data, U)`, because the intervening electromagnetic
+  substeps leave `U` and `data.imp.ϕ1` unchanged). Unlike the pointwise phase kicks of the
+  Fourier and sine bases, these three substeps are iterative Padé or Picard solves, so bitwise
+  carry-over of `ϕ_next` or `ϕ1` into the next Yoshida substep's initial potential is deferred
+  out of the phase-kick hoist.
+- **kind:** defect
+- **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)

@@ -68,6 +68,43 @@ their own, except for what they removed and narrowed, which is listed in full be
   The bytes are firm; the times depend on the load of the machine. The environment of
   `scripts/` adds StableRNGs, from which the fixture draws its particles.
 
+- **Coadjoint-orbit substep hoists and 3-argument inference checks.**
+  Order-4 Yoshida junctions reuse the potential left by the preceding pointwise phase kick
+  without recomputing the density or solving Poisson: 4 solves instead of 6 in the 1D Fourier
+  (`CoadjointFourierBasis`) and Dirichlet sine (`CoadjointSineBasis`) Vlasov–Poisson steps, the
+  explicit 1D2V Fourier Vlasov–Maxwell step (where the transverse current `J2` is still
+  recomputed against the updated `A2`), and the 2D and 3D Fourier Vlasov–Maxwell steps. No
+  potential is carried across separate calls of a step, and the order-2 1D steps stay bitwise
+  equal to `147fa33d`.
+  In 2D and 3D Vlasov–Maxwell substeps, the Peierls gauge decomposition of `A` along each axis
+  runs once per substep after the first electromagnetic half-step into per-axis phase buffers
+  (`Gx_phase`, `Gy_phase`, and in 3D `Gz_phase`), serving every axis sweep and cyclotron subcycle
+  at fixed `A`. The axis continuity currents accumulate into real workspace buffers (`ΔQx`,
+  `ΔQy`, and in 3D `ΔQz`) and undergo one Leray projection per substep before the second
+  electromagnetic half-step, with one finiteness check throwing the same `ErrorException` and
+  rolling back on overflow (removing the orphaned `buf4` and `hat4` fields in 3D).
+  `CoadjointMaxwellWorkspace` keeps its runtime `implicit::Bool` keyword without a type
+  parameter: `test/quality/jet.jl` adds `report_opt` checks on the four-argument 1D2V
+  Maxwell steps with `implicit = false` workspaces in `Float32` and `Float64` (zero reports), and
+  the coadjoint test files assert `@inferred` on the three-argument `coadjoint_step!` and
+  `coadjoint_maxwell_step!` across 1D, 2D and 3D, all of which infer the concrete state type.
+  Across the 22 fixtures of `scripts/coadjoint_hoist_cost.jl` against an export of `147fa33d`
+  (head `54bac498`, Julia 1.13.5, 1 BLAS thread, `--check-bounds=auto`, cold processes, load
+  average `[12.2, 12.0, 10.6]` for base and `[13.5, 12.2, 10.7]` for head), the 6 order-2 1D
+  fixtures are bitwise equal, all 16 remaining fixtures agree within `73.76 eps(T)` relative
+  Frobenius norm (bound `256 eps(T)`), and every warm step allocates `0` bytes. On the 3D
+  order-4 fixture (`6 × 4 × 4`, rank 4, `diamagnetic = true`), with the bytes of one warm step
+  and the median of 20 warm steps after `GC.gc()`:
+
+  | fixture | base bytes | head bytes | base median | head median |
+  |:--|--:|--:|--:|--:|
+  | `bound/3d_vm_o4_F32` | 0 | 0 | 0.0636 ms | 0.0542 ms |
+  | `bound/3d_vm_o4_F64` | 0 | 0 | 0.0731 ms | 0.0599 ms |
+
+  The bytes are firm; the times depend on the load of the machine. Bitwise potential carry-over
+  at Yoshida junctions of the 1D spline, explicit 1D2V spline and implicit 1D2V steps is recorded
+  as K283.
+
 - **The public-access checks of ExplicitImports run on the package module (K82).**
   `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and
   `check_all_explicit_imports_are_public` for `VlasovMethods`. The 12 qualified accesses of
@@ -90,6 +127,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   every caller, not only the HNN extension: an environment that holds AbstractNeuralNetworks
   0.10, for example through SymbolicNeuralNetworks 0.10, does not resolve this release. No public
   name or signature of this package changes.
+
+### Scripts
+
+- **`scripts/coadjoint_hoist_cost.jl`**: measures warm-step allocations and 20-step median
+  timings (after `GC.gc()`, 1 BLAS thread) across the 11 coadjoint-orbit fixtures in `Float32`
+  and `Float64` using public constructors only, and optionally writes post-step states, byte
+  counts and medians to a `.jls` file for base-vs-head comparison.
 
 ## [0.6.0] — 2026-12-19
 
