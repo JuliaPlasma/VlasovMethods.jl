@@ -48,14 +48,32 @@ The [`GonzalezGradient`](@ref) of the entropy `S_h` of a metriplectic `Collision
 [`MetriplecticLenardBernstein`](@ref), or pure B-spline 2D [`Landau`](@ref)) between the
 states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit
 for bit. A call evaluates `∇S_h` at the midpoint and, where `v1 ≠ v0`, `S_h` at `v1` and `v0`
-via `entropy_value`. For particle models a call allocates nothing at `v1 == v0` and allocates
-on the two evaluations of `S_h` by [`CollisionEntropy`](@ref) otherwise; for pure B-spline
-models it allocates nothing. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on
-non-1-based indexing, a narrowing output element type, or aliasing with inputs or model cache
-buffers.
+via `entropy_value`, which evaluates the spline into the buffers of the model's cache. A call
+allocates nothing, for particle and pure B-spline models alike. Throws `DimensionMismatch` on
+wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing output element type, or
+aliasing with inputs or model cache buffers.
 """
 function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
         v1::AbstractArray{T1}, model::CollisionOperator, ::GonzalezGradient) where {T0, T1}
+    return _gonzalez_gradient!(∇̄S, v0, v1, model, nothing)
+end
+
+# S_h(v0) of the Gonzalez gradient: evaluated where `S0` is `nothing`; else read from the `Ref`
+# `S0`, which takes the value at its first evaluation, so that the residuals of one step, whose
+# `v0` is the step's fixed `vⁿ`, evaluate S_h(vⁿ) at most once. A value of another type than the
+# `Ref`'s, such as an entropy wider than the state, is not kept, so that it is not rounded.
+_entropy_at_start(::Nothing, v0, model) = entropy_value(v0, model)
+function _entropy_at_start(S0::Ref{Union{Nothing, T}}, v0::AbstractArray{T}, model) where {T}
+    s = S0[]
+    s === nothing || return s
+    s = entropy_value(v0, model)
+    s isa T && (S0[] = s)
+    return s
+end
+
+# The Gonzalez gradient of `discrete_gradient!`, with S_h(v0) from `_entropy_at_start(S0, …)`.
+function _gonzalez_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
+        v1::AbstractArray{T1}, model::CollisionOperator, S0) where {T0, T1}
     T = promote_type(T0, T1)
     PT = typeof(eps(zero(T)))
     _check_dg_size(:∇̄S, ∇̄S, model)
@@ -90,8 +108,8 @@ function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
         Δv∇S += Δ * ∇̄S[i]
     end
 
-    c_scaled = ((entropy_value(v1, model) - entropy_value(v0, model) - Δv∇S) / n2_scaled) /
-               scale
+    S1 = entropy_value(v1, model)
+    c_scaled = ((S1 - _entropy_at_start(S0, v0, model) - Δv∇S) / n2_scaled) / scale
     for i in eachindex(v0, v1, ∇̄S)
         ∇̄S[i] += c_scaled * ((v1[i] - v0[i]) / scale)
     end
@@ -288,6 +306,25 @@ end
     return hasfield(P, :Φw) ? p.Φw : nothing
 end
 
+# The holder of the step's S_h(vⁿ): a `Ref` of the state's element type for the Gonzalez
+# gradient, and `nothing` for a gradient that evaluates no S_h.
+_entropy_at_start_ref(::DiscreteGradient, vn, model) = nothing
+function _entropy_at_start_ref(::GonzalezGradient, vn, model)
+    return Ref{Union{Nothing, eltype(vn)}}(nothing)
+end
+
+@inline function _solve_entropy_at_start(p::P) where {P}
+    return hasfield(P, :S0) ? p.S0 : nothing
+end
+
+# The discrete gradient of a residual, with the step's S_h(vⁿ) for the Gonzalez gradient.
+function _dg_gradient!(∇̄S, v0, v1, model, gradient::DiscreteGradient, S0)
+    return discrete_gradient!(∇̄S, v0, v1, model, gradient)
+end
+function _dg_gradient!(∇̄S, v0, v1, model, ::GonzalezGradient, S0)
+    return _gonzalez_gradient!(∇̄S, v0, v1, model, S0)
+end
+
 @inline function _add_entropy_shift!(∇S::AbstractArray, shift, Φw::AbstractVector)
     iszero(shift) && return ∇S
     k = 0
@@ -311,19 +348,21 @@ function _dg_no_jacobian!(j, x, p)
 end
 
 # The residual `F(x) = x - (vn + h * f_dg(vn, x))` of one discrete-gradient step on the
-# flattened state vector `x`. Writes `x` into `m`, evaluates `discrete_gradient!`, converts `m`
-# in place to the midpoint `(vn + x)/2`, and applies `_apply_dg_rhs!`. When `ST !== eltype(vn)`
-# (e.g. `ForwardDiff.Dual` during a Newton Jacobian evaluation), uses the model's `cache[ST]`
-# work arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
+# flattened state vector `x`. Writes `x` into `m`, evaluates the discrete gradient (the Gonzalez
+# one with the `S0` of `p`, where `p` has one), converts `m` in place to the midpoint
+# `(vn + x)/2`, and applies `_apply_dg_rhs!`. When `ST !== eltype(vn)` (e.g.
+# `ForwardDiff.Dual` during a Newton Jacobian evaluation), uses the model's `cache[ST]` work
+# arrays without mutating the primal `evals`, `last_res`, or `last_x` trackers.
 function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {ST}
     T = eltype(p.vn)
     shift = _solve_entropy_shift(p, T)
     Φw = _solve_phi_w(p)
+    S0 = _solve_entropy_at_start(p)
     if ST === T
         copyto!(p.m, x)
         if p.catch_domain_error
             try
-                discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+                _dg_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient, S0)
                 _add_entropy_shift!(p.∇̄S, shift, Φw)
                 p.m .= (p.vn .+ p.m) ./ 2
                 _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
@@ -337,7 +376,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
                 return y
             end
         else
-            discrete_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient)
+            _dg_gradient!(p.∇̄S, p.vn, p.m, p.model, p.gradient, S0)
             _add_entropy_shift!(p.∇̄S, shift, Φw)
             p.m .= (p.vn .+ p.m) ./ 2
             _apply_dg_rhs!(p.f, p.m, p.∇̄S, p.ν, p.model)
@@ -365,7 +404,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
         copyto!(m_d, x)
         if p.catch_domain_error
             try
-                discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+                _dg_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient, S0)
                 _add_entropy_shift!(∇̄S_d, shift, Φw)
                 m_d .= (p.vn .+ m_d) ./ 2
                 _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
@@ -376,7 +415,7 @@ function _dg_residual!(y::AbstractVector{ST}, x::AbstractVector{ST}, p) where {S
                 return y
             end
         else
-            discrete_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient)
+            _dg_gradient!(∇̄S_d, p.vn, m_d, p.model, p.gradient, S0)
             _add_entropy_shift!(∇̄S_d, shift, Φw)
             m_d .= (p.vn .+ m_d) ./ 2
             _apply_dg_rhs!(f_d, m_d, ∇̄S_d, p.ν, p.model)
@@ -407,7 +446,9 @@ end
 
 # Core discrete-gradient nonlinear solve shared by `discrete_gradient_step!` and
 # `step!(::CollisionIntegrator{<:Any, <:DiscreteGradientScheme})`. Computes the accepted state
-# into `m` and validates it before writing `vn`; on failure leaves `vn` untouched.
+# into `m` and validates it before writing `vn`; on failure leaves `vn` untouched. The `S0` of
+# the residual's parameters holds S_h of the solve's `vn` for the Gonzalez gradient, from its
+# first evaluation on, for every residual and every member of a fallback.
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
         reltol = zero(T), domain_error = Ref{Union{Nothing, DomainError}}(nothing)) where {T}
@@ -433,7 +474,8 @@ function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
         last_res = last_res,
         last_x = last_x,
         entropy_shift = entropy_shift,
-        Φw = Φw)
+        Φw = Φw,
+        S0 = _entropy_at_start_ref(gradient, solve_vn, model))
 
     copyto!(x0, solve_vn)
     xsol, status = _run_solve!(solver, x0, solve_params, solve_options)
@@ -557,9 +599,13 @@ state is untouched.
 # Cost
 
 With the default `method`, a step reuses the model's preallocated solver workspace and cache work
-arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step with
-[`AVFGradient`](@ref) allocates at most 1 KiB. A custom `method` builds a fresh solver without
-mutating the cached one.
+arrays (`m`, `∇̄S`, `f`, `x0`, `last_x`) and validates the accepted state: a warm step of a
+particle model with [`AVFGradient`](@ref) or [`GonzalezGradient`](@ref) allocates at most
+1 KiB. A custom `method` builds a fresh solver without mutating the cached one. With
+[`GonzalezGradient`](@ref), the evaluations of ``f`` of a step, in every member of a `Fallback`
+and in a Jacobian, evaluate ``S_h(z^n)`` at most once where `entropy_value` returns the element
+type of the state, and ``S_h`` at the iterate once per evaluation of ``f`` at an iterate other
+than ``z^n``.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),

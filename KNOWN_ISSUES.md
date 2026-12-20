@@ -2555,3 +2555,44 @@ has left the file, or that lived only on a merged branch, stays taken.
   The fix is an inferable constructor in ParticleMethods.
 - **kind:** upstream
 - **found:** 2026-12-18, the pre-PR verification of the trajectory output of `run!`
+
+### K280 · A Gonzalez step of a pure B-spline model evaluates `S_h(vⁿ)` twice: once in the validation of the initial state and once in its residuals.
+
+- **location:** `src/splinebased/metriplectic_lenard_bernstein.jl`
+  `function _validate_spline_mlb_state!(`
+- **evidence:** `_prepare_scaled_step` of `src/methods/discrete_gradient.jl` calls
+  `_validate_initial_state!(vn, model)`, which for a pure B-spline `MetriplecticLenardBernstein`
+  (`_validate_spline_mlb_state!`) and for a pure B-spline `Landau`
+  (`_validate_spline_landau_state!`) evaluates `_spline_entropy_value(vⁿ, …)` and drops the value.
+  The first residual of the step at an iterate other than `vⁿ` then evaluates `S_h(vⁿ)` through
+  `entropy_value`, and keeps it for the rest of the step. With `e == 0` both are the entropy of
+  the same state. The fix is to keep the value of the validation as the step's `S_h(vⁿ)` where
+  `e == 0`; with `e ≠ 0` the residual reads the scaled state, whose entropy differs.
+- **kind:** found late
+- **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step
+
+### K281 · No test throws the `DomainError` of a Gonzalez step from the evaluation of `S_h(vⁿ)` in a residual.
+
+- **location:** `test/methods/discrete_gradient.jl`
+  `@testset "a Newton step of a pure B-spline model with the Gonzalez gradient, $T"`
+- **evidence:** The zero-coefficient case of the testset throws its `DomainError` in the
+  validation of the initial state (`_validate_spline_mlb_state!`), before any residual. So no
+  test reaches a `DomainError` that `_entropy_at_start` of `src/methods/discrete_gradient.jl`
+  raises at its first evaluation of `S_h(vⁿ)`, where the decided behaviour is the same error,
+  with the same message, and an untouched state. A residual evaluates `S_h(v1)` before
+  `S_h(vⁿ)`, so the test needs a model whose `S_h` is finite at the iterates and not at `vⁿ`,
+  and whose initial validation does not evaluate `S_h`.
+- **kind:** missing test
+- **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step
+
+### K282 · `test/quality/jet.jl` analyses none of the discrete-gradient paths whose allocation the tests assert.
+
+- **location:** `test/quality/jet.jl`
+- **evidence:** The comment of `test/quality/jet.jl` says that it analyses every function of
+  `src/` that a test file asserts with `@allocated`. It analyses no method of
+  `discrete_gradient!`, `discrete_gradient_step!`, `entropy_value` or `(::CollisionEntropy)()`,
+  which `test/methods/discrete_gradient.jl` and `test/splinebased/metriplectic_collisions.jl`
+  assert with `@allocated` (`grep -n "discrete_gradient\|entropy_value\|CollisionEntropy"
+  test/quality/jet.jl` prints only the constructions of two models).
+- **kind:** missing test
+- **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step

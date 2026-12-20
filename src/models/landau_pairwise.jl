@@ -210,13 +210,13 @@ function _check_size(name, a, model::PairwiseLandau)
 end
 
 # S_h of the projection of the particles at the velocities `v`, on the cache's spline
-# distribution, evaluated right after its own projection.
+# distribution, evaluated right after its own projection, with the cache's evaluation buffers.
 function entropy_value(v::AbstractArray{T}, model::PairwiseLandau) where {T}
     _check_size(:v, v, model)
     Base.require_one_based_indexing(v)
     cache = model.cache[T]
     _projection!(cache.rhs, cache.values, cache.mwork, v, model.distribution, cache.sdist)
-    return CollisionEntropy(cache.sdist)()
+    return _collision_entropy!(cache.values, CollisionEntropy(cache.sdist))
 end
 
 _supports_discrete_gradient(::PairwiseLandau) = true

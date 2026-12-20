@@ -440,7 +440,7 @@ end
             rtol = 16 * eps(T))
     end
 
-    # Steady-state allocations ≤ 1 KiB for AVFGradient(5), with GonzalezGradient > 1 KiB control
+    # Steady-state allocations ≤ 1 KiB for AVFGradient(5) and for GonzalezGradient
     pw_alloc = fixture(T)
     int_alloc = CollisionIntegrator(pw_alloc, Δt;
         scheme = DiscreteGradientScheme(AVFGradient(5)), abstol)
@@ -454,7 +454,9 @@ end
     int_gz = CollisionIntegrator(pw_gz, Δt;
         scheme = DiscreteGradientScheme(GonzalezGradient()), abstol)
     run!(int_gz, 3)
-    @test ci_step_bytes(int_gz) > 1024
+    if Base.JLOptions().code_coverage == 0
+        @test ci_step_bytes(int_gz) ≤ 1024
+    end
 
     # Default scheme of PairwiseLandau is DiscreteGradientScheme(GonzalezGradient())
     pw_def = fixture(T)

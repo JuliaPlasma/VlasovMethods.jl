@@ -5,6 +5,7 @@ using ParticleMethods: ParticleList
 using Random
 using SimpleSplines: BSplineBasis, UniformMesh, Free, TensorProductBasis,
                      TensorProductQuadrature
+using StableRNGs: StableRNG
 using StaticArrays: SMatrix, SVector
 using Test
 using VlasovMethods
@@ -672,4 +673,83 @@ end
         # the coincident terms only together
         @test maximum(abs, landau_expanded(sd, seven_at, zero_at) - L) > 1e-3 * scale
     end
+end
+
+# The linear fixture in the element type `T`: 200 normal particles of a `StableRNG`, scaled by
+# 1/2, projected on 4 knots of order 2 on [-3, 3]², so Q = 36, below one row block.
+function linear_fixture(::Type{T}, γ) where {T}
+    sd = SplineDistribution(1, 2, 4, 2, (T(-3), T(3)), 0, Free())
+    rng = StableRNG(Int(0x51DEA1))
+    N = 200
+    vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
+    pd = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, N); variables = vars))
+    for α in 1:N, c in 1:2
+
+        pd.particles.v[c, α] = randn(rng) / 2
+    end
+    pd.particles.w[1, :] .= one(T) / N
+    projection(pd.particles.v, pd, sd)
+    return sd, Landau(pd, CollisionEntropy(sd); γ)
+end
+
+# The cubic fixture of `landau_setup` with its projection: Q = 1600, so the last row block of
+# `compute_L!` holds 1600 - 6 · 256 = 64 rows.
+function cubic_fixture(::Type{T}, γ) where {T}
+    landau, pdist = landau_setup(T, 16; γ)
+    sd = landau.cache[T].sdist
+    projection(pdist.particles.v, pdist, sd)
+    return sd, landau
+end
+
+# 𝕃 by the formula of the *Method* section of `compute_L!`, dense and in `Float64`, from the
+# cache's grid `pts`, weights `s` and tables `D`, and the sum of the absolute values of its terms.
+function landau_dense(cache, γ)
+    pts = [Float64.(p) for p in cache.pts]
+    s = Float64.(cache.s)
+    D = map(d -> Matrix{Float64}(d), cache.D)
+    Q = length(pts)
+    U = [VM.kernel(pts[a], pts[b], γ) for a in 1:Q, b in 1:Q]
+    L = zeros(size(D[1], 1), size(D[1], 1))
+    Labs = zero(L)
+    for c in 1:2, d in 1:2
+
+        Ucd = [U[a, b][c, d] for a in 1:Q, b in 1:Q]
+        L .+= D[c] * Diagonal(s .* (Ucd * s)) * D[d]' -
+              (D[c] * Diagonal(s)) * Ucd * (D[d] * Diagonal(s))'
+        Labs .+= abs.(D[c]) * Diagonal(s .* (abs.(Ucd) * s)) * abs.(D[d])' +
+                 (abs.(D[c]) * Diagonal(s)) * abs.(Ucd) * (abs.(D[d]) * Diagonal(s))'
+    end
+    return L, Labs
+end
+
+@testset "compute_L!: the kernel sums and 𝕃 of one sweep, $T, $(nameof(fixture)), γ = $γ" for T in (Float32, Float64),
+    fixture in (linear_fixture, cubic_fixture), γ in (-3, 0)
+
+    sd, landau = fixture(T, γ)
+    cache = landau.cache[T]
+    M = length(sd)
+    Q = length(cache.s)
+    @test Q == (fixture === linear_fixture ? 36 : 1600)
+    L = VM.compute_L!(zeros(T, M, M), sd, landau)
+    @test eltype(L) === T
+
+    # A^{cd}_a = Σ_b s_b U^{cd}_ab, summed over b in increasing order in T: bitwise
+    pts, s = cache.pts, cache.s
+    for (A, (c, d)) in ((cache.A11, (1, 1)), (cache.A12, (1, 2)), (cache.A22, (2, 2)))
+        Aref = similar(A)
+        for a in 1:Q
+            t = zero(T)
+            for b in 1:Q
+                t += s[b] * VM.kernel(pts[a], pts[b], landau)[c, d]
+            end
+            Aref[a] = t
+        end
+        @test A == Aref
+    end
+
+    # 𝕃 against the dense reference, entry by entry, to 8 Q eps(T) times the sum of the
+    # absolute values of the terms
+    Lref, Labs = landau_dense(cache, γ)
+    @test all(abs.(Float64.(L) .- Lref) .≤ 8 * Q * eps(T) .* Labs)
+    @test maximum(abs, Lref) > 0
 end
