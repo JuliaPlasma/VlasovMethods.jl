@@ -8,8 +8,7 @@
 #
 # or, without the environment of `scripts/`, in the test environment of the package:
 #
-#   julia --startup-file=no --project=. -e 'using TestEnv; TestEnv.activate();
-#       include("scripts/landau_assembly_cost.jl")'
+#   julia --startup-file=no --project=test scripts/landau_assembly_cost.jl
 #
 # Run it in a fresh process. Each call runs once to compile it; the bytes of the next call are
 # its bytes, and the median of 20 more calls, after `GC.gc()`, its time. Every step starts from
