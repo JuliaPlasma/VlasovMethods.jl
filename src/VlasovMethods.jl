@@ -4,7 +4,7 @@ using FFTW: FFTW, fft, fft!, ifft, ifft!, plan_fft, plan_fft!, plan_ifft, plan_i
 using HDF5: HDF5, attributes, attrs, create_dataset, create_group, h5open
 using LinearAlgebra: LinearAlgebra, Diagonal, Hermitian, I, Symmetric, UpperTriangular,
                      cholesky, dot, eigen, issuccess, ldiv!, lmul!, lu!, mul!, norm, qr,
-                     qr!, rank, rmul!, schur, svd, svd!, svdvals, transpose!, ×, ⋅
+                     qr!, rank, rmul!, schur, svd, svd!, svdvals, ×, ⋅
 using MultiIndexArrays: multiindex, linearindex, GridTensor, MultiIndexAxis,
                         MultiIndexLazyArray
 using Parameters: Parameters, @unpack

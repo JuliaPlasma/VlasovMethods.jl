@@ -46,8 +46,9 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     U11::Matrix{T}
     U12::Matrix{T}
     U22::Matrix{T}
-    XU::Matrix{T}
-    XUt::Matrix{T}
+    XUt::NTuple{4, Matrix{T}}
+    Xc_buf::Matrix{T}
+    Xd_buf::Matrix{T}
 
     g::Matrix{T}
     Jc::Matrix{T}
@@ -83,7 +84,8 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
         new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
             K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
-            X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
+            X, U..., ntuple(_ -> Matrix{T}(undef, Q, M), 4), Matrix{T}(undef, M, nblk),
+            Matrix{T}(undef, Q, M),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), solver)
@@ -538,9 +540,14 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     U11 = cache.U11
     U12 = cache.U12
     U22 = cache.U22
-    XU = cache.XU
     XUt = cache.XUt
+    Xc_buf = cache.Xc_buf
+    Xd_buf = cache.Xd_buf
     chunk = size(U11, 2)
+
+    for idx in 1:4
+        fill!(XUt[idx], zero(T))
+    end
 
     for lo in 1:chunk:Q
         hi = min(lo + chunk - 1, Q)
@@ -550,70 +557,63 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         Ub12 = view(U12, :, 1:nb)
         Ub22 = view(U22, :, 1:nb)
         for (ii, a) in enumerate(lo:hi)
-            t11 = zero(T)
-            t12 = zero(T)
-            t22 = zero(T)
+            pa = pts[a]
             @inbounds for b in 1:Q
-                U = kernel(pts[a], pts[b], landau)
+                U = kernel(pa, pts[b], landau)
                 Ub11[b, ii] = U[1, 1]
                 Ub12[b, ii] = U[1, 2]
                 Ub22[b, ii] = U[2, 2]
-                sb = s[b]
-                t11 += sb * U[1, 1]
-                t12 += sb * U[1, 2]
-                t22 += sb * U[2, 2]
             end
-            A11[a] = t11
-            A12[a] = t12
-            A22[a] = t22
         end
+        mul!(view(A11, lo:hi), transpose(Ub11), s)
+        mul!(view(A12, lo:hi), transpose(Ub12), s)
+        mul!(view(A22, lo:hi), transpose(Ub22), s)
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
-        for c in 1:2, d in 1:2
+        Xc_sub = view(Xc_buf, :, 1:nb)
+        for c in 1:2
+            Xc = Xs[c]
+            rv_c, nz_c = rowvals(Xc), nonzeros(Xc)
+            fill!(Xc_sub, zero(T))
+            @inbounds for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
 
-            # (M × nb) * (nb × Q) * (Q × M). The sparse X^c[:, lo:hi] adds, for each of its
-            # entries, a column of the block to a column of XUt = (X^c[:, lo:hi] U^{cd})ᵀ, so
-            # that every pass runs along a column; X^d then spreads the columns of XU over
-            # those of L.
-            Xc, Xd = Xs[c], Xs[d]
-            Ub = Ucd[c][d]
-            fill!(XUt, zero(T))
-            for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
-
-                r = rowvals(Xc)[k]
-                x = nonzeros(Xc)[k]
-                @inbounds @simd for b in 1:Q
-                    XUt[b, r] += x * Ub[b, ii]
-                end
+                Xc_sub[rv_c[k], ii] = nz_c[k]
             end
-            transpose!(XU, XUt)
-            for b in 1:Q, k in nzrange(Xd, b)
-
-                j = rowvals(Xd)[k]
-                x = nonzeros(Xd)[k]
-                @inbounds @simd for i in 1:M
-                    L[i, j] -= x * XU[i, b]
-                end
+            for d in 1:2
+                mul!(XUt[(c - 1) * 2 + d], Ucd[c][d], transpose(Xc_sub), one(T), one(T))
             end
         end
     end
 
-    # First term: a diagonal weighting of the grid, one contraction per component pair. Each
-    # grid point a adds the outer product of the stored entries of column a of D^c and D^d.
+    for d in 1:2
+        Xd = Xs[d]
+        rv_d, nz_d = rowvals(Xd), nonzeros(Xd)
+        fill!(Xd_buf, zero(T))
+        @inbounds for b in 1:Q, k in nzrange(Xd, b)
+
+            Xd_buf[b, rv_d[k]] = nz_d[k]
+        end
+        for c in 1:2
+            mul!(L, transpose(XUt[(c - 1) * 2 + d]), Xd_buf, -one(T), one(T))
+        end
+    end
+
+    # First term: a diagonal weighting of the grid, one contraction per component pair.
     Acd = ((A11, A12), (A12, A22))
     sA = cache.sA
     for c in 1:2, d in 1:2
 
         sA .= s .* Acd[c][d]
         Dc, Dd = D[c], D[d]
-        for a in 1:Q, kd in nzrange(Dd, a)
-
-            j = rowvals(Dd)[kd]
-            w = sA[a] * nonzeros(Dd)[kd]
-            for kc in nzrange(Dc, a)
-                L[rowvals(Dc)[kc], j] += nonzeros(Dc)[kc] * w
+        rv_d, nz_d = rowvals(Dd), nonzeros(Dd)
+        fill!(Xd_buf, zero(T))
+        @inbounds for a in 1:Q
+            sAa = sA[a]
+            for kd in nzrange(Dd, a)
+                Xd_buf[a, rv_d[kd]] = sAa * nz_d[kd]
             end
         end
+        mul!(L, Dc, Xd_buf, one(T), one(T))
     end
 
     # Symmetric by construction; enforce it exactly, as the manuscript's L_ij is symmetric and

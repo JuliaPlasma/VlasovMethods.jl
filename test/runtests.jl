@@ -82,8 +82,7 @@ const TESTS = [
         "Bump-on-tail Runs" => "integration/bump_on_tail_runs.jl",
         "HNN" => "hnn.jl",
         "Multi-modal Vlasov Frontends" => "rom/multimodal_vlasov_frontends.jl",
-        "GeometricIntegrators Scaling" => "integration/geometric_integrators_scaling.jl",
-        "Low-Rank Parity Splitting Runs" => "verification/lowrank_parity.jl"
+        "GeometricIntegrators Scaling" => "integration/geometric_integrators_scaling.jl"
     ],
     "collisions" => [
         "Landau Solver" => "integration/landau_solver.jl",
@@ -109,6 +108,8 @@ const TESTS = [
         "Low-Rank BUG Two-Stream Rates" => "verification/lowrank_bug_two_stream_rates.jl",
         "Low-Rank BUG Two-Stream Rates, Float32" => "verification/lowrank_bug_two_stream_rates_float32.jl",
         "Projector Splitting Rates" => "verification/projector_splitting_rates.jl",
+        "Projector Splitting Rates, Float32" => "verification/projector_splitting_rates_float32.jl",
+        "Low-Rank Parity Splitting Runs" => "verification/lowrank_parity.jl",
         "Parity Splitting Runs" => "verification/parity.jl"
     ],
     "galerkin" => [

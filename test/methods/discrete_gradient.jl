@@ -682,7 +682,7 @@ end
     m_picard = make_k91_model()
     @test_throws r"^the discrete gradient iteration did not converge in " begin
         for _ in 1:3
-            discrete_gradient_step!(m_picard, 1e-5; abstol = 1e-7,
+            discrete_gradient_step!(m_picard, 1e-5; abstol = 1e-7, max_iters = 20,
                 method = GeometricSolvers.Picard())
         end
     end

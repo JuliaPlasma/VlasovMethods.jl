@@ -87,16 +87,27 @@ include("../helpers/analytic_vlasov.jl")
     @test truncation < err20
 
     # the error at `k = 20` is below the error at `k = 1`, where the basis is below the data's rank
-    # and the truncation error `σ₂/σ₁ ≈ 3.46e-2` dominates. A `k = 5` comparison is not discriminating:
-    # both `k = 5` and `k = 20` resolve the rank-2 data, so round-off decides their error ordering.
-    fill!(SS.X, zero(T))
-    fill!(SS.V, zero(T))
+    # and the truncation error `σ₂/σ₁ ≈ 3.46e-2` dominates immediately. A short horizon (`T = 10`,
+    # 10⁵ steps) already resolves that truncation error cleanly without repeating the full 10⁷-step
+    # march. A `k = 5` comparison is not discriminating: both `k = 5` and `k = 20` resolve the
+    # rank-2 data, so round-off decides their error ordering.
+    nₜ1, nₛ1 = 10^5, 101
     b1 = ReducedBasis(
         CotangentLiftSVD(), S, NamedTuple(), training_parameter_space(T); k = 1)
-    IC1 = ReducedIntegratorCache(IP, 1)
+    SS1 = Snapshots(T, 1, n, 0, nₛ1, test_parameter_space(T))
+    IP1 = IntegratorParameters(dt, nₜ1, nₛ1, 0, n, 1)
+    IC1 = ReducedIntegratorCache(IP1, 1)
     efield1 = ReducedElectricField(QuadraticField(β), b1.Φ, b1.Φ' * q0)
-    reduced_integrate_vp(plt, b1.Φ, (χ = T(1),), efield1, SS, IP, IC1, 1)
-    err1 = relative_error(SS)
+    reduced_integrate_vp(plt, b1.Φ, (χ = T(1),), efield1, SS1, IP1, IC1, 1)
+    num1, den1 = zero(T), zero(T)
+    for j in 0:(nₛ1 - 1)
+        t = T(nsave * j) * dt
+        Q, P = analytic_solution(T, β, q0, p0, (t,))
+        x = [SS1.X[1, :, j + 1, 1]; SS1.V[1, :, j + 1, 1]]
+        num1 += sum(abs2, x - [Q[:, 1]; P[:, 1]])
+        den1 += sum(abs2, [Q[:, 1]; P[:, 1]])
+    end
+    err1 = sqrt(num1) / sqrt(den1)
 
     @test err20 < err1
 end

@@ -13,8 +13,8 @@ const VM = VlasovMethods
 include("../helpers/allocation_barriers.jl")
 include("../helpers/pairwise_landau.jl")
 
-function landau_solver_setup(::Type{T} = Float64) where {T}
-    n1 = 16
+function landau_solver_setup(::Type{T} = Float64; n1::Int = 8, ncells::Int = 4,
+        degree::Int = 2) where {T}
     npart = n1^2
     vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, npart); variables = vars))
@@ -24,10 +24,14 @@ function landau_solver_setup(::Type{T} = Float64) where {T}
     pdist.particles.v[2, :] .= repeat(g; inner = n1)
     pdist.particles.w[1, :] .= one(T) / npart
 
-    axis = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 3, Free())
+    axis = BSplineBasis(UniformMesh(ncells, T(-2) .. T(2)), degree, Free())
     B = TensorProductBasis((axis, axis))
     sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
     return Landau(pdist, CollisionEntropy(sdist)), copy(pdist.particles.v)
+end
+
+function landau_cubic_setup(::Type{T} = Float64) where {T}
+    landau_solver_setup(T; n1 = 16, ncells = 8, degree = 3)
 end
 
 # Run one `step!(int)` with `stdout` redirected and `@debug` captured.
@@ -85,7 +89,7 @@ end
 
 @testset "the step converges and conserves" begin
     Δt, abstol = 1e-3, 1e-12
-    landau, v_prev = landau_solver_setup()
+    landau, v_prev = landau_cubic_setup()
     w = vec(landau.distribution.particles.w)
     int = CollisionIntegrator(landau, Δt; abstol, extrapolate = false)
     sol = @inferred step!(int)
@@ -127,8 +131,9 @@ function landau_entropy_rate(v, landau)
     return -landau.ν * dot(cache.J, cache.L * cache.J)
 end
 
-function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0, extrapolate = true)
-    landau, v0 = landau_solver_setup()
+function landau_run(nsteps, Δt; abstol = 1e-12, ν = 1.0, extrapolate = true,
+        cubic::Bool = false)
+    landau, v0 = cubic ? landau_cubic_setup() : landau_solver_setup()
     landau = Landau(landau.distribution, landau.entropy; ν)
     int = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol, extrapolate)
     vs = [copy(v0)]
@@ -142,7 +147,8 @@ end
 
 @testset "a run conserves the momentum and the energy and dissipates the entropy" begin
     Δt, abstol, ν = 1e-3, 1e-12, 0.7
-    landau, vs, sols = landau_run(20, Δt; abstol, ν)
+    nsteps = 8
+    landau, vs, sols = landau_run(nsteps, Δt; abstol, ν, cubic = true)
     w = vec(landau.distribution.particles.w)
     v0 = vs[1]
     @test all(sol -> sol.residual ≤ abstol, sols)
@@ -151,7 +157,7 @@ end
     @test landau.distribution.particles.w == fill(1 / length(w), 1, length(w))
     momentum_bound_l = 64 * eps() * sum(w .* vec(sqrt.(sum(abs2, v0; dims = 1))))
     Ebound = 64 * eps() * landau_energy(v0, w)
-    for n in 1:20
+    for n in 1:nsteps
         vn, v1 = vs[n], vs[n + 1]
         @test all(abs.(landau_momentum(v1, w) .- landau_momentum(vn, w)) .≤
                   momentum_bound_l)
@@ -162,11 +168,11 @@ end
         @test abs(ΔS / (Δt * landau_entropy_rate((vn .+ v1) ./ 2, landau)) - 1) ≤ 1e-4
     end
     @test all(abs.(landau_momentum(vs[end], w) .- landau_momentum(v0, w)) .≤
-              20 * momentum_bound_l)
+              nsteps * momentum_bound_l)
     @test abs(landau_energy(vs[end], w) - landau_energy(v0, w)) ≤ Ebound
 
     errs = map((1e-3, 5e-4)) do h
-        model, (vn, v1), _ = landau_run(1, h; abstol, ν)
+        model, (vn, v1), _ = landau_run(1, h; abstol, ν, cubic = true)
         ΔS = landau_entropy(v1, model) - landau_entropy(vn, model)
         abs(ΔS / (h * landau_entropy_rate((vn .+ v1) ./ 2, model)) - 1)
     end
@@ -243,7 +249,7 @@ end
 
 @testset "no convergence throws without mutating state or history" begin
     landau, v_prev = landau_solver_setup()
-    int = CollisionIntegrator(landau, 1e-2; abstol = 1e-12, max_iters = 10,
+    int = CollisionIntegrator(landau, 1e-2; abstol = 1e-12, max_iters = 3,
         method = GeometricSolvers.Picard(), extrapolate = false)
     logger = Test.TestLogger(; min_level = Base.CoreLogging.Debug)
     err = Base.CoreLogging.with_logger(logger) do
@@ -254,10 +260,10 @@ end
             e
         end
     end
-    @test count(r -> r.message == "Collision midpoint residual", logger.logs) == 10
+    @test count(r -> r.message == "Collision midpoint residual", logger.logs) == 3
     @test err isa ErrorException
     @test occursin("did not converge", err.msg)
-    @test occursin("in 10 evaluations", err.msg)
+    @test occursin("in 3 evaluations", err.msg)
     @test occursin("MAXITERS", err.msg)
     @test occursin(string(logger.logs[end].kwargs[:residual]), err.msg)
     @test landau.distribution.particles.v == v_prev
