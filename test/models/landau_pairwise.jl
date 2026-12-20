@@ -388,9 +388,11 @@ end
 
 @testset "Float32, allocations and inference" begin
     v32, w32 = fixture_particles(Float32)
-    m32 = build(v32, w32)
+    m32 = let m = build(v32, w32)
+        PairwiseLandau(m.distribution, m.entropy)
+    end
     m64 = build(Float64.(v32), Float64.(w32))
-    @test m32.ν isa Float64
+    @test m32.ν isa Float32
 
     f32 = similar(v32)
     VM.collisional_vectorfield!(f32, v32, m32)

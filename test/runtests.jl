@@ -95,6 +95,7 @@ const TESTS = [
         "Spline Metriplectic Collisions" => "splinebased/metriplectic_collisions.jl",
         "Landau Buffers" => "models/landau.jl",
         "Pairwise Landau" => "models/landau_pairwise.jl",
+        "Collision Frequency" => "models/collision_frequency.jl",
         "Discrete Gradient" => "methods/discrete_gradient.jl",
         "Collision Solver Budget" => "methods/method.jl",
         "Reference Cases" => "examples/reference_cases.jl",

@@ -1,5 +1,5 @@
 @doc raw"""
-    RescaledConservativeLenardBernstein(distribution, entropy; ν = 1.0)
+    RescaledConservativeLenardBernstein(distribution, entropy; ν = one(eltype(distribution)))
 
 The conservative Lenard–Bernstein collision operator of
 [`ConservativeLenardBernstein`](@ref) in the rescaled parametrisation, in which the coefficient
@@ -31,8 +31,8 @@ struct RescaledConservativeLenardBernstein{
     cache::CT
 
     function RescaledConservativeLenardBernstein(
-            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::T = 1.0) where {
-            XD, VD, T}
+            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;
+            ν::T = one(eltype(dist))) where {XD, VD, T}
         cache = CacheDict(LenardBernsteinCache(dist, ent.distribution))
         new{XD, VD, typeof(dist), typeof(ent), T, typeof(cache)}(dist, ent, ν, cache)
     end
