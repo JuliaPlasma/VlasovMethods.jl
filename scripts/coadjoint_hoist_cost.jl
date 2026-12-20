@@ -4,10 +4,10 @@
 #
 #   julia --startup-file=no --project=scripts scripts/coadjoint_hoist_cost.jl [out.jls]
 #
-# Uses public VlasovMethods constructors only so the same script runs unchanged on the base
-# commit `147fa33d` and on the branch. Each fixture warms once to compile, measures the bytes of
-# one warm step behind a concrete function barrier, runs `GC.gc()`, and records the median of 20
-# warm steps (resetting the state outside the timing).
+# Uses public VlasovMethods constructors only so the same script runs on any revision. Each
+# fixture warms once to compile, measures the bytes of one warm step behind a concrete function
+# barrier, runs `GC.gc()`, and records the median of 20 warm steps (resetting the state outside
+# the timing).
 
 using LinearAlgebra: BLAS, qr
 using Serialization: serialize

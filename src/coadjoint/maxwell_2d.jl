@@ -1178,7 +1178,7 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         end
     end
 
-    # 3. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
+    # 2. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
     mul!(U_tmp, plan_f_U, U_tmp)
     v_grid = _axis_v(basis, axis)
     fac_J0 = q / _axis_strip(basis, axis)
@@ -1218,7 +1218,7 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         J0[t] = fac_J0 * s_t
     end
 
-    # 4. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
+    # 3. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
     mul!(U_tmp, plan_b_U, U_tmp)
     if has_B0 && axis === Val(1)
         @inbounds for j in 1:Ny, i in 1:Nx
@@ -1252,7 +1252,7 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         end
     end
 
-    # 5. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
+    # 4. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
     mul!(hat1, plan_f, buf1)
     @inbounds for t in 1:N_across
         dc_val = τ_sub * J0[t]

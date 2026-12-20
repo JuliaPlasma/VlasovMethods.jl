@@ -1863,6 +1863,36 @@ end
               "coadjoint_maxwell_step!: 3D Fourier E_perp update overflowed in $T"
         @test _matches_snapshot_3d_exact(st, snap)
     end
+
+    # Peierls phase overflow guard in _maxwell_3d_prepare_peierls!
+    st_p = _copy_maxwell_3d(st0)
+    kx0 = T(2π) / basis.Lx
+    for l in 1:basis.Nz, j in 1:basis.Ny, i in 1:basis.Nx
+        st_p.Ax[i, j, l] = (floatmax(T) / T(2)) * cos(kx0 * basis.x[i])
+    end
+    err_p = try
+        VlasovMethods._maxwell_3d_prepare_peierls!(st_p, ws.data, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_p isa ErrorException
+    @test occursin("3D Peierls gauge x", err_p.msg)
+
+    # Current accumulation finiteness guard in _maxwell_3d_step_axis!
+    st_q = _copy_maxwell_3d(st0)
+    VlasovMethods._maxwell_3d_prepare_peierls!(st_q, ws.data, Val(1))
+    fill!(ws.data.ΔQx, zero(T))
+    ws.data.ΔQx[1, 1, 1] = T(Inf)
+    err_q = try
+        VlasovMethods._maxwell_3d_step_axis!(
+            st_q, ws.data, T(0.05), zero(T), false, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_q isa ErrorException
+    @test err_q.msg == "coadjoint_maxwell_step!: 3D Fourier current x overflowed in $T"
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (

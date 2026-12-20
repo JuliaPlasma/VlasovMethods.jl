@@ -1562,7 +1562,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         end
     end
 
-    # 3. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
+    # 2. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
     #    (with B0 != 0, the Landau shift is added and the velocity wrapped into the Brillouin zone)
     mul!(U_tmp, plan_f_U, U_tmp)
     v_grid = _axis_v(basis, axis)
@@ -1594,7 +1594,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         J0[t1, t2] = fac_J0 * s_t
     end
 
-    # 4. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
+    # 3. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
     #    (times conj(G_xy) along x when B0 != 0)
     mul!(U_tmp, plan_b_U, U_tmp)
     if has_B0 && axis === Val(1)
@@ -1627,7 +1627,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         end
     end
 
-    # 5. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
+    # 4. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
     mul!(hat1, plan_f, buf1)
     @inbounds for t2 in 1:N2, t1 in 1:N1
 
