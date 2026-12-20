@@ -604,3 +604,12 @@ end
     VlasovMethods._strang_substep!(d_b.U, d_b.Λ, basis, ws_b.data, τ, false)
     @test norm(d_a.U - d_b.U) / norm(d_b.U) > T(1e-2)
 end
+
+@testset "Three-argument coadjoint_step! infers state type on CoadjointSineBasis, $T" for T in (
+    Float64, Float32)
+    d = _sine_state(T, (0.0, 1.0), 16; hbar = 0.1)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d, CoadjointSplitting(ord), T(0.02))
+        @test ret === d && eltype(ret.U) === Complex{T}
+    end
+end

@@ -1535,3 +1535,16 @@ end
         @test _matches_snapshot_2d(st, snap)
     end
 end
+
+@testset "Three-argument 2D coadjoint_maxwell_step! infers state type, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st = _make_maxwell_2d_state(basis; rmax = 4)
+    for dia in (true, false), ord in (2, 4)
+
+        ret = @inferred coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), T(0.02))
+        @test ret === st && eltype(ret.U) === Complex{T}
+    end
+end

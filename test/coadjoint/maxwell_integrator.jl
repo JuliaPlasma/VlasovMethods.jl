@@ -2156,3 +2156,20 @@ end
     @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
     @test st_a.E2 == st_b.E2
 end
+
+@testset "Three-argument 1D2V coadjoint_maxwell_step! infers state type, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    hbar = coadjoint_hbar(L, T(4), 4)
+    τ = T(0.02)
+    for basis in (CoadjointFourierBasis((zero(T), L), 16; hbar),
+        CoadjointSplineBasis((zero(T), L), 16, 3; hbar))
+        st = _make_perturbed_state(basis; rmax = 4, Np2 = 3)
+        for dia in (true, false), ord in (2, 4)
+
+            ret = @inferred coadjoint_maxwell_step!(
+                st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), τ)
+            @test ret === st && eltype(ret.U) === Complex{T}
+        end
+    end
+end

@@ -1179,3 +1179,45 @@ end
     VlasovMethods._strang_substep!(d_b.U, d_b.Λ, basis, ws_b.data, τ, false)
     @test norm(d_a.U - d_b.U) / norm(d_b.U) > T(1e-2)
 end
+
+@testset "Three-argument coadjoint_step! infers state type in 1D, 2D and 3D, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 16
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    τ = T(0.02)
+
+    for basis in (CoadjointFourierBasis((zero(T), L), N; hbar),
+        CoadjointSplineBasis((zero(T), L), N, 3; hbar))
+        d = CoadjointOrbitDistribution(basis, f0; rmax = r)
+        for ord in (2, 4)
+            ret = @inferred coadjoint_step!(d, CoadjointSplitting(ord), τ)
+            @test ret === d && eltype(ret.U) === Complex{T}
+        end
+    end
+
+    b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    f2(x, y, vx, vy) = (one(T) + T(0.2) * cos(T(2π) * T(x) / L + T(2π) * T(y) / T(3π))) *
+                       exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π))
+    d2 = CoadjointOrbitDistribution2D(b2, f2; rmax = r)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d2, CoadjointSplitting(ord), τ)
+        @test ret === d2 && eltype(ret.U) === Complex{T}
+    end
+
+    b3 = CoadjointFourierBasis3D(
+        (zero(T), L), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    f3x(x, vx) = (one(T) + T(0.2) * cos(T(2π) * T(x) / L)) * exp(-T(0.5) * T(vx)^2) /
+                 sqrt(T(2π))
+    f3y(y, vy) = (one(T) + T(0.15) * sin(T(2π) * T(y) / T(3π))) * exp(-T(0.5) * T(vy)^2) /
+                 sqrt(T(2π))
+    f3z(z, vz) = (one(T) + T(0.1) * cos(T(2π) * T(z) / T(2.5π))) * exp(-T(0.5) * T(vz)^2) /
+                 sqrt(T(2π))
+    d3 = CoadjointOrbitDistribution3D(b3, f3x, f3y, f3z; rmax = r)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d3, CoadjointSplitting(ord), τ)
+        @test ret === d3 && eltype(ret.U) === Complex{T}
+    end
+end

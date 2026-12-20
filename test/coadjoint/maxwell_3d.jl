@@ -1864,3 +1864,16 @@ end
         @test _matches_snapshot_3d_exact(st, snap)
     end
 end
+
+@testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    st = _make_maxwell_3d_state(basis; rmax = 4)
+    for dia in (true, false), ord in (2, 4)
+
+        ret = @inferred coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), T(0.02))
+        @test ret === st && eltype(ret.U) === Complex{T}
+    end
+end
