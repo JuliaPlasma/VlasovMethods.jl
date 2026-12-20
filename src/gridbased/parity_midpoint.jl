@@ -108,6 +108,10 @@ function _unpack_even_vec!(y, x, nx, nv)
     return y
 end
 
+# Union-splitting barrier: `GeometricSolvers.init` returns a small `Union` of solver types,
+# and merging `NamedTuple`s across that union widens the result to abstract `NamedTuple`.
+_with_solver(work, solver) = (; work..., solver)
+
 # The buffers of the step of the grid `ParityMidpoint` `m`: `ρ` and `ϕ` over x, `x_c` over the
 # half-velocity unknowns, `solver` for the Schur midpoint solve, and the others over the state.
 # `x_c` holds NaN, which no iterate equals, here and again at the start of every
@@ -133,7 +137,7 @@ function _grid_parity_midpoint_buffers(m::ParityMidpoint{T}) where {T}
     solver = GeometricSolvers.init(
         GeometricSolvers.NonlinearProblem(residual!), fill(T(NaN), nx * cld(nv, 2)),
         method, p₀)
-    return merge(work, (; solver))
+    return _with_solver(work, solver)
 end
 
 # The residual R(x) = 2 (y - f⁺) - τ P(m, h) of the Schur midpoint system on the half-velocity

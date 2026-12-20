@@ -501,11 +501,18 @@ end
     @test buffers.solver isa GeometricSolvers.NonlinearSolver
     solver0 = buffers.solver
 
-    fp1, fm1 = VlasovMethods._parity_step(ps, kinetic, F0, fp0, fm0, τ, buffers)
+    fp1, fm1 = @inferred VlasovMethods._parity_step(ps, kinetic, F0, fp0, fm0, τ, buffers)
     @test buffers.solver === solver0
     @test eltype(fp1) === T && eltype(fm1) === T
     @test norm(fp1 .- fp0) > T(1e-3) * norm(fp0)
     fp1_saved = copy(fp1)
+
+    # Fresh-buffer (6-argument) calls infer concretely across the solver union
+    fp_fresh = @inferred VlasovMethods._parity_fplus_step(ps, kinetic, F0, fp0, fm0, τ)
+    @test eltype(fp_fresh) === T
+    fp_step_fresh, fm_step_fresh = @inferred VlasovMethods._parity_step(
+        ps, kinetic, F0, fp0, fm0, τ)
+    @test fp_step_fresh == fp1 && fm_step_fresh == fm1
 
     fp2, fm2 = VlasovMethods._parity_step(ps, kinetic, F0, fp1, fm1, τ, buffers)
     @test buffers.solver === solver0

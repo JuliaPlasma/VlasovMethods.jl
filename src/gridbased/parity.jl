@@ -232,6 +232,10 @@ function _parity_field!(h, ρ, ϕ, a::Arakawa, G, g, kinetic = nothing)
     return h
 end
 
+# Union-splitting barrier: `GeometricSolvers.init` returns a small `Union` of solver types,
+# and merging `NamedTuple`s across that union widens the result to abstract `NamedTuple`.
+_with_y_solver(work, y, solver) = (; work..., y, solver)
+
 # The buffers of the steps of the grid `ParitySplitting` `m`: `ρ` and `ϕ` over x, `g`, `h`, `P`
 # and `y` over the state, and `solver` for the implicit midpoint solve of f⁺.
 function _parity_buffers(m::ParitySplitting{T}) where {T}
@@ -251,7 +255,7 @@ function _parity_buffers(m::ParitySplitting{T}) where {T}
     y = Vector{T}(undef, nx * nv)
     solver = GeometricSolvers.init(
         GeometricSolvers.NonlinearProblem(residual!), fill(T(NaN), nx * nv), method, p₀)
-    return merge(work, (; y, solver))
+    return _with_y_solver(work, y, solver)
 end
 
 # the half step of f⁻: f⁻ + τ/2 P(F0 + f⁺, h(F0 + f⁺)), with the kinetic part `kinetic` of h

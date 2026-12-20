@@ -238,11 +238,16 @@ end
     @test buffers.solver.method.linsolve.restart == 30
     solver0 = buffers.solver
 
-    fp1, fm1 = VlasovMethods._grid_parity_midpoint_step(
+    fp1, fm1 = @inferred VlasovMethods._grid_parity_midpoint_step(
         pm, kinetic, F0, fp0, fm0, τ, buffers)
     @test buffers.solver === solver0
     @test eltype(fp1) === T && eltype(fm1) === T
     @test norm(fp1 .- fp0) > T(1e-3) * norm(fp0)
+
+    # Fresh-buffer (6-argument) calls infer concretely across the solver union
+    fp_fresh, fm_fresh = @inferred VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp0, fm0, τ)
+    @test fp_fresh == fp1 && fm_fresh == fm1
 
     fp2, fm2 = VlasovMethods._grid_parity_midpoint_step(
         pm, kinetic, F0, fp1, fm1, τ, buffers)
