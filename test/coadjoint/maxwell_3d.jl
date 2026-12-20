@@ -1305,7 +1305,8 @@ end
     ws_c = CoadjointMaxwellWorkspace(st_c0)
     for dia in (true, false)
         dEs_c = T[]
-        T_end_c = T(0.4)
+        # Use T_end_c = 0.6 in Float32 so 2nd-order energy errors stay cleanly above Float32 round-off
+        T_end_c = T === Float64 ? T(0.4) : T(0.6)
         m_c = CoadjointMaxwellSplitting(2; diamagnetic = dia)
         for nsteps in (4, 8, 16)
             st_c = _copy_maxwell_3d(st_c0)
@@ -1877,7 +1878,7 @@ end
         e
     end
     @test err_p isa ErrorException
-    @test occursin("3D Peierls gauge x", err_p.msg)
+    @test err_p.msg == "coadjoint_maxwell_step!: 3D Peierls gauge x phase overflowed in $T"
 
     # Current accumulation finiteness guard in _maxwell_3d_step_axis!
     st_q = _copy_maxwell_3d(st0)

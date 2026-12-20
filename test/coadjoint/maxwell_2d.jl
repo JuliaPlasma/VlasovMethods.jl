@@ -1549,7 +1549,7 @@ end
         e
     end
     @test err_p isa ErrorException
-    @test occursin("2D Peierls gauge x", err_p.msg)
+    @test err_p.msg == "coadjoint_maxwell_step!: 2D Peierls gauge x phase overflowed in $T"
 
     # Current accumulation finiteness guard in _maxwell_2d_step_axis!
     st_q = _copy_maxwell_2d(st0)

@@ -2619,3 +2619,46 @@ has left the file, or that lived only on a merged branch, stays taken.
   out of the phase-kick hoist.
 - **kind:** defect
 - **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
+
+### K284 · The 2D and 3D `coadjoint_maxwell_step!` docstrings describe projecting per-axis currents rather than the summed substep current.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},`
+- **evidence:** The docstring above `src/coadjoint/maxwell_2d.jl`
+  `function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},` states that it
+  Leray-projects `(\Delta Q_x, 0)` and `(0, \Delta Q_y)`, and the docstring above
+  `src/coadjoint/maxwell_3d.jl` `function coadjoint_maxwell_step!(st::CoadjointMaxwellState3D{T},`
+  states that it projects `(\Delta Q_x, 0, 0)`, `(0, \Delta Q_y, 0)` and `(0, 0, \Delta Q_z)`.
+  `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` apply one Leray projection to the
+  summed substep current vector `(\Delta Q_x, \Delta Q_y)` or `(\Delta Q_x, \Delta Q_y,
+  \Delta Q_z)` (linearly equivalent up to round-off).
+- **kind:** docs
+- **found:** 2026-12-20, round-1 critic of the coadjoint hoist pull request (docstrings outside the changed functions are out of scope of that pull request)
+
+### K285 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`
+- **evidence:** Both `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(` and
+  `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_apply_leray!(` assign `Ex_perp`, `Ey_perp`
+  (and `Ez_perp` in 3D) inside the same loop that checks `isfinite(ex_new)` / `isfinite(ey_new)`
+  (and `isfinite(ez_new)`). A direct internal call whose output is finite at earlier grid
+  indices and overflows at a later index mutates the earlier entries before throwing
+  `ErrorException`. Public `coadjoint_maxwell_step!` is unaffected because it restores all five
+  or seven mutable fields from backup on any throw.
+- **kind:** found late
+- **found:** 2026-12-20, round-1 critics of the coadjoint hoist pull request
+
+### K286 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
+
+- **location:** `src/coadjoint/integrator.jl` `function _strang_substep!(`
+- **evidence:** At Yoshida junctions, `src/coadjoint/integrator.jl` `function _strang_substep!(`
+  and `src/coadjoint/maxwell_integrator.jl` `function _maxwell_fourier_step_V!(` reuse `data.ϕ`
+  from the preceding phase kick instead of recomputing the density and Poisson potential. The
+  `O(eps(T))` round-off difference in `ϕ` enters the phase kick multiplied by `τ / ħ` (and
+  `τ |q| / ħ` in Maxwell), so for large `Λ` outside the `256 eps(T)` fixture domain the relative
+  orbital difference grows with the scale of `Λ`. On the 1D Fourier fixture (`N = 32`, `r = 4`,
+  `τ = 0.05`) comparing order-4 `coadjoint_step!` against three independent `_strang_substep!`
+  calls with `reuse_potential = false`, `norm(d_o4.U .- d_ref.U) / norm(d_ref.U) / eps(T)` is
+  `0.77` (`Float64`) and `0.25` (`Float32`) at scale `1`, `2.48e4` (`Float64`) and `3.04e4`
+  (`Float32`) at scale `1e4`, and `6.65e15` (`Float64`) and `1.26e7` (`Float32`) at scale `1e8`.
+- **kind:** found late
+- **found:** 2026-12-20, round-1 critic of the coadjoint hoist pull request (1D Strang substep and Maxwell Yoshida-junction potential reuse clauses)
