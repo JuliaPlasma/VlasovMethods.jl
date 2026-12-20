@@ -1350,10 +1350,11 @@ function _continuity_residual_2d(st::CoadjointMaxwellState2D{T}, axis::Int, τ::
     ws = CoadjointMaxwellWorkspace(st)
     n0 = coadjoint_maxwell_fields(st).n
     VlasovMethods._maxwell_2d_prepare_peierls!(st, ws.data, Val(axis))
+    fill!(VlasovMethods._axis_current(ws.data, Val(axis)), zero(T))
     VlasovMethods._maxwell_2d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
     n1 = coadjoint_maxwell_fields(st).n
-    # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
-    ΔQ = current_factor .* real.(ws.data.buf1)
+    # With diamagnetic = false, the axis step accumulates ΔQ into its workspace current buffer
+    ΔQ = current_factor .* VlasovMethods._axis_current(ws.data, Val(axis))
     dn_hat = _dft2(n1 .- n0)
     dQ_hat = _dft2(ΔQ)
     k_d1 = axis == 1 ? basis.kx_d1 : basis.ky_d1
@@ -1506,4 +1507,31 @@ end
     VlasovMethods._maxwell_2d_step_phi!(st, ws.data, T(0.1), false)
     @test ws.data.Gx_phase == gx0
     @test ws.data.Gy_phase == gy0
+end
+
+@testset "2D summed Leray projection rejects non-finite current, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st0 = _make_maxwell_2d_state(basis; rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st0)
+    @test all(iszero, ws.data.ΔQx) && all(iszero, ws.data.ΔQy)
+    for bad in (T(NaN), T(Inf)), comp in (:ΔQx, :ΔQy)
+
+        st = _copy_maxwell_2d(st0)
+        snap = _snapshot_maxwell_2d(st)
+        fill!(ws.data.ΔQx, zero(T))
+        fill!(ws.data.ΔQy, zero(T))
+        getfield(ws.data, comp)[2, 3] = bad
+        err = try
+            VlasovMethods._maxwell_2d_apply_leray!(st, ws.data)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test err.msg ==
+              "coadjoint_maxwell_step!: 2D Fourier E_perp update overflowed in $T"
+        @test _matches_snapshot_2d(st, snap)
+    end
 end

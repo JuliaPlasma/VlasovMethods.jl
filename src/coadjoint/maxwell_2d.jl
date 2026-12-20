@@ -447,16 +447,6 @@ end
 # Area of a strip across the axis, which turns the k = 0 flux into the k = 0 current density.
 @inline _axis_strip(basis::CoadjointFourierBasis2D, ::Val{1}) = basis.Lx * basis.hy
 @inline _axis_strip(basis::CoadjointFourierBasis2D, ::Val{2}) = basis.hx * basis.Ly
-# The column of the Maxwell Leray projector at the mode (i, j) that a current along the axis
-# enters: (P_xd, P_yd).
-@inline function _axis_leray(basis::CoadjointFourierBasis2D, ::Val{1}, i::Int, j::Int)
-    pxx, pxy, _ = _maxwell_leray_2d(basis, i, j)
-    return pxx, pxy
-end
-@inline function _axis_leray(basis::CoadjointFourierBasis2D, ::Val{2}, i::Int, j::Int)
-    _, pxy, pyy = _maxwell_leray_2d(basis, i, j)
-    return pxy, pyy
-end
 @inline _axis_field(st::CoadjointMaxwellState2D, ::Val{1}) = st.Ax
 @inline _axis_field(st::CoadjointMaxwellState2D, ::Val{2}) = st.Ay
 @inline _axis_name(::Val{1}) = "x"
@@ -774,6 +764,8 @@ struct _MaxwellFourier2DWorkspaceData{
     G_phase::Matrix{Complex{T}}
     Gx_phase::Matrix{Complex{T}}
     Gy_phase::Matrix{Complex{T}}
+    ΔQx::Matrix{T}
+    ΔQy::Matrix{T}
     buf1::Matrix{Complex{T}}
     buf2::Matrix{Complex{T}}
     buf3::Matrix{Complex{T}}
@@ -816,6 +808,8 @@ function _build_maxwell_2d_workspace_data(
     G_phase = zeros(Complex{T}, Nx, Ny)
     Gx_phase = zeros(Complex{T}, Nx, Ny)
     Gy_phase = zeros(Complex{T}, Nx, Ny)
+    ΔQx = zeros(T, Nx, Ny)
+    ΔQy = zeros(T, Nx, Ny)
     buf1 = zeros(Complex{T}, Nx, Ny)
     buf2 = zeros(Complex{T}, Nx, Ny)
     buf3 = zeros(Complex{T}, Nx, Ny)
@@ -843,6 +837,7 @@ function _build_maxwell_2d_workspace_data(
 
     return _MaxwellFourier2DWorkspaceData(
         B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Jx0, Jy0, G_phase, Gx_phase, Gy_phase,
+        ΔQx, ΔQy,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
@@ -1050,6 +1045,8 @@ end
 @inline _axis_bar(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = (data.Ay_bar, data.Jy0)
 @inline _axis_peierls_phase(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = data.Gx_phase
 @inline _axis_peierls_phase(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = data.Gy_phase
+@inline _axis_current(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = data.ΔQx
+@inline _axis_current(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = data.ΔQy
 @inline _axis_plans(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = (
     data.plan_fx_2d, data.plan_bx_2d, data.plan_fx_U, data.plan_bx_U)
 @inline _axis_plans(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = (
@@ -1084,9 +1081,49 @@ function _maxwell_2d_prepare_peierls!(st::CoadjointMaxwellState2D{T},
     return nothing
 end
 
-# Exact 1D Peierls gauge-covariant kinetic flow along the axis + Leray-projected exact continuity
-# current: Φ_x(τ) for `axis = Val(1)`, Φ_y(τ) for `axis = Val(2)`. Reads the Peierls decomposition
-# prepared for `axis` by `_maxwell_2d_prepare_peierls!`.
+# Apply the exact 2D Leray projection to the summed substep currents (data.ΔQx, data.ΔQy)
+# and subtract the projected vector from (st.Ex_perp, st.Ey_perp).
+function _maxwell_2d_apply_leray!(st::CoadjointMaxwellState2D{T},
+        data::_MaxwellFourier2DWorkspaceData{T}) where {T <: Union{Float32, Float64}}
+    basis = st.basis
+    Nx, Ny = basis.Nx, basis.Ny
+    ΔQx, ΔQy = data.ΔQx, data.ΔQy
+    buf1, buf2 = data.buf1, data.buf2
+    hat1, hat2, hat3, hat4 = data.hat1, data.hat2, data.hat3, data.hat4
+
+    @inbounds for j in 1:Ny, i in 1:Nx
+
+        buf1[i, j] = Complex{T}(ΔQx[i, j])
+        buf2[i, j] = Complex{T}(ΔQy[i, j])
+    end
+    mul!(hat1, data.plan_f2, buf1)
+    mul!(hat2, data.plan_f2, buf2)
+    @inbounds for j in 1:Ny, i in 1:Nx
+
+        pxx, pxy, pyy = _maxwell_leray_2d(basis, i, j)
+        hx = hat1[i, j]
+        hy = hat2[i, j]
+        hat3[i, j] = pxx * hx + pxy * hy
+        hat4[i, j] = pxy * hx + pyy * hy
+    end
+    mul!(buf1, data.plan_b2, hat3)
+    mul!(buf2, data.plan_b2, hat4)
+    Ex_perp, Ey_perp = st.Ex_perp, st.Ey_perp
+    @inbounds for j in 1:Ny, i in 1:Nx
+
+        ex_new = Ex_perp[i, j] - real(buf1[i, j])
+        ey_new = Ey_perp[i, j] - real(buf2[i, j])
+        (isfinite(ex_new) && isfinite(ey_new)) ||
+            _throw_maxwell_overflow("2D Fourier E_perp update", T)
+        Ex_perp[i, j] = ex_new
+        Ey_perp[i, j] = ey_new
+    end
+    return nothing
+end
+
+# Exact 1D Peierls gauge-covariant kinetic flow along the axis, accumulating its continuity
+# current into the axis's current buffer: Φ_x(τ) for `axis = Val(1)`, Φ_y(τ) for `axis = Val(2)`.
+# Reads the Peierls decomposition prepared for `axis` by `_maxwell_2d_prepare_peierls!`.
 function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool, axis::Val) where {T <: Union{Float32, Float64}}
@@ -1094,8 +1131,6 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     U = st.U
     Λ = st.Λ
     A = _axis_field(st, axis)
-    Ex_perp = st.Ex_perp
-    Ey_perp = st.Ey_perp
     q = st.q
     hbar = basis.hbar
     Nx, Ny, R = size(U)
@@ -1107,8 +1142,9 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     n0 = data.n0
     A_bar, J0 = _axis_bar(data, axis)
     G_phase = _axis_peierls_phase(data, axis)
-    buf1, buf2, buf3 = data.buf1, data.buf2, data.buf3
-    hat1, hat2, hat3 = data.hat1, data.hat2, data.hat3
+    ΔQ = _axis_current(data, axis)
+    buf1, buf2 = data.buf1, data.buf2
+    hat1, hat2 = data.hat1, data.hat2
     plan_f, plan_b, plan_f_U, plan_b_U = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
 
@@ -1243,29 +1279,9 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         if diamagnetic
             dq += τ_ωp2 * A[i, j]
         end
-        isfinite(dq) || _throw_maxwell_overflow("2D Fourier current $name", T)
-        buf1[i, j] = Complex{T}(dq)
-    end
-
-    # 6. Leray projection of the current along the axis, (ΔQx, 0) or (0, ΔQy), onto ∇·E_perp = 0
-    mul!(hat1, data.plan_f2, buf1)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        p_x, p_y = _axis_leray(basis, axis, i, j)
-        h1 = hat1[i, j]
-        hat2[i, j] = p_x * h1
-        hat3[i, j] = p_y * h1
-    end
-    mul!(buf2, data.plan_b2, hat2)
-    mul!(buf3, data.plan_b2, hat3)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ex_new = Ex_perp[i, j] - real(buf2[i, j])
-        ey_new = Ey_perp[i, j] - real(buf3[i, j])
-        (isfinite(ex_new) && isfinite(ey_new)) ||
-            _throw_maxwell_overflow("2D Fourier E_perp update $name", T)
-        Ex_perp[i, j] = ex_new
-        Ey_perp[i, j] = ey_new
+        q_sum = ΔQ[i, j] + dq
+        isfinite(q_sum) || _throw_maxwell_overflow("2D Fourier current $name", T)
+        ΔQ[i, j] = q_sum
     end
     return nothing
 end
@@ -1284,6 +1300,8 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
     _maxwell_2d_step_phi!(st, data, half_τ, reuse_potential)
     _maxwell_2d_prepare_peierls!(st, data, Val(1))
     _maxwell_2d_prepare_peierls!(st, data, Val(2))
+    fill!(data.ΔQx, zero(T))
+    fill!(data.ΔQy, zero(T))
     if iszero(data.B0)
         _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_2d_step_axis!(st, data, τ_sub, ωp2, diamagnetic, Val(2))
@@ -1303,6 +1321,7 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
             _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
         end
     end
+    _maxwell_2d_apply_leray!(st, data)
     _maxwell_2d_step_phi!(st, data, half_τ, false)
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
