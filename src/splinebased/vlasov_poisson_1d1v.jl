@@ -296,6 +296,160 @@ function GalerkinMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{
         model, (T(tspan[1]), T(tspan[2])), τ, initial, T(tol), Int(max_iterations))
 end
 
+# Reusable workspace for `GalerkinMidpoint` residual, Jacobian-vector product, and multi-step `run!`.
+# Holds all quadrature-grid and coefficient-sized scratch arrays, the Kronecker mass operator and
+# workspace, precomputed kinetic-energy node vectors, and the cached midpoint field values `(f̄, f̄x,
+# f̄v)` keyed by `f̄_y`.
+struct _GalerkinMidpointWorkspace{T, KM, KW}
+    km::KM
+    mwork::KW
+    A::Matrix{T}
+    y_guess::Vector{T}
+    f̄::Matrix{T}
+    W::Matrix{T}
+    f̄_y::Vector{T}
+    X0_A::Matrix{T}
+    X1_A::Matrix{T}
+    f̄_val::Matrix{T}
+    f̄_x::Matrix{T}
+    f̄_v::Matrix{T}
+    w_val::Matrix{T}
+    w_x::Matrix{T}
+    w_v::Matrix{T}
+    G00::Matrix{T}
+    G01::Matrix{T}
+    G10::Matrix{T}
+    T0::Matrix{T}
+    T1::Matrix{T}
+    R::Matrix{T}
+    M_out::Matrix{T}
+    rho::Vector{T}
+    load::Vector{T}
+    rhs_p::Vector{T}
+    phi::Vector{T}
+    hW::Vector{T}
+    hWx::Vector{T}
+    hf_mat::Matrix{T}
+    hfx::Vector{T}
+    hfv::Matrix{T}
+    kv::Vector{T}
+end
+
+function _galerkin_midpoint_workspace(
+        model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}}) where {T}
+    dist = model.distribution
+    xq, vq = dist.xquadrature, dist.vquadrature
+    nx, nv = size(dist.coefficients)
+    Qx = length(quadrature_nodes(xq))
+    Qv = length(quadrature_nodes(vq))
+    km = KroneckerMass(mass_operator(xq), mass_operator(vq))
+    mwork = mass_workspace(km, T)
+    v_nodes = quadrature_nodes(vq)
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    kv = T[(v_nodes[j]^2 - shift) / 2 for j in 1:Qv]
+    hfv = Matrix{T}(undef, 1, Qv)
+    @inbounds for j in 1:Qv
+        hfv[1, j] = v_nodes[j]
+    end
+    return _GalerkinMidpointWorkspace{T, typeof(km), typeof(mwork)}(
+        km, mwork,
+        Matrix{T}(undef, nx, nv),
+        Vector{T}(undef, nx * nv),
+        Matrix{T}(undef, nx, nv),
+        Matrix{T}(undef, nx, nv),
+        fill(T(NaN), nx * nv),
+        Matrix{T}(undef, Qx, nv),
+        Matrix{T}(undef, Qx, nv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, Qv),
+        Matrix{T}(undef, Qx, nv),
+        Matrix{T}(undef, Qx, nv),
+        Matrix{T}(undef, nx, nv),
+        Matrix{T}(undef, nx, nv),
+        Vector{T}(undef, nx),
+        Vector{T}(undef, nx),
+        Vector{T}(undef, nx),
+        Vector{T}(undef, nx),
+        Vector{T}(undef, Qx),
+        Vector{T}(undef, Qx),
+        Matrix{T}(undef, Qx, Qv),
+        Vector{T}(undef, Qx),
+        hfv,
+        kv)
+end
+
+function _tensor_values!(val::Matrix{T}, fx::Matrix{T}, fv::Matrix{T},
+        ws::_GalerkinMidpointWorkspace{T}, dist::TensorSplineDistribution{T},
+        A::AbstractMatrix{T}) where {T}
+    X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
+    V0, V1 = basis_values(dist.vquadrature, 0), basis_values(dist.vquadrature, 1)
+    mul!(ws.X0_A, transpose(X0), A)
+    mul!(ws.X1_A, transpose(X1), A)
+    mul!(val, ws.X0_A, V0)
+    mul!(fx, ws.X1_A, V0)
+    mul!(fv, ws.X0_A, V1)
+    return val, fx, fv
+end
+
+function _spline_potential!(ws::_GalerkinMidpointWorkspace{T}, model,
+        A::AbstractMatrix{T}) where {T}
+    dist = model.distribution
+    mul!(ws.rho, A, basis_integrals(dist.vquadrature))
+    mul!(ws.load, mass_matrix(dist.xquadrature), ws.rho)
+    ι = basis_integrals(dist.xquadrature)
+    L = sum(ι)
+    mean_b = sum(ws.load) / L
+    @inbounds for i in eachindex(ws.rhs_p)
+        ws.rhs_p[i] = ws.load[i] - mean_b * ι[i]
+    end
+    PoissonSolvers.solve!(ws.phi, model.potential.solver, ws.rhs_p)
+    mean_φ = dot(ι, ws.phi) / L
+    @inbounds for i in eachindex(ws.phi)
+        ws.phi[i] -= mean_φ
+    end
+    return ws.phi
+end
+
+function _fill_hamiltonian_kinetic!(ws::_GalerkinMidpointWorkspace{T},
+        dist::TensorSplineDistribution{T}, φ̂::Vector{T}) where {T}
+    X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
+    mul!(ws.hW, transpose(X0), φ̂)
+    mul!(ws.hfx, transpose(X1), φ̂)
+    hf_mat = ws.hf_mat
+    hW = ws.hW
+    kv = ws.kv
+    @inbounds for j in axes(hf_mat, 2)
+        kvj = kv[j]
+        for i in axes(hf_mat, 1)
+            hf_mat[i, j] = hW[i] + kvj
+        end
+    end
+    return (hf_mat, ws.hfx, ws.hfv)
+end
+
+function _contract_averaged_bracket!(ws::_GalerkinMidpointWorkspace{T},
+        dist::TensorSplineDistribution{T}) where {T}
+    X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
+    V0, V1 = basis_values(dist.vquadrature, 0), basis_values(dist.vquadrature, 1)
+    mul!(ws.T0, ws.G00, transpose(V0))
+    mul!(ws.T0, ws.G01, transpose(V1), one(T), one(T))
+    mul!(ws.T1, ws.G10, transpose(V0))
+    mul!(ws.R, X0, ws.T0)
+    mul!(ws.R, X1, ws.T1, one(T), one(T))
+    three = T(3)
+    @inbounds for idx in eachindex(ws.R)
+        ws.R[idx] /= three
+    end
+    return ws.R
+end
+
 # The store of one implicit midpoint step from A: the last iterate `y` of the residual, and the
 # Hamiltonian values `h̄` of its midpoint, which the derivative at the same iterate reuses instead
 # of solving the potential again. `y` starts as NaN, which equals no iterate, so the derivative
@@ -308,63 +462,169 @@ end
 # The residual F(y) = y − a − τ Mx⁻¹ r(f̄) Mv⁻¹ of the implicit midpoint step of τ from the
 # coefficients A, a = vec(A), at the iterate y = vec(Y), with f̄ the spline of (A + Y)/2. With a
 # `cache` of `_midpoint_cache`, it stores a copy of y and the Hamiltonian values of f̄ there.
-function _midpoint_residual!(r, model, A, τ, y, cache = nothing)
+function _midpoint_residual!(r, model, A, τ, y, cache,
+        ws::_GalerkinMidpointWorkspace{T}) where {T}
     dist = model.distribution
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
-    f̄ = (A .+ reshape(y, size(A))) ./ 2
-    h̄ = _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
-    if cache !== nothing
-        cache.y .= y
-        cache.h̄[] = h̄
+    f̄ = ws.f̄
+    @inbounds for idx in eachindex(f̄)
+        f̄[idx] = (A[idx] + y[idx]) / 2
     end
-    ṙ = _averaged_bracket(dist, model.work, h̄, f̄)
-    r .= y .- vec(A) .- τ .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))
+    _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+    φ̂ = _spline_potential!(ws, model, f̄)
+    h̄ = _fill_hamiltonian_kinetic!(ws, dist, φ̂)
+    if cache !== nothing
+        copyto!(cache.y, y)
+        cache.h̄[] = h̄
+        copyto!(ws.f̄_y, y)
+    end
+    Wmat = model.work
+    hf_mat, hfx, hfv = h̄
+    f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
+    G00, G01, G10 = ws.G00, ws.G01, ws.G10
+    @inbounds for j in axes(Wmat, 2)
+        hvj = hfv[1, j]
+        for i in axes(Wmat, 1)
+            wij = Wmat[i, j]
+            hij = hf_mat[i, j]
+            hxi = hfx[i]
+            fij = f_val[i, j]
+            fxi = f_x[i, j]
+            fvi = f_v[i, j]
+            G00[i, j] = wij * (hxi * fvi - hvj * fxi)
+            G01[i, j] = wij * (hij * fxi - fij * hxi)
+            G10[i, j] = wij * (fij * hvj - hij * fvi)
+        end
+    end
+    _contract_averaged_bracket!(ws, dist)
+    mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
+    @inbounds for idx in eachindex(r)
+        r[idx] = y[idx] - A[idx] - τ * ws.M_out[idx]
+    end
     return r
+end
+
+function _midpoint_residual!(r, model, A, τ, y, cache = nothing)
+    ws = _galerkin_midpoint_workspace(model)
+    return _midpoint_residual!(r, model, A, τ, y, cache, ws)
 end
 
 # The derivative of `_midpoint_residual!` at y in the direction w. The field is bilinear in
 # (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact. With a `cache`
 # whose stored iterate equals y in every element, it takes the stored Hamiltonian values of f̄,
 # which are those it computes otherwise; a NaN in y never equals the stored copy.
-function _midpoint_jvp!(Jv, model, A, τ, y, w, cache = nothing)
+function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
+        ws::_GalerkinMidpointWorkspace{T}) where {T}
     dist = model.distribution
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
-    f̄ = (A .+ reshape(y, size(A))) ./ 2
-    W = reshape(w, size(A))
-    hW = _hamiltonian_values(dist, _spline_potential(model, W), false)
-    hf = cache !== nothing && cache.y == y ? cache.h̄[] :
-         _hamiltonian_values(dist, _spline_potential(model, f̄), true, shift)
-    ṙ = _averaged_bracket(dist, model.work, hW, f̄) .+
-        _averaged_bracket(dist, model.work, hf, W)
-    Jv .= w .- (τ / 2) .* vec(_tensor_mass_solve(dist.xquadrature, dist.vquadrature, ṙ))
+    hit = cache !== nothing && cache.y == y
+    if hit
+        hf_mat, hfx, hfv = cache.h̄[]
+        if ws.f̄_y != y
+            f̄ = ws.f̄
+            @inbounds for idx in eachindex(f̄)
+                f̄[idx] = (A[idx] + y[idx]) / 2
+            end
+            _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+            copyto!(ws.f̄_y, y)
+        end
+    else
+        f̄ = ws.f̄
+        @inbounds for idx in eachindex(f̄)
+            f̄[idx] = (A[idx] + y[idx]) / 2
+        end
+        _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+        φ̂f = _spline_potential!(ws, model, f̄)
+        hf_mat, hfx, hfv = _fill_hamiltonian_kinetic!(ws, dist, φ̂f)
+    end
+    W = ws.W
+    copyto!(W, w)
+    _tensor_values!(ws.w_val, ws.w_x, ws.w_v, ws, dist, W)
+    φ̂W = _spline_potential!(ws, model, W)
+    X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
+    mul!(ws.hW, transpose(X0), φ̂W)
+    mul!(ws.hWx, transpose(X1), φ̂W)
+    Wmat = model.work
+    hW, hWx = ws.hW, ws.hWx
+    f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
+    w_val, w_x, w_v = ws.w_val, ws.w_x, ws.w_v
+    G00, G01, G10 = ws.G00, ws.G01, ws.G10
+    @inbounds for j in axes(Wmat, 2)
+        hvj = hfv[1, j]
+        for i in axes(Wmat, 1)
+            wij = Wmat[i, j]
+            hwi = hW[i]
+            hwxi = hWx[i]
+            fij = f_val[i, j]
+            fxi = f_x[i, j]
+            fvi = f_v[i, j]
+            hij = hf_mat[i, j]
+            hxi = hfx[i]
+            wj = w_val[i, j]
+            wxi = w_x[i, j]
+            wvi = w_v[i, j]
+            # Bracket(hW, f̄) with hvW == 0, fused with Bracket(hf, W).
+            G00[i, j] = wij * (hwxi * fvi + hxi * wvi - hvj * wxi)
+            G01[i, j] = wij * (hwi * fxi - fij * hwxi + hij * wxi - wj * hxi)
+            G10[i, j] = wij * (-hwi * fvi + wj * hvj - hij * wvi)
+        end
+    end
+    _contract_averaged_bracket!(ws, dist)
+    mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
+    half_τ = τ / 2
+    @inbounds for idx in eachindex(Jv)
+        Jv[idx] = w[idx] - half_τ * ws.M_out[idx]
+    end
     return Jv
+end
+
+function _midpoint_jvp!(Jv, model, A, τ, y, w, cache = nothing)
+    ws = _galerkin_midpoint_workspace(model)
+    return _midpoint_jvp!(Jv, model, A, τ, y, w, cache, ws)
+end
+
+function _midpoint_solver(method::GalerkinMidpoint{T}, ws::_GalerkinMidpointWorkspace{T},
+        cache) where {T}
+    model, τ = method.model, method.tstep
+    A_step = ws.A
+    residual!(r, y, p) = _midpoint_residual!(r, model, A_step, τ, y, cache, ws)
+    jvp!(Jv, y, w, p) = _midpoint_jvp!(Jv, model, A_step, τ, y, w, cache, ws)
+    newton = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    options = GeometricSolvers.Options(T; f_abstol = zero(T), f_reltol = zero(T),
+        x_reltol = zero(T), max_iterations = method.max_iterations)
+    return GeometricSolvers.init(
+        GeometricSolvers.NonlinearProblem(residual!), ws.y_guess, newton; options)
+end
+
+function _midpoint_step!(solver, ws::_GalerkinMidpointWorkspace{T}, cache,
+        method::GalerkinMidpoint{T}, A::AbstractMatrix{T}, s::Integer) where {T}
+    copyto!(ws.A, A)
+    copyto!(ws.y_guess, vec(A))
+    if cache !== nothing
+        fill!(cache.y, T(NaN))
+    end
+    fill!(ws.f̄_y, T(NaN))
+    target = method.tol * norm(ws.A)
+    options = GeometricSolvers.Options(T; f_abstol = target, f_reltol = zero(T),
+        x_reltol = zero(T), max_iterations = method.max_iterations)
+    y, status = GeometricSolvers.solve!(solver, ws.y_guess; options)
+    status.code === GeometricSolvers.SUCCESS || error(
+        "the implicit midpoint solve of GalerkinMidpoint at step $s returned $(status.code): " *
+        "‖F‖ = $(status.fnorm) against the target $target after $(status.iterations) " *
+        "iterations")
+    return y
 end
 
 # One implicit midpoint step of the method from A, the step `s` of a run; an error unless the
 # solve ends with SUCCESS. The residual and the derivative share `cache`, which this step owns;
 # `nothing` solves the potential of the midpoint in every derivative.
-function _midpoint_step(method::GalerkinMidpoint, A::AbstractMatrix, s::Integer,
-        cache = _midpoint_cache(A))
-    model, τ = method.model, method.tstep
-    T = eltype(A)
-    a = vec(A)
-    residual!(r, y, p) = _midpoint_residual!(r, model, A, τ, y, cache)
-    jvp!(Jv, y, w, p) = _midpoint_jvp!(Jv, model, A, τ, y, w, cache)
-
-    newton = GeometricSolvers.Newton(;
-        linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
-        jacobian = GeometricSolvers.JVPFunction(jvp!))
-    target = method.tol * norm(A)
-    options = GeometricSolvers.Options(T; f_abstol = target, f_reltol = 0,
-        x_reltol = 0, max_iterations = method.max_iterations)
-    y, status = GeometricSolvers.solve(
-        GeometricSolvers.NonlinearProblem(residual!), copy(a), newton; options)
-    status.code === GeometricSolvers.SUCCESS || error(
-        "the implicit midpoint solve of GalerkinMidpoint at step $s returned $(status.code): " *
-        "‖F‖ = $(status.fnorm) against the target $target after $(status.iterations) " *
-        "iterations")
-    return reshape(y, size(A))
+function _midpoint_step(method::GalerkinMidpoint{T}, A::AbstractMatrix{T}, s::Integer,
+        cache = _midpoint_cache(A)) where {T}
+    ws = _galerkin_midpoint_workspace(method.model)
+    solver = _midpoint_solver(method, ws, cache)
+    y = _midpoint_step!(solver, ws, cache, method, A, s)
+    return reshape(copy(y), size(A))
 end
 
 """
@@ -390,6 +650,9 @@ function run!(method::GalerkinMidpoint, h5file)
     nt = length(times)
     A = copy(method.initial)
     n = length(A)
+    ws = _galerkin_midpoint_workspace(method.model)
+    cache = _midpoint_cache(A)
+    solver = _midpoint_solver(method, ws, cache)
 
     h5 = h5open(h5file, "w")
     try
@@ -398,8 +661,9 @@ function run!(method::GalerkinMidpoint, h5file)
         h5z[:, 1] = vec(A)
         h5t[1] = t₀
         for s in 1:(nt - 1)
-            A = _midpoint_step(method, A, s)
-            h5z[:, s + 1] = vec(A)
+            y = _midpoint_step!(solver, ws, cache, method, A, s)
+            copyto!(A, y)
+            h5z[:, s + 1] = y
             h5t[s + 1] = times[s]
         end
     finally

@@ -2,10 +2,11 @@
 # spline space, built here from SimpleSplines' quadratures with dense mass matrices, and the
 # quantities the tests compare with the model's: the plain Galerkin form, the potential, the
 # energy, the mass, the boundary flux, the energy gradient and the plain field. Nothing here
-# calls a function of the model except the long runs at the end, which four test files share:
+# calls a function of the model except the long runs at the end, which six test files share:
 # `test/verification/spline_galerkin_energy.jl` (Float64), `spline_galerkin_energy_float32.jl`,
-# `spline_galerkin_landau_rates.jl` and `spline_galerkin_two_stream_rates.jl`. They are files of
-# their own so that the CI job of their group can run them on separate workers.
+# `spline_galerkin_landau_rates.jl`, `spline_galerkin_landau_rates_float32.jl`,
+# `spline_galerkin_two_stream_rates.jl` and `spline_galerkin_two_stream_rates_float32.jl`. They
+# are files of their own so that the CI job of their group can run them on separate workers.
 using HDF5: h5read
 using LinearAlgebra: Symmetric, cholesky, dot, norm
 using SimpleSplines: SplineQuadrature, basis_values, quadrature_nodes, quadrature_weights,

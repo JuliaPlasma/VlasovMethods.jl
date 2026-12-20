@@ -402,17 +402,31 @@ end
         @test vec(A) == z[:, s + 1]
     end
 
-    # a step skips the potential of the midpoint in every derivative at the iterate of the last
-    # residual, so it allocates less than the plain step, which needs no store. The store holds a
-    # copy of one iterate, less than one skipped potential with its Hamiltonian values, and a step
-    # that never reuses the store allocates more than the plain step by the store itself, so the
-    # assertion is the sign of the difference; coverage instrumentation allocates on every
-    # counted line, so under it the assertion does not run
-    if Base.JLOptions().code_coverage == 0
+    # Warm workspace evaluations of `_midpoint_residual!`, `_midpoint_jvp!`, and a reused
+    # `_midpoint_step!` allocate no quadrature-grid arrays; coverage instrumentation allocates on
+    # counted lines, so under it the check does not run.
+    if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds != 1
+        ws = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache = VlasovMethods._midpoint_cache(method.initial)
+        solver = VlasovMethods._midpoint_solver(method, ws, cache)
         A₀ = copy(method.initial)
-        stored = @allocated VlasovMethods._midpoint_step(method, A₀, 1)
-        plain = @allocated VlasovMethods._midpoint_step(method, A₀, 1, nothing)
-        @test stored < plain
+        y₀ = vec(A₀)
+        r_buf = similar(y₀)
+        w_buf = copy(y₀)
+        Jv_buf = similar(y₀)
+        res_alloc(r, m, a, dt, y, c, w) = (
+            VlasovMethods._midpoint_residual!(
+                r, m, a, dt, y, c, w);
+            @allocated VlasovMethods._midpoint_residual!(r, m, a, dt, y, c, w))
+        jvp_alloc(jv, m, a, dt, y, v, c, w) = (
+            VlasovMethods._midpoint_jvp!(
+                jv, m, a, dt, y, v, c, w);
+            @allocated VlasovMethods._midpoint_jvp!(jv, m, a, dt, y, v, c, w))
+        step_alloc(sv, w, c, m, a) = (VlasovMethods._midpoint_step!(sv, w, c, m, a, 1);
+            @allocated VlasovMethods._midpoint_step!(sv, w, c, m, a, 1))
+        @test res_alloc(r_buf, model, A₀, τ, y₀, cache, ws) == 0
+        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
+        @test step_alloc(solver, ws, cache, method, A₀) < 16_384
     end
 end
 

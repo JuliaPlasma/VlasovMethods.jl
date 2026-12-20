@@ -31,6 +31,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Preallocated `GalerkinMidpoint` workspace and split `Float32` spline Galerkin rate tests.**
+  - `src/splinebased/vlasov_poisson_1d1v.jl` introduces `_GalerkinMidpointWorkspace`, allocated once
+    in `run!` alongside a single initialized `GeometricSolvers.Newton` + `GMRES` solver and
+    `KroneckerMassWorkspace`, replacing per-evaluation quadrature, bracket, Poisson, and mass-solve
+    allocations across all steps.
+  - `_midpoint_jvp!` caches midpoint field evaluations `(f̄, f̄x, f̄v)` alongside `h̄`, specializes the
+    `kinetic == false` potential-only Hamiltonian `hW` as 1D x-vectors, and fuses both averaged
+    brackets into one `(G00, G01, G10)` contraction pass.
+  - Split `Float32` out of `test/verification/spline_galerkin_landau_rates.jl` and
+    `test/verification/spline_galerkin_two_stream_rates.jl` into
+    `spline_galerkin_landau_rates_float32.jl` and `spline_galerkin_two_stream_rates_float32.jl` for
+    balanced parallel test execution.
+
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of
   the coupled term of `compute_L!` also sums `A^{cd}_a = Σ_b s_b U^{cd}_{ab}`, in the order over
