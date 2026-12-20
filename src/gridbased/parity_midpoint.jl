@@ -108,18 +108,36 @@ function _unpack_even_vec!(y, x, nx, nv)
     return y
 end
 
+# Union-splitting barrier: `GeometricSolvers.init` returns a small `Union` of solver types,
+# and merging `NamedTuple`s across that union widens the result to abstract `NamedTuple`.
+_with_solver(work, solver) = (; work..., solver)
+
 # The buffers of the step of the grid `ParityMidpoint` `m`: `ρ` and `ϕ` over x, `x_c` over the
-# half-velocity unknowns, and the others over the state. `x_c` holds NaN, which no iterate
-# equals, here and again at the start of every `_grid_parity_midpoint_step`, because the buffers
-# outlive a step and f⁻ changes between steps; the first Jacobian–vector product of a step then
-# fills the cache of the iterate.
+# half-velocity unknowns, `solver` for the Schur midpoint solve, and the others over the state.
+# `x_c` holds NaN, which no iterate equals, here and again at the start of every
+# `_grid_parity_midpoint_step`, because the buffers outlive a step and f⁻ changes between steps;
+# the first Jacobian–vector product of a step then fills the cache of the iterate.
 function _grid_parity_midpoint_buffers(m::ParityMidpoint{T}) where {T}
     nx, nv = m.work.nx, m.work.nv
     state() = Vector{T}(undef, nx * nv)
-    return (ρ = Vector{T}(undef, nx), ϕ = Vector{T}(undef, nx),
+    work = (ρ = Vector{T}(undef, nx), ϕ = Vector{T}(undef, nx),
         x_c = fill(T(NaN), nx * cld(nv, 2)), y = state(), g = state(), h = state(),
         q = state(), P = state(), g_c = state(), h_c = state(), m_c = state(), W = state(),
         δϕ = state(), t1 = state(), t2 = state())
+    residual!(r, x, p) = _grid_parity_midpoint_residual!(
+        r, x, m, p.kinetic, p.F0, p.fp, p.fm, p.τ, work)
+    jvp!(Jv, x, w, p) = _grid_parity_midpoint_jvp!(
+        Jv, x, w, m, p.kinetic, p.F0, p.fm, p.τ, work)
+    method = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    empty_vec = Vector{T}(undef, 0)
+    p₀ = (kinetic = empty_vec, F0 = empty_vec, fp = empty_vec, fm = empty_vec, τ = zero(T))
+    solver = GeometricSolvers.init(
+        GeometricSolvers.NonlinearProblem(residual!), fill(T(NaN), nx * cld(nv, 2)),
+        method, p₀)
+    return _with_solver(work, solver)
 end
 
 # The residual R(x) = 2 (y - f⁺) - τ P(m, h) of the Schur midpoint system on the half-velocity
@@ -174,25 +192,15 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
     a = m.work
     G = m.model.work
     F0v, fpv, fmv = vec(F0), vec(fp), vec(fm)
-    (; ρ, ϕ, x_c, y, g, h, q) = buffers
+    (; ρ, ϕ, x_c, y, g, h, q, solver) = buffers
     fill!(x_c, T(NaN))
     g .= F0v .+ fpv .+ fmv
     scale = norm(g)
-    residual!(r, x, p) = _grid_parity_midpoint_residual!(
-        r, x, m, kinetic, F0v, fpv, fmv, τ,
-        buffers)
-    jvp!(Jv, x, w, p) = _grid_parity_midpoint_jvp!(
-        Jv, x, w, m, kinetic, F0v, fmv, τ, buffers)
-
-    solver = GeometricSolvers.Newton(;
-        linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
-        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    p = (kinetic = kinetic, F0 = F0v, fp = fpv, fm = fmv, τ = T(τ))
     options = GeometricSolvers.Options(T;
         f_abstol = m.tol * scale, f_reltol = 0, x_reltol = 0, rate_test = false,
         max_iterations = m.max_iterations)
-    x, status = GeometricSolvers.solve(
-        GeometricSolvers.NonlinearProblem(residual!), vec(_pack_even_mat(fp)), solver; options)
+    x, status = GeometricSolvers.solve!(solver, vec(_pack_even_mat(fp)), p; options)
     status.code === GeometricSolvers.SUCCESS || error(
         "the Schur midpoint solve of grid ParityMidpoint returned $(status.code), with " *
         "‖F‖ = $(status.fnorm) after $(status.iterations) iterations")
