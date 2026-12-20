@@ -17,6 +17,18 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- **The default collision frequency `ν` is one in the element type of the distribution.** The
+  constructors `Landau` and `MetriplecticLenardBernstein` of particles and of pure B-splines,
+  `PairwiseLandau`, `LenardBernstein`, `ConservativeLenardBernstein` and
+  `RescaledConservativeLenardBernstein` default `ν` to `one(eltype(distribution))` in place of the
+  literal `1.0`. A model of a `Float32` distribution built without `ν` holds `ν::Float32`, not
+  `ν::Float64`, so its type parameter of `ν` changes. The default is exactly one, so the results
+  do not change: `test/models/collision_frequency.jl` asserts that the vector field of each
+  particle model and a discrete gradient step of `PairwiseLandau` are bitwise equal with the
+  default and with `ν = 1.0`, in `Float32` and `Float64`. An explicit `ν` keeps its own type.
+
 ### Internal
 
 - **The public-access checks of ExplicitImports run on the package module (K82).**

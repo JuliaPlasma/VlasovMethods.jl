@@ -1,5 +1,5 @@
 @doc raw"""
-    ConservativeLenardBernstein(distribution, entropy; ν = 1.0)
+    ConservativeLenardBernstein(distribution, entropy; ν = one(eltype(distribution)))
 
 The conservative Lenard–Bernstein collision operator of the PD-LB manuscript on the particles of
 `distribution`, with the entropy `entropy`, a [`CollisionEntropy`](@ref) of a `SplineDistribution`,
@@ -36,8 +36,8 @@ struct ConservativeLenardBernstein{
     cache::CT
 
     function ConservativeLenardBernstein(
-            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy; ν::T = 1.0) where {
-            XD, VD, T}
+            dist::DistributionFunction{<:Any, XD, VD}, ent::Entropy;
+            ν::T = one(eltype(dist))) where {XD, VD, T}
         # `scripts/verify_conservation.jl` measures what this warning is about, and the
         # distinction it draws is worth stating exactly, because the obvious reading is wrong.
         #
