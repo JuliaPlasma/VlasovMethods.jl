@@ -1247,6 +1247,19 @@ copy_first_2(a, b) = copy(a)
     end
 end
 
+# A `Float32` state on a `Float64` model: the cache of the state's type holds `Float32` buffers
+# on the model's `Float64` basis and nodes, and the entropy of its projection is the entropy of
+# the cache's spline distribution, in `Float64` as the point evaluation gives it.
+@testset "the entropy of a Float32 state on a Float64 particle model" begin
+    for model in (fixture(Float64), mlb_dg_fixture_1d(Float64), mlb_dg_fixture_2d(Float64))
+        v = Float32.(VM.state_array(model))
+        S = VM.entropy_value(v, model)
+        @test eltype(model.cache[Float32].sdist) === Float32
+        @test S === CollisionEntropy(model.cache[Float32].sdist)()
+        @test S isa Float64
+    end
+end
+
 # A collision model, a `PairwiseLandau` or a pure B-spline model, that counts its evaluations of
 # S_h, those at a state equal to `vn`, and those at a state of another element type (the dual
 # numbers of a Newton Jacobian); `catch_de` selects the branch of the residual that catches a

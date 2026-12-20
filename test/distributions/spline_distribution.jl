@@ -338,6 +338,73 @@ end
     @test abs(S2 - foldl(+, terms2)) ≤ 8 * eps(T) * sum(abs, terms2)
 end
 
+# S_h as the loop `S += w * f * log|f|` over the point evaluations `f = sd.spline(v)` at the
+# nodes, from `zero(eltype(sd))`: the entropy that `CollisionEntropy` evaluates in buffers.
+function entropy_by_points(sd::SplineDistribution{<:Any, <:Any, 1})
+    x = quadrature_nodes(sd.quadrature)
+    w = quadrature_weights(sd.quadrature)
+    S = zero(eltype(sd))
+    for r in eachindex(x)
+        f = sd.spline(x[r])
+        S += w[r] * f * log(abs(f))
+    end
+    return S
+end
+function entropy_by_points(sd::SplineDistribution{<:Any, <:Any, 2})
+    X = quadrature_nodes(sd.quadrature)
+    W = quadrature_weights(sd.quadrature)
+    S = zero(eltype(sd))
+    for j in eachindex(X[2]), i in eachindex(X[1])
+
+        f = sd.spline((X[1][i], X[2][j]))
+        S += W[1][i] * W[2][j] * f * log(abs(f))
+    end
+    return S
+end
+
+# A quadratic spline on 4 cells of [a, b] per axis, with the basis in `BT` and the coefficients,
+# all different and positive, in `CT`; built by the inner constructor, which takes the three
+# element types as they are.
+function mixed_distribution(VD, BT, CT, a, b)
+    axis = BSplineBasis(UniformMesh(4, BT(a) .. BT(b)), 2, Free())
+    n = nbasis(axis)
+    if VD == 1
+        return SplineDistribution{1, 1}(
+            axis, VM.SplineQuadrature(axis), CT.(1 .+ 0.1 .* (1:n)))
+    end
+    B = TensorProductBasis((axis, axis))
+    c = CT[1 + 0.1 * i + 0.03 * j for i in 1:n, j in 1:n]
+    return SplineDistribution{1, 2}(B, VM.TensorProductQuadrature(B), c)
+end
+
+function same_value(S, ref)
+    isbitstype(typeof(ref)) ? S === ref : (typeof(S) === typeof(ref) && S == ref)
+end
+
+# A basis and coefficients of different element types: the entropy evaluates each node in the
+# type of the point evaluation, and equals the sum of the point evaluations to the last bit, also
+# where a node rounded to the coefficients' type would fall outside the basis ([1e8 + 1, 1e8 + 2]
+# with `Float32` coefficients). `BigFloat` coefficients evaluate the `Float64` node unchanged, and
+# `Float64` coefficients on a `Float32` basis sum in `Float32`, as the point evaluation does. The
+# distributions of one element type are the controls.
+@testset "the entropy of mixed precisions is the sum of the point evaluations, $VD, $BT, $CT, $dom" for VD in (
+        1, 2),
+    (BT, CT, doms) in ((Float64, Float32, ((-5, 5), (1e4, 1e4 + 1), (1e8 + 1, 1e8 + 2))),
+        (Float64, BigFloat, ((-5, 5), (1e8 + 1, 1e8 + 2))),
+        (Float32, Float64, ((-5, 5),)), (Float32, Float32, ((-5, 5),)),
+        (Float64, Float64, ((-5, 5),))),
+    dom in doms
+    sd = mixed_distribution(VD, BT, CT, dom...)
+    ref = entropy_by_points(sd)
+    @test same_value(CollisionEntropy(sd)(), ref)
+    # Buffers of a cache serve the sum where they, the nodes and the coefficients have one
+    # element type, and are replaced otherwise.
+    for VT in (Float32, Float64)
+        bufs = VM._local_buffers(sd.basis, VT)
+        @test same_value(VM._collision_entropy!(bufs, CollisionEntropy(sd)), ref)
+    end
+end
+
 # log|f_s| is -Inf at a zero of f_s and undefined at a non-finite value, so the entropy and the
 # vector 𝕃 of `compute_J!` refuse both.
 @testset "a zero projection throws" begin
