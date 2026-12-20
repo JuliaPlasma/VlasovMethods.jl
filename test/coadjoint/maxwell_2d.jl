@@ -1397,3 +1397,56 @@ end
         @test res_bad.residual > 64 * eps(T) * res.scale
     end
 end
+
+@testset "2D order-4 Yoshida composition and workspace reuse, $T" for T in (Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st0 = _make_maxwell_2d_state(basis; rmax = 4)
+    τ = T(0.08)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    for dia in (true, false)
+        st4 = _copy_maxwell_2d(st0)
+        st2 = _copy_maxwell_2d(st0)
+        ws4 = CoadjointMaxwellWorkspace(st4)
+        ws2 = CoadjointMaxwellWorkspace(st2)
+        coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws4, τ)
+        m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        @test eltype(st4.U) === Complex{T}
+        @test eltype(st4.Ax) === T && eltype(st4.Ex_perp) === T
+        @test st4.U != st0.U && st4.Ax != st0.Ax
+        for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay),
+            (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp))
+            @test norm(a - b) / norm(b) <= 256 * eps(T)
+        end
+    end
+
+    # No cross-call potential carry: two order-4 steps with st.U changed between them.
+    st_reused = _copy_maxwell_2d(st0)
+    ws_reused = CoadjointMaxwellWorkspace(st_reused)
+    m4 = CoadjointMaxwellSplitting(4; diamagnetic = true)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    slice1 = copy(st_reused.U[1, :, :])
+    st_reused.U[1, :, :] .= st_reused.U[4, :, :]
+    st_reused.U[4, :, :] .= slice1
+    st_fresh = _copy_maxwell_2d(st_reused)
+    ws_fresh = CoadjointMaxwellWorkspace(st_fresh)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    coadjoint_maxwell_step!(st_fresh, m4, ws_fresh, τ)
+    @test _matches_snapshot_2d(st_reused, _snapshot_maxwell_2d(st_fresh))
+
+    # Direct check that reuse_potential = true reads workspace.data.ϕ without recomputing it.
+    st_a = _copy_maxwell_2d(st0)
+    st_b = _copy_maxwell_2d(st0)
+    ws_a = CoadjointMaxwellWorkspace(st_a)
+    ws_b = CoadjointMaxwellWorkspace(st_b)
+    fill!(ws_a.data.ϕ, T(2.5))
+    VlasovMethods._maxwell_2d_step_phi!(st_a, ws_a.data, τ, true)
+    VlasovMethods._maxwell_2d_step_phi!(st_b, ws_b.data, τ, false)
+    @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
+end

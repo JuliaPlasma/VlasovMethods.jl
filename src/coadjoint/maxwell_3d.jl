@@ -1088,6 +1088,7 @@ struct _Fourier3DMaxwellWorkspaceData{
     G_xy::Matrix{Complex{T}}
     U_tmp::Array{Complex{T}, 4}
     n0::Array{T, 3}
+    ϕ::Array{T, 3}
     Ax_bar::Matrix{T}
     Ay_bar::Matrix{T}
     Az_bar::Matrix{T}
@@ -1135,6 +1136,7 @@ function _build_maxwell_3d_workspace_data(
         q, B0, basis.hbar)
     U_tmp = zeros(Complex{T}, Nx, Ny, Nz, R)
     n0 = Array{T, 3}(undef, Nx, Ny, Nz)
+    ϕ = zeros(T, Nx, Ny, Nz)
     Ax_bar = Matrix{T}(undef, Ny, Nz)
     Ay_bar = Matrix{T}(undef, Nx, Nz)
     Az_bar = Matrix{T}(undef, Nx, Ny)
@@ -1174,7 +1176,7 @@ function _build_maxwell_3d_workspace_data(
     plan_bz_3d = plan_ifft(hat1, 3)
 
     return _Fourier3DMaxwellWorkspaceData(
-        B0, G_xy, U_tmp, n0, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
+        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Az_backup,
         Ex_perp_backup, Ey_perp_backup, Ez_perp_backup,
@@ -1335,38 +1337,45 @@ function _maxwell_3d_step_EM!(st::CoadjointMaxwellState3D{T},
     return nothing
 end
 
-# Exact 3D electrostatic potential kick Φ_phi(τ).
+# Exact 3D electrostatic potential kick Φ_phi(τ). When `reuse_potential` is true, reuses
+# `data.ϕ` from the preceding phase kick without recomputing the density or solving Poisson.
 function _maxwell_3d_step_phi!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
-        τ_sub::T) where {T <: Union{Float32, Float64}}
+        τ_sub::T, reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     basis = st.basis
     U = st.U
     Λ = st.Λ
     q = st.q
     hbar = basis.hbar
     Nx, Ny, Nz, R = size(U)
-    inv_dV = inv(basis.dV)
-
-    buf1 = data.buf1
-    hat1 = data.hat1
-    hat2 = data.hat2
+    ϕ = data.ϕ
     G_phase = data.G_phase
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        s = zero(T)
-        for a in 1:R
-            s += Λ[a] * abs2(U[i, j, l, a])
+
+    if !reuse_potential
+        inv_dV = inv(basis.dV)
+        buf1 = data.buf1
+        hat1 = data.hat1
+        hat2 = data.hat2
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            s = zero(T)
+            for a in 1:R
+                s += Λ[a] * abs2(U[i, j, l, a])
+            end
+            buf1[i, j, l] = Complex{T}(s * inv_dV)
         end
-        buf1[i, j, l] = Complex{T}(s * inv_dV)
+        mul!(hat1, data.plan_f3, buf1)
+        G_hat = basis.G_hat
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]
+        end
+        mul!(buf1, data.plan_b3, hat2)
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            ϕ[i, j, l] = real(buf1[i, j, l])
+        end
     end
-    mul!(hat1, data.plan_f3, buf1)
-    G_hat = basis.G_hat
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]
-    end
-    mul!(buf1, data.plan_b3, hat2)
 
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ϕijl = real(buf1[i, j, l])
+        ϕijl = ϕ[i, j, l]
         θ = -(τ_sub * (q * ϕijl)) / hbar
         isfinite(θ) || _throw_maxwell_phase_overflow("3D Fourier potential kick", T)
         G_phase[i, j, l] = cis(θ)
@@ -1619,11 +1628,12 @@ end
 # subcycles Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / (2n).
 function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
+        τ_sub::T, ωp2::T, diamagnetic::Bool,
+        reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     isfinite(τ_sub) || _throw_maxwell_overflow("3D substep", T)
     half_τ = T(0.5) * τ_sub
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_3d_step_phi!(st, data, half_τ)
+    _maxwell_3d_step_phi!(st, data, half_τ, reuse_potential)
     if iszero(data.B0)
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(2))
@@ -1651,7 +1661,7 @@ function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
             _maxwell_3d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
         end
     end
-    _maxwell_3d_step_phi!(st, data, half_τ)
+    _maxwell_3d_step_phi!(st, data, half_τ, false)
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
 end
@@ -1672,12 +1682,12 @@ function _coadjoint_maxwell_step_3d_impl!(st::CoadjointMaxwellState3D{T},
     try
         ωp2 = dia ? _maxwell_3d_plasma_freq2(st) : zero(T)
         if method.order == 2
-            _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia)
+            _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
-            _maxwell_3d_strang_substep!(st, data, w0 * τ_T, ωp2, dia)
-            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
+            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, false)
+            _maxwell_3d_strang_substep!(st, data, w0 * τ_T, ωp2, dia, true)
+            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, true)
         end
         all(isfinite, st.U) || _throw_maxwell_overflow("3D Fourier orbital update", T)
     catch

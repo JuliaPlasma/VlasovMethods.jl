@@ -225,12 +225,13 @@ function _sine_energy_potential(basis::CoadjointSineBasis{T}, n::Vector{T}, ϕ::
 end
 
 function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
-        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T) where {T}
+        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T,
+        reuse_potential::Bool = false) where {T}
     K, r = size(U)
     half_τ = T(0.5) * τ_sub
     hbar = basis.hbar
 
-    _, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
+    ϕ = reuse_potential ? data.ϕ : _coadjoint_density_potential!(data, basis, U, Λ)[2]
     _potential_kick!(U, ϕ, hbar, half_τ, "sine potential kick")
 
     # Orthonormal DST-I, kinetic phase, inverse DST-I; both scalings 1 / √(2(K + 1)) are

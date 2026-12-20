@@ -766,6 +766,7 @@ struct _MaxwellFourier2DWorkspaceData{
     G_xy::Matrix{Complex{T}}
     U_tmp::Array{Complex{T}, 3}
     n0::Matrix{T}
+    ϕ::Matrix{T}
     Ax_bar::Vector{T}
     Ay_bar::Vector{T}
     Jx0::Vector{T}
@@ -805,6 +806,7 @@ function _build_maxwell_2d_workspace_data(
         q, B0, basis.hbar)
     U_tmp = zeros(Complex{T}, Nx, Ny, R)
     n0 = Matrix{T}(undef, Nx, Ny)
+    ϕ = zeros(T, Nx, Ny)
     Ax_bar = Vector{T}(undef, Ny)
     Ay_bar = Vector{T}(undef, Nx)
     Jx0 = Vector{T}(undef, Ny)
@@ -836,7 +838,7 @@ function _build_maxwell_2d_workspace_data(
     plan_by_2d = plan_ifft(hat1, 2)
 
     return _MaxwellFourier2DWorkspaceData(
-        B0, G_xy, U_tmp, n0, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
+        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
@@ -987,41 +989,49 @@ function _maxwell_2d_step_EM!(st::CoadjointMaxwellState2D{T},
     return nothing
 end
 
-# Exact 2D electrostatic potential kick Φ_phi(τ).
+# Exact 2D electrostatic potential kick Φ_phi(τ). When `reuse_potential` is true, reuses
+# `data.ϕ` from the preceding phase kick without recomputing the density or solving Poisson.
 function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
-        τ_sub::T) where {T <: Union{Float32, Float64}}
+        τ_sub::T, reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     basis = st.basis
     U = st.U
     Λ = st.Λ
     q = st.q
     hbar = basis.hbar
     Nx, Ny, R = size(U)
-    inv_hxhy = inv(basis.hx * basis.hy)
-
-    buf1 = data.buf1
-    hat1 = data.hat1
-    hat2 = data.hat2
+    ϕ = data.ϕ
     G_phase = data.G_phase
-    @inbounds for j in 1:Ny, i in 1:Nx
 
-        s = zero(T)
-        for a in 1:R
-            s += Λ[a] * abs2(U[i, j, a])
+    if !reuse_potential
+        inv_hxhy = inv(basis.hx * basis.hy)
+        buf1 = data.buf1
+        hat1 = data.hat1
+        hat2 = data.hat2
+        @inbounds for j in 1:Ny, i in 1:Nx
+
+            s = zero(T)
+            for a in 1:R
+                s += Λ[a] * abs2(U[i, j, a])
+            end
+            buf1[i, j] = Complex{T}(s * inv_hxhy)
         end
-        buf1[i, j] = Complex{T}(s * inv_hxhy)
+        mul!(hat1, data.plan_f2, buf1)
+        G_hat = basis.G_hat
+        @inbounds for j in 1:Ny, i in 1:Nx
+
+            hat2[i, j] = (q * G_hat[i, j]) * hat1[i, j]
+        end
+        mul!(buf1, data.plan_b2, hat2)
+        @inbounds for j in 1:Ny, i in 1:Nx
+
+            ϕ[i, j] = real(buf1[i, j])
+        end
     end
-    mul!(hat1, data.plan_f2, buf1)
-    G_hat = basis.G_hat
+
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        hat2[i, j] = (q * G_hat[i, j]) * hat1[i, j]
-    end
-    mul!(buf1, data.plan_b2, hat2)
-
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ϕij = real(buf1[i, j])
+        ϕij = ϕ[i, j]
         θ = -(τ_sub * (q * ϕij)) / hbar
         isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
         G_phase[i, j] = cis(θ)
@@ -1240,11 +1250,12 @@ end
 # Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / n.
 function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
+        τ_sub::T, ωp2::T, diamagnetic::Bool,
+        reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     isfinite(τ_sub) || _throw_maxwell_overflow("2D substep", T)
     half_τ = T(0.5) * τ_sub
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_2d_step_phi!(st, data, half_τ)
+    _maxwell_2d_step_phi!(st, data, half_τ, reuse_potential)
     if iszero(data.B0)
         _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_2d_step_axis!(st, data, τ_sub, ωp2, diamagnetic, Val(2))
@@ -1264,7 +1275,7 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
             _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
         end
     end
-    _maxwell_2d_step_phi!(st, data, half_τ)
+    _maxwell_2d_step_phi!(st, data, half_τ, false)
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
 end
@@ -1283,12 +1294,12 @@ function _coadjoint_maxwell_step_2d_impl!(st::CoadjointMaxwellState2D{T},
     try
         ωp2 = dia ? _maxwell_2d_plasma_freq2(st) : zero(T)
         if method.order == 2
-            _maxwell_2d_strang_substep!(st, data, τ_T, ωp2, dia)
+            _maxwell_2d_strang_substep!(st, data, τ_T, ωp2, dia, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
-            _maxwell_2d_strang_substep!(st, data, w0 * τ_T, ωp2, dia)
-            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
+            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, false)
+            _maxwell_2d_strang_substep!(st, data, w0 * τ_T, ωp2, dia, true)
+            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, true)
         end
         all(isfinite, st.U) || _throw_maxwell_overflow("2D Fourier orbital update", T)
     catch

@@ -2098,3 +2098,61 @@ end
         @test _matches_snapshot(st, snap)
     end
 end
+
+@testset "Explicit 1D2V Fourier order-4 Yoshida composition and workspace reuse, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 32
+    hbar = coadjoint_hbar(L, T(4), 4)
+    basis = CoadjointFourierBasis((zero(T), L), N; hbar)
+    st0 = _make_perturbed_state(basis; rmax = 4, Np2 = 4)
+    τ = T(0.12)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    # One order-4 explicit step vs three order-2 explicit substeps (each with its own solves).
+    st4 = _copy_maxwell_state(st0)
+    st2 = _copy_maxwell_state(st0)
+    ws4 = CoadjointMaxwellWorkspace(st4; implicit = false)
+    ws2 = CoadjointMaxwellWorkspace(st2; implicit = false)
+    coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = false), ws4, τ)
+    m2 = CoadjointMaxwellSplitting(2; diamagnetic = false)
+    coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+    coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
+    coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+    @test eltype(st4.U) === Complex{T}
+    @test eltype(st4.A2) === T && eltype(st4.E2) === T
+    @test st4.U != st0.U && st4.E2 != st0.E2
+    for (a, b) in ((st4.U, st2.U), (st4.A2, st2.A2), (st4.E2, st2.E2))
+        @test norm(a - b) / norm(b) <= 256 * eps(T)
+    end
+    @test abs(st4.A1_bar - st2.A1_bar) <= 256 * eps(T) * max(one(T), abs(st2.A1_bar))
+    @test abs(st4.E1_bar - st2.E1_bar) <= 256 * eps(T) * max(one(T), abs(st2.E1_bar))
+
+    # No cross-call potential carry: two order-4 explicit steps with st.U changed between them.
+    st_reused = _copy_maxwell_state(st0)
+    ws_reused = CoadjointMaxwellWorkspace(st_reused; implicit = false)
+    m4 = CoadjointMaxwellSplitting(4; diamagnetic = false)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    row1 = copy(st_reused.U[1, :])
+    st_reused.U[1, :] .= st_reused.U[N ÷ 2, :]
+    st_reused.U[N ÷ 2, :] .= row1
+    st_fresh = _copy_maxwell_state(st_reused)
+    ws_fresh = CoadjointMaxwellWorkspace(st_fresh; implicit = false)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    coadjoint_maxwell_step!(st_fresh, m4, ws_fresh, τ)
+    @test _matches_snapshot(st_reused, _snapshot(st_fresh))
+
+    # Direct check that reuse_potential = true reads data.ϕ and recomputes J2 from st.A2.
+    st_a = _copy_maxwell_state(st0)
+    st_b = _copy_maxwell_state(st0)
+    ws_a = CoadjointMaxwellWorkspace(st_a; implicit = false)
+    ws_b = CoadjointMaxwellWorkspace(st_b; implicit = false)
+    fill!(ws_a.data.ϕ, T(2.5))
+    fill!(ws_a.data.J2, T(999.0))
+    VlasovMethods._maxwell_fourier_step_V!(st_a, ws_a.data, τ, true)
+    VlasovMethods._maxwell_fourier_step_V!(st_b, ws_b.data, τ, false)
+    @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
+    @test st_a.E2 == st_b.E2
+end
