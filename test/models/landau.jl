@@ -679,7 +679,7 @@ end
 # 1/2, projected on 4 knots of order 2 on [-3, 3]², so Q = 36, below one row block.
 function linear_fixture(::Type{T}, γ) where {T}
     sd = SplineDistribution(1, 2, 4, 2, (T(-3), T(3)), 0, Free())
-    rng = StableRNG(0x51DEA1)
+    rng = StableRNG(Int(0x51DEA1))
     N = 200
     vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pd = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, N); variables = vars))
