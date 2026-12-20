@@ -402,9 +402,27 @@ end
         @test vec(A) == z[:, s + 1]
     end
 
+    # A cache miss on a shared workspace overwrites the workspace buffers in place and must not
+    # leave `cache` or `ws.f̄_y` claiming to hold the previous iterate.
+    let
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(method.initial)
+        A₀ = copy(method.initial)
+        y₁ = vec(A₀) .* T(1.1)
+        z₁ = vec(A₀) .* T(0.5)
+        w₁ = vec(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        Jv_ref = copy(VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m))
+        VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, z₁, w₁, cache_m, ws_m)
+        Jv_after = VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m)
+        @test Jv_after == Jv_ref
+    end
+
     # Warm workspace evaluations of `_midpoint_residual!`, `_midpoint_jvp!`, and a reused
-    # `_midpoint_step!` allocate no quadrature-grid arrays; coverage instrumentation allocates on
-    # counted lines, so under it the check does not run.
+    # `_midpoint_step!` allocate no quadrature-grid arrays; skipped under coverage instrumentation
+    # or where a run forces `--check-bounds=yes`.
     if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds != 1
         ws = VlasovMethods._galerkin_midpoint_workspace(model)
         cache = VlasovMethods._midpoint_cache(method.initial)

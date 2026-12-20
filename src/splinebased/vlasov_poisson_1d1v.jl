@@ -476,6 +476,8 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
         copyto!(cache.y, y)
         cache.h̄[] = h̄
         copyto!(ws.f̄_y, y)
+    else
+        fill!(ws.f̄_y, T(NaN))
     end
     Wmat = model.work
     hf_mat, hfx, hfv = h̄
@@ -527,6 +529,11 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
             copyto!(ws.f̄_y, y)
         end
     else
+        if cache !== nothing && isassigned(cache.h̄) &&
+           (cache.h̄[][1] === ws.hf_mat || cache.h̄[][2] === ws.hfx)
+            fill!(cache.y, T(NaN))
+        end
+        fill!(ws.f̄_y, T(NaN))
         f̄ = ws.f̄
         @inbounds for idx in eachindex(f̄)
             f̄[idx] = (A[idx] + y[idx]) / 2
