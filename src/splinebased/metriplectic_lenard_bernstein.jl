@@ -458,7 +458,7 @@ end
 
 @doc raw"""
     MetriplecticLenardBernstein(distribution::SplineDistribution{T, XD, VD},
-        entropy::CollisionEntropy; ν = 1.0, bracket = DoughertyBracket(), mobility = abs)
+        entropy::CollisionEntropy; ν = one(T), bracket = DoughertyBracket(), mobility = abs)
 
 Pure B-spline Galerkin metriplectic Lenard–Bernstein collision operator on `distribution` in
 `VD ∈ (1, 2)` velocity dimensions.
@@ -484,7 +484,7 @@ logs a warning once if `polynomial_reproduction(distribution.basis) < 2`.
 """
 function MetriplecticLenardBernstein(
         dist::SplineDistribution{T, XD, VD}, ent::CollisionEntropy;
-        ν::D = 1.0, bracket::LenardBernsteinBracket = DoughertyBracket(),
+        ν::D = one(T), bracket::LenardBernsteinBracket = DoughertyBracket(),
         mobility::MT = abs) where {T, XD, VD, D, MT}
     VD in (1, 2) || throw(ArgumentError(
         "MetriplecticLenardBernstein: pure spline operator supports VD ∈ (1, 2), got VD = $(VD)"))

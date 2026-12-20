@@ -149,7 +149,8 @@ in the notation of [`DoughertyBracket`](@ref).
 struct JeyakumarBracket <: LenardBernsteinBracket end
 
 @doc raw"""
-    MetriplecticLenardBernstein(distribution, entropy; ν = 1.0, bracket = DoughertyBracket())
+    MetriplecticLenardBernstein(distribution, entropy; ν = one(eltype(distribution)),
+        bracket = DoughertyBracket())
 
 The metriplectic Lenard–Bernstein collision operator on the particles of `distribution` in
 arbitrary velocity dimension ``d \ge 1``, with the entropy `entropy`, the collision frequency `ν`
@@ -179,7 +180,7 @@ struct MetriplecticLenardBernstein{
     bracket::BT
 
     function MetriplecticLenardBernstein(
-            dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; ν::D = 1.0,
+            dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; ν::D = one(eltype(dist)),
             bracket::LenardBernsteinBracket = DoughertyBracket()) where {
             D, XD, VD}
         sdist = ent.distribution

@@ -128,7 +128,7 @@ end
 @collision_cache LandauCache _solver_type(AT, c)
 
 @doc raw"""
-    Landau(distribution, entropy; γ = -3, ν = 1.0)
+    Landau(distribution, entropy; γ = -3, ν = one(eltype(distribution)))
 
 The Landau collision operator of the MP-L manuscript on the particles of `distribution`, a
 `ParticleDistribution` of two velocity components, with the entropy `entropy`, a
@@ -171,7 +171,7 @@ struct Landau{
     solver::ST
 
     function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
-            ν::D = 1.0) where {D, G <: Real, XD, VD}
+            ν::D = one(eltype(dist))) where {D, G <: Real, XD, VD}
         _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
         new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), Nothing}(
