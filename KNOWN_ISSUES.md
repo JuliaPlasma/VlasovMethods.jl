@@ -326,21 +326,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** #101
 
-### K82 · The package imports three names that their modules do not declare public.
-
-- **location:** `src/VlasovMethods.jl` `using MultiIndexArrays:`
-- **evidence:** with ExplicitImports 1.15, MultiIndexArrays 0.1.3, AbstractNeuralNetworks 0.10.1
-  and Julia 1.13, `check_all_explicit_imports_are_public(VlasovMethods)` names `multiindex` and
-  `linearindex`, imported at `src/VlasovMethods.jl` `using MultiIndexArrays:`, and
-  `TanhActivation`, imported at `ext/VlasovMethodsHNNExt.jl` `using AbstractNeuralNetworks:`.
-  MultiIndexArrays exports neither function and declares nothing public; AbstractNeuralNetworks
-  0.11 exports `IdentityActivation`, `SigmoidActivation` and the other activations, but not
-  `TanhActivation`. `test/quality/explicit_imports.jl` runs the check with these three names on
-  its `ignore` list. The fix is a `public` declaration or an export upstream, then a compat floor
-  here and the removal of the names from the list.
-- **kind:** upstream
-- **found:** 2026-11-03
-
 ### K83 · The odd latent coordinates of the tied grid and low-rank frontends agree with the spline frontend at a lower order than the even ones.
 
 - **location:** `ext/MultiModalAutoEncoderExt.jl`
