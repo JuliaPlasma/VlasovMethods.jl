@@ -90,7 +90,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `coadjoint_maxwell_step!` across 1D, 2D and 3D, all of which infer the concrete state type.
   Across the 22 fixtures of `scripts/coadjoint_hoist_cost.jl` (committed in `0c225e21`) against
   an export of `147fa33d` (measured on `54bac498`, whose executable `src/` code is unchanged at
-  `2837fee1`, Julia 1.13.5, 1 BLAS thread, `--check-bounds=auto`, cold processes, load average
+  `c1d8ca7c`, Julia 1.13.5, 1 BLAS thread, `--check-bounds=auto`, cold processes, load average
   `[12.2, 12.0, 10.6]` for base and `[13.5, 12.2, 10.7]` for head), the 6 order-2 1D fixtures
   are bitwise equal, all 16 remaining fixtures agree within `73.76 eps(T)` relative Frobenius
   norm (bound `256 eps(T)`), and every warm step allocates `0` bytes. On the 3D order-4 fixture
