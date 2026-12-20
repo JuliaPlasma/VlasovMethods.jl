@@ -1579,10 +1579,11 @@ end
     # The kinetic substep along each axis names that axis in its overflow message
     for (d, name) in ((1, "x"), (2, "y"), (3, "z"))
         st_ax = _copy_maxwell_3d(st_rb)
+        ws_ax = CoadjointMaxwellWorkspace(st_ax)
+        VlasovMethods._maxwell_3d_prepare_peierls!(st_ax, ws_ax.data, Val(d))
         err_ax = try
             VlasovMethods._maxwell_3d_step_axis!(
-                st_ax, CoadjointMaxwellWorkspace(st_ax).data,
-                floatmax(T), zero(T), false, Val(d))
+                st_ax, ws_ax.data, floatmax(T), zero(T), false, Val(d))
             nothing
         catch e
             e
@@ -1693,6 +1694,7 @@ function _continuity_residual_3d(st::CoadjointMaxwellState3D{T}, axis::Int, τ::
     N = (basis.Nx, basis.Ny, basis.Nz)
     ws = CoadjointMaxwellWorkspace(st)
     n0 = coadjoint_maxwell_fields(st).n
+    VlasovMethods._maxwell_3d_prepare_peierls!(st, ws.data, Val(axis))
     VlasovMethods._maxwell_3d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
     n1 = coadjoint_maxwell_fields(st).n
     # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
@@ -1794,4 +1796,34 @@ end
     VlasovMethods._maxwell_3d_step_phi!(st_a, ws_a.data, τ, true)
     VlasovMethods._maxwell_3d_step_phi!(st_b, ws_b.data, τ, false)
     @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
+end
+
+@testset "3D per-axis Peierls buffers stay disjoint from phi phase, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    # Divergence-free A varying along all three axes via curl of a 3D vector potential.
+    kx0, ky0, kz0 = T(2π) / basis.Lx, T(2π) / basis.Ly, T(2π) / basis.Lz
+    Ax_f(x, y, z) = T(0.18) * ky0 * cos(kx0 * x + ky0 * y) +
+                    T(0.10) * kz0 * sin(kx0 * x - kz0 * z)
+    Ay_f(x, y, z) = -T(0.18) * kx0 * cos(kx0 * x + ky0 * y) +
+                    T(0.12) * kz0 * cos(ky0 * y + kz0 * z)
+    Az_f(x, y, z) = T(0.10) * kx0 * sin(kx0 * x - kz0 * z) -
+                    T(0.12) * ky0 * cos(ky0 * y + kz0 * z)
+    fx = _separable_axis_vm3d(T, basis.Lx; alpha = T(0.15))
+    fy = _separable_axis_vm3d(T, basis.Ly; alpha = T(0.12), use_sin = true)
+    fz = _separable_axis_vm3d(T, basis.Lz; alpha = T(0.10))
+    Z = zeros(T, 6, 4, 4)
+    st = CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Ax_f, Ay_f, Az_f, Z, Z, Z; q = T(-1.3), rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+    @test all(iszero, ws.data.Gx_phase) && all(iszero, ws.data.Gy_phase) &&
+          all(iszero, ws.data.Gz_phase)
+    for d in (1, 2, 3)
+        VlasovMethods._maxwell_3d_prepare_peierls!(st, ws.data, Val(d))
+    end
+    gx0, gy0, gz0 = copy(ws.data.Gx_phase), copy(ws.data.Gy_phase), copy(ws.data.Gz_phase)
+    @test gx0 != gy0 && gy0 != gz0 && gx0 != gz0
+    VlasovMethods._maxwell_3d_step_phi!(st, ws.data, T(0.1), false)
+    @test ws.data.Gx_phase == gx0 && ws.data.Gy_phase == gy0 && ws.data.Gz_phase == gz0
 end

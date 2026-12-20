@@ -772,6 +772,8 @@ struct _MaxwellFourier2DWorkspaceData{
     Jx0::Vector{T}
     Jy0::Vector{T}
     G_phase::Matrix{Complex{T}}
+    Gx_phase::Matrix{Complex{T}}
+    Gy_phase::Matrix{Complex{T}}
     buf1::Matrix{Complex{T}}
     buf2::Matrix{Complex{T}}
     buf3::Matrix{Complex{T}}
@@ -807,11 +809,13 @@ function _build_maxwell_2d_workspace_data(
     U_tmp = zeros(Complex{T}, Nx, Ny, R)
     n0 = Matrix{T}(undef, Nx, Ny)
     ϕ = zeros(T, Nx, Ny)
-    Ax_bar = Vector{T}(undef, Ny)
-    Ay_bar = Vector{T}(undef, Nx)
+    Ax_bar = zeros(T, Ny)
+    Ay_bar = zeros(T, Nx)
     Jx0 = Vector{T}(undef, Ny)
     Jy0 = Vector{T}(undef, Nx)
     G_phase = zeros(Complex{T}, Nx, Ny)
+    Gx_phase = zeros(Complex{T}, Nx, Ny)
+    Gy_phase = zeros(Complex{T}, Nx, Ny)
     buf1 = zeros(Complex{T}, Nx, Ny)
     buf2 = zeros(Complex{T}, Nx, Ny)
     buf3 = zeros(Complex{T}, Nx, Ny)
@@ -838,7 +842,7 @@ function _build_maxwell_2d_workspace_data(
     plan_by_2d = plan_ifft(hat1, 2)
 
     return _MaxwellFourier2DWorkspaceData(
-        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Jx0, Jy0, G_phase,
+        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Jx0, Jy0, G_phase, Gx_phase, Gy_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
@@ -1044,13 +1048,45 @@ end
 
 @inline _axis_bar(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = (data.Ax_bar, data.Jx0)
 @inline _axis_bar(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = (data.Ay_bar, data.Jy0)
+@inline _axis_peierls_phase(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = data.Gx_phase
+@inline _axis_peierls_phase(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = data.Gy_phase
 @inline _axis_plans(data::_MaxwellFourier2DWorkspaceData, ::Val{1}) = (
     data.plan_fx_2d, data.plan_bx_2d, data.plan_fx_U, data.plan_bx_U)
 @inline _axis_plans(data::_MaxwellFourier2DWorkspaceData, ::Val{2}) = (
     data.plan_fy_2d, data.plan_by_2d, data.plan_fy_U, data.plan_by_U)
 
+# Peierls gauge decomposition along one axis for the substep: A = A_bar + ∂ λ, storing A_bar
+# and cis(q λ / ħ) in that axis's workspace buffer. k_d1 = 0 drops the Nyquist mode of A along
+# the axis, which the Leray projection removes.
+function _maxwell_2d_prepare_peierls!(st::CoadjointMaxwellState2D{T},
+        data::_MaxwellFourier2DWorkspaceData{T},
+        axis::Val) where {T <: Union{Float32, Float64}}
+    basis = st.basis
+    q = st.q
+    hbar = basis.hbar
+    Nx, Ny = basis.Nx, basis.Ny
+    A = _axis_field(st, axis)
+    A_bar, _ = _axis_bar(data, axis)
+    G_axis = _axis_peierls_phase(data, axis)
+    buf1, buf2 = data.buf1, data.buf2
+    hat1, hat2 = data.hat1, data.hat2
+    plan_f, plan_b, _, _ = _axis_plans(data, axis)
+    k_d1 = _axis_k_d1(basis, axis)
+    name = _axis_name(axis)
+
+    _peierls_lambda_2d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
+    @inbounds for j in 1:Ny, i in 1:Nx
+
+        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j]), hbar)
+        isfinite(θ_g) || _throw_maxwell_phase_overflow("2D Peierls gauge $name", T)
+        G_axis[i, j] = cis(θ_g)
+    end
+    return nothing
+end
+
 # Exact 1D Peierls gauge-covariant kinetic flow along the axis + Leray-projected exact continuity
-# current: Φ_x(τ) for `axis = Val(1)`, Φ_y(τ) for `axis = Val(2)`.
+# current: Φ_x(τ) for `axis = Val(1)`, Φ_y(τ) for `axis = Val(2)`. Reads the Peierls decomposition
+# prepared for `axis` by `_maxwell_2d_prepare_peierls!`.
 function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool, axis::Val) where {T <: Union{Float32, Float64}}
@@ -1070,23 +1106,13 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     U_tmp = data.U_tmp
     n0 = data.n0
     A_bar, J0 = _axis_bar(data, axis)
-    G_phase = data.G_phase
+    G_phase = _axis_peierls_phase(data, axis)
     buf1, buf2, buf3 = data.buf1, data.buf2, data.buf3
     hat1, hat2, hat3 = data.hat1, data.hat2, data.hat3
     plan_f, plan_b, plan_f_U, plan_b_U = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
 
-    # 1. Peierls gauge decomposition along the axis: A = A_bar + ∂ λ; k_d1 = 0 drops the Nyquist
-    #    mode of A along the axis, which the Leray projection removes
-    _peierls_lambda_2d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j]), hbar)
-        isfinite(θ_g) || _throw_maxwell_phase_overflow("2D Peierls gauge $name", T)
-        G_phase[i, j] = cis(θ_g)
-    end
-
-    # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
+    # 1. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
     #    (with Landau-x gauge factor G_xy along x when B0 != 0)
     has_B0 = !iszero(data.B0)
     G_xy = data.G_xy
@@ -1256,6 +1282,8 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
     half_τ = T(0.5) * τ_sub
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     _maxwell_2d_step_phi!(st, data, half_τ, reuse_potential)
+    _maxwell_2d_prepare_peierls!(st, data, Val(1))
+    _maxwell_2d_prepare_peierls!(st, data, Val(2))
     if iszero(data.B0)
         _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_2d_step_axis!(st, data, τ_sub, ωp2, diamagnetic, Val(2))

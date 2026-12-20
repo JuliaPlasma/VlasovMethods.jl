@@ -1096,6 +1096,9 @@ struct _Fourier3DMaxwellWorkspaceData{
     Jy0::Matrix{T}
     Jz0::Matrix{T}
     G_phase::Array{Complex{T}, 3}
+    Gx_phase::Array{Complex{T}, 3}
+    Gy_phase::Array{Complex{T}, 3}
+    Gz_phase::Array{Complex{T}, 3}
     buf1::Array{Complex{T}, 3}
     buf2::Array{Complex{T}, 3}
     buf3::Array{Complex{T}, 3}
@@ -1137,13 +1140,16 @@ function _build_maxwell_3d_workspace_data(
     U_tmp = zeros(Complex{T}, Nx, Ny, Nz, R)
     n0 = Array{T, 3}(undef, Nx, Ny, Nz)
     ϕ = zeros(T, Nx, Ny, Nz)
-    Ax_bar = Matrix{T}(undef, Ny, Nz)
-    Ay_bar = Matrix{T}(undef, Nx, Nz)
-    Az_bar = Matrix{T}(undef, Nx, Ny)
+    Ax_bar = zeros(T, Ny, Nz)
+    Ay_bar = zeros(T, Nx, Nz)
+    Az_bar = zeros(T, Nx, Ny)
     Jx0 = Matrix{T}(undef, Ny, Nz)
     Jy0 = Matrix{T}(undef, Nx, Nz)
     Jz0 = Matrix{T}(undef, Nx, Ny)
     G_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gx_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gy_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gz_phase = zeros(Complex{T}, Nx, Ny, Nz)
     buf1 = zeros(Complex{T}, Nx, Ny, Nz)
     buf2 = zeros(Complex{T}, Nx, Ny, Nz)
     buf3 = zeros(Complex{T}, Nx, Ny, Nz)
@@ -1176,7 +1182,8 @@ function _build_maxwell_3d_workspace_data(
     plan_bz_3d = plan_ifft(hat1, 3)
 
     return _Fourier3DMaxwellWorkspaceData(
-        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
+        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0,
+        G_phase, Gx_phase, Gy_phase, Gz_phase,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
         U_backup, Ax_backup, Ay_backup, Az_backup,
         Ex_perp_backup, Ey_perp_backup, Ez_perp_backup,
@@ -1452,6 +1459,9 @@ end
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = (data.Ax_bar, data.Jx0)
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = (data.Ay_bar, data.Jy0)
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = (data.Az_bar, data.Jz0)
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = data.Gx_phase
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = data.Gy_phase
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = data.Gz_phase
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = (
     data.plan_fx_3d, data.plan_bx_3d, data.plan_fx_U, data.plan_bx_U)
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = (
@@ -1459,8 +1469,37 @@ end
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = (
     data.plan_fz_3d, data.plan_bz_3d, data.plan_fz_U, data.plan_bz_U)
 
+# Peierls gauge decomposition along one axis for the substep: A = A_bar + ∂ λ, storing A_bar
+# and cis(q λ / ħ) in that axis's workspace buffer. k_d1 = 0 drops the Nyquist mode of A along
+# the axis, which the Leray projection removes.
+function _maxwell_3d_prepare_peierls!(st::CoadjointMaxwellState3D{T},
+        data::_Fourier3DMaxwellWorkspaceData{T},
+        axis::Val) where {T <: Union{Float32, Float64}}
+    basis = st.basis
+    q = st.q
+    hbar = basis.hbar
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    A = _axis_field(st, axis)
+    A_bar, _ = _axis_bar(data, axis)
+    G_axis = _axis_peierls_phase(data, axis)
+    buf1, buf2 = data.buf1, data.buf2
+    hat1, hat2 = data.hat1, data.hat2
+    plan_f, plan_b, _, _ = _axis_plans(data, axis)
+    k_d1 = _axis_k_d1(basis, axis)
+    name = _axis_name(axis)
+
+    _peierls_lambda_3d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j, l]), hbar)
+        isfinite(θ_g) || _throw_maxwell_phase_overflow("3D Peierls gauge $name", T)
+        G_axis[i, j, l] = cis(θ_g)
+    end
+    return nothing
+end
+
 # Exact 1D Peierls gauge-covariant kinetic flow along the axis + Leray-projected exact continuity
-# current: Φ_x(τ), Φ_y(τ) or Φ_z(τ) for `axis = Val(1)`, `Val(2)` or `Val(3)`.
+# current: Φ_x(τ), Φ_y(τ) or Φ_z(τ) for `axis = Val(1)`, `Val(2)` or `Val(3)`. Reads the Peierls
+# decomposition prepared for `axis` by `_maxwell_3d_prepare_peierls!`.
 function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool, axis::Val) where {T <: Union{Float32, Float64}}
@@ -1478,22 +1517,13 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
     U_tmp = data.U_tmp
     n0 = data.n0
     A_bar, J0 = _axis_bar(data, axis)
-    G_phase = data.G_phase
+    G_phase = _axis_peierls_phase(data, axis)
     buf1, buf2 = data.buf1, data.buf2
     hat1, hat2 = data.hat1, data.hat2
     plan_f, plan_b, plan_f_U, plan_b_U = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
 
-    # 1. Peierls gauge decomposition along the axis: A = A_bar + ∂ λ; k_d1 = 0 drops the Nyquist
-    #    mode of A along the axis, which the Leray projection removes
-    _peierls_lambda_3d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j, l]), hbar)
-        isfinite(θ_g) || _throw_maxwell_phase_overflow("3D Peierls gauge $name", T)
-        G_phase[i, j, l] = cis(θ_g)
-    end
-
-    # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
+    # 1. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
     #    (with Landau-x gauge factor G_xy along x when B0 != 0)
     has_B0 = !iszero(data.B0) && axis !== Val(3)
     G_xy = data.G_xy
@@ -1634,6 +1664,9 @@ function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
     half_τ = T(0.5) * τ_sub
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     _maxwell_3d_step_phi!(st, data, half_τ, reuse_potential)
+    _maxwell_3d_prepare_peierls!(st, data, Val(1))
+    _maxwell_3d_prepare_peierls!(st, data, Val(2))
+    _maxwell_3d_prepare_peierls!(st, data, Val(3))
     if iszero(data.B0)
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(2))
