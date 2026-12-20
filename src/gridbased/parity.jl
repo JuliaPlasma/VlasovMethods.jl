@@ -305,8 +305,9 @@ function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
 end
 
 # one step of τ: the half step of f⁻, the implicit midpoint step of f⁺, the half step of f⁻
-function _parity_step(
-        m::ParitySplitting, kinetic, F0, fp, fm, τ, buffers = _parity_buffers(m))
+function _parity_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
+        buffers = _parity_buffers(m)) where {T}
+    τ = T(τ)
     fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)
     fp = _parity_fplus_step(m, kinetic, F0, fp, fm, τ, buffers)
     fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)

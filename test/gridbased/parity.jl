@@ -568,3 +568,34 @@ end
     @test norm(fp_s .- fp0) > T(1e-3) * norm(fp0)
     @test norm(fm_s .- fm0) > T(1e-3) * norm(fm0)
 end
+
+@testset "f⁺ solve: mixed-precision τ converts to model precision, $T" for (T, τ_other) in (
+    (Float32, 0.1), (Float64, 0.1f0))
+    _, model = make_grid_model(T)
+    ps, kinetic, F0, fp0, fm0, τ_T = grid_splitting_step_args(model, T(τ_other))
+    buffers = VlasovMethods._parity_buffers(ps)
+    solver0 = buffers.solver
+
+    fp_ref1, fm_ref1 = VlasovMethods._parity_step(ps, kinetic, F0, fp0, fm0, τ_T)
+    fp_ref2, fm_ref2 = VlasovMethods._parity_step(ps, kinetic, F0, fp_ref1, fm_ref1, τ_T)
+
+    fp1, fm1 = @inferred VlasovMethods._parity_step(
+        ps, kinetic, F0, fp0, fm0, τ_other, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp1) === T && eltype(fm1) === T
+    @test fp1 == fp_ref1 && fm1 == fm_ref1
+    @test norm(fp1 .- fp0) > T(1e-3) * norm(fp0)
+    fp1_saved = copy(fp1)
+
+    fp2, fm2 = @inferred VlasovMethods._parity_step(
+        ps, kinetic, F0, fp1, fm1, τ_other, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp2) === T && eltype(fm2) === T
+    @test fp2 == fp_ref2 && fm2 == fm_ref2
+    @test norm(fp2 .- fp1) > T(1e-3) * norm(fp1)
+    @test fp1 == fp1_saved
+
+    fp_f1, fm_f1 = @inferred VlasovMethods._parity_step(ps, kinetic, F0, fp0, fm0, τ_other)
+    @test eltype(fp_f1) === T && eltype(fm_f1) === T
+    @test fp_f1 == fp_ref1 && fm_f1 == fm_ref1
+end
