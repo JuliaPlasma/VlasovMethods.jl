@@ -7,12 +7,16 @@
 # the grid model's bracket term, written out from GeometricBrackets.
 
 using GeometricBrackets: Arakawa, poisson_apply
+import GeometricSolvers
 using HDF5: h5open, h5read
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential, solve
 using Random: Xoshiro
 using Test
 using VlasovMethods
+
+# `make_grid_model` and `grid_splitting_step_args`
+include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
 
 # standard-normal draws in Float64, rounded to T
 draw(rng, T, dims...) = T.(randn(rng, dims...))
@@ -483,4 +487,76 @@ end
     model.distribution.values .= f
     zloose, = run_file(ParitySplitting(model, (0, 0.5), 0.1; tol = 1))
     @test maximum(abs, z .- zloose) > 1000 * eps(T) * maximum(abs, z)
+end
+
+function _measure_step_alloc(f::F) where {F}
+    f()
+    return @allocated f()
+end
+
+@testset "f⁺ solve: buffers hold and reuse one solver, $T" for T in (Float32, Float64)
+    _, model = make_grid_model(T)
+    ps, kinetic, F0, fp0, fm0, τ = grid_splitting_step_args(model, T(0.1))
+    buffers = VlasovMethods._parity_buffers(ps)
+    @test buffers.solver isa GeometricSolvers.NonlinearSolver
+    solver0 = buffers.solver
+
+    fp1, fm1 = VlasovMethods._parity_step(ps, kinetic, F0, fp0, fm0, τ, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp1) === T && eltype(fm1) === T
+    @test norm(fp1 .- fp0) > T(1e-3) * norm(fp0)
+    fp1_saved = copy(fp1)
+
+    fp2, fm2 = VlasovMethods._parity_step(ps, kinetic, F0, fp1, fm1, τ, buffers)
+    @test buffers.solver === solver0
+    @test eltype(fp2) === T && eltype(fm2) === T
+    @test norm(fp2 .- fp1) > T(1e-3) * norm(fp1)
+    # the next solve does not overwrite the returned f⁺ vector
+    @test fp1 == fp1_saved
+
+    # Shared buffers with arrays of another type (view or other precision) raise
+    # GeometricSolvers' ArgumentError
+    OtherT = T === Float64 ? Float32 : Float64
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws ArgumentError VlasovMethods._parity_fplus_step(
+        ps, kinetic, F0, view(fp0, :), fm0, τ, buffers)
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws ArgumentError VlasovMethods._parity_fplus_step(
+        ps, kinetic, F0, OtherT.(fp0), fm0, τ, buffers)
+end
+
+@testset "f⁺ solve: step allocation on shared buffers, $T" for T in (Float32, Float64)
+    _, model = make_grid_model(T; nx = 32, nv = 64)
+    ps, kinetic, F0, fp, fm, τ = grid_splitting_step_args(model, T(0.05))
+    buffers = VlasovMethods._parity_buffers(ps)
+    b_shared = _measure_step_alloc(
+        () -> VlasovMethods._parity_step(ps, kinetic, F0, fp, fm, τ, buffers))
+    b_fresh = _measure_step_alloc(
+        () -> VlasovMethods._parity_step(ps, kinetic, F0, fp, fm, τ))
+    @test b_fresh > 0
+    @test b_shared ≤ b_fresh ÷ 2
+end
+
+@testset "f⁺ solve: four steps on shared vs fresh buffers, $T" for T in (Float32, Float64)
+    _, model = make_grid_model(T)
+    ps, kinetic, F0, fp0, fm0, τ = grid_splitting_step_args(model, T(0.1))
+    buffers = VlasovMethods._parity_buffers(ps)
+    fp_s, fm_s = copy(fp0), copy(fm0)
+    fp_f, fm_f = copy(fp0), copy(fm0)
+    fp_s_hist = Vector{Vector{T}}()
+    fp_f_hist = Vector{Vector{T}}()
+    for _ in 1:4
+        fp_s, fm_s = VlasovMethods._parity_step(ps, kinetic, F0, fp_s, fm_s, τ, buffers)
+        fp_f, fm_f = VlasovMethods._parity_step(ps, kinetic, F0, fp_f, fm_f, τ)
+        @test eltype(fp_s) === T && eltype(fm_s) === T
+        @test fp_s == fp_f
+        @test fm_s == fm_f
+        push!(fp_s_hist, fp_s)
+        push!(fp_f_hist, fp_f)
+    end
+    for k in 1:4
+        @test fp_s_hist[k] == fp_f_hist[k]
+    end
+    @test norm(fp_s .- fp0) > T(1e-3) * norm(fp0)
+    @test norm(fm_s .- fm0) > T(1e-3) * norm(fm0)
 end
