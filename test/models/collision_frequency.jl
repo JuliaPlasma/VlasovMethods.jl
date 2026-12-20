@@ -13,7 +13,7 @@ include("../helpers/pairwise_landau.jl")
 # element type of the distribution, and an explicit `ν` keeps its own type.
 
 # `N` particles of uniform weight, drawn uniformly on `[-2, 2]`, and a cubic clamped basis on 17
-# nodes of `[-2, 2]`: the fixture of `test/models/lenard_bernstein_buffers.jl`.
+# cells of `[-2, 2]`: the fixture of `test/models/lenard_bernstein_buffers.jl`.
 function lb_setup(::Type{T}, N = 256) where {T}
     rng = StableRNG(20261102)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)

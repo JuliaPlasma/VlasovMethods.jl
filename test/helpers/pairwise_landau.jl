@@ -1,6 +1,7 @@
 # The fixture and the written-out forms of the particle-pair Landau scheme, shared by
-# `test/models/landau_pairwise.jl` and `test/methods/discrete_gradient.jl`. The including file
-# loads LinearAlgebra, ParticleMethods, SimpleSplines, StableRNGs, StaticArrays and
+# `test/models/landau_pairwise.jl`, `test/models/collision_frequency.jl`,
+# `test/methods/discrete_gradient.jl` and `test/integration/landau_solver.jl`. The including
+# file loads LinearAlgebra, ParticleMethods, SimpleSplines, StableRNGs, StaticArrays and
 # VlasovMethods.
 
 const VM = VlasovMethods
