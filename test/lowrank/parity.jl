@@ -1168,37 +1168,47 @@ end
         zeros(T, 4, 2), one(T), "L"; tol = 64 * eps(T), max_iterations = 10)
 end
 
-@testset "grid :gmres, three steps on the midpoint buffer against the reference, $T" for T in (
-    Float64, Float32)
+@testset "grid :gmres, three steps on the midpoint buffer against the reference" begin
     # The reference forms the midpoint of the Newton–GMRES residual by broadcast in every
     # residual call (`test/helpers/reference_lowrank_path.jl`). A step solves three midpoints,
     # those of the K-, the L- and the S-step of f⁺.
-    (; Y, field) = fixture(T)
-    for truncation in (:unweighted, :weighted)
-        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
-        function three_steps()
-            local Z = LowRankParityDistribution(copy(Y.f0),
-                (LowRankDistribution(p.space, copy(p.X), copy(p.S), copy(p.V);
-                     nfixed = p.nfixed) for p in (Y.plus, Y.minus))...)
-            for s in 1:3
-                lowrank_step!(Z, method, field, (s - 1) * 0.05, 0.05)
+    cases = []
+    for T in (Float64, Float32)
+        (; Y, field) = fixture(T)
+        for truncation in (:unweighted, :weighted)
+            method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+            function three_steps()
+                local Z = LowRankParityDistribution(copy(Y.f0),
+                    (LowRankDistribution(p.space, copy(p.X), copy(p.S), copy(p.V);
+                         nfixed = p.nfixed) for p in (Y.plus, Y.minus))...)
+                for s in 1:3
+                    lowrank_step!(Z, method, field, (s - 1) * 0.05, 0.05)
+                end
+                return Z
             end
-            return Z
+            push!(cases, (; T, Y, Z = three_steps(), run = three_steps))
         end
-        Z = three_steps()
-        calls = REFERENCE_CALLS[:midpoint_gmres]
-        fields = REFERENCE_CALLS[:fields]
-        steps = REFERENCE_CALLS[:steps]
-        Z_ref = with_reference_path(three_steps)
-        @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3 * 3
-        @test REFERENCE_CALLS[:fields] > fields
+    end
+    refs = with_reference_path() do
+        map(cases) do c
+            calls = REFERENCE_CALLS[:midpoint_gmres]
+            fields = REFERENCE_CALLS[:fields]
+            steps = REFERENCE_CALLS[:steps]
+            Z_ref = c.run()
+            return (Z_ref, REFERENCE_CALLS[:midpoint_gmres] - calls,
+                REFERENCE_CALLS[:fields] - fields, REFERENCE_CALLS[:steps] - steps)
+        end
+    end
+    for (c, (Z_ref, gmres_calls, field_calls, step_calls)) in zip(cases, refs)
+        @test gmres_calls == 3 * 3
+        @test field_calls > 0
         # two f⁻ substeps and one f⁺ step per step
-        @test REFERENCE_CALLS[:steps] - steps == 3 * 3
-        @test Z !== Z_ref
-        @test status(Z) && eltype(Z.plus.S) === eltype(Z.minus.V) === T
-        @test !isequal(factors(Z), factors(Y))
-        @test ranks(Z) == ranks(Z_ref)
-        @test agree(values_of(Z), values_of(Z_ref))
+        @test step_calls == 3 * 3
+        @test c.Z !== Z_ref
+        @test status(c.Z) && eltype(c.Z.plus.S) === eltype(c.Z.minus.V) === c.T
+        @test !isequal(factors(c.Z), factors(c.Y))
+        @test ranks(c.Z) == ranks(Z_ref)
+        @test agree(values_of(c.Z), values_of(Z_ref))
     end
 end
 
@@ -1233,68 +1243,116 @@ end
     @test agree(range, reference_velocity_range(field, Vg))
 end
 
-@testset "one field under two weight widths against the reference, $T" for T in (Float64, Float32)
-    # The weighted truncation fills its moment bases in the store of the field on every call, so
-    # a step under σ = 2 after steps under σ = 1 takes the bases of σ = 2.
-    (; Y, field) = fixture(T)
-    @test eltype(Y) === T
-    one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
-    two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
-    lowrank_step!(copy_parity(Y), one_width, field, 0, T(0.05))
-    function three_steps()
-        local Z = copy_parity(Y)
-        for s in 1:3
-            lowrank_step!(Z, two_width, field, (s - 1) * T(0.05), T(0.05))
+@testset "reference comparisons across weight widths, velocity grids, moving ranks and NaN" begin
+    # Collect the production results across all four scenarios first, then run every reference
+    # comparison in one `with_reference_path` call to avoid repeated method invalidations.
+    width_cases = map((Float64, Float32)) do T
+        (; Y, field) = fixture(T)
+        @test eltype(Y) === T
+        one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
+        two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
+        lowrank_step!(copy_parity(Y), one_width, field, 0, T(0.05))
+        function three_steps()
+            local Z = copy_parity(Y)
+            for s in 1:3
+                lowrank_step!(Z, two_width, field, (s - 1) * T(0.05), T(0.05))
+            end
+            return Z
         end
-        return Z
+        return (; T, two_width, Z = three_steps(), run = three_steps)
     end
-    Z = three_steps()
-    calls = copy(REFERENCE_CALLS)
-    Z_ref = with_reference_path(three_steps)
-    # the f⁺ step of :fixedpoint, the default, iterates the midpoints of its K-, L- and S-step
-    @test two_width.stage2_solver === :fixedpoint
-    @test REFERENCE_CALLS[:parity_midpoint] - calls[:parity_midpoint] == 3 * 3
-    @test REFERENCE_CALLS[:steps] - calls[:steps] == 3 * 3
-    @test Z !== Z_ref
-    @test status(Z) && eltype(Z.plus.S) === T
-    @test agree(factors(Z), factors(Z_ref))
-end
 
-@testset "two velocity sides of one grid, one field object, $T" for T in (Float64, Float32)
-    # The field guard takes the same grid with a LinRange of v, whose nodes differ by round-off:
-    # on [-7.3, 7.3] in both precisions.
-    (; Y, field) = fixture(T; vmax = 7.3)
-    space = Y.plus.space
-    nv = size(Y)[2]
-    lin = GridFactorSpace(space.x, LinRange(first(space.v), last(space.v), nv))
-    @test any(collect(lin.v) .!= collect(space.v))
-    method = LowRankParitySplitting((6, 6); truncation = :weighted)
-    for Y₀ in (copy_parity(Y), copy_parity(Y, lin))
-        step() = lowrank_step!(copy_parity(Y₀, Y₀.plus.space), method, field, 0, T(0.05))
-        Z = step()
-        Z_ref = with_reference_path(step)
-        @test status(Z) && eltype(Z.plus.S) === T
-        @test agree(factors(Z), factors(Z_ref))
-    end
-end
-
-@testset "a rank that moves, against the reference, $T" for T in (Float64, Float32)
-    (; Y, field) = fixture(T)
-    method = LowRankParitySplitting((6, 6); minrank = (3, 2), tol = (1e-3, 1e-3))
-    function three_steps()
-        local Z = copy_parity(Y)
-        rs = [ranks(Z)]
-        for s in 1:3
-            lowrank_step!(Z, method, field, (s - 1) * T(0.05), T(0.05))
-            push!(rs, ranks(Z))
+    grid_cases = []
+    for T in (Float64, Float32)
+        # The field guard takes the same grid with a LinRange of v, whose nodes differ by
+        # round-off: on [-7.3, 7.3] in both precisions.
+        (; Y, field) = fixture(T; vmax = 7.3)
+        space = Y.plus.space
+        nv = size(Y)[2]
+        lin = GridFactorSpace(space.x, LinRange(first(space.v), last(space.v), nv))
+        @test any(collect(lin.v) .!= collect(space.v))
+        method = LowRankParitySplitting((6, 6); truncation = :weighted)
+        for Y₀ in (copy_parity(Y), copy_parity(Y, lin))
+            step() = lowrank_step!(
+                copy_parity(Y₀, Y₀.plus.space), method, field, 0, T(0.05))
+            push!(grid_cases, (; T, Z = step(), run = step))
         end
-        return Z, rs
     end
-    (Z, rs) = three_steps()
-    (Z_ref, _) = with_reference_path(three_steps)
-    @test length(unique(rs)) > 1
-    @test status(Z) && eltype(Z.plus.S) === T
-    @test agree(factors(Z), factors(Z_ref))
+
+    rank_cases = map((Float64, Float32)) do T
+        (; Y, field) = fixture(T)
+        method = LowRankParitySplitting((6, 6); minrank = (3, 2), tol = (1e-3, 1e-3))
+        function three_steps()
+            local Z = copy_parity(Y)
+            rs = [ranks(Z)]
+            for s in 1:3
+                lowrank_step!(Z, method, field, (s - 1) * T(0.05), T(0.05))
+                push!(rs, ranks(Z))
+            end
+            return Z, rs
+        end
+        (Z, rs) = three_steps()
+        return (; T, Z, rs, run = three_steps)
+    end
+
+    nan_cases = []
+    for T in (Float64, Float32)
+        # `_midpoint_gmres` returns a copy of a start that is not finite, so the step does not
+        # throw and its status is false
+        (; Y, field) = fixture(T)
+        Y.plus.X[3, 2] = T(NaN)
+        @test eltype(Y) === T
+        for truncation in (:unweighted, :weighted)
+            method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+            step() = lowrank_step!(copy_parity(Y), method, field, 0, T(0.05))
+            push!(nan_cases, (; T, Z = step(), run = step))
+        end
+        # the start itself, not an Euler predictor from it, whose finite entries move
+        y₀ = Y.plus.X * Y.plus.S
+        y = VM._midpoint_gmres(y -> 2 .* y, y -> 2 .* y, y₀, T(0.05), "K";
+            tol = 64 * eps(T), max_iterations = 10)
+        @test y !== y₀ && isequal(y, y₀)
+    end
+
+    (width_refs, grid_refs, rank_refs, nan_refs) = with_reference_path() do
+        wr = map(width_cases) do c
+            calls = copy(REFERENCE_CALLS)
+            Z_ref = c.run()
+            return (Z_ref, REFERENCE_CALLS[:parity_midpoint] - calls[:parity_midpoint],
+                REFERENCE_CALLS[:steps] - calls[:steps])
+        end
+        gr = map(c -> c.run(), grid_cases)
+        rr = map(c -> c.run()[1], rank_cases)
+        nr = map(c -> c.run(), nan_cases)
+        return (wr, gr, rr, nr)
+    end
+
+    for (c, (Z_ref, mp_calls, step_calls)) in zip(width_cases, width_refs)
+        # the f⁺ step of :fixedpoint, the default, iterates the midpoints of its K-, L- and S-step
+        @test c.two_width.stage2_solver === :fixedpoint
+        @test mp_calls == 3 * 3
+        @test step_calls == 3 * 3
+        @test c.Z !== Z_ref
+        @test status(c.Z) && eltype(c.Z.plus.S) === c.T
+        @test agree(factors(c.Z), factors(Z_ref))
+    end
+    for (c, Z_ref) in zip(grid_cases, grid_refs)
+        @test status(c.Z) && eltype(c.Z.plus.S) === c.T
+        @test agree(factors(c.Z), factors(Z_ref))
+    end
+    for (c, Z_ref) in zip(rank_cases, rank_refs)
+        @test length(unique(c.rs)) > 1
+        @test status(c.Z) && eltype(c.Z.plus.S) === c.T
+        @test agree(factors(c.Z), factors(Z_ref))
+    end
+    for (c, Z_ref) in zip(nan_cases, nan_refs)
+        @test !status(c.Z)
+        @test eltype(c.Z.plus.S) === eltype(c.Z.plus.X) === eltype(c.Z.minus.V) === c.T
+        a, b = factors(c.Z), factors(Z_ref)
+        @test map(size, a) == map(size, b)
+        @test all(map((x, y) -> isnan.(x) == isnan.(y), a, b))
+        @test all(map((x, y) -> agree(x[.!isnan.(x)], y[.!isnan.(y)]), a, b))
+    end
 end
 
 @testset "held factors survive the next step, $T" for T in (Float64, Float32)
@@ -1311,32 +1369,6 @@ end
         @test !isequal(factors(Z)[2:end], before)
         @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
     end
-end
-
-@testset "a :gmres step from a state with a NaN against the reference, $T" for T in (
-    Float64, Float32)
-    # `_midpoint_gmres` returns a copy of a start that is not finite, so the step does not throw
-    # and its status is false
-    (; Y, field) = fixture(T)
-    Y.plus.X[3, 2] = T(NaN)
-    @test eltype(Y) === T
-    for truncation in (:unweighted, :weighted)
-        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
-        step() = lowrank_step!(copy_parity(Y), method, field, 0, T(0.05))
-        Z = step()
-        Z_ref = with_reference_path(step)
-        @test !status(Z)
-        @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
-        a, b = factors(Z), factors(Z_ref)
-        @test map(size, a) == map(size, b)
-        @test all(map((x, y) -> isnan.(x) == isnan.(y), a, b))
-        @test all(map((x, y) -> agree(x[.!isnan.(x)], y[.!isnan.(y)]), a, b))
-    end
-    # the start itself, not an Euler predictor from it, whose finite entries move
-    y₀ = Y.plus.X * Y.plus.S
-    y = VM._midpoint_gmres(y -> 2 .* y, y -> 2 .* y, y₀, T(0.05), "K";
-        tol = 64 * eps(T), max_iterations = 10)
-    @test y !== y₀ && isequal(y, y₀)
 end
 
 @testset "a weighted step of a Float16 state" begin

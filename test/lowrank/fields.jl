@@ -738,20 +738,17 @@ end
 
 # Where a result cancels far below its terms, `agree` would compare a few ulp of the terms with a
 # result far below them. `within_terms` compares to 8 eps(T) of the size of the terms, `terms`.
-# At r = 1 the S-fields and the potential-only K-field vanish up to round-off, by the antisymmetry
-# of Arakawa's form, and the L-field of the bounded closure cancels on some draws; `agree_terms`
-# compares there by `within_terms`, and at every other rank by `agree`. The bounded L-field and
-# the potential-only K-field multiply the factors of a term in another order than their
-# references, and they also cancel at r > 1 on some draws, so these two are compared by
-# `within_terms` at every rank.
+# The grid fields contract through BLAS `mul!` in a different summation and factor order than
+# their scalar references, so random draws that cancel below their terms differ by a few ulp of
+# `terms` at every rank and are compared by `within_terms`.
 function within_terms(a, b, terms)
     return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
 end
-agree_terms(a, b, r, terms) = r == 1 ? within_terms(a, b, terms) : agree(a, b)
+agree_terms(a, b, r, terms) = within_terms(a, b, terms)
 
-# the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, and of the S-field,
-# |factor| hx hv |X|² |S| |V|² max |h|, with max |h| the sum of the largest |ϕ| and |kinetic|,
-# and of the potential-only K-field, |factor| hv |K| |V|² max |ϕ|
+# the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, of the S-field,
+# |factor| hx hv |X|² |S| |V|² max |h|, and of the K-field, |factor| hv |K| |V|² max |h|, with
+# max |h| the sum of the largest |ϕ| and |kinetic|
 function lterms(X, L, w, ϕ, kinetic)
     (; factor, hx) = w.arakawa
     return abs(factor) * hx * norm(X)^2 * norm(L) *
@@ -760,11 +757,15 @@ end
 function sterms(X, S, V, w, ϕ, kinetic)
     return lterms(X, S, w, ϕ, kinetic) * w.arakawa.hv * norm(V)^2
 end
-function kterms(K, V, w, ϕ)
-    return abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 * maximum(abs, ϕ)
+function kterms(K, V, w, ϕ, kinetic = zero(eltype(ϕ)))
+    return abs(w.arakawa.factor) * w.arakawa.hv * norm(K) * norm(V)^2 *
+           (maximum(abs, ϕ) + maximum(abs, kinetic))
 end
 
-# the comparisons of the two reassociated fields with their references, at every rank
+# the comparisons of the reassociated grid fields with their references, at every rank
+function agree_bounded_kfield(result, expected, K, V, w, ϕ)
+    return within_terms(result, expected, kterms(K, V, w, ϕ, w.kinetic))
+end
 function agree_bounded_lfield(result, expected, X, L, w, ϕ)
     return within_terms(result, expected, lterms(X, L, w, ϕ, w.kinetic))
 end
@@ -801,7 +802,8 @@ end
             expected = ref!(similar(out), args..., w, extra...)
             @test eltype(result) === T
             if f! === _kfield!
-                @test agree(result, expected)
+                ϕ = isempty(extra) ? potential(K, V, w) : given
+                @test agree_bounded_kfield(result, expected, K, V, w, ϕ)
             elseif f! === _lfield!
                 ϕ = isempty(extra) ? potential(X, L, w) : given
                 @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
@@ -828,7 +830,17 @@ end
                 result = f!(similar(out), args..., w, extra...)
                 @test eltype(result) === T
                 @test all(isfinite, result)
-                @test agree(result, ref!(similar(out), args..., w, extra...))
+                expected = ref!(similar(out), args..., w, extra...)
+                if f! === _kfield!
+                    ϕ = isempty(extra) ? potential(K, V, w) : extra[1]
+                    @test agree_bounded_kfield(result, expected, K, V, w, ϕ)
+                elseif f! === _lfield!
+                    ϕ = isempty(extra) ? potential(X, L, w) : extra[1]
+                    @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
+                else
+                    ϕ = isempty(extra) ? potential(X, S, V, w) : extra[1]
+                    @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
+                end
                 return result
             end
         end

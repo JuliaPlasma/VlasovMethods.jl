@@ -430,36 +430,48 @@ end
     end
 end
 
-@testset "Three steps on the RK4 workspaces against the reference ($T)" for T in (Float64, Float32)
+@testset "Three steps on the RK4 workspaces against the reference" begin
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = r the S-substep has the
     # shape of the K-substep, and Strang's two L-substeps start from one L₀. A Lie step takes
     # three RK4 substeps, K, S and L; a Strang step takes six, K, S, two L, S and K.
-    for (nx, nv, r) in ((16, 32, 16), (16, 32, 4))
-        P = cached_problem(T, nx, nv)
-        Y₀ = state(P, landau_f0(P, 0.5), r)
-        for c in COMPOSITIONS
-            method = ProjectorSplitting(c)
-            function three_steps()
-                local Y = LowRankDistribution(P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
-                for s in 1:3
-                    lowrank_step!(Y, method, P.w, (s - 1) * T(0.01), T(0.01))
+    cases = []
+    for T in (Float64, Float32)
+        for (nx, nv, r) in ((16, 32, 16), (16, 32, 4))
+            P = cached_problem(T, nx, nv)
+            Y₀ = state(P, landau_f0(P, 0.5), r)
+            for c in COMPOSITIONS
+                method = ProjectorSplitting(c)
+                function three_steps()
+                    local Y = LowRankDistribution(
+                        P.space, copy(Y₀.X), copy(Y₀.S), copy(Y₀.V))
+                    for s in 1:3
+                        lowrank_step!(Y, method, P.w, (s - 1) * T(0.01), T(0.01))
+                    end
+                    return Y
                 end
-                return Y
+                push!(cases, (; T, c, Y₀, Y = three_steps(), run = three_steps))
             end
-            Y = three_steps()
+        end
+    end
+    refs = with_reference_path() do
+        map(cases) do cs
             calls = REFERENCE_CALLS[:rk4]
             fields = REFERENCE_CALLS[:fields]
             steps = REFERENCE_CALLS[:steps]
-            Y_ref = with_reference_path(three_steps)
-            @test REFERENCE_CALLS[:rk4] - calls == 3 * (c === :strang ? 6 : 3)
-            @test REFERENCE_CALLS[:fields] > fields
-            @test REFERENCE_CALLS[:steps] - steps == 3
-            @test Y !== Y_ref
-            @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
-            @test !isequal((Y.X, Y.S, Y.V), (Y₀.X, Y₀.S, Y₀.V))
-            @test agree((Y.X, Y.S, Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
+            Y_ref = cs.run()
+            return (Y_ref, REFERENCE_CALLS[:rk4] - calls,
+                REFERENCE_CALLS[:fields] - fields, REFERENCE_CALLS[:steps] - steps)
         end
+    end
+    for (cs, (Y_ref, rk4_calls, field_calls, step_calls)) in zip(cases, refs)
+        @test rk4_calls == 3 * (cs.c === :strang ? 6 : 3)
+        @test field_calls > 0
+        @test step_calls == 3
+        @test cs.Y !== Y_ref
+        @test eltype(cs.Y.S) == eltype(cs.Y.X) == eltype(cs.Y.V) == cs.T
+        @test !isequal((cs.Y.X, cs.Y.S, cs.Y.V), (cs.Y₀.X, cs.Y₀.S, cs.Y₀.V))
+        @test agree((cs.Y.X, cs.Y.S, cs.Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
     end
 end
 

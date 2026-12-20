@@ -221,125 +221,146 @@ for T in (Float64, Float32)
     end
 end
 
-@testset "three steps on the RK4 workspaces against the reference, $T" for T in (Float64, Float32)
+@testset "three steps on the RK4 workspaces against the reference" begin
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = nv = r the K- and the L-step
     # of one step have one shape, so their results must not share an array. A step takes three
     # RK4 substeps, K, L and S; MidpointBUG takes a fourth, its second S-substep.
-    τ = T(0.05)
-    for (nx, nv, r) in ((64, 64, 64), (16, 64, 4))
-        fx = fixture(T, nx, nv; r)
-        for method in (BUG(), AugmentedBUG(), AugmentedBUG(1e-6; rmin = 2, rmax = r + 2),
-            MidpointBUG())
-            function three_steps()
-                local Y = copy_state(fx.Y)
-                for s in 1:3
-                    lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+    cases = []
+    for T in (Float64, Float32)
+        τ = T(0.05)
+        for (nx, nv, r) in ((64, 64, 64), (16, 64, 4))
+            fx = fixture(T, nx, nv; r)
+            for method in (BUG(), AugmentedBUG(), AugmentedBUG(1e-6; rmin = 2, rmax = r +
+                                                                                      2),
+                MidpointBUG())
+                function three_steps()
+                    local Y = copy_state(fx.Y)
+                    for s in 1:3
+                        lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
+                    end
+                    return Y
                 end
-                return Y
+                push!(cases, (; T, fx, method, Y = three_steps(), run = three_steps))
             end
-            Y = three_steps()
+        end
+    end
+    refs = with_reference_path() do
+        map(cases) do c
             calls = REFERENCE_CALLS[:rk4]
             fields = REFERENCE_CALLS[:fields]
             steps = REFERENCE_CALLS[:steps]
-            Y_ref = with_reference_path(three_steps)
-            @test REFERENCE_CALLS[:rk4] - calls == 3 * (method isa MidpointBUG ? 4 : 3)
-            @test REFERENCE_CALLS[:fields] > fields
-            @test REFERENCE_CALLS[:steps] - steps == 3
-            @test Y !== Y_ref
-            @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
-            @test !isequal(factors(Y), factors(fx.Y))
-            @test agree(factors(Y), factors(Y_ref))
+            Y_ref = c.run()
+            return (Y_ref, REFERENCE_CALLS[:rk4] - calls,
+                REFERENCE_CALLS[:fields] - fields, REFERENCE_CALLS[:steps] - steps)
         end
+    end
+    for (c, (Y_ref, rk4_calls, field_calls, step_calls)) in zip(cases, refs)
+        @test rk4_calls == 3 * (c.method isa MidpointBUG ? 4 : 3)
+        @test field_calls > 0
+        @test step_calls == 3
+        @test c.Y !== Y_ref
+        @test eltype(c.Y.S) == eltype(c.Y.X) == eltype(c.Y.V) == c.T
+        @test !isequal(factors(c.Y), factors(c.fx.Y))
+        @test agree(factors(c.Y), factors(Y_ref))
     end
 end
 
-@testset "a rank that moves, held factors and warm steps on the field's arrays, $T" for T in (
-    Float64, Float32)
-    τ = T(0.05)
-    # the step arrays are keyed by their shapes: a rank that moves takes arrays of a new shape
-    fx = fixture(T, 16, 64; r = 4)
-    method = AugmentedBUG(1e-6; rmin = 2, rmax = 6)
-    function three_steps()
-        local Y = copy_state(fx.Y)
-        rs = [size(Y.S, 1)]
-        for s in 1:3
-            lowrank_step!(Y, method, fx.w, (s - 1) * τ, τ)
-            push!(rs, size(Y.S, 1))
+@testset "a rank that moves, held factors and warm steps on the field's arrays" begin
+    ref_cases = []
+    for T in (Float64, Float32)
+        τ = T(0.05)
+        # the step arrays are keyed by their shapes: a rank that moves takes arrays of a new shape
+        fx_move = fixture(T, 16, 64; r = 4)
+        method = AugmentedBUG(1e-6; rmin = 2, rmax = 6)
+        function three_steps()
+            local Y = copy_state(fx_move.Y)
+            rs = [size(Y.S, 1)]
+            for s in 1:3
+                lowrank_step!(Y, method, fx_move.w, (s - 1) * τ, τ)
+                push!(rs, size(Y.S, 1))
+            end
+            return Y, rs
         end
-        return Y, rs
-    end
-    (Y, rs) = three_steps()
-    (Y_ref, _) = with_reference_path(three_steps)
-    @test length(unique(rs)) > 1
-    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
-    @test agree(factors(Y), factors(Y_ref))
-
-    # the factors that a step assigns to Y are its own, not arrays of the field
-    for method in (BUG(), AugmentedBUG(), MidpointBUG())
-        Y = copy_state(fx.Y)
-        lowrank_step!(Y, method, fx.w, zero(T), τ)
-        held = (Y.X, Y.S, Y.V)
-        before = map(copy, held)
-        lowrank_step!(Y, method, fx.w, τ, τ)
-        @test held == before
-        @test !isequal(factors(Y), before)
+        (Y, rs) = three_steps()
+        @test length(unique(rs)) > 1
         @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
-    end
+        push!(ref_cases, (Y, () -> three_steps()[1]))
 
-    # Each RK4 substep writes the stages that the field's store held before the step: at
-    # nx = 48, nv = 64, r = 16 the K-, L- and S-substeps have the shapes 48 × 16, 64 × 16 and
-    # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own;
-    # the final S-substep of MidpointBUG pads its core to 64 × 64. The stages are set to NaN
-    # after one step, and the next step overwrites every entry of each set.
-    fx = fixture(T, 48, 64; r = 16)
-    for (method, shapes) in ((BUG(), ((48, 16), (64, 16), (16, 16))),
-        (AugmentedBUG(), ((48, 16), (64, 16), (32, 32))),
-        (MidpointBUG(), ((48, 16), (64, 16), (32, 32), (64, 64))))
-        Y = copy_state(fx.Y)
-        lowrank_step!(Y, method, fx.w, zero(T), τ)
-        held = map(
-            s -> map(A -> fill!(A, T(NaN)), VlasovMethods._rk4_stages!(fx.w, zeros(T, s...))),
-            shapes)
-        lowrank_step!(Y, method, fx.w, τ, τ)
-        for stages in held
-            @test all(A -> eltype(A) === T && all(isfinite, A), stages)
+        # the factors that a step assigns to Y are its own, not arrays of the field
+        for m in (BUG(), AugmentedBUG(), MidpointBUG())
+            Ym = copy_state(fx_move.Y)
+            lowrank_step!(Ym, m, fx_move.w, zero(T), τ)
+            held = (Ym.X, Ym.S, Ym.V)
+            before = map(copy, held)
+            lowrank_step!(Ym, m, fx_move.w, τ, τ)
+            @test held == before
+            @test !isequal(factors(Ym), before)
+            @test eltype(Ym.S) === eltype(Ym.X) === eltype(Ym.V) === T
         end
-        @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
+
+        # Each RK4 substep writes the stages that the field's store held before the step: at
+        # nx = 48, nv = 64, r = 16 the K-, L- and S-substeps have the shapes 48 × 16, 64 × 16 and
+        # 16 × 16 (BUG) or 32 × 32 (the augmented S-step), so each substep has stages of its own;
+        # the final S-substep of MidpointBUG pads its core to 64 × 64. The stages are set to NaN
+        # after one step, and the next step overwrites every entry of each set.
+        fx_stages = fixture(T, 48, 64; r = 16)
+        for (m, shapes) in ((BUG(), ((48, 16), (64, 16), (16, 16))),
+            (AugmentedBUG(), ((48, 16), (64, 16), (32, 32))),
+            (MidpointBUG(), ((48, 16), (64, 16), (32, 32), (64, 64))))
+            Ym = copy_state(fx_stages.Y)
+            lowrank_step!(Ym, m, fx_stages.w, zero(T), τ)
+            held = map(
+                s -> map(
+                    A -> fill!(A, T(NaN)), VlasovMethods._rk4_stages!(fx_stages.w, zeros(T, s...))),
+                shapes)
+            lowrank_step!(Ym, m, fx_stages.w, τ, τ)
+            for stages in held
+                @test all(A -> eltype(A) === T && all(isfinite, A), stages)
+            end
+            @test eltype(Ym.S) === eltype(Ym.X) === eltype(Ym.V) === T
+        end
+
+        # On a new field, compiled on another one, the first step fills the field's arrays and the
+        # second step takes them, at nx = nv = r: the stages are the same arrays on every call. The
+        # ceiling is the three sets of five 64 × 64 stages that per-step stages of all three
+        # substeps cost; a single substep with per-step stages stays below it, and the sentinel
+        # above catches that case.
+        step!(Ys, w, t) = lowrank_step!(Ys, BUG(), w, t, τ)
+        warm = fixture(T, 64, 64; r = 64)
+        step!(copy_state(warm.Y), warm.w, zero(T))
+        fx_warm = fixture(T, 64, 64; r = 64)
+        Yw = copy_state(fx_warm.Y)
+        first_step = @allocated step!(Yw, fx_warm.w, zero(T))
+        second_step = @allocated step!(Yw, fx_warm.w, τ)
+        @test second_step ≤ first_step
+        @test second_step < 3 * 5 * 64 * 64 * sizeof(T)
+        @test all(map(===, VlasovMethods._rk4_stages!(fx_warm.w, Yw.S),
+            VlasovMethods._rk4_stages!(fx_warm.w, Yw.S)))
+        @test eltype(Yw.S) === eltype(Yw.X) === eltype(Yw.V) === T
+        two_steps() = (
+            local Z = copy_state(fx_warm.Y); step!(Z, fx_warm.w, zero(T)); step!(Z, fx_warm.w, τ); Z)
+        push!(ref_cases, (two_steps(), two_steps))
+
+        # At nx = 32 < nv = 64 the augmented bases have 32 and 64 columns, so the S-step pads the
+        # 32 × 64 core to 64 × 64 in an array of the store; that array starts as NaN here, and the
+        # step overwrites its padding with zeros before it reads it.
+        fx_pad = fixture(T, 32, 64; r = 32)
+        Sn = fill!(VlasovMethods._buffer!(fx_pad.w, :Sn, 64, 64), T(NaN))
+        one_step() = (
+            local Z = copy_state(fx_pad.Y); lowrank_step!(
+                Z, AugmentedBUG(), fx_pad.w, 0, τ); Z)
+        Yp = one_step()
+        @test all(isfinite, Sn)
+        @test eltype(Yp.S) === eltype(Yp.X) === eltype(Yp.V) === T
+        push!(ref_cases, (Yp, one_step))
     end
-
-    # On a new field, compiled on another one, the first step fills the field's arrays and the
-    # second step takes them, at nx = nv = r: the stages are the same arrays on every call. The
-    # ceiling is the three sets of five 64 × 64 stages that per-step stages of all three
-    # substeps cost; a single substep with per-step stages stays below it, and the sentinel
-    # above catches that case.
-    step!(Y, w, t) = lowrank_step!(Y, BUG(), w, t, τ)
-    warm = fixture(T, 64, 64; r = 64)
-    step!(copy_state(warm.Y), warm.w, zero(T))
-    fx = fixture(T, 64, 64; r = 64)
-    Y = copy_state(fx.Y)
-    first_step = @allocated step!(Y, fx.w, zero(T))
-    second_step = @allocated step!(Y, fx.w, τ)
-    @test second_step ≤ first_step
-    @test second_step < 3 * 5 * 64 * 64 * sizeof(T)
-    @test all(map(===, VlasovMethods._rk4_stages!(fx.w, Y.S),
-        VlasovMethods._rk4_stages!(fx.w, Y.S)))
-    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
-    two_steps() = (
-        local Z = copy_state(fx.Y); step!(Z, fx.w, zero(T)); step!(Z, fx.w, τ); Z)
-    @test agree(factors(two_steps()), factors(with_reference_path(two_steps)))
-
-    # At nx = 32 < nv = 64 the augmented bases have 32 and 64 columns, so the S-step pads the
-    # 32 × 64 core to 64 × 64 in an array of the store; that array starts as NaN here, and the
-    # step overwrites its padding with zeros before it reads it.
-    fx = fixture(T, 32, 64; r = 32)
-    Sn = fill!(VlasovMethods._buffer!(fx.w, :Sn, 64, 64), T(NaN))
-    one_step() = (
-        local Z = copy_state(fx.Y); lowrank_step!(Z, AugmentedBUG(), fx.w, 0, τ); Z)
-    Y = one_step()
-    @test all(isfinite, Sn)
-    @test eltype(Y.S) === eltype(Y.X) === eltype(Y.V) === T
-    @test agree(factors(Y), factors(with_reference_path(one_step)))
+    refs = with_reference_path() do
+        map(c -> c[2](), ref_cases)
+    end
+    for ((Y, _), Y_ref) in zip(ref_cases, refs)
+        @test agree(factors(Y), factors(Y_ref))
+    end
 end
 
 @testset "orders on free streaming" begin
