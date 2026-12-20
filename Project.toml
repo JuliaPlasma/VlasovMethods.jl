@@ -41,11 +41,10 @@ VlasovMethodsHNNExt = ["AbstractNeuralNetworks", "GeometricOptimizers"]
 VlasovMethodsMakieExt = "CairoMakie"
 
 [compat]
-# AbstractNeuralNetworks and GeometricOptimizers, the two packages of the HNN extension, on their
-# 0.10 line, the first on KernelAbstractions 0.10, which the trainer is tested against; each takes
-# `julia = "1.12"`. ReducedComplexityModeling 0.6 and GeometricMachineLearning 0.10 require
-# AbstractNeuralNetworks 0.10 too.
-AbstractNeuralNetworks = "0.10, 0.11"
+# AbstractNeuralNetworks and GeometricOptimizers are the two packages of the HNN extension. 0.11.1
+# is the first AbstractNeuralNetworks that exports `TanhActivation`, which the public-import check
+# of `test/quality/explicit_imports.jl` requires.
+AbstractNeuralNetworks = "0.11.1"
 CairoMakie = "0.15"
 # 0.9.1 is the first ElectromagneticFields on GeometricBase 0.15, which `GeometricIntegrators`
 # 0.18.6 requires; 0.9.0 pins GeometricBase 0.14.
@@ -68,18 +67,20 @@ GeometricIntegrators = "0.21"
 # public-access check of `test/quality/explicit_imports.jl` requires.
 GeometricIntegratorsBase = "0.8.2"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
-# of the 0.10 line, against which it is tested.
-GeometricMachineLearning = "0.10"
-GeometricOptimizers = "0.10"
+# of the 0.10 line, against which it is tested. 0.10.2 is the first that admits
+# AbstractNeuralNetworks 0.11.
+GeometricMachineLearning = "0.10.2"
+# 0.10.3 is the first GeometricOptimizers whose AbstractNeuralNetworks extension admits 0.11.
+GeometricOptimizers = "0.10.3"
 # 0.1.8 is the first GeometricSolvers that declares `GMRESWorkspace`, `GMRESInfo`,
 # `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator uses.
 # GeometricIntegrators 0.21 requires 0.1.5.
 GeometricSolvers = "0.1.8"
 HDF5 = "0.17"
 LinearAlgebra = "1"
-# `GridTensor` and ReducedBasisMethods 0.5 require MultiIndexArrays 0.1.2 or newer.
-# 0.1.2 is the floor ReducedBasisMethods 0.5 needs; the Downgrade job cannot resolve 0.1.1.
-MultiIndexArrays = "0.1.2"
+# 0.1.4 is the first MultiIndexArrays that declares `multiindex` and `linearindex` public, which
+# the public-import check of `test/quality/explicit_imports.jl` requires.
+MultiIndexArrays = "0.1.4"
 Parameters = "0.12, 0.13"
 # 0.3 is the first ParticleMethods with per-particle parameters and `ParticleTrajectory`.
 ParticleMethods = "0.3"
@@ -92,10 +93,9 @@ Random = "1"
 # ReducedBasisMethods provides the snapshot-based `ReducedBasis` and DEIM without a dependency on
 # VlasovMethods; 0.5 is the first that binds ReducedComplexityModeling 0.6.
 ReducedBasisMethods = "0.5"
-# ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6 is
-# the first on AbstractNeuralNetworks 0.10; 0.5 requires AbstractNeuralNetworks 0.9. 0.6.1 is the
-# first that admits GeometricSolutions 0.7, which GeometricIntegratorsBase 0.8 requires.
-ReducedComplexityModeling = "0.6.1"
+# ReducedComplexityModeling provides `ParameterSpace` and its HDF5 generics for the bases. 0.6.2
+# is the first that admits AbstractNeuralNetworks 0.11.
+ReducedComplexityModeling = "0.6.2"
 # PoissonSolvers 0.12 and GeometricBrackets 0.5 admit only SimpleSplines 0.9. 0.9 has no `grid`,
 # which `nodes` replaces, and its `nbasis` is GeometricBase's generic.
 SimpleSplines = "0.9"

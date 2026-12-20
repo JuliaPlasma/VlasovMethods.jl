@@ -31,18 +31,28 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
-- **The public-access checks of ExplicitImports run on the package module (K82, in part).**
+- **The public-access checks of ExplicitImports run on the package module (K82).**
   `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and
   `check_all_explicit_imports_are_public` for `VlasovMethods`. The 12 qualified accesses of
   internals of Base, LinearAlgebra, FFTW and HDF5 that have no public spelling (among them
   `Base.Experimental.register_error_hint`, the documented route for an error hint) are on the
   `ignore` list of the access check. `Base.checked_add` and `Base.mul_with_overflow` are now
   spelled `Base.Checked.checked_add` and `Base.Checked.mul_with_overflow`, their public names.
-  The imports of `multiindex` and `linearindex` of MultiIndexArrays and of `TanhActivation` of
-  AbstractNeuralNetworks, which those packages do not declare public, are on the `ignore` list of
-  the import check, and K82 keeps them.
+  The import check has no `ignore` list: `multiindex` and `linearindex` are public from
+  MultiIndexArrays 0.1.4, and `TanhActivation` is exported from AbstractNeuralNetworks 0.11.1.
+  This closes K82.
 - **`[compat]`: GeometricIntegratorsBase 0.8.2.** It is the first release that declares
   `solutionstep` public, which the qualified-access check requires.
+- **`[compat]`: MultiIndexArrays 0.1.4 and AbstractNeuralNetworks 0.11.1**, the releases that
+  make the three imported names public. AbstractNeuralNetworks moves from the 0.10 line to 0.11,
+  whose one breaking change, `input_dimension` and `output_dimension` of a `Chain`, does not
+  reach the HNN extension: it calls both on single layers. The other packages on
+  AbstractNeuralNetworks move with it to their first releases that admit 0.11:
+  ReducedComplexityModeling 0.6.2, GeometricMachineLearning 0.10.2 and GeometricOptimizers
+  0.10.3. ReducedComplexityModeling depends on AbstractNeuralNetworks, so the new floor reaches
+  every caller, not only the HNN extension: an environment that holds AbstractNeuralNetworks
+  0.10, for example through SymbolicNeuralNetworks 0.10, does not resolve this release. No public
+  name or signature of this package changes.
 
 ## [0.6.0] — 2026-12-19
 
