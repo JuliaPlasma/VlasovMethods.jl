@@ -1260,6 +1260,48 @@ end
     end
 end
 
+# The same state on the 1D particle model: `compute_J!` samples the spline with the `Float32`
+# buffers of the cache at each `Float64` node rounded to `Float32`. The reference is that loop,
+# written here, followed by the projection of `compute_J!`; a node left unrounded moves the
+# samples by round-off at some nodes.
+@testset "compute_J! of a Float32 state on a Float64 particle model rounds each node" begin
+    model = mlb_dg_fixture_1d(Float64)
+    v = Float32.(VM.state_array(model))
+    ∇S = similar(v)
+    VM.entropy_gradient!(∇S, v, model)
+    cache = model.cache[Float32]
+    sdist = cache.sdist
+    b = sdist.basis
+    c = sdist.coefficients
+    q = sdist.quadrature
+    x = quadrature_nodes(q)
+    w = quadrature_weights(q)
+    @test eltype(x) === Float64
+    @test eltype(c) === Float32
+
+    buf = similar(cache.values)
+    g = similar(cache.g)
+    for r in eachindex(x, w)
+        j₀ = evaluate_all!(buf, b, Float32(x[r]), 0)
+        f = zero(Float32)
+        for t in eachindex(buf)
+            j = basis_index(b, j₀ + t - 1)
+            1 ≤ j ≤ nbasis(b) || continue
+            f += buf[t] * c[j]
+        end
+        g[r] = Float32(w[r]) * (one(f) + log(abs(f)))
+    end
+    rhs = mul!(similar(cache.rhs), basis_values(q, 0), g)
+    J_ref = mass_solve!(similar(cache.J), mass_operator(sdist), rhs)
+
+    J = similar(cache.J)
+    VM.compute_J!(J, sdist, cache)
+    @test eltype(J) === Float32
+    @test cache.g == g
+    @test J == J_ref
+    @test cache.J == J_ref
+end
+
 # A collision model, a `PairwiseLandau` or a pure B-spline model, that counts its evaluations of
 # S_h, those at a state equal to `vn`, and those at a state of another element type (the dual
 # numbers of a Newton Jacobian); `catch_de` selects the branch of the residual that catches a

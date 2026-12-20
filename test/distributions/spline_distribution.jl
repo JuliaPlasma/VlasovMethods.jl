@@ -405,6 +405,20 @@ end
     end
 end
 
+# On a `Dirichlet` or `Neumann` basis the block of an end cell reaches past the basis; the
+# entropy skips those terms, as the point evaluation does.
+@testset "the entropy on a $bc basis is the sum of the point evaluations, $T" for bc in (
+        Dirichlet(), Neumann()),
+    T in (Float32, Float64)
+
+    axis = BSplineBasis(UniformMesh(4, T(-5) .. T(5)), 3, bc)
+    n = nbasis(axis)
+    sd = SplineDistribution{1, 1}(axis, VM.SplineQuadrature(axis), T.(1 .+ 0.1 .* (1:n)))
+    S = CollisionEntropy(sd)()
+    @test S isa T
+    @test S === entropy_by_points(sd)
+end
+
 # log|f_s| is -Inf at a zero of f_s and undefined at a non-finite value, so the entropy and the
 # vector 𝕃 of `compute_J!` refuse both.
 @testset "a zero projection throws" begin

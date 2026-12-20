@@ -51,12 +51,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   types. The `entropy_value` of `PairwiseLandau` and of the particle
   `MetriplecticLenardBernstein` passes the buffer of its cache where the buffer, the
   coefficients and the nodes have one element type, and takes buffers of its own otherwise, as
-  for a `Float32` state on a `Float64` model. In one velocity dimension `compute_J!` no longer
-  rounds the node to the type of the cache's buffer either: for a `Float32` state on a `Float64`
-  model it forms the distances to the knots from the `Float64` node, as SimpleSplines does, and
-  its values move by round-off in `Float32`. `scripts/landau_assembly_cost.jl` measures
+  for a `Float32` state on a `Float64` model. `scripts/landau_assembly_cost.jl` measures
   `compute_L!`, `entropy_value` and a Gonzalez step on the pairwise fixture (144 particles,
-  quadratic splines on 8 × 8 cells, `Q = 576`, `Float64`), with the bytes of one warm call and the median of 20 calls after `GC.gc()`. The base column
+  quadratic splines on 8 × 8 cells, `Q = 576`, `Float64`), with the bytes of one warm call and
+  the median of 20 calls after `GC.gc()`. The base column
   is the same script run in the test environment of an export of `775e1c40`, the head column in
   the environment of `scripts/` on `162d94cb`, both with Julia 1.13.5, one BLAS thread, a cold
   process each, under a load average of about 11 for the base and 18 for the head:

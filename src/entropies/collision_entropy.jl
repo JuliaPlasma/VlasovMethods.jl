@@ -85,7 +85,7 @@ function _collision_entropy_sum!(values, ent::CollisionEntropy{XD, 1}) where {XD
 
     S = zero(promote_type(eltype(sdist), eltype(w), eltype(values)))
     for r in eachindex(x)
-        f = _spline_value!(values, fs.basis, fs.coefficients, x[r])
+        f = _spline_point_value!(values, fs.basis, fs.coefficients, x[r])
         _check_log_defined(f, x[r])
         S += w[r] * f * log(abs(f))
     end
@@ -123,7 +123,25 @@ end
 # `SimpleSplines._evaluate_block!` in the same order, so the same value to the last bit, without
 # the buffer that the point evaluation allocates. On a `Dirichlet` or `Neumann` basis the block
 # of an end cell reaches past the basis, and those terms are skipped.
+#
+# `_spline_value!` rounds the node to the float type of `values` first, as `compute_J!` samples
+# the spline with a cache's buffers. `_spline_point_value!` takes the node as it is, in buffers of
+# the type of the point evaluation, and converts each term as `_evaluate_block!` does, so it
+# equals the point evaluation of the spline at `x` also where the basis and the coefficients
+# differ in type.
 function _spline_value!(values, b, c, x)
+    PT = typeof(eps(zero(eltype(values))))
+    j₀ = evaluate_all!(values, b, PT(x), 0)
+    s = zero(eltype(values))
+    for t in eachindex(values)
+        j = basis_index(b, j₀ + t - 1)
+        1 ≤ j ≤ nbasis(b) || continue
+        s += values[t] * c[j]
+    end
+    return s
+end
+
+function _spline_point_value!(values, b, c, x)
     j₀ = evaluate_all!(values, b, x, 0)
     s = zero(eltype(values))
     for t in eachindex(values)
