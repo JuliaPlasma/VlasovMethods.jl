@@ -112,8 +112,8 @@ _pivots!(w, key::Symbol, n::Integer) = _store_pivots!(w.buffers, key, n)
 # direction, [h, f]_I = factor Σ_{d,e} A[d, e] h_{I+d} f_{I+e}, periodic in both directions. For
 # h = ϕ ⊗ 1 + 1 ⊗ k, the term of ϕ sums A over the v offset of d and the term of k over its x
 # offset, so for each offset e of f the stencil sums ϕ̃_e[i] = Σ_dx c_dx ϕ[i + dx] and
-# k̃_e[j] = Σ_dv c_dv k[j + dv] carry all of h. A factor of f shifted by e then enters through the
-# r × r matrices of `_shifted_gram!`, and no nx × nv array is formed.
+# k̃_e[j] = Σ_dv c_dv k[j + dv] carry all of h. A factor of f shifted by e then enters through
+# shifted `r × r` (or slice) Gram matrices formed with `mul!`, and no nx × nv array is formed.
 
 # the periodic neighbour i of 1:n, for an i in 0:(n + 1)
 _wrap(i, n) = i < 1 ? i + n : (i > n ? i - n : i)
@@ -144,7 +144,8 @@ _stencil_scratch!(w) = (_scratch!(w, :ϕ̃, w.arakawa.nx), _scratch!(w, :k̃, w.
 _interior(n, s) = max(1, 1 - s):min(n, n - s)
 
 # Shifted-matrix and row-scaling helpers for the BLAS-backed periodic and bounded fields below.
-# All write every entry of their output without reading it, so poisoned scratch arrays never leak.
+# `_shifted_matrix!` and `_scale_rows!` overwrite every entry of their output without reading it,
+# so poisoned scratch arrays never leak; `_add_scaled_rows!` accumulates into `out`.
 
 # Ys[i, a] = Y[wrap(i + s, n), a] for s in -1:1; returns Y unchanged for s == 0.
 function _shifted_matrix!(Ys::Matrix{T}, Y::Matrix{T}, s::Int) where {T}
@@ -188,7 +189,7 @@ function _add_scaled_rows!(out::Matrix{T}, p::AbstractVector{T}, tmp::Matrix{T})
     return out
 end
 
-# M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i (scalar form, kept for reference tests)
+# M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i (scalar form, used by the reference tests)
 function _shifted_gram!(M, Y, s)
     n = size(Y, 1)
     for b in axes(M, 2), a in axes(M, 1)
@@ -360,10 +361,11 @@ rank `r = size(K, 2)`, and an `ArgumentError` when `K̇` shares memory with `K`,
 
 With `cols`, a `UnitRange{Int}` within `1:r`, `K̇` of size `nx × length(cols)` receives the
 columns `cols` of the field at the frozen `ϕ`, the field of the test functions `V[:, cols]`. The
-block is the whole field, evaluated in the scratch of `w` and copied, so it equals that block of
-the whole field. An empty `cols` returns the empty `K̇`. Throws an `ArgumentError` before any
-write for a range outside `1:r` and on a workspace with the
-[`BoundedVelocityClosure`](@ref), and a `DimensionMismatch` for `K̇` of another size.
+block is evaluated directly on `V[:, cols]`, without forming the full `r`-column field, and
+agrees with that block of the whole field up to floating-point round-off. An empty `cols`
+returns the empty `K̇`. Throws an `ArgumentError` before any write for a range outside `1:r` and
+on a workspace with the [`BoundedVelocityClosure`](@ref), and a `DimensionMismatch` for `K̇` of
+another size.
 
 The scratch of the evaluation is that of `w`, so a warm call allocates nothing at every rank that
 `w` has seen.
@@ -794,9 +796,9 @@ end
 
 # The blocks of the fields at a frozen ϕ, for the grid and the spline workspace: the columns `cols`
 # of the K- and the L-field and of their potential-only twins, and the rows `rows` of the columns
-# `cols` of the S-fields, each range within 1:r. A block is the whole field of the factors,
-# evaluated in the scratch of the workspace, then copied, so it equals that block of the whole
-# field and costs the whole field.
+# `cols` of the S-fields, each range within 1:r. On the grid workspace the block methods evaluate
+# only the requested slice directly; `_field_block!` evaluates the whole field in scratch and
+# copies the slice for the spline workspace.
 
 function _check_block_range(name, what, range, r)
     isempty(range) || (first(range) ≥ 1 && last(range) ≤ r) ||

@@ -32,13 +32,13 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Internal
 
 - **BLAS-backed grid low-rank fields, hoisted Gram products, and direct block slices.** The
-  periodic and bounded K-, L-, and S-fields of `LowRankFields1D1V` and the midpoint
-  projector-splitting field helpers now form shifted Gram matrices and apply them through `mul!`
-  on workspace scratch arrays instead of scalar triple loops, hoist `M0(ev)` and `N0(ex)` outside
-  the 9-pair Arakawa loop, and compute block field slices directly without forming the full
-  `r × r` field. Results agree with the dense and reference evaluations within `8 eps(T)` of
-  the term scale, warm evaluations remain zero-allocation, and coverage-instrumented runs avoid
-  per-iteration scalar counter overhead.
+  periodic and bounded K-, L-, and S-fields of `LowRankFields1D1V` now form shifted Gram matrices
+  and apply them through `mul!` on workspace scratch arrays (and the midpoint projector-splitting
+  field helpers do the same on local buffers) instead of scalar triple loops, hoist `M0(ev)` and
+  `N0(ex)` outside the 9-pair Arakawa loop, and compute block field slices directly without
+  forming the full field. Results agree with the dense and reference evaluations within
+  `8 eps(T)` of the term scale, warm `LowRankFields1D1V` evaluations remain zero-allocation, and
+  coverage-instrumented runs avoid per-iteration scalar counter overhead.
 
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of

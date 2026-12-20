@@ -652,8 +652,8 @@ end
     end
 end
 
-# The workspaces of the zero-byte evaluation. Each result is compared with the code of the fields
-# at 2930dab2, `reference_kfield!` and its twins of
+# The workspaces of the zero-byte evaluation. Each result is compared with the allocating
+# reference fields `reference_kfield!` and its twins of
 # `test/helpers/reference_lowrank_path.jl`, by `agree`: the two compile apart, so FMA contraction
 # and the order of a sum may differ by a few ulp, and `8 * eps(T)` in norm admits that. Each
 # `@allocated` runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
