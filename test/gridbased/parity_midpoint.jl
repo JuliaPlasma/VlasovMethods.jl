@@ -6,8 +6,7 @@ using Random: Xoshiro
 using Test
 using VlasovMethods
 
-# `make_grid_model`, the grid model that the scripts `grid_parity_allocations.jl` and
-# `grid_parity_solver_build.jl` measure
+# `make_grid_model`, the grid model that `grid_parity_allocations.jl` measures
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
 
 function grid_invariants(model, F)
