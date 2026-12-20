@@ -2597,7 +2597,21 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-19, the critic of the pull request that evaluates `S_h(vⁿ)` once per step
 
-### K283 · Order-4 Yoshida junctions recompute the initial potential of the 1D spline step, the explicit 1D2V Maxwell spline step and the implicit 1D2V Maxwell step, although the preceding substep leaves it in the workspace.
+### K283 · A mixed-precision step size `τ` on a `Float32` grid `ParityMidpoint` promotes `fm` to `Float64` in `_grid_parity_midpoint_step`.
+
+- **location:** `src/gridbased/parity_midpoint.jl` `fm_new = fm .+ τ .* reshape(q, nx, nv)`
+- **evidence:** With a `Float64` `τ = 0.05` on a `Float32` model (`make_grid_model(Float32)`),
+  `_grid_parity_midpoint_step` (`src/gridbased/parity_midpoint.jl`
+  `function _grid_parity_midpoint_step(`) converts `τ = T(τ)` for the solver parameters `p`
+  (`src/gridbased/parity_midpoint.jl`
+  `p = (kinetic = kinetic, F0 = F0v, fp = fpv, fm = fmv, τ = T(τ))`) but leaves `τ` unconverted
+  in `fm_new = fm .+ τ .* reshape(q, nx, nv)`, returning `(Matrix{Float32}, Matrix{Float64})`
+  (already on `624a8a6f`). `run!` passes `method.tstep::T`, so `run!` does not reach this.
+- **kind:** defect
+- **found:** 2026-12-20, the critic of the pull request that reuses one GeometricSolvers solver
+  per run in the grid parity steps
+
+### K284 · Order-4 Yoshida junctions recompute the initial potential of the 1D spline step, the explicit 1D2V Maxwell spline step and the implicit 1D2V Maxwell step, although the preceding substep leaves it in the workspace.
 
 - **location:** `src/coadjoint/integrator.jl` `function _spline_pade22_potential!(`
 - **evidence:** At the end of a Padé-[2/2] potential substep in
@@ -2620,7 +2634,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
 
-### K284 · The 2D and 3D `coadjoint_maxwell_step!` docstrings and the 2D manual section describe projecting per-axis currents rather than the summed substep current.
+### K285 · The 2D and 3D `coadjoint_maxwell_step!` docstrings and the 2D manual section describe projecting per-axis currents rather than the summed substep current.
 
 - **location:** `src/coadjoint/maxwell_2d.jl` `function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},`
 - **evidence:** The docstring above `src/coadjoint/maxwell_2d.jl`
@@ -2635,7 +2649,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** 2026-12-20, round-1 critic and finish check of the coadjoint hoist pull request (docstrings and manual prose outside the changed functions are out of scope of that pull request)
 
-### K285 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
+### K286 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
 
 - **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`
 - **evidence:** Both `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(` and
@@ -2648,7 +2662,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-20, round-1 critics of the coadjoint hoist pull request
 
-### K286 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
+### K287 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
 
 - **location:** `src/coadjoint/integrator.jl` `function _strang_substep!(`
 - **evidence:** At Yoshida junctions, `src/coadjoint/integrator.jl` `function _strang_substep!(`
