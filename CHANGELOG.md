@@ -50,14 +50,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   pairwise fixture (144 particles, quadratic splines on 8 × 8 cells, `Q = 576`, `Float64`),
   with the bytes of one warm call and the median of 20 calls after `GC.gc()`. The base column
   is the same script run in the test environment of an export of `775e1c40`, the head column in
-  the environment of `scripts/` on `d9314005`, both with Julia 1.13.5, one BLAS thread, a cold
-  process each, under a load average of about 11:
+  the environment of `scripts/` on `162d94cb`, both with Julia 1.13.5, one BLAS thread, a cold
+  process each, under a load average of about 11 for the base and 18 for the head:
 
   | call | base bytes | head bytes | base median | head median |
   |:--|--:|--:|--:|--:|
   | `compute_L!` (`Landau`) | 0 | 0 | 3.10 ms | 2.82 ms |
-  | `entropy_value` (`PairwiseLandau`) | 92 160 | 0 | 0.034 ms | 0.027 ms |
-  | `discrete_gradient_step!` (Gonzalez, 8 residuals) | 1 290 288 | 80 | 1.29 ms | 1.04 ms |
+  | `entropy_value` (`PairwiseLandau`) | 92 160 | 0 | 0.034 ms | 0.028 ms |
+  | `discrete_gradient_step!` (Gonzalez, 8 residuals) | 1 290 288 | 80 | 1.29 ms | 1.06 ms |
 
   The bytes are firm; the times depend on the load of the machine. The environment of
   `scripts/` adds StableRNGs, from which the fixture draws its particles.
