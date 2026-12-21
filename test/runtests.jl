@@ -115,7 +115,9 @@ const TESTS = [
         "Spline Galerkin Energy" => "verification/spline_galerkin_energy.jl",
         "Spline Galerkin Energy, Float32" => "verification/spline_galerkin_energy_float32.jl",
         "Spline Galerkin Landau Rates" => "verification/spline_galerkin_landau_rates.jl",
-        "Spline Galerkin Two-Stream Rates" => "verification/spline_galerkin_two_stream_rates.jl"
+        "Spline Galerkin Landau Rates, Float32" => "verification/spline_galerkin_landau_rates_float32.jl",
+        "Spline Galerkin Two-Stream Rates" => "verification/spline_galerkin_two_stream_rates.jl",
+        "Spline Galerkin Two-Stream Rates, Float32" => "verification/spline_galerkin_two_stream_rates_float32.jl"
     ]
 ]
 

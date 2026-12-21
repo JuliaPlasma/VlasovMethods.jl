@@ -53,6 +53,27 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Preallocated `GalerkinMidpoint` workspace and split `Float32` spline Galerkin rate tests.**
+  - `src/splinebased/vlasov_poisson_1d1v.jl` introduces `_GalerkinMidpointWorkspace`, allocated once
+    in `run!` alongside a single initialized `GeometricSolvers.Newton` + `GMRES` solver and
+    `KroneckerMassWorkspace`, replacing per-evaluation quadrature, bracket, Poisson, and mass-solve
+    allocations across all steps.
+  - `_midpoint_jvp!` caches midpoint field evaluations `(f̄, f̄x, f̄v)` alongside `h̄`, specializes the
+    `kinetic == false` potential-only Hamiltonian `hW` as 1D x-vectors, and fuses both averaged
+    brackets into one `(G00, G01, G10)` contraction pass.
+  - Split `Float32` out of `test/verification/spline_galerkin_landau_rates.jl` and
+    `test/verification/spline_galerkin_two_stream_rates.jl` into
+    `spline_galerkin_landau_rates_float32.jl` and `spline_galerkin_two_stream_rates_float32.jl` for
+    balanced parallel test execution.
+  - Five-argument `mul!` accumulation and bracket fusion move numerical outputs by round-off
+    against `624a8a6f` (cold-process Julia 1.13.5, `BLAS.set_num_threads(1)`,
+    `--check-bounds=auto`): on the seeded pedestal fixture of
+    `test/splinebased/vlasov_poisson_1d1v.jl`, `_midpoint_residual!` differs by `9.63 eps(Float64)`
+    / `6.76 eps(Float32)` and `_midpoint_jvp!` by `5.51 eps(Float64)` / `5.58 eps(Float32)`, and
+    on the 3-step Landau solve accepted coefficients differ by `1.66 eps(Float64)` /
+    `1.67 eps(Float32)` (relative L2 norm); cached vs uncached evaluations and reused-solver vs
+    per-step solves are bitwise identical.
+
 - **BLAS-backed grid low-rank fields, hoisted Gram products, and direct block slices.** The
   periodic and bounded K-, L-, and S-fields of `LowRankFields1D1V` now form shifted Gram matrices
   and apply them through `mul!` on workspace scratch arrays (and the midpoint projector-splitting
