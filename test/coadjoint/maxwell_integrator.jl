@@ -2162,6 +2162,59 @@ end
     @test st_a.E2 == st_b.E2
 end
 
+@testset "1D2V Fourier and spline order-4 Yoshida composition and reversibility, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 32
+    hbar = coadjoint_hbar(L, T(4), 4)
+    τ = T(0.12)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    for basis in (CoadjointFourierBasis((zero(T), L), N; hbar),
+        CoadjointSplineBasis((zero(T), L), N, 3; hbar))
+        st0 = _make_perturbed_state(basis; rmax = 4, Np2 = 4)
+        for dia in (false, true)
+            st4 = _copy_maxwell_state(st0)
+            st2 = _copy_maxwell_state(st0)
+            ws4 = CoadjointMaxwellWorkspace(st4; implicit = dia)
+            ws2 = CoadjointMaxwellWorkspace(st2; implicit = dia)
+            m4 = CoadjointMaxwellSplitting(4; diamagnetic = dia)
+            m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+            coadjoint_maxwell_step!(st4, m4, ws4, τ)
+            coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+            coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
+            coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+            @test eltype(st4.U) === Complex{T}
+            @test eltype(st4.A2) === T && eltype(st4.E2) === T
+            @test st4.U != st0.U && st4.A2 != st0.A2 && st4.E2 != st0.E2
+            for (a, b) in ((st4.U, st2.U), (st4.A2, st2.A2), (st4.E2, st2.E2))
+                nb = norm(b)
+                @test (iszero(nb) ? norm(a - b) : norm(a - b) / nb) <= 256 * eps(T)
+            end
+            @test abs(st4.A1_bar - st2.A1_bar) <=
+                  256 * eps(T) * max(one(T), abs(st2.A1_bar))
+            @test abs(st4.E1_bar - st2.E1_bar) <=
+                  256 * eps(T) * max(one(T), abs(st2.E1_bar))
+
+            # Time-reversibility: forward τ then backward -τ recovers st0.
+            # Iterative Picard substeps (implicit or spline) stop at default tol = 64 eps(T).
+            rev_bound = (dia || basis isa CoadjointSplineBasis) ? 1024 * eps(T) :
+                        256 * eps(T)
+            coadjoint_maxwell_step!(st4, m4, ws4, -τ)
+            for (a, b) in ((st4.U, st0.U), (st4.A2, st0.A2), (st4.E2, st0.E2))
+                nb = norm(b)
+                @test (iszero(nb) ? norm(a - b) : norm(a - b) / nb) <= rev_bound
+            end
+            @test abs(st4.A1_bar - st0.A1_bar) <=
+                  rev_bound * max(one(T), abs(st0.A1_bar))
+            @test abs(st4.E1_bar - st0.E1_bar) <=
+                  rev_bound * max(one(T), abs(st0.E1_bar))
+        end
+    end
+end
+
 @testset "Three-argument 1D2V coadjoint_maxwell_step! infers state type, $T" for T in (
     Float64, Float32)
     L = T(4π)
