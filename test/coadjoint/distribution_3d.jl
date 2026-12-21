@@ -1215,3 +1215,51 @@ end
         d_big, CoadjointSplitting(2), ws_big, T(0.1))
     @test all(((a, b),) -> a === b, zip(d_big.U, U_bsaved))
 end
+
+@testset "3D3V order-4 Yoshida composition, reversibility, and workspace reuse, $T" for T in (
+    Float64, Float32)
+    Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), 6, 4, 4; hbar = one(T))
+    fx = _separable_axis_fn(T, Lx; alpha = T(0.2))
+    fy = _separable_axis_fn(T, Ly; alpha = T(0.15), use_sin = true)
+    fz = _separable_axis_fn(T, Lz; alpha = T(0.12))
+    d0 = CoadjointOrbitDistribution3D(basis, fx, fy, fz; q = T(-1.3), rmax = 4)
+    τ = T(0.12)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    # One order-4 step vs three order-2 substeps (w1 τ, w0 τ, w1 τ).
+    d4 = CoadjointOrbitDistribution3D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    d2 = CoadjointOrbitDistribution3D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    ws4 = CoadjointWorkspace(d4)
+    ws2 = CoadjointWorkspace(d2)
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w0 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    @test eltype(d4.U) === Complex{T}
+    @test d4.U != d0.U
+    @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
+
+    # Order-4 time-reversibility.
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, -τ)
+    @test eltype(d4.U) === Complex{T}
+    @test norm(d4.U - d0.U) / norm(d0.U) <= 256 * eps(T)
+
+    # Workspace reuse after mutating d.U between order-4 calls matches a fresh workspace bitwise.
+    d_reused = CoadjointOrbitDistribution3D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    ws_reused = CoadjointWorkspace(d_reused)
+    coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+    slice1 = copy(d_reused.U[1, :, :, :])
+    d_reused.U[1, :, :, :] .= d_reused.U[3, :, :, :]
+    d_reused.U[3, :, :, :] .= slice1
+    d_fresh = CoadjointOrbitDistribution3D(
+        basis, copy(d_reused.U), copy(d_reused.Λ); q = d_reused.q)
+    ws_fresh = CoadjointWorkspace(d_fresh)
+    coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+    coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
+    @test eltype(d_reused.U) === Complex{T}
+    @test d_reused.U == d_fresh.U
+end
