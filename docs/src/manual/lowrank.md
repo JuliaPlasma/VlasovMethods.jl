@@ -241,9 +241,10 @@ formulation that keeps the energy by construction. `projected = false` takes the
 The projected variant does not converge to the Vlasov solution as ``\tau \to 0`` at a fixed rank. The
 K-, S- and L-substeps use three different gradients, so their sum is not the projected Vlasov field
 unless the factors hold the gradient, that is, ``1`` and ``v^2`` in the span of `V`, and ``1`` and
-``\phi`` in the span of `X`. In one test at rank 8 the error of ``f`` at ``t = 0.5`` is 7.2e-3 for
-``\tau = 0.05`` and 1.1e-2 for ``\tau = 0.0125``, against 1.7e-4 and 3.2e-5 with
-`projected = false`. Use the projected variant to test the energy, not to compute a solution.
+``\phi`` in the span of `X`. In one grid test with `:strang` composition at rank 8, the relative
+error of ``f`` against a full-rank RK4 reference at ``t = 0.5`` is 7.2e-3 for ``\tau = 0.05`` and
+1.1e-2 for ``\tau = 0.0125``, against 1.7e-4 and 3.2e-5 with `projected = false`. Use the
+projected variant to test the energy, not to compute a solution.
 
 `:lie` is the composition K(τ) S(τ) L(τ), and `:strang` the symmetric composition
 K(τ/2) S(τ/2) L(τ) S(τ/2) K(τ/2), each field self-consistent at its own state. Each substep solves

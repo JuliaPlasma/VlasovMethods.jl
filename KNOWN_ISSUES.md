@@ -2763,7 +2763,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate, and the collision step costs `O(N³)`.
 
 - **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`,
-  `function _kraus_recompress!(`
+  `src/coadjoint/collisions.jl` `function _kraus_recompress!(`
 - **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
   `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
   `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
@@ -2812,9 +2812,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K299 · The 1D2V kinetic Maxwell constructor ignores `A1_bar`, and `coadjoint_landau_maxwell_state` ignores the initial `A`, so both take the distribution at the canonical momentum.
 
-- **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)` and
-  `f_raw = f0(xq[q_idx], vm, v2)`, `src/coadjoint/maxwell_2d.jl`
-  `function coadjoint_landau_maxwell_state(`
+- **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)`,
+  `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(xq[q_idx], vm, v2)`,
+  `src/coadjoint/maxwell_2d.jl` `function coadjoint_landau_maxwell_state(`
 - **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`, on the
   Fourier and on the spline basis, and its docstring names the shift of `v₂` only. With
   `A1_bar = 1`, `q = -1` and an `f₀` centred at zero, the state has the mean velocity 1 and the
@@ -2825,13 +2825,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K300 · The Wigner and Husimi readouts repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
+### K300 · The Wigner readout, and the Husimi readout on `CoadjointFourierBasis`, repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
-- **evidence:** For a Maxwellian on a lattice with `v_max = 6`, both readouts give their value at
-  `v = 0` again at `v = 12`, where `f` is 5e-32. A strong Landau run on a lattice with `v_max = 3`
-  loses a momentum of 0.14 per unit mass by `t = 20`, against 3e-6 with `v_max = 6`, while the
-  relative energy change is 2e-4 in both.
+- **evidence:** For a Maxwellian on a `CoadjointFourierBasis` lattice with `v_max = 6`, both
+  readouts give their value at `v = 0` again at `v = 12`, where `f` is 5e-32 (on
+  `CoadjointSplineBasis`, `_husimi_impl` evaluates at Gauss quadrature nodes rather than uniform
+  `hx` multiples, so only Wigner has that period). A strong Landau run on a lattice with
+  `v_max = 3` loses a momentum of 0.14 per unit mass by `t = 20`, against 3e-6 with `v_max = 6`,
+  while the relative energy change is 2e-4 in both.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2875,7 +2877,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K304 · The velocity basis of the `f⁻` substep of `LowRankParitySplitting` grows by 12 columns per rank and is dense in `v` from moderate ranks on, so the low rank does not lower the cost of a step there.
+### K304 · On the grid, the velocity basis of the `f⁻` substep of `LowRankParitySplitting` grows by 12 columns per rank and is dense in `v` from moderate ranks on, so the low rank does not lower the cost of a step there.
 
 - **location:** `src/lowrank/parity.jl` `function _velocity_range!(`
 - **evidence:** On the grid the range has `12 (r⁺ + 1)` columns, so it covers all of the `nv/2` odd
@@ -2892,7 +2894,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `the matching accelerations, of the same size`
 - **evidence:** By reading, without a run: with `y = x ./ sqrt.(Λ)` and the loss `‖∇_y H(y) - a‖²`,
   the fit is `a_i = sqrt(Λ_i) ∂H/∂x_i`, a gradient in `x` only where all `Λ_i` are equal. The target
-  `sqrt.(Λ) .* a` would make it one. The loss fixes the sign `a = +∇H`, and the docstring does not
-  name it.
+  `sqrt.(Λ) .* a` would make it one.
 - **kind:** not verified
 - **found:** 2026-12-21, audit of the structure-preserving methods

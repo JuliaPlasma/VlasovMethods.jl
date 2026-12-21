@@ -365,7 +365,7 @@ stays below a bound of order one. The radius grows with the mesh in both gauges.
 ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic splines with ``V = 6``,
 runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge and near 0.0008 in the
 unshifted one. Above the limit ``f^-`` grows, and the run stops with the `ErrorException` of the
-Stage 2 solve, which names the iteration count and not the instability.
+Stage 2 solve, which reports non-convergence or a non-finite iterate and not the instability.
 
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
