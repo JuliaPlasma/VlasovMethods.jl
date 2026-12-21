@@ -239,6 +239,36 @@ end
     @test n_up == COLL_N - 1
 end
 
+@testset "The density is kept up to O(ħ²), $T" for T in (Float64, Float32)
+    # A collision changes the velocity and not the position, so the density mode of a perturbed
+    # drifting Maxwellian must not decay. The lattice covers |v| ≤ 6 for each N, so ħ ∝ 1/N, and
+    # γ ∝ 1/ħ² fixes the relaxation rate of the velocity distribution.
+    density_mode(d) = begin
+        n = vec(sum(abs2.(d.U) .* d.Λ', dims = 2))
+        abs(sum(n[j] * cispi(-T(2) * (j - 1) / length(n)) for j in eachindex(n))) / sum(n)
+    end
+    L = T(4π)
+    f0(x, v) = (1 + cos(x / 2) / 10) * exp(-(v - 1)^2 / 2) / sqrt(2 * T(π))
+    loss = map((32, 64)) do N
+        basis = CoadjointFourierBasis((zero(T), L), N; hbar = 6 * L / (T(π) * N))
+        coll = CoadjointLindbladCollision(basis; γ = T(0.1) / basis.hv^2, T_eq = T(1))
+        ws = CoadjointCollisionWorkspace(coll)
+        d = CoadjointOrbitDistribution(basis, f0)
+        before = coadjoint_invariants(d)
+        mode0 = density_mode(d)
+        for _ in 1:100
+            coadjoint_collision_step!(d, coll, T(0.02), ws)
+        end
+        after = coadjoint_invariants(d)
+        # The collisions act: the mean velocity relaxes towards zero.
+        @test after.momentum / after.mass < T(0.9) * before.momentum / before.mass
+        1 - density_mode(d) / mode0
+    end
+    @test eltype(loss) == T
+    @test 0 < loss[1] < T(5e-3)
+    @test loss[2] < loss[1] / 2
+end
+
 @testset "Trace-preserving Kraus operators, $T" for T in (Float64, Float32)
     basis = _coll_basis(T)
     for γ in (T(0.25), T(1), T(5))
@@ -352,6 +382,12 @@ function _relative_entropy(d, F, π_n::Vector{T}) where {T}
     return D
 end
 
+# The relative entropy Σ_n p_n log(p_n / π_n) of the momentum distribution p = diag(F ρ Fᴴ) of ρ.
+function _momentum_relative_entropy(d, F, π_n::Vector{T}) where {T}
+    p = vec(sum(abs2.(F * d.U) .* d.Λ', dims = 2)) ./ sum(d.Λ)
+    return sum(p[n] > zero(T) ? p[n] * log(p[n] / π_n[n]) : zero(T) for n in eachindex(p))
+end
+
 # The initial states of the relaxation runs: name => (T_eq, orbital), each normalised to mass one.
 function _relaxation_states(basis::CoadjointFourierBasis{T}) where {T}
     x = basis.x
@@ -406,11 +442,12 @@ end
         @test max_unitary_err < _unitary_tol(T)
         @test min_Λ >= zero(T)
         @test D isa T && max_mass_err isa T && max_unitary_err isa T
-        if dt == T(5)
-            @test D <= D0 / 10
-        else
-            @test D <= sqrt(eps(T))
-        end
+        # The collisions keep the density, so an inhomogeneous state does not reach the uniform
+        # Gibbs state; its momentum distribution does. The superposition of the momenta ±7 loses
+        # its coherence at the edge of the lattice and counts as homogeneous.
+        bound = dt == T(5) ? D0 / 10 : sqrt(eps(T))
+        @test _momentum_relative_entropy(d, F, π_n) <= bound
+        name in (:kick7, :pm7, :cold7) && @test D <= bound
     end
 
     # σ*_h is the fixed point of one Kraus step, for each temperature and step.
@@ -425,14 +462,16 @@ end
         @test opnorm(_rho(d) - σ) <= 64 * eps(T)
     end
 
-    # The fixed point is the Gibbs state up to O(γ dt): from the pure fixture at t = 200 the
+    # The fixed point is the Gibbs state up to O(γ dt): from the plane wave k = 7 at t = 200 the
     # distance to the Gibbs state halves with dt and is small.
     ρG = _gibbs(basis, T(1))
+    T_eq7, ψ7 = _relaxation_states(basis).kick7
+    @test T_eq7 == T(1)
     final_err = T[]
     for dt in (T(0.1), T(0.05))
         coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1))
         ws = CoadjointCollisionWorkspace(coll)
-        d = _pure_state(basis)
+        d = CoadjointOrbitDistribution(basis, reshape(ψ7 ./ norm(ψ7), :, 1), T[1])
         for _ in 1:round(Int, T(200) / dt)
             coadjoint_collision_step!(d, coll, dt, ws)
         end
