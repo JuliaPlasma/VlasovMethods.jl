@@ -53,6 +53,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **`test/quality/explicit_imports.jl` uses `test_explicit_imports` for the package and all four
+  extensions.** Replaced the standalone `check_*` calls on `VlasovMethods`,
+  `MultiModalAutoEncoderExt` and `VlasovMethodsMakieExt` with `test_explicit_imports` calls, and
+  added `VlasovMethodsElectromagneticFieldsExt` and `VlasovMethodsHNNExt` so all four extensions
+  run all seven ExplicitImports checks.
+
 - **Dead internal helpers and unused workspace fields removed, `size(::CollisionTensor)` made
   type-stable (K28, partial), and moment projections tested.** Removed the uncalled internal
   helpers `compute_f_densities` and `compute_df_densities`, the uncalled two-argument method
