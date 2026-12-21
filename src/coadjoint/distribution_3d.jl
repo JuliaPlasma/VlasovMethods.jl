@@ -1178,11 +1178,16 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
     τ_y = sin(θ_sub) / qB0
     (isfinite(τ_x) && isfinite(τ_y)) ||
         _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
-    for _ in 1:nsub
-        _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
-        _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
-        _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
+    _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
+    _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
+    if nsub > 1
+        two_τ_x = T(2) * τ_x
+        for _ in 2:nsub
+            _fourier_3d_magnetic_x_shear!(U, basis, data, two_τ_x)
+            _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
+        end
     end
+    _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
 
     phz = data.phz
     _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
@@ -1245,6 +1250,21 @@ function _coadjoint_step_3d_impl!(d::CoadjointOrbitDistribution3D{T},
     try
         if method.order == 2
             _fourier_3d_strang_substep!(U, Λ, basis, data, τ_T)
+        elseif iszero(data.B0)
+            w1, w0 = _yoshida_weights(T)
+            τ1 = w1 * τ_T
+            τ0 = w0 * τ_T
+            (isfinite(τ1) && isfinite(τ0)) ||
+                _throw_phase_overflow("3D Fourier kinetic x", T)
+            half_τ1 = T(0.5) * τ1
+            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+            _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
+            _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
+            _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
+            _fourier_3d_potential_kick!(U, Λ, basis, data, τ0)
+            _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
+            _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
+            _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
         else
             w1, w0 = _yoshida_weights(T)
             _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)

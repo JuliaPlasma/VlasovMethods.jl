@@ -1233,6 +1233,16 @@ end
     @test startswith(err4.msg, "coadjoint_maxwell_step!:")
     @test _matches_snapshot_2d(st_y4, snap_rb)
 
+    # Order-4 substep overflow when w1 * τ is finite but w0 * τ overflows to -Inf
+    Z_ov = zeros(T, 4, 4)
+    U_ov = fill(Complex{T}(inv(T(4))), 4, 4, 1)
+    st_sub_ov = CoadjointMaxwellState2D(b_sq, U_ov, T[zero(T)], Z_ov, Z_ov, Z_ov, Z_ov)
+    snap_sub_ov = _snapshot_maxwell_2d(st_sub_ov)
+    τ_w0_ov = floatmax(T) / T(1.5)
+    @test_throws Regex("^coadjoint_maxwell_step!: 2D substep overflowed in $T\$") coadjoint_maxwell_step!(
+        st_sub_ov, CoadjointMaxwellSplitting(4; diamagnetic = false), τ_w0_ov)
+    @test _matches_snapshot_2d(st_sub_ov, snap_sub_ov)
+
     # Also test plasma frequency overflow rollback and extreme-scale orbital overflow rollback
     if T === Float32
         st_wp_ovf = CoadjointMaxwellState2D(b_sq, st_rb.U, fill(1.0f10, size(st_rb, 3)),
@@ -1420,10 +1430,18 @@ end
         coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
         coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
         @test eltype(st4.U) === Complex{T}
-        @test eltype(st4.Ax) === T && eltype(st4.Ex_perp) === T
+        @test eltype(st4.Ax) === T && eltype(st4.Ay) === T
+        @test eltype(st4.Ex_perp) === T && eltype(st4.Ey_perp) === T
         @test st4.U != st0.U && st4.Ax != st0.Ax
         for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay),
             (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp))
+            @test norm(a - b) / norm(b) <= 256 * eps(T)
+        end
+
+        # Order-4 time-reversibility: forward τ then backward -τ recovers st0.
+        coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws4, -τ)
+        for (a, b) in ((st4.U, st0.U), (st4.Ax, st0.Ax), (st4.Ay, st0.Ay),
+            (st4.Ex_perp, st0.Ex_perp), (st4.Ey_perp, st0.Ey_perp))
             @test norm(a - b) / norm(b) <= 256 * eps(T)
         end
     end

@@ -1055,4 +1055,60 @@ end
     @test_throws r"^coadjoint_step!: 2D Fourier kinetic phase overflowed" coadjoint_step!(
         d_kov, CoadjointSplitting(2), ws_kov, τ_kin_ov)
     @test d_kov.U == U_ksaved
+
+    # Order-4 substep overflow when w1 * τ is finite, w0 * τ overflows to -Inf, and ϕ ≡ 0
+    L_sub_ov = T(1e10)
+    b_sub_ov = CoadjointFourierBasis2D(
+        (zero(T), L_sub_ov), (zero(T), L_sub_ov), 4, 4; hbar = one(T))
+    U_sub_ov = fill(Complex{T}(inv(T(4))), 4, 4, 1)
+    d_sub_ov = CoadjointOrbitDistribution2D(b_sub_ov, copy(U_sub_ov), T[zero(T)])
+    τ_w0_ov = floatmax(T) / T(1.5)
+    @test_throws Regex("^coadjoint_step!: 2D Fourier kinetic phase overflowed in $T\$") coadjoint_step!(
+        d_sub_ov, CoadjointSplitting(4), τ_w0_ov)
+    @test all(((a, b),) -> a === b, zip(d_sub_ov.U, U_sub_ov))
+end
+
+@testset "2D2V order-4 Yoshida composition, reversibility, and workspace reuse, $T" for T in (
+    Float64, Float32)
+    Lx, Ly = T(4π), T(3π)
+    basis = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 8, 6; hbar = one(T))
+    f0 = _oblique_maxwellian_2d(T, Lx, Ly; alpha = T(0.2))
+    d0 = CoadjointOrbitDistribution2D(basis, f0; q = T(-1.3), rmax = 4)
+    τ = T(0.12)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    # One order-4 step vs three order-2 substeps (w1 τ, w0 τ, w1 τ).
+    d4 = CoadjointOrbitDistribution2D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    d2 = CoadjointOrbitDistribution2D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    ws4 = CoadjointWorkspace(d4)
+    ws2 = CoadjointWorkspace(d2)
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w0 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    @test eltype(d4.U) === Complex{T}
+    @test d4.U != d0.U
+    @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
+
+    # Order-4 time-reversibility.
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, -τ)
+    @test eltype(d4.U) === Complex{T}
+    @test norm(d4.U - d0.U) / norm(d0.U) <= 256 * eps(T)
+
+    # Workspace reuse after mutating d.U between order-4 calls matches a fresh workspace bitwise.
+    d_reused = CoadjointOrbitDistribution2D(basis, copy(d0.U), copy(d0.Λ); q = d0.q)
+    ws_reused = CoadjointWorkspace(d_reused)
+    coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+    slice1 = copy(d_reused.U[1, :, :])
+    d_reused.U[1, :, :] .= d_reused.U[4, :, :]
+    d_reused.U[4, :, :] .= slice1
+    d_fresh = CoadjointOrbitDistribution2D(
+        basis, copy(d_reused.U), copy(d_reused.Λ); q = d_reused.q)
+    ws_fresh = CoadjointWorkspace(d_fresh)
+    coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+    coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
+    @test eltype(d_reused.U) === Complex{T}
+    @test d_reused.U == d_fresh.U
 end

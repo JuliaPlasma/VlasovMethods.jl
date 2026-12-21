@@ -1585,6 +1585,17 @@ end
         @test _matches_snapshot_3d_exact(st_test, snap_rb)
     end
 
+    # Order-4 substep overflow when w1 * τ is finite but w0 * τ overflows to -Inf
+    Z_ov3 = zeros(T, 4, 4, 4)
+    U_ov3 = fill(Complex{T}(inv(T(8))), 4, 4, 4, 1)
+    st_sub_ov3 = CoadjointMaxwellState3D(
+        b_sq, U_ov3, T[zero(T)], Z_ov3, Z_ov3, Z_ov3, Z_ov3, Z_ov3, Z_ov3)
+    snap_sub_ov3 = _snapshot_maxwell_3d(st_sub_ov3)
+    τ_w0_ov3 = floatmax(T) / T(1.5)
+    @test_throws Regex("^coadjoint_maxwell_step!: 3D substep overflowed in $T\$") coadjoint_maxwell_step!(
+        st_sub_ov3, CoadjointMaxwellSplitting(4; diamagnetic = false), τ_w0_ov3)
+    @test _matches_snapshot_3d_exact(st_sub_ov3, snap_sub_ov3)
+
     # The kinetic substep along each axis names that axis in its overflow message
     for (d, name) in ((1, "x"), (2, "y"), (3, "z"))
         st_ax = _copy_maxwell_3d(st_rb)
@@ -1774,11 +1785,21 @@ end
         coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
         coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
         @test eltype(st4.U) === Complex{T}
-        @test eltype(st4.Ax) === T && eltype(st4.Ez_perp) === T
+        @test eltype(st4.Ax) === T && eltype(st4.Ay) === T && eltype(st4.Az) === T
+        @test eltype(st4.Ex_perp) === T && eltype(st4.Ey_perp) === T &&
+              eltype(st4.Ez_perp) === T
         @test st4.U != st0.U && st4.Ax != st0.Ax
         for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay), (st4.Az, st2.Az),
             (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp),
             (st4.Ez_perp, st2.Ez_perp))
+            @test norm(a - b) / norm(b) <= 256 * eps(T)
+        end
+
+        # Order-4 time-reversibility: forward τ then backward -τ recovers st0.
+        coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws4, -τ)
+        for (a, b) in ((st4.U, st0.U), (st4.Ax, st0.Ax), (st4.Ay, st0.Ay), (st4.Az, st0.Az),
+            (st4.Ex_perp, st0.Ex_perp), (st4.Ey_perp, st0.Ey_perp),
+            (st4.Ez_perp, st0.Ez_perp))
             @test norm(a - b) / norm(b) <= 256 * eps(T)
         end
     end
