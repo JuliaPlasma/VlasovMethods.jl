@@ -76,7 +76,7 @@ function rich(P)
 end
 
 distribution(P, F) = TensorSplineDistribution(P.xb, P.vb, F)
-coefficients(Y) = TensorSplineDistribution(Y).coefficients
+coefficients(Y) = parity_merge(Y.f0, dense(Y.plus), dense(Y.minus))
 rel(a, b) = norm(a .- b) / norm(b)
 ranks(Y) = (size(Y.plus.S, 1), size(Y.minus.S, 1))
 status(Y) = all(isfinite, Y.plus.S) && all(isfinite, Y.minus.S)
@@ -124,6 +124,7 @@ end
         F = rich(P)
         Yf = LowRankParityDistribution(distribution(P, F), (16, 16))
         @test eltypes_are(Yf, T)
+        @test TensorSplineDistribution(Yf).coefficients == coefficients(Yf)
         @test rel(coefficients(Yf), F) ≤ 100 * eps(T)
 
         Y = LowRankParityDistribution(distribution(P, F), (4, 3))
@@ -160,53 +161,62 @@ end
     end
 end
 
-@testset "the bases and three steps on the parity factors of the space against the reference, $T" for T in PRECISIONS
+@testset "the bases and three steps on the parity factors of the space against the reference" begin
     # The references factorise Eᵀ Mv E in every call of the parity basis and form the midpoint of
     # the Newton–GMRES residual by broadcast (`test/helpers/reference_lowrank_path.jl`). A step
     # makes the parity bases of two f⁻ substeps and one f⁺ step, 3 with :unweighted; :weighted
     # adds those of the three fixed modes and of the three truncations, 15 in all. A :gmres step
     # solves three midpoints, those of the K-, the L- and the S-step of f⁺.
-    for P in (fixture_A(T), fixture_A33(T))
-        A = T.(randn(Xoshiro(4), P.nv, 7))
-        for parity in (+1, -1)
-            for V₀ in (zeros(T, P.nv, 0), VM._parity_fixed_modes(P.space, parity))
-                V = VM._parity_basis(P.space, V₀, A, parity)
-                @test eltype(V) === T
-                @test size(V, 2) == size(V₀, 2) + 7
-                @test agree(V, reference_parity_basis(P.space, V₀, A, parity))
+    cases = []
+    for T in PRECISIONS
+        for P in (fixture_A(T), fixture_A33(T))
+            A = T.(randn(Xoshiro(4), P.nv, 7))
+            for parity in (+1, -1)
+                for V₀ in (zeros(T, P.nv, 0), VM._parity_fixed_modes(P.space, parity))
+                    V = VM._parity_basis(P.space, V₀, A, parity)
+                    @test eltype(V) === T
+                    @test size(V, 2) == size(V₀, 2) + 7
+                    @test agree(V, reference_parity_basis(P.space, V₀, A, parity))
+                end
             end
+        end
+
+        P = fixture_A(T)
+        τ = T(1e-3)
+        Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+        for (truncation, solver) in Iterators.product((:unweighted, :weighted), (
+            :fixedpoint, :gmres))
+            method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
+            function three_steps()
+                local Y = copy_state(Y₀)
+                for s in 1:3
+                    lowrank_step!(Y, method, P.w, (s - 1) * τ, τ)
+                end
+                return Y
+            end
+            push!(cases, (;
+                T, truncation, solver, Y₀, Y = three_steps(), run = three_steps))
         end
     end
-
-    P = fixture_A(T)
-    τ = T(1e-3)
-    Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
-    for (truncation, solver) in Iterators.product((:unweighted, :weighted), (
-        :fixedpoint, :gmres))
-        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = solver)
-        function three_steps()
-            local Y = copy_state(Y₀)
-            for s in 1:3
-                lowrank_step!(Y, method, P.w, (s - 1) * τ, τ)
-            end
-            return Y
+    refs = with_reference_path() do
+        map(cases) do c
+            calls = copy(REFERENCE_CALLS)
+            Y_ref = c.run()
+            deltas = Dict(k => REFERENCE_CALLS[k] - calls[k] for k in keys(calls))
+            return (Y_ref, deltas)
         end
-        Y = three_steps()
-        calls = copy(REFERENCE_CALLS)
-        Y_ref = with_reference_path(three_steps)
-        @test REFERENCE_CALLS[:parity_basis] - calls[:parity_basis] ==
-              3 * (truncation === :weighted ? 15 : 3)
-        @test Y !== Y_ref
-        @test REFERENCE_CALLS[:midpoint_gmres] - calls[:midpoint_gmres] ==
-              (solver === :gmres ? 3 * 3 : 0)
-        @test REFERENCE_CALLS[:fields] > calls[:fields]
+    end
+    for (c, (Y_ref, deltas)) in zip(cases, refs)
+        @test deltas[:parity_basis] == 3 * (c.truncation === :weighted ? 15 : 3)
+        @test c.Y !== Y_ref
+        @test deltas[:midpoint_gmres] == (c.solver === :gmres ? 3 * 3 : 0)
+        @test deltas[:fields] > 0
         # two f⁻ substeps and one f⁺ step per step; a :fixedpoint step iterates three midpoints
-        @test REFERENCE_CALLS[:steps] - calls[:steps] == 3 * 3
-        @test REFERENCE_CALLS[:parity_midpoint] - calls[:parity_midpoint] ==
-              (solver === :fixedpoint ? 3 * 3 : 0)
-        @test status(Y) && eltypes_are(Y, T)
-        @test !isequal(snapshot(Y), snapshot(Y₀))
-        @test agree(snapshot(Y), snapshot(Y_ref))
+        @test deltas[:steps] == 3 * 3
+        @test deltas[:parity_midpoint] == (c.solver === :fixedpoint ? 3 * 3 : 0)
+        @test status(c.Y) && eltypes_are(c.Y, c.T)
+        @test !isequal(snapshot(c.Y), snapshot(c.Y₀))
+        @test agree(snapshot(c.Y), snapshot(Y_ref))
     end
 end
 
@@ -992,24 +1002,35 @@ end
     end
 end
 
-@testset "a stiff :gmres step on the midpoint buffer against the reference, $T" for T in PRECISIONS
+@testset "a stiff :gmres step on the midpoint buffer against the reference" begin
     # At τ = 1e-3 the Float32 solves stop after one Newton iteration, whose residual reads the
     # midpoint at y₀ only; the stiff step at τ = 0.2 iterates, so each residual reads its own
     # midpoint. The reference forms it by broadcast (`test/helpers/reference_lowrank_path.jl`).
-    P = fixture_A3(T)
-    Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
-    for truncation in (:unweighted, :weighted)
-        method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
-        stiff_step() = lowrank_step!(copy_state(Y₀), method, P.w, 0, T(0.2))
-        Y = stiff_step()
-        calls = REFERENCE_CALLS[:midpoint_gmres]
-        fields = REFERENCE_CALLS[:fields]
-        Y_ref = with_reference_path(stiff_step)
-        @test REFERENCE_CALLS[:midpoint_gmres] - calls == 3
-        @test REFERENCE_CALLS[:fields] > fields
-        @test status(Y) && eltypes_are(Y, T)
-        @test rel(coefficients(Y), coefficients(Y₀)) > T(1e-2)
-        @test agree(snapshot(Y), snapshot(Y_ref))
+    cases = []
+    for T in PRECISIONS
+        P = fixture_A3(T)
+        Y₀ = LowRankParityDistribution(distribution(P, ped_odd(P)), (6, 6))
+        for truncation in (:unweighted, :weighted)
+            method = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+            stiff_step() = lowrank_step!(copy_state(Y₀), method, P.w, 0, T(0.2))
+            push!(cases, (; T, Y₀, Y = stiff_step(), run = stiff_step))
+        end
+    end
+    refs = with_reference_path() do
+        map(cases) do c
+            calls = REFERENCE_CALLS[:midpoint_gmres]
+            fields = REFERENCE_CALLS[:fields]
+            Y_ref = c.run()
+            return (Y_ref, REFERENCE_CALLS[:midpoint_gmres] - calls,
+                REFERENCE_CALLS[:fields] - fields)
+        end
+    end
+    for (c, (Y_ref, gmres_calls, field_calls)) in zip(cases, refs)
+        @test gmres_calls == 3
+        @test field_calls > 0
+        @test status(c.Y) && eltypes_are(c.Y, c.T)
+        @test rel(coefficients(c.Y), coefficients(c.Y₀)) > c.T(1e-2)
+        @test agree(snapshot(c.Y), snapshot(Y_ref))
     end
 end
 
@@ -1172,26 +1193,32 @@ end
     end
 end
 
-@testset "one spline field under two weight widths against the reference, $T" for T in PRECISIONS
+@testset "one spline field under two weight widths against the reference" begin
     # the moment bases of σ = 2 after a step under σ = 1, in the store of one field
-    P = fixture_A(T)
-    τ = T(1e-3)
-    Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
-    one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
-    two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
-    lowrank_step!(copy_state(Y₀), one_width, P.w, 0, τ)
-    function three_steps()
-        local Y = copy_state(Y₀)
-        for s in 1:3
-            lowrank_step!(Y, two_width, P.w, (s - 1) * τ, τ)
+    cases = map(PRECISIONS) do T
+        P = fixture_A(T)
+        τ = T(1e-3)
+        Y₀ = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
+        one_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 1)
+        two_width = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
+        lowrank_step!(copy_state(Y₀), one_width, P.w, 0, τ)
+        function three_steps()
+            local Y = copy_state(Y₀)
+            for s in 1:3
+                lowrank_step!(Y, two_width, P.w, (s - 1) * τ, τ)
+            end
+            return Y
         end
-        return Y
+        return (; T, Y = three_steps(), run = three_steps)
     end
-    Y = three_steps()
-    Y_ref = with_reference_path(three_steps)
-    @test Y !== Y_ref
-    @test status(Y) && eltypes_are(Y, T)
-    @test agree(snapshot(Y), snapshot(Y_ref))
+    refs = with_reference_path() do
+        map(c -> c.run(), cases)
+    end
+    for (c, Y_ref) in zip(cases, refs)
+        @test c.Y !== Y_ref
+        @test status(c.Y) && eltypes_are(c.Y, c.T)
+        @test agree(snapshot(c.Y), snapshot(Y_ref))
+    end
 end
 
 @testset "the weighted truncation on two velocity sides of one size, one field, $T" for T in PRECISIONS

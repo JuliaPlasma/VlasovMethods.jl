@@ -81,8 +81,16 @@ end
 # G[s + 2, d + 2] = Σ_j Y[j + s, a] u[j + d] Y[j, c], for s and d in -1:1, periodic in j
 function _shifted_grams(Y, u)
     ũ, r = similar(u), size(Y, 2)
-    return [_shifted_gram!(similar(Y, r, r), Y, s, circshift!(ũ, u, -d))
-            for s in -1:1, d in -1:1]
+    Ys_buf, Yu = similar(Y), similar(Y)
+    G = [similar(Y, r, r) for _ in 1:3, _ in 1:3]
+    for d in -1:1
+        _scale_rows!(Yu, Y, circshift!(ũ, u, -d))
+        for s in -1:1
+            Ys = _shifted_matrix!(Ys_buf, Y, s)
+            mul!(G[s + 2, d + 2], Ys', Yu)
+        end
+    end
+    return G
 end
 
 # the weights P[ex + 2, dx + 2] = Σ_{ev,dv} A[dx, dv, ex, ev] M[ev, dv] of the v part of a ⊗ b,
@@ -109,10 +117,13 @@ end
 
 # K̇[i, c] += Σ_{ex,dx} a[i + dx] Σ_a K[i + ex, a] P[ex, dx][a, c], P from `_vweights`
 function _kterm!(K̇, K, a, P)
-    ã, Z = similar(a), zero(P[1])
-    for ex in -1:1, dx in -1:1
-
-        _shifted_apply!(K̇, K, ex, circshift!(ã, a, -dx), P[ex + 2, dx + 2], Z)
+    ã, Ks_buf, tmp = similar(a), similar(K), similar(K̇)
+    for ex in -1:1
+        Ks = _shifted_matrix!(Ks_buf, K, ex)
+        for dx in -1:1
+            mul!(tmp, Ks, P[ex + 2, dx + 2])
+            _add_scaled_rows!(K̇, circshift!(ã, a, -dx), tmp)
+        end
     end
     return K̇
 end
@@ -130,10 +141,13 @@ end
 
 # L̇[j, c] += Σ_{ev,dv} b[j + dv] Σ_a L[j + ev, a] Q[ev, dv][a, c], Q from `_xweights`
 function _lterm!(L̇, L, b, Q)
-    b̃, Z = similar(b), zero(Q[1])
-    for ev in -1:1, dv in -1:1
-
-        _shifted_apply!(L̇, L, ev, circshift!(b̃, b, -dv), Q[ev + 2, dv + 2], Z)
+    b̃, Ls_buf, tmp = similar(b), similar(L), similar(L̇)
+    for ev in -1:1
+        Ls = _shifted_matrix!(Ls_buf, L, ev)
+        for dv in -1:1
+            mul!(tmp, Ls, Q[ev + 2, dv + 2])
+            _add_scaled_rows!(L̇, circshift!(b̃, b, -dv), tmp)
+        end
     end
     return L̇
 end
