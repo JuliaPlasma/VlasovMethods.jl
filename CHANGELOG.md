@@ -53,6 +53,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Vectorised `GalerkinMidpoint` quadrature and midpoint updates to eliminate coverage-counter
+  overhead.** `_spline_potential!`, `_fill_hamiltonian_kinetic!`, `_contract_averaged_bracket!`,
+  `_midpoint_residual!`, and `_midpoint_jvp!` in `src/splinebased/vlasov_poisson_1d1v.jl` replace
+  their explicit scalar `for` loops with in-place `@.` broadcasts and `map!`. Outputs are bitwise
+  identical to `09dc69c2` in `Float32` and `Float64` (`_midpoint_residual!`, `_midpoint_jvp!`, and
+  5-step `run!`), warm evaluations remain `0 B`, and cold-process `--code-coverage` timings
+  (Julia 1.13.5, `BLAS.set_num_threads(1)`, `--check-bounds=auto`, median of 15 calls, host load
+  average `36–38`) drop across all four `galerkin` fixture sizes: `_midpoint_jvp!` falls from
+  `0.869 → 0.352 ms` (`16×100 Float64`), `0.815 → 0.303 ms` (`16×100 Float32`),
+  `4.533 → 2.569 ms` (`64×128 Float64`), and `4.239 → 1.485 ms` (`64×128 Float32`).
+
 - **Sparse post-loop contractions for `Landau` collision matrix assembly and test-suite runtime
   trims.**
   - `compute_L!` in `src/models/landau.jl` and `_assemble_spline_landau_L_scaled!` in

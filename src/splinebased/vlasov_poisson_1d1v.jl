@@ -406,14 +406,10 @@ function _spline_potential!(ws::_GalerkinMidpointWorkspace{T}, model,
     ι = basis_integrals(dist.xquadrature)
     L = sum(ι)
     mean_b = sum(ws.load) / L
-    @inbounds for i in eachindex(ws.rhs_p)
-        ws.rhs_p[i] = ws.load[i] - mean_b * ι[i]
-    end
+    @. ws.rhs_p = ws.load - mean_b * ι
     PoissonSolvers.solve!(ws.phi, model.potential.solver, ws.rhs_p)
     mean_φ = dot(ι, ws.phi) / L
-    @inbounds for i in eachindex(ws.phi)
-        ws.phi[i] -= mean_φ
-    end
+    @. ws.phi -= mean_φ
     return ws.phi
 end
 
@@ -424,13 +420,8 @@ function _fill_hamiltonian_kinetic!(ws::_GalerkinMidpointWorkspace{T},
     mul!(ws.hfx, transpose(X1), φ̂)
     hf_mat = ws.hf_mat
     hW = ws.hW
-    kv = ws.kv
-    @inbounds for j in axes(hf_mat, 2)
-        kvj = kv[j]
-        for i in axes(hf_mat, 1)
-            hf_mat[i, j] = hW[i] + kvj
-        end
-    end
+    kv_row = transpose(ws.kv)
+    @. hf_mat = hW + kv_row
     return (hf_mat, ws.hfx, ws.hfv)
 end
 
@@ -444,10 +435,9 @@ function _contract_averaged_bracket!(ws::_GalerkinMidpointWorkspace{T},
     mul!(ws.R, X0, ws.T0)
     mul!(ws.R, X1, ws.T1, one(T), one(T))
     three = T(3)
-    @inbounds for idx in eachindex(ws.R)
-        ws.R[idx] /= three
-    end
-    return ws.R
+    R = ws.R
+    @. R /= three
+    return R
 end
 
 # The store of one implicit midpoint step from A: the last iterate `y` of the residual, and the
@@ -475,9 +465,7 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
     n = length(f̄)
     (length(r) == n && length(A) == n && length(y) == n) ||
         _throw_midpoint_length_error(n, length(r), length(A), length(y))
-    @inbounds for idx in eachindex(f̄)
-        f̄[idx] = (A[idx] + y[idx]) / 2
-    end
+    map!((a, b) -> (a + b) / 2, f̄, A, y)
     _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
     φ̂ = _spline_potential!(ws, model, f̄)
     h̄ = _fill_hamiltonian_kinetic!(ws, dist, φ̂)
@@ -492,25 +480,12 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
     hf_mat, hfx, hfv = h̄
     f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
     G00, G01, G10 = ws.G00, ws.G01, ws.G10
-    @inbounds for j in axes(Wmat, 2)
-        hvj = hfv[1, j]
-        for i in axes(Wmat, 1)
-            wij = Wmat[i, j]
-            hij = hf_mat[i, j]
-            hxi = hfx[i]
-            fij = f_val[i, j]
-            fxi = f_x[i, j]
-            fvi = f_v[i, j]
-            G00[i, j] = wij * (hxi * fvi - hvj * fxi)
-            G01[i, j] = wij * (hij * fxi - fij * hxi)
-            G10[i, j] = wij * (fij * hvj - hij * fvi)
-        end
-    end
+    @. G00 = Wmat * (hfx * f_v - hfv * f_x)
+    @. G01 = Wmat * (hf_mat * f_x - f_val * hfx)
+    @. G10 = Wmat * (f_val * hfv - hf_mat * f_v)
     _contract_averaged_bracket!(ws, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
-    @inbounds for idx in eachindex(r)
-        r[idx] = y[idx] - A[idx] - τ * ws.M_out[idx]
-    end
+    map!((yi, ai, mi) -> yi - ai - τ * mi, r, y, A, ws.M_out)
     return r
 end
 
@@ -538,9 +513,7 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
         if !aliases_ws && ws.f̄_y != y
             fill!(ws.f̄_y, T(NaN))
             f̄ = ws.f̄
-            @inbounds for idx in eachindex(f̄)
-                f̄[idx] = (A[idx] + y[idx]) / 2
-            end
+            map!((a, b) -> (a + b) / 2, f̄, A, y)
             _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
         end
     else
@@ -549,9 +522,7 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
         end
         fill!(ws.f̄_y, T(NaN))
         f̄ = ws.f̄
-        @inbounds for idx in eachindex(f̄)
-            f̄[idx] = (A[idx] + y[idx]) / 2
-        end
+        map!((a, b) -> (a + b) / 2, f̄, A, y)
         _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
         φ̂f = _spline_potential!(ws, model, f̄)
         hf_mat, hfx, hfv = _fill_hamiltonian_kinetic!(ws, dist, φ̂f)
@@ -568,32 +539,14 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
     f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
     w_val, w_x, w_v = ws.w_val, ws.w_x, ws.w_v
     G00, G01, G10 = ws.G00, ws.G01, ws.G10
-    @inbounds for j in axes(Wmat, 2)
-        hvj = hfv[1, j]
-        for i in axes(Wmat, 1)
-            wij = Wmat[i, j]
-            hwi = hW[i]
-            hwxi = hWx[i]
-            fij = f_val[i, j]
-            fxi = f_x[i, j]
-            fvi = f_v[i, j]
-            hij = hf_mat[i, j]
-            hxi = hfx[i]
-            wj = w_val[i, j]
-            wxi = w_x[i, j]
-            wvi = w_v[i, j]
-            # Bracket(hW, f̄) with hvW == 0, fused with Bracket(hf, W).
-            G00[i, j] = wij * (hwxi * fvi + hxi * wvi - hvj * wxi)
-            G01[i, j] = wij * (hwi * fxi - fij * hwxi + hij * wxi - wj * hxi)
-            G10[i, j] = wij * (-hwi * fvi + wj * hvj - hij * wvi)
-        end
-    end
+    # Bracket(hW, f̄) with hvW == 0, fused with Bracket(hf, W).
+    @. G00 = Wmat * (hWx * f_v + hfx * w_v - hfv * w_x)
+    @. G01 = Wmat * (hW * f_x - f_val * hWx + hf_mat * w_x - w_val * hfx)
+    @. G10 = Wmat * (-hW * f_v + w_val * hfv - hf_mat * w_v)
     _contract_averaged_bracket!(ws, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
     half_τ = τ / 2
-    @inbounds for idx in eachindex(Jv)
-        Jv[idx] = w[idx] - half_τ * ws.M_out[idx]
-    end
+    map!((wi, mi) -> wi - half_τ * mi, Jv, w, ws.M_out)
     return Jv
 end
 
