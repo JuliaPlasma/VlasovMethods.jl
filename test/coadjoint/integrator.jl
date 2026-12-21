@@ -110,6 +110,11 @@ end
         @test all(f -> isconcretetype(fieldtype(typeof(ws), f)), fieldnames(typeof(ws)))
         @test all(
             f -> isconcretetype(fieldtype(typeof(ws.data), f)), fieldnames(typeof(ws.data)))
+        if basis isa CoadjointFourierBasis
+            @test !hasfield(typeof(ws.data), :ρ)
+        else
+            @test !hasfield(typeof(ws.data), :rhs_pois)
+        end
         @test ws.rank == 4
         @test ws.basis === basis
 

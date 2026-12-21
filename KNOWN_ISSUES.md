@@ -64,10 +64,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K27 · The collision stencils wrap the bounded `v`-grid periodically.
 
-- **location:** `src/gridbased/collisions.jl:66`
-- **evidence:** The four `v`-stencils — `QuadraticCollisions`' call operator (`:66-67`),
-  `ReducedCollisionTensor`'s `getindex` (`:119-120`) and the two `_get_MC̃_*` assemblers
-  (`:174-175`, `:224-225`) — wrap with `mod1`, but the `v`-grid is bounded. At the wrap the second
+- **location:** `src/gridbased/collisions.jl` `j₋ = mod1(j₁-1, quadraticcollisions.nv)`
+- **evidence:** The four `v`-stencils — `QuadraticCollisions`' call operator
+  (`src/gridbased/collisions.jl` `j₋ = mod1(j₁-1, quadraticcollisions.nv)`),
+  `ReducedCollisionTensor`'s `getindex` (`src/gridbased/collisions.jl` `m2₋ = mod1(m2-1, nv)`)
+  and the two `_get_MC̃_*` assemblers (`src/gridbased/collisions.jl` `function _get_MC̃_cubic(`
+  and `src/gridbased/collisions.jl` `function _get_MC̃_quadratic(`) — wrap with `mod1`, but the
+  `v`-grid is bounded. At the wrap the second
   difference of `v` does not vanish, so the two ends couple. Every conservation claim of the two
   docstrings is conditional on `f` vanishing at the ends of the `v`-grid to `eps(T)`. On a grid
   that does not vanish there, the moments drift: on `nx = 4` with
@@ -82,22 +85,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K28 · `CollisionTensor` repeats `PoissonTensor` of GeometricBrackets and does not tie `DT` to its values.
 
-- **location:** `src/gridbased/collisions.jl:3`
+- **location:** `src/gridbased/collisions.jl` `struct CollisionTensor{`
 - **evidence:** The review of #62 found equal entries and equal timings for `CollisionTensor` and
   `GeometricBrackets.PoissonTensor{DT}`, so `ReducedCollisionTensor` could take the latter and the
-  type could go. Independent of that: the constructor `CollisionTensor(DT, nx, nv, f)` (`:8-10`)
-  takes `DT` as a free argument and checks nothing about the values `f` returns, so the element
-  type of the array and the type of its entries can differ. `size(ct)` (`:13`) builds a vector
-  with `ones(Int, 3)` and splats it into a tuple, so it infers `Tuple{Vararg{Int}}`. Whether to
-  replace the type is open.
+  type could go. Independent of that: the constructor `CollisionTensor(DT, nx, nv, f)`
+  (`src/gridbased/collisions.jl` `function CollisionTensor(DT, nx, nv, f)`) takes `DT` as a free
+  argument and checks nothing about the values `f` returns, so the element type of the array and
+  the type of its entries can differ. Whether to replace the type is open.
 - **kind:** defect
 - **found:** #62
 
 ### K29 · The two `_get_MC̃_*` assemblers carry arguments they do not use.
 
-- **location:** `src/gridbased/collisions.jl:157`
-- **evidence:** `h₁` is never read in either assembler (`:157-192`, `:209-238`). `ci` is read only
-  for `size(ci)` (`:158`, `:210`) and for the length check of `v`. The quadratic assembler
+- **location:** `src/gridbased/collisions.jl` `function _get_MC̃_cubic(`
+- **evidence:** `h₁` is never read in either assembler (`src/gridbased/collisions.jl`
+  `function _get_MC̃_cubic(` and `src/gridbased/collisions.jl` `function _get_MC̃_quadratic(`).
+  `ci` is read only for `size(ci)` and for the length check of `v`. The quadratic assembler
   does not read `∫vdv` either. `grep -rn '_get_MC̃_' src test scripts` finds the calls in
   `src/gridbased/collisions.jl` and `test/gridbased/collisions.jl` only. The nine-argument
   signature follows the advisor decision recorded in #62. Whether to shorten it is open.
@@ -106,11 +109,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K32 · The `getindex` of `ReducedCollisionTensor` rebuilds three indices in the innermost loop.
 
-- **location:** `src/gridbased/collisions.jl:107`
-- **evidence:** The loop at `:117-135` builds `M`, `N`, `O` and their linear indices for every
-  `(m1, m2, o2, n2)`, although `M`, `O`, `m` and `o` do not depend on `n2`, and the `v`-stencil
-  of `m2` is the one that `QuadraticCollisions` computes (`:66-67`). The loop can be shorter. No
-  benchmark compares the loop with a shorter form.
+- **location:** `src/gridbased/collisions.jl` `function Base.getindex(rt::ReducedCollisionTensor{DT},`
+- **evidence:** The loop (`src/gridbased/collisions.jl` `for o2 in (m2₋, m2, m2₊)`) builds `M`,
+  `N`, `O` and their linear indices for every `(m1, m2, o2, n2)`, although `M`, `O`, `m` and `o`
+  do not depend on `n2`, and the `v`-stencil of `m2` is the one that `QuadraticCollisions`
+  computes (`src/gridbased/collisions.jl` `j₋ = mod1(j₁-1, quadraticcollisions.nv)`). The loop
+  can be shorter. No benchmark compares the loop with a shorter form.
 - **kind:** not verified
 - **found:** #62
 
@@ -720,7 +724,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K124 · The CI job "Julia 1 - ubuntu-latest - default - verification" takes about 70 minutes on a normal runner, so a runner about 1.6 times slower or more takes it past its timeout of 120 minutes.
 
-- **location:** `test/runtests.jl:87`
+- **location:** `test/runtests.jl` `"verification" => [`
 - **evidence:** `split = true` gives the `verification` group a job of its own, but the group
   alone holds about 104 minutes of test time on two workers. In CI run 45340940249 (westus, a
   head without "Projector Splitting Rates") the job took 56 minutes: 14 minutes of setup and
@@ -830,7 +834,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K134 · The macOS CI jobs of the test group `galerkin` take about 120 minutes, the timeout of the job, so the job "Julia 1 - macOS-latest - default - galerkin" is red on the weekly run, a tag and a run by hand.
 
-- **location:** `test/runtests.jl:97`
+- **location:** `test/runtests.jl` `"galerkin" => [`
 - **evidence:** in the full-matrix CI run 45789228548 (`workflow_dispatch`), "Julia 1 -
   macOS-latest - default - galerkin" was cancelled at its timeout of 120 minutes, and "Julia min -
   macOS-latest - default - galerkin" passed in 119 min 51 s; the Windows jobs of the group took
@@ -2662,3 +2666,43 @@ has left the file, or that lived only on a merged branch, stays taken.
   (`Float32`) at scale `1e4`, and `6.65e15` (`Float64`) and `1.26e7` (`Float32`) at scale `1e8`.
 - **kind:** found late
 - **found:** 2026-12-20, round-1 critic of the coadjoint hoist pull request (1D Strang substep and Maxwell Yoshida-junction potential reuse clauses)
+
+### K288 · `CollisionTensor` accepts negative `nx` and `nv`, and `Base.size(ct)` multiplies without an overflow guard.
+
+- **location:** `src/gridbased/collisions.jl` `function Base.size(ct::CollisionTensor)`
+- **evidence:** `CollisionTensor(DT, nx, nv, f)` (`src/gridbased/collisions.jl`
+  `function CollisionTensor(DT, nx, nv, f)`) stores `nx` and `nv` with no sign check, and
+  `Base.size(ct::CollisionTensor)` (`src/gridbased/collisions.jl`
+  `function Base.size(ct::CollisionTensor)`) computes `n = ct.nx * ct.nv` in plain `Int`
+  arithmetic without checking for overflow.
+- **kind:** found late
+- **found:** 2026-12-21, the critic of the pull request that removes dead code and makes
+  `Base.size(::CollisionTensor)` type-stable (kept as on the base by the spec's `size` clause)
+
+### K289 · The moment projections of `src/projections/density.jl` throw `InexactError` on `NaN`, return `NaN` for momentum and second moment on `±Inf`, and narrow a `Float64` `SplineDistribution` on `Float32` velocities.
+
+- **location:** `src/projections/density.jl` `function projection(moment::Function, distribution::SplineDistribution,`
+- **evidence:** `projection_density` (`src/projections/density.jl` `function projection_density(`),
+  `projection_momentum` (`src/projections/density.jl` `function projection_momentum(`),
+  `projection_second_moment` (`src/projections/density.jl` `function projection_second_moment(`)
+  and `projection(moment::Function, distribution::SplineDistribution, vp; isDerivative)`
+  (`src/projections/density.jl` `return sum(moment.(vp) .* fs.(vp))`) evaluate the spline
+  pointwise with no non-finite guard or precision promotion: `NaN` velocities reach spline
+  evaluation and throw `InexactError`, `±Inf` velocities yield `Inf * 0 = NaN` in momentum and
+  second moment, and passing `Float32` velocities to a `Float64` `SplineDistribution` narrows the
+  result to `Float32`.
+- **kind:** found late
+- **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
+  projection tests (the four projection functions are kept unchanged by the spec)
+
+### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+
+- **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
+- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`
+  (`test/coadjoint/integrator.jl` `function _alloc_step(`) and asserts `== 0` unconditionally
+  (`test/coadjoint/integrator.jl`
+  `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`) without checking
+  `Base.JLOptions().check_bounds != 1`.
+- **kind:** missing test
+- **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
+  coadjoint workspace fields
