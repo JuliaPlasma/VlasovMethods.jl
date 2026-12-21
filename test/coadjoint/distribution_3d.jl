@@ -1214,6 +1214,18 @@ end
     @test_throws r"^coadjoint_step!: 3D Fourier step produced non-finite orbitals" coadjoint_step!(
         d_big, CoadjointSplitting(2), ws_big, T(0.1))
     @test all(((a, b),) -> a === b, zip(d_big.U, U_bsaved))
+
+    # Order-4 substep overflow when w1 * τ is finite, w0 * τ overflows to -Inf, and ϕ ≡ 0
+    L_sub_ov3 = T(1e10)
+    b_sub_ov3 = CoadjointFourierBasis3D(
+        (zero(T), L_sub_ov3), (zero(T), L_sub_ov3), (zero(T), L_sub_ov3), 4, 4, 4;
+        hbar = one(T))
+    U_sub_ov3 = fill(Complex{T}(inv(T(8))), 4, 4, 4, 1)
+    d_sub_ov3 = CoadjointOrbitDistribution3D(b_sub_ov3, copy(U_sub_ov3), T[zero(T)])
+    τ_w0_ov3 = floatmax(T) / T(1.5)
+    @test_throws Regex("^coadjoint_step!: 3D Fourier kinetic x phase overflowed in $T\$") coadjoint_step!(
+        d_sub_ov3, CoadjointSplitting(4), τ_w0_ov3)
+    @test all(((a, b),) -> a === b, zip(d_sub_ov3.U, U_sub_ov3))
 end
 
 @testset "3D3V order-4 Yoshida composition, reversibility, and workspace reuse, $T" for T in (

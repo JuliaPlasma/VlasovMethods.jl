@@ -1055,6 +1055,17 @@ end
     @test_throws r"^coadjoint_step!: 2D Fourier kinetic phase overflowed" coadjoint_step!(
         d_kov, CoadjointSplitting(2), ws_kov, τ_kin_ov)
     @test d_kov.U == U_ksaved
+
+    # Order-4 substep overflow when w1 * τ is finite, w0 * τ overflows to -Inf, and ϕ ≡ 0
+    L_sub_ov = T(1e10)
+    b_sub_ov = CoadjointFourierBasis2D(
+        (zero(T), L_sub_ov), (zero(T), L_sub_ov), 4, 4; hbar = one(T))
+    U_sub_ov = fill(Complex{T}(inv(T(4))), 4, 4, 1)
+    d_sub_ov = CoadjointOrbitDistribution2D(b_sub_ov, copy(U_sub_ov), T[zero(T)])
+    τ_w0_ov = floatmax(T) / T(1.5)
+    @test_throws Regex("^coadjoint_step!: 2D Fourier kinetic phase overflowed in $T\$") coadjoint_step!(
+        d_sub_ov, CoadjointSplitting(4), τ_w0_ov)
+    @test all(((a, b),) -> a === b, zip(d_sub_ov.U, U_sub_ov))
 end
 
 @testset "2D2V order-4 Yoshida composition, reversibility, and workspace reuse, $T" for T in (

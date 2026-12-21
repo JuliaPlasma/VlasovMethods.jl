@@ -1254,6 +1254,8 @@ function _coadjoint_step_3d_impl!(d::CoadjointOrbitDistribution3D{T},
             w1, w0 = _yoshida_weights(T)
             τ1 = w1 * τ_T
             τ0 = w0 * τ_T
+            (isfinite(τ1) && isfinite(τ0)) ||
+                _throw_phase_overflow("3D Fourier kinetic x", T)
             half_τ1 = T(0.5) * τ1
             τ_mid = T(0.5) * ((w1 + w0) * τ_T)
             _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
