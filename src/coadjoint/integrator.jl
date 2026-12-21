@@ -402,16 +402,19 @@ function _potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
     return nothing
 end
 
-function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+function _coadjoint_potential_step!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
-        τ_sub::T, reuse_potential::Bool = false) where {T}
-    N, r = size(U)
-    half_τ = T(0.5) * τ_sub
-    hbar = basis.hbar
-
+        τ_kick::T, reuse_potential::Bool = false) where {T}
     ϕ = reuse_potential ? data.ϕ : _fourier_density_potential!(data, basis, U, Λ)
-    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
+    _potential_kick!(U, ϕ, basis.hbar, τ_kick, "Fourier potential kick")
+    return nothing
+end
 
+function _coadjoint_kinetic_step!(U::Matrix{Complex{T}},
+        basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
+        τ_sub::T) where {T}
+    N, r = size(U)
+    hbar = basis.hbar
     mul!(U, data.plan_fft_U, U)
     T_kin = basis.T_kin
     @inbounds for m in 1:N
@@ -425,9 +428,16 @@ function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         end
     end
     mul!(U, data.plan_ifft_U, U)
+    return nothing
+end
 
-    ϕ = _fourier_density_potential!(data, basis, U, Λ)
-    _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
+function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+        basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
+        τ_sub::T, reuse_potential::Bool = false) where {T}
+    half_τ = T(0.5) * τ_sub
+    _coadjoint_potential_step!(U, Λ, basis, data, half_τ, reuse_potential)
+    _coadjoint_kinetic_step!(U, basis, data, τ_sub)
+    _coadjoint_potential_step!(U, Λ, basis, data, half_τ, false)
     return nothing
 end
 
@@ -628,8 +638,10 @@ function _yoshida_weights(::Type{T}) where {T <: AbstractFloat}
     return w1, w0
 end
 
-# Strang or Yoshida step on a 1D Fourier or sine basis; `_strang_substep!` dispatches on the
-# basis. The spline basis has its own method below.
+# Strang or Yoshida step on a 1D Fourier or sine basis; `_strang_substep!`,
+# `_coadjoint_potential_step!`, and `_coadjoint_kinetic_step!` dispatch on the basis. In order 4,
+# the two exact junction potential kicks merge into single kicks of `(w1 + w0) * τ_T / 2`.
+# The spline basis has its own method below.
 function _coadjoint_step_impl!(
         d::CoadjointOrbitDistribution{T},
         method::CoadjointSplitting,
@@ -646,9 +658,17 @@ function _coadjoint_step_impl!(
             _strang_substep!(U, Λ, basis, data, τ_T, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _strang_substep!(U, Λ, basis, data, w1 * τ_T, false)
-            _strang_substep!(U, Λ, basis, data, w0 * τ_T, true)
-            _strang_substep!(U, Λ, basis, data, w1 * τ_T, true)
+            τ1 = w1 * τ_T
+            τ0 = w0 * τ_T
+            half_τ1 = T(0.5) * τ1
+            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+            _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
+            _coadjoint_kinetic_step!(U, basis, data, τ1)
+            _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
+            _coadjoint_kinetic_step!(U, basis, data, τ0)
+            _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
+            _coadjoint_kinetic_step!(U, basis, data, τ1)
+            _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
         end
     catch
         copyto!(U, data.U_backup)

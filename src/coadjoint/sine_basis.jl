@@ -224,16 +224,18 @@ function _sine_energy_potential(basis::CoadjointSineBasis{T}, n::Vector{T}, ϕ::
     return T(0.5) * hx * energy + mass * (mass * (L / T(24)))
 end
 
-function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
-        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T,
+function _coadjoint_potential_step!(U::Matrix{Complex{T}}, Λ::Vector{T},
+        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_kick::T,
         reuse_potential::Bool = false) where {T}
-    K, r = size(U)
-    half_τ = T(0.5) * τ_sub
-    hbar = basis.hbar
-
     ϕ = reuse_potential ? data.ϕ : _coadjoint_density_potential!(data, basis, U, Λ)[2]
-    _potential_kick!(U, ϕ, hbar, half_τ, "sine potential kick")
+    _potential_kick!(U, ϕ, basis.hbar, τ_kick, "sine potential kick")
+    return nothing
+end
 
+function _coadjoint_kinetic_step!(U::Matrix{Complex{T}},
+        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T) where {T}
+    K, r = size(U)
+    hbar = basis.hbar
     # Orthonormal DST-I, kinetic phase, inverse DST-I; both scalings 1 / √(2(K + 1)) are
     # applied together with the phase.
     data.plan_dst_U * U
@@ -248,9 +250,16 @@ function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         end
     end
     data.plan_dst_U * U
+    return nothing
+end
 
-    _, ϕ = _coadjoint_density_potential!(data, basis, U, Λ)
-    _potential_kick!(U, ϕ, hbar, half_τ, "sine potential kick")
+function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
+        basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_sub::T,
+        reuse_potential::Bool = false) where {T}
+    half_τ = T(0.5) * τ_sub
+    _coadjoint_potential_step!(U, Λ, basis, data, half_τ, reuse_potential)
+    _coadjoint_kinetic_step!(U, basis, data, τ_sub)
+    _coadjoint_potential_step!(U, Λ, basis, data, half_τ, false)
     return nothing
 end
 

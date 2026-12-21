@@ -573,6 +573,11 @@ end
     @test d4.U != d0.U
     @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
 
+    # Order-4 time-reversibility: forward τ then backward -τ recovers d0.U to round-off.
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, -τ)
+    @test eltype(d4.U) === Complex{T}
+    @test norm(d4.U - d0.U) / norm(d0.U) <= 256 * eps(T)
+
     # No cross-call potential carry: two order-4 steps on one workspace with d.U changed
     # between them match a second step on a fresh workspace bitwise.
     for mutate_kind in (:phase, :swap)

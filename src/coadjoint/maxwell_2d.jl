@@ -1286,18 +1286,13 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     return nothing
 end
 
-# Symmetric 4-piece Peierls–Coulomb Strang substep:
-# Φ_EM(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_EM(τ/2).
-# With B0 ≠ 0, Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) runs as n = max(1, ⌈2 |q B0| τ⌉) cyclotron subcycles
-# Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / n.
-function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
+# Peierls–Coulomb kinetic sweeps Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) with summed Leray projection.
+# With B0 ≠ 0, runs n = max(1, ⌈2 |q B0 τ|⌉) cyclotron subcycles with interior adjacent
+# Φ_x(δ/2) ∘ Φ_x(δ/2) merged into Φ_x(δ), where δ = τ / n.
+function _maxwell_2d_kinetic_sweeps!(st::CoadjointMaxwellState2D{T},
         data::_MaxwellFourier2DWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool,
-        reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
-    isfinite(τ_sub) || _throw_maxwell_overflow("2D substep", T)
+        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
     half_τ = T(0.5) * τ_sub
-    _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_2d_step_phi!(st, data, half_τ, reuse_potential)
     _maxwell_2d_prepare_peierls!(st, data, Val(1))
     _maxwell_2d_prepare_peierls!(st, data, Val(2))
     fill!(data.ΔQx, zero(T))
@@ -1315,13 +1310,29 @@ function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
         n_cyc = max(1, Int(n_cyc_f))
         δ = τ_sub / T(n_cyc)
         half_δ = T(0.5) * δ
-        for _ in 1:n_cyc
-            _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
+        _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
+        _maxwell_2d_step_axis!(st, data, δ, ωp2, diamagnetic, Val(2))
+        for _ in 2:n_cyc
+            _maxwell_2d_step_axis!(st, data, δ, ωp2, diamagnetic, Val(1))
             _maxwell_2d_step_axis!(st, data, δ, ωp2, diamagnetic, Val(2))
-            _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
         end
+        _maxwell_2d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
     end
     _maxwell_2d_apply_leray!(st, data)
+    return nothing
+end
+
+# Symmetric 4-piece Peierls–Coulomb Strang substep:
+# Φ_EM(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_x(τ/2) ∘ Φ_y(τ) ∘ Φ_x(τ/2) ∘ Φ_phi(τ/2) ∘ Φ_EM(τ/2).
+function _maxwell_2d_strang_substep!(st::CoadjointMaxwellState2D{T},
+        data::_MaxwellFourier2DWorkspaceData{T},
+        τ_sub::T, ωp2::T, diamagnetic::Bool,
+        reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
+    isfinite(τ_sub) || _throw_maxwell_overflow("2D substep", T)
+    half_τ = T(0.5) * τ_sub
+    _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
+    _maxwell_2d_step_phi!(st, data, half_τ, reuse_potential)
+    _maxwell_2d_kinetic_sweeps!(st, data, τ_sub, ωp2, diamagnetic)
     _maxwell_2d_step_phi!(st, data, half_τ, false)
     _maxwell_2d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
@@ -1343,10 +1354,25 @@ function _coadjoint_maxwell_step_2d_impl!(st::CoadjointMaxwellState2D{T},
         if method.order == 2
             _maxwell_2d_strang_substep!(st, data, τ_T, ωp2, dia, false)
         else
+            # Φ_phi and Φ_EM act on disjoint arrays (U vs A, E_perp) and commute identically,
+            # so each Yoshida junction collapses to one Φ_phi and one Φ_EM of (w1 + w0) τ / 2.
             w1, w0 = _yoshida_weights(T)
-            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, false)
-            _maxwell_2d_strang_substep!(st, data, w0 * τ_T, ωp2, dia, true)
-            _maxwell_2d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, true)
+            τ1 = w1 * τ_T
+            τ0 = w0 * τ_T
+            (isfinite(τ1) && isfinite(τ0)) || _throw_maxwell_overflow("2D substep", T)
+            half_τ1 = T(0.5) * τ1
+            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+            _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
+            _maxwell_2d_step_phi!(st, data, half_τ1, false)
+            _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+            _maxwell_2d_step_phi!(st, data, τ_mid, false)
+            _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
+            _maxwell_2d_kinetic_sweeps!(st, data, τ0, ωp2, dia)
+            _maxwell_2d_step_phi!(st, data, τ_mid, false)
+            _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
+            _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+            _maxwell_2d_step_phi!(st, data, half_τ1, false)
+            _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
         end
         all(isfinite, st.U) || _throw_maxwell_overflow("2D Fourier orbital update", T)
     catch

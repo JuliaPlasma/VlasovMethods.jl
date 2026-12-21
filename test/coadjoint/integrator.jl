@@ -1153,6 +1153,26 @@ end
     @test d4.U != d0.U
     @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
 
+    # Order-4 time-reversibility: forward τ then backward -τ recovers d0.U to round-off.
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, -τ)
+    @test eltype(d4.U) === Complex{T}
+    @test norm(d4.U - d0.U) / norm(d0.U) <= 256 * eps(T)
+
+    # 1D spline order-4 composition stays unmerged and agrees with three order-2 substeps.
+    bs = CoadjointSplineBasis((zero(T), L), N, 3; hbar)
+    ds0 = CoadjointOrbitDistribution(bs, _modulated_maxwellian(T, L); rmax = r)
+    ds4 = CoadjointOrbitDistribution(bs, copy(ds0.U), copy(ds0.Λ))
+    ds2 = CoadjointOrbitDistribution(bs, copy(ds0.U), copy(ds0.Λ))
+    wss4 = CoadjointWorkspace(ds4)
+    wss2 = CoadjointWorkspace(ds2)
+    coadjoint_step!(ds4, CoadjointSplitting(4), wss4, τ)
+    coadjoint_step!(ds2, CoadjointSplitting(2), wss2, w1 * τ)
+    coadjoint_step!(ds2, CoadjointSplitting(2), wss2, w0 * τ)
+    coadjoint_step!(ds2, CoadjointSplitting(2), wss2, w1 * τ)
+    @test eltype(ds4.U) === Complex{T}
+    @test ds4.U != ds0.U
+    @test ds4.U == ds2.U
+
     # No cross-call potential carry: two order-4 steps on one workspace with d.U changed
     # between them match a second step on a fresh workspace bitwise.
     for mutate_kind in (:phase, :swap)
