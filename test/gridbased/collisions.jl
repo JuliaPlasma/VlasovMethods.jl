@@ -336,6 +336,9 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
             @test size(ct, 2) == n
             @test size(ct, 3) == n
             @test size(ct, 4) == 1
+            @test_throws BoundsError((n, n, n), 0) size(ct, 0)
+            @test_throws BoundsError((n, n, n), -1) size(ct, -1)
+            @test_throws r"^InexactError: " size(ct, 1.5)
             @test length(ct) == n^3
 
             @test !hasmethod(VlasovMethods.ReducedCollisionTensor,

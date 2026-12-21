@@ -14,7 +14,6 @@ function Base.size(ct::CollisionTensor)
     n = ct.nx * ct.nv
     return (n, n, n)
 end
-Base.size(ct::CollisionTensor, i) = i ≥ 1 && i ≤ 3 ? ct.nx * ct.nv : 1
 
 _nx(t::CollisionTensor) = t.nx
 _nv(t::CollisionTensor) = t.nv

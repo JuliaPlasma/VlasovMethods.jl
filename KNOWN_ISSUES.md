@@ -2615,17 +2615,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-20, the critic of the pull request that reuses one GeometricSolvers solver
   per run in the grid parity steps
 
-### K284 · `CollisionTensor` accepts negative `nx` and `nv`, `Base.size(ct)` multiplies without an overflow guard, and `Base.size(ct, i)` returns `1` for `i ≤ 0`.
+### K284 · `CollisionTensor` accepts negative `nx` and `nv`, and `Base.size(ct)` multiplies without an overflow guard.
 
 - **location:** `src/gridbased/collisions.jl` `function Base.size(ct::CollisionTensor)`
 - **evidence:** `CollisionTensor(DT, nx, nv, f)` (`src/gridbased/collisions.jl`
-  `function CollisionTensor(DT, nx, nv, f)`) stores `nx` and `nv` with no sign check,
+  `function CollisionTensor(DT, nx, nv, f)`) stores `nx` and `nv` with no sign check, and
   `Base.size(ct::CollisionTensor)` (`src/gridbased/collisions.jl`
   `function Base.size(ct::CollisionTensor)`) computes `n = ct.nx * ct.nv` in plain `Int`
-  arithmetic without checking for overflow, and `Base.size(ct::CollisionTensor, i)`
-  (`src/gridbased/collisions.jl`
-  `Base.size(ct::CollisionTensor, i) = i ≥ 1 && i ≤ 3 ? ct.nx * ct.nv : 1`) returns `1` when
-  `i ≤ 0` instead of throwing `BoundsError`.
+  arithmetic without checking for overflow.
 - **kind:** found late
 - **found:** 2026-12-21, the critic of the pull request that removes dead code and makes
   `Base.size(::CollisionTensor)` type-stable (kept as on the base by the spec's `size` clause)

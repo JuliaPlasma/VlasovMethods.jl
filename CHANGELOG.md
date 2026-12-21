@@ -61,7 +61,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   and `_MaxwellSplineWorkspaceData.rhs_pois` together with their allocations and stores.
   `Base.size(ct::CollisionTensor)` now returns `(n, n, n)` with `n = ct.nx * ct.nv`, so it infers
   `NTuple{3, Int}` instead of `Tuple{Vararg{Int}}` (closing the `size` part of K28; the rest of
-  K28 stays open). The four coadjoint density/potential paths produce bitwise identical potentials
+  K28 stays open), and the redundant two-argument `Base.size(ct::CollisionTensor, i)` method is
+  removed so `size(ct, i)` uses Base's `AbstractArray` fallback (`BoundsError` for `i ≤ 0` instead
+  of `1`, and `InexactError` for non-integer `i` instead of `n`).
+  The four coadjoint density/potential paths produce bitwise identical potentials
   against `cfc0d60b` in `Float32` and `Float64`. Added `test/projections/moment_projections.jl`
   covering `projection_density`, `projection_momentum`, `projection_second_moment` and
   `projection(::Function, ::SplineDistribution, ::AbstractArray; isDerivative)` in `Float32` and
