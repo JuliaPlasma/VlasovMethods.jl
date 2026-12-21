@@ -402,22 +402,76 @@ end
         @test vec(A) == z[:, s + 1]
     end
 
-    # A cache miss on a shared workspace overwrites the workspace buffers in place and must not
-    # leave `cache` or `ws.f̄_y` claiming to hold the previous iterate.
+    # Overwriting a shared workspace on another iterate — via a cache miss, an uncached call,
+    # another cache, or an external cache hit — must never make a subsequent call reuse stale
+    # workspace Hamiltonian buffers for the previous iterate.
     let
-        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
-        cache_m = VlasovMethods._midpoint_cache(method.initial)
         A₀ = copy(method.initial)
         y₁ = vec(A₀) .* T(1.1)
         z₁ = vec(A₀) .* T(0.5)
         w₁ = vec(A₀)
+        Jv_ref = copy(VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, y₁, w₁))
+
+        # (1) cache miss on the same cache
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
         VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
-        Jv_ref = copy(VlasovMethods._midpoint_jvp!(
-            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m))
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
         VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, z₁, w₁, cache_m, ws_m)
-        Jv_after = VlasovMethods._midpoint_jvp!(
-            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m)
-        @test Jv_after == Jv_ref
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (2) interleaved uncached residual on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, nothing, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (3) interleaved residual with a second cache on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        cache_2 = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, cache_2, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (4) interleaved uncached JVP on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, z₁, w₁, nothing, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (5) external non-aliasing cache hit on the same workspace after another cache overwrote it
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        cache_2 = VlasovMethods._midpoint_cache(A₀)
+        cache_ext = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_ext)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, cache_2, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_ext, ws_m) == Jv_ref
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # Mismatched input lengths fail loudly rather than indexing out of bounds.
+        short = Vector{T}(undef, length(y₁) - 1)
+        @test_throws r"^DimensionMismatch: expected midpoint arrays of length" VlasovMethods._midpoint_residual!(
+            short, model, A₀, τ, y₁, nothing, ws_m)
+        @test_throws r"^DimensionMismatch: expected midpoint arrays of length" VlasovMethods._midpoint_jvp!(
+            short, model, A₀, τ, y₁, w₁, nothing, ws_m)
     end
 
     # Warm workspace evaluations of `_midpoint_residual!`, `_midpoint_jvp!`, and a reused
@@ -429,6 +483,7 @@ end
         solver = VlasovMethods._midpoint_solver(method, ws, cache)
         A₀ = copy(method.initial)
         y₀ = vec(A₀)
+        z₀ = y₀ .* T(0.9)
         r_buf = similar(y₀)
         w_buf = copy(y₀)
         Jv_buf = similar(y₀)
@@ -444,7 +499,9 @@ end
             @allocated VlasovMethods._midpoint_step!(sv, w, c, m, a, 1))
         @test res_alloc(r_buf, model, A₀, τ, y₀, cache, ws) == 0
         @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
-        @test step_alloc(solver, ws, cache, method, A₀) < 16_384
+        @test jvp_alloc(Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
+        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
+        @test step_alloc(solver, ws, cache, method, A₀) < 512
     end
 end
 

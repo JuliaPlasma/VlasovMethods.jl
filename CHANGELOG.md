@@ -43,6 +43,14 @@ their own, except for what they removed and narrowed, which is listed in full be
     `test/verification/spline_galerkin_two_stream_rates.jl` into
     `spline_galerkin_landau_rates_float32.jl` and `spline_galerkin_two_stream_rates_float32.jl` for
     balanced parallel test execution.
+  - Five-argument `mul!` accumulation and bracket fusion move numerical outputs by round-off
+    against `624a8a6f` (cold-process Julia 1.13.5, `BLAS.set_num_threads(1)`,
+    `--check-bounds=auto`): on the seeded pedestal fixture of
+    `test/splinebased/vlasov_poisson_1d1v.jl`, `_midpoint_residual!` differs by `9.63 eps(Float64)`
+    / `6.76 eps(Float32)` and `_midpoint_jvp!` by `5.51 eps(Float64)` / `5.58 eps(Float32)`, and
+    on the 3-step Landau solve accepted coefficients differ by `1.66 eps(Float64)` /
+    `1.67 eps(Float32)` (relative L2 norm); cached vs uncached evaluations and reused-solver vs
+    per-step solves are bitwise identical.
 
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of

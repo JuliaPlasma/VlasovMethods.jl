@@ -298,8 +298,8 @@ end
 
 # Reusable workspace for `GalerkinMidpoint` residual, Jacobian-vector product, and multi-step `run!`.
 # Holds all quadrature-grid and coefficient-sized scratch arrays, the Kronecker mass operator and
-# workspace, precomputed kinetic-energy node vectors, and the cached midpoint field values `(f̄, f̄x,
-# f̄v)` keyed by `f̄_y`.
+# workspace, precomputed kinetic-energy node vectors, and the cached midpoint state `(f̄_val, f̄_x,
+# f̄_v)` and `(hf_mat, hfx)` keyed by `f̄_y`.
 struct _GalerkinMidpointWorkspace{T, KM, KW}
     km::KM
     mwork::KW
@@ -459,13 +459,22 @@ function _midpoint_cache(A)
     return (y = fill(T(NaN), length(A)), h̄ = Ref{Tuple{Matrix{T}, Vector{T}, Matrix{T}}}())
 end
 
+@noinline function _throw_midpoint_length_error(n::Int, lengths::Vararg{Int})
+    throw(DimensionMismatch(
+        "expected midpoint arrays of length $n, got $(join(lengths, ", "))"))
+end
+
 # The residual F(y) = y − a − τ Mx⁻¹ r(f̄) Mv⁻¹ of the implicit midpoint step of τ from the
 # coefficients A, a = vec(A), at the iterate y = vec(Y), with f̄ the spline of (A + Y)/2. With a
 # `cache` of `_midpoint_cache`, it stores a copy of y and the Hamiltonian values of f̄ there.
 function _midpoint_residual!(r, model, A, τ, y, cache,
         ws::_GalerkinMidpointWorkspace{T}) where {T}
+    Base.require_one_based_indexing(r, A, y)
     dist = model.distribution
     f̄ = ws.f̄
+    n = length(f̄)
+    (length(r) == n && length(A) == n && length(y) == n) ||
+        _throw_midpoint_length_error(n, length(r), length(A), length(y))
     @inbounds for idx in eachindex(f̄)
         f̄[idx] = (A[idx] + y[idx]) / 2
     end
@@ -516,21 +525,26 @@ end
 # which are those it computes otherwise; a NaN in y never equals the stored copy.
 function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
         ws::_GalerkinMidpointWorkspace{T}) where {T}
+    Base.require_one_based_indexing(Jv, A, y, w)
     dist = model.distribution
-    hit = cache !== nothing && cache.y == y
+    n = length(ws.f̄)
+    (length(Jv) == n && length(A) == n && length(y) == n && length(w) == n) ||
+        _throw_midpoint_length_error(n, length(Jv), length(A), length(y), length(w))
+    aliases_ws = cache !== nothing && isassigned(cache.h̄) &&
+                 (cache.h̄[][1] === ws.hf_mat || cache.h̄[][2] === ws.hfx)
+    hit = cache !== nothing && cache.y == y && (!aliases_ws || ws.f̄_y == y)
     if hit
         hf_mat, hfx, hfv = cache.h̄[]
-        if ws.f̄_y != y
+        if !aliases_ws && ws.f̄_y != y
+            fill!(ws.f̄_y, T(NaN))
             f̄ = ws.f̄
             @inbounds for idx in eachindex(f̄)
                 f̄[idx] = (A[idx] + y[idx]) / 2
             end
             _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
-            copyto!(ws.f̄_y, y)
         end
     else
-        if cache !== nothing && isassigned(cache.h̄) &&
-           (cache.h̄[][1] === ws.hf_mat || cache.h̄[][2] === ws.hfx)
+        if aliases_ws
             fill!(cache.y, T(NaN))
         end
         fill!(ws.f̄_y, T(NaN))
