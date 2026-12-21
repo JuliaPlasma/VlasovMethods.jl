@@ -323,7 +323,6 @@ end
 
 struct _MaxwellFourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, IB}
     ω_em::Vector{T}
-    n::Vector{T}
     ϕ::Vector{T}
     J2::Vector{T}
     buf1_c::Vector{Complex{T}}
@@ -349,7 +348,6 @@ struct _MaxwellSplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1, IB}
     w_j2::Vector{T}
     j2_n::Vector{T}
     b_load::Vector{T}
-    rhs_pois::Vector{T}
     ϕ_n::Vector{T}
     ϕ_next::Vector{T}
     ϕ_bar::Vector{T}
@@ -406,7 +404,6 @@ function _build_maxwell_workspace_data(
         basis::CoadjointFourierBasis{T}, R_tot::Int, ::Int, implicit::Bool) where {T}
     N = basis.N
     ω_em = abs.(basis.k)
-    n = Vector{T}(undef, N)
     ϕ = Vector{T}(undef, N)
     J2 = Vector{T}(undef, N)
     buf1_c = zeros(Complex{T}, N)
@@ -417,7 +414,7 @@ function _build_maxwell_workspace_data(
     plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d = _build_maxwell_backup_and_plans(
         T, N, R_tot, buf1_c, hat1)
     return _MaxwellFourierWorkspaceData(
-        ω_em, n, ϕ, J2, buf1_c, buf2_c, hat1, hat2,
+        ω_em, ϕ, J2, buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d,
         _build_maxwell_implicit_buffers_if(implicit, T, N, R_tot))
@@ -442,7 +439,6 @@ function _build_maxwell_workspace_data(
     w_j2 = Vector{T}(undef, Nq)
     j2_n = Vector{T}(undef, Nq)
     b_load = Vector{T}(undef, N)
-    rhs_pois = Vector{T}(undef, N)
     ϕ_n = Vector{T}(undef, N)
     ϕ_next = Vector{T}(undef, N)
     ϕ_bar = Vector{T}(undef, N)
@@ -471,7 +467,7 @@ function _build_maxwell_workspace_data(
     F2 = CyclicBandedLU(A2)
 
     return _MaxwellSplineWorkspaceData(
-        D_imag, ω_em, Ψ_q, A2_q, w_n, w_j2, j2_n, b_load, rhs_pois,
+        D_imag, ω_em, Ψ_q, A2_q, w_n, w_j2, j2_n, b_load,
         ϕ_n, ϕ_next, ϕ_bar, ϕ_prev, ϕ_q, V_q,
         buf1_c, buf2_c, hat1, hat2,
         U_backup, A2_backup, E2_backup, C_next, C_tmp,
@@ -735,7 +731,6 @@ function _maxwell_fourier_step_V!(
     q = st.q
     N, R_tot = size(U)
 
-    n = data.n
     ϕ = data.ϕ
     J2 = data.J2
     buf1_c = data.buf1_c
@@ -754,7 +749,6 @@ function _maxwell_fourier_step_V!(
             sj += w_jc * (p2_col[c] - qA2j)
         end
         nj = sn * inv_hx
-        n[j] = nj
         J2[j] = q_inv_hx * sj
         buf1_c[j] = Complex{T}(nj)
     end
@@ -860,7 +854,6 @@ function _maxwell_spline_density_potential!(ϕ_out::Vector{T},
     Ψ_q = data.Ψ_q
     w_n = data.w_n
     b_load = data.b_load
-    rhs_pois = data.rhs_pois
     buf1_c = data.buf1_c
     hat1 = data.hat1
     Nq, R_tot = size(Ψ_q)
@@ -880,7 +873,6 @@ function _maxwell_spline_density_potential!(ϕ_out::Vector{T},
     m_int = basis.m_int
     @inbounds for i in 1:N
         ri = q * (b_load[i] - n0 * m_int[i])
-        rhs_pois[i] = ri
         buf1_c[i] = Complex{T}(ri)
     end
     mul!(hat1, data.plan_fft_1d, buf1_c)

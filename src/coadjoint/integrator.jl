@@ -59,7 +59,6 @@ function CoadjointSplitting(order::Integer;
 end
 
 struct _FourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
-    ρ::Vector{T}
     ϕ::Vector{T}
     ρ_c::Vector{Complex{T}}
     ρ_hat::Vector{Complex{T}}
@@ -76,7 +75,6 @@ struct _SplineWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     Ψ_q::Matrix{Complex{T}}
     w_n::Vector{T}
     b_load::Vector{T}
-    rhs_pois::Vector{T}
     ϕ_n::Vector{T}
     ϕ_next::Vector{T}
     ϕ_bar::Vector{T}
@@ -168,7 +166,6 @@ end
 
 function _build_workspace_data(basis::CoadjointFourierBasis{T}, r::Int) where {T}
     N = basis.N
-    ρ = Vector{T}(undef, N)
     ϕ = Vector{T}(undef, N)
     ρ_c = zeros(Complex{T}, N)
     ρ_hat = zeros(Complex{T}, N)
@@ -181,7 +178,7 @@ function _build_workspace_data(basis::CoadjointFourierBasis{T}, r::Int) where {T
     plan_fft_1d = plan_fft(ρ_c)
     plan_ifft_1d = plan_ifft(ϕ_hat)
     return _FourierWorkspaceData(
-        ρ, ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c, U_backup,
+        ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c, U_backup,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
 end
 
@@ -194,7 +191,6 @@ function _build_workspace_data(basis::CoadjointSplineBasis{T}, r::Int) where {T}
     Ψ_q = Matrix{Complex{T}}(undef, Nq, r)
     w_n = Vector{T}(undef, Nq)
     b_load = Vector{T}(undef, N)
-    rhs_pois = Vector{T}(undef, N)
     ϕ_n = Vector{T}(undef, N)
     ϕ_next = Vector{T}(undef, N)
     ϕ_bar = Vector{T}(undef, N)
@@ -226,7 +222,7 @@ function _build_workspace_data(basis::CoadjointSplineBasis{T}, r::Int) where {T}
     plan_ifft_1d = plan_ifft(f_rhs)
 
     return _SplineWorkspaceData(
-        Ψ_q, w_n, b_load, rhs_pois, ϕ_n, ϕ_next, ϕ_bar, ϕ_prev, ϕ_q,
+        Ψ_q, w_n, b_load, ϕ_n, ϕ_next, ϕ_bar, ϕ_prev, ϕ_q,
         buf_fft, f_rhs, ϕ_c, C_backup, C_tmp, C_next,
         q_nz_ptr, q_nz_idx, q_nz_wt, V_nz, A1, A2, B1, B2, F1, F2,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
@@ -357,7 +353,6 @@ end
 function _fourier_density_potential!(data::_FourierWorkspaceData{T},
         basis::CoadjointFourierBasis{T}, U::Matrix{Complex{T}}, Λ::Vector{T}) where {T}
     N, r = size(U)
-    ρ = data.ρ
     ϕ = data.ϕ
     ρ_c = data.ρ_c
     ρ_hat = data.ρ_hat
@@ -371,7 +366,6 @@ function _fourier_density_potential!(data::_FourierWorkspaceData{T},
             s += Λ[a] * abs2(U[j, a])
         end
         ρj = s * inv_hx
-        ρ[j] = ρj
         ρ_c[j] = Complex{T}(ρj)
     end
     mul!(ρ_hat, data.plan_fft_1d, ρ_c)
@@ -443,7 +437,6 @@ function _spline_density_potential!(ϕ_out::Vector{T}, data::_SplineWorkspaceDat
     Ψ_q = data.Ψ_q
     w_n = data.w_n
     b_load = data.b_load
-    rhs_pois = data.rhs_pois
     buf_fft = data.buf_fft
     f_rhs = data.f_rhs
     ϕ_c = data.ϕ_c
@@ -464,7 +457,6 @@ function _spline_density_potential!(ϕ_out::Vector{T}, data::_SplineWorkspaceDat
     m_int = basis.m_int
     @inbounds for i in 1:N
         ri = b_load[i] - n0 * m_int[i]
-        rhs_pois[i] = ri
         buf_fft[i] = Complex{T}(ri)
     end
     mul!(f_rhs, data.plan_fft_1d, buf_fft)
