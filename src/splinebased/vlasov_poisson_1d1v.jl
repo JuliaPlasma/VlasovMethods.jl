@@ -245,7 +245,8 @@ with ``s = 0`` for [`UnshiftedKineticEnergy`](@ref) (the physical energy ``H``) 
 for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). It is
 quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the
 coefficients ``\hat{h}`` of ``h = \phi + (v^2 - s)/2``, so
-``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``.
+``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``, or ``T'(h, h, f) = 0`` with the
+[`WallProjectedBracket`](@ref).
 """
 function _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}
@@ -264,7 +265,8 @@ end
     _spline_mass(model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A)
 
 The mass ``\sum_{ij} (\int B_i \, dx) A_{ij} (\int C_j \, dv)`` of the coefficients `A`. Its rate
-under the field is the boundary flux of [`VlasovPoisson`](@ref) on a tensor spline distribution.
+under the field of the [`CyclicBracket`](@ref) is the boundary flux of [`VlasovPoisson`](@ref) on a
+tensor spline distribution, and zero under that of the [`WallProjectedBracket`](@ref).
 """
 function _spline_mass(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}

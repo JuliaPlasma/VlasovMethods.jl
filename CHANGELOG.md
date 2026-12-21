@@ -335,6 +335,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public
   constructors only, and optionally writes post-step states, byte counts and medians to a `.jls`
   file for base-vs-head comparison.
+
 - **`scripts/coadjoint_hoist_cost.jl`**: measures warm-step allocations and 20-step median
   timings (after `GC.gc()`, 1 BLAS thread) across the 11 coadjoint-orbit fixtures in `Float32`
   and `Float64` using public constructors only, and optionally writes post-step states, byte
