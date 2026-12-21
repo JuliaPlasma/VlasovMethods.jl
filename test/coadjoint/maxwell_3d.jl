@@ -259,17 +259,22 @@ end
         b_ext, U_ext, T[one(T)], Z_ext, Z_ext, Z_ext, Z_ext, Z_ext, Z_ext;
         q = -one(T), project_coulomb = false)
     ws_lext = CoadjointMaxwellWorkspace(st_lext)
-    ws_lext.data.buf1 .= Complex{T}.(Ax_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(1))
+    fill!(ws_lext.data.ΔQx, zero(T))
+    fill!(ws_lext.data.ΔQy, zero(T))
+    fill!(ws_lext.data.ΔQz, zero(T))
+    ws_lext.data.ΔQx .= Ax_ext
+    VlasovMethods._maxwell_3d_apply_leray!(st_lext, ws_lext.data)
     @test all(isfinite, st_lext.Ex_perp) && all(isfinite, st_lext.Ey_perp) &&
           all(isfinite, st_lext.Ez_perp)
     @test maximum(abs, st_lext.Ex_perp) / amp_ext < tol_div
-    ws_lext.data.buf1 .= Complex{T}.(Ay_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(2))
+    fill!(ws_lext.data.ΔQx, zero(T))
+    ws_lext.data.ΔQy .= Ay_ext
+    VlasovMethods._maxwell_3d_apply_leray!(st_lext, ws_lext.data)
     @test all(isfinite, st_lext.Ey_perp) &&
           maximum(abs, st_lext.Ey_perp) / amp_ext < tol_div
-    ws_lext.data.buf1 .= Complex{T}.(Az_ext)
-    VlasovMethods._maxwell_3d_apply_leray_axis!(st_lext, ws_lext.data, Val(3))
+    fill!(ws_lext.data.ΔQy, zero(T))
+    ws_lext.data.ΔQz .= Az_ext
+    VlasovMethods._maxwell_3d_apply_leray!(st_lext, ws_lext.data)
     @test all(isfinite, st_lext.Ez_perp)
     @test maximum(abs, st_lext.Ez_perp .+ Az_ext) / amp_ext < tol_div
 
@@ -351,8 +356,11 @@ end
     ws_cur = CoadjointMaxwellWorkspace(st_cur)
     for (axis, cur, nyq, fld) in ((1, Ax_n, nyq_x, :Ex_perp), (2, Ay_n, nyq_y, :Ey_perp),
         (3, Az_n, nyq_z, :Ez_perp))
-        ws_cur.data.buf1 .= Complex{T}.(cur)
-        VlasovMethods._maxwell_3d_apply_leray_axis!(st_cur, ws_cur.data, Val(axis))
+        fill!(ws_cur.data.ΔQx, zero(T))
+        fill!(ws_cur.data.ΔQy, zero(T))
+        fill!(ws_cur.data.ΔQz, zero(T))
+        VlasovMethods._axis_current(ws_cur.data, Val(axis)) .= cur
+        VlasovMethods._maxwell_3d_apply_leray!(st_cur, ws_cur.data)
         @test getfield(st_cur, fld) isa Array{T, 3}
         @test nyq(getfield(st_cur, fld)) < tol_nyq
         # The other modes of the current pass
@@ -1297,7 +1305,8 @@ end
     ws_c = CoadjointMaxwellWorkspace(st_c0)
     for dia in (true, false)
         dEs_c = T[]
-        T_end_c = T(0.4)
+        # Use T_end_c = 0.6 in Float32 so 2nd-order energy errors stay cleanly above Float32 round-off
+        T_end_c = T === Float64 ? T(0.4) : T(0.6)
         m_c = CoadjointMaxwellSplitting(2; diamagnetic = dia)
         for nsteps in (4, 8, 16)
             st_c = _copy_maxwell_3d(st_c0)
@@ -1579,10 +1588,11 @@ end
     # The kinetic substep along each axis names that axis in its overflow message
     for (d, name) in ((1, "x"), (2, "y"), (3, "z"))
         st_ax = _copy_maxwell_3d(st_rb)
+        ws_ax = CoadjointMaxwellWorkspace(st_ax)
+        VlasovMethods._maxwell_3d_prepare_peierls!(st_ax, ws_ax.data, Val(d))
         err_ax = try
             VlasovMethods._maxwell_3d_step_axis!(
-                st_ax, CoadjointMaxwellWorkspace(st_ax).data,
-                floatmax(T), zero(T), false, Val(d))
+                st_ax, ws_ax.data, floatmax(T), zero(T), false, Val(d))
             nothing
         catch e
             e
@@ -1693,10 +1703,12 @@ function _continuity_residual_3d(st::CoadjointMaxwellState3D{T}, axis::Int, τ::
     N = (basis.Nx, basis.Ny, basis.Nz)
     ws = CoadjointMaxwellWorkspace(st)
     n0 = coadjoint_maxwell_fields(st).n
+    VlasovMethods._maxwell_3d_prepare_peierls!(st, ws.data, Val(axis))
+    fill!(VlasovMethods._axis_current(ws.data, Val(axis)), zero(T))
     VlasovMethods._maxwell_3d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
     n1 = coadjoint_maxwell_fields(st).n
-    # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
-    ΔQ = current_factor .* real.(ws.data.buf1)
+    # With diamagnetic = false, the axis step accumulates ΔQ into its workspace current buffer
+    ΔQ = current_factor .* VlasovMethods._axis_current(ws.data, Val(axis))
     dn_hat = _dft3(n1 .- n0)
     dQ_hat = _dft3(ΔQ)
     k_d1 = (basis.kx_d1, basis.ky_d1, basis.kz_d1)[axis]
@@ -1739,5 +1751,160 @@ end
         res_bad = _continuity_residual_3d(_copy_maxwell_3d(st0), axis, τ;
             current_factor = T(0.99))
         @test res_bad.residual > 64 * eps(T) * res.scale
+    end
+end
+
+@testset "3D order-4 Yoshida composition and workspace reuse, $T" for T in (Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    st0 = _make_maxwell_3d_state(basis; rmax = 4)
+    τ = T(0.08)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    for dia in (true, false)
+        st4 = _copy_maxwell_3d(st0)
+        st2 = _copy_maxwell_3d(st0)
+        ws4 = CoadjointMaxwellWorkspace(st4)
+        ws2 = CoadjointMaxwellWorkspace(st2)
+        coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws4, τ)
+        m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        @test eltype(st4.U) === Complex{T}
+        @test eltype(st4.Ax) === T && eltype(st4.Ez_perp) === T
+        @test st4.U != st0.U && st4.Ax != st0.Ax
+        for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay), (st4.Az, st2.Az),
+            (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp),
+            (st4.Ez_perp, st2.Ez_perp))
+            @test norm(a - b) / norm(b) <= 256 * eps(T)
+        end
+    end
+
+    # No cross-call potential carry: two order-4 steps with st.U changed between them.
+    st_reused = _copy_maxwell_3d(st0)
+    ws_reused = CoadjointMaxwellWorkspace(st_reused)
+    m4 = CoadjointMaxwellSplitting(4; diamagnetic = true)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    slice1 = copy(st_reused.U[1, :, :, :])
+    st_reused.U[1, :, :, :] .= st_reused.U[3, :, :, :]
+    st_reused.U[3, :, :, :] .= slice1
+    st_fresh = _copy_maxwell_3d(st_reused)
+    ws_fresh = CoadjointMaxwellWorkspace(st_fresh)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    coadjoint_maxwell_step!(st_fresh, m4, ws_fresh, τ)
+    @test _matches_snapshot_3d_exact(st_reused, _snapshot_maxwell_3d(st_fresh))
+
+    # Direct check that reuse_potential = true reads workspace.data.ϕ without recomputing it.
+    st_a = _copy_maxwell_3d(st0)
+    st_b = _copy_maxwell_3d(st0)
+    ws_a = CoadjointMaxwellWorkspace(st_a)
+    ws_b = CoadjointMaxwellWorkspace(st_b)
+    fill!(ws_a.data.ϕ, T(2.5))
+    VlasovMethods._maxwell_3d_step_phi!(st_a, ws_a.data, τ, true)
+    VlasovMethods._maxwell_3d_step_phi!(st_b, ws_b.data, τ, false)
+    @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
+end
+
+@testset "3D per-axis Peierls buffers stay disjoint from phi phase, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    # Divergence-free A varying along all three axes via curl of a 3D vector potential.
+    kx0, ky0, kz0 = T(2π) / basis.Lx, T(2π) / basis.Ly, T(2π) / basis.Lz
+    Ax_f(x, y, z) = T(0.18) * ky0 * cos(kx0 * x + ky0 * y) +
+                    T(0.10) * kz0 * sin(kx0 * x - kz0 * z)
+    Ay_f(x, y, z) = -T(0.18) * kx0 * cos(kx0 * x + ky0 * y) +
+                    T(0.12) * kz0 * cos(ky0 * y + kz0 * z)
+    Az_f(x, y, z) = T(0.10) * kx0 * sin(kx0 * x - kz0 * z) -
+                    T(0.12) * ky0 * cos(ky0 * y + kz0 * z)
+    fx = _separable_axis_vm3d(T, basis.Lx; alpha = T(0.15))
+    fy = _separable_axis_vm3d(T, basis.Ly; alpha = T(0.12), use_sin = true)
+    fz = _separable_axis_vm3d(T, basis.Lz; alpha = T(0.10))
+    Z = zeros(T, 6, 4, 4)
+    st = CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Ax_f, Ay_f, Az_f, Z, Z, Z; q = T(-1.3), rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+    @test all(iszero, ws.data.Gx_phase) && all(iszero, ws.data.Gy_phase) &&
+          all(iszero, ws.data.Gz_phase)
+    for d in (1, 2, 3)
+        VlasovMethods._maxwell_3d_prepare_peierls!(st, ws.data, Val(d))
+    end
+    gx0, gy0, gz0 = copy(ws.data.Gx_phase), copy(ws.data.Gy_phase), copy(ws.data.Gz_phase)
+    @test gx0 != gy0 && gy0 != gz0 && gx0 != gz0
+    VlasovMethods._maxwell_3d_step_phi!(st, ws.data, T(0.1), false)
+    @test ws.data.Gx_phase == gx0 && ws.data.Gy_phase == gy0 && ws.data.Gz_phase == gz0
+end
+
+@testset "3D summed Leray projection rejects non-finite current, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    st0 = _make_maxwell_3d_state(basis; rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st0)
+    @test all(iszero, ws.data.ΔQx) && all(iszero, ws.data.ΔQy) && all(iszero, ws.data.ΔQz)
+    for bad in (T(NaN), T(Inf)), comp in (:ΔQx, :ΔQy, :ΔQz)
+
+        st = _copy_maxwell_3d(st0)
+        snap = _snapshot_maxwell_3d(st)
+        fill!(ws.data.ΔQx, zero(T))
+        fill!(ws.data.ΔQy, zero(T))
+        fill!(ws.data.ΔQz, zero(T))
+        getfield(ws.data, comp)[2, 2, 2] = bad
+        err = try
+            VlasovMethods._maxwell_3d_apply_leray!(st, ws.data)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test err.msg ==
+              "coadjoint_maxwell_step!: 3D Fourier E_perp update overflowed in $T"
+        @test _matches_snapshot_3d_exact(st, snap)
+    end
+
+    # Peierls phase overflow guard in _maxwell_3d_prepare_peierls!
+    st_p = _copy_maxwell_3d(st0)
+    kx0 = T(2π) / basis.Lx
+    for l in 1:basis.Nz, j in 1:basis.Ny, i in 1:basis.Nx
+        st_p.Ax[i, j, l] = (floatmax(T) / T(2)) * cos(kx0 * basis.x[i])
+    end
+    err_p = try
+        VlasovMethods._maxwell_3d_prepare_peierls!(st_p, ws.data, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_p isa ErrorException
+    @test err_p.msg == "coadjoint_maxwell_step!: 3D Peierls gauge x phase overflowed in $T"
+
+    # Current accumulation finiteness guard in _maxwell_3d_step_axis!
+    st_q = _copy_maxwell_3d(st0)
+    VlasovMethods._maxwell_3d_prepare_peierls!(st_q, ws.data, Val(1))
+    fill!(ws.data.ΔQx, zero(T))
+    ws.data.ΔQx[1, 1, 1] = T(Inf)
+    err_q = try
+        VlasovMethods._maxwell_3d_step_axis!(
+            st_q, ws.data, T(0.05), zero(T), false, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_q isa ErrorException
+    @test err_q.msg == "coadjoint_maxwell_step!: 3D Fourier current x overflowed in $T"
+end
+
+@testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    st = _make_maxwell_3d_state(basis; rmax = 4)
+    for dia in (true, false), ord in (2, 4)
+
+        ret = @inferred coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), T(0.02))
+        @test ret === st && eltype(ret.U) === Complex{T}
     end
 end

@@ -141,13 +141,17 @@ _min_node_value(qt, f̂) = minimum(transpose(qt.Φ) * vec(f̂))
 
 _γn(n, ::Type{T}) where {T} = (u = eps(T) / 2; n * u / (1 - n * u))
 
-function _big_mass(sdist::SplineDistribution{<:Any, <:Any, 1})
-    return BigFloat.(Matrix(mass_matrix(sdist.quadrature)))
+function _big_mass_solve(sdist::SplineDistribution{<:Any, <:Any, 1}, ck::Vector{BigFloat})
+    Mb = BigFloat.(Matrix(mass_matrix(sdist.quadrature)))
+    return Mb \ ck
 end
 
-function _big_mass(sdist::SplineDistribution{<:Any, <:Any, 2})
+function _big_mass_solve(sdist::SplineDistribution{<:Any, <:Any, 2}, ck::Vector{BigFloat})
     q1, q2 = quadratures(sdist.quadrature)
-    return kron(BigFloat.(Matrix(mass_matrix(q2))), BigFloat.(Matrix(mass_matrix(q1))))
+    M1 = BigFloat.(Matrix(mass_matrix(q1)))
+    M2 = BigFloat.(Matrix(mass_matrix(q2)))
+    C = reshape(ck, size(M1, 1), size(M2, 1))
+    return vec((M1 \ C) / transpose(M2))
 end
 
 # The moment vectors c and c̄ of {1, v_c, |v|² / 2} in BigFloat, from the tables of `sdist`,
@@ -161,10 +165,15 @@ function _moment_data(sdist)
     φs = [fill(one(BigFloat), length(wb)), [getindex.(pb, c) for c in 1:d]...,
         [sum(abs2, p) / 2 for p in pb]]
     c = [Φb * (wb .* φ) for φ in φs]
-    Mb = _big_mass(sdist)
+    M64 = if sdist isa SplineDistribution{<:Any, <:Any, 1}
+        Float64.(Matrix(mass_matrix(sdist.quadrature)))
+    else
+        q1, q2 = quadratures(sdist.quadrature)
+        kron(Float64.(Matrix(mass_matrix(q2))), Float64.(Matrix(mass_matrix(q1))))
+    end
     Dabs = [abs.(Float64.(Dc)) for Dc in qt.D]
     return (; qt, d, Q = length(wb), M = length(sdist), φs = [Float64.(φ) for φ in φs], c,
-        c̄ = [Mb \ ck for ck in c], M64 = Float64.(Mb), Dabs,
+        c̄ = [_big_mass_solve(sdist, ck) for ck in c], M64, Dabs,
         Φ64 = Float64.(Matrix(qt.Φ)), w64 = Float64.(qt.w),
         p64 = [Float64.(collect(p)) for p in qt.pts],
         kD = maximum(count(!iszero, Dabs[1]; dims = 1)),

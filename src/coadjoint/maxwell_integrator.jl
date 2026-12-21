@@ -716,10 +716,12 @@ function _maxwell_step_EM!(st::CoadjointMaxwellState{T},
     return nothing
 end
 
-# Exact Fourier potential and transverse-current kick Φ_V(τ).
+# Exact Fourier potential and transverse-current kick Φ_V(τ). When `reuse_potential` is true,
+# reuses `data.ϕ` from the preceding phase kick while recomputing `J2` against the current `st.A2`.
 function _maxwell_fourier_step_V!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
-        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T) where {T <: AbstractFloat}
+        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T,
+        reuse_potential::Bool = false) where {T <: AbstractFloat}
     basis = st.basis
     U = st.U
     Λ = st.Λ
@@ -733,34 +735,45 @@ function _maxwell_fourier_step_V!(
 
     ϕ = data.ϕ
     J2 = data.J2
-    buf1_c = data.buf1_c
-    hat1 = data.hat1
-    hat2 = data.hat2
     inv_hx = inv(basis.hx)
     q_inv_hx = q * inv_hx
 
-    @inbounds for j in 1:N
-        qA2j = q * A2[j]
-        sn = zero(T)
-        sj = zero(T)
-        for c in 1:R_tot
-            w_jc = Λ[c] * abs2(U[j, c])
-            sn += w_jc
-            sj += w_jc * (p2_col[c] - qA2j)
+    if reuse_potential
+        @inbounds for j in 1:N
+            qA2j = q * A2[j]
+            sj = zero(T)
+            for c in 1:R_tot
+                sj += (Λ[c] * abs2(U[j, c])) * (p2_col[c] - qA2j)
+            end
+            J2[j] = q_inv_hx * sj
         end
-        nj = sn * inv_hx
-        J2[j] = q_inv_hx * sj
-        buf1_c[j] = Complex{T}(nj)
-    end
+    else
+        buf1_c = data.buf1_c
+        hat1 = data.hat1
+        hat2 = data.hat2
+        @inbounds for j in 1:N
+            qA2j = q * A2[j]
+            sn = zero(T)
+            sj = zero(T)
+            for c in 1:R_tot
+                w_jc = Λ[c] * abs2(U[j, c])
+                sn += w_jc
+                sj += w_jc * (p2_col[c] - qA2j)
+            end
+            nj = sn * inv_hx
+            J2[j] = q_inv_hx * sj
+            buf1_c[j] = Complex{T}(nj)
+        end
 
-    mul!(hat1, data.plan_fft_1d, buf1_c)
-    G_hat = basis.G_hat
-    @inbounds for m in 1:N
-        hat2[m] = (q * hat1[m]) * G_hat[m]
-    end
-    mul!(buf1_c, data.plan_ifft_1d, hat2)
-    @inbounds for j in 1:N
-        ϕ[j] = real(buf1_c[j])
+        mul!(hat1, data.plan_fft_1d, buf1_c)
+        G_hat = basis.G_hat
+        @inbounds for m in 1:N
+            hat2[m] = (q * hat1[m]) * G_hat[m]
+        end
+        mul!(buf1_c, data.plan_ifft_1d, hat2)
+        @inbounds for j in 1:N
+            ϕ[j] = real(buf1_c[j])
+        end
     end
 
     @inbounds for j in 1:N
@@ -838,12 +851,12 @@ end
 
 function _maxwell_explicit_plasma_step!(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}},
-        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T, ::T, ::Int) where {T <:
-                                                                            AbstractFloat}
+        data::_MaxwellFourierWorkspaceData{T}, τ_sub::T, ::T, ::Int,
+        reuse_potential::Bool = false) where {T <: AbstractFloat}
     half_τ = T(0.5) * τ_sub
-    _maxwell_fourier_step_V!(st, data, half_τ)
+    _maxwell_fourier_step_V!(st, data, half_τ, reuse_potential)
     _maxwell_fourier_step_T1!(st, data, τ_sub)
-    _maxwell_fourier_step_V!(st, data, half_τ)
+    _maxwell_fourier_step_V!(st, data, half_τ, false)
     return nothing
 end
 
@@ -1135,7 +1148,8 @@ end
 function _maxwell_explicit_plasma_step!(
         st::CoadjointMaxwellState{T, <:CoadjointSplineBasis{T}},
         data::_MaxwellSplineWorkspaceData{T},
-        τ_sub::T, tol_T::T, max_iterations::Int) where {T <: AbstractFloat}
+        τ_sub::T, tol_T::T, max_iterations::Int,
+        ::Bool = false) where {T <: AbstractFloat}
     half_τ = T(0.5) * τ_sub
     _maxwell_spline_step_V!(st, data, half_τ, tol_T, max_iterations)
     _maxwell_spline_step_T1!(st, data, τ_sub)
@@ -1716,7 +1730,7 @@ end
 function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
         data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
         τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, tol_T::T,
-        max_iterations::Int) where {T <: AbstractFloat}
+        max_iterations::Int, reuse_potential::Bool = false) where {T <: AbstractFloat}
     half_τ = T(0.5) * τ_sub
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     # With ωp = 0 (q = 0 or Λ = 0) there is no self-consistent coupling, and the exact split
@@ -1724,7 +1738,8 @@ function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
     if diamagnetic && !iszero(ωp2)
         _maxwell_implicit_plasma_step!(st, data, τ_sub, ωp2, tol_T, max_iterations)
     else
-        _maxwell_explicit_plasma_step!(st, data, τ_sub, tol_T, max_iterations)
+        _maxwell_explicit_plasma_step!(
+            st, data, τ_sub, tol_T, max_iterations, reuse_potential)
     end
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     return nothing
@@ -1746,12 +1761,12 @@ function _coadjoint_maxwell_step_impl!(
     try
         ωp2, ωp = dia ? _maxwell_plasma_freq(st) : (zero(T), zero(T))
         if method.order == 2
-            _maxwell_strang_substep!(st, data, τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, τ_T, ωp2, ωp, dia, tol_T, max_it, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
-            _maxwell_strang_substep!(st, data, w0 * τ_T, ωp2, ωp, dia, tol_T, max_it)
-            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it)
+            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it, false)
+            _maxwell_strang_substep!(st, data, w0 * τ_T, ωp2, ωp, dia, tol_T, max_it, true)
+            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it, true)
         end
     catch
         copyto!(st.U, data.U_backup)

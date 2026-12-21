@@ -338,6 +338,8 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             csb, cmf0, (T(-3.0), T(3.0)), 3, cmA2, cmE2; rmax = cr)
         cmwsf = CoadjointMaxwellWorkspace(cmstf)
         cmwss = CoadjointMaxwellWorkspace(cmsts)
+        cmwsf_noimp = CoadjointMaxwellWorkspace(cmstf; implicit = false)
+        cmwss_noimp = CoadjointMaxwellWorkspace(cmsts; implicit = false)
         for dia in (true, false),
             cmm in (CoadjointMaxwellSplitting(2; diamagnetic = dia),
                 CoadjointMaxwellSplitting(4; diamagnetic = dia, tol = T(1e-6)))
@@ -348,6 +350,14 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
                 (typeof(cmsts), typeof(cmm), typeof(cmwss), T);
                 target_modules = (VlasovMethods,))))
+            if !dia
+                @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                    (typeof(cmstf), typeof(cmm), typeof(cmwsf_noimp), T);
+                    target_modules = (VlasovMethods,))))
+                @test isempty(JET.get_reports(JET.report_opt(coadjoint_maxwell_step!,
+                    (typeof(cmsts), typeof(cmm), typeof(cmwss_noimp), T);
+                    target_modules = (VlasovMethods,))))
+            end
         end
 
         # test/coadjoint/distribution_2d.jl: the 2D2V coadjoint-orbit Vlasov–Poisson

@@ -1,6 +1,6 @@
 # Check 1 of §5V.P37: the reduced leapfrog of the analytic model at `k = 20` against the closed form,
-# over `T = 1000`. It is the `T = 1000` run and belongs to the `verification` group: the two
-# marches of `10^7` steps are about three minutes.
+# over `T = 1000`. It is the `T = 1000` run and belongs to the `verification` group: the `10^7`-step
+# `k = 20` march is paired with a `10^5`-step (`T = 10`) control at `k = 1`.
 
 using LinearAlgebra
 using ParticleMethods: ParticleList
@@ -53,14 +53,15 @@ include("../helpers/analytic_vlasov.jl")
 
     """
     The relative `L²` error of the saved states of `snapshots` against the closed form, as one global
-    ratio `√(Σⱼ‖xⱼ - x̄ⱼ‖²) / √(Σⱼ‖x̄ⱼ‖²)` over the 10001 states, with `x = [q; p]` unweighted. The
+    ratio `√(Σⱼ‖xⱼ - x̄ⱼ‖²) / √(Σⱼ‖x̄ⱼ‖²)` over its saved states, with `x = [q; p]` unweighted. The
     reduced save `j` is paired with the closed form at the time of step `1000j`, with the integer
     product formed first — the ratio 10 of the full model's spacing of `0.01` to the reduced `0.1` is
     that integer step count, and no floating time is ever matched.
     """
     function relative_error(snapshots)
+        ns = size(snapshots.X, 3)
         num, den = zero(T), zero(T)
-        for j in 0:(nₛ - 1)
+        for j in 0:(ns - 1)
             t = T(nsave * j) * dt
             Q, P = analytic_solution(T, β, q0, p0, (t,))
             x = [snapshots.X[1, :, j + 1, 1]; snapshots.V[1, :, j + 1, 1]]
@@ -87,16 +88,21 @@ include("../helpers/analytic_vlasov.jl")
     @test truncation < err20
 
     # the error at `k = 20` is below the error at `k = 1`, where the basis is below the data's rank
-    # and the truncation error `σ₂/σ₁ ≈ 3.46e-2` dominates. A `k = 5` comparison is not discriminating:
-    # both `k = 5` and `k = 20` resolve the rank-2 data, so round-off decides their error ordering.
-    fill!(SS.X, zero(T))
-    fill!(SS.V, zero(T))
+    # and the truncation error `σ₂/σ₁ ≈ 3.46e-2` dominates immediately. A short horizon (`T = 10`,
+    # 10⁵ steps) already resolves that truncation error cleanly without repeating the full 10⁷-step
+    # march. A `k = 5` comparison is not discriminating: both `k = 5` and `k = 20` resolve the
+    # rank-2 data, so round-off decides their error ordering.
+    nₜ1, nₛ1 = 10^5, 101
+    @test div(nₜ1, nₛ1 - 1) == nsave
+    @test (nₛ1 - 1) * nsave == nₜ1
     b1 = ReducedBasis(
         CotangentLiftSVD(), S, NamedTuple(), training_parameter_space(T); k = 1)
-    IC1 = ReducedIntegratorCache(IP, 1)
+    SS1 = Snapshots(T, 1, n, 0, nₛ1, test_parameter_space(T))
+    IP1 = IntegratorParameters(dt, nₜ1, nₛ1, 0, n, 1)
+    IC1 = ReducedIntegratorCache(IP1, 1)
     efield1 = ReducedElectricField(QuadraticField(β), b1.Φ, b1.Φ' * q0)
-    reduced_integrate_vp(plt, b1.Φ, (χ = T(1),), efield1, SS, IP, IC1, 1)
-    err1 = relative_error(SS)
+    reduced_integrate_vp(plt, b1.Φ, (χ = T(1),), efield1, SS1, IP1, IC1, 1)
+    err1 = relative_error(SS1)
 
     @test err20 < err1
 end

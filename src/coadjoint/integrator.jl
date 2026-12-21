@@ -404,12 +404,12 @@ end
 
 function _strang_substep!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
-        τ_sub::T) where {T}
+        τ_sub::T, reuse_potential::Bool = false) where {T}
     N, r = size(U)
     half_τ = T(0.5) * τ_sub
     hbar = basis.hbar
 
-    ϕ = _fourier_density_potential!(data, basis, U, Λ)
+    ϕ = reuse_potential ? data.ϕ : _fourier_density_potential!(data, basis, U, Λ)
     _potential_kick!(U, ϕ, hbar, half_τ, "Fourier potential kick")
 
     mul!(U, data.plan_fft_U, U)
@@ -643,12 +643,12 @@ function _coadjoint_step_impl!(
     copyto!(data.U_backup, U)
     try
         if method.order == 2
-            _strang_substep!(U, Λ, basis, data, τ_T)
+            _strang_substep!(U, Λ, basis, data, τ_T, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _strang_substep!(U, Λ, basis, data, w1 * τ_T)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T, false)
+            _strang_substep!(U, Λ, basis, data, w0 * τ_T, true)
+            _strang_substep!(U, Λ, basis, data, w1 * τ_T, true)
         end
     catch
         copyto!(U, data.U_backup)

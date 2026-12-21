@@ -2615,7 +2615,59 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-20, the critic of the pull request that reuses one GeometricSolvers solver
   per run in the grid parity steps
 
-### K284 · `CollisionTensor` accepts negative `nx` and `nv`, and `Base.size(ct)` multiplies without an overflow guard.
+### K284 · Order-4 Yoshida junctions recompute the initial potential of the 1D spline step, the explicit 1D2V Maxwell spline step and the implicit 1D2V Maxwell step, although the preceding substep leaves it in the workspace.
+
+- **location:** `src/coadjoint/integrator.jl` `function _spline_pade22_potential!(`
+- **evidence:** At the end of a Padé-[2/2] potential substep in
+  `src/coadjoint/integrator.jl` `function _spline_pade22_potential!(`
+  (`_spline_density_potential!(ϕ_next, data, basis, C_next, Λ)`), `data.ϕ_next` holds the Poisson
+  potential of the accepted end orbitals `C = C_next`. At a Yoshida junction the next substep
+  starts from the same `C` and immediately recomputes `data.ϕ_n` through
+  `_spline_density_potential!(ϕ_n, data, basis, C, Λ)`, which is bitwise equal to `data.ϕ_next`.
+  The same holds in `src/coadjoint/maxwell_integrator.jl` `function _maxwell_spline_step_V!(`
+  (`_maxwell_spline_density_potential!(ϕ_next, data, basis, C_next, Λ, q)` followed at the next
+  Yoshida substep by `_maxwell_spline_density_potential!(ϕ_n, data, basis, C, Λ, q)`, because the
+  intervening electromagnetic substeps leave `C` and `data.ϕ_next` unchanged), and in
+  `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
+  (`_maxwell_implicit_potential!(ϕ1, st, data, U1)` followed at the next Yoshida substep by
+  `_maxwell_implicit_potential!(ϕ0, st, data, U)`, because the intervening electromagnetic
+  substeps leave `U` and `data.imp.ϕ1` unchanged). Unlike the pointwise phase kicks of the
+  Fourier and sine bases, these three substeps are iterative Padé or Picard solves, so bitwise
+  carry-over of `ϕ_next` or `ϕ1` into the next Yoshida substep's initial potential is deferred
+  out of the phase-kick hoist.
+- **kind:** defect
+- **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
+
+### K286 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`
+- **evidence:** Both `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(` and
+  `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_apply_leray!(` assign `Ex_perp`, `Ey_perp`
+  (and `Ez_perp` in 3D) inside the same loop that checks `isfinite(ex_new)` / `isfinite(ey_new)`
+  (and `isfinite(ez_new)`). A direct internal call whose output is finite at earlier grid
+  indices and overflows at a later index mutates the earlier entries before throwing
+  `ErrorException`. Public `coadjoint_maxwell_step!` is unaffected because it restores all five
+  or seven mutable fields from backup on any throw.
+- **kind:** found late
+- **found:** 2026-12-20, round-1 critics of the coadjoint hoist pull request
+
+### K287 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
+
+- **location:** `src/coadjoint/integrator.jl` `function _strang_substep!(`
+- **evidence:** At Yoshida junctions, `src/coadjoint/integrator.jl` `function _strang_substep!(`
+  and `src/coadjoint/maxwell_integrator.jl` `function _maxwell_fourier_step_V!(` reuse `data.ϕ`
+  from the preceding phase kick instead of recomputing the density and Poisson potential. The
+  `O(eps(T))` round-off difference in `ϕ` enters the phase kick multiplied by `τ / ħ` (and
+  `τ |q| / ħ` in Maxwell), so for large `Λ` outside the `256 eps(T)` fixture domain the relative
+  orbital difference grows with the scale of `Λ`. On the 1D Fourier fixture (`N = 32`, `r = 4`,
+  `τ = 0.05`) comparing order-4 `coadjoint_step!` against three independent `_strang_substep!`
+  calls with `reuse_potential = false`, `norm(d_o4.U .- d_ref.U) / norm(d_ref.U) / eps(T)` is
+  `0.77` (`Float64`) and `0.25` (`Float32`) at scale `1`, `2.48e4` (`Float64`) and `3.04e4`
+  (`Float32`) at scale `1e4`, and `6.65e15` (`Float64`) and `1.26e7` (`Float32`) at scale `1e8`.
+- **kind:** found late
+- **found:** 2026-12-20, round-1 critic of the coadjoint hoist pull request (1D Strang substep and Maxwell Yoshida-junction potential reuse clauses)
+
+### K288 · `CollisionTensor` accepts negative `nx` and `nv`, and `Base.size(ct)` multiplies without an overflow guard.
 
 - **location:** `src/gridbased/collisions.jl` `function Base.size(ct::CollisionTensor)`
 - **evidence:** `CollisionTensor(DT, nx, nv, f)` (`src/gridbased/collisions.jl`
@@ -2627,7 +2679,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead code and makes
   `Base.size(::CollisionTensor)` type-stable (kept as on the base by the spec's `size` clause)
 
-### K285 · The moment projections of `src/projections/density.jl` throw `InexactError` on `NaN`, return `NaN` for momentum and second moment on `±Inf`, and narrow a `Float64` `SplineDistribution` on `Float32` velocities.
+### K289 · The moment projections of `src/projections/density.jl` throw `InexactError` on `NaN`, return `NaN` for momentum and second moment on `±Inf`, and narrow a `Float64` `SplineDistribution` on `Float32` velocities.
 
 - **location:** `src/projections/density.jl` `function projection(moment::Function, distribution::SplineDistribution,`
 - **evidence:** `projection_density` (`src/projections/density.jl` `function projection_density(`),
@@ -2643,7 +2695,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
   projection tests (the four projection functions are kept unchanged by the spec)
 
-### K286 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
 
 - **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
 - **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`

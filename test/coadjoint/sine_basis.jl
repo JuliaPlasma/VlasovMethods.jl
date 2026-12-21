@@ -549,3 +549,67 @@ end
         end
     end
 end
+
+@testset "CoadjointSineBasis order-4 Yoshida composition and workspace reuse, $T" for T in (
+    Float64, Float32)
+    K = 32
+    d0 = _sine_state(T, (0.0, 1.0), K; hbar = 0.1)
+    basis = d0.basis
+    τ = T(0.1)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    # One order-4 step vs three order-2 substeps (each with its own density/potential solves).
+    d4 = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    d2 = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    ws4 = CoadjointWorkspace(d4)
+    ws2 = CoadjointWorkspace(d2)
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w0 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    @test eltype(d4.U) === Complex{T}
+    @test d4.U != d0.U
+    @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
+
+    # No cross-call potential carry: two order-4 steps on one workspace with d.U changed
+    # between them match a second step on a fresh workspace bitwise.
+    for mutate_kind in (:phase, :swap)
+        d_reused = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+        ws_reused = CoadjointWorkspace(d_reused)
+        coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+        if mutate_kind === :phase
+            d_reused.U[1, :] .*= cis(one(T))
+        else
+            row1 = copy(d_reused.U[1, :])
+            d_reused.U[1, :] .= d_reused.U[K ÷ 2, :]
+            d_reused.U[K ÷ 2, :] .= row1
+        end
+        d_fresh = CoadjointOrbitDistribution(basis, copy(d_reused.U), copy(d_reused.Λ))
+        ws_fresh = CoadjointWorkspace(d_fresh)
+        coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+        coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
+        @test eltype(d_reused.U) === Complex{T}
+        @test d_reused.U == d_fresh.U
+    end
+
+    # Direct check that reuse_potential = true reads workspace.data.ϕ without recomputing it.
+    d_a = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    d_b = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    ws_a = CoadjointWorkspace(d_a)
+    ws_b = CoadjointWorkspace(d_b)
+    fill!(ws_a.data.ϕ, T(2.5))
+    VlasovMethods._strang_substep!(d_a.U, d_a.Λ, basis, ws_a.data, τ, true)
+    VlasovMethods._strang_substep!(d_b.U, d_b.Λ, basis, ws_b.data, τ, false)
+    @test norm(d_a.U - d_b.U) / norm(d_b.U) > T(1e-2)
+end
+
+@testset "Three-argument coadjoint_step! infers state type on CoadjointSineBasis, $T" for T in (
+    Float64, Float32)
+    d = _sine_state(T, (0.0, 1.0), 16; hbar = 0.1)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d, CoadjointSplitting(ord), T(0.02))
+        @test ret === d && eltype(ret.U) === Complex{T}
+    end
+end
