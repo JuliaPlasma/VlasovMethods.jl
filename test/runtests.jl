@@ -25,6 +25,7 @@ const TESTS = [
         "Sum of Maxwellians Example" => "examples/sum_maxwellian.jl",
         "Uniform Distribution Example" => "examples/uniform.jl",
         "Projections" => "projections/projections.jl",
+        "Moment Projections" => "projections/moment_projections.jl",
         "Reduced Tensors" => "gridbased/reduced_tensors.jl",
         "Geometric Integrator" => "methods/geometric_integrator.jl",
         "Splitting Method" => "methods/splitting.jl",
