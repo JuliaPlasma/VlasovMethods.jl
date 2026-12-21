@@ -38,7 +38,7 @@ function trajectory(::Type{T}, field, x₀, v₀, q, m, tspan, tstep) where {T}
 end
 
 # A field that depends on time, uniform in space, built for a prescribed orbit: with
-# `E = (m/q) a(t) - v(t) × B(t)`, the orbit `ORBIT_X` is the exact solution of
+# `E = (m/q) a(t) - v(t) × B(t)`, the orbit `orbit_x` is the exact solution of
 # `ẍ = (q/m)(E + ẋ × B)` for any `B(t)`. `b = 0` gives a run without a magnetic field.
 struct PrescribedOrbitField{T}
     mq::T

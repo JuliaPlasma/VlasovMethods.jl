@@ -151,7 +151,8 @@ end
 # Solution for the Lorentz force: one Boris push with `h = t − t̄`, the field read at `t` and at
 # the substep's own position. The integrator passes the start of the step as `t̄` to every
 # substep, so in a Strang step both half pushes have `t` at the middle of the step. Reading the
-# field there makes the step symmetric and of second order for a field that depends on time. `v⁻`, `τ`, `s`, `v′` and `v⁺` are the standard names of the push.
+# field there makes the step symmetric and of second order for a field that depends on time.
+# `v⁻`, `τ`, `s`, `v′` and `v⁺` are the standard names of the push.
 # With `E = 0` it is a rotation of `v` about `B`, which keeps `|v|` for any `B`, constant or not.
 function s_lorentz!(z, t, z̄, t̄, params)
     h = t - t̄
@@ -180,7 +181,8 @@ function SplittingMethod(
     # `Strang`, not `StrangA`: a step makes two half Boris pushes rather than one full push. On
     # the gyro-orbit of the tests, ten periods at `T_g/32` and `T_g/64` in `Float64` and
     # `Float32`, the maximum position error is then about four times smaller, for twice the
-    # Lorentz substeps.
+    # Lorentz substeps. The one full push of `StrangA` has `t` at the end of the step, so with
+    # `s_lorentz!` it is of first order for a field that depends on time.
     _splitting_method(model, (v_drift!, v_lorentz!), (s_drift!, s_lorentz!), params, tspan,
         tstep, GeometricIntegrators.Strang())
 end
