@@ -89,8 +89,8 @@ end
     # the control: the same run at a step size that differs in the third digit, which the bound
     # above sees at the first epoch
     _, other = train_hnn(model, ps₀, data, target;
-        η = 1.01e-4, epochs = epochs, batchsize = batchsize, rng = Xoshiro(0),
-        batches = batches)
+        η = 1.01e-4, epochs = 1, batchsize = batchsize, rng = Xoshiro(0),
+        batches = batches[1:1])
     @test !isapprox(other[1], reference[1]; rtol = 1e-8, atol = 0)
 end
 

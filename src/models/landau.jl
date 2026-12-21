@@ -9,10 +9,9 @@ const _LANDAU_CHUNK = 256
 # - `D`: the gradient tabulations of `sdist`'s quadrature grid, built once here, sparse;
 # - `pts`, `s`, `A11`, `A12`, `A22`, `sA`: the grid points, the weighted density and the
 #   kernel sums of `compute_L!`, one entry per grid point;
-# - `X`, `U11`, `U12`, `U22`, `XUt`, `XU`: the factors, the kernel blocks (one row per grid
-#   point, one column per row of the block) and the product of the two, `Q × M` and then
-#   transposed, of its coupled term; `X` has the sparsity pattern of `D`, and `compute_L!`
-#   rescales its stored values;
+# - `X`, `U11`, `U12`, `U22`, `XU`, `XUt`: the sparse factors (`X`, sparsity pattern of `D`,
+#   rescaled in place by `compute_L!`), the kernel blocks (`Q × nblk`), the four `Q × M`
+#   accumulated contractions `XUt`, and the `M × Q` transpose buffer `XU` of the coupled term;
 # - `g`, `Jc`: the sample of `1 + log|f_s|` on the grid and its projection, of `compute_J!`;
 # - `rhs`: the load array of the particle projection;
 # - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
@@ -47,7 +46,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     U12::Matrix{T}
     U22::Matrix{T}
     XU::Matrix{T}
-    XUt::Matrix{T}
+    XUt::NTuple{4, Matrix{T}}
 
     g::Matrix{T}
     Jc::Matrix{T}
@@ -83,7 +82,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
         new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
             K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
-            X, U..., Matrix{T}(undef, M, Q), Matrix{T}(undef, Q, M),
+            X, U..., Matrix{T}(undef, M, Q), ntuple(_ -> Matrix{T}(undef, Q, M), 4),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), solver)
@@ -523,10 +522,10 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     # stored values are rescaled in place. The Q×Q kernel is built in row blocks so that only
     # `chunk × Q` of it exists at a time, with `chunk` the number of rows of the cache's
     # blocks. One sweep per block fills all three independent components -- the kernel is
-    # symmetric in (c,d) -- and the four contractions are read off them; the same sweep sums
-    # A^{cd}_a over b in increasing order for the rows a of the block. Calling `kernel`
-    # inside the (c,d) loop instead would sweep the Q² pairs four more times and discard
-    # three components of every result.
+    # symmetric in (c,d) -- and also sums A^{cd}_a = Σ_b s_b U^{cd}_{ab} in increasing b order
+    # while accumulating the four `Q × M` contractions into `XUt`; the `Xd` contractions run
+    # once after the block loop. Calling `kernel` inside the (c,d) loop instead would sweep the
+    # Q² pairs four more times and discard three components of every result.
     Xs = cache.X
     for c in 1:2
         Dc, Xc = D[c], Xs[c]
@@ -542,6 +541,10 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     XUt = cache.XUt
     chunk = size(U11, 2)
 
+    for idx in 1:4
+        fill!(XUt[idx], zero(T))
+    end
+
     for lo in 1:chunk:Q
         hi = min(lo + chunk - 1, Q)
         nb = hi - lo + 1
@@ -550,11 +553,12 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         Ub12 = view(U12, :, 1:nb)
         Ub22 = view(U22, :, 1:nb)
         for (ii, a) in enumerate(lo:hi)
+            pa = pts[a]
             t11 = zero(T)
             t12 = zero(T)
             t22 = zero(T)
             @inbounds for b in 1:Q
-                U = kernel(pts[a], pts[b], landau)
+                U = kernel(pa, pts[b], landau)
                 Ub11[b, ii] = U[1, 1]
                 Ub12[b, ii] = U[1, 2]
                 Ub22[b, ii] = U[2, 2]
@@ -571,29 +575,35 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 
         for c in 1:2, d in 1:2
 
-            # (M × nb) * (nb × Q) * (Q × M). The sparse X^c[:, lo:hi] adds, for each of its
-            # entries, a column of the block to a column of XUt = (X^c[:, lo:hi] U^{cd})ᵀ, so
-            # that every pass runs along a column; X^d then spreads the columns of XU over
-            # those of L.
-            Xc, Xd = Xs[c], Xs[d]
+            # (M × nb) * (nb × Q): sparse X^c[:, lo:hi] adds, for each of its stored entries,
+            # a column of the block to a column of XUt = (X^c U^{cd})ᵀ, so every pass runs
+            # along a column.
+            Xc = Xs[c]
+            rv_c, nz_c = rowvals(Xc), nonzeros(Xc)
             Ub = Ucd[c][d]
-            fill!(XUt, zero(T))
-            for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
+            XUt_cd = XUt[(c - 1) * 2 + d]
+            @inbounds for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
 
-                r = rowvals(Xc)[k]
-                x = nonzeros(Xc)[k]
-                @inbounds @simd for b in 1:Q
-                    XUt[b, r] += x * Ub[b, ii]
+                r = rv_c[k]
+                x = nz_c[k]
+                @simd for b in 1:Q
+                    XUt_cd[b, r] += x * Ub[b, ii]
                 end
             end
-            transpose!(XU, XUt)
-            for b in 1:Q, k in nzrange(Xd, b)
+        end
+    end
 
-                j = rowvals(Xd)[k]
-                x = nonzeros(Xd)[k]
-                @inbounds @simd for i in 1:M
-                    L[i, j] -= x * XU[i, b]
-                end
+    for c in 1:2, d in 1:2
+
+        Xd = Xs[d]
+        rv_d, nz_d = rowvals(Xd), nonzeros(Xd)
+        transpose!(XU, XUt[(c - 1) * 2 + d])
+        @inbounds for b in 1:Q, k in nzrange(Xd, b)
+
+            j = rv_d[k]
+            x = nz_d[k]
+            @simd for i in 1:M
+                L[i, j] -= x * XU[i, b]
             end
         end
     end
@@ -606,12 +616,17 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 
         sA .= s .* Acd[c][d]
         Dc, Dd = D[c], D[d]
-        for a in 1:Q, kd in nzrange(Dd, a)
-
-            j = rowvals(Dd)[kd]
-            w = sA[a] * nonzeros(Dd)[kd]
-            for kc in nzrange(Dc, a)
-                L[rowvals(Dc)[kc], j] += nonzeros(Dc)[kc] * w
+        rv_c, nz_c = rowvals(Dc), nonzeros(Dc)
+        rv_d, nz_d = rowvals(Dd), nonzeros(Dd)
+        @inbounds for a in 1:Q
+            sAa = sA[a]
+            rng_c = nzrange(Dc, a)
+            for kd in nzrange(Dd, a)
+                j = rv_d[kd]
+                wj = sAa * nz_d[kd]
+                for kc in rng_c
+                    L[rv_c[kc], j] += nz_c[kc] * wj
+                end
             end
         end
     end
