@@ -266,7 +266,7 @@ end
     end
     @test eltype(loss) == T
     @test 0 < loss[1] < T(5e-3)
-    @test loss[2] < loss[1] / 2
+    @test 0 < loss[2] < loss[1] / 3
 end
 
 @testset "Trace-preserving Kraus operators, $T" for T in (Float64, Float32)
@@ -422,7 +422,8 @@ end
         d = CoadjointOrbitDistribution(basis, reshape(ψ ./ norm(ψ), :, 1), T[1])
         mass0 = coadjoint_invariants(d).mass
         D0 = _relative_entropy(d, F, π_n)
-        @test D0 isa T
+        D0_mom = _momentum_relative_entropy(d, F, π_n)
+        @test D0 isa T && D0_mom isa T
         D = D0
         max_increase = -floatmax(T)
         max_mass_err = zero(T)
@@ -448,8 +449,9 @@ end
         # narrow lattice (|v| ≤ 1.6) and at O(ħ²), about four times slower than the momentum
         # distribution relaxes, so D is above the bound at t = 200. The plane waves have no
         # coherence, and the edge destroys the one of the superposition of the momenta ±7.
+        bound_mom = dt == T(5) ? D0_mom / 10 : sqrt(eps(T))
         bound = dt == T(5) ? D0 / 10 : sqrt(eps(T))
-        @test _momentum_relative_entropy(d, F, π_n) <= bound
+        @test _momentum_relative_entropy(d, F, π_n) <= bound_mom
         name in (:kick7, :pm7, :cold7) && @test D <= bound
     end
 
