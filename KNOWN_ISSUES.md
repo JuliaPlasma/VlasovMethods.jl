@@ -2735,7 +2735,8 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K293 · Above its step limit, the spline `ParitySplitting` reports a solve that did not converge, not the instability that causes it.
 
 - **location:** `src/splinebased/parity.jl` `max_iterations::Integer = 10) where {T}`
-- **evidence:** The explicit `f⁻` steps are unstable above a step limit. `‖f‖` grows first, by
+- **evidence:** The composed `ParitySplitting` step (with explicit `f⁻` half-steps) is unstable
+  above a step limit. `‖f‖` grows first, by
   factors of 1.4 to 170 in the runs of the audit, and then the Stage 2 solve throws "did not
   converge in 10 iterations". A user who raises `max_iterations` gets the same failure later. The
   limits on a grid of steps with the ratio `√2`, 200 steps, are 0.0125 (16 × 32 and 32 × 32) and
@@ -2750,8 +2751,10 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
   grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
   state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
-  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to 4.2e-16, while
-  the physical energy changes by 4.6e-3 and the mass by 5.6e-4, and
+  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift
+  4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change `|ΔH| / |H₀|` of
+  4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
+  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
   `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
   report the first number only. The low-rank steps return no norm of the part that the truncation
   discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A

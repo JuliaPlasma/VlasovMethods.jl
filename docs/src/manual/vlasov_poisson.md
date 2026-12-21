@@ -360,12 +360,14 @@ explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` fro
 the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
 construction.
 
-The explicit ``f^-`` steps are stable only while ``\tau`` times the spectral radius of the field
-stays below a bound of order one. The radius grows with the mesh in both gauges. For the state
-``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic splines with ``V = 6``,
-runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge and near 0.0008 in the
-unshifted one. Above the limit ``f^-`` grows, and the run stops with the `ErrorException` of the
-Stage 2 solve, which reports non-convergence or a non-finite iterate and not the instability.
+The composed splitting step (with explicit ``f^-`` half steps) is stable only while ``\tau`` times
+the spectral radius of the field stays below a bound of order one. The radius grows with the mesh in
+both gauges. For the state ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic
+splines with ``V = 6``, runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge
+and near 0.0008 in the unshifted one. Above the limit ``f^-`` can grow until the Stage 2 solve
+throws an `ErrorException`, which reports non-convergence or a non-finite iterate and not the
+instability; `run!` has no stability check, so a shorter run can return the grown state without an
+error.
 
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
