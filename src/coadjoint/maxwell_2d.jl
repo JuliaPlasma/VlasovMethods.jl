@@ -1380,7 +1380,7 @@ A zero step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in 
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and Leray-projects
-the exact discrete continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)`` onto
+the summed substep discrete continuity current ``(\Delta Q_x, \Delta Q_y)`` onto
 ``\nabla \cdot E_\perp = 0`` with the projection of the kinetic constructor, which keeps the
 x-Nyquist mode of `Ex_perp` and the y-Nyquist mode of `Ey_perp` out of the currents; a state
 without these modes and without the x-Nyquist mode of `Ax` and the y-Nyquist mode of `Ay` keeps

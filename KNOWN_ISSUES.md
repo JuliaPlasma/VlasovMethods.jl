@@ -2634,21 +2634,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
 
-### K285 · The 2D and 3D `coadjoint_maxwell_step!` docstrings and the 2D manual section describe projecting per-axis currents rather than the summed substep current.
-
-- **location:** `src/coadjoint/maxwell_2d.jl` `function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},`
-- **evidence:** The docstring above `src/coadjoint/maxwell_2d.jl`
-  `function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},` and the 2D Maxwell section of
-  `docs/src/manual/lowrank.md` `Leray-projecting` state that the step Leray-projects
-  `(\Delta Q_x, 0)` and `(0, \Delta Q_y)`, and the docstring above `src/coadjoint/maxwell_3d.jl`
-  `function coadjoint_maxwell_step!(st::CoadjointMaxwellState3D{T},` states that it projects
-  `(\Delta Q_x, 0, 0)`, `(0, \Delta Q_y, 0)` and `(0, 0, \Delta Q_z)`.
-  `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` apply one Leray projection to the
-  summed substep current vector `(\Delta Q_x, \Delta Q_y)` or `(\Delta Q_x, \Delta Q_y,
-  \Delta Q_z)` (linearly equivalent up to round-off).
-- **kind:** docs
-- **found:** 2026-12-20, round-1 critic and finish check of the coadjoint hoist pull request (docstrings and manual prose outside the changed functions are out of scope of that pull request)
-
 ### K286 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
 
 - **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`

@@ -688,7 +688,7 @@ exactly, up to round-off.
 `diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
 recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
-the exact closed-form continuity currents ``(\Delta Q_x, 0)`` and ``(0, \Delta Q_y)``, and rolling
+the summed substep exact closed-form continuity current ``(\Delta Q_x, \Delta Q_y)``, and rolling
 back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
 the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
 quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density

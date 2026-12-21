@@ -126,7 +126,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 
   The bytes are firm; the times depend on the load of the machine. Bitwise potential carry-over
   at Yoshida junctions of the 1D spline, explicit 1D2V spline and implicit 1D2V steps is recorded
-  as K283.
+  as K284.
 
 - **The public-access checks of ExplicitImports run on the package module (K82).**
   `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and

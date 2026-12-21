@@ -1770,8 +1770,8 @@ negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and applies the exact
-3D Leray projection to the discrete continuity currents ``(\Delta Q_x, 0, 0)``,
-``(0, \Delta Q_y, 0)``, and ``(0, 0, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0`` with the
+3D Leray projection to the summed substep discrete continuity current
+``(\Delta Q_x, \Delta Q_y, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0`` with the
 projection of the kinetic constructor, which keeps the Nyquist mode of each component of
 `E_perp` along its own axis out of the currents; a state without these modes and without the
 x-Nyquist mode of `Ax`, the y-Nyquist mode of `Ay`, and the z-Nyquist mode of `Az` keeps none of
