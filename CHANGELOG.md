@@ -31,22 +31,29 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
-- **BLAS `mul!` assembly for `Landau` collision matrices and test-suite runtime trims.**
+- **Sparse post-loop contractions for `Landau` collision matrix assembly and test-suite runtime
+  trims.**
   - `compute_L!` in `src/models/landau.jl` and `_assemble_spline_landau_L_scaled!` in
-    `src/splinebased/metriplectic_landau.jl` accumulate the four `Q × M` intermediates across row
-    blocks via BLAS `mul!`, perform the `Xd` contraction once after the block loop instead of per
-    block, sum `A11`/`A12`/`A22` in a single kernel sweep, and apply `mul!` for the
-    diagonal first term, eliminating scalar SpMM coverage overhead.
+    `src/splinebased/metriplectic_landau.jl` accumulate the four `Q × M` intermediates
+    (`XUt::NTuple{4, Matrix{T}}`) across row blocks using the sparse `Xc` loop, perform the four
+    `transpose!(XU, XUt[idx])` and sparse `Xd` contractions once after the block loop instead of
+    per block, and keep the sparse diagonal outer-product loop; `_assemble_spline_landau_L_scaled!`
+    also sums `A11`/`A12`/`A22` inside the row-block kernel loop to eliminate its duplicate `Q²`
+    sweep (`compute_L!` already used a single sweep on `cfc0d60b`). Both allocate 0 B (`Float32`
+    and `Float64`, plus `ForwardDiff.Dual{Nothing, Float64, 2}` for
+    `_assemble_spline_landau_L_scaled!`), and cold `--check-bounds=auto` `BLAS=1` timings improve
+    over `origin/main` (`cfc0d60b`): `2.847 → 2.079 ms` (`8×8`, `p = 2`) and
+    `75.959 → 41.761 ms` (`16×16`, `p = 2`) for `compute_L!`, and `2.783 → 2.160 ms` (`8×8`,
+    `p = 2`) and `77.306 → 42.068 ms` (`16×16`, `p = 2`) for `_assemble_spline_landau_L_scaled!`.
   - `test/integration/landau_solver.jl` uses a `4×4` quadratic mesh for API, logging, rollback,
     refusal, Hermite-order, and allocation checks while keeping the `8×8` cubic fixture for
     conservation and entropy-dissipation runs.
   - Trimmed redundant control work in `test/hnn.jl` (`epochs = 1` for the step-size control),
-    `test/methods/discrete_gradient.jl` (`max_iters = 20` on the diverging Picard control),
     `test/verification/time_marching.jl` (`10⁵`-step horizon for the `k = 1` truncation control),
     and `test/splinebased/metriplectic_collisions.jl` (Kronecker 1D `BigFloat` mass solves).
   - Moved `test/verification/lowrank_parity.jl` from `slow` to `verification` and split `Float32`
     out of `test/verification/projector_splitting_rates.jl` into
-    `projector_splitting_rates_float32.jl` in `test/runtests.jl`.
+    `test/verification/projector_splitting_rates_float32.jl` in `test/runtests.jl`.
 
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of

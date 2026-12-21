@@ -10,9 +10,8 @@ struct SplineLandauDenseBuffers{T, PT}
     U11::Matrix{PT}
     U12::Matrix{PT}
     U22::Matrix{PT}
+    XU::Matrix{T}
     XUt::NTuple{4, Matrix{T}}
-    Xc_buf::Matrix{T}
-    Xd_buf::Matrix{T}
     sA::Vector{T}
 end
 
@@ -23,13 +22,12 @@ function SplineLandauDenseBuffers{T, PT}(
     return SplineLandauDenseBuffers{T, PT}(
         zeros(T, M, M), X,
         Matrix{PT}(undef, Q, nblk), Matrix{PT}(undef, Q, nblk), Matrix{PT}(undef, Q, nblk),
-        ntuple(_ -> Matrix{T}(undef, Q, M), 4), Matrix{T}(undef, M, nblk),
-        Matrix{T}(undef, Q, M), Vector{T}(undef, Q))
+        Matrix{T}(undef, M, Q), ntuple(_ -> Matrix{T}(undef, Q, M), 4), Vector{T}(undef, Q))
 end
 
 # Work arrays for pure B-spline 2D `Landau` in element type `T` (with primal type `PT`).
 # In `:sparsified` mode `dense === nothing`, keeping memory O(Q + M); in `:dense` mode
-# `dense` holds `_LANDAU_CHUNK`-blocked buffers, keeping memory O(Q * chunk + M^2).
+# `dense` holds `_LANDAU_CHUNK`-blocked buffers, keeping memory O(Q * (chunk + M) + M^2).
 struct SplineLandauCache{T, PT, ST <: SplineDistribution{<:Any, <:Any, 2}, F, MT,
     DENSE <: Union{Nothing, SplineLandauDenseBuffers{T, PT}}} <: Cache{T}
     sdist::ST
@@ -143,7 +141,7 @@ Two mathematically identical application modes are selected by `formulation`:
 - `:sparsified` (default): matrix-free ``(A, K)`` application without forming the dense
   ``M \times M`` matrix ``\mathbb{L}_{\mathrm{L}}``, using ``O(Q + M)`` storage.
 - `:dense`: chunked `_LANDAU_CHUNK` assembly of ``\mathbb{L}_{\mathrm{L}}`` followed by
-  matrix–vector multiplication, using ``O(Q \cdot \text{chunk} + M^2)`` storage.
+  matrix–vector multiplication, using ``O(Q \cdot (\text{chunk} + M) + M^2)`` storage.
 
 With `mobility = abs`, ``\mathbb{L}_{\mathrm{L}}`` is unconditionally symmetric positive
 semi-definite even on sign-changing ``f_h``; `mobility = identity` selects the signed
@@ -353,9 +351,8 @@ function _assemble_spline_landau_L_scaled!(
     U11 = dbufs.U11
     U12 = dbufs.U12
     U22 = dbufs.U22
+    XU = dbufs.XU
     XUt = dbufs.XUt
-    Xc_buf = dbufs.Xc_buf
-    Xd_buf = dbufs.Xd_buf
     chunk = size(U11, 2)
 
     for idx in 1:4
@@ -392,31 +389,35 @@ function _assemble_spline_landau_L_scaled!(
         end
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
-        Xc_sub = view(Xc_buf, :, 1:nb)
-        for c in 1:2
+        for c in 1:2, d in 1:2
+
             Xc = Xs[c]
             rv_c, nz_c = rowvals(Xc), nonzeros(Xc)
-            fill!(Xc_sub, zero(T))
+            Ub = Ucd[c][d]
+            XUt_cd = XUt[(c - 1) * 2 + d]
             @inbounds for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
 
-                Xc_sub[rv_c[k], ii] = nz_c[k]
-            end
-            for d in 1:2
-                mul!(XUt[(c - 1) * 2 + d], Ucd[c][d], transpose(Xc_sub), one(T), one(T))
+                r = rv_c[k]
+                x = nz_c[k]
+                @simd for b in 1:Q
+                    XUt_cd[b, r] += x * Ub[b, ii]
+                end
             end
         end
     end
 
-    for d in 1:2
+    for c in 1:2, d in 1:2
+
         Xd = Xs[d]
         rv_d, nz_d = rowvals(Xd), nonzeros(Xd)
-        fill!(Xd_buf, zero(T))
+        transpose!(XU, XUt[(c - 1) * 2 + d])
         @inbounds for b in 1:Q, k in nzrange(Xd, b)
 
-            Xd_buf[b, rv_d[k]] = nz_d[k]
-        end
-        for c in 1:2
-            mul!(L, transpose(XUt[(c - 1) * 2 + d]), Xd_buf, -one(T), one(T))
+            j = rv_d[k]
+            x = nz_d[k]
+            @simd for i in 1:M
+                L[i, j] -= x * XU[i, b]
+            end
         end
     end
 
@@ -429,15 +430,19 @@ function _assemble_spline_landau_L_scaled!(
             sA[a] = s[a] * A[a]
         end
         Dc, Dd = D[c], D[d]
+        rv_c, nz_c = rowvals(Dc), nonzeros(Dc)
         rv_d, nz_d = rowvals(Dd), nonzeros(Dd)
-        fill!(Xd_buf, zero(T))
         @inbounds for a in 1:Q
             sAa = sA[a]
+            rng_c = nzrange(Dc, a)
             for kd in nzrange(Dd, a)
-                Xd_buf[a, rv_d[kd]] = sAa * nz_d[kd]
+                j = rv_d[kd]
+                wj = sAa * nz_d[kd]
+                for kc in rng_c
+                    L[rv_c[kc], j] += nz_c[kc] * wj
+                end
             end
         end
-        mul!(L, Dc, Xd_buf, one(T), one(T))
     end
 
     @inbounds for i in 1:M, j in 1:(i - 1)

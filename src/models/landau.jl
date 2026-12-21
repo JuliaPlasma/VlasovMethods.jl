@@ -9,10 +9,9 @@ const _LANDAU_CHUNK = 256
 # - `D`: the gradient tabulations of `sdist`'s quadrature grid, built once here, sparse;
 # - `pts`, `s`, `A11`, `A12`, `A22`, `sA`: the grid points, the weighted density and the
 #   kernel sums of `compute_L!`, one entry per grid point;
-# - `X`, `U11`, `U12`, `U22`, `XUt`, `Xc_buf`, `Xd_buf`: the sparse factors (`X`, sparsity
-#   pattern of `D`, rescaled in place by `compute_L!`), the kernel blocks (`Q × nblk`), the
-#   four `Q × M` accumulated contractions `XUt`, and the dense `M × nblk` (`Xc_buf`) and
-#   `Q × M` (`Xd_buf`) work buffers for `mul!`;
+# - `X`, `U11`, `U12`, `U22`, `XU`, `XUt`: the sparse factors (`X`, sparsity pattern of `D`,
+#   rescaled in place by `compute_L!`), the kernel blocks (`Q × nblk`), the four `Q × M`
+#   accumulated contractions `XUt`, and the `M × Q` transpose buffer `XU` of the coupled term;
 # - `g`, `Jc`: the sample of `1 + log|f_s|` on the grid and its projection, of `compute_J!`;
 # - `rhs`: the load array of the particle projection;
 # - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
@@ -46,9 +45,8 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     U11::Matrix{T}
     U12::Matrix{T}
     U22::Matrix{T}
+    XU::Matrix{T}
     XUt::NTuple{4, Matrix{T}}
-    Xc_buf::Matrix{T}
-    Xd_buf::Matrix{T}
 
     g::Matrix{T}
     Jc::Matrix{T}
@@ -84,8 +82,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
         new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
             K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
-            X, U..., ntuple(_ -> Matrix{T}(undef, Q, M), 4), Matrix{T}(undef, M, nblk),
-            Matrix{T}(undef, Q, M),
+            X, U..., Matrix{T}(undef, M, Q), ntuple(_ -> Matrix{T}(undef, Q, M), 4),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), solver)
@@ -526,9 +523,9 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     # `chunk × Q` of it exists at a time, with `chunk` the number of rows of the cache's
     # blocks. One sweep per block fills all three independent components -- the kernel is
     # symmetric in (c,d) -- and also sums A^{cd}_a = Σ_b s_b U^{cd}_{ab} in increasing b order
-    # while accumulating the four `Q × M` contractions into `XUt` via `mul!`. Calling `kernel` inside the (c,d) loop
-    # instead would sweep the Q² pairs four more times and discard three components of every
-    # result.
+    # while accumulating the four `Q × M` contractions into `XUt`; the `Xd` contractions run
+    # once after the block loop. Calling `kernel` inside the (c,d) loop instead would sweep the
+    # Q² pairs four more times and discard three components of every result.
     Xs = cache.X
     for c in 1:2
         Dc, Xc = D[c], Xs[c]
@@ -540,9 +537,8 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     U11 = cache.U11
     U12 = cache.U12
     U22 = cache.U22
+    XU = cache.XU
     XUt = cache.XUt
-    Xc_buf = cache.Xc_buf
-    Xd_buf = cache.Xd_buf
     chunk = size(U11, 2)
 
     for idx in 1:4
@@ -577,50 +573,62 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         end
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
-        Xc_sub = view(Xc_buf, :, 1:nb)
-        for c in 1:2
+        for c in 1:2, d in 1:2
+
+            # (M × nb) * (nb × Q): sparse X^c[:, lo:hi] adds, for each of its stored entries,
+            # a column of the block to a column of XUt = (X^c U^{cd})ᵀ, so every pass runs
+            # along a column.
             Xc = Xs[c]
             rv_c, nz_c = rowvals(Xc), nonzeros(Xc)
-            fill!(Xc_sub, zero(T))
+            Ub = Ucd[c][d]
+            XUt_cd = XUt[(c - 1) * 2 + d]
             @inbounds for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
 
-                Xc_sub[rv_c[k], ii] = nz_c[k]
-            end
-            for d in 1:2
-                mul!(XUt[(c - 1) * 2 + d], Ucd[c][d], transpose(Xc_sub), one(T), one(T))
+                r = rv_c[k]
+                x = nz_c[k]
+                @simd for b in 1:Q
+                    XUt_cd[b, r] += x * Ub[b, ii]
+                end
             end
         end
     end
 
-    for d in 1:2
+    for c in 1:2, d in 1:2
+
         Xd = Xs[d]
         rv_d, nz_d = rowvals(Xd), nonzeros(Xd)
-        fill!(Xd_buf, zero(T))
+        transpose!(XU, XUt[(c - 1) * 2 + d])
         @inbounds for b in 1:Q, k in nzrange(Xd, b)
 
-            Xd_buf[b, rv_d[k]] = nz_d[k]
-        end
-        for c in 1:2
-            mul!(L, transpose(XUt[(c - 1) * 2 + d]), Xd_buf, -one(T), one(T))
+            j = rv_d[k]
+            x = nz_d[k]
+            @simd for i in 1:M
+                L[i, j] -= x * XU[i, b]
+            end
         end
     end
 
-    # First term: a diagonal weighting of the grid, one contraction per component pair.
+    # First term: a diagonal weighting of the grid, one contraction per component pair. Each
+    # grid point a adds the outer product of the stored entries of column a of D^c and D^d.
     Acd = ((A11, A12), (A12, A22))
     sA = cache.sA
     for c in 1:2, d in 1:2
 
         sA .= s .* Acd[c][d]
         Dc, Dd = D[c], D[d]
+        rv_c, nz_c = rowvals(Dc), nonzeros(Dc)
         rv_d, nz_d = rowvals(Dd), nonzeros(Dd)
-        fill!(Xd_buf, zero(T))
         @inbounds for a in 1:Q
             sAa = sA[a]
+            rng_c = nzrange(Dc, a)
             for kd in nzrange(Dd, a)
-                Xd_buf[a, rv_d[kd]] = sAa * nz_d[kd]
+                j = rv_d[kd]
+                wj = sAa * nz_d[kd]
+                for kc in rng_c
+                    L[rv_c[kc], j] += nz_c[kc] * wj
+                end
             end
         end
-        mul!(L, Dc, Xd_buf, one(T), one(T))
     end
 
     # Symmetric by construction; enforce it exactly, as the manuscript's L_ij is symmetric and
