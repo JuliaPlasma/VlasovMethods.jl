@@ -346,16 +346,19 @@ run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
 
 The keyword `bracket` of [`VlasovPoisson`](@ref) selects the discrete bracket of the spline model.
 The default, [`CyclicBracket`](@ref), is ``\bar{T}``. [`WallProjectedBracket`](@ref) applies
-``\bar{T}`` to projected arguments,
+``\bar{T}`` to projected arguments on any velocity domain ``[a, b]``, symmetric or asymmetric,
 
 ```math
 T'(f, g, h) = \bar{T}(P f, P g, P h) , \qquad P g = g - \ell_1(g) \, 1 , \qquad
-\ell_1(g) = \frac{1}{2 L} \int_0^L \big( g(x, V) + g(x, -V) \big) \, dx .
+\ell_1(g) = \frac{1}{2 L} \int_0^L \big( g(x, a) + g(x, b) \big) \, dx .
 ```
 
 ``T'`` is totally antisymmetric, and ``T'(\cdot, \cdot, 1) = 0`` because ``P 1 = 0``. The model
 therefore conserves the mass, the energy ``H`` and the ``L^2`` norm, also while ``f`` does not
-vanish at the ends of the velocity domain. The two brackets conserve:
+vanish at the ends of the velocity domain. Unlike [`ShiftedKineticEnergy`](@ref),
+[`WallProjectedBracket`](@ref) accepts asymmetric velocity domains ``[a, b]``; it requires a clamped
+`Free()` velocity `BSplineBasis` and throws an `ArgumentError` otherwise. On a symmetric velocity
+domain ``[-V, V]``, the two brackets conserve:
 
 | bracket and gauge | mass ``M`` | ``H`` | ``H - (V^2/2) M`` | ``L^2`` norm |
 |:--|:--|:--|:--|:--|

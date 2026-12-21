@@ -33,10 +33,11 @@ The model's `work` is the matrix of the weights of the tensor quadrature of the 
 constructor throws a `TypeError` for an `energy_gauge` other than [`UnshiftedKineticEnergy`](@ref)
 and [`ShiftedKineticEnergy`](@ref) and for a `bracket` other than [`CyclicBracket`](@ref) and
 [`WallProjectedBracket`](@ref), an `ArgumentError` if `ShiftedKineticEnergy()` is passed on an
-asymmetric velocity domain, an `ArgumentError` unless `potential.solver` is a
-`PoissonSolverSpline`, and an `ArgumentError` unless the potential's basis is the x-basis of
-`dist`: a `PeriodicBSplineBasis` of the same element type, number of functions, degree and
-breakpoints.
+asymmetric velocity domain, an `ArgumentError` if `WallProjectedBracket()` is passed with a
+velocity basis other than a clamped `Free()` `BSplineBasis`, an `ArgumentError` unless
+`potential.solver` is a `PoissonSolverSpline`, and an `ArgumentError` unless the potential's basis
+is the x-basis of `dist`: a `PeriodicBSplineBasis` of the same element type, number of functions,
+degree and breakpoints.
 """
 VlasovPoisson(dist::TensorSplineDistribution, potential::Potential)
 
@@ -190,6 +191,12 @@ function _project_state!(f, ::WallProjectedBracket, dist, A)
     return f
 end
 
+# The coefficients of the projected state, copying `A` only when the bracket projects it
+_projected_coefficients(::CyclicBracket, dist, A) = A
+function _projected_coefficients(bracket::WallProjectedBracket, dist, A)
+    _project_state!(copy(A), bracket, dist, A)
+end
+
 # T̄(P Φᵢⱼ, ·, ·) = r[i, j] - ℓ₁(Φᵢⱼ) T̄(1, ·, ·) from r[i, j] = T̄(Φᵢⱼ, ·, ·), in place, with
 # T̄(1, ·, ·) = Σ r
 _project_load!(r, ::CyclicBracket, dist) = r
@@ -225,7 +232,7 @@ function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
     _check_coefficients(dist, A)
     shift = _hamiltonian_shift(model)
     hg = _hamiltonian_values(dist, _spline_potential(model, A), true, shift)
-    PA = _project_state!(copy(A), model.bracket, dist, A)
+    PA = _projected_coefficients(model.bracket, dist, A)
     r = _project_load!(_averaged_bracket(dist, model.work, hg, PA), model.bracket, dist)
     Ȧ .= _tensor_mass_solve(dist.xquadrature, dist.vquadrature, r)
     return Ȧ

@@ -13,7 +13,7 @@
 # thread. The last column of the second row is the L² distance of the two final states, relative
 # to the norm of the first.
 
-using LinearAlgebra: BLAS, dot, norm
+using LinearAlgebra: BLAS
 using PoissonSolvers: Potential
 using Printf
 using SimpleSplines: SplineQuadrature, basis_values, quadrature_nodes, quadrature_weights

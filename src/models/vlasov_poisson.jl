@@ -89,6 +89,10 @@ velocity domain ``P h`` is the Hamiltonian of [`ShiftedKineticEnergy`](@ref), an
 vanishes at both ends of the velocity domain the field is that of [`CyclicBracket`](@ref) in this
 gauge.
 
+Requires the clamped `Free()` velocity basis, a `BSplineBasis`; passing another velocity basis
+(such as `MSplineBasis` or `RecombinedBSplineBasis`) to [`VlasovPoisson`](@ref) with
+`WallProjectedBracket()` throws an `ArgumentError`.
+
 The limits of the bracket are:
 
   - ``\ell_1`` is a mean over ``x``, so the bracket is not local in ``x``: it returns the mass that
@@ -99,6 +103,16 @@ The limits of the bracket are:
   - the Jacobi identity is not claimed.
 """
 struct WallProjectedBracket <: SplineBracket end
+
+# The velocity-basis guard of `VlasovPoisson`: `WallProjectedBracket` uses the partition of unity
+# and unit wall values of the clamped `Free()` `BSplineBasis`.
+_check_bracket_vbasis(vbasis, ::CyclicBracket) = nothing
+function _check_bracket_vbasis(vbasis, ::WallProjectedBracket)
+    vbasis isa BSplineBasis || throw(ArgumentError(
+        "WallProjectedBracket requires the clamped Free() velocity basis, a BSplineBasis; " *
+        "got a $(nameof(typeof(vbasis)))"))
+    return nothing
+end
 
 @doc raw"""
     VlasovPoisson(dist::DistributionFunction, potential::Potential)
@@ -161,6 +175,7 @@ struct VlasovPoisson{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, PT <: Po
             bracket::Union{CyclicBracket, WallProjectedBracket} = CyclicBracket())
         _check_energy_gauge(:VlasovPoisson, energy_gauge)
         _kinetic_shift(dist.vbasis, energy_gauge)
+        _check_bracket_vbasis(dist.vbasis, bracket)
         work = _work(dist, potential)
         new{1, 1, typeof(dist), typeof(potential), typeof(work), typeof(energy_gauge),
             typeof(bracket)}(dist, potential, work, energy_gauge, bracket)

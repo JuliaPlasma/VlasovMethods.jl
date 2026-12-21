@@ -5,7 +5,7 @@
 using Test
 using LinearAlgebra: dot, norm
 using Random: Xoshiro
-using SimpleSplines: GeneralMesh, nbasis
+using SimpleSplines: GeneralMesh, MSplineBasis, nbasis
 using PoissonSolvers: FFTWBasis
 using VlasovMethods
 using VlasovMethods: _spline_1d1v_rhs!, _spline_energy, _spline_mass
@@ -21,10 +21,13 @@ function wall_model(xb, vb, f; kwargs...)
         TensorSplineDistribution(xb, vb, f), Potential(xb); kwargs...)
 end
 
-# the least `@allocated` of five warm calls of f(args...)
-function min_allocated(f::F, args::Vararg{Any, N}) where {F, N}
-    f(args...)
-    return minimum(_ -> (@allocated f(args...)), 1:5)
+# the least `@allocated` of `n` warm calls of `f(args...; kw...)`
+function min_allocated(n::Int, f::F, args::Vararg{Any, N}; kw...) where {F, N}
+    f(args...; kw...)
+    return minimum(_ -> (@allocated f(args...; kw...)), 1:n)
+end
+function min_allocated(f::F, args::Vararg{Any, N}; kw...) where {F, N}
+    min_allocated(5, f, args...; kw...)
 end
 
 # 12 cells of [0, 4π) of unequal widths, and nv clamped cubic v-splines of [a, b]
@@ -66,6 +69,16 @@ end
     end
     @test_throws r"^TypeError: in keyword argument bracket" VlasovPoisson(
         dist, Potential(xb); bracket = :wall)
+
+    # non-BSplineBasis velocity bases work with CyclicBracket and are refused by WallProjectedBracket
+    for bad_vb in (
+        MSplineBasis(UniformMesh(10, -T(4.5) .. T(4.5)), 3),
+        RecombinedBSplineBasis(vb, Free(), Free()))
+        bad_dist = TensorSplineDistribution(xb, bad_vb, landau_state(T))
+        @test VlasovPoisson(bad_dist, Potential(xb)).bracket === CyclicBracket()
+        @test_throws r"^ArgumentError: WallProjectedBracket requires the clamped Free\(\) velocity basis, a BSplineBasis; got a " VlasovPoisson(
+            bad_dist, Potential(xb); WALL...)
+    end
 
     # a grid model has no choice of the bracket
     grid = GridDistribution(zeros(T, 16, 16), (zero(T), T(4π)), (-T(6), T(6)))
@@ -181,6 +194,8 @@ end
             VlasovMethods._midpoint_residual!, r, model, A, τ, y, cache, ws) == 0
         @test min_allocated(
             VlasovMethods._midpoint_jvp!, Jv, model, A, τ, y, w, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv, model, A, τ, y, w, nothing, ws) == 0
         # the control: the field that allocates its arrays
         @test min_allocated(field, model, A) ≥ sizeof(A)
     end

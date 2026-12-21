@@ -28,8 +28,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   the velocity domain. The field does not depend on `energy_gauge`, and the velocity domain need not
   be symmetric. The bracket is not local in `x`, the term of order `‖ϕ‖ / (h_x h_v)` at the ends of
   the velocity domain remains, the momentum is not conserved in general, and the Jacobi identity is
-  not claimed. The spline `ParitySplitting` and `ParityMidpoint` throw an `ArgumentError` for a
-  model with this bracket.
+  not claimed. `VlasovPoisson` with `bracket = WallProjectedBracket()` requires the clamped
+  `Free()` velocity basis (`BSplineBasis`) and throws an `ArgumentError` for another velocity basis
+  (such as `MSplineBasis` or `RecombinedBSplineBasis`). The spline `ParitySplitting` and
+  `ParityMidpoint` throw an `ArgumentError` for a model with this bracket.
 - **`CyclicBracket`** names the default bracket of the spline model, the cyclically averaged form
   `T̄`. Results of a model built without the keyword `bracket` do not change. `VlasovPoisson` has a
   new field `bracket` and a new last type parameter for it.
