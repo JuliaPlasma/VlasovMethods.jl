@@ -479,10 +479,9 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
     Wmat = model.work
     hf_mat, hfx, hfv = h̄
     f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
-    G00, G01, G10 = ws.G00, ws.G01, ws.G10
-    @. G00 = Wmat * (hfx * f_v - hfv * f_x)
-    @. G01 = Wmat * (hf_mat * f_x - f_val * hfx)
-    @. G10 = Wmat * (f_val * hfv - hf_mat * f_v)
+    @. ws.G00 = Wmat * (hfx * f_v - hfv * f_x)
+    @. ws.G01 = Wmat * (hf_mat * f_x - f_val * hfx)
+    @. ws.G10 = Wmat * (f_val * hfv - hf_mat * f_v)
     _contract_averaged_bracket!(ws, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
     map!((yi, ai, mi) -> yi - ai - τ * mi, r, y, A, ws.M_out)
@@ -538,11 +537,10 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
     hW, hWx = ws.hW, ws.hWx
     f_val, f_x, f_v = ws.f̄_val, ws.f̄_x, ws.f̄_v
     w_val, w_x, w_v = ws.w_val, ws.w_x, ws.w_v
-    G00, G01, G10 = ws.G00, ws.G01, ws.G10
     # Bracket(hW, f̄) with hvW == 0, fused with Bracket(hf, W).
-    @. G00 = Wmat * (hWx * f_v + hfx * w_v - hfv * w_x)
-    @. G01 = Wmat * (hW * f_x - f_val * hWx + hf_mat * w_x - w_val * hfx)
-    @. G10 = Wmat * (-hW * f_v + w_val * hfv - hf_mat * w_v)
+    @. ws.G00 = Wmat * (hWx * f_v + hfx * w_v - hfv * w_x)
+    @. ws.G01 = Wmat * (hW * f_x - f_val * hWx + hf_mat * w_x - w_val * hfx)
+    @. ws.G10 = Wmat * (-hW * f_v + w_val * hfv - hf_mat * w_v)
     _contract_averaged_bracket!(ws, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
     half_τ = τ / 2
