@@ -744,7 +744,6 @@ end
 function within_terms(a, b, terms)
     return size(a) == size(b) && norm(a .- b) ≤ 8 * eps(eltype(a)) * terms
 end
-agree_terms(a, b, r, terms) = within_terms(a, b, terms)
 
 # the size of the terms of the L-field, |factor| hx |X|² |L| max |h|, of the S-field,
 # |factor| hx hv |X|² |S| |V|² max |h|, and of the K-field, |factor| hv |K| |V|² max |h|, with
@@ -809,7 +808,7 @@ end
                 @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
             else
                 ϕ = isempty(extra) ? potential(X, S, V, w) : given
-                @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
+                @test within_terms(result, expected, sterms(X, S, V, w, ϕ, w.kinetic))
             end
         end
     end
@@ -839,7 +838,7 @@ end
                     @test agree_bounded_lfield(result, expected, X, L, w, ϕ)
                 else
                     ϕ = isempty(extra) ? potential(X, S, V, w) : extra[1]
-                    @test agree_terms(result, expected, r, sterms(X, S, V, w, ϕ, w.kinetic))
+                    @test within_terms(result, expected, sterms(X, S, V, w, ϕ, w.kinetic))
                 end
                 return result
             end
@@ -854,7 +853,7 @@ end
 @testset "the potential-only fields agree with their references, $T" for T in (Float64, Float32)
     nx, nv = 16, 24
     w = cached_problem(T, nx, nv).w
-    # the K-twin is compared by `agree_kfield_potential`, the L- and S-twins by `agree_terms`
+    # the K-twin is compared by `agree_kfield_potential`, the L- and S-twins by `within_terms`
     zero_kinetic = zeros(T, nv)
     for r in (0, 1, 2, 4), seed in SEEDS
 
@@ -864,9 +863,9 @@ end
             (_kfield_potential!, reference_kfield_potential!, similar(K), (K, V),
             (a, b) -> agree_kfield_potential(a, b, K, V, w, ϕ)),
             (_lfield_potential!, reference_lfield_potential!, similar(L), (X, L),
-            (a, b) -> agree_terms(a, b, r, lterms(X, L, w, ϕ, zero_kinetic))),
+            (a, b) -> within_terms(a, b, lterms(X, L, w, ϕ, zero_kinetic))),
             (_sfield_potential!, reference_sfield_potential!, similar(S), (X, S, V),
-            (a, b) -> agree_terms(a, b, r, sterms(X, S, V, w, ϕ, zero_kinetic))))
+            (a, b) -> within_terms(a, b, sterms(X, S, V, w, ϕ, zero_kinetic))))
             expected = ref!(similar(out), args..., w, ϕ)
             result = written(f!, similar(out), args..., w, ϕ)
             @test eltype(result) === T
@@ -1024,6 +1023,10 @@ end
                 @test f!(out, args..., w, ϕ, cols) === out
                 @test eltype(out) === T
                 @test agree(out, whole[:, cols])
+                if w isa LowRankFields1D1V
+                    @test agree(
+                        f!(similar(out), args..., poison!(w), ϕ, cols), whole[:, cols])
+                end
                 counted() && @test barrier(f!, out, args..., w, ϕ, cols) == 0
             end
             for (f!, ref!) in ((_sfield!, reference_sfield!),
@@ -1032,6 +1035,11 @@ end
                 out = Matrix{T}(undef, length(rows), length(cols))
                 @test f!(out, X, S, V, w, ϕ, rows, cols) === out
                 @test agree(out, whole[rows, cols])
+                if w isa LowRankFields1D1V
+                    @test agree(
+                        f!(similar(out), X, S, V, poison!(w), ϕ, rows, cols),
+                        whole[rows, cols])
+                end
                 counted() && @test barrier(f!, out, X, S, V, w, ϕ, rows, cols) == 0
             end
         end
@@ -1099,6 +1107,32 @@ end
         zeros(T, 24, 2), X, L, w, ϕ, 1:2)
     @test_throws bmsg("_sfield_potential!") _sfield_potential!(
         zeros(T, 2, 2), X, S, V, w, ϕ, 1:2, 1:2)
+end
+
+@testset "shifted-matrix and row-scaling helpers, $T" for T in (Float64, Float32)
+    rng = Xoshiro(42)
+    for (n, r) in ((1, 3), (7, 4), (7, 0))
+        Y = draw(rng, T, n, r)
+        u = draw(rng, T, n)
+        for s in (-1, 0, 1)
+            buf = fill(T(NaN), n, r)
+            Ys = VM._shifted_matrix!(buf, Y, s)
+            expected = Y[mod1.((1:n) .+ s, n), :]
+            @test Ys == expected
+            if s == 0
+                @test Ys === Y
+            else
+                @test Ys === buf
+            end
+        end
+        Z = fill(T(NaN), n, r)
+        @test VM._scale_rows!(Z, Y, u) === Z
+        @test Z == u .* Y
+        out0 = draw(rng, T, n, r)
+        out = copy(out0)
+        @test VM._add_scaled_rows!(out, u, Y) === out
+        @test isapprox(out, out0 .+ u .* Y; rtol = 8 * eps(T))
+    end
 end
 
 @testset "the in-place inner products, $T" for T in (Float64, Float32)

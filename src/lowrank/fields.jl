@@ -138,11 +138,6 @@ end
 # the stencil sums ϕ̃ of length nx and k̃ of length nv of the scratch of `w`
 _stencil_scratch!(w) = (_scratch!(w, :ϕ̃, w.arakawa.nx), _scratch!(w, :k̃, w.arakawa.nv))
 
-# The sums of the three helpers below run in i = 1 … n, for an s in -1:1. The i with i + s in 1:n
-# run without a wrap, and the one i whose i + s wraps, i = 1 for s < 0 and i = n for s > 0, is
-# added before or after them, so the order of the sum is that of i = 1 … n.
-_interior(n, s) = max(1, 1 - s):min(n, n - s)
-
 # Shifted-matrix and row-scaling helpers for the BLAS-backed periodic and bounded fields below.
 # `_shifted_matrix!` and `_scale_rows!` overwrite every entry of their output without reading it,
 # so poisoned scratch arrays never leak; `_add_scaled_rows!` accumulates into `out`.
@@ -185,53 +180,6 @@ function _add_scaled_rows!(out::Matrix{T}, p::AbstractVector{T}, tmp::Matrix{T})
         for i in axes(out, 1)
             out[i, b] += p[i] * tmp[i, b]
         end
-    end
-    return out
-end
-
-# M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i (scalar form, used by the reference tests)
-function _shifted_gram!(M, Y, s)
-    n = size(Y, 1)
-    for b in axes(M, 2), a in axes(M, 1)
-
-        m = zero(eltype(M))
-        s < 0 && (m += Y[n, a] * Y[1, b])
-        for i in _interior(n, s)
-            m += Y[i + s, a] * Y[i, b]
-        end
-        s > 0 && (m += Y[1, a] * Y[n, b])
-        M[a, b] = m
-    end
-    return M
-end
-
-# M[a, b] = Σ_i Y[i + s, a] u[i] Y[i, b], periodic in i
-function _shifted_gram!(M, Y, s, u)
-    n = size(Y, 1)
-    for b in axes(M, 2), a in axes(M, 1)
-
-        m = zero(eltype(M))
-        s < 0 && (m += Y[n, a] * u[1] * Y[1, b])
-        for i in _interior(n, s)
-            m += Y[i + s, a] * u[i] * Y[i, b]
-        end
-        s > 0 && (m += Y[1, a] * u[n] * Y[n, b])
-        M[a, b] = m
-    end
-    return M
-end
-
-# out[i, b] += Σ_a Y[i + s, a] (p[i] P[a, b] + Q[a, b]), periodic in i
-function _shifted_apply!(out, Y, s, p, P, Q)
-    n = size(Y, 1)
-    for b in axes(out, 2), a in axes(Y, 2)
-
-        pab, qab = P[a, b], Q[a, b]
-        s < 0 && (out[1, b] += Y[n, a] * (p[1] * pab + qab))
-        for i in _interior(n, s)
-            out[i, b] += Y[i + s, a] * (p[i] * pab + qab)
-        end
-        s > 0 && (out[n, b] += Y[1, a] * (p[n] * pab + qab))
     end
     return out
 end
@@ -674,7 +622,13 @@ function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
     V̄s_buf = _scratch!(w, :Vs, nv, r)
     Xϕ = _scratch!(w, :Xϕ, nx, r)
     Vw = _scratch!(w, :Vk, nv, r)
-    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
+    Nϕ = _scratch!(w, :Nϕ, r, r)
+    N0s = (_scratch!(w, :N0_m1, r, r), _scratch!(w, :N0_0, r, r),
+        _scratch!(w, :N0_p1, r, r))
+    for (xidx, ex) in enumerate(-1:1)
+        Xs = _shifted_matrix!(Xs_buf, X, ex)
+        mul!(N0s[xidx], Xs', X)
+    end
     Ms = (_scratch!(w, :Mb_m1, r, r), _scratch!(w, :Mb_0, r, r),
         _scratch!(w, :Mb_p1, r, r))
     Mk, B = _scratch!(w, :Mk, r, r), _scratch!(w, :B, r, r)
@@ -686,14 +640,13 @@ function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
             _scale_rows!(Vw, V̄, _shifted_indicator!(χ, dv))
             mul!(Ms[didx], V̄s', Vw)
         end
-        for ex in -1:1
+        for (xidx, ex) in enumerate(-1:1)
             Xs = _shifted_matrix!(Xs_buf, X, ex)
-            mul!(N0, Xs', X)
             _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
             _scale_rows!(Vw, V̄, k̃)
             mul!(Mk, V̄s', Vw)
             mul!(B, S, Mk)
-            mul!(Ṡ, N0', B, true, true)
+            mul!(Ṡ, N0s[xidx]', B, true, true)
             for (didx, dv) in enumerate(-1:1)
                 _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
                 _scale_rows!(Xϕ, X, ϕ̃)
@@ -812,24 +765,7 @@ function _check_block_closure(name, w::LowRankFields1D1V)
     return nothing
 end
 
-# the block `rows × cols` of the field `f!` of the factors `args` at ϕ into `out`, with `rows = :`
-# for every row; `dims` is the size of the whole field, whose columns are the r test functions.
-# Every check runs before the write into `out`.
-function _field_block!(f!, name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
-    _check_block_closure(name, w)
-    r = dims[2]
-    _check_block_range(name, "columns", cols, r)
-    rows isa Colon || _check_block_range(name, "rows", rows, r)
-    whole = f!(_scratch!(w, :block, dims...), values(args)..., w, ϕ)
-    m = rows isa Colon ? dims[1] : length(rows)
-    size(out) == (m, length(cols)) || throw(DimensionMismatch(
-        "$name writes a block of size ($m, $(length(cols))); got an output of size " *
-        "$(size(out))"))
-    _check_alias(name, outname, out, merge(args, (ϕ = ϕ,)))
-    return copyto!(out, view(whole, rows, cols))
-end
-
-function _check_grid_block(name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
+function _check_block(name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
     _check_block_closure(name, w)
     r = dims[2]
     _check_block_range(name, "columns", cols, r)
@@ -842,16 +778,25 @@ function _check_grid_block(name, outname, out, args::NamedTuple, w, ϕ, dims, ro
     return nothing
 end
 
+# the block `rows × cols` of the field `f!` of the factors `args` at ϕ into `out`, with `rows = :`
+# for every row; `dims` is the size of the whole field, whose columns are the r test functions.
+# Every check runs before the write into `out`.
+function _field_block!(f!, name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
+    _check_block(name, outname, out, args, w, ϕ, dims, rows, cols)
+    whole = f!(_scratch!(w, :block, dims...), values(args)..., w, ϕ)
+    return copyto!(out, view(whole, rows, cols))
+end
+
 function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T}, w::LowRankFields1D1V{T},
         ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _check_grid_block("_kfield!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+    _check_block("_kfield!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
     _check_kfield(K, K, V, w, ϕ)
     return _periodic_kfield!(K̇, K, V, w, ϕ, true, cols)
 end
 
 function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T}, w::LowRankFields1D1V{T},
         ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _check_grid_block("_lfield!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+    _check_block("_lfield!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
     _check_lfield(L, X, L, w, ϕ)
     return _periodic_lfield!(L̇, X, L, w, ϕ, true, cols)
 end
@@ -859,21 +804,21 @@ end
 function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
         cols::UnitRange{Int}) where {T}
-    _check_grid_block("_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows, cols)
+    _check_block("_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows, cols)
     _check_sfield(S, X, S, V, w, ϕ)
     return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, true, rows, cols)
 end
 
 function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _check_grid_block("_kfield_potential!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+    _check_block("_kfield_potential!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
     _check_kfield(K, K, V, w, ϕ)
     return _periodic_kfield!(K̇, K, V, w, ϕ, false, cols)
 end
 
 function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _check_grid_block("_lfield_potential!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+    _check_block("_lfield_potential!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
     _check_lfield(L, X, L, w, ϕ)
     return _periodic_lfield!(L̇, X, L, w, ϕ, false, cols)
 end
@@ -881,7 +826,7 @@ end
 function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
         cols::UnitRange{Int}) where {T}
-    _check_grid_block(
+    _check_block(
         "_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows, cols)
     _check_sfield(S, X, S, V, w, ϕ)
     return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, false, rows, cols)
