@@ -10,7 +10,10 @@ struct CollisionTensor{DT, FT} <: AbstractArray{DT, 3}
     end
 end
 
-Base.size(ct::CollisionTensor) = tuple(ct.nx * ct.nv * ones(Int, 3)...)
+function Base.size(ct::CollisionTensor)
+    n = ct.nx * ct.nv
+    return (n, n, n)
+end
 Base.size(ct::CollisionTensor, i) = i ≥ 1 && i ≤ 3 ? ct.nx * ct.nv : 1
 
 _nx(t::CollisionTensor) = t.nx
@@ -91,10 +94,6 @@ struct ReducedCollisionTensor{DT, CT <: CollisionTensor{DT}, PM1, PM2, PM3} <:
         @assert size(Pk, 1) == size(tensor, 3)
         new{DT, typeof(tensor), PM1, PM2, PM3}(tensor, Pi, Pj, Pk)
     end
-end
-
-function ReducedCollisionTensor(t::CollisionTensor{DT}, Pi::PM1) where {DT, PM1}
-    ReducedCollisionTensor(t, Pi, Pi, Pi)
 end
 
 function Base.size(rt::ReducedCollisionTensor)

@@ -115,9 +115,9 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
             @test all(ct[i, j, k] == qc(multiindex(i, nx, nv), multiindex(j, nx, nv),
                           multiindex(k, nx, nv)) for i in 1:N, j in 1:N, k in 1:N)
 
-            # the projection with three different projection matrices, against the dense sum
-            # over all N³ entries, which does not share the stencil of the sparse loop
-            # (the one-argument constructor would set all three equal and hide a swap)
+            # the projection with three different projection matrices (equal matrices would hide
+            # a swap of axes), against the dense sum over all N³ entries, which does not share
+            # the stencil of the sparse loop
             Pi = T[sin(T(0.3) * (a + b)) for a in 1:N, b in 1:2]
             Pj = T[cos(T(0.7) * (a + 2b)) for a in 1:N, b in 1:3]
             Pk = T[exp(T(-0.1) * a * b) for a in 1:N, b in 1:2]
@@ -319,6 +319,27 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
                 3, 4, one(T) / 3, hv, v)
             @test_throws MethodError VlasovMethods.QuadraticCollisions(
                 3, 3, one(T) / 3, hv, big.(v))
+        end
+    end
+
+    @testset "CollisionTensor size inference and removed two-argument ReducedCollisionTensor" begin
+        for T in (Float32, Float64)
+            nx, nv = 3, 5
+            n = nx * nv
+            v = collect(range(T(-3), T(3); length = nv))
+            hv = (v[end] - v[1]) / (nv - 1)
+            qc = VlasovMethods.QuadraticCollisions(nx, nv, one(T) / nx, hv, v)
+            ct = VlasovMethods.CollisionTensor(T, nx, nv, qc)
+
+            @test (@inferred size(ct)) === (n, n, n)
+            @test size(ct, 1) == n
+            @test size(ct, 2) == n
+            @test size(ct, 3) == n
+            @test size(ct, 4) == 1
+            @test length(ct) == n^3
+
+            @test !hasmethod(VlasovMethods.ReducedCollisionTensor,
+                Tuple{VlasovMethods.CollisionTensor{T}, Matrix{T}})
         end
     end
 end
