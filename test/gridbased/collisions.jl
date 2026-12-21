@@ -322,7 +322,7 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         end
     end
 
-    @testset "CollisionTensor size inference and removed two-argument ReducedCollisionTensor" begin
+    @testset "CollisionTensor size inference and ReducedCollisionTensor arity" begin
         for T in (Float32, Float64)
             nx, nv = 3, 5
             n = nx * nv

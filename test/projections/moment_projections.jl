@@ -4,7 +4,7 @@ using Test
 using VlasovMethods
 
 @testset "Moment Projections" begin
-    @testset "removed particle-sampled density helpers are not defined" begin
+    @testset "compute_f_densities and compute_df_densities are not defined" begin
         @test !isdefined(VlasovMethods, :compute_f_densities)
         @test !isdefined(VlasovMethods, :compute_df_densities)
     end
@@ -46,7 +46,7 @@ using VlasovMethods
         @test isapprox(m3, sum((vp .^ 3) .* fvals); rtol)
         @test isapprox(df, sum(dfvals); rtol)
 
-        # Forwarded `isDerivative = true` through the three named wrappers.
+        # Forward `isDerivative = true` through the three named wrappers.
         dd = VlasovMethods.projection_density(s, vp; isDerivative = true)
         dm = VlasovMethods.projection_momentum(s, vp; isDerivative = true)
         dm2 = VlasovMethods.projection_second_moment(s, vp; isDerivative = true)
