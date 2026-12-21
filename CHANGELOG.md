@@ -53,6 +53,54 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Merged adjacent exact coadjoint-orbit flows at Yoshida order-4 junctions and inside magnetic
+  cyclotron subcycles.**
+  - In 1D Vlasov–Poisson (`CoadjointFourierBasis` and `CoadjointSineBasis`), order-4 Yoshida
+    merges the two adjacent junction potential kicks into single `_potential_kick!` calls of
+    `(w1 + w0) * τ_T / 2` (4 solves and 4 kicks per step, down from 6 kicks), while keeping
+    `_strang_substep!` callable with its 5/6-argument signature and leaving order-2 steps and
+    both 1D spline (`CoadjointSplineBasis`) orders bitwise equal to `169bf731`.
+  - In 2D and 3D Vlasov–Poisson (`B0 == 0`), order-4 Yoshida merges the two adjacent junction
+    kinetic FFT steps into single calls of `(w1 + w0) * τ_T / 2` (4 kinetic steps per order-4
+    step, down from 6), leaving order-2 `B0 == 0` bitwise equal to `169bf731`. With `B0 ≠ 0`,
+    the outer O(τ³) magnetic kinetic substeps stay unmerged across Yoshida junctions (K210),
+    while the interior `1:nsub` loop merges adjacent `x_shear(τ_x) ∘ x_shear(τ_x)` into
+    `x_shear(2 * τ_x)` (`nsub + 1` x-shears instead of `2 * nsub`; zero interior calls when
+    `nsub == 1`).
+  - In 1D2V Vlasov–Maxwell across all four branches (Fourier/spline × explicit/implicit),
+    order-4 Yoshida merges the two adjacent junction electromagnetic rotations into single
+    `_maxwell_step_EM!` calls of `(w1 + w0) * τ_T / 2` (4 EM calls per step, down from 6),
+    preserving `reuse_potential = true` across the merged EM step on the explicit Fourier branch
+    and keeping order-2 steps bitwise equal to `169bf731`.
+  - In 2D and 3D Vlasov–Maxwell (`B0 == 0` and `B0 ≠ 0`), order-4 Yoshida commutes the disjoint
+    `phi` and `EM` flows at each junction into one merged `phi` and one merged `EM` call of
+    `(w1 + w0) * τ_T / 2` (4 solves, 4 kicks, and 4 EM calls per step, down from 6 kicks and 6
+    EM calls), leaving order-2 `B0 == 0` bitwise equal to `169bf731`. With `B0 ≠ 0` (orders 2
+    and 4), each `1:n_cyc` cyclotron loop merges interior `x(δ/2) ∘ x(δ/2)` into `x(δ)`
+    (`n_cyc + 1` x-sweeps in 2D and `2 * (n_cyc + 1)` across the two loops around `z` in 3D;
+    zero interior calls when `n_cyc == 1`).
+  - No public name or signature changes. Across all 58 fixtures of
+    `scripts/coadjoint_merge_cost.jl` against an export of `169bf731` (cold processes, Julia
+    1.13.5, 1 BLAS thread, `--check-bounds=auto`, load average `[4.2, 4.9, 6.5]` on base and
+    `[4.1, 4.9, 6.6]` on head), all 22 `bitwise/` controls match `169bf731` bit for bit, all 36
+    `bound/` merged paths agree within `95.93 eps(T)` relative Frobenius norm per state array
+    (bound `256 eps(T)`), and every warm step allocates `0` bytes. Representative warm-step
+    bytes (minimum of 5 warm steps) and medians of 20 warm steps after `GC.gc()`:
+
+    | fixture | base (`169bf731`) bytes | head bytes | base median | head median |
+    |:--|--:|--:|--:|--:|
+    | `bound/2d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0037 / 0.0042 ms | 0.0031 / 0.0033 ms |
+    | `bound/2d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0307 / 0.0413 ms | 0.0254 / 0.0340 ms |
+    | `bound/3d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0107 / 0.0108 ms | 0.0083 / 0.0085 ms |
+    | `bound/3d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.1015 / 0.1255 ms | 0.0846 / 0.1029 ms |
+    | `bound/1d_vm_fourier_o4_explicit_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0098 / 0.0118 ms | 0.0084 / 0.0112 ms |
+    | `bound/2d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0145 / 0.0174 ms | 0.0131 / 0.0155 ms |
+    | `bound/2d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0415 / 0.0495 ms | 0.0328 / 0.0387 ms |
+    | `bound/3d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0496 / 0.0595 ms | 0.0438 / 0.0510 ms |
+    | `bound/3d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.2744 / 0.3322 ms | 0.2224 / 0.2645 ms |
+
+    The bytes are firm; the times depend on the load of the machine.
+
 - **Vectorised `GalerkinMidpoint` quadrature and midpoint updates to reduce coverage-counter
   overhead.** `_spline_potential!`, `_fill_hamiltonian_kinetic!`, `_contract_averaged_bracket!`,
   `_midpoint_residual!`, and `_midpoint_jvp!` in `src/splinebased/vlasov_poisson_1d1v.jl` replace
@@ -254,6 +302,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   name or signature of this package changes.
 
 ### Scripts
+
+- **`scripts/coadjoint_merge_cost.jl`**: measures warm-step allocations (minimum of 5 warm
+  steps) and 20-step median timings (after `GC.gc()`, 1 BLAS thread) across 29 coadjoint-orbit
+  fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public
+  constructors only, and optionally writes post-step states, byte counts and medians to a `.jls`
+  file for base-vs-head comparison.
 
 - **`scripts/coadjoint_hoist_cost.jl`**: measures warm-step allocations and 20-step median
   timings (after `GC.gc()`, 1 BLAS thread) across the 11 coadjoint-orbit fixtures in `Float32`
