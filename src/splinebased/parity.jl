@@ -91,6 +91,7 @@ The method holds a copy of the initial coefficients, from which every [`run!`](@
 The constructor throws
 
   - an `ArgumentError` unless `stage2_solver` is `:fixedpoint` or `:gmres`;
+  - an `ArgumentError` unless the bracket of `model` is the [`CyclicBracket`](@ref);
   - an `ArgumentError` unless the velocity basis is a clamped `Free()` `BSplineBasis` on a
     `UniformMesh` over a symmetric interval ``[-V, V]``;
   - an `ArgumentError` when the initial coefficients or the converted `background` hold a non-finite
@@ -112,6 +113,7 @@ function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T
             "stage2_solver of ParitySplitting must be :fixedpoint or :gmres; got " *
             "$(repr(stage2_solver))"))
 
+    _require_cyclic_bracket(model, "ParitySplitting")
     dist = model.distribution
     A = dist.coefficients
 
@@ -155,6 +157,14 @@ end
 # (`:gmres`).
 struct _SplineParityFixedPoint end
 struct _SplineParityGMRES end
+
+# The guard of the spline parity methods, whose field is that of `CyclicBracket`.
+function _require_cyclic_bracket(model, name)
+    model.bracket isa CyclicBracket || throw(ArgumentError(
+        "spline $name steps the CyclicBracket; got a model with the " *
+        "$(nameof(typeof(model.bracket))), which GalerkinMidpoint steps"))
+    return nothing
+end
 
 # Validate finiteness of the initial coefficients `A` and of the converted `background` (`nothing`,
 # a velocity vector of length `nv`, or an `nx × nv` v-even matrix), check v-evenness, and return

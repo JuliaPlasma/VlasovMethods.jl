@@ -27,6 +27,7 @@ Constructor validation matches spline [`ParitySplitting`](@ref).
 function ParityMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         tspan::Tuple, tstep::Real; background = nothing,
         tol::Real = 64 * eps(T), max_iterations::Integer = 20) where {T}
+    _require_cyclic_bracket(model, "ParityMidpoint")
     dist = model.distribution
     A = dist.coefficients
 
