@@ -101,6 +101,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
     The bytes are firm; the times depend on the load of the machine.
 
+- **`test/quality/explicit_imports.jl` uses `test_explicit_imports` for the package and all four
+  extensions.** Replaced the standalone `check_*` calls on `VlasovMethods`,
+  `MultiModalAutoEncoderExt` and `VlasovMethodsMakieExt` with `test_explicit_imports` calls, and
+  added `VlasovMethodsElectromagneticFieldsExt` and `VlasovMethodsHNNExt` so all four extensions
+  run all seven ExplicitImports checks.
+
 - **Vectorised `GalerkinMidpoint` quadrature and midpoint updates to reduce coverage-counter
   overhead.** `_spline_potential!`, `_fill_hamiltonian_kinetic!`, `_contract_averaged_bracket!`,
   `_midpoint_residual!`, and `_midpoint_jvp!` in `src/splinebased/vlasov_poisson_1d1v.jl` replace
