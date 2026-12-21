@@ -1,6 +1,6 @@
 using GeometricIntegrators: GeometricIntegrators
 using HDF5: h5open
-using LinearAlgebra: ⋅
+using LinearAlgebra: ×, ⋅, norm
 using ParticleMethods: ParticleTrajectory
 using Random
 using StaticArrays
@@ -35,6 +35,28 @@ function trajectory(::Type{T}, field, x₀, v₀, q, m, tspan, tstep) where {T}
     model = VlasovWithExternalFields(dist, field; charge = q, mass = m)
     method = SplittingMethod(model, tspan, tstep)
     return GeometricIntegrators.integrate(method.integrator)
+end
+
+# A field that depends on time, uniform in space, built for a prescribed orbit: with
+# `E = (m/q) a(t) - v(t) × B(t)`, the orbit `ORBIT_X` is the exact solution of
+# `ẍ = (q/m)(E + ẋ × B)` for any `B(t)`. `b = 0` gives a run without a magnetic field.
+struct PrescribedOrbitField{T}
+    mq::T
+    b::T
+end
+
+orbit_x(t) = SVector(sin(t), cos(2t) / 2, t^3 / 6)
+orbit_v(t) = SVector(cos(t), -sin(2t), t^2 / 2)
+orbit_a(t) = SVector(-sin(t), -2cos(2t), t)
+
+function VlasovMethods.magnetic_field(
+        field::PrescribedOrbitField, t, x::SVector{3, T}) where {T}
+    return field.b * SVector{3, T}(cos(t), t, 1 + sin(3t))
+end
+
+function VlasovMethods.electric_field(
+        field::PrescribedOrbitField, t, x::SVector{3, T}) where {T}
+    return SVector{3, T}(field.mq * orbit_a(t) - orbit_v(t) × magnetic_field(field, t, x))
 end
 
 # Every field of `T`, and every field of a field, has a concrete type. The recursion stops at a
@@ -121,6 +143,22 @@ end
             @test 3.6 ≤ err[1] / err[2] ≤ 4.4
             @test 3.6 ≤ fin[1] / fin[2] ≤ 4.4
         end
+    end
+
+    @testset "the order for a field that depends on time, b = $b" for b in (T(0), T(1.7))
+        # The error of the position and of the velocity at `t = 2` falls by four when the step is
+        # halved. A push that reads the field at the start of the step gives a ratio near two.
+        q = T(-2)
+        local field = PrescribedOrbitField(m / q, b)
+        err = map((T(1) / 16, T(1) / 32)) do tstep
+            sol = trajectory(
+                T, field, orbit_x(zero(T)), orbit_v(zero(T)), q, m, (zero(T), T(2)), tstep)
+            N = lastindex(sol.q)
+            z, t = sol.q[N], sol.t[N]
+            (norm(z[1:3, 1] - orbit_x(t)), norm(z[4:6, 1] - orbit_v(t)))
+        end
+        @test 3.6 ≤ err[1][1] / err[2][1] ≤ 4.4
+        @test 3.6 ≤ err[1][2] / err[2][2] ≤ 4.4
     end
 
     @testset "the energy" begin

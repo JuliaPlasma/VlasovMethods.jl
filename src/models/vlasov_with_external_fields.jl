@@ -7,7 +7,7 @@ The electric and magnetic field of `field` at the time `t` and the position `x`,
 
 The two functions are the interface between a [`VlasovWithExternalFields`](@ref) model and the
 field its particles move in. The model calls them once per particle and per kick, with `x` the
-particle's position and `t` the time the kick starts at, and a field type defines one method of
+particle's position and `t` the middle of the time step, and a field type defines one method of
 each. There is no abstract field type and no fallback method, so a field that defines neither
 raises its `MethodError` at the first kick inside `integrate`.
 
@@ -77,8 +77,9 @@ and the first kick raises its `MethodError`.
 
 The method is `SplittingMethod(model, tspan, tstep)`: a Strang splitting of the drift `ẋ = v` and
 the Lorentz force `v̇ = (q/m)(E + v × B)`, with the rotational part of the force a Boris push. One
-step is a half drift, two half Boris pushes with the field evaluated at the step's start, and a
-half drift. `GeometricIntegrators.integrate(method.integrator)` and
+step is a half drift, two half Boris pushes with the field evaluated at the middle of the step,
+and a half drift, so the method has order two, also for a field that depends on time.
+`GeometricIntegrators.integrate(method.integrator)` and
 `run!(method, h5file)` serve it as they serve the Vlasov–Poisson model.
 """
 struct VlasovWithExternalFields{T, DT <: ParticleDistribution{T, 3, 3}, FT} <: VlasovModel
@@ -147,16 +148,18 @@ function s_drift!(z, t, z̄, t̄, params)
     end
 end
 
-# Solution for the Lorentz force: one Boris push with `h = t − t̄`, the field read at `t̄` and at
-# the substep's own position. `v⁻`, `τ`, `s`, `v′` and `v⁺` are the standard names of the push.
+# Solution for the Lorentz force: one Boris push with `h = t − t̄`, the field read at `t` and at
+# the substep's own position. The integrator passes the start of the step as `t̄` to every
+# substep, so in a Strang step both half pushes have `t` at the middle of the step. Reading the
+# field there makes the step symmetric and of second order for a field that depends on time. `v⁻`, `τ`, `s`, `v′` and `v⁺` are the standard names of the push.
 # With `E = 0` it is a rotation of `v` about `B`, which keeps `|v|` for any `B`, constant or not.
 function s_lorentz!(z, t, z̄, t̄, params)
     h = t - t̄
     qh = params.qm * h / 2
     for i in axes(z, 2)
         x = SVector{3, eltype(z)}(z̄[1, i], z̄[2, i], z̄[3, i])
-        E = electric_field(params.field, t̄, x)
-        B = magnetic_field(params.field, t̄, x)
+        E = electric_field(params.field, t, x)
+        B = magnetic_field(params.field, t, x)
         v⁻ = SVector{3, eltype(z)}(z̄[4, i], z̄[5, i], z̄[6, i]) + qh * E
         τ = qh * B
         s = 2 * τ / (1 + τ ⋅ τ)
