@@ -19,6 +19,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
+  Galerkin integrators (closes K130, K131).** Grid and spline `ParitySplitting` and
+  `ParityMidpoint` and `GalerkinMidpoint` validate `tspan`, `tstep`, `tol` and `max_iterations`
+  through one internal helper `_validate_time_solver_args` in `src/gridbased/parity.jl`, and
+  `GalerkinMidpoint` accepts `tspan::Tuple` matching its docstring. All five constructors refuse
+  `Bool` for every time-grid and solver argument, non-`Real`, wrong-length, non-finite or backward
+  `tspan`, non-finite or negative `tol` in the distribution's element type `T`, and
+  `max_iterations` outside `0:typemax(Int32)` with `ArgumentError`, and check
+  `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` at construction (`InexactError` on step-count
+  overflow). All five `run!` methods delegate HDF5 file opening, `"z"` and `"t"` dataset creation,
+  time stepping and `finally close(h5)` cleanup to one internal helper `_run_h5_trajectory!`,
+  updating `model.distribution` only after it returns; no public name changes, and `run!` outputs
+  for valid inputs stay bitwise equal to `a2446e00` in `Float32` and `Float64`.
+
 - **The default collision frequency `ν` is one in the element type of the distribution.** The
   constructors `Landau` and `MetriplecticLenardBernstein` of particles and of pure B-splines,
   `PairwiseLandau`, `LenardBernstein`, `ConservativeLenardBernstein` and

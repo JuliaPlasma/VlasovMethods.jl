@@ -780,30 +780,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the solve
 
-### K130 · The `GalerkinMidpoint` constructor accepts a time span that no time grid can hold, and `run!` then raises an `InexactError` from `TimeSeries` instead of an `ArgumentError` of a guard.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:278`
-- **evidence:** the constructor checks `tstep`, not `tspan`. With the Landau state on 16 × 100
-  splines, `GalerkinMidpoint(model, (0.0, Inf), 0.05)`, `(0.0, NaN)` and `(NaN, 1.0)` construct,
-  and `run!` raises `InexactError: Int64(Inf)` or `Int64(NaN)` from
-  `GeometricIntegrators.TimeSeries`, in Float64 and Float32; a Float32 span `(0, 1e39)` gives
-  `Int64(Inf)`, and `tstep = nextfloat(0)` gives `Int64(Inf)` in Float32 and `Int64(7.1e44)` in
-  Float64. A reversed span raises the `ArgumentError` of `TimeSeries` at `run!`. No file is
-  created in these cases. The spec of the method decides the checks of `tstep`, `tol` and
-  `max_iterations`, and none of `tspan`.
-- **kind:** found late
-- **found:** 2026-11-26
-
-### K131 · `GalerkinMidpoint` accepts `tol = Inf`, and `run!` then returns with the state unmoved and no error.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl:289`
-- **evidence:** the guard refuses a negative and a `NaN` tolerance, as the spec of the method
-  decides, so `tol = Inf` passes; the target `tol ‖A‖₂` is `Inf`, the start of every solve meets
-  it, and one step of `τ = 0.05` from the Landau state returns `A` unchanged without an error. A
-  Float32 `tol = 1e39` converts to `Inf` in the same way.
-- **kind:** found late
-- **found:** 2026-11-26
-
 ### K132 · `evaluate` on a Float32 `TensorSplineDistribution` with Float64 arguments returns a Float64.
 
 - **location:** `src/distributions/tensor_spline_distribution.jl:92`
@@ -820,7 +796,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `test/splinebased/vlasov_poisson_1d1v.jl`
   `eltype(z) === T && eltype(times) === T`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl`
+  element type `T` of the distribution through `_run_h5_trajectory!` (`src/gridbased/parity.jl`
   `h5z = create_dataset(` and `h5t = create_dataset(`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
@@ -876,7 +852,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K139 · No test runs `GalerkinMidpoint` on a nonuniform x-mesh; the nonuniform testset checks the energy rate of the field by a central difference only.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:259`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl` `@testset "nonuniform x-mesh ($T)"`
 - **evidence:** the testset "nonuniform x-mesh" checks the potential, the energy and the rate
   `H(A + εȦ) − H(A − εȦ)` on 16 cells of [0, 4π) of widths between 0.52 and 1.48 times the mean,
   and calls no `run!`. A probe of 40 implicit midpoint steps of `τ = 0.05` from the Landau state
@@ -2010,8 +1986,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   "`Progress(n::Integer, dt::Real, desc::AbstractString = "Progress: ", …)` is deprecated", and a
   `@test_logs` around any `run!` records it: each new test logger records the warning again, also
   after an earlier call of the same loop. The same
-  loop is in `src/gridbased/parity.jl`, `src/gridbased/parity_midpoint.jl`,
-  `src/splinebased/parity.jl` and `src/splinebased/parity_midpoint.jl`. Whether ProgressMeter
+  loop is in `src/gridbased/parity.jl` `function _run_h5_trajectory!(` (shared by the four parity
+  `run!` methods). Whether ProgressMeter
   1.5, the floor of `Project.toml`, accepts the keyword form `@showprogress dt = 5 for …` is not
   checked.
 - **kind:** defect
