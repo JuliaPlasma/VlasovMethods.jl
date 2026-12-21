@@ -21,7 +21,9 @@ of its own projected gradient, so each implicit-midpoint substep keeps the quadr
 ``h_x h_v \sum f^2`` up to the tolerance of its solve. `projected = false` takes the plain
 gradient ``h`` in every substep, which does not keep ``H``: the control of the projected
 gradient. At rank one the projected gradients share the factors of the state, so with
-`projected = true` the field of each substep vanishes and a rank-one state does not move.
+`projected = true` the field of each substep vanishes and a rank-one state does not move. At a higher
+rank the three projected gradients differ from each other, so the step with `projected = true` has an
+error that does not vanish with `τ`; it serves tests of the energy, not the computation of a solution.
 
 On a state of a [`SplineFactorSpace`](@ref), with the workspace
 [`SplineLowRankFields1D1V`](@ref), the substeps take the field of the spline Galerkin model in
