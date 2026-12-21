@@ -43,8 +43,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   | 128 | 0.1875 | 0.192 | 1.2e-4 |
 
   Results of runs with collisions and a density that depends on `x` change. Collisions alone no
-  longer carry such a state to the uniform Gibbs state: its momentum distribution relaxes, and its
-  density decays only at a rate that vanishes with `ħ`.
+  longer carry such a state to the uniform Gibbs state in the relaxation time of its momentum
+  distribution. At a fixed relaxation rate the density decays at a rate of `O(ħ²)`, as long as the
+  state does not reach the edge of the momentum lattice. At the edge the density is lost faster.
 
 ### Performance
 

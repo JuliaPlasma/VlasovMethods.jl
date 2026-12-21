@@ -442,9 +442,12 @@ end
         @test max_unitary_err < _unitary_tol(T)
         @test min_Λ >= zero(T)
         @test D isa T && max_mass_err isa T && max_unitary_err isa T
-        # The collisions keep the density, so an inhomogeneous state does not reach the uniform
-        # Gibbs state; its momentum distribution does. The superposition of the momenta ±7 loses
-        # its coherence at the edge of the lattice and counts as homogeneous.
+        # D(ρ‖σ*_h) is the relative entropy of the momentum distribution plus that of the
+        # coherences. The momentum distribution meets the bound from each state. The coherences of
+        # pure, sharp and delta hold their density, which decays only through the edge of this
+        # narrow lattice (|v| ≤ 1.6) and at O(ħ²), about four times slower than the momentum
+        # distribution relaxes, so D is above the bound at t = 200. The plane waves have no
+        # coherence, and the edge destroys the one of the superposition of the momenta ±7.
         bound = dt == T(5) ? D0 / 10 : sqrt(eps(T))
         @test _momentum_relative_entropy(d, F, π_n) <= bound
         name in (:kick7, :pm7, :cold7) && @test D <= bound
