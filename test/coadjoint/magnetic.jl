@@ -18,6 +18,22 @@ function _alloc_landau_3d(b::B, g::G, Fp::P, Fz::Z) where {B, G, P, Z}
     return @allocated coadjoint_landau_distribution(b, g, Fp, Fz; rmax = 1)
 end
 
+function _min_alloc_mag(n::Int, f::F, args...) where {F}
+    f(args...)
+    a = typemax(Int)
+    for _ in 1:n
+        a = min(a, @allocated f(args...))
+    end
+    return a
+end
+_min_alloc_mag(f::F, args...) where {F} = _min_alloc_mag(5, f, args...)
+
+function _rel_frob_mag(a, b)
+    nb = sqrt(sum(abs2, b))
+    d = sqrt(sum(abs2, a - b))
+    return iszero(nb) ? d : d / nb
+end
+
 @testset "Coadjoint-Orbit External Magnetic Field" begin
     @testset "Exports and coadjoint_magnetic_hbar validation" begin
         for sym in (:coadjoint_magnetic_hbar, :coadjoint_landau_distribution,
@@ -712,6 +728,407 @@ end
                 nb = sqrt(sum(abs2, b))
                 @test (iszero(nb) ? sqrt(sum(abs2, a - b)) :
                        sqrt(sum(abs2, a - b)) / nb) <= 256 * eps(T)
+            end
+        end
+    end
+
+    @testset "2D and 3D VP B0 != 0 multi-subcycle (nsub >= 2) and order-4 composition" begin
+        for T in (Float64, Float32)
+            Lx = T(4) * T(π)
+            Ly = T(4) * T(π)
+            Lz = T(4) * T(π)
+            B0 = T(1.0)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
+            b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
+            g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
+            g3(x, y, z) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * z)
+            Fp(E) = exp(-E) / (T(2) * T(π))
+            Fz(vz) = exp(-T(0.5) * vz^2) / sqrt(T(2) * T(π))
+
+            d2_0 = coadjoint_landau_distribution(b2, g2, Fp; B0, rmax = 4)
+            d3_0 = coadjoint_landau_distribution(b3, g3, Fp, Fz; B0, rmax = 4)
+            c = cbrt(T(2))
+            w1 = inv(T(2) - c)
+            w0 = -c * w1
+
+            # τ_small = 0.2 gives nsub = 1 (|q B0 τ/2| = 0.1 <= π/3);
+            # τ_multi = 2.5 gives nsub >= 2 in every substep (|q B0 τ/2| = 1.25 > π/3).
+            for (τ, expect_multi) in ((T(0.2), false), (T(2.5), true))
+                τ_kin = T(0.5) * τ
+                qB0 = d2_0.q * B0
+                nsub = max(1, Int(ceil(abs(qB0 * τ_kin) / (T(π) / T(3)))))
+                @test expect_multi ? (nsub >= 2) : (nsub == 1)
+                θ_sub = (qB0 * τ_kin) / T(nsub)
+                τ_x = tan(T(0.5) * θ_sub) / qB0
+                τ_y = sin(θ_sub) / qB0
+
+                # 2D VP: compare _fourier_2d_kinetic_step! against unmerged reference loop.
+                d2_m = CoadjointOrbitDistribution2D(
+                    b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
+                d2_ref = CoadjointOrbitDistribution2D(
+                    b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
+                ws2 = CoadjointWorkspace(d2_m)
+                VlasovMethods._fourier_2d_kinetic_step!(d2_m.U, b2, ws2.data, τ_kin)
+                for _ in 1:nsub
+                    VlasovMethods._fourier_2d_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
+                    VlasovMethods._fourier_2d_magnetic_y_shear!(d2_ref.U, b2, ws2.data, τ_y)
+                    VlasovMethods._fourier_2d_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
+                end
+                @test eltype(d2_m.U) === Complex{T}
+                @test d2_m.U != d2_0.U
+                if nsub == 1
+                    @test d2_m.U == d2_ref.U
+                else
+                    @test _rel_frob_mag(d2_m.U, d2_ref.U) <= 256 * eps(T)
+                end
+
+                # 2D VP order-2 reversibility.
+                d2_rev = CoadjointOrbitDistribution2D(
+                    b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
+                coadjoint_step!(d2_rev, CoadjointSplitting(2), ws2, τ)
+                @test d2_rev.U != d2_0.U
+                coadjoint_step!(d2_rev, CoadjointSplitting(2), ws2, -τ)
+                @test _rel_frob_mag(d2_rev.U, d2_0.U) <= 256 * eps(T)
+
+                # 3D VP: compare _fourier_3d_kinetic_step! against unmerged reference loop + z.
+                d3_m = CoadjointOrbitDistribution3D(
+                    b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
+                d3_ref = CoadjointOrbitDistribution3D(
+                    b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
+                ws3 = CoadjointWorkspace(d3_m)
+                VlasovMethods._fourier_3d_kinetic_step!(d3_m.U, b3, ws3.data, τ_kin)
+                for _ in 1:nsub
+                    VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
+                    VlasovMethods._fourier_3d_magnetic_y_shear!(d3_ref.U, b3, ws3.data, τ_y)
+                    VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
+                end
+                VlasovMethods._fill_kinetic_phases_3d!(
+                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin, "3D Fourier kinetic z")
+                VlasovMethods.mul!(d3_ref.U, ws3.data.plan_fz_U, d3_ref.U)
+                for a in 1:size(d3_ref.U, 4), l in 1:b3.Nz, j in 1:b3.Ny, i in 1:b3.Nx
+                    d3_ref.U[i, j, l, a] *= ws3.data.phz[l]
+                end
+                VlasovMethods.mul!(d3_ref.U, ws3.data.plan_bz_U, d3_ref.U)
+                @test eltype(d3_m.U) === Complex{T}
+                @test d3_m.U != d3_0.U
+                if nsub == 1
+                    @test d3_m.U == d3_ref.U
+                else
+                    @test _rel_frob_mag(d3_m.U, d3_ref.U) <= 256 * eps(T)
+                end
+
+                # 3D VP order-2 reversibility.
+                d3_rev = CoadjointOrbitDistribution3D(
+                    b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
+                coadjoint_step!(d3_rev, CoadjointSplitting(2), ws3, τ)
+                @test d3_rev.U != d3_0.U
+                coadjoint_step!(d3_rev, CoadjointSplitting(2), ws3, -τ)
+                @test _rel_frob_mag(d3_rev.U, d3_0.U) <= 256 * eps(T)
+            end
+
+            # 2D and 3D VP B0 != 0 order-4 composition (nsub >= 2):
+            # outer Yoshida T_mag junctions stay unmerged, so order-4 matches 3 order-2 substeps
+            # to round-off (fails by O(τ^3) if whole T_mag is merged across junctions).
+            τ_o4 = T(2.5)
+            d2_4 = CoadjointOrbitDistribution2D(
+                b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
+            d2_2 = CoadjointOrbitDistribution2D(
+                b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
+            ws2 = CoadjointWorkspace(d2_4)
+            coadjoint_step!(d2_4, CoadjointSplitting(4), ws2, τ_o4)
+            coadjoint_step!(d2_2, CoadjointSplitting(2), ws2, w1 * τ_o4)
+            coadjoint_step!(d2_2, CoadjointSplitting(2), ws2, w0 * τ_o4)
+            coadjoint_step!(d2_2, CoadjointSplitting(2), ws2, w1 * τ_o4)
+            @test eltype(d2_4.U) === Complex{T}
+            @test d2_4.U != d2_0.U
+            @test _rel_frob_mag(d2_4.U, d2_2.U) <= 256 * eps(T)
+            coadjoint_step!(d2_4, CoadjointSplitting(4), ws2, -τ_o4)
+            @test _rel_frob_mag(d2_4.U, d2_0.U) <= 256 * eps(T)
+
+            d3_4 = CoadjointOrbitDistribution3D(
+                b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
+            d3_2 = CoadjointOrbitDistribution3D(
+                b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
+            ws3 = CoadjointWorkspace(d3_4)
+            coadjoint_step!(d3_4, CoadjointSplitting(4), ws3, τ_o4)
+            coadjoint_step!(d3_2, CoadjointSplitting(2), ws3, w1 * τ_o4)
+            coadjoint_step!(d3_2, CoadjointSplitting(2), ws3, w0 * τ_o4)
+            coadjoint_step!(d3_2, CoadjointSplitting(2), ws3, w1 * τ_o4)
+            @test eltype(d3_4.U) === Complex{T}
+            @test d3_4.U != d3_0.U
+            @test _rel_frob_mag(d3_4.U, d3_2.U) <= 256 * eps(T)
+            coadjoint_step!(d3_4, CoadjointSplitting(4), ws3, -τ_o4)
+            @test _rel_frob_mag(d3_4.U, d3_0.U) <= 256 * eps(T)
+
+            # Zero-allocation warm steps at nsub >= 2 for order 2 and order 4.
+            @test _min_alloc_mag(collect, d2_0.Λ) > 0
+            # skipped where a run forces --check-bounds=yes
+            if Base.JLOptions().check_bounds != 1
+                for ord in (2, 4)
+                    @test _min_alloc_mag(
+                        coadjoint_step!, d2_4, CoadjointSplitting(ord), ws2, τ_o4) == 0
+                    @test _min_alloc_mag(
+                        coadjoint_step!, d3_4, CoadjointSplitting(ord), ws3, τ_o4) == 0
+                end
+            end
+        end
+    end
+
+    @testset "2D and 3D VM B0 != 0 cyclotron subcycles (n_cyc == 1 and n_cyc >= 2), order 2 and 4" begin
+        for T in (Float64, Float32)
+            Lx = T(4) * T(π)
+            Ly = T(4) * T(π)
+            Lz = T(4) * T(π)
+            B0 = T(1.0)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
+            b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
+            g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
+            g3(x, y, z) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * z)
+            Fp(E) = exp(-E) / (T(2) * T(π))
+            Fz(vz) = exp(-T(0.5) * vz^2) / sqrt(T(2) * T(π))
+            Ax2(x, y) = T(0.03) * sin(T(0.5) * y)
+            Ay2(x, y) = T(0.02) * cos(T(0.5) * x)
+            Ex2(x, y) = T(0.02) * cos(T(0.5) * y)
+            Ey2(x, y) = T(0.015) * sin(T(0.5) * x)
+            Ax3(x, y, z) = T(0.03) * sin(T(0.5) * y)
+            Ay3(x, y, z) = T(0.02) * cos(T(0.5) * x)
+            Az3(x, y, z) = T(0.025) * cos(T(0.5) * x)
+            Ex3(x, y, z) = T(0.02) * cos(T(0.5) * z)
+            Ey3(x, y, z) = T(0.015) * sin(T(0.5) * x)
+            Ez3(x, y, z) = T(0.018) * cos(T(0.5) * y)
+
+            st2_0 = coadjoint_landau_maxwell_state(
+                b2, g2, Fp, Ax2, Ay2, Ex2, Ey2; B0, rmax = 4)
+            st3_0 = coadjoint_landau_maxwell_state(
+                b3, g3, Fp, Fz, Ax3, Ay3, Az3, Ex3, Ey3, Ez3; B0, rmax = 4)
+            c = cbrt(T(2))
+            w1 = inv(T(2) - c)
+            w0 = -c * w1
+
+            copy_st2(s) = CoadjointMaxwellState2D(b2, copy(s.U), copy(s.Λ),
+                copy(s.Ax), copy(s.Ay), copy(s.Ex_perp), copy(s.Ey_perp);
+                q = s.q, B0 = s.B0)
+            copy_st3(s) = CoadjointMaxwellState3D(b3, copy(s.U), copy(s.Λ),
+                copy(s.Ax), copy(s.Ay), copy(s.Az),
+                copy(s.Ex_perp), copy(s.Ey_perp), copy(s.Ez_perp);
+                q = s.q, B0 = s.B0)
+
+            # 2D VM: n_cyc = 1 (τ = 0.2) and n_cyc >= 2 (τ = 0.8), order 2 and order 4.
+            for (τ2, expect_multi) in ((T(0.2), false), (T(0.8), true))
+                n_cyc2 = max(1, Int(ceil(abs(st2_0.q * B0 * τ2) / T(0.5))))
+                @test expect_multi ? (n_cyc2 >= 2) : (n_cyc2 == 1)
+
+                # Direct comparison of merged substep against unmerged reference loop.
+                for dia in (true, false)
+                    st2_m = copy_st2(st2_0)
+                    st2_ref = copy_st2(st2_0)
+                    ws2_m = CoadjointMaxwellWorkspace(st2_m)
+                    ws2_ref = CoadjointMaxwellWorkspace(st2_ref)
+                    ωp2 = dia ? VlasovMethods._maxwell_2d_plasma_freq2(st2_ref) : zero(T)
+                    coadjoint_maxwell_step!(
+                        st2_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws2_m, τ2)
+
+                    # Unmerged reference: EM(τ/2) → phi(τ/2) → [x(δ/2) y(δ) x(δ/2)]^n_cyc → leray → phi(τ/2) → EM(τ/2)
+                    half_τ = T(0.5) * τ2
+                    δ = τ2 / T(n_cyc2)
+                    half_δ = T(0.5) * δ
+                    VlasovMethods._maxwell_2d_step_EM!(
+                        st2_ref, ws2_ref.data, half_τ, ωp2, dia)
+                    VlasovMethods._maxwell_2d_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_2d_prepare_peierls!(st2_ref, ws2_ref.data, Val(1))
+                    VlasovMethods._maxwell_2d_prepare_peierls!(st2_ref, ws2_ref.data, Val(2))
+                    fill!(ws2_ref.data.ΔQx, zero(T))
+                    fill!(ws2_ref.data.ΔQy, zero(T))
+                    for _ in 1:n_cyc2
+                        VlasovMethods._maxwell_2d_step_axis!(
+                            st2_ref, ws2_ref.data, half_δ, ωp2, dia, Val(1))
+                        VlasovMethods._maxwell_2d_step_axis!(
+                            st2_ref, ws2_ref.data, δ, ωp2, dia, Val(2))
+                        VlasovMethods._maxwell_2d_step_axis!(
+                            st2_ref, ws2_ref.data, half_δ, ωp2, dia, Val(1))
+                    end
+                    VlasovMethods._maxwell_2d_apply_leray!(st2_ref, ws2_ref.data)
+                    VlasovMethods._maxwell_2d_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_2d_step_EM!(
+                        st2_ref, ws2_ref.data, half_τ, ωp2, dia)
+
+                    @test eltype(st2_m.U) === Complex{T} && eltype(st2_m.Ax) === T
+                    @test st2_m.U != st2_0.U && st2_m.Ex_perp != st2_0.Ex_perp
+                    for (a, b) in ((st2_m.U, st2_ref.U), (st2_m.Ax, st2_ref.Ax),
+                        (st2_m.Ay, st2_ref.Ay), (st2_m.Ex_perp, st2_ref.Ex_perp),
+                        (st2_m.Ey_perp, st2_ref.Ey_perp))
+                        if n_cyc2 == 1
+                            @test a == b
+                        else
+                            @test _rel_frob_mag(a, b) <= 256 * eps(T)
+                        end
+                    end
+
+                    # Gauss divergence after step.
+                    invs2 = coadjoint_maxwell_invariants(st2_m)
+                    @test invs2.div_A_error < 128 * eps(T)
+                    @test invs2.div_E_perp_error < 128 * eps(T)
+
+                    # Order-2 reversibility (E_perp ~ 0.02 cancels O(1) substep current ΔQ).
+                    coadjoint_maxwell_step!(
+                        st2_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws2_m, -τ2)
+                    for (a, b) in ((st2_m.U, st2_0.U), (st2_m.Ax, st2_0.Ax),
+                        (st2_m.Ay, st2_0.Ay), (st2_m.Ex_perp, st2_0.Ex_perp),
+                        (st2_m.Ey_perp, st2_0.Ey_perp))
+                        @test _rel_frob_mag(a, b) <= 2048 * eps(T)
+                    end
+
+                    # Order-4 composition vs 3 order-2 substeps + Gauss divergence + reversibility.
+                    st2_4 = copy_st2(st2_0)
+                    st2_2 = copy_st2(st2_0)
+                    coadjoint_maxwell_step!(
+                        st2_4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws2_m, τ2)
+                    m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+                    coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w1 * τ2)
+                    coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w0 * τ2)
+                    coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w1 * τ2)
+                    for (a, b) in ((st2_4.U, st2_2.U), (st2_4.Ax, st2_2.Ax),
+                        (st2_4.Ay, st2_2.Ay), (st2_4.Ex_perp, st2_2.Ex_perp),
+                        (st2_4.Ey_perp, st2_2.Ey_perp))
+                        @test _rel_frob_mag(a, b) <= 256 * eps(T)
+                    end
+                    invs2_4 = coadjoint_maxwell_invariants(st2_4)
+                    @test invs2_4.div_A_error < 128 * eps(T)
+                    @test invs2_4.div_E_perp_error < 128 * eps(T)
+                    coadjoint_maxwell_step!(
+                        st2_4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws2_m, -τ2)
+                    for (a, b) in ((st2_4.U, st2_0.U), (st2_4.Ax, st2_0.Ax),
+                        (st2_4.Ay, st2_0.Ay), (st2_4.Ex_perp, st2_0.Ex_perp),
+                        (st2_4.Ey_perp, st2_0.Ey_perp))
+                        @test _rel_frob_mag(a, b) <= 2048 * eps(T)
+                    end
+                end
+            end
+
+            # 3D VM: n_cyc = 1 (τ = 0.2) and n_cyc >= 2 (τ = 1.2, |q B0 τ/2| = 0.6 > 0.5),
+            # order 2 and order 4.
+            for (τ3, expect_multi) in ((T(0.2), false), (T(1.2), true))
+                n_cyc3 = max(1, Int(ceil(abs(st3_0.q * B0 * (T(0.5) * τ3)) / T(0.5))))
+                @test expect_multi ? (n_cyc3 >= 2) : (n_cyc3 == 1)
+
+                for dia in (true, false)
+                    st3_m = copy_st3(st3_0)
+                    st3_ref = copy_st3(st3_0)
+                    ws3_m = CoadjointMaxwellWorkspace(st3_m)
+                    ws3_ref = CoadjointMaxwellWorkspace(st3_ref)
+                    ωp2 = dia ? VlasovMethods._maxwell_3d_plasma_freq2(st3_ref) : zero(T)
+                    coadjoint_maxwell_step!(
+                        st3_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws3_m, τ3)
+
+                    # Unmerged reference: two 1:n_cyc loops around z(τ3).
+                    half_τ = T(0.5) * τ3
+                    δ = half_τ / T(n_cyc3)
+                    half_δ = T(0.5) * δ
+                    VlasovMethods._maxwell_3d_step_EM!(
+                        st3_ref, ws3_ref.data, half_τ, ωp2, dia)
+                    VlasovMethods._maxwell_3d_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(1))
+                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(2))
+                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(3))
+                    fill!(ws3_ref.data.ΔQx, zero(T))
+                    fill!(ws3_ref.data.ΔQy, zero(T))
+                    fill!(ws3_ref.data.ΔQz, zero(T))
+                    for _ in 1:n_cyc3
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, δ, ωp2, dia, Val(2))
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
+                    end
+                    VlasovMethods._maxwell_3d_step_axis!(
+                        st3_ref, ws3_ref.data, τ3, ωp2, dia, Val(3))
+                    for _ in 1:n_cyc3
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, δ, ωp2, dia, Val(2))
+                        VlasovMethods._maxwell_3d_step_axis!(
+                            st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
+                    end
+                    VlasovMethods._maxwell_3d_apply_leray!(st3_ref, ws3_ref.data)
+                    VlasovMethods._maxwell_3d_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_3d_step_EM!(
+                        st3_ref, ws3_ref.data, half_τ, ωp2, dia)
+
+                    @test eltype(st3_m.U) === Complex{T} && eltype(st3_m.Ax) === T
+                    @test st3_m.U != st3_0.U && st3_m.Ex_perp != st3_0.Ex_perp
+                    for (a, b) in ((st3_m.U, st3_ref.U), (st3_m.Ax, st3_ref.Ax),
+                        (st3_m.Ay, st3_ref.Ay), (st3_m.Az, st3_ref.Az),
+                        (st3_m.Ex_perp, st3_ref.Ex_perp), (st3_m.Ey_perp, st3_ref.Ey_perp),
+                        (st3_m.Ez_perp, st3_ref.Ez_perp))
+                        if n_cyc3 == 1
+                            @test a == b
+                        else
+                            @test _rel_frob_mag(a, b) <= 256 * eps(T)
+                        end
+                    end
+
+                    # Gauss divergence after step.
+                    invs3 = coadjoint_maxwell_invariants(st3_m)
+                    @test invs3.div_A_error < 128 * eps(T)
+                    @test invs3.div_E_perp_error < 128 * eps(T)
+
+                    # Order-2 reversibility (E_perp ~ 0.02 cancels O(1) substep current ΔQ).
+                    coadjoint_maxwell_step!(
+                        st3_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws3_m, -τ3)
+                    for (a, b) in ((st3_m.U, st3_0.U), (st3_m.Ax, st3_0.Ax),
+                        (st3_m.Ay, st3_0.Ay), (st3_m.Az, st3_0.Az),
+                        (st3_m.Ex_perp, st3_0.Ex_perp), (st3_m.Ey_perp, st3_0.Ey_perp),
+                        (st3_m.Ez_perp, st3_0.Ez_perp))
+                        @test _rel_frob_mag(a, b) <= 2048 * eps(T)
+                    end
+
+                    # Order-4 composition vs 3 order-2 substeps + Gauss divergence + reversibility.
+                    st3_4 = copy_st3(st3_0)
+                    st3_2 = copy_st3(st3_0)
+                    coadjoint_maxwell_step!(
+                        st3_4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws3_m, τ3)
+                    m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+                    coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w1 * τ3)
+                    coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w0 * τ3)
+                    coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w1 * τ3)
+                    for (a, b) in ((st3_4.U, st3_2.U), (st3_4.Ax, st3_2.Ax),
+                        (st3_4.Ay, st3_2.Ay), (st3_4.Az, st3_2.Az),
+                        (st3_4.Ex_perp, st3_2.Ex_perp), (st3_4.Ey_perp, st3_2.Ey_perp),
+                        (st3_4.Ez_perp, st3_2.Ez_perp))
+                        @test _rel_frob_mag(a, b) <= 256 * eps(T)
+                    end
+                    invs3_4 = coadjoint_maxwell_invariants(st3_4)
+                    @test invs3_4.div_A_error < 128 * eps(T)
+                    @test invs3_4.div_E_perp_error < 128 * eps(T)
+                    coadjoint_maxwell_step!(
+                        st3_4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws3_m, -τ3)
+                    for (a, b) in ((st3_4.U, st3_0.U), (st3_4.Ax, st3_0.Ax),
+                        (st3_4.Ay, st3_0.Ay), (st3_4.Az, st3_0.Az),
+                        (st3_4.Ex_perp, st3_0.Ex_perp), (st3_4.Ey_perp, st3_0.Ey_perp),
+                        (st3_4.Ez_perp, st3_0.Ez_perp))
+                        @test _rel_frob_mag(a, b) <= 2048 * eps(T)
+                    end
+                end
+            end
+
+            # Zero-allocation warm steps at n_cyc >= 2 for order 2 and order 4.
+            @test _min_alloc_mag(collect, st2_0.Λ) > 0
+            # skipped where a run forces --check-bounds=yes
+            if Base.JLOptions().check_bounds != 1
+                st2_a = copy_st2(st2_0)
+                ws2_a = CoadjointMaxwellWorkspace(st2_a)
+                st3_a = copy_st3(st3_0)
+                ws3_a = CoadjointMaxwellWorkspace(st3_a)
+                for ord in (2, 4)
+                    @test _min_alloc_mag(coadjoint_maxwell_step!, st2_a,
+                        CoadjointMaxwellSplitting(ord), ws2_a, T(0.8)) == 0
+                    @test _min_alloc_mag(coadjoint_maxwell_step!, st3_a,
+                        CoadjointMaxwellSplitting(ord), ws3_a, T(1.2)) == 0
+                end
             end
         end
     end
