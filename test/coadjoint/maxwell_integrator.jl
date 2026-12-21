@@ -2188,6 +2188,7 @@ end
             coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
             @test eltype(st4.U) === Complex{T}
             @test eltype(st4.A2) === T && eltype(st4.E2) === T
+            @test st4.A1_bar isa T && st4.E1_bar isa T
             @test st4.U != st0.U && st4.A2 != st0.A2 && st4.E2 != st0.E2
             for (a, b) in ((st4.U, st2.U), (st4.A2, st2.A2), (st4.E2, st2.E2))
                 nb = norm(b)

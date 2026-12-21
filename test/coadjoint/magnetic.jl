@@ -892,9 +892,11 @@ end
             Ay2(x, y) = T(0.02) * cos(T(0.5) * x)
             Ex2(x, y) = T(0.02) * cos(T(0.5) * y)
             Ey2(x, y) = T(0.015) * sin(T(0.5) * x)
-            Ax3(x, y, z) = T(0.03) * sin(T(0.5) * y)
-            Ay3(x, y, z) = T(0.02) * cos(T(0.5) * x)
-            Az3(x, y, z) = T(0.025) * cos(T(0.5) * x)
+            # Small constant vector-potential offsets keep every wrapped kinetic velocity
+            # strictly bounded away from the ±Vmax Brillouin zone boundary at all substeps.
+            Ax3(x, y, z) = T(-0.06) + T(0.03) * sin(T(0.5) * y)
+            Ay3(x, y, z) = T(-0.06) + T(0.02) * cos(T(0.5) * x)
+            Az3(x, y, z) = T(-0.06) + T(0.025) * cos(T(0.5) * x)
             Ex3(x, y, z) = T(0.02) * cos(T(0.5) * z)
             Ey3(x, y, z) = T(0.015) * sin(T(0.5) * x)
             Ez3(x, y, z) = T(0.018) * cos(T(0.5) * y)
@@ -954,7 +956,9 @@ end
                     VlasovMethods._maxwell_2d_step_EM!(
                         st2_ref, ws2_ref.data, half_τ, ωp2, dia)
 
-                    @test eltype(st2_m.U) === Complex{T} && eltype(st2_m.Ax) === T
+                    @test eltype(st2_m.U) === Complex{T}
+                    @test eltype(st2_m.Ax) === T && eltype(st2_m.Ay) === T
+                    @test eltype(st2_m.Ex_perp) === T && eltype(st2_m.Ey_perp) === T
                     @test st2_m.U != st2_0.U && st2_m.Ex_perp != st2_0.Ex_perp
                     for (a, b) in ((st2_m.U, st2_ref.U), (st2_m.Ax, st2_ref.Ax),
                         (st2_m.Ay, st2_ref.Ay), (st2_m.Ex_perp, st2_ref.Ex_perp),
@@ -989,6 +993,9 @@ end
                     coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w1 * τ2)
                     coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w0 * τ2)
                     coadjoint_maxwell_step!(st2_2, m2, ws2_ref, w1 * τ2)
+                    @test eltype(st2_4.U) === Complex{T}
+                    @test eltype(st2_4.Ax) === T && eltype(st2_4.Ay) === T
+                    @test eltype(st2_4.Ex_perp) === T && eltype(st2_4.Ey_perp) === T
                     for (a, b) in ((st2_4.U, st2_2.U), (st2_4.Ax, st2_2.Ax),
                         (st2_4.Ay, st2_2.Ay), (st2_4.Ex_perp, st2_2.Ex_perp),
                         (st2_4.Ey_perp, st2_2.Ey_perp))
@@ -1058,7 +1065,11 @@ end
                     VlasovMethods._maxwell_3d_step_EM!(
                         st3_ref, ws3_ref.data, half_τ, ωp2, dia)
 
-                    @test eltype(st3_m.U) === Complex{T} && eltype(st3_m.Ax) === T
+                    @test eltype(st3_m.U) === Complex{T}
+                    @test eltype(st3_m.Ax) === T && eltype(st3_m.Ay) === T &&
+                          eltype(st3_m.Az) === T
+                    @test eltype(st3_m.Ex_perp) === T && eltype(st3_m.Ey_perp) === T &&
+                          eltype(st3_m.Ez_perp) === T
                     @test st3_m.U != st3_0.U && st3_m.Ex_perp != st3_0.Ex_perp
                     for (a, b) in ((st3_m.U, st3_ref.U), (st3_m.Ax, st3_ref.Ax),
                         (st3_m.Ay, st3_ref.Ay), (st3_m.Az, st3_ref.Az),
@@ -1095,6 +1106,11 @@ end
                     coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w1 * τ3)
                     coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w0 * τ3)
                     coadjoint_maxwell_step!(st3_2, m2, ws3_ref, w1 * τ3)
+                    @test eltype(st3_4.U) === Complex{T}
+                    @test eltype(st3_4.Ax) === T && eltype(st3_4.Ay) === T &&
+                          eltype(st3_4.Az) === T
+                    @test eltype(st3_4.Ex_perp) === T && eltype(st3_4.Ey_perp) === T &&
+                          eltype(st3_4.Ez_perp) === T
                     for (a, b) in ((st3_4.U, st3_2.U), (st3_4.Ax, st3_2.Ax),
                         (st3_4.Ay, st3_2.Ay), (st3_4.Az, st3_2.Az),
                         (st3_4.Ex_perp, st3_2.Ex_perp), (st3_4.Ey_perp, st3_2.Ey_perp),
@@ -1112,6 +1128,20 @@ end
                         (st3_4.Ez_perp, st3_0.Ez_perp))
                         @test _rel_frob_mag(a, b) <= 2048 * eps(T)
                     end
+                    # 1-ULP stability guard: shifting Ax by -eps(T) before reversal must not
+                    # cross the Brillouin zone boundary.
+                    st3_p = copy_st3(st3_0)
+                    coadjoint_maxwell_step!(
+                        st3_p, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws3_m, τ3)
+                    st3_p.Ax .-= eps(T)
+                    coadjoint_maxwell_step!(
+                        st3_p, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws3_m, -τ3)
+                    for (a, b) in ((st3_p.U, st3_0.U), (st3_p.Ax, st3_0.Ax),
+                        (st3_p.Ay, st3_0.Ay), (st3_p.Az, st3_0.Az),
+                        (st3_p.Ex_perp, st3_0.Ex_perp), (st3_p.Ey_perp, st3_0.Ey_perp),
+                        (st3_p.Ez_perp, st3_0.Ez_perp))
+                        @test _rel_frob_mag(a, b) <= 2048 * eps(T)
+                    end
                 end
             end
 
@@ -1123,11 +1153,14 @@ end
                 ws2_a = CoadjointMaxwellWorkspace(st2_a)
                 st3_a = copy_st3(st3_0)
                 ws3_a = CoadjointMaxwellWorkspace(st3_a)
-                for ord in (2, 4)
+                for dia in (true, false), ord in (2, 4)
+
                     @test _min_alloc_mag(coadjoint_maxwell_step!, st2_a,
-                        CoadjointMaxwellSplitting(ord), ws2_a, T(0.8)) == 0
+                        CoadjointMaxwellSplitting(ord; diamagnetic = dia),
+                        ws2_a, T(0.8)) == 0
                     @test _min_alloc_mag(coadjoint_maxwell_step!, st3_a,
-                        CoadjointMaxwellSplitting(ord), ws3_a, T(1.2)) == 0
+                        CoadjointMaxwellSplitting(ord; diamagnetic = dia),
+                        ws3_a, T(1.2)) == 0
                 end
             end
         end

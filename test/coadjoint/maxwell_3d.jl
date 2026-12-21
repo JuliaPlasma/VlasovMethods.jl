@@ -1785,7 +1785,9 @@ end
         coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
         coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
         @test eltype(st4.U) === Complex{T}
-        @test eltype(st4.Ax) === T && eltype(st4.Ez_perp) === T
+        @test eltype(st4.Ax) === T && eltype(st4.Ay) === T && eltype(st4.Az) === T
+        @test eltype(st4.Ex_perp) === T && eltype(st4.Ey_perp) === T &&
+              eltype(st4.Ez_perp) === T
         @test st4.U != st0.U && st4.Ax != st0.Ax
         for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay), (st4.Az, st2.Az),
             (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp),

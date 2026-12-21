@@ -81,23 +81,23 @@ their own, except for what they removed and narrowed, which is listed in full be
     zero interior calls when `n_cyc == 1`).
   - No public name or signature changes. Across all 58 fixtures of
     `scripts/coadjoint_merge_cost.jl` against an export of `169bf731` (cold processes, Julia
-    1.13.5, 1 BLAS thread, `--check-bounds=auto`, load average `[4.2, 4.9, 6.5]` on base and
-    `[4.1, 4.9, 6.6]` on head), all 22 `bitwise/` controls match `169bf731` bit for bit, all 36
-    `bound/` merged paths agree within `95.93 eps(T)` relative Frobenius norm per state array
+    1.13.5, 1 BLAS thread, `--check-bounds=auto`, load average `[6.2, 11.4, 19.1]` on base and
+    `[6.4, 12.3, 19.8]` on head), all 22 `bitwise/` controls match `169bf731` bit for bit, all 36
+    `bound/` merged paths agree within `100.09 eps(T)` relative Frobenius norm per state array
     (bound `256 eps(T)`), and every warm step allocates `0` bytes. Representative warm-step
     bytes (minimum of 5 warm steps) and medians of 20 warm steps after `GC.gc()`:
 
     | fixture | base (`169bf731`) bytes | head bytes | base median | head median |
     |:--|--:|--:|--:|--:|
-    | `bound/2d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0037 / 0.0042 ms | 0.0031 / 0.0033 ms |
-    | `bound/2d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0307 / 0.0413 ms | 0.0254 / 0.0340 ms |
-    | `bound/3d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0107 / 0.0108 ms | 0.0083 / 0.0085 ms |
-    | `bound/3d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.1015 / 0.1255 ms | 0.0846 / 0.1029 ms |
-    | `bound/1d_vm_fourier_o4_explicit_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0098 / 0.0118 ms | 0.0084 / 0.0112 ms |
-    | `bound/2d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0145 / 0.0174 ms | 0.0131 / 0.0155 ms |
-    | `bound/2d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0415 / 0.0495 ms | 0.0328 / 0.0387 ms |
-    | `bound/3d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0496 / 0.0595 ms | 0.0438 / 0.0510 ms |
-    | `bound/3d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.2744 / 0.3322 ms | 0.2224 / 0.2645 ms |
+    | `bound/2d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0042 / 0.0049 ms | 0.0033 / 0.0038 ms |
+    | `bound/2d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0314 / 0.0431 ms | 0.0262 / 0.0350 ms |
+    | `bound/3d_vp_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0111 / 0.0110 ms | 0.0086 / 0.0087 ms |
+    | `bound/3d_vp_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.1061 / 0.1285 ms | 0.0864 / 0.1072 ms |
+    | `bound/1d_vm_fourier_o4_explicit_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0101 / 0.0119 ms | 0.0096 / 0.0115 ms |
+    | `bound/2d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0148 / 0.0179 ms | 0.0134 / 0.0165 ms |
+    | `bound/2d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0434 / 0.0513 ms | 0.0336 / 0.0402 ms |
+    | `bound/3d_vm_o4_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.0511 / 0.0599 ms | 0.0452 / 0.0536 ms |
+    | `bound/3d_vm_o4_B0_F32` / `_F64` | 0 / 0 | 0 / 0 | 0.2857 / 0.3421 ms | 0.2359 / 0.2704 ms |
 
     The bytes are firm; the times depend on the load of the machine.
 
