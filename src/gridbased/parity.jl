@@ -232,13 +232,30 @@ function _parity_field!(h, ρ, ϕ, a::Arakawa, G, g, kinetic = nothing)
     return h
 end
 
-# The buffers of the steps of the grid `ParitySplitting` `m`: `ρ` and `ϕ` over x, and `g`, `h`
-# and `P` over the state.
+# Union-splitting barrier: `GeometricSolvers.init` returns a small `Union` of solver types,
+# and merging `NamedTuple`s across that union widens the result to abstract `NamedTuple`.
+_with_y_solver(work, y, solver) = (; work..., y, solver)
+
+# The buffers of the steps of the grid `ParitySplitting` `m`: `ρ` and `ϕ` over x, `g`, `h`, `P`
+# and `y` over the state, and `solver` for the implicit midpoint solve of f⁺.
 function _parity_buffers(m::ParitySplitting{T}) where {T}
     nx, nv = m.work.nx, m.work.nv
-    return (
+    work = (
         ρ = Vector{T}(undef, nx), ϕ = Vector{T}(undef, nx), g = Vector{T}(undef, nx * nv),
         h = Vector{T}(undef, nx * nv), P = Vector{T}(undef, nx * nv))
+    residual!(r, y, p) = _parity_fplus_residual!(
+        r, y, m, p.kinetic, p.F0, p.fp, p.fm, p.τ, work)
+    jvp!(Jv, y, w, p) = _parity_fplus_jvp!(Jv, w, m, p.fm, p.τ, work)
+    method = GeometricSolvers.Newton(;
+        linsolve = GeometricSolvers.GMRES(;
+            forcing = GeometricSolvers.FixedForcing(T(1e-3))),
+        jacobian = GeometricSolvers.JVPFunction(jvp!))
+    empty_vec = Vector{T}(undef, 0)
+    p₀ = (kinetic = empty_vec, F0 = empty_vec, fp = empty_vec, fm = empty_vec, τ = zero(T))
+    y = Vector{T}(undef, nx * nv)
+    solver = GeometricSolvers.init(
+        GeometricSolvers.NonlinearProblem(residual!), fill(T(NaN), nx * nv), method, p₀)
+    return _with_y_solver(work, y, solver)
 end
 
 # the half step of f⁻: f⁻ + τ/2 P(F0 + f⁺, h(F0 + f⁺)), with the kinetic part `kinetic` of h
@@ -274,28 +291,23 @@ end
 # `_parity_fplus_residual!` = 0.
 function _parity_fplus_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
         buffers = _parity_buffers(m)) where {T}
-    residual!(r, y, p) = _parity_fplus_residual!(r, y, m, kinetic, F0, fp, fm, τ, buffers)
-    jvp!(Jv, y, w, p) = _parity_fplus_jvp!(Jv, w, m, fm, τ, buffers)
-    method = GeometricSolvers.Newton(;
-        linsolve = GeometricSolvers.GMRES(;
-            forcing = GeometricSolvers.FixedForcing(T(1e-3))),
-        jacobian = GeometricSolvers.JVPFunction(jvp!))
     buffers.g .= F0 .+ fp .+ fm
     options = GeometricSolvers.Options(
         T; f_abstol = m.tol * norm(buffers.g), f_reltol = 0,
         x_reltol = 0, max_iterations = m.max_iterations)
-    y, status = GeometricSolvers.solve(
-        GeometricSolvers.NonlinearProblem(residual!), copy(fp),
-        method; options)
+    p = (kinetic = kinetic, F0 = F0, fp = fp, fm = fm, τ = T(τ))
+    buffers.y .= fp
+    y, status = GeometricSolvers.solve!(buffers.solver, buffers.y, p; options)
     status.code === GeometricSolvers.SUCCESS || error(
         "the f⁺ solve of the parity splitting returned $(status.code), with ‖F‖ = " *
         "$(status.fnorm) after $(status.iterations) iterations")
-    return y
+    return copy(y)
 end
 
 # one step of τ: the half step of f⁻, the implicit midpoint step of f⁺, the half step of f⁻
-function _parity_step(
-        m::ParitySplitting, kinetic, F0, fp, fm, τ, buffers = _parity_buffers(m))
+function _parity_step(m::ParitySplitting{T}, kinetic, F0, fp, fm, τ,
+        buffers = _parity_buffers(m)) where {T}
+    τ = T(τ)
     fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)
     fp = _parity_fplus_step(m, kinetic, F0, fp, fm, τ, buffers)
     fm = _parity_fminus_step(m, kinetic, F0, fp, fm, τ, buffers)

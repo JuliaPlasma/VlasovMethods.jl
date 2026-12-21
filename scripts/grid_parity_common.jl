@@ -1,9 +1,9 @@
-# The parts that `grid_parity_allocations.jl` and `grid_parity_solver_build.jl` share: the grid
-# model, the arguments of a step of the grid `ParityMidpoint` and `ParitySplitting`, and the
-# measurement of one call.
+# The helpers of `grid_parity_allocations.jl`: the grid model, the arguments of a step of the
+# grid `ParityMidpoint` and `ParitySplitting`, and the measurement of one call.
 #
 # Every package this file loads is in `test/Project.toml` as well as in `scripts/Project.toml`, so
-# `test/gridbased/parity_midpoint.jl` includes it for `make_grid_model`.
+# `test/gridbased/parity.jl` and `test/gridbased/parity_midpoint.jl` include it for
+# `make_grid_model` and the step arguments.
 
 using PoissonSolvers: FFTWBasis, Potential
 using VlasovMethods

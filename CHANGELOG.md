@@ -29,6 +29,28 @@ their own, except for what they removed and narrowed, which is listed in full be
   particle model and a discrete gradient step of `PairwiseLandau` are bitwise equal with the
   default and with `ν = 1.0`, in `Float32` and `Float64`. An explicit `ν` keeps its own type.
 
+### Performance
+
+- **The grid `ParityMidpoint` and `ParitySplitting` steps reuse one GeometricSolvers solver per
+  run.** `_grid_parity_midpoint_buffers` and `_parity_buffers` build one
+  `GeometricSolvers.NonlinearSolver` with `GeometricSolvers.init`, and `_grid_parity_midpoint_step`
+  and `_parity_fplus_step` solve with `GeometricSolvers.solve!` on that solver, passing each
+  step's data in `p` and its `Options` per call. `_parity_fplus_step` returns a copy so that a
+  later solve does not overwrite `f⁺`, and `_grid_parity_midpoint_step` still resets `x_c` to `NaN`
+  at each step. A step called without buffers builds its own buffers and solver as before, and no
+  public name or signature changes. On `scripts/grid_parity_allocations.jl` (64 × 128 grid,
+  `Float64`, `tstep = 0.05`, minimum bytes over 3 calls after warm-up and lower median of 20 calls
+  after `GC.gc()`, Julia 1.13.5, GeometricSolvers 0.1.10, `check_bounds = 0`, load average
+  `[9.9, 12.2, 9.3]` on base `624a8a6f` and `[8.3, 7.3, 7.7]` on the head), every step state is
+  bitwise equal to `624a8a6f`:
+
+  | step (`run!` buffers) | base (`624a8a6f`) bytes | head bytes | base median | head median |
+  |:--|--:|--:|--:|--:|
+  | `ParityMidpoint` | 1.66 MB | 0.30 MB (295 536 B) | 1.66 ms | 1.62 ms |
+  | `ParitySplitting` | 2.91 MB | 0.20 MB (196 800 B) | 0.36 ms | 0.32 ms |
+
+  The bytes are firm; the times depend on the load of the machine.
+
 ### Internal
 
 - **Preallocated `GalerkinMidpoint` workspace and split `Float32` spline Galerkin rate tests.**
@@ -51,6 +73,15 @@ their own, except for what they removed and narrowed, which is listed in full be
     on the 3-step Landau solve accepted coefficients differ by `1.66 eps(Float64)` /
     `1.67 eps(Float32)` (relative L2 norm); cached vs uncached evaluations and reused-solver vs
     per-step solves are bitwise identical.
+
+- **BLAS-backed grid low-rank fields, hoisted Gram products, and direct block slices.** The
+  periodic and bounded K-, L-, and S-fields of `LowRankFields1D1V` now form shifted Gram matrices
+  and apply them through `mul!` on workspace scratch arrays (and the midpoint projector-splitting
+  field helpers do the same on local buffers) instead of scalar triple loops, hoist `M0(ev)` and
+  `N0(ex)` outside the 9-pair Arakawa loop, and compute block field slices directly without
+  forming the full field. Results agree with the dense and reference evaluations within
+  `8 eps(T)` of the term scale, warm `LowRankFields1D1V` evaluations remain zero-allocation, and
+  coverage-instrumented runs avoid per-iteration scalar counter overhead.
 
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of
