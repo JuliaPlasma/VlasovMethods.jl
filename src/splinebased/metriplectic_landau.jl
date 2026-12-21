@@ -370,16 +370,26 @@ function _assemble_spline_landau_L_scaled!(
         Ub22 = view(U22, :, 1:nb)
         @inbounds for (ii, a) in enumerate(lo:hi)
             pa = pts[a]
+            t11 = zero(T)
+            t12 = zero(T)
+            t22 = zero(T)
             for b in 1:Q
                 U = kernel(pa, pts[b], γ)
-                Ub11[b, ii] = U[1, 1]
-                Ub12[b, ii] = U[1, 2]
-                Ub22[b, ii] = U[2, 2]
+                u11 = U[1, 1]
+                u12 = U[1, 2]
+                u22 = U[2, 2]
+                Ub11[b, ii] = u11
+                Ub12[b, ii] = u12
+                Ub22[b, ii] = u22
+                sb = s[b]
+                t11 += sb * u11
+                t12 += sb * u12
+                t22 += sb * u22
             end
+            A11[a] = t11
+            A12[a] = t12
+            A22[a] = t22
         end
-        mul!(view(A11, lo:hi), transpose(Ub11), s)
-        mul!(view(A12, lo:hi), transpose(Ub12), s)
-        mul!(view(A22, lo:hi), transpose(Ub22), s)
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
         Xc_sub = view(Xc_buf, :, 1:nb)

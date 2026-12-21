@@ -1,6 +1,6 @@
 # Check 1 of §5V.P37: the reduced leapfrog of the analytic model at `k = 20` against the closed form,
-# over `T = 1000`. It is the `T = 1000` run and belongs to the `verification` group: the two
-# marches of `10^7` steps are about three minutes.
+# over `T = 1000`. It is the `T = 1000` run and belongs to the `verification` group: the `10^7`-step
+# `k = 20` march is paired with a `10^5`-step (`T = 10`) control at `k = 1`.
 
 using LinearAlgebra
 using ParticleMethods: ParticleList

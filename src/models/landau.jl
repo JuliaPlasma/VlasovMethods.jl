@@ -9,10 +9,10 @@ const _LANDAU_CHUNK = 256
 # - `D`: the gradient tabulations of `sdist`'s quadrature grid, built once here, sparse;
 # - `pts`, `s`, `A11`, `A12`, `A22`, `sA`: the grid points, the weighted density and the
 #   kernel sums of `compute_L!`, one entry per grid point;
-# - `X`, `U11`, `U12`, `U22`, `XUt`, `XU`: the factors, the kernel blocks (one row per grid
-#   point, one column per row of the block) and the product of the two, `Q × M` and then
-#   transposed, of its coupled term; `X` has the sparsity pattern of `D`, and `compute_L!`
-#   rescales its stored values;
+# - `X`, `U11`, `U12`, `U22`, `XUt`, `Xc_buf`, `Xd_buf`: the sparse factors (`X`, sparsity
+#   pattern of `D`, rescaled in place by `compute_L!`), the kernel blocks (`Q × nblk`), the
+#   four `Q × M` accumulated contractions `XUt`, and the dense `M × nblk` (`Xc_buf`) and
+#   `Q × M` (`Xd_buf`) work buffers for `mul!`;
 # - `g`, `Jc`: the sample of `1 + log|f_s|` on the grid and its projection, of `compute_J!`;
 # - `rhs`: the load array of the particle projection;
 # - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
@@ -525,10 +525,10 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     # stored values are rescaled in place. The Q×Q kernel is built in row blocks so that only
     # `chunk × Q` of it exists at a time, with `chunk` the number of rows of the cache's
     # blocks. One sweep per block fills all three independent components -- the kernel is
-    # symmetric in (c,d) -- and the four contractions are read off them; the same sweep sums
-    # A^{cd}_a over b in increasing order for the rows a of the block. Calling `kernel`
-    # inside the (c,d) loop instead would sweep the Q² pairs four more times and discard
-    # three components of every result.
+    # symmetric in (c,d) -- and also sums A^{cd}_a = Σ_b s_b U^{cd}_{ab} in increasing b order
+    # while accumulating the four `Q × M` contractions into `XUt` via `mul!`. Calling `kernel` inside the (c,d) loop
+    # instead would sweep the Q² pairs four more times and discard three components of every
+    # result.
     Xs = cache.X
     for c in 1:2
         Dc, Xc = D[c], Xs[c]
@@ -558,16 +558,23 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         Ub22 = view(U22, :, 1:nb)
         for (ii, a) in enumerate(lo:hi)
             pa = pts[a]
+            t11 = zero(T)
+            t12 = zero(T)
+            t22 = zero(T)
             @inbounds for b in 1:Q
                 U = kernel(pa, pts[b], landau)
                 Ub11[b, ii] = U[1, 1]
                 Ub12[b, ii] = U[1, 2]
                 Ub22[b, ii] = U[2, 2]
+                sb = s[b]
+                t11 += sb * U[1, 1]
+                t12 += sb * U[1, 2]
+                t22 += sb * U[2, 2]
             end
+            A11[a] = t11
+            A12[a] = t12
+            A22[a] = t22
         end
-        mul!(view(A11, lo:hi), transpose(Ub11), s)
-        mul!(view(A12, lo:hi), transpose(Ub12), s)
-        mul!(view(A22, lo:hi), transpose(Ub22), s)
         Ucd = ((Ub11, Ub12), (Ub12, Ub22))
 
         Xc_sub = view(Xc_buf, :, 1:nb)

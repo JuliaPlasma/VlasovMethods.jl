@@ -35,7 +35,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   - `compute_L!` in `src/models/landau.jl` and `_assemble_spline_landau_L_scaled!` in
     `src/splinebased/metriplectic_landau.jl` accumulate the four `Q × M` intermediates across row
     blocks via BLAS `mul!`, perform the `Xd` contraction once after the block loop instead of per
-    block, compute `A11`/`A12`/`A22` via `mul!` in a single kernel sweep, and apply `mul!` for the
+    block, sum `A11`/`A12`/`A22` in a single kernel sweep, and apply `mul!` for the
     diagonal first term, eliminating scalar SpMM coverage overhead.
   - `test/integration/landau_solver.jl` uses a `4×4` quadratic mesh for API, logging, rollback,
     refusal, Hermite-order, and allocation checks while keeping the `8×8` cubic fixture for
