@@ -331,7 +331,7 @@ struct _GalerkinMidpointWorkspace{T, KM, KW}
     hWx::Vector{T}
     hf_mat::Matrix{T}
     hfx::Vector{T}
-    hfv::Matrix{T}
+    hfv::LinearAlgebra.Transpose{T, Vector{T}}
     kv::Vector{T}
 end
 
@@ -347,10 +347,7 @@ function _galerkin_midpoint_workspace(
     v_nodes = quadrature_nodes(vq)
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
     kv = T[(v_nodes[j]^2 - shift) / 2 for j in 1:Qv]
-    hfv = Matrix{T}(undef, 1, Qv)
-    @inbounds for j in 1:Qv
-        hfv[1, j] = v_nodes[j]
-    end
+    hfv = transpose(collect(T, v_nodes))
     return _GalerkinMidpointWorkspace{T, typeof(km), typeof(mwork)}(
         km, mwork,
         Matrix{T}(undef, nx, nv),
@@ -446,7 +443,8 @@ end
 # reads `h̄`, unset before, only after a residual has set both.
 function _midpoint_cache(A)
     T = eltype(A)
-    return (y = fill(T(NaN), length(A)), h̄ = Ref{Tuple{Matrix{T}, Vector{T}, Matrix{T}}}())
+    return (y = fill(T(NaN), length(A)),
+        h̄ = Ref{Tuple{Matrix{T}, Vector{T}, LinearAlgebra.Transpose{T, Vector{T}}}}())
 end
 
 @noinline function _throw_midpoint_length_error(n::Int, lengths::Vararg{Int})

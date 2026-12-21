@@ -53,16 +53,36 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
-- **Vectorised `GalerkinMidpoint` quadrature and midpoint updates to eliminate coverage-counter
+- **Vectorised `GalerkinMidpoint` quadrature and midpoint updates to reduce coverage-counter
   overhead.** `_spline_potential!`, `_fill_hamiltonian_kinetic!`, `_contract_averaged_bracket!`,
   `_midpoint_residual!`, and `_midpoint_jvp!` in `src/splinebased/vlasov_poisson_1d1v.jl` replace
-  their explicit scalar `for` loops with in-place `@.` broadcasts and `map!`. Outputs are bitwise
-  identical to `09dc69c2` in `Float32` and `Float64` (`_midpoint_residual!`, `_midpoint_jvp!`, and
-  5-step `run!`), warm evaluations remain `0 B`, and cold-process `--code-coverage` timings
-  (Julia 1.13.5, `BLAS.set_num_threads(1)`, `--check-bounds=auto`, median of 15 calls, host load
-  average `36–38`) drop across all four `galerkin` fixture sizes: `_midpoint_jvp!` falls from
-  `0.869 → 0.352 ms` (`16×100 Float64`), `0.815 → 0.303 ms` (`16×100 Float32`),
-  `4.533 → 2.569 ms` (`64×128 Float64`), and `4.239 → 1.485 ms` (`64×128 Float32`).
+  explicit scalar `for` loops with in-place `@.` broadcasts on the `Qx × Qv` quadrature and `nx`
+  potential arrays (eliminating per-element coverage counters in `src/`) and `map!` on the
+  `nx × nv` coefficient vectors (whose inline closures remain coverage-instrumented per element at
+  ~1% timing share under coverage and keep `0 B` allocations). `_GalerkinMidpointWorkspace.hfv` and
+  the third tuple element of `_midpoint_cache` store the velocity quadrature nodes as
+  `LinearAlgebra.Transpose{T, Vector{T}}` (`transpose(collect(T, v_nodes))`) instead of a
+  `1 × Qv` `Matrix{T}`, avoiding runtime singleton-axis handling in `Base.Broadcast.extrude` and
+  restoring SIMD vectorisation on `ws.G00` and `_midpoint_residual!`'s `ws.G10`. Against
+  `09dc69c2`, outputs are bitwise identical (`sha256` match) in `Float32` and `Float64` for
+  `_midpoint_residual!`, `_midpoint_jvp!` (hit and miss), and 5-step `run!`, and warm evaluations
+  allocate `0 B` (`--code-coverage=none`, `--check-bounds=auto`) across all four `galerkin`
+  fixtures. Cold A/B timings against `09dc69c2` (Julia `1.13.5`, `BLAS.set_num_threads(1)`,
+  `--check-bounds=auto`, resolved `GeometricBase 0.15.7`, `GeometricSolvers 0.1.10`,
+  `PoissonSolvers 0.12.1`, `SimpleSplines 0.9.0`, median of 15 calls for
+  `_midpoint_residual!`/`_midpoint_jvp!` and 5 calls for `_midpoint_step!`, host load average
+  `9–39` with concurrent Julia jobs; 1 cold run each under `--code-coverage=@src` and 2 under
+  `--code-coverage=none`):
+
+  | fixture | `--code-coverage=@src` `_midpoint_jvp!` | `--code-coverage=@src` `_midpoint_step!` | `--code-coverage=none` `_midpoint_residual!` | `--code-coverage=none` `_midpoint_jvp!` |
+  |:--|:--|:--|:--|:--|
+  | `16×100 Float64` | `0.980 → 0.347 ms` (2.8×) | `46.347 → 15.832 ms` (2.9×) | `0.264/0.265 → 0.282/0.280 ms` (+6%) | `0.293/0.296 → 0.345/0.344 ms` (+16–18%) |
+  | `16×100 Float32` | `0.894 → 0.298 ms` (3.0×) | `12.231 → 3.966 ms` (3.1×) | `0.199/0.199 → 0.215/0.213 ms` (+7–8%) | `0.212/0.216 → 0.285/0.283 ms` (+31–34%) |
+  | `64×128 Float64` | `5.027 → 1.773 ms` (2.8×) | `1328.865 → 445.042 ms` (3.0×) | `1.367/1.392 → 1.419/1.436 ms` (+3–4%) | `1.488/1.507 → 1.760/1.786 ms` (+18–19%) |
+  | `64×128 Float32` | `4.569 → 1.441 ms` (3.2×) | `412.448 → 132.170 ms` (3.1×) | `0.971/0.986 → 1.013/1.029 ms` (+4%) | `1.023/1.025 → 1.425/1.415 ms` (+38–39%) |
+
+  Under `--code-coverage=none`, `_midpoint_step!` slows by `+14–17%` (`Float64`) and `+29–34%`
+  (`Float32`).
 
 - **Sparse post-loop contractions for `Landau` collision matrix assembly and test-suite runtime
   trims.**
