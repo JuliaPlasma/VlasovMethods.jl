@@ -2718,7 +2718,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
-### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` lie below the round-off floor of the residual, so a run stops with `MAXITERS` on ordinary meshes.
+### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
 
 - **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `tstep::Real; tol::Real = 4eps(T)`,
   `src/splinebased/parity_midpoint.jl` `tol::Real = 64 * eps(T), max_iterations::Integer = 20`
@@ -2743,13 +2743,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K294 · No public function returns the mass, the momentum, the physical energy or the minimum of `f` of a grid, spline or low-rank state, and the scripts report the energy of the gauge as the energy.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V grid, tensor-spline or low-rank state, and the spline scripts report the energy of the gauge only.
 
 - **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _spline_energy(`,
   `scripts/spline_parity_benchmark.jl`, `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
-- **evidence:** `_spline_energy` is internal and returns `H̃ = H - (V²/2) M` in the shifted gauge.
-  At `V = 3.5` a shifted run keeps `H̃` to 4.2e-16, while the physical energy changes by 4.6e-3 and
-  the mass by 5.6e-4, and `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
+- **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
+  grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
+  state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
+  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to 4.2e-16, while
+  the physical energy changes by 4.6e-3 and the mass by 5.6e-4, and
+  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
   report the first number only. The low-rank steps return no norm of the part that the truncation
   discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
   grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
@@ -2765,10 +2768,11 @@ has left the file, or that lived only on a merged branch, stays taken.
   `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
   `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
   collisional Strang step has order one (0.94 and 0.99 measured), because the Kraus channel is
-  first order in `γ dt`; the docstrings state neither. With a rank cap the step cools an
-  equilibrium: the kinetic energy per mass falls from 0.5 to 0.465 at `rmax = 16` and to 0.225 at
-  `rmax = 8`. The step works on dense `N × N` matrices and took 58 to 99 ms at `N = 512` and rank 8,
-  against less than 0.2 ms for a collisionless step.
+  first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
+  channel; no docstring states the order of the Strang step or that the two invariants are lost.
+  With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
+  at `rmax = 16` and to 0.225 at `rmax = 8`. The step works on dense `N × N` matrices and took 58 to
+  99 ms at `N = 512` and rank 8, against less than 0.2 ms for a collisionless step.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2806,12 +2810,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K299 · The Maxwell constructors evaluate `f₀` at the canonical momentum along the axes of the Fourier basis.
+### K299 · The 1D2V kinetic Maxwell constructor ignores `A1_bar`, and `coadjoint_landau_maxwell_state` ignores the initial `A`, so both take the distribution at the canonical momentum.
 
 - **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)` and
   `f_raw = f0(xq[q_idx], vm, v2)`, `src/coadjoint/maxwell_2d.jl`
   `function coadjoint_landau_maxwell_state(`
-- **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`. With
+- **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`, on the
+  Fourier and on the spline basis, and its docstring names the shift of `v₂` only. With
   `A1_bar = 1`, `q = -1` and an `f₀` centred at zero, the state has the mean velocity 1 and the
   kinetic energy per mass 1.0 instead of 0.5. `coadjoint_landau_maxwell_state` in 2D ignores the
   initial `A`: with an amplitude of 1 the kinetic energy per mass along `x` is 0.749, against 0.496
@@ -2830,13 +2835,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K301 · No test compares a coadjoint run with the classical limit.
+### K301 · No test measures the error in `ħ` of a coadjoint run against the classical limit.
 
 - **location:** `test/coadjoint/integrator.jl`
 - **evidence:** The coadjoint methods solve a quantum problem whose error in `ħ` is part of every
-  result, and no test measures it. Landau damping at `k = 0.5` with a fixed `v_max = 6` gives the
-  rates -0.170, -0.159, -0.157 and -0.155 at `ħ = 1.5`, 0.75, 0.375 and 0.19, against the classical
-  -0.153, so a test of that trend is possible.
+  result, and no test measures how it falls with `ħ`. `test/coadjoint/maxwell_integrator.jl`
+  `@testset "GEMPIC Weibel instability growth rate (Float64)"` compares one Vlasov–Maxwell run, at
+  one `ħ`, with a reference growth rate; no Vlasov–Poisson test has such a reference. Landau
+  damping at `k = 0.5` with a fixed `v_max = 6` gives the rates -0.170, -0.159, -0.157 and -0.155 at
+  `ħ = 1.5`, 0.75, 0.375 and 0.19, against the classical -0.153, so a test of that trend is possible.
 - **kind:** missing test
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2868,14 +2875,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K304 · The `f⁻` substep of `LowRankParitySplitting` is dense in `v` from moderate ranks on, and the step is then slower than the full-order one.
+### K304 · The velocity basis of the `f⁻` substep of `LowRankParitySplitting` grows by 12 columns per rank and is dense in `v` from moderate ranks on, so the low rank does not lower the cost of a step there.
 
 - **location:** `src/lowrank/parity.jl` `function _velocity_range!(`
 - **evidence:** On the grid the range has `12 (r⁺ + 1)` columns, so it covers all of the `nv/2` odd
   modes from `12 (r⁺ + 1) ≥ nv/2` on. On 128 × 256 at rank 12 a step takes 11 ms, against 1.4 ms of
-  the full-order `ParitySplitting`; on 256 × 512 it takes 28 ms against 5 to 7 ms (minimum of 5 on a
-  loaded machine, so the ratios count and not the times). The docstring names dense temporaries at
-  the largest ranks only.
+  the full-order `ParitySplitting`; on 256 × 512 at rank 12, where the range covers 156 of the 256 odd
+  modes, it takes 28 ms against 5 to 7 ms (minimum of 5 on a loaded machine, so the ratios count and
+  not the times). The docstring names dense temporaries at the largest ranks only.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2885,6 +2892,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `the matching accelerations, of the same size`
 - **evidence:** By reading, without a run: with `y = x ./ sqrt.(Λ)` and the loss `‖∇_y H(y) - a‖²`,
   the fit is `a_i = sqrt(Λ_i) ∂H/∂x_i`, a gradient in `x` only where all `Λ_i` are equal. The target
-  `sqrt.(Λ) .* a` would make it one. The sign convention `a = +∇H` is not stated either.
+  `sqrt.(Λ) .* a` would make it one. The loss fixes the sign `a = +∇H`, and the docstring does not
+  name it.
 - **kind:** not verified
 - **found:** 2026-12-21, audit of the structure-preserving methods

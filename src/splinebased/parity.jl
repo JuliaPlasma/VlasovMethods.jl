@@ -68,6 +68,10 @@ Stage 2 is linear in ``y`` and skew-gradient for the quadratic energy [`_spline_
 conserves the model's quadratic energy to the Stage 2 solve tolerance by construction, with no
 projection. The splitting is of second order and time-reversible.
 
+The explicit half steps of ``f^-`` are stable only while ``\tau`` times the spectral radius of the
+field stays below a bound of order one. The radius grows with the mesh. Above the limit ``f^-`` grows
+until the Stage 2 solve does not converge.
+
 `stage2_solver` selects the Stage 2 linear solver:
 
   - `:fixedpoint` (the default): iterated midpoint fixed-point iteration with at most

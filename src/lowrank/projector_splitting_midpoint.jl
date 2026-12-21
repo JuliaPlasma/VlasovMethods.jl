@@ -22,8 +22,9 @@ of its own projected gradient, so each implicit-midpoint substep keeps the quadr
 gradient ``h`` in every substep, which does not keep ``H``: the control of the projected
 gradient. At rank one the projected gradients share the factors of the state, so with
 `projected = true` the field of each substep vanishes and a rank-one state does not move. At a higher
-rank the three projected gradients differ from each other, so the step with `projected = true` has an
-error that does not vanish with `τ`; it serves tests of the energy, not the computation of a solution.
+rank the three projected gradients differ from each other, unless `V` holds ``1`` and ``v^2`` and
+`X` holds ``1`` and ``\phi`` in its span, so the step with `projected = true` has an error that does
+not vanish with `τ`; it serves tests of the energy, not the computation of a solution.
 
 On a state of a [`SplineFactorSpace`](@ref), with the workspace
 [`SplineLowRankFields1D1V`](@ref), the substeps take the field of the spline Galerkin model in
