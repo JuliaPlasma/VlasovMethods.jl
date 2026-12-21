@@ -53,6 +53,20 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Dead internal helpers and unused workspace fields removed, `size(::CollisionTensor)` made
+  type-stable (K28, partial), and moment projections tested.** Removed the uncalled internal
+  helpers `compute_f_densities` and `compute_df_densities`, the uncalled two-argument method
+  `ReducedCollisionTensor(t, Pi)`, and the four write-only workspace fields
+  `_FourierWorkspaceData.ρ`, `_SplineWorkspaceData.rhs_pois`, `_MaxwellFourierWorkspaceData.n`
+  and `_MaxwellSplineWorkspaceData.rhs_pois` together with their allocations and stores.
+  `Base.size(ct::CollisionTensor)` now returns `(n, n, n)` with `n = ct.nx * ct.nv`, so it infers
+  `NTuple{3, Int}` instead of `Tuple{Vararg{Int}}` (closing the `size` part of K28; the rest of
+  K28 stays open). The four coadjoint density/potential paths produce bitwise identical potentials
+  against `cfc0d60b` in `Float32` and `Float64`. Added `test/projections/moment_projections.jl`
+  covering `projection_density`, `projection_momentum`, `projection_second_moment` and
+  `projection(::Function, ::SplineDistribution, ::AbstractArray; isDerivative)` in `Float32` and
+  `Float64`. No exported or `public` name or signature changes.
+
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of
   the coupled term of `compute_L!` also sums `A^{cd}_a = Σ_b s_b U^{cd}_{ab}`, in the order over
