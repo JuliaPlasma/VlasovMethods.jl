@@ -29,6 +29,28 @@ their own, except for what they removed and narrowed, which is listed in full be
   particle model and a discrete gradient step of `PairwiseLandau` are bitwise equal with the
   default and with `ν = 1.0`, in `Float32` and `Float64`. An explicit `ν` keeps its own type.
 
+### Performance
+
+- **The grid `ParityMidpoint` and `ParitySplitting` steps reuse one GeometricSolvers solver per
+  run.** `_grid_parity_midpoint_buffers` and `_parity_buffers` build one
+  `GeometricSolvers.NonlinearSolver` with `GeometricSolvers.init`, and `_grid_parity_midpoint_step`
+  and `_parity_fplus_step` solve with `GeometricSolvers.solve!` on that solver, passing each
+  step's data in `p` and its `Options` per call. `_parity_fplus_step` returns a copy so that a
+  later solve does not overwrite `f⁺`, and `_grid_parity_midpoint_step` still resets `x_c` to `NaN`
+  at each step. A step called without buffers builds its own buffers and solver as before, and no
+  public name or signature changes. On `scripts/grid_parity_allocations.jl` (64 × 128 grid,
+  `Float64`, `tstep = 0.05`, minimum bytes over 3 calls after warm-up and lower median of 20 calls
+  after `GC.gc()`, Julia 1.13.5, GeometricSolvers 0.1.10, `check_bounds = 0`, load average
+  `[9.9, 12.2, 9.3]` on base `624a8a6f` and `[8.3, 7.3, 7.7]` on the head), every step state is
+  bitwise equal to `624a8a6f`:
+
+  | step (`run!` buffers) | base (`624a8a6f`) bytes | head bytes | base median | head median |
+  |:--|--:|--:|--:|--:|
+  | `ParityMidpoint` | 1.66 MB | 0.30 MB (295 536 B) | 1.66 ms | 1.62 ms |
+  | `ParitySplitting` | 2.91 MB | 0.20 MB (196 800 B) | 0.36 ms | 0.32 ms |
+
+  The bytes are firm; the times depend on the load of the machine.
+
 ### Internal
 
 - **Sparse post-loop contractions for `Landau` collision matrix assembly and test-suite runtime
@@ -54,6 +76,36 @@ their own, except for what they removed and narrowed, which is listed in full be
   - Moved `test/verification/lowrank_parity.jl` from `slow` to `verification` and split `Float32`
     out of `test/verification/projector_splitting_rates.jl` into
     `test/verification/projector_splitting_rates_float32.jl` in `test/runtests.jl`.
+
+- **Preallocated `GalerkinMidpoint` workspace and split `Float32` spline Galerkin rate tests.**
+  - `src/splinebased/vlasov_poisson_1d1v.jl` introduces `_GalerkinMidpointWorkspace`, allocated once
+    in `run!` alongside a single initialized `GeometricSolvers.Newton` + `GMRES` solver and
+    `KroneckerMassWorkspace`, replacing per-evaluation quadrature, bracket, Poisson, and mass-solve
+    allocations across all steps.
+  - `_midpoint_jvp!` caches midpoint field evaluations `(f̄, f̄x, f̄v)` alongside `h̄`, specializes the
+    `kinetic == false` potential-only Hamiltonian `hW` as 1D x-vectors, and fuses both averaged
+    brackets into one `(G00, G01, G10)` contraction pass.
+  - Split `Float32` out of `test/verification/spline_galerkin_landau_rates.jl` and
+    `test/verification/spline_galerkin_two_stream_rates.jl` into
+    `spline_galerkin_landau_rates_float32.jl` and `spline_galerkin_two_stream_rates_float32.jl` for
+    balanced parallel test execution.
+  - Five-argument `mul!` accumulation and bracket fusion move numerical outputs by round-off
+    against `624a8a6f` (cold-process Julia 1.13.5, `BLAS.set_num_threads(1)`,
+    `--check-bounds=auto`): on the seeded pedestal fixture of
+    `test/splinebased/vlasov_poisson_1d1v.jl`, `_midpoint_residual!` differs by `9.63 eps(Float64)`
+    / `6.76 eps(Float32)` and `_midpoint_jvp!` by `5.51 eps(Float64)` / `5.58 eps(Float32)`, and
+    on the 3-step Landau solve accepted coefficients differ by `1.66 eps(Float64)` /
+    `1.67 eps(Float32)` (relative L2 norm); cached vs uncached evaluations and reused-solver vs
+    per-step solves are bitwise identical.
+
+- **BLAS-backed grid low-rank fields, hoisted Gram products, and direct block slices.** The
+  periodic and bounded K-, L-, and S-fields of `LowRankFields1D1V` now form shifted Gram matrices
+  and apply them through `mul!` on workspace scratch arrays (and the midpoint projector-splitting
+  field helpers do the same on local buffers) instead of scalar triple loops, hoist `M0(ev)` and
+  `N0(ex)` outside the 9-pair Arakawa loop, and compute block field slices directly without
+  forming the full field. Results agree with the dense and reference evaluations within
+  `8 eps(T)` of the term scale, warm `LowRankFields1D1V` evaluations remain zero-allocation, and
+  coverage-instrumented runs avoid per-iteration scalar counter overhead.
 
 - **`compute_L!` of `Landau` sweeps the grid pairs once, a Gonzalez step evaluates
   `S_h(vⁿ)` once, and the particle entropy allocates nothing.** The row-block sweep of
@@ -92,6 +144,44 @@ their own, except for what they removed and narrowed, which is listed in full be
   The bytes are firm; the times depend on the load of the machine. The environment of
   `scripts/` adds StableRNGs, from which the fixture draws its particles.
 
+- **Coadjoint-orbit substep hoists and 3-argument inference checks.**
+  Order-4 Yoshida junctions reuse the potential left by the preceding pointwise phase kick
+  without recomputing the density or solving Poisson: 4 solves instead of 6 in the 1D Fourier
+  (`CoadjointFourierBasis`) and Dirichlet sine (`CoadjointSineBasis`) Vlasov–Poisson steps, the
+  explicit 1D2V Fourier Vlasov–Maxwell step (where the transverse current `J2` is still
+  recomputed against the updated `A2`), and the 2D and 3D Fourier Vlasov–Maxwell steps. No
+  potential is carried across separate calls of a step, and the order-2 1D steps stay bitwise
+  equal to `147fa33d`.
+  In 2D and 3D Vlasov–Maxwell substeps, the Peierls gauge decomposition of `A` along each axis
+  runs once per substep after the first electromagnetic half-step into per-axis phase buffers
+  (`Gx_phase`, `Gy_phase`, and in 3D `Gz_phase`), serving every axis sweep and cyclotron subcycle
+  at fixed `A`. The axis continuity currents accumulate into real workspace buffers (`ΔQx`,
+  `ΔQy`, and in 3D `ΔQz`) and undergo one Leray projection per substep before the second
+  electromagnetic half-step, with one finiteness check throwing the same `ErrorException` and
+  rolling back on overflow (removing the orphaned `buf4` and `hat4` fields in 3D).
+  `CoadjointMaxwellWorkspace` keeps its runtime `implicit::Bool` keyword without a type
+  parameter: `test/quality/jet.jl` adds `report_opt` checks on the four-argument 1D2V
+  Maxwell steps with `implicit = false` workspaces in `Float32` and `Float64` (zero reports), and
+  the coadjoint test files assert `@inferred` on the three-argument `coadjoint_step!` and
+  `coadjoint_maxwell_step!` across 1D, 2D and 3D, all of which infer the concrete state type.
+  Across the 22 fixtures of `scripts/coadjoint_hoist_cost.jl` (committed in `0c225e21`) against
+  an export of `147fa33d` (measured on `54bac498`, whose executable `src/` code is unchanged at
+  `c1d8ca7c`, Julia 1.13.5, 1 BLAS thread, `--check-bounds=auto`, cold processes, load average
+  `[12.2, 12.0, 10.6]` for base and `[13.5, 12.2, 10.7]` for head), the 6 order-2 1D fixtures
+  are bitwise equal, all 16 remaining fixtures agree within `73.76 eps(T)` relative Frobenius
+  norm (bound `256 eps(T)`), and every warm step allocates `0` bytes. On the 3D order-4 fixture
+  (`6 × 4 × 4`, rank 4, `diamagnetic = true`), with the bytes of one warm step and the median of
+  20 warm steps after `GC.gc()`:
+
+  | fixture | base bytes | head bytes | base median | head median |
+  |:--|--:|--:|--:|--:|
+  | `bound/3d_vm_o4_F32` | 0 | 0 | 0.0636 ms | 0.0542 ms |
+  | `bound/3d_vm_o4_F64` | 0 | 0 | 0.0731 ms | 0.0599 ms |
+
+  The bytes are firm; the times depend on the load of the machine. Bitwise potential carry-over
+  at Yoshida junctions of the 1D spline, explicit 1D2V spline and implicit 1D2V steps is recorded
+  as K284.
+
 - **The public-access checks of ExplicitImports run on the package module (K82).**
   `test/quality/explicit_imports.jl` asserts `check_all_qualified_accesses_are_public` and
   `check_all_explicit_imports_are_public` for `VlasovMethods`. The 12 qualified accesses of
@@ -114,6 +204,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   every caller, not only the HNN extension: an environment that holds AbstractNeuralNetworks
   0.10, for example through SymbolicNeuralNetworks 0.10, does not resolve this release. No public
   name or signature of this package changes.
+
+### Scripts
+
+- **`scripts/coadjoint_hoist_cost.jl`**: measures warm-step allocations and 20-step median
+  timings (after `GC.gc()`, 1 BLAS thread) across the 11 coadjoint-orbit fixtures in `Float32`
+  and `Float64` using public constructors only, and optionally writes post-step states, byte
+  counts and medians to a `.jls` file for base-vs-head comparison.
 
 ## [0.6.0] — 2026-12-19
 

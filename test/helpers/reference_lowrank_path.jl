@@ -144,25 +144,35 @@ function reference_kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
     return reference_kfield!(K̇, K, V, w, ϕ)
 end
 
+# periodic row shift Y[mod1(i + s, n), :], independent of `RVM._shifted_matrix!`
+reference_shift(Y, s) = s == 0 ? Y : circshift(Y, (-s, 0))
+
 function reference_kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::RVM.LowRankFields1D1V{T}, ϕ::Vector{T}) where {T}
     RVM._check_kfield(K̇, K, V, w, ϕ)
     RVM._check_alias("_kfield!", "K̇", K̇, (K = K, V = V, ϕ = ϕ))
     RVM._bounded(w) && return reference_bounded_kfield!(K̇, K, V, w, ϕ)
+    isempty(K̇) && return K̇
     (; arakawa, kinetic) = w
     A = arakawa.A
     r = size(K, 2)
     ϕ̃, k̃ = similar(ϕ), similar(kinetic)
     M0, Mk = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r)
+    tmp = similar(K)
 
     fill!(K̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._shifted_gram!(M0, V, ev)
-        RVM._shifted_gram!(Mk, V, ev, k̃)
-        RVM._shifted_apply!(K̇, K, ex, ϕ̃, M0, Mk)
+    for ev in -1:1
+        Vs = reference_shift(V, ev)
+        mul!(M0, Vs', V)
+        for ex in -1:1
+            Ks = reference_shift(K, ex)
+            RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
+            mul!(tmp, Ks, M0)
+            K̇ .+= ϕ̃ .* tmp
+            RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
+            mul!(Mk, Vs', k̃ .* V)
+            mul!(K̇, Ks, Mk, true, true)
+        end
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
 end
@@ -179,20 +189,27 @@ function reference_lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
     RVM._check_lfield(L̇, X, L, w, ϕ)
     RVM._check_alias("_lfield!", "L̇", L̇, (X = X, L = L, ϕ = ϕ))
     RVM._bounded(w) && return reference_bounded_lfield!(L̇, X, L, w, ϕ)
+    isempty(L̇) && return L̇
     (; arakawa, kinetic) = w
     A = arakawa.A
     r = size(L, 2)
     ϕ̃, k̃ = similar(ϕ), similar(kinetic)
     Nϕ, N0 = Matrix{T}(undef, r, r), Matrix{T}(undef, r, r)
+    tmp = similar(L)
 
     fill!(L̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
-        RVM._shifted_gram!(N0, X, ex)
-        RVM._shifted_apply!(L̇, L, ev, k̃, N0, Nϕ)
+    for ex in -1:1
+        Xs = reference_shift(X, ex)
+        mul!(N0, Xs', X)
+        for ev in -1:1
+            Ls = reference_shift(L, ev)
+            RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
+            mul!(Nϕ, Xs', ϕ̃ .* X)
+            mul!(L̇, Ls, Nϕ, true, true)
+            RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
+            mul!(tmp, Ls, N0)
+            L̇ .+= k̃ .* tmp
+        end
     end
     return rmul!(L̇, arakawa.factor * arakawa.hx)
 end
@@ -209,27 +226,80 @@ function reference_sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix
     RVM._check_sfield(Ṡ, X, S, V, w, ϕ)
     RVM._check_alias("_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V, ϕ = ϕ))
     RVM._bounded(w) && return reference_bounded_sfield!(Ṡ, X, S, V, w, ϕ)
+    isempty(Ṡ) && return Ṡ
     (; arakawa, kinetic) = w
     A = arakawa.A
     ϕ̃, k̃ = similar(ϕ), similar(kinetic)
-    Nϕ, N0, M0, Mk = similar(S), similar(S), similar(S), similar(S)
-    B = similar(S)
+    Nϕ, N0, Mk, B = similar(S), similar(S), similar(S), similar(S)
+    M0s = ntuple(idx -> mul!(similar(S), reference_shift(V, idx - 2)', V), 3)
 
     fill!(Ṡ, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
-        RVM._shifted_gram!(N0, X, ex)
-        RVM._shifted_gram!(M0, V, ev)
-        RVM._shifted_gram!(Mk, V, ev, k̃)
-        mul!(B, S, M0)
-        mul!(Ṡ, Nϕ', B, true, true)
-        mul!(B, S, Mk)
-        mul!(Ṡ, N0', B, true, true)
+    for ex in -1:1
+        Xs = reference_shift(X, ex)
+        mul!(N0, Xs', X)
+        for (idx, ev) in enumerate(-1:1)
+            RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
+            mul!(Nϕ, Xs', ϕ̃ .* X)
+            mul!(B, S, M0s[idx])
+            mul!(Ṡ, Nϕ', B, true, true)
+            Vs = reference_shift(V, ev)
+            RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
+            mul!(Mk, Vs', k̃ .* V)
+            mul!(B, S, Mk)
+            mul!(Ṡ, N0', B, true, true)
+        end
     end
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
+end
+
+# Scalar periodic shifted Gram and apply helpers for the bounded and potential-only references.
+reference_interior(n, s) = max(1, 1 - s):min(n, n - s)
+
+# M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i
+function reference_shifted_gram!(M, Y, s)
+    n = size(Y, 1)
+    for b in axes(M, 2), a in axes(M, 1)
+
+        m = zero(eltype(M))
+        s < 0 && (m += Y[n, a] * Y[1, b])
+        for i in reference_interior(n, s)
+            m += Y[i + s, a] * Y[i, b]
+        end
+        s > 0 && (m += Y[1, a] * Y[n, b])
+        M[a, b] = m
+    end
+    return M
+end
+
+# M[a, b] = Σ_i Y[i + s, a] u[i] Y[i, b], periodic in i
+function reference_shifted_gram!(M, Y, s, u)
+    n = size(Y, 1)
+    for b in axes(M, 2), a in axes(M, 1)
+
+        m = zero(eltype(M))
+        s < 0 && (m += Y[n, a] * u[1] * Y[1, b])
+        for i in reference_interior(n, s)
+            m += Y[i + s, a] * u[i] * Y[i, b]
+        end
+        s > 0 && (m += Y[1, a] * u[n] * Y[n, b])
+        M[a, b] = m
+    end
+    return M
+end
+
+# out[i, b] += Σ_a Y[i + s, a] (p[i] P[a, b] + Q[a, b]), periodic in i
+function reference_shifted_apply!(out, Y, s, p, P, Q)
+    n = size(Y, 1)
+    for b in axes(out, 2), a in axes(Y, 2)
+
+        pab, qab = P[a, b], Q[a, b]
+        s < 0 && (out[1, b] += Y[n, a] * (p[1] * pab + qab))
+        for i in reference_interior(n, s)
+            out[i, b] += Y[i + s, a] * (p[i] * pab + qab)
+        end
+        s > 0 && (out[n, b] += Y[1, a] * (p[n] * pab + qab))
+    end
+    return out
 end
 
 # The bounded reference fields restrict their velocity sums to the unknowns j = 2 … nv-1 by these
@@ -302,7 +372,7 @@ function reference_bounded_kfield!(K̇, K, V, w, ϕ)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
             reference_cut_gram!(M, V, ev, reference_unknowns(nv, ev, dv))
-            RVM._shifted_apply!(K̇, K, ex, ϕ̃, M, dv == 0 ? Mk : Z)
+            reference_shifted_apply!(K̇, K, ex, ϕ̃, M, dv == 0 ? Mk : Z)
         end
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
@@ -320,11 +390,11 @@ function reference_bounded_lfield!(L̇, X, L, w, ϕ)
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._shifted_gram!(N0, X, ex)
+        reference_shifted_gram!(N0, X, ex)
         reference_cut_apply!(L̇, L, ev, reference_unknowns(nv, ev), k̃, N0)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
-            RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
+            reference_shifted_gram!(Nϕ, X, ex, ϕ̃)
             reference_cut_apply!(L̇, L, ev, reference_unknowns(nv, ev, dv), Nϕ)
         end
     end
@@ -341,13 +411,13 @@ function reference_bounded_sfield!(Ṡ, X, S, V, w, ϕ)
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(k̃, kinetic, RVM._k_coefficients(A, ex, ev))
-        RVM._shifted_gram!(N0, X, ex)
+        reference_shifted_gram!(N0, X, ex)
         reference_cut_gram!(Mk, V, ev, reference_unknowns(nv, ev), k̃)
         mul!(B, S, Mk)
         mul!(Ṡ, N0', B, true, true)
         for dv in -1:1
             RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev, dv))
-            RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
+            reference_shifted_gram!(Nϕ, X, ex, ϕ̃)
             reference_cut_gram!(M, V, ev, reference_unknowns(nv, ev, dv))
             mul!(B, S, M)
             mul!(Ṡ, Nϕ', B, true, true)
@@ -372,7 +442,7 @@ function reference_kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._shifted_gram!(M0, V, ev)
+        reference_shifted_gram!(M0, V, ev)
         for b in axes(K̇, 2), a in axes(K, 2)
 
             mab = M0[a, b]
@@ -400,7 +470,7 @@ function reference_lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
+        reference_shifted_gram!(Nϕ, X, ex, ϕ̃)
         for b in axes(L̇, 2), a in axes(L, 2)
 
             nab = Nϕ[a, b]
@@ -428,8 +498,8 @@ function reference_sfield_potential!(
     for ex in -1:1, ev in -1:1
 
         RVM._stencil_sum!(ϕ̃, ϕ, RVM._ϕ_coefficients(A, ex, ev))
-        RVM._shifted_gram!(Nϕ, X, ex, ϕ̃)
-        RVM._shifted_gram!(M0, V, ev)
+        reference_shifted_gram!(Nϕ, X, ex, ϕ̃)
+        reference_shifted_gram!(M0, V, ev)
         mul!(B, S, M0)
         mul!(Ṡ, Nϕ', B, true, true)
     end

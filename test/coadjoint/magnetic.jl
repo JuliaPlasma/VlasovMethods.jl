@@ -642,4 +642,77 @@ end
             end
         end
     end
+
+    @testset "B0 != 0 order-4 Yoshida composition with cyclotron subcycles" begin
+        for T in (Float64, Float32)
+            Lx = T(4) * T(π)
+            Ly = T(4) * T(π)
+            Lz = T(4) * T(π)
+            B0 = T(1.0)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
+            b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
+            g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
+            g3(x, y, z) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * z)
+            Fp(E) = exp(-E) / (T(2) * T(π))
+            Fz(vz) = exp(-T(0.5) * vz^2) / sqrt(T(2) * T(π))
+            Ax2(x, y) = T(0.03) * sin(T(0.5) * y)
+            Ay2(x, y) = T(0.02) * cos(T(0.5) * x)
+            z2(x, y) = zero(T)
+            Ax3(x, y, z) = T(0.03) * sin(T(0.5) * y)
+            Ay3(x, y, z) = T(0.02) * cos(T(0.5) * x)
+            Az3(x, y, z) = T(0.025) * cos(T(0.5) * x)
+            z3(x, y, z) = zero(T)
+
+            c = cbrt(T(2))
+            w1 = inv(T(2) - c)
+            w0 = -c * w1
+            # |q B0| τ = 0.8 gives at least 2 cyclotron subcycles per substep.
+            τ = T(0.8)
+
+            st2_0 = coadjoint_landau_maxwell_state(
+                b2, g2, Fp, Ax2, Ay2, z2, z2; B0, rmax = 4)
+            st2_4 = CoadjointMaxwellState2D(b2, st2_0.U, st2_0.Λ, st2_0.Ax, st2_0.Ay,
+                st2_0.Ex_perp, st2_0.Ey_perp; q = st2_0.q, B0 = st2_0.B0)
+            st2_2 = CoadjointMaxwellState2D(b2, st2_0.U, st2_0.Λ, st2_0.Ax, st2_0.Ay,
+                st2_0.Ex_perp, st2_0.Ey_perp; q = st2_0.q, B0 = st2_0.B0)
+            ws2 = CoadjointMaxwellWorkspace(st2_4)
+            coadjoint_maxwell_step!(st2_4, CoadjointMaxwellSplitting(4), ws2, τ)
+            m2 = CoadjointMaxwellSplitting(2)
+            coadjoint_maxwell_step!(st2_2, m2, ws2, w1 * τ)
+            coadjoint_maxwell_step!(st2_2, m2, ws2, w0 * τ)
+            coadjoint_maxwell_step!(st2_2, m2, ws2, w1 * τ)
+            @test eltype(st2_4.U) === Complex{T} && eltype(st2_4.Ax) === T
+            @test st2_4.U != st2_0.U
+            for (a, b) in ((st2_4.U, st2_2.U), (st2_4.Ax, st2_2.Ax), (st2_4.Ay, st2_2.Ay),
+                (st2_4.Ex_perp, st2_2.Ex_perp), (st2_4.Ey_perp, st2_2.Ey_perp))
+                nb = sqrt(sum(abs2, b))
+                @test (iszero(nb) ? sqrt(sum(abs2, a - b)) :
+                       sqrt(sum(abs2, a - b)) / nb) <= 256 * eps(T)
+            end
+
+            st3_0 = coadjoint_landau_maxwell_state(
+                b3, g3, Fp, Fz, Ax3, Ay3, Az3, z3, z3, z3; B0, rmax = 4)
+            st3_4 = CoadjointMaxwellState3D(b3, st3_0.U, st3_0.Λ, st3_0.Ax, st3_0.Ay,
+                st3_0.Az, st3_0.Ex_perp, st3_0.Ey_perp, st3_0.Ez_perp;
+                q = st3_0.q, B0 = st3_0.B0)
+            st3_2 = CoadjointMaxwellState3D(b3, st3_0.U, st3_0.Λ, st3_0.Ax, st3_0.Ay,
+                st3_0.Az, st3_0.Ex_perp, st3_0.Ey_perp, st3_0.Ez_perp;
+                q = st3_0.q, B0 = st3_0.B0)
+            ws3 = CoadjointMaxwellWorkspace(st3_4)
+            coadjoint_maxwell_step!(st3_4, CoadjointMaxwellSplitting(4), ws3, τ)
+            coadjoint_maxwell_step!(st3_2, m2, ws3, w1 * τ)
+            coadjoint_maxwell_step!(st3_2, m2, ws3, w0 * τ)
+            coadjoint_maxwell_step!(st3_2, m2, ws3, w1 * τ)
+            @test eltype(st3_4.U) === Complex{T} && eltype(st3_4.Ax) === T
+            @test st3_4.U != st3_0.U
+            for (a, b) in ((st3_4.U, st3_2.U), (st3_4.Ax, st3_2.Ax), (st3_4.Ay, st3_2.Ay),
+                (st3_4.Az, st3_2.Az), (st3_4.Ex_perp, st3_2.Ex_perp),
+                (st3_4.Ey_perp, st3_2.Ey_perp), (st3_4.Ez_perp, st3_2.Ez_perp))
+                nb = sqrt(sum(abs2, b))
+                @test (iszero(nb) ? sqrt(sum(abs2, a - b)) :
+                       sqrt(sum(abs2, a - b)) / nb) <= 256 * eps(T)
+            end
+        end
+    end
 end

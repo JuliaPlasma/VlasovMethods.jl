@@ -402,17 +402,106 @@ end
         @test vec(A) == z[:, s + 1]
     end
 
-    # a step skips the potential of the midpoint in every derivative at the iterate of the last
-    # residual, so it allocates less than the plain step, which needs no store. The store holds a
-    # copy of one iterate, less than one skipped potential with its Hamiltonian values, and a step
-    # that never reuses the store allocates more than the plain step by the store itself, so the
-    # assertion is the sign of the difference; coverage instrumentation allocates on every
-    # counted line, so under it the assertion does not run
-    if Base.JLOptions().code_coverage == 0
+    # Overwriting a shared workspace on another iterate — via a cache miss, an uncached call,
+    # another cache, or an external cache hit — must never make a subsequent call reuse stale
+    # workspace Hamiltonian buffers for the previous iterate.
+    let
         A₀ = copy(method.initial)
-        stored = @allocated VlasovMethods._midpoint_step(method, A₀, 1)
-        plain = @allocated VlasovMethods._midpoint_step(method, A₀, 1, nothing)
-        @test stored < plain
+        y₁ = vec(A₀) .* T(1.1)
+        z₁ = vec(A₀) .* T(0.5)
+        w₁ = vec(A₀)
+        Jv_ref = copy(VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, y₁, w₁))
+
+        # (1) cache miss on the same cache
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+        VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, z₁, w₁, cache_m, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (2) interleaved uncached residual on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, nothing, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (3) interleaved residual with a second cache on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        cache_2 = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, cache_2, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (4) interleaved uncached JVP on the same workspace
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_jvp!(similar(y₁), model, A₀, τ, z₁, w₁, nothing, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # (5) external non-aliasing cache hit on the same workspace after another cache overwrote it
+        ws_m = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache_m = VlasovMethods._midpoint_cache(A₀)
+        cache_2 = VlasovMethods._midpoint_cache(A₀)
+        cache_ext = VlasovMethods._midpoint_cache(A₀)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_ext)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, y₁, cache_m, ws_m)
+        VlasovMethods._midpoint_residual!(similar(y₁), model, A₀, τ, z₁, cache_2, ws_m)
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_ext, ws_m) == Jv_ref
+        @test VlasovMethods._midpoint_jvp!(
+            similar(y₁), model, A₀, τ, y₁, w₁, cache_m, ws_m) ==
+              Jv_ref
+
+        # Mismatched input lengths fail loudly rather than indexing out of bounds.
+        short = Vector{T}(undef, length(y₁) - 1)
+        @test_throws r"^DimensionMismatch: expected midpoint arrays of length" VlasovMethods._midpoint_residual!(
+            short, model, A₀, τ, y₁, nothing, ws_m)
+        @test_throws r"^DimensionMismatch: expected midpoint arrays of length" VlasovMethods._midpoint_jvp!(
+            short, model, A₀, τ, y₁, w₁, nothing, ws_m)
+    end
+
+    # Warm workspace evaluations of `_midpoint_residual!`, `_midpoint_jvp!`, and a reused
+    # `_midpoint_step!` allocate no quadrature-grid arrays; skipped under coverage instrumentation
+    # or where a run forces `--check-bounds=yes`.
+    if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds != 1
+        ws = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache = VlasovMethods._midpoint_cache(method.initial)
+        solver = VlasovMethods._midpoint_solver(method, ws, cache)
+        A₀ = copy(method.initial)
+        y₀ = vec(A₀)
+        z₀ = y₀ .* T(0.9)
+        r_buf = similar(y₀)
+        w_buf = copy(y₀)
+        Jv_buf = similar(y₀)
+        res_alloc(r, m, a, dt, y, c, w) = (
+            VlasovMethods._midpoint_residual!(
+                r, m, a, dt, y, c, w);
+            @allocated VlasovMethods._midpoint_residual!(r, m, a, dt, y, c, w))
+        jvp_alloc(jv, m, a, dt, y, v, c, w) = (
+            VlasovMethods._midpoint_jvp!(
+                jv, m, a, dt, y, v, c, w);
+            @allocated VlasovMethods._midpoint_jvp!(jv, m, a, dt, y, v, c, w))
+        step_alloc(sv, w, c, m, a) = (VlasovMethods._midpoint_step!(sv, w, c, m, a, 1);
+            @allocated VlasovMethods._midpoint_step!(sv, w, c, m, a, 1))
+        @test res_alloc(r_buf, model, A₀, τ, y₀, cache, ws) == 0
+        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
+        @test jvp_alloc(Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
+        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
+        @test step_alloc(solver, ws, cache, method, A₀) < 512
     end
 end
 

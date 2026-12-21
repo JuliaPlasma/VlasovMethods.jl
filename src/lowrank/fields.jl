@@ -112,8 +112,8 @@ _pivots!(w, key::Symbol, n::Integer) = _store_pivots!(w.buffers, key, n)
 # direction, [h, f]_I = factor Σ_{d,e} A[d, e] h_{I+d} f_{I+e}, periodic in both directions. For
 # h = ϕ ⊗ 1 + 1 ⊗ k, the term of ϕ sums A over the v offset of d and the term of k over its x
 # offset, so for each offset e of f the stencil sums ϕ̃_e[i] = Σ_dx c_dx ϕ[i + dx] and
-# k̃_e[j] = Σ_dv c_dv k[j + dv] carry all of h. A factor of f shifted by e then enters through the
-# r × r matrices of `_shifted_gram!`, and no nx × nv array is formed.
+# k̃_e[j] = Σ_dv c_dv k[j + dv] carry all of h. A factor of f shifted by e then enters through
+# shifted `r × r` (or slice) Gram matrices formed with `mul!`, and no nx × nv array is formed.
 
 # the periodic neighbour i of 1:n, for an i in 0:(n + 1)
 _wrap(i, n) = i < 1 ? i + n : (i > n ? i - n : i)
@@ -138,54 +138,48 @@ end
 # the stencil sums ϕ̃ of length nx and k̃ of length nv of the scratch of `w`
 _stencil_scratch!(w) = (_scratch!(w, :ϕ̃, w.arakawa.nx), _scratch!(w, :k̃, w.arakawa.nv))
 
-# The sums of the three helpers below run in i = 1 … n, for an s in -1:1. The i with i + s in 1:n
-# run without a wrap, and the one i whose i + s wraps, i = 1 for s < 0 and i = n for s > 0, is
-# added before or after them, so the order of the sum is that of i = 1 … n.
-_interior(n, s) = max(1, 1 - s):min(n, n - s)
+# Shifted-matrix and row-scaling helpers for the BLAS-backed periodic and bounded fields below.
+# `_shifted_matrix!` and `_scale_rows!` overwrite every entry of their output without reading it,
+# so poisoned scratch arrays never leak; `_add_scaled_rows!` accumulates into `out`.
 
-# M[a, b] = Σ_i Y[i + s, a] Y[i, b], periodic in i
-function _shifted_gram!(M, Y, s)
+# Ys[i, a] = Y[wrap(i + s, n), a] for s in -1:1; returns Y unchanged for s == 0.
+function _shifted_matrix!(Ys::Matrix{T}, Y::Matrix{T}, s::Int) where {T}
+    s == 0 && return Y
     n = size(Y, 1)
-    for b in axes(M, 2), a in axes(M, 1)
-
-        m = zero(eltype(M))
-        s < 0 && (m += Y[n, a] * Y[1, b])
-        for i in _interior(n, s)
-            m += Y[i + s, a] * Y[i, b]
+    if s < 0
+        @inbounds for a in axes(Y, 2)
+            Ys[1, a] = Y[n, a]
+            for i in 2:n
+                Ys[i, a] = Y[i - 1, a]
+            end
         end
-        s > 0 && (m += Y[1, a] * Y[n, b])
-        M[a, b] = m
+    else
+        @inbounds for a in axes(Y, 2)
+            for i in 1:(n - 1)
+                Ys[i, a] = Y[i + 1, a]
+            end
+            Ys[n, a] = Y[1, a]
+        end
     end
-    return M
+    return Ys
 end
 
-# M[a, b] = Σ_i Y[i + s, a] u[i] Y[i, b], periodic in i
-function _shifted_gram!(M, Y, s, u)
-    n = size(Y, 1)
-    for b in axes(M, 2), a in axes(M, 1)
-
-        m = zero(eltype(M))
-        s < 0 && (m += Y[n, a] * u[1] * Y[1, b])
-        for i in _interior(n, s)
-            m += Y[i + s, a] * u[i] * Y[i, b]
+# Z[i, a] = u[i] * Y[i, a]
+function _scale_rows!(Z::Matrix{T}, Y::AbstractMatrix{T}, u::AbstractVector{T}) where {T}
+    @inbounds for a in axes(Y, 2)
+        for i in axes(Y, 1)
+            Z[i, a] = u[i] * Y[i, a]
         end
-        s > 0 && (m += Y[1, a] * u[n] * Y[n, b])
-        M[a, b] = m
     end
-    return M
+    return Z
 end
 
-# out[i, b] += Σ_a Y[i + s, a] (p[i] P[a, b] + Q[a, b]), periodic in i
-function _shifted_apply!(out, Y, s, p, P, Q)
-    n = size(Y, 1)
-    for b in axes(out, 2), a in axes(Y, 2)
-
-        pab, qab = P[a, b], Q[a, b]
-        s < 0 && (out[1, b] += Y[n, a] * (p[1] * pab + qab))
-        for i in _interior(n, s)
-            out[i, b] += Y[i + s, a] * (p[i] * pab + qab)
+# out[i, b] += p[i] * tmp[i, b]
+function _add_scaled_rows!(out::Matrix{T}, p::AbstractVector{T}, tmp::Matrix{T}) where {T}
+    @inbounds for b in axes(out, 2)
+        for i in axes(out, 1)
+            out[i, b] += p[i] * tmp[i, b]
         end
-        s > 0 && (out[n, b] += Y[1, a] * (p[n] * pab + qab))
     end
     return out
 end
@@ -315,10 +309,11 @@ rank `r = size(K, 2)`, and an `ArgumentError` when `K̇` shares memory with `K`,
 
 With `cols`, a `UnitRange{Int}` within `1:r`, `K̇` of size `nx × length(cols)` receives the
 columns `cols` of the field at the frozen `ϕ`, the field of the test functions `V[:, cols]`. The
-block is the whole field, evaluated in the scratch of `w` and copied, so it equals that block of
-the whole field. An empty `cols` returns the empty `K̇`. Throws an `ArgumentError` before any
-write for a range outside `1:r` and on a workspace with the
-[`BoundedVelocityClosure`](@ref), and a `DimensionMismatch` for `K̇` of another size.
+block is evaluated directly on `V[:, cols]`, without forming the full `r`-column field, and
+agrees with that block of the whole field up to floating-point round-off. An empty `cols`
+returns the empty `K̇`. Throws an `ArgumentError` before any write for a range outside `1:r` and
+on a workspace with the [`BoundedVelocityClosure`](@ref), and a `DimensionMismatch` for `K̇` of
+another size.
 
 The scratch of the evaluation is that of `w`, so a warm call allocates nothing at every rank that
 `w` has seen.
@@ -340,78 +335,125 @@ end
 
 # The K-, L- and S-fields of the periodic closure, after the checks of `_kfield!`, `_lfield!` and
 # `_sfield!` or of their potential-only twins: with `kinetic`, the fields of
-# h = ϕ ⊗ 1 + 1 ⊗ v²/2; without, those of h = ϕ ⊗ 1, whose sums take the zero matrix `Z` in place
-# of the r × r matrix of the kinetic energy, or leave out the kinetic product.
-function _periodic_kfield!(K̇, K, V, w, ϕ, kinetic::Bool)
+# h = ϕ ⊗ 1 + 1 ⊗ v²/2; without, those of h = ϕ ⊗ 1. `cols` (and `rows` for the S-field) select
+# the columns (and rows) of the test functions, so a block call computes only its requested slice.
+function _periodic_kfield!(
+        K̇, K, V, w, ϕ, kinetic::Bool, cols::UnitRange{Int} = 1:size(K, 2))
+    isempty(K̇) && return K̇
     (; arakawa) = w
-    A = arakawa.A
-    r = size(K, 2)
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
+    r, nc = size(K, 2), length(cols)
     T = eltype(K̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
-    M0 = _scratch!(w, :M0, r, r)
-    Mk = kinetic ? _scratch!(w, :Mk, r, r) : fill!(_scratch!(w, :Z, r, r), zero(T))
+    Vc = view(V, :, cols)
+    Vs_buf = _scratch!(w, :Vs, nv, r)
+    Ks_buf = _scratch!(w, :Ks, nx, r)
+    Vk = kinetic ? _scratch!(w, :Vk, nv, nc) : Vs_buf
+    M0 = _scratch!(w, :M0, r, nc)
+    Mk = kinetic ? _scratch!(w, :Mk, r, nc) : M0
+    tmp = _scratch!(w, :tmp, nx, nc)
 
     fill!(K̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(M0, V, ev)
-        if kinetic
-            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
-            _shifted_gram!(Mk, V, ev, k̃)
+    for ev in -1:1
+        Vs = _shifted_matrix!(Vs_buf, V, ev)
+        mul!(M0, Vs', Vc)
+        for ex in -1:1
+            Ks = _shifted_matrix!(Ks_buf, K, ex)
+            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+            mul!(tmp, Ks, M0)
+            _add_scaled_rows!(K̇, ϕ̃, tmp)
+            if kinetic
+                _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+                _scale_rows!(Vk, Vc, k̃)
+                mul!(Mk, Vs', Vk)
+                mul!(K̇, Ks, Mk, true, true)
+            end
         end
-        _shifted_apply!(K̇, K, ex, ϕ̃, M0, Mk)
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
 end
 
-function _periodic_lfield!(L̇, X, L, w, ϕ, kinetic::Bool)
+function _periodic_lfield!(
+        L̇, X, L, w, ϕ, kinetic::Bool, cols::UnitRange{Int} = 1:size(L, 2))
+    isempty(L̇) && return L̇
     (; arakawa) = w
-    A = arakawa.A
-    r = size(L, 2)
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
+    r, nc = size(L, 2), length(cols)
     T = eltype(L̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
-    Nϕ = _scratch!(w, :Nϕ, r, r)
-    N0 = kinetic ? _scratch!(w, :N0, r, r) : fill!(_scratch!(w, :Z, r, r), zero(T))
-    kinetic || fill!(k̃, zero(T))
+    Xc = view(X, :, cols)
+    Xs_buf = _scratch!(w, :Xs, nx, r)
+    Ls_buf = _scratch!(w, :Ls, nv, r)
+    Xϕ = _scratch!(w, :Xϕ, nx, nc)
+    Nϕ = _scratch!(w, :Nϕ, r, nc)
+    N0 = kinetic ? _scratch!(w, :N0, r, nc) : Nϕ
+    tmp = kinetic ? _scratch!(w, :tmp, nv, nc) : Ls_buf
 
     fill!(L̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
+    for ex in -1:1
+        Xs = _shifted_matrix!(Xs_buf, X, ex)
         if kinetic
-            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
-            _shifted_gram!(N0, X, ex)
+            mul!(N0, Xs', Xc)
         end
-        _shifted_apply!(L̇, L, ev, k̃, N0, Nϕ)
+        for ev in -1:1
+            Ls = _shifted_matrix!(Ls_buf, L, ev)
+            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+            _scale_rows!(Xϕ, Xc, ϕ̃)
+            mul!(Nϕ, Xs', Xϕ)
+            mul!(L̇, Ls, Nϕ, true, true)
+            if kinetic
+                _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+                mul!(tmp, Ls, N0)
+                _add_scaled_rows!(L̇, k̃, tmp)
+            end
+        end
     end
     return rmul!(L̇, arakawa.factor * arakawa.hx)
 end
 
-function _periodic_sfield!(Ṡ, X, S, V, w, ϕ, kinetic::Bool)
+function _periodic_sfield!(Ṡ, X, S, V, w, ϕ, kinetic::Bool,
+        rows::UnitRange{Int} = 1:size(S, 1), cols::UnitRange{Int} = 1:size(S, 2))
+    isempty(Ṡ) && return Ṡ
     (; arakawa) = w
-    A = arakawa.A
-    r = size(S, 1)
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
+    r, nr, nc = size(S, 1), length(rows), length(cols)
     ϕ̃, k̃ = _stencil_scratch!(w)
-    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
-    M0, Mk = _scratch!(w, :M0, r, r), _scratch!(w, :Mk, r, r)
-    B = _scratch!(w, :B, r, r)
+    Xr, Vc = view(X, :, rows), view(V, :, cols)
+    Xs_buf = _scratch!(w, :Xs, nx, r)
+    Vs_buf = _scratch!(w, :Vs, nv, r)
+    Xϕ = _scratch!(w, :Xϕ, nx, nr)
+    Vk = kinetic ? _scratch!(w, :Vk, nv, nc) : Vs_buf
+    Nϕ = _scratch!(w, :Nϕ, r, nr)
+    M0s = (_scratch!(w, :M0_m1, r, nc), _scratch!(w, :M0_0, r, nc),
+        _scratch!(w, :M0_p1, r, nc))
+    for (idx, ev) in enumerate(-1:1)
+        Vs = _shifted_matrix!(Vs_buf, V, ev)
+        mul!(M0s[idx], Vs', Vc)
+    end
+    N0 = kinetic ? _scratch!(w, :N0, r, nr) : Nϕ
+    Mk = kinetic ? _scratch!(w, :Mk, r, nc) : M0s[1]
+    B = _scratch!(w, :B, r, nc)
 
     fill!(Ṡ, zero(eltype(Ṡ)))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
-        _shifted_gram!(Nϕ, X, ex, ϕ̃)
-        _shifted_gram!(M0, V, ev)
-        mul!(B, S, M0)
-        mul!(Ṡ, Nϕ', B, true, true)
+    for ex in -1:1
+        Xs = _shifted_matrix!(Xs_buf, X, ex)
         if kinetic
-            _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
-            _shifted_gram!(N0, X, ex)
-            _shifted_gram!(Mk, V, ev, k̃)
-            mul!(B, S, Mk)
-            mul!(Ṡ, N0', B, true, true)
+            mul!(N0, Xs', Xr)
+        end
+        for (idx, ev) in enumerate(-1:1)
+            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev))
+            _scale_rows!(Xϕ, Xr, ϕ̃)
+            mul!(Nϕ, Xs', Xϕ)
+            mul!(B, S, M0s[idx])
+            mul!(Ṡ, Nϕ', B, true, true)
+            if kinetic
+                Vs = _shifted_matrix!(Vs_buf, V, ev)
+                _stencil_sum!(k̃, w.kinetic, _k_coefficients(A, ex, ev))
+                _scale_rows!(Vk, Vc, k̃)
+                mul!(Mk, Vs', Vk)
+                mul!(B, S, Mk)
+                mul!(Ṡ, N0', B, true, true)
+            end
         end
     end
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
@@ -494,51 +536,75 @@ end
 # χ[j + dv] of the term of ϕ for each offset dv of h, and the cut kinetic energy of `w`. The copies
 # V̄ of V and L̄ of L with zero end rows and the weight χ[j + dv] are arrays of the scratch of `w`.
 function _bounded_kfield!(K̇, K, V, w, ϕ)
+    isempty(K̇) && return K̇
     (; arakawa, kinetic) = w
-    A, nv = arakawa.A, arakawa.nv
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
     r = size(K, 2)
     T = eltype(K̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
     V̄, χ = _end_cut_copy!(w, :V̄, V), _scratch!(w, :χ, nv)
-    M, Mk = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r)
-    Z = fill!(_scratch!(w, :Z, r, r), zero(T))
+    V̄s_buf = _scratch!(w, :Vs, nv, r)
+    Ks_buf = _scratch!(w, :Ks, nx, r)
+    Vw = _scratch!(w, :Vk, nv, r)
+    Ms = (_scratch!(w, :Mb_m1, r, r), _scratch!(w, :Mb_0, r, r),
+        _scratch!(w, :Mb_p1, r, r))
+    Mk = _scratch!(w, :Mk, r, r)
+    tmp = _scratch!(w, :tmp, nx, r)
 
     fill!(K̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _shifted_gram!(Mk, V̄, ev, k̃)
-        for dv in -1:1
-            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
-            _shifted_gram!(M, V̄, ev, _shifted_indicator!(χ, dv))
-            _shifted_apply!(K̇, K, ex, ϕ̃, M, dv == 0 ? Mk : Z)
+    for ev in -1:1
+        V̄s = _shifted_matrix!(V̄s_buf, V̄, ev)
+        for (didx, dv) in enumerate(-1:1)
+            _scale_rows!(Vw, V̄, _shifted_indicator!(χ, dv))
+            mul!(Ms[didx], V̄s', Vw)
+        end
+        for ex in -1:1
+            Ks = _shifted_matrix!(Ks_buf, K, ex)
+            _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
+            _scale_rows!(Vw, V̄, k̃)
+            mul!(Mk, V̄s', Vw)
+            mul!(K̇, Ks, Mk, true, true)
+            for (didx, dv) in enumerate(-1:1)
+                _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
+                mul!(tmp, Ks, Ms[didx])
+                _add_scaled_rows!(K̇, ϕ̃, tmp)
+            end
         end
     end
     return rmul!(K̇, arakawa.factor * arakawa.hv)
 end
 
-# Rows 1 and nv of the sums of `_shifted_apply!` hold terms of the end nodes, so they are set to
-# zero after the sums.
+# Rows 1 and nv of the sums hold terms of the end nodes, so they are set to zero after the sums.
 function _bounded_lfield!(L̇, X, L, w, ϕ)
+    isempty(L̇) && return L̇
     (; arakawa, kinetic) = w
-    A, nv = arakawa.A, arakawa.nv
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
     r = size(L, 2)
     T = eltype(L̇)
     ϕ̃, k̃ = _stencil_scratch!(w)
     L̄, χ = _end_cut_copy!(w, :L̄, L), _scratch!(w, :χ, nv)
+    Xs_buf = _scratch!(w, :Xs, nx, r)
+    L̄s_buf = _scratch!(w, :Ls, nv, r)
+    Xϕ = _scratch!(w, :Xϕ, nx, r)
     Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
-    Z = fill!(_scratch!(w, :Z, r, r), zero(T))
+    tmp = _scratch!(w, :tmp, nv, r)
 
     fill!(L̇, zero(T))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _shifted_gram!(N0, X, ex)
-        _shifted_apply!(L̇, L̄, ev, k̃, N0, Z)
-        for dv in -1:1
-            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
-            _shifted_gram!(Nϕ, X, ex, ϕ̃)
-            _shifted_apply!(L̇, L̄, ev, _shifted_indicator!(χ, dv), Nϕ, Z)
+    for ex in -1:1
+        Xs = _shifted_matrix!(Xs_buf, X, ex)
+        mul!(N0, Xs', X)
+        for ev in -1:1
+            L̄s = _shifted_matrix!(L̄s_buf, L̄, ev)
+            _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
+            mul!(tmp, L̄s, N0)
+            _add_scaled_rows!(L̇, k̃, tmp)
+            for dv in -1:1
+                _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
+                _scale_rows!(Xϕ, X, ϕ̃)
+                mul!(Nϕ, Xs', Xϕ)
+                mul!(tmp, L̄s, Nϕ)
+                _add_scaled_rows!(L̇, _shifted_indicator!(χ, dv), tmp)
+            end
         end
     end
     _zero_end_rows!(L̇)
@@ -546,28 +612,48 @@ function _bounded_lfield!(L̇, X, L, w, ϕ)
 end
 
 function _bounded_sfield!(Ṡ, X, S, V, w, ϕ)
+    isempty(Ṡ) && return Ṡ
     (; arakawa, kinetic) = w
-    A, nv = arakawa.A, arakawa.nv
+    A, nx, nv = arakawa.A, arakawa.nx, arakawa.nv
     r = size(S, 1)
     ϕ̃, k̃ = _stencil_scratch!(w)
     V̄, χ = _end_cut_copy!(w, :V̄, V), _scratch!(w, :χ, nv)
-    Nϕ, N0 = _scratch!(w, :Nϕ, r, r), _scratch!(w, :N0, r, r)
-    M, Mk, B = _scratch!(w, :M, r, r), _scratch!(w, :Mk, r, r), _scratch!(w, :B, r, r)
+    Xs_buf = _scratch!(w, :Xs, nx, r)
+    V̄s_buf = _scratch!(w, :Vs, nv, r)
+    Xϕ = _scratch!(w, :Xϕ, nx, r)
+    Vw = _scratch!(w, :Vk, nv, r)
+    Nϕ = _scratch!(w, :Nϕ, r, r)
+    N0s = (_scratch!(w, :N0_m1, r, r), _scratch!(w, :N0_0, r, r),
+        _scratch!(w, :N0_p1, r, r))
+    for (xidx, ex) in enumerate(-1:1)
+        Xs = _shifted_matrix!(Xs_buf, X, ex)
+        mul!(N0s[xidx], Xs', X)
+    end
+    Ms = (_scratch!(w, :Mb_m1, r, r), _scratch!(w, :Mb_0, r, r),
+        _scratch!(w, :Mb_p1, r, r))
+    Mk, B = _scratch!(w, :Mk, r, r), _scratch!(w, :B, r, r)
 
     fill!(Ṡ, zero(eltype(Ṡ)))
-    for ex in -1:1, ev in -1:1
-
-        _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
-        _shifted_gram!(N0, X, ex)
-        _shifted_gram!(Mk, V̄, ev, k̃)
-        mul!(B, S, Mk)
-        mul!(Ṡ, N0', B, true, true)
-        for dv in -1:1
-            _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
-            _shifted_gram!(Nϕ, X, ex, ϕ̃)
-            _shifted_gram!(M, V̄, ev, _shifted_indicator!(χ, dv))
-            mul!(B, S, M)
-            mul!(Ṡ, Nϕ', B, true, true)
+    for ev in -1:1
+        V̄s = _shifted_matrix!(V̄s_buf, V̄, ev)
+        for (didx, dv) in enumerate(-1:1)
+            _scale_rows!(Vw, V̄, _shifted_indicator!(χ, dv))
+            mul!(Ms[didx], V̄s', Vw)
+        end
+        for (xidx, ex) in enumerate(-1:1)
+            Xs = _shifted_matrix!(Xs_buf, X, ex)
+            _stencil_sum!(k̃, kinetic, _k_coefficients(A, ex, ev))
+            _scale_rows!(Vw, V̄, k̃)
+            mul!(Mk, V̄s', Vw)
+            mul!(B, S, Mk)
+            mul!(Ṡ, N0s[xidx]', B, true, true)
+            for (didx, dv) in enumerate(-1:1)
+                _stencil_sum!(ϕ̃, ϕ, _ϕ_coefficients(A, ex, ev, dv))
+                _scale_rows!(Xϕ, X, ϕ̃)
+                mul!(Nϕ, Xs', Xϕ)
+                mul!(B, S, Ms[didx])
+                mul!(Ṡ, Nϕ', B, true, true)
+            end
         end
     end
     return rmul!(Ṡ, arakawa.factor * arakawa.hx * arakawa.hv)
@@ -663,9 +749,9 @@ end
 
 # The blocks of the fields at a frozen ϕ, for the grid and the spline workspace: the columns `cols`
 # of the K- and the L-field and of their potential-only twins, and the rows `rows` of the columns
-# `cols` of the S-fields, each range within 1:r. A block is the whole field of the factors,
-# evaluated in the scratch of the workspace, then copied, so it equals that block of the whole
-# field and costs the whole field.
+# `cols` of the S-fields, each range within 1:r. On the grid workspace the block methods evaluate
+# only the requested slice directly; `_field_block!` evaluates the whole field in scratch and
+# copies the slice for the spline workspace.
 
 function _check_block_range(name, what, range, r)
     isempty(range) || (first(range) ≥ 1 && last(range) ≤ r) ||
@@ -679,56 +765,69 @@ function _check_block_closure(name, w::LowRankFields1D1V)
     return nothing
 end
 
-# the block `rows × cols` of the field `f!` of the factors `args` at ϕ into `out`, with `rows = :`
-# for every row; `dims` is the size of the whole field, whose columns are the r test functions.
-# Every check runs before the write into `out`.
-function _field_block!(f!, name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
+function _check_block(name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
     _check_block_closure(name, w)
     r = dims[2]
     _check_block_range(name, "columns", cols, r)
     rows isa Colon || _check_block_range(name, "rows", rows, r)
-    whole = f!(_scratch!(w, :block, dims...), values(args)..., w, ϕ)
     m = rows isa Colon ? dims[1] : length(rows)
     size(out) == (m, length(cols)) || throw(DimensionMismatch(
         "$name writes a block of size ($m, $(length(cols))); got an output of size " *
         "$(size(out))"))
     _check_alias(name, outname, out, merge(args, (ϕ = ϕ,)))
+    return nothing
+end
+
+# the block `rows × cols` of the field `f!` of the factors `args` at ϕ into `out`, with `rows = :`
+# for every row; `dims` is the size of the whole field, whose columns are the r test functions.
+# Every check runs before the write into `out`.
+function _field_block!(f!, name, outname, out, args::NamedTuple, w, ϕ, dims, rows, cols)
+    _check_block(name, outname, out, args, w, ϕ, dims, rows, cols)
+    whole = f!(_scratch!(w, :block, dims...), values(args)..., w, ϕ)
     return copyto!(out, view(whole, rows, cols))
 end
 
 function _kfield!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T}, w::LowRankFields1D1V{T},
         ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _field_block!(_kfield!, "_kfield!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+    _check_block("_kfield!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+    _check_kfield(K, K, V, w, ϕ)
+    return _periodic_kfield!(K̇, K, V, w, ϕ, true, cols)
 end
 
 function _lfield!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T}, w::LowRankFields1D1V{T},
         ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _field_block!(_lfield!, "_lfield!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+    _check_block("_lfield!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+    _check_lfield(L, X, L, w, ϕ)
+    return _periodic_lfield!(L̇, X, L, w, ϕ, true, cols)
 end
 
 function _sfield!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
         cols::UnitRange{Int}) where {T}
-    _field_block!(_sfield!, "_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows,
-        cols)
+    _check_block("_sfield!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows, cols)
+    _check_sfield(S, X, S, V, w, ϕ)
+    return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, true, rows, cols)
 end
 
 function _kfield_potential!(K̇::Matrix{T}, K::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _field_block!(_kfield_potential!, "_kfield_potential!", "K̇", K̇, (K = K, V = V), w, ϕ,
-        size(K), :, cols)
+    _check_block("_kfield_potential!", "K̇", K̇, (K = K, V = V), w, ϕ, size(K), :, cols)
+    _check_kfield(K, K, V, w, ϕ)
+    return _periodic_kfield!(K̇, K, V, w, ϕ, false, cols)
 end
 
 function _lfield_potential!(L̇::Matrix{T}, X::Matrix{T}, L::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, cols::UnitRange{Int}) where {T}
-    _field_block!(_lfield_potential!, "_lfield_potential!", "L̇", L̇, (X = X, L = L), w, ϕ,
-        size(L), :, cols)
+    _check_block("_lfield_potential!", "L̇", L̇, (X = X, L = L), w, ϕ, size(L), :, cols)
+    _check_lfield(L, X, L, w, ϕ)
+    return _periodic_lfield!(L̇, X, L, w, ϕ, false, cols)
 end
 
 function _sfield_potential!(Ṡ::Matrix{T}, X::Matrix{T}, S::Matrix{T}, V::Matrix{T},
         w::LowRankFields1D1V{T}, ϕ::Vector{T}, rows::UnitRange{Int},
         cols::UnitRange{Int}) where {T}
-    _field_block!(
-        _sfield_potential!, "_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V), w,
-        ϕ, size(S), rows, cols)
+    _check_block(
+        "_sfield_potential!", "Ṡ", Ṡ, (X = X, S = S, V = V), w, ϕ, size(S), rows, cols)
+    _check_sfield(S, X, S, V, w, ϕ)
+    return _periodic_sfield!(Ṡ, X, S, V, w, ϕ, false, rows, cols)
 end
