@@ -136,22 +136,44 @@ end
         @test_throws r"^ArgumentError: .*finite" GalerkinMidpoint(bad_model, (0.0, 1.0), 0.1)
     end
 
-    # the step, the tolerance and the iteration count
-    for τ in (-0.1, 0, NaN, Inf, -Inf)
-        @test_throws r"^ArgumentError: the step of GalerkinMidpoint" GalerkinMidpoint(
+    # the step, the time span, the tolerance and the iteration count
+    for τ in (-0.1, 0, NaN, Inf, -Inf, true, false)
+        @test_throws r"^ArgumentError: the step tstep is not finite and positive" GalerkinMidpoint(
             model, (0.0, 1.0), τ)
     end
     # a step that overflows the element type, named as it was given
     T === Float32 &&
-        @test_throws r"^ArgumentError: the step of GalerkinMidpoint .* got tstep = 1.0e39$" GalerkinMidpoint(
+        @test_throws r"^ArgumentError: the step tstep is not finite and positive .* got tstep = 1.0e39$" GalerkinMidpoint(
             model, (0.0, 1.0), 1e39)
-    for tol in (-1, -eps(T), NaN)
-        @test_throws r"^ArgumentError: the tolerance of GalerkinMidpoint" GalerkinMidpoint(
+    tspans_bad = T === Float32 ?
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (0, 1e39), (), (0,), (0, 1, 2), ("a", 1),
+        (0, "b"), (false, true), (0, true), (false, 1)) :
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (), (0,), (0, 1, 2), ("a", 1), (0, "b"),
+        (false, true), (0, true), (false, 1))
+    for tspan in tspans_bad
+        @test_throws r"^ArgumentError: the time span tspan is not two finite times" GalerkinMidpoint(
+            model, tspan, 0.1)
+    end
+    @test_throws r"^ArgumentError: the time span tspan does not point forward" GalerkinMidpoint(
+        model, (1, 0), 0.1)
+    @test GalerkinMidpoint(model, (1, 1), 0.1).tspan === (T(1), T(1))
+    @test_throws r"^InexactError:" GalerkinMidpoint(model, (0, 1), floatmin(T))
+    tols_bad = T === Float32 ? (-1, -eps(T), NaN, Inf, -Inf, 1e39, true, false) :
+               (-1, -eps(T), NaN, Inf, -Inf, true, false)
+    for tol in tols_bad
+        @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" GalerkinMidpoint(
             model, (0.0, 1.0), 0.1; tol)
     end
     @test GalerkinMidpoint(model, (0.0, 1.0), 0.1; tol = 0).tol === zero(T)
-    @test_throws r"^ArgumentError: the iteration count of GalerkinMidpoint" GalerkinMidpoint(
-        model, (0.0, 1.0), 0.1; max_iterations = -1)
+    for max_iterations in (-1, Int(typemax(Int32)) + 1, true, false)
+        @test_throws r"^ArgumentError: max_iterations is not between 0 and typemax\(Int32\)" GalerkinMidpoint(
+            model, (0.0, 1.0), 0.1; max_iterations)
+    end
+    @test GalerkinMidpoint(
+        model, (0.0, 1.0), 0.1; max_iterations = typemax(Int32)).max_iterations ===
+          Int(typemax(Int32))
+    @test GalerkinMidpoint(
+        model, (0.0, 1.0), 0.1; max_iterations = Int32(5)).max_iterations === 5
 end
 
 @testset "form ($T)" for T in (Float64, Float32)
@@ -632,6 +654,19 @@ end
     _, z₂, _ = run_states(method)
     @test size(z₁, 2) == 6
     @test z₁ == z₂
+
+    # zero-step run (t₁ == t₀) writes one column and one time entry and updates coefficients
+    model0, _ = spline_model(T, landau_state(T))
+    A0 = copy(model0.distribution.coefficients)
+    method0 = GalerkinMidpoint(model0, (1.5, 1.5), 0.1)
+    model0.distribution.coefficients .= zero(T)
+    dist0, z0, t0 = run_states(method0)
+    @test size(z0) == (16 * 100, 1)
+    @test t0 == T[T(1.5)]
+    @test eltype(z0) === T && eltype(t0) === T && eltype(dist0.coefficients) === T
+    @test dist0 === model0.distribution
+    @test z0[:, 1] == vec(A0)
+    @test vec(dist0.coefficients) == z0[:, 1]
 end
 
 # 50-step Arnoldi estimate of the largest eigenvalue magnitude of a linearised field operator
