@@ -2614,3 +2614,46 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-20, the critic of the pull request that reuses one GeometricSolvers solver
   per run in the grid parity steps
+
+### K284 · `CollisionTensor` accepts negative `nx` and `nv`, `Base.size(ct)` multiplies without an overflow guard, and `Base.size(ct, i)` returns `1` for `i ≤ 0`.
+
+- **location:** `src/gridbased/collisions.jl` `function Base.size(ct::CollisionTensor)`
+- **evidence:** `CollisionTensor(DT, nx, nv, f)` (`src/gridbased/collisions.jl`
+  `function CollisionTensor(DT, nx, nv, f)`) stores `nx` and `nv` with no sign check,
+  `Base.size(ct::CollisionTensor)` (`src/gridbased/collisions.jl`
+  `function Base.size(ct::CollisionTensor)`) computes `n = ct.nx * ct.nv` in plain `Int`
+  arithmetic without checking for overflow, and `Base.size(ct::CollisionTensor, i)`
+  (`src/gridbased/collisions.jl`
+  `Base.size(ct::CollisionTensor, i) = i ≥ 1 && i ≤ 3 ? ct.nx * ct.nv : 1`) returns `1` when
+  `i ≤ 0` instead of throwing `BoundsError`.
+- **kind:** found late
+- **found:** 2026-12-21, the critic of the pull request that removes dead code and makes
+  `Base.size(::CollisionTensor)` type-stable (kept as on the base by the spec's `size` clause)
+
+### K285 · The moment projections of `src/projections/density.jl` throw `InexactError` on `NaN`, return `NaN` for momentum and second moment on `±Inf`, and narrow a `Float64` `SplineDistribution` on `Float32` velocities.
+
+- **location:** `src/projections/density.jl` `function projection(moment::Function, distribution::SplineDistribution,`
+- **evidence:** `projection_density` (`src/projections/density.jl` `function projection_density(`),
+  `projection_momentum` (`src/projections/density.jl` `function projection_momentum(`),
+  `projection_second_moment` (`src/projections/density.jl` `function projection_second_moment(`)
+  and `projection(moment::Function, distribution::SplineDistribution, vp; isDerivative)`
+  (`src/projections/density.jl` `return sum(moment.(vp) .* fs.(vp))`) evaluate the spline
+  pointwise with no non-finite guard or precision promotion: `NaN` velocities reach spline
+  evaluation and throw `InexactError`, `±Inf` velocities yield `Inf * 0 = NaN` in momentum and
+  second moment, and passing `Float32` velocities to a `Float64` `SplineDistribution` narrows the
+  result to `Float32`.
+- **kind:** found late
+- **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
+  projection tests (the four projection functions are kept unchanged by the spec)
+
+### K286 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+
+- **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
+- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`
+  (`test/coadjoint/integrator.jl` `function _alloc_step(`) and asserts `== 0` unconditionally
+  (`test/coadjoint/integrator.jl`
+  `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`) without checking
+  `Base.JLOptions().check_bounds != 1`.
+- **kind:** missing test
+- **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
+  coadjoint workspace fields
