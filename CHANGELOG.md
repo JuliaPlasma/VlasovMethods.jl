@@ -84,6 +84,23 @@ their own, except for what they removed and narrowed, which is listed in full be
   Under `--code-coverage=none`, `_midpoint_step!` slows by `+14–17%` (`Float64`) and `+29–34%`
   (`Float32`).
 
+- **Dead internal helpers and unused workspace fields removed, `size(::CollisionTensor)` made
+  type-stable (K28, partial), and moment projections tested.** Removed the uncalled internal
+  helpers `compute_f_densities` and `compute_df_densities`, the uncalled two-argument method
+  `ReducedCollisionTensor(t, Pi)`, and the four write-only workspace fields
+  `_FourierWorkspaceData.ρ`, `_SplineWorkspaceData.rhs_pois`, `_MaxwellFourierWorkspaceData.n`
+  and `_MaxwellSplineWorkspaceData.rhs_pois` together with their allocations and stores.
+  `Base.size(ct::CollisionTensor)` now returns `(n, n, n)` with `n = ct.nx * ct.nv`, so it infers
+  `NTuple{3, Int}` instead of `Tuple{Vararg{Int}}` (closing the `size` part of K28; the rest of
+  K28 stays open), and the redundant two-argument `Base.size(ct::CollisionTensor, i)` method is
+  removed so `size(ct, i)` uses Base's `AbstractArray` fallback (`BoundsError` for integer `i ≤ 0`
+  instead of `1`, and `InexactError` for fractional `i` instead of `n` on `[1, 3]` or `1` outside).
+  The four coadjoint density/potential paths produce bitwise identical potentials
+  against `cfc0d60b` in `Float32` and `Float64`. Added `test/projections/moment_projections.jl`
+  covering `projection_density`, `projection_momentum`, `projection_second_moment` and
+  `projection(::Function, ::SplineDistribution, ::AbstractArray; isDerivative)` in `Float32` and
+  `Float64`. No exported or `public` name or signature changes.
+
 - **Sparse post-loop contractions for `Landau` collision matrix assembly and test-suite runtime
   trims.**
   - `compute_L!` in `src/models/landau.jl` and `_assemble_spline_landau_L_scaled!` in
