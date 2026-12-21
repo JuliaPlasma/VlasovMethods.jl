@@ -1121,3 +1121,103 @@ end
         @test d.U != U0
     end
 end
+
+@testset "Fourier order-4 Yoshida composition and workspace reuse, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 32
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    basis = CoadjointFourierBasis((zero(T), L), N; hbar)
+    d0 = CoadjointOrbitDistribution(basis, _modulated_maxwellian(T, L); rmax = r)
+    τ = T(0.15)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    # One order-4 step vs three order-2 substeps (each with its own density/potential solves).
+    d4 = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    d2 = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    ws4 = CoadjointWorkspace(d4)
+    ws2 = CoadjointWorkspace(d2)
+    coadjoint_step!(d4, CoadjointSplitting(4), ws4, τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w0 * τ)
+    coadjoint_step!(d2, CoadjointSplitting(2), ws2, w1 * τ)
+    @test eltype(d4.U) === Complex{T}
+    @test d4.U != d0.U
+    @test norm(d4.U - d2.U) / norm(d2.U) <= 256 * eps(T)
+
+    # No cross-call potential carry: two order-4 steps on one workspace with d.U changed
+    # between them match a second step on a fresh workspace bitwise.
+    for mutate_kind in (:phase, :swap)
+        d_reused = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+        ws_reused = CoadjointWorkspace(d_reused)
+        coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+        if mutate_kind === :phase
+            d_reused.U[1, :] .*= cis(one(T))
+        else
+            row1 = copy(d_reused.U[1, :])
+            d_reused.U[1, :] .= d_reused.U[N ÷ 2, :]
+            d_reused.U[N ÷ 2, :] .= row1
+        end
+        d_fresh = CoadjointOrbitDistribution(basis, copy(d_reused.U), copy(d_reused.Λ))
+        ws_fresh = CoadjointWorkspace(d_fresh)
+        coadjoint_step!(d_reused, CoadjointSplitting(4), ws_reused, τ)
+        coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
+        @test eltype(d_reused.U) === Complex{T}
+        @test d_reused.U == d_fresh.U
+    end
+
+    # Direct check that reuse_potential = true reads workspace.data.ϕ without recomputing it.
+    d_a = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    d_b = CoadjointOrbitDistribution(basis, copy(d0.U), copy(d0.Λ))
+    ws_a = CoadjointWorkspace(d_a)
+    ws_b = CoadjointWorkspace(d_b)
+    fill!(ws_a.data.ϕ, T(2.5))
+    VlasovMethods._strang_substep!(d_a.U, d_a.Λ, basis, ws_a.data, τ, true)
+    VlasovMethods._strang_substep!(d_b.U, d_b.Λ, basis, ws_b.data, τ, false)
+    @test norm(d_a.U - d_b.U) / norm(d_b.U) > T(1e-2)
+end
+
+@testset "Three-argument coadjoint_step! infers state type in 1D, 2D and 3D, $T" for T in (
+    Float64, Float32)
+    L = T(4π)
+    N = 16
+    r = 4
+    hbar = coadjoint_hbar(L, T(4.0), r)
+    f0 = _modulated_maxwellian(T, L)
+    τ = T(0.02)
+
+    for basis in (CoadjointFourierBasis((zero(T), L), N; hbar),
+        CoadjointSplineBasis((zero(T), L), N, 3; hbar))
+        d = CoadjointOrbitDistribution(basis, f0; rmax = r)
+        for ord in (2, 4)
+            ret = @inferred coadjoint_step!(d, CoadjointSplitting(ord), τ)
+            @test ret === d && eltype(ret.U) === Complex{T}
+        end
+    end
+
+    b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    f2(x, y, vx, vy) = (one(T) + T(0.2) * cos(T(2π) * T(x) / L + T(2π) * T(y) / T(3π))) *
+                       exp(-T(0.5) * (T(vx)^2 + T(vy)^2)) / (T(2) * T(π))
+    d2 = CoadjointOrbitDistribution2D(b2, f2; rmax = r)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d2, CoadjointSplitting(ord), τ)
+        @test ret === d2 && eltype(ret.U) === Complex{T}
+    end
+
+    b3 = CoadjointFourierBasis3D(
+        (zero(T), L), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
+    f3x(x, vx) = (one(T) + T(0.2) * cos(T(2π) * T(x) / L)) * exp(-T(0.5) * T(vx)^2) /
+                 sqrt(T(2π))
+    f3y(y, vy) = (one(T) + T(0.15) * sin(T(2π) * T(y) / T(3π))) * exp(-T(0.5) * T(vy)^2) /
+                 sqrt(T(2π))
+    f3z(z, vz) = (one(T) + T(0.1) * cos(T(2π) * T(z) / T(2.5π))) * exp(-T(0.5) * T(vz)^2) /
+                 sqrt(T(2π))
+    d3 = CoadjointOrbitDistribution3D(b3, f3x, f3y, f3z; rmax = r)
+    for ord in (2, 4)
+        ret = @inferred coadjoint_step!(d3, CoadjointSplitting(ord), τ)
+        @test ret === d3 && eltype(ret.U) === Complex{T}
+    end
+end

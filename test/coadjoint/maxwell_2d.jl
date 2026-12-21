@@ -1349,10 +1349,12 @@ function _continuity_residual_2d(st::CoadjointMaxwellState2D{T}, axis::Int, τ::
     Nx, Ny = basis.Nx, basis.Ny
     ws = CoadjointMaxwellWorkspace(st)
     n0 = coadjoint_maxwell_fields(st).n
+    VlasovMethods._maxwell_2d_prepare_peierls!(st, ws.data, Val(axis))
+    fill!(VlasovMethods._axis_current(ws.data, Val(axis)), zero(T))
     VlasovMethods._maxwell_2d_step_axis!(st, ws.data, τ, zero(T), false, Val(axis))
     n1 = coadjoint_maxwell_fields(st).n
-    # With diamagnetic = false, the substep leaves ΔQ in `buf1` after its Leray projection
-    ΔQ = current_factor .* real.(ws.data.buf1)
+    # With diamagnetic = false, the axis step accumulates ΔQ into its workspace current buffer
+    ΔQ = current_factor .* VlasovMethods._axis_current(ws.data, Val(axis))
     dn_hat = _dft2(n1 .- n0)
     dQ_hat = _dft2(ΔQ)
     k_d1 = axis == 1 ? basis.kx_d1 : basis.ky_d1
@@ -1395,5 +1397,185 @@ end
         res_bad = _continuity_residual_2d(_copy_maxwell_2d(st0), axis, τ;
             current_factor = T(0.99))
         @test res_bad.residual > 64 * eps(T) * res.scale
+    end
+end
+
+@testset "2D order-4 Yoshida composition and workspace reuse, $T" for T in (Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st0 = _make_maxwell_2d_state(basis; rmax = 4)
+    τ = T(0.08)
+    c = cbrt(T(2))
+    w1 = inv(T(2) - c)
+    w0 = -c * w1
+
+    for dia in (true, false)
+        st4 = _copy_maxwell_2d(st0)
+        st2 = _copy_maxwell_2d(st0)
+        ws4 = CoadjointMaxwellWorkspace(st4)
+        ws2 = CoadjointMaxwellWorkspace(st2)
+        coadjoint_maxwell_step!(st4, CoadjointMaxwellSplitting(4; diamagnetic = dia), ws4, τ)
+        m2 = CoadjointMaxwellSplitting(2; diamagnetic = dia)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w0 * τ)
+        coadjoint_maxwell_step!(st2, m2, ws2, w1 * τ)
+        @test eltype(st4.U) === Complex{T}
+        @test eltype(st4.Ax) === T && eltype(st4.Ex_perp) === T
+        @test st4.U != st0.U && st4.Ax != st0.Ax
+        for (a, b) in ((st4.U, st2.U), (st4.Ax, st2.Ax), (st4.Ay, st2.Ay),
+            (st4.Ex_perp, st2.Ex_perp), (st4.Ey_perp, st2.Ey_perp))
+            @test norm(a - b) / norm(b) <= 256 * eps(T)
+        end
+    end
+
+    # No cross-call potential carry: two order-4 steps with st.U changed between them.
+    st_reused = _copy_maxwell_2d(st0)
+    ws_reused = CoadjointMaxwellWorkspace(st_reused)
+    m4 = CoadjointMaxwellSplitting(4; diamagnetic = true)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    slice1 = copy(st_reused.U[1, :, :])
+    st_reused.U[1, :, :] .= st_reused.U[4, :, :]
+    st_reused.U[4, :, :] .= slice1
+    st_fresh = _copy_maxwell_2d(st_reused)
+    ws_fresh = CoadjointMaxwellWorkspace(st_fresh)
+    coadjoint_maxwell_step!(st_reused, m4, ws_reused, τ)
+    coadjoint_maxwell_step!(st_fresh, m4, ws_fresh, τ)
+    @test _matches_snapshot_2d(st_reused, _snapshot_maxwell_2d(st_fresh))
+
+    # Direct check that reuse_potential = true reads workspace.data.ϕ without recomputing it.
+    st_a = _copy_maxwell_2d(st0)
+    st_b = _copy_maxwell_2d(st0)
+    ws_a = CoadjointMaxwellWorkspace(st_a)
+    ws_b = CoadjointMaxwellWorkspace(st_b)
+    fill!(ws_a.data.ϕ, T(2.5))
+    VlasovMethods._maxwell_2d_step_phi!(st_a, ws_a.data, τ, true)
+    VlasovMethods._maxwell_2d_step_phi!(st_b, ws_b.data, τ, false)
+    @test norm(st_a.U - st_b.U) / norm(st_b.U) > T(1e-2)
+end
+
+@testset "2D order-2 self-convergence with A varying in x and y (Float64)" begin
+    T = Float64
+    Lx, Ly = T(4π), T(3π)
+    kx0, ky0 = T(2π) / Lx, T(2π) / Ly
+    basis = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 8, 6; hbar = one(T))
+    # Divergence-free A = (∂_y ψ, -∂_x ψ) with ψ varying obliquely so both Ax(x, y) and Ay(x, y)
+    # have nonzero Peierls potentials λ_x ≠ λ_y.
+    Ax_fn(x, y) = T(0.25) * ky0 * cos(kx0 * x + ky0 * y) +
+                  T(0.15) * ky0 * sin(kx0 * x - ky0 * y)
+    Ay_fn(x, y) = -T(0.25) * kx0 * cos(kx0 * x + ky0 * y) +
+                  T(0.15) * kx0 * sin(kx0 * x - ky0 * y)
+    Ex_fn(x, y) = T(0.05) * sin(ky0 * y) + T(0.03) * ky0 * cos(kx0 * x - ky0 * y)
+    Ey_fn(x, y) = -T(0.04) * cos(kx0 * x) + T(0.03) * kx0 * cos(kx0 * x - ky0 * y)
+    f0 = _oblique_em_f0(T, Lx, Ly)
+    st0 = CoadjointMaxwellState2D(basis, f0, Ax_fn, Ay_fn, Ex_fn, Ey_fn;
+        q = T(-1.3), rmax = 4, project_coulomb = true)
+    m2 = CoadjointMaxwellSplitting(2; diamagnetic = true)
+    T_end = T(0.2)
+    function evolve_n(nsteps::Int)
+        st = _copy_maxwell_2d(st0)
+        ws = CoadjointMaxwellWorkspace(st)
+        dt = T_end / nsteps
+        for _ in 1:nsteps
+            coadjoint_maxwell_step!(st, m2, ws, dt)
+        end
+        return st
+    end
+    st_ref = evolve_n(16)   # step τ/8
+    st_1 = evolve_n(2)      # step τ
+    st_2 = evolve_n(4)      # step τ/2
+    err(a, b) = norm(a.U - b.U) + norm(a.Ax - b.Ax) + norm(a.Ay - b.Ay) +
+                norm(a.Ex_perp - b.Ex_perp) + norm(a.Ey_perp - b.Ey_perp)
+    e1 = err(st_1, st_ref)
+    e2 = err(st_2, st_ref)
+    @test eltype(st_1.U) === ComplexF64 && eltype(st_1.Ax) === Float64
+    @test e2 > zero(T)
+    @test T(3.5) <= e1 / e2 <= T(4.5)
+end
+
+@testset "2D per-axis Peierls buffers stay disjoint from phi phase, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st = _make_maxwell_2d_state(basis; rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st)
+    @test all(iszero, ws.data.Gx_phase) && all(iszero, ws.data.Gy_phase)
+    VlasovMethods._maxwell_2d_prepare_peierls!(st, ws.data, Val(1))
+    VlasovMethods._maxwell_2d_prepare_peierls!(st, ws.data, Val(2))
+    gx0 = copy(ws.data.Gx_phase)
+    gy0 = copy(ws.data.Gy_phase)
+    @test gx0 != gy0
+    VlasovMethods._maxwell_2d_step_phi!(st, ws.data, T(0.1), false)
+    @test ws.data.Gx_phase == gx0
+    @test ws.data.Gy_phase == gy0
+end
+
+@testset "2D summed Leray projection rejects non-finite current, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st0 = _make_maxwell_2d_state(basis; rmax = 4)
+    ws = CoadjointMaxwellWorkspace(st0)
+    @test all(iszero, ws.data.ΔQx) && all(iszero, ws.data.ΔQy)
+    for bad in (T(NaN), T(Inf)), comp in (:ΔQx, :ΔQy)
+
+        st = _copy_maxwell_2d(st0)
+        snap = _snapshot_maxwell_2d(st)
+        fill!(ws.data.ΔQx, zero(T))
+        fill!(ws.data.ΔQy, zero(T))
+        getfield(ws.data, comp)[2, 3] = bad
+        err = try
+            VlasovMethods._maxwell_2d_apply_leray!(st, ws.data)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test err.msg ==
+              "coadjoint_maxwell_step!: 2D Fourier E_perp update overflowed in $T"
+        @test _matches_snapshot_2d(st, snap)
+    end
+
+    # Peierls phase overflow guard in _maxwell_2d_prepare_peierls!
+    st_p = _copy_maxwell_2d(st0)
+    kx0 = T(2π) / basis.Lx
+    for j in 1:basis.Ny, i in 1:basis.Nx
+
+        st_p.Ax[i, j] = (floatmax(T) / T(2)) * cos(kx0 * basis.x[i])
+    end
+    err_p = try
+        VlasovMethods._maxwell_2d_prepare_peierls!(st_p, ws.data, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_p isa ErrorException
+    @test err_p.msg == "coadjoint_maxwell_step!: 2D Peierls gauge x phase overflowed in $T"
+
+    # Current accumulation finiteness guard in _maxwell_2d_step_axis!
+    st_q = _copy_maxwell_2d(st0)
+    VlasovMethods._maxwell_2d_prepare_peierls!(st_q, ws.data, Val(1))
+    fill!(ws.data.ΔQx, zero(T))
+    ws.data.ΔQx[1, 1] = T(Inf)
+    err_q = try
+        VlasovMethods._maxwell_2d_step_axis!(
+            st_q, ws.data, T(0.05), zero(T), false, Val(1))
+        nothing
+    catch e
+        e
+    end
+    @test err_q isa ErrorException
+    @test err_q.msg == "coadjoint_maxwell_step!: 2D Fourier current x overflowed in $T"
+end
+
+@testset "Three-argument 2D coadjoint_maxwell_step! infers state type, $T" for T in (
+    Float64, Float32)
+    basis = CoadjointFourierBasis2D(
+        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
+    st = _make_maxwell_2d_state(basis; rmax = 4)
+    for dia in (true, false), ord in (2, 4)
+
+        ret = @inferred coadjoint_maxwell_step!(
+            st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), T(0.02))
+        @test ret === st && eltype(ret.U) === Complex{T}
     end
 end

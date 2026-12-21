@@ -1088,6 +1088,7 @@ struct _Fourier3DMaxwellWorkspaceData{
     G_xy::Matrix{Complex{T}}
     U_tmp::Array{Complex{T}, 4}
     n0::Array{T, 3}
+    ϕ::Array{T, 3}
     Ax_bar::Matrix{T}
     Ay_bar::Matrix{T}
     Az_bar::Matrix{T}
@@ -1095,14 +1096,18 @@ struct _Fourier3DMaxwellWorkspaceData{
     Jy0::Matrix{T}
     Jz0::Matrix{T}
     G_phase::Array{Complex{T}, 3}
+    Gx_phase::Array{Complex{T}, 3}
+    Gy_phase::Array{Complex{T}, 3}
+    Gz_phase::Array{Complex{T}, 3}
+    ΔQx::Array{T, 3}
+    ΔQy::Array{T, 3}
+    ΔQz::Array{T, 3}
     buf1::Array{Complex{T}, 3}
     buf2::Array{Complex{T}, 3}
     buf3::Array{Complex{T}, 3}
-    buf4::Array{Complex{T}, 3}
     hat1::Array{Complex{T}, 3}
     hat2::Array{Complex{T}, 3}
     hat3::Array{Complex{T}, 3}
-    hat4::Array{Complex{T}, 3}
     U_backup::Array{Complex{T}, 4}
     Ax_backup::Array{T, 3}
     Ay_backup::Array{T, 3}
@@ -1135,21 +1140,26 @@ function _build_maxwell_3d_workspace_data(
         q, B0, basis.hbar)
     U_tmp = zeros(Complex{T}, Nx, Ny, Nz, R)
     n0 = Array{T, 3}(undef, Nx, Ny, Nz)
-    Ax_bar = Matrix{T}(undef, Ny, Nz)
-    Ay_bar = Matrix{T}(undef, Nx, Nz)
-    Az_bar = Matrix{T}(undef, Nx, Ny)
+    ϕ = zeros(T, Nx, Ny, Nz)
+    Ax_bar = zeros(T, Ny, Nz)
+    Ay_bar = zeros(T, Nx, Nz)
+    Az_bar = zeros(T, Nx, Ny)
     Jx0 = Matrix{T}(undef, Ny, Nz)
     Jy0 = Matrix{T}(undef, Nx, Nz)
     Jz0 = Matrix{T}(undef, Nx, Ny)
     G_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gx_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gy_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    Gz_phase = zeros(Complex{T}, Nx, Ny, Nz)
+    ΔQx = zeros(T, Nx, Ny, Nz)
+    ΔQy = zeros(T, Nx, Ny, Nz)
+    ΔQz = zeros(T, Nx, Ny, Nz)
     buf1 = zeros(Complex{T}, Nx, Ny, Nz)
     buf2 = zeros(Complex{T}, Nx, Ny, Nz)
     buf3 = zeros(Complex{T}, Nx, Ny, Nz)
-    buf4 = zeros(Complex{T}, Nx, Ny, Nz)
     hat1 = zeros(Complex{T}, Nx, Ny, Nz)
     hat2 = zeros(Complex{T}, Nx, Ny, Nz)
     hat3 = zeros(Complex{T}, Nx, Ny, Nz)
-    hat4 = zeros(Complex{T}, Nx, Ny, Nz)
     U_backup = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
     Ax_backup = Array{T, 3}(undef, Nx, Ny, Nz)
     Ay_backup = Array{T, 3}(undef, Nx, Ny, Nz)
@@ -1174,8 +1184,9 @@ function _build_maxwell_3d_workspace_data(
     plan_bz_3d = plan_ifft(hat1, 3)
 
     return _Fourier3DMaxwellWorkspaceData(
-        B0, G_xy, U_tmp, n0, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0, G_phase,
-        buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
+        B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0,
+        G_phase, Gx_phase, Gy_phase, Gz_phase, ΔQx, ΔQy, ΔQz,
+        buf1, buf2, buf3, hat1, hat2, hat3,
         U_backup, Ax_backup, Ay_backup, Az_backup,
         Ex_perp_backup, Ey_perp_backup, Ez_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U, plan_fz_U, plan_bz_U,
@@ -1335,38 +1346,45 @@ function _maxwell_3d_step_EM!(st::CoadjointMaxwellState3D{T},
     return nothing
 end
 
-# Exact 3D electrostatic potential kick Φ_phi(τ).
+# Exact 3D electrostatic potential kick Φ_phi(τ). When `reuse_potential` is true, reuses
+# `data.ϕ` from the preceding phase kick without recomputing the density or solving Poisson.
 function _maxwell_3d_step_phi!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
-        τ_sub::T) where {T <: Union{Float32, Float64}}
+        τ_sub::T, reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     basis = st.basis
     U = st.U
     Λ = st.Λ
     q = st.q
     hbar = basis.hbar
     Nx, Ny, Nz, R = size(U)
-    inv_dV = inv(basis.dV)
-
-    buf1 = data.buf1
-    hat1 = data.hat1
-    hat2 = data.hat2
+    ϕ = data.ϕ
     G_phase = data.G_phase
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        s = zero(T)
-        for a in 1:R
-            s += Λ[a] * abs2(U[i, j, l, a])
+
+    if !reuse_potential
+        inv_dV = inv(basis.dV)
+        buf1 = data.buf1
+        hat1 = data.hat1
+        hat2 = data.hat2
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            s = zero(T)
+            for a in 1:R
+                s += Λ[a] * abs2(U[i, j, l, a])
+            end
+            buf1[i, j, l] = Complex{T}(s * inv_dV)
         end
-        buf1[i, j, l] = Complex{T}(s * inv_dV)
+        mul!(hat1, data.plan_f3, buf1)
+        G_hat = basis.G_hat
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]
+        end
+        mul!(buf1, data.plan_b3, hat2)
+        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+            ϕ[i, j, l] = real(buf1[i, j, l])
+        end
     end
-    mul!(hat1, data.plan_f3, buf1)
-    G_hat = basis.G_hat
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        hat2[i, j, l] = (q * G_hat[i, j, l]) * hat1[i, j, l]
-    end
-    mul!(buf1, data.plan_b3, hat2)
 
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ϕijl = real(buf1[i, j, l])
+        ϕijl = ϕ[i, j, l]
         θ = -(τ_sub * (q * ϕijl)) / hbar
         isfinite(θ) || _throw_maxwell_phase_overflow("3D Fourier potential kick", T)
         G_phase[i, j, l] = cis(θ)
@@ -1377,28 +1395,37 @@ function _maxwell_3d_step_phi!(st::CoadjointMaxwellState3D{T},
     return nothing
 end
 
-# Apply exact 3D Leray projection to a single-axis current stored in data.buf1
+# Apply exact 3D Leray projection to the summed substep currents (data.ΔQx, data.ΔQy, data.ΔQz)
 # and subtract the projected vector from (st.Ex_perp, st.Ey_perp, st.Ez_perp). As in
 # _leray_project_3d!, the projection also removes the Nyquist mode of each component along its
 # own axis.
-function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
-        data::_Fourier3DMaxwellWorkspaceData{T},
-        axis::Val{d}) where {T <: Union{Float32, Float64}, d}
+function _maxwell_3d_apply_leray!(st::CoadjointMaxwellState3D{T},
+        data::_Fourier3DMaxwellWorkspaceData{T}) where {T <: Union{Float32, Float64}}
     basis = st.basis
     Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
     kx_d1, ky_d1, kz_d1 = basis.kx_d1, basis.ky_d1, basis.kz_d1
     k2_d1 = basis.k2_d1
     nx_nyq, ny_nyq, nz_nyq = Nx ÷ 2 + 1, Ny ÷ 2 + 1, Nz ÷ 2 + 1
-    buf1, buf2, buf3, buf4 = data.buf1, data.buf2, data.buf3, data.buf4
-    hat1, hat2, hat3, hat4 = data.hat1, data.hat2, data.hat3, data.hat4
+    ΔQx, ΔQy, ΔQz = data.ΔQx, data.ΔQy, data.ΔQz
+    buf1, buf2, buf3 = data.buf1, data.buf2, data.buf3
+    hat1, hat2, hat3 = data.hat1, data.hat2, data.hat3
 
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        buf1[i, j, l] = Complex{T}(ΔQx[i, j, l])
+        buf2[i, j, l] = Complex{T}(ΔQy[i, j, l])
+        buf3[i, j, l] = Complex{T}(ΔQz[i, j, l])
+    end
     mul!(hat1, data.plan_f3, buf1)
+    mul!(hat2, data.plan_f3, buf2)
+    mul!(hat3, data.plan_f3, buf3)
     @inbounds for l in 1:Nz
         kzl = kz_d1[l]
         for j in 1:Ny
             kyj = ky_d1[j]
             for i in 1:Nx
-                h = hat1[i, j, l]
+                hx = hat1[i, j, l]
+                hy = hat2[i, j, l]
+                hz = hat3[i, j, l]
                 kd2 = k2_d1[i, j, l]
                 if kd2 > zero(T)
                     kxi = kx_d1[i]
@@ -1406,33 +1433,28 @@ function _maxwell_3d_apply_leray_axis!(st::CoadjointMaxwellState3D{T},
                     ux = kxi / kn
                     uy = kyj / kn
                     uz = kzl / kn
-                    # (I - u uᵀ) e_d h: the diagonal entry h - u_d s, the others -(u_c s)
-                    s = (d == 1 ? ux : d == 2 ? uy : uz) * h
-                    hat2[i, j, l] = d == 1 ? h - ux * s : -(ux * s)
-                    hat3[i, j, l] = d == 2 ? h - uy * s : -(uy * s)
-                    hat4[i, j, l] = d == 3 ? h - uz * s : -(uz * s)
-                else
-                    hat2[i, j, l] = d == 1 ? h : zero(Complex{T})
-                    hat3[i, j, l] = d == 2 ? h : zero(Complex{T})
-                    hat4[i, j, l] = d == 3 ? h : zero(Complex{T})
+                    dot_u = ux * hx + uy * hy + uz * hz
+                    hx -= ux * dot_u
+                    hy -= uy * dot_u
+                    hz -= uz * dot_u
                 end
-                i == nx_nyq && (hat2[i, j, l] = zero(Complex{T}))
-                j == ny_nyq && (hat3[i, j, l] = zero(Complex{T}))
-                l == nz_nyq && (hat4[i, j, l] = zero(Complex{T}))
+                hat1[i, j, l] = i == nx_nyq ? zero(Complex{T}) : hx
+                hat2[i, j, l] = j == ny_nyq ? zero(Complex{T}) : hy
+                hat3[i, j, l] = l == nz_nyq ? zero(Complex{T}) : hz
             end
         end
     end
 
+    mul!(buf1, data.plan_b3, hat1)
     mul!(buf2, data.plan_b3, hat2)
     mul!(buf3, data.plan_b3, hat3)
-    mul!(buf4, data.plan_b3, hat4)
     Ex_perp, Ey_perp, Ez_perp = st.Ex_perp, st.Ey_perp, st.Ez_perp
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ex_new = Ex_perp[i, j, l] - real(buf2[i, j, l])
-        ey_new = Ey_perp[i, j, l] - real(buf3[i, j, l])
-        ez_new = Ez_perp[i, j, l] - real(buf4[i, j, l])
+        ex_new = Ex_perp[i, j, l] - real(buf1[i, j, l])
+        ey_new = Ey_perp[i, j, l] - real(buf2[i, j, l])
+        ez_new = Ez_perp[i, j, l] - real(buf3[i, j, l])
         (isfinite(ex_new) && isfinite(ey_new) && isfinite(ez_new)) ||
-            _throw_maxwell_overflow("3D Fourier E_perp update $(_axis_name(axis))", T)
+            _throw_maxwell_overflow("3D Fourier E_perp update", T)
         Ex_perp[i, j, l] = ex_new
         Ey_perp[i, j, l] = ey_new
         Ez_perp[i, j, l] = ez_new
@@ -1443,6 +1465,12 @@ end
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = (data.Ax_bar, data.Jx0)
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = (data.Ay_bar, data.Jy0)
 @inline _axis_bar(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = (data.Az_bar, data.Jz0)
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = data.Gx_phase
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = data.Gy_phase
+@inline _axis_peierls_phase(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = data.Gz_phase
+@inline _axis_current(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = data.ΔQx
+@inline _axis_current(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = data.ΔQy
+@inline _axis_current(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = data.ΔQz
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{1}) = (
     data.plan_fx_3d, data.plan_bx_3d, data.plan_fx_U, data.plan_bx_U)
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{2}) = (
@@ -1450,8 +1478,38 @@ end
 @inline _axis_plans(data::_Fourier3DMaxwellWorkspaceData, ::Val{3}) = (
     data.plan_fz_3d, data.plan_bz_3d, data.plan_fz_U, data.plan_bz_U)
 
-# Exact 1D Peierls gauge-covariant kinetic flow along the axis + Leray-projected exact continuity
-# current: Φ_x(τ), Φ_y(τ) or Φ_z(τ) for `axis = Val(1)`, `Val(2)` or `Val(3)`.
+# Peierls gauge decomposition along one axis for the substep: A = A_bar + ∂ λ, storing A_bar
+# and cis(q λ / ħ) in that axis's workspace buffer. k_d1 = 0 drops the Nyquist mode of A along
+# the axis, which the Leray projection removes.
+function _maxwell_3d_prepare_peierls!(st::CoadjointMaxwellState3D{T},
+        data::_Fourier3DMaxwellWorkspaceData{T},
+        axis::Val) where {T <: Union{Float32, Float64}}
+    basis = st.basis
+    q = st.q
+    hbar = basis.hbar
+    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
+    A = _axis_field(st, axis)
+    A_bar, _ = _axis_bar(data, axis)
+    G_axis = _axis_peierls_phase(data, axis)
+    buf1, buf2 = data.buf1, data.buf2
+    hat1, hat2 = data.hat1, data.hat2
+    plan_f, plan_b, _, _ = _axis_plans(data, axis)
+    k_d1 = _axis_k_d1(basis, axis)
+    name = _axis_name(axis)
+
+    _peierls_lambda_3d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
+    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
+        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j, l]), hbar)
+        isfinite(θ_g) || _throw_maxwell_phase_overflow("3D Peierls gauge $name", T)
+        G_axis[i, j, l] = cis(θ_g)
+    end
+    return nothing
+end
+
+# Exact 1D Peierls gauge-covariant kinetic flow along the axis, accumulating its continuity
+# current into the axis's current buffer: Φ_x(τ), Φ_y(τ) or Φ_z(τ) for `axis = Val(1)`,
+# `Val(2)` or `Val(3)`. Reads the Peierls decomposition prepared for `axis` by
+# `_maxwell_3d_prepare_peierls!`.
 function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
         τ_sub::T, ωp2::T, diamagnetic::Bool, axis::Val) where {T <: Union{Float32, Float64}}
@@ -1469,22 +1527,14 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
     U_tmp = data.U_tmp
     n0 = data.n0
     A_bar, J0 = _axis_bar(data, axis)
-    G_phase = data.G_phase
+    G_phase = _axis_peierls_phase(data, axis)
+    ΔQ = _axis_current(data, axis)
     buf1, buf2 = data.buf1, data.buf2
     hat1, hat2 = data.hat1, data.hat2
     plan_f, plan_b, plan_f_U, plan_b_U = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
 
-    # 1. Peierls gauge decomposition along the axis: A = A_bar + ∂ λ; k_d1 = 0 drops the Nyquist
-    #    mode of A along the axis, which the Leray projection removes
-    _peierls_lambda_3d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
-    @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j, l]), hbar)
-        isfinite(θ_g) || _throw_maxwell_phase_overflow("3D Peierls gauge $name", T)
-        G_phase[i, j, l] = cis(θ_g)
-    end
-
-    # 2. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
+    # 1. Pre-step density n0 and gauge-transformed orbitals U_tmp = conj(G) * U
     #    (with Landau-x gauge factor G_xy along x when B0 != 0)
     has_B0 = !iszero(data.B0) && axis !== Val(3)
     G_xy = data.G_xy
@@ -1512,7 +1562,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         end
     end
 
-    # 3. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
+    # 2. 1D FFT along the axis, exact k = 0 current J0 across it, and kinetic phase advance
     #    (with B0 != 0, the Landau shift is added and the velocity wrapped into the Brillouin zone)
     mul!(U_tmp, plan_f_U, U_tmp)
     v_grid = _axis_v(basis, axis)
@@ -1544,7 +1594,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         J0[t1, t2] = fac_J0 * s_t
     end
 
-    # 4. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
+    # 3. Inverse 1D FFT along the axis, post-step density n1, and restore gauge U = G * U_tmp
     #    (times conj(G_xy) along x when B0 != 0)
     mul!(U_tmp, plan_b_U, U_tmp)
     if has_B0 && axis === Val(1)
@@ -1577,7 +1627,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         end
     end
 
-    # 5. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
+    # 4. Exact closed-form time-integrated current ΔQ from ∂ ΔQ + q(n1 - n0) = 0 along the axis
     mul!(hat1, plan_f, buf1)
     @inbounds for t2 in 1:N2, t1 in 1:N1
 
@@ -1604,12 +1654,10 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         if diamagnetic
             dq += τ_ωp2 * A[i, j, l]
         end
-        isfinite(dq) || _throw_maxwell_overflow("3D Fourier current $name", T)
-        buf1[i, j, l] = Complex{T}(dq)
+        q_sum = ΔQ[i, j, l] + dq
+        isfinite(q_sum) || _throw_maxwell_overflow("3D Fourier current $name", T)
+        ΔQ[i, j, l] = q_sum
     end
-
-    # 6. 3D Leray projection of the current along the axis onto ∇·E_perp = 0
-    _maxwell_3d_apply_leray_axis!(st, data, axis)
     return nothing
 end
 
@@ -1619,11 +1667,18 @@ end
 # subcycles Φ_x(δ/2) ∘ Φ_y(δ) ∘ Φ_x(δ/2), with δ = τ / (2n).
 function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
         data::_Fourier3DMaxwellWorkspaceData{T},
-        τ_sub::T, ωp2::T, diamagnetic::Bool) where {T <: Union{Float32, Float64}}
+        τ_sub::T, ωp2::T, diamagnetic::Bool,
+        reuse_potential::Bool = false) where {T <: Union{Float32, Float64}}
     isfinite(τ_sub) || _throw_maxwell_overflow("3D substep", T)
     half_τ = T(0.5) * τ_sub
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
-    _maxwell_3d_step_phi!(st, data, half_τ)
+    _maxwell_3d_step_phi!(st, data, half_τ, reuse_potential)
+    _maxwell_3d_prepare_peierls!(st, data, Val(1))
+    _maxwell_3d_prepare_peierls!(st, data, Val(2))
+    _maxwell_3d_prepare_peierls!(st, data, Val(3))
+    fill!(data.ΔQx, zero(T))
+    fill!(data.ΔQy, zero(T))
+    fill!(data.ΔQz, zero(T))
     if iszero(data.B0)
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(2))
@@ -1651,7 +1706,8 @@ function _maxwell_3d_strang_substep!(st::CoadjointMaxwellState3D{T},
             _maxwell_3d_step_axis!(st, data, half_δ, ωp2, diamagnetic, Val(1))
         end
     end
-    _maxwell_3d_step_phi!(st, data, half_τ)
+    _maxwell_3d_apply_leray!(st, data)
+    _maxwell_3d_step_phi!(st, data, half_τ, false)
     _maxwell_3d_step_EM!(st, data, half_τ, ωp2, diamagnetic)
     return nothing
 end
@@ -1672,12 +1728,12 @@ function _coadjoint_maxwell_step_3d_impl!(st::CoadjointMaxwellState3D{T},
     try
         ωp2 = dia ? _maxwell_3d_plasma_freq2(st) : zero(T)
         if method.order == 2
-            _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia)
+            _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
-            _maxwell_3d_strang_substep!(st, data, w0 * τ_T, ωp2, dia)
-            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia)
+            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, false)
+            _maxwell_3d_strang_substep!(st, data, w0 * τ_T, ωp2, dia, true)
+            _maxwell_3d_strang_substep!(st, data, w1 * τ_T, ωp2, dia, true)
         end
         all(isfinite, st.U) || _throw_maxwell_overflow("3D Fourier orbital update", T)
     catch
@@ -1714,8 +1770,8 @@ negative `τ` steps backward in time.
 
 Recomputes ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically from `st.Λ` on each step,
 uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, and applies the exact
-3D Leray projection to the discrete continuity currents ``(\Delta Q_x, 0, 0)``,
-``(0, \Delta Q_y, 0)``, and ``(0, 0, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0`` with the
+3D Leray projection to the summed substep discrete continuity current
+``(\Delta Q_x, \Delta Q_y, \Delta Q_z)`` onto ``\nabla \cdot E_\perp = 0`` with the
 projection of the kinetic constructor, which keeps the Nyquist mode of each component of
 `E_perp` along its own axis out of the currents; a state without these modes and without the
 x-Nyquist mode of `Ax`, the y-Nyquist mode of `Ay`, and the z-Nyquist mode of `Az` keeps none of
