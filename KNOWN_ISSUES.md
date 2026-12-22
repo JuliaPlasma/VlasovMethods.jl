@@ -2703,7 +2703,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/gridbased/parity.jl` `h5z = create_dataset(`
 - **evidence:** `_run_h5_trajectory!` creates `"z"` with `chunk = (n, 1)` (`src/gridbased/parity.jl`
   `h5z = create_dataset(`) and `"t"` with `chunk = (1,)` (`src/gridbased/parity.jl`
-  `h5t = create_dataset(`), matching the pre-refactor layout, but none of
+  `h5t = create_dataset(`), but none of
   `test/gridbased/parity.jl`, `test/gridbased/parity_midpoint.jl`, `test/splinebased/parity.jl`,
   `test/splinebased/parity_midpoint.jl`, or `test/splinebased/vlasov_poisson_1d1v.jl` calls
   `HDF5.get_chunk` on the output datasets.
