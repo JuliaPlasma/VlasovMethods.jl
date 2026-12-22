@@ -316,8 +316,11 @@ takes ``h = \phi(W)``, without the kinetic energy. It stops at
 
 The method holds a copy of the coefficients of the distribution at construction, which every
 [`run!`](@ref) starts from. The constructor throws an `ArgumentError` when a coefficient is not
-finite, when `tstep` is not finite and positive in `T`, when `tol` is negative or `NaN`, and when
-`max_iterations` is negative.
+finite, when `tstep` is not finite and positive in `T`, when `tspan` is not two finite `Real`
+times in `T` or runs backward, when `tol` is not finite and non-negative in `T`, when
+`max_iterations` is outside `0:typemax(Int32)`, or when any of `tstep`, `tspan` entries, `tol`
+or `max_iterations` is a `Bool`, and an `InexactError` when
+`GeometricIntegrators.TimeSeries(t₀, t₁, τ)` overflows `Int`.
 """
 struct GalerkinMidpoint{T, MT <: VlasovPoisson, AT <: AbstractMatrix{T}} <: VlasovMethod
     model::MT
@@ -329,24 +332,17 @@ struct GalerkinMidpoint{T, MT <: VlasovPoisson, AT <: AbstractMatrix{T}} <: Vlas
 end
 
 function GalerkinMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
-        tspan::Tuple{Real, Real}, tstep::Real; tol::Real = 4eps(T),
+        tspan::Tuple, tstep::Real; tol::Real = 4eps(T),
         max_iterations::Integer = 10) where {T}
     A = model.distribution.coefficients
     all(isfinite, A) || throw(ArgumentError(
         "the coefficients of the distribution of GalerkinMidpoint are finite; got " *
         "$(A[findfirst(!isfinite, A)]) at $(Tuple(findfirst(!isfinite, A)))"))
-    τ = T(tstep)
-    isfinite(τ) && τ > 0 || throw(ArgumentError(
-        "the step of GalerkinMidpoint is finite and positive in the element type $T of the " *
-        "distribution; got tstep = $tstep"))
-    tol ≥ 0 || throw(ArgumentError(
-        "the tolerance of GalerkinMidpoint is not negative and not NaN; got tol = $tol"))
-    max_iterations ≥ 0 || throw(ArgumentError(
-        "the iteration count of GalerkinMidpoint is not negative; got " *
-        "max_iterations = $max_iterations"))
+    t₀, t₁, τ, tol_T, max_iter = _validate_time_solver_args(
+        T, tspan, tstep, tol, max_iterations)
     initial = copy(A)
     return GalerkinMidpoint{T, typeof(model), typeof(initial)}(
-        model, (T(tspan[1]), T(tspan[2])), τ, initial, T(tol), Int(max_iterations))
+        model, (t₀, t₁), τ, initial, tol_T, max_iter)
 end
 
 # Reusable workspace for `GalerkinMidpoint` residual, Jacobian-vector product, and multi-step `run!`.
@@ -680,31 +676,19 @@ distribution unchanged.
 function run!(method::GalerkinMidpoint, h5file)
     dist = method.model.distribution
     T = eltype(dist)
-    t₀, t₁ = method.tspan
-    times = GeometricIntegrators.TimeSeries(t₀, t₁, method.tstep)
-    nt = length(times)
     A = copy(method.initial)
-    n = length(A)
     ws = _galerkin_midpoint_workspace(method.model)
     cache = _midpoint_cache(A)
     solver = _midpoint_solver(method, ws, cache)
+    z0 = copy(vec(A))
 
-    h5 = h5open(h5file, "w")
-    try
-        h5z = create_dataset(h5, "z", T, ((n, nt), (n, -1)), chunk = (n, 1))
-        h5t = create_dataset(h5, "t", T, ((nt,), (-1,)), chunk = (1,))
-        h5z[:, 1] = vec(A)
-        h5t[1] = t₀
-        for s in 1:(nt - 1)
-            y = _midpoint_step!(solver, ws, cache, method, A, s)
-            copyto!(A, y)
-            h5z[:, s + 1] = y
-            h5t[s + 1] = times[s]
-        end
-    finally
-        close(h5)
+    z_final = _run_h5_trajectory!(
+        h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s
+        y = _midpoint_step!(solver, ws, cache, method, A, s)
+        copyto!(A, y)
+        return y
     end
 
-    dist.coefficients .= A
+    dist.coefficients .= reshape(z_final, size(A))
     return dist
 end

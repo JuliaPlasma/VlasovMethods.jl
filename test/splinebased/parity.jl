@@ -219,7 +219,12 @@ end
         ParitySplitting(model, (0, 1), 0.1;
             background = fill(floatmax(T), nx, nv)).background)
     @test ParitySplitting(model, (0, 1), 0.1; tol = 0).tol === zero(T)
-    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = 0).max_iterations == 0
+    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = 0).max_iterations === 0
+    @test ParitySplitting(
+        model, (0, 1), 0.1; max_iterations = typemax(Int32)).max_iterations ===
+          Int(typemax(Int32))
+    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = Int32(5)).max_iterations ===
+          5
     @test ParitySplitting(model, (1, 1), 0.1).tspan === (T(1), T(1))
     @test ParitySplitting(spline_parity_model(T; ncv = 30), (0, 1), 0.1) isa ParitySplitting
     @test ParitySplitting(
@@ -311,26 +316,33 @@ end
         model, (0, 1), 0.1; background = "bad")
 
     # refused: tstep, tspan, tol, max_iterations, TimeSeries overflow
-    tsteps_bad = T === Float32 ? (-0.1, 0, NaN, Inf, -Inf, 1e39) : (-0.1, 0, NaN, Inf, -Inf)
+    tsteps_bad = T === Float32 ? (-0.1, 0, NaN, Inf, -Inf, 1e39, true, false) :
+                 (-0.1, 0, NaN, Inf, -Inf, true, false)
     for τ in tsteps_bad
-        @test_throws r"^ArgumentError: .*tstep" ParitySplitting(model, (0, 1), τ)
+        @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParitySplitting(
+            model, (0, 1), τ)
     end
-    tspans_bad = T === Float32 ? ((0, NaN), (Inf, 1), (0, 1, 2), (0, 1e39)) :
-                 ((0, NaN), (Inf, 1), (0, 1, 2))
+    tspans_bad = T === Float32 ?
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (0, 1e39), (), (0,), (0, 1, 2), ("a", 1),
+        (0, "b"), (false, true), (0, true), (false, 1)) :
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (), (0,), (0, 1, 2), ("a", 1), (0, "b"),
+        (false, true), (0, true), (false, 1))
     for ts in tspans_bad
-        @test_throws r"^ArgumentError: .*tspan is not two finite times" ParitySplitting(
+        @test_throws r"^ArgumentError: the time span tspan is not two finite times" ParitySplitting(
             model, ts, 0.1)
     end
-    @test_throws r"^ArgumentError: .*tspan does not point forward" ParitySplitting(
+    @test_throws r"^ArgumentError: the time span tspan does not point forward" ParitySplitting(
         model, (1, 0), 0.1)
     @test_throws r"^InexactError:" ParitySplitting(model, (0, 1), floatmin(T))
 
-    tols_bad = T === Float32 ? (-eps(T), NaN, Inf, 1e39) : (-eps(T), NaN, Inf)
+    tols_bad = T === Float32 ? (-eps(T), NaN, Inf, -Inf, 1e39, true, false) :
+               (-eps(T), NaN, Inf, -Inf, true, false)
     for tol in tols_bad
-        @test_throws r"^ArgumentError: .*tol" ParitySplitting(model, (0, 1), 0.1; tol)
+        @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParitySplitting(
+            model, (0, 1), 0.1; tol)
     end
-    for max_iterations in (-1, Int(typemax(Int32)) + 1)
-        @test_throws r"^ArgumentError: .*max_iterations" ParitySplitting(
+    for max_iterations in (-1, Int(typemax(Int32)) + 1, true, false)
+        @test_throws r"^ArgumentError: max_iterations is not between 0 and typemax\(Int32\)" ParitySplitting(
             model, (0, 1), 0.1; max_iterations)
     end
 end
@@ -782,4 +794,17 @@ end
     @test tm2 == tm1
     @test vec(dm1.coefficients) == zm1[:, end]
     @test maximum(abs, zm1 .- zm2) ≤ 8 * eps(T) * maximum(abs, zm1)
+
+    # zero-step run (t₁ == t₀) writes one column and one time entry and updates coefficients
+    model0 = spline_parity_model(T; energy_gauge = ShiftedKineticEnergy())
+    A0_zero = copy(model0.distribution.coefficients)
+    method0 = ParitySplitting(model0, (1.5, 1.5), 0.1)
+    model0.distribution.coefficients .= zero(T)
+    z0, t0, dist0 = run_file(method0)
+    @test size(z0) == (nx * nv, 1)
+    @test t0 == T[T(1.5)]
+    @test eltype(z0) === T && eltype(t0) === T && eltype(dist0.coefficients) === T
+    @test dist0 === model0.distribution
+    @test vec(dist0.coefficients) == z0[:, 1]
+    @test maximum(abs, z0[:, 1] .- vec(A0_zero)) ≤ 4 * eps(T) * maximum(abs, A0_zero)
 end

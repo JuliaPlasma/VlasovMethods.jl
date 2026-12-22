@@ -24,30 +24,57 @@ function grid_invariants(model, F)
     return (; M, P, H, C2)
 end
 
-@testset "Grid ParityMidpoint constructor validation" begin
-    dist, model = make_grid_model(Float64)
-    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
-        model, (0.0, 1.0), 0.0)
-    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
-        model, (0.0, 1.0), -0.1)
-    @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
-        model, (0.0, 1.0), NaN)
+@testset "Grid ParityMidpoint constructor validation ($T)" for T in (Float32, Float64)
+    dist, model = make_grid_model(T)
+
+    # accepted edges and stored field types
+    pm = ParityMidpoint(model, (0, 1), 0.1)
+    @test pm.tspan === (zero(T), one(T)) && pm.tstep === T(0.1)
+    @test pm.tol === 64 * eps(T) && pm.max_iterations === 20
+    @test ParityMidpoint(model, (1, 1), 0.1).tspan === (T(1), T(1))
+    @test ParityMidpoint(model, (0, 1), 0.1; tol = 0).tol === zero(T)
+    @test ParityMidpoint(model, (0, 1), 0.1; max_iterations = 0).max_iterations === 0
+    @test ParityMidpoint(
+        model, (0, 1), 0.1; max_iterations = typemax(Int32)).max_iterations ===
+          Int(typemax(Int32))
+    @test ParityMidpoint(model, (0, 1), 0.1; max_iterations = Int32(5)).max_iterations === 5
+
+    tsteps_bad = T === Float32 ? (-0.1, 0, NaN, Inf, -Inf, 1e39, true, false) :
+                 (-0.1, 0, NaN, Inf, -Inf, true, false)
+    for τ in tsteps_bad
+        @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParityMidpoint(
+            model, (0, 1), τ)
+    end
+    tspans_bad = T === Float32 ?
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (0, 1e39), (), (0,), (0, 1, 2), ("a", 1),
+        (0, "b"), (false, true), (0, true), (false, 1)) :
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (), (0,), (0, 1, 2), ("a", 1), (0, "b"),
+        (false, true), (0, true), (false, 1))
+    for tspan in tspans_bad
+        @test_throws r"^ArgumentError: the time span tspan is not two finite times" ParityMidpoint(
+            model, tspan, 0.1)
+    end
     @test_throws r"^ArgumentError: the time span tspan does not point forward" ParityMidpoint(
-        model, (1.0, 0.0), 0.1)
-    @test_throws r"^ArgumentError: the time span tspan is not two finite times" ParityMidpoint(
-        model, (0.0, Inf), 0.1)
-    @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParityMidpoint(
-        model, (0.0, 1.0), 0.1; tol = -1e-6)
-    @test_throws r"^ArgumentError: max_iterations is not between" ParityMidpoint(
-        model, (0.0, 1.0), 0.1; max_iterations = -1)
+        model, (1, 0), 0.1)
+    @test_throws r"^InexactError:" ParityMidpoint(model, (0, 1), floatmin(T))
+    tols_bad = T === Float32 ? (-eps(T), NaN, Inf, -Inf, 1e39, true, false) :
+               (-eps(T), NaN, Inf, -Inf, true, false)
+    for tol in tols_bad
+        @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParityMidpoint(
+            model, (0, 1), 0.1; tol)
+    end
+    for max_iterations in (-1, Int(typemax(Int32)) + 1, true, false)
+        @test_throws r"^ArgumentError: max_iterations is not between 0 and typemax\(Int32\)" ParityMidpoint(
+            model, (0, 1), 0.1; max_iterations)
+    end
 
-    asym = GridDistribution(copy(dist.values), (0.0, 4π), (-5.0, 6.0))
+    asym = GridDistribution(copy(dist.values), (zero(T), T(4π)), (-T(5), T(6)))
     @test_throws r"^ArgumentError: the parity midpoint integrator needs a velocity grid symmetric" ParityMidpoint(
-        VlasovPoisson(asym, Potential(FFTWBasis((0.0, 4π), 12))), (0.0, 1.0), 0.1)
+        VlasovPoisson(asym, Potential(FFTWBasis((zero(T), T(4π)), 12))), (0, 1), 0.1)
 
-    bad_bg = collect(range(-1.0, 1.0; length = 24))
+    bad_bg = collect(range(-one(T), one(T); length = 24))
     @test_throws r"^ArgumentError: the background f0 of the parity midpoint integrator is not even" ParityMidpoint(
-        model, (0.0, 1.0), 0.1; background = bad_bg)
+        model, (0, 1), 0.1; background = bad_bg)
 end
 
 @testset "Grid ParityMidpoint residual and JVP on the step buffers ($T)" for T in (
@@ -152,12 +179,37 @@ end
             t = read(f["t"])
             @test size(z) == (nx * nv, 7)
             @test length(t) == 7
-            @test eltype(z) === T
+            @test eltype(z) === T && eltype(t) === T
+            @test t[1] === zero(T)
+            @test isapprox(t, collect(zero(T):τ:(6 * τ)); rtol = 8 * eps(T))
             @test isapprox(reshape(z[:, 1], nx, nv), F0; rtol = 8 * eps(T))
             @test isapprox(reshape(z[:, end], nx, nv), F1; rtol = 8 * eps(T))
         end
     finally
         isfile(h5path) && rm(h5path)
+    end
+
+    # Zero-step run (t₁ == t₀) writes one column and one time entry and updates the distribution
+    _, model0 = make_grid_model(T; nx = 12, nv = 24)
+    F0_zero = copy(model0.distribution.values)
+    pm0 = ParityMidpoint(model0, (T(1.5), T(1.5)), τ)
+    model0.distribution.values .= zero(T)
+    h5zero = tempname() * ".h5"
+    try
+        out0 = run!(pm0, h5zero)
+        @test out0 === model0.distribution
+        @test eltype(out0.values) === T
+        h5open(h5zero, "r") do f
+            z0 = read(f["z"])
+            t0 = read(f["t"])
+            @test size(z0) == (nx * nv, 1)
+            @test t0 == T[T(1.5)]
+            @test eltype(z0) === T && eltype(t0) === T
+            @test vec(out0.values) == z0[:, 1]
+            @test isapprox(reshape(z0[:, 1], nx, nv), F0_zero; rtol = 8 * eps(T))
+        end
+    finally
+        isfile(h5zero) && rm(h5zero)
     end
 
     # Second-order convergence check against fine step in Float64
@@ -189,6 +241,9 @@ end
         @test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned" run!(
             pm_fail, h5fail)
         @test model.distribution.values == before
+        # the file is closed on failure: it opens again for reading and for writing
+        @test h5open(h5 -> haskey(h5, "z"), h5fail, "r")
+        @test h5open(_ -> true, h5fail, "w")
     finally
         isfile(h5fail) && rm(h5fail)
     end
