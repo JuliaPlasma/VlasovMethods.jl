@@ -120,11 +120,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K34 · Two testsets check words of a docstring.
 
-- **location:** `test/gridbased/collisions.jl:294`
-- **evidence:** `the docstrings name the invariants` (`:294-301`) and
-  `the docstrings state the v-end requirement` (`:303-308`) test `occursin` on the text of
-  `@doc`, so a rewording that keeps the facts fails them and a docstring that names the words
-  but is wrong passes them. The plan of the part names both checks. Whether to keep them is open.
+- **location:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"`
+- **evidence:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"` and
+  `test/gridbased/collisions.jl` `@testset "the docstrings state the v-end requirement"` test
+  `occursin` on the text of `@doc`, so a rewording that keeps the facts fails them and a docstring
+  that names the words but is wrong passes them. The plan of the part names both checks. Whether to
+  keep them is open.
 - **kind:** missing test
 - **found:** #62
 
@@ -751,11 +752,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   [−12, 12], RK4 at τ = 0.05 gives a non-finite E₁ from t = 24.7 and runs at τ = 0.025. The tests
   of the bounded closure step with the implicit midpoint, which is unconditionally stable, except
   one that takes three RK4 steps of τ = 0.1 on 16 × 64 nodes of [−7.5, 7.5]
-  (`test/gridbased/vlasov_poisson_1d1v.jl:682`). That τ is past the limit 0.064: a longer run
-  from the test's own state (α = 0.5, `vlasov_poisson_1d1v.jl:101`) gives a non-finite state
+  (`test/gridbased/vlasov_poisson_1d1v.jl` `@testset "the initial state of a bounded run, $T"`).
+  That τ is past the limit 0.064: a longer run from the test's own state (α = 0.5,
+  `test/gridbased/vlasov_poisson_1d1v.jl` `function seeded_problem(`) gives a non-finite state
   from t = 2.0, step 20, in Float64. The test does not see this: its assertions after the run
-  (`:691-692`) check that the end columns are zero and that the interior has changed, not that
-  the state is finite, and a non-finite interior also differs from the initial one. A low-rank
+  (`@test all(==(0), model.distribution.values[:, [1, nv]])` and
+  `@test model.distribution.values[:, 2:(nv - 1)] != before[:, 2:(nv - 1)]`) check that the end
+  columns are zero and that the interior has changed, not that the state is finite, and a
+  non-finite interior also differs from the initial one. A low-rank
   step with RK4 substeps on bounded fields is expected to meet the same limit; no run measures
   it. `scripts/landau_turn_level.jl` prints ρ and the limit for each grid
   (group `linear`) and runs both unstable cases in Float64, the second from the test's state
@@ -876,7 +880,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K139 · No test runs `GalerkinMidpoint` on a nonuniform x-mesh; the nonuniform testset checks the energy rate of the field by a central difference only.
 
-- **location:** `test/splinebased/vlasov_poisson_1d1v.jl:259`
+- **location:** `test/splinebased/vlasov_poisson_1d1v.jl` `@testset "nonuniform x-mesh ($T)"`
 - **evidence:** the testset "nonuniform x-mesh" checks the potential, the energy and the rate
   `H(A + εȦ) − H(A − εȦ)` on 16 cells of [0, 4π) of widths between 0.52 and 1.48 times the mean,
   and calls no `run!`. A probe of 40 implicit midpoint steps of `τ = 0.05` from the Landau state
