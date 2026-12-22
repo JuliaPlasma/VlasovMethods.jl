@@ -20,7 +20,14 @@ The solution coincides with monolithic [`GalerkinMidpoint`](@ref) to solver tole
 second order, unconditionally ``L^2``-stable (no parity-splitting CFL limit),
 ``\mathcal{R}``-time-reversible, and conserves the quadratic energy (``H`` under
 [`UnshiftedKineticEnergy`](@ref) or ``\tilde{H}`` under [`ShiftedKineticEnergy`](@ref)) and
-the ``L^2`` Casimir ``\mathcal{C}_2`` to `tol`.
+the ``L^2`` Casimir ``\mathcal{C}_2`` to the target of its solve.
+
+The solve stops at ``\|F\|_2 \le \max(\mathrm{tol} \, \|A\|_2, \varphi)`` for the residual ``F`` of
+the reduced system, after at most `max_iterations` Newton iterations, and throws an
+`ErrorException` otherwise. The round-off floor ``\varphi`` is four times the round-off measured in
+the linear part of ``F`` at the start of the step, and at most ``\sqrt{\mathrm{eps}(T)} \,
+\|A\|_2``. It grows with the mesh, the step and the gauge. `tol` is therefore a lower limit of the
+target, and `tol = 0` stops at the floor.
 
 Constructor validation matches spline [`ParitySplitting`](@ref).
 """
@@ -96,13 +103,25 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
         return Jv
     end
 
+    # The round-off of the linear part of the residual, as in `_midpoint_noise!`: for the
+    # Hamiltonian of g = F0 + f⁺, L(s) is linear in 1/s, so 3 L(3) − L(1) is zero in exact
+    # arithmetic. L takes the terms of the residual and not of its derivative, whose round-off at
+    # f⁺ is up to 25 times the least residual.
+    g₀ = F0 .+ fp
+    hg₀ = _hamiltonian_values(dist, _spline_potential(model, g₀), true, shift)
+    function L(s)
+        mₛ = fm ./ s .+ (τ / 2) .* _spline_parity_field(model, hg₀, g₀ ./ s)
+        return 2 .* g₀ ./ s .- τ .* _spline_parity_field(model, hg₀, mₛ)
+    end
+    noise = norm(view(3 .* L(3) .- L(1), :, 1:nh))
+
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
             maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T;
-        f_abstol = m.tol * scale, f_reltol = 0, x_reltol = 0, rate_test = false,
-        max_iterations = m.max_iterations)
+        f_abstol = _midpoint_target(m.tol, scale, noise), f_reltol = 0, x_reltol = 0,
+        rate_test = false, max_iterations = m.max_iterations)
     x, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), vec(_pack_even_mat(fp)), solver; options)
     status.code === GeometricSolvers.SUCCESS || error(

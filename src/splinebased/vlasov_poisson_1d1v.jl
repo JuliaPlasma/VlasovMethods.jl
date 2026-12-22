@@ -312,8 +312,17 @@ W - \frac{\tau}{2} \mathbb{M}_x^{-1} \left( r_{\phi(W)}(\bar{f}) + r_{h(\bar{f})
 
 with ``r_h(f)`` the matrix ``r`` for the Hamiltonian ``h`` and the state ``f``; the first term
 takes ``h = \phi(W)``, without the kinetic energy. It stops at
-``\|F\|_2 \le \mathrm{tol} \, \|A\|_2``, with the Euclidean norm of the entries, after at most
-`max_iterations` Newton iterations.
+``\|F\|_2 \le \max(\mathrm{tol} \, \|A\|_2, \varphi)``, with the Euclidean norm of the entries, after
+at most `max_iterations` Newton iterations. Here ``\varphi`` is the round-off floor of the residual,
+
+```math
+\varphi = \min \left( 4 \, \|3 J(a/3) - J(a)\|_2 , \sqrt{\mathrm{eps}(T)} \, \|A\|_2 \right) ,
+\qquad a = \mathrm{vec}(A) ,
+```
+
+with ``J`` the derivative above at ``Y = A``. ``J`` is linear, so the difference is the round-off
+of its evaluation, which grows with the mesh, the step and the gauge. `tol` is therefore a lower
+limit of the target, and `tol = 0` stops at the floor.
 
 The method holds a copy of the coefficients of the distribution at construction, which every
 [`run!`](@ref) starts from. The constructor throws an `ArgumentError` when a coefficient is not
@@ -348,8 +357,8 @@ end
 
 # Reusable workspace for `GalerkinMidpoint` residual, Jacobian-vector product, and multi-step `run!`.
 # Holds all quadrature-grid and coefficient-sized scratch arrays, the Kronecker mass operator and
-# workspace, precomputed kinetic-energy node vectors, and the cached midpoint state `(f̄_val, f̄_x,
-# f̄_v)` and `(hf_mat, hfx)` keyed by `f̄_y`.
+# workspace, precomputed kinetic-energy node vectors, the cached midpoint state `(f̄_val, f̄_x,
+# f̄_v)` and `(hf_mat, hfx)` keyed by `f̄_y`, and the two vectors of `_midpoint_noise!`.
 struct _GalerkinMidpointWorkspace{T, KM, KW}
     km::KM
     mwork::KW
@@ -383,6 +392,8 @@ struct _GalerkinMidpointWorkspace{T, KM, KW}
     hfx::Vector{T}
     hfv::LinearAlgebra.Transpose{T, Vector{T}}
     kv::Vector{T}
+    noise_w::Vector{T}
+    noise_J::Vector{T}
 end
 
 function _galerkin_midpoint_workspace(
@@ -429,7 +440,9 @@ function _galerkin_midpoint_workspace(
         Matrix{T}(undef, Qx, Qv),
         Vector{T}(undef, Qx),
         hfv,
-        kv)
+        kv,
+        Vector{T}(undef, nx * nv),
+        Vector{T}(undef, nx * nv))
 end
 
 function _tensor_values!(val::Matrix{T}, fx::Matrix{T}, fv::Matrix{T},
@@ -613,6 +626,30 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache = nothing)
     return _midpoint_jvp!(Jv, model, A, τ, y, w, cache, ws)
 end
 
+# The target of ‖F‖₂ of a midpoint solve from a state of the norm `scale`: `tol * scale`, or the
+# round-off floor of the residual where that is larger. The floor is four times the measured
+# `noise`: the least residual that Newton's method reaches is between 0.2 and 2.8 times the noise
+# (`scripts/spline_residual_floor.jl`). It is at most √eps(T) ‖A‖, so that no solve accepts a
+# state with fewer than half of the digits. A noise that is not finite takes that bound, because
+# the comparison is false for it.
+function _midpoint_target(tol::T, scale::T, noise::T) where {T}
+    bound = sqrt(eps(T)) * scale
+    return max(tol * scale, 4 * noise < bound ? 4 * noise : bound)
+end
+
+# The round-off of the linear part of the residual of a step of τ from the coefficients `ws.A`,
+# a = vec(A) = `ws.y_guess`: ‖3 J(a/3) − J(a)‖₂ for the derivative J of the residual at y = a, which
+# is linear, so that the difference is zero in exact arithmetic. The factor 3 is no power of two:
+# with one, the scaling is exact and the round-off cancels. Overwrites the stored midpoint of `ws`.
+function _midpoint_noise!(ws::_GalerkinMidpointWorkspace, model, τ)
+    a, w, J = ws.y_guess, ws.noise_w, ws.noise_J
+    @. w = a / 3
+    _midpoint_jvp!(w, model, ws.A, τ, a, w, nothing, ws)
+    _midpoint_jvp!(J, model, ws.A, τ, a, a, nothing, ws)
+    @. J = 3 * w - J
+    return norm(J)
+end
+
 function _midpoint_solver(method::GalerkinMidpoint{T}, ws::_GalerkinMidpointWorkspace{T},
         cache) where {T}
     model, τ = method.model, method.tstep
@@ -636,8 +673,9 @@ function _midpoint_step!(solver, ws::_GalerkinMidpointWorkspace{T}, cache,
     if cache !== nothing
         fill!(cache.y, T(NaN))
     end
+    noise = _midpoint_noise!(ws, method.model, method.tstep)
     fill!(ws.f̄_y, T(NaN))
-    target = method.tol * norm(ws.A)
+    target = _midpoint_target(method.tol, norm(ws.A), noise)
     options = GeometricSolvers.Options(T; f_abstol = target, f_reltol = zero(T),
         x_reltol = zero(T), max_iterations = method.max_iterations)
     y, status = GeometricSolvers.solve!(solver, ws.y_guess; options)
