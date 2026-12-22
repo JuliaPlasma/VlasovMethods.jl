@@ -68,10 +68,14 @@ Stage 2 is linear in ``y`` and skew-gradient for the quadratic energy [`_spline_
 conserves the model's quadratic energy to the Stage 2 solve tolerance by construction, with no
 projection. The splitting is of second order and time-reversible.
 
-The composed splitting step (with explicit ``f^-`` half steps) is stable only while ``\tau`` times
-the spectral radius of the field stays below a bound of order one. The radius grows with the mesh.
-Above the limit ``f^-`` can grow and the Stage 2 solve can subsequently fail; `run!` has no
-stability check, so a shorter run can return the grown state without an error.
+The composed splitting step (with explicit ``f^-`` half steps) is stable only while
+``\tau \le 2/\rho``, with ``\rho`` the largest frequency of the field ``F_h`` at a fixed Hamiltonian
+``h``, which grows with the mesh. Above the limit ``f^-`` can grow. Where a half step of ``f^-``
+leaves the ``L^2`` norm of the state above 1.01 times that of the initial state, `run!` computes
+``\rho``, and it throws an `ErrorException` that names the growth, `tstep` and ``2/\rho`` where
+``\tau > 2/\rho``. The growth alone is no error, because a stable step also moves the norm. A run
+above the limit that shows no such growth is not reported, and far above the limit the Stage 2
+solve can fail before the growth shows.
 
 `stage2_solver` selects the Stage 2 linear solver:
 
@@ -282,11 +286,57 @@ function _spline_parity_fplus_step(
     return reshape(y, size(fp))
 end
 
-# One Strang step of τ: half step of f⁻, implicit midpoint step of f⁺, half step of f⁻.
+# ‖f‖²_{L²} of the spline of the coefficients A
+function _spline_l2_squared(dist, A)
+    return dot(A, mass_matrix(dist.xquadrature) * A * mass_matrix(dist.vquadrature))
+end
+
+# An estimate from below of the largest frequency ρ of the bracket field A ↦ F_h(A) at the
+# Hamiltonian of the even part `g`, by 20 power steps. The field is skew in the L² inner product,
+# so ‖F_h(A)‖/‖A‖ ≤ ρ in the L² norm for every A. The start is rough in both directions, because
+# the mode of ρ is, and a smooth start holds little of it.
+function _spline_parity_frequency(model, g::AbstractMatrix{T}) where {T}
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
+    A = T[(-1)^(i + j) * (i + j) for i in axes(g, 1), j in axes(g, 2)]
+    ρ = zero(T)
+    for _ in 1:20
+        A = _spline_parity_field(model, hg, A ./ sqrt(_spline_l2_squared(dist, A)))
+        ρ = sqrt(_spline_l2_squared(dist, A))
+    end
+    return ρ
+end
+
+# Throw where a half step of f⁻ leaves the L² norm of the state above 1.01 times that of the
+# initial state and the step τ is above the stability limit 2/ρ. Growth alone does not decide: a
+# stable step also moves the norm. The norms are those of coefficients divided by the norm of the
+# initial ones, so they neither overflow nor underflow with the scale of the state; they are
+# compared as squares. A growth that is not finite, that of the zero state or of a state that
+# overflows, throws nothing here.
+function _check_spline_parity_growth(m::ParitySplitting{T}, F0, fp, fm, τ) where {T}
+    dist = m.model.distribution
+    scale = norm(m.initial)
+    growth² = _spline_l2_squared(dist, (F0 .+ fp .+ fm) ./ scale) /
+              _spline_l2_squared(dist, m.initial ./ scale)
+    isfinite(growth²) && growth² > T(1.01)^2 || return nothing
+    ρ = _spline_parity_frequency(m.model, F0 .+ fp)
+    τ * ρ > 2 && error(
+        "the spline ParitySplitting is unstable at this step: a half step of f⁻ took the L² " *
+        "norm of the state to $(sqrt(growth²)) times that of the initial state, and " *
+        "tstep = $τ is above the stability limit 2/ρ ≈ $(2 / ρ), with ρ the largest " *
+        "frequency of the field; take a smaller tstep")
+    return nothing
+end
+
+# One Strang step of τ: half step of f⁻, implicit midpoint step of f⁺, half step of f⁻. Each half
+# step of f⁻ is checked for the growth of an unstable step.
 function _spline_parity_step(m::ParitySplitting, F0, fp, fm, τ)
     fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
+    _check_spline_parity_growth(m, F0, fp, fm, τ)
     fp = _spline_parity_fplus_step(m, F0, fp, fm, τ)
     fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
+    _check_spline_parity_growth(m, F0, fp, fm, τ)
     return fp, fm
 end
 

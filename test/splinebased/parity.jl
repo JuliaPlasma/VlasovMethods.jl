@@ -808,3 +808,81 @@ end
     @test vec(dist0.coefficients) == z0[:, 1]
     @test maximum(abs, z0[:, 1] .- vec(A0_zero)) ≤ 4 * eps(T) * maximum(abs, A0_zero)
 end
+
+# The step limit 2/ρ, with ρ the largest frequency of the field at a fixed Hamiltonian. The state
+# is (1 + 0.5 cos(x/2)) exp(-v²/2)/√(2π) on 16 × 32 splines of [-6, 6].
+@testset "unstable step, $T" for T in (Float64, Float32)
+    f0(x, v) = (one(T) + T(0.5) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π))
+    model(gauge) = spline_parity_model(T; V = 6, f = f0, energy_gauge = gauge)
+    U, S = UnshiftedKineticEnergy(), ShiftedKineticEnergy()
+
+    # the L² norm of a coefficient matrix by the mass matrices
+    function l2(m, A)
+        d = m.distribution
+        Mx = VlasovMethods.mass_matrix(d.xquadrature)
+        Mv = VlasovMethods.mass_matrix(d.vquadrature)
+        return sqrt(sum(A .* (Mx * A * Mv)))
+    end
+    # 2/ρ at the state of the model and the mode of ρ, by 200 power steps from a random matrix
+    function limit_and_mode(m)
+        d = m.distribution
+        hg = _hamiltonian_values(d, _spline_potential(m, d.coefficients), true,
+            _kinetic_shift(d.vbasis, m.energy_gauge))
+        F(A) = _tensor_mass_solve(d.xquadrature, d.vquadrature,
+            _averaged_bracket(d, m.work, hg, A))
+        f, ρ = draw(Xoshiro(31), T, size(d.coefficients)...), zero(T)
+        for _ in 1:200
+            f = F(f ./ l2(m, f))
+            ρ = l2(m, f)
+        end
+        return 2 / ρ, f
+    end
+    # the growth, the step and the limit that the message of an unstable step names
+    unstable = r"^the spline ParitySplitting is unstable.*?([0-9.e+-]+) times.*tstep = ([0-9.e+-]+).*2/ρ ≈ ([0-9.e+-]+)"
+    run_error(m, τ, n; kwargs...) = thrown(
+        () -> run_file(ParitySplitting(m, (zero(T), n * τ), τ; kwargs...)))
+
+    # above the limit the run names the instability; the 19 steps at 1.5 × 2/ρ show the growth in
+    # the last half step of f⁻ only
+    for (gauge, factor, n, stage2_solver) in (
+        (U, 5, 200, :fixedpoint), (S, 5, 200, :fixedpoint), (U, 5, 200, :gmres),
+        (U, 20, 200, :fixedpoint), (U, 1.5, 19, :fixedpoint))
+        m = model(gauge)
+        A = copy(m.distribution.coefficients)
+        limit, _ = limit_and_mode(m)
+        τ = T(factor * limit)
+        e = run_error(m, τ, n; stage2_solver)
+        @test e isa ErrorException
+        found = e isa ErrorException ? match(unstable, e.msg) : nothing
+        @test found !== nothing
+        found === nothing && continue
+        growth, step, reported = parse.(T, found.captures)
+        @test growth > T(1.01)
+        @test step ≈ τ
+        @test abs(reported / limit - 1) ≤ 0.15
+        @test m.distribution.coefficients == A
+    end
+
+    # a step below the limit runs, also where the odd part of the mode of ρ raises the L² norm
+    for gauge in (U, S), with_mode in (false, true)
+
+        m = model(gauge)
+        A = m.distribution.coefficients
+        limit, mode = limit_and_mode(m)
+        if with_mode
+            odd = mode .- mode[:, end:-1:1]
+            A .+= l2(m, A) / (2 * l2(m, odd)) .* odd
+        end
+        τ = T(0.9 * limit)
+        z, _, _ = run_file(ParitySplitting(m, (zero(T), 100 * τ), τ))
+        norms = [l2(m, reshape(c, 16, 32)) for c in eachcol(z)]
+        growth = maximum(norms) / norms[1]
+        @test with_mode ? 1.2 < growth < 1.5 : growth ≤ 1.01
+    end
+
+    # the zero state has no growth and runs at any step
+    m = model(U)
+    m.distribution.coefficients .= zero(T)
+    z, _, _ = run_file(ParitySplitting(m, (zero(T), T(2)), one(T)))
+    @test size(z, 2) == 3 && iszero(z)
+end
