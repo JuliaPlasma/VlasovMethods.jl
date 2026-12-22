@@ -404,51 +404,22 @@ function run!(method::ParitySplitting{T, <:VlasovPoisson{1, 1, <:GridDistributio
     return model.distribution
 end
 
-# Largest real or imaginary component magnitude of a scalar, avoiding `hypot` overflow on
-# finite `Complex` values near `floatmax`.
-_parity_max_component(x::Real) = abs(x)
-_parity_max_component(x::Complex) = max(abs(real(x)), abs(imag(x)))
+# Round-off floor `4 * eps(T) * norm(A)`.
+_parity_roundoff_floor(::Type{T}, A) where {T} = 4 * eps(T) * norm(A)
 
-# Round-off floor `4 * eps(T) * norm(A)`, scaling by a power of two when `A` is finite and
-# `norm(A)` overflows so that the floor stays finite.
-function _parity_roundoff_floor(::Type{T}, A) where {T}
-    n = norm(A)
-    isfinite(n) && return 4 * eps(T) * n
-    all(isfinite, A) || return n
-    s = ldexp(one(T), exponent(maximum(_parity_max_component, A)))
-    return (4 * eps(T) * s) * norm(A ./ s)
-end
-
-# Two-array round-off floor `4 * eps(T) * norm(A .+ B)`, scaling both arrays by a power of two
-# before adding when finite `A` and `B` overflow `A .+ B` or `norm(A .+ B)`.
-function _parity_roundoff_floor(::Type{T}, A, B) where {T}
-    S = A .+ B
-    n = norm(S)
-    isfinite(n) && return 4 * eps(T) * n
-    all(isfinite, A) && all(isfinite, B) || return n
-    m = max(maximum(_parity_max_component, A), maximum(_parity_max_component, B))
-    s = ldexp(one(T), exponent(m))
-    return (4 * eps(T) * s) * norm(A ./ s .+ B ./ s)
-end
+# Two-array round-off floor `4 * eps(T) * norm(A .+ B)`.
+_parity_roundoff_floor(::Type{T}, A, B) where {T} = 4 * eps(T) * norm(A .+ B)
 
 # Residual check for a finite candidate iterate `y` and its finite successor `ynext` from `y₀`.
-# Returns `(r, ratio, converged)`. When `norm(ynext .- y)` overflows on finite iterates, reports
-# `converged = false` so the caller throws. When `norm(y .- y₀)` overflows while `r` is finite,
-# scales the increment by a power of two without dividing `r` or `abs_floor` by `s` so neither
-# `tol * Inf` nor underflow of `r / s` accepts an unconverged iterate.
+# Returns `(r, ratio, converged)`. When `norm(ynext .- y)` or `norm(y .- y₀)` is not finite,
+# reports `converged = false` so the caller throws rather than passing via `tol * Inf == Inf`.
 function _parity_midpoint_check(y, ynext, y₀, tol, abs_floor)
     T = real(eltype(y₀))
     r = norm(ynext .- y)
     isfinite(r) || return r, T(Inf), false
     increment = norm(y .- y₀)
-    if isfinite(increment)
-        return r, r / increment, r ≤ tol * increment + abs_floor
-    end
-    m = max(maximum(_parity_max_component, y), maximum(_parity_max_component, y₀))
-    isfinite(m) || return r, r / increment, false
-    s = ldexp(one(T), exponent(m))
-    inc_s = norm(y ./ s .- y₀ ./ s)
-    return r, (r / s) / inc_s, (r - abs_floor) ≤ (tol * s) * inc_s
+    isfinite(increment) || return r, r / increment, false
+    return r, r / increment, r ≤ tol * increment + abs_floor
 end
 
 # Shared implicit-midpoint fixed-point iteration `y = y₀ + τ R((y₀ + y)/2)` for full-order spline

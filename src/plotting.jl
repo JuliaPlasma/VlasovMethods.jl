@@ -363,10 +363,8 @@ with one legend entry per label.
 Pairs whose time or drift is `NaN` or `Inf` are dropped. Zero drifts in a series that also takes
 positive values are dropped in the two-argument form and clamped to one decade below the smallest
 positive finite drift in the `NamedTuple` form; a quantity whose drift is identically zero is drawn
-at one decade below the smallest positive drift on the axis, or at `1e-17` (`NamedTuple` form) or
-`floatmin` (two-argument form) when every drift is zero, with finite positive logarithmic limits so
-saving always succeeds. In the two-argument form, where every value on the axis is the same, as
-where every drift is zero, the axis spans a decade on each side of it. The `t` axis spans
+at one decade below the smallest positive drift on the axis, or at `1e-17` when every drift is zero,
+with finite positive logarithmic limits so saving always succeeds. The `t` axis spans
 `[first(t), last(t)]` (or `[min(t), max(t)]` across runs) with zero horizontal padding.
 
 # Throws
@@ -490,11 +488,9 @@ fig = plot_error(t, abs.(T_run .- T_closed), T_closed)
 
 A pair whose time or value is `NaN` or `Inf` is dropped, and the rest of the line is drawn. A zero
 is dropped from a series that has a positive value; a series that is zero at every time is drawn
-one decade below the smallest positive value on the axis, or at `floatmin` of its element type
-where no value is positive, as [`plot_conservation`](@ref) describes. A series of one value is drawn as
-a marker. Where every value on the axis is the same, as where both series are zero, the axis
-spans a decade on each side of it. The `t` axis spans `t[1]` to `t[end]` exactly, as for
-[`plot_series`](@ref).
+one decade below the smallest positive value on the axis, or at `1e-17` where no value is positive,
+as [`plot_conservation`](@ref) describes. A series of one value is drawn as a marker. The `t` axis
+spans `t[1]` to `t[end]` exactly, as for [`plot_series`](@ref).
 
 # Throws
 
@@ -523,8 +519,7 @@ fig = plot_convergence([0.4, 0.2, 0.1, 0.05], errors)
 three significant digits.
 
 A pair whose `h` or `err` is `NaN` or `Inf` is dropped, and so is a pair with a zero, which has no
-logarithm: it is neither drawn nor fitted. Where every error is the same value, as for an error that does not depend on
-`h`, the `y` axis spans a decade on each side of it, as [`plot_conservation`](@ref) describes.
+logarithm: it is neither drawn nor fitted.
 
 # Throws
 
@@ -549,9 +544,8 @@ fig = plot_cost(seconds, errors)
 ```
 
 A run whose cost or error is `NaN` or `Inf` is dropped. A run with a zero cost or error is dropped
-where that series has a positive value; a series that is zero in every run is drawn at `floatmin`
-of its element type. An axis whose every value is the same, such as an error that is zero in
-every run, spans a decade on each side of it, as [`plot_conservation`](@ref) describes.
+where that series has a positive value; a series that is zero in every run is drawn at `1e-17`, as
+[`plot_conservation`](@ref) describes.
 
 # Throws
 

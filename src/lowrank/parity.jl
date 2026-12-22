@@ -342,8 +342,7 @@ function _closed_space(space::GridFactorSpace, X̂, field::LowRankFields1D1V)
 end
 
 # Implicit midpoint substep `y = y₀ + τ R((y₀ + y)/2)` for `LowRankParitySplitting`, delegating
-# to `_parity_midpoint` with `abs_floor = 4 * eps(T) * norm(y₀)` (scaled when `norm(y₀)`
-# overflows on finite `y₀`).
+# to `_parity_midpoint` with `abs_floor = 4 * eps(T) * norm(y₀)`.
 function _midpoint(R, y₀, τ, name; tol = 4096 * eps(eltype(y₀)), max_iterations = 10)
     T = eltype(y₀)
     return _parity_midpoint(R, y₀, τ;

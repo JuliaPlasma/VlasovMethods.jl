@@ -99,11 +99,10 @@ function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T
     LandauCache{T}(pdist, sdist)
 end
 
-# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. `LinearProblem` refuses a matrix of
-# no columns: for no particles the solver has one column, and no evaluation reaches it, because
-# `compute_J!` throws first on the projection of no particles, which is zero.
+# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. For `N = 0` particles,
+# `GeometricSolvers.LinearProblem` throws an `ArgumentError`.
 function _stacked_solver(::Type{T}, M, N) where {T}
-    A = zeros(T, (M, max(2N, 1)))
+    A = zeros(T, (M, 2N))
     return Ref(GeometricSolvers.init(
         GeometricSolvers.LinearProblem(A), GeometricSolvers.SVDFactorization()))
 end

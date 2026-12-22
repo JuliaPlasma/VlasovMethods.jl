@@ -333,12 +333,14 @@ end
     @test landau.distribution.particles.v == v_prev
     @test isequal(landau.cache[Float64].K1, K1)
 
-    # Empty particle list throws DomainError before building solver
+    # Empty particle list throws ArgumentError in Landau and DomainError in CollisionIntegrator
     vars0 = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
     pdist0 = ParticleDistribution(1, 2, ParticleList(zeros(4, 0); variables = vars0))
-    landau0 = Landau(pdist0, landau.entropy)
+    # ast-grep-ignore: test-throws-bare-type — upstream GeometricSolvers.LinearProblem owns the message
+    @test_throws ArgumentError Landau(pdist0, landau.entropy)
+    pw0 = PairwiseLandau(pdist0, landau.entropy)
     @test_throws r"^DomainError with .*:\nCollisionIntegrator: state array must not be empty$" CollisionIntegrator(
-        landau0, 1e-6; abstol = 1e-12)
+        pw0, 1e-6; abstol = 1e-12)
 end
 
 @testset "a residual equal to abstol is accepted" begin
