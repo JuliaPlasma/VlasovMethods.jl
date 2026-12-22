@@ -23,6 +23,10 @@ using StaticArrays: StaticArrays, @SMatrix, MVector, SVector
 # and its error, which keeps the sum in the type of the state to a few ulp.
 using GeometricBase.Utils: compensated_summation
 
+# `invariants` of a model and a state adds methods to GeometricBase's function, whose name the
+# GeometricIntegrators packages export too, so that the name is one binding for a user of both.
+import GeometricBase: invariants
+
 using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Constraint,
                      CyclicBandedLU, Dirichlet, Free, GeneralMesh, GradedMesh,
                      KroneckerMass, Natural, Neumann, Periodic, PeriodicBSplineBasis,
@@ -310,6 +314,7 @@ include("splinebased/metriplectic_lenard_bernstein.jl")
 include("splinebased/metriplectic_landau.jl")
 
 export GalerkinMidpoint
+export invariants
 
 # The particle-based reduction: the snapshots of a sweep, the reduced bases of the particle and
 # of the field snapshot matrix they hold, and the reduced electric field over the full-order
