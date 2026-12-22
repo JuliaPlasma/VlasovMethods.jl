@@ -1636,11 +1636,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #211
 
-### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `min(Lx, Ly) * V_eff` overflows.
+### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `√Lx * √Ly * V_eff` overflows.
 
-- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))`
-- **evidence:** the target is the plain-`T` product `min(Lx, Ly) * V_eff` divided by `π rank`.
-  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 16; q = 1f0)` throws
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt_rank)`
+- **evidence:** the target is the plain-`T` product `√Lx * √Ly * V_eff` divided by `π √rank`.
+  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 256; q = 1f0)` throws
   `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
   because `1f19 * 4f19` overflows `Float32`. A 256-bit evaluation from the same inputs gives the
   target `7.96e36`, the flux `1.0` and the quantised `hbar` `7.96e36`, all finite in `Float32`. With
@@ -1706,22 +1706,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect (a limit of the Krylov solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out
-
-### K220 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
-
-- **location:** `src/coadjoint/collisions.jl` `all(isfinite, R) ||`
-- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`src/coadjoint/collisions.jl`
-  `all(isfinite, R) ||` checks it) and the mass `sum(d.Λ)` (`src/coadjoint/collisions.jl`
-  `mass0 += Λ[a]`, used in the rescaling `src/coadjoint/collisions.jl` `scale = mass0 / kept`)
-  in plain `T` arithmetic. On overflow it throws `ErrorException` and leaves `d` unchanged. On
-  `CoadjointFourierBasis((0.0, 2π), 16; hbar = 0.2)`, four weights `floatmax(T) / 2` on the
-  orbital `e_1` throw `the mixed density matrix overflowed`, and with `rmax = 4` the two weights
-  `floatmax(T)` of an orthonormal pair throw `the eigendecomposition overflowed`, although each
-  weight is finite (the testset "Overflow throws and leaves the state unchanged" of
-  `test/coadjoint/collisions.jl`).
-- **kind:** defect
-- **found:** 2026-12-11; a limit of the decided form: plain `T` arithmetic with explicit
-  `isfinite` overflow checks and rollback, as for `coadjoint_step!` (K191)
 
 ### K221 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
 
@@ -2736,22 +2720,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate, and the collision step costs `O(N³)`.
-
-- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`,
-  `src/coadjoint/collisions.jl` `function _kraus_recompress!(`
-- **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
-  `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
-  `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
-  collisional Strang step has order one (0.94 and 0.99 measured), because the Kraus channel is
-  first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
-  channel; no docstring states the order of the Strang step or that the two invariants are lost.
-  With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
-  at `rmax = 16` and to 0.225 at `rmax = 8`. The step works on dense `N × N` matrices and took 58 to
-  99 ms at `N = 512` and rank 8, against less than 0.2 ms for a collisionless step.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K296 · The coadjoint splitting is unstable at large steps, and the test of its CFL-free stepping is too short and too loose to see it.
 
 - **location:** `src/coadjoint/integrator.jl` `CFL-free exact-Lie–Poisson split-step`,
@@ -2773,16 +2741,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   holds 12 % and has 0.26 instead of 1.5. The mass of the returned state is right in both, so
   nothing shows the loss. In 1D a lattice with `v_max = 2` for a wider `f₀` keeps 2.0 of a mass of
   12.6, and the negative part of an `f₀` that changes sign is clipped, both without a message.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K298 · `coadjoint_magnetic_hbar` takes the number of modes per axis as `rank`, not the rank of the 2D state.
-
-- **location:** `src/coadjoint/magnetic.jl` `function coadjoint_magnetic_hbar(`
-- **evidence:** The target `min(Lx, Ly) V_eff / (π rank)` is the formula of one dimension, while a 2D
-  state needs about `rank²` orbitals at that `ħ`. With `rank = 64` and 64 orbitals the state holds
-  15 % of the mass of a Maxwellian; with `rank = 8` and 64 orbitals it holds 99.97 %. The docstring
-  does not say which rank it means.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2923,6 +2881,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
+
+### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
+
+- **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
+- **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
+  `ρ'` lose orthogonality in rare steps of a long run. On
+  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from the plane wave `k = 7` with
+  `ν = 0.05 hv² / T_eq`, 4000 steps of `dt = 1` with one substep each and 100 values of `T_eq`
+  between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a run exceeds the bound in 3 runs in
+  `Float32` (largest 12082 eps) and in 1 run in `Float64` (largest 30630 eps). With `ν` 20 times as
+  large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
+  1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
+  entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
+  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
+- **kind:** defect
+- **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
+  its pull request
 
 ### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
 

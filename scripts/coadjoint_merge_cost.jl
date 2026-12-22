@@ -9,6 +9,10 @@
 # Each fixture warms once to compile, measures the minimum bytes over 5 warm steps behind a
 # concrete function barrier, runs `GC.gc()`, and records the median of 20 warm steps (resetting
 # the state outside the timing).
+#
+# The B0 fixtures pass the rank of the 2D2V state to `coadjoint_magnetic_hbar`. A revision that
+# reads this argument as the number of modes per axis builds them at another ħ, so their states
+# do not compare with those of this revision.
 
 using LinearAlgebra: BLAS, qr
 using Serialization: serialize
@@ -98,7 +102,7 @@ end
 function _build_2d_vp_B0(::Type{T}) where {T <: Union{Float32, Float64}}
     Lx, Ly = T(4π), T(4π)
     B0 = T(1.0)
-    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
     basis = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
     g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * T(x)) + T(0.05) * sin(T(0.5) * T(y))
     Fp(E) = exp(-T(E)) / (T(2) * T(π))
@@ -123,7 +127,7 @@ end
 function _build_3d_vp_B0(::Type{T}) where {T <: Union{Float32, Float64}}
     Lx, Ly, Lz = T(4π), T(4π), T(4π)
     B0 = T(1.0)
-    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
     basis = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
     g3(x, y, z) = one(T) + T(0.08) * cos(T(0.5) * T(x)) + T(0.05) * sin(T(0.5) * T(z))
     Fp(E) = exp(-T(E)) / (T(2) * T(π))
@@ -185,7 +189,7 @@ end
 function _build_2d_vm_B0(::Type{T}) where {T <: Union{Float32, Float64}}
     Lx, Ly = T(4π), T(4π)
     B0 = T(1.0)
-    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
     basis = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
     g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * T(x)) + T(0.05) * sin(T(0.5) * T(y))
     Fp(E) = exp(-T(E)) / (T(2) * T(π))
@@ -225,7 +229,7 @@ end
 function _build_3d_vm_B0(::Type{T}) where {T <: Union{Float32, Float64}}
     Lx, Ly, Lz = T(4π), T(4π), T(4π)
     B0 = T(1.0)
-    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+    ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
     basis = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
     g3(x, y, z) = one(T) + T(0.08) * cos(T(0.5) * T(x)) + T(0.05) * sin(T(0.5) * T(z))
     Fp(E) = exp(-T(E)) / (T(2) * T(π))
