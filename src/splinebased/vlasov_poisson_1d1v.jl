@@ -321,8 +321,8 @@ at most `max_iterations` Newton iterations. Here ``\varphi`` is the round-off fl
 ```
 
 with ``J`` the derivative above at ``Y = A``. ``J`` is linear, so the difference is the round-off
-of its evaluation, which grows with the mesh, the step and the gauge. `tol` is therefore a lower
-limit of the target, and `tol = 0` stops at the floor.
+of its evaluation, which grows with the mesh and the step and depends on the gauge. `tol` is
+therefore a lower limit of the target, and `tol = 0` stops at the floor.
 
 The method holds a copy of the coefficients of the distribution at construction, which every
 [`run!`](@ref) starts from. The constructor throws an `ArgumentError` when a coefficient is not
@@ -629,9 +629,9 @@ end
 # The target of ‖F‖₂ of a midpoint solve from a state of the norm `scale`: `tol * scale`, or the
 # round-off floor of the residual where that is larger. The floor is four times the measured
 # `noise`: the least residual that Newton's method reaches is 0.3 to 1.9 times the noise in the
-# cases of `scripts/spline_residual_floor.jl`, on cubic splines. It is at most √eps(T) ‖A‖, so that no solve accepts a
-# state with fewer than half of the digits. A noise that is not finite takes that bound, because
-# the comparison is false for it.
+# cases of `scripts/spline_residual_floor.jl`, on cubic splines. It is at most √eps(T) ‖A‖, so
+# that no solve accepts a state with fewer than half of the digits. A noise that is not finite
+# takes that bound, because the comparison is false for it.
 function _midpoint_target(tol::T, scale::T, noise::T) where {T}
     bound = sqrt(eps(T)) * scale
     return max(tol * scale, 4 * noise < bound ? 4 * noise : bound)

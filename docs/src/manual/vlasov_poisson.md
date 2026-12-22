@@ -336,8 +336,8 @@ or nonuniform symmetric velocity mesh and throws an `ArgumentError` otherwise.
 which keeps the model's quadratic energy (``H`` or ``\tilde{H}``) to the tolerance of its
 Newton–GMRES solve, and [`run!`](@ref) writes the coefficient matrix of every state as a column of
 the dataset `z`. The solve stops at the larger of `tol` times the norm of the coefficients and a
-round-off floor, which it measures in each step: the round-off of the residual grows with the mesh
-and the step, and no iterate goes below it. `tol = 0` stops at the floor.
+round-off floor, which it measures in each step, because the round-off of the residual grows with
+the mesh and the step. `tol = 0` stops at the floor.
 
 ```julia
 using PoissonSolvers: Potential

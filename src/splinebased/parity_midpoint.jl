@@ -26,8 +26,8 @@ The solve stops at ``\|F\|_2 \le \max(\mathrm{tol} \, \|A\|_2, \varphi)`` for th
 the reduced system, after at most `max_iterations` Newton iterations, and throws an
 `ErrorException` otherwise. The round-off floor ``\varphi`` is four times the round-off measured in
 the linear part of ``F`` at the start of the step, and at most ``\sqrt{\mathrm{eps}(T)} \,
-\|A\|_2``. It grows with the mesh, the step and the gauge. `tol` is therefore a lower limit of the
-target, and `tol = 0` stops at the floor.
+\|A\|_2``. It grows with the mesh and the step and depends on the gauge. `tol` is therefore a lower
+limit of the target, and `tol = 0` stops at the floor.
 
 Constructor validation matches spline [`ParitySplitting`](@ref).
 """
