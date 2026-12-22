@@ -64,7 +64,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **`CoadjointLindbladCollision` keeps the spatial density.** Its jump operators were split at
   `v = 0`, which destroyed the coherences between positive and negative velocities, and with them
-  the density. The field `L` now holds two operators instead of four: one with every jump
+  the density. The operator now has two jump operators instead of four: one with every jump
   `v_{n+1} → v_n` and one with every jump `v_n → v_{n+1}`. The amplitudes, and so the evolution of
   the momentum distribution, do not change. For a drifting Maxwellian with a density perturbation of
   10 %, `L = 4π`, a lattice of `|v| ≤ 6`, `γ = 0.1 / hv²` and 100 collision steps of 0.02, the
@@ -90,6 +90,12 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **`CoadjointLindbladCollision` removes its fields `L` and `F` and replaces them with `up` and
+  `down`.** In place of dense `N × N` jump-operator matrices `L` and `F`, the operator now stores
+  the `O(N)` jump-amplitude vectors `up` and `down` (without the rate `γ`) from each momentum to
+  the next higher and next lower lattice momentum in the order of `basis.v` (see Performance).
+  Code that accesses `coll.L` or `coll.F` must be updated to use `coll.up` and `coll.down`.
+
 - **`rank` of `coadjoint_magnetic_hbar` is the rank of the 2D2V state (K298).** It is the number of
   orbitals of a 2D2V state, or of the perpendicular part of a 3D3V state, and the target is
   `ħ = √(Lx Ly) V_eff / (π √rank)`. The target was `min(Lx, Ly) V_eff / (π rank)`, the formula of
@@ -101,6 +107,45 @@ their own, except for what they removed and narrowed, which is listed in full be
   (`60b85a9d`).
 
 ### Performance
+
+- **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`
+  and bounded input rank `r`, not `O(N³)` (the part of K295 on the cost; the part on the rate
+  `γ` stays open).** `coadjoint_collision_step!` applies the jumps as shifts of the momentum
+  lattice to the orbitals and takes the eigenpairs of the new state from a QR decomposition of an
+  `N × 3r` factor (padded to `3 rmax` in the preallocated workspace when `r ≤ rmax`) and an
+  eigenproblem of size `min(N, 3r)` (or `min(N, 3 rmax)` when `r ≤ rmax`), in place of dense
+  `N × N` products and an `N × N` eigenproblem. Thus the `O(N log N)` cost holds when the input
+  rank `r` is also bounded (such as `r ≤ rmax`, including every step after recompression to
+  `rmax`), whereas an input with `r > rmax` allocates temporary buffers of size `O(N r)` and costs
+  `O(N r log N + N r²)`. The Kraus channel, the rank cap, the cutoff `rtol` and the rescaling to the
+  mass do not change: over the runs of the testset "The step is the dense channel", the new state
+  of base and head differs from that of a dense channel by at most `300 eps(T)` in the operator
+  norm, relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation
+  in a degenerate eigenspace. `CoadjointLindbladCollision` stores those `O(N)` shift amplitudes in
+  `up` and `down` rather than dense jump matrices (see Breaking Changes).
+  With `scripts/coadjoint_collision_cost.jl` (`Float64`, `ħ = 0.375`, minimum of 20 warm steps, one
+  BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 43.9 on the
+  head):
+
+  | `N` | rank | base time | head time | base held | head held | collisionless step (head) |
+  |--:|--:|--:|--:|--:|--:|--:|
+  | 64 | 8 | 0.441 ms | 0.0843 ms | 0.743 MB | 0.102 MB | 0.00338 ms |
+  | 128 | 8 | 2.10 ms | 0.122 ms | 2.79 MB | 0.160 MB | 0.00733 ms |
+  | 256 | 8 | 12.4 ms | 0.201 ms | 10.8 MB | 0.276 MB | 0.0168 ms |
+  | 512 | 8 | 92.6 ms | 0.367 ms | 42.6 MB | 0.507 MB | 0.0358 ms |
+  | 4096 | 8 | not run | 2.69 ms | not run | 3.75 MB | 0.375 ms |
+  | 64 | 64 | 0.716 ms | 0.876 ms | 0.916 MB | 0.851 MB | 0.0200 ms |
+  | 128 | 128 | 4.83 ms | 5.69 ms | 3.53 MB | 3.14 MB | 0.175 ms |
+
+  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 18 to
+  22 % here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
+  load of the machine.
+
+- **`coadjoint_collision_step!` takes the weights relative to the largest one (closes K220).** A
+  state whose weights sum to more than `floatmax(T)` no longer throws, as long as each new weight
+  is finite. The step still throws an `ErrorException` and leaves the state unchanged where a new
+  weight exceeds `floatmax(T)`, with a new message. A positive mass whose largest weight is below
+  `floatmin(T)` throws, also where the sum of the weights is above `floatmin(T)`.
 
 - **The grid `ParityMidpoint` and `ParitySplitting` steps reuse one GeometricSolvers solver per
   run.** `_grid_parity_midpoint_buffers` and `_parity_buffers` build one
@@ -384,6 +429,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   and `bump_on_tail` with `GalerkinMidpoint` on 64 × 128 cubic splines for the `CyclicBracket` in
   the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
   energy with the kinetic energy `v²/2`, of the `L²` norm and of the momentum, and the time per step.
+- **`scripts/coadjoint_collision_cost.jl`**: measures the time, the allocations and the held bytes
+  of a warm collision step against the number of modes `N`, at rank 8 and at full rank, beside a
+  collisionless step, using public names only.
 - **`scripts/coadjoint_merge_cost.jl`**: measures warm-step allocations (minimum of 5 warm
   steps) and 20-step median timings (after `GC.gc()`, 1 BLAS thread) across 29 coadjoint-orbit
   fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public

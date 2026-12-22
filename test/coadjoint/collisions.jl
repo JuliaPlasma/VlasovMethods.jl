@@ -1,7 +1,6 @@
 using LinearAlgebra
 using Test
 using VlasovMethods
-using VlasovMethods: _kraus_operators
 
 const COADJOINT_COLLISION_EXPORTS = (
     :CoadjointLindbladCollision,
@@ -49,10 +48,52 @@ function _gibbs(basis::CoadjointFourierBasis{T}, T_eq::T) where {T}
     return adjoint(F) * Diagonal(π_n) * F
 end
 
+# The two jump operators of `coll`, dense and in the position representation of the orbitals:
+# `down` moves each momentum to the next lower one, and `up` to the next higher one.
+function _dense_jumps(coll::CoadjointLindbladCollision{T}) where {T}
+    N = length(coll.basis)
+    down = zeros(Complex{T}, N, N)
+    up = zeros(Complex{T}, N, N)
+    for j in 1:N
+        down[mod1(j - 1, N), j] = coll.down[j]
+        up[mod1(j + 1, N), j] = coll.up[j]
+    end
+    F = _unitary_dft(T, N)
+    return [adjoint(F) * L * F for L in (down, up)]
+end
+
+# One collision step on the dense ρ, from the formulas of the channel and with no field of the
+# operator: ρ' = K0 ρ K0 + h Σ_m L_m K0 ρ K0 L_mᴴ in the momentum order n = -N/2:N/2-1, then the
+# rmax leading eigenpairs, rescaled to the mass of ρ. `swap` exchanges heating and cooling.
+function _dense_step(ρ::Matrix{Complex{T}}, basis, h::T, T_eq::T, rmax::Int;
+        swap::Bool = false) where {T}
+    N = length(basis)
+    modes = (-(N ÷ 2)):(N ÷ 2 - 1)
+    F = Complex{T}[cispi(-2 * T(mod(n * (j - 1), N)) / N) / sqrt(T(N))
+                   for n in modes, j in 1:N]
+    E = T[(basis.hbar * (2 * T(π) / basis.L) * n)^2 / 2 for n in modes]
+    down = zeros(T, N, N)
+    up = zeros(T, N, N)
+    for i in 1:(N - 1)
+        x = (E[i + 1] - E[i]) / T_eq
+        down[i, i + 1] = exp(-max(-x, zero(T)) / 2)
+        up[i + 1, i] = exp(-max(x, zero(T)) / 2)
+    end
+    swap && ((down, up) = (permutedims(up), permutedims(down)))
+    K0 = Diagonal([inv(sqrt(1 + h * g)) for g in diag(down' * down + up' * up)])
+    R = K0 * (F * ρ * F') * K0
+    V = eigen(Hermitian(R + h * (down * R * down' + up * R * up')))
+    kept = (N - rmax + 1):N
+    λ = max.(V.values[kept], zero(T))
+    λ .*= real(tr(ρ)) / sum(λ)
+    W = F' * V.vectors[:, kept]
+    return W * Diagonal(λ) * W'
+end
+
 # The Lindblad dissipator γ Σ_m (L_m ρ L_mᴴ - {L_mᴴ L_m, ρ} / 2) of the jump operators of `coll`.
 function _dissipator(coll, ρ)
     D = zero(ρ)
-    for L in coll.L
+    for L in _dense_jumps(coll)
         LhL = adjoint(L) * L
         D .+= L * ρ * adjoint(L) .- (LhL * ρ .+ ρ * LhL) ./ 2
     end
@@ -66,16 +107,27 @@ end
 
 _unitarity_error(d) = opnorm(adjoint(d.U) * d.U - I)
 
+# `step!(d)` throws `pattern`, and `d` keeps its arrays and their values.
+function _throws_unchanged(pattern, d, step!)
+    U = d.U
+    Λ = d.Λ
+    U0 = copy(U)
+    Λ0 = copy(Λ)
+    @test_throws pattern step!(d)
+    @test d.U === U && d.Λ === Λ
+    @test isequal(d.U, U0) && isequal(d.Λ, Λ0)
+end
+
 _mass_tol(::Type{Float64}) = 1e-13
 _mass_tol(::Type{Float32}) = 1.0f-5
 # The mass error of the long relaxation run accumulates over thousands of steps. Float32: the
-# bound is about 840 eps(Float32). The error reaches 3.64e-5 on x86_64 CI, and 1.06e-5 to 1.29e-5
-# elsewhere.
+# bound is about 840 eps(Float32), and the error reaches 2.2e-5 on an Apple M4 Max.
 _long_run_mass_tol(::Type{Float64}) = _mass_tol(Float64)
 _long_run_mass_tol(::Type{Float32}) = 1.0f-4
 _unitary_tol(::Type{Float64}) = 1e-12
 # Float32: the eps multiple that the Float64 bound allows, 4096 eps. LAPACK's ?heevr loses
-# orthogonality on the cluster of near-zero eigenvalues of ρ', measured up to 593 eps at N = 16.
+# orthogonality on the cluster of near-zero eigenvalues of ρ', in single steps of the relaxation
+# runs by up to 1717 eps (N = 16, Apple M4 Max).
 _unitary_tol(::Type{Float32}) = 4096 * eps(Float32)
 _kraus_tol(::Type{Float64}) = 1e-13
 _kraus_tol(::Type{Float32}) = 1.0f-5
@@ -95,8 +147,9 @@ end
     @test coll.γ isa T && coll.γ == T(1)
     @test coll.T_eq isa T && coll.T_eq == T(1)
     @test coll.rmax == COLL_N
-    @test coll.L isa Vector{Matrix{Complex{T}}}
-    @test all(L -> size(L) == (COLL_N, COLL_N), coll.L)
+    @test coll.up isa Vector{T} && coll.down isa Vector{T} && coll.g isa Vector{T}
+    @test length(coll.up) == length(coll.down) == length(coll.g) == COLL_N
+    @test coll.g == abs2.(coll.up) .+ abs2.(coll.down)
 
     # γ < 0, T_eq ≤ 0, rmax < 1, an rtol above 1 (1 + 2^-26 rounds to 1 in Float32), non-finite,
     # underflowing and Bool arguments throw, each with the phrase of its own guard.
@@ -152,15 +205,18 @@ end
         d, coll_big, T(4), ws)
     @test d.U == U0 && d.Λ == Λ0
     # A non-finite or negative state throws.
-    d_bad = _pure_state(basis)
-    d_bad.U[1, 1] = Complex{T}(NaN)
-    @test_throws r"^ArgumentError: coadjoint_collision_step!: d.U contains non-finite" coadjoint_collision_step!(
-        d_bad, coll, T(0.1), ws)
+    step!(d) = coadjoint_collision_step!(d, coll, T(0.1), ws)
+    for bad in (T(NaN), T(Inf))
+        d_bad = _pure_state(basis)
+        d_bad.U[1, 1] = Complex{T}(bad)
+        _throws_unchanged(
+            r"^ArgumentError: coadjoint_collision_step!: d.U contains non-finite", d_bad, step!)
+    end
     d_neg = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, COLL_N, 2), T[1, 0])
-    for bad in (-T(0.1), T(NaN))
+    for bad in (-T(0.1), T(NaN), T(Inf))
         d_neg.Λ[2] = bad
-        @test_throws r"^ArgumentError: coadjoint_collision_step!: d.Λ must be" coadjoint_collision_step!(
-            d_neg, coll, T(0.1), ws)
+        _throws_unchanged(
+            r"^ArgumentError: coadjoint_collision_step!: d.Λ must be", d_neg, step!)
     end
     # Inconsistent shapes of d.U and d.Λ throw.
     d_dim = _pure_state(basis)
@@ -199,7 +255,7 @@ end
     F = _unitary_dft(T, COLL_N)
     nmode(m) = m <= COLL_N ÷ 2 ? m - 1 : m - 1 - COLL_N
     transitions = Tuple{Int, Int, T}[]
-    for L in coll.L
+    for L in _dense_jumps(coll)
         L_hat = F * L * adjoint(F)
         for j in 1:COLL_N, i in 1:COLL_N
 
@@ -224,7 +280,7 @@ end
     coll_hot = CoadjointLindbladCollision(big_basis; γ = T(1), T_eq = T_hot)
     E_big(n) = (big(big_basis.hbar) * n)^2 / 2
     n_up = 0
-    for L in coll_hot.L
+    for L in _dense_jumps(coll_hot)
         L_hat = F * L * adjoint(F)
         for j in 1:COLL_N, i in 1:COLL_N
 
@@ -269,17 +325,73 @@ end
     @test 0 < loss[2] < loss[1] / 3
 end
 
+# The initial state of the dense comparison: a drifting Maxwellian with a density perturbation of
+# 10 %, of rank r0, on a momentum lattice |v| ≤ 6.
+function _drifting_maxwellian(::Type{T}, N::Int, r0::Int) where {T}
+    L = T(4π)
+    basis = CoadjointFourierBasis((zero(T), L), N; hbar = 6 * L / (T(π) * N))
+    f0(x, v) = (1 + cos(x / 2) / 10) * exp(-(v - 1)^2 / 2)
+    return CoadjointOrbitDistribution(basis, f0; rmax = r0, rtol = 0)
+end
+
+@testset "The step is the dense channel, $T" for T in (Float64, Float32)
+    # (N, rank of the state, rmax): full rank, at the cap, below it and above it, the cap 1, the
+    # smallest mesh, and 3 rmax just below, equal to and above N.
+    shapes = (
+        (32, 32, 32), (64, 8, 8), (64, 8, 24), (64, 24, 8), (64, 21, 21), (64, 22, 22),
+        (32, 4, 1), (32, 1, 1), (12, 3, 3), (12, 4, 4), (12, 5, 5), (12, 12, 4),
+        (4, 1, 1), (4, 2, 2), (4, 1, 4), (4, 4, 2), (4, 4, 4))
+    for (N, r0, rmax) in shapes, h in T[1e-3, 0.05, 5], T_eq in T[0.5, 1]
+        d = _drifting_maxwellian(T, N, r0)
+        @test size(d.U) == (N, r0)
+        coll = CoadjointLindbladCollision(d.basis; γ = 1, T_eq, rmax)
+        ws = CoadjointCollisionWorkspace(coll)
+        for _ in 1:3
+            ρ = _rho(d)
+            mass = sum(d.Λ)
+            ref = _dense_step(ρ, d.basis, h, T_eq, rmax)
+            swapped = _dense_step(ρ, d.basis, h, T_eq, rmax; swap = true)
+            @test coadjoint_collision_step!(d, coll, h, ws) === d
+            @test size(d.U) == (N, rmax) && length(d.Λ) == rmax
+            # The dense eigensolver of the reference has an error of the same order, and a cap in a
+            # cluster of eigenvalues raises both with the inverse of their gap.
+            bound = 2048 * eps(T) * opnorm(ref)
+            @test opnorm(_rho(d) - ref) <= bound
+            # The control: exchanged heating and cooling amplitudes change ρ' at first order in h,
+            # which is outside the bound for the two larger steps.
+            @test opnorm(swapped - ref) > T(1e-3) * h * opnorm(ref)
+            h > T(1e-3) && @test opnorm(swapped - ref) > bound
+            @test issorted(d.Λ; rev = true) && last(d.Λ) >= zero(T)
+            @test abs(sum(d.Λ) - mass) <= 64 * eps(T) * mass
+            @test _unitarity_error(d) <= 256 * eps(T)
+        end
+    end
+end
+
+@testset "The held bytes grow linearly in N, $T" for T in (Float64, Float32)
+    held = map((64, 512)) do N
+        basis = CoadjointFourierBasis((zero(T), T(4π)), N; hbar = T(0.375))
+        coll = CoadjointLindbladCollision(basis; γ = 1, T_eq = 1, rmax = 4)
+        Base.summarysize((coll, CoadjointCollisionWorkspace(coll)))
+    end
+    # Linear growth gives at most 8, and one N × N array raises the ratio above 8.5.
+    @test held[2] / held[1] <= 8.5
+end
+
 @testset "Trace-preserving Kraus operators, $T" for T in (Float64, Float32)
     basis = _coll_basis(T)
+    # The columns [K0, K1, K2] of the step on the identity are the Kraus operators in the momentum
+    # representation.
+    Id = Matrix{Complex{T}}(I, COLL_N, COLL_N)
     for γ in (T(0.25), T(1), T(5))
         coll = CoadjointLindbladCollision(basis; γ = γ, T_eq = T(1))
         # γ * dt from 1e-3 to the stiff 5.0 and beyond.
         for dt in (T(1e-3), T(0.2), T(5) / γ, T(1e3), floatmax(T) / max(γ, one(T)))
             # A large finite step, not the infinite-step limit.
             @test isfinite(dt) && isfinite(γ * dt)
-            K = _kraus_operators(coll, dt)
-            @test K isa Vector{Matrix{Complex{T}}}
-            @test length(K) == length(coll.L) + 1
+            B = fill(Complex{T}(NaN), COLL_N, 3 * COLL_N)
+            @test VlasovMethods._kraus_columns!(B, Id, coll, coll.γ * dt) === B
+            K = [B[:, (m * COLL_N + 1):((m + 1) * COLL_N)] for m in 0:2]
             S = sum(adjoint(Kj) * Kj for Kj in K)
             @test opnorm(S - I) < _kraus_tol(T)
         end
@@ -334,18 +446,35 @@ end
         # A zero state stays zero: no weight is kept, and none is rescaled.
         d0 = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, COLL_N, 1), T[0])
         coadjoint_collision_step!(d0, coll, T(0.5), ws)
+        @test size(d0.U) == (COLL_N, rmax) && length(d0.Λ) == rmax
         @test all(iszero, d0.Λ)
         @test _unitarity_error(d0) < _unitary_tol(T)
+        # So does a state whose assignable fields hold no orbital.
+        d0.U = zeros(Complex{T}, COLL_N, 0)
+        d0.Λ = T[]
+        coadjoint_collision_step!(d0, coll, T(0.5), ws)
+        @test size(d0.U) == (COLL_N, rmax) && d0.Λ == zeros(T, rmax)
+        @test _unitarity_error(d0) < _unitary_tol(T)
+        # At the rank cap the step writes into the arrays of the state.
+        U = d.U
+        Λ = d.Λ
+        coadjoint_collision_step!(d, coll, T(0.5), ws)
+        @test d.U === U && d.Λ === Λ
+        # The workspace carries nothing from the step of one state into the step of another.
+        d_used = _pure_state(basis)
+        d_new = _pure_state(basis)
+        coadjoint_collision_step!(d_used, coll, T(0.5), ws)
+        coadjoint_collision_step!(d_new, coll, T(0.5), CoadjointCollisionWorkspace(coll))
+        @test opnorm(_rho(d_used) - _rho(d_new)) <= 64 * eps(T)
     end
 end
 
 @testset "Non-negative weights in round-off on a rank-deficient ρ', $T" for T in (
     Float64, Float32)
-    # From a rank-1 state, ρ' has rank at most 1 + length(coll.L) < N, so most of its N
+    # From a rank-1 state, ρ' has rank at most 3, one per Kraus operator, so most of its N = 16
     # eigenvalues are zero up to round-off of either sign.
     basis = _coll_basis(T)
     coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1))
-    @test 1 + length(coll.L) < COLL_N
     ws = CoadjointCollisionWorkspace(coll)
     for dt in (T(1e-3), T(0.1), T(5))
         d = _pure_state(basis)
@@ -356,10 +485,10 @@ end
 end
 
 # The exact fixed point σ*_h = Fᴴ diag(π*) F of the Kraus map of `coll` with h = γ dt, where
-# π*_n ∝ exp(-E_n / T_eq) (1 + h g_n) and g = diag(F Σ_m L_mᴴ L_m Fᴴ), built from `coll.L`.
+# π*_n ∝ exp(-E_n / T_eq) (1 + h g_n) and g = diag(F Σ_m L_mᴴ L_m Fᴴ), built from the jumps.
 function _kraus_fixed_point(coll, basis::CoadjointFourierBasis{T}, h::T) where {T}
     F = _unitary_dft(T, basis.N)
-    g = real(diag(F * sum(adjoint(L) * L for L in coll.L) * adjoint(F)))
+    g = real(diag(F * sum(adjoint(L) * L for L in _dense_jumps(coll)) * adjoint(F)))
     π_n = exp.(-basis.T_kin ./ coll.T_eq) .* (one(T) .+ h .* g)
     π_n ./= sum(π_n)
     return F, π_n
@@ -547,86 +676,126 @@ end
     end
 end
 
-@testset "Overflow throws and leaves the state unchanged, $T" for T in (Float64, Float32)
+@testset "Weights at the ends of the range, $T" for T in (Float64, Float32)
     basis = _coll_basis(T)
-    # Four weights floatmax(T) / 2 on one and the same orbital e_1: ρ[1, 1] = 2 floatmax(T), so
-    # the mixed density matrix overflows.
+    overflow = r"^coadjoint_collision_step!: a new weight exceeds floatmax\("
+    outside = r"^coadjoint_collision_step!: the mixed density matrix of a positive mass is outside"
+    # Four weights floatmax(T) / 2 on one and the same orbital e_1, a mass of 2 floatmax(T): the
+    # leading new weight exceeds floatmax(T).
     coll = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1))
     ws = CoadjointCollisionWorkspace(coll)
     U1 = zeros(Complex{T}, COLL_N, 4)
     U1[1, :] .= one(T)
-    d = CoadjointOrbitDistribution(basis, U1, fill(floatmax(T) / 2, 4))
-    U0 = copy(d.U)
-    Λ0 = copy(d.Λ)
-    @test_throws r"^coadjoint_collision_step!: the mixed density matrix overflowed" coadjoint_collision_step!(
-        d, coll, T(1), ws)
-    @test isequal(d.U, U0) && isequal(d.Λ, Λ0)
+    _throws_unchanged(
+        overflow, CoadjointOrbitDistribution(basis, U1, fill(floatmax(T) / 2, 4)),
+        d -> coadjoint_collision_step!(d, coll, T(1), ws))
 
-    # Two weights floatmax(T) whose sum overflows: the mass rescaling of a rank cap overflows.
+    # Two weights floatmax(T): the rank cap rescales a new weight above floatmax(T).
     coll4 = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1), rmax = 4)
     ws4 = CoadjointCollisionWorkspace(coll4)
     U = zeros(Complex{T}, COLL_N, 2)
     U[1, 1] = U[2, 1] = U[1, 2] = inv(sqrt(T(2)))
     U[2, 2] = -inv(sqrt(T(2)))
-    d2 = CoadjointOrbitDistribution(basis, U, T[floatmax(T), floatmax(T)])
-    U0 = copy(d2.U)
-    Λ0 = copy(d2.Λ)
-    @test_throws r"^coadjoint_collision_step!: the eigendecomposition overflowed" coadjoint_collision_step!(
-        d2, coll4, T(1), ws4)
-    @test isequal(d2.U, U0) && isequal(d2.Λ, Λ0)
+    _throws_unchanged(
+        overflow, CoadjointOrbitDistribution(basis, U, T[floatmax(T), floatmax(T)]),
+        d -> coadjoint_collision_step!(d, coll4, T(1), ws4))
 
-    # A positive subnormal mass on a flat orbital: every entry of ρ' underflows to zero. The step
-    # throws rather than commit a zero spectrum, at the rank cap (rmax = 1) and below it, alone and
-    # in the Strang split, whose re-diagonalisation below the cap throws before any write.
+    # Two weights 0.75 floatmax(T) on the plane waves 3 and -5: their sum overflows and no new
+    # weight does, so the step is that of the weights 0.75, times floatmax(T).
+    waves = _unitary_dft(T, COLL_N)[:, [4, 12]]
+    d_big = CoadjointOrbitDistribution(basis, waves, fill(T(0.75) * floatmax(T), 2))
+    d_one = CoadjointOrbitDistribution(basis, waves, fill(T(0.75), 2))
+    @test !isfinite(sum(d_big.Λ))
+    coadjoint_collision_step!(d_big, coll, T(1), ws)
+    coadjoint_collision_step!(d_one, coll, T(1), ws)
+    @test all(isfinite, d_big.Λ)
+    @test d_one.Λ[1] < T(0.75)
+    @test isapprox(d_big.Λ ./ floatmax(T), d_one.Λ; rtol = 64 * eps(T))
+    d_big.Λ ./= floatmax(T)
+    @test opnorm(_rho(d_big) - _rho(d_one)) <= 64 * eps(T) * opnorm(_rho(d_one))
+
+    # The step is linear in the weights.
+    for s in (T(1e8), T(1e-8)), (c, w) in ((coll, ws), (coll4, ws4))
+
+        d_1 = _pure_state(basis)
+        coadjoint_collision_step!(d_1, c, T(0.1), w)
+        d_s = CoadjointOrbitDistribution(basis, d_1.U, s .* d_1.Λ)
+        coadjoint_collision_step!(d_1, c, T(0.5), w)
+        coadjoint_collision_step!(d_s, c, T(0.5), w)
+        @test isapprox(d_s.Λ, s .* d_1.Λ; rtol = 64 * eps(T))
+        @test opnorm(_rho(d_s) - s .* _rho(d_1)) <= 64 * eps(T) * s * opnorm(_rho(d_1))
+    end
+
+    # Orbitals whose entries are finite and far from norm one: the squares in ρ' overflow or
+    # underflow.
+    for u in (floatmax(T) / 2, sqrt(floatmax(T)), floatmin(T))
+        _throws_unchanged(
+            outside, CoadjointOrbitDistribution(basis, fill(Complex{T}(u), COLL_N, 1), T[1]),
+            d -> coadjoint_collision_step!(d, coll, T(1), ws))
+    end
+
+    # A largest weight just below floatmin(T) throws, although the mass of the two weights is above
+    # it, and floatmin(T) itself does not.
+    d_min = CoadjointOrbitDistribution(basis, waves, fill(prevfloat(floatmin(T)), 2))
+    _throws_unchanged(outside, d_min, d -> coadjoint_collision_step!(d, coll, T(1), ws))
+    d_min.Λ .= floatmin(T)
+    coadjoint_collision_step!(d_min, coll, T(1), ws)
+    @test isapprox(sum(d_min.Λ), 2 * floatmin(T); rtol = 64 * eps(T))
+
+    # A positive subnormal mass on a flat orbital: the weights of ρ' round to zero. The step throws
+    # rather than commit a zero spectrum, at the rank cap (rmax = 1) and below it, alone and in the
+    # Strang split, whose re-diagonalisation below the cap throws before any write.
     coll1 = CoadjointLindbladCollision(basis; γ = T(1), T_eq = T(1), rmax = 1)
     for (c, w) in ((coll1, CoadjointCollisionWorkspace(coll1)), (coll, ws), (coll4, ws4))
         d_tiny = CoadjointOrbitDistribution(basis, fill(Complex{T}(1 / 4), COLL_N, 1),
             T[nextfloat(zero(T))])
         U = d_tiny.U
         Λ = d_tiny.Λ
-        @test_throws r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed" coadjoint_collision_step!(
-            d_tiny, c, T(0.1), w)
+        @test_throws outside coadjoint_collision_step!(d_tiny, c, T(0.1), w)
         @test d_tiny.U === U && d_tiny.Λ === Λ
-        @test_throws r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed" coadjoint_step!(
-            d_tiny, CoadjointSplitting(), c, w, T(0.1))
+        @test_throws outside coadjoint_step!(d_tiny, CoadjointSplitting(), c, w, T(0.1))
         @test d_tiny.U === U && d_tiny.Λ === Λ
         @test isequal(Λ, T[nextfloat(zero(T))])
     end
 
-    # On N = 4 modes, F has the entries ±1/2 and ±i/2, so a subnormal step and the identity
-    # channel (γ = 0 in the split, below the rank cap) keep a diagonal ρ exact.
+    # On N = 4 modes, a subnormal step keeps a diagonal ρ up to round-off.
     basis4 = CoadjointFourierBasis((zero(T), T(COLL_L)), 4; hbar = T(0.2))
     E4 = Matrix{Complex{T}}(I, 4, 4)
-    function _throws_unchanged(pattern, d, step!)
-        U = d.U
-        Λ = d.Λ
-        U0 = copy(U)
-        Λ0 = copy(Λ)
-        @test_throws pattern step!(d)
-        @test d.U === U && d.Λ === Λ
-        @test isequal(d.U, U0) && isequal(d.Λ, Λ0)
-    end
-    # Finite weights of mass floatmax(T), on three position unit vectors: the sum of the
-    # retained eigenvalues, in their descending order, overflows.
+    # Finite weights of mass floatmax(T), on three position unit vectors: the step keeps them.
     a = floatmax(T) / 32
     w_big = T[a, a, floatmax(T) - (a + a)]
+    c4 = CoadjointLindbladCollision(basis4; γ = T(1), T_eq = T(1), rmax = 4)
+    d4 = CoadjointOrbitDistribution(basis4, E4[:, 1:3], w_big)
+    coadjoint_collision_step!(d4, c4, nextfloat(zero(T)), CoadjointCollisionWorkspace(c4))
+    @test isapprox(d4.Λ ./ floatmax(T), T[15 / 16, 1 / 32, 1 / 32, 0]; atol = 64 * eps(T))
     # Four subnormal weights nextfloat(0) at rank cap 3: the rescaled weights 4/3 nextfloat(0)
-    # round back to nextfloat(0) and lose a quarter of the mass.
-    w_sub = fill(nextfloat(zero(T)), 4)
-    overflow = r"^coadjoint_collision_step!: the eigendecomposition overflowed"
-    underflow = r"^coadjoint_collision_step!: the retained weights of a positive mass underflowed"
-    for (pattern, w, rmax) in ((overflow, w_big, 4), (underflow, w_sub, 3))
-        c = CoadjointLindbladCollision(basis4; γ = T(1), T_eq = T(1), rmax)
-        c0 = CoadjointLindbladCollision(basis4; γ = zero(T), T_eq = T(1), rmax)
-        ws_c = CoadjointCollisionWorkspace(c)
-        ws_c0 = CoadjointCollisionWorkspace(c0)
-        _throws_unchanged(
-            pattern, CoadjointOrbitDistribution(basis4, E4[:, 1:length(w)], w),
-            d -> coadjoint_collision_step!(d, c, nextfloat(zero(T)), ws_c))
-        _throws_unchanged(
-            pattern, CoadjointOrbitDistribution(basis4, E4[:, 1:length(w)], w),
-            d -> coadjoint_step!(d, CoadjointSplitting(), c0, ws_c0, T(1e-3)))
+    # would round back to nextfloat(0) and lose a quarter of the mass. The step throws, and so does
+    # the re-diagonalisation above the rank cap by the identity channel (γ = 0) in the split.
+    c = CoadjointLindbladCollision(basis4; γ = T(1), T_eq = T(1), rmax = 3)
+    c0 = CoadjointLindbladCollision(basis4; γ = zero(T), T_eq = T(1), rmax = 3)
+    ws_c = CoadjointCollisionWorkspace(c)
+    ws_c0 = CoadjointCollisionWorkspace(c0)
+    for step! in (d -> coadjoint_collision_step!(d, c, nextfloat(zero(T)), ws_c),
+        d -> coadjoint_step!(d, CoadjointSplitting(), c0, ws_c0, T(1e-3)))
+        _throws_unchanged(outside,
+            CoadjointOrbitDistribution(basis4, E4, fill(nextfloat(zero(T)), 4)), step!)
     end
+
+    # A subnormal weight whose ratio λ / N underflows to zero while √λ / √N is normal: paired
+    # with a compensating finite orbital of norm 1 / √λ, the orbital contributes unit weight and
+    # must survive the FFT normalisation.
+    λ_tiny = T(4) * nextfloat(zero(T))
+    @test iszero(λ_tiny / T(COLL_N)) && sqrt(λ_tiny) >= floatmin(T)
+    U_sub = zeros(Complex{T}, COLL_N, 2)
+    U_sub[1, 1] = one(T)
+    U_sub[2, 2] = one(T) / sqrt(λ_tiny)
+    d_sub = CoadjointOrbitDistribution(basis, U_sub, T[one(T), λ_tiny])
+    coadjoint_collision_step!(d_sub, coll, nextfloat(zero(T)), ws)
+    @test isapprox(d_sub.Λ[1:2], T[0.5, 0.5]; rtol = 64 * eps(T))
+    @test maximum(d_sub.Λ[3:end]) <= 64 * eps(T)
+    ρ_expected = zeros(Complex{T}, COLL_N, COLL_N)
+    ρ_expected[1, 1] = ρ_expected[2, 2] = T(0.5)
+    @test opnorm(_rho(d_sub) - ρ_expected) <= 64 * eps(T)
 end
 
 @testset "Strang-split coadjoint_step! with collisions, $T" for T in (Float64, Float32)
@@ -725,7 +894,7 @@ end
 
     # τ = nextfloat(0) at the rank cap, where τ / 2 rounds to zero: like the standalone collision
     # steps of length τ / 2, the split applies no collision half. Here a collision half would
-    # throw, because ρ' of the subnormal weight on a flat orbital underflows to zero. With γ = 4,
+    # throw, because the only weight of the state is subnormal. With γ = 4,
     # γ τ / 2 is nonzero and γ (τ / 2) is zero.
     for γ in (1, 4)
         coll_1 = CoadjointLindbladCollision(basis; γ = T(γ), T_eq = T(1), rmax = 1)
