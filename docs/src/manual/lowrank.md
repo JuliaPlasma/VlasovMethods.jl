@@ -541,10 +541,12 @@ density mode of 10 %, the cap 40 gives the momentum rate 0.991 ``\nu`` and chang
 by 1.0e-4. The cap 16 gives 0.565 ``\nu`` and changes the density mode by 19 %.
 `scripts/coadjoint_collision_rates.jl` measures these rates and those at other ``\hbar``.
 
-At a fixed rank cap `rmax` a step with one substep costs ``O(N \log N)`` operations for ``N`` modes,
-and each further substep ``O(N)``. The operator and its workspace hold ``O(N)`` numbers; at the
-default `rmax = length(basis)` a substep costs ``O(N^3)`` operations and the workspace holds
-``O(N^2)`` numbers.
+At a fixed rank cap `rmax`, the operator and its workspace hold ``O(N)`` numbers for ``N`` modes,
+and a step with one substep costs ``O(N \log N)`` operations once the input rank ``r`` is also
+bounded (including every step after recompression to `rmax`); an input above `rmax` takes
+``O(N r \log N + N r^2)`` work and ``O(N r)`` temporary storage. Each further substep costs
+``O(N)`` operations at a fixed `rmax`. At the default `rmax = length(basis)` a substep costs
+``O(N^3)`` operations and the workspace holds ``O(N^2)`` numbers.
 [`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
 collisionless step in a Strang splitting, which has the order one of the collision step:
 

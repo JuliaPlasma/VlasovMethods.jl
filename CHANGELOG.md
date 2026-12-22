@@ -75,6 +75,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   the momentum nor the energy. The collision step and the collisional Strang split have order one in
   time, and a rank cap must hold the Maxwellian at `T_eq`; the docstrings and the manual state both.
 
+- **`CoadjointLindbladCollision` removes its fields `L` and `F` and replaces them with `up` and
+  `down`.** In place of dense `N × N` jump-operator matrices `L` and `F`, the operator now stores
+  the `O(N)` jump-amplitude vectors `up` and `down` (without the factor `ν T_eq / hv²` of the rates)
+  from each momentum to the next higher and next lower lattice momentum in the order of `basis.v`
+  (see Performance). Code that accesses `coll.L` or `coll.F` must be updated to use `coll.up` and
+  `coll.down`.
+
 ### Bug Fixes
 
 - **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
@@ -130,19 +137,22 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Performance
 
-- **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`,
-  not `O(N³)` (the part of K295 on the cost).**
-  `coadjoint_collision_step!` applies the jumps as shifts of the momentum lattice to the orbitals
-  and takes the eigenpairs of the new state from a QR decomposition of an `N × 3r` factor and an
-  eigenproblem of size `min(N, 3r)`, in place of dense `N × N` products and an `N × N`
-  eigenproblem. This rewrite alone, without the rate `ν` and the substeps under Breaking Changes,
-  keeps the Kraus channel, the rank cap, the cutoff `rtol` and the rescaling to the mass: over the
-  runs of its testset "The step is the dense channel", the new state of base and head differs from
-  that of a dense channel by at most `300 eps(T)` in the operator norm, relative to the norm of the
-  state. The eigenvectors can differ by a phase, or by a rotation in a degenerate eigenspace.
-  `CoadjointLindbladCollision` **loses its fields `L` and `F`** and has the new fields `up` and
-  `down`, the amplitudes of the jumps from each momentum to the next higher and the next lower one,
-  in the order of `basis.v`.
+- **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`
+  and bounded input rank `r`, not `O(N³)` (the part of K295 on the cost).**
+  `coadjoint_collision_step!` applies the jumps as shifts of the momentum
+  lattice to the orbitals and takes the eigenpairs of the new state from a QR decomposition of an
+  `N × 3r` factor (padded to `3 rmax` in the preallocated workspace when `r ≤ rmax`) and an
+  eigenproblem of size `min(N, 3r)` (or `min(N, 3 rmax)` when `r ≤ rmax`), in place of dense
+  `N × N` products and an `N × N` eigenproblem. Thus the `O(N log N)` cost of a step with one
+  substep holds when the input rank `r` is also bounded (such as `r ≤ rmax`, including every step
+  after recompression to `rmax`), whereas an input with `r > rmax` allocates temporary buffers of
+  size `O(N r)` and costs `O(N r log N + N r²)`. This rewrite alone, without the rate `ν` and the
+  substeps under Breaking Changes, keeps the Kraus channel, the rank cap, the cutoff `rtol` and the
+  rescaling to the mass: over the runs of its testset "The step is the dense channel", the new state
+  of base and head differs from that of a dense channel by at most `300 eps(T)` in the operator
+  norm, relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation
+  in a degenerate eigenspace. `CoadjointLindbladCollision` stores those `O(N)` shift amplitudes in
+  `up` and `down` rather than dense jump matrices (see Breaking Changes).
   With `scripts/coadjoint_collision_cost.jl` (`Float64`, `ħ = 0.375`, minimum of 20 warm steps, one
   BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 43.9 on the
   head):

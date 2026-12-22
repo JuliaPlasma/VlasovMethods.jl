@@ -411,14 +411,16 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     # The weights enter relative to the largest one, so neither they nor their sum overflow.
     λ_max = maximum(Λ; init = zero(T))
     λ_unit = iszero(λ_max) ? one(T) : λ_max
+    # The factors 1/√N and √N make the unnormalised forward and 1/N-scaled inverse FFTs unitary.
+    sqrtN = sqrt(T(N))
     mass = zero(T)
     # Zero columns pad a state below the rank cap.
     fill!(A, zero(Complex{T}))
     @inbounds for a in 1:r
         λ = Λ[a] / λ_unit
         mass += λ
-        # The factor 1/√N makes the unnormalised FFT unitary.
-        s = sqrt(λ / T(N))
+        # Take sqrt(λ) before dividing by √N so a tiny nonzero weight cannot underflow first.
+        s = sqrt(λ) / sqrtN
         for j in 1:N
             A[j, a] = s * U[j, a]
         end
@@ -459,11 +461,9 @@ function _kraus_recompress!(d::CoadjointOrbitDistribution{T},
     # Both arrays exist before either field changes, so a failed allocation leaves d intact.
     U_next = r == rmax ? U : Matrix{Complex{T}}(undef, N, rmax)
     Λ_next = r == rmax ? Λ : Vector{T}(undef, rmax)
-    # The factor √N makes the inverse FFT, which holds 1/N, unitary.
-    s = sqrt(T(N))
     @inbounds for a in 1:rmax, j in 1:N
 
-        U_next[j, a] = s * A[j, r_A + 1 - a]
+        U_next[j, a] = sqrtN * A[j, r_A + 1 - a]
     end
     copyto!(Λ_next, Λ_new)
     d.U = U_next
