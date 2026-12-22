@@ -71,9 +71,15 @@ their own, except for what they removed and narrowed, which is listed in full be
   | 64 | 0.375 | 0.724 | 0.997 |
   | 128 | 0.1875 | 0.463 | 0.999 |
 
-  The operator keeps the mass and the positivity, and the density up to `O(ħ²)`. It keeps neither
-  the momentum nor the energy. The collision step and the collisional Strang split have order one in
-  time, and a rank cap must hold the Maxwellian at `T_eq`; the docstrings and the manual state both.
+  The operator keeps the mass and the positivity, and the density up to `O(ħ²)`: the density mode
+  `k` decays at the rate `ν ħ² k² / (16 T_eq)` on a lattice that the state does not fill to its
+  edge, and faster at the edge. It keeps neither the momentum nor the energy. The collision step and
+  the collisional Strang split have order one in time.
+
+  A rank cap `rmax` must hold the Maxwellian at `T_eq`, because each substep cuts the state to
+  `rmax` orbitals and the step restores the mass only. In the run of the table with `N = 64`, the cap 40
+  gives the momentum rate 0.991 `ν` and changes the density mode by 1.0e-4; the cap 16 gives
+  0.565 `ν` and changes the density mode by 19 %.
 
 - **`CoadjointLindbladCollision` removes its fields `L` and `F` and replaces them with `up` and
   `down`.** In place of dense `N × N` jump-operator matrices `L` and `F`, the operator now stores

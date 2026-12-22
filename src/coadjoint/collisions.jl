@@ -486,8 +486,8 @@ K_0 = \Bigl(I - h_s \sum_j L_j^\dagger L_j\Bigr)^{1/2} , \qquad
 K_j = \sqrt{h_s}\, L_j ,
 ```
 
-so that ``\sum_j K_j^\dagger K_j = I`` and ``\rho' \succeq 0``, and each momentum keeps at least half
-of its weight in a substep. The Gibbs state of `coll` is a fixed point of the step for every `dt`.
+so that ``\sum_j K_j^\dagger K_j = I`` and ``\rho' \succeq 0``, and each momentum keeps at least
+half of its weight in a substep. The Gibbs state of `coll` is a fixed point of the step for every `dt`.
 
 The step agrees with ``e^{\Delta t \mathcal{D}}`` to first order in `dt`: it has order one while one
 substep is enough. A substep covers at most the time
@@ -521,9 +521,9 @@ non-finite entries of `d.U` or `d.Λ` or a negative `d.Λ`. Throws a `DimensionM
 without `length(d.basis)` rows, for a `d.U` with more than `length(d.basis)` columns, and for a
 `d.Λ` whose length is not the column count of `d.U`. The weights enter relative to the largest one,
 so a sum of `d.Λ` above `floatmax(T)` is no error. Throws an `ErrorException` and leaves `d`
-unchanged where a new weight exceeds `floatmax(T)`, where the largest weight of a positive mass is below `floatmin(T)`, so that the
-rounding of the new weights would lose mass, and where a `d.U` far from orthonormal makes
-``\rho'`` overflow or underflow.
+unchanged where a new weight exceeds `floatmax(T)`, where the largest weight of a positive mass is
+below `floatmin(T)`, so that the rounding of the new weights would lose mass, and where a `d.U` far
+from orthonormal makes ``\rho'`` overflow or underflow.
 """
 function coadjoint_collision_step!(
         d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},

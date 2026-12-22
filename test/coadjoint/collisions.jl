@@ -585,8 +585,8 @@ end
 
 @testset "Non-negative weights in round-off on a rank-deficient ρ', $T" for T in (
     Float64, Float32)
-    # From a rank-1 state, one substep gives ρ' of rank at most 3, one per Kraus operator, so most of
-    # its N = 16 eigenvalues are zero up to round-off of either sign.
+    # From a rank-1 state, one substep gives ρ' of rank at most 3, one per Kraus operator, so most
+    # of its N = 16 eigenvalues are zero up to round-off of either sign.
     basis = _coll_basis(T)
     coll = _jump_coll(basis; rate = T(1), T_eq = T(1))
     ws = CoadjointCollisionWorkspace(coll)
@@ -724,8 +724,8 @@ end
     coll0 = _jump_coll(basis; rate = zero(T), T_eq = T(1))
     coll1 = _jump_coll(basis; rate = T(1), T_eq = T(1))
     ws = CoadjointCollisionWorkspace(coll1)
-    # So is a positive dt for which ν dt, or h = ν dt T_eq / hv² alone, underflows to zero, and ν = 0
-    # or dt = 0 where T_eq / hv overflows.
+    # So is a positive dt for which ν dt, or h = ν dt T_eq / hv² alone, underflows to zero, and
+    # ν = 0 or dt = 0 where T_eq / hv overflows.
     cold = CoadjointLindbladCollision(basis; ν = T(1), T_eq = T(0.01))
     hot0 = CoadjointLindbladCollision(basis; ν = zero(T), T_eq = floatmax(T) / 2)
     hot1 = CoadjointLindbladCollision(basis; ν = T(1), T_eq = floatmax(T) / 2)
@@ -820,6 +820,14 @@ end
             outside, CoadjointOrbitDistribution(basis, fill(Complex{T}(u), COLL_N, 1), T[1]),
             d -> coadjoint_collision_step!(d, coll, T(1), ws))
     end
+    # An orbital of squared norm floatmax(T) / 4 does not: the transform to the momentum
+    # representation keeps the norm. The step rescales to the mass 1.
+    u = sqrt(floatmax(T) / (4 * COLL_N))
+    d_large = CoadjointOrbitDistribution(basis, fill(Complex{T}(u), COLL_N, 1), T[1])
+    d_unit = CoadjointOrbitDistribution(basis, fill(Complex{T}(1 / 4), COLL_N, 1), T[1])
+    coadjoint_collision_step!(d_large, coll, T(1), ws)
+    coadjoint_collision_step!(d_unit, coll, T(1), ws)
+    @test opnorm(_rho(d_large) - _rho(d_unit)) <= 64 * eps(T)
 
     # A largest weight just below floatmin(T) throws, although the mass of the two weights is above
     # it, and floatmin(T) itself does not.
@@ -870,8 +878,8 @@ end
 
     # A subnormal weight whose ratio λ / N underflows to zero while √λ / √N is normal: paired
     # with a compensating finite orbital of norm 1 / √λ, the orbital contributes unit weight and
-    # must survive the FFT normalisation. The step is so short that it keeps ρ to round-off, and
-    # ν dt is not zero, so it is no no-op.
+    # must survive the FFT normalisation. The step is so short that it keeps ρ to round-off, but
+    # ν dt does not underflow to zero, where the step would return d unchanged.
     dt_tiny = 100 * nextfloat(zero(T))
     @test coll.ν * dt_tiny > zero(T)
     λ_tiny = T(4) * nextfloat(zero(T))
