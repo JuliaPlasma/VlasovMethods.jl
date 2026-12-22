@@ -62,7 +62,45 @@ end
             4.0, 4.0, 1.0, 4.0, 8; q = 0.0)
 
         # B0 == 0 falls back to unquantised target
-        @test coadjoint_magnetic_hbar(4.0, 6.0, 0.0, 4.0, 8) ≈ coadjoint_hbar(4.0, 4.0, 8)
+        @test coadjoint_magnetic_hbar(4.0, 6.0, 0.0, 4.0, 8) ≈ sqrt(24) * 4 / (π * sqrt(8))
+        @test coadjoint_magnetic_hbar(4, 6, 0, 4, 8) isa Float64
+
+        # The target is √(Lx Ly) V_eff / (π √rank), also for Lx ≠ Ly and a rank that is no
+        # square. With B0 ≠ 0 the flux is the integer nearest to the flux of the target.
+        for T in (Float64, Float32),
+            (Lx, Ly, R) in ((4π, 4π, 64), (4π, 3π, 144), (2π, 9π, 100), (4.0, 6.0, 7))
+
+            ħ_exact = sqrt(Lx * Ly) * 4 / (π * sqrt(R))
+            ħ_0 = coadjoint_magnetic_hbar(T(Lx), T(Ly), zero(T), T(4), R)
+            @test ħ_0 isa T
+            @test ħ_0 ≈ ħ_exact rtol=8 * eps(T)
+            # four times the rank halves the target; the formula of one dimension quarters it
+            ħ_4 = coadjoint_magnetic_hbar(T(Lx), T(Ly), zero(T), T(4), 4R)
+            @test ħ_4 ≈ ħ_0 / 2 rtol=8 * eps(T)
+            ħ_B = coadjoint_magnetic_hbar(T(Lx), T(Ly), T(1.3), T(4), R)
+            @test ħ_B isa T
+            flux = T(1.3) * Lx * Ly / (2π * ħ_B)
+            @test abs(flux - round(flux)) < 16 * eps(T) * flux
+            @test abs(flux - T(1.3) * Lx * Ly / (2π * ħ_exact)) <= 0.5 + 16 * eps(T) * flux
+        end
+
+        # `rank` orbitals at that ħ hold a Maxwellian of temperature 1, whose mass outside
+        # |vx|, |vy| ≤ 4 is 1.3e-4
+        maxwellian(x, y, vx, vy) = exp(-(vx^2 + vy^2) / 2) / (2π)
+        for N in (8, 16)
+            basis = CoadjointFourierBasis2D(
+                4π, 4π, N, N; hbar = coadjoint_magnetic_hbar(4π, 4π, 0.0, 4.0, 64))
+            d = CoadjointOrbitDistribution2D(
+                basis, maxwellian; rmax = 64, rescale_mass = false)
+            @test sum(d.Λ) / (4π)^2 > 1 - 1e-3
+        end
+
+        # A target outside the range of T is refused
+        for T in (Float64, Float32), s in (floatmin(T), floatmax(T))
+
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: target hbar = .* is not finite and ≥ floatmin" coadjoint_magnetic_hbar(
+                s, s, one(T), s, 1)
+        end
 
         # Quantised flux check in Float64 and Float32 with both signs of B0 and q,
         # and default q = -1 preserving Float32 precision
