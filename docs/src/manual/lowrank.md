@@ -498,31 +498,66 @@ invs = coadjoint_invariants(d)
 
 ### Kraus Lindblad collisions on the coadjoint orbit
 
-[`CoadjointLindbladCollision`](@ref)`(basis; γ, T_eq, rmax = length(basis), rtol = 0)` adds a
+[`CoadjointLindbladCollision`](@ref)`(basis; ν, T_eq, rmax = length(basis), rtol = 0)` adds a
 linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
-Its jump operators join neighbouring lattice momenta; the heating jumps carry the
-detailed-balance factor ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, so the Lindblad generator
-vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``. The collisions
-keep the spatial density up to ``O(\hbar^2)`` as long as the state does not reach the edge of the
-momentum lattice.
-[`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies the exact trace-preserving Kraus
-channel
+The collision rate `ν` is that of the operator
+``\nu\, \partial_v (v f + T_{\mathrm{eq}}\, \partial_v f)``: the mean momentum relaxes at ``\nu`` and
+the kinetic energy above equilibrium at ``2 \nu``, for every ``\hbar``. To leading order the lattice
+spacing ``h_v = 2 \pi \hbar / L`` lowers the two rates by the relative amounts
+``h_v^2 / (6 T_{\mathrm{eq}})`` and ``h_v^2 / (4 T_{\mathrm{eq}})``, and a time step with ``m``
+substeps raises them by ``\nu \Delta t / (2m)`` and ``\nu \Delta t / m``.
+
+Two jump operators join neighbouring lattice momenta. With
+``x = (E_{n+1} - E_n) / T_{\mathrm{eq}}`` and ``B(x) = x / (e^x - 1)``, the jumps
+``v_n \to v_{n+1}`` and back have the rates ``B(x)`` and ``B(-x)``, in units of
+``\nu T_{\mathrm{eq}} / h_v^2``. They obey detailed balance, so the Lindblad generator vanishes on the
+discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
+[`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies a trace-preserving Kraus channel in
+``m = \max(1, \lceil 2 h \max g \rceil)`` substeps of length ``h_s = h / m``, with
+``h = \nu\, \Delta t\, T_{\mathrm{eq}} / h_v^2`` and the diagonal ``g`` of
+``\sum_{j=1}^{2} L_j^\dagger L_j``:
 
 ```math
-K_0 = \Bigl(I + \gamma\,\Delta t \sum_m L_m^\dagger L_m\Bigr)^{-1/2} , \qquad
-K_m = \sqrt{\gamma\,\Delta t}\, L_m K_0 , \qquad \sum_j K_j^\dagger K_j = I ,
+K_0 = \Bigl(I - h_s \sum_{j=1}^{2} L_j^\dagger L_j\Bigr)^{1/2} , \qquad
+K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) , \qquad
+\sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I ,
 ```
 
-and re-diagonalises ``\rho' = \sum_j K_j \rho K_j^\dagger`` to rank `rmax`. The weights stay
-non-negative and the mass is conserved to round-off for every `dt ≥ 0` with a finite `γ dt`. An
+and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each substep. The
+Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt` while one
+substep is enough, and at larger steps its error stays below a bound of order
+``h_v^2 / T_{\mathrm{eq}}``. At a fixed ``\nu \Delta t`` the number of substeps grows as
+``\hbar^{-2}``, and a step that needs more than 100 000 substeps throws an `ArgumentError`.
+
+The step keeps
+
+  - the mass, to round-off, and the non-negative weights;
+  - the spatial density up to ``O(\hbar^2)``: the density mode ``k`` decays at the rate
+    ``\nu \hbar^2 k^2 / (16 T_{\mathrm{eq}})`` as long as the state does not reach the edge of the
+    momentum lattice, where the density is lost faster.
+
+It keeps neither the momentum nor the energy, which relax to the equilibrium at rest. An
 explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` also conserves the mass,
-because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`. The
-fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
+because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`.
+
+The rank cap `rmax` must hold the Maxwellian at `T_eq`, because each substep cuts the state to
+`rmax` orbitals and the step restores the mass only. With 64 modes on ``L = 4\pi``,
+``\hbar = 0.375`` and ``T_{\mathrm{eq}} = 1``, over ``\nu t = 0.2`` from a Maxwellian with drift 1 and a
+density mode of 10 %, the cap 40 gives the momentum rate 0.991 ``\nu`` and changes the density mode
+by 1.0e-4. The cap 16 gives 0.565 ``\nu`` and changes the density mode by 19 %.
+`scripts/coadjoint_collision_rates.jl` measures these rates and those at other ``\hbar``.
+
+At a fixed rank cap `rmax`, the operator and its workspace hold ``O(N)`` numbers for ``N`` modes,
+and a step with one substep costs ``O(N \log N)`` operations once the input rank ``r`` is also
+bounded (including every step after recompression to `rmax`); an input above `rmax` takes
+``O(N r \log N + N r^2)`` work and ``O(N r)`` temporary storage. Each further substep costs
+``O(N)`` operations at a fixed `rmax`. At the default `rmax = length(basis)` a substep costs
+``O(N^3)`` operations and the workspace holds ``O(N^2)`` numbers.
 [`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
-collisionless step in a Strang splitting:
+collisionless step in a Strang splitting, which has the order one of the collision step:
 
 ```julia
-coll = CoadjointLindbladCollision(basis; γ = 1.0, T_eq = 1.0)
+coll = CoadjointLindbladCollision(basis; ν = 0.1, T_eq = 1.0)
 ws = CoadjointCollisionWorkspace(coll)
 coadjoint_collision_step!(d, coll, 0.1, ws)
 coadjoint_step!(d, CoadjointSplitting(), coll, ws, 0.1)

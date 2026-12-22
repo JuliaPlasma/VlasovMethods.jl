@@ -1174,28 +1174,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K180 · The four `measure_*` functions of `scripts/spline_parity_benchmark.jl` hold four copies of one sample loop, which differ only in the stepper and in how the coefficient matrix is formed.
 
-- **location:** `scripts/spline_parity_benchmark.jl:124`
-- **evidence:** `measure_galerkin` (lines 124–165), `measure_parity` (168–213),
-  `measure_lowrank_parity` (216–260) and `measure_projector_splitting` (263–307) each repeat the
-  initial energy drift and L² drift after the warm-up (lines 137, 183, 230, 277), the
-  `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and the running maxima of
-  both drifts (lines 140, 186, 233, 280), and the record `Dict` of the same keys (ending at lines
-  165, 213, 260, 307). A change of a drift or a key has to be made four times, and a copy that is
-  missed records a different quantity under the same key with no error.
+- **location:** `scripts/spline_parity_benchmark.jl` `function measure_galerkin(`
+- **evidence:** `measure_galerkin`, `measure_parity`, `measure_lowrank_parity` and
+  `measure_projector_splitting` each repeat the first changes of the invariants and of the L² norm
+  after the warm-up, the `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and
+  the running maxima, and the record `Dict` of the same keys. The entries of the two energies and
+  the mass come from one function, `conservation_entries`. A change of the L² drift or of another
+  key has to be made four times, and a copy that is missed records a different quantity under the
+  same key with no error.
 - **kind:** defect
 - **found:** #179
 
 ### K181 · `package_versions` and `write_record` exist in three copies in `scripts/`, and the record that they write does not identify the commit of VlasovMethods that made it.
 
-- **location:** `scripts/spline_parity_benchmark.jl:311`
-- **evidence:** `package_versions` is at `scripts/spline_parity_benchmark.jl:311`,
-  `scripts/spline_parity_probes.jl:227` and `scripts/geometric_integrators_scaling.jl:220`, with
-  the same body; `write_record` is at `scripts/spline_parity_benchmark.jl:383`,
-  `scripts/spline_parity_probes.jl:257` and `scripts/geometric_integrators_scaling.jl:130`, with
-  the same body. `scripts/options.jl`, which all three include, holds neither. The metadata of
-  each record is the Julia version, the threads, the load average and `pkgversion` of each
-  package; `grep -n "commit\|git"` over the three scripts finds nothing, so a record of an
-  unreleased branch carries the same `VlasovMethods` version as one of `main`.
+- **location:** `scripts/spline_parity_benchmark.jl` `function package_versions()`
+- **evidence:** `scripts/spline_parity_benchmark.jl`, `scripts/spline_parity_probes.jl` and
+  `scripts/geometric_integrators_scaling.jl` each define `function package_versions()` with the same
+  body and `function write_record(dir, record)` with the same body. `scripts/options.jl`, which
+  all three include, holds neither. The metadata of each record is the Julia version, the threads,
+  the load average and `pkgversion` of each package; `grep -n "commit\|git"` over the three scripts
+  finds nothing, so a record of an unreleased branch carries the same `VlasovMethods` version as
+  one of `main`.
 - **kind:** defect
 - **found:** #179
 
@@ -1637,11 +1636,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #211
 
-### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `min(Lx, Ly) * V_eff` overflows.
+### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `√Lx * √Ly * V_eff` overflows.
 
-- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))`
-- **evidence:** the target is the plain-`T` product `min(Lx, Ly) * V_eff` divided by `π rank`.
-  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 16; q = 1f0)` throws
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt_rank)`
+- **evidence:** the target is the plain-`T` product `√Lx * √Ly * V_eff` divided by `π √rank`.
+  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 256; q = 1f0)` throws
   `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
   because `1f19 * 4f19` overflows `Float32`. A 256-bit evaluation from the same inputs gives the
   target `7.96e36`, the flux `1.0` and the quantised `hbar` `7.96e36`, all finite in `Float32`. With
@@ -1707,22 +1706,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect (a limit of the Krylov solve)
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out
-
-### K220 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
-
-- **location:** `src/coadjoint/collisions.jl` `all(isfinite, R) ||`
-- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`src/coadjoint/collisions.jl`
-  `all(isfinite, R) ||` checks it) and the mass `sum(d.Λ)` (`src/coadjoint/collisions.jl`
-  `mass0 += Λ[a]`, used in the rescaling `src/coadjoint/collisions.jl` `scale = mass0 / kept`)
-  in plain `T` arithmetic. On overflow it throws `ErrorException` and leaves `d` unchanged. On
-  `CoadjointFourierBasis((0.0, 2π), 16; hbar = 0.2)`, four weights `floatmax(T) / 2` on the
-  orbital `e_1` throw `the mixed density matrix overflowed`, and with `rmax = 4` the two weights
-  `floatmax(T)` of an orthonormal pair throw `the eigendecomposition overflowed`, although each
-  weight is finite (the testset "Overflow throws and leaves the state unchanged" of
-  `test/coadjoint/collisions.jl`).
-- **kind:** defect
-- **found:** 2026-12-11; a limit of the decided form: plain `T` arithmetic with explicit
-  `isfinite` overflow checks and rollback, as for `coadjoint_step!` (K191)
 
 ### K221 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
 
@@ -2676,40 +2659,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`, and the spline parity scripts report the energy of the gauge only.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`.
 
-- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`,
-  `scripts/spline_parity_benchmark.jl`
+- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
 - **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
   `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
-  method for a spline low-rank state or a `LowRankParityDistribution`. The parity scripts call the
-  internal `_spline_energy` with the gauge of the model, which gives `H̃ = H - (V²/2) M` in the
-  shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`),
-  while the physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative
-  change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
-  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
-  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
-  report the first number only. The low-rank steps return no norm of the part that the truncation
-  discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
-  grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
-  mass and energy are at round-off. The low-rank parity methods have no `run!` that writes these
-  numbers.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate, and the collision step costs `O(N³)`.
-
-- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`,
-  `src/coadjoint/collisions.jl` `function _kraus_recompress!(`
-- **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
-  `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
-  `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
-  collisional Strang step has order one (0.94 and 0.99 measured), because the Kraus channel is
-  first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
-  channel; no docstring states the order of the Strang step or that the two invariants are lost.
-  With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
-  at `rmax = 16` and to 0.225 at `rmax = 8`. The step works on dense `N × N` matrices and took 58 to
-  99 ms at `N = 512` and rank 8, against less than 0.2 ms for a collisionless step.
+  method for a spline low-rank state or a `LowRankParityDistribution`. In the shifted gauge a run
+  keeps `H̃ = H - (V²/2) M` and not the physical energy `H`. At `V = 3.5` a shifted run keeps `H̃` to
+  relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change
+  `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching
+  `ΔH = (V²/2) ΔM`, since `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`). The low-rank steps
+  return no norm of the part that the truncation discards: `AugmentedBUG(1e-10; rmax = 4)` discards
+  2.9e-4 in the audit's test without a signal. A grid two-stream run of rank (8, 8) reaches
+  `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while mass and energy are at round-off. The
+  low-rank parity methods have no `run!` that writes these numbers.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2734,16 +2697,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   holds 12 % and has 0.26 instead of 1.5. The mass of the returned state is right in both, so
   nothing shows the loss. In 1D a lattice with `v_max = 2` for a wider `f₀` keeps 2.0 of a mass of
   12.6, and the negative part of an `f₀` that changes sign is clipped, both without a message.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K298 · `coadjoint_magnetic_hbar` takes the number of modes per axis as `rank`, not the rank of the 2D state.
-
-- **location:** `src/coadjoint/magnetic.jl` `function coadjoint_magnetic_hbar(`
-- **evidence:** The target `min(Lx, Ly) V_eff / (π rank)` is the formula of one dimension, while a 2D
-  state needs about `rank²` orbitals at that `ħ`. With `rank = 64` and 64 orbitals the state holds
-  15 % of the mass of a Maxwellian; with `rank = 8` and 64 orbitals it holds 99.97 %. The docstring
-  does not say which rank it means.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2884,6 +2837,23 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
+
+### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
+
+- **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
+- **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
+  `ρ'` lose orthogonality in rare steps of a long run. On
+  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from the plane wave `k = 7` with
+  `ν = 0.05 hv² / T_eq`, 4000 steps of `dt = 1` with one substep each and 100 values of `T_eq`
+  between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a run exceeds the bound in 3 runs in
+  `Float32` (largest 12082 eps) and in 1 run in `Float64` (largest 30630 eps). With `ν` 20 times as
+  large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
+  1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
+  entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
+  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
+- **kind:** defect
+- **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
+  its pull request
 
 ### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
 
