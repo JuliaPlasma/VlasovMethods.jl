@@ -22,8 +22,8 @@ _bernoulli_rate(x::T) where {T} = iszero(x) ? one(T) : x / expm1(x)
 # lowest none down: their amplitudes are zero, so a cyclic shift carries nothing across the end of
 # the lattice. One operator holds every jump up and one every jump down, so each Lᴴ L is diagonal.
 # Each operator shifts the whole lattice, across v = 0 too: the coherences ρ[n + k, n], whose sum
-# over n is the density mode k, then move with the populations. Operators split at v = 0 would destroy the coherences between the two branches, and
-# with them the density.
+# over n is the density mode k, then move with the populations. Operators split at v = 0 would
+# destroy the coherences between the two branches, and with them the density.
 function _thermal_ladder(basis::CoadjointFourierBasis{T}, T_eq::T) where {T}
     N = basis.N
     E = basis.T_kin
@@ -49,10 +49,11 @@ the kinetic energies `basis.T_kin` at temperature `T_eq`.
 
 The collision rate `ν ≥ 0` is that of the linear Fokker–Planck operator
 ``\nu\, \partial_v (v f + T_{\mathrm{eq}}\, \partial_v f)``, for every ``\hbar``: the mean momentum
-relaxes at ``\nu`` and the kinetic energy above equilibrium at ``2 \nu``, up to a relative error of
-``h_v^2 / (6 T_{\mathrm{eq}})`` with the spacing ``h_v = 2 \pi \hbar / L`` of the momentum lattice,
-`basis.hv`, and of ``\nu \Delta t / (2m)`` from a [`coadjoint_collision_step!`](@ref) with ``m``
-substeps.
+relaxes at ``\nu`` and the kinetic energy above equilibrium at ``2 \nu``. To leading order the
+spacing ``h_v = 2 \pi \hbar / L`` of the momentum lattice, `basis.hv`, lowers the two rates by the
+relative amounts ``h_v^2 / (6 T_{\mathrm{eq}})`` and ``h_v^2 / (4 T_{\mathrm{eq}})``, and a
+[`coadjoint_collision_step!`](@ref) with ``m`` substeps raises them by ``\nu \Delta t / (2m)`` and
+``\nu \Delta t / m``.
 
 The generator is ``\mathcal{D}(\rho) = \nu \tfrac{T_{\mathrm{eq}}}{h_v^2} \sum_m \left(L_m \rho
 L_m^\dagger - \tfrac{1}{2} \{L_m^\dagger L_m, \rho\}\right)`` with two jump operators
@@ -71,11 +72,12 @@ The operator keeps the mass and the positivity of ``\rho``. It keeps the spatial
 lattice, where the density is lost faster. It keeps neither the momentum nor the energy, which relax
 at ``\nu`` and ``2 \nu`` towards the fixed equilibrium at rest.
 
-The rank cap `rmax` must hold the Maxwellian at `T_eq`, because each step cuts the state to `rmax`
-orbitals and rescales only the mass. With 64 modes on ``L = 4\pi``, ``\hbar = 0.375`` and
-``T_{\mathrm{eq}} = 1``, over ``\nu t = 0.2`` from a Maxwellian with drift 1 and a density mode of
-10 %, the cap 40 gives the momentum rate ``\nu`` to 2 % and keeps the density mode to 1e-3, and
-the cap 16 misses the rate by more than 20 % and changes the density mode by more than 5 %.
+The rank cap `rmax` must hold the Maxwellian at `T_eq`, because each substep cuts the state to
+`rmax` orbitals and the step restores the mass only. With 64 modes on ``L = 4\pi``,
+``\hbar = 0.375`` and ``T_{\mathrm{eq}} = 1``, over ``\nu t = 0.2`` from a Maxwellian with drift 1
+and a density mode of 10 %, the cap 40 gives the momentum rate ``\nu`` to 2 % and keeps the density
+mode to 1e-3, and the cap 16 misses the rate by more than 20 % and changes the density mode by more
+than 5 %.
 
 Fields:
 
@@ -515,11 +517,11 @@ writing to `d.U` and `d.Λ`.
 Throws an `ArgumentError` for a `Bool`, non-finite or negative `dt`, for a `ν * dt` that
 overflows, for a step that needs more than 100 000 substeps, for a basis of `coll` or `ws` that
 differs from `d.basis` in `N`, domain or `hbar`, for a workspace of another rank cap, and for
-non-finite entries of `d.U` or `d.Λ` or a negative `d.Λ`. Throws a `DimensionMismatch` for a `d.U` without `length(d.basis)` rows, for a `d.U` with
-more than `length(d.basis)` columns, and for a `d.Λ` whose length is not the column count of
-`d.U`. The weights enter relative to the largest one, so a sum of `d.Λ` above `floatmax(T)` is no
-error. Throws an `ErrorException` and leaves `d` unchanged where a new weight exceeds
-`floatmax(T)`, where the largest weight of a positive mass is below `floatmin(T)`, so that the
+non-finite entries of `d.U` or `d.Λ` or a negative `d.Λ`. Throws a `DimensionMismatch` for a `d.U`
+without `length(d.basis)` rows, for a `d.U` with more than `length(d.basis)` columns, and for a
+`d.Λ` whose length is not the column count of `d.U`. The weights enter relative to the largest one,
+so a sum of `d.Λ` above `floatmax(T)` is no error. Throws an `ErrorException` and leaves `d`
+unchanged where a new weight exceeds `floatmax(T)`, where the largest weight of a positive mass is below `floatmin(T)`, so that the
 rounding of the new weights would lose mass, and where a `d.U` far from orthonormal makes
 ``\rho'`` overflow or underflow.
 """

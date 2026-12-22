@@ -497,9 +497,10 @@ invs = coadjoint_invariants(d)
 linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
 The collision rate `ν` is that of the operator
 ``\nu\, \partial_v (v f + T_{\mathrm{eq}}\, \partial_v f)``: the mean momentum relaxes at ``\nu`` and
-the kinetic energy above equilibrium at ``2 \nu``, for every ``\hbar``, up to a relative error of
-``h_v^2 / (6 T_{\mathrm{eq}})`` with the lattice spacing ``h_v = 2 \pi \hbar / L`` and of
-``\nu \Delta t / (2m)`` from a time step with ``m`` substeps.
+the kinetic energy above equilibrium at ``2 \nu``, for every ``\hbar``. To leading order the lattice
+spacing ``h_v = 2 \pi \hbar / L`` lowers the two rates by the relative amounts
+``h_v^2 / (6 T_{\mathrm{eq}})`` and ``h_v^2 / (4 T_{\mathrm{eq}})``, and a time step with ``m``
+substeps raises them by ``\nu \Delta t / (2m)`` and ``\nu \Delta t / m``.
 
 Two jump operators join neighbouring lattice momenta. With
 ``x = (E_{n+1} - E_n) / T_{\mathrm{eq}}`` and ``B(x) = x / (e^x - 1)``, the jumps

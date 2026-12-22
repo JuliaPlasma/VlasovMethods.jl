@@ -359,8 +359,9 @@ end
 
 @testset "The momentum relaxes at ν and the energy at 2ν for every ħ, $T" for T in (
     Float64, Float32)
-    # The rate has the relative errors hv² / (6 T_eq) in ħ and ν dt / 2m in time. The runs with
-    # T_eq = 1 take ħ = 0.75 and 0.375, the one with T_eq = 1/2 takes ħ = 0.375 and 0.25.
+    # The momentum rate has the relative errors -hv² / (6 T_eq) in ħ and ν dt / 2m in time, and the
+    # energy rate -hv² / (4 T_eq) and ν dt / m. The runs with T_eq = 1 take ħ = 0.75 and 0.375, the
+    # one with T_eq = 1/2 takes ħ = 0.375 and 0.25.
     for (ν, T_eq, dt, Ns) in ((0.1, 1, 0.05, (32, 64)), (1, 1, 0.05, (32, 64)),
         (0.1, 0.5, 0.05, (64, 96)))
         coarse, fine = map(N -> _relaxation(T, N, ν, T_eq, dt), Ns)
@@ -456,7 +457,8 @@ end
             # cluster of eigenvalues raises both with the inverse of their gap.
             bound = 2048 * eps(T) * opnorm(ref)
             @test opnorm(_rho(d) - ref) <= bound
-            # The control: exchanged heating and cooling rates change ρ' at first order in h, which is outside the bound for the two larger steps.
+            # The control: exchanged heating and cooling rates change ρ' at first order in h, which
+            # is outside the bound for the two larger steps.
             @test opnorm(swapped - ref) > T(1e-3) * h * opnorm(ref)
             h > T(1e-3) && @test opnorm(swapped - ref) > bound
             @test issorted(d.Λ; rev = true) && last(d.Λ) >= zero(T)
