@@ -106,13 +106,13 @@ end
         # and default q = -1 preserving Float32 precision
         for T in (Float64, Float32)
             Lx, Ly = T(4) * T(π), T(3) * T(π)
-            ħ_def = coadjoint_magnetic_hbar(Lx, Ly, T(1.3), T(4.0), 12)
+            ħ_def = coadjoint_magnetic_hbar(Lx, Ly, T(1.3), T(4.0), 144)
             @test ħ_def isa T
             @test ħ_def > zero(T)
             @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: flux quantum number .* overflows Int" coadjoint_magnetic_hbar(
                 one(T), one(T), T(2) * T(typemax(Int)), one(T), 1)
             for (B0, q) in ((T(1.3), -one(T)), (T(-2.1), T(1.5)))
-                ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 12; q)
+                ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 144; q)
                 @test ħ isa T
                 @test ħ > zero(T)
                 flux = (q * B0 * Lx * Ly) / (T(2) * T(π) * ħ)
@@ -127,7 +127,7 @@ end
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
         B0 = 1.0
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 8)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 64)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
@@ -184,13 +184,13 @@ end
         Nx = 12
         Ny = 12
         B0 = 1.0
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, Nx)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, Nx^2)
         b2 = CoadjointFourierBasis2D(Lx, Ly, Nx, Ny; hbar = ħ)
         F_maxw(E) = exp(-E) / (2.0 * Float64(π))
         g_uni(x, y) = 1.0
 
         # Landau thermal equilibrium: invariants conserved to round-off and splitting error (K210)
-        ħ_eq = coadjoint_magnetic_hbar(Lx, Ly, B0, 5.0, 16)
+        ħ_eq = coadjoint_magnetic_hbar(Lx, Ly, B0, 5.0, 256)
         b_eq = CoadjointFourierBasis2D(Lx, Ly, 16, 16; hbar = ħ_eq)
         d_eq = coadjoint_landau_distribution(b_eq, g_uni, F_maxw; B0 = B0)
         inv0 = coadjoint_invariants(d_eq)
@@ -216,7 +216,7 @@ end
 
         # Cyclotron rotation of a drifted thermal state across two B0 values (q = -1)
         for B0_val in (0.8, 1.6)
-            ħ_c = coadjoint_magnetic_hbar(Lx, Ly, B0_val, 5.5, 16)
+            ħ_c = coadjoint_magnetic_hbar(Lx, Ly, B0_val, 5.5, 256)
             b_c = CoadjointFourierBasis2D(Lx, Ly, 16, 16; hbar = ħ_c)
             d_dr = coadjoint_landau_distribution(
                 b_c, g_uni, E -> exp(-E / 0.5^2) / (2.0 * Float64(π) * 0.5^2);
@@ -238,7 +238,7 @@ end
 
         # 2D2V Electron Bernstein Wave: undamped cyclotron harmonics vs damped B0 == 0
         # (measured before the finite-lattice Poincaré recurrence time T_rec = 2π / (k hvx) ≈ 19)
-        ħ_ebw = coadjoint_magnetic_hbar(Lx, Ly, 1.0, 4.0, 12)
+        ħ_ebw = coadjoint_magnetic_hbar(Lx, Ly, 1.0, 4.0, 144)
         b_ebw = CoadjointFourierBasis2D(Lx, Ly, 12, 12; hbar = ħ_ebw)
         g_ebw(x, y) = 1.0 + 0.03 * cos(0.5 * x)
         d_mag = coadjoint_landau_distribution(b_ebw, g_ebw, F_maxw; B0 = 1.0)
@@ -267,7 +267,7 @@ end
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
         B0 = 1.2
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 8)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 64)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
@@ -374,7 +374,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.05) * cos(T(0.5) * x)
@@ -703,7 +703,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
@@ -776,7 +776,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
@@ -919,7 +919,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)

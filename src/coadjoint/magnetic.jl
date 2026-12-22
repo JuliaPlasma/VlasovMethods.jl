@@ -2,7 +2,7 @@
     coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real, rank::Integer; q::Real = -1)
 
 Return a semiclassical parameter ``\hbar > 0`` near the target value
-``\min(L_x, L_y) V_{\mathrm{eff}} / (\pi \, \mathrm{rank})`` that satisfies the periodic
+``\sqrt{L_x L_y} \, V_{\mathrm{eff}} / (\pi \sqrt{\mathrm{rank}})`` that satisfies the periodic
 2D Dirac flux quantisation condition
 
 ```math
@@ -10,7 +10,12 @@ N_\Phi = \frac{q B_0 L_x L_y}{2 \pi \hbar} \in \mathbb{Z} \setminus \{0\}
 ```
 
 whenever `B0 ≠ 0`. When `B0 == 0`, returns the unquantised target value
-``\min(L_x, L_y) V_{\mathrm{eff}} / (\pi \, \mathrm{rank})``.
+``\sqrt{L_x L_y} \, V_{\mathrm{eff}} / (\pi \sqrt{\mathrm{rank}})``.
+
+`rank` is the number of orbitals of a 2D2V state, or of the perpendicular part of a 3D3V state,
+whose rank is that number times the number of `z` modes that the state keeps. At the target value,
+`rank` orbitals fill the phase-space volume ``\mathrm{rank} \, (2 \pi \hbar)^2`` of the box and the
+velocities ``|v_x|, |v_y| \le V_{\mathrm{eff}}``, which is ``L_x L_y (2 V_{\mathrm{eff}})^2``.
 
 Evaluates in `T = float(promote_type(typeof(Lx), typeof(Ly), typeof(B0), typeof(V_eff),
 typeof(q)))`. Throws `ArgumentError` on `Bool` inputs,
@@ -46,7 +51,7 @@ function coadjoint_magnetic_hbar(Lx::Real, Ly::Real, B0::Real, V_eff::Real,
     rank >= 1 || throw(ArgumentError(
         "coadjoint_magnetic_hbar: rank must be ≥ 1, got $rank"))
 
-    hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))
+    hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt(T(rank)))
     isfinite(hbar_target) && hbar_target >= floatmin(T) || throw(ArgumentError(
         "coadjoint_magnetic_hbar: target hbar = $hbar_target is not finite and ≥ floatmin($T)"))
     iszero(B0_T) && return hbar_target
