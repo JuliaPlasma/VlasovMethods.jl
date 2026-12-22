@@ -398,6 +398,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   - The coadjoint splitting has no velocity CFL limit, but is unstable for a step of the order of the
     inverse plasma frequency.
 
+- **Cleaned up docstrings and moment comments across `src/`.** Removed KNOWN_ISSUES IDs and
+  stale `Float16` remarks from exported coadjoint-orbit docstrings, rewrote the historical notes in
+  `MaxwellianDistribution` and `compute_coefficients` in the present tense, replaced empirical
+  error ratios, fixture residuals and single-machine timings in six docstrings (and the
+  cross-reference in `apply_G!`) with qualitative statements, and corrected the five copied inline
+  formula comments in `src/gridbased/moments.jl` to match their stencils. No executable code or
+  public API changes.
+
 ## [0.6.0] — 2026-12-19
 
 ### New Features
