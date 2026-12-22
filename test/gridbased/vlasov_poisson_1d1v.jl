@@ -13,6 +13,8 @@ using VlasovMethods
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # The diagnostics of every step of a run of `int`, which builds the method the constructor
 # defaults to when `march(model, tspan, tstep)` is called. `H` is the discrete Hamiltonian
 # `hx*hv*Σ f v²/2 + (hx/2)*dot(ρ, ϕ)` with `ϕ` the backend's field for `ρ = hv*Σ f`, computed here
@@ -66,12 +68,6 @@ function allocating_rhs(f, a, v, G)
     ϕ = G * (a.hv .* vec(sum(reshape(f, a.nx, a.nv); dims = 2)))
     h = vec(ϕ .+ v' .^ 2 ./ 2)
     return poisson_apply(a, f, h) ./ (a.hx * a.hv)
-end
-
-# The bytes of one call of `rhs!` after a warm call, through a barrier with concrete arguments.
-function rhs_allocations(rhs!::R, ḟ::D, t::T, f::F, params::P) where {R, D, T, F, P}
-    rhs!(ḟ, t, f, params)
-    return @allocated rhs!(ḟ, t, f, params)
 end
 
 # A `Dual{Nothing, T, 12}` copy of `q`, the chunk of the dense Jacobian of `ImplicitMidpoint` with
@@ -492,11 +488,11 @@ end
         @test eltype(qd) === ForwardDiff.Dual{Nothing, T, 12}
         ḟd = similar(qd)
         if Base.JLOptions().code_coverage == 0
-            @test rhs_allocations(VM._grid_1d1v_rhs!, ḟd, zero(T), qd, params) == 0
+            @test min_allocated(VM._grid_1d1v_rhs!, ḟd, zero(T), qd, params) == 0
         end
         # the control: `params` without the cache take the allocating method
         base = (; params.arakawa, params.v, params.G)
-        @test rhs_allocations(VM._grid_1d1v_rhs!, similar(qd), zero(T), qd, base) > 0
+        @test min_allocated(VM._grid_1d1v_rhs!, similar(qd), zero(T), qd, base) > 0
     end
 
     @testset "the Jacobian of the right-hand side, $T" for T in (Float32, Float64)
@@ -523,14 +519,14 @@ end
         # does not run rather than being weakened
         qd = ForwardDiff.Dual.(q, one(T))
         if Base.JLOptions().code_coverage == 0
-            @test rhs_allocations(VM._grid_1d1v_rhs!, ḟ, zero(T), q, params) == 0
-            @test rhs_allocations(VM._grid_1d1v_rhs!, similar(qs), zero(T), qs, params) == 0
-            @test rhs_allocations(VM._grid_1d1v_rhs!, similar(qd), zero(T), qd, params) == 0
+            @test min_allocated(VM._grid_1d1v_rhs!, ḟ, zero(T), q, params) == 0
+            @test min_allocated(VM._grid_1d1v_rhs!, similar(qs), zero(T), qs, params) == 0
+            @test min_allocated(VM._grid_1d1v_rhs!, similar(qd), zero(T), qd, params) == 0
         end
         # the control: the barrier sees the allocations of the method of `params` without
         # buffers
         base = (; params.arakawa, params.v, params.G)
-        @test rhs_allocations(VM._grid_1d1v_rhs!, similar(q), zero(T), q, base) > 0
+        @test min_allocated(VM._grid_1d1v_rhs!, similar(q), zero(T), q, base) > 0
     end
 
     @testset "the constructor's guards" for T in (Float32, Float64)
@@ -743,12 +739,12 @@ end
             closure = BoundedVelocityClosure()).equation
         q64 = Vector(prob64.ics.q)
         if Base.JLOptions().check_bounds != 1 && Base.JLOptions().code_coverage == 0
-            @test rhs_allocations(prob64.equation.v, similar(q64), zero(T), q64,
+            @test min_allocated(prob64.equation.v, similar(q64), zero(T), q64,
                 prob64.parameters) == 0
         end
         # the control: the barrier sees the allocations of the allocating periodic method
         base = (; prob64.parameters.arakawa, prob64.parameters.v, prob64.parameters.G)
-        @test rhs_allocations(VM._grid_1d1v_rhs!, similar(q64), zero(T), q64, base) > 0
+        @test min_allocated(VM._grid_1d1v_rhs!, similar(q64), zero(T), q64, base) > 0
     end
 
     @testset "the initial state of a bounded run, $T" for T in (Float32, Float64)

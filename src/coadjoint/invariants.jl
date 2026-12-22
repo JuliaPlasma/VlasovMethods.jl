@@ -72,54 +72,79 @@ function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where
     return acc
 end
 
-# Scaled L² norm √(Tr((G_ov * Diagonal(Λ))^2) / (2π ħ)) of the Wigner function, computed without
-# squaring Λ or G_ov before scaling so representable norms do not overflow or underflow.
+# Scaled L² norm √(Tr((G_ov * Diagonal(Λ))^2) / (2π ħ)) of the Wigner function, computed via
+# binary-exponent splitting so neither extreme weights nor dead modes with huge weights cause
+# representable norms to overflow or underflow.
 function _coadjoint_l2(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T}
+    isempty(Λ) && return zero(T)
     r = length(Λ)
-    r == 0 && return zero(T)
     λ_max = maximum(Λ)
     iszero(λ_max) && return zero(T)
     !isfinite(λ_max) &&
         return isnan(λ_max) ? λ_max : (any(!iszero, G_ov) ? T(Inf) : T(NaN))
 
-    s = Vector{T}(undef, r)
+    mλ = Vector{T}(undef, r)
+    eλ = Vector{Int}(undef, r)
     @inbounds for a in 1:r
-        s[a] = sqrt(Λ[a] / λ_max)
+        la = Λ[a]
+        if iszero(la)
+            mλ[a] = zero(T)
+            eλ[a] = 0
+        else
+            mλ[a], eλ[a] = frexp(la)
+        end
     end
-    m = zero(T)
+
+    has_live = false
+    has_inf = false
+    e_max = typemin(Int)
     @inbounds for b in 1:r
-        sb = s[b]
-        iszero(sb) && continue
+        iszero(mλ[b]) && continue
+        eb = eλ[b]
         for a in 1:r
-            sa = s[a]
-            iszero(sa) && continue
-            v = (sa * sb) * abs(G_ov[a, b])
-            if v > m || isnan(v)
-                m = v
+            iszero(mλ[a]) && continue
+            g = abs(G_ov[a, b])
+            iszero(g) && continue
+            if !isfinite(g)
+                isnan(g) && return T(NaN)
+                has_inf = true
+                continue
+            end
+            _, eg = frexp(g)
+            e_ab = eλ[a] + eb + 2 * eg
+            if !has_live || e_ab > e_max
+                e_max = e_ab
+                has_live = true
             end
         end
     end
-    (iszero(m) || !isfinite(m)) && return m
+    has_inf && return T(Inf)
+    !has_live && return zero(T)
 
+    e_even = iseven(e_max) ? e_max : e_max + 1
     acc = zero(T)
     @inbounds for b in 1:r
-        sb = s[b]
-        iszero(sb) && continue
+        mb = mλ[b]
+        iszero(mb) && continue
+        eb = eλ[b]
         for a in 1:r
-            sa = s[a]
-            iszero(sa) && continue
-            u = ((sa * sb) * abs(G_ov[a, b])) / m
-            acc += u * u
+            ma = mλ[a]
+            iszero(ma) && continue
+            g = abs(G_ov[a, b])
+            iszero(g) && continue
+            mg, eg = frexp(g)
+            shift = (eλ[a] + eb + 2 * eg) - e_even
+            acc += ldexp((ma * mb) * (mg * mg), shift)
         end
     end
 
-    denom = sqrt(T(2) * T(π)) * sqrt(hbar)
-    scale = if denom >= one(T)
-        λ_max >= m ? (λ_max / denom) * m : λ_max * (m / denom)
-    else
-        λ_max <= m ? (λ_max / denom) * m : λ_max * (m / denom)
+    mh, eh = frexp(hbar)
+    if isodd(eh)
+        mh *= T(2)
+        eh -= 1
     end
-    return scale * sqrt(acc)
+    q = sqrt(acc) / sqrt(T(2) * T(π) * mh)
+    return ldexp(q, (e_even ÷ 2) - (eh ÷ 2))
 end
 
 # The least Wigner value on the lattice x_j = a + (j - 1) hx, v_m = ħ k_m of the basis.

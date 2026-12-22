@@ -8,6 +8,8 @@ using VlasovMethods: BoundedVelocityClosure, LowRankFields1D1V
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # Projector splitting with implicit-midpoint substeps of the projected-gradient fields. Its
 # oracles are the conserved H and L² norm, the plain-gradient control that does not keep H, the
 # orders and the symmetry of Strang by successive steps, the agreement of Lie and Strang, the
@@ -614,12 +616,6 @@ end
     end
 end
 
-# the least of five readings of one call, after one warm-up call
-function least_allocated(f!::F, args::Vararg{Any, N}) where {F, N}
-    f!(args...)
-    return minimum(@allocated(f!(args...)) for _ in 1:5)
-end
-
 @testset "no f in the substep fields" begin
     T = Float64
     P = problem(T, 256, 512)
@@ -632,11 +628,11 @@ end
     w = P.w
     limit = 256 * 512 * 8
     # the control: the helper sees an array of f
-    @test least_allocated((K, V) -> K * V', K, V) ≥ limit
-    @test least_allocated(VM._midpoint_kfield!, similar(K), K, V, w, true) < limit
-    @test least_allocated(VM._midpoint_kproduct!, similar(K), K, Kw, V, w, true) < limit
-    @test least_allocated(VM._midpoint_sfield!, similar(S), X, S, V, w, true) < limit
-    @test least_allocated(VM._midpoint_sproduct!, similar(S), X, S, Sw, V, w, true) < limit
-    @test least_allocated(VM._midpoint_lfield!, similar(L), X, L, w, true) < limit
-    @test least_allocated(VM._midpoint_lproduct!, similar(L), X, L, Lw, w, true) < limit
+    @test min_allocated((K, V) -> K * V', K, V) ≥ limit
+    @test min_allocated(VM._midpoint_kfield!, similar(K), K, V, w, true) < limit
+    @test min_allocated(VM._midpoint_kproduct!, similar(K), K, Kw, V, w, true) < limit
+    @test min_allocated(VM._midpoint_sfield!, similar(S), X, S, V, w, true) < limit
+    @test min_allocated(VM._midpoint_sproduct!, similar(S), X, S, Sw, V, w, true) < limit
+    @test min_allocated(VM._midpoint_lfield!, similar(L), X, L, w, true) < limit
+    @test min_allocated(VM._midpoint_lproduct!, similar(L), X, L, Lw, w, true) < limit
 end

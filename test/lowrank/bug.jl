@@ -359,12 +359,19 @@ end
         # substeps cost; a single substep with per-step stages stays below it, and the sentinel
         # above catches that case.
         step!(Ys, w, t) = lowrank_step!(Ys, BUG(), w, t, τ)
-        warm = fixture(T, 64, 64; r = 64)
-        step!(copy_state(warm.Y), warm.w, zero(T))
-        fx_warm = fixture(T, 64, 64; r = 64)
-        Yw = copy_state(fx_warm.Y)
-        first_step = @allocated step!(Yw, fx_warm.w, zero(T))
-        second_step = @allocated step!(Yw, fx_warm.w, τ)
+        n_samples = 5
+        fxs = [fixture(T, 64, 64; r = 64) for _ in 1:(n_samples + 1)]
+        Ys = [copy_state(fx.Y) for fx in fxs]
+        idx = Ref(0)
+        first_step = min_allocated(n_samples,
+            (fs, ys, i, step_fn) -> begin
+                k = (i[] += 1)
+                step_fn(ys[k], fs[k].w, zero(T))
+            end,
+            fxs, Ys, idx, step!)
+        fx_warm = fxs[end]
+        Yw = Ys[end]
+        second_step = min_allocated(step!, Yw, fx_warm.w, τ)
         @test second_step ≤ first_step
         @test second_step < 3 * 5 * 64 * 64 * sizeof(T)
         @test all(map(===, VlasovMethods._rk4_stages!(fx_warm.w, Yw.S),

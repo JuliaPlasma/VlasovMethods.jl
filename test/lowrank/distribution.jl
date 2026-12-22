@@ -6,6 +6,8 @@ using VlasovMethods
 using VlasovMethods: AbstractFactorSpace, DistributionFunction, inner_v, inner_x,
                      orthonormalize_v, orthonormalize_x
 
+include("../helpers/allocations.jl")
+
 # Every expected value comes from somewhere other than the code under test: `svdvals` of the
 # weighted grid function (Eckart–Young), `velocity_moments` and `evaluate` of the
 # `GridDistribution`, the identities of an orthonormal basis, or a literal. Each tolerance is a
@@ -49,8 +51,6 @@ modes(dist, S = eltype(dist)) = (v = S.(collect(dist.v)); hcat(one.(v), v, v .^ 
 orthogonality(Q, h) = maximum(abs, h * Q' * Q - I; init = zero(eltype(Q))) / eps(eltype(Q))
 
 wnorm(A, dist) = norm(sqrt(step(dist.x) * step(dist.v)) .* A)
-
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 
 # the exception that `f()` throws, or `nothing`
 caught(f) =
@@ -440,8 +440,8 @@ end
         Vb, _ = orthonormalize_v(bs, randn(Xoshiro(10), T, 512, 8))
         db = LowRankDistribution(bs, Xb, randn(Xoshiro(11), T, 8, 8), Vb)
         full = 512 * 512 * sizeof(T)
-        @test allocations(velocity_moments, db) < full ÷ 8
-        @test allocations(d -> velocity_moments(GridDistribution(d)), db) > full
+        @test min_allocated(velocity_moments, db) < full ÷ 8
+        @test min_allocated(d -> velocity_moments(GridDistribution(d)), db) > full
     end
 
     @testset "point evaluation" begin

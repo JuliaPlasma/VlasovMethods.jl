@@ -745,6 +745,24 @@ end
         @test i2.l2 ≈ sqrt(2 * i2.purity_casimir) rtol = 16 * eps(T)
         i2_lo = coadjoint_invariants(CoadjointOrbitDistribution(b, U2, Λ_lo .* T[1.3, 0.7]))
         @test i2_lo.l2 ≈ Λ_lo * i2.l2 rtol = 16 * eps(T)
+
+        # Dead zero-column orbital with huge weight must not underflow a live mode's l2.
+        Λ_dead = T === Float32 ? T(1.0f30) : T(1.0e250)
+        Λ_live = T === Float32 ? T(1.0f-18) : T(1.0e-150)
+        U_dead = hcat(zeros(Complex{T}, N_s), U1)
+        i_dead = coadjoint_invariants(CoadjointOrbitDistribution(b, U_dead, T[Λ_dead, Λ_live]))
+        i_live = coadjoint_invariants(CoadjointOrbitDistribution(b, U1, T[Λ_live]))
+        @test i_dead.l2 > zero(T)
+        @test i_dead.l2 ≈ i_live.l2 rtol = 16 * eps(T)
+
+        # Live modes whose weight ratio underflows still preserve the dominant scaled term.
+        s_tiny = T === Float32 ? T(1.0f-18) : T(1.0e-130)
+        s_big = T === Float32 ? T(1.0f10) : T(1.0e80)
+        U_mix = hcat(s_tiny .* U1, s_big .* U1)
+        i_mix = coadjoint_invariants(CoadjointOrbitDistribution(b, U_mix, T[Λ_dead, Λ_live]))
+        expected_mix = (Λ_dead * s_tiny^2 + Λ_live * s_big^2) / sqrt(T(2) * T(π) * hbar_1)
+        @test isfinite(i_mix.l2)
+        @test i_mix.l2 ≈ expected_mix rtol = 16 * eps(T)
     end
 end
 

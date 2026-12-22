@@ -5,6 +5,8 @@ using Test
 using VlasovMethods
 using VlasovMethods: AbstractCoadjointBasis, VlasovMethod
 
+include("../helpers/allocations.jl")
+
 const COADJOINT_MAXWELL_INTEGRATOR_EXPORTS = (
     :CoadjointMaxwellSplitting,
     :CoadjointMaxwellWorkspace,
@@ -61,19 +63,14 @@ function _matches_snapshot(st::CoadjointMaxwellState, snap)
            st.E2 == snap.E2
 end
 
-function _allocations(f::F, args...) where {F}
-    f(args...)
-    return @allocated f(args...)
-end
-
-# As `_allocations`, with the garbage collector disabled for the measured call. A collection
-# that runs inside a call adds to the call's count, so the count of a call that allocates
-# enough to trigger one varies from run to run.
+# As `min_allocated`, with one warm-up call before disabling the garbage collector for the
+# measured calls. A collection that runs inside a call adds to the call's count, so the count
+# of a call that allocates enough to trigger one varies from run to run.
 function _allocations_without_gc(f::F, args...) where {F}
     f(args...)
     enabled = GC.enable(false)
     try
-        return @allocated f(args...)
+        return min_allocated(f, args...)
     finally
         GC.enable(enabled)
     end
@@ -586,14 +583,14 @@ end
 
         # 0 B warm-call allocation on Fourier basis at two sizes (with positive control and unequal slices)
         if is_fourier && basis.domain == (zero(T), L)
-            @test _allocations(collect, st0.A2) > 0
+            @test min_allocated(collect, st0.A2) > 0
             if Base.JLOptions().check_bounds != 1
                 # skipped where a run forces --check-bounds=yes
                 for ord in (2, 4), dia in (true, false)
 
                     m_alloc = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
                     st_alloc = _copy_maxwell_state(st0)
-                    @test _allocations(
+                    @test min_allocated(
                         coadjoint_maxwell_step!, st_alloc, m_alloc, ws, τ) == 0
                 end
 
@@ -616,7 +613,7 @@ end
 
                     m_alloc2 = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
                     st_alloc2 = _copy_maxwell_state(st2)
-                    @test _allocations(
+                    @test min_allocated(
                         coadjoint_maxwell_step!, st_alloc2, m_alloc2, ws2, τ) == 0
                 end
             end
@@ -1020,13 +1017,14 @@ end
 
     # 4b. 0 B warm step of the implicit plasma step on both bases and both orders, through a
     # function barrier, with a positive control; skipped where a run forces --check-bounds=yes.
-    @test _allocations(collect, T[one(T), T(2)]) > 0
+    @test min_allocated(collect, T[one(T), T(2)]) > 0
     if Base.JLOptions().check_bounds != 1
         for spline in (false, true), ord in (2, 4)
 
             st = _k196_state(T, spline, :orbital; ε = T(1e-3))
             ws = CoadjointMaxwellWorkspace(st)
-            @test _allocations(coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
+            @test min_allocated(
+                coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
                 ws, T(1.2) / 2) == 0
         end
     end
@@ -1065,7 +1063,7 @@ end
         if Base.JLOptions().check_bounds != 1
             for ord in (2, 4)
                 m_ord = CoadjointMaxwellSplitting(ord; diamagnetic = false)
-                @test _allocations(coadjoint_maxwell_step!, st, m_ord, ws_exp, T(0.6)) == 0
+                @test min_allocated(coadjoint_maxwell_step!, st, m_ord, ws_exp, T(0.6)) == 0
             end
         end
     end
@@ -1973,7 +1971,8 @@ end
             st = _k196_state(T, spline, :orbital; ε = T(1e-3), N = 128)
             ws = CoadjointMaxwellWorkspace(st)
             ωp = sqrt(st.q^2 * sum(st.Λ) / st.basis.L)
-            @test _allocations(coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
+            @test min_allocated(
+                coadjoint_maxwell_step!, st, CoadjointMaxwellSplitting(ord),
                 ws, T(1.2) / ωp) == 0
         end
     end

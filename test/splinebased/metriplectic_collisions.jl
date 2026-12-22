@@ -1226,23 +1226,21 @@ end
     @testset "Warm step and residual allocation bounds (Float32 & Float64)" begin
         if Base.JLOptions().check_bounds != 1
             function _warm_dg_step_alloc(model::M, dt::T, abstol::T) where {M, T}
-                discrete_gradient_step!(model, dt; abstol = abstol, gradient = AVFGradient(5))
-                return @allocated discrete_gradient_step!(
-                    model, dt; abstol = abstol, gradient = AVFGradient(5))
+                return min_allocated(discrete_gradient_step!, model, dt;
+                    abstol = abstol, gradient = AVFGradient(5))
             end
             function _warm_integ_step_alloc(integ::IT) where {IT}
-                step!(integ)
-                return @allocated step!(integ)
+                return min_allocated(step!, integ)
             end
+            # `nwarm ≥ 1`: `min_allocated` performs the final warm-up step before the 5 readings.
             function _warm_mp_alloc(integ::IT, nwarm::Int) where {IT}
-                for _ in 1:nwarm
+                for _ in 1:(nwarm - 1)
                     step!(integ)
                 end
-                return @allocated step!(integ)
+                return min_allocated(step!, integ)
             end
             function _warm_dg_residual_alloc(y::Y, x::X, p::P) where {Y, X, P}
-                VM._dg_residual!(y, x, p)
-                return @allocated VM._dg_residual!(y, x, p)
+                return min_allocated(VM._dg_residual!, y, x, p)
             end
 
             function _run_mp_ext6(model, dt::S, atol::S;
@@ -1329,8 +1327,7 @@ end
 
                 # 2D M > 128 (12×12, M = 196) GMRES warm step and preconditioner allocations
                 function _warm_precond_alloc(z::V, P::PT, v::V) where {V, PT}
-                    GeometricSolvers.apply_preconditioner!(z, P, v)
-                    return @allocated GeometricSolvers.apply_preconditioner!(z, P, v)
+                    return min_allocated(GeometricSolvers.apply_preconditioner!, z, P, v)
                 end
                 abstol_big = T === Float64 ? 1e-10 : T(1e-4)
                 dt_big = T(0.1)
@@ -1361,8 +1358,7 @@ end
                     dt_big; abstol = abstol_big)
                 @test _warm_integ_step_alloc(integ2l_big) ≤ 1024
                 # Control: allocation barrier detects an allocating call
-                _alloc_ctrl(a::A) where {A} = (collect(a); @allocated collect(a))
-                @test _alloc_ctrl(v_big) > 0
+                @test min_allocated(collect, v_big) > 0
             end
         end
     end
