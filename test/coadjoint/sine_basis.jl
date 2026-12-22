@@ -234,6 +234,15 @@ end
         @test i_lo.l2 > zero(T)
         @test i_lo.l2 ≈ Λ_lo / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
 
+        # Dead zero-column orbital with huge weight preserves the live mode's l2.
+        Λ_dead = T === Float32 ? T(1.0f30) : T(1.0e250)
+        Λ_live = T === Float32 ? T(1.0f-18) : T(1.0e-150)
+        U_dead = hcat(zeros(Complex{T}, K), U_s)
+        i_dead = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_dead, T[Λ_dead, Λ_live]))
+        i_live = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_live]))
+        @test i_dead.l2 > zero(T)
+        @test i_dead.l2 ≈ i_live.l2 rtol = 16 * eps(T)
+
         # A rebound U or a resized Λ that no longer fits the basis
         U0 = d.U
         for rows in (K - 1, K + 1)
