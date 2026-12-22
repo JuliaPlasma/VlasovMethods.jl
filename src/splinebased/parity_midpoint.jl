@@ -58,8 +58,8 @@ end
 # The round-off of the linear part of the Schur residual of a step of τ, in the norm of that
 # residual, as `_midpoint_noise!` measures it for `GalerkinMidpoint`: for the fixed Hamiltonian of
 # g = F0 + f⁺, L(s) = 2 g/s − τ F_h(f⁻/s + (τ/2) F_h(g/s)) is linear in 1/s, so 3 L(3) − L(1) is
-# zero in exact arithmetic. The derivative of the residual at f⁺ is no measure here: its round-off
-# is up to 25 times the least residual.
+# zero in exact arithmetic. The derivative of the residual at f⁺ is no measure here: it has no term
+# F_h(f⁻), so where f⁻ is large its round-off can be less than that of the residual.
 function _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
     dist = model.distribution
     shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
