@@ -72,28 +72,14 @@ function ParityMidpoint(model::VlasovPoisson{1, 1, <:GridDistribution}, tspan::T
     T = eltype(values)
     nx, nv = size(values)
 
-    τ = T(tstep)
-    isfinite(τ) && τ > zero(T) || throw(ArgumentError(
-        "the step tstep is not finite and positive in the element type $T of the distribution; " *
-        "got tstep = $tstep"))
-    length(tspan) == 2 && all(t -> t isa Real && isfinite(T(t)), tspan) ||
-        throw(ArgumentError(
-            "the time span tspan is not two finite times in the element type $T; got $tspan"))
-    t₀, t₁ = T(tspan[1]), T(tspan[2])
-    t₁ ≥ t₀ || throw(ArgumentError(
-        "the time span tspan does not point forward; got tspan = $tspan"))
-    GeometricIntegrators.TimeSeries(t₀, t₁, τ)
-    tol_T = T(tol)
-    isfinite(tol_T) && tol_T ≥ zero(T) || throw(ArgumentError(
-        "the tolerance tol is not finite and non-negative in the element type $T; got tol = $tol"))
-    0 ≤ max_iterations ≤ typemax(Int32) || throw(ArgumentError(
-        "max_iterations is not between 0 and typemax(Int32); got $max_iterations"))
+    t₀, t₁, τ, tol_T, max_iter = _validate_time_solver_args(
+        T, tspan, tstep, tol, max_iterations)
 
     f0 = _parity_checks(values, dist.v, background, "the parity midpoint integrator",
         "the initial values")
     arakawa = Arakawa(nx, nv, step(dist.x), step(dist.v))
     return ParityMidpoint(model, (t₀, t₁), τ, f0, Matrix{T}(values), tol_T,
-        Int(max_iterations), arakawa)
+        max_iter, arakawa)
 end
 
 # Writes into `y`, of `nx * nv` values, the velocity-even state whose first `cld(nv, 2)` columns
@@ -229,30 +215,20 @@ function run!(method::ParityMidpoint{T, <:VlasovPoisson{1, 1, <:GridDistribution
         h5file) where {T}
     (; model, tspan, tstep, background) = method
     nx, nv = size(method.initial)
-    times = GeometricIntegrators.TimeSeries(tspan[1], tspan[2], tstep)
     kinetic = repeat(collect(T, model.distribution.v) .^ 2 ./ 2; inner = nx)
     F0 = repeat(permutedims(background), nx, 1)
-    fp, fm = parity_split(method.initial, background)
+    fp0, fm0 = parity_split(method.initial, background)
+    fp_ref, fm_ref = Ref(fp0), Ref(fm0)
     state(fp, fm) = vec(parity_merge(background, fp, fm))
     buffers = _grid_parity_midpoint_buffers(method)
+    z0 = state(fp_ref[], fm_ref[])
 
-    h5 = h5open(h5file, "w")
-    try
-        h5z = create_dataset(
-            h5, "z", T, ((nx * nv, length(times)), (nx * nv, -1)), chunk = (nx * nv, 1))
-        h5t = create_dataset(h5, "t", T, ((length(times),), (-1,)), chunk = (1,))
-        h5z[:, 1] = state(fp, fm)
-        h5t[1] = tspan[1]
-
-        @showprogress 5 for n in 1:(length(times) - 1)
-            fp, fm = _grid_parity_midpoint_step(method, kinetic, F0, fp, fm, tstep, buffers)
-            h5z[:, n + 1] = state(fp, fm)
-            h5t[n + 1] = times[n]
-        end
-    finally
-        close(h5)
+    z_final = _run_h5_trajectory!(h5file, T, tspan, tstep, z0; show_progress = true) do _
+        fp_ref[], fm_ref[] = _grid_parity_midpoint_step(
+            method, kinetic, F0, fp_ref[], fm_ref[], tstep, buffers)
+        return state(fp_ref[], fm_ref[])
     end
 
-    model.distribution.values .= parity_merge(background, fp, fm)
+    model.distribution.values .= reshape(z_final, nx, nv)
     return model.distribution
 end

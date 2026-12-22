@@ -232,37 +232,55 @@ end
 
     # the step, the time span, the tolerance and the iterations
     # 1e39 is finite in Float64 and overflows to Inf in Float32
-    for τ in (T == Float32 ? (-0.1, 0, NaN, Inf, -Inf, 1e39) : (-0.1, 0, NaN, Inf, -Inf))
-        e = thrown(() -> ParitySplitting(model, (0, 1), τ))
-        @test e isa ArgumentError && occursin("tstep", e.msg)
+    tsteps_bad = T === Float32 ? (-0.1, 0, NaN, Inf, -Inf, 1e39, true, false) :
+                 (-0.1, 0, NaN, Inf, -Inf, true, false)
+    for τ in tsteps_bad
+        @test_throws r"^ArgumentError: the step tstep is not finite and positive" ParitySplitting(
+            model, (0, 1), τ)
     end
-    for tspan in ((0, NaN), (Inf, 1), (0, 1, 2))
-        e = thrown(() -> ParitySplitting(model, tspan, 0.1))
-        @test e isa ArgumentError && occursin("tspan is not two finite times", e.msg)
+    tspans_bad = T === Float32 ?
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (0, 1e39), (), (0,), (0, 1, 2), ("a", 1),
+        (0, "b"), (false, true), (0, true), (false, 1)) :
+                 ((0, NaN), (Inf, 1), (-Inf, 1), (), (0,), (0, 1, 2), ("a", 1), (0, "b"),
+        (false, true), (0, true), (false, 1))
+    for tspan in tspans_bad
+        @test_throws r"^ArgumentError: the time span tspan is not two finite times" ParitySplitting(
+            model, tspan, 0.1)
     end
     # a span that runs backward is refused by a check of the constructor, which does not rely on
     # the time grid of `run!`; a span of equal endpoints is accepted
-    e = thrown(() -> ParitySplitting(model, (1, 0), 0.1))
-    @test e isa ArgumentError && occursin("tspan does not point forward", e.msg)
+    @test_throws r"^ArgumentError: the time span tspan does not point forward" ParitySplitting(
+        model, (1, 0), 0.1)
     @test ParitySplitting(model, (1, 1), 0.1).tspan === (T(1), T(1))
     # a zero background is even, at the edge of the evenness bound
     @test ParitySplitting(model, (0, 1), 0.1; background = zeros(T, 32)).background ==
           zeros(T, 32)
     # a step count that does not fit an `Int` throws at construction, in the time grid of `run!`
-    @test thrown(() -> ParitySplitting(model, (0, 1), floatmin(T))) isa InexactError
-    for tol in (-eps(T), NaN)
-        e = thrown(() -> ParitySplitting(model, (0, 1), 0.1; tol))
-        @test e isa ArgumentError && occursin("tol", e.msg)
+    @test_throws r"^InexactError:" ParitySplitting(model, (0, 1), floatmin(T))
+    tols_bad = T === Float32 ? (-eps(T), NaN, Inf, -Inf, 1e39, true, false) :
+               (-eps(T), NaN, Inf, -Inf, true, false)
+    for tol in tols_bad
+        @test_throws r"^ArgumentError: the tolerance tol is not finite and non-negative" ParitySplitting(
+            model, (0, 1), 0.1; tol)
     end
     # the solver stores the iterations as an Int32
-    for max_iterations in (-1, Int(typemax(Int32)) + 1)
-        e = thrown(() -> ParitySplitting(model, (0, 1), 0.1; max_iterations))
-        @test e isa ArgumentError && occursin("max_iterations", e.msg)
+    for max_iterations in (-1, Int(typemax(Int32)) + 1, true, false)
+        @test_throws r"^ArgumentError: max_iterations is not between 0 and typemax\(Int32\)" ParitySplitting(
+            model, (0, 1), 0.1; max_iterations)
     end
 
-    # the edges that are accepted: a zero tolerance, no iteration, an odd nv, an even background
-    @test ParitySplitting(model, (0, 1), 0.1; tol = 0) isa VlasovMethods.VlasovMethod
-    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = 0) isa ParitySplitting
+    # the edges that are accepted: a zero tolerance, no iteration, max Int32 iterations,
+    # an odd nv, an even background
+    m_tol0 = ParitySplitting(model, (0, 1), 0.1; tol = 0)
+    @test m_tol0 isa VlasovMethods.VlasovMethod
+    @test m_tol0.tspan === (zero(T), one(T)) && m_tol0.tstep === T(0.1)
+    @test m_tol0.tol === zero(T) && m_tol0.max_iterations === 10
+    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = 0).max_iterations === 0
+    @test ParitySplitting(
+        model, (0, 1), 0.1; max_iterations = typemax(Int32)).max_iterations ===
+          Int(typemax(Int32))
+    @test ParitySplitting(model, (0, 1), 0.1; max_iterations = Int32(5)).max_iterations ===
+          5
     @test ParitySplitting(grid_model(T, 33), (0, 1), 0.1) isa ParitySplitting
     @test ParitySplitting(model, (0, 1), 0.1; background = M) isa ParitySplitting
     @test ParitySplitting(model, (0, 1), 0.1; background = Float64.(M)) isa ParitySplitting
@@ -427,6 +445,19 @@ end
     @test maximum(abs, z[:, 1] .- vec(f)) ≤ 4 * eps(T) * maximum(abs, f)
     @test vec(dist.values) == z[:, end]
     @test maximum(abs, z[:, end] .- vec(f)) > 1000 * eps(T) * maximum(abs, f)
+
+    # zero-step run (t₁ == t₀) writes one column and one time entry and updates the distribution
+    model0 = grid_model(T)
+    f0 = copy(model0.distribution.values)
+    method0 = ParitySplitting(model0, (1.5, 1.5), 0.1)
+    model0.distribution.values .= zero(T)
+    z0, t0, dist0 = run_file(method0)
+    @test size(z0) == (16 * 32, 1)
+    @test t0 == T[T(1.5)]
+    @test eltype(z0) === T && eltype(t0) === T && eltype(dist0.values) === T
+    @test dist0 === model0.distribution
+    @test vec(dist0.values) == z0[:, 1]
+    @test maximum(abs, z0[:, 1] .- vec(f0)) ≤ 4 * eps(T) * maximum(abs, f0)
 end
 
 @testset "run: two runs give one result, $T" for T in (Float32, Float64)

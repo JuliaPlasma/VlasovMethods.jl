@@ -784,30 +784,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** not verified
 - **found:** 2026-11-25; the clause "The parity Strang step", whose step 2 decides the solve
 
-### K130 · The `GalerkinMidpoint` constructor accepts a time span that no time grid can hold, and `run!` then raises an `InexactError` from `TimeSeries` instead of an `ArgumentError` of a guard.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function GalerkinMidpoint(`
-- **evidence:** the constructor checks `tstep`, not `tspan`. With the Landau state on 16 × 100
-  splines, `GalerkinMidpoint(model, (0.0, Inf), 0.05)`, `(0.0, NaN)` and `(NaN, 1.0)` construct,
-  and `run!` raises `InexactError: Int64(Inf)` or `Int64(NaN)` from
-  `GeometricIntegrators.TimeSeries`, in Float64 and Float32; a Float32 span `(0, 1e39)` gives
-  `Int64(Inf)`, and `tstep = nextfloat(0)` gives `Int64(Inf)` in Float32 and `Int64(7.1e44)` in
-  Float64. A reversed span raises the `ArgumentError` of `TimeSeries` at `run!`. No file is
-  created in these cases. The spec of the method decides the checks of `tstep`, `tol` and
-  `max_iterations`, and none of `tspan`.
-- **kind:** found late
-- **found:** 2026-11-26
-
-### K131 · `GalerkinMidpoint` accepts `tol = Inf`, and `run!` then returns with the state unmoved and no error.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `tol ≥ 0 || throw(ArgumentError(`
-- **evidence:** the guard refuses a negative and a `NaN` tolerance, as the spec of the method
-  decides, so `tol = Inf` passes; the target `tol ‖A‖₂` is `Inf`, the start of every solve meets
-  it, and one step of `τ = 0.05` from the Landau state returns `A` unchanged without an error. A
-  Float32 `tol = 1e39` converts to `Inf` in the same way.
-- **kind:** found late
-- **found:** 2026-11-26
-
 ### K132 · `evaluate` on a Float32 `TensorSplineDistribution` with Float64 arguments returns a Float64.
 
 - **location:** `src/distributions/tensor_spline_distribution.jl:92`
@@ -824,7 +800,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `test/splinebased/vlasov_poisson_1d1v.jl`
   `eltype(z) === T && eltype(times) === T`
 - **evidence:** `run!(::GalerkinMidpoint, h5file)` creates the datasets `z` and `t` with the
-  element type `T` of the distribution (`src/splinebased/vlasov_poisson_1d1v.jl`
+  element type `T` of the distribution through `_run_h5_trajectory!` (`src/gridbased/parity.jl`
   `h5z = create_dataset(` and `h5t = create_dataset(`), and
   writes the last state into the typed coefficient field of the distribution, so
   `eltype(z) === T`, `eltype(times) === T` and `eltype(dist.coefficients) === T` hold whatever
@@ -2014,8 +1990,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   "`Progress(n::Integer, dt::Real, desc::AbstractString = "Progress: ", …)` is deprecated", and a
   `@test_logs` around any `run!` records it: each new test logger records the warning again, also
   after an earlier call of the same loop. The same
-  loop is in `src/gridbased/parity.jl`, `src/gridbased/parity_midpoint.jl`,
-  `src/splinebased/parity.jl` and `src/splinebased/parity_midpoint.jl`. Whether ProgressMeter
+  loop is in `src/gridbased/parity.jl` `function _run_h5_trajectory!(` (shared by the four parity
+  `run!` methods). Whether ProgressMeter
   1.5, the floor of `Project.toml`, accepts the keyword form `@showprogress dt = 5 for …` is not
   checked.
 - **kind:** defect
@@ -2892,6 +2868,56 @@ has left the file, or that lived only on a merged branch, stays taken.
   `sqrt.(Λ) .* a` would make it one.
 - **kind:** not verified
 - **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K306 · The failure-path `run!` tests of grid `ParitySplitting`, grid `ParityMidpoint` and spline `ParityMidpoint` do not assert the open HDF5 handle count with `GC.enable(false)` and `open_hdf5_files()`.
+
+- **location:** `test/gridbased/parity.jl` `@testset "failure: a solve that does not converge, $T"`
+- **evidence:** The failure-path `run!` tests in `test/gridbased/parity.jl`
+  `@testset "failure: a solve that does not converge, $T"`, `test/gridbased/parity_midpoint.jl`
+  `@test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned"`, and
+  `test/splinebased/parity_midpoint.jl`
+  `@test_throws r"^the Schur midpoint solve of spline ParityMidpoint returned"` reopen the HDF5 file
+  without disabling GC (`GC.gc(); GC.enable(false)`) and comparing `open_hdf5_files()` counts,
+  unlike the failure tests in `test/splinebased/parity.jl` and
+  `test/splinebased/vlasov_poisson_1d1v.jl`.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K307 · None of the five parity and Galerkin test files asserts the HDF5 chunk sizes `(n, 1)` for `"z"` and `(1,)` for `"t"`.
+
+- **location:** `src/gridbased/parity.jl` `h5z = create_dataset(`
+- **evidence:** `_run_h5_trajectory!` creates `"z"` with `chunk = (n, 1)` (`src/gridbased/parity.jl`
+  `h5z = create_dataset(`) and `"t"` with `chunk = (1,)` (`src/gridbased/parity.jl`
+  `h5t = create_dataset(`), but none of
+  `test/gridbased/parity.jl`, `test/gridbased/parity_midpoint.jl`, `test/splinebased/parity.jl`,
+  `test/splinebased/parity_midpoint.jl`, or `test/splinebased/vlasov_poisson_1d1v.jl` calls
+  `HDF5.get_chunk` on the output datasets.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K308 · No test verifies that `run!(::GalerkinMidpoint, h5file)` passes `show_progress = false` and suppresses `@showprogress`.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s`
+- **evidence:** Flipping `show_progress = false` to `show_progress = true` in
+  `src/splinebased/vlasov_poisson_1d1v.jl`
+  `h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s` survives every test of
+  `test/splinebased/vlasov_poisson_1d1v.jl`.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K309 · `_validate_time_solver_args` accepts a positive `Float64` tolerance such as `1e-46` that underflows to `0.0f0` in `Float32`.
+
+- **location:** `src/gridbased/parity.jl` `tol_T = T(tol)`
+- **evidence:** Converting `tol = 1e-46` to `T = Float32` in `src/gridbased/parity.jl`
+  `tol_T = T(tol)` underflows to `0.0f0`, which satisfies `isfinite(tol_T) && tol_T ≥ zero(T)` and
+  is accepted silently as a zero tolerance.
+- **kind:** found late
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
+  `tol == 0`
 
 ### K310 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0`.
 

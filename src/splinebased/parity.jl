@@ -105,8 +105,9 @@ The constructor throws
     `background` does not have size `(nx, nv)`;
   - an `ArgumentError` when `background` is neither `nothing`, a vector nor a matrix;
   - an `ArgumentError` when `tstep` is not finite and positive in `T`, when `tspan` is not two
-    finite times in `T` or runs backward, when `tol` is not finite and non-negative in `T`, or
-    when `max_iterations` is outside `0:typemax(Int32)`;
+    finite `Real` times in `T` or runs backward, when `tol` is not finite and non-negative in `T`,
+    when `max_iterations` is outside `0:typemax(Int32)`, or when any of `tstep`, `tspan` entries,
+    `tol` or `max_iterations` is a `Bool`;
   - an `InexactError` when `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` overflows `Int`.
 """
 function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
@@ -122,24 +123,8 @@ function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T
     dist = model.distribution
     A = dist.coefficients
 
-    τ = T(tstep)
-    isfinite(τ) && τ > zero(T) || throw(ArgumentError(
-        "the step tstep is not finite and positive in the element type $T of the distribution; " *
-        "got tstep = $tstep"))
-    length(tspan) == 2 && all(t -> t isa Real && isfinite(T(t)), tspan) ||
-        throw(ArgumentError(
-            "the time span tspan is not two finite times in the element type $T; got $tspan"))
-    t₀, t₁ = T(tspan[1]), T(tspan[2])
-    t₁ ≥ t₀ || throw(ArgumentError(
-        "the time span tspan does not point forward; got tspan = $tspan"))
-    # build the time grid at construction so a step count that overflows Int throws here
-    GeometricIntegrators.TimeSeries(t₀, t₁, τ)
-
-    tol_T = T(tol)
-    isfinite(tol_T) && tol_T ≥ zero(T) || throw(ArgumentError(
-        "the tolerance tol is not finite and non-negative in the element type $T; got tol = $tol"))
-    0 ≤ max_iterations ≤ typemax(Int32) || throw(ArgumentError(
-        "max_iterations is not between 0 and typemax(Int32); got $max_iterations"))
+    t₀, t₁, τ, tol_T, max_iter = _validate_time_solver_args(
+        T, tspan, tstep, tol, max_iterations)
 
     vbasis = dist.vbasis
     vbasis isa BSplineBasis || throw(ArgumentError(
@@ -154,7 +139,7 @@ function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T
     solver = stage2_solver === :fixedpoint ? _SplineParityFixedPoint() :
              _SplineParityGMRES()
     return ParitySplitting(
-        model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T, Int(max_iterations), solver)
+        model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T, max_iter, solver)
 end
 
 # The Stage 2 solvers of spline `ParitySplitting`, held in its `work` field and selected by
@@ -324,28 +309,17 @@ function run!(
         h5file) where {T}
     (; model, tspan, tstep, background) = method
     nx, nv = size(method.initial)
-    times = GeometricIntegrators.TimeSeries(tspan[1], tspan[2], tstep)
     F0 = background isa AbstractVector ? repeat(permutedims(background), nx, 1) : background
-    fp, fm = parity_split(method.initial, background)
+    fp0, fm0 = parity_split(method.initial, background)
+    fp_ref, fm_ref = Ref(fp0), Ref(fm0)
     state(fp, fm) = vec(parity_merge(background, fp, fm))
+    z0 = state(fp_ref[], fm_ref[])
 
-    h5 = h5open(h5file, "w")
-    try
-        h5z = create_dataset(
-            h5, "z", T, ((nx * nv, length(times)), (nx * nv, -1)), chunk = (nx * nv, 1))
-        h5t = create_dataset(h5, "t", T, ((length(times),), (-1,)), chunk = (1,))
-        h5z[:, 1] = state(fp, fm)
-        h5t[1] = tspan[1]
-
-        @showprogress 5 for n in 1:(length(times) - 1)
-            fp, fm = _spline_parity_step(method, F0, fp, fm, tstep)
-            h5z[:, n + 1] = state(fp, fm)
-            h5t[n + 1] = times[n]
-        end
-    finally
-        close(h5)
+    z_final = _run_h5_trajectory!(h5file, T, tspan, tstep, z0; show_progress = true) do _
+        fp_ref[], fm_ref[] = _spline_parity_step(method, F0, fp_ref[], fm_ref[], tstep)
+        return state(fp_ref[], fm_ref[])
     end
 
-    model.distribution.coefficients .= parity_merge(background, fp, fm)
+    model.distribution.coefficients .= reshape(z_final, nx, nv)
     return model.distribution
 end
