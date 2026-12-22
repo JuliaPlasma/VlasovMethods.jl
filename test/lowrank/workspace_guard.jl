@@ -9,6 +9,8 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V
 const VM = VlasovMethods
 const PRECISIONS = (Float64, Float32)
 
+include("../helpers/allocations.jl")
+
 maxwellian(v) = exp(-v^2 / 2) / sqrt(oftype(v, 2π))
 
 function caught(f)
@@ -109,11 +111,6 @@ function all_lr_methods()
         ("ImplicitMidpointSubsteps",
             ProjectorSplitting(:strang; substeps = ImplicitMidpointSubsteps()))
     )
-end
-
-function allocations(f::F, args::Vararg{Any, N}) where {F, N}
-    f(args...)
-    return @allocated f(args...)
 end
 
 # Minimal custom field exercising ProjectorSplitting RK4's _lowrank_* extension seam
@@ -284,12 +281,12 @@ end
 
     # Zero heap allocations for _check_field_workspace (with allocating control)
     if Base.JLOptions().code_coverage == 0
-        @test allocations(collect, 1:4) > 0
-        @test allocations(VM._check_field_workspace, fx.space, fx.w, "BUG") == 0
-        @test allocations(VM._check_field_workspace, fx_b.space, fx_b.w, "BUG") == 0
+        @test min_allocated(collect, 1:4) > 0
+        @test min_allocated(VM._check_field_workspace, fx.space, fx.w, "BUG") == 0
+        @test min_allocated(VM._check_field_workspace, fx_b.space, fx_b.w, "BUG") == 0
         sfx = spline_fixture(T)
-        @test allocations(VM._check_field_workspace, sfx.space, sfx.w, "BUG") == 0
-        @test allocations(VM._check_field_workspace, fx.space, CustomLinearField(one(T)),
+        @test min_allocated(VM._check_field_workspace, sfx.space, sfx.w, "BUG") == 0
+        @test min_allocated(VM._check_field_workspace, fx.space, CustomLinearField(one(T)),
             "ProjectorSplitting") == 0
     end
 end

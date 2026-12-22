@@ -6,7 +6,7 @@ include("../helpers/allocation_barriers.jl")
 
 # The advection half of the particle splitting of `VlasovPoisson`: its vector field and its
 # solution are inferred and allocate nothing, at `N = 256` particles. Each reading follows a warm
-# call and an `@inferred` call at the same argument types, and is the minimum of three readings
+# call and an `@inferred` call at the same argument types, and is the minimum of five readings
 # through a barrier of fixed arity. Coverage instrumentation allocates on every counted line, so
 # the assertions do not run under it rather than being weakened.
 @testset "the advection is inferred and allocates nothing, $T" for T in (Float32, Float64)
@@ -29,8 +29,8 @@ include("../helpers/allocation_barriers.jl")
     @test z[2, :] == z̄[2, :]
 
     if Base.JLOptions().code_coverage == 0
-        @test minimum(_ -> _alloc4(v_advection!, ż, t, z̄, params), 1:3) == 0
-        @test minimum(_ -> _alloc5(s_advection!, z, t, z̄, t̄, params), 1:3) == 0
+        @test _alloc4(v_advection!, ż, t, z̄, params) == 0
+        @test _alloc5(s_advection!, z, t, z̄, t̄, params) == 0
     end
     # the controls: each barrier sees an allocation, so the zeros above are not vacuous
     @test _alloc4((ż, t, z, p) -> copy(z), ż, t, z̄, params) > 0

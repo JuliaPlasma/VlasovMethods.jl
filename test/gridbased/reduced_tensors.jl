@@ -5,6 +5,8 @@ using Random
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # Seeded orthonormal projections, converted to `DT`.
 function orthonormal(rng::AbstractRNG, ::Type{DT}, n::Int, m::Int) where {DT}
     return DT.(Matrix(qr(randn(rng, n, m)).Q))
@@ -68,10 +70,6 @@ function matches(x, ref)
     maximum(abs, ref) > 0 &&
         maximum(abs, Array(x) .- ref) ≤ sqrt(eps(eltype(ref))) * maximum(abs, ref)
 end
-
-# The allocations of the second call, as in `collisions.jl`: the arguments are concrete, and the
-# `where` clause forces specialisation on the function argument.
-_alloc_call2(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
 
 @testset "Reduced grid tensors" begin
     @testset "bracket_tensor is the bracket on its own grid" begin
@@ -248,12 +246,12 @@ _alloc_call2(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
                 # coverage instrumentation allocates on every counted line, so under it the
                 # assertions do not run rather than being weakened
                 if Base.JLOptions().code_coverage == 0
-                    @test _alloc_call2((r, o) -> copyto!(o, r), x, out) == 0
-                    @test _alloc_call2((r, i) -> r[i...], x, I) == 0
+                    @test min_allocated((r, o) -> copyto!(o, r), x, out) == 0
+                    @test min_allocated((r, i) -> r[i...], x, I) == 0
                 end
                 # the controls: the barrier sees an allocation when there is one
-                @test _alloc_call2((r, o) -> collect(r), x, out) > 0
-                @test _alloc_call2((r, i) -> collect(r), x, I) > 0
+                @test min_allocated((r, o) -> collect(r), x, out) > 0
+                @test min_allocated((r, i) -> collect(r), x, I) > 0
             end
         end
     end

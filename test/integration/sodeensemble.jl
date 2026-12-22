@@ -9,6 +9,8 @@ using Test
 using VlasovMethods
 using VlasovMethods: VlasovHamiltonian, projection!
 
+include("../helpers/allocations.jl")
+
 # `ParticleDistribution(xdim, vdim, npart)` always fills `Float64` zeros, so the `Float32` case
 # builds its `ParticleList` from a `Float32` matrix, with `w` as a variable row beside `x`, `v` and
 # `z`.
@@ -58,20 +60,6 @@ function kinetic(w, q)
         e += w[1, i] * q[2, i]^2
     end
     return e / 2
-end
-
-# `@allocated` through a fixed-arity barrier whose arguments have concrete types, so that a Julia
-# 1.11 closure or splat boxing is not counted. It calls the function once before it measures.
-function allocations_h(h, t, q, params)
-    h(t, q, params)
-    return @allocated h(t, q, params)
-end
-
-# A control for the barrier: it shows that the machinery sees an allocation, so a zero above is
-# not vacuous.
-function allocations(f, a)
-    f(a)
-    return @allocated f(a)
 end
 
 @testset "Training data as an ensemble, $T" for T in (Float64, Float32)
@@ -321,9 +309,9 @@ end
         # Coverage instrumentation allocates on every counted line, so under it the assertion does
         # not run rather than being weakened.
         if Base.JLOptions().code_coverage == 0
-            @test allocations_h(h, zero(T), q, params) == 0
+            @test min_allocated(h, zero(T), q, params) == 0
         end
         # a control: the barrier machinery sees an allocation, so the zero above is not vacuous
-        @test allocations(collect, q) > 0
+        @test min_allocated(collect, q) > 0
     end
 end

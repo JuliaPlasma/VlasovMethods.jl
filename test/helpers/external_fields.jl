@@ -9,6 +9,8 @@ using Test
 using VlasovMethods
 using VlasovMethods: s_drift!, s_lorentz!, v_drift!, v_lorentz!
 
+@isdefined(min_allocated) || include(joinpath(@__DIR__, "allocations.jl"))
+
 # A `ParticleDistribution{T,3,3}` from a matrix of element type `T`, as
 # `test/integration/vlasov_poisson.jl` builds the `Float32` case: the two-argument constructor
 # always fills `Float64` zeros.
@@ -24,22 +26,6 @@ function one_particle(::Type{T}, x₀, v₀) where {T}
     dist.particles.x .= SVector{3, T}(x₀)
     dist.particles.v .= SVector{3, T}(v₀)
     return dist
-end
-
-# `@allocated` through a fixed-arity barrier whose arguments have concrete types, so that a Julia
-# 1.11 closure or splat boxing is not counted. It calls the function once before it measures.
-# Coverage instrumentation allocates on every counted line, so the assertions that use it do not
-# run under it rather than being weakened.
-function allocations_s(f, z, t, z̄, t̄, params)
-    f(z, t, z̄, t̄, params)
-    return @allocated f(z, t, z̄, t̄, params)
-end
-
-# A generic barrier for the control: it shows that the machinery sees an allocation, so a zero
-# from the fixed-arity barriers above is not vacuous.
-function allocations(f, a)
-    f(a)
-    return @allocated f(a)
 end
 
 # `½|v|²` of the first particle stays within the rounding of `N` steps of `½|v₀|²` at every time
@@ -71,12 +57,14 @@ function test_push_does_not_allocate(::Type{T}, field) where {T}
     t̄ = zero(T)
     @test @inferred(s_drift!(z, t̄ + T(0.1), z̄, t̄, params)) === nothing
     @test @inferred(s_lorentz!(z, t̄ + T(0.1), z̄, t̄, params)) === nothing
+    # Coverage instrumentation allocates on every counted line, so the assertions that measure
+    # allocations through `min_allocated` do not run under it rather than being weakened.
     if Base.JLOptions().code_coverage == 0
-        @test allocations_s(s_drift!, z, t̄ + T(0.1), z̄, t̄, params) == 0
-        @test allocations_s(s_lorentz!, z, t̄ + T(0.1), z̄, t̄, params) == 0
+        @test min_allocated(s_drift!, z, t̄ + T(0.1), z̄, t̄, params) == 0
+        @test min_allocated(s_lorentz!, z, t̄ + T(0.1), z̄, t̄, params) == 0
     end
     # a control: the barrier machinery sees an allocation, so the zeros above are not vacuous
-    @test allocations(collect, z) > 0
+    @test min_allocated(collect, z) > 0
 end
 
 # The right-hand side of each of the two maps of a model in `field`, against values written out

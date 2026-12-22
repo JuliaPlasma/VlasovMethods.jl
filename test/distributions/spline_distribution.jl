@@ -5,6 +5,8 @@ using Test
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 @testset "SplineDistribution construction" begin
     # 1-D velocity space, cubic (order 4) as both manuscripts specify, on [-10, 10]
     sd = SplineDistribution(1, 1, 41, 4, (-10.0, 10.0), 0, Free())
@@ -161,8 +163,7 @@ end
             pd2.particles.v .= randn(2, np)
             pd2.particles.w[1, :] .= 1 / np
 
-            projection(pd2.particles.v, pd2, sd2)             # compile and warm up
-            a = @allocated projection(pd2.particles.v, pd2, sd2)
+            a = min_allocated(projection, pd2.particles.v, pd2, sd2)
             # A generous ceiling: the fixed cost is a few kB, while one box per particle is
             # ~2.3 kB *each*. Bounding by a constant rather than per-particle is the point.
             @test a < 50_000
@@ -175,8 +176,8 @@ end
         pd1.particles.v[1, :] .= randn(4000)
         pd1.particles.w[1, :] .= 1 / 4000
         v1 = pd1.particles.v[1, :]
-        projection(v1, pd1, sd1)
-        @test (@allocated projection(v1, pd1, sd1)) < 50_000
+        @test min_allocated(projection, v1, pd1, sd1) < 50_000
+        @test min_allocated(collect, v1) > 0
     end
 end
 

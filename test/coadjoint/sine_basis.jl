@@ -3,6 +3,8 @@ using Test
 using VlasovMethods
 using VlasovMethods: AbstractCoadjointBasis
 
+include("../helpers/allocations.jl")
+
 # Orthonormal sine-mode matrix Φ[j, m] = φ_m(x_j) on the nodes of `basis`, from the package's
 # own mode evaluator.
 function _sine_mode_matrix(basis::CoadjointSineBasis{T}) where {T}
@@ -43,16 +45,6 @@ end
 function _casimir_traces(d::CoadjointOrbitDistribution)
     A = Diagonal(d.Λ) * (adjoint(d.U) * d.U)
     return [real(tr(A^m)) for m in 1:3]
-end
-
-function _alloc_sine_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
-    coadjoint_step!(d, method, ws, τ)
-    return @allocated coadjoint_step!(d, method, ws, τ)
-end
-
-function _alloc_sine_control(a::A) where {A}
-    collect(a)
-    return @allocated collect(a)
 end
 
 @testset "CoadjointSineBasis construction and orthonormality" begin
@@ -543,9 +535,11 @@ end
     for T in (Float32, Float64)
         d = _sine_state(T, (0.0, 1.0), 32; hbar = 0.1)
         ws = CoadjointWorkspace(d)
-        @test _alloc_sine_control(d.Λ) > 0
+        @test min_allocated(collect, d.Λ) > 0
         for order in (2, 4)
-            @test _alloc_sine_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+            @test min_allocated(
+                coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
+                  0
         end
     end
 end

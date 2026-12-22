@@ -688,12 +688,10 @@ end
     end
 end
 
-# Concrete-typed function barrier for steady-state allocation measurement of
-# `discrete_gradient_step!`, avoiding closure/kwarg boxing.
+# Steady-state allocation measurement of `discrete_gradient_step!` through `min_allocated`.
 function dg_step_bytes(
         model::M, Δt::DT, abstol::AT, gradient::GT, method::MT) where {M, DT, AT, GT, MT}
-    discrete_gradient_step!(model, Δt; abstol, gradient, method)
-    return @allocated discrete_gradient_step!(model, Δt; abstol, gradient, method)
+    return min_allocated(discrete_gradient_step!, model, Δt; abstol, gradient, method)
 end
 
 @testset "preallocated discrete_gradient_step! solver reuse and allocations, $T" for T in (
@@ -1212,8 +1210,8 @@ end
     @test model.distribution.coefficients == f0
 end
 
-# The bytes of a warm call of `f` of two arguments, through a barrier of concrete types.
-alloc2(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
+# The minimum bytes of five warm calls of `f` of two arguments, through `min_allocated`.
+alloc2(f::F, a::A, b::B) where {F, A, B} = min_allocated(f, a, b)
 call_entropy(sd) = CollisionEntropy(sd)()
 copy_first_2(a, b) = copy(a)
 

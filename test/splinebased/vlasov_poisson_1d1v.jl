@@ -11,6 +11,8 @@ using VlasovMethods
 using VlasovMethods: _galerkin_form, _averaged_form, _spline_1d1v_rhs!, _spline_energy,
                      _spline_mass
 
+include("../helpers/allocations.jl")
+
 struct _S1dBadGauge <: VlasovMethods.KineticEnergyGauge end
 
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
@@ -509,21 +511,18 @@ end
         r_buf = similar(y₀)
         w_buf = copy(y₀)
         Jv_buf = similar(y₀)
-        res_alloc(r, m, a, dt, y, c, w) = (
-            VlasovMethods._midpoint_residual!(
-                r, m, a, dt, y, c, w);
-            @allocated VlasovMethods._midpoint_residual!(r, m, a, dt, y, c, w))
-        jvp_alloc(jv, m, a, dt, y, v, c, w) = (
-            VlasovMethods._midpoint_jvp!(
-                jv, m, a, dt, y, v, c, w);
-            @allocated VlasovMethods._midpoint_jvp!(jv, m, a, dt, y, v, c, w))
-        step_alloc(sv, w, c, m, a) = (VlasovMethods._midpoint_step!(sv, w, c, m, a, 1);
-            @allocated VlasovMethods._midpoint_step!(sv, w, c, m, a, 1))
-        @test res_alloc(r_buf, model, A₀, τ, y₀, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
-        @test step_alloc(solver, ws, cache, method, A₀) < 512
+        @test min_allocated(
+            VlasovMethods._midpoint_residual!, r_buf, model, A₀, τ, y₀, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_step!, solver, ws, cache, method, A₀, 1) <
+              512
+        @test min_allocated(collect, y₀) > 0
     end
 end
 

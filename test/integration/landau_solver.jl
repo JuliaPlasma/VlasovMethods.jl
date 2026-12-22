@@ -386,11 +386,8 @@ end
     end
 end
 
-# Concrete-typed function barrier for steady-state allocation measurement of `step!(integrator)`.
-function ci_step_bytes(int::I) where {I}
-    step!(int)
-    return @allocated step!(int)
-end
+# Steady-state allocation measurement of `step!(integrator)` through `min_allocated`.
+ci_step_bytes(int::I) where {I} = min_allocated(step!, int)
 copy_first(a, b, c) = copy(a)
 copy_first(a, b, c, d, e) = copy(a)
 
@@ -400,7 +397,7 @@ copy_first(a, b, c, d, e) = copy(a)
     Δt, t = T(1e-6), zero(T)
     abstol = Float64(64 * eps(T))
     int = CollisionIntegrator(landau, Δt; scheme = MidpointScheme(), abstol)
-    # Run steps 1..3 so step 4 (warmup) and step 5 (measured) run in steady-state Hermite mode
+    # Run steps 1..3 so subsequent warm steps run in steady-state Hermite mode
     run!(int, 3)
     @test int.step_count == 3
 
@@ -415,10 +412,12 @@ copy_first(a, b, c, d, e) = copy(a)
         @test picard ≤ 1024
         @test guess ≤ 200_000
     end
-    # Positive control: startup step (ODEProblem guess) through ci_step_bytes allocates > 1 KiB
-    landau_ctrl, _ = landau_solver_setup(T)
-    int_ctrl = CollisionIntegrator(landau_ctrl, Δt; scheme = MidpointScheme(), abstol)
-    @test ci_step_bytes(int_ctrl) > 1024
+    # Positive control: startup step (ODEProblem guess) on fresh integrators allocates > 1 KiB
+    n_samples = 5
+    ctrls = [CollisionIntegrator(landau_solver_setup(T)[1], Δt;
+                 scheme = MidpointScheme(), abstol) for _ in 1:(n_samples + 1)]
+    idx = Ref(0)
+    @test min_allocated(n_samples, (cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
     @test _alloc_efield(copy_first, v, v, v) > 0
     @test _alloc5(copy_first, v_prev, v_prev, t, Δt, landau) > 0
 end

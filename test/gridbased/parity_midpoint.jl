@@ -6,6 +6,8 @@ using Random: Xoshiro
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # `make_grid_model` and `grid_midpoint_step_args`, shared with `grid_parity_allocations.jl`
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
 
@@ -93,19 +95,19 @@ end
     w = T.(randn(rng, n))
     w .*= norm(x) / norm(w)
     r, Jw = Vector{T}(undef, n), Vector{T}(undef, n)
-    residual!() = VlasovMethods._grid_parity_midpoint_residual!(
-        r, x, pm, kinetic, F0, fp, fm, τ, buffers)
-    jvp!() = VlasovMethods._grid_parity_midpoint_jvp!(
-        Jw, x, w, pm, kinetic, F0, fm, τ, buffers)
-    residual!()
-    jvp!()
-    @test @allocated(residual!()) == 0
+    @test min_allocated(VlasovMethods._grid_parity_midpoint_residual!,
+        r, x, pm, kinetic, F0, fp, fm, τ, buffers) == 0
     # the second product at x reads g, h and m at x from the cache
-    @test @allocated(jvp!()) == 0
+    @test min_allocated(VlasovMethods._grid_parity_midpoint_jvp!,
+        Jw, x, w, pm, kinetic, F0, fm, τ, buffers) == 0
     Jw_cached = copy(Jw)
     # a new iterate fills the cache again, without allocating, to the same derivative
-    buffers.x_c .= T(NaN)
-    @test @allocated(jvp!()) == 0
+    @test min_allocated(
+        (Jw, x, w, pm, kinetic, F0, fm, τ, buffers) -> (
+            buffers.x_c .= T(NaN);
+            VlasovMethods._grid_parity_midpoint_jvp!(
+                Jw, x, w, pm, kinetic, F0, fm, τ, buffers)),
+        Jw, x, w, pm, kinetic, F0, fm, τ, buffers) == 0
     @test Jw == Jw_cached
 
     # The residual is a cubic polynomial in x, so the Richardson extrapolation of two central
@@ -278,11 +280,6 @@ end
     @test iszero(fp_z) && iszero(fm_z)
 end
 
-function _measure_step_alloc(f::F) where {F}
-    f()
-    return @allocated f()
-end
-
 @testset "Grid ParityMidpoint buffers hold and reuse one solver ($T)" for T in (
     Float32, Float64)
     _, model = make_grid_model(T)
@@ -324,11 +321,11 @@ end
     _, model = make_grid_model(T; nx = 32, nv = 64)
     pm, kinetic, F0, fp, fm, τ = grid_midpoint_step_args(model, T(0.05))
     buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
-    b_buffers = _measure_step_alloc(() -> VlasovMethods._grid_parity_midpoint_buffers(pm))
-    b_shared = _measure_step_alloc(
-        () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ, buffers))
-    b_fresh = _measure_step_alloc(
-        () -> VlasovMethods._grid_parity_midpoint_step(pm, kinetic, F0, fp, fm, τ))
+    b_buffers = min_allocated(VlasovMethods._grid_parity_midpoint_buffers, pm)
+    b_shared = min_allocated(
+        VlasovMethods._grid_parity_midpoint_step, pm, kinetic, F0, fp, fm, τ, buffers)
+    b_fresh = min_allocated(
+        VlasovMethods._grid_parity_midpoint_step, pm, kinetic, F0, fp, fm, τ)
     @test b_buffers > 0
     @test b_fresh > 0
     @test b_shared ≤ b_fresh ÷ 2

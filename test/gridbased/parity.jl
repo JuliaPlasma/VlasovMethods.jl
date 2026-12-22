@@ -15,6 +15,8 @@ using Random: Xoshiro
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # `make_grid_model` and `grid_splitting_step_args`
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
 
@@ -375,13 +377,9 @@ end
     rng = Xoshiro(7)
     y, w = draw(rng, T, nx * nv), draw(rng, T, nx * nv)
     r, Jw = similar(y), similar(w)
-    residual!() = VlasovMethods._parity_fplus_residual!(
-        r, y, m, kinetic, F0, fp, fm, τ, buffers)
-    jvp!() = VlasovMethods._parity_fplus_jvp!(Jw, w, m, fm, τ, buffers)
-    residual!()
-    jvp!()
-    @test @allocated(residual!()) == 0
-    @test @allocated(jvp!()) == 0
+    @test min_allocated(VlasovMethods._parity_fplus_residual!,
+        r, y, m, kinetic, F0, fp, fm, τ, buffers) == 0
+    @test min_allocated(VlasovMethods._parity_fplus_jvp!, Jw, w, m, fm, τ, buffers) == 0
     # the shared buffers give the values of fresh ones
     @test r ==
           VlasovMethods._parity_fplus_residual!(similar(y), y, m, kinetic, F0, fp, fm, τ)
@@ -520,11 +518,6 @@ end
     @test maximum(abs, z .- zloose) > 1000 * eps(T) * maximum(abs, z)
 end
 
-function _measure_step_alloc(f::F) where {F}
-    f()
-    return @allocated f()
-end
-
 @testset "f⁺ solve: buffers hold and reuse one solver, $T" for T in (Float32, Float64)
     _, model = make_grid_model(T)
     ps, kinetic, F0, fp0, fm0, τ = grid_splitting_step_args(model, T(0.1))
@@ -565,11 +558,10 @@ end
     _, model = make_grid_model(T; nx = 32, nv = 64)
     ps, kinetic, F0, fp, fm, τ = grid_splitting_step_args(model, T(0.05))
     buffers = VlasovMethods._parity_buffers(ps)
-    b_buffers = _measure_step_alloc(() -> VlasovMethods._parity_buffers(ps))
-    b_shared = _measure_step_alloc(
-        () -> VlasovMethods._parity_step(ps, kinetic, F0, fp, fm, τ, buffers))
-    b_fresh = _measure_step_alloc(
-        () -> VlasovMethods._parity_step(ps, kinetic, F0, fp, fm, τ))
+    b_buffers = min_allocated(VlasovMethods._parity_buffers, ps)
+    b_shared = min_allocated(
+        VlasovMethods._parity_step, ps, kinetic, F0, fp, fm, τ, buffers)
+    b_fresh = min_allocated(VlasovMethods._parity_step, ps, kinetic, F0, fp, fm, τ)
     @test b_buffers > 0
     @test b_fresh > 0
     @test b_shared ≤ b_fresh ÷ 2

@@ -250,7 +250,7 @@ end
     @testset "the two vector fields do not allocate" begin
         # `N = 256` particles in a field with `E` and `B` both nonzero. Each reading follows a
         # warm call and an `@inferred` call at the same argument types, and is the minimum of
-        # three readings through the barrier of four arguments.
+        # five readings through the barrier of four arguments.
         local field = UniformField(SVector{3, T}(0.2, -0.1, 0.3), SVector{3, T}(0, 0, B₀))
         dist = particle_distribution(T, 256)
         dist.particles.z .= randn(Xoshiro(4), T, 6, 256)
@@ -265,8 +265,8 @@ end
         @test @inferred(v_drift!(ż, t, z, params)) === nothing
         @test @inferred(v_lorentz!(ż, t, z, params)) === nothing
         if Base.JLOptions().code_coverage == 0
-            @test minimum(_ -> _alloc4(v_drift!, ż, t, z, params), 1:3) == 0
-            @test minimum(_ -> _alloc4(v_lorentz!, ż, t, z, params), 1:3) == 0
+            @test _alloc4(v_drift!, ż, t, z, params) == 0
+            @test _alloc4(v_lorentz!, ż, t, z, params) == 0
         end
         # the control: the barrier sees an allocation
         @test _alloc4((ż, t, z, p) -> copy(z), ż, t, z, params) > 0
