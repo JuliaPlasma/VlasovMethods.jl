@@ -88,6 +88,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   0.025 falls from 7.0e-2, 3.5e-2 and 1.8e-2 to 3.8e-4, 9.5e-5 and 2.4e-5. Runs in a field that is
   constant in time do not change.
 
+### Breaking Changes
+
+- **`rank` of `coadjoint_magnetic_hbar` is the rank of the 2D2V state (K298).** It is the number of
+  orbitals of a 2D2V state, or of the perpendicular part of a 3D3V state, and the target is
+  `ħ = √(Lx Ly) V_eff / (π √rank)`. The target was `min(Lx, Ly) V_eff / (π rank)`, the formula of
+  one dimension, in which `rank` is the number of modes per axis. A call that passed the modes per
+  axis `n` passes `n^2`. For `Lx ≠ Ly` the target uses `√(Lx Ly)` in place of `min(Lx, Ly)`, so `ħ`
+  changes there also with `n^2`. Nothing throws for an old call: it returns an `ħ` that is larger by
+  about `√rank` for `Lx = Ly`. A Maxwellian of temperature 1 on `Lx = Ly = 4π` with `V_eff = 4`,
+  `rank = 64` and 64 orbitals on 8 × 8 modes holds 99.97 % of its mass, against 14.6 % on the base
+  (`60b85a9d`).
+
 ### Performance
 
 - **The grid `ParityMidpoint` and `ParitySplitting` steps reuse one GeometricSolvers solver per
