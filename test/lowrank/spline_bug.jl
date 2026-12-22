@@ -389,9 +389,9 @@ end
 
 # The stepped state Y against that of its reference: the ranks exactly, the coefficients X S Vᵀ to
 # `bound * eps(T)` in norm, and orthonormal factors. Each bound is the smallest power of two that
-# is at least four times the largest change of the state, over 20 seeds in Float64 and Float32,
-# under a relative perturbation of size eps(T) of every entry of X and S of the start: 25 eps(T)
-# for the BUG methods and 8.8 eps(T) for the projector splitting.
+# is at least four times the largest change of the state, in Float64 and Float32, under a relative
+# perturbation of size eps(T) of every entry of X and S of the start: 25 eps(T) for the BUG methods
+# and 8.8 eps(T) for the projector splitting (`scripts/lowrank_reference_roundoff.jl`).
 function check_state(Y, Y_ref; bound)
     T = eltype(Y)
     @test size(Y.S) == size(Y_ref.S)

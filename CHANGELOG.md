@@ -112,15 +112,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
-- **The reference tests of the low-rank steps compare states, not singular vectors.** The seven
-  comparisons of stepped factors in `test/lowrank/parity.jl`, `test/lowrank/bug.jl` and
-  `test/lowrank/spline_bug.jl` allowed `8 eps(T)` for each factor, but round-off turns the
-  singular vectors of small weights by far more, and those of `parity.jl` failed in some CI runs.
+- **The reference tests of the low-rank steps compare states, not singular vectors.** The twelve
+  comparisons of stepped factors in `parity.jl`, `bug.jl`, `spline_bug.jl`, `spline_parity.jl` and
+  `projector_splitting.jl` of `test/lowrank/` allowed `8 eps(T)` for each factor, but round-off
+  turns the factors of small weights by far more, and those of `parity.jl` failed in some CI runs.
   They now compare the ranks exactly and the state `X S Vᵀ` to a stated multiple of `eps(T)`, and
-  check that the factors are orthonormal. A new test perturbs the start of three weighted parity
-  steps by `eps(T)`: the factors move by more than `1000 eps(T)` and the state stays within
-  `16 eps(T)`. The field comparisons of `check_parity_blocks` allow `64 eps(T)`. No code of the
-  package changes.
+  check that the factors are orthonormal. `scripts/lowrank_reference_roundoff.jl` prints the
+  measured differences behind the bounds.
+  - A new test perturbs the start of three weighted parity steps by `eps(T)`: the factors move by
+    more than `1000 eps(T)` and the state stays within `16 eps(T)`.
+  - The cases of `bug.jl` on 16 × 64 nodes at `r = 4` start from a profile of rank 4. Their former
+    start had the exact rank 1, so round-off fixed the bases that the step augments.
+  - The field comparisons of `check_parity_blocks` allow `64 eps(T)`.
+  - No code of the package changes.
 
 - **Merged adjacent exact coadjoint-orbit flows at Yoshida order-4 junctions and inside magnetic
   cyclotron subcycles.**

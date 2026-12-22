@@ -108,6 +108,19 @@ function fixed_mode_error(Y, P)
     proj(V, Φ) = norm(Φ - V * (V' * P.d.Mv * Φ)) / norm(Φ)
     return max(proj(Y.plus.V[:, 1:2], Φ⁺), proj(Y.minus.V[:, 1:1], Φ⁻))
 end
+# The stepped state Y of the space of P against that of its reference: the ranks and the numbers
+# of fixed modes exactly, the coefficients to `bound * eps(T)` in norm, and orthonormal factors.
+# Round-off turns the factors of the weak directions by 1e3 eps(T) and more. Each bound is the
+# smallest power of two that is at least four times the largest change of the coefficients, in
+# Float64 and Float32, under a relative perturbation of size eps(T) of every entry of X and S of
+# the start (`scripts/lowrank_reference_roundoff.jl`).
+function check_state(Y, Y_ref, P; bound)
+    T = eltype(Y)
+    @test ranks(Y) == ranks(Y_ref)
+    @test (Y.plus.nfixed, Y.minus.nfixed) == (Y_ref.plus.nfixed, Y_ref.minus.nfixed)
+    @test agree(coefficients(Y), coefficients(Y_ref); bound)
+    @test orthonormality(Y, P) ≤ 50 * eps(T)
+end
 energy(P, Y) = VM._spline_energy(P.model, coefficients(Y))
 function thrown(f)
     try
@@ -216,7 +229,8 @@ end
         @test deltas[:parity_midpoint] == (c.solver === :fixedpoint ? 3 * 3 : 0)
         @test status(c.Y) && eltypes_are(c.Y, c.T)
         @test !isequal(snapshot(c.Y), snapshot(c.Y₀))
-        @test agree(snapshot(c.Y), snapshot(Y_ref))
+        # the largest change is 9.7 eps(T)
+        check_state(c.Y, Y_ref, fixture_A(c.T); bound = 64)
     end
 end
 
@@ -1030,7 +1044,8 @@ end
         @test field_calls > 0
         @test status(c.Y) && eltypes_are(c.Y, c.T)
         @test rel(coefficients(c.Y), coefficients(c.Y₀)) > c.T(1e-2)
-        @test agree(snapshot(c.Y), snapshot(Y_ref))
+        # the largest change is 148 eps(T)
+        check_state(c.Y, Y_ref, fixture_A3(c.T); bound = 1024)
     end
 end
 
@@ -1217,7 +1232,8 @@ end
     for (c, Y_ref) in zip(cases, refs)
         @test c.Y !== Y_ref
         @test status(c.Y) && eltypes_are(c.Y, c.T)
-        @test agree(snapshot(c.Y), snapshot(Y_ref))
+        # the largest change is 7.7 eps(T)
+        check_state(c.Y, Y_ref, fixture_A(c.T); bound = 32)
     end
 end
 

@@ -1243,11 +1243,21 @@ end
     @test agree(range, reference_velocity_range(field, Vg))
 end
 
+@testset "agree takes the bound of the call, 8 eps(T) by default, $T" for T in (Float64, Float32)
+    a = T[1, 2, 3]
+    b = a .* (1 + 32 * eps(T))
+    @test agree(a, a .* (1 + 4 * eps(T)))
+    @test !agree(a, b)
+    @test !agree(a, b; bound = 16)
+    @test agree(a, b; bound = 64)
+end
+
 # `agree` allows STATE_BOUND * eps(T) between the states of two runs of a parity step that differ
 # by round-off. The basis: a relative perturbation of size eps(T) of every entry of X and S of the
 # start moves the state by at most 3.5 eps(T) in the cases of the reference comparisons below, in
-# Float64 and Float32 (20 seeds each). The bound is the smallest power of two that is at least
-# four times this. The factors of the weak directions move by 1e4 eps(T) and more.
+# Float64 and Float32 (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of
+# two that is at least four times this. The factors of the weak directions move by 1e4 eps(T) and
+# more.
 const STATE_BOUND = 16
 
 # The stepped state Z against that of its reference: the ranks exactly, the state to round-off,
