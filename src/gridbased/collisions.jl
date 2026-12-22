@@ -199,10 +199,8 @@ element type `eltype(V)`.
 
 Contracted with the grid values, `Q₂[o] = Σ MC̃[o, a, c] f[a] f[c]` is the Galerkin form of
 `ρ²·C[f]` without the `ρ̂u` term. It conserves the mass `∫dv·f` and the energy `∫v²dv·f`, but not
-the momentum `∫vdv·f`: it pulls the mean velocity toward `v = 0`, by a relative `1.3e-2` over ten
-RK4 steps of `Δt = 10⁻³` on `nx = 2`, `v = range(-10, 10; length = 25)`, from the shifted
-Maxwellian of the invariants testset in `test/gridbased/collisions.jl`.
-The moments are conserved only while `f` vanishes at the ends of the `v`-grid to `eps(T)`.
+the momentum `∫vdv·f`: omitting `ρ̂u` damps the mean velocity toward `v = 0`. The moments are
+conserved only while `f` vanishes at the ends of the `v`-grid to `eps(T)`.
 """
 function _get_MC̃_quadratic(V, ∫dv, ∫vdv, ∫v²dv, v::AbstractVector, ci, li, h₁, h₂)
     local n₁, n₂ = size(ci)
