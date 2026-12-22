@@ -62,19 +62,75 @@ end
             4.0, 4.0, 1.0, 4.0, 8; q = 0.0)
 
         # B0 == 0 falls back to unquantised target
-        @test coadjoint_magnetic_hbar(4.0, 6.0, 0.0, 4.0, 8) ≈ coadjoint_hbar(4.0, 4.0, 8)
+        @test coadjoint_magnetic_hbar(4.0, 6.0, 0.0, 4.0, 8) ≈ sqrt(24) * 4 / (π * sqrt(8))
+        @test coadjoint_magnetic_hbar(4, 6, 0, 4, 8) isa Float64
+
+        # The target is √(Lx Ly) V_eff / (π √rank), also for Lx ≠ Ly and a rank that is no
+        # square. With B0 ≠ 0 the flux is the integer nearest to the flux of the target.
+        for T in (Float64, Float32),
+            (Lx, Ly, R) in ((4π, 4π, 64), (4π, 3π, 144), (2π, 9π, 100), (4.0, 6.0, 7))
+
+            ħ_exact = sqrt(Lx * Ly) * 4 / (π * sqrt(R))
+            ħ_0 = coadjoint_magnetic_hbar(T(Lx), T(Ly), zero(T), T(4), R)
+            @test ħ_0 isa T
+            @test ħ_0 ≈ ħ_exact rtol=8 * eps(T)
+            # four times the rank halves the target; the formula of one dimension quarters it
+            ħ_4 = coadjoint_magnetic_hbar(T(Lx), T(Ly), zero(T), T(4), 4R)
+            @test ħ_4 ≈ ħ_0 / 2 rtol=8 * eps(T)
+            ħ_B = coadjoint_magnetic_hbar(T(Lx), T(Ly), T(1.3), T(4), R)
+            @test ħ_B isa T
+            flux = T(1.3) * Lx * Ly / (2π * ħ_B)
+            @test abs(flux - round(flux)) < 16 * eps(T) * flux
+            @test abs(flux - T(1.3) * Lx * Ly / (2π * ħ_exact)) <= 0.5 + 16 * eps(T) * flux
+        end
+
+        # `rank` orbitals at that ħ hold a Maxwellian of temperature 1, whose mass outside
+        # |vx|, |vy| ≤ 4 is 1.3e-4
+        maxwellian(x, y, vx, vy) = exp(-(vx^2 + vy^2) / 2) / (2π)
+        for N in (8, 16)
+            basis = CoadjointFourierBasis2D(
+                4π, 4π, N, N; hbar = coadjoint_magnetic_hbar(4π, 4π, 0.0, 4.0, 64))
+            d = CoadjointOrbitDistribution2D(
+                basis, maxwellian; rmax = 64, rescale_mass = false)
+            @test sum(d.Λ) / (4π)^2 > 1 - 1e-3
+        end
+
+        # A target outside the range of T is refused
+        for T in (Float64, Float32), s in (floatmin(T), floatmax(T))
+
+            @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: target hbar = .* is not finite and ≥ floatmin" coadjoint_magnetic_hbar(
+                s, s, one(T), s, 1)
+        end
+
+        # `rank > floatmax(T)` still succeeds when `sqrt(rank)` and the target fit in T
+        ħ16 = coadjoint_magnetic_hbar(
+            Float16(10), Float16(10), Float16(0), Float16(4), 65536)
+        @test ħ16 isa Float16
+        @test ħ16 ≈ Float16(40 / (π * 256)) rtol=8 * eps(Float16)
+        ħ32 = coadjoint_magnetic_hbar(1.0f0, 1.0f0, 0.0f0, 1.0f0, big(10)^40)
+        @test ħ32 isa Float32
+        @test ħ32 ≈ Float32(1 / (π * 1e20)) rtol=8 * eps(Float32)
+        ħ32_B = coadjoint_magnetic_hbar(1.0f0, 1.0f0, 1.0f-19, 1.0f0, big(10)^40)
+        @test ħ32_B isa Float32
+        flux32 = (1.0f-19) / (Float32(2) * Float32(π) * ħ32_B)
+        @test abs(flux32 - round(flux32)) < 16 * eps(Float32) * max(1.0f0, abs(flux32))
+        ħ64 = coadjoint_magnetic_hbar(1.0, 1.0, 0.0, 1.0, big(10)^310)
+        @test ħ64 isa Float64
+        @test ħ64 ≈ 1 / (π * 1e155) rtol=8 * eps(Float64)
+        @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: target hbar = .* is not finite and ≥ floatmin" coadjoint_magnetic_hbar(
+            1.0f0, 1.0f0, 0.0f0, 1.0f0, big(10)^80)
 
         # Quantised flux check in Float64 and Float32 with both signs of B0 and q,
         # and default q = -1 preserving Float32 precision
         for T in (Float64, Float32)
             Lx, Ly = T(4) * T(π), T(3) * T(π)
-            ħ_def = coadjoint_magnetic_hbar(Lx, Ly, T(1.3), T(4.0), 12)
+            ħ_def = coadjoint_magnetic_hbar(Lx, Ly, T(1.3), T(4.0), 144)
             @test ħ_def isa T
             @test ħ_def > zero(T)
             @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: flux quantum number .* overflows Int" coadjoint_magnetic_hbar(
                 one(T), one(T), T(2) * T(typemax(Int)), one(T), 1)
             for (B0, q) in ((T(1.3), -one(T)), (T(-2.1), T(1.5)))
-                ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 12; q)
+                ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 144; q)
                 @test ħ isa T
                 @test ħ > zero(T)
                 flux = (q * B0 * Lx * Ly) / (T(2) * T(π) * ħ)
@@ -89,7 +145,7 @@ end
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
         B0 = 1.0
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 8)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 64)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
@@ -146,13 +202,13 @@ end
         Nx = 12
         Ny = 12
         B0 = 1.0
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, Nx)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, Nx^2)
         b2 = CoadjointFourierBasis2D(Lx, Ly, Nx, Ny; hbar = ħ)
         F_maxw(E) = exp(-E) / (2.0 * Float64(π))
         g_uni(x, y) = 1.0
 
         # Landau thermal equilibrium: invariants conserved to round-off and splitting error (K210)
-        ħ_eq = coadjoint_magnetic_hbar(Lx, Ly, B0, 5.0, 16)
+        ħ_eq = coadjoint_magnetic_hbar(Lx, Ly, B0, 5.0, 256)
         b_eq = CoadjointFourierBasis2D(Lx, Ly, 16, 16; hbar = ħ_eq)
         d_eq = coadjoint_landau_distribution(b_eq, g_uni, F_maxw; B0 = B0)
         inv0 = coadjoint_invariants(d_eq)
@@ -178,7 +234,7 @@ end
 
         # Cyclotron rotation of a drifted thermal state across two B0 values (q = -1)
         for B0_val in (0.8, 1.6)
-            ħ_c = coadjoint_magnetic_hbar(Lx, Ly, B0_val, 5.5, 16)
+            ħ_c = coadjoint_magnetic_hbar(Lx, Ly, B0_val, 5.5, 256)
             b_c = CoadjointFourierBasis2D(Lx, Ly, 16, 16; hbar = ħ_c)
             d_dr = coadjoint_landau_distribution(
                 b_c, g_uni, E -> exp(-E / 0.5^2) / (2.0 * Float64(π) * 0.5^2);
@@ -200,7 +256,7 @@ end
 
         # 2D2V Electron Bernstein Wave: undamped cyclotron harmonics vs damped B0 == 0
         # (measured before the finite-lattice Poincaré recurrence time T_rec = 2π / (k hvx) ≈ 19)
-        ħ_ebw = coadjoint_magnetic_hbar(Lx, Ly, 1.0, 4.0, 12)
+        ħ_ebw = coadjoint_magnetic_hbar(Lx, Ly, 1.0, 4.0, 144)
         b_ebw = CoadjointFourierBasis2D(Lx, Ly, 12, 12; hbar = ħ_ebw)
         g_ebw(x, y) = 1.0 + 0.03 * cos(0.5 * x)
         d_mag = coadjoint_landau_distribution(b_ebw, g_ebw, F_maxw; B0 = 1.0)
@@ -229,7 +285,7 @@ end
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
         B0 = 1.2
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 8)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, 4.0, 64)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
@@ -336,7 +392,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.05) * cos(T(0.5) * x)
@@ -665,7 +721,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
@@ -738,7 +794,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)
@@ -881,7 +937,7 @@ end
             Ly = T(4) * T(π)
             Lz = T(4) * T(π)
             B0 = T(1.0)
-            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 8)
+            ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, T(4.0), 64)
             b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
             b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
             g2(x, y) = one(T) + T(0.08) * cos(T(0.5) * x) + T(0.05) * sin(T(0.5) * y)

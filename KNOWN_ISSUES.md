@@ -1637,11 +1637,11 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** PR #211
 
-### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `min(Lx, Ly) * V_eff` overflows.
+### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `√Lx * √Ly * V_eff` overflows.
 
-- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (min(Lx_T, Ly_T) * V_T) / (T(π) * T(rank))`
-- **evidence:** the target is the plain-`T` product `min(Lx, Ly) * V_eff` divided by `π rank`.
-  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 16; q = 1f0)` throws
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt_rank)`
+- **evidence:** the target is the plain-`T` product `√Lx * √Ly * V_eff` divided by `π √rank`.
+  `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 256; q = 1f0)` throws
   `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
   because `1f19 * 4f19` overflows `Float32`. A 256-bit evaluation from the same inputs gives the
   target `7.96e36`, the flux `1.0` and the quantised `hbar` `7.96e36`, all finite in `Float32`. With
@@ -2744,16 +2744,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   holds 12 % and has 0.26 instead of 1.5. The mass of the returned state is right in both, so
   nothing shows the loss. In 1D a lattice with `v_max = 2` for a wider `f₀` keeps 2.0 of a mass of
   12.6, and the negative part of an `f₀` that changes sign is clipped, both without a message.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K298 · `coadjoint_magnetic_hbar` takes the number of modes per axis as `rank`, not the rank of the 2D state.
-
-- **location:** `src/coadjoint/magnetic.jl` `function coadjoint_magnetic_hbar(`
-- **evidence:** The target `min(Lx, Ly) V_eff / (π rank)` is the formula of one dimension, while a 2D
-  state needs about `rank²` orbitals at that `ħ`. With `rank = 64` and 64 orbitals the state holds
-  15 % of the mass of a Maxwellian; with `rank = 8` and 64 orbitals it holds 99.97 %. The docstring
-  does not say which rank it means.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
