@@ -77,9 +77,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   the collisional Strang split have order one in time.
 
   A rank cap `rmax` must hold the Maxwellian at `T_eq`, because each substep cuts the state to
-  `rmax` orbitals and the step restores the mass only. In the run of the table with `N = 64`, the cap 40
-  gives the momentum rate 0.991 `ν` and changes the density mode by 1.0e-4; the cap 16 gives
-  0.565 `ν` and changes the density mode by 19 %.
+  `rmax` orbitals and the step restores the mass only. In the run of the table with `N = 64`,
+  the cap 40 gives the momentum rate 0.991 `ν` and changes the density mode by 1.0e-4; the cap 16
+  gives 0.565 `ν` and changes the density mode by 19 %.
 
 - **`CoadjointLindbladCollision` removes its fields `L` and `F` and replaces them with `up` and
   `down`.** In place of dense `N × N` jump-operator matrices `L` and `F`, the operator now stores
