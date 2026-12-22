@@ -328,7 +328,7 @@ and the density varies in ``x`` on the scale ``L_x / N_\Phi`` even for a uniform
 ``f_0`` depends only on the magnetic energy and ``R_x``, so the magnetic kinetic flow leaves it
 invariant. Under [`coadjoint_step!`](@ref), its density has no ``k_y \neq 0`` mode, so with
 `coadjoint_adiabatic_electrons!(basis; zonal = :zero)` the potential vanishes and the state is
-stationary up to the second-order splitting error of the magnetic substep (K210). A closure
+stationary up to the second-order splitting error of the magnetic substep. A closure
 that gives the density ripple in ``x`` a potential, such as `zonal = :adiabatic`, moves it.
 
 The charge `q` defaults to `+one(T)`, unlike the other state constructors, whose default is

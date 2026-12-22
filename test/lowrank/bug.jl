@@ -42,6 +42,13 @@ function fixture(
     return (; dist, model, Y, w, d)
 end
 
+# a profile of rank 4 whose four weights lie far above round-off: on 16 × 64 nodes the singular
+# values of the core are 1.9, 0.2, 0.094 and 0.054
+function rank_four(T)
+    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.2) * v * sin(x / 2) + T(0.1) * v^2 * cos(x) +
+               T(0.05) * v^3 * sin(x)) * maxwellian(v)
+end
+
 # the largest |f| on the two end rows of the velocity grid, relative to the largest |f|
 edge_ratio(f) = maximum(abs, f[:, [1, end]]) / maximum(abs, f)
 
@@ -221,16 +228,41 @@ for T in (Float64, Float32)
     end
 end
 
+# The bounds of `check_state` on the state, in eps(T): 1024 in Float64 and 32 in Float32. The basis
+# is `scripts/lowrank_reference_roundoff.jl`: a relative perturbation of size eps(T) of every entry
+# of X and S of the start moves the state by at most 167 eps (MidpointBUG at r = 4; 22 eps in the
+# other cases) in Float64, and by at most 21.2 eps in Float32. An S-step over 1.0001 τ, which each
+# of the two testsets that call `check_state` must catch, moves the state by 8e9 eps or more in
+# Float64, and by 45 to 51 eps after three steps in Float32. The Float64 bound is the smallest
+# power of two that is at least four times the change by round-off; the Float32 bound lies between
+# 21.2 and 45. In Float32, two cases of the second testset stay below the bound under that S-step:
+# the two warm steps with 30.7 eps and the one step on the padded core with 15.1 eps. There only
+# the three steps with a moving rank catch it.
+state_bound(::Type{Float64}) = 1024
+state_bound(::Type{Float32}) = 32
+
+# The stepped state Y against that of its reference: the ranks exactly, the state X S Vᵀ to
+# round-off, and orthonormal factors. The deviation of XᵀX and VᵀV from I is a Frobenius norm,
+# which reaches 59 eps(T) at 64 columns.
+function check_state(Y, Y_ref)
+    T = eltype(Y)
+    @test size(Y.S) == size(Y_ref.S)
+    @test agree(reconstruction(Y), reconstruction(Y_ref); bound = state_bound(T))
+    @test orthonormality(Y) ≤ 128 * eps(T)
+end
+
 @testset "three steps on the RK4 workspaces against the reference" begin
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = nv = r the K- and the L-step
     # of one step have one shape, so their results must not share an array. A step takes three
-    # RK4 substeps, K, L and S; MidpointBUG takes a fourth, its second S-substep.
+    # RK4 substeps, K, L and S; MidpointBUG takes a fourth, its second S-substep. At r = 4 the
+    # start has the true rank 4: the bases of a start with zero weights are arbitrary, and a step
+    # that augments them depends on them.
     cases = []
     for T in (Float64, Float32)
         τ = T(0.05)
         for (nx, nv, r) in ((64, 64, 64), (16, 64, 4))
-            fx = fixture(T, nx, nv; r)
+            fx = r == 4 ? fixture(T, nx, nv; r, f₀ = rank_four(T)) : fixture(T, nx, nv; r)
             for method in (BUG(), AugmentedBUG(), AugmentedBUG(1e-6; rmin = 2, rmax = r +
                                                                                       2),
                 MidpointBUG())
@@ -262,7 +294,7 @@ end
         @test c.Y !== Y_ref
         @test eltype(c.Y.S) == eltype(c.Y.X) == eltype(c.Y.V) == c.T
         @test !isequal(factors(c.Y), factors(c.fx.Y))
-        @test agree(factors(c.Y), factors(Y_ref))
+        check_state(c.Y, Y_ref)
     end
 end
 
@@ -271,7 +303,7 @@ end
     for T in (Float64, Float32)
         τ = T(0.05)
         # the step arrays are keyed by their shapes: a rank that moves takes arrays of a new shape
-        fx_move = fixture(T, 16, 64; r = 4)
+        fx_move = fixture(T, 16, 64; r = 4, f₀ = rank_four(T))
         method = AugmentedBUG(1e-6; rmin = 2, rmax = 6)
         function three_steps()
             local Y = copy_state(fx_move.Y)
@@ -366,7 +398,7 @@ end
         map(c -> c[2](), ref_cases)
     end
     for ((Y, _), Y_ref) in zip(ref_cases, refs)
-        @test agree(factors(Y), factors(Y_ref))
+        check_state(Y, Y_ref)
     end
 end
 

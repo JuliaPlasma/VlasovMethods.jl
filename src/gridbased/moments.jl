@@ -28,7 +28,7 @@ function _apply_∫dvᵀ!(y::AbstractVector, ψ::AbstractVector, ci, li, h₁, h
     y .= 0
     @inbounds for ij in li
         i, _ = Tuple(ci[ij])
-        # (∫ f dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) hᵥ
+        # (∫ dv)ᵀ(ψ)(xᵢ,vⱼ) = ψ(xᵢ) hᵥ
         y[ij] = ψ[i] * h₂
     end
 end
@@ -40,7 +40,7 @@ function _apply_∫dv_μ!(y::AbstractVector, f::AbstractVector, μ, ci, li, h₁
     y .= 0
     @inbounds for ij in li
         i, j = Tuple(ci[ij])
-        # (∫ f dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) hᵥ
+        # (∫ f μ dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) μ(vⱼ) hᵥ
         y[i] += f[li[i, j]] * h₂ * μ[j]
     end
 end
@@ -51,7 +51,7 @@ function _apply_∫dvᵀ_μ!(y::AbstractVector, ψ::AbstractVector, μ, ci, li, 
     y .= 0
     @inbounds for ij in li
         i, j = Tuple(ci[ij])
-        # (∫ f dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) hᵥ
+        # (∫ μ dv)ᵀ(ψ)(xᵢ,vⱼ) = ψ(xᵢ) μ(vⱼ) hᵥ
         y[ij] = ψ[i] * h₂ * μ[j]
     end
 end
@@ -64,7 +64,7 @@ function _apply_∫vdv!(
     y .= 0
     @inbounds for ij in li
         i, j = Tuple(ci[ij])
-        # (∫ f dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) hᵥ
+        # (∫ f v dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) vⱼ hᵥ
         y[i] += f[li[i, j]] * h₂ * v[j]
     end
 end
@@ -77,7 +77,7 @@ function _apply_∫v²dv!(
     y .= 0
     @inbounds for ij in li
         i, j = Tuple(ci[ij])
-        # (∫ f dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) hᵥ
+        # (∫ f v² dv)(xᵢ) = ∑ⱼ f(xᵢ,vⱼ) vⱼ² hᵥ
         y[i] += f[li[i, j]] * h₂ * v[j]^2
     end
 end

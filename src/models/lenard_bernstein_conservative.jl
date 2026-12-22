@@ -102,14 +102,11 @@ The sums run in the element type of `vp`, or in the wider type of `values` where
 with compensated summation, so that a `Float32` state with `Float32` buffers returns `Float32`
 coefficients whose sums are exact to a few ulp of that type.
 
-!!! note "The particle weights belong in every sum"
-    They were absent from all five of them. Both the matrix and the right-hand side are linear
-    in ``w``, so for **uniform** weights the factor cancels and ``A_1, A_2`` come out
-    unchanged — which is why this never showed up: every initialiser in `examples/` sets
-    `w = 1/npart`. What the earlier version actually annihilated was
-    ``\sum_\alpha \dot{v}_\alpha`` rather than ``\sum_\alpha w_\alpha \dot{v}_\alpha``, so with
-    the non-uniform weights the importance-sampling initialiser produces, momentum and energy
-    conservation were lost.
+!!! note "Weighted sums"
+    All five sums include the particle weights ``w_\alpha`` so that the combined drift and
+    diffusion operator annihilates the weighted momentum and energy rates
+    ``\sum_\alpha w_\alpha \dot{v}_\alpha`` and ``\sum_\alpha w_\alpha v_\alpha \dot{v}_\alpha``
+    for both uniform and non-uniform weights.
 """
 function compute_coefficients(
         distribution::SplineDistribution, particle_dist::ParticleDistribution,

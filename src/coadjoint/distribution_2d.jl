@@ -340,7 +340,7 @@ cubic_casimir, max_orthonormality_error)` with every field of type `T`:
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
 intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so
-values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K192, K196).
+values near `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis2D{T}
@@ -579,8 +579,8 @@ When `g_xy` is spatially uniform, the returned orbitals are exact eigenstates of
 ``\hat{H}_{\mathrm{mag}}(\mathbf{u})`` with zero magnetic boundary seam. They are kinetic
 eigenstates, not a Vlasov–Poisson equilibrium: their density need not be uniform, so the
 potential kick of [`coadjoint_step!`](@ref) can move them. The magnetic kinetic substep of
-`coadjoint_step!` approximates ``\exp(-i \tau \hat{H}_{\mathrm{mag}} / \hbar)`` to second order
-(K210), so for `drift == (0, 0)` it keeps them stationary up to that splitting error.
+`coadjoint_step!` approximates ``\exp(-i \tau \hat{H}_{\mathrm{mag}} / \hbar)`` to second
+order, so for `drift == (0, 0)` it keeps them stationary up to that splitting error.
 
 Requires periodic Dirac flux quantisation ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}``
 whenever `B0 ≠ 0` (see [`coadjoint_magnetic_hbar`](@ref)). Works for `B0 == 0` as well.
@@ -751,7 +751,7 @@ using `d.basis.G_hat` on the modes without a Nyquist index, with
 Throws `DimensionMismatch` if `d.Λ` has been resized away from the rank of `d.U`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 2D
 FFTs, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose values approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow (K192, K196).
+`floatmax(T)` can underflow or overflow.
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution2D{T}) where {T <: Union{Float32, Float64}}

@@ -83,13 +83,12 @@ of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over t
 ``\lambda_{\min}`` the smallest over all modes, ``w = 1`` for `order = 2` and
 ``w = 2^{1/3}/(2 - 2^{1/3}) \approx 1.70`` for `order = 4`. The half of ``\Phi_{\mathrm{EM}}``
 before a plasma substep can move ``\bar A_1``, so the frequencies at the start of the step do not
-settle the condition. Beyond it an occupied mode gets an
-``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
-``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the exact
-explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state, in the
-asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
-`diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49 times
-on the spline basis; at order 4 the ratio grows at larger steps.
+settle the condition. Beyond it an occupied mode gets an ``O(1)`` phase error, and the step can
+err far more than `diamagnetic = false`, even at small ``\omega_p \Delta t``. At ``\omega_p = 0``
+the step takes the exact explicit split, so the result jumps as ``\omega_p \to 0``. On smooth
+perturbed states in the asymptotic regime with ``\omega_p \ne 0``, `diamagnetic = true` carries a
+larger splitting error than `diamagnetic = false` on both the Fourier and spline bases, and at
+order 4 the gap widens at larger steps.
 
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in
 ``\mathcal{H}_{\mathrm{EM}}`` and the explicit split ``P = \Phi_V(\tau/2) \circ \Phi_{T_1}(\tau)
@@ -1822,8 +1821,7 @@ and throws `ErrorException`.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
-`floatmax(T)` (reached easily in `Float16`) can underflow or overflow; an overflow throws and rolls
-back as above.
+`floatmax(T)` can underflow or overflow; an overflow throws and rolls back as above.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

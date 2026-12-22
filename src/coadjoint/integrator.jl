@@ -742,8 +742,8 @@ Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorExc
 
 Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
-`floatmin(T)` or `floatmax(T)` can underflow or overflow (K191 in 1D, K192 and K196 in 2D, and
-K204 in 3D); an overflow throws and restores `d.U` as above.
+`floatmin(T)` or `floatmax(T)` can underflow or overflow; an overflow throws and restores `d.U`
+as above.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}

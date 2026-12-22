@@ -87,7 +87,7 @@ end
         Lx, Ly, Lz = 4.0 * Float64(π), 4.0 * Float64(π), 4.0 * Float64(π)
         B0 = 1.0
         # N_Φ = 8 divides Ny = 8
-        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, Float64(π), 4; q = 1.0)
+        ħ = coadjoint_magnetic_hbar(Lx, Ly, B0, Float64(π), 16; q = 1.0)
         b2 = CoadjointFourierBasis2D(Lx, Ly, 8, 8; hbar = ħ)
         b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 8, 8, 4; hbar = ħ)
 
