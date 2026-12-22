@@ -96,6 +96,16 @@ their own, except for what they removed and narrowed, which is listed in full be
   the next higher and next lower lattice momentum in the order of `basis.v` (see Performance).
   Code that accesses `coll.L` or `coll.F` must be updated to use `coll.up` and `coll.down`.
 
+- **`rank` of `coadjoint_magnetic_hbar` is the rank of the 2D2V state (K298).** It is the number of
+  orbitals of a 2D2V state, or of the perpendicular part of a 3D3V state, and the target is
+  `ħ = √(Lx Ly) V_eff / (π √rank)`. The target was `min(Lx, Ly) V_eff / (π rank)`, the formula of
+  one dimension, in which `rank` is the number of modes per axis. A call that passed the modes per
+  axis `n` passes `n^2`. For `Lx ≠ Ly` the target uses `√(Lx Ly)` in place of `min(Lx, Ly)`, so `ħ`
+  changes there also with `n^2`. Nothing throws for an old call: it returns an `ħ` that is larger by
+  about `√rank` for `Lx = Ly`. A Maxwellian of temperature 1 on `Lx = Ly = 4π` with `V_eff = 4`,
+  `rank = 64` and 64 orbitals on 8 × 8 modes holds 99.97 % of its mass, against 14.6 % on the base
+  (`60b85a9d`).
+
 ### Performance
 
 - **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`
@@ -130,6 +140,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 18 to
   22 % here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
   load of the machine.
+
 - **`coadjoint_collision_step!` takes the weights relative to the largest one (closes K220).** A
   state whose weights sum to more than `floatmax(T)` no longer throws, as long as each new weight
   is finite. The step still throws an `ErrorException` and leaves the state unchanged where a new
@@ -446,6 +457,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   - The tolerance of `AugmentedBUG` bounds the discarded part only while `rmax` does not bind.
   - The coadjoint splitting has no velocity CFL limit, but is unstable for a step of the order of the
     inverse plasma frequency.
+
+- **Cleaned up docstrings and moment comments across `src/`.** Removed KNOWN_ISSUES IDs and
+  stale `Float16` remarks from exported coadjoint-orbit docstrings, rewrote the historical notes in
+  `MaxwellianDistribution` and `compute_coefficients` in the present tense, replaced empirical
+  error ratios, fixture residuals and single-machine timings in six docstrings (and the
+  cross-reference in `apply_G!`) with qualitative statements, and corrected the five copied inline
+  formula comments in `src/gridbased/moments.jl` to match their stencils. No executable code or
+  public API changes.
 
 ## [0.6.0] — 2026-12-19
 

@@ -123,11 +123,8 @@ in `Float64`. For ``\gamma \ge -2`` ``U`` stays finite, and only equal velocitie
 # Cost
 
 One product ``\mathbb{G}(v) \, x`` of [`apply_G!`](@ref) costs `O(N²)` kernel evaluations,
-one per ordered pair of particles. On the fixture of `test/helpers/pairwise_landau.jl` widened to
-a lattice of `N` particles, quadratic splines on 8 × 8 cells (`M = 100`, `Q = 576`), `Float64`,
-the minimum of 5 calls after a warm call in a cold process: `apply_G!` takes 0.36 ms at
-`N = 400` and 5.75 ms at `N = 1600`, 2.25 ns per pair, at a load of about 10; the gradient
-``\nabla S_h`` takes 0.08 ms and 0.27 ms, and ``S_h`` 0.05 ms and 0.10 ms, at a load of about 11.
+one per ordered pair of particles, while evaluating ``S_h`` and ``\nabla S_h`` scales linearly in
+the number of particles `N` (plus the `N`-independent spline mass solve and quadrature work).
 
 The time integrators are [`discrete_gradient_step!`](@ref) and [`CollisionIntegrator`](@ref).
 """
@@ -296,8 +293,7 @@ below the threshold of the element type of `v` at which ``U`` stops being finite
 particles of the model, throws a `DimensionMismatch`, and a weight that is not positive and
 finite an `ArgumentError`.
 
-The cost is ``O(N^2)`` kernel evaluations, one per ordered pair; the [`PairwiseLandau`](@ref)
-docstring gives measured times. A call allocates nothing.
+The cost is ``O(N^2)`` kernel evaluations, one per ordered pair. A call allocates nothing.
 """
 function apply_G!(y::AbstractArray, v::AbstractArray{T}, x::AbstractArray,
         model::PairwiseLandau) where {T}

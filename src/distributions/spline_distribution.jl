@@ -37,9 +37,8 @@ those of the particles only if ``1``, ``v`` and ``v^2`` are in the span.
 basis (`Free()`), `0` for a periodic one — ``v`` is not periodic — and `-1` for a
 Dirichlet-recombined one, where not even the constants survive.
 
-Measured on a cubic basis over ``[-8,8]`` by `scripts/verify_conservation.jl`: `Free()`
-reproduces all three to ``10^{-14}``, `Periodic()` gets ``v`` wrong by ``1.2`` and ``v^2`` by
-``0.12``, and `Dirichlet()` gets even the constant wrong by ``4 \times 10^{-2}``.
+Consequently, `Free()` (with degree ``p \ge 2``) reproduces mass, momentum and energy to
+round-off, `Periodic()` loses momentum and energy, and `Dirichlet()` loses mass as well.
 
 !!! note "What this does and does not break"
     It does **not** by itself break the particle-level conservation of the conservative

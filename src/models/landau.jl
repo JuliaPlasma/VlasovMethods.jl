@@ -234,11 +234,8 @@ the limit of ``U``; for ``\gamma \le -2`` ``U`` has no limit there. The value do
 multiplies the gradient differences ``\nabla \varphi_i(v) - \nabla \varphi_i(v')``, which vanish at
 ``v = v'``, so the coincident term of the quadrature sum is ``0^{\mathsf T} U \, 0``, and any
 finite value at ``u = 0`` gives the same ``\mathbb{L}``. The two factors of the double integral
-share their Gauß-Legendre nodes, and the error of ``\mathbb{L}`` falls under cell refinement:
-for the projected unit Gaussian on ``[-4, 4]^2`` and ``\gamma = -3``, measured in the relative
-Frobenius norm against a rule of eight more nodes per cell on the same basis, at an order of
-about 1.8 for quadratic splines on 4 to 16 cells, and for cubic splines of about 2.6 from 4 to 8
-cells and 1.7 from 8 to 16.
+share their Gauß-Legendre nodes, and the quadrature error of ``\mathbb{L}`` decreases under cell
+refinement even for the singular ``\gamma = -3`` kernel.
 
 # The exponent
 
