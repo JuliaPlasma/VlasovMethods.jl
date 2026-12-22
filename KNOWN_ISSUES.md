@@ -120,11 +120,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K34 · Two testsets check words of a docstring.
 
-- **location:** `test/gridbased/collisions.jl:294`
-- **evidence:** `the docstrings name the invariants` (`:294-301`) and
-  `the docstrings state the v-end requirement` (`:303-308`) test `occursin` on the text of
-  `@doc`, so a rewording that keeps the facts fails them and a docstring that names the words
-  but is wrong passes them. The plan of the part names both checks. Whether to keep them is open.
+- **location:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"`
+- **evidence:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"` and
+  `test/gridbased/collisions.jl` `@testset "the docstrings state the v-end requirement"` test
+  `occursin` on the text of `@doc`, so a rewording that keeps the facts fails them and a docstring
+  that names the words but is wrong passes them. The plan of the part names both checks. Whether to
+  keep them is open.
 - **kind:** missing test
 - **found:** #62
 
@@ -751,11 +752,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   [−12, 12], RK4 at τ = 0.05 gives a non-finite E₁ from t = 24.7 and runs at τ = 0.025. The tests
   of the bounded closure step with the implicit midpoint, which is unconditionally stable, except
   one that takes three RK4 steps of τ = 0.1 on 16 × 64 nodes of [−7.5, 7.5]
-  (`test/gridbased/vlasov_poisson_1d1v.jl:682`). That τ is past the limit 0.064: a longer run
-  from the test's own state (α = 0.5, `vlasov_poisson_1d1v.jl:101`) gives a non-finite state
+  (`test/gridbased/vlasov_poisson_1d1v.jl` `@testset "the initial state of a bounded run, $T"`).
+  That τ is past the limit 0.064: a longer run from the test's own state (α = 0.5,
+  `test/gridbased/vlasov_poisson_1d1v.jl` `function seeded_problem(`) gives a non-finite state
   from t = 2.0, step 20, in Float64. The test does not see this: its assertions after the run
-  (`:691-692`) check that the end columns are zero and that the interior has changed, not that
-  the state is finite, and a non-finite interior also differs from the initial one. A low-rank
+  (`@test all(==(0), model.distribution.values[:, [1, nv]])` and
+  `@test model.distribution.values[:, 2:(nv - 1)] != before[:, 2:(nv - 1)]`) check that the end
+  columns are zero and that the interior has changed, not that the state is finite, and a
+  non-finite interior also differs from the initial one. A low-rank
   step with RK4 substeps on bounded fields is expected to meet the same limit; no run measures
   it. `scripts/landau_turn_level.jl` prints ρ and the limit for each grid
   (group `linear`) and runs both unstable cases in Float64, the second from the test's state
@@ -2655,28 +2659,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
   projection tests (the four projection functions are kept unchanged by the spec)
 
-### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
 
-- **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
-- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`
-  (`test/coadjoint/integrator.jl` `function _alloc_step(`) and asserts `== 0` unconditionally
-  (`test/coadjoint/integrator.jl`
-  `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`) without checking
-  `Base.JLOptions().check_bounds != 1`.
+- **location:** `test/coadjoint/integrator.jl` `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`
+- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` measures
+  `coadjoint_step!` through `min_allocated` (`test/coadjoint/integrator.jl`
+  `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`) and asserts `== 0`
+  unconditionally without checking `Base.JLOptions().check_bounds != 1`.
 - **kind:** missing test
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
-
-### K291 · `test/helpers/allocation_barriers.jl` provides single-call `@allocated` barriers only and lacks a shared multi-sample `min_allocated` helper.
-
-- **location:** `test/helpers/allocation_barriers.jl` `function _alloc_update(`
-- **evidence:** `test/helpers/allocation_barriers.jl` defines fixed-arity single-call barriers
-  (`_alloc_update`, `_alloc_efield`, `_alloc_energy`, `_alloc4`, `_alloc5`, `_alloc6`,
-  `_alloc_save`, `_alloc8`) and no shared multi-reading `min_allocated` barrier, so
-  `test/coadjoint/magnetic.jl` defines a local `function _min_alloc_mag(` helper instead of
-  sharing one from `test/helpers/`.
-- **kind:** missing test
-- **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
 ### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
 
@@ -2884,3 +2876,33 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
+
+### K310 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0`.
+
+- **location:** `test/helpers/allocations.jl` `function min_allocated(n::Int,`
+- **evidence:** `min_allocated(0, identity, 1)` returns `typemax(Int)` (`9223372036854775807`)
+  because `bytes` starts at `typemax(Int)` and `for _ in 1:n` runs zero times. No caller in `test/`
+  passes `n ≤ 0`.
+- **kind:** found late
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request; the
+  helper contract prescribes the exact body without a guard on `n ≤ 0`
+
+### K311 · The warm-step allocation test of `test/coadjoint/sine_basis.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
+
+- **location:** `test/coadjoint/sine_basis.jl` `@testset "CoadjointSineBasis warm-step allocation"`
+- **evidence:** The testset `"CoadjointSineBasis warm-step allocation"` asserts
+  `min_allocated(coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) == 0` unconditionally
+  for `order in (2, 4)` and `T in (Float32, Float64)`, without checking
+  `Base.JLOptions().check_bounds != 1`.
+- **kind:** missing test
+- **found:** 2026-12-22, round-1a critic of the test allocation-check unification pull request
+  (pre-existing; existing `check_bounds` guards stay unchanged)
+
+### K312 · Comments in `test/quality/jet.jl` refer to `@allocated` assertions in test files that measure through `min_allocated`.
+
+- **location:** `test/quality/jet.jl` `Static optimisation analysis of the hot paths:`
+- **evidence:** `grep -c '@allocated' test/quality/jet.jl` returns `11` comment lines naming
+  `@allocated` calls in other test files that measure allocations through `min_allocated`.
+- **kind:** docs
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
+  (pre-existing)

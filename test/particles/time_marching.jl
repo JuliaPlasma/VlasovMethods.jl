@@ -265,11 +265,11 @@ end
 # step and its save take their own fixed-arity barrier.
 function _alloc_full_step(f::F, x::X, v::V, a::A, w::W, e::E, Δt::D,
         t::TT) where {F, X, V, A, W, E, D, TT}
-    (f(x, v, a, w, e, Δt, t); @allocated f(x, v, a, w, e, Δt, t))
+    return min_allocated(f, x, v, a, w, e, Δt, t)
 end
 function _alloc_full_save(f::F, SS::S, x::X, v::V, w::W, e::E, p::P, t::TT,
         ts::I) where {F, S, X, V, W, E, P, TT, I}
-    (f(SS, x, v, w, e, p, t, ts); @allocated f(SS, x, v, w, e, p, t, ts))
+    return min_allocated(f, SS, x, v, w, e, p, t, ts)
 end
 
 """

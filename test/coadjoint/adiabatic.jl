@@ -2,17 +2,15 @@ using LinearAlgebra
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 function _alloc_adiabatic_mul!(basis)
-    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
-    coadjoint_adiabatic_electrons!(basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
-    return @allocated coadjoint_adiabatic_electrons!(
-        basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
+    return min_allocated(
+        coadjoint_adiabatic_electrons!, basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
 end
 
 function _alloc_adiabatic_step!(d::D, m::M, ws::W, τ::T) where {D, M, W, T}
-    coadjoint_step!(d, m, ws, τ)
-    coadjoint_step!(d, m, ws, τ)
-    return @allocated coadjoint_step!(d, m, ws, τ)
+    return min_allocated(coadjoint_step!, d, m, ws, τ)
 end
 
 function _density_2d(d::CoadjointOrbitDistribution2D{T}) where {T}
@@ -233,9 +231,16 @@ end
             @test b3.G_hat[2, 2, 3] == zero(T)   # |mz|=2 > 1
 
             # Zero allocation on basis update
+            @test min_allocated(collect, b2.G_hat) > 0
+            @test min_allocated(
+                (x; alloc = false) -> alloc ? copy(x) : x, b2.G_hat; alloc = true) > 0
             if Base.JLOptions().check_bounds != 1
                 @test _alloc_adiabatic_mul!(b2) == 0
+                @test b2.G_hat[2, 2] == T(1.5) && all(iszero, b2.G_hat[:, 1]) &&
+                      b2.G_hat[4, 2] == zero(T)
                 @test _alloc_adiabatic_mul!(b3) == 0
+                @test b3.G_hat[2, 2, 1] == T(1.5) && all(iszero, b3.G_hat[:, 1, 1]) &&
+                      b3.G_hat[4, 2, 1] == zero(T)
             end
         end
     end

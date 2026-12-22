@@ -9,6 +9,8 @@ using VlasovMethods
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # `N` particles of uniform weight, drawn uniformly on the spline domain `[-2, 2]`, so that the L²
 # projection stays positive (KNOWN_ISSUES.md, K8), and a cubic clamped basis on 17 nodes.
 function setup(::Type{T}, N) where {T}
@@ -38,20 +40,12 @@ function mlb_setup(::Type{T}) where {T}
     return MetriplecticLenardBernstein(pdist, CollisionEntropy(sdist)), pdist, sdist
 end
 
-# The bytes of one call after a warm call, through barriers of fixed arity whose arguments have
-# concrete types: a 3-argument vector field `f!(v̇, q, model)`, `compute_J!(J, sdist, cache)`, and
-# a coefficient function `f(sdist, pdist, q, values)`.
-function vf_bytes(f!::F, v̇::A, q::B, m::C) where {F, A, B, C}
-    f!(v̇, q, m)
-    return @allocated f!(v̇, q, m)
-end
-function compute_J_bytes(f!::F, J::A, s::B, c::C) where {F, A, B, C}
-    f!(J, s, c)
-    return @allocated f!(J, s, c)
-end
+# Allocation barriers through `min_allocated` for a 3-argument vector field `f!(v̇, q, model)`,
+# `compute_J!(J, sdist, cache)`, and a coefficient function `f(sdist, pdist, q, values)`.
+vf_bytes(f!::F, v̇::A, q::B, m::C) where {F, A, B, C} = min_allocated(f!, v̇, q, m)
+compute_J_bytes(f!::F, J::A, s::B, c::C) where {F, A, B, C} = min_allocated(f!, J, s, c)
 function coefficient_bytes(f::F, s::A, p::B, q::C, b::D) where {F, A, B, C, D}
-    f(s, p, q, b)
-    return @allocated f(s, p, q, b)
+    return min_allocated(f, s, p, q, b)
 end
 
 # Direct allocating reference for `LenardBernstein`, independent of the cache path.

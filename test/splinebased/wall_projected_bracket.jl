@@ -10,6 +10,7 @@ using PoissonSolvers: FFTWBasis
 using VlasovMethods
 using VlasovMethods: _spline_1d1v_rhs!, _spline_energy, _spline_mass
 
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
 
 const WALL = (; bracket = WallProjectedBracket())
@@ -19,15 +20,6 @@ field(model, A) = _spline_1d1v_rhs!(similar(A), model, A)
 function wall_model(xb, vb, f; kwargs...)
     VlasovPoisson(
         TensorSplineDistribution(xb, vb, f), Potential(xb); kwargs...)
-end
-
-# the least `@allocated` of `n` warm calls of `f(args...; kw...)`
-function min_allocated(n::Int, f::F, args::Vararg{Any, N}; kw...) where {F, N}
-    f(args...; kw...)
-    return minimum(_ -> (@allocated f(args...; kw...)), 1:n)
-end
-function min_allocated(f::F, args::Vararg{Any, N}; kw...) where {F, N}
-    min_allocated(5, f, args...; kw...)
 end
 
 # 12 cells of [0, 4π) of unequal widths, and nv clamped cubic v-splines of [a, b]
