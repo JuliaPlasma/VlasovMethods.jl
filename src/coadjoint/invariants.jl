@@ -72,6 +72,56 @@ function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where
     return acc
 end
 
+# Scaled L² norm √(Tr((G_ov * Diagonal(Λ))^2) / (2π ħ)) of the Wigner function, computed without
+# squaring Λ or G_ov before scaling so representable norms do not overflow or underflow.
+function _coadjoint_l2(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T}
+    r = length(Λ)
+    r == 0 && return zero(T)
+    λ_max = maximum(Λ)
+    iszero(λ_max) && return zero(T)
+    !isfinite(λ_max) &&
+        return isnan(λ_max) ? λ_max : (any(!iszero, G_ov) ? T(Inf) : T(NaN))
+
+    s = Vector{T}(undef, r)
+    @inbounds for a in 1:r
+        s[a] = sqrt(Λ[a] / λ_max)
+    end
+    m = zero(T)
+    @inbounds for b in 1:r
+        sb = s[b]
+        iszero(sb) && continue
+        for a in 1:r
+            sa = s[a]
+            iszero(sa) && continue
+            v = (sa * sb) * abs(G_ov[a, b])
+            if v > m || isnan(v)
+                m = v
+            end
+        end
+    end
+    (iszero(m) || !isfinite(m)) && return m
+
+    acc = zero(T)
+    @inbounds for b in 1:r
+        sb = s[b]
+        iszero(sb) && continue
+        for a in 1:r
+            sa = s[a]
+            iszero(sa) && continue
+            u = ((sa * sb) * abs(G_ov[a, b])) / m
+            acc += u * u
+        end
+    end
+
+    denom = sqrt(T(2) * T(π)) * sqrt(hbar)
+    scale = if denom >= one(T)
+        λ_max >= m ? (λ_max / denom) * m : λ_max * (m / denom)
+    else
+        λ_max <= m ? (λ_max / denom) * m : λ_max * (m / denom)
+    end
+    return scale * sqrt(acc)
+end
+
 # The least Wigner value on the lattice x_j = a + (j - 1) hx, v_m = ħ k_m of the basis.
 function _least_wigner_value(d::CoadjointOrbitDistribution{T}) where {T}
     b = d.basis
@@ -138,7 +188,7 @@ function coadjoint_invariants(
     energy = energy_kinetic + energy_potential
 
     return (;
-        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        mass, momentum, energy, evolved_energy = energy, l2 = _coadjoint_l2(G_ov, Λ, basis.hbar),
         minimum = _least_wigner_value(d), energy_kinetic, energy_potential, purity_casimir)
 end
 
@@ -178,6 +228,6 @@ function coadjoint_invariants(
     energy = energy_kinetic + energy_potential
 
     return (;
-        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        mass, momentum, energy, evolved_energy = energy, l2 = _coadjoint_l2(G_ov, Λ, basis.hbar),
         minimum = _least_wigner_value(d), energy_kinetic, energy_potential, purity_casimir)
 end

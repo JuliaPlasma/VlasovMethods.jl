@@ -220,6 +220,20 @@ end
         d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
         @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
 
+        # l2 avoids overflow and underflow from squaring Λ, and preserves zero states.
+        b_s = CoadjointSineBasis((zero(T), one(T)), K; hbar = one(T))
+        U_s = fill(Complex{T}(inv(sqrt(T(K)))), K, 1)
+        Λ_hi = T === Float32 ? T(6.0f19) : T(6.0e154)
+        Λ_lo = T === Float32 ? T(1.0f-30) : T(1.0e-200)
+        @test coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[zero(T)])).l2 ===
+              zero(T)
+        i_hi = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_hi]))
+        @test isfinite(i_hi.l2)
+        @test i_hi.l2 ≈ Λ_hi / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+        i_lo = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_lo]))
+        @test i_lo.l2 > zero(T)
+        @test i_lo.l2 ≈ Λ_lo / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+
         # A rebound U or a resized Λ that no longer fits the basis
         U0 = d.U
         for rows in (K - 1, K + 1)

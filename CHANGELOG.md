@@ -46,10 +46,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `coadjoint_invariants` of a 1D1V `CoadjointOrbitDistribution` takes the same names: it has the new
   fields `evolved_energy`, equal to `energy`, `l2`, the `L²` norm of the Wigner function, and
   `minimum`, its least value on the lattice of the basis, which takes `O(N³)` time per call. A state
-  on `CoadjointSineBasis` has no field `minimum`. **Breaking:** the order of the fields is new,
-  `mass`, `momentum`, `energy`, `evolved_energy`, `l2`, `minimum`, `energy_kinetic`,
-  `energy_potential`, `purity_casimir`, so code that destructures the result by position breaks;
-  access by name does not.
+  on `CoadjointSineBasis` has no field `minimum`. Its field order changes (see Breaking Changes).
 
 ### Bug Fixes
 
@@ -102,6 +99,14 @@ their own, except for what they removed and narrowed, which is listed in full be
   `E = cos(t) x̂` and `B = 0`, the error of the velocity at `t = 2` with steps of 0.1, 0.05 and
   0.025 falls from 7.0e-2, 3.5e-2 and 1.8e-2 to 3.8e-4, 9.5e-5 and 2.4e-5. Runs in a field that is
   constant in time do not change.
+
+### Breaking Changes
+
+- **1D1V `coadjoint_invariants` reorders its returned `NamedTuple` fields (see New Features).**
+  The order of the fields is now `mass`, `momentum`, `energy`, `evolved_energy`, `l2`, `minimum`,
+  `energy_kinetic`, `energy_potential`, `purity_casimir` (without `minimum` on
+  `CoadjointSineBasis`), so code that destructures the result by position breaks; access by name does
+  not.
 
 ### Performance
 
