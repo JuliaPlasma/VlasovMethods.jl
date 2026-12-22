@@ -225,6 +225,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Removed non-coadjoint dead-edge guards across parity, low-rank spline, Landau, and plotting
+  paths (closes K155).** No public export or method signature changes.
+  - **Parity round-off floor and midpoint check:** `_parity_roundoff_floor` returns the unscaled
+    `4 * eps(T) * norm(A)` and `4 * eps(T) * norm(A .+ B)` without `ldexp`/`exponent` overflow
+    rescaling, `_parity_max_component` is removed, and `_parity_midpoint_check` rejects any
+    non-finite residual or increment directly without rescaling.
+  - **Low-rank spline factorisation:** `LowRankDistribution(::SplineFactorSpace, F, r)` factorises
+    `f` directly without the extra `(Ux * f) * Uv'` norm check, `ldexp` rescaling, or `rmul!(S, s)`.
+    This removes the underflow of small fixed-mode columns that caused K155.
+  - **Landau empty-particle solver:** `_stacked_solver` allocates `zeros(T, (M, 2N))` directly
+    rather than a dummy 1-column matrix, so constructing `Landau` on zero particles throws
+    `ArgumentError` from `GeometricSolvers.LinearProblem`.
+  - **Makie log-axis fallback and `Bool` checks:** `_log_axis` in `VlasovMethodsMakieExt` places
+    an all-zero series at `T(1e-17)` when no positive value exists on the axis (matching the
+    collision plotting helpers), `_flat_log_limits!` is removed, and `_vec_f64`, `_mat_f64`, and
+    `_check_not_bool` check `eltype(...) === Bool` in `O(1)` without per-element `isa Bool` scans.
+
 - **The reference tests of the low-rank steps compare states, not singular vectors.** The twelve
   comparisons of stepped factors in `parity.jl`, `bug.jl`, `spline_bug.jl`, `spline_parity.jl` and
   `projector_splitting.jl` of `test/lowrank/` allowed `8 eps(T)` for each factor, but round-off

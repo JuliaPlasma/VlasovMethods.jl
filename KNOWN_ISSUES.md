@@ -994,15 +994,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K153 · `LowRankDistribution(space::SplineFactorSpace, F, r)` returns a non-finite `S` with no error for a finite `F` whose largest singular value in the L² norm is above `floatmax(T)`.
 
-- **location:** `src/lowrank/spline_space.jl` `return LowRankDistribution(space, X, rmul!(S, s), V; nfixed = m)`
-- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 2, on
-  Julia 1.13.4, on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
-  v-cells of [−25, 25], at `r = 1`. For `F` constant at `floatmax(T)` and at `floatmax(T) / 16`,
-  whose largest L² singular values are 25.07 and 1.567 times `floatmax(T)`, `S` is `[Inf;;]`
-  and `X` and `V` are finite, in Float64 and Float32. The factorisation scales `f` by a power of
-  two where its L² norm overflows
-  (`src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`), and `rmul!(S, s)` scales
-  the core back to a value that `T` does not hold; no line checks the result.
+- **location:** `src/lowrank/spline_space.jl` `return LowRankDistribution(space, X, S, V; nfixed = m)`
+- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 2, on the
+  space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic v-cells of [−25, 25], at
+  `r = 1`. For `F` constant at `floatmax(T)`, whose largest L² singular value is 25.07 times
+  `floatmax(T)`, `S` is `[-Inf;;]` and `X` is non-finite (`V` is finite), in Float64 and Float32.
+  The factorisation passes `f` directly to `orthonormalize_x(space, f * (Mv * V))` without scaling
+  or checking that the returned factors are finite.
 - **kind:** defect
 - **found:** PR #166, its verifier
 
@@ -1019,21 +1017,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   completion alone.
 - **kind:** defect
 - **found:** PR #166, its verifier
-
-### K155 · Where the L² norm of `F` overflows, the spline factorisation scales `F` by the power of two of its largest entry, so a fixed-mode column far below that entry rounds to zero and its projection `F Mv V` is lost.
-
-- **location:** `src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`
-- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 4, on
-  Julia 1.13.4, in Float32, on the space of 16 periodic cubic x-splines of [0, 4π) and 97
-  clamped cubic v-cells of [−25, 25]: `F = zeros(Float32, 16, 100)`,
-  `F[:, 1] .= ldexp(1f0, -80)`, and `F[i, js] .= ldexp(1f0, 127)` for `(i, js)` in
-  `zip((1, 5, 9, 13), (5:24, 29:48, 53:72, 77:96))`; `r = 1` and `fixed = e₁`. The L² norm of
-  `F` is not finite, `LowRankDistribution(space, F, 1; fixed = e₁)` returns `S = Float32[0.0;;]`
-  with no error, and the fixed-mode projection is `‖F Mv V‖ = 8.979e-25` against
-  `‖X S Vᵀ Mv V‖ = 0`, a relative error of 1. The factorisation divides `F` by `2^127`, which
-  takes the column of 2^-80 to 2^-207, below the least subnormal Float32 2^-149.
-- **kind:** defect
-- **found:** PR #166, its review
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 
