@@ -1090,11 +1090,24 @@ end
     d = CoadjointOrbitDistribution(basis4, fill(Complex{T}(1 / 2), 4, 1), T[0.75])
     coadjoint_collision_step!(d, capped, substeps(99_990), ws4)
     @test isapprox(d.Λ, T[0.75]; rtol = 8 * eps(T))
-    _throws_unchanged(r"100000 substeps", d,
+    _throws_unchanged(
+        r"^ArgumentError: coadjoint_collision_step!: .*100000 substeps", d,
         d -> coadjoint_collision_step!(d, capped, substeps(100_010), ws4))
     # Each half of this split takes 75 000 substeps, which is below the limit.
     coadjoint_step!(d, CoadjointSplitting(), capped, ws4, substeps(150_000))
     @test isapprox(d.Λ, T[0.75]; rtol = 8 * eps(T))
+
+    # T_eq / hv overflows to Inf while exact h = ν dt T_eq / hv² needs one substep.
+    basis_hot = CoadjointFourierBasis((zero(T), T(2π)), 4; hbar = T(0.2))
+    coll_hot = CoadjointLindbladCollision(basis_hot; ν = one(T), T_eq = floatmax(T) / 2)
+    ws_hot = CoadjointCollisionWorkspace(coll_hot)
+    dt_tiny = floatmin(T) / 200
+    d_hot = CoadjointOrbitDistribution(basis_hot, fill(Complex{T}(1 / 2), 4, 1), T[1])
+    @test coadjoint_collision_step!(d_hot, coll_hot, dt_tiny, ws_hot) === d_hot
+    @test isapprox(sum(d_hot.Λ), one(T); rtol = 8 * eps(T))
+    _throws_unchanged(
+        r"^ArgumentError: coadjoint_collision_step!: .*100000 substeps", d_hot,
+        d -> coadjoint_collision_step!(d, coll_hot, one(T), ws_hot))
 end
 
 @testset "Zero allocation per warm step, $T" for T in (Float64, Float32)

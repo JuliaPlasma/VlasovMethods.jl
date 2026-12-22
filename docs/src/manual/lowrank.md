@@ -510,14 +510,15 @@ discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
 [`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies a trace-preserving Kraus channel in
 ``m = \max(1, \lceil 2 h \max g \rceil)`` substeps of length ``h_s = h / m``, with
 ``h = \nu\, \Delta t\, T_{\mathrm{eq}} / h_v^2`` and the diagonal ``g`` of
-``\sum_j L_j^\dagger L_j``:
+``\sum_{j=1}^{2} L_j^\dagger L_j``:
 
 ```math
-K_0 = \Bigl(I - h_s \sum_j L_j^\dagger L_j\Bigr)^{1/2} , \qquad
-K_j = \sqrt{h_s}\, L_j , \qquad \sum_j K_j^\dagger K_j = I ,
+K_0 = \Bigl(I - h_s \sum_{j=1}^{2} L_j^\dagger L_j\Bigr)^{1/2} , \qquad
+K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) , \qquad
+\sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I ,
 ```
 
-and re-diagonalises ``\rho' = \sum_j K_j \rho K_j^\dagger`` to rank `rmax` in each substep. The
+and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each substep. The
 Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt` while one
 substep is enough, and at larger steps its error stays below a bound of order
 ``h_v^2 / T_{\mathrm{eq}}``. At a fixed ``\nu \Delta t`` the number of substeps grows as

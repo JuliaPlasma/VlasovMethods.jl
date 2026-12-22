@@ -49,16 +49,18 @@ their own, except for what they removed and narrowed, which is listed in full be
   - The jumps `n → n + 1` and back have the rates `B(x)` and `B(-x)` with `B(x) = x / (eˣ - 1)` and
     `x = (E[n + 1] - E[n]) / T_eq`, in place of `min(1, e⁻ˣ)` and `min(1, eˣ)`. The drag is then
     linear in the velocity.
-  - The Kraus factors are `K₀ = (1 - h g)^(1/2)` and `K_m = √h L_m`, in place of factors normalised
-    by `(1 + h g)^(-1/2)`. The discrete Gibbs state is a fixed point of the step to round-off for
+  - The Kraus factors of each substep are `K₀ = (1 - h_s g)^(1/2)` and `K_j = √h_s L_j`
+    (`j = 1, 2`), with substep length `h_s = h / m`, in place of factors normalised by
+    `(1 + h g)^(-1/2)`. The discrete Gibbs state is a fixed point of the step to round-off for
     every `dt`; before, a step changed it by `O(γ dt)`.
-  - A step takes `m = max(1, ⌈2 h max g⌉)` substeps with `h = ν dt T_eq / hv²`, so a large step no
-    longer saturates at one jump. A step that needs more than 100 000 substeps throws an
-    `ArgumentError`; before, every step with a finite `γ dt` ran. `rtol` acts once, after the last
-    substep. A `T_eq` so small that a jump rate overflows throws. A substep costs about as much as
-    a step did: at rank 8 on 512 modes, `scripts/coadjoint_collision_cost.jl` measures 0.367 ms for
-    a step with one substep and 6.91 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average
-    32.8). At a fixed `ν dt` the number of substeps grows as `ħ⁻²`.
+  - A step takes `m = max(1, ⌈2 h max g⌉)` substeps of length `h_s = h / m` with
+    `h = ν dt T_eq / hv²`, so a large step no longer saturates at one jump. A step that needs more
+    than 100 000 substeps throws an `ArgumentError`; before, every step with a finite `γ dt` ran.
+    `rtol` acts once, after the last substep. A `T_eq` so small that a jump rate overflows throws. A
+    substep costs about as much as a step did: at rank 8 on 512 modes,
+    `scripts/coadjoint_collision_cost.jl` measures 0.367 ms for a step with one substep and
+    6.91 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 32.8). At a fixed `ν dt` the
+    number of substeps grows as `ħ⁻²`.
 
   Momentum rate relative to `ν`, for `ν = 0.1`, `T_eq = 1`, steps of 0.05 up to `t = 2`, from a
   Maxwellian with the drift 1 and a density mode of 10 %, `L = 4π`, `|v| ≤ 6`. The last column is

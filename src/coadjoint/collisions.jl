@@ -289,7 +289,8 @@ const _MAX_COLLISION_SUBSTEPS = 100_000
 # The length h / m of a substep and their number m = max(1, ⌈2 h max g⌉) for a collision step dt,
 # which covers h = ν dt T_eq / hv² jumps of unit rate. With h/m max g ≤ 1/2 each momentum keeps at
 # least half of its weight in a substep. h takes the form ((ν dt) / hv) (T_eq / hv), because hv²
-# can underflow, and is zero where ν dt is, also where T_eq / hv overflows.
+# can underflow, and falls back to ((ν dt) T_eq / hv) / hv where T_eq / hv overflows; h is zero
+# where ν dt is.
 function _collision_substeps(coll::CoadjointLindbladCollision{T}, dt::T,
         context::AbstractString) where {T}
     νdt = coll.ν * dt
@@ -298,7 +299,8 @@ function _collision_substeps(coll::CoadjointLindbladCollision{T}, dt::T,
         "$context: ν * dt = $(coll.ν) * $dt overflows in $T, and a collision step takes at most " *
         "$_MAX_COLLISION_SUBSTEPS substeps"))
     hv = coll.basis.hv
-    h = (νdt / hv) * (coll.T_eq / hv)
+    t_over_hv = coll.T_eq / hv
+    h = isfinite(t_over_hv) ? (νdt / hv) * t_over_hv : ((νdt * coll.T_eq) / hv) / hv
     n = 2 * h * maximum(coll.g)
     # Not n > _MAX_COLLISION_SUBSTEPS, which a NaN passes.
     n <= _MAX_COLLISION_SUBSTEPS || throw(ArgumentError(
@@ -478,15 +480,15 @@ Advance `d` on a [`CoadjointFourierBasis`](@ref) by one collision step of length
 trace-preserving Kraus channel of the Lindblad operator `coll`, and return `d`. The step takes
 ``m = \max(1, \lceil 2 h \max g \rceil)`` equal substeps, with
 ``h = \nu\, \Delta t\, T_{\mathrm{eq}} / h_v^2`` and the diagonal ``g`` of
-``\sum_j L_j^\dagger L_j``. Each substep of length ``h_s = h / m`` is
+``\sum_{j=1}^{2} L_j^\dagger L_j``. Each substep of length ``h_s = h / m`` is
 
 ```math
-\rho' = \sum_j K_j \rho K_j^\dagger , \qquad
-K_0 = \Bigl(I - h_s \sum_j L_j^\dagger L_j\Bigr)^{1/2} , \qquad
-K_j = \sqrt{h_s}\, L_j ,
+\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger , \qquad
+K_0 = \Bigl(I - h_s \sum_{j=1}^{2} L_j^\dagger L_j\Bigr)^{1/2} , \qquad
+K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) ,
 ```
 
-so that ``\sum_j K_j^\dagger K_j = I`` and ``\rho' \succeq 0``, and each momentum keeps at least
+so that ``\sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I`` and ``\rho' \succeq 0``, and each momentum keeps at least
 half of its weight in a substep. The Gibbs state of `coll` is a fixed point of the step for every
 `dt`.
 
@@ -556,8 +558,9 @@ keeps the `coll.rmax` leading eigenvectors of ``\rho``. For `coll.ν == 0` the s
 collisionless step. `τ == 0` returns `d` unchanged.
 
 Throws the `ArgumentError`s and the `DimensionMismatch` of [`coadjoint_collision_step!`](@ref)
-for `τ`, `coll`, `ws` and `d` before any write. Where a substep throws, puts the caller's arrays
-back into `d.U` and `d.Λ`, with their values before the call, and rethrows.
+for `τ`, `coll`, `ws` and `d` before any write, with the `ν * dt` overflow check and the 100 000
+substep limit applied to each collision half-step `τ / 2`. Where a substep throws, puts the
+caller's arrays back into `d.U` and `d.Λ`, with their values before the call, and rethrows.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T, <:CoadjointFourierBasis{T}},
         method::CoadjointSplitting, coll::CoadjointLindbladCollision{T},
