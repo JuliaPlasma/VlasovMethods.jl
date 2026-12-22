@@ -780,6 +780,22 @@ end
         _throws_unchanged(outside,
             CoadjointOrbitDistribution(basis4, E4, fill(nextfloat(zero(T)), 4)), step!)
     end
+
+    # A subnormal weight whose ratio λ / N underflows to zero while √λ / √N is normal: paired
+    # with a compensating finite orbital of norm 1 / √λ, the orbital contributes unit weight and
+    # must survive the FFT normalisation.
+    λ_tiny = T(4) * nextfloat(zero(T))
+    @test iszero(λ_tiny / T(COLL_N)) && sqrt(λ_tiny) >= floatmin(T)
+    U_sub = zeros(Complex{T}, COLL_N, 2)
+    U_sub[1, 1] = one(T)
+    U_sub[2, 2] = one(T) / sqrt(λ_tiny)
+    d_sub = CoadjointOrbitDistribution(basis, U_sub, T[one(T), λ_tiny])
+    coadjoint_collision_step!(d_sub, coll, nextfloat(zero(T)), ws)
+    @test isapprox(d_sub.Λ[1:2], T[0.5, 0.5]; rtol = 64 * eps(T))
+    @test maximum(d_sub.Λ[3:end]) <= 64 * eps(T)
+    ρ_expected = zeros(Complex{T}, COLL_N, COLL_N)
+    ρ_expected[1, 1] = ρ_expected[2, 2] = T(0.5)
+    @test opnorm(_rho(d_sub) - ρ_expected) <= 64 * eps(T)
 end
 
 @testset "Strang-split coadjoint_step! with collisions, $T" for T in (Float64, Float32)
