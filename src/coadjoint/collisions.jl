@@ -13,26 +13,25 @@ end
 # The thermal momentum-ladder jump operators of a Fourier basis, in the momentum (FFTW-order)
 # representation. Neighbouring lattice momenta n and n + 1 are joined by a cooling jump from the
 # higher to the lower kinetic energy, of unit amplitude, and a heating jump back, of amplitude
-# exp(-ΔE / (2 T_eq)), so that the rates obey detailed balance with exp(-E / T_eq). Each branch
-# (v ≥ 0 and v ≤ 0) has its own pair of operators, so that each operator maps distinct modes to
-# distinct modes and its Lᴴ L is diagonal.
+# exp(-ΔE / (2 T_eq)), so that the rates obey detailed balance with exp(-E / T_eq). One operator
+# holds every jump n + 1 → n and one every jump n → n + 1, so each Lᴴ L is diagonal. Each operator
+# shifts the whole lattice, across v = 0 too: the coherences ρ[n + k, n], whose sum over n is the
+# density mode k, then move with the populations. Operators split at v = 0 would destroy the
+# coherences between the two branches, and with them the density.
 function _thermal_ladder(basis::CoadjointFourierBasis{T}, T_eq::T) where {T}
     N = basis.N
     E = basis.T_kin
     idx(n) = mod(n, N) + 1
-    L_down_pos = zeros(Complex{T}, N, N)
-    L_up_pos = zeros(Complex{T}, N, N)
-    L_down_neg = zeros(Complex{T}, N, N)
-    L_up_neg = zeros(Complex{T}, N, N)
+    L_left = zeros(Complex{T}, N, N)
+    L_right = zeros(Complex{T}, N, N)
+    # ΔE / T_eq first: 2 T_eq overflows for a T_eq near floatmax(T).
+    amplitude(ΔE) = exp(-max(ΔE / T_eq, zero(T)) / T(2))
     for n in (-(N ÷ 2)):((N ÷ 2) - 2)
-        lo, hi = n >= 0 ? (idx(n), idx(n + 1)) : (idx(n + 1), idx(n))
-        L_down, L_up = n >= 0 ? (L_down_pos, L_up_pos) : (L_down_neg, L_up_neg)
-        ΔE = E[hi] - E[lo]
-        L_down[lo, hi] = one(T)
-        # ΔE / T_eq first: 2 T_eq overflows for a T_eq near floatmax(T).
-        L_up[hi, lo] = exp(-(ΔE / T_eq) / T(2))
+        i, j = idx(n), idx(n + 1)
+        L_left[i, j] = amplitude(E[i] - E[j])
+        L_right[j, i] = amplitude(E[j] - E[i])
     end
-    return [L_down_pos, L_up_pos, L_down_neg, L_up_neg]
+    return [L_left, L_right]
 end
 
 @doc raw"""
@@ -44,11 +43,14 @@ discrete Gibbs state ``\rho_{\mathrm{eq}} \propto e^{-H_{\mathrm{kin}} / T_{\mat
 the kinetic energies `basis.T_kin` at temperature `T_eq`.
 
 The generator is ``\mathcal{D}(\rho) = \gamma \sum_m \left(L_m \rho L_m^\dagger - \tfrac{1}{2}
-\{L_m^\dagger L_m, \rho\}\right)`` with the collision rate `γ ≥ 0` and four jump operators
-`L` that join neighbouring momenta ``v_n = \hbar k_n`` and ``v_{n+1}`` of the lattice: a cooling
-jump from the higher to the lower kinetic energy, of unit amplitude, and a heating jump back, of
-amplitude ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, for ``v \ge 0`` and ``v \le 0`` each. The
-rates obey detailed balance, so ``\mathcal{D}(\rho_{\mathrm{eq}}) = 0``.
+\{L_m^\dagger L_m, \rho\}\right)`` with the collision rate `γ ≥ 0` and two jump operators
+`L` that join neighbouring momenta ``v_n = \hbar k_n`` and ``v_{n+1}`` of the lattice, one with
+the jumps ``v_{n+1} \to v_n`` and one with the jumps ``v_n \to v_{n+1}``. A jump from the higher
+to the lower kinetic energy has unit amplitude, and the jump back has the amplitude
+``e^{-\Delta E / (2 T_{\mathrm{eq}})}``. The rates obey detailed balance, so
+``\mathcal{D}(\rho_{\mathrm{eq}}) = 0``. The spatial density is kept up to ``O(\hbar^2)`` at a
+fixed relaxation rate of the velocity distribution, for a state that does not reach the edge of
+the momentum lattice.
 
 Fields:
 

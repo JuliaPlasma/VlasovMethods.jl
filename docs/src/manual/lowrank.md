@@ -485,7 +485,9 @@ invs = coadjoint_invariants(d)
 linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
 Its jump operators join neighbouring lattice momenta; the heating jumps carry the
 detailed-balance factor ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, so the Lindblad generator
-vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
+vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``. The collisions
+keep the spatial density up to ``O(\hbar^2)`` as long as the state does not reach the edge of the
+momentum lattice.
 [`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies the exact trace-preserving Kraus
 channel
 
