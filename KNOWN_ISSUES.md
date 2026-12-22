@@ -1178,28 +1178,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K180 · The four `measure_*` functions of `scripts/spline_parity_benchmark.jl` hold four copies of one sample loop, which differ only in the stepper and in how the coefficient matrix is formed.
 
-- **location:** `scripts/spline_parity_benchmark.jl:124`
-- **evidence:** `measure_galerkin` (lines 124–165), `measure_parity` (168–213),
-  `measure_lowrank_parity` (216–260) and `measure_projector_splitting` (263–307) each repeat the
-  initial energy drift and L² drift after the warm-up (lines 137, 183, 230, 277), the
-  `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and the running maxima of
-  both drifts (lines 140, 186, 233, 280), and the record `Dict` of the same keys (ending at lines
-  165, 213, 260, 307). A change of a drift or a key has to be made four times, and a copy that is
-  missed records a different quantity under the same key with no error.
+- **location:** `scripts/spline_parity_benchmark.jl` `function measure_galerkin(`
+- **evidence:** `measure_galerkin`, `measure_parity`, `measure_lowrank_parity` and
+  `measure_projector_splitting` each repeat the first changes of the invariants and of the L² norm
+  after the warm-up, the `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and
+  the running maxima, and the record `Dict` of the same keys. The entries of the two energies and
+  the mass come from one function, `conservation_entries`. A change of the L² drift or of another
+  key has to be made four times, and a copy that is missed records a different quantity under the
+  same key with no error.
 - **kind:** defect
 - **found:** #179
 
 ### K181 · `package_versions` and `write_record` exist in three copies in `scripts/`, and the record that they write does not identify the commit of VlasovMethods that made it.
 
-- **location:** `scripts/spline_parity_benchmark.jl:311`
-- **evidence:** `package_versions` is at `scripts/spline_parity_benchmark.jl:311`,
-  `scripts/spline_parity_probes.jl:227` and `scripts/geometric_integrators_scaling.jl:220`, with
-  the same body; `write_record` is at `scripts/spline_parity_benchmark.jl:383`,
-  `scripts/spline_parity_probes.jl:257` and `scripts/geometric_integrators_scaling.jl:130`, with
-  the same body. `scripts/options.jl`, which all three include, holds neither. The metadata of
-  each record is the Julia version, the threads, the load average and `pkgversion` of each
-  package; `grep -n "commit\|git"` over the three scripts finds nothing, so a record of an
-  unreleased branch carries the same `VlasovMethods` version as one of `main`.
+- **location:** `scripts/spline_parity_benchmark.jl` `function package_versions()`
+- **evidence:** `scripts/spline_parity_benchmark.jl`, `scripts/spline_parity_probes.jl` and
+  `scripts/geometric_integrators_scaling.jl` each define `function package_versions()` with the same
+  body and `function write_record(dir, record)` with the same body. `scripts/options.jl`, which
+  all three include, holds neither. The metadata of each record is the Julia version, the threads,
+  the load average and `pkgversion` of each package; `grep -n "commit\|git"` over the three scripts
+  finds nothing, so a record of an unreleased branch carries the same `VlasovMethods` version as
+  one of `main`.
 - **kind:** defect
 - **found:** #179
 
@@ -2696,22 +2695,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V grid, tensor-spline or low-rank state, and the spline scripts report the energy of the gauge only.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _spline_energy(`,
-  `scripts/spline_parity_benchmark.jl`, `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
-- **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
-  grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
-  state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
-  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift
-  4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change `|ΔH| / |H₀|` of
-  4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
-  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
-  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
-  report the first number only. The low-rank steps return no norm of the part that the truncation
-  discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
-  grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
-  mass and energy are at round-off. The parity methods have no `run!` that writes these numbers.
+- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
+- **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
+  `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
+  method for a spline low-rank state or a `LowRankParityDistribution`. In the shifted gauge a run
+  keeps `H̃ = H - (V²/2) M` and not the physical energy `H`. At `V = 3.5` a shifted run keeps `H̃` to
+  relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change
+  `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching
+  `ΔH = (V²/2) ΔM`, since `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`). The low-rank steps
+  return no norm of the part that the truncation discards: `AugmentedBUG(1e-10; rmax = 4)` discards
+  2.9e-4 in the audit's test without a signal. A grid two-stream run of rank (8, 8) reaches
+  `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while mass and energy are at round-off. The
+  low-rank parity methods have no `run!` that writes these numbers.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2906,3 +2903,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
   (pre-existing)
+
+### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
+
+- **location:** `src/VlasovMethods.jl` `export invariants`
+- **evidence:** VlasovMethods adds methods to `GeometricBase.invariants` and exports it.
+  `GeometricBrackets.invariants === GeometricBase.invariants` is `false`, so in a module that loads
+  both packages with `using` the bare name throws an `UndefVarError`, whose hint says that two or
+  more modules export different bindings with this name. The qualified name
+  `VlasovMethods.invariants` works. The fix is in GeometricBrackets: its methods extend the
+  function of GeometricBase.
+- **kind:** upstream
+- **found:** 2026-12-22, a critic of the pull request that adds `invariants`

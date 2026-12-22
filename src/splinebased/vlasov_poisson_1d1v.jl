@@ -238,8 +238,16 @@ function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
     return Ȧ
 end
 
+function _spline_kinetic_energy(
+        dist::TensorSplineDistribution{T}, A::AbstractMatrix{T}, shift) where {T}
+    qv = dist.vquadrature
+    kinetic = basis_values(qv, 0) *
+              (quadrature_weights(qv) .* (quadrature_nodes(qv) .^ 2 .- shift) ./ 2)
+    return dot(basis_integrals(dist.xquadrature), A * kinetic)
+end
+
 @doc raw"""
-    _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A)
+    _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A[, s])
 
 The energy of the spline Galerkin model at the coefficients `A`,
 
@@ -249,23 +257,24 @@ H_s = \sum_{ij} \Big( \int B_i \, dx \Big) A_{ij} \Big( \int C_j \frac{v^2 - s}{
 ```
 
 with ``s = 0`` for [`UnshiftedKineticEnergy`](@ref) (the physical energy ``H``) and ``s = V^2``
-for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). It is
-quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the
-coefficients ``\hat{h}`` of ``h = \phi + (v^2 - s)/2``, so
-``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``, or ``T'(h, h, f) = 0`` with the
-[`WallProjectedBracket`](@ref).
+for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). The
+default `s` is that of the gauge of `model`; `s = 0` gives ``H`` in either gauge. The energy is
+quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h}_s \, \mathbb{M}_v`` for the
+coefficients ``\hat{h}_s`` of ``h_s = \phi + (v^2 - s)/2``. For the default `s` of the model's
+gauge, ``h_s`` is the Hamiltonian ``h`` of [`_spline_1d1v_rhs!`](@ref), so
+``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0`` with the [`CyclicBracket`](@ref) (for another
+`s`, the rate differs by ``((s_{\text{model}} - s)/2)\,\dot{M}``). With the
+[`WallProjectedBracket`](@ref), ``\dot{M} = 0`` and ``\nabla H_s \cdot \dot{A} = T'(h_s, h, f) = 0``
+for any `s`.
 """
 function _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
-        A::AbstractMatrix{T}) where {T}
+        A::AbstractMatrix{T},
+        shift = _kinetic_shift(model.distribution.vbasis, model.energy_gauge)) where {T}
     dist = model.distribution
     _check_coefficients(dist, A)
-    qv = dist.vquadrature
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
-    kinetic = basis_values(qv, 0) *
-              (quadrature_weights(qv) .* (quadrature_nodes(qv) .^ 2 .- shift) ./ 2)
     load = _spline_load(model, A)
     φ̂ = _load_potential(model, load)
-    return dot(basis_integrals(dist.xquadrature), A * kinetic) + dot(φ̂, load) / 2
+    return _spline_kinetic_energy(dist, A, shift) + dot(φ̂, load) / 2
 end
 
 @doc raw"""
@@ -691,4 +700,64 @@ function run!(method::GalerkinMidpoint, h5file)
 
     dist.coefficients .= reshape(z_final, size(A))
     return dist
+end
+
+@doc raw"""
+    invariants(model::VlasovPoisson, state)
+
+The invariants of a full-order 1D1V `state` of `model`, whose distribution is a
+[`TensorSplineDistribution`](@ref) or a [`GridDistribution`](@ref), as the named tuple
+`(; mass, momentum, energy, evolved_energy, l2, minimum)` in the element type of the distribution:
+
+| field | value |
+|:--|:--|
+| `mass` | ``M = \int\!\!\int f \, dx \, dv`` |
+| `momentum` | ``\int\!\!\int v f \, dx \, dv`` |
+| `energy` | the physical energy ``H = \int\!\!\int \frac{v^2}{2} f \, dx \, dv + \frac{1}{2} \int (\phi')^2 \, dx`` |
+| `evolved_energy` | the energy of the model's gauge |
+| `l2` | the norm ``\|f\|_{L^2}`` |
+| `minimum` | the least value of ``f`` at the nodes |
+
+`state` is the matrix of the spline coefficients or of the node values, in the size of the
+distribution, or its `vec`, the form of a column of the dataset `z` that [`run!`](@ref) writes. The
+state and the distribution of `model` are not changed.
+
+On a spline model the integrals and the nodes are those of the tensor quadrature of the two bases,
+so `minimum` is no bound of ``f`` between the nodes. `evolved_energy` is `energy` with
+[`UnshiftedKineticEnergy`](@ref) and ``\tilde{H} = H - (V^2 / 2) M`` with
+[`ShiftedKineticEnergy`](@ref). A step with the [`CyclicBracket`](@ref) keeps `evolved_energy` to
+the tolerance of its solve, so in the shifted gauge `energy` changes by ``(V^2 / 2) \, \Delta M``. A
+step with the [`WallProjectedBracket`](@ref) keeps both energies under either gauge.
+
+On a grid model the integrals are the rectangle sums of [`velocity_moments`](@ref) over all nodes,
+with the field energy ``\frac{h_x}{2} \rho^\mathsf{T} G \rho`` of the model's Green's matrix, and
+`evolved_energy` is `energy`. The closure of the velocity grid is a keyword of
+[`GeometricIntegrator`](@ref) and not known to `model`: with the [`BoundedVelocityClosure`](@ref)
+the kept energy leaves out the two end nodes, so it is `evolved_energy` only where ``f`` vanishes
+there.
+
+A state that holds a `NaN` or an `Inf` does not throw: its mass, energies and norm are not finite,
+and `minimum` is `NaN` for a `NaN`. Throws a `DimensionMismatch` for a state of another size or
+length, and a `MethodError` for one of another element type than the distribution.
+"""
+function invariants(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
+        A::AbstractMatrix{T}) where {T}
+    dist = model.distribution
+    mass = _spline_mass(model, A)
+    W, v = model.work, quadrature_nodes(dist.vquadrature)
+    f = transpose(basis_values(dist.xquadrature, 0)) * A * basis_values(dist.vquadrature, 0)
+    load = _spline_load(model, A)
+    pot = dot(_load_potential(model, load), load) / 2
+    energy = _spline_kinetic_energy(dist, A, zero(T)) + pot
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    evolved_energy = iszero(shift) ? energy : _spline_kinetic_energy(dist, A, shift) + pot
+    return (; mass, momentum = sum(W .* f .* transpose(v)),
+        energy, evolved_energy, l2 = norm(sqrt.(W) .* f), minimum = minimum(f))
+end
+
+function invariants(
+        model::VlasovPoisson{
+            1, 1, <:Union{TensorSplineDistribution{T}, GridDistribution{T}}},
+        a::AbstractVector{T}) where {T}
+    return invariants(model, reshape(a, size(model.distribution)))
 end
