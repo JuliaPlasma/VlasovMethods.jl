@@ -237,14 +237,17 @@ end
 # At the step 0.5 on 32 × 64 splines the round-off of the residual is above the default tolerance,
 # and the run reaches the floor and not less.
 @testset "default tolerance ($T)" for T in (Float64, Float32)
-    # (1 + 0.5 cos(x/2)) exp(-v²/2)/√(2π) times `scale` on nx × nv splines of [-6, 6]
-    function landau_model(nx, nv; scale = one(T))
+    # (1 + 0.5 cos(x/2)) exp(-v²/2)/√(2π) times `scale`, plus `odd` times
+    # (1 + 0.5 sin(x/2)) v exp(-v²/2), on nx × nv splines of [-6, 6]
+    function landau_model(nx, nv; scale = one(T), odd = zero(T),
+            energy_gauge = ShiftedKineticEnergy())
         xb = PeriodicBSplineBasis(UniformMesh(nx, zero(T) .. T(4π)), 3)
         vb = BSplineBasis(UniformMesh(nv - 3, -T(6) .. T(6)), 3, Free())
-        f0(x, v) = (1 + T(0.5) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π))
+        f0(x, v) = (1 + T(0.5) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π)) +
+                   odd * (1 + T(0.5) * sin(x / 2)) * v * exp(-v^2 / 2)
         dist = TensorSplineDistribution(xb, vb, f0)
         dist.coefficients .*= scale
-        model = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+        model = VlasovPoisson(dist, Potential(xb); energy_gauge)
         return model, SplineFactorSpace(xb, vb)
     end
     # the states of `nsteps` steps, one per column, or the error
@@ -260,40 +263,54 @@ end
         end
     end
 
-    for (nsteps, τ) in ((4, T(0.5)), (4, T(0.05)))
-        model, space = landau_model(32, 64)
-        z = states(model, nsteps, τ)
+    # On 64 × 128 splines in the unshifted gauge the product of the step and the largest frequency is
+    # about 400. The first solve takes at most 4 Newton iterations there, and more than 8 in Float64
+    # with a GMRES that restarts after 30 vectors.
+    for (nx, nv, energy_gauge, τ, kwargs) in (
+        (32, 64, ShiftedKineticEnergy(), T(0.5), (;)),
+        (32, 64, ShiftedKineticEnergy(), T(0.05), (;)),
+        (64, 128, UnshiftedKineticEnergy(), T(0.05), (; max_iterations = 8)))
+        nsteps = 4
+        model, space = landau_model(nx, nv; energy_gauge)
+        z = states(model, nsteps, τ; kwargs...)
         @test z isa Matrix{T}
         z isa Matrix{T} || continue
-        @test size(z) == (32 * 64, nsteps + 1)
-        invs = [spline_invariants(model, space, reshape(c, 32, 64)) for c in eachcol(z)]
+        @test size(z) == (nx * nv, nsteps + 1)
+        invs = [spline_invariants(model, space, reshape(c, nx, nv)) for c in eachcol(z)]
         @test norm(z[:, 2] .- z[:, 1]) > T(1e-3) * norm(z[:, 1])
         @test maximum(abs(i.H - invs[1].H) for i in invs) ≤ 512 * eps(T) * abs(invs[1].H)
         @test maximum(abs(sqrt(i.C2 / invs[1].C2) - 1) for i in invs) ≤ 512 * eps(T)
     end
 
     # The noise is that of the reduced residual, which holds the first half of the columns. The
-    # full one is even in v, so its norm is √2 times larger.
-    noise_model, _ = landau_model(32, 64)
-    A = noise_model.distribution.coefficients
-    F0 = zero(A)
-    fp, fm = parity_split(A, F0)
-    d = noise_model.distribution
-    shift = VlasovMethods._kinetic_shift(d.vbasis, noise_model.energy_gauge)
-    hg = VlasovMethods._hamiltonian_values(
-        d, VlasovMethods._spline_potential(noise_model, fp), true, shift)
-    field(B) = VlasovMethods._spline_parity_field(noise_model, hg, B)
-    residual(s) = 2 .* fp ./ s .- T(0.5) .* field(fm ./ s .+ T(0.25) .* field(fp ./ s))
-    full = norm(3 .* residual(3) .- residual(1))
-    @test isapprox(
-        VlasovMethods._spline_parity_midpoint_noise(noise_model, F0, fp, fm, T(0.5)),
-        full / sqrt(T(2)); rtol = 0.2)
+    # full one is even in v, so its norm is √2 times larger. With odd = 4 the part f⁻ is 7 times as
+    # large as f⁺, and the noise without f⁻ is less than a fifth of the one with it.
+    for (odd, rtol) in ((zero(T), 0.2), (T(4), 0.5))
+        noise_model, _ = landau_model(32, 64; odd)
+        A = noise_model.distribution.coefficients
+        F0 = zero(A)
+        fp, fm = parity_split(A, F0)
+        d = noise_model.distribution
+        shift = VlasovMethods._kinetic_shift(d.vbasis, noise_model.energy_gauge)
+        hg = VlasovMethods._hamiltonian_values(
+            d, VlasovMethods._spline_potential(noise_model, fp), true, shift)
+        field(B) = VlasovMethods._spline_parity_field(noise_model, hg, B)
+        residual(s) = 2 .* fp ./ s .- T(0.5) .* field(fm ./ s .+ T(0.25) .* field(fp ./ s))
+        full = norm(3 .* residual(3) .- residual(1))
+        @test isapprox(
+            VlasovMethods._spline_parity_midpoint_noise(noise_model, F0, fp, fm, T(0.5)),
+            full / sqrt(T(2)); rtol)
+    end
 
-    # tol = 0 stops at the round-off floor, the zero state stays zero, a state of size
-    # √floatmin(T) takes the step, and a state whose field overflows throws
+    # tol = 0 stops at the round-off floor, also from a state with a large odd part, the zero state
+    # stays zero, a state of size √floatmin(T) takes the step, and a state whose field overflows
+    # throws
     τ = T(0.05)
-    for (scale, kwargs) in ((one(T), (; tol = 0)), (sqrt(floatmin(T)), (;)))
-        model, _ = landau_model(16, 32; scale)
+    for (scale, odd, kwargs) in (
+        (one(T), zero(T), (; tol = 0)),
+        (one(T), T(4), (; tol = 0)),
+        (sqrt(floatmin(T)), zero(T), (;)))
+        model, _ = landau_model(16, 32; scale, odd)
         z = states(model, 1, τ; kwargs...)
         @test z isa Matrix{T}
         @test z isa Matrix{T} && all(isfinite, z) && z[:, 2] != z[:, 1]

@@ -60,6 +60,11 @@ their own, except for what they removed and narrowed, which is listed in full be
   where the floor is above it, a run that converged before can end a step at an earlier iterate, and
   `tol = 0` stops at the floor and does not throw. The bound `√eps(T) ‖A‖` keeps a solve that fails
   an error.
+- **The GMRES of the spline `ParityMidpoint` restarts after 100 vectors instead of 30.** With 30 it
+  stalled on 64 × 128 cubic splines in the unshifted gauge at `τ = 0.05`: with the default arguments
+  a `Float64` run stopped with `MAXITERS` within 20 steps, and the evolved energy of a `Float32` run
+  changed by more than 1000 `eps`. With 100 both runs end, and the energy changes by at most 5 and
+  about 215 `eps`.
 - **The spline `ParitySplitting` names its instability (closes K293 and K259).** The step is stable
   only while `τ ≤ 2/ρ`, with `ρ` the largest frequency of the field. Where a half step of `f⁻`
   leaves the `L²` norm of the state above 1.01 times that of the initial state and `τ` is above the

@@ -2911,3 +2911,41 @@ has left the file, or that lived only on a merged branch, stays taken.
   floor. Julia 1.13.5, GeometricSolvers 0.1.10.
 - **kind:** found late
 - **found:** 2026-12-22, the measurement of the round-off floor of the spline midpoint methods
+
+### K316 · The default `GalerkinMidpoint` can stop with `MAXITERS` on splines of degree 5, because the measured noise of the residual varies between states that differ by round-off.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _midpoint_noise!(`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)` on 16 × 32 splines of degree 5, `V = 6`, the shifted
+  gauge and `Float64`, `run!` of 20 steps of 0.05 with default arguments throws "the implicit
+  midpoint solve of GalerkinMidpoint at step 10 returned MAXITERS: ‖F‖ = 1.5683326140562159e-13
+  against the target 1.2720684024245092e-13 after 10 iterations". The noise is one sample of
+  round-off: over 300 relative perturbations of size `eps` of the initial coefficients it is 42 to
+  144 `eps ‖A‖`, and 2.7 to 7.7 on cubic splines. The failure is rare: 20 runs from such perturbed
+  states end, and so do 20 in each of the unshifted gauge, `Float32` and degree 4.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the round-off floor
+
+### K317 · The default `GalerkinMidpoint` and spline `ParityMidpoint` can stop with `MAXITERS` from a state with a very large part that is odd in `v`, because the least residual is above the floor of four times the noise.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _midpoint_target(`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v) + 50 sin(x) v exp(-v²/2)` on 16 × 32 cubic splines,
+  `V = 6`, the unshifted gauge and one step of 0.2, 30 relative perturbations of size `eps` of the
+  coefficients give a least residual of 2.7 to 7.0 times the noise for `GalerkinMidpoint` and of
+  4.2 to 13.7 times for `ParityMidpoint`. With default arguments 22 (`Float64`) and 25 (`Float32`)
+  of the 30 steps of `GalerkinMidpoint` throw, and 15 and 11 of `ParityMidpoint`. In the shifted
+  gauge all of them end.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the round-off floor
+
+### K318 · The spline `ParitySplitting` does not name its instability for steps just above `2/ρ` on 64 × 128 splines in the shifted gauge, because 20 power steps give 0.85 `ρ`.
+
+- **location:** `src/splinebased/parity.jl` `for _ in 1:20`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)` on 64 × 128 cubic splines with `V = 6`, the power
+  iteration gives 723 after 20 steps, 848 after 40 and 851.2478 after 200, so `2/ρ` is 0.00235 and a
+  step up to 1.18 times that is not reported as unstable. At 1.1 times `2/ρ` the `L²` norm of a
+  stored state reaches 8.5 times that of the initial state, and `run!` throws "the f⁺ midpoint
+  solve of spline ParitySplitting did not converge in 10 iterations". At 1.25 times it names the
+  instability. In the unshifted gauge the 20 steps give 0.998 `ρ`.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the check of the growth; its
+  specification prescribes the 20 steps

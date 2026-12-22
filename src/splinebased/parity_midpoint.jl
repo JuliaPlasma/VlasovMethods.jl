@@ -121,9 +121,10 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
     end
 
     noise = _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
+    # A shorter restart stalls on fine meshes, where τ times the largest frequency is large.
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
+            maxiter = 100, restart = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T;
         f_abstol = _midpoint_target(m.tol, scale, noise), f_reltol = 0, x_reltol = 0,

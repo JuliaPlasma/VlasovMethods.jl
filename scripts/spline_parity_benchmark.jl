@@ -66,8 +66,11 @@ function rel_l2_diff(space, A, A0)
     return norm(space.Ux * (A .- A0) * space.Uv') / norm(space.Ux * A0 * space.Uv')
 end
 
-# Stable CFL step size for each gauge: `O(hx / V)` for the shifted gauge where `k0(±V) = 0`, and
-# `O(hx * hv / V²)` for the unshifted gauge where `k0(±V) = V² / 2`.
+# The step size for each gauge: `O(hx / V)` for the shifted gauge where `k0(±V) = 0`, and
+# `O(hx * hv / V²)` for the unshifted gauge where `k0(±V) = V² / 2`. For nonlinear Landau damping in
+# the shifted gauge it is above the limit `2/ρ` of `ParitySplitting` at the initial state: 0.0049
+# against 0.0034 on 64 × 128 and 0.0025 against 0.0009 on 128 × 256 splines. A run longer than that
+# of the driver can throw there.
 method_tstep(L, nx, ncv, V, ::ShiftedKineticEnergy) = 0.25 * (L / nx) / V
 
 function method_tstep(L, nx, ncv, V, ::UnshiftedKineticEnergy)
