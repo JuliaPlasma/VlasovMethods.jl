@@ -1287,9 +1287,12 @@ end
 
 # The f⁻ block and the closures of the f⁺ step against the columns of the whole fields of the
 # reference path on the stacked factors, at the potentials of `_parity_potential`, and their bytes
-# once warm: each of the seven evaluations allocates nothing. The comparisons allow `64 * eps(T)`
+# once warm: each of the seven evaluations allocates nothing. The comparisons allow `256 * eps(T)`
 # in norm: an entry of a field is a sum of nx or nv terms that cancel, so its round-off relative
-# to the result exceeds the few ulp of its terms.
+# to the result exceeds the few ulp of its terms. A relative perturbation of size eps(T) of every
+# entry of the arguments moves a field by at most 57 eps(T), in Float64 and Float32
+# (`scripts/lowrank_reference_roundoff.jl`), and the bound is the smallest power of two that is at
+# least four times this.
 function check_parity_blocks(Y, field)
     T = eltype(Y)
     nx, nv = size(Y)
@@ -1314,24 +1317,24 @@ function check_parity_blocks(Y, field)
     fill!(RVM._buffer!(field, :fminus_K, nx, size(Kg, 2)), T(NaN))
     block = RVM._fminus_block!(field, f0, Y.plus, V)
     @test eltype(block) === T && size(block) == (nx, size(V, 2))
-    @test agree(block, whole[:, (r⁺ + 2):end]; bound = 64)
-    @test !agree(block, whole[:, (r⁺ + 1):(end - 1)]; bound = 64)
+    @test agree(block, whole[:, (r⁺ + 2):end]; bound = 256)
+    @test !agree(block, whole[:, (r⁺ + 1):(end - 1)]; bound = 256)
 
     # the closures: the columns tail(r₀) of the whole fields
     Kc, Vc = hcat(X⁻ * S⁻, zeros(T, nx, r₀)), hcat(V⁻, V₀)
     ϕ = RVM._parity_potential(field, f0, K, V₀)
     @test agree(b.k[1](K), reference_kfield!(similar(Kc), Kc, Vc, field, ϕ)[:, tail(r₀)];
-        bound = 64)
+        bound = 256)
     ϕ = reference_potential!(Vector{T}(undef, nx), K, V₀, field)
     @test agree(b.k[2](K),
-        reference_kfield_potential!(similar(Kc), Kc, Vc, field, ϕ)[:, tail(r₀)]; bound = 64)
+        reference_kfield_potential!(similar(Kc), Kc, Vc, field, ϕ)[:, tail(r₀)]; bound = 256)
     Xc, Lc = hcat(X⁻, X₀), hcat(V⁻ * S⁻', zeros(T, nv, r₀))
     ϕ = RVM._parity_potential(field, f0, X₀, L)
     @test agree(b.l[1](L), reference_lfield!(similar(Lc), Xc, Lc, field, ϕ)[:, tail(r₀)];
-        bound = 64)
+        bound = 256)
     ϕ = reference_potential!(Vector{T}(undef, nx), X₀, L, field)
     @test agree(b.l[2](L),
-        reference_lfield_potential!(similar(Lc), Xc, Lc, field, ϕ)[:, tail(r₀)]; bound = 64)
+        reference_lfield_potential!(similar(Lc), Xc, Lc, field, ϕ)[:, tail(r₀)]; bound = 256)
     na, nb = size(Xa, 2), size(V̂, 2)
     n = max(na, nb)
     Xs, Vs = hcat(X⁻, reference_pad(Xa, n)), hcat(V⁻, reference_pad(V̂, n))
@@ -1339,11 +1342,11 @@ function check_parity_blocks(Y, field)
     Ss[1:r⁻, 1:r⁻] .= S⁻
     ϕ = RVM._parity_potential(field, f0, Xa * S, V̂)
     @test agree(b.s[1](S),
-        reference_sfield!(similar(Ss), Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)]; bound = 64)
+        reference_sfield!(similar(Ss), Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)]; bound = 256)
     ϕ = reference_potential!(Vector{T}(undef, nx), Xa * W, V̂, field)
     @test agree(b.s[2](W),
         reference_sfield_potential!(similar(Ss), Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)];
-        bound = 64)
+        bound = 256)
 
     @test bytes(RVM._fminus_block!, field, f0, Y.plus, V) == 0
     @test bytes(b.k[1], K) == bytes(b.k[2], K) == 0

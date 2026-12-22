@@ -100,6 +100,14 @@ function orthonormality(Y, P)
     for M in (Y.plus.X' * P.d.Mx * Y.plus.X, Y.minus.X' * P.d.Mx * Y.minus.X,
         Y.plus.V' * P.d.Mv * Y.plus.V, Y.minus.V' * P.d.Mv * Y.minus.V))
 end
+# the same deviation for the factors X and V of one part on `space`
+function orthonormality(X, V, space)
+    maximum(maximum(abs, M - I) for M in (X' * (space.Mx * X), V' * (space.Mv * V)))
+end
+# the space of the problem P = A with its 29 v cells on [−8, 8] in place of [−7.5, 7.5]
+function wider_space(P)
+    SplineFactorSpace(P.xb, BSplineBasis(UniformMesh(29, P.T(-8) .. P.T(8)), 3, Free()))
+end
 # the largest relative distance of the coefficients of {1, v²} and of v from the spans of the
 # fixed-mode columns of plus.V and minus.V
 function fixed_mode_error(Y, P)
@@ -1240,8 +1248,7 @@ end
 @testset "the weighted truncation on two velocity sides of one size, one field, $T" for T in PRECISIONS
     # the v cells of A on [−8, 8] against those on [−7.5, 7.5]: the moment bases follow the space
     P = fixture_A(T)
-    vb₂ = BSplineBasis(UniformMesh(29, T(-8) .. T(8)), 3, Free())
-    space₂ = SplineFactorSpace(P.xb, vb₂)
+    space₂ = wider_space(P)
     @test size(space₂) == size(P.space)
     Y = LowRankParityDistribution(distribution(P, rich(P)), (6, 6))
     method = LowRankParitySplitting((6, 6); truncation = :weighted)
@@ -1252,8 +1259,16 @@ end
         for space in (P.space, space₂)
             t = VM._truncate_parity_part(space, K, p.V, parity, method, P.w; cut...)
             t_ref = reference_truncate_parity_part(space, K, p.V, parity, method; cut...)
-            @test eltype(t[2]) === T
-            @test agree(map(copy, t), t_ref)
+            (X, S, V, nfixed), (X_ref, S_ref, V_ref, nfixed_ref) = t, t_ref
+            @test eltype(S) === T
+            @test size(S) == size(S_ref)
+            @test nfixed == nfixed_ref
+            # A relative perturbation of size eps(T) of every entry of K moves the product by at
+            # most 8.5 eps(T) and the factors by 334 eps(T) and more, in Float64 and Float32
+            # (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of two
+            # that is at least four times the change of the product.
+            @test agree(X * S * V', X_ref * S_ref * V_ref'; bound = 64)
+            @test orthonormality(X, V, space) ≤ 50 * eps(T)
         end
     end
 end

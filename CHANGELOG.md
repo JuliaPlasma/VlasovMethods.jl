@@ -123,7 +123,10 @@ their own, except for what they removed and narrowed, which is listed in full be
     more than `1000 eps(T)` and the state stays within `16 eps(T)`.
   - The cases of `bug.jl` on 16 × 64 nodes at `r = 4` start from a profile of rank 4. Their former
     start had the exact rank 1, so round-off fixed the bases that the step augments.
-  - The field comparisons of `check_parity_blocks` allow `64 eps(T)`.
+  - The test of the weighted truncation on two velocity sides in `spline_parity.jl` compares the
+    product of the factors in the same way, to `64 eps(T)`.
+  - The field comparisons of `check_parity_blocks` allow `256 eps(T)`, and the states of the
+    `:gmres` steps in `parity.jl` `32 eps(T)`, in place of `8 eps(T)`.
   - No code of the package changes.
 
 - **Merged adjacent exact coadjoint-orbit flows at Yoshida order-4 junctions and inside magnetic

@@ -1208,7 +1208,11 @@ end
         @test status(c.Z) && eltype(c.Z.plus.S) === eltype(c.Z.minus.V) === c.T
         @test !isequal(factors(c.Z), factors(c.Y))
         @test ranks(c.Z) == ranks(Z_ref)
-        @test agree(values_of(c.Z), values_of(Z_ref))
+        # A relative perturbation of size eps(T) of every entry of X and S of the start moves the
+        # state by at most 5 eps(T), in Float64 and Float32
+        # (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of two that
+        # is at least four times this.
+        @test agree(values_of(c.Z), values_of(Z_ref); bound = 32)
     end
 end
 

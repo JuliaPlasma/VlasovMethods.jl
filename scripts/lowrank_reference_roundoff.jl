@@ -11,9 +11,10 @@
 #   - `factors`: the smallest and the largest change of the factors over the same runs, `Inf` where
 #     the ranks differ;
 #   - `orth`: the deviation from orthonormality that the test file bounds.
-# Two more tables follow: the change of the fields that `check_parity_blocks` compares, under the
-# same change of their arguments, and the change of the states of `bug.jl` under an S-step over
-# 1.0001 τ, which their bound must catch.
+# Three more tables follow: the change of the fields that `check_parity_blocks` compares, under the
+# same change of their arguments; the columns above for one weighted truncation of
+# `spline_parity.jl`, under the same change of its argument K; and the change of the states of
+# `bug.jl` under an S-step over 1.0001 τ, which their bound must catch.
 # Run, from the repository root, for all files or for those named after it:
 #   julia --startup-file=no --project=. -e 'using TestEnv; TestEnv.activate();
 #       include("scripts/lowrank_reference_roundoff.jl")' [bug parity projector_splitting ...]
@@ -89,7 +90,10 @@ function parity_cases(M, T)
     v = g.Y.plus.space.v
     lin = GridFactorSpace(g.Y.plus.space.x, LinRange(first(v), last(v), length(v)))
     case(label, Y, method, field, n) = (; label, Y, method, field, n, τ)
-    return [case("weight width 2", fx.Y, weighted(; weight_sigma = 2), fx.field, 3),
+    gmres(truncation) = LowRankParitySplitting((6, 6); truncation, stage2_solver = :gmres)
+    return [case("unweighted, gmres", fx.Y, gmres(:unweighted), fx.field, 3),
+        case("weighted, gmres", fx.Y, gmres(:weighted), fx.field, 3),
+        case("weight width 2", fx.Y, weighted(; weight_sigma = 2), fx.field, 3),
         case("velocity grid, range", g.Y, weighted(), g.field, 1),
         case("velocity grid, LinRange", M.copy_parity(g.Y, lin), weighted(), g.field, 1),
         case("moving rank", fx.Y,
@@ -227,6 +231,37 @@ function block_table(M, name)
     end
 end
 
+# the product X S Vᵀ and the factors of one weighted truncation of `spline_parity.jl`, on its two
+# velocity sides of one size, under a change of K
+function truncation_table(M)
+    @printf("\nweighted truncation of spline_parity.jl\n%-36s %-8s %10s %10s %10s %10s %8s\n",
+        "case", "T", "reference", "product", "factors", "", "orth")
+    method = LowRankParitySplitting((6, 6); truncation = :weighted)
+    for T in (Float64, Float32)
+        P = M.fixture_A(T)
+        Y = LowRankParityDistribution(M.distribution(P, M.rich(P)), (6, 6))
+        cut = (; tol = T(1e-8), minrank = 2, rank = 6)
+        for parity in (+1, -1), (side, space) in ("7.5" => P.space, "8" => M.wider_space(P))
+
+            p = parity > 0 ? Y.plus : Y.minus
+            K = p.X * p.S
+            truncated(K) = VlasovMethods._truncate_parity_part(
+                space, K, p.V, parity, method, P.w; cut...)[1:3]
+            t = truncated(K)
+            t_ref = M.reference_truncate_parity_part(space, K, p.V, parity, method; cut...)
+            product((X, S, V)) = X * S * V'
+            runs = [truncated(q(Xoshiro(k), K)) for q in (signs, uniform) for k in SEEDS]
+            factors = [map(size, r) == map(size, t) ? maximum(map(rel, r, t)) : Inf
+                       for r in runs]
+            @printf("%-36s %-8s %10.3g %10.3g %10.3g %10.3g %8.3g\n",
+                "parity $parity, |v| ≤ $side", T, rel(product(t_ref), product(t))/eps(T),
+                maximum(r -> rel(product(r), product(t)), runs)/eps(T),
+                minimum(factors)/eps(T), maximum(factors)/eps(T),
+                M.orthonormality(t[1], t[3], space)/eps(T))
+        end
+    end
+end
+
 # the change of the states of `bug.jl` when `_sstep` runs over 1.0001 τ
 function sstep_table(M)
     source = read(joinpath(@__DIR__, "..", "src", "lowrank", "bug.jl"), String)
@@ -249,6 +284,7 @@ function tables(name)
     M = definitions(name)
     Base.invokelatest(step_table, M, name)
     name in ("parity", "spline_parity") && Base.invokelatest(block_table, M, name)
+    name == "spline_parity" && Base.invokelatest(truncation_table, M)
     name == "bug" && Base.invokelatest(sstep_table, M)
     return nothing
 end
