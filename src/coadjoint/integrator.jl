@@ -19,7 +19,8 @@ CFL-free exact-Lie–Poisson split-step time integrator for [`CoadjointOrbitDist
 
 Supports `order = 2` (symmetric Strang splitting) and `order = 4` (symmetric Yoshida triple-jump
 composition of Strang substeps with weights ``w_1 = (2 - 2^{1/3})^{-1}`` and
-``w_0 = -2^{1/3} w_1``):
+``w_0 = -2^{1/3} w_1``). The velocity sets no limit on the step, but the splitting is unstable for a
+step of the order of the inverse plasma frequency. The substeps:
 
   - On [`CoadjointFourierBasis`](@ref), each Strang substep composes exact unitary potential kicks
     and exact unitary Fourier kinetic drift ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)``.

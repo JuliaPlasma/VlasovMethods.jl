@@ -346,6 +346,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   and `Float64` using public constructors only, and optionally writes post-step states, byte
   counts and medians to a `.jls` file for base-vs-head comparison.
 
+### Documentation
+
+- **The manual and the docstrings state the limits of the structure-preserving 1D1V methods.**
+  - `ShiftedKineticEnergy` removes the wall contribution of order `V² / (hx hv)` and leaves one of
+    order `‖φ‖ / (hx hv)`; the physical energy `H` changes by `(V²/2) ΔM`.
+  - The spline `ParitySplitting` has a step limit, and the spline `ParityMidpoint` is limited by the
+    round-off floor of its solve.
+  - `ImplicitMidpointSubsteps` with `projected = true` does not converge to the Vlasov solution as
+    the step vanishes.
+  - `LowRankParityMidpoint` does not keep the momentum, and its truncation can increase the `L²`
+    norm. The docstring claimed the momentum.
+  - The tolerance of `AugmentedBUG` bounds the discarded part only while `rmax` does not bind.
+  - The coadjoint splitting has no velocity CFL limit, but is unstable for a step of the order of the
+    inverse plasma frequency.
+
 ## [0.6.0] — 2026-12-19
 
 ### New Features

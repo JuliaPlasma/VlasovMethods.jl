@@ -313,13 +313,19 @@ On a symmetric velocity domain ``[-V, V]``, the unshifted Hamiltonian ``h = \phi
 an ``O(V^2 / (h_x h_v))`` boundary-streaming contribution in ``\bar{T}`` at ``v = \pm V``. Passing
 `energy_gauge = ShiftedKineticEnergy()` to [`VlasovPoisson`](@ref)`(dist, potential; energy_gauge)`
 replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, whose
-kinetic-energy term vanishes at ``v = \pm V`` and removes that wall stiffness while keeping total
-antisymmetry, ``L^2`` conservation, the same boundary mass flux, and the shifted quadratic energy
+kinetic-energy term vanishes at ``v = \pm V`` and removes that ``V^2`` contribution while keeping
+total antisymmetry, ``L^2`` conservation, the same boundary mass flux of a given ``f``, and the
+shifted quadratic energy
 
 ```math
 \tilde{H} = H - \frac{V^2}{2} M = \int\!\!\int \frac{v^2 - V^2}{2} f \, dx \, dv +
 \frac{1}{2} \int (\phi')^2 \, dx .
 ```
+
+A contribution of order ``\|\phi\|_\infty / (h_x h_v)`` at ``v = \pm V`` stays, so the stiffness
+still grows with the mesh. The step keeps ``\tilde{H}`` and not ``H``: the physical energy changes by
+``\Delta H = (V^2 / 2) \, \Delta M`` where the mass is not kept. A constant ``\tilde{H}`` therefore
+does not show a constant ``H``; read the mass beside it.
 
 The default is [`UnshiftedKineticEnergy`](@ref); [`ShiftedKineticEnergy`](@ref) requires exact
 endpoint symmetry `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any uniform
@@ -354,6 +360,15 @@ explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` fro
 the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
 construction.
 
+The composed splitting step (with explicit ``f^-`` half steps) is stable only while ``\tau`` times
+the spectral radius of the field stays below a bound of order one. The radius grows with the mesh in
+both gauges. For the state ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic
+splines with ``V = 6``, runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge
+and near 0.0008 in the unshifted one. Above the limit ``f^-`` can grow until the Stage 2 solve
+throws an `ErrorException`, which reports non-convergence or a non-finite iterate and not the
+instability; `run!` has no stability check, so a shorter run can return the grown state without an
+error.
+
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
 ``n_x \times n_v`` matrix, handled by the matrix overloads of [`parity_split`](@ref) and
@@ -385,9 +400,11 @@ run!(method, tempname(; suffix = ".hdf5"))
 coupled parity equations by the implicit midpoint rule on both `GridDistribution` and
 `TensorSplineDistribution` models, eliminating the explicit ``f^-`` CFL limit while conserving
 both the model's quadratic energy (``H`` or ``\tilde{H}``) and the ``L^2`` norm to the solver
-tolerance. Each step eliminates the odd component ``f^-`` via the Schur complement into a reduced
-system on the even component ``f^+`` (half the velocity unknowns), solved by cached-linearization
-Newton–GMRES.
+tolerance. On a spline model the step is still limited by its solve: for a large ``\tau`` the
+round-off of the residual exceeds the default tolerance, and the run stops with an
+`ErrorException`. Each step eliminates
+the odd component ``f^-`` via the Schur complement into a reduced system on the even component
+``f^+`` (half the velocity unknowns), solved by cached-linearization Newton–GMRES.
 
 ```julia
 method = ParityMidpoint(model, (0.0, 10.0), 0.05)

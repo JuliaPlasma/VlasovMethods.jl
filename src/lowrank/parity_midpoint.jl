@@ -482,8 +482,9 @@ One step of length `τ` performs:
 Because ``h(\bar{g}) \in X_a^+ \otimes \hat{V}^+`` and ``1 \otimes f_0 \in X_a^+ \otimes
 \hat{V}^+``, the S-step conserves both the quadratic energy (``H`` or ``\tilde{H}``) and the
 ``L^2`` Casimir ``\mathcal{C}_2`` to the S-step solver tolerance. Truncation preserves the
-density, kinetic energy and momentum at every spatial node, so total energy (and grid mass and
-momentum) stays conserved across steps.
+density, kinetic energy and momentum at every spatial node, so total energy (and grid mass) stays
+conserved across steps. The truncation does not keep the ``L^2`` norm and can increase it, and the
+S-step does not keep the momentum.
 
 Workspace, `τ`, closure, rank and tolerance checks run before `iszero(τ)` and before any write.
 A step of `τ = 0` returns `Y` unchanged with no truncation. A non-finite input state or initial
