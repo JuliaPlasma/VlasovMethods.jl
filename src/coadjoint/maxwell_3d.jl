@@ -291,7 +291,7 @@ distribution in canonical momentum, unlike the kinetic constructor of
 
 The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
 (FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can
-underflow or overflow (K203).
+underflow or overflow.
 """
 mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
@@ -906,7 +906,7 @@ where every field is a fresh `Array{T, 3}` of size `(Nx, Ny, Nz)`:
 Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every field
 evaluates in plain `T` arithmetic without rescaling intermediates
 (density sums, FFTs, the Poisson product `q * G_hat`, derivative and current products), so a state
-or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K203).
+or basis whose values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
@@ -994,7 +994,7 @@ a Nyquist index has no potential, no longitudinal field and no share of `energy_
 Throws `DimensionMismatch` if `st.Λ` has been resized away from the rank of `st.U`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, FFTs,
 field squares, Peierls gauge phases, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose
-values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow (K203).
+values approach `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState3D{T}) where {T <: Union{Float32, Float64}}
@@ -1810,13 +1810,13 @@ rethrows the exception unchanged.
 
 With `B0 ≠ 0`, each Strang substep of length `τ_s` runs the x and y sweeps on each side of the
 z sweep as `max(1, ⌈|q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
-`|q B0| τ`, without a bound (K218).
+`|q B0| τ`, without a bound.
 
 Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
 phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
 the Poisson product `q * G_hat`, the currents, FFTs, and density sums are plain `T` products. A
 step, state, or basis whose values approach `floatmin(T)` or `floatmax(T)` can therefore underflow
-or overflow (K203); an overflow throws and rolls back as above.
+or overflow; an overflow throws and rolls back as above.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState3D{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

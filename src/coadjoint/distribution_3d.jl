@@ -363,7 +363,7 @@ purity_casimir, cubic_casimir, max_orthonormality_error)` with every field of ty
 
 The constructors and the invariants evaluate in plain `T` arithmetic without rescaling
 intermediate quantities (FFTs, SVDs, orbital squares `abs2(U)`, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so
-values near `floatmin(T)` or `floatmax(T)` can underflow or overflow (K204).
+values near `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
     const basis::CoadjointFourierBasis3D{T}
@@ -746,7 +746,7 @@ using `d.basis.G_hat` on the modes without a Nyquist index, with
 Throws `DimensionMismatch` if `d.Λ` has been resized away from the rank of `d.U`. Every
 quantity evaluates in plain `T` arithmetic without rescaling intermediates (density sums, 3D
 FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow (K204).
+`floatmax(T)` can underflow or overflow.
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}

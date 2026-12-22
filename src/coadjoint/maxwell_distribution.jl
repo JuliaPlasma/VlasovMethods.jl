@@ -482,8 +482,7 @@ for `n` and `J2`, Galerkin Poisson potential coefficients `ϕ`, copied `E2`, and
 `B3` evaluated at the uniform nodes ``x_j = a + (j - 1) h_x`` via `evaluate_all!`.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a state whose
-orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in
-`Float16`) can underflow or overflow.
+orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_fields(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
@@ -591,8 +590,7 @@ of [`coadjoint_maxwell_fields`](@ref) cannot represent the Nyquist mode, so `ene
 ``\frac{h_x}{2}\sum_j B_{3,j}^2``.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a state whose
-orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` (reached easily in
-`Float16`) can underflow or overflow.
+orbitals, weights, or fields approach `floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_invariants(
         st::CoadjointMaxwellState{T, <:CoadjointFourierBasis{T}}) where {T}
