@@ -1251,11 +1251,7 @@ function with_reference_path(f)
     end
 end
 
-# the bytes of a warm call of f, through a barrier whose arguments have concrete types
-bytes(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-function bytes(f::F, a::A, b::B, c::C, d::D) where {F, A, B, C, D}
-    (f(a, b, c, d); @allocated f(a, b, c, d))
-end
+@isdefined(min_allocated) || include(joinpath(@__DIR__, "allocations.jl"))
 
 # the f⁻ block and the six closures of the f⁺ step on the parity state Y, with the closed space
 # and the even basis of an augmented K- and L-step
@@ -1336,11 +1332,11 @@ function check_parity_blocks(Y, field)
     @test agree(b.s[2](W),
         reference_sfield_potential!(similar(Ss), Xs, Ss, Vs, field, ϕ)[tail(na), tail(nb)])
 
-    @test bytes(RVM._fminus_block!, field, f0, Y.plus, V) == 0
-    @test bytes(b.k[1], K) == bytes(b.k[2], K) == 0
-    @test bytes(b.l[1], L) == bytes(b.l[2], L) == 0
-    @test bytes(b.s[1], S) == bytes(b.s[2], W) == 0
+    @test min_allocated(RVM._fminus_block!, field, f0, Y.plus, V) == 0
+    @test min_allocated(b.k[1], K) == min_allocated(b.k[2], K) == 0
+    @test min_allocated(b.l[1], L) == min_allocated(b.l[2], L) == 0
+    @test min_allocated(b.s[1], S) == min_allocated(b.s[2], W) == 0
     # the barrier counts an allocation
-    @test bytes(copy, K) > 0
+    @test min_allocated(copy, K) > 0
     return nothing
 end

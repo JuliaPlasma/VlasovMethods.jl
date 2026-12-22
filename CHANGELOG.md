@@ -98,6 +98,14 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Unified test-suite allocation assertions onto a shared multi-sample `min_allocated` barrier
+  (closes K291).** Added `test/helpers/allocations.jl` defining `min_allocated` (minimum of 5 warm
+  `@allocated` readings after one warm-up call) and updated `test/helpers/allocation_barriers.jl`,
+  `test/helpers/external_fields.jl`, `test/helpers/reference_lowrank_path.jl` and all allocation
+  test files so every allocation assertion reads through `min_allocated`, eliminating bare
+  `@allocated` calls inside `@test` and single-reading flakiness while preserving existing
+  `check_bounds` and `code_coverage` guards and positive controls.
+
 - **Merged adjacent exact coadjoint-orbit flows at Yoshida order-4 junctions and inside magnetic
   cyclotron subcycles.**
   - In 1D Vlasov–Poisson (`CoadjointFourierBasis` and `CoadjointSineBasis`), order-4 Yoshida

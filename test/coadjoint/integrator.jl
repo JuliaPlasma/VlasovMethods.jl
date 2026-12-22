@@ -1101,15 +1101,7 @@ end
     end
 end
 
-function _alloc_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
-    coadjoint_step!(d, method, ws, τ)
-    return @allocated coadjoint_step!(d, method, ws, τ)
-end
-
-function _alloc_control(a::A) where {A}
-    collect(a)
-    return @allocated collect(a)
-end
+include("../helpers/allocations.jl")
 
 @testset "Fourier and spline warm-step allocation, $T" for T in (Float64, Float32)
     # Orbitals localised on two grid points or two B-splines give a nonzero potential, so the
@@ -1119,9 +1111,11 @@ end
         d = CoadjointOrbitDistribution(basis, Matrix{Complex{T}}(I, 16, 2), T[0.6, 0.4])
         ws = CoadjointWorkspace(d)
         U0 = copy(d.U)
-        @test _alloc_control(d.Λ) > 0
+        @test min_allocated(collect, d.Λ) > 0
         for order in (2, 4)
-            @test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0
+            @test min_allocated(
+                coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
+                  0
         end
         @test d.U != U0
     end

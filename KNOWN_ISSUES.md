@@ -2695,28 +2695,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
   projection tests (the four projection functions are kept unchanged by the spec)
 
-### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
 
-- **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
-- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`
-  (`test/coadjoint/integrator.jl` `function _alloc_step(`) and asserts `== 0` unconditionally
-  (`test/coadjoint/integrator.jl`
-  `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`) without checking
-  `Base.JLOptions().check_bounds != 1`.
+- **location:** `test/coadjoint/integrator.jl` `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`
+- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` measures
+  `coadjoint_step!` through `min_allocated` (`test/coadjoint/integrator.jl`
+  `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`) and asserts `== 0`
+  unconditionally without checking `Base.JLOptions().check_bounds != 1`.
 - **kind:** missing test
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
-
-### K291 · `test/helpers/allocation_barriers.jl` provides single-call `@allocated` barriers only and lacks a shared multi-sample `min_allocated` helper.
-
-- **location:** `test/helpers/allocation_barriers.jl` `function _alloc_update(`
-- **evidence:** `test/helpers/allocation_barriers.jl` defines fixed-arity single-call barriers
-  (`_alloc_update`, `_alloc_efield`, `_alloc_energy`, `_alloc4`, `_alloc5`, `_alloc6`,
-  `_alloc_save`, `_alloc8`) and no shared multi-reading `min_allocated` barrier, so
-  `test/coadjoint/magnetic.jl` defines a local `function _min_alloc_mag(` helper instead of
-  sharing one from `test/helpers/`.
-- **kind:** missing test
-- **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
 ### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
 

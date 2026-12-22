@@ -11,6 +11,8 @@ using VlasovMethods
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # One midpoint step of the metriplectic Lenard–Bernstein model. The reference is the result of
 # the `NonlinearSolve` solve at commit `8419ed7`; `test/helpers/generate_metriplectic_reference.jl`
 # takes the same step with `CollisionIntegrator` and reproduces it within `2·abstol`.
@@ -81,11 +83,8 @@ end
 
 const REFERENCE_V = parse.(Float64, readlines(REFERENCE))
 
-# Concrete-typed function barrier for `@allocated` measurements of `step!(integrator)`.
-function integrator_step_bytes(int::I) where {I}
-    step!(int)
-    return @allocated step!(int)
-end
+# Steady-state allocation measurement of `step!(integrator)` through `min_allocated`.
+integrator_step_bytes(int::I) where {I} = min_allocated(step!, int)
 
 # The seeded state of `test/helpers/generate_metriplectic_trajectory.jl`: the cell centres of
 # [-2, 2], each moved by a draw uniform in ±1/64, with weights 1/N.
@@ -448,22 +447,22 @@ end
             mlb, _ = metriplectic_setup(T, n)
             abstol = 3.0e-16 * sqrt(n) * eps(T) / eps(Float64)
             int = CollisionIntegrator(mlb, T(ΔT); scheme = MidpointScheme(), abstol)
-            # Run startup steps 1..3 so the measured calls are step 4 (warmup) and step 5 (measured)
+            # Run startup steps 1..3 so step 4 (warmup) and steps 5..9 (measured) run in steady state
             run!(int, 3)
             @test int.step_count == 3
             bytes = integrator_step_bytes(int)
-            @test int.step_count == 5
+            @test int.step_count == 9
             if Base.JLOptions().code_coverage == 0
                 @test bytes ≤ 1024
             end
         end
 
-        # Positive control for MidpointScheme: startup step (ODEProblem guess) allocates > 1 KiB
-        mlb_ctrl, _ = metriplectic_setup(T, 64)
+        # Positive control for MidpointScheme: startup step (ODEProblem guess) on fresh integrators allocates > 1 KiB
         abstol_ctrl = T == Float32 ? abstol_float32() : abstol_float64()
-        int_ctrl = CollisionIntegrator(
-            mlb_ctrl, T(ΔT); scheme = MidpointScheme(), abstol = abstol_ctrl)
-        @test integrator_step_bytes(int_ctrl) > 1024
+        ctrls = [CollisionIntegrator(metriplectic_setup(T, 64)[1], T(ΔT);
+                     scheme = MidpointScheme(), abstol = abstol_ctrl) for _ in 1:6]
+        idx = Ref(0)
+        @test min_allocated((cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
 
         # AVFGradient(5) and GonzalezGradient DiscreteGradientScheme in 1D and 2D
         for setup_fn in (metriplectic_setup, metriplectic_setup_2d)

@@ -3,16 +3,13 @@ using Test
 using VlasovMethods
 using VlasovMethods: _kraus_operators
 
+include("../helpers/allocations.jl")
+
 const COADJOINT_COLLISION_EXPORTS = (
     :CoadjointLindbladCollision,
     :CoadjointCollisionWorkspace,
     :coadjoint_collision_step!
 )
-
-function _allocations(f::F, args...) where {F}
-    f(args...)
-    return @allocated f(args...)
-end
 
 # The fixture: N = 16 Fourier modes on (0, 2π) with hbar = 1/5, so that the momentum lattice
 # v = n / 5, n = -8:7, has kinetic energies v^2 / 2 from 0 to 1.28, of the order of T_eq = 1.
@@ -525,7 +522,7 @@ end
         @test coadjoint_collision_step!(d, coll, dt, ws) === d
         @test d.U === U && d.Λ === Λ
         @test isequal(d.U, U0) && isequal(d.Λ, Λ0)
-        @test _allocations(coadjoint_collision_step!, d, coll, dt, ws) == 0
+        @test min_allocated(coadjoint_collision_step!, d, coll, dt, ws) == 0
     end
 end
 
@@ -769,7 +766,7 @@ end
 
 @testset "Zero allocation per warm step, $T" for T in (Float64, Float32)
     basis = _coll_basis(T)
-    @test _allocations(collect, basis.x) > 0
+    @test min_allocated(collect, basis.x) > 0
     if Base.JLOptions().check_bounds != 1
         # skipped where a run forces --check-bounds=yes
         for rmax in (COLL_N, 5)
@@ -777,8 +774,8 @@ end
             ws = CoadjointCollisionWorkspace(coll)
             d = _pure_state(basis)
             coadjoint_collision_step!(d, coll, T(0.1), ws)
-            @test _allocations(coadjoint_collision_step!, d, coll, T(0.1), ws) == 0
-            @test _allocations(
+            @test min_allocated(coadjoint_collision_step!, d, coll, T(0.1), ws) == 0
+            @test min_allocated(
                 coadjoint_step!, d, CoadjointSplitting(), coll, ws, T(0.1)) ==
                   0
         end

@@ -8,6 +8,8 @@ using VlasovMethods
 using VlasovMethods: SAcceleration, VAcceleration, projection!, update_potential!,
                      _electric_field
 
+include("../helpers/allocations.jl")
+
 # `ParticleDistribution(xdim, vdim, npart)` always fills `Float64` zeros, so the `Float32` case
 # builds its `ParticleList` from a `Float32` matrix, with `w` as a variable row beside `x`, `v`
 # and `z`.
@@ -36,24 +38,6 @@ function deposit(model, x)
     projection!(p, d)
     PoissonSolvers.update!(p)
     return p
-end
-
-# `@allocated` through a fixed-arity barrier whose arguments have concrete types, so that a Julia
-# 1.11 closure or splat boxing is not counted. Each calls the function once before it measures.
-function allocations_s(f, z, t, z̄, t̄, params)
-    f(z, t, z̄, t̄, params)
-    return @allocated f(z, t, z̄, t̄, params)
-end
-function allocations_v(f, z, t, z̄, params)
-    f(z, t, z̄, params)
-    return @allocated f(z, t, z̄, params)
-end
-
-# A generic barrier for the control below: it shows that the machinery sees an allocation, so a
-# zero from the fixed-arity barriers above is not vacuous.
-function allocations(f, a)
-    f(a)
-    return @allocated f(a)
 end
 
 @testset "Vlasov–Poisson, $T" for T in (Float64, Float32)
@@ -304,10 +288,10 @@ end
         # Coverage instrumentation allocates on every counted line, so under it the assertion does
         # not run rather than being weakened.
         if Base.JLOptions().code_coverage == 0
-            @test allocations_s(SAcceleration(model), z, t, z̄, t̄, params) == 0
-            @test allocations_v(VAcceleration(model), z, t, z̄, params) == 0
+            @test min_allocated(SAcceleration(model), z, t, z̄, t̄, params) == 0
+            @test min_allocated(VAcceleration(model), z, t, z̄, params) == 0
         end
         # a control: the barrier machinery sees an allocation, so the zeros above are not vacuous
-        @test allocations(collect, z) > 0
+        @test min_allocated(collect, z) > 0
     end
 end

@@ -7,6 +7,8 @@ using GeometricOptimizers: GradientMethod, NetworkParameters, TrainingOptimizer,
                            optimization_step!
 using VlasovMethods
 
+include("helpers/allocations.jl")
+
 # `train_hnn` is declared in `src/hnn.jl` and its one method is in `ext/VlasovMethodsHNNExt.jl`,
 # which loads with the two packages above. The method is checked against the reference of
 # `test/helpers/hnn_reference.jl`, a trainer that shares no code with it: from the same initial
@@ -304,27 +306,18 @@ end
         opt = TrainingOptimizer(state.ps; algorithm = GradientMethod(), linesearch = 1e-8)
         indices = rand(Xoshiro(5), 1:n, batchsize)
 
-        # fixed-arity barriers of concrete arguments, which call once before they measure
-        function epoch_allocations(f::F, state, opt, indices, losses) where {F}
-            f(state, opt, indices, 1, losses)
-            return @allocated f(state, opt, indices, 1, losses)
-        end
-        function run_allocations(f::F, state, opt, batches, rng, losses) where {F}
-            f(state, opt, batches, rng, losses)
-            return @allocated f(state, opt, batches, rng, losses)
-        end
-
         # an epoch writes into the buffers of the state and allocates nothing
-        @test epoch_allocations(extension.epoch!, state, opt, indices, zeros(3)) == 0
+        @test min_allocated(extension.epoch!, state, opt, indices, 1, zeros(3)) == 0
 
         # a run of drawn batches allocates the buffer of their indices once: its bytes do not
         # grow with the number of epochs, up to the 16 bytes Windows rounds a reading to
-        drawn(E) = run_allocations(
+        drawn(E) = min_allocated(
             extension._epochs!, state, opt, nothing, Xoshiro(6), zeros(E))
-        given(E) = run_allocations(
+        given(E) = min_allocated(
             extension._epochs!, state, opt, fill(indices, E), Xoshiro(6), zeros(E))
         @test abs(drawn(300) - drawn(100)) ≤ 16
         @test given(100) == 0
+        @test min_allocated(collect, indices) > 0
     end
 end
 

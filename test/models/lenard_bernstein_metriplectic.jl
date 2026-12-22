@@ -10,6 +10,8 @@ using VlasovMethods
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # The non-uniform weights `w_γ ∝ 1 + γ/N` of `N` particles, normalised so that `n = Σ w = 1.3`.
 function fixture_weights(::Type{T}, N) where {T}
     a = 1 .+ (1:N) ./ N
@@ -797,13 +799,11 @@ end
     @test abs(eng_drift) ≤ 64 * eps(T) * eng_scale
 
     # Zero allocations after warm-up
-    vf_bytes(f!::F, out::A, inp::B, m::M) where {F, A, B, M} = (
-        f!(out, inp, m); @allocated f!(out, inp, m))
     if Base.JLOptions().code_coverage == 0
-        @test vf_bytes(VM.collisional_vectorfield!, v̇, v, mlb) == 0
+        @test min_allocated(VM.collisional_vectorfield!, v̇, v, mlb) == 0
     end
-    @test vf_bytes((out, inp, m) -> VM.collisional_vectorfield!(out, copy(inp), m), v̇, v, mlb) >
-          0
+    @test min_allocated((out, inp, m) -> VM.collisional_vectorfield!(out, copy(inp), m),
+        v̇, v, mlb) > 0
 
     # ForwardDiff.Dual directional derivative of full 2D collisional_vectorfield! in both Float32 and Float64
     f_full(x) = begin

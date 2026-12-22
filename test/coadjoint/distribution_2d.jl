@@ -3,6 +3,8 @@ using OffsetArrays
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 const COADJOINT_2D_EXPORTS = (
     :CoadjointFourierBasis2D,
     :CoadjointOrbitDistribution2D
@@ -22,16 +24,6 @@ function _oblique_maxwellian_2d(::Type{T}, Lx::T, Ly::T;
         (one(T) + alpha * cos(kx0 * xT + ky0 * yT)) *
         exp(-T(0.5) * (dvx * dvx + dvy * dvy)) * inv_2pi
     end
-end
-
-function _alloc_coadjoint_2d_step(d::D, method::M, ws::W, τ::T) where {D, M, W, T}
-    coadjoint_step!(d, method, ws, τ)
-    return @allocated coadjoint_step!(d, method, ws, τ)
-end
-
-function _alloc_control(a::A) where {A}
-    collect(a)
-    return @allocated collect(a)
 end
 
 function _dft2d_big(A::AbstractMatrix)
@@ -1020,11 +1012,12 @@ end
     ws = CoadjointWorkspace(d)
 
     # Control verifies allocation helper sees allocations
-    @test _alloc_control(d.Λ) > 0
+    @test min_allocated(collect, d.Λ) > 0
     # skipped where a run forces --check-bounds=yes
     if Base.JLOptions().check_bounds != 1
         for ord in (2, 4)
-            @test _alloc_coadjoint_2d_step(d, CoadjointSplitting(ord), ws, T(0.05)) == 0
+            @test min_allocated(coadjoint_step!, d, CoadjointSplitting(ord), ws, T(0.05)) ==
+                  0
         end
     end
 
