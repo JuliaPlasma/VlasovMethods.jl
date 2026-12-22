@@ -8,7 +8,7 @@
 # marked and does not count. The script throws after the table where a converged row has a ratio
 # of 4 or more.
 # The state is (1 + 0.5 cos(x/2)) e^{-v²/2}/√(2π) on nx × nv cubic splines of [0, 4π) × [-6, 6].
-# The steps are 0.05 and 0.5, and 0.05 on 64 × 128 splines. `ParityMidpoint` steps the
+# The steps are 0.05 and 0.5, and only 0.05 on 64 × 128 splines. `ParityMidpoint` steps the
 # `CyclicBracket` only.
 # Run, from the repository root:
 #   julia --startup-file=no --project=scripts scripts/spline_residual_floor.jl

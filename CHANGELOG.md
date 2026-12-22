@@ -112,19 +112,21 @@ their own, except for what they removed and narrowed, which is listed in full be
   `‖F‖ ≤ max(tol ‖A‖, min(4N, √eps(T) ‖A‖))`, with `A` the coefficients of the state. The defaults
   of `tol` do not change, but `tol` is a lower limit of the stop and no longer the stop itself:
   where the floor is above it, a run that converged before can end a step at an earlier iterate, and
-  `tol = 0` stops at the floor and does not throw. The bound `√eps(T) ‖A‖` keeps a solve that fails
-  an error.
-- **The GMRES of the spline `ParityMidpoint` restarts after 100 vectors instead of 30.** With 30 it
-  stalled on 64 × 128 cubic splines in the unshifted gauge at `τ = 0.05`: with the default arguments
-  a `Float64` run stopped with `MAXITERS` within 20 steps, and the evolved energy of a `Float32` run
-  changed by more than 1000 `eps`. With 100 both runs end, and the energy changes by at most 5 and
-  250 `eps`.
+  `tol = 0` stops at the floor. The bound `√eps(T) ‖A‖` keeps a solve that fails an error. K315,
+  K316 and K317 are the known cases in which a run with default arguments still stops with
+  `MAXITERS`.
+- **The GMRES of the spline `ParityMidpoint` builds one cycle of up to 100 vectors and does not
+  restart after 30.** With the restart it stalled on 64 × 128 cubic splines in the unshifted gauge at
+  `τ = 0.05`: with the default arguments a `Float64` run stopped with `MAXITERS` within 20 steps, and
+  the evolved energy of a `Float32` run changed by more than 1000 `eps`. Without it both runs end, and
+  the energy changes by at most 5 and 250 `eps`.
 - **The spline `ParitySplitting` names its instability (closes K293 and K259).** The step is stable
   only while `τ ≤ 2/ρ`, with `ρ` the largest frequency of the field. Where a half step of `f⁻`
-  leaves the `L²` norm of the state above 1.01 times that of the initial state and `τ` is above the
-  limit, `run!` throws an `ErrorException` with the growth, `tstep` and `2/ρ`. Before, such a run
-  ended with a Stage 2 solve that "did not converge", or returned the grown state without an error;
-  the second is now an error too. The `Float32` failure of K259 is this instability: its step of
+  leaves the `L²` norm of the state above 1.01 times that of the initial state and `τ` is above an
+  estimate of the limit, `run!` throws an `ErrorException` with the growth, `tstep` and `2/ρ`. Before,
+  such a run ended with a Stage 2 solve that "did not converge", or returned the grown state without
+  an error; the second is now an error too. The estimate can be above the limit, so a step just above
+  the limit can go unreported (K318). The `Float32` failure of K259 is this instability: its step of
   0.025 is above the limit of 0.0038.
 - **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
   Galerkin integrators (closes K130, K131).** Grid and spline `ParitySplitting` and

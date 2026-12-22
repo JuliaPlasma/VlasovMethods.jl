@@ -449,9 +449,8 @@ coupled parity equations by the implicit midpoint rule on both `GridDistribution
 both the model's quadratic energy (``H`` or ``\tilde{H}``) and the ``L^2`` norm to the solver
 tolerance. On a spline model the solve stops at the larger of `tol` times the norm of the
 coefficients and the round-off floor of its residual, as that of [`GalerkinMidpoint`](@ref) does.
-Each step eliminates
-the odd component ``f^-`` via the Schur complement into a reduced system on the even component
-``f^+`` (half the velocity unknowns), solved by cached-linearization Newton–GMRES.
+Each step eliminates the odd component ``f^-`` via the Schur complement into a reduced system on the
+even component ``f^+`` (half the velocity unknowns), solved by cached-linearization Newton–GMRES.
 
 ```julia
 method = ParityMidpoint(model, (0.0, 10.0), 0.05)
