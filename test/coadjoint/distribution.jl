@@ -708,6 +708,44 @@ end
         @test minimum(W) < -1e-3
         @test i.minimum ≈ minimum(W) atol = 64 * eps(T) * maximum(abs, W)
     end
+
+    # l2 scales without squaring Λ, so representable norms stay finite near floatmax and
+    # positive below sqrt(floatmin), and vanish on zero states.
+    N_s = 16
+    hbar_1 = one(T)
+    Λ_hi = T === Float32 ? T(6.0f19) : T(6.0e154)
+    Λ_lo = T === Float32 ? T(1.0f-30) : T(1.0e-200)
+    for b in (CoadjointFourierBasis((zero(T), one(T)), N_s; hbar = hbar_1),
+        CoadjointSplineBasis((zero(T), one(T)), N_s, 3; hbar = hbar_1))
+        U1 = fill(Complex{T}(one(T)), N_s, 1)
+        g1 = b isa CoadjointFourierBasis ? real(dot(U1, U1)) : real(dot(U1, b.M * U1))
+        U1 ./= sqrt(g1)
+
+        i_zero = coadjoint_invariants(CoadjointOrbitDistribution(b, U1, T[zero(T)]))
+        @test i_zero.l2 === zero(T)
+        @test i_zero.purity_casimir === zero(T)
+
+        i_hi = coadjoint_invariants(CoadjointOrbitDistribution(b, U1, T[Λ_hi]))
+        @test isfinite(i_hi.l2)
+        @test i_hi.l2 ≈ Λ_hi / sqrt(T(2) * T(π) * hbar_1) rtol = 16 * eps(T)
+
+        i_lo = coadjoint_invariants(CoadjointOrbitDistribution(b, U1, T[Λ_lo]))
+        @test i_lo.l2 > zero(T)
+        @test i_lo.l2 ≈ Λ_lo / sqrt(T(2) * T(π) * hbar_1) rtol = 16 * eps(T)
+
+        # Multi-rank non-orthogonal orbitals: scaled l2 matches sqrt(2 * purity_casimir).
+        U2 = Matrix{Complex{T}}(undef, N_s, 2)
+        for j in 1:N_s
+            U2[j, 1] = Complex{T}(one(T))
+            U2[j, 2] = Complex{T}(cos(T(2π) * (j - 1) / N_s), sin(T(2π) * (j - 1) / N_s)) +
+                       T(0.5) * one(Complex{T})
+        end
+        d2 = CoadjointOrbitDistribution(b, U2, T[1.3, 0.7])
+        i2 = coadjoint_invariants(d2)
+        @test i2.l2 ≈ sqrt(2 * i2.purity_casimir) rtol = 16 * eps(T)
+        i2_lo = coadjoint_invariants(CoadjointOrbitDistribution(b, U2, Λ_lo .* T[1.3, 0.7]))
+        @test i2_lo.l2 ≈ Λ_lo * i2.l2 rtol = 16 * eps(T)
+    end
 end
 
 @testset "Wigner and Husimi readouts, $T" for T in (Float64, Float32)

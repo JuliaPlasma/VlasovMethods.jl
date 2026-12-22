@@ -238,6 +238,14 @@ function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
     return Ȧ
 end
 
+function _spline_kinetic_energy(
+        dist::TensorSplineDistribution{T}, A::AbstractMatrix{T}, shift) where {T}
+    qv = dist.vquadrature
+    kinetic = basis_values(qv, 0) *
+              (quadrature_weights(qv) .* (quadrature_nodes(qv) .^ 2 .- shift) ./ 2)
+    return dot(basis_integrals(dist.xquadrature), A * kinetic)
+end
+
 @doc raw"""
     _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A[, s])
 
@@ -251,22 +259,22 @@ H_s = \sum_{ij} \Big( \int B_i \, dx \Big) A_{ij} \Big( \int C_j \frac{v^2 - s}{
 with ``s = 0`` for [`UnshiftedKineticEnergy`](@ref) (the physical energy ``H``) and ``s = V^2``
 for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). The
 default `s` is that of the gauge of `model`; `s = 0` gives ``H`` in either gauge. The energy is
-quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the
-coefficients ``\hat{h}`` of ``h = \phi + (v^2 - s)/2``, so
-``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``, or ``T'(h, h, f) = 0`` with the
-[`WallProjectedBracket`](@ref).
+quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h}_s \, \mathbb{M}_v`` for the
+coefficients ``\hat{h}_s`` of ``h_s = \phi + (v^2 - s)/2``. For the default `s` of the model's
+gauge, ``h_s`` is the Hamiltonian ``h`` of [`_spline_1d1v_rhs!`](@ref), so
+``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0`` with the [`CyclicBracket`](@ref) (for another
+`s`, the rate differs by ``((s_{\text{model}} - s)/2)\,\dot{M}``). With the
+[`WallProjectedBracket`](@ref), ``\dot{M} = 0`` and ``\nabla H_s \cdot \dot{A} = T'(h_s, h, f) = 0``
+for any `s`.
 """
 function _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T},
         shift = _kinetic_shift(model.distribution.vbasis, model.energy_gauge)) where {T}
     dist = model.distribution
     _check_coefficients(dist, A)
-    qv = dist.vquadrature
-    kinetic = basis_values(qv, 0) *
-              (quadrature_weights(qv) .* (quadrature_nodes(qv) .^ 2 .- shift) ./ 2)
     load = _spline_load(model, A)
     φ̂ = _load_potential(model, load)
-    return dot(basis_integrals(dist.xquadrature), A * kinetic) + dot(φ̂, load) / 2
+    return _spline_kinetic_energy(dist, A, shift) + dot(φ̂, load) / 2
 end
 
 @doc raw"""
@@ -776,9 +784,13 @@ function invariants(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
     mass = _spline_mass(model, A)
     W, v = model.work, quadrature_nodes(dist.vquadrature)
     f = transpose(basis_values(dist.xquadrature, 0)) * A * basis_values(dist.vquadrature, 0)
+    load = _spline_load(model, A)
+    pot = dot(_load_potential(model, load), load) / 2
+    energy = _spline_kinetic_energy(dist, A, zero(T)) + pot
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    evolved_energy = iszero(shift) ? energy : _spline_kinetic_energy(dist, A, shift) + pot
     return (; mass, momentum = sum(W .* f .* transpose(v)),
-        energy = _spline_energy(model, A, zero(T)), evolved_energy = _spline_energy(model, A),
-        l2 = norm(sqrt.(W) .* f), minimum = minimum(f))
+        energy, evolved_energy, l2 = norm(sqrt.(W) .* f), minimum = minimum(f))
 end
 
 function invariants(

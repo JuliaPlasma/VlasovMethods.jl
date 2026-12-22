@@ -307,6 +307,7 @@ function coadjoint_invariants(
     energy = energy_kinetic + energy_potential
 
     return (;
-        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        mass, momentum, energy, evolved_energy = energy,
+        l2 = _coadjoint_l2(G_ov, Λ, basis.hbar),
         energy_kinetic, energy_potential, purity_casimir)
 end
