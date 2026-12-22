@@ -1168,6 +1168,24 @@ end
         zeros(T, 4, 2), one(T), "L"; tol = 64 * eps(T), max_iterations = 10)
 end
 
+# `agree` allows STATE_BOUND * eps(T) between the states of two runs of a parity step that differ
+# by round-off. The basis: a relative perturbation of size eps(T) of every entry of X and S of the
+# start moves the state by at most 3.5 eps(T) in the `:fixedpoint` reference comparisons below, in
+# Float64 and Float32 (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of
+# two that is at least four times this. The factors of the weak directions move by 1e4 eps(T) and
+# more.
+const STATE_BOUND = 16
+
+# The stepped state Z against that of its reference: the ranks exactly, the state to round-off,
+# and orthonormal factors
+function check_state(Z, Z_ref; bound = STATE_BOUND)
+    T = eltype(Z)
+    @test ranks(Z) == ranks(Z_ref)
+    @test agree(values_of(Z), values_of(Z_ref); bound)
+    @test orthonormality(Z.plus) ≤ 50 * eps(T)
+    @test orthonormality(Z.minus) ≤ 50 * eps(T)
+end
+
 @testset "grid :gmres, three steps on the midpoint buffer against the reference" begin
     # The reference forms the midpoint of the Newton–GMRES residual by broadcast in every
     # residual call (`test/helpers/reference_lowrank_path.jl`). A step solves three midpoints,
@@ -1207,12 +1225,11 @@ end
         @test c.Z !== Z_ref
         @test status(c.Z) && eltype(c.Z.plus.S) === eltype(c.Z.minus.V) === c.T
         @test !isequal(factors(c.Z), factors(c.Y))
-        @test ranks(c.Z) == ranks(Z_ref)
         # A relative perturbation of size eps(T) of every entry of X and S of the start moves the
         # state by at most 5 eps(T), in Float64 and Float32
         # (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of two that
         # is at least four times this.
-        @test agree(values_of(c.Z), values_of(Z_ref); bound = 32)
+        check_state(c.Z, Z_ref; bound = 32)
     end
 end
 
@@ -1254,24 +1271,6 @@ end
     @test !agree(a, b)
     @test !agree(a, b; bound = 16)
     @test agree(a, b; bound = 64)
-end
-
-# `agree` allows STATE_BOUND * eps(T) between the states of two runs of a parity step that differ
-# by round-off. The basis: a relative perturbation of size eps(T) of every entry of X and S of the
-# start moves the state by at most 3.5 eps(T) in the cases of the reference comparisons below, in
-# Float64 and Float32 (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of
-# two that is at least four times this. The factors of the weak directions move by 1e4 eps(T) and
-# more.
-const STATE_BOUND = 16
-
-# The stepped state Z against that of its reference: the ranks exactly, the state to round-off,
-# and orthonormal factors
-function check_state(Z, Z_ref)
-    T = eltype(Z)
-    @test ranks(Z) == ranks(Z_ref)
-    @test agree(values_of(Z), values_of(Z_ref); bound = STATE_BOUND)
-    @test orthonormality(Z.plus) ≤ 50 * eps(T)
-    @test orthonormality(Z.minus) ≤ 50 * eps(T)
 end
 
 @testset "round-off of the start moves the weak factors of a weighted step, not its state, $T" for T in (

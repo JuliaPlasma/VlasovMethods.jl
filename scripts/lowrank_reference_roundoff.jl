@@ -272,8 +272,11 @@ function sstep_table(M)
     cases = [(T, c) for T in (Float64, Float32) for c in bug_cases(M, T)]
     states = map(((T, c),) -> state_of(stepped(c)), cases)
     include_string(VlasovMethods, longer)
-    moved = Base.invokelatest(map, ((T, c),) -> state_of(stepped(c)), cases)
-    include_string(VlasovMethods, text)
+    moved = try
+        Base.invokelatest(map, ((T, c),) -> state_of(stepped(c)), cases)
+    finally
+        include_string(VlasovMethods, text)
+    end
     println("\nbug.jl: change of the state under an S-step over 1.0001 τ")
     for ((T, c), f, g) in zip(cases, states, moved)
         @printf("%-36s %-8s %10.3g\n", c.label, T, rel(g, f)/eps(T))

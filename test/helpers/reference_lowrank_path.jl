@@ -27,13 +27,10 @@ const REFERENCE_CALLS = Dict(
     :steps => 0, :parity_midpoint => 0)
 
 # The step and the reference compile apart, so FMA contraction and the order of a sum may differ
-# between them by a few ulp. `agree` compares two tuples entry by entry: an array to
-# `bound * eps(T)` in norm, by default `8 * eps(T)`, an integer exactly. Round-off of size ε
-# turns the singular vector of a weight σ by about ε / σ, so after a truncation by a singular
-# value decomposition the factors of weak directions are not determined to round-off; the state
-# X S Vᵀ is the quantity to compare there.
-agree(a::Tuple, b::Tuple) = length(a) == length(b) && all(map(agree, a, b))
-agree(a::Integer, b::Integer) = a == b
+# between them by a few ulp. `agree` compares two arrays of the same size to `bound * eps(T)` in
+# norm, by default `8 * eps(T)`. Round-off of size ε turns the singular vector of a weight σ by
+# about ε / σ, so after a truncation by a singular value decomposition the factors of weak
+# directions are not determined to round-off; the state X S Vᵀ is the quantity to compare there.
 function agree(a::AbstractArray{T}, b::AbstractArray{T};
         bound = 8) where {T <: AbstractFloat}
     return size(a) == size(b) && isapprox(a, b; rtol = bound * eps(T))
