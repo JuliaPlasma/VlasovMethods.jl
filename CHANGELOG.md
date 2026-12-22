@@ -96,8 +96,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   and takes the eigenpairs of the new state from a QR decomposition of an `N × 3r` factor and an
   eigenproblem of size `min(N, 3r)`, in place of dense `N × N` products and an `N × N`
   eigenproblem. The Kraus channel, the rank cap, the cutoff `rtol` and the rescaling to the mass do
-  not change: base and head agree with a dense channel within `123 eps(T)`. The eigenvectors can
-  differ by a phase, or by a rotation in a degenerate eigenspace. `CoadjointLindbladCollision`
+  not change: over the runs of the testset "The step is the dense channel", the new state of base
+  and head differs from that of a dense channel by at most `300 eps(T)` in the operator norm,
+  relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation in a
+  degenerate eigenspace. `CoadjointLindbladCollision`
   **loses its fields `L` and `F`** and has the new fields `up` and `down`, the amplitudes of the
   jumps from each momentum to the next higher and the next lower one, in the order of `basis.v`.
   With `scripts/coadjoint_collision_cost.jl` (`Float64`, `ħ = 0.375`, minimum of 20 warm steps, one

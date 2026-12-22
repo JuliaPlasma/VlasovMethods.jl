@@ -422,7 +422,7 @@ before the step, against the truncation and the round-off of the step. A call th
 rank of `d` replaces `d.U` and `d.Λ` by new arrays; a call at rank `coll.rmax` writes into them
 and does not allocate.
 
-Each of the three Kraus operators keeps the rank ``r`` of `d`, so ``\rho'`` has a factor of ``3 r``
+None of the three Kraus operators raises the rank ``r`` of `d`, so ``\rho'`` has a factor of ``3 r``
 columns, on which the step works in the momentum representation. With ``N`` modes a step costs
 ``O(N r \log N + N r^2)`` operations, which is ``O(N \log N)`` at a fixed rank.
 
