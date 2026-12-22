@@ -221,6 +221,21 @@ for T in (Float64, Float32)
     end
 end
 
+# The stepped state Y against that of its reference: the ranks exactly, the state X S Vᵀ to
+# 32 eps(T) in norm, and orthonormal factors. The basis: a relative perturbation of size eps(T) of
+# every entry of X and S of the start moves the state by at most 20 eps(T) in the cases below, in
+# Float64 and Float32, except where AugmentedBUG and MidpointBUG start from rank 4 on 16 × 64
+# nodes. That start has the exact rank 1, so round-off fixes its other directions and the bases
+# that these methods augment with them. An S-step over 1.0001 τ moves the Float32 state by
+# 43 eps(T) or more after three steps, so the bound lies below that. The deviation of XᵀX and VᵀV
+# from I is a Frobenius norm, which reaches 59 eps(T) at 64 columns.
+function check_state(Y, Y_ref)
+    T = eltype(Y)
+    @test size(Y.S) == size(Y_ref.S)
+    @test agree(reconstruction(Y), reconstruction(Y_ref); bound = 32)
+    @test orthonormality(Y) ≤ 128 * eps(T)
+end
+
 @testset "three steps on the RK4 workspaces against the reference" begin
     # The reference takes the RK4 substeps with a new array for each stage, each stage input and
     # the result (`test/helpers/reference_lowrank_path.jl`). At nx = nv = r the K- and the L-step
@@ -262,7 +277,7 @@ end
         @test c.Y !== Y_ref
         @test eltype(c.Y.S) == eltype(c.Y.X) == eltype(c.Y.V) == c.T
         @test !isequal(factors(c.Y), factors(c.fx.Y))
-        @test agree(factors(c.Y), factors(Y_ref))
+        check_state(c.Y, Y_ref)
     end
 end
 
@@ -359,7 +374,7 @@ end
         map(c -> c[2](), ref_cases)
     end
     for ((Y, _), Y_ref) in zip(ref_cases, refs)
-        @test agree(factors(Y), factors(Y_ref))
+        check_state(Y, Y_ref)
     end
 end
 

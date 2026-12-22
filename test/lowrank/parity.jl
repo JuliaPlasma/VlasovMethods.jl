@@ -1243,6 +1243,44 @@ end
     @test agree(range, reference_velocity_range(field, Vg))
 end
 
+# `agree` allows STATE_BOUND * eps(T) between the states of two runs of a parity step that differ
+# by round-off. The basis: a relative perturbation of size eps(T) of every entry of X and S of the
+# start moves the state by at most 3.5 eps(T) in the cases of the reference comparisons below, in
+# Float64 and Float32 (20 seeds each). The bound is the smallest power of two that is at least
+# four times this. The factors of the weak directions move by 1e4 eps(T) and more.
+const STATE_BOUND = 16
+
+# The stepped state Z against that of its reference: the ranks exactly, the state to round-off,
+# and orthonormal factors
+function check_state(Z, Z_ref)
+    T = eltype(Z)
+    @test ranks(Z) == ranks(Z_ref)
+    @test agree(values_of(Z), values_of(Z_ref); bound = STATE_BOUND)
+    @test orthonormality(Z.plus) ≤ 50 * eps(T)
+    @test orthonormality(Z.minus) ≤ 50 * eps(T)
+end
+
+@testset "round-off of the start moves the weak factors of a weighted step, not its state, $T" for T in (
+    Float64, Float32)
+    (; Y, field) = fixture(T)
+    method = LowRankParitySplitting((6, 6); truncation = :weighted, weight_sigma = 2)
+    function three_steps(Z)
+        for s in 1:3
+            lowrank_step!(Z, method, field, (s - 1) * T(0.05), T(0.05))
+        end
+        return Z
+    end
+    rng = Xoshiro(1)
+    perturb!(A) = A .*= 1 .+ eps(T) .* rand(rng, (-1, 1), size(A))
+    Yp = copy_parity(Y)
+    foreach(perturb!, (Yp.plus.X, Yp.plus.S, Yp.minus.X, Yp.minus.S))
+    Z, Zp = three_steps(copy_parity(Y)), three_steps(Yp)
+    @test eltype(Zp) === T
+    @test ranks(Zp) == ranks(Z)
+    @test maximum(map(rel, factors(Zp), factors(Z))) > 1000 * eps(T)
+    @test agree(values_of(Zp), values_of(Z); bound = STATE_BOUND)
+end
+
 @testset "reference comparisons across weight widths, velocity grids, moving ranks and NaN" begin
     # Collect the production results across all four scenarios first, then run every reference
     # comparison in one `with_reference_path` call to avoid repeated method invalidations.
@@ -1334,16 +1372,16 @@ end
         @test step_calls == 3 * 3
         @test c.Z !== Z_ref
         @test status(c.Z) && eltype(c.Z.plus.S) === c.T
-        @test agree(factors(c.Z), factors(Z_ref))
+        check_state(c.Z, Z_ref)
     end
     for (c, Z_ref) in zip(grid_cases, grid_refs)
         @test status(c.Z) && eltype(c.Z.plus.S) === c.T
-        @test agree(factors(c.Z), factors(Z_ref))
+        check_state(c.Z, Z_ref)
     end
     for (c, Z_ref) in zip(rank_cases, rank_refs)
         @test length(unique(c.rs)) > 1
         @test status(c.Z) && eltype(c.Z.plus.S) === c.T
-        @test agree(factors(c.Z), factors(Z_ref))
+        check_state(c.Z, Z_ref)
     end
     for (c, Z_ref) in zip(nan_cases, nan_refs)
         @test !status(c.Z)

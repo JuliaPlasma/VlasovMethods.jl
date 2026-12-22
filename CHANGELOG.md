@@ -112,6 +112,16 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The reference tests of the low-rank steps compare states, not singular vectors.** The seven
+  comparisons of stepped factors in `test/lowrank/parity.jl`, `test/lowrank/bug.jl` and
+  `test/lowrank/spline_bug.jl` allowed `8 eps(T)` for each factor, but round-off turns the
+  singular vectors of small weights by far more, and those of `parity.jl` failed in some CI runs.
+  They now compare the ranks exactly and the state `X S Vᵀ` to a stated multiple of `eps(T)`, and
+  check that the factors are orthonormal. A new test perturbs the start of three weighted parity
+  steps by `eps(T)`: the factors move by more than `1000 eps(T)` and the state stays within
+  `16 eps(T)`. The field comparisons of `check_parity_blocks` allow `64 eps(T)`. No code of the
+  package changes.
+
 - **Merged adjacent exact coadjoint-orbit flows at Yoshida order-4 junctions and inside magnetic
   cyclotron subcycles.**
   - In 1D Vlasov–Poisson (`CoadjointFourierBasis` and `CoadjointSineBasis`), order-4 Yoshida

@@ -387,6 +387,18 @@ function three_steps(method, fx, τ)
     return Y
 end
 
+# The stepped state Y against that of its reference: the ranks exactly, the coefficients X S Vᵀ to
+# `bound * eps(T)` in norm, and orthonormal factors. Each bound is the smallest power of two that
+# is at least four times the largest change of the state, over 20 seeds in Float64 and Float32,
+# under a relative perturbation of size eps(T) of every entry of X and S of the start: 25 eps(T)
+# for the BUG methods and 8.8 eps(T) for the projector splitting.
+function check_state(Y, Y_ref; bound)
+    T = eltype(Y)
+    @test size(Y.S) == size(Y_ref.S)
+    @test agree(reconstruction(Y), reconstruction(Y_ref); bound)
+    @test orthonormality(Y) ≤ 50 * eps(T)
+end
+
 # The reference evaluates the K-, L- and S-fields and the potentials of the spline workspace with
 # new arrays on every call (`test/helpers/reference_lowrank_path.jl`); the steps evaluate them in
 # the scratch of the workspace, which each call reuses.
@@ -401,7 +413,7 @@ end
         @test Y !== Y_ref
         @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
         @test !isequal(factors(Y), factors(fx.Y))
-        @test agree(factors(Y), factors(Y_ref))
+        check_state(Y, Y_ref; bound = 128)
     end
 end
 
@@ -418,6 +430,6 @@ end
         @test Y !== Y_ref
         @test eltype(Y.S) == eltype(Y.X) == eltype(Y.V) == T
         @test !isequal(factors(Y), factors(fx.Y))
-        @test agree(factors(Y), factors(Y_ref))
+        check_state(Y, Y_ref; bound = 64)
     end
 end
