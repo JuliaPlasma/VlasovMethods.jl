@@ -481,9 +481,9 @@ K_0 = \Bigl(I - h_s \sum_{j=1}^{2} L_j^\dagger L_j\Bigr)^{1/2} , \qquad
 K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) ,
 ```
 
-so that ``\sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I`` and ``\rho' \succeq 0``, and each momentum keeps at least
-half of its weight in a substep. The Gibbs state of `coll` is a fixed point of the step for every
-`dt`.
+so that ``\sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I`` and ``\rho' \succeq 0``, and each momentum
+keeps at least half of its weight in a substep. The Gibbs state of `coll` is a fixed point of the
+step for every `dt`.
 
 The step agrees with ``e^{\Delta t \mathcal{D}}`` to first order in `dt`: it has order one while one
 substep is enough. A substep covers at most the time

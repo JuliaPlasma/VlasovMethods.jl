@@ -418,10 +418,10 @@ end
             # Both have order one.
             @test all(q -> 0.85 <= q <= 1.35, log2.(err[1:2] ./ err[2:3]))
         else
-            # The round-off reaches 132 eps for starts perturbed by eps, a fifth of the error of 32
-            # split steps, 645 eps, so the order is measured in Float64 only. Each state is that of
-            # Float64 after the same number of steps, to the smallest power of two above four times
-            # the round-off.
+            # The round-off reaches about 135 eps for starts perturbed by eps, a fifth of the error
+            # of 32 split steps, 645 eps, so the order is measured in Float64 only. Each state is
+            # that of Float64 after the same number of steps, to the smallest power of two above
+            # four times the round-off.
             for (ρ, n) in zip(states, (8, 16, 32))
                 @test opnorm(ρ - at_one(Float64, 0.1, n, split)) <=
                       1024 * eps(T) * opnorm(ref)
