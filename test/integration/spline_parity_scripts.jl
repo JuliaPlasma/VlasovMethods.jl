@@ -1,6 +1,6 @@
-# Integration tests for `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`.
-# Both scripts are included in fresh modules, which runs no benchmark or probe. No assertion here
-# bounds a wall-clock time.
+# Integration tests for `scripts/spline_parity_benchmark.jl`, `scripts/spline_parity_probes.jl` and
+# `scripts/wall_projected_bracket.jl`. The scripts are included in fresh modules, which runs no
+# benchmark, probe or case. No assertion here bounds a wall-clock time.
 
 using LinearAlgebra: BLAS
 using SimpleSplines: nbasis, ncells
@@ -12,6 +12,7 @@ const REPOSITORY = joinpath(@__DIR__, "..", "..")
 const SCRIPTS = joinpath(REPOSITORY, "scripts")
 const BENCHMARK_SCRIPT = joinpath(SCRIPTS, "spline_parity_benchmark.jl")
 const PROBES_SCRIPT = joinpath(SCRIPTS, "spline_parity_probes.jl")
+const BRACKET_SCRIPT = joinpath(SCRIPTS, "wall_projected_bracket.jl")
 
 const RESULTS_DIR_REPO = joinpath(REPOSITORY, "results")
 const RUNS_DIR_REPO = joinpath(REPOSITORY, "runs")
@@ -31,8 +32,18 @@ include(joinpath(@__DIR__, "..", "..", "scripts", "spline_parity_probes.jl"))
 end
 
 loaded_after = Set(keys(Base.loaded_modules))
+
+# The bracket script loads `Printf`, so it comes after `loaded_after`, and it sets the BLAS threads
+# of the process to one.
+blas_threads = BLAS.get_num_threads()
+module WallProjectedBracketTable
+include(joinpath(@__DIR__, "..", "..", "scripts", "wall_projected_bracket.jl"))
+end
+BLAS.set_num_threads(blas_threads)
+
 const B = SplineParityBenchmark
 const P = SplineParityProbes
+const W = WallProjectedBracketTable
 
 @testset "library include, headers and option parsing" begin
     @test snapshot_dir(RESULTS_DIR_REPO) == results_before
@@ -85,6 +96,17 @@ end
     @test B.PROBLEMS == ["linear_landau", "nonlinear_landau", "two_stream"]
 
     @test B.per_step([0.3, 0.2, 0.4], [160, 320, 160], 4) == (seconds = 0.05, bytes = 80.0)
+
+    # each change is the larger of the earlier one and that of the state at hand, in either sign
+    start = (mass = 2.0, energy = 3.0, evolved_energy = -8.0)
+    changes = (mass = 0.25, energy = 2.0, evolved_energy = 1.0)
+    now = (mass = 1.0, energy = 4.0, evolved_energy = -4.0)
+    @test B.largest_changes(changes, start, now) ==
+          (mass = 1.0, energy = 2.0, evolved_energy = 4.0)
+    @test Dict(B.conservation_entries(start, changes)) == Dict(
+        "initial_energy" => 3.0, "energy_drift" => 2.0 / 3.0, "energy_drift_abs" => 2.0,
+        "initial_evolved_energy" => -8.0, "evolved_energy_drift" => 0.125,
+        "evolved_energy_drift_abs" => 1.0, "mass_drift" => 0.125)
 
     # basis-count convention and problem setups
     for (prob, L_exp) in (("linear_landau", 4π), ("nonlinear_landau", 4π),
@@ -165,11 +187,20 @@ end
             @test isfinite(e["tstep"]) && e["tstep"] > 0
             @test isfinite(e["seconds_per_step"]) && e["seconds_per_step"] > 0
             @test isfinite(e["bytes_per_step"]) && e["bytes_per_step"] ≥ 0
-            @test isfinite(e["energy_drift"]) && e["energy_drift"] ≥ 0
-            @test isfinite(e["energy_drift_abs"]) && e["energy_drift_abs"] ≥ 0
-            @test isapprox(
-                e["energy_drift_abs"], e["energy_drift"] * abs(e["initial_energy"]);
-                rtol = 8 * eps(Float64))
+            for energy in ("energy", "evolved_energy")
+                drift, drift_abs = e["$(energy)_drift"], e["$(energy)_drift_abs"]
+                @test isfinite(drift) && drift ≥ 0
+                @test isfinite(drift_abs) && drift_abs ≥ 0
+                @test isapprox(drift_abs, drift * abs(e["initial_$(energy)"]);
+                    rtol = 8 * eps(Float64))
+            end
+            @test isfinite(e["mass_drift"]) && e["mass_drift"] ≥ 0
+            # The physical energy is 2π in both gauges, and the evolved one is H - (V²/2) M with
+            # V²/2 = 50 in the shifted gauge and M = 4π up to its projection error.
+            @test e["initial_energy"]≈2π rtol=5e-2
+            offset = e["gauge"] == "shifted" ? 50 * 4π : 0.0
+            @test isapprox(e["initial_energy"] - e["initial_evolved_energy"], offset;
+                rtol = 1e-3, atol = 1e-12)
             @test isfinite(e["l2_drift"]) && e["l2_drift"] ≥ 0
             @test isfinite(e["state_change"]) && e["state_change"] > 0
         end
@@ -181,8 +212,14 @@ end
 
         for name in ("galerkin_midpoint", "parity_splitting", "lowrank_parity_unshifted",
             "lowrank_parity_shifted", "projector_splitting_midpoint")
-            @test by_method[name]["energy_drift"] ≤ 1e-10
+            # about 500 eps, for solves to 64 eps
+            @test by_method[name]["evolved_energy_drift"] ≤ 1e-13
         end
+        # Control: the mass changes, and the physical energy with it by (V²/2) ΔM. The round-off of
+        # the mass, up to 20 eps, is about 1 % of its relative change of 3e-13.
+        e_g = by_method["galerkin_midpoint"]
+        @test e_g["energy_drift"] > 1e-12
+        @test e_g["energy_drift_abs"]≈50 * 4π * e_g["mass_drift"] rtol=5e-2
         for name in ("galerkin_midpoint", "projector_splitting_midpoint")
             @test by_method[name]["l2_drift"] ≤ 1e-10
         end
@@ -192,13 +229,10 @@ end
         e_s = by_method["lowrank_parity_shifted"]
         @test e_u["gauge"] == "unshifted"
         @test e_s["gauge"] == "shifted"
-        @test e_u["initial_energy"] > 0
-        @test e_s["initial_energy"] < 0
         @test e_s["tstep"] > e_u["tstep"]
         for name in ("galerkin_midpoint", "parity_splitting",
             "projector_splitting_rk4", "projector_splitting_midpoint")
             @test by_method[name]["gauge"] == "shifted"
-            @test by_method[name]["initial_energy"] < 0
         end
     end
 end
@@ -220,6 +254,12 @@ end
         warp = -0.1)
     @test_throws r"^ArgumentError: nonuniform_derham_probe needs 0 ≤ warp < 0.5" P.nonuniform_derham_probe(;
         warp = 0.5)
+
+    # each drift is the larger of the earlier one and that of the state at hand, in either sign
+    @test P.largest_drifts((mass = 0.25, energy = 2.0, evolved_energy = 0.125),
+        (mass = 2.0, energy = 4.0, evolved_energy = -8.0),
+        (mass = 1.0, energy = 5.0, evolved_energy = -4.0)) ==
+          (mass = 0.5, energy = 2.0, evolved_energy = 0.5)
 
     mktempdir() do dir
         record = P.probes_record(; nx = 16, ncv = 29, steps = 4)
@@ -243,7 +283,6 @@ end
         @test ts["odd_frac_lab"] ≥ 0.1
         @test ts["odd_frac_com"] ≤ 1e-8
         @test ts["lab"]["state_change"] > 0 && ts["com"]["state_change"] > 0
-        @test ts["lab"]["energy_drift"] ≤ 1e-10 && ts["com"]["energy_drift"] ≤ 1e-10
         @test ts["com"]["odd_frac_final"] < ts["lab"]["odd_frac_final"]
         @test !isempty(ts["lab"]["singular_values_final"])
         @test !isempty(ts["com"]["singular_values_final"])
@@ -255,9 +294,19 @@ end
         @test abs(bot["u_com"]) ≤ 1e-8
         @test bot["odd_frac_com"] > bot["odd_frac_lab"]
         @test bot["lab"]["state_change"] > 0 && bot["com"]["state_change"] > 0
-        @test bot["lab"]["energy_drift"] ≤ 1e-10 && bot["com"]["energy_drift"] ≤ 1e-10
         @test bot["lab"]["rank_initial"] == 1 && 2 ≤ bot["lab"]["rank_final"] ≤ 4
         @test bot["com"]["rank_initial"] == 1 && 2 ≤ bot["com"]["rank_final"] ≤ 4
+
+        for beam in (ts, bot), frame in ("lab", "com")
+
+            r = beam[frame]
+            @test all(k -> isfinite(r[k]) && r[k] ≥ 0,
+                ("energy_drift", "evolved_energy_drift", "mass_drift"))
+            @test r["evolved_energy_drift"] ≤ 1e-10
+        end
+        # Control: the bump at v = 4.5 changes the mass, and the physical energy with it.
+        @test all(f -> bot[f]["energy_drift"] > 1e-8 && bot[f]["mass_drift"] > 1e-10,
+            ("lab", "com"))
 
         # 1D de Rham self-force comparison on a warped nonuniform periodic x-mesh
         dr = R["nonuniform_derham"]
@@ -272,6 +321,42 @@ end
     @test abs(dr0["force_C2"]) ≤ 1e-13
     @test dr0["strong_res"] ≤ 1e-12
     @test abs(dr0["force_deRham"]) ≤ 1e-13
+end
+
+# The rows that `f` prints, each split at its spaces.
+function printed_rows(f)
+    return mktemp() do path, io
+        redirect_stdout(f, io)
+        close(io)
+        split.(readlines(path))
+    end
+end
+
+@testset "bracket table" begin
+    # `main` on a short run prints the header and the two rows of the case.
+    header, rows... = printed_rows(() -> W.main(["nonlinear_landau", "0.05"]))
+    @test join(header, " ") == "case bracket dM dH dHe dC2 dP wall ms least distance"
+    @test length.(rows) == [length(header) - 1, length(header)]
+
+    cyclic, projected = printed_rows(
+        () -> W.run_case("nonlinear_landau", 2.0; nx = 16, nv = 32))
+    @test cyclic[1:2] == ["nonlinear_landau", "CyclicBracket"]
+    @test projected[1:2] == ["nonlinear_landau", "WallProjectedBracket"]
+    value(row, name) = parse(Float64, row[findfirst(==(name), header)])
+
+    # 1e-11 is ten times the solve tolerance 1e-12 of the script. The cyclic bracket in the shifted
+    # gauge keeps the evolved energy and C₂, and neither the physical energy nor the mass.
+    @test value(cyclic, "dHe") ≤ 1e-11
+    @test value(cyclic, "dH") > 100 * value(cyclic, "dHe")
+    @test value(cyclic, "dM") > 1e-10
+    @test value(cyclic, "dC2") ≤ 1e-11
+    # Control: the wall-projected bracket keeps all four.
+    @test all(name -> value(projected, name) ≤ 1e-11, ("dM", "dH", "dHe", "dC2"))
+    # Its model has the unshifted gauge, where the evolved energy is the physical one.
+    @test value(projected, "dHe") == value(projected, "dH")
+    # The case is even in v, so the momentum stays zero.
+    @test all(row -> value(row, "dP") ≤ 1e-11, (cyclic, projected))
+    @test 0 < value(projected, "distance") ≤ 1e-6
 end
 
 @testset "script text rules" begin
@@ -292,5 +377,8 @@ end
         for tok in forbidden_tokens
             @test !occursin(tok, text)
         end
+    end
+    for file in (BENCHMARK_SCRIPT, PROBES_SCRIPT, BRACKET_SCRIPT)
+        @test !occursin(r"_spline_(energy|mass)", read(file, String))
     end
 end
