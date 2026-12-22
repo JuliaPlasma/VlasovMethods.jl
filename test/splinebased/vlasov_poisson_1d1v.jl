@@ -907,7 +907,18 @@ end
         # the control: without the shift the two energies of the state are one number, and the
         # physical energy does not depend on the gauge
         u = invariants(unshifted, B)
-        @test u.energy == u.evolved_energy == b.energy
+        @test u.energy === u.evolved_energy
+        @test u.energy == b.energy
+    end
+
+    # in the unshifted gauge the stepped trajectory keeps the physical energy (= evolved_energy)
+    for (method, τ) in ((GalerkinMidpoint, T(0.05)),
+        (ParitySplitting, T(0.002)), (ParityMidpoint, T(0.01)))
+        a, b, _ = invariants_run(
+            method, invariants_model(T; energy_gauge = UnshiftedKineticEnergy()), τ)
+        @test a.energy === a.evolved_energy
+        @test b.energy === b.evolved_energy
+        @test relative(b.energy, a.energy) ≤ 64eps(T)
     end
 
     # the wall-projected bracket keeps the physical energy, and `evolved_energy` is the gauge's
