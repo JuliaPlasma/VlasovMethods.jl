@@ -24,10 +24,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `ParityMidpoint` and `GalerkinMidpoint` validate `tspan`, `tstep`, `tol` and `max_iterations`
   through one internal helper `_validate_time_solver_args` in `src/gridbased/parity.jl`, and
   `GalerkinMidpoint` accepts `tspan::Tuple` matching its docstring. All five constructors refuse
-  `Bool` for every time-grid and solver argument, non-`Real`, wrong-length, non-finite or backward
-  `tspan`, non-finite or negative `tol` in the distribution's element type `T`, and
-  `max_iterations` outside `0:typemax(Int32)` with `ArgumentError`, and check
-  `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` at construction (`InexactError` on step-count
+  `Bool` for every time-grid and solver argument, non-`Real` or wrong-length `tspan`, `tspan` that
+  is non-finite or backward after conversion to the distribution's element type `T`, non-finite or
+  negative `tol` in `T`, and `max_iterations` outside `0:typemax(Int32)` with `ArgumentError`, and
+  check `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` at construction (`InexactError` on step-count
   overflow). All five `run!` methods delegate HDF5 file opening, `"z"` and `"t"` dataset creation,
   time stepping and `finally close(h5)` cleanup to one internal helper `_run_h5_trajectory!`,
   updating `model.distribution` only after it returns; no public name changes, and `run!` outputs
