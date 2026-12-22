@@ -35,9 +35,10 @@
 #
 # `test` and `test-other` share one depot cache per platform, architecture, Julia alias and
 # coverage mode (`include-matrix: false`), because `Pkg.test` precompiles the full test environment
-# before running any group. `test`, `test-other` and `prerelease` set `PTR_NUM_JOBS` to the
-# runner's core count and `OPENBLAS_NUM_THREADS: 1` so `ParallelTestRunner` uses every core without
-# BLAS oversubscription while `JULIA_NUM_THREADS: 2` stays set for threading tests.
+# before running any group. `test`, `test-other` and `prerelease` set `PTR_NUM_JOBS` (`4` on
+# Ubuntu and Windows, `2` on macOS to stay within its 7 GB RAM limit) and `OPENBLAS_NUM_THREADS: 1`
+# so `ParallelTestRunner` uses parallel workers without BLAS oversubscription or macOS swap
+# thrashing while `JULIA_NUM_THREADS: 2` stays set for threading tests.
 #
 # `prerelease` runs `pre` and `nightly` on Ubuntu on every event, and is advisory
 # (`continue-on-error`): a failure in an unreleased Julia is information, not a broken build. No job
@@ -269,8 +270,9 @@ jobs:
             contents: read
         env:
             JULIA_NUM_THREADS: 2
-            # macOS-latest has 3 cores and windows-latest has 4.
-            PTR_NUM_JOBS: ${{ matrix.os == 'macOS-latest' && '3' || '4' }}
+            # windows-latest has 4 cores (16 GB RAM); macOS-latest has 3 cores but only 7 GB RAM,
+            # so 2 workers avoid swap and GC thrashing across heavy suites.
+            PTR_NUM_JOBS: ${{ matrix.os == 'macOS-latest' && '2' || '4' }}
             OPENBLAS_NUM_THREADS: 1
         strategy:
             fail-fast: false
