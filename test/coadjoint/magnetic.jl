@@ -102,6 +102,24 @@ end
                 s, s, one(T), s, 1)
         end
 
+        # `rank > floatmax(T)` still succeeds when `sqrt(rank)` and the target fit in T
+        ħ16 = coadjoint_magnetic_hbar(
+            Float16(10), Float16(10), Float16(0), Float16(4), 65536)
+        @test ħ16 isa Float16
+        @test ħ16 ≈ Float16(40 / (π * 256)) rtol=8 * eps(Float16)
+        ħ32 = coadjoint_magnetic_hbar(1.0f0, 1.0f0, 0.0f0, 1.0f0, big(10)^40)
+        @test ħ32 isa Float32
+        @test ħ32 ≈ Float32(1 / (π * 1e20)) rtol=8 * eps(Float32)
+        ħ32_B = coadjoint_magnetic_hbar(1.0f0, 1.0f0, 1.0f-19, 1.0f0, big(10)^40)
+        @test ħ32_B isa Float32
+        flux32 = (1.0f-19) / (Float32(2) * Float32(π) * ħ32_B)
+        @test abs(flux32 - round(flux32)) < 16 * eps(Float32) * max(1.0f0, abs(flux32))
+        ħ64 = coadjoint_magnetic_hbar(1.0, 1.0, 0.0, 1.0, big(10)^310)
+        @test ħ64 isa Float64
+        @test ħ64 ≈ 1 / (π * 1e155) rtol=8 * eps(Float64)
+        @test_throws r"^ArgumentError: coadjoint_magnetic_hbar: target hbar = .* is not finite and ≥ floatmin" coadjoint_magnetic_hbar(
+            1.0f0, 1.0f0, 0.0f0, 1.0f0, big(10)^80)
+
         # Quantised flux check in Float64 and Float32 with both signs of B0 and q,
         # and default q = -1 preserving Float32 precision
         for T in (Float64, Float32)

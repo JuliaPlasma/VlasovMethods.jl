@@ -1639,7 +1639,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K216 · `coadjoint_magnetic_hbar` refuses inputs whose target `hbar` is finite when the numerator `√Lx * √Ly * V_eff` overflows.
 
-- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt(T(rank)))`
+- **location:** `src/coadjoint/magnetic.jl` `hbar_target = (sqrt(Lx_T) * sqrt(Ly_T) * V_T) / (T(π) * sqrt_rank)`
 - **evidence:** the target is the plain-`T` product `√Lx * √Ly * V_eff` divided by `π √rank`.
   `coadjoint_magnetic_hbar(1f19, 1f19, 0.5f0, 4f19, 256; q = 1f0)` throws
   `ArgumentError: coadjoint_magnetic_hbar: target hbar = Inf is not finite and ≥ floatmin(Float32)`,
