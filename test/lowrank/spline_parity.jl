@@ -237,7 +237,7 @@ end
         @test deltas[:parity_midpoint] == (c.solver === :fixedpoint ? 3 * 3 : 0)
         @test status(c.Y) && eltypes_are(c.Y, c.T)
         @test !isequal(snapshot(c.Y), snapshot(c.Y₀))
-        # the largest change is 9.7 eps(T)
+        # the largest change is 9.6 eps(T)
         check_state(c.Y, Y_ref, fixture_A(c.T); bound = 64)
     end
 end
