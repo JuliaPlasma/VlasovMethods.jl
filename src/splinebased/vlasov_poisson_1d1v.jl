@@ -628,8 +628,8 @@ end
 
 # The target of ‖F‖₂ of a midpoint solve from a state of the norm `scale`: `tol * scale`, or the
 # round-off floor of the residual where that is larger. The floor is four times the measured
-# `noise`: the least residual that Newton's method reaches is between 0.2 and 2.8 times the noise
-# (`scripts/spline_residual_floor.jl`). It is at most √eps(T) ‖A‖, so that no solve accepts a
+# `noise`: the least residual that Newton's method reaches is 0.3 to 1.9 times the noise in the
+# cases of `scripts/spline_residual_floor.jl`, on cubic splines. It is at most √eps(T) ‖A‖, so that no solve accepts a
 # state with fewer than half of the digits. A noise that is not finite takes that bound, because
 # the comparison is false for it.
 function _midpoint_target(tol::T, scale::T, noise::T) where {T}

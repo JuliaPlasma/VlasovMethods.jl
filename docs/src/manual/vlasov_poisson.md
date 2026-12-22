@@ -335,7 +335,9 @@ or nonuniform symmetric velocity mesh and throws an `ArgumentError` otherwise.
 [`GalerkinMidpoint`](@ref)`(model, tspan, tstep)` steps the model by the implicit midpoint rule,
 which keeps the model's quadratic energy (``H`` or ``\tilde{H}``) to the tolerance of its
 Newton–GMRES solve, and [`run!`](@ref) writes the coefficient matrix of every state as a column of
-the dataset `z`:
+the dataset `z`. The solve stops at the larger of `tol` times the norm of the coefficients and a
+round-off floor, which it measures in each step: the round-off of the residual grows with the mesh
+and the step, and no iterate goes below it. `tol = 0` stops at the floor.
 
 ```julia
 using PoissonSolvers: Potential
@@ -404,14 +406,15 @@ explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` fro
 the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
 construction.
 
-The composed splitting step (with explicit ``f^-`` half steps) is stable only while ``\tau`` times
-the spectral radius of the field stays below a bound of order one. The radius grows with the mesh in
-both gauges. For the state ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic
-splines with ``V = 6``, runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge
-and near 0.0008 in the unshifted one. Above the limit ``f^-`` can grow until the Stage 2 solve
-throws an `ErrorException`, which reports non-convergence or a non-finite iterate and not the
-instability; `run!` has no stability check, so a shorter run can return the grown state without an
-error.
+The composed splitting step (with explicit ``f^-`` half steps) is stable only while
+``\tau \le 2/\rho``, with ``\rho`` the largest frequency of the field at a fixed Hamiltonian, which
+grows with the mesh in both gauges. For the state ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian
+``M``, on 32 × 64 cubic splines with ``V = 6``, ``2/\rho`` is about 0.0095 in the shifted gauge and
+about 0.0010 in the unshifted one. Above the limit ``f^-`` can grow. Where a half step of ``f^-``
+leaves the ``L^2`` norm of the state above 1.01 times that of the initial state and ``\tau`` is above
+an estimate of ``2/\rho``, [`run!`](@ref) throws an `ErrorException` that names the growth, the step
+and the limit. A run above the limit that shows no such growth is not reported, and far above the
+limit the Stage 2 solve can fail before the growth shows.
 
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
@@ -444,9 +447,9 @@ run!(method, tempname(; suffix = ".hdf5"))
 coupled parity equations by the implicit midpoint rule on both `GridDistribution` and
 `TensorSplineDistribution` models, eliminating the explicit ``f^-`` CFL limit while conserving
 both the model's quadratic energy (``H`` or ``\tilde{H}``) and the ``L^2`` norm to the solver
-tolerance. On a spline model the step is still limited by its solve: for a large ``\tau`` the
-round-off of the residual exceeds the default tolerance, and the run stops with an
-`ErrorException`. Each step eliminates
+tolerance. On a spline model the solve stops at the larger of `tol` times the norm of the
+coefficients and the round-off floor of its residual, as that of [`GalerkinMidpoint`](@ref) does.
+Each step eliminates
 the odd component ``f^-`` via the Schur complement into a reduced system on the even component
 ``f^+`` (half the velocity unknowns), solved by cached-linearization Newton–GMRES.
 

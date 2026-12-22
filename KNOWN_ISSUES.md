@@ -2270,24 +2270,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #239
 
-### K259 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
-
-- **location:** `src/splinebased/parity.jl` `the f⁺ solve of the spline parity splitting returned`
-- **evidence:** from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on a periodic cubic basis
-  of 16 cells of [0, 4π) and a cubic `Free()` basis of 29 cells of [−7.5, 7.5], with the default
-  `tol` and `max_iterations`, 10 steps of `τ = 0.025` in Float32 throw "the f⁺ solve of the spline
-  parity splitting returned MAXITERS, with ‖F‖ = 7219.4272 after 10 iterations", and the Float64
-  run converges; 10 steps of `τ = 0.01` converge in both types. VlasovMethods at `37858770` gives
-  the same message, so the GMRES forcing in the element type of the state does not cause it. The
-  stop is `‖F‖ ≤ tol ‖F₀ + f⁺ + f⁻‖` with `tol = 64 eps(T)`, and the norm of the initial
-  coefficients is 3.1303751 in Float32; a residual of 7219 is more than 2000 times that norm, so
-  the Newton iterate moves away from the solution, and the round-off of the residual does not set
-  this stop. At `τ = 0.1` both types throw `MAXITERS`, with `‖F‖ = 0.068839096` in Float32 and
-  `1.5344325e-12` in Float64; whether that run shares the cause of the `τ = 0.025` run is not
-  measured. Julia 1.13.5, `--check-bounds=auto`, GeometricSolvers 0.1.9.
-- **kind:** found late
-- **found:** 2026-12-14
-
 ### K260 · The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` throws an `InexactError` for a `Rational` `domain` with `length_big_cell = 0`.
 
 - **location:** `src/distributions/spline_distribution.jl` `q = SplineQuadrature(axis)`
@@ -2694,32 +2676,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
-### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `tstep::Real; tol::Real = 4eps(T)`,
-  `src/splinebased/parity_midpoint.jl` `tol::Real = 64 * eps(T), max_iterations::Integer = 20`
-- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)`, `V = 6`, `τ = 0.05` and the shifted gauge,
-  `GalerkinMidpoint` with default arguments stops at step 1 on 32 × 64 and 64 × 128 cubic splines,
-  and at step 4 on 16 × 32. On 64 × 128 it needs `tol = 64eps(T)`. The smallest residual that the
-  solve reaches is 5.4, 15.9 and 74 `eps ‖A‖` for (16 × 32, `τ = 0.05`), (32 × 64, 0.05) and
-  (32 × 64, 0.2): it grows with the mesh and the step, so no fixed default fits every run. The
-  spline `ParityMidpoint` runs at `τ = 0.05` and 0.2 on 32 × 64 and stops at `τ = 0.5` with
-  `‖F‖ = 3.3e-13`. The tests pass a larger tolerance by hand.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K293 · Above its step limit, the spline `ParitySplitting` reports a solve that did not converge, not the instability that causes it.
-
-- **location:** `src/splinebased/parity.jl` `max_iterations::Integer = 10) where {T}`
-- **evidence:** The composed `ParitySplitting` step (with explicit `f⁻` half-steps) is unstable
-  above a step limit. `‖f‖` grows first, by
-  factors of 1.4 to 170 in the runs of the audit, and then the Stage 2 solve throws "did not
-  converge in 10 iterations". A user who raises `max_iterations` gets the same failure later. The
-  limits on a grid of steps with the ratio `√2`, 200 steps, are 0.0125 (16 × 32 and 32 × 32) and
-  0.0088 (32 × 64) in the shifted gauge, and 0.0044, 0.0022 and 0.0008 in the unshifted one.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`, and the spline parity scripts report the energy of the gauge only.
 
 - **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`,
@@ -2940,3 +2896,18 @@ has left the file, or that lived only on a merged branch, stays taken.
   function of GeometricBase.
 - **kind:** upstream
 - **found:** 2026-12-22, a critic of the pull request that adds `invariants`
+
+### K315 · The default `GalerkinMidpoint` stops with `MAXITERS` on 128 × 256 cubic splines, because the GMRES dimension of 100 is too small for that mesh.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl`
+  `maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)`, `V = 6`, the shifted gauge and `τ = 0.05` in
+  `Float64`, `run!` with default arguments throws "the implicit midpoint solve of GalerkinMidpoint
+  at step 1 returned MAXITERS: ‖F‖ = 2.2252286899870084e-12 against the target
+  1.7457778234414294e-12 after 10 iterations", which is 342 against 269 `eps ‖A‖`. The noise of the
+  residual is 67 `eps ‖A‖`. With the dimension 100 each Newton iteration reduces the residual by a
+  factor of about 5, so the GMRES forcing of `1e-3` is not met. With the dimension 200 the residual
+  is 326 `eps ‖A‖` after 4 iterations and 129 after 5, so the stop is not below the round-off
+  floor. Julia 1.13.5, GeometricSolvers 0.1.10.
+- **kind:** found late
+- **found:** 2026-12-22, the measurement of the round-off floor of the spline midpoint methods

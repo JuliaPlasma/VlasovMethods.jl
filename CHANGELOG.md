@@ -53,6 +53,23 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
+  (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
+  default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic
+  allows: `GalerkinMidpoint` did so at the first step of `τ = 0.05` on 32 × 64 and 64 × 128 cubic
+  splines. Each step now measures the noise `N` of the residual and stops at
+  `‖F‖ ≤ max(tol ‖A‖, min(4N, √eps(T) ‖A‖))`, with `A` the coefficients of the state. The defaults
+  of `tol` do not change, but `tol` is a lower limit of the stop and no longer the stop itself:
+  where the floor is above it, a run that converged before can end a step at an earlier iterate, and
+  `tol = 0` stops at the floor and does not throw. The bound `√eps(T) ‖A‖` keeps a solve that fails
+  an error.
+- **The spline `ParitySplitting` names its instability (closes K293 and K259).** The step is stable
+  only while `τ ≤ 2/ρ`, with `ρ` the largest frequency of the field. Where a half step of `f⁻`
+  leaves the `L²` norm of the state above 1.01 times that of the initial state and `τ` is above the
+  limit, `run!` throws an `ErrorException` with the growth, `tstep` and `2/ρ`. Before, such a run
+  ended with a Stage 2 solve that "did not converge", or returned the grown state without an error;
+  the second is now an error too. The `Float32` failure of K259 is this instability: its step of
+  0.025 is above the limit of 0.0038.
 - **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
   Galerkin integrators (closes K130, K131).** Grid and spline `ParitySplitting` and
   `ParityMidpoint` and `GalerkinMidpoint` validate `tspan`, `tstep`, `tol` and `max_iterations`
@@ -383,6 +400,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/spline_residual_floor.jl`**: prints the least residual that Newton's method reaches and
+  the noise `N` of the residual, for one step of the spline `GalerkinMidpoint` and `ParityMidpoint`
+  on 16 × 32 to 64 × 128 cubic splines, in both gauges, both brackets of `GalerkinMidpoint`, and
+  `Float32` and `Float64`. The least residual is 0.3 to 1.9 times `N`, below the factor 4 of the stop.
 - **`scripts/wall_projected_bracket.jl`**: runs the 1D1V cases `nonlinear_landau`, `two_stream`
   and `bump_on_tail` with `GalerkinMidpoint` on 64 × 128 cubic splines for the `CyclicBracket` in
   the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
@@ -403,8 +424,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **The manual and the docstrings state the limits of the structure-preserving 1D1V methods.**
   - `ShiftedKineticEnergy` removes the wall contribution of order `V² / (hx hv)` and leaves one of
     order `‖φ‖ / (hx hv)`; the physical energy `H` changes by `(V²/2) ΔM`.
-  - The spline `ParitySplitting` has a step limit, and the spline `ParityMidpoint` is limited by the
-    round-off floor of its solve.
+  - The spline `ParitySplitting` has a step limit.
   - `ImplicitMidpointSubsteps` with `projected = true` does not converge to the Vlasov solution as
     the step vanishes.
   - `LowRankParityMidpoint` does not keep the momentum, and its truncation can increase the `L²`

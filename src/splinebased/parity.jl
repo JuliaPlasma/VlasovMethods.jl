@@ -71,11 +71,11 @@ projection. The splitting is of second order and time-reversible.
 The composed splitting step (with explicit ``f^-`` half steps) is stable only while
 ``\tau \le 2/\rho``, with ``\rho`` the largest frequency of the field ``F_h`` at a fixed Hamiltonian
 ``h``, which grows with the mesh. Above the limit ``f^-`` can grow. Where a half step of ``f^-``
-leaves the ``L^2`` norm of the state above 1.01 times that of the initial state, `run!` computes
-``\rho``, and it throws an `ErrorException` that names the growth, `tstep` and ``2/\rho`` where
-``\tau > 2/\rho``. The growth alone is no error, because a stable step also moves the norm. A run
-above the limit that shows no such growth is not reported, and far above the limit the Stage 2
-solve can fail before the growth shows.
+leaves the ``L^2`` norm of the state above 1.01 times that of the initial state, `run!` estimates
+``\rho`` from below by a power iteration, and it throws an `ErrorException` that names the growth,
+`tstep` and ``2/\rho`` where ``\tau > 2/\rho`` for the estimate. The growth alone is no error,
+because a stable step also moves the norm. A run above the limit that shows no such growth is not
+reported, and far above the limit the Stage 2 solve can fail before the growth shows.
 
 `stage2_solver` selects the Stage 2 linear solver:
 
@@ -286,9 +286,13 @@ function _spline_parity_fplus_step(
     return reshape(y, size(fp))
 end
 
-# ‖f‖²_{L²} of the spline of the coefficients A
-function _spline_l2_squared(dist, A)
-    return dot(A, mass_matrix(dist.xquadrature) * A * mass_matrix(dist.vquadrature))
+# The L² norm of the spline of the coefficients A. The quadratic form takes A / ‖A‖, so it neither
+# overflows nor underflows with the scale of A; for A = 0 the norm is NaN.
+function _spline_l2_norm(dist, A)
+    Mx, Mv = mass_matrix(dist.xquadrature), mass_matrix(dist.vquadrature)
+    s = norm(A)
+    C = A ./ s
+    return s * sqrt(dot(C, Mx * C * Mv))
 end
 
 # An estimate from below of the largest frequency ρ of the bracket field A ↦ F_h(A) at the
@@ -302,28 +306,24 @@ function _spline_parity_frequency(model, g::AbstractMatrix{T}) where {T}
     A = T[(-1)^(i + j) * (i + j) for i in axes(g, 1), j in axes(g, 2)]
     ρ = zero(T)
     for _ in 1:20
-        A = _spline_parity_field(model, hg, A ./ sqrt(_spline_l2_squared(dist, A)))
-        ρ = sqrt(_spline_l2_squared(dist, A))
+        A = _spline_parity_field(model, hg, A ./ _spline_l2_norm(dist, A))
+        ρ = _spline_l2_norm(dist, A)
     end
     return ρ
 end
 
 # Throw where a half step of f⁻ leaves the L² norm of the state above 1.01 times that of the
 # initial state and the step τ is above the stability limit 2/ρ. Growth alone does not decide: a
-# stable step also moves the norm. The norms are those of coefficients divided by the norm of the
-# initial ones, so they neither overflow nor underflow with the scale of the state; they are
-# compared as squares. A growth that is not finite, that of the zero state or of a state that
-# overflows, throws nothing here.
+# stable step also moves the norm. A growth that is not finite, that of the zero state or of a
+# state that overflows, throws nothing: an overflow is left to the Stage 2 solve.
 function _check_spline_parity_growth(m::ParitySplitting{T}, F0, fp, fm, τ) where {T}
     dist = m.model.distribution
-    scale = norm(m.initial)
-    growth² = _spline_l2_squared(dist, (F0 .+ fp .+ fm) ./ scale) /
-              _spline_l2_squared(dist, m.initial ./ scale)
-    isfinite(growth²) && growth² > T(1.01)^2 || return nothing
+    growth = _spline_l2_norm(dist, F0 .+ fp .+ fm) / _spline_l2_norm(dist, m.initial)
+    T(1.01) < growth < T(Inf) || return nothing
     ρ = _spline_parity_frequency(m.model, F0 .+ fp)
     τ * ρ > 2 && error(
         "the spline ParitySplitting is unstable at this step: a half step of f⁻ took the L² " *
-        "norm of the state to $(sqrt(growth²)) times that of the initial state, and " *
+        "norm of the state to $growth times that of the initial state, and " *
         "tstep = $τ is above the stability limit 2/ρ ≈ $(2 / ρ), with ρ the largest " *
         "frequency of the field; take a smaller tstep")
     return nothing

@@ -55,6 +55,23 @@ function ParityMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}
         max_iter, nothing)
 end
 
+# The round-off of the linear part of the Schur residual of a step of τ, in the norm of that
+# residual, as `_midpoint_noise!` measures it for `GalerkinMidpoint`: for the fixed Hamiltonian of
+# g = F0 + f⁺, L(s) = 2 g/s − τ F_h(f⁻/s + (τ/2) F_h(g/s)) is linear in 1/s, so 3 L(3) − L(1) is
+# zero in exact arithmetic. The derivative of the residual at f⁺ is no measure here: its round-off
+# is up to 25 times the least residual.
+function _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    g = F0 .+ fp
+    hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
+    function L(s)
+        f̄m = fm ./ s .+ (τ / 2) .* _spline_parity_field(model, hg, g ./ s)
+        return 2 .* g ./ s .- τ .* _spline_parity_field(model, hg, f̄m)
+    end
+    return norm(view(3 .* L(3) .- L(1), :, 1:cld(size(fp, 2), 2)))
+end
+
 function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) where {T}
     model = m.model
     dist = model.distribution
@@ -103,18 +120,7 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
         return Jv
     end
 
-    # The round-off of the linear part of the residual, as in `_midpoint_noise!`: for the
-    # Hamiltonian of g = F0 + f⁺, L(s) is linear in 1/s, so 3 L(3) − L(1) is zero in exact
-    # arithmetic. L takes the terms of the residual and not of its derivative, whose round-off at
-    # f⁺ is up to 25 times the least residual.
-    g₀ = F0 .+ fp
-    hg₀ = _hamiltonian_values(dist, _spline_potential(model, g₀), true, shift)
-    function L(s)
-        mₛ = fm ./ s .+ (τ / 2) .* _spline_parity_field(model, hg₀, g₀ ./ s)
-        return 2 .* g₀ ./ s .- τ .* _spline_parity_field(model, hg₀, mₛ)
-    end
-    noise = norm(view(3 .* L(3) .- L(1), :, 1:nh))
-
+    noise = _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
             maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),

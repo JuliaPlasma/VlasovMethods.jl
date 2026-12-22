@@ -880,6 +880,38 @@ end
         @test with_mode ? 1.2 < growth < 1.5 : growth ≤ 1.01
     end
 
+    # above the limit a run that shows no growth ends
+    m = model(S)
+    limit, _ = limit_and_mode(m)
+    τ = T(1.5 * limit)
+    z, _, _ = run_file(ParitySplitting(m, (zero(T), 10 * τ), τ))
+    @test l2(m, reshape(z[:, end], 16, 32)) ≤ T(1.01) * l2(m, reshape(z[:, 1], 16, 32))
+
+    # The check alone at the step 1, above the limit: a state plus `c` times an odd part of its
+    # norm has the growth √(1 + c²). It is the same at the scales s and 1/s, whose squares
+    # underflow and overflow, and a growth that overflows is no instability.
+    s = T === Float64 ? T(1e-200) : T(1e-25)
+    m = model(U)
+    A = copy(m.distribution.coefficients)
+    _, mode = limit_and_mode(m)
+    odd = mode .- mode[:, end:-1:1]
+    odd .*= l2(m, A) / l2(m, odd)
+    for scale in (one(T), s, inv(s))
+        m.distribution.coefficients .= scale .* A
+        method = ParitySplitting(m, (zero(T), one(T)), one(T))
+        F0 = repeat(permutedims(method.background), 16, 1)
+        fp, _ = parity_split(method.initial, F0)
+        check(a) = thrown(() -> VlasovMethods._check_spline_parity_growth(
+            method, F0, fp, a .* odd, one(T)))
+        @test check(T(0.1) * scale) === nothing
+        e = check(2 * scale)
+        found = e isa ErrorException ? match(unstable, e.msg) : nothing
+        @test found !== nothing
+        @test found !== nothing &&
+              isapprox(parse(T, found[1]), sqrt(T(5)); rtol = 1024 * eps(T))
+        scale == s && @test check(inv(s)) === nothing
+    end
+
     # the zero state has no growth and runs at any step
     m = model(U)
     m.distribution.coefficients .= zero(T)
