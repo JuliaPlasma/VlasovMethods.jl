@@ -58,8 +58,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     than 100 000 substeps throws an `ArgumentError`; before, every step with a finite `γ dt` ran.
     `rtol` acts once, after the last substep. A `T_eq` so small that a jump rate overflows throws. A
     substep costs about as much as a step did: at rank 8 on 512 modes,
-    `scripts/coadjoint_collision_cost.jl` measures 0.367 ms for a step with one substep and
-    6.91 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 32.8). At a fixed `ν dt` the
+    `scripts/coadjoint_collision_cost.jl` measures 0.348 ms for a step with one substep and
+    6.57 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 27.9). At a fixed `ν dt` the
     number of substeps grows as `ħ⁻²`.
 
   Momentum rate relative to `ν`, for `ν = 0.1`, `T_eq = 1`, steps of 0.05 up to `t = 2`, from a
@@ -136,6 +136,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   distribution. At a fixed relaxation rate the density decays at a rate of `O(ħ²)`, as long as the
   state does not reach the edge of the momentum lattice. At the edge the density is lost faster.
 
+- **The orbitals of a collision step stay orthonormal to round-off (closes K313).**
+  `coadjoint_collision_step!` takes the eigenpairs of the new state from LAPACK's divide-and-conquer
+  driver `?heevd` in place of `?heevr`, whose eigenvectors for a cluster of eigenvalues near zero
+  lose orthogonality in rare steps. Over 64 runs of 4000 steps on 16 modes, from a plane wave at
+  `T_eq = 0.05` with starts that differ by round-off, the largest `opnorm(Uᴴ U - I)` falls from
+  14333 to 26 `eps(Float32)`.
+
 - **The `SplittingMethod` of `VlasovWithExternalFields` has order two for a field that depends on
   time.** Both half Boris pushes of a step read the field at the start of the step, which made the
   method first order for such a field. They now read it at the middle of the step. For
@@ -155,28 +162,29 @@ their own, except for what they removed and narrowed, which is listed in full be
   substep holds when the input rank `r` is also bounded (such as `r ≤ rmax`, including every step
   after recompression to `rmax`), whereas an input with `r > rmax` allocates temporary buffers of
   size `O(N r)` and costs `O(N r log N + N r²)`. This rewrite alone, without the rate `ν` and the
-  substeps under Breaking Changes, keeps the Kraus channel, the rank cap, the cutoff `rtol` and the
-  rescaling to the mass: over the runs of its testset "The step is the dense channel", the new state
-  of base and head differs from that of a dense channel by at most `300 eps(T)` in the operator
-  norm, relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation
-  in a degenerate eigenspace. `CoadjointLindbladCollision` stores those `O(N)` shift amplitudes in
-  `up` and `down` rather than dense jump matrices (see Breaking Changes).
+  substeps under Breaking Changes and the driver `?heevd` under Bug Fixes, keeps the Kraus channel,
+  the rank cap, the cutoff `rtol` and the rescaling to the mass: over the runs of its testset "The
+  step is the dense channel", the new state of base and head differs from that of a dense channel by
+  at most `300 eps(T)` in the operator norm, relative to the norm of the state. The eigenvectors can
+  differ by a phase, or by a rotation in a degenerate eigenspace. `CoadjointLindbladCollision`
+  stores those `O(N)` shift amplitudes in `up` and `down` rather than dense jump matrices (see
+  Breaking Changes).
   With `scripts/coadjoint_collision_cost.jl` (`Float64`, `ħ = 0.375`, minimum of 20 warm steps, one
-  BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 43.9 on the
+  BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 27.9 on the
   head):
 
   | `N` | rank | base time | head time | base held | head held | collisionless step (head) |
   |--:|--:|--:|--:|--:|--:|--:|
-  | 64 | 8 | 0.441 ms | 0.0843 ms | 0.743 MB | 0.102 MB | 0.00338 ms |
-  | 128 | 8 | 2.10 ms | 0.122 ms | 2.79 MB | 0.160 MB | 0.00733 ms |
-  | 256 | 8 | 12.4 ms | 0.201 ms | 10.8 MB | 0.276 MB | 0.0168 ms |
-  | 512 | 8 | 92.6 ms | 0.367 ms | 42.6 MB | 0.507 MB | 0.0358 ms |
-  | 4096 | 8 | not run | 2.69 ms | not run | 3.75 MB | 0.375 ms |
-  | 64 | 64 | 0.716 ms | 0.876 ms | 0.916 MB | 0.851 MB | 0.0200 ms |
-  | 128 | 128 | 4.83 ms | 5.69 ms | 3.53 MB | 3.14 MB | 0.175 ms |
+  | 64 | 8 | 0.441 ms | 0.0703 ms | 0.743 MB | 0.103 MB | 0.00338 ms |
+  | 128 | 8 | 2.10 ms | 0.106 ms | 2.79 MB | 0.161 MB | 0.00733 ms |
+  | 256 | 8 | 12.4 ms | 0.183 ms | 10.8 MB | 0.277 MB | 0.0171 ms |
+  | 512 | 8 | 92.6 ms | 0.348 ms | 42.6 MB | 0.508 MB | 0.0354 ms |
+  | 4096 | 8 | not run | 2.66 ms | not run | 3.75 MB | 0.387 ms |
+  | 64 | 64 | 0.716 ms | 0.830 ms | 0.916 MB | 0.838 MB | 0.0198 ms |
+  | 128 | 128 | 4.83 ms | 5.61 ms | 3.53 MB | 3.18 MB | 0.175 ms |
 
-  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 18 to
-  22 % here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
+  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 16 %
+  here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
   load of the machine.
 - **`coadjoint_collision_step!` takes the weights relative to the largest one (closes K220).** A
   state whose weights sum to more than `floatmax(T)` no longer throws, as long as each new weight

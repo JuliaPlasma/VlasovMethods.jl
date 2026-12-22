@@ -133,30 +133,25 @@ struct CoadjointLindbladCollision{T <: AbstractFloat}
     end
 end
 
-const _HEEVR_BLASINT = LinearAlgebra.BlasInt
+const _LAPACK_INT = LinearAlgebra.BlasInt
 
-for (heevr, elty, relty) in ((:zheevr_, :ComplexF64, :Float64),
-    (:cheevr_, :ComplexF32, :Float32))
-    @eval function _heevr_top!(w::Vector{$relty}, Z::Matrix{$elty}, A::Matrix{$elty},
-            il::Int, isuppz::Vector{_HEEVR_BLASINT}, work::Vector{$elty},
-            rwork::Vector{$relty}, iwork::Vector{_HEEVR_BLASINT},
-            m_info::Vector{_HEEVR_BLASINT}, lwork::Int, lrwork::Int, liwork::Int)
+# All eigenpairs of the Hermitian matrix in the upper triangle of A, with the caller's work arrays:
+# the eigenvalues in w, ascending, and the eigenvectors in A. The divide-and-conquer driver keeps
+# the eigenvectors of a cluster of eigenvalues near zero orthogonal to round-off; those of ?heevr
+# can lose thousands of eps there. A length of -1 is a workspace query.
+for (heevd, elty, relty) in ((:zheevd_, :ComplexF64, :Float64),
+    (:cheevd_, :ComplexF32, :Float32))
+    @eval function _heevd!(w::Vector{$relty}, A::Matrix{$elty}, work::Vector{$elty},
+            rwork::Vector{$relty}, iwork::Vector{_LAPACK_INT}, info::Vector{_LAPACK_INT},
+            lwork::Int, lrwork::Int, liwork::Int)
         n = size(A, 1)
-        ccall((LinearAlgebra.BLAS.@blasfunc($heevr), Base.liblapack_name), Cvoid,
-            (Ref{UInt8}, Ref{UInt8}, Ref{UInt8}, Ref{_HEEVR_BLASINT},
-                Ptr{$elty}, Ref{_HEEVR_BLASINT}, Ref{$relty}, Ref{$relty},
-                Ref{_HEEVR_BLASINT}, Ref{_HEEVR_BLASINT}, Ref{$relty}, Ptr{_HEEVR_BLASINT},
-                Ptr{$relty}, Ptr{$elty}, Ref{_HEEVR_BLASINT}, Ptr{_HEEVR_BLASINT},
-                Ptr{$elty}, Ref{_HEEVR_BLASINT}, Ptr{$relty}, Ref{_HEEVR_BLASINT},
-                Ptr{_HEEVR_BLASINT}, Ref{_HEEVR_BLASINT}, Ptr{_HEEVR_BLASINT},
-                Clong, Clong, Clong),
-            UInt8('V'), UInt8('I'), UInt8('U'), n,
-            A, max(1, n), zero($relty), zero($relty),
-            il, n, -one($relty), m_info,
-            w, Z, max(1, n), isuppz,
-            work, lwork, rwork, lrwork,
-            iwork, liwork, pointer(m_info, 2),
-            1, 1, 1)
+        ccall((LinearAlgebra.BLAS.@blasfunc($heevd), Base.liblapack_name), Cvoid,
+            (Ref{UInt8}, Ref{UInt8}, Ref{_LAPACK_INT}, Ptr{$elty}, Ref{_LAPACK_INT},
+                Ptr{$relty}, Ptr{$elty}, Ref{_LAPACK_INT}, Ptr{$relty}, Ref{_LAPACK_INT},
+                Ptr{_LAPACK_INT}, Ref{_LAPACK_INT}, Ptr{_LAPACK_INT}, Clong, Clong),
+            UInt8('V'), UInt8('U'), n, A, n,
+            w, work, lwork, rwork, lrwork,
+            iwork, liwork, info, 1, 1)
         return nothing
     end
 end
@@ -166,21 +161,21 @@ end
 for (geqrf, ungqr, elty) in ((:zgeqrf_, :zungqr_, :ComplexF64),
     (:cgeqrf_, :cungqr_, :ComplexF32))
     @eval function _geqrf!(A::Matrix{$elty}, τ::Vector{$elty}, work::Vector{$elty},
-            info::Vector{_HEEVR_BLASINT}, lwork::Int)
+            info::Vector{_LAPACK_INT}, lwork::Int)
         m, n = size(A)
         ccall((LinearAlgebra.BLAS.@blasfunc($geqrf), Base.liblapack_name), Cvoid,
-            (Ref{_HEEVR_BLASINT}, Ref{_HEEVR_BLASINT}, Ptr{$elty}, Ref{_HEEVR_BLASINT},
-                Ptr{$elty}, Ptr{$elty}, Ref{_HEEVR_BLASINT}, Ptr{_HEEVR_BLASINT}),
+            (Ref{_LAPACK_INT}, Ref{_LAPACK_INT}, Ptr{$elty}, Ref{_LAPACK_INT},
+                Ptr{$elty}, Ptr{$elty}, Ref{_LAPACK_INT}, Ptr{_LAPACK_INT}),
             m, n, A, m, τ, work, lwork, info)
         return nothing
     end
     @eval function _ungqr!(A::Matrix{$elty}, n::Int, τ::Vector{$elty}, work::Vector{$elty},
-            info::Vector{_HEEVR_BLASINT}, lwork::Int)
+            info::Vector{_LAPACK_INT}, lwork::Int)
         m = size(A, 1)
         ccall((LinearAlgebra.BLAS.@blasfunc($ungqr), Base.liblapack_name), Cvoid,
-            (Ref{_HEEVR_BLASINT}, Ref{_HEEVR_BLASINT}, Ref{_HEEVR_BLASINT}, Ptr{$elty},
-                Ref{_HEEVR_BLASINT}, Ptr{$elty}, Ptr{$elty}, Ref{_HEEVR_BLASINT},
-                Ptr{_HEEVR_BLASINT}),
+            (Ref{_LAPACK_INT}, Ref{_LAPACK_INT}, Ref{_LAPACK_INT}, Ptr{$elty},
+                Ref{_LAPACK_INT}, Ptr{$elty}, Ptr{$elty}, Ref{_LAPACK_INT},
+                Ptr{_LAPACK_INT}),
             m, n, n, A, m, τ, work, lwork, info)
         return nothing
     end
@@ -188,20 +183,18 @@ end
 
 # The buffers of the Kraus substeps on r orbitals, with n = min(N, 3r) the rank bound of ρ': the
 # weighted orbitals A (N × r), the factor B of ρ' = B Bᴴ (N × 3r), its triangular factor R (n × 3r),
-# M = R Rᴴ (n × n) with r eigenvectors Z, the LAPACK work arrays, and the FFT plans of A.
+# M = R Rᴴ (n × n) or its eigenvectors, the LAPACK work arrays, and the FFT plans of A.
 struct _KrausBuffers{T <: AbstractFloat, PF, PB}
     A::Matrix{Complex{T}}
     B::Matrix{Complex{T}}
     R::Matrix{Complex{T}}
     M::Matrix{Complex{T}}
-    Z::Matrix{Complex{T}}
     w::Vector{T}
     τ::Vector{Complex{T}}
-    isuppz::Vector{_HEEVR_BLASINT}
     work::Vector{Complex{T}}
     rwork::Vector{T}
-    iwork::Vector{_HEEVR_BLASINT}
-    m_info::Vector{_HEEVR_BLASINT}
+    iwork::Vector{_LAPACK_INT}
+    info::Vector{_LAPACK_INT}
     plan_fft_A::PF
     plan_ifft_A::PB
 
@@ -211,26 +204,24 @@ struct _KrausBuffers{T <: AbstractFloat, PF, PB}
         A = zeros(Complex{T}, N, r)
         B = zeros(Complex{T}, N, 3 * r)
         M = zeros(Complex{T}, n, n)
-        Z = zeros(Complex{T}, n, r)
         w = zeros(T, n)
         τ = zeros(Complex{T}, n)
-        isuppz = zeros(_HEEVR_BLASINT, 2 * n)
-        m_info = zeros(_HEEVR_BLASINT, 2)
+        info = zeros(_LAPACK_INT, 1)
         work = zeros(Complex{T}, 1)
         rwork = zeros(T, 1)
-        iwork = zeros(_HEEVR_BLASINT, 1)
+        iwork = zeros(_LAPACK_INT, 1)
         # LAPACK workspace queries: a length of -1 returns the optimal sizes.
-        _geqrf!(B, τ, work, m_info, -1)
+        _geqrf!(B, τ, work, info, -1)
         lwork = Int(real(work[1]))
-        _ungqr!(B, n, τ, work, m_info, -1)
+        _ungqr!(B, n, τ, work, info, -1)
         lwork = max(lwork, Int(real(work[1])))
-        _heevr_top!(w, Z, M, n - r + 1, isuppz, work, rwork, iwork, m_info, -1, -1, -1)
+        _heevd!(w, M, work, rwork, iwork, info, -1, -1, -1)
         lwork = max(lwork, Int(real(work[1])))
         plan_fft_A = plan_fft!(A, 1)
         plan_ifft_A = plan_ifft!(A, 1)
         return new{T, typeof(plan_fft_A), typeof(plan_ifft_A)}(
-            A, B, zeros(Complex{T}, n, 3 * r), M, Z, w, τ, isuppz, zeros(Complex{T}, lwork),
-            zeros(T, Int(rwork[1])), zeros(_HEEVR_BLASINT, Int(iwork[1])), m_info,
+            A, B, zeros(Complex{T}, n, 3 * r), M, w, τ, zeros(Complex{T}, lwork),
+            zeros(T, Int(rwork[1])), zeros(_LAPACK_INT, Int(iwork[1])), info,
             plan_fft_A, plan_ifft_A)
     end
 end
@@ -348,15 +339,15 @@ end
 # weight λ_max of the state; the call throws where it is outside the range in which its eigenvalues
 # keep their digits.
 function _leading_eigenpairs!(k::_KrausBuffers{T}, λ_max::T) where {T}
-    (; A, B, R, M, Z, work) = k
+    (; A, B, R, M, work) = k
     n = size(M, 1)
     r = size(A, 2)
-    _geqrf!(B, k.τ, work, k.m_info, length(work))
+    _geqrf!(B, k.τ, work, k.info, length(work))
     @inbounds for j in axes(R, 2), i in 1:n
 
         R[i, j] = i <= j ? B[i, j] : zero(Complex{T})
     end
-    # Upper triangle only, which is what ?heevr reads.
+    # Upper triangle only, which is what ?heevd reads.
     LinearAlgebra.BLAS.herk!('U', 'N', one(T), R, zero(T), M)
     # The trace bounds every entry of a positive semidefinite matrix, and a NaN or an Inf in R
     # reaches it. A subnormal λ_max gives weights whose rounding loses mass.
@@ -368,13 +359,15 @@ function _leading_eigenpairs!(k::_KrausBuffers{T}, λ_max::T) where {T}
         _throw_collision_failure(
             "the mixed density matrix of a positive mass is outside the normal range of $T")
 
-    _heevr_top!(k.w, Z, M, n - r + 1, k.isuppz, work, k.rwork, k.iwork,
-        k.m_info, length(work), length(k.rwork), length(k.iwork))
-    iszero(k.m_info[2]) && k.m_info[1] == r ||
-        _throw_collision_failure("LAPACK ?heevr failed, info = $(k.m_info[2])")
+    _heevd!(k.w, M, work, k.rwork, k.iwork, k.info,
+        length(work), length(k.rwork), length(k.iwork))
+    iszero(k.info[1]) ||
+        _throw_collision_failure("LAPACK ?heevd failed, info = $(k.info[1])")
+    # The eigenvalues ascend, so the r leading eigenpairs are the last ones.
+    copyto!(k.w, 1, k.w, n - r + 1, r)
 
-    _ungqr!(B, n, k.τ, work, k.m_info, length(work))
-    mul!(A, view(B, :, 1:n), Z)
+    _ungqr!(B, n, k.τ, work, k.info, length(work))
+    mul!(A, view(B, :, 1:n), view(M, :, (n - r + 1):n))
     return k
 end
 
