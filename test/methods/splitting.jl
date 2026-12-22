@@ -105,7 +105,7 @@ end
 end
 
 # A field that throws at the time `t_fail` or later. The Lorentz kick of a step reads the field at
-# the start of the step, so a step of `0.1` from zero throws at the third step for `t_fail = 0.15`.
+# the middle of the step, so a step of `0.1` from zero throws at the third step for `t_fail = 0.2`.
 struct FailingField{T}
     t_fail::T
 end
@@ -124,7 +124,7 @@ end
     x₀ = SVector{3, T}(0.3, -0.2, 0.1)
     v₀ = SVector{3, T}(0.7, 0.4, 0.25)
     tspan, tstep = (zero(T), one(T)), T(0.1)
-    model = VlasovWithExternalFields(one_particle(T, x₀, v₀), FailingField(T(0.15)))
+    model = VlasovWithExternalFields(one_particle(T, x₀, v₀), FailingField(T(0.2)))
     z₀ = copy(model.distribution.particles.z)
     method = SplittingMethod(model, tspan, tstep)
     # the same field before `t_fail`, with no failure

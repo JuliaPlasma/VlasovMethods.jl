@@ -28,6 +28,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   do not change: `test/models/collision_frequency.jl` asserts that the vector field of each
   particle model and a discrete gradient step of `PairwiseLandau` are bitwise equal with the
   default and with `ν = 1.0`, in `Float32` and `Float64`. An explicit `ν` keeps its own type.
+
 - **`CoadjointLindbladCollision` keeps the spatial density.** Its jump operators were split at
   `v = 0`, which destroyed the coherences between positive and negative velocities, and with them
   the density. The field `L` now holds two operators instead of four: one with every jump
@@ -46,6 +47,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   longer carry such a state to the uniform Gibbs state in the relaxation time of its momentum
   distribution. At a fixed relaxation rate the density decays at a rate of `O(ħ²)`, as long as the
   state does not reach the edge of the momentum lattice. At the edge the density is lost faster.
+
+- **The `SplittingMethod` of `VlasovWithExternalFields` has order two for a field that depends on
+  time.** Both half Boris pushes of a step read the field at the start of the step, which made the
+  method first order for such a field. They now read it at the middle of the step. For
+  `E = cos(t) x̂` and `B = 0`, the error of the velocity at `t = 2` with steps of 0.1, 0.05 and
+  0.025 falls from 7.0e-2, 3.5e-2 and 1.8e-2 to 3.8e-4, 9.5e-5 and 2.4e-5. Runs in a field that is
+  constant in time do not change.
 
 ### Performance
 
