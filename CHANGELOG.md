@@ -386,7 +386,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`scripts/wall_projected_bracket.jl`**: runs the 1D1V cases `nonlinear_landau`, `two_stream`
   and `bump_on_tail` with `GalerkinMidpoint` on 64 × 128 cubic splines for the `CyclicBracket` in
   the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
-  energy with the kinetic energy `v²/2`, of the `L²` norm and of the momentum, and the time per step.
+  physical energy, with the kinetic energy `v²/2` (`dH`), of the evolved energy, that of the model's
+  gauge (`dHe`), of the `L²` norm and of the momentum, and the time per step.
+- **`scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl` record the physical
+  and the evolved energy** (K294, for the scripts). `energy_drift` in both records, and
+  `initial_energy` and `energy_drift_abs` in that of the benchmark, now hold the physical energy `H`
+  in place of the energy of the entry's gauge, so an older record of a run in the shifted gauge does
+  not compare with a new one under these names. The energy of the gauge, `H - (V²/2) M` in the
+  shifted one, is under the new names `initial_evolved_energy`, `evolved_energy_drift` and
+  `evolved_energy_drift_abs`, of which the probes hold `evolved_energy_drift` alone. The new
+  `mass_drift` is the relative change of the mass `M`, which explains the difference of the two
+  energies. The line that the benchmark prints for an entry gives all three drifts.
 - **`scripts/coadjoint_merge_cost.jl`**: measures warm-step allocations (minimum of 5 warm
   steps) and 20-step median timings (after `GC.gc()`, 1 BLAS thread) across 29 coadjoint-orbit
   fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public
