@@ -314,7 +314,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 
         # test/coadjoint/collisions.jl: the Kraus Lindblad collision step and its Strang-split
         # collisional step on a Fourier workspace.
-        ccoll = CoadjointLindbladCollision(cfb; γ = one(T), T_eq = one(T), rmax = cr)
+        ccoll = CoadjointLindbladCollision(cfb; ν = one(T), T_eq = one(T), rmax = cr)
         ccws = CoadjointCollisionWorkspace(ccoll)
         @test isempty(JET.get_reports(JET.report_opt(coadjoint_collision_step!,
             (typeof(cdf), typeof(ccoll), T, typeof(ccws));

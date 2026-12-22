@@ -2723,20 +2723,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate.
-
-- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`
-- **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
-  `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
-  `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
-  collisional Strang step has order one (0.94 and 0.99 measured), because the Kraus channel is
-  first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
-  channel; no docstring states the order of the Strang step or that the two invariants are lost.
-  With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
-  at `rmax = 16` and to 0.225 at `rmax = 8`.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K296 · The coadjoint splitting is unstable at large steps, and the test of its CFL-free stepping is too short and too loose to see it.
 
 - **location:** `src/coadjoint/integrator.jl` `CFL-free exact-Lie–Poisson split-step`,
@@ -2904,13 +2890,14 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
 - **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
   `ρ'` lose orthogonality in rare steps of a long run. On
-  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from a plane wave with `γ = 1`, `dt = 0.05`,
-  4000 steps and 200 values of `T_eq` between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a
-  run exceeds the bound in 3 runs in `Float32` (largest 4795 eps) and in none in `Float64`
-  (largest 3046 eps). At `60b85a9d`, where the step diagonalises the dense `N × N` matrix, it does
-  so in 1 run (7764 eps) and in 6 runs (11143 eps). The cases of the testset "Relative entropy to
-  the fixed point decreases towards Gibbs" in `test/coadjoint/collisions.jl` stay below the bound
-  on an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
+  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from the plane wave `k = 7` with
+  `ν = 0.05 hv² / T_eq`, 4000 steps of `dt = 1` with one substep each and 100 values of `T_eq`
+  between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a run exceeds the bound in 3 runs in
+  `Float32` (largest 12082 eps) and in 1 run in `Float64` (largest 30630 eps). With `ν` 20 times as
+  large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
+  1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
+  entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
+  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
 - **kind:** defect
 - **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
   its pull request

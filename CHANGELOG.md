@@ -36,6 +36,60 @@ their own, except for what they removed and narrowed, which is listed in full be
   `T̄`. Results of a model built without the keyword `bracket` do not change. `VlasovPoisson` has a
   new field `bracket` and a new last type parameter for it.
 
+### Breaking Changes
+
+- **`CoadjointLindbladCollision` takes the physical collision rate `ν`, and the keyword `γ` is gone
+  (closes K295).** `CoadjointLindbladCollision(basis; ν, T_eq, rmax, rtol)` relaxes the mean momentum
+  at `ν` and the kinetic energy above equilibrium at `2ν`, the rates of the Fokker–Planck operator
+  `ν ∂_v(v f + T_eq ∂_v f)`, for every `ħ`. The field `γ` is `ν` too. There is no deprecated form:
+  the keyword `γ` throws. `γ` was the rate of a single jump, so that a smaller `ħ` switched the
+  collisions off. `ν = γ hv² / T_eq` with `hv = basis.hv` gives the old rate to leading order only.
+  **The results of every run with collisions change**, for three reasons:
+
+  - The jumps `n → n + 1` and back have the rates `B(x)` and `B(-x)` with `B(x) = x / (eˣ - 1)` and
+    `x = (E[n + 1] - E[n]) / T_eq`, in place of `min(1, e⁻ˣ)` and `min(1, eˣ)`. The drag is then
+    linear in the velocity.
+  - The Kraus factors of each substep are `K₀ = (1 - h_s g)^(1/2)` and `K_j = √h_s L_j`
+    (`j = 1, 2`), with substep length `h_s = h / m`, in place of factors normalised by
+    `(1 + h g)^(-1/2)`. The discrete Gibbs state is a fixed point of the step to round-off for
+    every `dt`; before, a step changed it by `O(γ dt)`.
+  - A step takes `m = max(1, ⌈2 h max g⌉)` substeps of length `h_s = h / m` with
+    `h = ν dt T_eq / hv²`, so a large step no longer saturates at one jump. A step that needs more
+    than 100 000 substeps throws an `ArgumentError`; before, every step with a finite `γ dt` ran.
+    `rtol` acts once, after the last substep. A `T_eq` so small that a jump rate overflows throws. A
+    substep costs about as much as a step did: at rank 8 on 512 modes,
+    `scripts/coadjoint_collision_cost.jl` measures 0.367 ms for a step with one substep and
+    6.91 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 32.8). At a fixed `ν dt` the
+    number of substeps grows as `ħ⁻²`.
+
+  Momentum rate relative to `ν`, for `ν = 0.1`, `T_eq = 1`, steps of 0.05 up to `t = 2`, from a
+  Maxwellian with the drift 1 and a density mode of 10 %, `L = 4π`, `|v| ≤ 6`. The last column is
+  from `scripts/coadjoint_collision_rates.jl`; the base column is the same run on `73e04ac9` with
+  `γ = ν T_eq / hv²`, a keyword that the script does not pass:
+
+  | `N` | `ħ` | base (`73e04ac9`) | this change |
+  |--:|--:|--:|--:|
+  | 32 | 0.75 | 0.766 | 0.979 |
+  | 64 | 0.375 | 0.724 | 0.997 |
+  | 128 | 0.1875 | 0.463 | 0.999 |
+
+  The operator keeps the mass and the positivity, and the density up to `O(ħ²)`: the density mode
+  `k` decays at the rate `ν ħ² k² / (16 T_eq)` on a lattice that the state does not fill to its
+  edge, and faster at the edge. It keeps neither the momentum nor the energy. The collision step and
+  the collisional Strang split have order one in time.
+
+  A rank cap `rmax` must hold the Maxwellian at `T_eq`, because each substep cuts the state to
+  `rmax` orbitals and the step restores the mass only. In the run of the table with `N = 64`,
+  the cap 40 gives the momentum rate 0.991 `ν` and changes the density mode by 1.0e-4; the cap 16
+  gives 0.565 `ν` and changes the density mode by 19 %.
+
+- **`CoadjointLindbladCollision` removes its fields `L` and `F` and replaces them with `up` and
+  `down`.** In place of dense `N × N` jump-operator matrices `L` and `F`, the operator now stores
+  the `O(N)` jump-amplitude vectors `up` and `down` (without the factor `ν T_eq / hv²` of the rates)
+  from each momentum to the next higher and next lower lattice momentum in the order of `basis.v`
+  (see Performance). Code that accesses `coll.L` or `coll.F` must be updated to use `coll.up` and
+  `coll.down`.
+
 ### Bug Fixes
 
 - **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
@@ -65,10 +119,11 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CoadjointLindbladCollision` keeps the spatial density.** Its jump operators were split at
   `v = 0`, which destroyed the coherences between positive and negative velocities, and with them
   the density. The operator now has two jump operators instead of four: one with every jump
-  `v_{n+1} → v_n` and one with every jump `v_n → v_{n+1}`. The amplitudes, and so the evolution of
-  the momentum distribution, do not change. For a drifting Maxwellian with a density perturbation of
-  10 %, `L = 4π`, a lattice of `|v| ≤ 6`, `γ = 0.1 / hv²` and 100 collision steps of 0.02, the
-  relative loss of the density mode is
+  `v_{n+1} → v_n` and one with every jump `v_n → v_{n+1}`. This fix alone does not change the
+  amplitudes, and so not the evolution of the momentum distribution; the entry on the rate `ν` under
+  Breaking Changes does, and its keyword replaces the `γ` below. For a drifting Maxwellian with a
+  density perturbation of 10 %, `L = 4π`, a lattice of `|v| ≤ 6`, `γ = 0.1 / hv²` and 100 collision
+  steps of 0.02, the relative loss of the density mode is
 
   | `N` | `ħ` | base (`e87188ab`) | this change |
   |--:|--:|--:|--:|
@@ -109,16 +164,17 @@ their own, except for what they removed and narrowed, which is listed in full be
 ### Performance
 
 - **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`
-  and bounded input rank `r`, not `O(N³)` (the part of K295 on the cost; the part on the rate
-  `γ` stays open).** `coadjoint_collision_step!` applies the jumps as shifts of the momentum
+  and bounded input rank `r`, not `O(N³)` (the part of K295 on the cost).**
+  `coadjoint_collision_step!` applies the jumps as shifts of the momentum
   lattice to the orbitals and takes the eigenpairs of the new state from a QR decomposition of an
   `N × 3r` factor (padded to `3 rmax` in the preallocated workspace when `r ≤ rmax`) and an
   eigenproblem of size `min(N, 3r)` (or `min(N, 3 rmax)` when `r ≤ rmax`), in place of dense
-  `N × N` products and an `N × N` eigenproblem. Thus the `O(N log N)` cost holds when the input
-  rank `r` is also bounded (such as `r ≤ rmax`, including every step after recompression to
-  `rmax`), whereas an input with `r > rmax` allocates temporary buffers of size `O(N r)` and costs
-  `O(N r log N + N r²)`. The Kraus channel, the rank cap, the cutoff `rtol` and the rescaling to the
-  mass do not change: over the runs of the testset "The step is the dense channel", the new state
+  `N × N` products and an `N × N` eigenproblem. Thus the `O(N log N)` cost of a step with one
+  substep holds when the input rank `r` is also bounded (such as `r ≤ rmax`, including every step
+  after recompression to `rmax`), whereas an input with `r > rmax` allocates temporary buffers of
+  size `O(N r)` and costs `O(N r log N + N r²)`. This rewrite alone, without the rate `ν` and the
+  substeps under Breaking Changes, keeps the Kraus channel, the rank cap, the cutoff `rtol` and the
+  rescaling to the mass: over the runs of its testset "The step is the dense channel", the new state
   of base and head differs from that of a dense channel by at most `300 eps(T)` in the operator
   norm, relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation
   in a degenerate eigenspace. `CoadjointLindbladCollision` stores those `O(N)` shift amplitudes in
@@ -447,8 +503,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
   energy with the kinetic energy `v²/2`, of the `L²` norm and of the momentum, and the time per step.
 - **`scripts/coadjoint_collision_cost.jl`**: measures the time, the allocations and the held bytes
-  of a warm collision step against the number of modes `N`, at rank 8 and at full rank, beside a
-  collisionless step, using public names only.
+  of a warm collision step with one and with 20 substeps against the number of modes `N`, at rank 8
+  and at full rank, beside a collisionless step, using public names only.
+- **`scripts/coadjoint_collision_rates.jl`**: measures the relaxation rates of the momentum and the
+  energy and the decay of the density mode of a drifting Maxwellian under the coadjoint-orbit
+  collision operator, at two or three values of `ħ` for each `ν`, drift and `T_eq`, and with a rank
+  cap that holds the Maxwellian and one that does not. It stops with an error where the rates miss
+  `ν` or `2ν`.
 - **`scripts/coadjoint_merge_cost.jl`**: measures warm-step allocations (minimum of 5 warm
   steps) and 20-step median timings (after `GC.gc()`, 1 BLAS thread) across 29 coadjoint-orbit
   fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public
