@@ -1873,7 +1873,7 @@ end
     density(st) = (U = reshape(st.U, :, size(st, 4)); U * Diagonal(st.Λ) * U')
 
     @testset "energies" begin
-        basis = CoadjointFourierBasis3D(L, L, L, 8, 8, 6; hbar = T(2))
+        basis = CoadjointFourierBasis3D(L, L, L, 8, 6, 4; hbar = T(2))
         amplitudes = ((x, y, z) -> cos(y / 2) / 2, (x, y, z) -> sin(z / 2) / 2,
             (x, y, z) -> cos(x / 2) / 2)
         for state in (landau, separable)
@@ -1987,12 +1987,27 @@ end
         # On 26 modes the projection leaves a uniform potential uniform to round-off only
         b = CoadjointFourierBasis3D(L, L, L, 22, 26, 4; hbar = T(2))
         A = [fill(T(a), 22, 26, 4) for a in (1.1, -0.7, 0)]
+        bound = VlasovMethods._projection_rounding_3d(A...)
         VlasovMethods._leray_project_3d_pair!(b, A..., map(copy, A)...)
-        @test VlasovMethods._is_uniform_potential_3d(A...)
+        @test VlasovMethods._is_uniform_potential_3d(A..., bound)
         for d in 1:3
             B = map(copy, A)
             B[d][3, 2, 1] += T(1e-4)
-            @test !VlasovMethods._is_uniform_potential_3d(B...)
+            @test !VlasovMethods._is_uniform_potential_3d(B..., bound)
+        end
+        # A longitudinal potential, of which the projection leaves rounding error only, takes the
+        # factors of A = 0: the N × N factor would give other orbitals. The drifts leave no two
+        # orbitals of one weight, so that the rounding error does not mix them.
+        drifting(u) = (x, v) -> maxwellian(v - T(u))
+        f = (drifting(0.3), drifting(-0.2), drifting(0.15))
+        ky, kz = 2 * T(π) / T(3π), T(0.8)
+        longitudinal = ((x, y, z) -> cos(x / 2) * cos(ky * y) - sin(x / 2 + kz * z),
+            (x, y, z) -> -2 * ky * sin(x / 2) * sin(ky * y),
+            (x, y, z) -> -2 * kz * sin(x / 2 + kz * z))
+        for state in (landau, (b, A...) -> separable(b, A...; f))
+            st, st0 = state(basis, longitudinal...), state(basis, zero3, zero3, zero3)
+            @test 0 < maximum(abs, st.Ax) < 32 * eps(T)
+            @test size(st) == size(st0) && isapprox(st.U, st0.U; rtol = sqrt(eps(T)))
         end
     end
 

@@ -429,11 +429,16 @@ function _build_maxwell_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
     return A
 end
 
-# Whether each component of A is uniform to the rounding error of the Coulomb-gauge projection,
-# which is relative to the largest component
-function _is_uniform_potential_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
+# Bound on the rounding error of the Coulomb-gauge projection of A, from the A before it: of a
+# longitudinal A the projection leaves rounding error only, so the projected A gives no scale
+function _projection_rounding_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
         Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
-    bound = 16 * eps(T) * maximum(a -> maximum(abs, a), (Ax, Ay, Az))
+    return 16 * eps(T) * maximum(a -> maximum(abs, a), (Ax, Ay, Az))
+end
+
+# Whether each component of A is uniform to within `bound`
+function _is_uniform_potential_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
+        Az::Array{T, 3}, bound::T) where {T <: Union{Float32, Float64}}
     return all(a -> maximum(a) - minimum(a) <= bound, (Ax, Ay, Az))
 end
 
@@ -519,6 +524,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
 
+    rounding = _projection_rounding_3d(Ax, Ay, Az)
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -537,7 +543,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
                 "CoadjointMaxwellState3D: kinetic velocity p - q * A overflowed in $T"))
     end
 
-    if !_is_uniform_potential_3d(Ax, Ay, Az)
+    if !_is_uniform_potential_3d(Ax, Ay, Az, rounding)
         B = _build_maxwell_positive_factor_3d(basis, q_T, Ax, Ay, Az, fx, fy, fz)
         U, Λ = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
         return CoadjointMaxwellState3D(
@@ -635,9 +641,9 @@ electromagnetic fields under a uniform external magnetic field
 
 The profiles take the kinetic velocity ``\mathbf{v} = \mathbf{p} - q \mathbf{A}``, with the
 potential ``\mathbf{A}`` that the state stores, after the projection where
-`project_coulomb = true`. For ``\mathbf{A} = 0`` the orbitals and weights are those of
-[`coadjoint_landau_distribution`](@ref), in the exact discrete Landau–Fourier eigenbasis.
-Otherwise the state is ``B B^\dagger`` with the dense factor
+`project_coulomb = true`. Where that ``\mathbf{A}`` is zero to round-off, the orbitals and
+weights are those of [`coadjoint_landau_distribution`](@ref), in the exact discrete
+Landau–Fourier eigenbasis. Otherwise the state is ``B B^\dagger`` with the dense factor
 
 ```math
 B = (2\pi\hbar)^{3/2} \sqrt{g} \, \sqrt{F_\perp(\hat{H}_\perp)} \, \sqrt{F_{v_z}(\hat{v}_z)} .
@@ -669,6 +675,7 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
     Ex_perp = _init_maxwell_3d_field(basis, Ex_perp_init, "Ex_perp_init")
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
+    rounding = _projection_rounding_3d(Ax, Ay, Az)
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -676,7 +683,7 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
             throw(ArgumentError(
                 "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
-    if iszero(Ax) && iszero(Ay) && iszero(Az)
+    if all(a -> maximum(abs, a) <= rounding, (Ax, Ay, Az))
         d = coadjoint_landau_distribution(basis, g_xyz, F_perp, F_vz;
             q, B0, drift, rmax, rtol, rescale_mass)
         return CoadjointMaxwellState3D(
@@ -739,7 +746,7 @@ function _build_landau_factor_3d(basis::CoadjointFourierBasis3D{T}, @nospecializ
 
             g = _profile_value_3d(
                 T, g_xyz, (basis.x[i], basis.y[j], basis.z[l]), "g_xyz", caller)
-            S[(j - 1) * Nx + i, :] .*= sqrt(g)
+            @views S[(j - 1) * Nx + i, :] .*= sqrt(g)
         end
         rows = ((l - 1) * N_xy + 1):(l * N_xy)
         for m in 1:Nz

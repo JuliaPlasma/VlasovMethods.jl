@@ -278,8 +278,9 @@ function _kinetic_f0_value(
     return fv
 end
 
-function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0,
-        p2l::T, w_l::T, q::T, A1_bar::T, A2::Vector{T}) where {T <: AbstractFloat}
+# `F` makes Julia specialise on f0, which this function only passes on.
+function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0::F,
+        p2l::T, w_l::T, q::T, A1_bar::T, A2::Vector{T}) where {T <: AbstractFloat, F}
     N = basis.N
     a = first(basis.domain)
     x = basis.x
@@ -299,8 +300,8 @@ function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0,
     return A
 end
 
-function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0,
-        p2l::T, w_l::T, q::T, A1_bar::T, A2_q::Vector{T}) where {T <: AbstractFloat}
+function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0::F,
+        p2l::T, w_l::T, q::T, A1_bar::T, A2_q::Vector{T}) where {T <: AbstractFloat, F}
     N = basis.N
     Nq = length(basis.xq)
     a = first(basis.domain)
