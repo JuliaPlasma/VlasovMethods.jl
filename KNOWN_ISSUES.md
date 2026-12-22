@@ -2728,8 +2728,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
   method for a spline low-rank state or a `LowRankParityDistribution`. The scripts call the internal
   `_spline_energy` with the gauge of the model, which gives `H̃ = H - (V²/2) M` in the shifted
-  gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the
-  physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change
+  gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while
+  the physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change
   `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
   `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
   `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
@@ -2928,3 +2928,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
+
+### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
+
+- **location:** `src/VlasovMethods.jl` `export invariants`
+- **evidence:** VlasovMethods adds methods to `GeometricBase.invariants` and exports it.
+  `GeometricBrackets.invariants === GeometricBase.invariants` is `false`, so in a module that loads
+  both packages with `using` the bare name throws an `UndefVarError`, whose hint says that two or
+  more modules export different bindings with this name. The qualified name
+  `VlasovMethods.invariants` works. The fix is in GeometricBrackets: its methods extend the
+  function of GeometricBase.
+- **kind:** upstream
+- **found:** 2026-12-22, a critic of the pull request that adds `invariants`

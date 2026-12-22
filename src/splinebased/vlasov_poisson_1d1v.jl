@@ -728,9 +728,9 @@ with the field energy ``\frac{h_x}{2} \rho^\mathsf{T} G \rho`` of the model's Gr
 the kept energy leaves out the two end nodes, so it is `evolved_energy` only where ``f`` vanishes
 there.
 
-A state that holds a `NaN` or an `Inf` does not throw: its mass, energies and norm are not finite, and
-`minimum` is `NaN` for a `NaN`. Throws a `DimensionMismatch` for a state of another size or length,
-and a `MethodError` for one of another element type than the distribution.
+A state that holds a `NaN` or an `Inf` does not throw: its mass, energies and norm are not finite,
+and `minimum` is `NaN` for a `NaN`. Throws a `DimensionMismatch` for a state of another size or
+length, and a `MethodError` for one of another element type than the distribution.
 """
 function invariants(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}
