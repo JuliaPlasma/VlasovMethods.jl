@@ -31,8 +31,8 @@ end
 
 # The splitting method of a model from GeometricIntegrators, over a copy of the model's particle
 # state: one solution step pushes all particles. This keeps the implementation simple, but does
-# not suit parallelisation. `fields` and `solutions` are the vector fields and their exact
-# solutions, one pair per component, and `splitting` is the composition.
+# not suit parallelisation. `fields` and `solutions` are the vector fields and the step of each,
+# one pair per component, and `splitting` is the composition.
 function _splitting_method(model, fields::Tuple, solutions::Tuple, params, tspan::Tuple,
         tstep::Real, splitting)
     equ = GeometricEquations.SODEProblem(fields, solutions, tspan, tstep,
