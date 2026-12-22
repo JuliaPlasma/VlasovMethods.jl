@@ -118,6 +118,18 @@ function check_factors(Y, P, r)
     @test Y.nfixed == 0
 end
 
+# The stepped state Y of rank r against another run of the same steps: the factors by
+# `check_factors`, the ranks exactly, and the state X S Vᵀ to 32 eps(T) in norm. A relative
+# perturbation of size eps(T) of every entry of X and S of the start moves the state by at most
+# 5.2 eps(T) in the cases below, in Float64 and Float32, and the factors by 30 eps(T) and more
+# (`scripts/lowrank_reference_roundoff.jl`). The bound is the smallest power of two that is at
+# least four times the change of the state.
+function check_state(Y, Y_ref, P, r)
+    check_factors(Y, P, r)
+    @test size(Y.S) == size(Y_ref.S)
+    @test agree(dense(Y), dense(Y_ref); bound = 32)
+end
+
 const COMPOSITIONS = (:lie, :strang)
 
 # the exception that `f()` throws, or `nothing`
@@ -405,8 +417,7 @@ end
             lowrank_step!(Z, method, logged, zero(T), T(0.01))
             lowrank_step!(Z, method, logged, T(0.01), T(0.01))
             @test !isempty(logged.calls)
-            @test eltype(Z.S) === T
-            @test agree((Z.X, Z.S, Z.V), (Y.X, Y.S, Y.V))
+            check_state(Z, Y, P, r)
         end
     end
 
@@ -450,7 +461,7 @@ end
                     end
                     return Y
                 end
-                push!(cases, (; T, c, Y₀, Y = three_steps(), run = three_steps))
+                push!(cases, (; T, P, r, c, Y₀, Y = three_steps(), run = three_steps))
             end
         end
     end
@@ -471,7 +482,7 @@ end
         @test cs.Y !== Y_ref
         @test eltype(cs.Y.S) == eltype(cs.Y.X) == eltype(cs.Y.V) == cs.T
         @test !isequal((cs.Y.X, cs.Y.S, cs.Y.V), (cs.Y₀.X, cs.Y₀.S, cs.Y₀.V))
-        @test agree((cs.Y.X, cs.Y.S, cs.Y.V), (Y_ref.X, Y_ref.S, Y_ref.V))
+        check_state(cs.Y, Y_ref, cs.P, cs.r)
     end
 end
 
