@@ -960,18 +960,26 @@ end
 
 @testset "calls that alternate between ranks allocate nothing on the third" begin
     T = Float64
-    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
-        nx, nv = dims(w)
+    n_samples = 5
+    for make_w in (
+        () -> problem(T, 16, 24, PeriodicVelocityClosure()).w, () -> spline_workspace(T))
+        ws = [make_w() for _ in 1:(n_samples + 1)]
+        nx, nv = dims(ws[1])
         ϕ = draw(Xoshiro(2), T, nx)
         calls = [(similar(K), K, V)
                  for (_, _, V, K, _) in (factors(T, nx, nv, r, r) for r in (12, 23, 12))]
-        for (out, K, V) in calls[1:2]
-            _kfield!(out, K, V, w, ϕ)
+        for w in ws
+            for (out, K, V) in calls[1:2]
+                _kfield!(out, K, V, w, ϕ)
+            end
         end
-        bytes = min_allocated(
-            (c2, c3, w, ϕ) -> (_kfield!(c2..., w, ϕ); _kfield!(c3..., w, ϕ)),
-            calls[2], calls[3], w, ϕ)
+        out3, K3, V3 = calls[3]
+        idx = Ref(0)
+        bytes = min_allocated(n_samples,
+            (out, K, V, ws_vec, i, ϕ) -> _kfield!(out, K, V, ws_vec[i[] += 1], ϕ),
+            out3, K3, V3, ws, idx, ϕ)
         counted() && @test bytes == 0
+        w = ws[end]
         for (out, K, V) in calls
             @test agree(_kfield!(out, K, V, w, ϕ), reference_kfield!(
                 similar(K), K, V, w, ϕ))
