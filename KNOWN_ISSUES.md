@@ -2729,7 +2729,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   method for a spline low-rank state or a `LowRankParityDistribution`. The scripts call the internal
   `_spline_energy` with the gauge of the model, which gives `H̃ = H - (V²/2) M` in the shifted
   gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the
-  physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
+  physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change
+  `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
   `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
   `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
   report the first number only. The low-rank steps return no norm of the part that the truncation
