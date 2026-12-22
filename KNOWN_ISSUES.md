@@ -2682,3 +2682,53 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
+
+### K292 · The failure-path `run!` tests of grid `ParitySplitting`, grid `ParityMidpoint` and spline `ParityMidpoint` do not assert the open HDF5 handle count with `GC.enable(false)` and `open_hdf5_files()`.
+
+- **location:** `test/gridbased/parity.jl` `@testset "failure: a solve that does not converge, $T"`
+- **evidence:** The failure-path `run!` tests in `test/gridbased/parity.jl`
+  `@testset "failure: a solve that does not converge, $T"`, `test/gridbased/parity_midpoint.jl`
+  `@test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned"`, and
+  `test/splinebased/parity_midpoint.jl`
+  `@test_throws r"^the Schur midpoint solve of spline ParityMidpoint returned"` reopen the HDF5 file
+  without disabling GC (`GC.gc(); GC.enable(false)`) and comparing `open_hdf5_files()` counts,
+  unlike the failure tests in `test/splinebased/parity.jl` and
+  `test/splinebased/vlasov_poisson_1d1v.jl`.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K293 · None of the five parity and Galerkin test files asserts the HDF5 chunk sizes `(n, 1)` for `"z"` and `(1,)` for `"t"`.
+
+- **location:** `src/gridbased/parity.jl` `h5z = create_dataset(`
+- **evidence:** `_run_h5_trajectory!` creates `"z"` with `chunk = (n, 1)` (`src/gridbased/parity.jl`
+  `h5z = create_dataset(`) and `"t"` with `chunk = (1,)` (`src/gridbased/parity.jl`
+  `h5t = create_dataset(`), matching the pre-refactor layout, but none of
+  `test/gridbased/parity.jl`, `test/gridbased/parity_midpoint.jl`, `test/splinebased/parity.jl`,
+  `test/splinebased/parity_midpoint.jl`, or `test/splinebased/vlasov_poisson_1d1v.jl` calls
+  `HDF5.get_chunk` on the output datasets.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K294 · No test verifies that `run!(::GalerkinMidpoint, h5file)` passes `show_progress = false` and suppresses `@showprogress`.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s`
+- **evidence:** Flipping `show_progress = false` to `show_progress = true` in
+  `src/splinebased/vlasov_poisson_1d1v.jl`
+  `h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s` survives every test of
+  `test/splinebased/vlasov_poisson_1d1v.jl`.
+- **kind:** missing test
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request
+
+### K295 · `_validate_time_solver_args` accepts a positive `Float64` tolerance such as `1e-46` that underflows to `0.0f0` in `Float32`.
+
+- **location:** `src/gridbased/parity.jl` `tol_T = T(tol)`
+- **evidence:** Converting `tol = 1e-46` to `T = Float32` in `src/gridbased/parity.jl`
+  `tol_T = T(tol)` underflows to `0.0f0`, which satisfies `isfinite(tol_T) && tol_T ≥ zero(T)` and
+  is accepted silently as a zero tolerance.
+- **kind:** found late
+- **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
+  pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
+  `tol == 0`

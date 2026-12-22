@@ -100,8 +100,8 @@ The constructor throws
   - an `ArgumentError` when `background` is neither `nothing`, a vector nor a matrix;
   - an `ArgumentError` when `tstep` is not finite and positive in `T`, when `tspan` is not two
     finite `Real` times in `T` or runs backward, when `tol` is not finite and non-negative in `T`,
-    when `max_iterations` is outside `0:typemax(Int32)`, or when any of those arguments is a
-    `Bool`;
+    when `max_iterations` is outside `0:typemax(Int32)`, or when any of `tstep`, `tspan` entries,
+    `tol` or `max_iterations` is a `Bool`;
   - an `InexactError` when `GeometricIntegrators.TimeSeries(t₀, t₁, τ)` overflows `Int`.
 """
 function ParitySplitting(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
