@@ -14,7 +14,7 @@
 # Three more tables follow: the change of the fields that `check_parity_blocks` compares, under the
 # same change of their arguments; the columns above for one weighted truncation of
 # `spline_parity.jl`, under the same change of its argument K; and the change of the states of
-# `bug.jl` under an S-step over 1.0001 τ, which their bound must catch.
+# `bug.jl` under an S-step over 1.0001 τ, which each testset with a reference must catch.
 # Run, from the repository root, for all files or for those named after it:
 #   julia --startup-file=no --project=. -e 'using TestEnv; TestEnv.activate();
 #       include("scripts/lowrank_reference_roundoff.jl")' [bug parity projector_splitting ...]
