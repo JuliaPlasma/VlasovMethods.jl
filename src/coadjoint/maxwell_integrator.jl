@@ -1727,12 +1727,10 @@ function _maxwell_implicit_fields!(st::CoadjointMaxwellState{T}, data, τ_sub::T
     return nothing
 end
 
-function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
+function _maxwell_plasma_step!(st::CoadjointMaxwellState{T},
         data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
-        τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, tol_T::T,
+        τ_sub::T, ωp2::T, diamagnetic::Bool, tol_T::T,
         max_iterations::Int, reuse_potential::Bool = false) where {T <: AbstractFloat}
-    half_τ = T(0.5) * τ_sub
-    _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     # With ωp = 0 (q = 0 or Λ = 0) there is no self-consistent coupling, and the exact split
     # gives exact free streaming.
     if diamagnetic && !iszero(ωp2)
@@ -1741,6 +1739,17 @@ function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
         _maxwell_explicit_plasma_step!(
             st, data, τ_sub, tol_T, max_iterations, reuse_potential)
     end
+    return nothing
+end
+
+function _maxwell_strang_substep!(st::CoadjointMaxwellState{T},
+        data::Union{_MaxwellFourierWorkspaceData{T}, _MaxwellSplineWorkspaceData{T}},
+        τ_sub::T, ωp2::T, ωp::T, diamagnetic::Bool, tol_T::T,
+        max_iterations::Int, reuse_potential::Bool = false) where {T <: AbstractFloat}
+    half_τ = T(0.5) * τ_sub
+    _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
+    _maxwell_plasma_step!(
+        st, data, τ_sub, ωp2, diamagnetic, tol_T, max_iterations, reuse_potential)
     _maxwell_step_EM!(st, data, half_τ, ωp, diamagnetic)
     return nothing
 end
@@ -1764,9 +1773,17 @@ function _coadjoint_maxwell_step_impl!(
             _maxwell_strang_substep!(st, data, τ_T, ωp2, ωp, dia, tol_T, max_it, false)
         else
             w1, w0 = _yoshida_weights(T)
-            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it, false)
-            _maxwell_strang_substep!(st, data, w0 * τ_T, ωp2, ωp, dia, tol_T, max_it, true)
-            _maxwell_strang_substep!(st, data, w1 * τ_T, ωp2, ωp, dia, tol_T, max_it, true)
+            τ1 = w1 * τ_T
+            τ0 = w0 * τ_T
+            half_τ1 = T(0.5) * τ1
+            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+            _maxwell_step_EM!(st, data, half_τ1, ωp, dia)
+            _maxwell_plasma_step!(st, data, τ1, ωp2, dia, tol_T, max_it, false)
+            _maxwell_step_EM!(st, data, τ_mid, ωp, dia)
+            _maxwell_plasma_step!(st, data, τ0, ωp2, dia, tol_T, max_it, true)
+            _maxwell_step_EM!(st, data, τ_mid, ωp, dia)
+            _maxwell_plasma_step!(st, data, τ1, ωp2, dia, tol_T, max_it, true)
+            _maxwell_step_EM!(st, data, half_τ1, ωp, dia)
         end
     catch
         copyto!(st.U, data.U_backup)

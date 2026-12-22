@@ -2683,6 +2683,17 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
 
+### K291 · `test/helpers/allocation_barriers.jl` provides single-call `@allocated` barriers only and lacks a shared multi-sample `min_allocated` helper.
+
+- **location:** `test/helpers/allocation_barriers.jl` `function _alloc_update(`
+- **evidence:** `test/helpers/allocation_barriers.jl` defines fixed-arity single-call barriers
+  (`_alloc_update`, `_alloc_efield`, `_alloc_energy`, `_alloc4`, `_alloc5`, `_alloc6`,
+  `_alloc_save`, `_alloc8`) and no shared multi-reading `min_allocated` barrier, so
+  `test/coadjoint/magnetic.jl` defines a local `function _min_alloc_mag(` helper instead of
+  sharing one from `test/helpers/`.
+- **kind:** missing test
+- **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
+
 ### K292 · The failure-path `run!` tests of grid `ParitySplitting`, grid `ParityMidpoint` and spline `ParityMidpoint` do not assert the open HDF5 handle count with `GC.enable(false)` and `open_hdf5_files()`.
 
 - **location:** `test/gridbased/parity.jl` `@testset "failure: a solve that does not converge, $T"`
