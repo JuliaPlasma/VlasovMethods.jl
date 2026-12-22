@@ -198,6 +198,7 @@ const NEW_EXPORTS = Symbol[
     :dual_parity_modes,
     :fisher_information,
     :husimi_distribution,
+    :invariants,
     :klimontovich_bridge_loss,
     :klimontovich_deposition,
     :kruskal_oberman_free_energy,

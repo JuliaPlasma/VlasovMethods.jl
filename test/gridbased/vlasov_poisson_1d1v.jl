@@ -770,4 +770,84 @@ end
         @test all(==(0), model.distribution.values[:, [1, nv]])
         @test model.distribution.values[:, 2:(nv - 1)] != before[:, 2:(nv - 1)]
     end
+
+    @testset "invariants, $T" for T in (Float32, Float64)
+        # a state with momentum, not symmetric in v
+        function invariants_model()
+            dist = GridDistribution(zeros(T, 16, 32), (zero(T), T(4π)), (-T(6), T(6)))
+            dist.values .= (1 .+ T(0.3) .* cos.(dist.x ./ 2)) .*
+                           exp.(-(dist.v' .- T(0.5)) .^ 2 ./ 2) ./ sqrt(T(2π))
+            return VlasovPoisson(dist, Potential(FFTWBasis((zero(T), T(4π)), 16)))
+        end
+        model = invariants_model()
+        dist = model.distribution
+        F = copy(dist.values)
+
+        # the direct sums over the nodes, with the field of the backend's own solve
+        hx, hv, v = step(dist.x), step(dist.v), dist.v'
+        ρ = hv .* vec(sum(F; dims = 2))
+        H = hx * hv * sum(F .* v .^ 2) / 2 +
+            hx / 2 * dot(ρ, solve(model.potential.solver, ρ))
+        r = (mass = hx * hv * sum(F), momentum = hx * hv * sum(F .* v), energy = H,
+            evolved_energy = H, l2 = sqrt(hx * hv * sum(abs2, F)), minimum = minimum(F))
+        i = invariants(model, F)
+        @test keys(i) === keys(r)
+        @test all(x -> x isa T, values(i))
+        for k in keys(r)
+            @test abs(i[k] - r[k]) ≤
+                  (T === Float64 ? 1e-12 : 2e-4) * max(abs(r[k]), maximum(F))
+        end
+        @test i.momentum > 6
+        @test i.energy == i.evolved_energy
+        @test invariants(model, vec(F)) === i
+        @test dist.values == F
+
+        # a negative node value is the minimum
+        F⁻ = copy(F)
+        F⁻[3, 5] = -T(0.2)
+        @test invariants(model, F⁻).minimum == -T(0.2)
+
+        for method in (ParitySplitting, ParityMidpoint)
+            m = invariants_model()
+            h5file = joinpath(mktempdir(), "grid_invariants.hdf5")
+            run!(
+                method(m, (zero(T), T(0.2)), T(0.02); tol = 64eps(T), max_iterations = 20),
+                h5file)
+            z = h5read(h5file, "z")[:, end]
+            j = invariants(m, z)
+            @test norm(z - vec(F)) > 1e-3 * norm(F)
+            @test abs(j.mass - i.mass) ≤ 64eps(T) * i.mass
+            @test abs(j.energy - i.energy) ≤ 512eps(T) * i.energy
+            @test j.energy == j.evolved_energy
+        end
+
+        # zero, scaled and non-finite states
+        @test all(iszero, invariants(model, zero(F)))
+        for c in (T(1e8), T(1e-8))
+            j = invariants(model, c .* F)
+            for k in (:mass, :momentum, :l2)
+                @test j[k] ≈ c * i[k] rtol = 512eps(T)
+            end
+        end
+        # the squares of 1e-30 underflow in Float32
+        @test invariants(model, T(1e-30) .* F).l2 ≈ T(1e-30) * i.l2 rtol = 512eps(T)
+        for bad in (T(NaN), T(Inf))
+            C = copy(F)
+            C[3, 5] = bad
+            j = invariants(model, C)
+            @test !any(isfinite, (j.mass, j.energy, j.evolved_energy, j.l2))
+            isnan(bad) && @test isnan(j.minimum)
+        end
+
+        # a state that does not fit
+        @test_throws r"^DimensionMismatch: values of size" invariants(model, F[:, 1:(end - 1)])
+        # `reshape` raises this one
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws DimensionMismatch invariants(model, vec(F)[2:end])
+        S = T === Float64 ? Float32 : Float64
+        for C in (S.(F), vec(S.(F)))
+            # ast-grep-ignore: test-throws-bare-type
+            @test_throws MethodError invariants(model, C)
+        end
+    end
 end
