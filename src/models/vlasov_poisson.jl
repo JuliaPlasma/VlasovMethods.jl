@@ -52,9 +52,74 @@ function _kinetic_shift(vbasis, ::ShiftedKineticEnergy)
 end
 
 @doc raw"""
+    SplineBracket
+
+The discrete bracket of the spline 1D1V Vlasov–Poisson model [`VlasovPoisson`](@ref). The two
+brackets are [`CyclicBracket`](@ref) (the default) and [`WallProjectedBracket`](@ref).
+"""
+abstract type SplineBracket end
+
+@doc raw"""
+    CyclicBracket()
+
+The default bracket of the spline 1D1V Vlasov–Poisson model: the cyclically averaged Galerkin
+form ``\bar{T}`` of [`VlasovMethods._averaged_form`](@ref). It conserves the quadratic energy of
+the model's kinetic-energy gauge and the ``L^2`` norm. The mass changes by the flux of
+[`VlasovMethods._spline_mass`](@ref) through the ends of the velocity domain.
+"""
+struct CyclicBracket <: SplineBracket end
+
+@doc raw"""
+    WallProjectedBracket()
+
+The wall-projected cyclic bracket of the spline 1D1V Vlasov–Poisson model on the velocity domain
+``[a, b]``,
+
+```math
+T'(f, g, h) = \bar{T}(P f, P g, P h) , \qquad P g = g - \ell_1(g) \, 1 , \qquad
+\ell_1(g) = \frac{1}{2 L} \int_0^L \big( g(x, a) + g(x, b) \big) \, dx ,
+```
+
+with the form ``\bar{T}`` of [`CyclicBracket`](@ref). It is totally antisymmetric and
+``T'(\cdot, \cdot, 1) = 0``, so the model conserves the mass, the energy ``H`` with the kinetic
+energy ``v^2 / 2`` and the ``L^2`` norm for any values of ``f`` at the ends of the velocity
+domain, and the implicit midpoint rule keeps the three to the tolerance of its solve.
+
+The Hamiltonian enters as ``P h``, so a constant in ``h`` has no effect. The field does not depend
+on the kinetic-energy gauge, which selects only the energy that the model reports. On a symmetric
+velocity domain ``P h`` is the Hamiltonian of [`ShiftedKineticEnergy`](@ref), and where ``f``
+vanishes at both ends of the velocity domain the field is that of [`CyclicBracket`](@ref) in this
+gauge.
+
+Requires the clamped `Free()` velocity basis, a `BSplineBasis`; passing another velocity basis
+(such as `MSplineBasis` or `RecombinedBSplineBasis`) to [`VlasovPoisson`](@ref) with
+`WallProjectedBracket()` throws an `ArgumentError`.
+
+The limits of the bracket are:
+
+  - ``\ell_1`` is a mean over ``x``, so the bracket is not local in ``x``: it returns the mass that
+    crosses the ends of the velocity domain to the outermost velocity functions at every ``x``;
+  - the term of order ``\|\phi\|_\infty / (h_x h_v)`` of the frozen operator at the ends of the
+    velocity domain remains;
+  - the momentum is not conserved in general;
+  - the Jacobi identity is not claimed.
+"""
+struct WallProjectedBracket <: SplineBracket end
+
+# The velocity-basis guard of `VlasovPoisson`: `WallProjectedBracket` uses the partition of unity
+# and unit wall values of the clamped `Free()` `BSplineBasis`.
+_check_bracket_vbasis(vbasis, ::CyclicBracket) = nothing
+function _check_bracket_vbasis(vbasis, ::WallProjectedBracket)
+    vbasis isa BSplineBasis || throw(ArgumentError(
+        "WallProjectedBracket requires the clamped Free() velocity basis, a BSplineBasis; " *
+        "got a $(nameof(typeof(vbasis)))"))
+    return nothing
+end
+
+@doc raw"""
     VlasovPoisson(dist::DistributionFunction, potential::Potential)
     VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
-                  energy_gauge = UnshiftedKineticEnergy())
+                  energy_gauge = UnshiftedKineticEnergy(), bracket = CyclicBracket())
 
 The Vlasov–Poisson model of one species with the distribution `dist`, whose field is the solution
 of `potential`.
@@ -80,11 +145,14 @@ instead (see [`BoundedVelocityClosure`](@ref)).
 
 For a 1D1V [`TensorSplineDistribution`](@ref), the keyword `energy_gauge` selects the
 kinetic-energy gauge: [`UnshiftedKineticEnergy`](@ref) (the default) or
-[`ShiftedKineticEnergy`](@ref) on a symmetric velocity domain ``[-V, V]``. Other distributions keep
-the two-argument constructor with `energy_gauge = UnshiftedKineticEnergy()`.
+[`ShiftedKineticEnergy`](@ref) on a symmetric velocity domain ``[-V, V]``. The keyword `bracket`
+selects the discrete bracket: [`CyclicBracket`](@ref) (the default) or
+[`WallProjectedBracket`](@ref), which [`GalerkinMidpoint`](@ref) steps. Other distributions keep
+the two-argument constructor with `energy_gauge = UnshiftedKineticEnergy()` and
+`bracket = CyclicBracket()`.
 """
 struct VlasovPoisson{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, PT <: Potential,
-    WT <: AbstractArray, GT <: KineticEnergyGauge} <: VlasovModel
+    WT <: AbstractArray, GT <: KineticEnergyGauge, BT <: SplineBracket} <: VlasovModel
     distribution::DT
     potential::PT
 
@@ -94,22 +162,25 @@ struct VlasovPoisson{XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, PT <: Po
     # right-hand side applies.
     work::WT
     energy_gauge::GT
+    bracket::BT
 
     function VlasovPoisson(dist::DistributionFunction{<:Any, XD, VD}, potential) where {
             XD, VD}
         work = _work(dist, potential)
-        gauge = UnshiftedKineticEnergy()
-        new{XD, VD, typeof(dist), typeof(potential), typeof(work), typeof(gauge)}(
-            dist, potential, work, gauge)
+        gauge, bracket = UnshiftedKineticEnergy(), CyclicBracket()
+        new{XD, VD, typeof(dist), typeof(potential), typeof(work), typeof(gauge),
+            typeof(bracket)}(dist, potential, work, gauge, bracket)
     end
 
     function VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
-            energy_gauge = UnshiftedKineticEnergy())
+            energy_gauge = UnshiftedKineticEnergy(),
+            bracket::Union{CyclicBracket, WallProjectedBracket} = CyclicBracket())
         _check_energy_gauge(:VlasovPoisson, energy_gauge)
         _kinetic_shift(dist.vbasis, energy_gauge)
+        _check_bracket_vbasis(dist.vbasis, bracket)
         work = _work(dist, potential)
-        new{1, 1, typeof(dist), typeof(potential), typeof(work), typeof(energy_gauge)}(
-            dist, potential, work, energy_gauge)
+        new{1, 1, typeof(dist), typeof(potential), typeof(work), typeof(energy_gauge),
+            typeof(bracket)}(dist, potential, work, energy_gauge, bracket)
     end
 end
 

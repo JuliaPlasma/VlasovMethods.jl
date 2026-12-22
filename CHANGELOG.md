@@ -17,6 +17,25 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ## [Unreleased]
 
+### New Features
+
+- **`WallProjectedBracket`** is an opt-in bracket of the spline 1D1V model, `bracket =
+  WallProjectedBracket()` of `VlasovPoisson(::TensorSplineDistribution, ::Potential)`, which
+  `GalerkinMidpoint` steps. It evaluates the cyclically averaged form on projected arguments,
+  `T′(f, g, h) = T̄(P f, P g, P h)` with `P g = g - ℓ₁(g)` and `ℓ₁(g)` the x-mean of the average of
+  the two wall traces of `g`. The mass, the energy `H` with the kinetic energy `v²/2` and the `L²`
+  norm are conserved to the tolerance of the solve, also where `f` does not vanish at the ends of
+  the velocity domain. The field does not depend on `energy_gauge`, and the velocity domain need not
+  be symmetric. The bracket is not local in `x`, the term of order `‖ϕ‖ / (h_x h_v)` at the ends of
+  the velocity domain remains, the momentum is not conserved in general, and the Jacobi identity is
+  not claimed. `VlasovPoisson` with `bracket = WallProjectedBracket()` requires the clamped
+  `Free()` velocity basis (`BSplineBasis`) and throws an `ArgumentError` for another velocity basis
+  (such as `MSplineBasis` or `RecombinedBSplineBasis`). The spline `ParitySplitting` and
+  `ParityMidpoint` throw an `ArgumentError` for a model with this bracket.
+- **`CyclicBracket`** names the default bracket of the spline model, the cyclically averaged form
+  `T̄`. Results of a model built without the keyword `bracket` do not change. `VlasovPoisson` has a
+  new field `bracket` and a new last type parameter for it.
+
 ### Bug Fixes
 
 - **The default collision frequency `ν` is one in the element type of the distribution.** The
@@ -335,6 +354,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/wall_projected_bracket.jl`**: runs the 1D1V cases `nonlinear_landau`, `two_stream`
+  and `bump_on_tail` with `GalerkinMidpoint` on 64 × 128 cubic splines for the `CyclicBracket` in
+  the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
+  energy with the kinetic energy `v²/2`, of the `L²` norm and of the momentum, and the time per step.
 - **`scripts/coadjoint_merge_cost.jl`**: measures warm-step allocations (minimum of 5 warm
   steps) and 20-step median timings (after `GC.gc()`, 1 BLAS thread) across 29 coadjoint-orbit
   fixtures (11 bitwise controls and 18 merged paths) in `Float32` and `Float64` using public

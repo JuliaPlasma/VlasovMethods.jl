@@ -184,6 +184,7 @@ include("methods/collision_integrator.jl")
 include("models/vlasov_with_external_fields.jl")
 
 export VlasovPoisson, UnshiftedKineticEnergy, ShiftedKineticEnergy
+export CyclicBracket, WallProjectedBracket
 export VlasovWithExternalFields, UniformField, electric_field, magnetic_field
 export sodeensemble
 export LenardBernstein

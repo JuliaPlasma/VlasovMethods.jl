@@ -1,6 +1,6 @@
 @doc raw"""
     VlasovPoisson(dist::TensorSplineDistribution, potential::Potential;
-                  energy_gauge = UnshiftedKineticEnergy())
+                  energy_gauge = UnshiftedKineticEnergy(), bracket = CyclicBracket())
 
 The spline Galerkin model of 1D1V Vlasov–Poisson on the tensor spline space of `dist`,
 ``f = \sum_{ij} A_{ij} \Phi_{ij}`` with ``\Phi_{ij}(x, v) = B_i(x) C_j(v)``. Its field is the
@@ -25,13 +25,19 @@ the boundary flux ``\frac{1}{3} \int \phi'(x) (f(x, V) - f(x, -V)) \, dx`` on th
 ``[-V, V]`` under either gauge, which vanishes where ``f`` does. [`GalerkinMidpoint`](@ref)
 steps the model.
 
+With `bracket = `[`WallProjectedBracket`](@ref)`()` the form is
+``T'(\Phi_{ij}, h, f) = \bar{T}(P \Phi_{ij}, P h, P f)``, and the field keeps the mass, ``H`` and
+the ``L^2`` norm under either gauge.
+
 The model's `work` is the matrix of the weights of the tensor quadrature of the two bases. The
 constructor throws a `TypeError` for an `energy_gauge` other than [`UnshiftedKineticEnergy`](@ref)
-and [`ShiftedKineticEnergy`](@ref), an `ArgumentError` if `ShiftedKineticEnergy()` is passed on an
-asymmetric velocity domain, an `ArgumentError` unless `potential.solver` is a
-`PoissonSolverSpline`, and an `ArgumentError` unless the potential's basis is the x-basis of
-`dist`: a `PeriodicBSplineBasis` of the same element type, number of functions, degree and
-breakpoints.
+and [`ShiftedKineticEnergy`](@ref) and for a `bracket` other than [`CyclicBracket`](@ref) and
+[`WallProjectedBracket`](@ref), an `ArgumentError` if `ShiftedKineticEnergy()` is passed on an
+asymmetric velocity domain, an `ArgumentError` if `WallProjectedBracket()` is passed with a
+velocity basis other than a clamped `Free()` `BSplineBasis`, an `ArgumentError` unless
+`potential.solver` is a `PoissonSolverSpline`, and an `ArgumentError` unless the potential's basis
+is the x-basis of `dist`: a `PeriodicBSplineBasis` of the same element type, number of functions,
+degree and breakpoints.
 """
 VlasovPoisson(dist::TensorSplineDistribution, potential::Potential)
 
@@ -160,6 +166,48 @@ function _averaged_bracket(dist, W, (h, hx, hv), A)
     return r ./ 3
 end
 
+# The projection P g = g - ℓ₁(g) 1 of `WallProjectedBracket`, ℓ₁(g) the x-mean of the mean of
+# the two wall traces of g. The end functions of the clamped v-basis are 1 at their wall and all
+# others 0, so ℓ₁(Φᵢⱼ) = (ι_x)ᵢ / 2L for j = 1 and j = nv, and 0 otherwise. The coefficients of 1
+# are ones, by the partition of unity.
+
+# the shift s of the Hamiltonian φ + (v² - s)/2 that the bracket of the model takes: that of the
+# gauge, or s/2 = ℓ₁(v²/2), with which it is P h, because ∫φ dx = 0
+_hamiltonian_shift(model) = _hamiltonian_shift(model, model.bracket)
+function _hamiltonian_shift(model, ::CyclicBracket)
+    _kinetic_shift(model.distribution.vbasis, model.energy_gauge)
+end
+function _hamiltonian_shift(model, ::WallProjectedBracket)
+    I = domain(model.distribution.vbasis)
+    return (leftendpoint(I)^2 + rightendpoint(I)^2) / 2
+end
+
+# P f from `f`, the values or the coefficients of the spline of A, in place
+_project_state!(f, ::CyclicBracket, dist, A) = f
+function _project_state!(f, ::WallProjectedBracket, dist, A)
+    ι = basis_integrals(dist.xquadrature)
+    ℓ = @views (dot(ι, A[:, begin]) + dot(ι, A[:, end])) / (2 * sum(ι))
+    f .-= ℓ
+    return f
+end
+
+# The coefficients of the projected state, copying `A` only when the bracket projects it
+_projected_coefficients(::CyclicBracket, dist, A) = A
+function _projected_coefficients(bracket::WallProjectedBracket, dist, A)
+    _project_state!(copy(A), bracket, dist, A)
+end
+
+# T̄(P Φᵢⱼ, ·, ·) = r[i, j] - ℓ₁(Φᵢⱼ) T̄(1, ·, ·) from r[i, j] = T̄(Φᵢⱼ, ·, ·), in place, with
+# T̄(1, ·, ·) = Σ r
+_project_load!(r, ::CyclicBracket, dist) = r
+function _project_load!(r, ::WallProjectedBracket, dist)
+    ι = basis_integrals(dist.xquadrature)
+    c = sum(r) / (2 * sum(ι))
+    @views r[:, begin] .-= c .* ι
+    @views r[:, end] .-= c .* ι
+    return r
+end
+
 @doc raw"""
     _spline_1d1v_rhs!(Ȧ, model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A)
 
@@ -171,7 +219,8 @@ r_{ij} = \bar{T}(\Phi_{ij}, h, f) , \qquad h = \phi(f) + \frac{v^2 - s}{2} ,
 ```
 
 with ``f`` the spline of `A`, ``\bar{T}`` the form [`_averaged_form`](@ref), and ``s = 0`` for
-[`UnshiftedKineticEnergy`](@ref) or ``s = V^2`` for [`ShiftedKineticEnergy`](@ref). The field is
+[`UnshiftedKineticEnergy`](@ref) or ``s = V^2`` for [`ShiftedKineticEnergy`](@ref). For the
+[`WallProjectedBracket`](@ref), ``r_{ij} = \bar{T}(P \Phi_{ij}, P h, P f)``. The field is
 in the element type of `A`, the element type of the model. Throws a `DimensionMismatch` unless `Ȧ`
 and `A` have the size of the coefficients of the model's distribution.
 """
@@ -181,9 +230,10 @@ function _spline_1d1v_rhs!(Ȧ::AbstractMatrix,
     dist = model.distribution
     _check_coefficients(dist, Ȧ)
     _check_coefficients(dist, A)
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    shift = _hamiltonian_shift(model)
     hg = _hamiltonian_values(dist, _spline_potential(model, A), true, shift)
-    r = _averaged_bracket(dist, model.work, hg, A)
+    PA = _projected_coefficients(model.bracket, dist, A)
+    r = _project_load!(_averaged_bracket(dist, model.work, hg, PA), model.bracket, dist)
     Ȧ .= _tensor_mass_solve(dist.xquadrature, dist.vquadrature, r)
     return Ȧ
 end
@@ -202,7 +252,8 @@ with ``s = 0`` for [`UnshiftedKineticEnergy`](@ref) (the physical energy ``H``) 
 for [`ShiftedKineticEnergy`](@ref) (the shifted energy ``\tilde{H} = H - (V^2 / 2) M``). It is
 quadratic in `A`, with the gradient ``\nabla H_s = \mathbb{M}_x \hat{h} \, \mathbb{M}_v`` for the
 coefficients ``\hat{h}`` of ``h = \phi + (v^2 - s)/2``, so
-``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``.
+``\nabla H_s \cdot \dot{A} = \bar{T}(h, h, f) = 0``, or ``T'(h, h, f) = 0`` with the
+[`WallProjectedBracket`](@ref).
 """
 function _spline_energy(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}
@@ -221,7 +272,8 @@ end
     _spline_mass(model::VlasovPoisson{1, 1, <:TensorSplineDistribution}, A)
 
 The mass ``\sum_{ij} (\int B_i \, dx) A_{ij} (\int C_j \, dv)`` of the coefficients `A`. Its rate
-under the field is the boundary flux of [`VlasovPoisson`](@ref) on a tensor spline distribution.
+under the field of the [`CyclicBracket`](@ref) is the boundary flux of [`VlasovPoisson`](@ref) on a
+tensor spline distribution, and zero under that of the [`WallProjectedBracket`](@ref).
 """
 function _spline_mass(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}},
         A::AbstractMatrix{T}) where {T}
@@ -245,7 +297,8 @@ F(Y) = Y - A - \tau \, \mathbb{M}_x^{-1} r(\bar{f}) \, \mathbb{M}_v^{-1} = 0 ,
 with ``\bar{f}`` the spline of ``(A + Y)/2`` and ``r`` the matrix of [`_spline_1d1v_rhs!`](@ref)
 with ``h = \phi(\bar{f}) + (v^2 - s)/2`` for the gauge of `model`. The field is the gradient of
 the quadratic energy [`_spline_energy`](@ref) under a totally antisymmetric form, so the step
-keeps that energy to the tolerance of the solve.
+keeps that energy to the tolerance of the solve. With the [`WallProjectedBracket`](@ref) it also
+keeps the mass and the energy ``H`` of [`UnshiftedKineticEnergy`](@ref), under either gauge.
 
 The solve is GeometricSolvers' Newton method on the vector `vec(Y)`, from `vec(A)`, with GMRES
 of one unrestarted Krylov cycle of dimension 100 and the constant forcing ``10^{-3}``, and the
@@ -345,7 +398,7 @@ function _galerkin_midpoint_workspace(
     km = KroneckerMass(mass_operator(xq), mass_operator(vq))
     mwork = mass_workspace(km, T)
     v_nodes = quadrature_nodes(vq)
-    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    shift = _hamiltonian_shift(model)
     kv = T[(v_nodes[j]^2 - shift) / 2 for j in 1:Qv]
     hfv = transpose(collect(T, v_nodes))
     return _GalerkinMidpointWorkspace{T, typeof(km), typeof(mwork)}(
@@ -392,6 +445,15 @@ function _tensor_values!(val::Matrix{T}, fx::Matrix{T}, fv::Matrix{T},
     mul!(val, ws.X0_A, V0)
     mul!(fx, ws.X1_A, V0)
     mul!(fv, ws.X0_A, V1)
+    return val, fx, fv
+end
+
+# the values and the derivatives of the state that the bracket of the model takes: the spline of
+# A, or its projection, which has the same derivatives
+function _state_values!(val::Matrix{T}, fx::Matrix{T}, fv::Matrix{T},
+        ws::_GalerkinMidpointWorkspace{T}, model, A::AbstractMatrix{T}) where {T}
+    _tensor_values!(val, fx, fv, ws, model.distribution, A)
+    _project_state!(val, model.bracket, model.distribution, A)
     return val, fx, fv
 end
 
@@ -464,7 +526,7 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
     (length(r) == n && length(A) == n && length(y) == n) ||
         _throw_midpoint_length_error(n, length(r), length(A), length(y))
     map!((a, b) -> (a + b) / 2, f̄, A, y)
-    _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+    _state_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, model, f̄)
     φ̂ = _spline_potential!(ws, model, f̄)
     h̄ = _fill_hamiltonian_kinetic!(ws, dist, φ̂)
     if cache !== nothing
@@ -481,6 +543,7 @@ function _midpoint_residual!(r, model, A, τ, y, cache,
     @. ws.G01 = Wmat * (hf_mat * f_x - f_val * hfx)
     @. ws.G10 = Wmat * (f_val * hfv - hf_mat * f_v)
     _contract_averaged_bracket!(ws, dist)
+    _project_load!(ws.R, model.bracket, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
     map!((yi, ai, mi) -> yi - ai - τ * mi, r, y, A, ws.M_out)
     return r
@@ -492,7 +555,8 @@ function _midpoint_residual!(r, model, A, τ, y, cache = nothing)
 end
 
 # The derivative of `_midpoint_residual!` at y in the direction w. The field is bilinear in
-# (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact. With a `cache`
+# (h, f), and φ(W) enters h without the kinetic term, so the derivative is exact. φ(W) has a zero
+# x-mean, so it is its own projection under `WallProjectedBracket`. With a `cache`
 # whose stored iterate equals y in every element, it takes the stored Hamiltonian values of f̄,
 # which are those it computes otherwise; a NaN in y never equals the stored copy.
 function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
@@ -511,7 +575,7 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
             fill!(ws.f̄_y, T(NaN))
             f̄ = ws.f̄
             map!((a, b) -> (a + b) / 2, f̄, A, y)
-            _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+            _state_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, model, f̄)
         end
     else
         if aliases_ws
@@ -520,13 +584,13 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
         fill!(ws.f̄_y, T(NaN))
         f̄ = ws.f̄
         map!((a, b) -> (a + b) / 2, f̄, A, y)
-        _tensor_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, dist, f̄)
+        _state_values!(ws.f̄_val, ws.f̄_x, ws.f̄_v, ws, model, f̄)
         φ̂f = _spline_potential!(ws, model, f̄)
         hf_mat, hfx, hfv = _fill_hamiltonian_kinetic!(ws, dist, φ̂f)
     end
     W = ws.W
     copyto!(W, w)
-    _tensor_values!(ws.w_val, ws.w_x, ws.w_v, ws, dist, W)
+    _state_values!(ws.w_val, ws.w_x, ws.w_v, ws, model, W)
     φ̂W = _spline_potential!(ws, model, W)
     X0, X1 = basis_values(dist.xquadrature, 0), basis_values(dist.xquadrature, 1)
     mul!(ws.hW, transpose(X0), φ̂W)
@@ -540,6 +604,7 @@ function _midpoint_jvp!(Jv, model, A, τ, y, w, cache,
     @. ws.G01 = Wmat * (hW * f_x - f_val * hWx + hf_mat * w_x - w_val * hfx)
     @. ws.G10 = Wmat * (-hW * f_v + w_val * hfv - hf_mat * w_v)
     _contract_averaged_bracket!(ws, dist)
+    _project_load!(ws.R, model.bracket, dist)
     mass_solve!(ws.M_out, ws.km, ws.R, ws.mwork)
     half_τ = τ / 2
     map!((wi, mi) -> wi - half_τ * mi, Jv, w, ws.M_out)

@@ -348,6 +348,49 @@ model = VlasovPoisson(dist, Potential(xbasis))
 run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
 ```
 
+### Wall-projected bracket
+
+The keyword `bracket` of [`VlasovPoisson`](@ref) selects the discrete bracket of the spline model.
+The default, [`CyclicBracket`](@ref), is ``\bar{T}``. [`WallProjectedBracket`](@ref) applies
+``\bar{T}`` to projected arguments on any velocity domain ``[a, b]``, symmetric or asymmetric,
+
+```math
+T'(f, g, h) = \bar{T}(P f, P g, P h) , \qquad P g = g - \ell_1(g) \, 1 , \qquad
+\ell_1(g) = \frac{1}{2 L} \int_0^L \big( g(x, a) + g(x, b) \big) \, dx .
+```
+
+``T'`` is totally antisymmetric, and ``T'(\cdot, \cdot, 1) = 0`` because ``P 1 = 0``. The model
+therefore conserves the mass, the energy ``H`` and the ``L^2`` norm, also while ``f`` does not
+vanish at the ends of the velocity domain. Unlike [`ShiftedKineticEnergy`](@ref),
+[`WallProjectedBracket`](@ref) accepts asymmetric velocity domains ``[a, b]``; it requires a clamped
+`Free()` velocity `BSplineBasis` and throws an `ArgumentError` otherwise. On a symmetric velocity
+domain ``[-V, V]``, the two brackets conserve:
+
+| bracket and gauge | mass ``M`` | ``H`` | ``H - (V^2/2) M`` | ``L^2`` norm |
+|:--|:--|:--|:--|:--|
+| `CyclicBracket`, unshifted | if ``f(\pm V) = 0`` | yes | if ``f(\pm V) = 0`` | yes |
+| `CyclicBracket`, shifted | if ``f(\pm V) = 0`` | if ``f(\pm V) = 0`` | yes | yes |
+| `WallProjectedBracket`, either gauge | yes | yes | yes | yes |
+
+The kinetic-energy gauge has no effect on the field of ``T'``, because a constant in ``h`` has none.
+The projection also removes the ``O(V^2 / (h_x h_v))`` contribution at ``v = \pm V`` on a symmetric
+velocity domain. These limits hold:
+
+- ``\ell_1`` is a mean over ``x``, so ``T'`` is not local in ``x``: the mass that crosses the ends of
+  the velocity domain returns to the outermost velocity functions at every ``x``.
+- The contribution of order ``\|\phi\|_\infty / (h_x h_v)`` at ``v = \pm V`` remains, as for
+  ``\bar{T}``.
+- The momentum is not conserved in general, and the Jacobi identity is not claimed.
+
+[`GalerkinMidpoint`](@ref) steps the model with either bracket. The spline
+[`ParitySplitting`](@ref) and [`ParityMidpoint`](@ref) step the `CyclicBracket` and throw an
+`ArgumentError` for the `WallProjectedBracket`.
+
+```julia
+model = VlasovPoisson(dist, Potential(xbasis); bracket = WallProjectedBracket())
+run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
+```
+
 ### Spline parity splitting
 
 On a clamped `Free()` velocity `BSplineBasis` over a uniform symmetric interval ``[-V, V]``,
