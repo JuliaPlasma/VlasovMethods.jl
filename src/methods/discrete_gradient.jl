@@ -570,8 +570,8 @@ its identity.
 # Tolerance
 
 The residual stalls at the round-off floor of one evaluation, which scales with `eps(T)` and
-depends on the step size `Δt` and the kernel exponent `γ`; `abstol` must lie above that floor,
-or the step runs to `max_iters` and throws.
+depends on the step size `Δt` and, for Landau models, the kernel exponent `γ`; `abstol` must lie
+above that floor, or the step runs to `max_iters` and throws.
 
 For [`GonzalezGradient`](@ref), the floor grows as the step's displacement ``|\Delta v|`` falls:
 the correction ``(S_h(v^{n+1}) - S_h(v^n) - \Delta v \cdot \nabla S_h)/|\Delta v|^2`` divides the

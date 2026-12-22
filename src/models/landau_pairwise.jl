@@ -124,7 +124,7 @@ in `Float64`. For ``\gamma \ge -2`` ``U`` stays finite, and only equal velocitie
 
 One product ``\mathbb{G}(v) \, x`` of [`apply_G!`](@ref) costs `O(N²)` kernel evaluations,
 one per ordered pair of particles, while evaluating ``S_h`` and ``\nabla S_h`` scales linearly in
-the number of particles `N` (plus the spline projection and quadrature work).
+the number of particles `N` (plus the `N`-independent spline mass solve and quadrature work).
 
 The time integrators are [`discrete_gradient_step!`](@ref) and [`CollisionIntegrator`](@ref).
 """

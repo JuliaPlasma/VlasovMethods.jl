@@ -85,9 +85,9 @@ of its plasma substeps, with ``\lambda_{\max}`` the largest ``\lambda_m`` over t
 before a plasma substep can move ``\bar A_1``, so the frequencies at the start of the step do not
 settle the condition. Beyond it an occupied mode gets an ``O(1)`` phase error, and the step can
 err far more than `diamagnetic = false`, even at small ``\omega_p \Delta t``. At ``\omega_p = 0``
-the step takes the exact explicit split, so the result jumps as ``\omega_p \to 0``. Even in the
-asymptotic regime, `diamagnetic = true` carries a larger splitting error than
-`diamagnetic = false` on both the Fourier and spline bases, and the gap widens at order 4 and
+the step takes the exact explicit split, so the result jumps as ``\omega_p \to 0``. On smooth
+perturbed states in the asymptotic regime, `diamagnetic = true` carries a larger splitting error
+than `diamagnetic = false` on both the Fourier and spline bases, and at order 4 the gap widens at
 larger steps.
 
 Setting `diamagnetic = false` keeps the vacuum electromagnetic rotation in

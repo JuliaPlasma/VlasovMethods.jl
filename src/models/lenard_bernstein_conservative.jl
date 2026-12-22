@@ -103,9 +103,10 @@ with compensated summation, so that a `Float32` state with `Float32` buffers ret
 coefficients whose sums are exact to a few ulp of that type.
 
 !!! note "Weighted sums"
-    All five sums include the particle weights ``w_\alpha`` so that the drift annihilates the
-    weighted momentum and energy rates ``\sum_\alpha w_\alpha \dot{v}_\alpha`` and
-    ``\sum_\alpha w_\alpha v_\alpha \dot{v}_\alpha`` for both uniform and non-uniform weights.
+    All five sums include the particle weights ``w_\alpha`` so that the combined drift and
+    diffusion operator annihilates the weighted momentum and energy rates
+    ``\sum_\alpha w_\alpha \dot{v}_\alpha`` and ``\sum_\alpha w_\alpha v_\alpha \dot{v}_\alpha``
+    for both uniform and non-uniform weights.
 """
 function compute_coefficients(
         distribution::SplineDistribution, particle_dist::ParticleDistribution,
