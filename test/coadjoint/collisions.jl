@@ -379,8 +379,8 @@ end
         @test abs(fine.momentum - 1) < abs(coarse.momentum - 1)
         # A collision changes the velocity and not the position: the density mode k = 1/2 decays
         # at the rate ν ħ² k² / (16 T_eq) only, which falls by 4 when ħ halves.
-        # The value is asserted in Float64 only: the round-off of Float32 reaches 12 % of the smallest
-        # loss.
+        # The value is asserted in Float64 only: the round-off of Float32 reaches 12 % of the
+        # smallest loss.
         for (r, N) in zip((coarse, fine), Ns)
             T == Float64 &&
                 @test isapprox(r.loss, 0.2 * (24 / N)^2 / (64 * T_eq); rtol = 0.15)
