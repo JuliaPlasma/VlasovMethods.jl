@@ -325,7 +325,8 @@ shifted quadratic energy
 A contribution of order ``\|\phi\|_\infty / (h_x h_v)`` at ``v = \pm V`` stays, so the stiffness
 still grows with the mesh. The step keeps ``\tilde{H}`` and not ``H``: the physical energy changes by
 ``\Delta H = (V^2 / 2) \, \Delta M`` where the mass is not kept. A constant ``\tilde{H}`` therefore
-does not show a constant ``H``; read the mass beside it.
+does not show a constant ``H``; [`invariants`](@ref) returns both energies and the mass (see
+[Invariants of a state](@ref)).
 
 The default is [`UnshiftedKineticEnergy`](@ref); [`ShiftedKineticEnergy`](@ref) requires exact
 endpoint symmetry `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any uniform
@@ -453,6 +454,45 @@ the odd component ``f^-`` via the Schur complement into a reduced system on the 
 method = ParityMidpoint(model, (0.0, 10.0), 0.05)
 run!(method, tempname(; suffix = ".hdf5"))
 ```
+
+## Invariants of a state
+
+[`invariants`](@ref)`(model, state)` returns `(; mass, momentum, energy, evolved_energy, l2,
+minimum)` of a state of a grid or a spline model. The state is the matrix of the node values or of
+the spline coefficients, or a column of the dataset `z` that the [`run!`](@ref) of a method writes.
+
+- `energy` is the physical energy ``H``, and `evolved_energy` is the energy of the model's gauge:
+  ``\tilde{H}`` with [`ShiftedKineticEnergy`](@ref), and ``H`` otherwise.
+- `l2` is the norm ``\|f\|_{L^2}``.
+- `minimum` is the least value of ``f`` at the nodes of the grid, or of the tensor quadrature of the
+  spline bases. It is no bound of a spline between those nodes.
+
+The velocity domain ``[-3.5, 3.5]`` of this example cuts the distribution, so the mass and the
+physical energy change while the evolved energy stays at round-off:
+
+```julia
+using HDF5: h5read
+using PoissonSolvers: Potential
+using VlasovMethods
+
+xbasis = PeriodicBSplineBasis(UniformMesh(16, 0.0 .. 4π), 3)
+vbasis = BSplineBasis(UniformMesh(29, -3.5 .. 3.5), 3, Free())
+f0(x, v) = (1 + 0.3 * cos(x / 2)) * exp(-(v - 0.5)^2 / 2) / sqrt(2π)
+dist = TensorSplineDistribution(xbasis, vbasis, f0)
+model = VlasovPoisson(dist, Potential(xbasis); energy_gauge = ShiftedKineticEnergy())
+file = tempname(; suffix = ".hdf5")
+run!(GalerkinMidpoint(model, (0.0, 0.5), 0.05; tol = 64eps()), file)
+
+z = h5read(file, "z")
+a, b = invariants(model, z[:, 1]), invariants(model, z[:, end])
+(b.energy - a.energy) / a.energy                         # -1.8e-3
+(b.evolved_energy - a.evolved_energy) / a.evolved_energy # round-off
+```
+
+The grid model does not know the closure of the velocity range, which is a keyword of
+[`GeometricIntegrator`](@ref). Its energy sums all nodes, so for a run with the
+[`BoundedVelocityClosure`](@ref) it is the kept energy only where ``f`` vanishes at the two end
+nodes.
 
 ## Reduced tensors
 

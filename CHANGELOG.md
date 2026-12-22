@@ -35,6 +35,19 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`CyclicBracket`** names the default bracket of the spline model, the cyclically averaged form
   `T̄`. Results of a model built without the keyword `bracket` do not change. `VlasovPoisson` has a
   new field `bracket` and a new last type parameter for it.
+- **`invariants`**`(model, state)` returns `(; mass, momentum, energy, evolved_energy, l2, minimum)`
+  of a state of the grid and of the spline 1D1V `VlasovPoisson` model, in the element type of the
+  distribution (K294, for the full-order states). `energy` is the physical energy, and
+  `evolved_energy` is that of the model's gauge, `H - (V²/2) M` with `ShiftedKineticEnergy()`: a run
+  in that gauge keeps the second while the first changes with the mass. The state is the matrix of
+  the distribution or a column of the dataset `z` of `run!`. The function is
+  `GeometricBase.invariants` with new methods. `coadjoint_invariants` of a 1D1V
+  `CoadjointOrbitDistribution` takes the same names: it has the new fields `evolved_energy`, equal
+  to `energy`, `l2`, the `L²` norm of the Wigner function, and `minimum`, its least value on the
+  lattice of the basis, which takes `O(N³)` time per call. A state on `CoadjointSineBasis` has no
+  field `minimum`. **Breaking:** the order of the fields is new, `mass`, `momentum`, `energy`,
+  `evolved_energy`, `l2`, `minimum`, `energy_kinetic`, `energy_potential`, `purity_casimir`, so code
+  that destructures the result by position breaks; access by name does not.
 
 ### Bug Fixes
 
