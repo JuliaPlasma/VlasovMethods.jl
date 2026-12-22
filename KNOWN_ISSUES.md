@@ -2907,7 +2907,10 @@ has left the file, or that lived only on a merged branch, stays taken.
   large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
   1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
   entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
-  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
+  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it. With a
+  random relative perturbation of size `eps(T)` of the initial orbitals, the case `cold7` exceeds
+  it in 3 of 64 runs of the testset in `Float32` (largest 6536 eps) and in 2 of 60 in `Float64`
+  (largest 29648 eps).
 - **kind:** defect
 - **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
   its pull request
