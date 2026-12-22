@@ -2739,21 +2739,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K299 · The 1D2V kinetic Maxwell constructor ignores `A1_bar`, and `coadjoint_landau_maxwell_state` ignores the initial `A`, so both take the distribution at the canonical momentum.
-
-- **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)`,
-  `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(xq[q_idx], vm, v2)`,
-  `src/coadjoint/maxwell_2d.jl` `function coadjoint_landau_maxwell_state(`
-- **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`, on the
-  Fourier and on the spline basis, and its docstring names the shift of `v₂` only. With
-  `A1_bar = 1`, `q = -1` and an `f₀` centred at zero, the state has the mean velocity 1 and the
-  kinetic energy per mass 1.0 instead of 0.5. `coadjoint_landau_maxwell_state` in 2D ignores the
-  initial `A`: with an amplitude of 1 the kinetic energy per mass along `x` is 0.749, against 0.496
-  from the constructor that takes `f₀`. A test, `test/coadjoint/maxwell_distribution.jl`
-  `inv_shift_kw.energy_kinetic_x - inv_base_kw.energy_kinetic_x`, asserts the present value in 1D2V.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K300 · The Wigner readout, and the Husimi readout on `CoadjointFourierBasis`, repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
