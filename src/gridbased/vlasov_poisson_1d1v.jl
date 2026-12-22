@@ -347,3 +347,15 @@ function _write_back!(model::VlasovPoisson{1, 1, <:GridDistribution}, q)
 
     return model.distribution
 end
+
+# The docstring of `invariants` is in `src/splinebased/vlasov_poisson_1d1v.jl`. The model has one
+# gauge, so its evolved energy is the physical one.
+function invariants(model::VlasovPoisson{1, 1, <:GridDistribution{T}},
+        F::AbstractMatrix{T}) where {T}
+    (; x, v) = model.distribution
+    hx = step(x)
+    ρ, p, ε = velocity_moments(GridDistribution(x, v, F))
+    energy = hx * (sum(ε) + dot(ρ, model.work, ρ) / 2)
+    return (; mass = hx * sum(ρ), momentum = hx * sum(p), energy, evolved_energy = energy,
+        l2 = sqrt(hx * step(v)) * norm(F), minimum = minimum(F))
+end
