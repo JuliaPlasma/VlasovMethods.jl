@@ -13,9 +13,10 @@
 # Each entry holds two energies. `initial_energy`, `energy_drift` and `energy_drift_abs` are those
 # of the physical energy `H`. `initial_evolved_energy`, `evolved_energy_drift` and
 # `evolved_energy_drift_abs` are those of the evolved energy, that of the entry's gauge: `H` when
-# unshifted, `H̃ = H - (V²/2) M` with the mass `M` when shifted. A drift is the largest change over
-# the samples, relative to the absolute initial value, and `_abs` is the same change without the
-# division. `mass_drift` is the relative one of `M`; in the shifted gauge `ΔH - ΔH̃ = (V²/2) ΔM`.
+# unshifted, `H̃ = H - (V²/2) M` with the mass `M` when shifted. A drift is the largest change of
+# the states after the warm-up and after each sample, relative to the absolute initial value, and
+# `_abs` is the same change without the division. `mass_drift` is the relative one of `M`; in the
+# shifted gauge `ΔH - ΔH̃ = (V²/2) ΔM`.
 #
 # `main` pins BLAS to one thread. The record, with machine and package metadata, goes to
 # `--results-dir` as `spline_parity_benchmark.toml`. Run it in a fresh process so timings measure
