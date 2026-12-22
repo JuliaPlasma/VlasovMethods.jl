@@ -59,6 +59,7 @@ const TESTS = [
         "Coadjoint-Orbit External Magnetic Field" => "coadjoint/magnetic.jl",
         "Coadjoint-Orbit Adiabatic & Guiding-Center" => "coadjoint/adiabatic.jl",
         "Spline 1D1V Vlasov–Poisson" => "splinebased/vlasov_poisson_1d1v.jl",
+        "Wall-Projected Spline Bracket" => "splinebased/wall_projected_bracket.jl",
         "Spline Parity Splitting" => "splinebased/parity.jl",
         "Spline Parity Midpoint" => "splinebased/parity_midpoint.jl",
         "Snapshots" => "particles/snapshots.jl",

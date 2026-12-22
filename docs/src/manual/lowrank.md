@@ -125,10 +125,11 @@ factors: ``\dot{K} = \dot{F}(K V^\mathsf{T}) M_v V``,
 ``\dot F = M_x^{-1} B(F) M_v^{-1}`` of the cyclically averaged Galerkin form. On a symmetric
 velocity domain ``[-V, V]``, `energy_gauge = ShiftedKineticEnergy()` sets the workspace kinetic
 energy to ``k_0(v) = (v^2 - V^2) / 2`` (removing the ``O(V^2 / (h_x h_v))`` boundary-streaming
-stiffness of the unshifted [`UnshiftedKineticEnergy`](@ref) default while keeping the shifted
-energy ``\tilde{H} = H - (V^2 / 2) M`` and the ``L^2`` norm); `ImplicitMidpointSubsteps` reads
-`w.k0` directly and inherits the shifted gauge automatically. On three tensor
-products the form is a difference of two products of one-dimensional integrals, ``h`` has rank 2
+contribution of the unshifted [`UnshiftedKineticEnergy`](@ref) default, not the one of order
+``\|\phi\|_\infty / (h_x h_v)``, while keeping the shifted energy ``\tilde{H} = H - (V^2 / 2) M`` and
+the ``L^2`` norm; ``H`` itself then changes by ``(V^2 / 2) \, \Delta M``);
+`ImplicitMidpointSubsteps` reads `w.k0` directly and inherits the shifted gauge automatically. On
+three tensor products the form is a difference of two products of one-dimensional integrals, ``h`` has rank 2
 and ``f`` rank `r`, so each field is a sum of products of quadratures of the factors, at a cost of
 ``O((n_x + n_v) r^2)`` beyond the Poisson solve, and no field forms ``f``. The projector
 splitting and the BUG integrators step a spline state with this workspace,
@@ -185,7 +186,8 @@ weights of the grid replaced by the inner products of the space: the new bases a
 ``U^{-1} \tilde{Q}`` of the Householder QR of ``U A``, orthonormal in the mass matrix, and the
 S-step starts from ``(\hat{X}^\mathsf{T} M_x X) S (V^\mathsf{T} M_v \hat{V})``. The singular
 values of the core are then those of the spline, so the tolerance of
-`AugmentedBUG(tol; rmin, rmax)` bounds the ``L^2`` norm of the discarded part. The spline field
+`AugmentedBUG(tol; rmin, rmax)` bounds the ``L^2`` norm of the discarded part, unless `rmax`
+binds: then the step discards more than `tol` allows and does not report it. The spline field
 needs a small step: on the cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the
 spectral radius of the linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the
 Maxwellian ``M``, is about ``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below
@@ -235,6 +237,14 @@ skew-gradient field of its own gradient, so each substep keeps ``H`` and the L²
 tolerance of its solve, for any basis. This is a reference method for the energy, and not a
 formulation that keeps the energy by construction. `projected = false` takes the plain gradient
 ``h`` in every substep, which does not keep ``H``: it is the control of the projected variant.
+
+The projected variant does not converge to the Vlasov solution as ``\tau \to 0`` at a fixed rank. The
+K-, S- and L-substeps use three different gradients, so their sum is not the projected Vlasov field
+unless the factors hold the gradient, that is, ``1`` and ``v^2`` in the span of `V`, and ``1`` and
+``\phi`` in the span of `X`. In one grid test with `:strang` composition at rank 8, the relative
+error of ``f`` against a full-rank RK4 reference at ``t = 0.5`` is 7.2e-3 for ``\tau = 0.05`` and
+1.1e-2 for ``\tau = 0.0125``, against 1.7e-4 and 3.2e-5 with `projected = false`. Use the
+projected variant to test the energy, not to compute a solution.
 
 `:lie` is the composition K(τ) S(τ) L(τ), and `:strang` the symmetric composition
 K(τ/2) S(τ/2) L(τ) S(τ/2) K(τ/2), each field self-consistent at its own state. Each substep solves
@@ -379,7 +389,8 @@ the explicit ``f^-`` CFL limit, solves the coupled K-, L- and S-substeps by Schu
 the odd part with cached-linearization Newton–GMRES, and defaults to `truncation = :weighted`
 (`weight_sigma = 2`) so truncated velocity modes decay toward the velocity boundary while keeping
 the exact moments ``\rho``, ``\kappa``, ``J`` and exact quadratic energy (``H`` or ``\tilde{H}``)
-together with the ``L^2`` norm on the S-step.
+together with the ``L^2`` norm on the S-step. The truncation after the S-step does not keep the
+``L^2`` norm and can increase it, and a step does not keep the momentum.
 
 ```julia
 method = LowRankParityMidpoint((12, 12); truncation = :weighted, weight_sigma = 2.0)
@@ -428,7 +439,8 @@ H = husimi_distribution(d, basis.x, basis.v)
 
 [`CoadjointSplitting`](@ref)`(; order = 2, tol = nothing, max_iterations = 20)` evolves a
 [`CoadjointOrbitDistribution`](@ref) without any velocity-space CFL restriction via exact
-Lie–Poisson unitary / ``M``-unitary split-step flows:
+Lie–Poisson unitary / ``M``-unitary split-step flows. The splitting itself is unstable for a ``\tau``
+of the order of the inverse plasma frequency:
 
   - On [`CoadjointFourierBasis`](@ref), `order = 2` applies symmetric Strang splitting
     ``V(\tau/2) \circ T(\tau) \circ V(\tau/2)`` with exact pointwise potential phase kicks and
@@ -485,7 +497,9 @@ invs = coadjoint_invariants(d)
 linear quantum Fokker–Planck collision operator to a state on a [`CoadjointFourierBasis`](@ref).
 Its jump operators join neighbouring lattice momenta; the heating jumps carry the
 detailed-balance factor ``e^{-\Delta E / (2 T_{\mathrm{eq}})}``, so the Lindblad generator
-vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``.
+vanishes on the discrete Gibbs state ``e^{-H_{\mathrm{kin}} / T_{\mathrm{eq}}}``. The collisions
+keep the spatial density up to ``O(\hbar^2)`` as long as the state does not reach the edge of the
+momentum lattice.
 [`coadjoint_collision_step!`](@ref)`(d, coll, dt, ws)` applies the exact trace-preserving Kraus
 channel
 

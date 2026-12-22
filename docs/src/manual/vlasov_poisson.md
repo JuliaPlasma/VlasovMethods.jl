@@ -313,13 +313,19 @@ On a symmetric velocity domain ``[-V, V]``, the unshifted Hamiltonian ``h = \phi
 an ``O(V^2 / (h_x h_v))`` boundary-streaming contribution in ``\bar{T}`` at ``v = \pm V``. Passing
 `energy_gauge = ShiftedKineticEnergy()` to [`VlasovPoisson`](@ref)`(dist, potential; energy_gauge)`
 replaces ``h`` with the shifted Hamiltonian ``\tilde{h} = \phi + (v^2 - V^2) / 2``, whose
-kinetic-energy term vanishes at ``v = \pm V`` and removes that wall stiffness while keeping total
-antisymmetry, ``L^2`` conservation, the same boundary mass flux, and the shifted quadratic energy
+kinetic-energy term vanishes at ``v = \pm V`` and removes that ``V^2`` contribution while keeping
+total antisymmetry, ``L^2`` conservation, the same boundary mass flux of a given ``f``, and the
+shifted quadratic energy
 
 ```math
 \tilde{H} = H - \frac{V^2}{2} M = \int\!\!\int \frac{v^2 - V^2}{2} f \, dx \, dv +
 \frac{1}{2} \int (\phi')^2 \, dx .
 ```
+
+A contribution of order ``\|\phi\|_\infty / (h_x h_v)`` at ``v = \pm V`` stays, so the stiffness
+still grows with the mesh. The step keeps ``\tilde{H}`` and not ``H``: the physical energy changes by
+``\Delta H = (V^2 / 2) \, \Delta M`` where the mass is not kept. A constant ``\tilde{H}`` therefore
+does not show a constant ``H``; read the mass beside it.
 
 The default is [`UnshiftedKineticEnergy`](@ref); [`ShiftedKineticEnergy`](@ref) requires exact
 endpoint symmetry `leftendpoint(domain(vbasis)) == -rightendpoint(domain(vbasis))` on any uniform
@@ -342,6 +348,49 @@ model = VlasovPoisson(dist, Potential(xbasis))
 run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
 ```
 
+### Wall-projected bracket
+
+The keyword `bracket` of [`VlasovPoisson`](@ref) selects the discrete bracket of the spline model.
+The default, [`CyclicBracket`](@ref), is ``\bar{T}``. [`WallProjectedBracket`](@ref) applies
+``\bar{T}`` to projected arguments on any velocity domain ``[a, b]``, symmetric or asymmetric,
+
+```math
+T'(f, g, h) = \bar{T}(P f, P g, P h) , \qquad P g = g - \ell_1(g) \, 1 , \qquad
+\ell_1(g) = \frac{1}{2 L} \int_0^L \big( g(x, a) + g(x, b) \big) \, dx .
+```
+
+``T'`` is totally antisymmetric, and ``T'(\cdot, \cdot, 1) = 0`` because ``P 1 = 0``. The model
+therefore conserves the mass, the energy ``H`` and the ``L^2`` norm, also while ``f`` does not
+vanish at the ends of the velocity domain. Unlike [`ShiftedKineticEnergy`](@ref),
+[`WallProjectedBracket`](@ref) accepts asymmetric velocity domains ``[a, b]``; it requires a clamped
+`Free()` velocity `BSplineBasis` and throws an `ArgumentError` otherwise. On a symmetric velocity
+domain ``[-V, V]``, the two brackets conserve:
+
+| bracket and gauge | mass ``M`` | ``H`` | ``H - (V^2/2) M`` | ``L^2`` norm |
+|:--|:--|:--|:--|:--|
+| `CyclicBracket`, unshifted | if ``f(\pm V) = 0`` | yes | if ``f(\pm V) = 0`` | yes |
+| `CyclicBracket`, shifted | if ``f(\pm V) = 0`` | if ``f(\pm V) = 0`` | yes | yes |
+| `WallProjectedBracket`, either gauge | yes | yes | yes | yes |
+
+The kinetic-energy gauge has no effect on the field of ``T'``, because a constant in ``h`` has none.
+The projection also removes the ``O(V^2 / (h_x h_v))`` contribution at ``v = \pm V`` on a symmetric
+velocity domain. These limits hold:
+
+- ``\ell_1`` is a mean over ``x``, so ``T'`` is not local in ``x``: the mass that crosses the ends of
+  the velocity domain returns to the outermost velocity functions at every ``x``.
+- The contribution of order ``\|\phi\|_\infty / (h_x h_v)`` at ``v = \pm V`` remains, as for
+  ``\bar{T}``.
+- The momentum is not conserved in general, and the Jacobi identity is not claimed.
+
+[`GalerkinMidpoint`](@ref) steps the model with either bracket. The spline
+[`ParitySplitting`](@ref) and [`ParityMidpoint`](@ref) step the `CyclicBracket` and throw an
+`ArgumentError` for the `WallProjectedBracket`.
+
+```julia
+model = VlasovPoisson(dist, Potential(xbasis); bracket = WallProjectedBracket())
+run!(GalerkinMidpoint(model, (0.0, 2.0), 0.05), tempname(; suffix = ".hdf5"))
+```
+
 ### Spline parity splitting
 
 On a clamped `Free()` velocity `BSplineBasis` over a uniform symmetric interval ``[-V, V]``,
@@ -353,6 +402,15 @@ stage2_solver, tol, max_iterations)` splits the coefficient matrix as ``A = F_0 
 explicit half steps) and ``f^+`` (linear implicit midpoint step with ``f^-`` frozen), conserving
 the model's quadratic energy (``H`` or ``\tilde{H}``) to the Stage 2 solve tolerance by
 construction.
+
+The composed splitting step (with explicit ``f^-`` half steps) is stable only while ``\tau`` times
+the spectral radius of the field stays below a bound of order one. The radius grows with the mesh in
+both gauges. For the state ``(1 + 0.5 \cos(x/2)) M(v)``, with the Maxwellian ``M``, on 32 × 64 cubic
+splines with ``V = 6``, runs of 200 steps are stable up to ``\tau`` near 0.009 in the shifted gauge
+and near 0.0008 in the unshifted one. Above the limit ``f^-`` can grow until the Stage 2 solve
+throws an `ErrorException`, which reports non-convergence or a non-finite iterate and not the
+instability; `run!` has no stability check, so a shorter run can return the grown state without an
+error.
 
 The `background` argument accepts `nothing` (the ``x``-mean of the even part of the initial
 coefficients), an even velocity vector of length ``n_v``, or an ``x``-dependent ``R_v``-even
@@ -385,9 +443,11 @@ run!(method, tempname(; suffix = ".hdf5"))
 coupled parity equations by the implicit midpoint rule on both `GridDistribution` and
 `TensorSplineDistribution` models, eliminating the explicit ``f^-`` CFL limit while conserving
 both the model's quadratic energy (``H`` or ``\tilde{H}``) and the ``L^2`` norm to the solver
-tolerance. Each step eliminates the odd component ``f^-`` via the Schur complement into a reduced
-system on the even component ``f^+`` (half the velocity unknowns), solved by cached-linearization
-Newton–GMRES.
+tolerance. On a spline model the step is still limited by its solve: for a large ``\tau`` the
+round-off of the residual exceeds the default tolerance, and the run stops with an
+`ErrorException`. Each step eliminates
+the odd component ``f^-`` via the Schur complement into a reduced system on the even component
+``f^+`` (half the velocity unknowns), solved by cached-linearization Newton–GMRES.
 
 ```julia
 method = ParityMidpoint(model, (0.0, 10.0), 0.05)

@@ -156,6 +156,7 @@ const NEW_EXPORTS = Symbol[
     :CoadjointSplitting,
     :CoadjointWorkspace,
     :CollisionIntegrator,
+    :CyclicBracket,
     :DiscreteGradientScheme,
     :DoubleMaxwellian2D,
     :GalerkinMidpoint,
@@ -177,6 +178,7 @@ const NEW_EXPORTS = Symbol[
     :SplineFactorSpace,
     :TensorSplineDistribution,
     :UnshiftedKineticEnergy,
+    :WallProjectedBracket,
     :animate_collision_comparison,
     :animate_collision_evolution,
     :bkw_density,
@@ -225,8 +227,10 @@ const NEW_EXPORTS = Symbol[
     # so it is not an export here and a caller has to reach it at its own package
     @test !(:ReducedTensor in names(VlasovMethods))
 
-    # `KineticEnergyGauge` is the unexported abstract trait of the kinetic-energy gauges
+    # `KineticEnergyGauge` is the unexported abstract trait of the kinetic-energy gauges, and
+    # `SplineBracket` that of the brackets of the spline model
     @test !(:KineticEnergyGauge in names(VlasovMethods))
+    @test !(:SplineBracket in names(VlasovMethods))
 
     # The eight replaced collision-plotting names are removed with no deprecated aliases.
     for removed in (:plot_collision_distribution, :plot_drift,

@@ -2694,7 +2694,190 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
-### K292 · The failure-path `run!` tests of grid `ParitySplitting`, grid `ParityMidpoint` and spline `ParityMidpoint` do not assert the open HDF5 handle count with `GC.enable(false)` and `open_hdf5_files()`.
+### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `tstep::Real; tol::Real = 4eps(T)`,
+  `src/splinebased/parity_midpoint.jl` `tol::Real = 64 * eps(T), max_iterations::Integer = 20`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)`, `V = 6`, `τ = 0.05` and the shifted gauge,
+  `GalerkinMidpoint` with default arguments stops at step 1 on 32 × 64 and 64 × 128 cubic splines,
+  and at step 4 on 16 × 32. On 64 × 128 it needs `tol = 64eps(T)`. The smallest residual that the
+  solve reaches is 5.4, 15.9 and 74 `eps ‖A‖` for (16 × 32, `τ = 0.05`), (32 × 64, 0.05) and
+  (32 × 64, 0.2): it grows with the mesh and the step, so no fixed default fits every run. The
+  spline `ParityMidpoint` runs at `τ = 0.05` and 0.2 on 32 × 64 and stops at `τ = 0.5` with
+  `‖F‖ = 3.3e-13`. The tests pass a larger tolerance by hand.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K293 · Above its step limit, the spline `ParitySplitting` reports a solve that did not converge, not the instability that causes it.
+
+- **location:** `src/splinebased/parity.jl` `max_iterations::Integer = 10) where {T}`
+- **evidence:** The composed `ParitySplitting` step (with explicit `f⁻` half-steps) is unstable
+  above a step limit. `‖f‖` grows first, by
+  factors of 1.4 to 170 in the runs of the audit, and then the Stage 2 solve throws "did not
+  converge in 10 iterations". A user who raises `max_iterations` gets the same failure later. The
+  limits on a grid of steps with the ratio `√2`, 200 steps, are 0.0125 (16 × 32 and 32 × 32) and
+  0.0088 (32 × 64) in the shifted gauge, and 0.0044, 0.0022 and 0.0008 in the unshifted one.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V grid, tensor-spline or low-rank state, and the spline scripts report the energy of the gauge only.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _spline_energy(`,
+  `scripts/spline_parity_benchmark.jl`, `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
+- **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
+  grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
+  state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
+  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift
+  4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change `|ΔH| / |H₀|` of
+  4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
+  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
+  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
+  report the first number only. The low-rank steps return no norm of the part that the truncation
+  discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
+  grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
+  mass and energy are at round-off. The parity methods have no `run!` that writes these numbers.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate, and the collision step costs `O(N³)`.
+
+- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`,
+  `src/coadjoint/collisions.jl` `function _kraus_recompress!(`
+- **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
+  `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
+  `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
+  collisional Strang step has order one (0.94 and 0.99 measured), because the Kraus channel is
+  first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
+  channel; no docstring states the order of the Strang step or that the two invariants are lost.
+  With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
+  at `rmax = 16` and to 0.225 at `rmax = 8`. The step works on dense `N × N` matrices and took 58 to
+  99 ms at `N = 512` and rank 8, against less than 0.2 ms for a collisionless step.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K296 · The coadjoint splitting is unstable at large steps, and the test of its CFL-free stepping is too short and too loose to see it.
+
+- **location:** `src/coadjoint/integrator.jl` `CFL-free exact-Lie–Poisson split-step`,
+  `test/coadjoint/integrator.jl` `@testset "CFL-free stability and Husimi positivity`
+- **evidence:** The step has no CFL limit from the velocity, but the splitting has a limit of the
+  order of the inverse plasma frequency. After 300 steps on `N = 64`, `ħ = 0.375`, rank 24, a
+  Maxwellian with a perturbation of 1e-3 has its energy raised from 5.36 to 7.58 at `τ = 1.5` and to
+  67.9 at `τ = 1.9` with order 2, and to 13.2 at `τ = 1.5` with order 4. The test takes 10 steps of
+  `τ = 1.5` and accepts an energy change of 20 %.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K297 · The coadjoint constructors rescale the mass without a report of what the truncated state lost.
+
+- **location:** `src/coadjoint/distribution_3d.jl` `if rescale_mass && R < N_tot`,
+  `src/coadjoint/distribution_2d.jl`, and the keyword `rescale_mass` of the Maxwell states
+- **evidence:** The 2D example of the manual, `rmax = 12`, holds 38 % of the mass before the
+  rescaling, and its kinetic energy per mass is 0.23 instead of 1.0. The 3D example, `rmax = 8`,
+  holds 12 % and has 0.26 instead of 1.5. The mass of the returned state is right in both, so
+  nothing shows the loss. In 1D a lattice with `v_max = 2` for a wider `f₀` keeps 2.0 of a mass of
+  12.6, and the negative part of an `f₀` that changes sign is clipped, both without a message.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K298 · `coadjoint_magnetic_hbar` takes the number of modes per axis as `rank`, not the rank of the 2D state.
+
+- **location:** `src/coadjoint/magnetic.jl` `function coadjoint_magnetic_hbar(`
+- **evidence:** The target `min(Lx, Ly) V_eff / (π rank)` is the formula of one dimension, while a 2D
+  state needs about `rank²` orbitals at that `ħ`. With `rank = 64` and 64 orbitals the state holds
+  15 % of the mass of a Maxwellian; with `rank = 8` and 64 orbitals it holds 99.97 %. The docstring
+  does not say which rank it means.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K299 · The 1D2V kinetic Maxwell constructor ignores `A1_bar`, and `coadjoint_landau_maxwell_state` ignores the initial `A`, so both take the distribution at the canonical momentum.
+
+- **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)`,
+  `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(xq[q_idx], vm, v2)`,
+  `src/coadjoint/maxwell_2d.jl` `function coadjoint_landau_maxwell_state(`
+- **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`, on the
+  Fourier and on the spline basis, and its docstring names the shift of `v₂` only. With
+  `A1_bar = 1`, `q = -1` and an `f₀` centred at zero, the state has the mean velocity 1 and the
+  kinetic energy per mass 1.0 instead of 0.5. `coadjoint_landau_maxwell_state` in 2D ignores the
+  initial `A`: with an amplitude of 1 the kinetic energy per mass along `x` is 0.749, against 0.496
+  from the constructor that takes `f₀`. A test, `test/coadjoint/maxwell_distribution.jl`
+  `inv_shift_kw.energy_kinetic_x - inv_base_kw.energy_kinetic_x`, asserts the present value in 1D2V.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K300 · The Wigner readout, and the Husimi readout on `CoadjointFourierBasis`, repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
+
+- **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
+- **evidence:** For a Maxwellian on a `CoadjointFourierBasis` lattice with `v_max = 6`, both
+  readouts give their value at `v = 0` again at `v = 12`, where `f` is 5e-32 (on
+  `CoadjointSplineBasis`, `_husimi_impl` evaluates at Gauss quadrature nodes rather than uniform
+  `hx` multiples, so only Wigner has that period). A strong Landau run on a lattice with
+  `v_max = 3` loses a momentum of 0.14 per unit mass by `t = 20`, against 3e-6 with `v_max = 6`,
+  while the relative energy change is 2e-4 in both.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K301 · No test measures the error in `ħ` of a coadjoint run against the classical limit.
+
+- **location:** `test/coadjoint/integrator.jl`
+- **evidence:** The coadjoint methods solve a quantum problem whose error in `ħ` is part of every
+  result, and no test measures how it falls with `ħ`. `test/coadjoint/maxwell_integrator.jl`
+  `@testset "GEMPIC Weibel instability growth rate (Float64)"` compares one Vlasov–Maxwell run, at
+  one `ħ`, with a reference growth rate; no Vlasov–Poisson test has such a reference. Landau
+  damping at `k = 0.5` with a fixed `v_max = 6` gives the rates -0.170, -0.159, -0.157 and -0.155 at
+  `ħ = 1.5`, 0.75, 0.375 and 0.19, against the classical -0.153, so a test of that trend is possible.
+- **kind:** missing test
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K302 · With `projected = true`, the default, `ImplicitMidpointSubsteps` does not converge to the Vlasov solution as the step vanishes, and its order test cannot see that.
+
+- **location:** `src/lowrank/projector_splitting_midpoint.jl` `struct ImplicitMidpointSubsteps`,
+  `test/lowrank/projector_splitting_midpoint.jl` `@testset "the orders" begin`
+- **evidence:** The K-, S- and L-substeps use the gradients `P_V h`, `P_X P_V h` and `P_X h`, whose
+  fields do not add up to the projected Vlasov field. Relative error of `f` against a full-rank RK4
+  reference at `t = 0.5`, grid state, Strang composition, for `τ = 0.05` and 0.0125: at rank 8,
+  7.2e-3 and 1.1e-2 with `projected = true`, against 1.7e-4 and 3.2e-5 with `projected = false`; at
+  rank 12, 2.2e-3 and 5.7e-3 against 1.7e-4 and 1.1e-5. The test fits the differences of successive
+  steps of the method itself, and compares Lie with Strang, so a common wrong limit passes. The
+  manual and the docstring state the limit.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K303 · A step of `LowRankParityMidpoint` changes the momentum, the cause is not located, and the momentum test uses a state whose momentum is zero by symmetry.
+
+- **location:** `src/lowrank/parity_midpoint.jl`, `test/lowrank/parity_midpoint.jl`
+  `@test abs(inv1.P - inv0.P)`
+- **evidence:** From a state with `P = 6.5` on a 32 × 64 grid with `v_max = 8` and rank (4, 4), 20
+  steps of 0.1 change `P` by 9.5e-4 (`:weighted`) and 1.5e-3 (`:unweighted`); the full-order
+  `ParityMidpoint` changes it by 4.8e-11. A domain of `v_max = 16` does not remove the change. In the
+  same runs the `L²` norm squared grows by 0.5 % and 1.6 %, because the truncated part is not
+  orthogonal to the part that is kept. Two candidates for the momentum are a basis `X̂⁻` that does not
+  hold the constant, and low-rank tails that cross the periodic velocity edge. The test state is
+  symmetric under `(x, v) → (-x, -v)`, so its momentum stays zero whatever the step does.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K304 · On the grid, the velocity basis of the `f⁻` substep of `LowRankParitySplitting` grows by 12 columns per rank and is dense in `v` from moderate ranks on, so the low rank does not lower the cost of a step there.
+
+- **location:** `src/lowrank/parity.jl` `function _velocity_range!(`
+- **evidence:** On the grid the range has `12 (r⁺ + 1)` columns, so it covers all of the `nv/2` odd
+  modes from `12 (r⁺ + 1) ≥ nv/2` on. On 128 × 256 at rank 12 a step takes 11 ms, against 1.4 ms of
+  the full-order `ParitySplitting`; on 256 × 512 at rank 12, where the range covers 156 of the 256 odd
+  modes, it takes 28 ms against 5 to 7 ms (minimum of 5 on a loaded machine, so the ratios count and
+  not the times). The docstring names dense temporaries at the largest ranks only.
+- **kind:** defect
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K305 · The training data of the HNN scale the positions by the square roots of the spectrum and leave the accelerations unscaled, so the fitted field is not a gradient in the reduced positions.
+
+- **location:** `scripts/bump_on_tail_common.jl` `hnn_data(X::AbstractMatrix`, `src/hnn.jl`
+  `the matching accelerations, of the same size`
+- **evidence:** By reading, without a run: with `y = x ./ sqrt.(Λ)` and the loss `‖∇_y H(y) - a‖²`,
+  the fit is `a_i = sqrt(Λ_i) ∂H/∂x_i`, a gradient in `x` only where all `Λ_i` are equal. The target
+  `sqrt.(Λ) .* a` would make it one.
+- **kind:** not verified
+- **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K306 · The failure-path `run!` tests of grid `ParitySplitting`, grid `ParityMidpoint` and spline `ParityMidpoint` do not assert the open HDF5 handle count with `GC.enable(false)` and `open_hdf5_files()`.
 
 - **location:** `test/gridbased/parity.jl` `@testset "failure: a solve that does not converge, $T"`
 - **evidence:** The failure-path `run!` tests in `test/gridbased/parity.jl`
@@ -2709,7 +2892,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request
 
-### K293 · None of the five parity and Galerkin test files asserts the HDF5 chunk sizes `(n, 1)` for `"z"` and `(1,)` for `"t"`.
+### K307 · None of the five parity and Galerkin test files asserts the HDF5 chunk sizes `(n, 1)` for `"z"` and `(1,)` for `"t"`.
 
 - **location:** `src/gridbased/parity.jl` `h5z = create_dataset(`
 - **evidence:** `_run_h5_trajectory!` creates `"z"` with `chunk = (n, 1)` (`src/gridbased/parity.jl`
@@ -2722,7 +2905,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request
 
-### K294 · No test verifies that `run!(::GalerkinMidpoint, h5file)` passes `show_progress = false` and suppresses `@showprogress`.
+### K308 · No test verifies that `run!(::GalerkinMidpoint, h5file)` passes `show_progress = false` and suppresses `@showprogress`.
 
 - **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `h5file, T, method.tspan, method.tstep, z0; show_progress = false) do s`
 - **evidence:** Flipping `show_progress = false` to `show_progress = true` in
@@ -2733,7 +2916,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request
 
-### K295 · `_validate_time_solver_args` accepts a positive `Float64` tolerance such as `1e-46` that underflows to `0.0f0` in `Float32`.
+### K309 · `_validate_time_solver_args` accepts a positive `Float64` tolerance such as `1e-46` that underflows to `0.0f0` in `Float32`.
 
 - **location:** `src/gridbased/parity.jl` `tol_T = T(tol)`
 - **evidence:** Converting `tol = 1e-46` to `T = Float32` in `src/gridbased/parity.jl`

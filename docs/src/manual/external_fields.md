@@ -45,9 +45,10 @@ VlasovMethods.magnetic_field(::RotatingField, t, x::SVector{3, T}) where {T} =
 
 [`SplittingMethod`](@ref) splits the equations of motion into the drift ``\dot{x} = v`` and the
 Lorentz force. The exact step of the drift is ``x \leftarrow x + h v``. The step of the Lorentz
-force is the Boris push, with the field evaluated at the start of the substep; with ``E = 0`` it
-is a rotation of the velocity about ``B``, which keeps ``|v|`` exactly. One step of the Strang
-composition is a half drift, two half pushes and a half drift.
+force is the Boris push, with the field evaluated at the middle of the time step; with ``E = 0``
+it is a rotation of the velocity about ``B``, which keeps ``|v|`` exactly. One step of the Strang
+composition is a half drift, two half pushes and a half drift. It has order two, also for a field
+that depends on time.
 
 The example below follows one particle of the charge ``-1`` in the uniform field
 ``B = e_z`` for ten gyration periods of ``2\pi``, with 32 steps per period:
