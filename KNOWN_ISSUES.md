@@ -1708,22 +1708,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-11; a limit of the form decided for the part: the restart `min(N, 64)`,
   the budget of 600 Arnoldi products, and an `ErrorException` with rollback when it runs out
 
-### K220 · The mixed density matrix and the mass sum of `coadjoint_collision_step!` overflow for weights near `floatmax(T)`.
-
-- **location:** `src/coadjoint/collisions.jl` `all(isfinite, R) ||`
-- **evidence:** the step forms `ρ' = Σ_j K_j U Λ Uᴴ K_jᴴ` (`src/coadjoint/collisions.jl`
-  `all(isfinite, R) ||` checks it) and the mass `sum(d.Λ)` (`src/coadjoint/collisions.jl`
-  `mass0 += Λ[a]`, used in the rescaling `src/coadjoint/collisions.jl` `scale = mass0 / kept`)
-  in plain `T` arithmetic. On overflow it throws `ErrorException` and leaves `d` unchanged. On
-  `CoadjointFourierBasis((0.0, 2π), 16; hbar = 0.2)`, four weights `floatmax(T) / 2` on the
-  orbital `e_1` throw `the mixed density matrix overflowed`, and with `rmax = 4` the two weights
-  `floatmax(T)` of an orthonormal pair throw `the eigendecomposition overflowed`, although each
-  weight is finite (the testset "Overflow throws and leaves the state unchanged" of
-  `test/coadjoint/collisions.jl`).
-- **kind:** defect
-- **found:** 2026-12-11; a limit of the decided form: plain `T` arithmetic with explicit
-  `isfinite` overflow checks and rollback, as for `coadjoint_step!` (K191)
-
 ### K221 · A finite velocity whose phase `v * s * hx / hbar` or `v * d / hbar` overflows makes `wigner_distribution` and `husimi_distribution` throw a `DomainError` from `cis`, not an `ArgumentError`.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
@@ -2739,10 +2723,9 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate, and the collision step costs `O(N³)`.
+### K295 · The rate `γ` of `CoadjointLindbladCollision` is not the physical collision rate.
 
-- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`,
-  `src/coadjoint/collisions.jl` `function _kraus_recompress!(`
+- **location:** `src/coadjoint/collisions.jl` `function CoadjointLindbladCollision(`
 - **evidence:** The mean velocity relaxes at about `γ hv² / T_eq` with `hv = 2πħ/L`. With `γ = 1` and
   `T_eq = 1` the measured rate is 0.116 at `hv = 0.375` and 0.032 at `hv = 0.1875`, so a smaller
   `ħ` switches the collisions off. The operator keeps neither the momentum nor the energy, and the
@@ -2750,8 +2733,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   first order in `γ dt`. The docstring of `coadjoint_collision_step!` states the order of the
   channel; no docstring states the order of the Strang step or that the two invariants are lost.
   With a rank cap the step cools an equilibrium: the kinetic energy per mass falls from 0.5 to 0.465
-  at `rmax = 16` and to 0.225 at `rmax = 8`. The step works on dense `N × N` matrices and took 58 to
-  99 ms at `N = 512` and rank 8, against less than 0.2 ms for a collisionless step.
+  at `rmax = 16` and to 0.225 at `rmax = 8`.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
