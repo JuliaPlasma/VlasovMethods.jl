@@ -334,7 +334,7 @@ end
 
 @testset "bracket table" begin
     # `main` on a short run prints the header and the two rows of the case.
-    header, rows... = printed_rows(() -> W.main(["nonlinear_landau", "0.25"]))
+    header, rows... = printed_rows(() -> W.main(["nonlinear_landau", "0.05"]))
     @test join(header, " ") == "case bracket dM dH dHe dC2 dP wall ms least distance"
     @test length.(rows) == [length(header) - 1, length(header)]
 
