@@ -90,8 +90,8 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Performance
 
-- **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank, not `O(N³)`
-  (the part of K295 on the cost; the part on the rate `γ` stays open).**
+- **A collision step of the coadjoint-orbit method costs `O(N log N)` at a fixed rank cap `rmax`,
+  not `O(N³)` (the part of K295 on the cost; the part on the rate `γ` stays open).**
   `coadjoint_collision_step!` applies the jumps as shifts of the momentum lattice to the orbitals
   and takes the eigenpairs of the new state from a QR decomposition of an `N × 3r` factor and an
   eigenproblem of size `min(N, 3r)`, in place of dense `N × N` products and an `N × N`
@@ -116,8 +116,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   | 64 | 64 | 0.716 ms | 0.876 ms | 0.916 MB | 0.851 MB | 0.0200 ms |
   | 128 | 128 | 4.83 ms | 5.69 ms | 3.53 MB | 3.14 MB | 0.175 ms |
 
-  At full rank a step is slower than on the base, by 18 to 22 % here. A warm step at rank `rmax`
-  allocates 0 bytes in every row. The times depend on the load of the machine.
+  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 18 to
+  22 % here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
+  load of the machine.
 - **`coadjoint_collision_step!` takes the weights relative to the largest one (closes K220).** A
   state whose weights sum to more than `floatmax(T)` no longer throws, as long as each new weight
   is finite. The step still throws an `ErrorException` and leaves the state unchanged where a new

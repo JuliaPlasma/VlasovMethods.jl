@@ -5,9 +5,9 @@
 #
 # The arguments are the N of the runs at rank 8, by default 64 128 256 512 1024 2048 4096; the runs
 # at full rank take N = 64 and 128. Uses public VlasovMethods names only, so the same script runs
-# unchanged on any revision. ħ = 0.375 is fixed. Each time is the minimum of 20 warm steps with one
-# BLAS thread, the bytes held are those of the collision operator and its workspace, and the
-# bytes allocated are the minimum of 5 warm steps.
+# unchanged on any revision that has the collision step. ħ = 0.375 is fixed. Each time is the
+# minimum of 20 warm steps with one BLAS thread, the bytes held are those of the collision operator
+# and its workspace, and the bytes allocated are the minimum of 5 warm steps.
 
 using LinearAlgebra: BLAS, qr
 using VlasovMethods

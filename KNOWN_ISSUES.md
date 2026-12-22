@@ -2908,3 +2908,19 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, the critic of the parity and Galerkin validation and HDF5 `run!` refactor
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
+
+### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
+
+- **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
+- **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
+  `ρ'` lose orthogonality in rare steps of a long run. On
+  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from a plane wave with `γ = 1`, `dt = 0.05`,
+  4000 steps and 200 values of `T_eq` between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a
+  run exceeds the bound in 3 runs in `Float32` (largest 4795 eps) and in none in `Float64`
+  (largest 3046 eps). At `60b85a9d`, where the step diagonalises the dense `N × N` matrix, it does
+  so in 1 run (7764 eps) and in 6 runs (11143 eps). The cases of the testset "Relative entropy to
+  the fixed point decreases towards Gibbs" in `test/coadjoint/collisions.jl` stay below the bound
+  on an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
+- **kind:** defect
+- **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
+  its pull request

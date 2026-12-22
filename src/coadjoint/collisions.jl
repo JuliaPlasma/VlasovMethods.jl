@@ -424,7 +424,9 @@ and does not allocate.
 
 None of the three Kraus operators raises the rank ``r`` of `d`, so ``\rho'`` has a factor of ``3 r``
 columns, on which the step works in the momentum representation. With ``N`` modes a step costs
-``O(N r \log N + N r^2)`` operations, which is ``O(N \log N)`` at a fixed rank.
+``O(N r \log N + N r^2)`` operations, where a `d` below the rank cap counts with ``r`` equal to
+`coll.rmax`. This is ``O(N \log N)`` at a fixed rank and a fixed `coll.rmax`, and ``O(N^3)`` at
+the default `rmax = length(basis)`.
 
 For `coll.γ == 0` or `dt == 0`, returns `d` unchanged, without writing to `d.U` and `d.Λ`.
 

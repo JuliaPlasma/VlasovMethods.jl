@@ -121,13 +121,13 @@ end
 _mass_tol(::Type{Float64}) = 1e-13
 _mass_tol(::Type{Float32}) = 1.0f-5
 # The mass error of the long relaxation run accumulates over thousands of steps. Float32: the
-# bound is about 840 eps(Float32). The error reaches 3.64e-5 on x86_64 CI, and 1.06e-5 to 1.29e-5
-# elsewhere.
+# bound is about 840 eps(Float32), and the error reaches 2.2e-5 on an Apple M4 Max.
 _long_run_mass_tol(::Type{Float64}) = _mass_tol(Float64)
 _long_run_mass_tol(::Type{Float32}) = 1.0f-4
 _unitary_tol(::Type{Float64}) = 1e-12
 # Float32: the eps multiple that the Float64 bound allows, 4096 eps. LAPACK's ?heevr loses
-# orthogonality on the cluster of near-zero eigenvalues of ρ', measured up to 593 eps at N = 16.
+# orthogonality on the cluster of near-zero eigenvalues of ρ', in single steps of the relaxation
+# runs by up to 1717 eps (N = 16, Apple M4 Max).
 _unitary_tol(::Type{Float32}) = 4096 * eps(Float32)
 _kraus_tol(::Type{Float64}) = 1e-13
 _kraus_tol(::Type{Float32}) = 1.0f-5

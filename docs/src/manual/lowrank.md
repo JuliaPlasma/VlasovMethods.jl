@@ -513,8 +513,9 @@ non-negative and the mass is conserved to round-off for every `dt ≥ 0` with a 
 explicit-Euler Lindblad update ``\rho + \Delta t\, \mathcal{D}(\rho)`` also conserves the mass,
 because ``\mathcal{D}`` is trace-free, but its eigenvalues turn negative for a large `dt`. The
 fixed point of the channel is the Gibbs state up to ``O(\gamma \Delta t)``.
-At a fixed rank a step costs ``O(N \log N)`` operations for ``N`` modes, and the operator and its
-workspace hold ``O(N)`` numbers.
+At a fixed rank cap `rmax` a step costs ``O(N \log N)`` operations for ``N`` modes, and the operator
+and its workspace hold ``O(N)`` numbers; at the default `rmax = length(basis)` these are
+``O(N^3)`` and ``O(N^2)``.
 [`coadjoint_step!`](@ref)`(d, method, coll, ws, τ)` combines two collision half steps with the
 collisionless step in a Strang splitting:
 
