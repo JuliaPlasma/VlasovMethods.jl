@@ -36,7 +36,8 @@ function _make_perturbed_state(basis::AbstractCoadjointBasis{T};
         p2_domain::Tuple{T, T} = (T(-3.2), T(3.6))) where {T <: AbstractFloat}
     L = basis.L
     k0 = T(2) * T(π) / L
-    f0 = _maxwell_test_f0(T, L)
+    # f0 takes v1 = p1 - q A1_bar, so this drift centres the distribution at p1 = 0.3
+    f0 = _maxwell_test_f0(T, L; v1_drift = T(0.3) - q * A1_bar)
     A2_init = x -> T(0.22) * sin(k0 * T(x)) + T(0.08) * cos(T(2) * k0 * T(x))
     E2_init = x -> T(-0.15) * cos(k0 * T(x)) + T(0.07) * sin(T(2) * k0 * T(x))
     return CoadjointMaxwellState(basis, f0, p2_domain, Np2, A2_init, E2_init;

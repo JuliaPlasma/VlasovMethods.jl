@@ -535,6 +535,115 @@ end
         end
     end
 
+    @testset "Landau state with an initial potential, $T" for T in (Float64, Float32)
+        L = T(4π)
+        perp(E) = exp(-E) / T(2π)
+        one2(x, y) = one(T)
+        zero2(x, y) = zero(T)
+        # Largest deviation of the weight of every `stride`-th orbital from (2πħ)² F_perp of the
+        # kinetic energy that the invariants give for that orbital alone, relative to Λ[1]
+        function weight_error(st, stride)
+            maximum(1:stride:size(st, 3)) do c
+                orbital = CoadjointMaxwellState2D(st.basis, st.U[:, :, c:c], T[1],
+                    st.Ax, st.Ay, st.Ex_perp, st.Ey_perp; q = st.q, B0 = st.B0)
+                i = coadjoint_maxwell_invariants(orbital)
+                energy = (i.energy_kinetic_x + i.energy_kinetic_y) / i.mass
+                abs(st.Λ[c] - (2 * T(π) * st.basis.hbar)^2 * perp(energy)) / st.Λ[1]
+            end
+        end
+        energy_along_x(st) = (i = coadjoint_maxwell_invariants(st);
+            i.energy_kinetic_x / i.mass)
+        tol = 256 * eps(T)
+
+        for (B0, ħ) in ((zero(T), one(T)), (one(T), T(4π / 12)))
+            basis = CoadjointFourierBasis2D(L, L, 16, 16; hbar = ħ)
+            state(Ax) = coadjoint_landau_maxwell_state(
+                basis, one2, perp, Ax, zero2, zero2, zero2; B0, rtol = 0)
+            st = state((x, y) -> cos(y / 2))
+            @test weight_error(st, 8) < tol
+            e0 = energy_along_x(state(zero2))
+            @test abs(energy_along_x(st) - e0) < 0.02
+            # Control: the orbitals of A = 0 with the same A, the profile of the canonical momentum
+            d = coadjoint_landau_distribution(basis, one2, perp; B0, rtol = 0)
+            control = CoadjointMaxwellState2D(
+                basis, d.U, d.Λ, st.Ax, st.Ay, st.Ex_perp, st.Ey_perp; B0)
+            @test energy_along_x(control) - e0 > 0.2
+            @test weight_error(control, 8) > 0.02
+        end
+
+        # Unequal axes, a domain off the origin and q ≠ -1, with both components of A, and with
+        # longitudinal parts that the projection removes or, without it, the gauge factors carry
+        q = T(1.3)
+        for B0 in (zero(T), T(0.8))
+            ħ = coadjoint_magnetic_hbar(L, T(3π), T(0.8), T(4), 96; q)
+            basis = CoadjointFourierBasis2D(
+                (T(-1), T(-1) + L), (T(2), T(2) + T(3π)), 12, 8; hbar = ħ)
+            ky = 2 * T(π) / T(3π)
+            Ax(x, y) = T(0.7) * cos(x / 2) + T(0.5) * sin(ky * y) + T(0.3)
+            Ay(x, y) = T(0.6) * cos(x / 2) + T(0.4) * cos(ky * y) - T(0.2)
+            for project_coulomb in (true, false)
+                st = coadjoint_landau_maxwell_state(
+                    basis, one2, perp, Ax, Ay, zero2, zero2;
+                    q, B0, rtol = 0, project_coulomb)
+                @test weight_error(st, 1) < tol
+            end
+        end
+
+        # A = 0 gives the factors of the distribution, bit for bit
+        for B0 in (zero(T), one(T))
+            basis = CoadjointFourierBasis2D(L, L, 12, 12; hbar = T(4π / 12))
+            g(x, y) = 1 + T(0.2) * cos(x / 2)
+            for (profile, rmax) in ((one2, 144), (one2, 48), (g, 48))
+                d = coadjoint_landau_distribution(basis, profile, perp; B0, rmax)
+                st = coadjoint_landau_maxwell_state(
+                    basis, profile, perp, zero2, zero2, zero2, zero2; B0, rmax)
+                @test st.U == d.U && st.Λ == d.Λ
+            end
+        end
+
+        # A uniform potential on a node of the velocity lattice changes no energy, also with a
+        # drift, which acts on the kinetic velocity
+        basis = CoadjointFourierBasis2D(L, L, 16, 16; hbar = one(T))
+        drifting(A) = coadjoint_maxwell_invariants(coadjoint_landau_maxwell_state(
+            basis, one2, E -> exp(-2 * E), (x, y) -> T(A), zero2, zero2, zero2;
+            drift = (T(0.5), zero(T))))
+        i0, i1 = drifting(0), drifting(1)
+        @test isapprox(i0.energy_kinetic_x / i0.mass, 0.25 + 0.125; rtol = 1e-2)
+        @test isapprox(i1.energy_kinetic_x / i1.mass, i0.energy_kinetic_x / i0.mass; rtol = 1e-2)
+
+        # Refusals, clipping and the zero state, with a uniform and with a non-uniform potential
+        basis = CoadjointFourierBasis2D(L, L, 6, 4; hbar = one(T))
+        for A in ((x, y) -> one(T), (x, y) -> cos(y / 2))
+            build(g, F; a = one(T), q = -one(T), kw...) = coadjoint_landau_maxwell_state(
+                basis, g, F, (x, y) -> a * A(x, y), zero2, zero2, zero2; q, kw...)
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: F_perp returned non-finite" build(
+                one2, E -> T(NaN))
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: F_perp must return a real number" build(
+                one2, E -> true)
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: g_xy returned non-finite" build(
+                (x, y) -> T(NaN), perp)
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: g_xy must return a real number" build(
+                (x, y) -> true, perp)
+            # q A itself overflows, and q A is finite but its kinetic energy is not
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: kinetic energy .* overflowed in" build(
+                one2, perp; q = sqrt(floatmax(T)), a = 4 * sqrt(floatmax(T)),
+                project_coulomb = false)
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: kinetic energy .* overflowed in" build(
+                one2, perp; q = T(4), a = sqrt(floatmax(T)), project_coulomb = false)
+            @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: kinetic energy .* overflowed in" coadjoint_landau_maxwell_state(
+                basis, one2, perp, zero2, (x, y) -> 4 * sqrt(floatmax(T)) * A(x, y),
+                zero2, zero2; project_coulomb = false)
+            clipped = build(one2, E -> E < 1 ? perp(E) : -one(T))
+            reference = build(one2, E -> E < 1 ? perp(E) : zero(T))
+            @test clipped.U == reference.U && clipped.Λ == reference.Λ
+            @test sum(clipped.Λ) > 0
+            for (g, F) in ((one2, E -> zero(T)), (zero2, perp))
+                empty = build(g, F)
+                @test size(empty) == (6, 4, 1) && empty.Λ == [zero(T)]
+            end
+        end
+    end
+
     @testset "magnetic kinetic substep against the discrete Landau exponential (K210)" begin
         # On a 2×2 grid every Poisson mode is a Nyquist mode, so the step is kinetic only. The
         # ground state is an eigenvector of the discrete Hamiltonian, so the exact exponential

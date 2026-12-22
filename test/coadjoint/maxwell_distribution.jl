@@ -372,9 +372,14 @@ end
             E1_kw = T(0.29)
             st_base_kw = CoadjointMaxwellState(
                 b, f0, (-P2, P2), 8, A2_fn, E2_fn; q = T(1.4), rmax = 4)
+            # f0 takes v1 = p1 - q A1_bar, so f0(x, v1 + q A1_bar, v2) gives both states the same
+            # orbitals. The sum rounds away from the node p1 of the lattice, which the truncation
+            # to 4 orbitals amplifies, so it is set to the nearest node.
+            node(p) = argmin(v -> abs(v - p), b.v)
             st_shift_kw = CoadjointMaxwellState(
-                b, f0, (-P2, P2), 8, A2_fn, E2_fn;
-                q = T(1.4), A1_bar = A1_kw, E1_bar = E1_kw, rmax = 4)
+                b, (x, v1, v2) -> f0(x, node(v1 + T(1.4) * A1_kw), v2), (-P2, P2), 8,
+                A2_fn, E2_fn; q = T(1.4), A1_bar = A1_kw, E1_bar = E1_kw, rmax = 4)
+            @test st_shift_kw.U == st_base_kw.U && st_shift_kw.Λ == st_base_kw.Λ
             @test st_shift_kw.A1_bar === A1_kw
             @test st_shift_kw.E1_bar === E1_kw
             f_base_kw = coadjoint_maxwell_fields(st_base_kw)
@@ -538,6 +543,52 @@ end
             @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 returned non-finite" CoadjointMaxwellState(
                 b, (x, v1, v2) -> 1.0e300, (-P2, P2), 4, g_zero, g_zero)
         end
+    end
+end
+
+@testset "f0 takes the kinetic velocity, $T" for T in (Float64, Float32)
+    dom = (zero(T), T(4π))
+    zero_fn(x) = zero(T)
+    maxwellian(v1, v2) = exp(-(v1^2 + v2^2) / 2) / T(2π)
+    f0(x, v1, v2) = (1 + T(0.1) * cos(x / 2)) * maxwellian(v1, v2)
+    bases = (CoadjointFourierBasis(dom, 32; hbar = T(0.75)),
+        CoadjointSplineBasis(dom, 32, 3; hbar = T(0.75)))
+    for b in bases
+        state(f, q, A1; A2 = zero_fn, Np2 = 12) = CoadjointMaxwellState(
+            b, f, (T(-6), T(6)), Np2, A2, zero_fn; q, A1_bar = A1)
+        moments(st) = (i = coadjoint_maxwell_invariants(st);
+            (i.momentum_x / i.mass, i.energy_kinetic_x / i.mass))
+
+        # A Maxwellian at rest stays at rest, with 1/2 per mass along x, for every A1_bar. The
+        # tolerance is the quadrature error of the spline basis.
+        for (q, A1) in ((-one(T), zero(T)), (-one(T), one(T)), (T(1.4), T(0.37)))
+            u, e = moments(state(f0, q, A1))
+            @test abs(u) < 2e-3
+            @test abs(e - 0.5) < 2e-3
+        end
+        # Control: f0 at the canonical p1 is a beam of velocity -q A1_bar.
+        u, e = moments(state((x, v1, v2) -> f0(x, v1 - 1, v2), -one(T), one(T)))
+        @test abs(u - 1) < 2e-3
+        @test abs(e - 1) < 2e-3
+
+        # Refusals, clipping and the zero state, with a uniform and with a non-uniform potential
+        for A2 in (zero_fn, x -> T(0.3) * sin(x / 2))
+            build(f; q = -one(T), A1 = one(T)) = state(f, q, A1; A2, Np2 = 2)
+            @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 returned non-finite" build(
+                (x, v1, v2) -> v1 > 1 ? T(NaN) : f0(x, v1, v2))
+            @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 must return a real number, got Bool" build(
+                (x, v1, v2) -> true)
+            @test_throws r"^ArgumentError: CoadjointMaxwellState: kinetic velocity .* overflowed in" build(
+                f0; q = sqrt(floatmax(T)), A1 = 2 * sqrt(floatmax(T)))
+            clipped = build((x, v1, v2) -> v1 > 0 ? f0(x, v1, v2) : -one(T))
+            reference = build((x, v1, v2) -> v1 > 0 ? f0(x, v1, v2) : zero(T))
+            @test clipped.U == reference.U && clipped.Λ == reference.Λ
+            @test sum(clipped.Λ) > 0
+            empty = build((x, v1, v2) -> zero(T))
+            @test empty.Λ == zeros(T, 2) && empty.slice_ranges == [1:1, 2:2]
+        end
+        @test_throws r"^ArgumentError: CoadjointMaxwellState: kinetic velocity .* overflowed in" state(
+            f0, sqrt(floatmax(T)), zero(T); A2 = x -> 2 * sqrt(floatmax(T)))
     end
 end
 
