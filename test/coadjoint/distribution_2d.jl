@@ -552,9 +552,9 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative or non-finite Λ, non-finite U, and Bool entries in U / Λ
+    # Negative or non-finite Λ, non-finite U, and concrete Bool arrays U / Λ
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
-        T[-T(Inf), one(T)], Bool[true, false], Real[true, one(T)])
+        T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, bad_Λ)
     end
@@ -562,10 +562,6 @@ end
         basis, falses(Nx, Ny, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, fill(Complex(true, false), Nx, Ny, 2), Λ_ok)
-    U_any_bool = Array{Number, 3}(copy(U_ok))
-    U_any_bool[1, 1, 1] = true
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, U_any_bool, Λ_ok)
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -606,9 +602,9 @@ end
     @test size(dz_sep_uf) == (Nx, Ny, 1)
     @test dz_sep_uf.Λ == T[zero(T)]
 
-    # Non-finite or Bool f0 and invalid kwargs in general and separable constructors
+    # Non-finite f0 and invalid kwargs in general and separable constructors
     for bad_f in ((x, y, vx, vy) -> T(NaN), (x, y, vx, vy) -> T(Inf),
-        (x, y, vx, vy) -> -T(Inf), (x, y, vx, vy) -> true)
+        (x, y, vx, vy) -> -T(Inf))
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, bad_f)
     end
@@ -627,17 +623,14 @@ end
     # Separable constructor guards
     ok1(z) = one(T)
     nan1(z) = T(NaN)
-    bool1(z) = true
-    for bad1 in (nan1, bool1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, bad1, ok1, ok1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, bad1, ok1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, ok1, bad1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, ok1, ok1, bad1)
-    end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, nan1, ok1, ok1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, nan1, ok1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, ok1, nan1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, ok1, ok1, nan1)
     for bad_rx in (0, -1, Nx + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, ok1, ok1, ok1, ok1; rx = bad_rx)

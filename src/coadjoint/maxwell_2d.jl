@@ -32,17 +32,17 @@ function _validate_maxwell_2d_state(basis::CoadjointFourierBasis2D{T},
     _check_maxwell_2d_dims(
         basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, "CoadjointMaxwellState2D")
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState2D")
-    !_has_bool_numeric_entry(U) || throw(ArgumentError(
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) || throw(ArgumentError(
         "CoadjointMaxwellState2D: U entries must be numeric, not Bool"))
-    !_has_bool_real_entry(Λ) || throw(ArgumentError(
+    eltype(Λ) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: Λ entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ax) || throw(ArgumentError(
+    eltype(Ax) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: Ax entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ay) || throw(ArgumentError(
+    eltype(Ay) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: Ay entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ex_perp) || throw(ArgumentError(
+    eltype(Ex_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: Ex_perp entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ey_perp) || throw(ArgumentError(
+    eltype(Ey_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: Ey_perp entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 3}(U)
     Λ_T = Vector{T}(Λ)
@@ -181,7 +181,7 @@ function _init_maxwell_2d_field(basis::CoadjointFourierBasis2D{T},
     Base.require_one_based_indexing(vals)
     size(vals) == (basis.Nx, basis.Ny) || throw(DimensionMismatch(
         "CoadjointMaxwellState2D: $name has size $(size(vals)), expected ($(basis.Nx), $(basis.Ny))"))
-    !_has_bool_real_entry(vals) || throw(ArgumentError(
+    eltype(vals) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState2D: $name entries must be real numbers, not Bool"))
     out = Matrix{T}(vals)
     all(isfinite, out) || throw(ArgumentError(
@@ -210,8 +210,6 @@ function _init_maxwell_2d_field(basis::CoadjointFourierBasis2D{T},
         for i in 1:Nx
             xi = basis.x[i]
             raw = g(xi, yj)
-            !(raw isa Bool) || throw(ArgumentError(
-                "CoadjointMaxwellState2D: $name returned Bool $raw at ($xi, $yj)"))
             v = convert(T, raw)
             isfinite(v) || throw(ArgumentError(
                 "CoadjointMaxwellState2D: $name returned non-finite value $raw at ($xi, $yj)"))
@@ -317,8 +315,6 @@ function _build_maxwell_positive_factor_2d(basis::CoadjointFourierBasis2D{T}, f0
                     isfinite(vx) && isfinite(vy) || throw(ArgumentError(
                         "CoadjointMaxwellState2D: canonical velocity p - q * A overflowed in $T"))
                     f_raw = f0(x[i], yj, vx, vy)
-                    !(f_raw isa Bool) || throw(ArgumentError(
-                        "CoadjointMaxwellState2D: f0 must return a real number, got Bool $f_raw"))
                     fv = convert(T, f_raw)
                     isfinite(fv) || throw(ArgumentError(
                         "CoadjointMaxwellState2D: f0 returned non-finite value $f_raw " *
@@ -1391,25 +1387,4 @@ end
 function coadjoint_maxwell_step!(
         st::CoadjointMaxwellState2D, method::CoadjointMaxwellSplitting, τ::Real)
     return coadjoint_maxwell_step!(st, method, CoadjointMaxwellWorkspace(st), τ)
-end
-
-# Whether an array holds a `Bool` entry (or a `Complex` with a `Bool` part), which the state
-# constructors refuse; a concrete non-`Bool` element type answers without a scan.
-function _has_bool_numeric_entry(A::AbstractArray)
-    ET = eltype(A)
-    (ET === Bool || ET <: Complex{Bool}) && return true
-    if ET <: Complex
-        isconcretetype(real(ET)) && return false
-        return any(x -> real(x) isa Bool || imag(x) isa Bool, A)
-    end
-    isconcretetype(ET) && return false
-    return any(
-        x -> x isa Bool || (x isa Complex && (real(x) isa Bool || imag(x) isa Bool)), A)
-end
-
-function _has_bool_real_entry(A::AbstractArray)
-    ET = eltype(A)
-    ET === Bool && return true
-    isconcretetype(ET) && return false
-    return any(x -> x isa Bool, A)
 end

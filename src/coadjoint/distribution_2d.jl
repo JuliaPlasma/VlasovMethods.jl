@@ -247,13 +247,10 @@ function _validate_orbit_factors_2d(basis::CoadjointFourierBasis2D{T},
     1 <= R <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution2D: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
-    (eltype(U) !== Bool && !(eltype(U) <: Complex{Bool}) &&
-     (isconcretetype(eltype(U)) ||
-      !any(x -> x isa Bool || x isa Complex{Bool}, U))) ||
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution2D: U entries must be numeric, not Bool"))
-    (eltype(Λ) !== Bool &&
-     (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ))) ||
+    eltype(Λ) !== Bool ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 3}(U)
@@ -409,8 +406,6 @@ function _build_positive_factor_2d(
                 row_off = (j - 1) * Nx
                 for i in 1:Nx
                     f_raw = f0(x[i], yj, vxm, vyn)
-                    !(f_raw isa Bool) || throw(ArgumentError(
-                        "CoadjointOrbitDistribution2D: f0 must return a real number, got Bool $f_raw"))
                     fv = convert(T, f_raw)
                     isfinite(fv) || throw(ArgumentError(
                         "CoadjointOrbitDistribution2D: f0 returned non-finite value $f_raw " *
@@ -462,8 +457,6 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
     Fv_vals = Vector{T}(undef, N)
     for i in 1:N
         gv_raw = g(grid[i])
-        !(gv_raw isa Bool) || throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: g$axis_name must return a real number, got Bool $gv_raw"))
         gv = convert(T, gv_raw)
         isfinite(gv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: g$axis_name returned non-finite value $gv_raw at $(grid[i])"))
@@ -471,8 +464,6 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
     end
     for m in 1:N
         fv_raw = Fv(v[m])
-        !(fv_raw isa Bool) || throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: Fv$axis_name must return a real number, got Bool $fv_raw"))
         fv = convert(T, fv_raw)
         isfinite(fv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: Fv$axis_name returned non-finite value $fv_raw at $(v[m])"))
@@ -608,7 +599,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         row_off = (j - 1) * Nx
         for i in 1:Nx
             g_raw = g_xy(basis.x[i], yj)
-            (g_raw isa Real && !(g_raw isa Bool)) || throw(ArgumentError(
+            g_raw isa Real || throw(ArgumentError(
                 "coadjoint_landau_distribution: g_xy must return a real number, got $(typeof(g_raw)) $g_raw"))
             gv = convert(T, g_raw)
             isfinite(gv) || throw(ArgumentError(
@@ -629,7 +620,8 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
         F_perp, "coadjoint_landau_distribution")
     planck = (T(2) * T(π)) * basis.hbar
-    w = map(fα -> _scaled_prod(planck, fα, planck), f_perp)
+    planck2 = planck * planck
+    w = map(fα -> planck2 * fα, f_perp)
 
     w_sum = sum(w)
     if iszero(w_sum) || all(iszero, g_vals)

@@ -282,7 +282,7 @@ end
 function _eval_positive_profile(f, rx::Float64, name::AbstractString,
         caller::AbstractString; allow_zero::Bool = false)
     raw = f(rx)
-    (raw isa Real && !(raw isa Bool)) || throw(ArgumentError(
+    raw isa Real || throw(ArgumentError(
         "$caller: $name must return a real number, got $(typeof(raw)) $raw"))
     val = Float64(raw)
     if allow_zero
@@ -603,12 +603,14 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny)"))
+        eltype(g) !== Bool || throw(ArgumentError(
+            "$caller: modulation entries must be real numbers, got Bool"))
         idx = 0
         @inbounds for j in 1:Ny, i in 1:Nx
 
             idx += 1
             raw = g[i, j]
-            !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+            raw isa Real || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
             isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -622,7 +624,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
             for i in 1:Nx
                 idx += 1
                 raw = g(basis.x[i], yj)
-                !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+                raw isa Real || throw(ArgumentError(
                     "$caller: modulation callable must return a real number, got $(typeof(raw))"))
                 gv = convert(T, raw)
                 isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -648,11 +650,13 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
         Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny, Nz) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny, $Nz)"))
+        eltype(g) !== Bool || throw(ArgumentError(
+            "$caller: modulation entries must be real numbers, got Bool"))
         idx = 0
         @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
             idx += 1
             raw = g[i, j, l]
-            !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+            raw isa Real || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
             isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -668,7 +672,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
                 for i in 1:Nx
                     idx += 1
                     raw = g(basis.x[i], yj, zl)
-                    !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+                    raw isa Real || throw(ArgumentError(
                         "$caller: modulation callable must return a real number, got $(typeof(raw))"))
                     gv = convert(T, raw)
                     isfinite(gv) && gv >= zero(T) || throw(ArgumentError(

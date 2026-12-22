@@ -160,21 +160,21 @@ function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
     _check_maxwell_3d_dims(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp,
         "CoadjointMaxwellState3D")
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState3D")
-    !_has_bool_numeric_entry(U) || throw(ArgumentError(
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) || throw(ArgumentError(
         "CoadjointMaxwellState3D: U entries must be numeric, not Bool"))
-    !_has_bool_real_entry(Λ) || throw(ArgumentError(
+    eltype(Λ) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ax) || throw(ArgumentError(
+    eltype(Ax) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ay) || throw(ArgumentError(
+    eltype(Ay) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Az) || throw(ArgumentError(
+    eltype(Az) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Az entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ex_perp) || throw(ArgumentError(
+    eltype(Ex_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ey_perp) || throw(ArgumentError(
+    eltype(Ey_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ez_perp) || throw(ArgumentError(
+    eltype(Ez_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 4}(U)
     Λ_T = Vector{T}(Λ)
@@ -346,7 +346,7 @@ function _init_maxwell_3d_field(basis::CoadjointFourierBasis3D{T},
     size(vals) == (basis.Nx, basis.Ny, basis.Nz) || throw(DimensionMismatch(
         "CoadjointMaxwellState3D: $name has size $(size(vals)), " *
         "expected ($(basis.Nx), $(basis.Ny), $(basis.Nz))"))
-    !_has_bool_real_entry(vals) || throw(ArgumentError(
+    eltype(vals) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: $name entries must be real numbers, not Bool"))
     out = Array{T, 3}(vals)
     all(isfinite, out) || throw(ArgumentError(
@@ -378,8 +378,8 @@ function _init_maxwell_3d_field(basis::CoadjointFourierBasis3D{T},
             for i in 1:Nx
                 xi = basis.x[i]
                 raw = g(xi, yj, zl)
-                (raw isa Real && !(raw isa Bool)) || throw(ArgumentError(
-                    "CoadjointMaxwellState3D: $name returned non-real or Bool value $raw at ($xi, $yj, $zl)"))
+                raw isa Real || throw(ArgumentError(
+                    "CoadjointMaxwellState3D: $name returned non-real value $raw at ($xi, $yj, $zl)"))
                 v = convert(T, raw)
                 isfinite(v) || throw(ArgumentError(
                     "CoadjointMaxwellState3D: $name returned non-finite value $raw at ($xi, $yj, $zl)"))
@@ -402,7 +402,7 @@ function _build_maxwell_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
         vm = v[m]
         for i in 1:N
             f_raw = f1d(grid[i], vm)
-            (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+            f_raw isa Real || throw(ArgumentError(
                 "CoadjointMaxwellState3D: f$axis_name must return a real number, got $(typeof(f_raw)) $f_raw"))
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(

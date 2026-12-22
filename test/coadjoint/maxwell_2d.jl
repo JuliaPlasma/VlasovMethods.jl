@@ -498,30 +498,16 @@ end
             basis, U, Λ, Z, Z, Z, Z; q = bad_q)
     end
 
-    # Bool / Complex{Bool} / Complex{Real}(true, 0) rejection
+    # Concrete Bool / Complex{Bool} array rejection
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
         basis, fill(true, Nx, Ny, 2), Λ, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
         basis, fill(Complex{Bool}(true, false), Nx, Ny, 2), Λ, Z, Z, Z, Z)
-    U_creal = Array{Complex{Real}, 3}(U)
-    U_creal[1, 1, 1] = Complex{Real}(true, zero(T))
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
-        basis, U_creal, Λ, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, U, Bool[true, false], Z, Z, Z, Z)
-    Λ_real = Real[true, one(T)]
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState2D(
-        basis, U, Λ_real, Z, Z, Z, Z)
     Z_bool = fill(false, Nx, Ny)
-    Z_real_bool = Matrix{Real}(Z)
-    Z_real_bool[1, 1] = true
     for (Ax_, Ay_, Ex_, Ey_, pat) in (
         (Z_bool,
-        Z,
-        Z,
-        Z,
-        r"^ArgumentError: CoadjointMaxwellState2D: Ax entries must be real numbers, not Bool"),
-        (Z_real_bool,
         Z,
         Z,
         Z,
@@ -585,8 +571,6 @@ end
         basis, f0, Z, zeros(T, Nx + 1, Ny), Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ex_perp_init must be an AbstractMatrix" CoadjointMaxwellState2D(
         basis, f0, Z, Z, "not_callable", Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ey_perp_init returned Bool" CoadjointMaxwellState2D(
-        basis, f0, Z, Z, Z, (x, y) -> true)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ey_perp_init returned non-finite" CoadjointMaxwellState2D(
         basis, f0, Z, Z, Z, (x, y) -> T(NaN))
     @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState2D(
@@ -595,8 +579,6 @@ end
         basis, f0, Z_inf, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, f0, Z_bool, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 must return a real number, got Bool" CoadjointMaxwellState2D(
-        basis, (x, y, vx, vy) -> true, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 returned non-finite" CoadjointMaxwellState2D(
         basis, (x, y, vx, vy) -> T(Inf), Z, Z, Z, Z)
     if T === Float32

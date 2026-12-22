@@ -276,10 +276,10 @@ function _validate_orbit_factors_3d(basis::CoadjointFourierBasis3D{T},
     1 <= R <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution3D: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
-    !_has_bool_numeric_entry(U) ||
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution3D: U entries must be numeric, not Bool"))
-    !_has_bool_real_entry(Λ) ||
+    eltype(Λ) !== Bool ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 4}(U)
@@ -409,7 +409,7 @@ function _build_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
         vm = v[m]
         for i in 1:N
             f_raw = f1d(grid[i], vm)
-            (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+            f_raw isa Real || throw(ArgumentError(
                 "CoadjointOrbitDistribution3D: f$axis_name must return a real number, got $(typeof(f_raw)) $f_raw"))
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(
@@ -545,7 +545,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
             yj = basis.y[j]
             for i in 1:Nx
                 g_raw = g_xyz(basis.x[i], yj, zl)
-                (g_raw isa Real && !(g_raw isa Bool)) || throw(ArgumentError(
+                g_raw isa Real || throw(ArgumentError(
                     "coadjoint_landau_distribution: g_xyz must return a real number, got $(typeof(g_raw)) $g_raw"))
                 gv = convert(T, g_raw)
                 isfinite(gv) || throw(ArgumentError(
@@ -572,7 +572,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
     for m in 1:Nz
         vz_m = basis.vz[m]
         f_raw = F_vz(vz_m)
-        (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+        f_raw isa Real || throw(ArgumentError(
             "coadjoint_landau_distribution: F_vz must return a real number, got $(typeof(f_raw)) $f_raw"))
         fv = convert(T, f_raw)
         isfinite(fv) || throw(ArgumentError(
@@ -587,13 +587,13 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
 
     pairs = Vector{Tuple{T, Int, Int}}()
     sizehint!(pairs, N_xy * Nz)
-    # Product weight (2π ħ)² F_perp(E_α) Lz hvz F_vz(vz_m); no partial product under- or overflows
+    planck2 = planck * planck
     @inbounds for m in 1:Nz
         fz = f_z[m]
         iszero(fz) && continue
         for α in 1:N_xy
             iszero(f_xy[α]) && continue
-            w_prod = _scaled_prod(planck, f_xy[α], planck, z_fac, fz)
+            w_prod = planck2 * f_xy[α] * z_fac * fz
             iszero(w_prod) && continue
             push!(pairs, (w_prod, α, m))
         end

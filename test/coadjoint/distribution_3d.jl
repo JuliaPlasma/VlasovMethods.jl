@@ -592,9 +592,9 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative, non-finite, or Bool Λ and U
+    # Negative, non-finite, or concrete Bool arrays Λ and U
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
-        T[-T(Inf), one(T)], Bool[true, false], Real[true, one(T)])
+        T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
             basis, U_ok, bad_Λ)
     end
@@ -602,21 +602,6 @@ end
         basis, falses(Nx, Ny, Nz, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, fill(Complex(true, false), Nx, Ny, Nz, 2), Λ_ok)
-    U_any_bool = Array{Number, 4}(copy(U_ok))
-    U_any_bool[1, 1, 1, 1] = true
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
-        basis, U_any_bool, Λ_ok)
-    U_creal_bool = fill(Complex{Real}(true, zero(T)), Nx, Ny, Nz, 2)
-    U_cint_bool = fill(Complex{Integer}(true, false), Nx, Ny, Nz, 2)
-    U_cunion_bool = Complex{Union{Bool, Float64}}[Complex{Union{Bool, Float64}}(true, 0.0)
-                                                  for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz,
-    _ in 1:2]
-    U_num_creal_bool = Array{Number, 4}(copy(U_ok))
-    U_num_creal_bool[1, 1, 1, 1] = Complex{Real}(true, zero(T))
-    for U_bad_bool in (U_creal_bool, U_cint_bool, U_cunion_bool, U_num_creal_bool)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
-            basis, U_bad_bool, Λ_ok)
-    end
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -656,10 +641,9 @@ end
     @test size(dz_uf) == (Nx, Ny, Nz, 1)
     @test dz_uf.Λ == T[zero(T)]
 
-    # Separable constructor guards (non-finite / non-real / Bool return values, invalid kwargs)
+    # Separable constructor guards (non-finite / non-real return values, invalid kwargs)
     nan_f(coord, vel) = T(NaN)
     inf_f(coord, vel) = T(Inf)
-    bool_f(coord, vel) = true
     cbool_f(coord, vel) = Complex(true, false)
     creal_bool_f(coord, vel) = Complex{Real}(true, zero(T))
     complex_f(coord, vel) = Complex{T}(one(T), zero(T))
@@ -671,7 +655,7 @@ end
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fz returned non-finite" CoadjointOrbitDistribution3D(
             basis, ok_f, ok_f, bad_f)
     end
-    for bad_f in (bool_f, cbool_f, creal_bool_f, complex_f)
+    for bad_f in (cbool_f, creal_bool_f, complex_f)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fx must return a real number" CoadjointOrbitDistribution3D(
             basis, bad_f, ok_f, ok_f)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: fy must return a real number" CoadjointOrbitDistribution3D(

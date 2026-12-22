@@ -707,46 +707,32 @@ end
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; q = bad_q)
     end
 
-    # Bool rejection across concrete AND abstract/boxed containers on U, Λ, and all 6 fields
+    # Concrete Bool / Complex{Bool} array rejection on U, Λ, and all 6 fields
     U_bool = fill(true, Nx, Ny, Nz, 2)
     U_cbool = fill(Complex(true, false), Nx, Ny, Nz, 2)
-    U_creal = Array{Complex{Real}, 4}(U)
-    U_creal[1, 1, 1, 1] = Complex{Real}(true, 0.0)
-    U_num = Array{Number, 4}(U)
-    U_num[1, 1, 1, 1] = true
-    for bad_U in (U_bool, U_cbool, U_creal, U_num)
+    for bad_U in (U_bool, U_cbool)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: U entries must be numeric, not Bool" CoadjointMaxwellState3D(
             basis, bad_U, Λ, Z, Z, Z, Z, Z, Z)
     end
 
-    Λ_real_box = Real[1.0, true]
-    Λ_union = Union{Bool, Float64}[1.0, false]
-    for bad_Λ in (Bool[true, false], Λ_real_box, Λ_union)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, bad_Λ, Z, Z, Z, Z, Z, Z)
-    end
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Bool[true, false], Z, Z, Z, Z, Z, Z)
 
     Z_bool = fill(false, Nx, Ny, Nz)
-    Z_real_box = Array{Real, 3}(Z)
-    Z_real_box[1, 1, 1] = true
-    Z_union = Array{Union{Bool, T}, 3}(Z)
-    Z_union[1, 1, 1] = true
-    for bad_F in (Z_bool, Z_real_box, Z_union)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, bad_F, Z, Z, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, bad_F, Z, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, bad_F, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, bad_F, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, Z, bad_F, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, Z, Z, bad_F)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, fx, fy, fz, bad_F, Z, Z, Z, Z, Z)
-    end
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z_bool, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z_bool, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z_bool, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z_bool, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z_bool, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z, Z_bool)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Z_bool, Z, Z, Z, Z, Z)
 
     # Non-finite entries and negative Λ
     U_nan = copy(U)
@@ -772,7 +758,7 @@ end
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp contains non-finite" CoadjointMaxwellState3D(
         basis, U, Λ, Z, Z, Z, Z, Z, Z_inf)
 
-    # Separable constructor guards (rmax, rtol, non-real/Bool/non-finite f & field callables)
+    # Separable constructor guards (rmax, rtol, non-real/non-finite f & field callables)
     for bad_rmax in (0, -1, N_tot + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rmax" CoadjointMaxwellState3D(
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rmax = bad_rmax)
@@ -781,7 +767,7 @@ end
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rtol" CoadjointMaxwellState3D(
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rtol = bad_rtol)
     end
-    for bad_f in ((x, v) -> true, (x, v) -> 1.0 + 2.0im, (x, v) -> "bad")
+    for bad_f in ((x, v) -> 1.0 + 2.0im, (x, v) -> "bad")
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fx must return a real number" CoadjointMaxwellState3D(
             basis, bad_f, fy, fz, Z, Z, Z, Z, Z, Z)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fy must return a real number" CoadjointMaxwellState3D(
@@ -797,9 +783,7 @@ end
         basis, fx, fy, fz, zeros(T, Nx, Ny), Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init must have real entries" CoadjointMaxwellState3D(
         basis, fx, fy, fz, zeros(Complex{T}, Nx, Ny, Nz), Z, Z, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
-        basis, fx, fy, fz, (x, y, z) -> true, Z, Z, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real value" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> 1.0 + 1.0im, Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-finite" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> T(Inf), Z, Z, Z, Z, Z)
