@@ -391,9 +391,18 @@ end
         project_coulomb = true)
 
 Construct a positive rank-`R` 2D2V [`CoadjointMaxwellState2D`](@ref) in the exact discrete
-Landau eigenbasis (via [`coadjoint_landau_distribution`](@ref)) coupled to initial
-Coulomb-gauge electromagnetic fields `(Ax_init, Ay_init, Ex_perp_init, Ey_perp_init)` under
-a uniform external magnetic field ``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``.
+Landau eigenbasis coupled to initial Coulomb-gauge electromagnetic fields
+`(Ax_init, Ay_init, Ex_perp_init, Ey_perp_init)` under a uniform external magnetic field
+``\mathbf{B}_0 = B_0 \hat{\mathbf{z}}``.
+
+`F_perp` takes the energy of the kinetic velocity ``\mathbf{v} = \mathbf{p} - q \mathbf{A}``, less
+`drift`: it acts on the eigenvalues of the discrete kinetic Hamiltonian with the potential
+``\mathbf{A}`` that the state stores, after the projection where `project_coulomb = true`. With a
+uniform `g_xy`, `drift = (0, 0)` and no mass rescaling, the weight of an orbital is
+``(2\pi\hbar)^2 F_\perp`` of the kinetic energy that [`coadjoint_maxwell_invariants`](@ref) gives
+for it. For ``\mathbf{A} = 0`` the orbitals and weights are those of
+[`coadjoint_landau_distribution`](@ref). Throws `ArgumentError` where the kinetic energy of
+``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
 """
 function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
         g_xy, F_perp, Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
@@ -402,8 +411,6 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true,
         project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
-    d = coadjoint_landau_distribution(basis, g_xy, F_perp;
-        q, B0, drift, rmax, rtol, rescale_mass)
     Ax = _init_maxwell_2d_field(basis, Ax_init, "Ax_init")
     Ay = _init_maxwell_2d_field(basis, Ay_init, "Ay_init")
     Ex_perp = _init_maxwell_2d_field(basis, Ex_perp_init, "Ex_perp_init")
@@ -416,8 +423,22 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
             throw(ArgumentError(
                 "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
+    U, Λ, q_T, B0_T = _landau_orbitals_2d(
+        basis, g_xy, F_perp, q, B0, drift, rmax, rtol, rescale_mass,
+        "coadjoint_landau_maxwell_state", (Ax, Ay))
     return CoadjointMaxwellState2D(
-        basis, d.U, d.Λ, Ax, Ay, Ex_perp, Ey_perp; q = d.q, B0 = d.B0)
+        basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = q_T, B0 = B0_T)
+end
+
+# Peierls terms of the kinetic Hamiltonian with the potential (Ax, Ay), in the argument order of
+# `_build_landau_hamiltonian_2d`. The decomposition is that of q A.
+function _landau_peierls_2d(basis::CoadjointFourierBasis2D{T}, q::T, Ax::Matrix{T},
+        Ay::Matrix{T}, caller::AbstractString) where {T <: Union{Float32, Float64}}
+    qAx, qAy = q .* Ax, q .* Ay
+    _check_kinetic_energy(basis.vx, qAx, caller)
+    _check_kinetic_energy(basis.vy, qAy, caller)
+    return (_peierls_decompose_2d(basis, one(T), qAx, Val(1))...,
+        _peierls_decompose_2d(basis, one(T), qAy, Val(2))...)
 end
 
 # Peierls gauge phase q Λ / ħ of the gauge function Λ.

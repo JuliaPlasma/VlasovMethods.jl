@@ -590,14 +590,29 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         drift::Tuple{Real, Real} = (zero(T), zero(T)),
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: Union{Float32, Float64}}
+    U, Λ, q_T, B0_T = _landau_orbitals_2d(
+        basis, g_xy, F_perp, q, B0, drift, rmax, rtol, rescale_mass,
+        "coadjoint_landau_distribution")
+    return CoadjointOrbitDistribution2D(basis, U, Λ; q = q_T, B0 = B0_T)
+end
+
+# Orbitals and weights of the Landau states, with the charge and the field in `T`. `F_perp` acts
+# on the eigenvalues of the kinetic Hamiltonian with the vector potential `A = (Ax, Ay)`, or with
+# none.
+function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
+        q::Real, B0::Real, drift::Tuple{Real, Real}, rmax::Integer, rtol::Real,
+        rescale_mass::Bool, caller::AbstractString,
+        A::Tuple{Vararg{Matrix{T}}} = ()) where {T <: Union{Float32, Float64}}
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
-        "coadjoint_landau_distribution: rmax = $rmax must be an integer in 1:$N_tot"))
+        "$caller: rmax = $rmax must be an integer in 1:$N_tot"))
     rtol_T = _validate_rtol_2d(T, rtol)
-    q_T = _validate_charge_2d(T, q, "coadjoint_landau_distribution")
+    q_T = _validate_charge_2d(T, q, caller)
     B0_T = _validate_magnetic_field_2d(
-        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "coadjoint_landau_distribution")
-    ux, uy = _validate_drift_2d(T, drift, "coadjoint_landau_distribution")
+        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, caller)
+    ux, uy = _validate_drift_2d(T, drift, caller)
+    peierls = isempty(A) ? () : _landau_peierls_2d(basis, q_T, A..., caller)
+    zero_state() = (_canonical_unit_orbital_2d(basis), zeros(T, 1), q_T, B0_T)
 
     Nx, Ny = basis.Nx, basis.Ny
     g_vals = Vector{T}(undef, N_tot)
@@ -609,10 +624,10 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         for i in 1:Nx
             g_raw = g_xy(basis.x[i], yj)
             (g_raw isa Real && !(g_raw isa Bool)) || throw(ArgumentError(
-                "coadjoint_landau_distribution: g_xy must return a real number, got $(typeof(g_raw)) $g_raw"))
+                "$caller: g_xy must return a real number, got $(typeof(g_raw)) $g_raw"))
             gv = convert(T, g_raw)
             isfinite(gv) || throw(ArgumentError(
-                "coadjoint_landau_distribution: g_xy returned non-finite value $g_raw at ($(basis.x[i]), $yj)"))
+                "$caller: g_xy returned non-finite value $g_raw at ($(basis.x[i]), $yj)"))
             gv_pos = gv > zero(T) ? gv : zero(T)
             idx = row_off + i
             g_vals[idx] = gv_pos
@@ -627,24 +642,18 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
     V, f_perp = _build_landau_modes_2d(
         T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
         basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
-        F_perp, "coadjoint_landau_distribution")
+        F_perp, caller, peierls...)
     planck = (T(2) * T(π)) * basis.hbar
     w = map(fα -> _scaled_prod(planck, fα, planck), f_perp)
 
     w_sum = sum(w)
-    if iszero(w_sum) || all(iszero, g_vals)
-        return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
-    end
+    (iszero(w_sum) || all(iszero, g_vals)) && return zero_state()
 
     if g_const
         Λ_raw = g0 .* w
         perm = sortperm(Λ_raw; rev = true)
         Λ_all = Λ_raw[perm]
-        if iszero(Λ_all[1])
-            return CoadjointOrbitDistribution2D(
-                basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
-        end
+        iszero(Λ_all[1]) && return zero_state()
         thresh = rtol_T * Λ_all[1]
         r_tol = max(1, count(>=(thresh), Λ_all))
         R = min(Int(rmax), r_tol)
@@ -653,24 +662,21 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         if rescale_mass && R < N_tot
             Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
         end
-        return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+        return U_sel, Λ_sel, q_T, B0_T
     end
 
     active = findall(>(zero(T)), w)
     sqrt_g = sqrt.(g_vals)
-    A = Matrix{Complex{T}}(undef, N_tot, length(active))
+    B = Matrix{Complex{T}}(undef, N_tot, length(active))
     @inbounds for (col, α) in enumerate(active)
         sw = sqrt(w[α])
         for row in 1:N_tot
-            A[row, col] = (sqrt_g[row] * sw) * V[row, α]
+            B[row, col] = (sqrt_g[row] * sw) * V[row, α]
         end
     end
-    F = svd!(A)
+    F = svd!(B)
     Λ_all = Vector{T}(F.S .^ 2)
-    if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
-    end
+    iszero(Λ_all[1]) && return zero_state()
     thresh = rtol_T * Λ_all[1]
     r_tol = max(1, count(>=(thresh), Λ_all))
     R = min(Int(rmax), r_tol)
@@ -679,7 +685,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
     if rescale_mass && R < length(Λ_all)
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+    return U_sel, Λ_sel, q_T, B0_T
 end
 
 Base.eltype(::CoadjointOrbitDistribution2D{T}) where {T} = T
