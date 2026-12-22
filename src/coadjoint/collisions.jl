@@ -55,9 +55,9 @@ relative amounts ``h_v^2 / (6 T_{\mathrm{eq}})`` and ``h_v^2 / (4 T_{\mathrm{eq}
 [`coadjoint_collision_step!`](@ref) with ``m`` substeps raises them by ``\nu \Delta t / (2m)`` and
 ``\nu \Delta t / m``.
 
-The generator is ``\mathcal{D}(\rho) = \nu \tfrac{T_{\mathrm{eq}}}{h_v^2} \sum_m \left(L_m \rho
-L_m^\dagger - \tfrac{1}{2} \{L_m^\dagger L_m, \rho\}\right)`` with two jump operators
-``L_m`` that join neighbouring momenta ``v_n = \hbar k_n`` and ``v_{n+1}`` of the lattice, one
+The generator is ``\mathcal{D}(\rho) = \nu \tfrac{T_{\mathrm{eq}}}{h_v^2} \sum_j \left(L_j \rho
+L_j^\dagger - \tfrac{1}{2} \{L_j^\dagger L_j, \rho\}\right)`` with two jump operators
+``L_j`` that join neighbouring momenta ``v_n = \hbar k_n`` and ``v_{n+1}`` of the lattice, one
 with the jumps ``v_{n+1} \to v_n`` and one with the jumps ``v_n \to v_{n+1}``. In the momentum
 representation each is a shift by one lattice momentum times a diagonal matrix, so the operator
 holds the amplitudes only, ``O(N)`` numbers. With ``x = (E_{n+1} - E_n) / T_{\mathrm{eq}}`` and
@@ -85,7 +85,7 @@ Fields:
   - `up::Vector{T}`, `down::Vector{T}`: the amplitudes, without the factor
     ``\nu T_{\mathrm{eq}} / h_v^2`` of the rates, of the jumps from each momentum to the next higher
     and to the next lower lattice momentum, in the order of `basis.v`; zero where the lattice ends;
-  - `g::Vector{T}`: the diagonal `up.^2 .+ down.^2` of ``\sum_m L_m^\dagger L_m`` in the momentum
+  - `g::Vector{T}`: the diagonal `up.^2 .+ down.^2` of ``\sum_j L_j^\dagger L_j`` in the momentum
     representation;
   - `ν::T`, `T_eq::T`: collision rate and equilibrium temperature;
   - `rmax::Int`: rank cap of the state after a collision step;
