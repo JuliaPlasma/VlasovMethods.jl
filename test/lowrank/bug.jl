@@ -327,10 +327,11 @@ end
         # substeps cost; a single substep with per-step stages stays below it, and the sentinel
         # above catches that case.
         step!(Ys, w, t) = lowrank_step!(Ys, BUG(), w, t, τ)
-        fxs = [fixture(T, 64, 64; r = 64) for _ in 1:6]
+        n_samples = 5
+        fxs = [fixture(T, 64, 64; r = 64) for _ in 1:(n_samples + 1)]
         Ys = [copy_state(fx.Y) for fx in fxs]
         idx = Ref(0)
-        first_step = min_allocated(
+        first_step = min_allocated(n_samples,
             (fs, ys, i, step_fn) -> begin
                 k = (i[] += 1)
                 step_fn(ys[k], fs[k].w, zero(T))

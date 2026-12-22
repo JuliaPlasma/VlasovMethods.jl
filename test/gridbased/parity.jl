@@ -13,8 +13,9 @@ using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential, solve
 using Random: Xoshiro
 using Test
-include("../helpers/allocations.jl")
 using VlasovMethods
+
+include("../helpers/allocations.jl")
 
 # `make_grid_model` and `grid_splitting_step_args`
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))

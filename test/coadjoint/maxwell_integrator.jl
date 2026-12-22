@@ -63,11 +63,10 @@ function _matches_snapshot(st::CoadjointMaxwellState, snap)
            st.E2 == snap.E2
 end
 
-# As `min_allocated`, with the garbage collector disabled for the measured calls. A collection
-# that runs inside a call adds to the call's count, so the count of a call that allocates
-# enough to trigger one varies from run to run.
+# As `min_allocated`, with the garbage collector disabled around the warm-up and measured
+# calls. A collection that runs inside a call adds to the call's count, so the count of a call
+# that allocates enough to trigger one varies from run to run.
 function _allocations_without_gc(f::F, args...) where {F}
-    f(args...)
     enabled = GC.enable(false)
     try
         return min_allocated(f, args...)

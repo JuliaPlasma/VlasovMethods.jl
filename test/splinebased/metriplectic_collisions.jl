@@ -1232,6 +1232,7 @@ end
             function _warm_integ_step_alloc(integ::IT) where {IT}
                 return min_allocated(step!, integ)
             end
+            # `nwarm ≥ 1`: `min_allocated` performs the final warm-up step before the 5 readings.
             function _warm_mp_alloc(integ::IT, nwarm::Int) where {IT}
                 for _ in 1:(nwarm - 1)
                     step!(integ)

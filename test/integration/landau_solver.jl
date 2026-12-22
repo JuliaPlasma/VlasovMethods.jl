@@ -413,10 +413,11 @@ copy_first(a, b, c, d, e) = copy(a)
         @test guess ≤ 200_000
     end
     # Positive control: startup step (ODEProblem guess) on fresh integrators allocates > 1 KiB
+    n_samples = 5
     ctrls = [CollisionIntegrator(landau_solver_setup(T)[1], Δt;
-                 scheme = MidpointScheme(), abstol) for _ in 1:6]
+                 scheme = MidpointScheme(), abstol) for _ in 1:(n_samples + 1)]
     idx = Ref(0)
-    @test min_allocated((cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
+    @test min_allocated(n_samples, (cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
     @test _alloc_efield(copy_first, v, v, v) > 0
     @test _alloc5(copy_first, v_prev, v_prev, t, Δt, landau) > 0
 end

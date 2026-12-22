@@ -232,9 +232,15 @@ end
 
             # Zero allocation on basis update
             @test min_allocated(collect, b2.G_hat) > 0
+            @test min_allocated(
+                (x; alloc = false) -> alloc ? copy(x) : x, b2.G_hat; alloc = true) > 0
             if Base.JLOptions().check_bounds != 1
                 @test _alloc_adiabatic_mul!(b2) == 0
+                @test b2.G_hat[2, 2] == T(1.5) && all(iszero, b2.G_hat[:, 1]) &&
+                      b2.G_hat[4, 2] == zero(T)
                 @test _alloc_adiabatic_mul!(b3) == 0
+                @test b3.G_hat[2, 2, 1] == T(1.5) && all(iszero, b3.G_hat[:, 1, 1]) &&
+                      b3.G_hat[4, 2, 1] == zero(T)
             end
         end
     end

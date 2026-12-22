@@ -459,10 +459,12 @@ end
 
         # Positive control for MidpointScheme: startup step (ODEProblem guess) on fresh integrators allocates > 1 KiB
         abstol_ctrl = T == Float32 ? abstol_float32() : abstol_float64()
+        n_samples = 5
         ctrls = [CollisionIntegrator(metriplectic_setup(T, 64)[1], T(ΔT);
-                     scheme = MidpointScheme(), abstol = abstol_ctrl) for _ in 1:6]
+                     scheme = MidpointScheme(), abstol = abstol_ctrl)
+                 for _ in 1:(n_samples + 1)]
         idx = Ref(0)
-        @test min_allocated((cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
+        @test min_allocated(n_samples, (cs, i) -> step!(cs[i[] += 1]), ctrls, idx) > 1024
 
         # AVFGradient(5) and GonzalezGradient DiscreteGradientScheme in 1D and 2D
         for setup_fn in (metriplectic_setup, metriplectic_setup_2d)

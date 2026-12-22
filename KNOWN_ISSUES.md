@@ -2892,3 +2892,33 @@ has left the file, or that lived only on a merged branch, stays taken.
   `sqrt.(Λ) .* a` would make it one.
 - **kind:** not verified
 - **found:** 2026-12-21, audit of the structure-preserving methods
+
+### K310 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0`.
+
+- **location:** `test/helpers/allocations.jl` `function min_allocated(n::Int,`
+- **evidence:** `min_allocated(0, identity, 1)` returns `typemax(Int)` (`9223372036854775807`)
+  because `bytes` starts at `typemax(Int)` and `for _ in 1:n` runs zero times. No caller in `test/`
+  passes `n ≤ 0`.
+- **kind:** found late
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request; the
+  helper contract prescribes the exact body without a guard on `n ≤ 0`
+
+### K311 · The warm-step allocation test of `test/coadjoint/sine_basis.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
+
+- **location:** `test/coadjoint/sine_basis.jl` `@testset "CoadjointSineBasis warm-step allocation"`
+- **evidence:** The testset `"CoadjointSineBasis warm-step allocation"` asserts
+  `min_allocated(coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) == 0` unconditionally
+  for `order in (2, 4)` and `T in (Float32, Float64)`, without checking
+  `Base.JLOptions().check_bounds != 1`.
+- **kind:** missing test
+- **found:** 2026-12-22, round-1a critic of the test allocation-check unification pull request
+  (pre-existing; existing `check_bounds` guards stay unchanged)
+
+### K312 · Comments in `test/quality/jet.jl` refer to `@allocated` assertions in test files that measure through `min_allocated`.
+
+- **location:** `test/quality/jet.jl` `Static optimisation analysis of the hot paths:`
+- **evidence:** `grep -c '@allocated' test/quality/jet.jl` returns `11` comment lines naming
+  `@allocated` calls in other test files that measure allocations through `min_allocated`.
+- **kind:** docs
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
+  (pre-existing)

@@ -649,10 +649,10 @@ end
 # reference fields `reference_kfield!` and its twins of
 # `test/helpers/reference_lowrank_path.jl`, by `agree`: the two compile apart, so FMA contraction
 # and the order of a sum may differ by a few ulp, and `8 * eps(T)` in norm admits that. Each
-# `@allocated` runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
+# allocation check runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
 # arity, which calls once to warm and takes the minimum of five warm readings via `min_allocated`.
-# Coverage instrumentation changes the
-# compiled code, so the byte counts are skipped under it, as in the other test files.
+# Coverage instrumentation changes the compiled code, so the byte counts are skipped under it, as
+# in the other test files.
 
 # the cubic spline workspace of fixture A of `test/lowrank/spline_parity.jl`, 16 × 29 cells of
 # [0, 4π) × [-7.5, 7.5], with the x-mesh `xmesh`

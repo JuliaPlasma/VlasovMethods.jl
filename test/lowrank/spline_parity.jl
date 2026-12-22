@@ -725,9 +725,10 @@ end
 
 # the minimum bytes of five warm steps on fresh copies of `Y`, through `min_allocated`
 function step_bytes(Y::LT, method::MT, w::WT) where {LT, MT, WT}
-    Zs = [copy_state(Y) for _ in 1:6]
+    n_samples = 5
+    Zs = [copy_state(Y) for _ in 1:(n_samples + 1)]
     idx = Ref(0)
-    return min_allocated(
+    return min_allocated(n_samples,
         (zs, i, m, ws) -> lowrank_step!(zs[i[] += 1], m, ws, 0, 1e-3),
         Zs, idx, method, w)
 end
