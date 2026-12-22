@@ -999,28 +999,34 @@ end
         @test isapprox(d_s.U, d_m.U; rtol = 8 * eps(T))
     end
 
-    # A collisionless substep that overflows its phase restores the state and rethrows.
-    coll_slow = _jump_coll(basis; rate = floatmin(T), T_eq = T(1))
-    ws_slow = CoadjointCollisionWorkspace(coll_slow)
-    d = _pure_state(basis)
-    coadjoint_step!(d, method, coll_slow, ws_slow, τ)
+    # A throwing second collision half-step after earlier substeps mutate d restores the state
+    # and rethrows: at Λ ≈ 0.65 floatmax(T) the first collision half-step succeeds and mutates d,
+    # the collisionless potential kick overflows to non-finite orbitals, and the second collision
+    # half-step throws ErrorException and rolls d back bit-exact.
+    coll_rb = _jump_coll(basis; rate = T(0.5), T_eq = T(0.02))
+    ws_rb = CoadjointCollisionWorkspace(coll_rb)
+    U_rb = Matrix(adjoint(_unitary_dft(T, COLL_N))[:, [1, 2]])
+    Λ_rb = T[T(0.65) * floatmax(T), T(0.65) * floatmax(T)]
+    d = CoadjointOrbitDistribution(basis, copy(U_rb), copy(Λ_rb))
+    coadjoint_collision_step!(d, coll_rb, T(0.4), ws_rb)
+    @test size(d.U, 2) == COLL_N && all(isfinite, d.U)
     U0 = copy(d.U)
     Λ0 = copy(d.Λ)
-    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed in" coadjoint_step!(
-        d, method, coll_slow, ws_slow, floatmax(T) / 4)
+    @test_throws r"^coadjoint_collision_step!: the mixed density matrix of a positive mass is outside the normal range" coadjoint_step!(
+        d, method, coll_rb, ws_rb, T(0.8))
     @test d.U == U0 && d.Λ == Λ0
 
     # Below the rank cap, the failed step leaves the caller's arrays in d, with their values.
     for rmax in (COLL_N, 4)
-        coll_r = _jump_coll(basis; rate = floatmin(T), T_eq = T(1), rmax)
+        coll_r = _jump_coll(basis; rate = T(0.5), T_eq = T(0.02), rmax)
         ws_r = CoadjointCollisionWorkspace(coll_r)
-        d = _pure_state(basis)
+        d = CoadjointOrbitDistribution(basis, copy(U_rb), copy(Λ_rb))
         U = d.U
         Λ = d.Λ
         U0 = copy(U)
         Λ0 = copy(Λ)
-        @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed in" coadjoint_step!(
-            d, method, coll_r, ws_r, floatmax(T) / 4)
+        @test_throws r"^coadjoint_collision_step!: the mixed density matrix of a positive mass is outside the normal range" coadjoint_step!(
+            d, method, coll_r, ws_r, T(0.8))
         @test d.U === U && d.Λ === Λ
         @test d.U == U0 && d.Λ == Λ0
     end

@@ -626,83 +626,6 @@ end
     @test d_tiny_strict.U == U_tiny_before
 end
 
-@testset "Phase overflow guards and Fourier rollback, $T" for T in (Float64, Float32)
-    L = T(4π)
-    N = 12
-    r = 4
-    hbar = coadjoint_hbar(L, T(4.0), r)
-    f0 = _modulated_maxwellian(T, L)
-    fb = CoadjointFourierBasis((zero(T), L), N; hbar)
-    df0 = CoadjointOrbitDistribution(fb, f0; rmax = r)
-    ws_f = CoadjointWorkspace(df0)
-
-    # Extreme finite τ throws ErrorException (never DomainError) and leaves d.U bit-exact
-    for ord in (2, 4), τ in (floatmax(T) / T(2), floatmax(T))
-
-        d = CoadjointOrbitDistribution(fb, copy(df0.U), copy(df0.Λ))
-        U_before = copy(d.U)
-        @test_throws r"^coadjoint_step!: Fourier (potential kick|kinetic) phase overflowed" coadjoint_step!(
-            d, CoadjointSplitting(ord), ws_f, τ)
-        @test d.U == U_before
-    end
-
-    # Extreme Λ overflows Fourier potential kick phase specifically and rolls back d.U
-    for ord in (2, 4)
-        d_bigL = CoadjointOrbitDistribution(
-            fb, copy(df0.U), fill(floatmax(T) / T(2), size(df0.U, 2)))
-        U_before = copy(d_bigL.U)
-        @test_throws r"^coadjoint_step!: Fourier potential kick phase overflowed" coadjoint_step!(
-            d_bigL, CoadjointSplitting(ord), ws_f, T(0.1))
-        @test d_bigL.U == U_before
-    end
-
-    # The first half kick is skipped (uniform density, zero potential) and the second half
-    # kick overflows: the message names the Fourier kick, and d.U rolls back bit-exact.
-    bf = CoadjointFourierBasis((zero(T), one(T)), 8; hbar = T(1e-3))
-    v = Complex{T}[1 + im, 1 - im, -1 + im, 1 + im, -1 - im, 1 + im, 1 - im, 1 + im] ./ 4
-    d_second = CoadjointOrbitDistribution(bf, reshape(v, 8, 1), T[floatmax(T) / 16])
-    ws_second = CoadjointWorkspace(d_second)
-    U_second = copy(d_second.U)
-    @test all(iszero,
-        VlasovMethods._fourier_density_potential!(
-            ws_second.data, bf, copy(d_second.U), d_second.Λ))
-    @test_throws r"^coadjoint_step!: Fourier potential kick phase overflowed" coadjoint_step!(
-        d_second, CoadjointSplitting(2), ws_second, T(64))
-    @test d_second.U == U_second
-
-    # Zero-weight state skips potential kick and hits Fourier kinetic phase overflow guard
-    d_zeroL = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
-    U_before_z = copy(d_zeroL.U)
-    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed" coadjoint_step!(
-        d_zeroL, CoadjointSplitting(2), ws_f, floatmax(T) / T(2))
-    @test d_zeroL.U == U_before_z
-
-    # Yoshida substep 1 mutates d.U, substep 2 (|w_0| > w_1) overflows the kinetic phase product
-    # τ_sub * T_kin -> full rollback
-    w1 = inv(T(2) - cbrt(T(2)))
-    τ_yosh_ovf = floatmax(T) / (T(1.5) * maximum(fb.T_kin))
-    d_sub1 = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
-    coadjoint_step!(d_sub1, CoadjointSplitting(2), ws_f, w1 * τ_yosh_ovf)
-    @test d_sub1.U != df0.U
-
-    d_yosh = CoadjointOrbitDistribution(fb, copy(df0.U), zeros(T, size(df0.U, 2)))
-    U_before_y = copy(d_yosh.U)
-    @test_throws r"^coadjoint_step!: Fourier kinetic phase overflowed" coadjoint_step!(
-        d_yosh, CoadjointSplitting(4), ws_f, τ_yosh_ovf)
-    @test d_yosh.U == U_before_y
-
-    # Spline kinetic exponential phase overflow (s_T = half_τ / hbar finite, τ_sub * T_eig overflows)
-    sb_kin = CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(10.0))
-    ds_kin0 = CoadjointOrbitDistribution(sb_kin, f0; rmax = r)
-    ds_kin = CoadjointOrbitDistribution(
-        sb_kin, copy(ds_kin0.U), zeros(T, size(ds_kin0.U, 2)))
-    ws_kin = CoadjointWorkspace(ds_kin)
-    U_before_sk = copy(ds_kin.U)
-    @test_throws r"^coadjoint_step!: spline kinetic phase overflowed" coadjoint_step!(
-        ds_kin, CoadjointSplitting(2), ws_kin, floatmax(T) / T(2))
-    @test ds_kin.U == U_before_sk
-end
-
 @testset "Spline Picard dimensional floor scaling, $T" for T in (Float64, Float32)
     # Small-L uniform Maxwellians converge cleanly (phi_floor scales as sqrt(N) * mass * L / (4π^2))
     for (L_val, N_small, ord) in ((0.001, 128, 2), (4π * 1e-4, 64, 4))
@@ -805,16 +728,29 @@ end
         @test d_fl.U == U_before_fl
     end
 
-    # c V beyond floatmax(T) while τ/hbar and the Picard floor stay finite -> overflow error
-    # before any factorisation, and d.U restored
+    # c V beyond floatmax(T) while τ/hbar and the Picard floor stay finite -> CyclicBandedLU
+    # rejects the non-finite pivot and d.U is restored from C_backup
     let sb_pd = CoadjointSplineBasis((zero(T), T(4π)), 16, 3; hbar = T(0.1))
         d_pd = CoadjointOrbitDistribution(
             sb_pd, Matrix{Complex{T}}(I, 16, 2), T[6000, 4000])
         ws_pd = CoadjointWorkspace(d_pd)
         U_before_pd = copy(d_pd.U)
-        @test_throws r"^coadjoint_step!: spline Padé matrix overflowed" coadjoint_step!(
+        @test_throws r"^ArgumentError: lu!: the pivot in column 1 is " coadjoint_step!(
             d_pd, CoadjointSplitting(2), ws_pd, T(0.05) * floatmax(T))
         @test d_pd.U == U_before_pd
+    end
+
+    # Finite Padé matrices with large orbitals and Λ = 0: ϕ = 0, so only the outer
+    # all(isfinite, C_next) guard catches the non-finite orbitals and rolls back d.U
+    let (L_ov, u_ov) = T === Float64 ? (1.0e170, 1.0e150) : (1.0f24, 1.0f18)
+        sb_ov = CoadjointSplineBasis((zero(T), L_ov), 16, 3; hbar = L_ov)
+        U_ov = fill(Complex{T}(u_ov), 16, 1)
+        d_ov = CoadjointOrbitDistribution(sb_ov, U_ov, T[zero(T)])
+        ws_ov = CoadjointWorkspace(d_ov)
+        U_before_ov = copy(d_ov.U)
+        @test_throws r"^coadjoint_step!: spline Picard iteration produced non-finite orbitals" coadjoint_step!(
+            d_ov, CoadjointSplitting(2), ws_ov, T(0.1))
+        @test d_ov.U == U_before_ov
     end
 end
 

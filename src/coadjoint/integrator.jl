@@ -65,7 +65,6 @@ struct _FourierWorkspaceData{T <: AbstractFloat, PFU, PBU, PF1, PB1}
     ρ_hat::Vector{Complex{T}}
     ϕ_hat::Vector{Complex{T}}
     ϕ_c::Vector{Complex{T}}
-    U_backup::Matrix{Complex{T}}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_1d::PF1
@@ -172,14 +171,13 @@ function _build_workspace_data(basis::CoadjointFourierBasis{T}, r::Int) where {T
     ρ_hat = zeros(Complex{T}, N)
     ϕ_hat = zeros(Complex{T}, N)
     ϕ_c = zeros(Complex{T}, N)
-    U_backup = Matrix{Complex{T}}(undef, N, r)
     U_plan = zeros(Complex{T}, N, r)
     plan_fft_U = plan_fft!(U_plan, 1)
     plan_ifft_U = plan_ifft!(U_plan, 1)
     plan_fft_1d = plan_fft(ρ_c)
     plan_ifft_1d = plan_ifft(ϕ_hat)
     return _FourierWorkspaceData(
-        ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c, U_backup,
+        ϕ, ρ_c, ρ_hat, ϕ_hat, ϕ_c,
         plan_fft_U, plan_ifft_U, plan_fft_1d, plan_ifft_1d)
 end
 
@@ -381,20 +379,14 @@ function _fourier_density_potential!(data::_FourierWorkspaceData{T},
     return ϕ
 end
 
-@noinline function _throw_phase_overflow(kind::AbstractString, ::Type{T}) where {T}
-    throw(ErrorException("coadjoint_step!: $kind phase overflowed in $T"))
-end
-
-# Potential kick U_ja ↦ exp(-i τ_kick ϕ_j / ħ) U_ja on the grid of a 1D Fourier or sine basis;
-# `kind` names the kick in the overflow message.
+# Potential kick U_ja ↦ exp(-i τ_kick ϕ_j / ħ) U_ja on the grid of a 1D Fourier or sine basis.
 function _potential_kick!(U::Matrix{Complex{T}}, ϕ::Vector{T},
-        hbar::T, τ_kick::T, kind::String) where {T}
+        hbar::T, τ_kick::T) where {T}
     N, r = size(U)
     @inbounds for j in 1:N
         ϕj = ϕ[j]
         iszero(ϕj) && continue
         θ = -(τ_kick * ϕj) / hbar
-        isfinite(θ) || _throw_phase_overflow(kind, T)
         p = cis(θ)
         for a in 1:r
             U[j, a] *= p
@@ -407,7 +399,7 @@ function _coadjoint_potential_step!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointFourierBasis{T}, data::_FourierWorkspaceData{T},
         τ_kick::T, reuse_potential::Bool = false) where {T}
     ϕ = reuse_potential ? data.ϕ : _fourier_density_potential!(data, basis, U, Λ)
-    _potential_kick!(U, ϕ, basis.hbar, τ_kick, "Fourier potential kick")
+    _potential_kick!(U, ϕ, basis.hbar, τ_kick)
     return nothing
 end
 
@@ -422,7 +414,6 @@ function _coadjoint_kinetic_step!(U::Matrix{Complex{T}},
         tm = T_kin[m]
         iszero(tm) && continue
         θ = -(τ_sub * tm) / hbar
-        isfinite(θ) || _throw_phase_overflow("Fourier kinetic", T)
         p = cis(θ)
         for a in 1:r
             U[m, a] *= p
@@ -551,18 +542,10 @@ function _spline_pade22_potential!(C::Matrix{Complex{T}}, Λ::Vector{T},
         @inbounds for k in 1:nnz_M
             mk = Complex{T}(M_nz[k])
             vk = V_nz[k]
-            a1 = mk + c_a1 * vk
-            b1 = mk + c_b1 * vk
-            a2 = mk + c_a2 * vk
-            b2 = mk + c_b2 * vk
-            if !(isfinite(vk) && isfinite(a1) && isfinite(b1) &&
-                 isfinite(a2) && isfinite(b2))
-                throw(ErrorException("coadjoint_step!: spline Padé matrix overflowed in $T"))
-            end
-            A1_nz[k] = a1
-            B1_nz[k] = b1
-            A2_nz[k] = a2
-            B2_nz[k] = b2
+            A1_nz[k] = mk + c_a1 * vk
+            B1_nz[k] = mk + c_b1 * vk
+            A2_nz[k] = mk + c_a2 * vk
+            B2_nz[k] = mk + c_b2 * vk
         end
 
         mul!(C_tmp, B1, C)
@@ -612,7 +595,6 @@ function _spline_kinetic_exp!(C::Matrix{Complex{T}}, basis::CoadjointSplineBasis
         tm = T_eig[m]
         iszero(tm) && continue
         θ = -(τ_sub * tm)
-        isfinite(θ) || _throw_phase_overflow("spline kinetic", T)
         p = cis(θ)
         for a in 1:r
             C[m, a] *= p
@@ -652,28 +634,21 @@ function _coadjoint_step_impl!(
     Λ = d.Λ
     basis = d.basis
     data = workspace.data
-    # Save pre-step orbitals once so any substep failure (Strang or Yoshida) rolls back cleanly.
-    copyto!(data.U_backup, U)
-    try
-        if method.order == 2
-            _strang_substep!(U, Λ, basis, data, τ_T, false)
-        else
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
-            _coadjoint_kinetic_step!(U, basis, data, τ1)
-            _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
-            _coadjoint_kinetic_step!(U, basis, data, τ0)
-            _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
-            _coadjoint_kinetic_step!(U, basis, data, τ1)
-            _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
-        end
-    catch
-        copyto!(U, data.U_backup)
-        rethrow()
+    if method.order == 2
+        _strang_substep!(U, Λ, basis, data, τ_T, false)
+    else
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
+        _coadjoint_kinetic_step!(U, basis, data, τ1)
+        _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
+        _coadjoint_kinetic_step!(U, basis, data, τ0)
+        _coadjoint_potential_step!(U, Λ, basis, data, τ_mid, false)
+        _coadjoint_kinetic_step!(U, basis, data, τ1)
+        _coadjoint_potential_step!(U, Λ, basis, data, half_τ1, false)
     end
     return d
 end

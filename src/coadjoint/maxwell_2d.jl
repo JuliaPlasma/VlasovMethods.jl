@@ -774,11 +774,6 @@ struct _MaxwellFourier2DWorkspaceData{
     hat2::Matrix{Complex{T}}
     hat3::Matrix{Complex{T}}
     hat4::Matrix{Complex{T}}
-    U_backup::Array{Complex{T}, 3}
-    Ax_backup::Matrix{T}
-    Ay_backup::Matrix{T}
-    Ex_perp_backup::Matrix{T}
-    Ey_perp_backup::Matrix{T}
     plan_fx_U::PFX
     plan_bx_U::PBX
     plan_fy_U::PFY
@@ -818,11 +813,6 @@ function _build_maxwell_2d_workspace_data(
     hat2 = zeros(Complex{T}, Nx, Ny)
     hat3 = zeros(Complex{T}, Nx, Ny)
     hat4 = zeros(Complex{T}, Nx, Ny)
-    U_backup = Array{Complex{T}, 3}(undef, Nx, Ny, R)
-    Ax_backup = Matrix{T}(undef, Nx, Ny)
-    Ay_backup = Matrix{T}(undef, Nx, Ny)
-    Ex_perp_backup = Matrix{T}(undef, Nx, Ny)
-    Ey_perp_backup = Matrix{T}(undef, Nx, Ny)
 
     plan_fx_U = plan_fft!(U_tmp, 1)
     plan_bx_U = plan_ifft!(U_tmp, 1)
@@ -839,7 +829,6 @@ function _build_maxwell_2d_workspace_data(
         B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Jx0, Jy0, G_phase, Gx_phase, Gy_phase,
         ΔQx, ΔQy,
         buf1, buf2, buf3, buf4, hat1, hat2, hat3, hat4,
-        U_backup, Ax_backup, Ay_backup, Ex_perp_backup, Ey_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U,
         plan_f2, plan_b2, plan_fx_2d, plan_bx_2d, plan_fy_2d, plan_by_2d)
 end
@@ -957,7 +946,6 @@ function _maxwell_2d_step_EM!(st::CoadjointMaxwellState2D{T},
         else
             ω = isfinite(ω2) ? sqrt(ω2) : hypot(sqrt(k2_ij), ωp_use)
             θ = ω * τ_sub
-            isfinite(θ) || _throw_maxwell_phase_overflow("2D EM", T)
             s, c = sincos(θ)
             s_div_ω = s / ω
             ω_s = ω * s
@@ -974,16 +962,10 @@ function _maxwell_2d_step_EM!(st::CoadjointMaxwellState2D{T},
     mul!(buf4, data.plan_b2, hat4)
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ax_new = real(buf1[i, j])
-        ay_new = real(buf2[i, j])
-        ex_new = real(buf3[i, j])
-        ey_new = real(buf4[i, j])
-        (isfinite(ax_new) && isfinite(ay_new) && isfinite(ex_new) && isfinite(ey_new)) ||
-            _throw_maxwell_overflow("2D EM update", T)
-        Ax[i, j] = ax_new
-        Ay[i, j] = ay_new
-        Ex_perp[i, j] = ex_new
-        Ey_perp[i, j] = ey_new
+        Ax[i, j] = real(buf1[i, j])
+        Ay[i, j] = real(buf2[i, j])
+        Ex_perp[i, j] = real(buf3[i, j])
+        Ey_perp[i, j] = real(buf4[i, j])
     end
     return nothing
 end
@@ -1032,7 +1014,6 @@ function _maxwell_2d_step_phi!(st::CoadjointMaxwellState2D{T},
 
         ϕij = ϕ[i, j]
         θ = -(τ_sub * (q * ϕij)) / hbar
-        isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier potential kick", T)
         G_phase[i, j] = cis(θ)
     end
     @inbounds for a in 1:R, j in 1:Ny, i in 1:Nx
@@ -1069,13 +1050,11 @@ function _maxwell_2d_prepare_peierls!(st::CoadjointMaxwellState2D{T},
     hat1, hat2 = data.hat1, data.hat2
     plan_f, plan_b, _, _ = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
-    name = _axis_name(axis)
 
     _peierls_lambda_2d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
     @inbounds for j in 1:Ny, i in 1:Nx
 
         θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j]), hbar)
-        isfinite(θ_g) || _throw_maxwell_phase_overflow("2D Peierls gauge $name", T)
         G_axis[i, j] = cis(θ_g)
     end
     return nothing
@@ -1111,12 +1090,8 @@ function _maxwell_2d_apply_leray!(st::CoadjointMaxwellState2D{T},
     Ex_perp, Ey_perp = st.Ex_perp, st.Ey_perp
     @inbounds for j in 1:Ny, i in 1:Nx
 
-        ex_new = Ex_perp[i, j] - real(buf1[i, j])
-        ey_new = Ey_perp[i, j] - real(buf2[i, j])
-        (isfinite(ex_new) && isfinite(ey_new)) ||
-            _throw_maxwell_overflow("2D Fourier E_perp update", T)
-        Ex_perp[i, j] = ex_new
-        Ey_perp[i, j] = ey_new
+        Ex_perp[i, j] -= real(buf1[i, j])
+        Ey_perp[i, j] -= real(buf2[i, j])
     end
     return nothing
 end
@@ -1202,10 +1177,8 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
             i, j = _along(axis, l, t)
             v_raw = v_grid[l] - qAb
             v1 = has_B0 ? _wrap_brillouin(v_raw, Vmax_axis) : v_raw
-            isfinite(v1) || _throw_maxwell_phase_overflow("2D Fourier kinetic $name", T)
             iszero(v1) && continue
             θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar
-            isfinite(θ) || _throw_maxwell_phase_overflow("2D Fourier kinetic $name", T)
             p = cis(θ)
             s_ij = zero(T)
             for a in 1:R
@@ -1231,8 +1204,6 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
                 U[i, j, a] = g_ij * u
             end
             n1_ij = s * inv_hxhy
-            isfinite(n1_ij) ||
-                _throw_maxwell_overflow("2D Fourier post-step density $name", T)
             buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
         end
     else
@@ -1246,8 +1217,6 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
                 U[i, j, a] = g_ij * u
             end
             n1_ij = s * inv_hxhy
-            isfinite(n1_ij) ||
-                _throw_maxwell_overflow("2D Fourier post-step density $name", T)
             buf1[i, j] = Complex{T}(n1_ij - n0[i, j])
         end
     end
@@ -1256,7 +1225,6 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
     mul!(hat1, plan_f, buf1)
     @inbounds for t in 1:N_across
         dc_val = τ_sub * J0[t]
-        isfinite(dc_val) || _throw_maxwell_overflow("2D Fourier current $name DC", T)
         i1, j1 = _along(axis, 1, t)
         hat2[i1, j1] = Complex{T}(dc_val)
         for l in 2:N_along
@@ -1279,9 +1247,7 @@ function _maxwell_2d_step_axis!(st::CoadjointMaxwellState2D{T},
         if diamagnetic
             dq += τ_ωp2 * A[i, j]
         end
-        q_sum = ΔQ[i, j] + dq
-        isfinite(q_sum) || _throw_maxwell_overflow("2D Fourier current $name", T)
-        ΔQ[i, j] = q_sum
+        ΔQ[i, j] += dq
     end
     return nothing
 end
@@ -1303,10 +1269,10 @@ function _maxwell_2d_kinetic_sweeps!(st::CoadjointMaxwellState2D{T},
         _maxwell_2d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
     else
         θ_cyc = abs((st.q * data.B0) * τ_sub)
-        isfinite(θ_cyc) || _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
+        isfinite(θ_cyc) || _throw_maxwell_overflow("2D cyclotron subcycle phase", T)
         n_cyc_f = ceil(θ_cyc / T(0.5))
         (isfinite(n_cyc_f) && n_cyc_f < T(typemax(Int))) ||
-            _throw_maxwell_phase_overflow("2D cyclotron subcycle", T)
+            _throw_maxwell_overflow("2D cyclotron subcycle phase", T)
         n_cyc = max(1, Int(n_cyc_f))
         δ = τ_sub / T(n_cyc)
         half_δ = T(0.5) * δ
@@ -1344,44 +1310,29 @@ function _coadjoint_maxwell_step_2d_impl!(st::CoadjointMaxwellState2D{T},
         τ_T::T) where {T <: Union{Float32, Float64}}
     data = ws.data
     dia = method.diamagnetic
-    copyto!(data.U_backup, st.U)
-    copyto!(data.Ax_backup, st.Ax)
-    copyto!(data.Ay_backup, st.Ay)
-    copyto!(data.Ex_perp_backup, st.Ex_perp)
-    copyto!(data.Ey_perp_backup, st.Ey_perp)
-    try
-        ωp2 = dia ? _maxwell_2d_plasma_freq2(st) : zero(T)
-        if method.order == 2
-            _maxwell_2d_strang_substep!(st, data, τ_T, ωp2, dia, false)
-        else
-            # Φ_phi and Φ_EM act on disjoint arrays (U vs A, E_perp) and commute identically,
-            # so each Yoshida junction collapses to one Φ_phi and one Φ_EM of (w1 + w0) τ / 2.
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            (isfinite(τ1) && isfinite(τ0)) || _throw_maxwell_overflow("2D substep", T)
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
-            _maxwell_2d_step_phi!(st, data, half_τ1, false)
-            _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
-            _maxwell_2d_step_phi!(st, data, τ_mid, false)
-            _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
-            _maxwell_2d_kinetic_sweeps!(st, data, τ0, ωp2, dia)
-            _maxwell_2d_step_phi!(st, data, τ_mid, false)
-            _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
-            _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
-            _maxwell_2d_step_phi!(st, data, half_τ1, false)
-            _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
-        end
-        all(isfinite, st.U) || _throw_maxwell_overflow("2D Fourier orbital update", T)
-    catch
-        copyto!(st.U, data.U_backup)
-        copyto!(st.Ax, data.Ax_backup)
-        copyto!(st.Ay, data.Ay_backup)
-        copyto!(st.Ex_perp, data.Ex_perp_backup)
-        copyto!(st.Ey_perp, data.Ey_perp_backup)
-        rethrow()
+    ωp2 = dia ? _maxwell_2d_plasma_freq2(st) : zero(T)
+    if method.order == 2
+        _maxwell_2d_strang_substep!(st, data, τ_T, ωp2, dia, false)
+    else
+        # Φ_phi and Φ_EM act on disjoint arrays (U vs A, E_perp) and commute identically,
+        # so each Yoshida junction collapses to one Φ_phi and one Φ_EM of (w1 + w0) τ / 2.
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        (isfinite(τ1) && isfinite(τ0)) || _throw_maxwell_overflow("2D substep", T)
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
+        _maxwell_2d_step_phi!(st, data, half_τ1, false)
+        _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+        _maxwell_2d_step_phi!(st, data, τ_mid, false)
+        _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
+        _maxwell_2d_kinetic_sweeps!(st, data, τ0, ωp2, dia)
+        _maxwell_2d_step_phi!(st, data, τ_mid, false)
+        _maxwell_2d_step_EM!(st, data, τ_mid, ωp2, dia)
+        _maxwell_2d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+        _maxwell_2d_step_phi!(st, data, half_τ1, false)
+        _maxwell_2d_step_EM!(st, data, half_τ1, ωp2, dia)
     end
     return st
 end

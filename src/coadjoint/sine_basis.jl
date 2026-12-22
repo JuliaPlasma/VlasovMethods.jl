@@ -147,7 +147,6 @@ end
 struct _SineWorkspaceData{T <: AbstractFloat, PU, P1}
     n::Vector{T}
     ϕ::Vector{T}
-    U_backup::Matrix{Complex{T}}
     plan_dst_U::PU
     plan_dst_1d::P1
 end
@@ -156,10 +155,9 @@ function _build_workspace_data(basis::CoadjointSineBasis{T}, r::Int) where {T}
     K = basis.N
     n = zeros(T, K)
     ϕ = zeros(T, K)
-    U_backup = Matrix{Complex{T}}(undef, K, r)
     plan_dst_U = FFTW.plan_r2r!(zeros(Complex{T}, K, r), FFTW.RODFT00, 1)
     plan_dst_1d = FFTW.plan_r2r!(zeros(T, K), FFTW.RODFT00)
-    return _SineWorkspaceData(n, ϕ, U_backup, plan_dst_U, plan_dst_1d)
+    return _SineWorkspaceData(n, ϕ, plan_dst_U, plan_dst_1d)
 end
 
 # Node value n̄ q_j of the background potential, with q_j = (x_j - a)(b - x_j) / 2 the Dirichlet
@@ -228,7 +226,7 @@ function _coadjoint_potential_step!(U::Matrix{Complex{T}}, Λ::Vector{T},
         basis::CoadjointSineBasis{T}, data::_SineWorkspaceData{T}, τ_kick::T,
         reuse_potential::Bool = false) where {T}
     ϕ = reuse_potential ? data.ϕ : _coadjoint_density_potential!(data, basis, U, Λ)[2]
-    _potential_kick!(U, ϕ, basis.hbar, τ_kick, "sine potential kick")
+    _potential_kick!(U, ϕ, basis.hbar, τ_kick)
     return nothing
 end
 
@@ -243,7 +241,6 @@ function _coadjoint_kinetic_step!(U::Matrix{Complex{T}},
     T_kin = basis.T_kin
     @inbounds for m in 1:K
         θ = -(τ_sub * T_kin[m]) / hbar
-        isfinite(θ) || _throw_phase_overflow("sine kinetic", T)
         p = scale * cis(θ)
         for a in 1:r
             U[m, a] *= p

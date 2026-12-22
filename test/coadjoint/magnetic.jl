@@ -307,26 +307,20 @@ end
             @test log2(errs[1] / errs[2]) > lo
         end
 
-        # 2D VM rollback on overflow (both infinite and finite-angle Int subcycle overflow), with
-        # nonzero divergence-free transverse fields so that a leading EM half-step changes them
+        # 2D VM O(1) cyclotron subcycle overflow guard (finite-angle Int subcycle overflow)
         Ex_ov = [0.02 * cos(0.5 * y) for x in b2.x, y in b2.y]
         Ey_ov = [0.015 * cos(0.5 * x) for x in b2.x, y in b2.y]
         st2_ov = CoadjointMaxwellState2D(
             b2, st2_ref.U, st2_ref.Λ, st2_ref.Ax, st2_ref.Ay,
             Ex_ov, Ey_ov; q = st2_ref.q, B0 = st2_ref.B0)
-        snaps = map(copy, (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp))
-        @test !iszero(st2_ov.Ex_perp) && !iszero(st2_ov.Ey_perp)
-        for τ_ov in (floatmax(Float64), 1e25)
-            @test_throws r"^coadjoint_maxwell_step!: .*overflow" coadjoint_maxwell_step!(
-                st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, τ_ov)
-            @test (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp) == snaps
-        end
+        @test_throws r"^coadjoint_maxwell_step!: 2D cyclotron subcycle phase overflowed" coadjoint_maxwell_step!(
+            st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, 1e25)
 
-        # 2D VP rollback on finite-angle Int subcycle overflow
+        # 2D VP O(1) cyclotron subcycle overflow guard (throws before first write)
         d2_ov = coadjoint_landau_distribution(b2, g2, F_perp; B0 = B0, rmax = 8)
         U2_snap = copy(d2_ov.U)
         ws2_ov = CoadjointWorkspace(d2_ov)
-        @test_throws r"^coadjoint_step!: .*overflow" coadjoint_step!(
+        @test_throws r"^coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed" coadjoint_step!(
             d2_ov, CoadjointSplitting(order = 2), ws2_ov, 1e25)
         @test d2_ov.U == U2_snap
 
@@ -836,7 +830,7 @@ end
                     VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
                 end
                 VlasovMethods._fill_kinetic_phases_3d!(
-                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin, "3D Fourier kinetic z")
+                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin)
                 VlasovMethods.mul!(d3_ref.U, ws3.data.plan_fz_U, d3_ref.U)
                 for a in 1:size(d3_ref.U, 4), l in 1:b3.Nz, j in 1:b3.Ny, i in 1:b3.Nx
                     d3_ref.U[i, j, l, a] *= ws3.data.phz[l]

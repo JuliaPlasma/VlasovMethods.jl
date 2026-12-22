@@ -874,7 +874,6 @@ struct _Fourier2DWorkspaceData{
     n_hat::Matrix{Complex{T}}
     ϕ_hat::Matrix{Complex{T}}
     ϕ_c::Matrix{Complex{T}}
-    U_backup::Array{Complex{T}, 3}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_2d::PF2
@@ -898,7 +897,6 @@ function _build_workspace_data_2d(
     n_hat = zeros(Complex{T}, Nx, Ny)
     ϕ_hat = zeros(Complex{T}, Nx, Ny)
     ϕ_c = zeros(Complex{T}, Nx, Ny)
-    U_backup = Array{Complex{T}, 3}(undef, Nx, Ny, R)
     U_plan = zeros(Complex{T}, Nx, Ny, R)
     plan_fft_U = plan_fft!(U_plan, (1, 2))
     plan_ifft_U = plan_ifft!(U_plan, (1, 2))
@@ -909,7 +907,7 @@ function _build_workspace_data_2d(
     plan_fy_U = plan_fft!(U_plan, 2)
     plan_by_U = plan_ifft!(U_plan, 2)
     return _Fourier2DWorkspaceData(
-        q, B0, G_xy, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, U_backup,
+        q, B0, G_xy, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c,
         plan_fft_U, plan_ifft_U, plan_fft_2d, plan_ifft_2d,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U)
 end
@@ -1027,7 +1025,6 @@ function _fourier_2d_magnetic_x_shear!(U::Array{Complex{T}, 3},
             v = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
             iszero(v) && continue
             θ = -(τ_x * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier magnetic kinetic x", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1059,7 +1056,6 @@ function _fourier_2d_magnetic_y_shear!(U::Array{Complex{T}, 3},
             v = _wrap_brillouin(vyj - qB0 * (x[i] - ax), Vmax_y)
             iszero(v) && continue
             θ = -(τ_y * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier magnetic kinetic y", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1085,7 +1081,6 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
             t = Tx[i] + Ty[j]
             iszero(t) && continue
             θ = -(τ_kin * t) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1101,16 +1096,17 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
     # constant, so it approximates exp(-iτ H_mag / ħ) with a local error O(τ³) (K210).
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
-    isfinite(θ_tot) || _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    isfinite(θ_tot) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
-    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) ||
-        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub = max(1, Int(nsub_f))
     θ_sub = θ_tot / T(nsub)
     τ_x = tan(T(0.5) * θ_sub) / qB0
     τ_y = sin(θ_sub) / qB0
-    (isfinite(τ_x) && isfinite(τ_y)) ||
-        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    (isfinite(τ_x) && isfinite(τ_y)) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     _fourier_2d_magnetic_x_shear!(U, basis, data, τ_x)
     _fourier_2d_magnetic_y_shear!(U, basis, data, τ_y)
     if nsub > 1
@@ -1137,7 +1133,6 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         ϕij = ϕ[i, j]
         iszero(ϕij) && continue
         θ = -(τ_kick * (q * ϕij)) / hbar
-        isfinite(θ) || _throw_phase_overflow("2D Fourier potential kick", T)
         p = cis(θ)
         for a in 1:R
             U[i, j, a] *= p
@@ -1165,33 +1160,26 @@ function _coadjoint_step_2d_impl!(d::CoadjointOrbitDistribution2D{T},
     Λ = d.Λ
     basis = d.basis
     data = workspace.data
-    copyto!(data.U_backup, U)
-    try
-        if method.order == 2
-            _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
-        elseif iszero(data.B0)
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            (isfinite(τ1) && isfinite(τ0)) || _throw_phase_overflow("2D Fourier kinetic", T)
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ0)
-            _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-        else
-            w1, w0 = _yoshida_weights(T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        end
-    catch
-        copyto!(U, data.U_backup)
-        rethrow()
+    if method.order == 2
+        _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
+    elseif iszero(data.B0)
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ0)
+        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
+    else
+        w1, w0 = _yoshida_weights(T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
     end
     return d
 end

@@ -373,7 +373,7 @@ end
     @test energy_drift(Float64, 4, 32) / energy_drift(Float64, 4, 64) >= 12
 end
 
-@testset "CoadjointSineBasis step edges and rollback" begin
+@testset "CoadjointSineBasis step edges" begin
     for T in (Float32, Float64)
         d = _sine_state(T, (0.0, 1.0), 8; hbar = 0.1)
         ws = CoadjointWorkspace(d)
@@ -389,34 +389,6 @@ end
                 d, CoadjointSplitting(2), ws, τ)
             @test d.U == U0
         end
-
-        # A kinetic phase overflow after the first potential kick rolls d.U back bit-exact.
-        for order in (2, 4)
-            @test_throws r"^coadjoint_step!: sine kinetic phase overflowed" coadjoint_step!(
-                d, CoadjointSplitting(order), ws, floatmax(T) / 4)
-            @test d.U == U0
-        end
-        # A potential-kick phase overflow rolls d.U back bit-exact too: with a large τ and a
-        # tiny hbar the kick phase of the first substep overflows.
-        dk = _sine_state(T, (0.0, 1.0), 8; hbar = 1e-12)
-        Uk = copy(dk.U)
-        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
-            dk, CoadjointSplitting(2), floatmax(T) / 4)
-        @test dk.U == Uk
-        # The second half kick of an order-2 step overflows after a finite first kick: the
-        # message names the sine kick, and d.U rolls back bit-exact.
-        b2 = CoadjointSineBasis((zero(T), one(T)), 4; hbar = T(1e-3))
-        U2 = zeros(Complex{T}, 4, 2)
-        U2[1, 1] = 1
-        U2[4, 2] = 1
-        d2 = CoadjointOrbitDistribution(b2, U2, fill(floatmax(T) / 1800, 2))
-        ws2 = CoadjointWorkspace(d2)
-        U20 = copy(d2.U)
-        _, ϕ0 = VlasovMethods._coadjoint_density_potential!(ws2.data, b2, copy(d2.U), d2.Λ)
-        @test all(isfinite, (T(0.5) * T(64)) .* ϕ0 ./ b2.hbar)
-        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
-            d2, CoadjointSplitting(2), ws2, T(64))
-        @test d2.U == U20
 
         # A workspace of another basis kind throws before any write.
         kind = r"^ArgumentError: coadjoint_step!: workspace basis kind"

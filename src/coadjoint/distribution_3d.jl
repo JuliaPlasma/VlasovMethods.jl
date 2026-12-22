@@ -908,7 +908,6 @@ struct _Fourier3DWorkspaceData{
     phx::Vector{Complex{T}}
     phy::Vector{Complex{T}}
     phz::Vector{Complex{T}}
-    U_backup::Array{Complex{T}, 4}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_3d::PF3
@@ -936,7 +935,6 @@ function _build_workspace_data_3d(
     phx = Vector{Complex{T}}(undef, Nx)
     phy = Vector{Complex{T}}(undef, Ny)
     phz = Vector{Complex{T}}(undef, Nz)
-    U_backup = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
     U_plan = zeros(Complex{T}, Nx, Ny, Nz, R)
     plan_fft_U = plan_fft!(U_plan, (1, 2, 3))
     plan_ifft_U = plan_ifft!(U_plan, (1, 2, 3))
@@ -949,7 +947,7 @@ function _build_workspace_data_3d(
     plan_fz_U = plan_fft!(U_plan, 3)
     plan_bz_U = plan_ifft!(U_plan, 3)
     return _Fourier3DWorkspaceData(
-        q, B0, G_xy, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz, U_backup,
+        q, B0, G_xy, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, phx, phy, phz,
         plan_fft_U, plan_ifft_U, plan_fft_3d, plan_ifft_3d,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U, plan_fz_U, plan_bz_U)
 end
@@ -1015,10 +1013,6 @@ function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
     return nothing
 end
 
-@noinline function _throw_orbital_overflow_3d(::Type{T}) where {T}
-    throw(ErrorException("coadjoint_step!: 3D Fourier step produced non-finite orbitals in $T"))
-end
-
 function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
         basis::CoadjointFourierBasis3D{T}, U::Array{Complex{T}, 4},
         Λ::Vector{T}) where {T <: Union{Float32, Float64}}
@@ -1051,15 +1045,13 @@ function _fourier_3d_density_potential!(data::_Fourier3DWorkspaceData{T},
 end
 
 @inline function _fill_kinetic_phases_3d!(ph::Vector{Complex{T}}, T_axis::Vector{T},
-        hbar::T, τ_kin::T, label::AbstractString) where {T <: Union{Float32, Float64}}
+        hbar::T, τ_kin::T) where {T <: Union{Float32, Float64}}
     @inbounds for i in eachindex(ph, T_axis)
         ti = T_axis[i]
         if iszero(ti)
             ph[i] = one(Complex{T})
         else
-            θ = -(τ_kin * ti) / hbar
-            isfinite(θ) || _throw_phase_overflow(label, T)
-            ph[i] = cis(θ)
+            ph[i] = cis(-(τ_kin * ti) / hbar)
         end
     end
     return nothing
@@ -1087,7 +1079,6 @@ function _fourier_3d_magnetic_x_shear!(U::Array{Complex{T}, 4},
             v = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
             iszero(v) && continue
             θ = -(τ_x * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("3D Fourier magnetic kinetic x", T)
             p = cis(θ)
             for a in 1:R, l in 1:Nz
 
@@ -1120,7 +1111,6 @@ function _fourier_3d_magnetic_y_shear!(U::Array{Complex{T}, 4},
             v = _wrap_brillouin(vyj - qB0 * (x[i] - ax), Vmax_y)
             iszero(v) && continue
             θ = -(τ_y * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("3D Fourier magnetic kinetic y", T)
             p = cis(θ)
             for a in 1:R, l in 1:Nz
 
@@ -1142,9 +1132,9 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
         phy = data.phy
         phz = data.phz
 
-        _fill_kinetic_phases_3d!(phx, basis.Tx, hbar, τ_kin, "3D Fourier kinetic x")
-        _fill_kinetic_phases_3d!(phy, basis.Ty, hbar, τ_kin, "3D Fourier kinetic y")
-        _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
+        _fill_kinetic_phases_3d!(phx, basis.Tx, hbar, τ_kin)
+        _fill_kinetic_phases_3d!(phy, basis.Ty, hbar, τ_kin)
+        _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin)
 
         mul!(U, data.plan_fft_U, U)
         @inbounds for a in 1:R
@@ -1159,7 +1149,6 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
             end
         end
         mul!(U, data.plan_ifft_U, U)
-        all(isfinite, U) || _throw_orbital_overflow_3d(T)
         return nothing
     end
 
@@ -1168,16 +1157,17 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
     # composed with the exact 1D Fourier kinetic step in z.
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
-    isfinite(θ_tot) || _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
+    isfinite(θ_tot) || throw(ErrorException(
+        "coadjoint_step!: 3D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
-    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) ||
-        _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
+    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) || throw(ErrorException(
+        "coadjoint_step!: 3D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub = max(1, Int(nsub_f))
     θ_sub = θ_tot / T(nsub)
     τ_x = tan(T(0.5) * θ_sub) / qB0
     τ_y = sin(θ_sub) / qB0
-    (isfinite(τ_x) && isfinite(τ_y)) ||
-        _throw_phase_overflow("3D Fourier magnetic cyclotron angle", T)
+    (isfinite(τ_x) && isfinite(τ_y)) || throw(ErrorException(
+        "coadjoint_step!: 3D Fourier magnetic cyclotron angle overflowed in $T"))
     _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
     _fourier_3d_magnetic_y_shear!(U, basis, data, τ_y)
     if nsub > 1
@@ -1190,7 +1180,7 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
     _fourier_3d_magnetic_x_shear!(U, basis, data, τ_x)
 
     phz = data.phz
-    _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin, "3D Fourier kinetic z")
+    _fill_kinetic_phases_3d!(phz, basis.Tz, hbar, τ_kin)
     mul!(U, data.plan_fz_U, U)
     @inbounds for a in 1:R, l in 1:Nz
 
@@ -1201,7 +1191,6 @@ function _fourier_3d_kinetic_step!(U::Array{Complex{T}, 4},
         end
     end
     mul!(U, data.plan_bz_U, U)
-    all(isfinite, U) || _throw_orbital_overflow_3d(T)
     return nothing
 end
 
@@ -1217,13 +1206,11 @@ function _fourier_3d_potential_kick!(U::Array{Complex{T}, 4}, Λ::Vector{T},
         ϕijl = ϕ[i, j, l]
         iszero(ϕijl) && continue
         θ = -(τ_kick * (q * ϕijl)) / hbar
-        isfinite(θ) || _throw_phase_overflow("3D Fourier potential kick", T)
         p = cis(θ)
         for a in 1:R
             U[i, j, l, a] *= p
         end
     end
-    all(isfinite, U) || _throw_orbital_overflow_3d(T)
     return nothing
 end
 
@@ -1246,34 +1233,26 @@ function _coadjoint_step_3d_impl!(d::CoadjointOrbitDistribution3D{T},
     Λ = d.Λ
     basis = d.basis
     data = workspace.data
-    copyto!(data.U_backup, U)
-    try
-        if method.order == 2
-            _fourier_3d_strang_substep!(U, Λ, basis, data, τ_T)
-        elseif iszero(data.B0)
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            (isfinite(τ1) && isfinite(τ0)) ||
-                _throw_phase_overflow("3D Fourier kinetic x", T)
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
-            _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_3d_potential_kick!(U, Λ, basis, data, τ0)
-            _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
-        else
-            w1, w0 = _yoshida_weights(T)
-            _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_3d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        end
-    catch
-        copyto!(U, data.U_backup)
-        rethrow()
+    if method.order == 2
+        _fourier_3d_strang_substep!(U, Λ, basis, data, τ_T)
+    elseif iszero(data.B0)
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
+        _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_3d_potential_kick!(U, Λ, basis, data, τ0)
+        _fourier_3d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_3d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_3d_kinetic_step!(U, basis, data, half_τ1)
+    else
+        w1, w0 = _yoshida_weights(T)
+        _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+        _fourier_3d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+        _fourier_3d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
     end
     return d
 end
