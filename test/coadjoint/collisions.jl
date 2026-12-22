@@ -374,7 +374,7 @@ end
         coll = CoadjointLindbladCollision(basis; γ = 1, T_eq = 1, rmax = 4)
         Base.summarysize((coll, CoadjointCollisionWorkspace(coll)))
     end
-    # Linear growth gives at most 8, and one N × N array in 64 more than 8.5.
+    # Linear growth gives at most 8, and one N × N array raises the ratio above 8.5.
     @test held[2] / held[1] <= 8.5
 end
 
