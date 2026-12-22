@@ -37,7 +37,9 @@ kick; `order = 4` applies the Yoshida triple jump. [`coadjoint_invariants`](@ref
 ``c_{ma}``, the `energy_potential` ``\tfrac12 h_x \sum_j (n_j \phi_j - \bar{n} q_j n_j) +
 \mathrm{mass}^2 L / 24`` with ``q_j = (x_j - a)(b - x_j) / 2``, whose gradient with respect to
 ``n_j`` is ``h_x \phi_j`` up to a constant, so the potential kick is a flow of this energy, their sum
-`energy`, and the `purity_casimir` ``\operatorname{Tr}(\rho^2) / (4 \pi \hbar)``.
+`energy` and the equal `evolved_energy`, the `purity_casimir`
+``\operatorname{Tr}(\rho^2) / (4 \pi \hbar)``, and the norm `l2`, ``\sqrt{2}`` times the root of the
+`purity_casimir`. This basis has no readout of ``f``, so the field `minimum` is absent.
 
 A distribution on this basis is constructed from factors only, as
 `CoadjointOrbitDistribution(basis, U, Λ)`; the phase-space form
@@ -304,5 +306,7 @@ function coadjoint_invariants(
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
-    return (; mass, momentum, energy_kinetic, energy_potential, energy, purity_casimir)
+    return (;
+        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        energy_kinetic, energy_potential, purity_casimir)
 end

@@ -686,6 +686,30 @@ end
     end
 end
 
+@testset "Fields of coadjoint_invariants, $T" for T in (Float64, Float32)
+    N, L, hbar = 32, T(4π), T(0.5)
+    f0(x, v) = (1 + T(0.3) * cos(x / 2)) * exp(-(v - T(0.5))^2 / 2) / sqrt(T(2π))
+    # the start of the second domain is no multiple of hx, so a lattice from 0 misses its nodes
+    for a in (zero(T), T(0.3)),
+        b in (CoadjointFourierBasis((a, a + L), N; hbar),
+            CoadjointSplineBasis((a, a + L), N, 3; hbar))
+
+        d = CoadjointOrbitDistribution(b, f0; rmax = 12)
+        i = coadjoint_invariants(d)
+        @test keys(i) === (:mass, :momentum, :energy, :evolved_energy, :l2, :minimum,
+            :energy_kinetic, :energy_potential, :purity_casimir)
+        @test all(x -> x isa T, values(i))
+        @test i.evolved_energy == i.energy
+
+        # the norm and the least value of the Wigner function on the lattice of the basis
+        W = wigner_distribution(d, T[a + (j - 1) * b.hx for j in 1:N], b.v)
+        @test i.l2 ≈ sqrt(2 * i.purity_casimir) rtol = 8 * eps(T)
+        @test i.l2 ≈ sqrt(b.hx * b.hv) * norm(W) rtol = 2e-2
+        @test minimum(W) < -1e-3
+        @test i.minimum ≈ minimum(W) atol = 64 * eps(T) * maximum(abs, W)
+    end
+end
+
 @testset "Wigner and Husimi readouts, $T" for T in (Float64, Float32)
     e = eps(T)
     N = 32

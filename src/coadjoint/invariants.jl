@@ -72,13 +72,28 @@ function _purity_casimir(G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where
     return acc
 end
 
+# The least Wigner value on the lattice x_j = a + (j - 1) hx, v_m = ħ k_m of the basis.
+function _least_wigner_value(d::CoadjointOrbitDistribution{T}) where {T}
+    b = d.basis
+    x = T[first(b.domain) + (j - 1) * b.hx for j in 1:(b.N)]
+    return minimum(wigner_distribution(d, x, b.v))
+end
+
 @doc raw"""
     coadjoint_invariants(d::CoadjointOrbitDistribution{T})
 
 Compute the exact operator invariants of `d` in precision `T`, returning a `NamedTuple` with
-fields `mass`, `momentum`, `energy_kinetic`, `energy_potential`, `energy`, and
-`purity_casimir`. Every field has type `T`, with `energy == energy_kinetic + energy_potential`
-and `purity_casimir = Tr(ρ²) / (4π ħ)`.
+fields `mass`, `momentum`, `energy`, `evolved_energy`, `l2`, `minimum`, `energy_kinetic`,
+`energy_potential`, and `purity_casimir`. The first six are the names of [`invariants`](@ref).
+Every field has type `T`, with `energy == energy_kinetic + energy_potential`, the physical energy,
+and `purity_casimir = Tr(ρ²) / (4π ħ)`. These states have no energy gauge, so
+`evolved_energy == energy`.
+
+`l2 = √(2 purity_casimir)` is the ``L^2`` norm of the Wigner function, and `minimum` is the least
+value of [`wigner_distribution`](@ref) on the ``N \times N`` lattice of the basis, which is negative
+for many states. `minimum` takes ``O(N^3)`` time and ``O(N^2)`` memory per call and the other
+fields ``O(N^2 r)`` time at most, for ``N`` basis functions and rank ``r``. On
+[`CoadjointSineBasis`](@ref), which has no readout of ``f``, the field `minimum` is absent.
 
 Uses exact Fourier spectral operators on [`CoadjointFourierBasis`](@ref), exact periodic
 B-spline Galerkin matrices (`M`, `K`, `D`, `B0`) on [`CoadjointSplineBasis`](@ref), and exact
@@ -122,7 +137,9 @@ function coadjoint_invariants(
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
-    return (; mass, momentum, energy_kinetic, energy_potential, energy, purity_casimir)
+    return (;
+        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        minimum = _least_wigner_value(d), energy_kinetic, energy_potential, purity_casimir)
 end
 
 function coadjoint_invariants(
@@ -160,5 +177,7 @@ function coadjoint_invariants(
     purity_casimir = _purity_casimir(G_ov, Λ, basis.hbar)
     energy = energy_kinetic + energy_potential
 
-    return (; mass, momentum, energy_kinetic, energy_potential, energy, purity_casimir)
+    return (;
+        mass, momentum, energy, evolved_energy = energy, l2 = sqrt(2 * purity_casimir),
+        minimum = _least_wigner_value(d), energy_kinetic, energy_potential, purity_casimir)
 end

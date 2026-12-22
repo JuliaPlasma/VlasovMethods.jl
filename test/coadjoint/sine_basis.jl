@@ -184,12 +184,14 @@ end
         C[2, 1] = im / sqrt(2)
         d = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[1])
         inv_d = coadjoint_invariants(d)
-        @test keys(inv_d) ==
-              (
-            :mass, :momentum, :energy_kinetic, :energy_potential, :energy, :purity_casimir)
+        # The basis has no readout of f, so the field `minimum` is absent.
+        @test keys(inv_d) === (:mass, :momentum, :energy, :evolved_energy, :l2,
+            :energy_kinetic, :energy_potential, :purity_casimir)
         for v in values(inv_d)
             @test v isa T
         end
+        @test inv_d.evolved_energy == inv_d.energy
+        @test inv_d.l2 ≈ inv(sqrt(2 * T(π) * hbar)) rtol = 16 * eps(T)
         @test inv_d.mass ≈ one(T) rtol = 16 * eps(T)
         @test inv_d.momentum ≈ -8 * hbar / (3 * L) rtol = 64 * eps(T)
         @test inv_d.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 * T(5) / 2 rtol = 64 * eps(T)
