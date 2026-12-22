@@ -1,6 +1,7 @@
 using HDF5: h5open
 using LinearAlgebra: dot, norm
 using PoissonSolvers: Potential
+using Random: Xoshiro
 using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, basis_integrals,
                      basis_values, quadrature_nodes, quadrature_weights, (..)
 using Test
@@ -284,22 +285,29 @@ end
 
     # The noise is that of the reduced residual, which holds the first half of the columns. The
     # full one is even in v, so its norm is √2 times larger. With odd = 4 the part f⁻ is 7 times as
-    # large as f⁺, and the noise without f⁻ is less than a fifth of the one with it.
-    for (odd, rtol) in ((zero(T), 0.2), (T(4), 0.5))
+    # large as f⁺, and the noise without f⁻ is about a sixth of the one with it. Both norms are
+    # samples of round-off, and their ratio varies from 0.6 to 1.3 between states that differ by
+    # round-off. The mean over 16 such states is between 0.86 and 1.11 for 400 seeds.
+    rng = Xoshiro(17)
+    for odd in (zero(T), T(4))
         noise_model, _ = landau_model(32, 64; odd)
-        A = noise_model.distribution.coefficients
-        F0 = zero(A)
-        fp, fm = parity_split(A, F0)
         d = noise_model.distribution
         shift = VlasovMethods._kinetic_shift(d.vbasis, noise_model.energy_gauge)
-        hg = VlasovMethods._hamiltonian_values(
-            d, VlasovMethods._spline_potential(noise_model, fp), true, shift)
-        field(B) = VlasovMethods._spline_parity_field(noise_model, hg, B)
-        residual(s) = 2 .* fp ./ s .- T(0.5) .* field(fm ./ s .+ T(0.25) .* field(fp ./ s))
-        full = norm(3 .* residual(3) .- residual(1))
-        @test isapprox(
-            VlasovMethods._spline_parity_midpoint_noise(noise_model, F0, fp, fm, T(0.5)),
-            full / sqrt(T(2)); rtol)
+        ratios = map(1:16) do _
+            A = d.coefficients .* (1 .+ eps(T) .* rand(rng, -1:1, size(d.coefficients)...))
+            F0 = zero(A)
+            fp, fm = parity_split(A, F0)
+            hg = VlasovMethods._hamiltonian_values(
+                d, VlasovMethods._spline_potential(noise_model, fp), true, shift)
+            field(B) = VlasovMethods._spline_parity_field(noise_model, hg, B)
+            residual(s) = 2 .* fp ./ s .-
+                          T(0.5) .* field(fm ./ s .+ T(0.25) .* field(fp ./ s))
+            full = norm(3 .* residual(3) .- residual(1))
+            noise = VlasovMethods._spline_parity_midpoint_noise(
+                noise_model, F0, fp, fm, T(0.5))
+            return noise / (full / sqrt(T(2)))
+        end
+        @test isapprox(sum(ratios) / length(ratios), 1; rtol = 0.2)
     end
 
     # tol = 0 stops at the round-off floor, also from a state with a large odd part, the zero state
