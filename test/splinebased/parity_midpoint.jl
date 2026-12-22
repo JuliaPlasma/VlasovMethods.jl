@@ -233,3 +233,59 @@ end
     @test isapprox(inv1_o.H, inv0_o.H; rtol = 1e-11)
     @test isapprox(inv1_o.C2, inv0_o.C2; rtol = 1e-11)
 end
+
+# At the step 0.5 on 32 × 64 splines the round-off of the residual is above the default tolerance,
+# and the run reaches the floor and not less.
+@testset "default tolerance ($T)" for T in (Float64, Float32)
+    # (1 + 0.5 cos(x/2)) exp(-v²/2)/√(2π) times `scale` on nx × nv splines of [-6, 6]
+    function landau_model(nx, nv; scale = one(T))
+        xb = PeriodicBSplineBasis(UniformMesh(nx, zero(T) .. T(4π)), 3)
+        vb = BSplineBasis(UniformMesh(nv - 3, -T(6) .. T(6)), 3, Free())
+        f0(x, v) = (1 + T(0.5) * cos(x / 2)) * exp(-v^2 / 2) / sqrt(T(2π))
+        dist = TensorSplineDistribution(xb, vb, f0)
+        dist.coefficients .*= scale
+        model = VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+        return model, SplineFactorSpace(xb, vb)
+    end
+    # the states of `nsteps` steps, one per column, or the error
+    function states(model, nsteps, τ; kwargs...)
+        file = tempname() * ".h5"
+        try
+            run!(ParityMidpoint(model, (0, nsteps * τ), τ; kwargs...), file)
+            return h5open(h5 -> read(h5["z"]), file, "r")
+        catch e
+            return e
+        finally
+            rm(file; force = true)
+        end
+    end
+
+    for (nsteps, τ) in ((4, T(0.5)), (4, T(0.05)))
+        model, space = landau_model(32, 64)
+        z = states(model, nsteps, τ)
+        @test z isa Matrix{T}
+        z isa Matrix{T} || continue
+        @test size(z) == (32 * 64, nsteps + 1)
+        invs = [spline_invariants(model, space, reshape(c, 32, 64)) for c in eachcol(z)]
+        @test norm(z[:, 2] .- z[:, 1]) > T(1e-3) * norm(z[:, 1])
+        @test maximum(abs(i.H - invs[1].H) for i in invs) ≤ 512 * eps(T) * abs(invs[1].H)
+        @test maximum(abs(sqrt(i.C2 / invs[1].C2) - 1) for i in invs) ≤ 512 * eps(T)
+    end
+
+    # tol = 0 stops at the round-off floor, the zero state stays zero, a state of size
+    # √floatmin(T) takes the step, and a state whose field overflows throws
+    τ = T(0.05)
+    for (scale, kwargs) in ((one(T), (; tol = 0)), (sqrt(floatmin(T)), (;)))
+        model, _ = landau_model(16, 32; scale)
+        z = states(model, 1, τ; kwargs...)
+        @test z isa Matrix{T}
+        @test z isa Matrix{T} && all(isfinite, z) && z[:, 2] != z[:, 1]
+    end
+    zero_model, _ = landau_model(16, 32; scale = zero(T))
+    z = states(zero_model, 1, τ)
+    @test z isa Matrix{T} && size(z, 2) == 2 && iszero(z)
+    big_model, _ = landau_model(16, 32; scale = 16 * sqrt(floatmax(T)))
+    A = copy(big_model.distribution.coefficients)
+    @test states(big_model, 1, τ) isa ErrorException
+    @test big_model.distribution.coefficients == A
+end
