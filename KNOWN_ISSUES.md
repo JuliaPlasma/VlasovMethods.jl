@@ -2720,17 +2720,17 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V low-rank state, and the spline scripts report the energy of the gauge only.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`, and the spline parity scripts report the energy of the gauge only.
 
 - **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`,
   `scripts/spline_parity_benchmark.jl`
 - **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
   `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
-  method for a spline low-rank state or a `LowRankParityDistribution`. The scripts call the internal
-  `_spline_energy` with the gauge of the model, which gives `H̃ = H - (V²/2) M` in the shifted
-  gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while
-  the physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change
-  `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
+  method for a spline low-rank state or a `LowRankParityDistribution`. The parity scripts call the
+  internal `_spline_energy` with the gauge of the model, which gives `H̃ = H - (V²/2) M` in the
+  shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`),
+  while the physical energy has a relative change `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative
+  change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
   `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
   `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
   report the first number only. The low-rank steps return no norm of the part that the truncation
