@@ -765,8 +765,7 @@ end
 @testset "run ($T)" for T in (Float64, Float32)
     model, _ = spline_model(T, landau_state(T))
     A = copy(model.distribution.coefficients)
-    # the residual floor of a step of 0.3 is about 4 eps(T) ‖A‖ in Float64, the default tolerance
-    dist, z, times = run_states(GalerkinMidpoint(model, (0.0, 1.0), 0.3; tol = 64eps(T)))
+    dist, z, times = run_states(GalerkinMidpoint(model, (0.0, 1.0), 0.3))
     @test size(z) == (16 * 100, 4)
     @test times == collect(T(0):T(0.3):T(1))
     @test eltype(z) === T && eltype(times) === T && eltype(dist.coefficients) === T

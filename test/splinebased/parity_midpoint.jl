@@ -272,6 +272,23 @@ end
         @test maximum(abs(sqrt(i.C2 / invs[1].C2) - 1) for i in invs) ≤ 512 * eps(T)
     end
 
+    # The noise is that of the reduced residual, which holds the first half of the columns. The
+    # full one is even in v, so its norm is √2 times larger.
+    noise_model, _ = landau_model(32, 64)
+    A = noise_model.distribution.coefficients
+    F0 = zero(A)
+    fp, fm = parity_split(A, F0)
+    d = noise_model.distribution
+    shift = VlasovMethods._kinetic_shift(d.vbasis, noise_model.energy_gauge)
+    hg = VlasovMethods._hamiltonian_values(
+        d, VlasovMethods._spline_potential(noise_model, fp), true, shift)
+    field(B) = VlasovMethods._spline_parity_field(noise_model, hg, B)
+    residual(s) = 2 .* fp ./ s .- T(0.5) .* field(fm ./ s .+ T(0.25) .* field(fp ./ s))
+    full = norm(3 .* residual(3) .- residual(1))
+    @test isapprox(
+        VlasovMethods._spline_parity_midpoint_noise(noise_model, F0, fp, fm, T(0.5)),
+        full / sqrt(T(2)); rtol = 0.2)
+
     # tol = 0 stops at the round-off floor, the zero state stays zero, a state of size
     # √floatmin(T) takes the step, and a state whose field overflows throws
     τ = T(0.05)

@@ -842,6 +842,14 @@ end
     run_error(m, τ, n; kwargs...) = thrown(
         () -> run_file(ParitySplitting(m, (zero(T), n * τ), τ; kwargs...)))
 
+    # the estimate of ρ holds at a smooth state too, which has little of the mode of ρ
+    for gauge in (U, S)
+        m = model(gauge)
+        limit, _ = limit_and_mode(m)
+        ρ = VlasovMethods._spline_parity_frequency(m, m.distribution.coefficients)
+        @test abs(2 / (ρ * limit) - 1) ≤ 0.01
+    end
+
     # above the limit the run names the instability; the 19 steps at 1.5 × 2/ρ show the growth in
     # the last half step of f⁻ only
     for (gauge, factor, n, stage2_solver) in (
