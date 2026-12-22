@@ -569,15 +569,9 @@ its identity.
 
 # Tolerance
 
-The residual stalls at the rounding of one evaluation, and `abstol` must lie above that floor,
-or the step runs to `max_iters` and throws. On the fixture of `test/helpers/pairwise_landau.jl`
-(144 particles on ``[-4, 4]^2``, `γ = -3`), the residuals of the 20th to the 30th evaluation lie
-between `1.1e-15` and `1.6e-14` in `Float64` and between `3.6e-7` and `1.5e-5` in `Float32`, for
-`Δt` from `5e-5` to `8e-3`; for `γ = 0` at `Δt = 5e-5`, between `1.1e-14` and `5.3e-14` in
-`Float64` and up to `8.1e-5` in `Float32`. The iteration contracts by a factor of about 100 per
-evaluation at `Δt = 2e-3` and `γ = -3`, and more slowly for `γ = 0`. The manuscript's stall "at
-about ``10^{-11}``" is the same floor in the relative increment
-``\|v_{k+1} - v_k\| / \|v_{k+1} - v^n\|``.
+The residual stalls at the round-off floor of one evaluation, which scales with `eps(T)` and
+depends on the step size `Δt` and the kernel exponent `γ`; `abstol` must lie above that floor,
+or the step runs to `max_iters` and throws.
 
 For [`GonzalezGradient`](@ref), the floor grows as the step's displacement ``|\Delta v|`` falls:
 the correction ``(S_h(v^{n+1}) - S_h(v^n) - \Delta v \cdot \nabla S_h)/|\Delta v|^2`` divides the

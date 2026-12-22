@@ -32,8 +32,8 @@ Throws an `ArgumentError` unless `L` and `V_eff` are finite and strictly positiv
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so arguments
 whose product `L * V_eff`, rank `T(rank)` or quotient approach `floatmin(T)` or `floatmax(T)`
-(reached easily in `Float16`) can underflow or overflow; a result that is then not finite and
-strictly positive throws the `ArgumentError` above.
+can underflow or overflow; a result that is then not finite and strictly positive throws the
+`ArgumentError` above.
 """
 function coadjoint_hbar(L::Real, V_eff::Real, rank::Integer)
     T = promote_type(typeof(float(L)), typeof(float(V_eff)))
