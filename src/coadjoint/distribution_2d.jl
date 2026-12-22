@@ -300,8 +300,9 @@ Fields:
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
-arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
-`Λ`, `Bool` or non-finite `U`, or a `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or
+arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool` array, negative, or
+non-finite `Λ`, `Bool` or `Complex{Bool}` array or non-finite `U`, or a `B0` that is `Bool`,
+non-finite, nonzero but zero in `T`, or
 not verifiably flux-quantised in `T`. It does not check or normalise the orthonormality of `U`:
 callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
 when `Λ` is to hold the spectrum of ``\rho``.

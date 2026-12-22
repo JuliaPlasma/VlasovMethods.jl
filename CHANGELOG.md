@@ -225,6 +225,34 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Removed dead-edge hot-loop guards, explicit-only rollback backups, subnormal/compensated
+  helpers, and per-element `Bool` scans from `src/coadjoint/` (closes K215, K286).**
+  - Removed `_throw_orbital_overflow_3d` and its three per-substep `all(isfinite, U)` scans in
+    `src/coadjoint/distribution_3d.jl`.
+  - Removed `_throw_phase_overflow`, `_throw_maxwell_phase_overflow`, inner-loop `isfinite` guards
+    in the coadjoint steppers (`integrator.jl`, `sine_basis.jl`, `distribution_2d.jl`,
+    `distribution_3d.jl`, `maxwell_2d.jl`, `maxwell_3d.jl`, `maxwell_integrator.jl`), and the
+    end-of-step `all(isfinite, st.U)` scans in `maxwell_2d.jl` and `maxwell_3d.jl`, closing `K286`.
+    Outer Picard and Krylov convergence and iterate checks, the algebraic `hypot` dispersion
+    fallback in 2D and 3D Maxwell, and `O(1)` cyclotron subcycle count checks stay intact.
+  - Removed pre-step backup arrays and rollback copies from the purely explicit workspaces
+    (`_FourierWorkspaceData`, `_SineWorkspaceData`, `_Fourier2DWorkspaceData`,
+    `_Fourier3DWorkspaceData`, `_MaxwellFourier2DWorkspaceData`, `_Fourier3DMaxwellWorkspaceData`),
+    while keeping rollback backups in the iterative 1D spline stepper (`C_backup` in
+    `integrator.jl`), 1D2V Vlasov–Maxwell (`maxwell_integrator.jl`), and 1D Strang collisions
+    (`collisions.jl`).
+  - Removed `_maxwell_ldexp!` and subnormal Krylov RHS rescaling in `maxwell_integrator.jl`,
+    removed `_scaled_prod` from `magnetic.jl` (replacing its callers in `distribution_2d.jl` and
+    `distribution_3d.jl` with plain `T` products), and simplified `_build_landau_gauge_xy` in
+    `magnetic.jl` from compensated double-double arithmetic (`_two_diff`, `_two_prod`) to plain
+    `Float64` `rem2pi`, closing `K215`.
+  - Removed `_has_bool_numeric_entry`, `_has_bool_real_entry`, the `any(... isa Bool ...)` array
+    scan in `distribution_2d.jl`, and per-element `isa Bool` checks inside callable and readout
+    loops across `src/coadjoint/`, keeping `O(1)` concrete `Bool`/`Complex{Bool}` array `eltype`
+    and scalar `Bool` boundary checks.
+  - Physical `B0 == 0` runs remain bit-for-bit equal to `a88cabbd` in `Float32` and `Float64`, and
+    warm steps keep 0 B allocations.
+
 - **Unified test-suite allocation assertions onto a shared multi-sample `min_allocated` barrier
   (closes K291).** Added `test/helpers/allocations.jl` defining `min_allocated` (minimum of 5 warm
   `@allocated` readings after one warm-up call) and updated `test/helpers/allocation_barriers.jl`,

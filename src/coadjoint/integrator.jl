@@ -708,17 +708,18 @@ On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@
 substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`
 applies the symmetric Yoshida triple jump.
 
-If any phase evaluation overflows (on [`CoadjointFourierBasis`](@ref),
-[`CoadjointSplineBasis`](@ref), [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref),
-or [`CoadjointFourierBasis3D`](@ref)), an orbital becomes non-finite in 3D, the Picard floor or
-an entry of a spline Padé matrix overflows, or the midpoint potential Picard iteration on
-[`CoadjointSplineBasis`](@ref) fails to converge within `method.max_iterations` on any Strang or
-Yoshida substep, restores `d.U` to its exact pre-step state and throws `ErrorException`.
+On [`CoadjointSplineBasis`](@ref), if the Picard floor or `τ / hbar` overflows, the Padé
+factorisation fails on non-finite entries, an iterate becomes non-finite, or the midpoint potential
+Picard iteration fails to converge within `method.max_iterations` on any Strang or Yoshida substep,
+restores `d.U` to its exact pre-step state and throws. On the explicit [`CoadjointFourierBasis`](@ref),
+[`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref), and
+[`CoadjointFourierBasis3D`](@ref) steppers, no pre-step backup of `d.U` is kept: overflow in plain
+`T` arithmetic propagates directly, while the ``O(1)`` cyclotron subcycle check for `B0 ≠ 0`
+throws `ErrorException` before the kinetic sweep when the subcycle count exceeds `typemax(Int)`.
 
 Every method evaluates in plain `T` arithmetic without rescaling intermediate quantities, so a
 step, state, or domain whose phases, potentials, Picard floor, FFTs, or density sums approach
-`floatmin(T)` or `floatmax(T)` can underflow or overflow; an overflow throws and restores `d.U`
-as above.
+`floatmin(T)` or `floatmax(T)` can underflow or overflow.
 """
 function coadjoint_step!(d::CoadjointOrbitDistribution{T}, method::CoadjointSplitting,
         workspace::CoadjointWorkspace, τ::Real) where {T <: AbstractFloat}

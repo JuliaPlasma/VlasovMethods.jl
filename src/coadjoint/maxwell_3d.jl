@@ -254,8 +254,9 @@ The array fields cannot be rebound and are updated in place; each holds its own 
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
-`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
+`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool` array, negative, or non-finite `Λ`,
+`Bool` or `Complex{Bool}` array `U`, `Bool` array `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or
+`Ez_perp`, non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
 `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in
 `T`. When
 `project_coulomb = true`, applies the exact 3D Leray projection onto
@@ -279,8 +280,8 @@ and selects the top `R ≤ rmax` Kronecker product orbitals
 ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}`` with
 ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode), rescaling `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
-Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real, `Bool`,
-or non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
+Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real or
+non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
 underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital.
 When `project_coulomb = true` (default), applies the exact 3D Leray projection to `A` and `E_perp`,
 which also removes the Nyquist mode of each component along its own axis. The factors are sampled
@@ -1746,20 +1747,18 @@ uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, an
 projection of the kinetic constructor, which keeps the Nyquist mode of each component of
 `E_perp` along its own axis out of the currents; a state without these modes and without the
 x-Nyquist mode of `Ax`, the y-Nyquist mode of `Ay`, and the z-Nyquist mode of `Az` keeps none of
-them. If any phase
-evaluation, field update, or orbital transform overflows, restores all seven mutable fields
-(`U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`) bit-exact to their pre-step values and
-rethrows the exception unchanged.
+them.
 
 With `B0 ≠ 0`, each Strang substep of length `τ_s` runs the x and y sweeps on each side of the
 z sweep as `max(1, ⌈|q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
-`|q B0| τ`, without a bound.
+`|q B0| τ`, without a bound (throwing `ErrorException` if the subcycle count exceeds `typemax(Int)`).
 
-Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
-phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
-the Poisson product `q * G_hat`, the currents, FFTs, and density sums are plain `T` products. A
-step, state, or basis whose values approach `floatmin(T)` or `floatmax(T)` can therefore underflow
-or overflow; an overflow throws and rolls back as above.
+Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities and
+without pre-step rollback backups: each phase is `θ = -(τ * value) / ħ` with the Yoshida weight
+folded into `τ`, and ``\omega_p^2``, the Poisson product `q * G_hat`, the currents, FFTs, and
+density sums are plain `T` products. A step, state, or basis whose values approach `floatmin(T)`
+or `floatmax(T)` can therefore underflow or overflow (with ``O(1)`` throws on ``\omega_p^2``,
+Yoshida substep weight, or cyclotron subcycle overflow).
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState3D{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

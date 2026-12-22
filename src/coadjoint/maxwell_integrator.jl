@@ -496,10 +496,8 @@ Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatia
 `q`, external magnetic field `B0`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
 and `slice_ranges` for 1D2V [`CoadjointMaxwellState`](@ref)).
 
-Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backups (`U_backup`,
-`A2_backup`, `E2_backup` in 1D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Ex_perp_backup`,
-`Ey_perp_backup` in 2D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Az_backup`, `Ex_perp_backup`,
-`Ey_perp_backup`, `Ez_perp_backup` in 3D3V). On [`CoadjointSplineBasis`](@ref), also precomputes
+Stores all field/orbital scratch buffers, batched FFTW plans, and 1D2V rollback backups
+(`U_backup`, `A2_backup`, `E2_backup`). On [`CoadjointSplineBasis`](@ref), also precomputes
 the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion frequencies `ω_em`,
 sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
 sharing `basis.M`'s sparsity pattern, and two reusable `SimpleSplines.CyclicBandedLU`
@@ -1759,15 +1757,16 @@ element type, length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weight
 inputs, including a `Bool` step `τ`. A zero
 step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
-Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
-phase evaluation or field update overflows, or the Picard iteration of the spline Padé-[2/2]
-substep or of the implicit plasma substep fails to converge within `method.max_iterations`, rolls
-back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
-and throws `ErrorException`.
+Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If the
+Picard iteration of the spline Padé-[2/2] substep or of the implicit plasma substep fails to
+converge within `method.max_iterations` or produces a non-finite iterate, the Krylov solve fails,
+an outer ``O(1)`` check overflows, or any substep throws (such as `DomainError` from a non-finite
+phase or a Padé factorisation error), rolls back all five mutable fields (`U`, `A1_bar`, `E1_bar`,
+`A2`, `E2`) to their exact pre-step values and rethrows.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow; an overflow throws and rolls back as above.
+`floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

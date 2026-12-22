@@ -108,9 +108,10 @@ The array fields cannot be rebound and are updated in place; each holds its own 
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
-`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, or a `B0` that is `Bool`,
-non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in `T`. It does not check or
+`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool` array, negative, or non-finite `Λ`,
+`Bool` or `Complex{Bool}` array `U`, `Bool` array `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, non-finite
+entries in `U`, `Ax`, `Ay`, `Ex_perp`, or `Ey_perp`, or a `B0` that is `Bool`, non-finite, nonzero
+but zero in `T`, or not verifiably flux-quantised in `T`. It does not check or
 enforce orbital orthonormality (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``) or
 Coulomb-gauge solenoidality (``\nabla \cdot A = \nabla \cdot E_\perp = 0``): supply orthonormal
 columns when `Λ` is to hold the spectrum of `ρ`, and supply divergence-free fields without an
@@ -1357,19 +1358,18 @@ the summed substep discrete continuity current ``(\Delta Q_x, \Delta Q_y)`` onto
 ``\nabla \cdot E_\perp = 0`` with the projection of the kinetic constructor, which keeps the
 x-Nyquist mode of `Ex_perp` and the y-Nyquist mode of `Ey_perp` out of the currents; a state
 without these modes and without the x-Nyquist mode of `Ax` and the y-Nyquist mode of `Ay` keeps
-none of them. If any phase evaluation, field update, or orbital transform
-overflows, rolls back all five mutable fields (`U`, `Ax`, `Ay`, `Ex_perp`, `Ey_perp`) to their
-exact pre-step values and throws `ErrorException`.
+none of them.
 
 With `B0 ≠ 0`, each Strang substep of length `τ_s` runs its x and y sweeps as
 `max(1, ⌈2 |q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
-`|q B0| τ`, without a bound.
+`|q B0| τ`, without a bound (throwing `ErrorException` if the subcycle count exceeds `typemax(Int)`).
 
-Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
-phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
-the Poisson product `q * G_hat`, the currents, FFTs and density sums are plain `T` products. A
-step, state, or basis whose values approach `floatmin(T)` or `floatmax(T)` can therefore
-underflow or overflow; an overflow throws and rolls back as above.
+Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities and
+without pre-step rollback backups: each phase is `θ = -(τ * value) / ħ` with the Yoshida weight
+folded into `τ`, and ``\omega_p^2``, the Poisson product `q * G_hat`, the currents, FFTs and
+density sums are plain `T` products. A step, state, or basis whose values approach `floatmin(T)`
+or `floatmax(T)` can therefore underflow or overflow (with ``O(1)`` throws on ``\omega_p^2``,
+Yoshida substep weight, or cyclotron subcycle overflow).
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState2D{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,
