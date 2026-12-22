@@ -8,7 +8,10 @@
 #
 #   julia --project=scripts scripts/spline_parity_probes.jl [--results-dir dir] [--runs-dir dir]
 #
-# The record, with machine and package metadata, goes to `--results-dir` as
+# Each frame of probe (1) steps in the shifted gauge and holds the largest change over the steps,
+# relative to the absolute initial value, of three quantities: `energy_drift` of the physical energy
+# `H`, `evolved_energy_drift` of the evolved energy `H̃ = H - (V²/2) M` and `mass_drift` of the mass
+# `M`. The record, with machine and package metadata, goes to `--results-dir` as
 # `spline_parity_probes.toml`.
 
 include(joinpath(@__DIR__, "options.jl"))
@@ -21,7 +24,7 @@ using SimpleSplines: BSplineBasis, Free, GeneralMesh, PeriodicBSplineBasis,
                      quadrature_weights
 using TOML
 using VlasovMethods
-using VlasovMethods: _spline_energy, _spline_parity_step
+using VlasovMethods: _spline_parity_step
 
 "The options of the driver from the command line `args`: the two output directories alone."
 driver_options(args) = parse_arguments(args)
@@ -62,8 +65,16 @@ function odd_fraction(space, A)
     return norm(space.Ux * A_odd * space.Uv') / norm(space.Ux * A * space.Uv')
 end
 
+# The larger, for the mass and the two energies, of `drifts` and of the change of the invariants
+# `now` from `start`, relative to `|start|`.
+function largest_drifts(drifts, start, now)
+    names = keys(drifts)
+    return map((d, q0, q) -> max(d, abs(q - q0) / abs(q0)), drifts, start[names], now[names])
+end
+
 # Evolve `f_fn` for `steps` steps of size `τ` using full-order shifted spline `ParitySplitting`,
-# recording odd fraction, singular values, numerical rank (`σ > 1e-4 σ_1`), energy drift and state change.
+# recording odd fraction, singular values, numerical rank (`σ > 1e-4 σ_1`), the drifts of the
+# physical energy, the evolved energy and the mass, and the state change.
 function evolve_frame(xb, vb, space, f_fn, steps, τ)
     dist = TensorSplineDistribution(xb, vb, f_fn)
     A0 = copy(dist.coefficients)
@@ -72,12 +83,12 @@ function evolve_frame(xb, vb, space, f_fn, steps, τ)
     F0 = repeat(permutedims(ps.background), size(A0, 1), 1)
     fp, fm = parity_split(A0, ps.background)
 
-    H0 = _spline_energy(model, A0)
-    energy_drift = 0.0
+    start = invariants(model, A0)
+    drifts = (mass = 0.0, energy = 0.0, evolved_energy = 0.0)
     for _ in 1:steps
         fp, fm = _spline_parity_step(ps, F0, fp, fm, τ)
         A_cur = parity_merge(ps.background, fp, fm)
-        energy_drift = max(energy_drift, abs(_spline_energy(model, A_cur) - H0) / abs(H0))
+        drifts = largest_drifts(drifts, start, invariants(model, A_cur))
     end
     A1 = parity_merge(ps.background, fp, fm)
 
@@ -97,7 +108,9 @@ function evolve_frame(xb, vb, space, f_fn, steps, τ)
         "rank_final" => r1,
         "singular_values_initial" => collect(σ0),
         "singular_values_final" => collect(σ1),
-        "energy_drift" => energy_drift,
+        "energy_drift" => drifts.energy,
+        "evolved_energy_drift" => drifts.evolved_energy,
+        "mass_drift" => drifts.mass,
         "state_change" => state_change)
 end
 
