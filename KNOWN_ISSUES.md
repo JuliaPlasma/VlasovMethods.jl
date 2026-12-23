@@ -2915,3 +2915,36 @@ has left the file, or that lived only on a merged branch, stays taken.
   function of GeometricBase.
 - **kind:** upstream
 - **found:** 2026-12-22, a critic of the pull request that adds `invariants`
+
+### K315 · `LowRankDistribution(space::SplineFactorSpace, F, r)` keeps no singular vector of a finite `F` whose L² norm overflows, because its rank threshold is `Inf`, so `q = 0` and `V` falls back to deterministic completion.
+
+- **location:** `src/lowrank/spline_space.jl` `q = min(r - m, count(>(max(nx, nv) * eps(T) * norm((Ux * f) * Uv')), G.S))`
+- **evidence:** Spline analogue of K154 on Julia 1.13.5, on the space of 16 periodic cubic
+  x-splines of [0, 4π) and 97 clamped cubic v-cells of [−25, 25]:
+  (a) For `F = T.((randn(Xoshiro(3), 16, 100) ./ 3) .* (floatmax(T) / 2))` at full rank `r = 16`,
+  `norm((Ux * F) * Uv')` is `Inf`, so `q = 0` and `LowRankDistribution(space, F, 16)` returns
+  all-finite factors with `norm(d.V - V₀) == 0.0` (the deterministic completion
+  `V₀ = UpperTriangular(space.Uv) \ Matrix{T}(I, 100, 16)`) and
+  `max|X S Vᵀ − F| / (eps(T) * max|F|)` equal to `4.5e15` (`Float64`) and `8.39e6` (`Float32`).
+  (b) In `scripts/lowrank_overflow.jl`, case 2 at `c = floatmax(T) / 16` (`r = 1`, true largest L²
+  singular value `1.567 * floatmax(T)`), `q = 0` discards the dominant singular vector and returns
+  wrong finite factors with `d.S = [-1.8914230312030114e307;;]` (`Float64`) and
+  `Float32[-3.5802494f37;;]` (`Float32`).
+- **kind:** defect
+- **found:** PR #296, review of the removal of `ldexp` overflow rescaling in `LowRankDistribution(::SplineFactorSpace, F, r)` (spline counterpart of K154)
+
+### K316 · Upstream `Makie.expandlimits` throws when saving logarithmic axes in `plot_error`, `plot_convergence`, and `plot_cost` whose every positive value is the same extreme constant (`c ≲ 1e-162` or `c ≳ 1e154`).
+
+- **location:** `ext/VlasovMethodsMakieExt.jl` `function _log_axis(ys)`
+- **evidence:** Reproduced on Julia 1.13.5 with `CairoMakie` v0.15.17 (`Makie` v0.24.17): when
+  every drawn value on a `log10` axis equals one constant `c`, Makie widens the zero-width range
+  using `c²`, which underflows to `0.0` for `c ≲ 1e-162` and overflows to `Inf` for `c ≳ 1e154`.
+  Calling `save` on `plot_cost([1.0, 2.0], fill(1e-170, 2))`,
+  `plot_convergence([0.5, 2.0], [1e-170, 1e-170])`, and
+  `plot_error([0.0, 1.0], fill(1e-170, 2), fill(1e-170, 2))` throws
+  `ErrorException: Invalid y-limits (0.0, 1.0) for scale log10 which is defined on the interval 0.0 .. Inf (open)`;
+  `plot_cost([1.0, 2.0], fill(1e160, 2))` throws
+  `ErrorException: Invalid y-limits (1.0, Inf) for scale log10 which is defined on the interval 0.0 .. Inf (open)`.
+  All-zero series are drawn at `max(T(1e-17), floatmin(T))` and save cleanly without explicit flat-axis limits.
+- **kind:** upstream
+- **found:** PR #296, review of the removal of `_flat_log_limits!` (related to K266)

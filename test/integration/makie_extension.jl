@@ -1468,6 +1468,19 @@ end
     @test isnothing(ylims)
 end
 
+@testset "all-zero log axes stay positive for Float16" begin
+    t16 = Float16[0, 1]
+    fmin = Float32(floatmin(Float16))
+    fig_e16 = plot_error(t16, zeros(Float16, 2), zeros(Float16, 2))
+    for plot in fig_e16.content[1].scene.plots
+        @test last.(plot[1][]) == fill(fmin, 2)
+    end
+    fig_c16 = plot_conservation(t16, (Float16[2, 2],); labels = ("mass",))
+    @test last.(only(fig_c16.content[1].scene.plots)[1][]) == fill(fmin, 2)
+    fig_k16 = plot_cost(Float16[1, 2], zeros(Float16, 2))
+    @test last.(only(fig_k16.content[1].scene.plots)[1][]) == fill(fmin, 2)
+end
+
 @testset "Unified 2D particle and pure-spline collision plotting and animations, $T" for T in (
     Float64, Float32)
     dom = T(2.25)
@@ -1824,10 +1837,16 @@ end
         merge(run1, (momentum = fill(T(NaN), 2, 11),)))
     @test_throws r"^ArgumentError: `mass` must hold real numbers, not Bool$" plot_conservation(
         merge(run1, (mass = trues(11),)))
+    @test_throws r"^ArgumentError: `mass` must hold real numbers, not Bool$" plot_conservation(
+        merge(run1, (mass = Real[true; ones(T, 10)],)))
     @test_throws r"^ArgumentError: `momentum` must hold real numbers, not Bool$" plot_conservation(
         merge(run1, (momentum = trues(2, 11),)))
+    @test_throws r"^ArgumentError: `momentum` must hold real numbers, not Bool$" plot_conservation(
+        merge(run1, (momentum = Real[true fill(one(T), 1, 10); fill(one(T), 1, 11)],)))
     @test_throws r"^ArgumentError: `q` must hold real numbers, not Bool$" plot_conservation(
         t, (trues(11),); labels = ("q",))
+    @test_throws r"^ArgumentError: `q` must hold real numbers, not Bool$" plot_conservation(
+        t, (Real[true; ones(T, 10)],); labels = ("q",))
     @test_throws r"^ArgumentError: `quantities` holds no quantity$" plot_conservation(
         t, (); labels = ())
 
@@ -1844,6 +1863,10 @@ end
         trues(2), T[1.0, 2.0])
     @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
         T[0.0, 1.0], trues(2))
+    @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
+        T[0.0, 1.0], Real[true, false])
+    @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
+        T[0.0, 1.0], Union{T, Bool}[true, one(T)])
 
     @test_throws r"^ArgumentError: no collision run to plot$" plot_moments(
         NamedTuple[]; case = "bimaxwellian")

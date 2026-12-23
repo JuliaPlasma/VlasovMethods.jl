@@ -8,7 +8,7 @@ function _collision_fmt(x::Real; digits::Int = 3)
 end
 
 function _vec_f64(v::AbstractVector{<:Real}, name::AbstractString = "vector")
-    eltype(v) === Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    _check_not_bool(v, name)
     out = Vector{Float64}(undef, length(v))
     for (idx, x) in enumerate(v)
         out[idx] = Float64(x)
@@ -17,7 +17,7 @@ function _vec_f64(v::AbstractVector{<:Real}, name::AbstractString = "vector")
 end
 
 function _mat_f64(A::AbstractMatrix{<:Real}, name::AbstractString = "matrix")
-    eltype(A) === Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    _check_not_bool(A, name)
     m, n = size(A)
     out = Matrix{Float64}(undef, m, n)
     r_axes, c_axes = axes(A)
@@ -58,7 +58,7 @@ function _check_positive_int(n::Integer, name::AbstractString)
 end
 
 function _check_not_bool(v::AbstractArray, name::AbstractString)
-    eltype(v) === Bool &&
+    (eltype(v) === Bool || (Bool <: eltype(v) && any(x -> x isa Bool, v))) &&
         throw(ArgumentError("`$name` must hold real numbers, not Bool"))
     return nothing
 end

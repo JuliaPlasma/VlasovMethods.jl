@@ -381,6 +381,30 @@ end
     @test maximum(abs, big.(d.X * d.S * d.V') * Mv * w - p) ≤ 30 * eps(T) * maximum(abs, p)
 end
 
+@testset "factorisation: small fixed-mode column with overflowing L² norm (K155)" begin
+    # F[:, 1] = 2^-80 with other entries at 2^127 so norm((Ux * F) * Uv') overflows in Float32;
+    # direct factorisation preserves the fixed-mode projection without rescaling underflow
+    P = problem(Float32, 16, 97)
+    (; space, t, nx, nv) = P
+    F = zeros(Float32, nx, nv)
+    F[:, 1] .= ldexp(1.0f0, -80)
+    for (i, js) in zip((1, 5, 9, 13), (5:24, 29:48, 53:72, 77:96))
+        F[i, js] .= ldexp(1.0f0, 127)
+    end
+    @test all(isfinite, F)
+    @test !isfinite(norm((space.Ux * F) * space.Uv'))
+    e₁ = Matrix{Float32}(I, nv, 1)
+    d = LowRankDistribution(space, F, 1; fixed = e₁)
+    @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
+    Mx, Mv = big.(t.Mx), big.(t.Mv)
+    w = big.(e₁) / sqrt(Mv[1, 1])
+    p = big.(F) * Mv * w
+    Sₚ = sqrt(only(p' * Mx * p))
+    @test abs(abs(only(d.S)) - Sₚ) ≤ 10 * eps(Float32) * Sₚ
+    @test maximum(abs, big.(d.X * d.S * d.V') * Mv * w - p) ≤
+          30 * eps(Float32) * maximum(abs, p)
+end
+
 @testset "the dense references, $T" for T in (Float64, Float32)
     # the test's dense T̄ equals the model's averaged form, and its field the model's field
     P = problem(T, 16, 97)

@@ -701,6 +701,38 @@ end
     assert_error(() -> VlasovMethods._midpoint(R_osc, y_hi, τ, "K"),
         r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
 
+    # finite residual and finite increment with abs_floor == Inf: must not pass convergence
+    r_inf, ratio_inf, conv_inf = VlasovMethods._parity_midpoint_check(
+        T[one(T)], T[T(101)], T[zero(T)], tol, T(Inf))
+    @test r_inf == T(100) && ratio_inf == T(100) && !conv_inf
+    n_osc_fin = Ref(0)
+    δ_fin = T(0.01) * floatmax(T)
+    R_osc_fin = z -> begin
+        n_osc_fin[] += 1
+        out = zeros(T, size(z))
+        out[1, 1] = isodd(n_osc_fin[]) ? δ_fin : -δ_fin
+        return out
+    end
+    @test !isfinite(VlasovMethods._parity_roundoff_floor(T, y_hi))
+    assert_error(() -> VlasovMethods._midpoint(R_osc_fin, y_hi, τ, "K"),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
+    assert_error(
+        () -> VlasovMethods._midpoint(
+            z -> begin
+                out = zeros(T, size(z))
+                out[1, 1] = δ_fin
+                return out
+            end, y_hi, τ, "K"; max_iterations = 0),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 0 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+    fl_pair_ov = VlasovMethods._parity_roundoff_floor(
+        T, fill(T(0.6) * floatmax(T), 2, 2), fill(T(0.6) * floatmax(T), 2, 2))
+    @test !isfinite(fl_pair_ov)
+    assert_error(
+        () -> VlasovMethods._parity_midpoint(
+            z -> z .+ T(10), zeros(T, 2, 2), one(T); tol, max_iterations = 10,
+            abs_floor = fl_pair_ov, subject),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
+
     # exact-equality boundary (r == 0 with tol == 0 and abs_floor == 0)
     y_zero_exact = VlasovMethods._parity_midpoint(
         z -> zeros(T, size(z)), y₀, τ; tol = zero(T), max_iterations = 10,

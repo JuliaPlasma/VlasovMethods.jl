@@ -411,14 +411,15 @@ _parity_roundoff_floor(::Type{T}, A) where {T} = 4 * eps(T) * norm(A)
 _parity_roundoff_floor(::Type{T}, A, B) where {T} = 4 * eps(T) * norm(A .+ B)
 
 # Residual check for a finite candidate iterate `y` and its finite successor `ynext` from `y₀`.
-# Returns `(r, ratio, converged)`. When `norm(ynext .- y)` or `norm(y .- y₀)` is not finite,
-# reports `converged = false` so the caller throws rather than passing via `tol * Inf == Inf`.
+# Returns `(r, ratio, converged)`. When `norm(ynext .- y)`, `norm(y .- y₀)`, or `abs_floor` is
+# not finite, reports `converged = false` so the caller throws rather than passing via
+# `tol * Inf == Inf` or `abs_floor == Inf`.
 function _parity_midpoint_check(y, ynext, y₀, tol, abs_floor)
     T = real(eltype(y₀))
     r = norm(ynext .- y)
     isfinite(r) || return r, T(Inf), false
     increment = norm(y .- y₀)
-    isfinite(increment) || return r, r / increment, false
+    isfinite(increment) && isfinite(abs_floor) || return r, r / increment, false
     return r, r / increment, r ≤ tol * increment + abs_floor
 end
 
@@ -450,7 +451,7 @@ function _parity_midpoint(R, y₀, τ; tol, max_iterations, abs_floor, subject,
     all(isfinite, y1) || return y1
     if max_iterations == 0
         r0 = norm(τ_T .* r₀)
-        isfinite(r0) && r0 ≤ floor_T && return copy(y₀)
+        isfinite(r0) && isfinite(floor_T) && r0 ≤ floor_T && return copy(y₀)
         throw(ErrorException(
             "$subject did not converge in 0 iterations: ‖r‖/‖y − $(origin_label)‖ = Inf"))
     end

@@ -249,14 +249,14 @@ end
 # and the values they are drawn at. A zero has no logarithm: in a series with a positive value it
 # is dropped, as a non-finite value is, such as a drift at `t = 0`. A series that is zero at every
 # pair, such as the drift of an exactly conserved quantity, is drawn one decade below the smallest
-# positive value on the axis, or at `1e-17` where the axis holds none.
+# positive value on the axis, or at `max(T(1e-17), floatmin(T))` where the axis holds none.
 function _log_axis(ys)
     positive = (v for y in ys for v in y if v > 0)
     floor = isempty(positive) ? nothing : minimum(positive) / 10
     return map(ys) do y
         any(>(0), y) && return (y .> 0, y)
         T = eltype(y)
-        level = isnothing(floor) ? T(1e-17) : max(T(floor), floatmin(T))
+        level = max(isnothing(floor) ? T(1e-17) : T(floor), floatmin(T))
         return (trues(length(y)), fill(level, length(y)))
     end
 end
