@@ -20,7 +20,14 @@ The solution coincides with monolithic [`GalerkinMidpoint`](@ref) to solver tole
 second order, unconditionally ``L^2``-stable (no parity-splitting CFL limit),
 ``\mathcal{R}``-time-reversible, and conserves the quadratic energy (``H`` under
 [`UnshiftedKineticEnergy`](@ref) or ``\tilde{H}`` under [`ShiftedKineticEnergy`](@ref)) and
-the ``L^2`` Casimir ``\mathcal{C}_2`` to `tol`.
+the ``L^2`` Casimir ``\mathcal{C}_2`` to the target of its solve.
+
+The solve stops at ``\|F\|_2 \le \max(\mathrm{tol} \, \|A\|_2, \varphi)`` for the residual ``F`` of
+the reduced system, after at most `max_iterations` Newton iterations, and throws an
+`ErrorException` otherwise. The round-off floor ``\varphi`` is four times the round-off measured in
+the linear part of ``F`` at the start of the step, and at most ``\sqrt{\mathrm{eps}(T)} \,
+\|A\|_2``. It grows with the mesh and the step and depends on the gauge. `tol` is therefore a lower
+limit of the target, and `tol = 0` stops at the floor.
 
 Constructor validation matches spline [`ParitySplitting`](@ref).
 """
@@ -46,6 +53,23 @@ function ParityMidpoint(model::VlasovPoisson{1, 1, <:TensorSplineDistribution{T}
     f0 = _spline_parity_background(A, background)
     return ParityMidpoint(model, (t₀, t₁), τ, f0, Matrix{T}(A), tol_T,
         max_iter, nothing)
+end
+
+# The round-off of the linear part of the Schur residual of a step of τ, in the norm of that
+# residual, as `_midpoint_noise!` measures it for `GalerkinMidpoint`: for the fixed Hamiltonian of
+# g = F0 + f⁺, L(s) = 2 g/s − τ F_h(f⁻/s + (τ/2) F_h(g/s)) is linear in 1/s, so 3 L(3) − L(1) is
+# zero in exact arithmetic. The derivative of the residual at f⁺ is no measure here: it has no term
+# F_h(f⁻), so where f⁻ is large its round-off can be less than that of the residual.
+function _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
+    dist = model.distribution
+    shift = _kinetic_shift(dist.vbasis, model.energy_gauge)
+    g = F0 .+ fp
+    hg = _hamiltonian_values(dist, _spline_potential(model, g), true, shift)
+    function L(s)
+        f̄m = fm ./ s .+ (τ / 2) .* _spline_parity_field(model, hg, g ./ s)
+        return 2 .* g ./ s .- τ .* _spline_parity_field(model, hg, f̄m)
+    end
+    return norm(view(3 .* L(3) .- L(1), :, 1:cld(size(fp, 2), 2)))
 end
 
 function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) where {T}
@@ -96,13 +120,15 @@ function _spline_parity_midpoint_step(m::ParityMidpoint{T}, F0, fp, fm, τ) wher
         return Jv
     end
 
+    noise = _spline_parity_midpoint_noise(model, F0, fp, fm, τ)
+    # A shorter restart stalls on fine meshes, where τ times the largest frequency is large.
     solver = GeometricSolvers.Newton(;
         linsolve = GeometricSolvers.GMRES(;
-            maxiter = 100, restart = 30, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
+            maxiter = 100, restart = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))),
         jacobian = GeometricSolvers.JVPFunction(jvp!))
     options = GeometricSolvers.Options(T;
-        f_abstol = m.tol * scale, f_reltol = 0, x_reltol = 0, rate_test = false,
-        max_iterations = m.max_iterations)
+        f_abstol = _midpoint_target(m.tol, scale, noise), f_reltol = 0, x_reltol = 0,
+        rate_test = false, max_iterations = m.max_iterations)
     x, status = GeometricSolvers.solve(
         GeometricSolvers.NonlinearProblem(residual!), vec(_pack_even_mat(fp)), solver; options)
     status.code === GeometricSolvers.SUCCESS || error(
