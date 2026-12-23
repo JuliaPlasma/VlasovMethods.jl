@@ -334,8 +334,8 @@ function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vecto
             outside += above
         end
     end
-    share(lost) = iszero(lost) ? zero(T) : lost / (plus + lost)
-    return (; clipped = share(minus), outside = share(outside),
+    share(lost, plus) = iszero(lost) ? zero(T) : lost / (plus + lost)
+    return (; clipped = share(minus, plus), outside = share(outside, plus),
         no_clipped = iszero(plus) && iszero(minus),
         no_outside = iszero(plus) && iszero(outside))
 end

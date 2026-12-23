@@ -185,9 +185,10 @@ their own, except for what they removed and narrowed, which is listed in full be
   `CoadjointMaxwellState3D` takes its separable path where the span of each component of `q A`, and
   `coadjoint_landau_maxwell_state` that of `coadjoint_landau_distribution` where each component
   itself, is at most `16 eps(T)` times the largest lattice velocity of its axis. They also compared
-  `A` with a bound on the rounding error of its Coulomb-gauge projection, and with `16 eps(T)` times
-  `A` without a projection. A potential between the two bounds now takes the separable path, whose
-  state differs by round-off.
+  `A` with a bound on the rounding error of its Coulomb-gauge projection. Without a projection that
+  bound was `16 eps(T)` times the largest value of the component in the first constructor, and zero
+  in the second. A potential between the two bounds now takes the path without the `N × N` factor,
+  whose state differs by round-off.
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
   (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
   default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic
