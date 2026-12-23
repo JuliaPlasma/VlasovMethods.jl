@@ -99,11 +99,10 @@ function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T
     LandauCache{T}(pdist, sdist)
 end
 
-# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. `LinearProblem` refuses a matrix of
-# no columns: for no particles the solver has one column, and no evaluation reaches it, because
-# `compute_J!` throws first on the projection of no particles, which is zero.
+# The SVD solver of the stacked `M × 2N` matrix, in a `Ref`. For `N = 0` particles,
+# `GeometricSolvers.LinearProblem` throws an `ArgumentError`.
 function _stacked_solver(::Type{T}, M, N) where {T}
-    A = zeros(T, (M, max(2N, 1)))
+    A = zeros(T, (M, 2N))
     return Ref(GeometricSolvers.init(
         GeometricSolvers.LinearProblem(A), GeometricSolvers.SVDFactorization()))
 end
@@ -152,9 +151,10 @@ sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
 [`compute_J!`](@ref).
 
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
-`ArgumentError` unless `γ` is finite and `γ > -6`. The model keeps one cache of work arrays per
-element type of the velocities, with the solver of the SVD, which each evaluation refactorises
-with `GeometricSolvers.refactorize!!`, so an evaluation of the vector field allocates nothing.
+`ArgumentError` unless `γ` is finite and `γ > -6`, or when `distribution` has no particles. The
+model keeps one cache of work arrays per element type of the velocities, with the solver of the
+SVD, which each evaluation refactorises with `GeometricSolvers.refactorize!!`, so an evaluation
+of the vector field allocates nothing.
 The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports no other, so a
 `Landau` of `Float16` or `BigFloat` velocities throws a `MethodError` at construction.
 """

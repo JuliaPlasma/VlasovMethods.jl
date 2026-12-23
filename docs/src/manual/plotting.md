@@ -52,6 +52,6 @@ runs (and across single-run and multi-run `NamedTuple` records):
 
 A quantity that is conserved exactly has a relative drift of zero, which a logarithmic axis cannot
 show. [`plot_conservation`](@ref), [`plot_error`](@ref) and [`plot_cost`](@ref) draw such a line one
-decade below the smallest positive value on the axis, and drop the points where a time or a value
-is not finite. An axis on which every value is the same spans a decade on each side of it. Each
-function throws an `ArgumentError` where nothing finite is left to draw.
+decade below the smallest positive value on the axis (or at `1e-17` when no value on the axis is
+positive), and drop the points where a time or a value is not finite. Each function throws an
+`ArgumentError` where nothing finite is left to draw.

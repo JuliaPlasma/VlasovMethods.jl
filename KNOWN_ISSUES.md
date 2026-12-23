@@ -998,15 +998,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K153 · `LowRankDistribution(space::SplineFactorSpace, F, r)` returns a non-finite `S` with no error for a finite `F` whose largest singular value in the L² norm is above `floatmax(T)`.
 
-- **location:** `src/lowrank/spline_space.jl` `return LowRankDistribution(space, X, rmul!(S, s), V; nfixed = m)`
-- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 2, on
-  Julia 1.13.4, on the space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic
-  v-cells of [−25, 25], at `r = 1`. For `F` constant at `floatmax(T)` and at `floatmax(T) / 16`,
-  whose largest L² singular values are 25.07 and 1.567 times `floatmax(T)`, `S` is `[Inf;;]`
-  and `X` and `V` are finite, in Float64 and Float32. The factorisation scales `f` by a power of
-  two where its L² norm overflows
-  (`src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`), and `rmul!(S, s)` scales
-  the core back to a value that `T` does not hold; no line checks the result.
+- **location:** `src/lowrank/spline_space.jl` `return LowRankDistribution(space, X, S, V; nfixed = m)`
+- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 2, on the
+  space of 16 periodic cubic x-splines of [0, 4π) and 97 clamped cubic v-cells of [−25, 25], at
+  `r = 1`. For `F` constant at `floatmax(T)`, whose largest L² singular value is 25.07 times
+  `floatmax(T)`, `S` is `[-Inf;;]` and `X` is non-finite (`V` is finite), in Float64 and Float32.
+  The factorisation passes `f` directly to `orthonormalize_x(space, f * (Mv * V))` without scaling
+  or checking that the returned factors are finite.
 - **kind:** defect
 - **found:** PR #166, its verifier
 
@@ -1023,21 +1021,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   completion alone.
 - **kind:** defect
 - **found:** PR #166, its verifier
-
-### K155 · Where the L² norm of `F` overflows, the spline factorisation scales `F` by the power of two of its largest entry, so a fixed-mode column far below that entry rounds to zero and its projection `F Mv V` is lost.
-
-- **location:** `src/lowrank/spline_space.jl` `ldexp(one(T), exponent(maximum(abs, f)))`
-- **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 4, on
-  Julia 1.13.4, in Float32, on the space of 16 periodic cubic x-splines of [0, 4π) and 97
-  clamped cubic v-cells of [−25, 25]: `F = zeros(Float32, 16, 100)`,
-  `F[:, 1] .= ldexp(1f0, -80)`, and `F[i, js] .= ldexp(1f0, 127)` for `(i, js)` in
-  `zip((1, 5, 9, 13), (5:24, 29:48, 53:72, 77:96))`; `r = 1` and `fixed = e₁`. The L² norm of
-  `F` is not finite, `LowRankDistribution(space, F, 1; fixed = e₁)` returns `S = Float32[0.0;;]`
-  with no error, and the fixed-mode projection is `‖F Mv V‖ = 8.979e-25` against
-  `‖X S Vᵀ Mv V‖ = 0`, a relative error of 1. The factorisation divides `F` by `2^127`, which
-  takes the column of 2^-80 to 2^-207, below the least subnormal Float32 2^-149.
-- **kind:** defect
-- **found:** PR #166, its review
 
 ### K158 · The collision steps read and assign fields of GeometricSolvers types that GeometricSolvers does not document.
 
@@ -2879,3 +2862,36 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-22, a critic of the pull request that adds the check of the growth; its
   specification prescribes the 20 steps
+
+### K319 · `LowRankDistribution(space::SplineFactorSpace, F, r)` keeps no singular vector of a finite `F` whose L² norm overflows, because its rank threshold is `Inf`, so `q = 0` and `V` falls back to deterministic completion.
+
+- **location:** `src/lowrank/spline_space.jl` `q = min(r - m, count(>(max(nx, nv) * eps(T) * norm((Ux * f) * Uv')), G.S))`
+- **evidence:** Spline analogue of K154 on Julia 1.13.5, on the space of 16 periodic cubic
+  x-splines of [0, 4π) and 97 clamped cubic v-cells of [−25, 25]:
+  (a) For `F = T.((randn(Xoshiro(3), 16, 100) ./ 3) .* (floatmax(T) / 2))` at full rank `r = 16`,
+  `norm((Ux * F) * Uv')` is `Inf`, so `q = 0` and `LowRankDistribution(space, F, 16)` returns
+  all-finite factors with `norm(d.V - V₀) == 0.0` (the deterministic completion
+  `V₀ = UpperTriangular(space.Uv) \ Matrix{T}(I, 100, 16)`) and
+  `max|X S Vᵀ − F| / (eps(T) * max|F|)` equal to `4.5e15` (`Float64`) and `8.39e6` (`Float32`).
+  (b) In `scripts/lowrank_overflow.jl`, case 2 at `c = floatmax(T) / 16` (`r = 1`, true largest L²
+  singular value `1.567 * floatmax(T)`), `q = 0` discards the dominant singular vector and returns
+  wrong finite factors with `d.S = [-1.8914230312030114e307;;]` (`Float64`) and
+  `Float32[-3.5802494f37;;]` (`Float32`).
+- **kind:** defect
+- **found:** PR #296, review of the removal of `ldexp` overflow rescaling in `LowRankDistribution(::SplineFactorSpace, F, r)` (spline counterpart of K154)
+
+### K320 · Upstream `Makie.expandlimits` throws when saving logarithmic axes in `plot_error`, `plot_convergence`, and `plot_cost` whose every positive value is the same extreme constant (`c ≲ 1e-162` or `c ≳ 1e154`).
+
+- **location:** `ext/VlasovMethodsMakieExt.jl` `function _log_axis(ys)`
+- **evidence:** Reproduced on Julia 1.13.5 with `CairoMakie` v0.15.17 (`Makie` v0.24.17): when
+  every drawn value on a `log10` axis equals one constant `c`, Makie widens the zero-width range
+  using `c²`, which underflows to `0.0` for `c ≲ 1e-162` and overflows to `Inf` for `c ≳ 1e154`.
+  Calling `save` on `plot_cost([1.0, 2.0], fill(1e-170, 2))`,
+  `plot_convergence([0.5, 2.0], [1e-170, 1e-170])`, and
+  `plot_error([0.0, 1.0], fill(1e-170, 2), fill(1e-170, 2))` throws
+  `ErrorException: Invalid y-limits (0.0, 1.0) for scale log10 which is defined on the interval 0.0 .. Inf (open)`;
+  `plot_cost([1.0, 2.0], fill(1e160, 2))` throws
+  `ErrorException: Invalid y-limits (1.0, Inf) for scale log10 which is defined on the interval 0.0 .. Inf (open)`.
+  All-zero series are drawn at `max(T(1e-17), floatmin(T))` and save cleanly without explicit flat-axis limits.
+- **kind:** upstream
+- **found:** PR #296, review of the removal of `_flat_log_limits!` (related to K266)

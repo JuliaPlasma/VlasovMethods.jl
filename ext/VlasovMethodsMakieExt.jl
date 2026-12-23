@@ -249,29 +249,16 @@ end
 # and the values they are drawn at. A zero has no logarithm: in a series with a positive value it
 # is dropped, as a non-finite value is, such as a drift at `t = 0`. A series that is zero at every
 # pair, such as the drift of an exactly conserved quantity, is drawn one decade below the smallest
-# positive value on the axis, or at `floatmin` of its element type where the axis holds none.
+# positive value on the axis, or at `max(T(1e-17), floatmin(T))` where the axis holds none.
 function _log_axis(ys)
     positive = (v for y in ys for v in y if v > 0)
     floor = isempty(positive) ? nothing : minimum(positive) / 10
     return map(ys) do y
         any(>(0), y) && return (y .> 0, y)
         T = eltype(y)
-        level = isnothing(floor) ? floatmin(T) : max(T(floor), floatmin(T))
+        level = max(isnothing(floor) ? T(1e-17) : T(floor), floatmin(T))
         return (trues(length(y)), fill(level, length(y)))
     end
-end
-
-# Makie widens a logarithmic range of zero width, every value at one `c`, to the decades between
-# `c²` and one. The square underflows to zero for a `c` below about `1e-162`, such as the
-# `floatmin` of an axis whose every series is zero, and overflows for a `c` above about `1e154`;
-# Makie then refuses the limits when the figure is saved. `setlims!` gives such an axis one decade on each
-# side of `c` instead, within the positive finite `Float64`s. `plotted` holds the values of each
-# series on the axis.
-function _flat_log_limits!(setlims!, ax, plotted)
-    c = Float64(first(first(plotted)))
-    all(y -> all(==(c), y), plotted) || return nothing
-    setlims!(ax, max(c / 10, floatmin(Float64)), min(c * 10, floatmax(Float64)))
-    return nothing
 end
 
 # One series on `ax`: a line, or a marker where the series holds one value, which a line cannot
@@ -297,11 +284,9 @@ function VlasovMethods.plot_error(t::AbstractVector, err::AbstractVector,
         x, finite = _finite_pairs(t, values, "t", name)
         (label, x, _log_values(finite, name))
     end
-    plotted = map(checked, _log_axis(map(last, checked))) do (label, x, _), (keep, y)
+    for ((label, x, _), (keep, y)) in zip(checked, _log_axis(map(last, checked)))
         _series!(ax, x[keep], y[keep]; label = label)
-        y[keep]
     end
-    _flat_log_limits!(ylims!, ax, plotted)
     _time_limits!(ax, t)
     axislegend(ax)
     return fig
@@ -335,9 +320,6 @@ function VlasovMethods.plot_convergence(h::AbstractVector, err::AbstractVector)
     scatter!(ax, xs[fitted], ys[fitted])
     hs = sort(x[fitted])
     lines!(ax, hs, C .* hs .^ p)
-    # the widths differ, so only the `y` axis can be flat: an error that is the same at each
-    # width, which the fitted line of slope zero meets within rounding
-    _flat_log_limits!(ylims!, ax, (ys[fitted],))
     return fig
 end
 
@@ -354,8 +336,6 @@ function VlasovMethods.plot_cost(cost::AbstractVector, err::AbstractVector)
     any(keep) || throw(ArgumentError(
         "no run has a positive `cost` and a positive `err`, so none has a place on both axes"))
     scatter!(ax, xs[keep], ys[keep])
-    _flat_log_limits!(xlims!, ax, (xs[keep],))
-    _flat_log_limits!(ylims!, ax, (ys[keep],))
     return fig
 end
 

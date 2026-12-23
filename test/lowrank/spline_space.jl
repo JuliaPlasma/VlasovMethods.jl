@@ -356,38 +356,6 @@ end
         space, F[:, 1:(nv - 1)], 4)
 end
 
-@testset "factorisation: a finite F whose L² norm overflows, $T" for T in (Float64, Float32)
-    P = problem(T, 16, 97)
-    (; space, t, nx, nv) = P
-    F = T.((randn(Xoshiro(3), nx, nv) ./ 3) .* (floatmax(T) / 2))
-    @test all(isfinite, F)
-    @test !isfinite(norm(t.Cx.U * F * t.Cv.U'))
-    d = LowRankDistribution(space, F, nx)
-    @test eltype(d.X) === eltype(d.S) === eltype(d.V) === T
-    @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
-    @test morth(t.Mv, d.V) ≤ 50 * eps(T)
-    # the deterministic completion alone, which a rank threshold of Inf leaves
-    V₀ = UpperTriangular(space.Uv) \ Matrix{T}(I, nv, nx)
-    @test norm(d.V - V₀) ≥ norm(V₀) / 2
-    # a full-rank factorisation misses F by 7 (Float64) and 15 (Float32) units of
-    # eps(T) max |F|, and the completion alone by more than 10⁶ units
-    @test maximum(abs, d.X * d.S * d.V' - F) ≤ 150 * eps(T) * maximum(abs, F)
-
-    # a power of two k scales every rounding exactly where nothing underflows, so with and
-    # without fixed modes, below and at full rank, the factors are those of F / k, whose L² norm
-    # is finite, with S scaled by k; the norm of S itself can overflow, so S / k is compared
-    k = ldexp(one(T), exponent(floatmax(T)))
-    c = [vcoef(t, v -> one(v)) vcoef(t, v -> v) vcoef(t, v -> v^2)]
-    for (fixed, r) in Iterators.product((zeros(T, nv, 0), c), (4, nx))
-        d = LowRankDistribution(space, F, r; fixed)
-        d₀ = LowRankDistribution(space, F ./ k, r; fixed)
-        @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
-        @test norm(d.X - d₀.X) ≤ 8 * eps(T) * norm(d₀.X)
-        @test norm(d.V - d₀.V) ≤ 8 * eps(T) * norm(d₀.V)
-        @test norm(d.S ./ k - d₀.S) ≤ 8 * eps(T) * norm(d₀.S)
-    end
-end
-
 @testset "factorisation: a fixed mode far below the largest entry, $T" for T in (Float64, Float32)
     # F[:, 1] = 2^lo and F[1, end] = 2^hi, so F / 2^hi flushes the column of the fixed mode e₁
     # to zero, while the L² norm of F is finite
@@ -411,6 +379,30 @@ end
     # eps(T) max |p|; a lost projection gives S = 0, an error of 1
     @test abs(abs(only(d.S)) - Sₚ) ≤ 10 * eps(T) * Sₚ
     @test maximum(abs, big.(d.X * d.S * d.V') * Mv * w - p) ≤ 30 * eps(T) * maximum(abs, p)
+end
+
+@testset "factorisation: small fixed-mode column with overflowing L² norm (K155)" begin
+    # F[:, 1] = 2^-80 with other entries at 2^127 so norm((Ux * F) * Uv') overflows in Float32;
+    # direct factorisation preserves the fixed-mode projection without rescaling underflow
+    P = problem(Float32, 16, 97)
+    (; space, t, nx, nv) = P
+    F = zeros(Float32, nx, nv)
+    F[:, 1] .= ldexp(1.0f0, -80)
+    for (i, js) in zip((1, 5, 9, 13), (5:24, 29:48, 53:72, 77:96))
+        F[i, js] .= ldexp(1.0f0, 127)
+    end
+    @test all(isfinite, F)
+    @test !isfinite(norm((space.Ux * F) * space.Uv'))
+    e₁ = Matrix{Float32}(I, nv, 1)
+    d = LowRankDistribution(space, F, 1; fixed = e₁)
+    @test all(isfinite, d.X) && all(isfinite, d.S) && all(isfinite, d.V)
+    Mx, Mv = big.(t.Mx), big.(t.Mv)
+    w = big.(e₁) / sqrt(Mv[1, 1])
+    p = big.(F) * Mv * w
+    Sₚ = sqrt(only(p' * Mx * p))
+    @test abs(abs(only(d.S)) - Sₚ) ≤ 10 * eps(Float32) * Sₚ
+    @test maximum(abs, big.(d.X * d.S * d.V') * Mv * w - p) ≤
+          30 * eps(Float32) * maximum(abs, p)
 end
 
 @testset "the dense references, $T" for T in (Float64, Float32)

@@ -688,9 +688,8 @@ end
             abs_floor = zero(T), subject),
         r"^the K-substep midpoint of LowRankParitySplitting did not converge in 0 iterations: ‖r‖/‖y − y₀‖ = Inf$")
 
-    # norm(y .- y₀) == Inf (and norm(y₀) == Inf) with finite r: unconverged finite iterates must
-    # still throw rather than pass via tol * Inf or abs_floor == Inf, while an exact fixed point
-    # (r == 0) converges
+    # norm(y .- y₀) == Inf (and norm(y₀) == Inf) with finite r: iterates must throw rather than
+    # pass via tol * Inf or abs_floor == Inf
     y_hi = fill(T(0.4) * floatmax(T), 4, 2)
     n_osc = Ref(0)
     R_osc = z -> begin
@@ -702,77 +701,47 @@ end
     assert_error(() -> VlasovMethods._midpoint(R_osc, y_hi, τ, "K"),
         r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
 
-    R_const = z -> fill(-T(0.8) * floatmax(T), size(z))
-    y_fp = VlasovMethods._midpoint(R_const, y_hi, τ, "K")
-    @test y_fp isa Matrix{T} && all(isfinite, y_fp)
-    @test y_fp == y_hi .+ R_const(y_hi)
-    # exact-equality boundary (r == 0 with tol == 0 and abs_floor == 0) on both the scaled and
-    # unscaled residual checks
-    y_fp_exact = VlasovMethods._parity_midpoint(
-        R_const, y_hi, τ; tol = zero(T), max_iterations = 10, abs_floor = zero(T), subject)
-    @test y_fp_exact isa Matrix{T} && y_fp_exact == y_hi .+ R_const(y_hi)
+    # finite residual and finite increment with abs_floor == Inf: must not pass convergence
+    r_inf, ratio_inf, conv_inf = VlasovMethods._parity_midpoint_check(
+        T[one(T)], T[T(101)], T[zero(T)], tol, T(Inf))
+    @test r_inf == T(100) && ratio_inf == T(100) && !conv_inf
+    n_osc_fin = Ref(0)
+    δ_fin = T(0.01) * floatmax(T)
+    R_osc_fin = z -> begin
+        n_osc_fin[] += 1
+        out = zeros(T, size(z))
+        out[1, 1] = isodd(n_osc_fin[]) ? δ_fin : -δ_fin
+        return out
+    end
+    @test !isfinite(VlasovMethods._parity_roundoff_floor(T, y_hi))
+    assert_error(() -> VlasovMethods._midpoint(R_osc_fin, y_hi, τ, "K"),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
+    assert_error(
+        () -> VlasovMethods._midpoint(
+            z -> begin
+                out = zeros(T, size(z))
+                out[1, 1] = δ_fin
+                return out
+            end, y_hi, τ, "K"; max_iterations = 0),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 0 iterations: ‖r‖/‖y − y₀‖ = Inf$")
+    fl_pair_ov = VlasovMethods._parity_roundoff_floor(
+        T, fill(T(0.6) * floatmax(T), 2, 2), fill(T(0.6) * floatmax(T), 2, 2))
+    @test !isfinite(fl_pair_ov)
+    assert_error(
+        () -> VlasovMethods._parity_midpoint(
+            z -> z .+ T(10), zeros(T, 2, 2), one(T); tol, max_iterations = 10,
+            abs_floor = fl_pair_ov, subject),
+        r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
+
+    # exact-equality boundary (r == 0 with tol == 0 and abs_floor == 0)
     y_zero_exact = VlasovMethods._parity_midpoint(
         z -> zeros(T, size(z)), y₀, τ; tol = zero(T), max_iterations = 10,
         abs_floor = zero(T), subject)
     @test y_zero_exact isa Matrix{T} && y_zero_exact == y₀
 
-    # scaled residual check when norm(y .- y₀) == Inf and 0 < r < eps(T): r / s underflows to 0,
-    # so convergence must be evaluated without dividing r or abs_floor by s
-    δ = T == Float32 ? T(1e-8) : T(1e-17)
-    huge = T(0.8) * floatmax(T)
-    y0_chk = zeros(T, 3, 1)
-    y_chk = T[0; huge; huge;;]
-    ynext_chk = T[δ; huge; huge;;]
-    r_u0, _, conv_u0 = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, zero(T), zero(T))
-    @test r_u0 == δ && !conv_u0
-    r_uf, _, conv_uf = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, zero(T), δ / 10)
-    @test r_uf > δ / 10 && !conv_uf
-    _, _, conv_eq = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, zero(T), δ)
-    @test conv_eq
-    _, _, conv_nan_tol = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, T(NaN), one(T))
-    @test !conv_nan_tol
-    _, _, conv_neg_tol = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, -one(T), one(T))
-    @test !conv_neg_tol
-    _, _, conv_nan_fl = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, tol, T(NaN))
-    @test !conv_nan_fl
-    _, _, conv_big_tol = VlasovMethods._parity_midpoint_check(
-        y_chk, ynext_chk, y0_chk, one(T), zero(T))
-    @test conv_big_tol
-    s_chk = ldexp(one(T), exponent(huge))
-    tiny_tol = nextfloat(zero(T))
-    r_small = tiny_tol * s_chk
-    _, _, conv_tiny_pass = VlasovMethods._parity_midpoint_check(
-        y_chk, T[r_small; huge; huge;;], y0_chk, tiny_tol, zero(T))
-    @test conv_tiny_pass
-    _, _, conv_tiny_fail = VlasovMethods._parity_midpoint_check(
-        y_chk, T[16 * r_small; huge; huge;;], y0_chk, tiny_tol, zero(T))
-    @test !conv_tiny_fail
     r_nf, _, conv_nf = VlasovMethods._parity_midpoint_check(
         T[zero(T)], T[zero(T)], T[T(Inf)], tol, zero(T))
     @test r_nf == zero(T) && !conv_nf
-
-    y0_ov = zeros(T, 4, 2)
-    y0_ov[:, 1] .= T(0.6) * floatmax(T)
-    for abs_fl in (zero(T), δ / 10)
-        n_u = Ref(0)
-        R_u = z -> begin
-            n_u[] += 1
-            out = copy(-y0_ov)
-            out[1, 2] = n_u[] * δ
-            return out
-        end
-        assert_error(
-            () -> VlasovMethods._parity_midpoint(
-                R_u, y0_ov, one(T); tol = zero(T), max_iterations = 10, abs_floor = abs_fl,
-                subject),
-            r"^the K-substep midpoint of LowRankParitySplitting did not converge in 10 iterations: ‖r‖/‖y − y₀‖ = ")
-    end
 
     # contracting map with max_iterations ≥ 2 returns y_k (not y_{k+1}) once converged
     y_start = T[1 -2; 3 -4]
@@ -797,29 +766,10 @@ end
         abs_floor = zero(T), subject)
     @test calls_neg[] == 0
 
-    # _parity_roundoff_floor scales finite Complex{T} near floatmax without hypot overflow,
-    # and the two-array form scales A and B before adding when A .+ B overflows
-    z_big = Complex(T(0.8) * floatmax(T), T(0.8) * floatmax(T))
-    A_cplx = fill(z_big, 2, 2)
-    s_cplx = ldexp(one(T), exponent(T(0.8) * floatmax(T)))
-    fl_cplx = VlasovMethods._parity_roundoff_floor(T, A_cplx)
-    @test fl_cplx isa T && isfinite(fl_cplx) && fl_cplx > zero(T)
-    @test isapprox(fl_cplx, (4 * eps(T) * s_cplx) * norm(A_cplx ./ s_cplx); rtol = 8 *
-                                                                                   eps(T))
-
-    A_hi = fill(T(0.6) * floatmax(T), 2, 2)
-    B_hi = fill(T(0.6) * floatmax(T), 2, 2)
-    s_hi = ldexp(one(T), exponent(T(0.6) * floatmax(T)))
-    @test !all(isfinite, A_hi .+ B_hi)
-    fl_pair = VlasovMethods._parity_roundoff_floor(T, A_hi, B_hi)
-    @test fl_pair isa T && isfinite(fl_pair) && fl_pair > zero(T)
-    @test isapprox(
-        fl_pair, (4 * eps(T) * s_hi) * norm(A_hi ./ s_hi .+ B_hi ./ s_hi); rtol = 8 *
-                                                                                  eps(T))
-    fl_pair_cplx = VlasovMethods._parity_roundoff_floor(
-        T, fill(Complex(T(0.6) * floatmax(T), T(0.6) * floatmax(T)), 2, 2),
-        fill(Complex(T(0.6) * floatmax(T), T(0.6) * floatmax(T)), 2, 2))
-    @test fl_pair_cplx isa T && isfinite(fl_pair_cplx) && fl_pair_cplx > zero(T)
+    # unscaled _parity_roundoff_floor in 1-arg and 2-arg forms, and non-finite propagation
+    @test VlasovMethods._parity_roundoff_floor(T, T[1, 2]) == 4 * eps(T) * norm(T[1, 2])
+    @test !isfinite(VlasovMethods._parity_roundoff_floor(T, T[T(Inf)]))
+    @test isnan(VlasovMethods._parity_roundoff_floor(T, T[T(NaN)]))
     @test !isfinite(VlasovMethods._parity_roundoff_floor(T, T[T(Inf)], T[zero(T)]))
     @test isnan(VlasovMethods._parity_roundoff_floor(T, T[zero(T)], T[T(NaN)]))
     @test VlasovMethods._parity_roundoff_floor(T, T[1, 2], T[3, 4]) ==

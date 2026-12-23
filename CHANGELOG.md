@@ -313,6 +313,26 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **Removed non-coadjoint dead-edge guards across parity, low-rank spline, Landau, and plotting
+  paths (closes K155).** No public export or method signature changes.
+  - **Parity round-off floor and midpoint check:** `_parity_roundoff_floor` returns the unscaled
+    `4 * eps(T) * norm(A)` and `4 * eps(T) * norm(A .+ B)` without `ldexp`/`exponent` overflow
+    rescaling, `_parity_max_component` is removed, and `_parity_midpoint_check` and
+    `_parity_midpoint` (`max_iterations == 0`) reject any non-finite residual, increment, or
+    `abs_floor` directly without rescaling.
+  - **Low-rank spline factorisation:** `LowRankDistribution(::SplineFactorSpace, F, r)` factorises
+    `f` directly without the extra `(Ux * f) * Uv'` norm check, `ldexp` rescaling, or `rmul!(S, s)`
+    (K319). This removes the underflow of small fixed-mode columns that caused K155.
+  - **Landau empty-particle solver:** `_stacked_solver` allocates `zeros(T, (M, 2N))` directly
+    rather than a dummy 1-column matrix, so constructing `Landau` on zero particles throws
+    `ArgumentError` from `GeometricSolvers.LinearProblem`.
+  - **Makie log-axis fallback and `Bool` checks:** `_log_axis` in `VlasovMethodsMakieExt` places
+    an all-zero series at `max(T(1e-17), floatmin(T))` when no positive value exists on the axis
+    (keeping `T(1e-17)` for `Float32`/`Float64` while keeping `Float16` positive),
+    `_flat_log_limits!` is removed (K320), and `_vec_f64` and `_mat_f64` call `_check_not_bool`,
+    checking `eltype(v) === Bool || (Bool <: eltype(v) && any(x -> x isa Bool, v))` so concrete
+    numeric arrays incur no runtime scan while `Bool` elements in abstract-element-type arrays
+    remain rejected.
 - **Removed dead-edge hot-loop guards, explicit-only rollback backups, subnormal/compensated
   helpers, and per-element `Bool` scans from `src/coadjoint/` (closes K215, K286; see Breaking
   Changes).**
