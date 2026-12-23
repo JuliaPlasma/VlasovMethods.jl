@@ -585,10 +585,11 @@ preserving exact orthonormality ``U^\dagger U = I`` and non-negativity ``\Lambda
 without squaring the condition number. A new weight at or below the non-negative `tol` is set
 to zero.
 
-`g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D), or a callable
-`g(x, y)` / `g(x, y, z)` returning finite non-negative real values. Unlike a unitary phase kick,
-pure density seeding imparts zero initial velocity kick so high-frequency cyclotron/Bernstein
-waves are not artificially excited at ``t = 0``.
+`g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D) (throwing `ArgumentError`
+if `eltype(g) === Bool`, including `BitArray`, or if any entry is non-real, non-finite, or
+negative), or a callable `g(x, y)` / `g(x, y, z)` returning finite non-negative real values.
+Unlike a unitary phase kick, pure density seeding imparts zero initial velocity kick so
+high-frequency cyclotron/Bernstein waves are not artificially excited at ``t = 0``.
 """
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}

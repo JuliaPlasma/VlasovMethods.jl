@@ -1326,12 +1326,13 @@ end
         @test _matches_snapshot(st_y, snap_y)
     end
 
-    # 2. Spline EM phase overflow on extreme τ throws and restores all 5 fields
+    # 2. Spline EM transverse phase overflow in sincos on extreme τ throws DomainError and
+    #    restores all 5 fields
     sb_sh = CoadjointSplineBasis((zero(T), L), N, 3; hbar = T(0.25))
     sts_sh = _make_perturbed_state(sb_sh; rmax, Np2)
     ws_sh = CoadjointMaxwellWorkspace(sts_sh)
     snap_sh = _snapshot(sts_sh)
-    @test_throws Union{DomainError, ErrorException} coadjoint_maxwell_step!(
+    @test_throws r"^DomainError with Inf(32)?:\nsincos\(x\) is only defined for finite x\." coadjoint_maxwell_step!(
         sts_sh, CoadjointMaxwellSplitting(2), ws_sh, floatmax(T))
     @test _matches_snapshot(sts_sh, snap_sh)
 
@@ -1365,13 +1366,27 @@ end
         end
     end
 
-    # 3. Fourier diamagnetic EM overflow on extreme τ throws and restores all 5 fields
+    # 3. Fourier diamagnetic overflow on extreme τ (implicit plasma gain for ord = 2,
+    #    EM transverse sincos for ord = 4) throws and restores all 5 fields
     for ord in (2, 4)
         st = _copy_maxwell_state(stf0)
         snap = _snapshot(st)
-        @test_throws Union{DomainError, ErrorException} coadjoint_maxwell_step!(
+        msg_f = ord == 2 ?
+                Regex("^coadjoint_maxwell_step!: Fourier implicit plasma gain overflowed in $T\$") :
+                r"^DomainError with Inf(32)?:\nsincos\(x\) is only defined for finite x\."
+        @test_throws msg_f coadjoint_maxwell_step!(
             st, CoadjointMaxwellSplitting(ord), ws_f, floatmax(T) / T(2))
         @test _matches_snapshot(st, snap)
+    end
+
+    # 3b. EM longitudinal phase overflow (ωp * τ / 2 overflows in _maxwell_step_EM!) throws
+    #     ErrorException and leaves all 5 fields unchanged
+    let st_em = _make_perturbed_state(fb; rmax, Np2, q = T(-3.0)),
+        snap_em = _snapshot(st_em)
+
+        @test_throws Regex("^coadjoint_maxwell_step!: EM longitudinal phase overflowed in $T\$") coadjoint_maxwell_step!(
+            st_em, CoadjointMaxwellSplitting(2), floatmax(T))
+        @test _matches_snapshot(st_em, snap_em)
     end
 
     # 4. Spline Picard floor |q| * mass * L * c_floor beyond floatmax(T), after Φ_EM mutates

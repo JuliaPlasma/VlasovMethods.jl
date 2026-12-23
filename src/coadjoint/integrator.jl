@@ -708,10 +708,11 @@ On [`CoadjointOrbitDistribution2D`](@ref) and [`CoadjointOrbitDistribution3D`](@
 substep applies the symmetric ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` composition; `order = 4`
 applies the symmetric Yoshida triple jump.
 
-On [`CoadjointSplineBasis`](@ref), if the Picard floor or `τ / hbar` overflows, the Padé
-factorisation fails on non-finite entries, an iterate becomes non-finite, or the midpoint potential
-Picard iteration fails to converge within `method.max_iterations` on any Strang or Yoshida substep,
-restores `d.U` to its exact pre-step state and throws. On the explicit [`CoadjointFourierBasis`](@ref),
+On [`CoadjointSplineBasis`](@ref), if the Picard floor or `τ / hbar` overflows, a non-finite
+kinetic phase throws `DomainError`, the Padé factorisation fails on non-finite entries, an iterate
+becomes non-finite, or the midpoint potential Picard iteration fails to converge within
+`method.max_iterations` on any Strang or Yoshida substep, restores `d.U` to its exact pre-step
+state and throws. On the explicit [`CoadjointFourierBasis`](@ref),
 [`CoadjointSineBasis`](@ref), [`CoadjointFourierBasis2D`](@ref), and
 [`CoadjointFourierBasis3D`](@ref) steppers, no pre-step backup of `d.U` is kept: overflow in plain
 `T` arithmetic propagates directly, while the ``O(1)`` cyclotron subcycle check for `B0 ≠ 0`

@@ -524,7 +524,7 @@ function _validate_maxwell_eval_vector(::Type{T}, x::AbstractVector, name::Abstr
         caller::AbstractString) where {T <: AbstractFloat}
     isempty(x) && throw(ArgumentError("$caller: $name is empty"))
     eltype(x) !== Bool || throw(ArgumentError(
-        "$caller: $name must hold real, non-Bool entries, got Bool element type"))
+        "$caller: $name must not have element type Bool"))
     for e in x
         e isa Real || throw(ArgumentError(
             "$caller: $name must hold real entries, got an entry of type $(typeof(e))"))
