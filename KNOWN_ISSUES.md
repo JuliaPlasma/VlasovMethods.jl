@@ -1575,7 +1575,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K211 · No test runs the `B0 ≠ 0` branch of the 2D2V `coadjoint_maxwell_invariants` or checks the Vlasov–Maxwell energy with `B0 ≠ 0`.
 
 - **location:** `test/coadjoint/magnetic.jl`
-- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback"
+- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, overflow guards"
   calls `coadjoint_maxwell_invariants` only on the 3D state `st3`, and asserts no energy. The
   review of PR #211 reports that the order-4 energy error of the 2D2V Vlasov–Maxwell step with
   `B0 ≠ 0` is not monotone in `dt`, and asks whether the Yoshida stages lose order when their

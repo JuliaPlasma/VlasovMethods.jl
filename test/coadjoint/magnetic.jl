@@ -255,7 +255,7 @@ end
               4.0 * (maximum(ep_unm[25:end]) / ep_unm[1])
     end
 
-    @testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback" begin
+    @testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, overflow guards" begin
         Lx = 4.0 * Float64(π)
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
