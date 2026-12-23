@@ -282,7 +282,7 @@ end
 function _eval_positive_profile(f, rx::Float64, name::AbstractString,
         caller::AbstractString; allow_zero::Bool = false)
     raw = f(rx)
-    (raw isa Real && !(raw isa Bool)) || throw(ArgumentError(
+    raw isa Real || throw(ArgumentError(
         "$caller: $name must return a real number, got $(typeof(raw)) $raw"))
     val = Float64(raw)
     if allow_zero
@@ -585,10 +585,11 @@ preserving exact orthonormality ``U^\dagger U = I`` and non-negativity ``\Lambda
 without squaring the condition number. A new weight at or below the non-negative `tol` is set
 to zero.
 
-`g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D), or a callable
-`g(x, y)` / `g(x, y, z)` returning finite non-negative real values. Unlike a unitary phase kick,
-pure density seeding imparts zero initial velocity kick so high-frequency cyclotron/Bernstein
-waves are not artificially excited at ``t = 0``.
+`g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D) (throwing `ArgumentError`
+if `eltype(g) === Bool`, including `BitArray`, or if any entry is non-real, non-finite, or
+negative), or a callable `g(x, y)` / `g(x, y, z)` returning finite non-negative real values.
+Unlike a unitary phase kick, pure density seeding imparts zero initial velocity kick so
+high-frequency cyclotron/Bernstein waves are not artificially excited at ``t = 0``.
 """
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}
@@ -603,12 +604,14 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny)"))
+        eltype(g) !== Bool || throw(ArgumentError(
+            "$caller: modulation entries must be real numbers, got Bool"))
         idx = 0
         @inbounds for j in 1:Ny, i in 1:Nx
 
             idx += 1
             raw = g[i, j]
-            !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+            raw isa Real || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
             isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -622,7 +625,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
             for i in 1:Nx
                 idx += 1
                 raw = g(basis.x[i], yj)
-                !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+                raw isa Real || throw(ArgumentError(
                     "$caller: modulation callable must return a real number, got $(typeof(raw))"))
                 gv = convert(T, raw)
                 isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -648,11 +651,13 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
         Base.require_one_based_indexing(g)
         size(g) == (Nx, Ny, Nz) || throw(DimensionMismatch(
             "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny, $Nz)"))
+        eltype(g) !== Bool || throw(ArgumentError(
+            "$caller: modulation entries must be real numbers, got Bool"))
         idx = 0
         @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
             idx += 1
             raw = g[i, j, l]
-            !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+            raw isa Real || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
             isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
@@ -668,7 +673,7 @@ function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
                 for i in 1:Nx
                     idx += 1
                     raw = g(basis.x[i], yj, zl)
-                    !(raw isa Bool) && raw isa Real || throw(ArgumentError(
+                    raw isa Real || throw(ArgumentError(
                         "$caller: modulation callable must return a real number, got $(typeof(raw))"))
                     gv = convert(T, raw)
                     isfinite(gv) && gv >= zero(T) || throw(ArgumentError(

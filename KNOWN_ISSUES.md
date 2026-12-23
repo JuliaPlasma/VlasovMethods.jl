@@ -1286,25 +1286,16 @@ has left the file, or that lived only on a merged branch, stays taken.
   by `hbar`, the implicit plasma substep `_maxwell_implicit_plasma_step!` of
   `diamagnetic = true` evaluates `τ * λ_m`, `(ωp τ / 2)²` and the potential energies `V`, and
   `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their products in plain `T`
-  arithmetic. On overflow, the step throws `ErrorException` and rolls back all five mutable state
-  fields. In `Float32`, on `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with a
-  single orbital `U[1, 1] = 1`, `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0`
-  and `τ = 20.0f0`, `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
-  `coadjoint_maxwell_step!: Fourier potential kick phase overflowed in Float32`, although the phase
-  `τ * V / hbar` is finite. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
-  `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
-  `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
-  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `ErrorException:
-  coadjoint_maxwell_step!: spline potential overflowed in Float32` (and leaves all five state
-  fields bit-exact unchanged), and `diamagnetic = true` throws `spline implicit potential energy
-  overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with
-  `U = fill(ComplexF32(2.0f19), 8, 1)` and `Λ = Float32[1.0f-38]`, `diamagnetic = false` throws
-  `ErrorException: coadjoint_maxwell_step!: spline initial potential overflowed in Float32` and
-  `diamagnetic = true` throws `spline implicit potential overflowed in Float32`; on
-  `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)` with `A1_bar = 1.0f20` and
-  `τ = 1.0f-25`, `diamagnetic = false` throws `ErrorException: coadjoint_maxwell_step!: spline
-  kinetic phase overflowed in Float32` and `diamagnetic = true` throws `spline implicit kinetic
-  phase overflowed in Float32`.
+  arithmetic without rescaling. Any substep throw (such as `DomainError` from `cis(±Inf)`,
+  `ArgumentError` from `CyclicBandedLU` on non-finite Padé entries, or `ErrorException` from outer
+  Picard, Krylov, or plasma-frequency checks) rolls back all five mutable state fields in 1D2V
+  `coadjoint_maxwell_step!`. For example, in `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with `U[1, 1] = 1`,
+  `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0`, and `τ = 20.0f0`, the
+  intermediate `τ * V` overflows in `Float32` before division by `hbar` although `τ * V / hbar`
+  is finite; on `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with
+  `U = fill(ComplexF32(2.0f19), 8, 1)` and `Λ = Float32[1.0f-38]`, `abs2(Ψ_q)` overflows in
+  `Float32` before multiplication by `Λ`.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_maxwell_step!`
@@ -1332,15 +1323,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
   `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
   `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
-  overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
-  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
-  `CoadjointSplitting(2)` throws `coadjoint_step!: Fourier kinetic phase overflowed in Float32`,
-  although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite. On
+  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `τ_sub * tm` overflows to `Inf32` before
+  division by `hbar` (although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite), and
+  `cis(-Inf32)` throws `DomainError` without rolling back `d.U`. On
   `CoadjointSplineBasis((0.0f0, 1.0f6), 8, 3; hbar = 1.0f34)` with a constant normalised orbital,
-  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, it throws `coadjoint_step!: spline Picard floor
-  overflowed in Float32`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws `coadjoint_hbar:
-  resulting hbar = Inf is not finite and positive in Float32`, although `hbar = 3.2e35` is finite.
+  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, `coadjoint_step!` throws `coadjoint_step!: spline Picard
+  floor overflowed in Float32` and restores `d.U`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws
+  `coadjoint_hbar: resulting hbar = Inf is not finite and positive in Float32`, although
+  `hbar = 3.2e35` is finite.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
@@ -1355,9 +1346,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
   `Λ[1] |U[1, 1, 1]|² = 4` is finite, but `abs2(U[1, 1, 1])` overflows first, so
   `coadjoint_invariants(d)` returns `mass = Inf32` and `energy_kinetic = NaN32`, and
-  `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` throws
-  `ErrorException: coadjoint_step!: 2D Fourier potential kick phase overflowed in Float32` while
-  restoring `d.U` bit-exact.
+  `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` produces non-finite `ϕ` in
+  `_fourier_2d_density_potential!` and propagates the overflow in plain `Float32` arithmetic
+  without rolling back `d.U`.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
@@ -1370,9 +1361,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
   fields, `coadjoint_maxwell_invariants(st)` returns `mass = Inf32` and `energy_kinetic_x = NaN32`,
-  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` throws
-  `ErrorException: coadjoint_maxwell_step!: 2D Fourier potential kick phase overflowed in Float32`
-  while restoring `(U, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` produces non-finite
+  `ϕ` in `_maxwell_2d_step_phi!` and propagates the overflow in plain `Float32` arithmetic without
+  rolling back the state fields.
 - **kind:** defect
 - **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, orbital-square, and
   field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
@@ -1401,14 +1392,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`src/coadjoint/distribution_2d.jl` `θ = -(τ_kick * (q * ϕij)) / hbar`) evaluates `τ_kick * (q * ϕ[i, j])`
   before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
   the substeps, and `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_2d.jl` `purity = t2 / ((T(8) * T(π)^2) * h2)`, `src/coadjoint/distribution_2d.jl` `cubic = t3 / ((T(48) * (T(π)^2 * T(π)^2)) * (h2 * h2))`) evaluate `Λ^2`, `Λ^3`,
-  `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
-  `ErrorException` and restores `d.U`. In `Float32`, on
+  `hbar^2` and `hbar^4`, all in plain `T` arithmetic without per-step rollback. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
-  a single orbital `U[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
-  `CoadjointSplitting(2)` throws `coadjoint_step!: 2D Fourier kinetic phase overflowed in
-  Float32`, although the phase `(τ / 2) * maximum(Tx + Ty) / hbar = 2.0e29` is finite. On
+  a single orbital `U[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `τ_kin * t` overflows to
+  `Inf32` before division by `hbar` (although `(τ / 2) * maximum(Tx + Ty) / hbar = 2.0e29` is
+  finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis2D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2; hbar = 1.0f-10)`,
-  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message, because `w1 * τ` overflows.
+  `CoadjointSplitting(4)` with `τ = 2.8f38` overflows `w1 * τ` to `Inf32`.
   On
   `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
   `U[1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
@@ -1431,14 +1421,12 @@ has left the file, or that lived only on a merged branch, stays taken.
   currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`src/coadjoint/maxwell_2d.jl` `fac_J0 = q / _axis_strip(basis, axis)`, with the strips at `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{1})`, `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{2})`)
   and `q / k` (`src/coadjoint/maxwell_2d.jl` `qk = q / k`); and
   `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_2d.jl` `_casimirs_2d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs with `_casimirs_2d`, which forms
-  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
-  `coadjoint_maxwell_step!` throws `ErrorException` and restores
-  `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
+  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic without per-step rollback. In
+  `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
-  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `coadjoint_maxwell_step!` with
-  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `coadjoint_maxwell_step!: 2D Fourier
-  kinetic x phase overflowed in Float32` and restores `U` bit-exact, although the largest phase
-  `(τ / 2) * maximum(vx)^2 / 2 / hbar = 1.0e29` is finite. On
+  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `τ_sub * ((v1 * T(0.5)) * v1)`
+  overflows to `Inf32` before division by `hbar` (although `(τ / 2) * maximum(vx)^2 / 2 / hbar =
+  1.0e29` is finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis2D((0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)` with
   `U = fill(ComplexF32(0.25), 4, 4, 1)`, `Λ = Float32[4.0f-4]` and `q = -1.0f20`, the step with
   `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0` throws
@@ -1498,15 +1486,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_3d.jl`
   `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`,
   `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density sums, and field squares
-  evaluate without rescaling — all in plain `T` arithmetic. On overflow,
-  `coadjoint_maxwell_step!` throws `ErrorException` and restores
-  `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
+  evaluate without rescaling — all in plain `T` arithmetic without per-step rollback. In `Float32`,
+  on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
   with `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields, and `τ = 1.0f19`,
-  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
-  `coadjoint_maxwell_step!: 3D Fourier kinetic x phase overflowed in Float32` and restores all
-  seven fields bit-exact, although the largest phase
-  `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite. On
+  `τ_sub * ((v1 * T(0.5)) * v1)` overflows to `Inf32` before division by `hbar` (although the
+  largest phase `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite), and `cis(-Inf32)`
+  throws `DomainError`. On
   `CoadjointFourierBasis3D((0.0f0, 1.0f12), (0.0f0, 1.0f12), (0.0f0, 1.0f12), 4, 4, 4; hbar = 1.0f12)`
   with `U = fill(ComplexF32(0.125), 4, 4, 4, 1)`, `Λ = Float32[4.0f-4]`, zero fields, and
   `q = -1.0f20`, the step with `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0`
@@ -1527,20 +1513,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`
-- **evidence:** the 3D Fourier kinetic substep (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`, called at `src/coadjoint/distribution_3d.jl` `_fill_kinetic_phases_3d!(phx, basis.Tx`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl` `ph[i] = cis(-(τ_kin * ti) / hbar)`
+- **evidence:** the 3D Fourier kinetic substep (`src/coadjoint/distribution_3d.jl` `ph[i] = cis(-(τ_kin * ti) / hbar)`, called at `src/coadjoint/distribution_3d.jl` `_fill_kinetic_phases_3d!(phx, basis.Tx`) evaluates
   `τ_kin * T_axis[i]` and the potential kick (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kick * (q * ϕijl)) / hbar`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`src/coadjoint/distribution_3d.jl` `w1, w0 = _yoshida_weights(T)`); `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_3d.jl` `purity = t2 / ((T(16) * pi3) * h3)`, `src/coadjoint/distribution_3d.jl` `cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))`)
+  its weights before the substeps (`src/coadjoint/distribution_3d.jl` `function _coadjoint_step_3d_impl!(`); `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_3d.jl` `purity = t2 / ((T(16) * pi3) * h3)`, `src/coadjoint/distribution_3d.jl` `cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
-  evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
-  `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
+  evaluate without rescaling — all in plain `T` arithmetic without per-step rollback. In `Float32`,
+  on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
-  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `coadjoint_step!`
-  with `CoadjointSplitting(2)` throws `coadjoint_step!: 3D Fourier kinetic x phase overflowed in
-  Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
+  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `τ_kin * ti`
+  overflows to `Inf32` before division by `hbar` (although `(τ / 2) * maximum(Tx) / hbar = 1.0e29`
+  is finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis3D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2, 2; hbar = 1.0f-10)`,
-  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message because `w1 * τ` overflows. On
+  `CoadjointSplitting(4)` with `τ = 2.8f38` overflows `w1 * τ` to `Inf32`. On
   `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
   with `U[1, 1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
   `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `2.02e16` and
@@ -1588,7 +1574,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K211 · No test runs the `B0 ≠ 0` branch of the 2D2V `coadjoint_maxwell_invariants` or checks the Vlasov–Maxwell energy with `B0 ≠ 0`.
 
 - **location:** `test/coadjoint/magnetic.jl`
-- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback"
+- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, overflow guards"
   calls `coadjoint_maxwell_invariants` only on the 3D state `st3`, and asserts no energy. The
   review of PR #211 reports that the order-4 energy error of the 2D2V Vlasov–Maxwell step with
   `B0 ≠ 0` is not monotone in `dt`, and asks whether the Yoshida stages lose order when their
@@ -1619,24 +1605,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `_maxwell_3d_step_axis!` in `src/coadjoint/maxwell_3d.jl` repeats the same pairs. One loop with a
   loop-invariant factor gives the same values, apart from the sign of a zero, and removes about
   50 lines; its effect on the zero-allocation warm steps is not measured.
-- **kind:** defect
-- **found:** PR #211
-
-### K215 · The compensated Landau gauge phase loses accuracy where the rounding error of a `Float64` product is subnormal, as for lengths near `1e-152` and `hbar` near `floatmin(Float64)`.
-
-- **location:** `src/coadjoint/magnetic.jl` `function _build_landau_gauge_xy(`
-- **evidence:** `_two_prod` returns the error of a product as `fma(a, b, -p)`, which is exact only
-  while that error is a normal number. In `_build_landau_gauge_xy`
-  (`src/coadjoint/magnetic.jl` `p, p_lo = _two_prod(dx, dy)`), the product of two coordinate
-  differences near `1e-153` has its error below `floatmin(Float64)`, so the error term loses bits,
-  and the division by an `hbar` near `floatmin` amplifies the loss. On
-  `CoadjointFourierBasis2D((0.0, 1.1 * 2.0^-506), (0.0, 1.2 * 2.0^-506), 4, 4; hbar = 2.0^-1022)`
-  with `q = 1` and `B0 = 0x1.30a3a85a80321p+37` (flux `3.5e13`, which the flux check accepts), the
-  gauge factor differs from a 256-bit evaluation of `exp(-i q B0 x y / ħ)` from the same stored
-  inputs by `1.02e-5` at node `(4, 4)` and by at most `1.74e-5`. With the lengths scaled by
-  `2^500` and `hbar` by `2^1000`, which leaves every phase unchanged, the error is at most
-  `5.2e-17`. A power-of-two scaling of the operands before the products removes the loss; no
-  physical setup of the solvers has lengths and `hbar` this small, so the code is not changed.
 - **kind:** defect
 - **found:** PR #211
 
@@ -2582,19 +2550,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   out of the phase-kick hoist.
 - **kind:** defect
 - **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
-
-### K286 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
-
-- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`
-- **evidence:** Both `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(` and
-  `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_apply_leray!(` assign `Ex_perp`, `Ey_perp`
-  (and `Ez_perp` in 3D) inside the same loop that checks `isfinite(ex_new)` / `isfinite(ey_new)`
-  (and `isfinite(ez_new)`). A direct internal call whose output is finite at earlier grid
-  indices and overflows at a later index mutates the earlier entries before throwing
-  `ErrorException`. Public `coadjoint_maxwell_step!` is unaffected because it restores all five
-  or seven mutable fields from backup on any throw.
-- **kind:** found late
-- **found:** 2026-12-20, round-1 critics of the coadjoint hoist pull request
 
 ### K287 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
 

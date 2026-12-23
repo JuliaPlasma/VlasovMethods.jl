@@ -698,7 +698,7 @@ and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
 (`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
 Yoshida triple jump) and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm
-allocations and exact rollback of `d.U` on phase overflow:
+allocations:
 
 ```julia
 basis = CoadjointFourierBasis2D((0.0, 4π), (0.0, 4π), 16, 16; hbar = 1.0)
@@ -741,9 +741,9 @@ exactly, up to round-off.
 [`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
 `diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
-recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
-the summed substep exact closed-form continuity current ``(\Delta Q_x, \Delta Q_y)``, and rolling
-back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step and
+Leray-projecting the summed substep exact closed-form continuity current ``(\Delta Q_x, \Delta Q_y)``.
+The state, the fields,
 the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
 quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
 sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
@@ -780,8 +780,7 @@ max_orthonormality_error)` with purity Casimir
 ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
 symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
-and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
-rollback of `d.U` on phase or orbital overflow:
+and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations:
 
 ```julia
 basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
@@ -831,9 +830,8 @@ and no longitudinal field.
 Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} + \mathcal{H}_z^{\mathrm{dia}}``,
 recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically on each step, applying
-the exact 3D Leray projection to the discrete continuity currents, allocating 0 B on warm calls
-with a preallocated [`CoadjointMaxwellWorkspace`](@ref), and restoring all seven mutable fields
-`(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact on overflow. The state, fields, invariants,
+the exact 3D Leray projection to the discrete continuity currents, and allocating 0 B on warm calls
+with a preallocated [`CoadjointMaxwellWorkspace`](@ref). The state, fields, invariants,
 and step evaluate in plain `T` arithmetic without rescaling intermediate quantities, so values near
 `floatmin(T)` or `floatmax(T)` can underflow or overflow:
 

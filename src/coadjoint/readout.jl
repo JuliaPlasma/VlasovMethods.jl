@@ -523,9 +523,11 @@ end
 function _validate_maxwell_eval_vector(::Type{T}, x::AbstractVector, name::AbstractString,
         caller::AbstractString) where {T <: AbstractFloat}
     isempty(x) && throw(ArgumentError("$caller: $name is empty"))
+    eltype(x) !== Bool || throw(ArgumentError(
+        "$caller: $name must not have element type Bool"))
     for e in x
-        e isa Real && !(e isa Bool) || throw(ArgumentError(
-            "$caller: $name must hold real, non-Bool entries, got an entry of type $(typeof(e))"))
+        e isa Real || throw(ArgumentError(
+            "$caller: $name must hold real entries, got an entry of type $(typeof(e))"))
         isfinite(e) || throw(ArgumentError("$caller: $name contains non-finite entries"))
     end
     out = Vector{T}(undef, length(x))
@@ -597,9 +599,9 @@ The second method returns the contribution of slice `l` alone,
 the full readout. It is ``w_l f(x, v_1, p_{2,l})``, with ``p_2`` the canonical momentum.
 
 Converts `x` and `v1` to `T` and does not mutate `state`. Throws an `ArgumentError` if `x` or `v1`
-is empty, holds a `Bool` or a non-real entry, or holds an entry that is not finite or overflows in
-`T`; if ``q \bar{A}_1 L / \hbar`` or ``\bar{A}_1 L`` is not finite in `T`; or if `l` is a `Bool`
-or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.Λ`,
+is empty, has element type `Bool`, holds a non-real entry, or holds an entry that is not finite or
+overflows in `T`; if ``q \bar{A}_1 L / \hbar`` or ``\bar{A}_1 L`` is not finite in `T`; or if `l`
+is a `Bool` or lies outside `1:length(state.p2_nodes)`. Throws a `DimensionMismatch` if `state.Λ`,
 `state.A2` or `state.E2` has been resized.
 """
 function wigner_distribution(state::CoadjointMaxwellState{T}, x::AbstractVector,

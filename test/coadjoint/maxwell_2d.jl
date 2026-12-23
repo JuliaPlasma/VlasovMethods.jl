@@ -498,30 +498,16 @@ end
             basis, U, Λ, Z, Z, Z, Z; q = bad_q)
     end
 
-    # Bool / Complex{Bool} / Complex{Real}(true, 0) rejection
+    # Concrete Bool / Complex{Bool} array rejection
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
         basis, fill(true, Nx, Ny, 2), Λ, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
         basis, fill(Complex{Bool}(true, false), Nx, Ny, 2), Λ, Z, Z, Z, Z)
-    U_creal = Array{Complex{Real}, 3}(U)
-    U_creal[1, 1, 1] = Complex{Real}(true, zero(T))
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: U entries must be numeric, not Bool" CoadjointMaxwellState2D(
-        basis, U_creal, Λ, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, U, Bool[true, false], Z, Z, Z, Z)
-    Λ_real = Real[true, one(T)]
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState2D(
-        basis, U, Λ_real, Z, Z, Z, Z)
     Z_bool = fill(false, Nx, Ny)
-    Z_real_bool = Matrix{Real}(Z)
-    Z_real_bool[1, 1] = true
     for (Ax_, Ay_, Ex_, Ey_, pat) in (
         (Z_bool,
-        Z,
-        Z,
-        Z,
-        r"^ArgumentError: CoadjointMaxwellState2D: Ax entries must be real numbers, not Bool"),
-        (Z_real_bool,
         Z,
         Z,
         Z,
@@ -585,8 +571,6 @@ end
         basis, f0, Z, zeros(T, Nx + 1, Ny), Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ex_perp_init must be an AbstractMatrix" CoadjointMaxwellState2D(
         basis, f0, Z, Z, "not_callable", Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ey_perp_init returned Bool" CoadjointMaxwellState2D(
-        basis, f0, Z, Z, Z, (x, y) -> true)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ey_perp_init returned non-finite" CoadjointMaxwellState2D(
         basis, f0, Z, Z, Z, (x, y) -> T(NaN))
     @test_throws r"^ArgumentError: offset arrays are not supported" CoadjointMaxwellState2D(
@@ -595,8 +579,6 @@ end
         basis, f0, Z_inf, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, f0, Z_bool, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 must return a real number, got Bool" CoadjointMaxwellState2D(
-        basis, (x, y, vx, vy) -> true, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 returned non-finite" CoadjointMaxwellState2D(
         basis, (x, y, vx, vy) -> T(Inf), Z, Z, Z, Z)
     if T === Float32
@@ -1177,53 +1159,9 @@ end
     end
 end
 
-@testset "Five-field overflow rollback, $T" for T in (Float64, Float32)
-    # Choose τ so step_EM(τ/2) and step_phi(τ/2) mutate all five fields before a later substep overflows.
+@testset "2D O(1) substep and plasma frequency overflow guards, $T" for T in (Float64, Float32)
     b_sq = CoadjointFourierBasis2D((zero(T), T(2π)), (zero(T), T(2π)), 4, 4; hbar = T(2.0))
     st_rb = _make_maxwell_2d_state(b_sq; q = T(-1.3), rmax = 4)
-    ws_rb = CoadjointMaxwellWorkspace(st_rb)
-    snap_rb = _snapshot_maxwell_2d(st_rb)
-    t_scale = maximum(b_sq.Tx) / b_sq.hbar
-    τ_ovf = (floatmax(T) / t_scale) * T(1.5)
-    @test isfinite(T(0.5) * τ_ovf * t_scale)
-    @test !isfinite(τ_ovf * t_scale)
-
-    # Confirm the state is non-stationary on all five mutable fields
-    st_chk = _copy_maxwell_2d(st_rb)
-    coadjoint_maxwell_step!(st_chk, CoadjointMaxwellSplitting(2; diamagnetic = false), ws_rb, T(0.1))
-    @test st_chk.U != snap_rb.U
-    @test st_chk.Ax != snap_rb.Ax
-    @test st_chk.Ay != snap_rb.Ay
-    @test st_chk.Ex_perp != snap_rb.Ex_perp
-    @test st_chk.Ey_perp != snap_rb.Ey_perp
-
-    # Trigger overflow in step_x/step_y after step_EM and step_phi mutate all five fields
-    for dia in (true, false)
-        st_test = _copy_maxwell_2d(st_rb)
-        err = try
-            coadjoint_maxwell_step!(
-                st_test, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws_rb, τ_ovf)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException
-        @test startswith(err.msg, "coadjoint_maxwell_step!:")
-        @test _matches_snapshot_2d(st_test, snap_rb)
-    end
-
-    # Also test Yoshida-4 overflow rollback
-    st_y4 = _copy_maxwell_2d(st_rb)
-    err4 = try
-        coadjoint_maxwell_step!(
-            st_y4, CoadjointMaxwellSplitting(4; diamagnetic = true), ws_rb, τ_ovf)
-        nothing
-    catch e
-        e
-    end
-    @test err4 isa ErrorException
-    @test startswith(err4.msg, "coadjoint_maxwell_step!:")
-    @test _matches_snapshot_2d(st_y4, snap_rb)
 
     # Order-4 substep overflow when w1 * τ is finite but w0 * τ overflows to -Inf
     Z_ov = zeros(T, 4, 4)
@@ -1235,13 +1173,14 @@ end
         st_sub_ov, CoadjointMaxwellSplitting(4; diamagnetic = false), τ_w0_ov)
     @test _matches_snapshot_2d(st_sub_ov, snap_sub_ov)
 
-    # Also test plasma frequency overflow rollback and extreme-scale orbital overflow rollback
+    # Plasma frequency overflow before any substep leaves state untouched (Float32)
     if T === Float32
         st_wp_ovf = CoadjointMaxwellState2D(b_sq, st_rb.U, fill(1.0f10, size(st_rb, 3)),
             st_rb.Ax, st_rb.Ay, st_rb.Ex_perp, st_rb.Ey_perp; q = -1.0f20)
         snap_wp = _snapshot_maxwell_2d(st_wp_ovf)
         err_wp = try
-            coadjoint_maxwell_step!(st_wp_ovf, CoadjointMaxwellSplitting(2; diamagnetic = true), 0.1f0)
+            coadjoint_maxwell_step!(
+                st_wp_ovf, CoadjointMaxwellSplitting(2; diamagnetic = true), 0.1f0)
             nothing
         catch e
             e
@@ -1249,20 +1188,6 @@ end
         @test err_wp isa ErrorException
         @test startswith(err_wp.msg, "coadjoint_maxwell_step!:")
         @test _matches_snapshot_2d(st_wp_ovf, snap_wp)
-
-        U_big = fill(ComplexF32(2.0f19), 4, 4, 1)
-        st_u_ovf = CoadjointMaxwellState2D(b_sq, U_big, Float32[1.0f-38],
-            st_rb.Ax, st_rb.Ay, st_rb.Ex_perp, st_rb.Ey_perp; q = -1.0f0)
-        snap_u_ovf = _snapshot_maxwell_2d(st_u_ovf)
-        err_u = try
-            coadjoint_maxwell_step!(st_u_ovf, CoadjointMaxwellSplitting(2), 0.1f0)
-            nothing
-        catch e
-            e
-        end
-        @test err_u isa ErrorException
-        @test startswith(err_u.msg, "coadjoint_maxwell_step!:")
-        @test _matches_snapshot_2d(st_u_ovf, snap_u_ovf)
     end
 end
 
@@ -1517,64 +1442,6 @@ end
     VlasovMethods._maxwell_2d_step_phi!(st, ws.data, T(0.1), false)
     @test ws.data.Gx_phase == gx0
     @test ws.data.Gy_phase == gy0
-end
-
-@testset "2D summed Leray projection rejects non-finite current, $T" for T in (
-    Float64, Float32)
-    basis = CoadjointFourierBasis2D(
-        (zero(T), T(4π)), (zero(T), T(3π)), 8, 6; hbar = one(T))
-    st0 = _make_maxwell_2d_state(basis; rmax = 4)
-    ws = CoadjointMaxwellWorkspace(st0)
-    @test all(iszero, ws.data.ΔQx) && all(iszero, ws.data.ΔQy)
-    for bad in (T(NaN), T(Inf)), comp in (:ΔQx, :ΔQy)
-
-        st = _copy_maxwell_2d(st0)
-        snap = _snapshot_maxwell_2d(st)
-        fill!(ws.data.ΔQx, zero(T))
-        fill!(ws.data.ΔQy, zero(T))
-        getfield(ws.data, comp)[2, 3] = bad
-        err = try
-            VlasovMethods._maxwell_2d_apply_leray!(st, ws.data)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException
-        @test err.msg ==
-              "coadjoint_maxwell_step!: 2D Fourier E_perp update overflowed in $T"
-        @test _matches_snapshot_2d(st, snap)
-    end
-
-    # Peierls phase overflow guard in _maxwell_2d_prepare_peierls!
-    st_p = _copy_maxwell_2d(st0)
-    kx0 = T(2π) / basis.Lx
-    for j in 1:basis.Ny, i in 1:basis.Nx
-
-        st_p.Ax[i, j] = (floatmax(T) / T(2)) * cos(kx0 * basis.x[i])
-    end
-    err_p = try
-        VlasovMethods._maxwell_2d_prepare_peierls!(st_p, ws.data, Val(1))
-        nothing
-    catch e
-        e
-    end
-    @test err_p isa ErrorException
-    @test err_p.msg == "coadjoint_maxwell_step!: 2D Peierls gauge x phase overflowed in $T"
-
-    # Current accumulation finiteness guard in _maxwell_2d_step_axis!
-    st_q = _copy_maxwell_2d(st0)
-    VlasovMethods._maxwell_2d_prepare_peierls!(st_q, ws.data, Val(1))
-    fill!(ws.data.ΔQx, zero(T))
-    ws.data.ΔQx[1, 1] = T(Inf)
-    err_q = try
-        VlasovMethods._maxwell_2d_step_axis!(
-            st_q, ws.data, T(0.05), zero(T), false, Val(1))
-        nothing
-    catch e
-        e
-    end
-    @test err_q isa ErrorException
-    @test err_q.msg == "coadjoint_maxwell_step!: 2D Fourier current x overflowed in $T"
 end
 
 @testset "Three-argument 2D coadjoint_maxwell_step! infers state type, $T" for T in (

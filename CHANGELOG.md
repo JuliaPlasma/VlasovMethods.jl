@@ -50,6 +50,44 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Explicit coadjoint steppers drop pre-step rollback backups and inner-loop overflow guards,
+  overflow exception types change on iterative steppers, subnormal/compensated arithmetic helpers
+  are removed, and array `Bool` validation narrows to `eltype` checks (closes K215, K286; see
+  Internal).**
+  - **No rollback or `ErrorException` on phase overflow in explicit coadjoint steppers:**
+    `coadjoint_step!` on `CoadjointFourierBasis`, `CoadjointSineBasis`,
+    `CoadjointOrbitDistribution2D`, and `CoadjointOrbitDistribution3D`, and
+    `coadjoint_maxwell_step!` on `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D`, no
+    longer keep pre-step backup arrays or guard inner-loop phases and orbitals with
+    `ErrorException`. On extreme scales that overflow in plain `T` arithmetic, non-finite phase
+    arguments throw `DomainError` from `cis`/`sincos` and arithmetic `Inf`/`NaN` values propagate
+    directly into the state without restoring pre-step fields; only `O(1)` checks (`ωp²`, Yoshida
+    substep weights, and cyclotron subcycle counts) still throw `ErrorException` before mutating
+    state.
+  - **Overflow exception type on 1D spline and 1D2V Vlasov–Maxwell steppers:** `coadjoint_step!`
+    on `CoadjointSplineBasis` and 1D2V `coadjoint_maxwell_step!` keep their pre-step rollback
+    backups and still restore the state on failure, but non-finite phase arguments now throw
+    `DomainError` instead of `ErrorException`.
+  - **Plain `T` arithmetic for Krylov right-hand sides and Landau weights:** 1D2V implicit
+    `coadjoint_maxwell_step!` no longer rescales subnormal Krylov right-hand sides via `ldexp`,
+    and `coadjoint_landau_distribution` (2D and 3D) forms orbital weights as plain `T` products
+    (preserving `0` for clipped zero perpendicular modes in 2D), so subnormal or extreme scales
+    can underflow or overflow in `T`.
+  - **Large-flux `Float64` Landau gauge precision:** the 2D/3D Landau gauge factor `G_xy`
+    evaluates phases in plain `Float64` with `rem2pi` rather than compensated double-double
+    arithmetic, so `Float64` phase accuracy in `coadjoint_landau_distribution`,
+    `coadjoint_landau_maxwell_state`, `coadjoint_invariants`, `coadjoint_maxwell_invariants`, and
+    magnetic steps now loses precision at large flux quantum numbers `N_Φ` instead of remaining
+    flux-independent.
+  - **Narrowed `Bool` validation on public constructors and readouts:**
+    `CoadjointOrbitDistribution2D`, `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState2D`,
+    `CoadjointMaxwellState3D`, `coadjoint_landau_distribution`, and `wigner_distribution` /
+    `husimi_distribution` on `CoadjointMaxwellState` check only scalar `Bool` arguments and
+    concrete `Bool` / `Complex{Bool}` array `eltype`s (`O(1)`) instead of scanning array elements
+    or callable outputs; heterogeneous arrays containing `Bool` entries (such as `Real[true]`)
+    and callables returning `Bool` now convert to `T` (or `Complex{T}`) instead of throwing
+    `ArgumentError`.
+
 - **`CoadjointLindbladCollision` takes the physical collision rate `ν`, and the keyword `γ` is gone
   (closes K295).** `CoadjointLindbladCollision(basis; ν, T_eq, rmax, rtol)` relaxes the mean momentum
   at `ν` and the kinetic energy above equilibrium at `2ν`, the rates of the Fokker–Planck operator
@@ -274,6 +312,27 @@ their own, except for what they removed and narrowed, which is listed in full be
   The bytes are firm; the times depend on the load of the machine.
 
 ### Internal
+
+- **Removed dead-edge hot-loop guards, explicit-only rollback backups, subnormal/compensated
+  helpers, and per-element `Bool` scans from `src/coadjoint/` (closes K215, K286; see Breaking
+  Changes).**
+  - Removed `_throw_orbital_overflow_3d` and its three per-substep `all(isfinite, U)` scans in
+    `src/coadjoint/distribution_3d.jl`, `_throw_phase_overflow`, `_throw_maxwell_phase_overflow`,
+    inner-loop `isfinite` guards across `src/coadjoint/`, and the end-of-step `all(isfinite,
+    st.U)` scans in `maxwell_2d.jl` and `maxwell_3d.jl`, keeping outer Picard/Krylov checks, the
+    algebraic `hypot` dispersion fallback in 2D and 3D Maxwell, and `O(1)` cyclotron subcycle
+    checks.
+  - Removed pre-step backup arrays and rollback copies from the purely explicit workspaces
+    (`_FourierWorkspaceData`, `_SineWorkspaceData`, `_Fourier2DWorkspaceData`,
+    `_Fourier3DWorkspaceData`, `_MaxwellFourier2DWorkspaceData`, `_Fourier3DMaxwellWorkspaceData`),
+    while keeping rollback backups in the iterative 1D spline stepper (`C_backup` in
+    `integrator.jl`), 1D2V Vlasov–Maxwell (`maxwell_integrator.jl`), and 1D Strang collisions
+    (`collisions.jl`).
+  - Removed `_maxwell_ldexp!` in `maxwell_integrator.jl`, `_scaled_prod` and compensated
+    double-double helpers (`_two_diff`, `_two_prod`) in `magnetic.jl`, and `_has_bool_numeric_entry`
+    / `_has_bool_real_entry` and per-element `isa Bool` scans across `src/coadjoint/`.
+  - Physical `B0 == 0` runs remain bit-for-bit equal to `a88cabbd` in `Float32` and `Float64`, and
+    warm steps keep 0 B allocations.
 
 - **Unified test-suite allocation assertions onto a shared multi-sample `min_allocated` barrier
   (closes K291).** Added `test/helpers/allocations.jl` defining `min_allocated` (minimum of 5 warm

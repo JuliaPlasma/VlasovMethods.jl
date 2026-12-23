@@ -140,8 +140,6 @@ end
             b2, n1, _ -> 0.0; q = 1.0, B0 = B0)
         @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: T_par_rx must be finite and positive" coadjoint_guiding_center_distribution(
             b3, n1, T1; q = 1.0, B0 = B0, T_par_rx = _ -> -1.0)
-        @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: n_rx must return a real number" coadjoint_guiding_center_distribution(
-            b2, _ -> true, T1; q = 1.0, B0 = B0)
         @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: rmax = 7 must be at least the number of guiding-center columns N_Φ = 8$" coadjoint_guiding_center_distribution(
             b2, n1, T1; q = 1.0, B0 = B0, rmax = 7)
         @test_throws r"^ArgumentError: coadjoint_guiding_center_distribution: rmax = 7 must be at least the number of guiding-center columns N_Φ = 8$" coadjoint_guiding_center_distribution(
@@ -182,8 +180,8 @@ end
             d2, bad2)
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
             d2, fill(true, 8, 8))
-        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation callable must return a real number" coadjoint_seed_density!(
-            d2, (_, _) -> true)
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
+            d3, fill(true, 8, 8, 4))
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
             d3, (_, _, _) -> -1.0)
     end
