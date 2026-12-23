@@ -285,10 +285,10 @@ separable: the constructor builds 1D positive square-root factorisations along e
 ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}`` with
 ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode). For any other `A` it takes the singular value decomposition of the dense
-``N \times N`` positive factor, ``N = N_x N_y N_z``: ``N^2`` complex numbers of storage, which is
-268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and ``O(N^3)`` time. Both keep the leading modes
-under the same `rmax` and `rtol`, and rescale `Λ` to preserve total projected mass when
-`rescale_mass && R < length(basis)`.
+``N \times N`` positive factor, ``N = N_x N_y N_z``, in ``O(N^3)`` time. The factor alone holds
+``N^2`` complex numbers, 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and the constructor
+allocates about six times as much. Both keep the leading modes under the same `rmax` and `rtol`,
+and rescale `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
 Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real or
 non-finite values, and a velocity ``p - q A`` that overflows in `T`, throw `ArgumentError`. An
 identically zero or non-positive factor or underflowing weight product yields rank `1` with
@@ -652,11 +652,11 @@ B = (2\pi\hbar)^{3/2} \sqrt{g} \, \sqrt{F_\perp(\hat{H}_\perp)} \, \sqrt{F_{v_z}
 
 ``\hat{H}_\perp`` is the discrete perpendicular kinetic Hamiltonian with ``(A_x, A_y)`` and `drift`
 at each `z` node, and ``\hat{v}_z`` the discrete velocity along `z` with ``A_z`` at each `(x, y)`
-node. Negative values of the profiles are clipped to zero. The factor ``B`` takes the
-storage and the time of a singular value decomposition of ``N^2`` complex numbers,
-``N = N_x N_y N_z``, also for a uniform potential that is not zero: 268 MB on 16³ and 17 GB on 32³
-modes in `Float64`. Throws `ArgumentError` where the kinetic energy of
-``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
+node. Negative values of the profiles are clipped to zero. The singular value decomposition of the
+``N \times N`` factor ``B``, ``N = N_x N_y N_z``, takes ``O(N^3)`` time, also for a uniform
+potential that is not zero. ``B`` alone holds 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and
+the constructor allocates about six times as much. Throws `ArgumentError` where the kinetic energy
+of ``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
 """
 function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
         @nospecialize(g_xyz), @nospecialize(F_perp), @nospecialize(F_vz),
