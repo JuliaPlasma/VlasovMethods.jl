@@ -363,9 +363,10 @@ with one legend entry per label.
 Pairs whose time or drift is `NaN` or `Inf` are dropped. Zero drifts in a series that also takes
 positive values are dropped in the two-argument form and clamped to one decade below the smallest
 positive finite drift in the `NamedTuple` form; a quantity whose drift is identically zero is drawn
-at one decade below the smallest positive drift on the axis, or at `1e-17` when every drift is zero,
-with finite positive logarithmic limits so saving always succeeds. The `t` axis spans
-`[first(t), last(t)]` (or `[min(t), max(t)]` across runs) with zero horizontal padding.
+at one decade below the smallest positive drift on the axis, or at `1e-17` when every drift is zero
+so saving an all-zero plot succeeds (the `NamedTuple` form also sets explicit finite positive
+logarithmic limits). The `t` axis spans `[first(t), last(t)]` (or `[min(t), max(t)]` across runs)
+with zero horizontal padding.
 
 # Throws
 
