@@ -651,6 +651,8 @@ end
     @test all(noise -> target(tol, 1, noise) === sqrt(eps(T)), (1, Inf, NaN))
     @test all(noise -> target(tol, 2, noise) === 2 * sqrt(eps(T)), (1, Inf, NaN))
     @test all(noise -> target(tol, 0, noise) === zero(T), (0, 1, Inf, NaN))
+    @test all(noise -> target(0, Inf, noise) === T(Inf), (Inf, NaN))
+    @test all(noise -> target(tol, Inf, noise) === T(Inf), (Inf, NaN))
 
     # a state of size √floatmin(T) takes the step, and a state whose field overflows throws and
     # leaves the distribution as it was
@@ -663,6 +665,11 @@ end
     A₀ = copy(big.distribution.coefficients)
     @test midpoint_error(big, τ) isa ErrorException
     @test big.distribution.coefficients == A₀
+    big_inf = landau_start(T)
+    fill!(big_inf.distribution.coefficients, floatmax(T) / 2)
+    A₀ = copy(big_inf.distribution.coefficients)
+    @test midpoint_error(big_inf, τ; tol = 0) isa ErrorException
+    @test big_inf.distribution.coefficients == A₀
 end
 
 # Both solves with default arguments: on 32 × 64 splines the round-off of the residual is above

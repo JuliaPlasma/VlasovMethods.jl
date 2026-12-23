@@ -642,7 +642,8 @@ end
 # takes that bound, because the comparison is false for it.
 function _midpoint_target(tol::T, scale::T, noise::T) where {T}
     bound = sqrt(eps(T)) * scale
-    return max(tol * scale, 4 * noise < bound ? 4 * noise : bound)
+    tol_target = ifelse(iszero(tol), zero(T), tol * scale)
+    return max(tol_target, 4 * noise < bound ? 4 * noise : bound)
 end
 
 # The round-off of the linear part of the residual of a step of τ from the coefficients `ws.A`,

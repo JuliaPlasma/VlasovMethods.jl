@@ -316,9 +316,10 @@ end
 # initial state and the step τ is above the stability limit 2/ρ. Growth alone does not decide: a
 # stable step also moves the norm. A growth that is not finite, that of the zero state or of a
 # state that overflows, throws nothing: an overflow is left to the Stage 2 solve.
-function _check_spline_parity_growth(m::ParitySplitting{T}, F0, fp, fm, τ) where {T}
+function _check_spline_parity_growth(m::ParitySplitting{T}, F0, fp, fm, τ,
+        initial_l2 = _spline_l2_norm(m.model.distribution, m.initial)) where {T}
     dist = m.model.distribution
-    growth = _spline_l2_norm(dist, F0 .+ fp .+ fm) / _spline_l2_norm(dist, m.initial)
+    growth = _spline_l2_norm(dist, F0 .+ fp .+ fm) / initial_l2
     T(1.01) < growth < T(Inf) || return nothing
     ρ = _spline_parity_frequency(m.model, F0 .+ fp)
     τ * ρ > 2 && error(
@@ -331,12 +332,13 @@ end
 
 # One Strang step of τ: half step of f⁻, implicit midpoint step of f⁺, half step of f⁻. Each half
 # step of f⁻ is checked for the growth of an unstable step.
-function _spline_parity_step(m::ParitySplitting, F0, fp, fm, τ)
+function _spline_parity_step(m::ParitySplitting, F0, fp, fm, τ,
+        initial_l2 = _spline_l2_norm(m.model.distribution, m.initial))
     fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
-    _check_spline_parity_growth(m, F0, fp, fm, τ)
+    _check_spline_parity_growth(m, F0, fp, fm, τ, initial_l2)
     fp = _spline_parity_fplus_step(m, F0, fp, fm, τ)
     fm = _spline_parity_fminus_step(m, F0, fp, fm, τ)
-    _check_spline_parity_growth(m, F0, fp, fm, τ)
+    _check_spline_parity_growth(m, F0, fp, fm, τ, initial_l2)
     return fp, fm
 end
 
@@ -363,10 +365,12 @@ function run!(
     fp0, fm0 = parity_split(method.initial, background)
     fp_ref, fm_ref = Ref(fp0), Ref(fm0)
     state(fp, fm) = vec(parity_merge(background, fp, fm))
+    initial_l2 = _spline_l2_norm(model.distribution, method.initial)
     z0 = state(fp_ref[], fm_ref[])
 
     z_final = _run_h5_trajectory!(h5file, T, tspan, tstep, z0; show_progress = true) do _
-        fp_ref[], fm_ref[] = _spline_parity_step(method, F0, fp_ref[], fm_ref[], tstep)
+        fp_ref[], fm_ref[] = _spline_parity_step(
+            method, F0, fp_ref[], fm_ref[], tstep, initial_l2)
         return state(fp_ref[], fm_ref[])
     end
 

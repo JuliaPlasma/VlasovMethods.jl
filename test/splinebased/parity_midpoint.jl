@@ -321,7 +321,8 @@ end
         model, _ = landau_model(16, 32; scale, odd)
         z = states(model, 1, τ; kwargs...)
         @test z isa Matrix{T}
-        @test z isa Matrix{T} && all(isfinite, z) && z[:, 2] != z[:, 1]
+        z isa Matrix{T} || continue
+        @test all(isfinite, z) && z[:, 2] != z[:, 1]
     end
     zero_model, _ = landau_model(16, 32; scale = zero(T))
     z = states(zero_model, 1, τ)
