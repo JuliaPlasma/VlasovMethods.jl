@@ -301,6 +301,70 @@ function _apply_M_pow(
     return Matrix{Complex{T}}(ifft(fac .* fft(X, 1), 1))
 end
 
+# The shares of f0 that a constructor drops: the field `losses` of every coadjoint state
+const _CoadjointLosses{T} = @NamedTuple{rank::T, clipped::T, outside::T}
+
+# Above one of these bounds, and for a loss that is NaN, a constructor logs a warning
+const _LOSS_BOUNDS = (; rank = 5e-3, clipped = 5e-3, outside = 1e-3)
+
+_no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside = zero(T))
+
+# The losses `clipped` and `outside` of the profile `f(I, v)` at the positions `I` and the
+# velocities `v`, a tuple with one component per vector of `velocities`. `outside` samples one more
+# period of the lattice on each side, `periods` in each direction. The sums run in `T`, first over
+# the positions, so that the rounding error grows with the number of positions plus that of
+# velocities and not with their product.
+function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vector{T}},
+        periods::NTuple{D, T}) where {T <: AbstractFloat, F, D}
+    plus = minus = outside = zero(T)
+    for s in CartesianIndices(ntuple(_ -> -1:1, Val(D))),
+        m in CartesianIndices(map(eachindex, velocities))
+
+        v = ntuple(d -> velocities[d][m[d]] + T(s[d]) * periods[d], Val(D))
+        above = below = zero(T)
+        for I in positions
+            fv = convert(T, f(I, v))
+            above += max(fv, zero(T))
+            below += max(-fv, zero(T))
+        end
+        if all(iszero, Tuple(s))
+            plus += above
+            minus += below
+        else
+            outside += above
+        end
+    end
+    share(lost) = iszero(lost) ? zero(T) : lost / (plus + lost)
+    return (; clipped = share(minus), outside = share(outside))
+end
+
+# The product of the factors of a profile that its constructor clips one by one: negative where a
+# factor is negative
+function _clipped_product(factors...)
+    p = prod(factors)
+    return all(>=(0), factors) ? p : -abs(p)
+end
+
+# The field `losses` of a state that keeps the trace `kept` of the trace `total` of all modes. A
+# profile that is a product of `factors` has the clipped and outside shares 1 - Π(1 - loss). Logs a
+# warning where a loss is above its bound.
+function _report_losses(::Type{T}, caller::AbstractString, kept::Real, total::Real,
+        factors::@NamedTuple{clipped::T, outside::T}...) where {T <: AbstractFloat}
+    rank = iszero(total) ? zero(T) : max(zero(T), convert(T, 1 - kept / total))
+    either(a, b) = a + b * (one(T) - a)
+    clipped = foldl(either, map(l -> l.clipped, factors))
+    outside = foldl(either, map(l -> l.outside, factors))
+    losses = (; rank, clipped, outside)
+    if !all(map(<=, values(losses), values(_LOSS_BOUNDS)))
+        shown = map(l -> round(l; sigdigits = 2), losses)
+        @warn "$caller: the state does not hold all of f0. It drops the share $(shown.rank) of " *
+              "the trace by its rank, $(shown.clipped) of f0 by clipping negative values, and at " *
+              "least $(shown.outside) of f0 outside the velocity lattice. A larger rmax lowers " *
+              "the first, a non-negative f0 the second, and a larger hbar or more modes the third."
+    end
+    return losses
+end
+
 function _validate_orbit_factors(basis::AbstractCoadjointBasis{T},
         U::AbstractMatrix{<:Number}, Λ::AbstractVector{<:Real}) where {T <: AbstractFloat}
     Base.require_one_based_indexing(U, Λ)
@@ -341,12 +405,14 @@ Fields:
 
   - `basis::BT` (`const`): spatial basis;
   - `U::Matrix{Complex{T}}`: ``N \times r`` orbital matrix;
-  - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights.
+  - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of `f0`, each of type `T`, that the
+    constructor dropped.
 
 `U` and `Λ` can be rebound, because a step that changes the rank, such as
 [`coadjoint_collision_step!`](@ref), replaces them by arrays of another shape.
 
-    CoadjointOrbitDistribution(basis, U, Λ)
+    CoadjointOrbitDistribution(basis, U, Λ; losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a fresh `Vector{T}`.
 Throws `DimensionMismatch` if `size(U, 1) != length(basis)` or `length(Λ) != size(U, 2)`, and
@@ -364,18 +430,42 @@ everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthono
 Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
 and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
 mass when `rescale_mass` is `true`. Throws an `ArgumentError` on a [`CoadjointSineBasis`](@ref).
+
+# Losses
+
+Every coadjoint constructor that takes a profile `f0` stores what it dropped in the field `losses`,
+whether or not it rescales the mass:
+
+  - `rank`: one minus the trace that the kept modes hold before the rescaling, relative to the
+    trace of all modes;
+  - `clipped`: the share ``M_- / (M_+ + M_-)`` of the negative part of `f0` on the lattice, with
+    ``M_+`` and ``M_-`` the sums of the positive and of the negative part;
+  - `outside`: the share ``M_{\mathrm{out}} / (M_+ + M_{\mathrm{out}})`` of `f0` beyond the velocity
+    lattice, with ``M_{\mathrm{out}}`` the sum of the positive part over one more period of the
+    lattice on each side. An `f0` that is wider still has more mass outside, so this is a lower
+    bound. The constructor therefore calls `f0` at velocities up to three times the edge of the
+    lattice: an error of `f0` there reaches the caller, and a `NaN` or `Inf` there gives
+    `outside = NaN`.
+
+A share of a zero sum is zero, so a zero `f0` has no losses. The constructor logs one warning
+unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3` hold. No warning is no proof that the
+rank and the lattice are large enough: a state just below the bound of `rank` can still be too
+coarse, with `1e-4` to `1e-3` as the useful range, and strong Landau damping already suffers at
+`outside = 6.5e-5`. `losses` describes the construction, and no step updates it. A state from given
+factors has three zeros, unless the keyword `losses` passes on those of another state.
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
     const basis::BT
     U::Matrix{Complex{T}}
     Λ::Vector{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointOrbitDistribution(basis::BT, U::AbstractMatrix{<:Number},
-            Λ::AbstractVector{<:Real}) where {
+            Λ::AbstractVector{<:Real}; losses::NamedTuple = _no_losses(T)) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         U_T, Λ_T = _validate_orbit_factors(basis, U, Λ)
-        return new{T, BT}(basis, U_T, Λ_T)
+        return new{T, BT}(basis, U_T, Λ_T, losses)
     end
 end
 
@@ -465,6 +555,10 @@ function _unwhiten_orbitals(
     return _apply_M_pow(basis, U, T(-0.5))
 end
 
+# Positions at which a constructor samples f0, and their quadrature weights
+_sampling_positions(basis::CoadjointFourierBasis) = basis.x, fill(basis.hx, basis.N)
+_sampling_positions(basis::CoadjointSplineBasis) = basis.xq, basis.wq
+
 function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: AbstractFloat}
@@ -479,8 +573,15 @@ function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
     F = svd!(U_raw)
     Λ_all = Vector{T}(F.S .^ 2)
 
+    x, w = _sampling_positions(basis)
+    lattice = _lattice_losses(T, (j, v) -> w[j] * f0(x[j], v[1]), eachindex(x),
+        (basis.v,), (T(N) * basis.hv,))
+    report(kept) = _report_losses(
+        T, "CoadjointOrbitDistribution", kept, sum(Λ_all), lattice)
+
     if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution(basis, _canonical_unit_orbital(basis), zeros(T, 1))
+        return CoadjointOrbitDistribution(
+            basis, _canonical_unit_orbital(basis), zeros(T, 1); losses = report(zero(T)))
     end
 
     thresh = rtol_T * Λ_all[1]
@@ -488,10 +589,11 @@ function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
     r = min(Int(rmax), r_tol)
     U_sel = _unwhiten_orbitals(basis, Matrix{Complex{T}}(F.U[:, 1:r]))
     Λ_sel = Vector{T}(Λ_all[1:r])
+    losses = report(sum(Λ_sel))
     if rescale_mass && r < N
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution(basis, U_sel, Λ_sel)
+    return CoadjointOrbitDistribution(basis, U_sel, Λ_sel; losses)
 end
 
 Base.eltype(::CoadjointOrbitDistribution{T}) where {T} = T
