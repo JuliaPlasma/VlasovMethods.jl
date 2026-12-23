@@ -139,7 +139,9 @@ midpoint nodes in `p2_domain = (p2_lo, p2_hi)` and initial transverse fields `A2
 `E2_init` (each either an `AbstractVector{<:Real}` of length `length(basis)` or a callable
 `g(x)` sampled on Fourier nodes or ``L^2``-projected onto B-splines). `f0` takes the kinetic
 velocity: each slice applies the exact shifts ``v_1 = p_1 - q \bar{A}_1``, with `A1_bar` for
-``\bar{A}_1``, and ``v_2 = p_{2,\ell} - q A_2(x)``. It clips negative `f0` values to zero, and
+``\bar{A}_1``, and ``v_2 = p_{2,\ell} - q A_2(x)``. Along ``v_1``, `f0` is sampled on the shifted
+lattice ``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar{A}_1]`` and mass
+outside this window is dropped. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
 orbital. Throws `ArgumentError` where `f0` returns a non-finite value, or where ``p - q A``

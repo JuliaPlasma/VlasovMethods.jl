@@ -576,7 +576,9 @@ longitudinal pair ``(\bar{A}_1, \bar{E}_1)`` and transverse fields ``(A_2, E_2)`
 kinetic initial condition `f0(x, v1, v2)`, which takes the kinetic velocity: the exact shifts
 ``v_1 = p_1 - q \bar{A}_1`` and ``v_2 = p_{2,\ell} - q A_2(x)`` apply during positive square-root
 factorisation on either a [`CoadjointFourierBasis`](@ref) or a
-[`CoadjointSplineBasis`](@ref). [`coadjoint_maxwell_fields`](@ref)
+[`CoadjointSplineBasis`](@ref), sampling `f0` on the shifted window
+``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar{A}_1]`` (mass outside this
+window is dropped). [`coadjoint_maxwell_fields`](@ref)
 evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
 energy, purity Casimir

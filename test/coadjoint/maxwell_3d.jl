@@ -1931,7 +1931,8 @@ end
             (x, y, z) -> T(0.4) * cos(x / 2) - T(0.3) * sin(kz * z))
         for state in (landau, separable)
             st = state(basis, mixed...; rtol = 0)
-            @test !VlasovMethods._is_uniform_potential_3d(st.Ax, st.Ay, st.Az, T(0.1))
+            @test !VlasovMethods._is_uniform_potential_3d(
+                basis, st.q, st.Ax, st.Ay, st.Az, (T(0.1), T(0.1), T(0.1)))
             ρ = density(st)
             stored = state(basis, st.Ax, st.Ay, st.Az; rtol = 0, project_coulomb = false)
             @test norm(ρ - density(stored)) < 256 * eps(T) * norm(ρ)
@@ -1945,14 +1946,36 @@ end
         # On 26 modes the projection leaves a uniform potential uniform to round-off only
         b = CoadjointFourierBasis3D(L, L, L, 22, 26, 4; hbar = T(2))
         A = [fill(T(a), 22, 26, 4) for a in (1.1, -0.7, 0)]
-        bound = VlasovMethods._projection_rounding_3d(A...)
+        bounds = VlasovMethods._projection_rounding_3d(A...)
         VlasovMethods._leray_project_3d_pair!(b, A..., map(copy, A)...)
-        @test VlasovMethods._is_uniform_potential_3d(A..., bound)
+        @test VlasovMethods._is_uniform_potential_3d(b, -one(T), A..., bounds)
         for d in 1:3
             B = map(copy, A)
             B[d][3, 2, 1] += T(1e-4)
-            @test !VlasovMethods._is_uniform_potential_3d(B..., bound)
+            @test !VlasovMethods._is_uniform_potential_3d(b, -one(T), B..., bounds)
         end
+        # A large component must not mask an O(1) transverse or non-uniform field in another
+        # component (both with and without Coulomb projection)
+        b_small = CoadjointFourierBasis3D(L, L, L, 6, 4, 4; hbar = T(2))
+        big = T === Float32 ? 1.0f6 : 1.0e15
+        Ax_uni(x, y, z) = big
+        Ax_long(x, y, z) = big * cos(x / 2)
+        Ay_tr(x, y, z) = T(0.5) * cos(x / 2)
+        f_flat = ((x, v) -> one(T), profile(1), profile(1))
+        e_ref_sep = energies(separable(b_small, zero3, Ay_tr, zero3; f = f_flat))[2]
+        for pc in (true, false)
+            st_sep = separable(
+                b_small, Ax_uni, Ay_tr, zero3; f = f_flat, project_coulomb = pc)
+            @test isapprox(energies(st_sep)[2], e_ref_sep; rtol = 64 * eps(T))
+        end
+        st_lan = landau(b_small, Ax_long, Ay_tr, zero3; project_coulomb = true)
+        e_ref_lan = energies(landau(b_small, zero3, Ay_tr, zero3; project_coulomb = true))[2]
+        @test abs(energies(st_lan)[2] - e_ref_lan) < T(1e-3)
+        # F_vz depends on (i, j, m) only, not on z node l
+        fz_calls = Ref(0)
+        fz_counted(v) = (fz_calls[] += 1; maxwellian(v))
+        landau(b_small, zero3, zero3, Ay_tr; Fz = fz_counted, project_coulomb = false)
+        @test fz_calls[] == length(b_small)
         # A longitudinal potential, of which the projection leaves rounding error only, takes the
         # factors of A = 0: the N × N factor would give other orbitals. The drifts leave no two
         # orbitals of one weight, so that the rounding error does not mix them.

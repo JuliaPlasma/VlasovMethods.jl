@@ -287,7 +287,7 @@ separable: the constructor builds 1D positive square-root factorisations along e
 mode). For any other `A` it takes the singular value decomposition of the dense
 ``N \times N`` positive factor, ``N = N_x N_y N_z``, in ``O(N^3)`` time. The factor alone holds
 ``N^2`` complex numbers, 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and the constructor
-allocates about six times as much. Both keep the leading modes under the same `rmax` and `rtol`,
+allocates about six to seven times as much (rising with `rmax`). Both keep the leading modes under the same `rmax` and `rtol`,
 and rescale `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
 Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real or
 non-finite values, and a velocity ``p - q A`` that overflows in `T`, throw `ArgumentError`. An
@@ -430,17 +430,42 @@ function _build_maxwell_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
     return A
 end
 
-# Bound on the rounding error of the Coulomb-gauge projection of A, from the A before it: of a
-# longitudinal A the projection leaves rounding error only, so the projected A gives no scale
+# Per-component bound on the rounding error of the Coulomb-gauge projection of A, from the A
+# before it: the k = 0 mean stays in its own component, while non-uniform modes can mix across
+# components
 function _projection_rounding_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
         Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
-    return 16 * eps(T) * maximum(a -> maximum(abs, a), (Ax, Ay, Az))
+    A = (Ax, Ay, Az)
+    span_max = maximum(a -> maximum(a) - minimum(a), A)
+    return map(a -> 16 * eps(T) * max(maximum(abs, a), span_max), A)
 end
 
-# Whether each component of A is uniform to within `bound`
-function _is_uniform_potential_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
-        Az::Array{T, 3}, bound::T) where {T <: Union{Float32, Float64}}
-    return all(a -> maximum(a) - minimum(a) <= bound, (Ax, Ay, Az))
+# Whether each component of A is uniform to within its bound and within round-off of its velocity
+# lattice
+function _is_uniform_potential_3d(basis::CoadjointFourierBasis3D{T}, q::T,
+        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3},
+        bounds::NTuple{3, T}) where {T <: Union{Float32, Float64}}
+    abs_q = abs(q)
+    sx = maximum(Ax) - minimum(Ax)
+    sy = maximum(Ay) - minimum(Ay)
+    sz = maximum(Az) - minimum(Az)
+    return sx <= bounds[1] && abs_q * sx <= 16 * eps(T) * maximum(abs, basis.vx) &&
+           sy <= bounds[2] && abs_q * sy <= 16 * eps(T) * maximum(abs, basis.vy) &&
+           sz <= bounds[3] && abs_q * sz <= 16 * eps(T) * maximum(abs, basis.vz)
+end
+
+# Whether each component of A is zero to within its bound and within round-off of its velocity
+# lattice
+function _is_zero_potential_3d(basis::CoadjointFourierBasis3D{T}, q::T,
+        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3},
+        bounds::NTuple{3, T}) where {T <: Union{Float32, Float64}}
+    abs_q = abs(q)
+    mx = maximum(abs, Ax)
+    my = maximum(abs, Ay)
+    mz = maximum(abs, Az)
+    return mx <= bounds[1] && abs_q * mx <= 16 * eps(T) * maximum(abs, basis.vx) &&
+           my <= bounds[2] && abs_q * my <= 16 * eps(T) * maximum(abs, basis.vy) &&
+           mz <= bounds[3] && abs_q * mz <= 16 * eps(T) * maximum(abs, basis.vz)
 end
 
 # Square root of h hv f(x, p - q A) e^{ikx} along one axis, one row per node of the 3D grid and
@@ -490,7 +515,7 @@ function _truncated_orbitals_3d(basis::CoadjointFourierBasis3D{T}, B::Matrix{Com
     Λ_all = F.S .^ 2
     iszero(Λ_all[1]) && return _canonical_unit_orbital_3d(basis), zeros(T, 1)
     R = min(rmax, max(1, count(>=(rtol * Λ_all[1]), Λ_all)))
-    U = reshape(F.U[:, 1:R], basis.Nx, basis.Ny, basis.Nz, R)
+    U = reshape(view(F.U, :, 1:R), basis.Nx, basis.Ny, basis.Nz, R)
     Λ = Λ_all[1:R]
     if rescale_mass && R < length(Λ_all)
         Λ .*= sum(Λ_all) / sum(Λ)
@@ -525,7 +550,8 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
 
-    rounding = _projection_rounding_3d(Ax, Ay, Az)
+    rounding = project_coulomb ? _projection_rounding_3d(Ax, Ay, Az) :
+               map(a -> 16 * eps(T) * maximum(abs, a), (Ax, Ay, Az))
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -544,7 +570,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
                 "CoadjointMaxwellState3D: kinetic velocity p - q * A overflowed in $T"))
     end
 
-    if !_is_uniform_potential_3d(Ax, Ay, Az, rounding)
+    if !_is_uniform_potential_3d(basis, q_T, Ax, Ay, Az, rounding)
         B = _build_maxwell_positive_factor_3d(basis, q_T, Ax, Ay, Az, fx, fy, fz)
         U, Λ = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
         return CoadjointMaxwellState3D(
@@ -655,7 +681,7 @@ at each `z` node, and ``\hat{v}_z`` the discrete velocity along `z` with ``A_z``
 node. Negative values of the profiles are clipped to zero. The singular value decomposition of the
 ``N \times N`` factor ``B``, ``N = N_x N_y N_z``, takes ``O(N^3)`` time, also for a uniform
 potential that is not zero. ``B`` alone holds 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and
-the constructor allocates about six times as much. Throws `ArgumentError` where the kinetic energy
+the constructor allocates about six to eight times as much (rising with `rmax`). Throws `ArgumentError` where the kinetic energy
 of ``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
 """
 function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
@@ -670,13 +696,16 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
         @nospecialize(rtol::Real = T(1e-10)),
         rescale_mass::Bool = true,
         project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
+    caller = "coadjoint_landau_maxwell_state"
+    q_T = _validate_charge_2d(T, q, caller)
     Ax = _init_maxwell_3d_field(basis, Ax_init, "Ax_init")
     Ay = _init_maxwell_3d_field(basis, Ay_init, "Ay_init")
     Az = _init_maxwell_3d_field(basis, Az_init, "Az_init")
     Ex_perp = _init_maxwell_3d_field(basis, Ex_perp_init, "Ex_perp_init")
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
-    rounding = _projection_rounding_3d(Ax, Ay, Az)
+    rounding = project_coulomb ? _projection_rounding_3d(Ax, Ay, Az) :
+               (zero(T), zero(T), zero(T))
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -684,19 +713,17 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
             throw(ArgumentError(
                 "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
-    if all(a -> maximum(abs, a) <= rounding, (Ax, Ay, Az))
+    if _is_zero_potential_3d(basis, q_T, Ax, Ay, Az, rounding)
         d = coadjoint_landau_distribution(basis, g_xyz, F_perp, F_vz;
-            q, B0, drift, rmax, rtol, rescale_mass)
+            q = q_T, B0, drift, rmax, rtol, rescale_mass)
         return CoadjointMaxwellState3D(
             basis, d.U, d.Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
             q = d.q, B0 = d.B0, project_coulomb = false)
     end
-    caller = "coadjoint_landau_maxwell_state"
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "$caller: rmax = $rmax must be an integer in 1:$N_tot"))
     rtol_T = _validate_rtol_3d(T, rtol)
-    q_T = _validate_charge_2d(T, q, caller)
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, caller)
     ux, uy = _validate_drift_2d(T, drift, caller)
@@ -729,11 +756,14 @@ function _build_landau_factor_3d(basis::CoadjointFourierBasis3D{T}, @nospecializ
     # the root of F_vz, on the normalised z modes
     planck = (T(2) * T(π)) * basis.hbar
     Z = Array{Complex{T}, 3}(undef, N_xy, Nz, Nz) # √(planck F_vz) of v̂_z: (x, y), z, p_z
-    for m in 1:Nz, l in 1:Nz, j in 1:Ny, i in 1:Nx
+    for m in 1:Nz, j in 1:Ny, i in 1:Nx
         vz = basis.vz[m] - qAz_bar[i, j]
         fz = _profile_value_3d(T, F_vz, (vz,), "F_vz", caller)
-        Z[(j - 1) * Nx + i, l, m] = (sqrt(planck * fz) / sqrt(T(Nz))) *
-                                    (Gz[i, j, l] * _axis_mode(T, l, m, Nz))
+        amp = sqrt(planck * fz) / sqrt(T(Nz))
+        xy = (j - 1) * Nx + i
+        for l in 1:Nz
+            Z[xy, l, m] = amp * (Gz[i, j, l] * _axis_mode(T, l, m, Nz))
+        end
     end
 
     B = Matrix{Complex{T}}(undef, N_xy * Nz, N_xy * Nz)
