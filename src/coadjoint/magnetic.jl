@@ -170,7 +170,8 @@ function _build_landau_hamiltonian_2d(::Type{T}, x::Vector{T}, y::Vector{T},
         qAx_bar::Vector{T} = zeros(T, length(y)),
         Gx::Matrix{Complex{T}} = ones(Complex{T}, length(x), length(y)),
         qAy_bar::Vector{T} = zeros(T, length(x)),
-        Gy::Matrix{Complex{T}} = ones(Complex{T}, size(Gx))) where {T <: AbstractFloat}
+        Gy::Matrix{Complex{T}} = ones(Complex{T}, size(Gx))) where {T <: Union{
+        Float32, Float64}}
     Nx = length(x)
     Ny = length(y)
     N_tot = Nx * Ny

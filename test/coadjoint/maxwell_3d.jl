@@ -1983,6 +1983,26 @@ end
         @test worst < tol * st.Λ[1]
     end
 
+    @testset "the profiles take the projected potential" begin
+        # Transverse, longitudinal and uniform parts: the projection removes the longitudinal one
+        # and leaves a non-uniform A, which takes the dense factor
+        ky, kz = 2 * T(π) / T(3π), T(0.8)
+        mixed = (
+            (x, y, z) -> T(0.5) * cos(ky * y) + T(0.4) * cos(x / 2) + T(0.1),
+            (x, y, z) -> T(0.3) * sin(kz * z) + T(0.2) * cos(ky * y),
+            (x, y, z) -> T(0.4) * cos(x / 2) - T(0.3) * sin(kz * z))
+        for state in (landau, separable)
+            st = state(basis, mixed...; rtol = 0)
+            @test !VlasovMethods._is_uniform_potential_3d(st.Ax, st.Ay, st.Az, T(0.1))
+            ρ = density(st)
+            stored = state(basis, st.Ax, st.Ay, st.Az; rtol = 0, project_coulomb = false)
+            @test norm(ρ - density(stored)) < 256 * eps(T) * norm(ρ)
+            # Control: the potential before the projection gives another state
+            raw = state(basis, mixed...; rtol = 0, project_coulomb = false)
+            @test norm(ρ - density(raw)) > 0.05 * norm(ρ)
+        end
+    end
+
     @testset "uniform potential after the projection" begin
         # On 26 modes the projection leaves a uniform potential uniform to round-off only
         b = CoadjointFourierBasis3D(L, L, L, 22, 26, 4; hbar = T(2))
