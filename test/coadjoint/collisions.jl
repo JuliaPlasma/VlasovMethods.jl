@@ -122,14 +122,13 @@ end
 _mass_tol(::Type{Float64}) = 1e-13
 _mass_tol(::Type{Float32}) = 1.0f-5
 # The mass error of the long relaxation run accumulates over thousands of steps. Float32: the
-# bound is about 840 eps(Float32), and the error reaches 2.2e-5 on an Apple M4 Max.
+# bound is about 840 eps(Float32), and the error reaches 2.8e-5 on an Apple M4 Max for starts
+# perturbed by eps.
 _long_run_mass_tol(::Type{Float64}) = _mass_tol(Float64)
 _long_run_mass_tol(::Type{Float32}) = 1.0f-4
-_unitary_tol(::Type{Float64}) = 1e-12
-# Float32: the eps multiple that the Float64 bound allows, 4096 eps. LAPACK's ?heevr loses
-# orthogonality on the cluster of near-zero eigenvalues of ρ', in single steps of the relaxation
-# runs by up to 1717 eps (N = 16, Apple M4 Max).
-_unitary_tol(::Type{Float32}) = 4096 * eps(Float32)
+# The orthogonality error of the orbitals reaches 29 eps in both precisions, for starts perturbed by
+# eps, in the relaxation runs with their thousands of steps (N = 16, Apple M4 Max).
+_unitary_tol(::Type{T}) where {T} = 256 * eps(T)
 _kraus_tol(::Type{Float64}) = 1e-13
 _kraus_tol(::Type{Float32}) = 1.0f-5
 
@@ -387,7 +386,7 @@ end
     @test abs(full.mass) <= _mass_tol(T) && abs(low.mass) <= _mass_tol(T)
 end
 
-@testset "The collision step and the Strang split have order one, $T" for T in (
+@testset "The error in time of the collision step and the Strang split, $T" for T in (
     Float64, Float32)
     # The state at t = 1 after n steps on 32 modes with ħ = 0.75, in the precision S.
     function at_one(::Type{S}, ν, n, split) where {S}
@@ -405,8 +404,21 @@ end
     # The reference takes 1024 steps in Float64, whose round-off is below each error here.
     for split in (false, true)
         ref = at_one(Float64, 0.1, 1024, split)
-        err = [opnorm(at_one(T, 0.1, n, split) - ref) / opnorm(ref) for n in (8, 16, 32)]
-        @test all(q -> 0.85 <= q <= 1.35, log2.(err[1:2] ./ err[2:3]))
+        states = [at_one(T, 0.1, n, split) for n in (8, 16, 32)]
+        err = [opnorm(ρ - ref) / opnorm(ref) for ρ in states]
+        if T == Float64
+            # Both have order one.
+            @test all(q -> 0.85 <= q <= 1.35, log2.(err[1:2] ./ err[2:3]))
+        else
+            # The round-off reaches about 135 eps for starts perturbed by eps, a fifth of the error
+            # of 32 split steps, 645 eps, so the order is measured in Float64 only. Each state is
+            # that of Float64 after the same number of steps, to the smallest power of two above
+            # four times the round-off.
+            for (ρ, n) in zip(states, (8, 16, 32))
+                @test opnorm(ρ - at_one(Float64, 0.1, n, split)) <=
+                      1024 * eps(T) * opnorm(ref)
+            end
+        end
         @test err[1] <= 1e-3
         # At ν = 1 the substeps bound the error in time.
         ref = at_one(Float64, 1, 1024, split)
@@ -812,6 +824,10 @@ end
             outside, CoadjointOrbitDistribution(basis, fill(Complex{T}(u), COLL_N, 1), T[1]),
             d -> coadjoint_collision_step!(d, coll, T(1), ws))
     end
+    # Two orbitals of squared norm 0.75 floatmax(T): the entries of ρ' are finite, its trace is not.
+    _throws_unchanged(outside,
+        CoadjointOrbitDistribution(basis, sqrt(T(0.75) * floatmax(T)) .* waves, ones(T, 2)),
+        d -> coadjoint_collision_step!(d, coll, T(0.1), ws))
     # An orbital of squared norm floatmax(T) / 4 does not: the transform to the momentum
     # representation keeps the norm. The step rescales to the mass 1.
     u = sqrt(floatmax(T) / (4 * COLL_N))
@@ -886,6 +902,16 @@ end
     ρ_expected = zeros(Complex{T}, COLL_N, COLL_N)
     ρ_expected[1, 1] = ρ_expected[2, 2] = T(0.5)
     @test opnorm(_rho(d_sub) - ρ_expected) <= 64 * eps(T)
+end
+
+@testset "A failed eigendecomposition leaves the state unchanged, $T" for T in (Float64, Float32)
+    # LAPACK refuses a real work array, its tenth argument, that is too short.
+    coll = _jump_coll(_coll_basis(T); rate = 1, T_eq = 1)
+    ws = CoadjointCollisionWorkspace(coll)
+    resize!(ws.kraus.rwork, 1)
+    d = CoadjointOrbitDistribution(coll.basis, _unitary_dft(T, COLL_N), fill(T(1 / 16), COLL_N))
+    _throws_unchanged(r"^coadjoint_collision_step!: LAPACK \?heevd failed, info = -10$", d,
+        d -> coadjoint_collision_step!(d, coll, T(0.1), ws))
 end
 
 @testset "Strang-split coadjoint_step! with collisions, $T" for T in (Float64, Float32)

@@ -2904,23 +2904,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
   (pre-existing)
 
-### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
-
-- **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
-- **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
-  `ρ'` lose orthogonality in rare steps of a long run. On
-  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from the plane wave `k = 7` with
-  `ν = 0.05 hv² / T_eq`, 4000 steps of `dt = 1` with one substep each and 100 values of `T_eq`
-  between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a run exceeds the bound in 3 runs in
-  `Float32` (largest 12082 eps) and in 1 run in `Float64` (largest 30630 eps). With `ν` 20 times as
-  large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
-  1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
-  entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
-  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
-- **kind:** defect
-- **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
-  its pull request
-
 ### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
 
 - **location:** `src/VlasovMethods.jl` `export invariants`

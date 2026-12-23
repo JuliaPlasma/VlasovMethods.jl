@@ -523,9 +523,9 @@ K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) , \qquad
 \sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I ,
 ```
 
-and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each substep. The
-Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt` while one
-substep is enough, and at larger steps its error stays below a bound of order
+and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each
+substep. The Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt`
+while one substep is enough, and at larger steps its error stays below a bound of order
 ``h_v^2 / T_{\mathrm{eq}}``. At a fixed ``\nu \Delta t`` the number of substeps grows as
 ``\hbar^{-2}``, and a step that needs more than 100 000 substeps throws an `ArgumentError`.
 
