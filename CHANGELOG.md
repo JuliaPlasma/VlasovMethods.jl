@@ -50,6 +50,44 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Breaking Changes
 
+- **Explicit coadjoint steppers drop pre-step rollback backups and inner-loop overflow guards,
+  overflow exception types change on iterative steppers, subnormal/compensated arithmetic helpers
+  are removed, and array `Bool` validation narrows to `eltype` checks (closes K215, K286; see
+  Internal).**
+  - **No rollback or `ErrorException` on phase overflow in explicit coadjoint steppers:**
+    `coadjoint_step!` on `CoadjointFourierBasis`, `CoadjointSineBasis`,
+    `CoadjointOrbitDistribution2D`, and `CoadjointOrbitDistribution3D`, and
+    `coadjoint_maxwell_step!` on `CoadjointMaxwellState2D` and `CoadjointMaxwellState3D`, no
+    longer keep pre-step backup arrays or guard inner-loop phases and orbitals with
+    `ErrorException`. On extreme scales that overflow in plain `T` arithmetic, non-finite phase
+    arguments throw `DomainError` from `cis`/`sincos` and arithmetic `Inf`/`NaN` values propagate
+    directly into the state without restoring pre-step fields; only `O(1)` checks (`ωp²`, Yoshida
+    substep weights, and cyclotron subcycle counts) still throw `ErrorException` before mutating
+    state.
+  - **Overflow exception type on 1D spline and 1D2V Vlasov–Maxwell steppers:** `coadjoint_step!`
+    on `CoadjointSplineBasis` and 1D2V `coadjoint_maxwell_step!` keep their pre-step rollback
+    backups and still restore the state on failure, but non-finite phase arguments now throw
+    `DomainError` instead of `ErrorException`.
+  - **Plain `T` arithmetic for Krylov right-hand sides and Landau weights:** 1D2V implicit
+    `coadjoint_maxwell_step!` no longer rescales subnormal Krylov right-hand sides via `ldexp`,
+    and `coadjoint_landau_distribution` (2D and 3D) forms orbital weights as plain `T` products
+    (preserving `0` for clipped zero perpendicular modes in 2D), so subnormal or extreme scales
+    can underflow or overflow in `T`.
+  - **Large-flux `Float64` Landau gauge precision:** the 2D/3D Landau gauge factor `G_xy`
+    evaluates phases in plain `Float64` with `rem2pi` rather than compensated double-double
+    arithmetic, so `Float64` phase accuracy in `coadjoint_landau_distribution`,
+    `coadjoint_landau_maxwell_state`, `coadjoint_invariants`, `coadjoint_maxwell_invariants`, and
+    magnetic steps now loses precision at large flux quantum numbers `N_Φ` instead of remaining
+    flux-independent.
+  - **Narrowed `Bool` validation on public constructors and readouts:**
+    `CoadjointOrbitDistribution2D`, `CoadjointOrbitDistribution3D`, `CoadjointMaxwellState2D`,
+    `CoadjointMaxwellState3D`, `coadjoint_landau_distribution`, and `wigner_distribution` /
+    `husimi_distribution` on `CoadjointMaxwellState` check only scalar `Bool` arguments and
+    concrete `Bool` / `Complex{Bool}` array `eltype`s (`O(1)`) instead of scanning array elements
+    or callable outputs; heterogeneous arrays containing `Bool` entries (such as `Real[true]`)
+    and callables returning `Bool` now convert to `T` (or `Complex{T}`) instead of throwing
+    `ArgumentError`.
+
 - **`CoadjointLindbladCollision` takes the physical collision rate `ν`, and the keyword `γ` is gone
   (closes K295).** `CoadjointLindbladCollision(basis; ν, T_eq, rmax, rtol)` relaxes the mean momentum
   at `ν` and the kinetic energy above equilibrium at `2ν`, the rates of the Fokker–Planck operator
@@ -70,8 +108,8 @@ their own, except for what they removed and narrowed, which is listed in full be
     than 100 000 substeps throws an `ArgumentError`; before, every step with a finite `γ dt` ran.
     `rtol` acts once, after the last substep. A `T_eq` so small that a jump rate overflows throws. A
     substep costs about as much as a step did: at rank 8 on 512 modes,
-    `scripts/coadjoint_collision_cost.jl` measures 0.367 ms for a step with one substep and
-    6.91 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 32.8). At a fixed `ν dt` the
+    `scripts/coadjoint_collision_cost.jl` measures 0.348 ms for a step with one substep and
+    6.57 ms for one with 20 (Julia 1.13.5, Apple M4 Max, load average 27.9). At a fixed `ν dt` the
     number of substeps grows as `ħ⁻²`.
 
   Momentum rate relative to `ν`, for `ν = 0.1`, `T_eq = 1`, steps of 0.05 up to `t = 2`, from a
@@ -104,6 +142,30 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
+  (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
+  default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic
+  allows: `GalerkinMidpoint` did so at the first step of `τ = 0.05` on 32 × 64 and 64 × 128 cubic
+  splines. Each step now measures the noise `N` of the residual and stops at
+  `‖F‖ ≤ max(tol ‖A‖, min(4N, √eps(T) ‖A‖))`, with `A` the coefficients of the state. The defaults
+  of `tol` do not change, but `tol` is a lower limit of the stop and no longer the stop itself:
+  where the floor is above it, a run that converged before can end a step at an earlier iterate, and
+  `tol = 0` stops at the floor. The bound `√eps(T) ‖A‖` keeps a solve that fails an error. K315,
+  K316 and K317 are the known cases in which a run with default arguments still stops with
+  `MAXITERS`.
+- **The GMRES of the spline `ParityMidpoint` builds one cycle of up to 100 vectors and does not
+  restart after 30.** With the restart it stalled on 64 × 128 cubic splines in the unshifted gauge at
+  `τ = 0.05`: with the default arguments a `Float64` run stopped with `MAXITERS` within 20 steps, and
+  the evolved energy of a `Float32` run changed by more than 1000 `eps`. Without it both runs end, and
+  the energy changes by at most 5 and 250 `eps`.
+- **The spline `ParitySplitting` names its instability (closes K293 and K259).** The step is stable
+  only while `τ ≤ 2/ρ`, with `ρ` the largest frequency of the field. Where a half step of `f⁻`
+  leaves the `L²` norm of the state above 1.01 times that of the initial state and `τ` is above an
+  estimate of the limit, `run!` throws an `ErrorException` with the growth, `tstep` and `2/ρ`. Before,
+  such a run ended with a Stage 2 solve that "did not converge", or returned the grown state without
+  an error; the second is now an error too. The estimate can be above the limit, so a step just above
+  the limit can go unreported (K318). The `Float32` failure of K259 is this instability: its step of
+  0.025 is above the limit of 0.0038.
 - **Aligned constructor validation and shared the HDF5 `run!` loop across the five parity and
   Galerkin integrators (closes K130, K131).** Grid and spline `ParitySplitting` and
   `ParityMidpoint` and `GalerkinMidpoint` validate `tspan`, `tstep`, `tol` and `max_iterations`
@@ -148,6 +210,13 @@ their own, except for what they removed and narrowed, which is listed in full be
   distribution. At a fixed relaxation rate the density decays at a rate of `O(ħ²)`, as long as the
   state does not reach the edge of the momentum lattice. At the edge the density is lost faster.
 
+- **The orbitals of a collision step stay orthonormal to round-off (closes K313).**
+  `coadjoint_collision_step!` takes the eigenpairs of the new state from LAPACK's divide-and-conquer
+  driver `?heevd` in place of `?heevr`, whose eigenvectors for a cluster of eigenvalues near zero
+  lose orthogonality in rare steps. Over 64 runs of 4000 steps on 16 modes, from a plane wave at
+  `T_eq = 0.05` with starts that differ by round-off, the largest `opnorm(Uᴴ U - I)` falls from
+  14333 to 26 `eps(Float32)`.
+
 - **The `SplittingMethod` of `VlasovWithExternalFields` has order two for a field that depends on
   time.** Both half Boris pushes of a step read the field at the start of the step, which made the
   method first order for such a field. They now read it at the middle of the step. For
@@ -191,28 +260,29 @@ their own, except for what they removed and narrowed, which is listed in full be
   substep holds when the input rank `r` is also bounded (such as `r ≤ rmax`, including every step
   after recompression to `rmax`), whereas an input with `r > rmax` allocates temporary buffers of
   size `O(N r)` and costs `O(N r log N + N r²)`. This rewrite alone, without the rate `ν` and the
-  substeps under Breaking Changes, keeps the Kraus channel, the rank cap, the cutoff `rtol` and the
-  rescaling to the mass: over the runs of its testset "The step is the dense channel", the new state
-  of base and head differs from that of a dense channel by at most `300 eps(T)` in the operator
-  norm, relative to the norm of the state. The eigenvectors can differ by a phase, or by a rotation
-  in a degenerate eigenspace. `CoadjointLindbladCollision` stores those `O(N)` shift amplitudes in
-  `up` and `down` rather than dense jump matrices (see Breaking Changes).
+  substeps under Breaking Changes and the driver `?heevd` under Bug Fixes, keeps the Kraus channel,
+  the rank cap, the cutoff `rtol` and the rescaling to the mass: over the runs of its testset "The
+  step is the dense channel", the new state of base and head differs from that of a dense channel by
+  at most `300 eps(T)` in the operator norm, relative to the norm of the state. The eigenvectors can
+  differ by a phase, or by a rotation in a degenerate eigenspace. `CoadjointLindbladCollision`
+  stores those `O(N)` shift amplitudes in `up` and `down` rather than dense jump matrices (see
+  Breaking Changes).
   With `scripts/coadjoint_collision_cost.jl` (`Float64`, `ħ = 0.375`, minimum of 20 warm steps, one
-  BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 43.9 on the
+  BLAS thread, Julia 1.13.5, Apple M4 Max, load average 44.4 on the base `60b85a9d` and 27.9 on the
   head):
 
   | `N` | rank | base time | head time | base held | head held | collisionless step (head) |
   |--:|--:|--:|--:|--:|--:|--:|
-  | 64 | 8 | 0.441 ms | 0.0843 ms | 0.743 MB | 0.102 MB | 0.00338 ms |
-  | 128 | 8 | 2.10 ms | 0.122 ms | 2.79 MB | 0.160 MB | 0.00733 ms |
-  | 256 | 8 | 12.4 ms | 0.201 ms | 10.8 MB | 0.276 MB | 0.0168 ms |
-  | 512 | 8 | 92.6 ms | 0.367 ms | 42.6 MB | 0.507 MB | 0.0358 ms |
-  | 4096 | 8 | not run | 2.69 ms | not run | 3.75 MB | 0.375 ms |
-  | 64 | 64 | 0.716 ms | 0.876 ms | 0.916 MB | 0.851 MB | 0.0200 ms |
-  | 128 | 128 | 4.83 ms | 5.69 ms | 3.53 MB | 3.14 MB | 0.175 ms |
+  | 64 | 8 | 0.441 ms | 0.0703 ms | 0.743 MB | 0.103 MB | 0.00338 ms |
+  | 128 | 8 | 2.10 ms | 0.106 ms | 2.79 MB | 0.161 MB | 0.00733 ms |
+  | 256 | 8 | 12.4 ms | 0.183 ms | 10.8 MB | 0.277 MB | 0.0171 ms |
+  | 512 | 8 | 92.6 ms | 0.348 ms | 42.6 MB | 0.508 MB | 0.0354 ms |
+  | 4096 | 8 | not run | 2.66 ms | not run | 3.75 MB | 0.387 ms |
+  | 64 | 64 | 0.716 ms | 0.830 ms | 0.916 MB | 0.838 MB | 0.0198 ms |
+  | 128 | 128 | 4.83 ms | 5.61 ms | 3.53 MB | 3.18 MB | 0.175 ms |
 
-  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 18 to
-  22 % here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
+  At full rank, the default `rmax`, a step stays `O(N³)` and is slower than on the base, by 16 %
+  here. A warm step at rank `rmax` allocates 0 bytes in every row. The times depend on the
   load of the machine.
 
 - **`coadjoint_collision_step!` takes the weights relative to the largest one (closes K220).** A
@@ -252,17 +322,37 @@ their own, except for what they removed and narrowed, which is listed in full be
     `abs_floor` directly without rescaling.
   - **Low-rank spline factorisation:** `LowRankDistribution(::SplineFactorSpace, F, r)` factorises
     `f` directly without the extra `(Ux * f) * Uv'` norm check, `ldexp` rescaling, or `rmul!(S, s)`
-    (K315). This removes the underflow of small fixed-mode columns that caused K155.
+    (K319). This removes the underflow of small fixed-mode columns that caused K155.
   - **Landau empty-particle solver:** `_stacked_solver` allocates `zeros(T, (M, 2N))` directly
     rather than a dummy 1-column matrix, so constructing `Landau` on zero particles throws
     `ArgumentError` from `GeometricSolvers.LinearProblem`.
   - **Makie log-axis fallback and `Bool` checks:** `_log_axis` in `VlasovMethodsMakieExt` places
     an all-zero series at `max(T(1e-17), floatmin(T))` when no positive value exists on the axis
     (keeping `T(1e-17)` for `Float32`/`Float64` while keeping `Float16` positive),
-    `_flat_log_limits!` is removed (K316), and `_vec_f64` and `_mat_f64` call `_check_not_bool`,
+    `_flat_log_limits!` is removed (K320), and `_vec_f64` and `_mat_f64` call `_check_not_bool`,
     checking `eltype(v) === Bool || (Bool <: eltype(v) && any(x -> x isa Bool, v))` so concrete
     numeric arrays incur no runtime scan while `Bool` elements in abstract-element-type arrays
     remain rejected.
+- **Removed dead-edge hot-loop guards, explicit-only rollback backups, subnormal/compensated
+  helpers, and per-element `Bool` scans from `src/coadjoint/` (closes K215, K286; see Breaking
+  Changes).**
+  - Removed `_throw_orbital_overflow_3d` and its three per-substep `all(isfinite, U)` scans in
+    `src/coadjoint/distribution_3d.jl`, `_throw_phase_overflow`, `_throw_maxwell_phase_overflow`,
+    inner-loop `isfinite` guards across `src/coadjoint/`, and the end-of-step `all(isfinite,
+    st.U)` scans in `maxwell_2d.jl` and `maxwell_3d.jl`, keeping outer Picard/Krylov checks, the
+    algebraic `hypot` dispersion fallback in 2D and 3D Maxwell, and `O(1)` cyclotron subcycle
+    checks.
+  - Removed pre-step backup arrays and rollback copies from the purely explicit workspaces
+    (`_FourierWorkspaceData`, `_SineWorkspaceData`, `_Fourier2DWorkspaceData`,
+    `_Fourier3DWorkspaceData`, `_MaxwellFourier2DWorkspaceData`, `_Fourier3DMaxwellWorkspaceData`),
+    while keeping rollback backups in the iterative 1D spline stepper (`C_backup` in
+    `integrator.jl`), 1D2V Vlasov–Maxwell (`maxwell_integrator.jl`), and 1D Strang collisions
+    (`collisions.jl`).
+  - Removed `_maxwell_ldexp!` in `maxwell_integrator.jl`, `_scaled_prod` and compensated
+    double-double helpers (`_two_diff`, `_two_prod`) in `magnetic.jl`, and `_has_bool_numeric_entry`
+    / `_has_bool_real_entry` and per-element `isa Bool` scans across `src/coadjoint/`.
+  - Physical `B0 == 0` runs remain bit-for-bit equal to `a88cabbd` in `Float32` and `Float64`, and
+    warm steps keep 0 B allocations.
 
 - **Unified test-suite allocation assertions onto a shared multi-sample `min_allocated` barrier
   (closes K291).** Added `test/helpers/allocations.jl` defining `min_allocated` (minimum of 5 warm
@@ -545,6 +635,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Scripts
 
+- **`scripts/spline_residual_floor.jl`**: prints the least residual that Newton's method reaches and
+  the noise `N` of the residual, for one step of the spline `GalerkinMidpoint` and `ParityMidpoint`
+  on 16 × 32 to 64 × 128 cubic splines, in both gauges, both brackets of `GalerkinMidpoint`, and
+  `Float32` and `Float64`. The least residual is 0.3 to 1.9 times `N`, below the factor 4 of the stop.
 - **`scripts/wall_projected_bracket.jl`**: runs the 1D1V cases `nonlinear_landau`, `two_stream`
   and `bump_on_tail` with `GalerkinMidpoint` on 64 × 128 cubic splines for the `CyclicBracket` in
   the shifted gauge and for the `WallProjectedBracket`, and prints the drifts of the mass, of the
@@ -583,8 +677,7 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **The manual and the docstrings state the limits of the structure-preserving 1D1V methods.**
   - `ShiftedKineticEnergy` removes the wall contribution of order `V² / (hx hv)` and leaves one of
     order `‖φ‖ / (hx hv)`; the physical energy `H` changes by `(V²/2) ΔM`.
-  - The spline `ParitySplitting` has a step limit, and the spline `ParityMidpoint` is limited by the
-    round-off floor of its solve.
+  - The spline `ParitySplitting` has a step limit.
   - `ImplicitMidpointSubsteps` with `projected = true` does not converge to the Vlasov solution as
     the step vanishes.
   - `LowRankParityMidpoint` does not keep the momentum, and its truncation can increase the `L²`

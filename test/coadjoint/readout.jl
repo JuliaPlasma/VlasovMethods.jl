@@ -439,13 +439,11 @@ _edge(f, phrase) = Regex("^ArgumentError: $f: " * phrase)
             @test f(args..., OffsetArray(x, 0:1), OffsetArray(v, -1:1)) ≈ f(args..., x, v)
             @test_throws _edge(f, "x is empty") f(args..., T[], v)
             @test_throws _edge(f, "v1 is empty") f(args..., x, T[])
-            @test_throws _edge(f, "x must hold real, non-Bool entries") f(
+            @test_throws _edge(f, "x must not have element type Bool") f(
                 args..., [true, false], v)
-            @test_throws _edge(f, "v1 must hold real, non-Bool entries") f(args..., x, [true])
-            @test_throws _edge(f, "x must hold real, non-Bool entries") f(
+            @test_throws _edge(f, "v1 must not have element type Bool") f(args..., x, [true])
+            @test_throws _edge(f, "x must hold real entries") f(
                 args..., Any[0.1, "a"], v)
-            @test_throws _edge(f, "v1 must hold real, non-Bool entries") f(
-                args..., x, Any[0.1, true])
             @test_throws _edge(f, "x contains non-finite entries") f(args..., T[0.1, NaN], v)
             @test_throws _edge(f, "v1 contains non-finite entries") f(args..., x, T[Inf])
             @test_throws _edge(f, "v1 contains non-finite entries") f(args..., x, [

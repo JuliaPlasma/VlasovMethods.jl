@@ -160,21 +160,21 @@ function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
     _check_maxwell_3d_dims(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp,
         "CoadjointMaxwellState3D")
     q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState3D")
-    !_has_bool_numeric_entry(U) || throw(ArgumentError(
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) || throw(ArgumentError(
         "CoadjointMaxwellState3D: U entries must be numeric, not Bool"))
-    !_has_bool_real_entry(Λ) || throw(ArgumentError(
+    eltype(Λ) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ax) || throw(ArgumentError(
+    eltype(Ax) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ay) || throw(ArgumentError(
+    eltype(Ay) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Az) || throw(ArgumentError(
+    eltype(Az) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Az entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ex_perp) || throw(ArgumentError(
+    eltype(Ex_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ey_perp) || throw(ArgumentError(
+    eltype(Ey_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool"))
-    !_has_bool_real_entry(Ez_perp) || throw(ArgumentError(
+    eltype(Ez_perp) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 4}(U)
     Λ_T = Vector{T}(Λ)
@@ -254,8 +254,9 @@ The array fields cannot be rebound and are updated in place; each holds its own 
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
-`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite `Λ`, or
-`Bool` or non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
+`R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool` array, negative, or non-finite `Λ`,
+`Bool` or `Complex{Bool}` array `U`, `Bool` array `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or
+`Ez_perp`, non-finite entries in `U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, or `Ez_perp`, or a
 `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or not verifiably flux-quantised in
 `T`. When
 `project_coulomb = true`, applies the exact 3D Leray projection onto
@@ -279,8 +280,8 @@ and selects the top `R ≤ rmax` Kronecker product orbitals
 ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}`` with
 ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode), rescaling `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
-Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real, `Bool`,
-or non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
+Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real or
+non-finite values throw `ArgumentError`. An identically zero or non-positive factor or
 underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital.
 When `project_coulomb = true` (default), applies the exact 3D Leray projection to `A` and `E_perp`,
 which also removes the Nyquist mode of each component along its own axis. The factors are sampled
@@ -346,7 +347,7 @@ function _init_maxwell_3d_field(basis::CoadjointFourierBasis3D{T},
     size(vals) == (basis.Nx, basis.Ny, basis.Nz) || throw(DimensionMismatch(
         "CoadjointMaxwellState3D: $name has size $(size(vals)), " *
         "expected ($(basis.Nx), $(basis.Ny), $(basis.Nz))"))
-    !_has_bool_real_entry(vals) || throw(ArgumentError(
+    eltype(vals) !== Bool || throw(ArgumentError(
         "CoadjointMaxwellState3D: $name entries must be real numbers, not Bool"))
     out = Array{T, 3}(vals)
     all(isfinite, out) || throw(ArgumentError(
@@ -378,8 +379,8 @@ function _init_maxwell_3d_field(basis::CoadjointFourierBasis3D{T},
             for i in 1:Nx
                 xi = basis.x[i]
                 raw = g(xi, yj, zl)
-                (raw isa Real && !(raw isa Bool)) || throw(ArgumentError(
-                    "CoadjointMaxwellState3D: $name returned non-real or Bool value $raw at ($xi, $yj, $zl)"))
+                raw isa Real || throw(ArgumentError(
+                    "CoadjointMaxwellState3D: $name returned non-real value $raw at ($xi, $yj, $zl)"))
                 v = convert(T, raw)
                 isfinite(v) || throw(ArgumentError(
                     "CoadjointMaxwellState3D: $name returned non-finite value $raw at ($xi, $yj, $zl)"))
@@ -402,7 +403,7 @@ function _build_maxwell_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
         vm = v[m]
         for i in 1:N
             f_raw = f1d(grid[i], vm)
-            (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+            f_raw isa Real || throw(ArgumentError(
                 "CoadjointMaxwellState3D: f$axis_name must return a real number, got $(typeof(f_raw)) $f_raw"))
             fv = convert(T, f_raw)
             isfinite(fv) || throw(ArgumentError(
@@ -1108,13 +1109,6 @@ struct _Fourier3DMaxwellWorkspaceData{
     hat1::Array{Complex{T}, 3}
     hat2::Array{Complex{T}, 3}
     hat3::Array{Complex{T}, 3}
-    U_backup::Array{Complex{T}, 4}
-    Ax_backup::Array{T, 3}
-    Ay_backup::Array{T, 3}
-    Az_backup::Array{T, 3}
-    Ex_perp_backup::Array{T, 3}
-    Ey_perp_backup::Array{T, 3}
-    Ez_perp_backup::Array{T, 3}
     plan_fx_U::PFX
     plan_bx_U::PBX
     plan_fy_U::PFY
@@ -1160,13 +1154,6 @@ function _build_maxwell_3d_workspace_data(
     hat1 = zeros(Complex{T}, Nx, Ny, Nz)
     hat2 = zeros(Complex{T}, Nx, Ny, Nz)
     hat3 = zeros(Complex{T}, Nx, Ny, Nz)
-    U_backup = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, R)
-    Ax_backup = Array{T, 3}(undef, Nx, Ny, Nz)
-    Ay_backup = Array{T, 3}(undef, Nx, Ny, Nz)
-    Az_backup = Array{T, 3}(undef, Nx, Ny, Nz)
-    Ex_perp_backup = Array{T, 3}(undef, Nx, Ny, Nz)
-    Ey_perp_backup = Array{T, 3}(undef, Nx, Ny, Nz)
-    Ez_perp_backup = Array{T, 3}(undef, Nx, Ny, Nz)
 
     plan_fx_U = plan_fft!(U_tmp, 1)
     plan_bx_U = plan_ifft!(U_tmp, 1)
@@ -1187,8 +1174,6 @@ function _build_maxwell_3d_workspace_data(
         B0, G_xy, U_tmp, n0, ϕ, Ax_bar, Ay_bar, Az_bar, Jx0, Jy0, Jz0,
         G_phase, Gx_phase, Gy_phase, Gz_phase, ΔQx, ΔQy, ΔQz,
         buf1, buf2, buf3, hat1, hat2, hat3,
-        U_backup, Ax_backup, Ay_backup, Az_backup,
-        Ex_perp_backup, Ey_perp_backup, Ez_perp_backup,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U, plan_fz_U, plan_bz_U,
         plan_f3, plan_b3,
         plan_fx_3d, plan_bx_3d, plan_fy_3d, plan_by_3d, plan_fz_3d, plan_bz_3d)
@@ -1313,7 +1298,6 @@ function _maxwell_3d_rotate_pair!(A_arr::Array{T, 3}, E_arr::Array{T, 3},
         else
             ω = isfinite(ω2) ? sqrt(ω2) : hypot(sqrt(k2_ijl), ωp_use)
             θ = ω * τ_sub
-            isfinite(θ) || _throw_maxwell_phase_overflow("3D EM", T)
             s, c = sincos(θ)
             hat1[i, j, l] = c * a0 - (s / ω) * e0
             hat2[i, j, l] = (ω * s) * a0 + c * e0
@@ -1323,12 +1307,8 @@ function _maxwell_3d_rotate_pair!(A_arr::Array{T, 3}, E_arr::Array{T, 3},
     mul!(buf1, data.plan_b3, hat1)
     mul!(buf2, data.plan_b3, hat2)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        a_new = real(buf1[i, j, l])
-        e_new = real(buf2[i, j, l])
-        (isfinite(a_new) && isfinite(e_new)) ||
-            _throw_maxwell_overflow("3D EM update", T)
-        A_arr[i, j, l] = a_new
-        E_arr[i, j, l] = e_new
+        A_arr[i, j, l] = real(buf1[i, j, l])
+        E_arr[i, j, l] = real(buf2[i, j, l])
     end
     return nothing
 end
@@ -1386,7 +1366,6 @@ function _maxwell_3d_step_phi!(st::CoadjointMaxwellState3D{T},
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         ϕijl = ϕ[i, j, l]
         θ = -(τ_sub * (q * ϕijl)) / hbar
-        isfinite(θ) || _throw_maxwell_phase_overflow("3D Fourier potential kick", T)
         G_phase[i, j, l] = cis(θ)
     end
     @inbounds for a in 1:R, l in 1:Nz, j in 1:Ny, i in 1:Nx
@@ -1450,14 +1429,9 @@ function _maxwell_3d_apply_leray!(st::CoadjointMaxwellState3D{T},
     mul!(buf3, data.plan_b3, hat3)
     Ex_perp, Ey_perp, Ez_perp = st.Ex_perp, st.Ey_perp, st.Ez_perp
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        ex_new = Ex_perp[i, j, l] - real(buf1[i, j, l])
-        ey_new = Ey_perp[i, j, l] - real(buf2[i, j, l])
-        ez_new = Ez_perp[i, j, l] - real(buf3[i, j, l])
-        (isfinite(ex_new) && isfinite(ey_new) && isfinite(ez_new)) ||
-            _throw_maxwell_overflow("3D Fourier E_perp update", T)
-        Ex_perp[i, j, l] = ex_new
-        Ey_perp[i, j, l] = ey_new
-        Ez_perp[i, j, l] = ez_new
+        Ex_perp[i, j, l] -= real(buf1[i, j, l])
+        Ey_perp[i, j, l] -= real(buf2[i, j, l])
+        Ez_perp[i, j, l] -= real(buf3[i, j, l])
     end
     return nothing
 end
@@ -1495,12 +1469,10 @@ function _maxwell_3d_prepare_peierls!(st::CoadjointMaxwellState3D{T},
     hat1, hat2 = data.hat1, data.hat2
     plan_f, plan_b, _, _ = _axis_plans(data, axis)
     k_d1 = _axis_k_d1(basis, axis)
-    name = _axis_name(axis)
 
     _peierls_lambda_3d!(A_bar, buf2, buf1, hat1, hat2, plan_f, plan_b, k_d1, A, axis)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         θ_g = _peierls_gauge_phase_2d(q, real(buf2[i, j, l]), hbar)
-        isfinite(θ_g) || _throw_maxwell_phase_overflow("3D Peierls gauge $name", T)
         G_axis[i, j, l] = cis(θ_g)
     end
     return nothing
@@ -1578,10 +1550,8 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
             i, j, l = _along(axis, m, t1, t2)
             v_raw = v_grid[m] - qAb
             v1 = has_B0 ? _wrap_brillouin(v_raw, Vmax_axis) : v_raw
-            isfinite(v1) || _throw_maxwell_phase_overflow("3D Fourier kinetic $name", T)
             iszero(v1) && continue
             θ = -(τ_sub * ((v1 * T(0.5)) * v1)) / hbar
-            isfinite(θ) || _throw_maxwell_phase_overflow("3D Fourier kinetic $name", T)
             p = cis(θ)
             s_ijl = zero(T)
             for a in 1:R
@@ -1607,8 +1577,6 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
                 U[i, j, l, a] = g_ijl * u
             end
             n1_ijl = s * inv_dV
-            isfinite(n1_ijl) ||
-                _throw_maxwell_overflow("3D Fourier post-step density $name", T)
             buf1[i, j, l] = Complex{T}(n1_ijl - n0[i, j, l])
         end
     else
@@ -1621,8 +1589,6 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
                 U[i, j, l, a] = g_ijl * u
             end
             n1_ijl = s * inv_dV
-            isfinite(n1_ijl) ||
-                _throw_maxwell_overflow("3D Fourier post-step density $name", T)
             buf1[i, j, l] = Complex{T}(n1_ijl - n0[i, j, l])
         end
     end
@@ -1632,7 +1598,6 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
     @inbounds for t2 in 1:N2, t1 in 1:N1
 
         dc_val = τ_sub * J0[t1, t2]
-        isfinite(dc_val) || _throw_maxwell_overflow("3D Fourier current $name DC", T)
         i1, j1, l1 = _along(axis, 1, t1, t2)
         hat2[i1, j1, l1] = Complex{T}(dc_val)
         for m in 2:N_along
@@ -1654,9 +1619,7 @@ function _maxwell_3d_step_axis!(st::CoadjointMaxwellState3D{T},
         if diamagnetic
             dq += τ_ωp2 * A[i, j, l]
         end
-        q_sum = ΔQ[i, j, l] + dq
-        isfinite(q_sum) || _throw_maxwell_overflow("3D Fourier current $name", T)
-        ΔQ[i, j, l] = q_sum
+        ΔQ[i, j, l] += dq
     end
     return nothing
 end
@@ -1682,10 +1645,10 @@ function _maxwell_3d_kinetic_sweeps!(st::CoadjointMaxwellState3D{T},
         _maxwell_3d_step_axis!(st, data, half_τ, ωp2, diamagnetic, Val(1))
     else
         θ_cyc = abs((st.q * data.B0) * half_τ)
-        isfinite(θ_cyc) || _throw_maxwell_phase_overflow("3D cyclotron subcycle", T)
+        isfinite(θ_cyc) || _throw_maxwell_overflow("3D cyclotron subcycle phase", T)
         n_cyc_f = ceil(θ_cyc / T(0.5))
         (isfinite(n_cyc_f) && n_cyc_f < T(typemax(Int))) ||
-            _throw_maxwell_phase_overflow("3D cyclotron subcycle", T)
+            _throw_maxwell_overflow("3D cyclotron subcycle phase", T)
         n_cyc = max(1, Int(n_cyc_f))
         δ = half_τ / T(n_cyc)
         half_δ = T(0.5) * δ
@@ -1731,48 +1694,29 @@ function _coadjoint_maxwell_step_3d_impl!(st::CoadjointMaxwellState3D{T},
         τ_T::T) where {T <: Union{Float32, Float64}}
     data = ws.data
     dia = method.diamagnetic
-    copyto!(data.U_backup, st.U)
-    copyto!(data.Ax_backup, st.Ax)
-    copyto!(data.Ay_backup, st.Ay)
-    copyto!(data.Az_backup, st.Az)
-    copyto!(data.Ex_perp_backup, st.Ex_perp)
-    copyto!(data.Ey_perp_backup, st.Ey_perp)
-    copyto!(data.Ez_perp_backup, st.Ez_perp)
-    try
-        ωp2 = dia ? _maxwell_3d_plasma_freq2(st) : zero(T)
-        if method.order == 2
-            _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia, false)
-        else
-            # Φ_phi and Φ_EM act on disjoint arrays (U vs A, E_perp) and commute identically,
-            # so each Yoshida junction collapses to one Φ_phi and one Φ_EM of (w1 + w0) τ / 2.
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            (isfinite(τ1) && isfinite(τ0)) || _throw_maxwell_overflow("3D substep", T)
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _maxwell_3d_step_EM!(st, data, half_τ1, ωp2, dia)
-            _maxwell_3d_step_phi!(st, data, half_τ1, false)
-            _maxwell_3d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
-            _maxwell_3d_step_phi!(st, data, τ_mid, false)
-            _maxwell_3d_step_EM!(st, data, τ_mid, ωp2, dia)
-            _maxwell_3d_kinetic_sweeps!(st, data, τ0, ωp2, dia)
-            _maxwell_3d_step_phi!(st, data, τ_mid, false)
-            _maxwell_3d_step_EM!(st, data, τ_mid, ωp2, dia)
-            _maxwell_3d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
-            _maxwell_3d_step_phi!(st, data, half_τ1, false)
-            _maxwell_3d_step_EM!(st, data, half_τ1, ωp2, dia)
-        end
-        all(isfinite, st.U) || _throw_maxwell_overflow("3D Fourier orbital update", T)
-    catch
-        copyto!(st.U, data.U_backup)
-        copyto!(st.Ax, data.Ax_backup)
-        copyto!(st.Ay, data.Ay_backup)
-        copyto!(st.Az, data.Az_backup)
-        copyto!(st.Ex_perp, data.Ex_perp_backup)
-        copyto!(st.Ey_perp, data.Ey_perp_backup)
-        copyto!(st.Ez_perp, data.Ez_perp_backup)
-        rethrow()
+    ωp2 = dia ? _maxwell_3d_plasma_freq2(st) : zero(T)
+    if method.order == 2
+        _maxwell_3d_strang_substep!(st, data, τ_T, ωp2, dia, false)
+    else
+        # Φ_phi and Φ_EM act on disjoint arrays (U vs A, E_perp) and commute identically,
+        # so each Yoshida junction collapses to one Φ_phi and one Φ_EM of (w1 + w0) τ / 2.
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        (isfinite(τ1) && isfinite(τ0)) || _throw_maxwell_overflow("3D substep", T)
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _maxwell_3d_step_EM!(st, data, half_τ1, ωp2, dia)
+        _maxwell_3d_step_phi!(st, data, half_τ1, false)
+        _maxwell_3d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+        _maxwell_3d_step_phi!(st, data, τ_mid, false)
+        _maxwell_3d_step_EM!(st, data, τ_mid, ωp2, dia)
+        _maxwell_3d_kinetic_sweeps!(st, data, τ0, ωp2, dia)
+        _maxwell_3d_step_phi!(st, data, τ_mid, false)
+        _maxwell_3d_step_EM!(st, data, τ_mid, ωp2, dia)
+        _maxwell_3d_kinetic_sweeps!(st, data, τ1, ωp2, dia)
+        _maxwell_3d_step_phi!(st, data, half_τ1, false)
+        _maxwell_3d_step_EM!(st, data, half_τ1, ωp2, dia)
     end
     return st
 end
@@ -1803,20 +1747,18 @@ uses the full `basis.k2` (including Nyquist modes) in ``\Phi_{\mathrm{EM}}``, an
 projection of the kinetic constructor, which keeps the Nyquist mode of each component of
 `E_perp` along its own axis out of the currents; a state without these modes and without the
 x-Nyquist mode of `Ax`, the y-Nyquist mode of `Ay`, and the z-Nyquist mode of `Az` keeps none of
-them. If any phase
-evaluation, field update, or orbital transform overflows, restores all seven mutable fields
-(`U`, `Ax`, `Ay`, `Az`, `Ex_perp`, `Ey_perp`, `Ez_perp`) bit-exact to their pre-step values and
-rethrows the exception unchanged.
+them.
 
 With `B0 ≠ 0`, each Strang substep of length `τ_s` runs the x and y sweeps on each side of the
 z sweep as `max(1, ⌈|q B0| τ_s⌉)` cyclotron subcycles, so the cost of a step grows linearly with
-`|q B0| τ`, without a bound.
+`|q B0| τ`, without a bound (throwing `ErrorException` if the subcycle count exceeds `typemax(Int)`).
 
-Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities: each
-phase is `θ = -(τ * value) / ħ` with the Yoshida weight folded into `τ`, and ``\omega_p^2``,
-the Poisson product `q * G_hat`, the currents, FFTs, and density sums are plain `T` products. A
-step, state, or basis whose values approach `floatmin(T)` or `floatmax(T)` can therefore underflow
-or overflow; an overflow throws and rolls back as above.
+Every substep evaluates in plain `T` arithmetic without rescaling intermediate quantities and
+without pre-step rollback backups: each phase is `θ = -(τ * value) / ħ` with the Yoshida weight
+folded into `τ`, and ``\omega_p^2``, the Poisson product `q * G_hat`, the currents, FFTs, and
+density sums are plain `T` products. A step, state, or basis whose values approach `floatmin(T)`
+or `floatmax(T)` can therefore underflow or overflow (with ``O(1)`` throws on ``\omega_p^2``,
+Yoshida substep weight, or cyclotron subcycle overflow).
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState3D{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

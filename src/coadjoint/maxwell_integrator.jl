@@ -496,10 +496,8 @@ Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatia
 `q`, external magnetic field `B0`, and orbital dimensions of `st` (plus canonical ``p_2`` quadrature `(p2_nodes, p2_weights)`
 and `slice_ranges` for 1D2V [`CoadjointMaxwellState`](@ref)).
 
-Stores all field/orbital scratch buffers, batched FFTW plans, and rollback backups (`U_backup`,
-`A2_backup`, `E2_backup` in 1D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Ex_perp_backup`,
-`Ey_perp_backup` in 2D2V; `U_backup`, `Ax_backup`, `Ay_backup`, `Az_backup`, `Ex_perp_backup`,
-`Ey_perp_backup`, `Ez_perp_backup` in 3D3V). On [`CoadjointSplineBasis`](@ref), also precomputes
+Stores all field/orbital scratch buffers, batched FFTW plans, and 1D2V rollback backups
+(`U_backup`, `A2_backup`, `E2_backup`). On [`CoadjointSplineBasis`](@ref), also precomputes
 the circulant derivative eigenvalues `D_imag`, bare electromagnetic dispersion frequencies `ω_em`,
 sparse potential assembly quadrature tables, Padé-[2/2] sparse matrices (`A1`, `A2`, `B1`, `B2`)
 sharing `basis.M`'s sparsity pattern, and two reusable `SimpleSplines.CyclicBandedLU`
@@ -626,11 +624,6 @@ function _check_maxwell_state_finite(
     return nothing
 end
 
-@noinline function _throw_maxwell_phase_overflow(
-        kind::AbstractString, ::Type{T}) where {T}
-    throw(ErrorException("coadjoint_maxwell_step!: $kind phase overflowed in $T"))
-end
-
 @noinline function _throw_maxwell_overflow(kind::AbstractString, ::Type{T}) where {T}
     throw(ErrorException("coadjoint_maxwell_step!: $kind overflowed in $T"))
 end
@@ -655,7 +648,7 @@ function _maxwell_step_EM!(st::CoadjointMaxwellState{T},
     e1_old = st.E1_bar
     if diamagnetic && !iszero(ωp)
         θ1 = ωp * τ_sub
-        isfinite(θ1) || _throw_maxwell_phase_overflow("EM longitudinal", T)
+        isfinite(θ1) || _throw_maxwell_overflow("EM longitudinal phase", T)
         s1, c1 = sincos(θ1)
         a1_new = c1 * a1_old - (s1 / ωp) * e1_old
         e1_new = c1 * e1_old + (ωp * s1) * a1_old
@@ -695,7 +688,6 @@ function _maxwell_step_EM!(st::CoadjointMaxwellState{T},
             hat2[m] = e_old
         else
             θ = ω * τ_sub
-            isfinite(θ) || _throw_maxwell_phase_overflow("EM transverse", T)
             s, c = sincos(θ)
             hat1[m] = c * a_old - (s / ω) * e_old
             hat2[m] = c * e_old + (ω * s) * a_old
@@ -705,12 +697,8 @@ function _maxwell_step_EM!(st::CoadjointMaxwellState{T},
     mul!(buf1_c, data.plan_ifft_1d, hat1)
     mul!(buf2_c, data.plan_ifft_1d, hat2)
     @inbounds for j in 1:N
-        a2j = real(buf1_c[j])
-        e2j = real(buf2_c[j])
-        isfinite(a2j) && isfinite(e2j) ||
-            _throw_maxwell_overflow("EM transverse update", T)
-        A2[j] = a2j
-        E2[j] = e2j
+        A2[j] = real(buf1_c[j])
+        E2[j] = real(buf2_c[j])
     end
     return nothing
 end
@@ -776,9 +764,7 @@ function _maxwell_fourier_step_V!(
     end
 
     @inbounds for j in 1:N
-        e2_new = E2[j] - τ_sub * J2[j]
-        isfinite(e2_new) || _throw_maxwell_overflow("Fourier E2 update", T)
-        E2[j] = e2_new
+        E2[j] -= τ_sub * J2[j]
     end
 
     hbar = basis.hbar
@@ -789,7 +775,6 @@ function _maxwell_fourier_step_V!(
             V_jl = q * ϕ[j] + (v2 * T(0.5)) * v2
             iszero(V_jl) && continue
             θ = -(τ_sub * V_jl) / hbar
-            isfinite(θ) || _throw_maxwell_phase_overflow("Fourier potential kick", T)
             p = cis(θ)
             for c in rng
                 U[j, c] *= p
@@ -828,7 +813,6 @@ function _maxwell_fourier_step_T1!(
             P_kin_x += (vm * invN) * s_m
         else
             θ = -(τ_sub * tm) / hbar
-            isfinite(θ) || _throw_maxwell_phase_overflow("Fourier kinetic", T)
             p = cis(θ)
             s_m = zero(T)
             for c in 1:R_tot
@@ -1011,26 +995,16 @@ function _maxwell_spline_step_V!(
             r_l = length(rng)
             @inbounds for q_idx in 1:Nq
                 v2 = p2l - q * A2_q[q_idx]
-                vq = q * ϕ_q[q_idx] + (v2 * T(0.5)) * v2
-                isfinite(vq) || _throw_maxwell_overflow("spline potential", T)
-                V_q[q_idx] = vq
+                V_q[q_idx] = q * ϕ_q[q_idx] + (v2 * T(0.5)) * v2
             end
             V_nz = _assemble_maxwell_spline_potential!(data)
             @inbounds for k in 1:nnz_M
                 mk = Complex{T}(M_nz[k])
                 vk = V_nz[k]
-                a1 = mk + c_a1 * vk
-                b1 = mk + c_b1 * vk
-                a2 = mk + c_a2 * vk
-                b2 = mk + c_b2 * vk
-                if !(isfinite(vk) && isfinite(a1) && isfinite(b1) &&
-                     isfinite(a2) && isfinite(b2))
-                    _throw_maxwell_overflow("spline Padé matrix", T)
-                end
-                A1_nz[k] = a1
-                B1_nz[k] = b1
-                A2_nz[k] = a2
-                B2_nz[k] = b2
+                A1_nz[k] = mk + c_a1 * vk
+                B1_nz[k] = mk + c_b1 * vk
+                A2_nz[k] = mk + c_a2 * vk
+                B2_nz[k] = mk + c_b2 * vk
             end
 
             C_l = view(C, :, rng)
@@ -1085,9 +1059,7 @@ function _maxwell_spline_step_V!(
             end
             mul!(buf1_c, data.plan_ifft_1d, hat1)
             @inbounds for i in 1:N
-                e2_new = E2[i] - τ_sub * real(buf1_c[i])
-                isfinite(e2_new) || _throw_maxwell_overflow("spline E2 update", T)
-                E2[i] = e2_new
+                E2[i] -= τ_sub * real(buf1_c[i])
             end
 
             converged = true
@@ -1124,7 +1096,6 @@ function _maxwell_spline_step_T1!(
     @inbounds for m in 1:N
         λ_m = T_eig[m] - qA1 * (D_imag[m] / M_eig[m]) + c_shift
         θ = -(τ_sub * λ_m)
-        isfinite(θ) || _throw_maxwell_phase_overflow("spline kinetic", T)
         p = cis(θ)
         p_weight = (hbar * D_imag[m] - qA1 * M_eig[m]) * invN
         s_m = zero(T)
@@ -1318,7 +1289,6 @@ function _maxwell_implicit_fill_potential!(
     @inbounds for j in 1:N
         v2 = p2l - q * A2[j]
         Vj = q * ϕ[j] + (v2 * T(0.5)) * v2
-        isfinite(Vj) || _throw_maxwell_overflow("Fourier implicit potential energy", T)
         Vd[j] = Vj
         V̄ += Vj
     end
@@ -1348,7 +1318,6 @@ function _maxwell_implicit_fill_potential!(
     @inbounds for i in eachindex(V_q)
         v2 = p2l - q * A2_q[i]
         vq = q * ϕ_q[i] + (v2 * T(0.5)) * v2
-        isfinite(vq) || _throw_maxwell_overflow("spline implicit potential energy", T)
         V_q[i] = vq
         V̄ += wq[i] * vq
     end
@@ -1438,14 +1407,12 @@ _maxwell_krylov_floor_rtol(::Type{T}) where {T <: AbstractFloat} = T(16) * eps(T
 # cycles end when the Givens estimate is ≤ rtol ‖b‖. The solve ends when the true residual is
 # ≤ rtol ‖b‖. The true residual can stall at the round-off floor while the estimate falls: after
 # a call whose estimate converged, a true residual ≤ floor_rtol ‖b‖ is accepted (the floor rule);
-# otherwise the next call starts from the true residual. b = 0 gives x = 0. When rtol ‖b‖ is
-# below floatmin(T), so that the stopping threshold has lost its relative precision, the solve
-# scales b and x by the power of 2 that brings ‖b‖ into [1/2, 1), exactly, and scales both back
-# on return. The budget `imp.krylov_budget` counts the Arnoldi products of the calls; the
-# products that form the true residuals and the restart residuals inside a call are not counted.
-# Returns the Arnoldi products, and updates the counters of `imp`. Throws `ErrorException`
-# naming the basis `label` when b or its norm is not finite, when a true residual is not finite,
-# or when the Arnoldi products reach the budget before convergence.
+# otherwise the next call starts from the true residual. b = 0 gives x = 0. The budget
+# `imp.krylov_budget` counts the Arnoldi products of the calls; the products that form the true
+# residuals and the restart residuals inside a call are not counted. Returns the Arnoldi products,
+# and updates the counters of `imp`. Throws `ErrorException` naming the basis `label` when b or
+# its norm is not finite, when a true residual is not finite, or when the Arnoldi products reach
+# the budget before convergence.
 function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
         imp::_MaxwellImplicitBuffers{T}, b::AbstractVector{Complex{T}}, ia::Complex{T},
         st::CoadjointMaxwellState{T}, data, rtol::T, floor_rtol::T,
@@ -1455,12 +1422,6 @@ function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
     if iszero(bn)
         fill!(x, zero(Complex{T}))
         return 0
-    end
-    e = rtol * bn < floatmin(T) ? exponent(bn) + 1 : 0
-    if e != 0
-        _maxwell_ldexp!(b, -e)
-        _maxwell_ldexp!(x, -e)
-        bn = norm(b)
     end
     op = _MaxwellCayleyOperator(imp, ia, st.basis, data)
     ws = imp.kws
@@ -1488,19 +1449,7 @@ function _maxwell_krylov_solve!(x::AbstractVector{Complex{T}},
     imp.krylov_max_products = max(imp.krylov_max_products, products)
     imp.krylov_floor_solves += floor_solve
     imp.krylov_max_relres = max(imp.krylov_max_relres, β / bn)
-    if e != 0
-        _maxwell_ldexp!(b, e)
-        _maxwell_ldexp!(x, e)
-    end
     return products
-end
-
-# v .*= 2^e, componentwise, exact where no component overflows or becomes subnormal.
-function _maxwell_ldexp!(v::AbstractVector{Complex{T}}, e::Int) where {T <: AbstractFloat}
-    @inbounds for i in eachindex(v)
-        v[i] = Complex{T}(ldexp(real(v[i]), e), ldexp(imag(v[i]), e))
-    end
-    return v
 end
 
 # r = b - S x with the operator `op`, one product; returns ‖r‖ and throws `ErrorException`
@@ -1612,7 +1561,6 @@ function _maxwell_implicit_plasma_step!(st::CoadjointMaxwellState{T},
         for (l, rng) in enumerate(st.slice_ranges)
             V̄ = _maxwell_implicit_fill_potential!(st, data, ϕbar, st.p2_nodes[l])
             θ_ref = τ_sub * λ_min + (T(2) * a) * V̄
-            isfinite(θ_ref) || _throw_maxwell_phase_overflow("$label implicit reference", T)
             p_ref = cis(-θ_ref)
             # Each column starts from its solution of the last Picard iterate; the first
             # iterate starts from the solution of the kinetic part alone.
@@ -1690,11 +1638,9 @@ function _maxwell_implicit_coefficients!(st::CoadjointMaxwellState{T},
     cfac = imp.cfac
     @inbounds for m in 1:N
         θ = τ_sub * (λ[m] - λ_min)
-        isfinite(θ) || _throw_maxwell_phase_overflow("$label implicit kinetic", T)
         eph[m] = Complex{T}(one(T), _maxwell_cayley_argument(θ))
         cfac[m] = inv(_maxwell_metric_symbol(basis, m))
         θ_ε = τ_sub * gain[m]
-        isfinite(θ_ε) || _throw_maxwell_phase_overflow("$label implicit kinetic", T)
         x_ε = _maxwell_cayley_argument(θ_ε)
         r_ε = iszero(θ_ε) ? one(T) : (T(2) * x_ε) / θ_ε
         gain[m] = one(T) + (g0 * r_ε) / (one(T) + x_ε * x_ε)
@@ -1717,11 +1663,8 @@ function _maxwell_implicit_fields!(st::CoadjointMaxwellState{T}, data, τ_sub::T
     E2 = st.E2
     A2 = st.A2
     @inbounds for i in eachindex(E2)
-        e2_new = E2[i] - τ_sub * (T(0.5) * (J2_0[i] + J2_1[i])) - (τ_sub * ωp2) * A2[i]
-        isfinite(e2_new) || _throw_maxwell_overflow("$label E2 update", T)
-        J2_1[i] = e2_new
+        E2[i] = E2[i] - τ_sub * (T(0.5) * (J2_0[i] + J2_1[i])) - (τ_sub * ωp2) * A2[i]
     end
-    copyto!(E2, J2_1)
     st.E1_bar = e1_new
     return nothing
 end
@@ -1813,15 +1756,16 @@ element type, length, domain, `hbar`, spline degree, `q`, `p2_nodes`, `p2_weight
 inputs, including a `Bool` step `τ`. A zero
 step (`τ == 0`) returns `st` unchanged; negative `τ` steps backward in time.
 
-Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If any
-phase evaluation or field update overflows, or the Picard iteration of the spline Padé-[2/2]
-substep or of the implicit plasma substep fails to converge within `method.max_iterations`, rolls
-back all five mutable fields (`U`, `A1_bar`, `E1_bar`, `A2`, `E2`) to their exact pre-step values
-and throws `ErrorException`.
+Recomputes ``\omega_p^2 = q^2 \sum \Lambda / L`` dynamically from `st.Λ` on each step. If the
+Picard iteration of the spline Padé-[2/2] substep or of the implicit plasma substep fails to
+converge within `method.max_iterations` or produces a non-finite iterate, the Krylov solve fails,
+an outer ``O(1)`` check overflows, or any substep throws (such as `DomainError` from a non-finite
+phase or a Padé factorisation error), rolls back all five mutable fields (`U`, `A1_bar`, `E1_bar`,
+`A2`, `E2`) to their exact pre-step values and rethrows.
 
 Evaluates in plain `T` arithmetic and does not rescale intermediate quantities, so a step, state,
 or domain whose phases, plasma frequency, potentials, or fields approach `floatmin(T)` or
-`floatmax(T)` can underflow or overflow; an overflow throws and rolls back as above.
+`floatmax(T)` can underflow or overflow.
 """
 function coadjoint_maxwell_step!(st::CoadjointMaxwellState{T},
         method::CoadjointMaxwellSplitting, ws::CoadjointMaxwellWorkspace,

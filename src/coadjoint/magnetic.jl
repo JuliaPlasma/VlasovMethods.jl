@@ -112,23 +112,9 @@ end
     return r >= Vmax ? r - P : r < -Vmax ? r + P : r
 end
 
-# Error-free transformations: a - b and a * b as the rounded result plus its rounding error. The
-# error of a * b can lose bits where it is subnormal (K215).
-@inline function _two_diff(a::Float64, b::Float64)
-    s = a - b
-    t = s - a
-    return s, (a - (s - t)) - (b + t)
-end
-@inline function _two_prod(a::Float64, b::Float64)
-    p = a * b
-    return p, fma(a, b, -p)
-end
-
 # Unitary Landau-y -> Landau-x gauge factor G_xy(x, y) = exp(-i q B0 (x - ax) (y - ay) / ħ).
-# The phase grows to 2π times the flux number, so a phase rounded in T has an error that grows with
-# the flux. Each phase is evaluated in Float64 from the stored T inputs as an unevaluated sum
-# θ_hi + θ_lo of error-free differences and products; rem2pi reduces θ_hi without intermediate
-# rounding, θ_lo is added after the reduction, and only the phasor is converted to Complex{T}.
+# Evaluates the phase in Float64 from the stored T inputs and reduces it with rem2pi before
+# converting the phasor to Complex{T}.
 function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
         ax::T, ay::T, q::T, B0::T, hbar::T) where {T <: Union{Float32, Float64}}
     Nx = length(x)
@@ -138,21 +124,17 @@ function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
         fill!(G_xy, one(Complex{T}))
         return G_xy
     end
+    c = Float64(q) * Float64(B0)
     h = Float64(hbar)
-    c, c_lo = _two_prod(Float64(q), Float64(B0))
+    ax64 = Float64(ax)
+    ay64 = Float64(ay)
     @inbounds for j in 1:Ny
-        dy, dy_lo = _two_diff(Float64(y[j]), Float64(ay))
+        dy = Float64(y[j]) - ay64
         for i in 1:Nx
-            dx, dx_lo = _two_diff(Float64(x[i]), Float64(ax))
-            p, p_lo = _two_prod(dx, dy)
-            p_lo += dx * dy_lo + dx_lo * dy
-            s, s_lo = _two_prod(c, p)
-            s_lo += c * p_lo + c_lo * p
-            θ_hi = s / h
-            isfinite(θ_hi) || throw(ArgumentError(
+            θ = -(c * ((Float64(x[i]) - ax64) * dy)) / h
+            isfinite(θ) || throw(ArgumentError(
                 "external magnetic gauge phase overflowed in Float64 for B0 = $B0"))
-            θ_lo = (fma(-θ_hi, h, s) + s_lo) / h
-            G_xy[i, j] = Complex{T}(cis(-(rem2pi(θ_hi, RoundNearest) + θ_lo)))
+            G_xy[i, j] = Complex{T}(cis(rem2pi(θ, RoundNearest)))
         end
     end
     return G_xy
@@ -252,7 +234,7 @@ function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
     for α in 1:N_tot
         e_raw = E_vals[α]
         f_raw = F_perp(e_raw)
-        (f_raw isa Real && !(f_raw isa Bool)) || throw(ArgumentError(
+        f_raw isa Real || throw(ArgumentError(
             "$caller: F_perp must return a real number, got $(typeof(f_raw)) $f_raw"))
         fv = convert(T, f_raw)
         isfinite(fv) || throw(ArgumentError(
@@ -260,20 +242,4 @@ function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
         f[α] = fv > zero(T) ? fv : zero(T)
     end
     return V, f
-end
-
-# Product of positive finite factors that under- or overflows only where the product itself does:
-# the significands are multiplied in [2^-n, 1), each step rounded as in a plain product, and the
-# summed exponents are applied once at the end. A Landau weight (2π ħ)^k F is representable where
-# its factor (2π ħ)^k alone underflows.
-@inline function _scaled_prod(
-        x1::T, xs::Vararg{T, N}) where {T <: Union{Float32, Float64}, N}
-    m = one(T)
-    e = 0
-    for x in (x1, xs...)
-        s, k = frexp(x)
-        m *= s
-        e += k
-    end
-    return ldexp(m, e)
 end

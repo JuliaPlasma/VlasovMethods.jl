@@ -194,7 +194,7 @@ end
 end
 
 # Nonlinear Landau damping on [-4.5, 4.5], where f(±V) is 2.4e-5 at the start: the largest
-# relative changes of the mass, of H and of ∫∫ f² over 150 steps of 0.1
+# relative changes of the mass, of H and of ∫∫ f² over 150 steps of 0.1 with default arguments
 @testset "implicit midpoint on a narrow velocity domain ($T)" for T in (Float64, Float32)
     xb, vb = spline_bases(T; nx = 16, nv = 32, V = 4.5)
     t = spline_tables(xb, vb)
@@ -202,7 +202,7 @@ end
         model = wall_model(xb, vb, landau_state(T, 0.5); kwargs...)
         A = model.distribution.coefficients
         @test minimum(abs, t.X0' * A[:, [1, end]]) ≥ 1e-6
-        z, _ = galerkin_states(model, 150, T(0.1); tol = 64eps(T))
+        z, _ = galerkin_states(model, 150, T(0.1))
         @test size(z, 2) == 151
         states = [reshape(c, size(A)) for c in eachcol(z)]
         return map((
