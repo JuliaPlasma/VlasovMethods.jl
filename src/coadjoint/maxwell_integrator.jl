@@ -1663,9 +1663,8 @@ function _maxwell_implicit_fields!(st::CoadjointMaxwellState{T}, data, τ_sub::T
     E2 = st.E2
     A2 = st.A2
     @inbounds for i in eachindex(E2)
-        J2_1[i] = E2[i] - τ_sub * (T(0.5) * (J2_0[i] + J2_1[i])) - (τ_sub * ωp2) * A2[i]
+        E2[i] = E2[i] - τ_sub * (T(0.5) * (J2_0[i] + J2_1[i])) - (τ_sub * ωp2) * A2[i]
     end
-    copyto!(E2, J2_1)
     st.E1_bar = e1_new
     return nothing
 end

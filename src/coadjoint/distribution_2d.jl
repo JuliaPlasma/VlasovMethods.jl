@@ -622,7 +622,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         F_perp, "coadjoint_landau_distribution")
     planck = (T(2) * T(π)) * basis.hbar
     planck2 = planck * planck
-    w = map(fα -> planck2 * fα, f_perp)
+    w = map(fα -> iszero(fα) ? zero(T) : planck2 * fα, f_perp)
 
     w_sum = sum(w)
     if iszero(w_sum) || all(iszero, g_vals)

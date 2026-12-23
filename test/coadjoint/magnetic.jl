@@ -606,6 +606,21 @@ end
         end
     end
 
+    @testset "2D Landau vacuum when (2π ħ)² overflows and F_perp is nonpositive" begin
+        for (T, L, ħ) in ((Float32, 1.0f20, 1.0f20), (Float64, 1.0e155, 1.0e155))
+            @test isinf(((T(2) * T(π)) * ħ)^2)
+            b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), L), 2, 2; hbar = ħ)
+            u_vac = VlasovMethods._canonical_unit_orbital_2d(b2)
+            for g in ((x, y) -> one(T), (x, y) -> iszero(x) ? one(T) : T(2)),
+                Fp in (E -> zero(T), E -> -one(T))
+
+                d = coadjoint_landau_distribution(b2, g, Fp)
+                @test d.Λ == T[zero(T)]
+                @test d.U == u_vac
+            end
+        end
+    end
+
     @testset "3D VM currents with no active orbital where the Peierls phase overflows" begin
         # Solenoidal A = A0 (cos 2πx sin 2πy, -sin 2πx cos 2πy, 0) with q λ / ħ beyond floatmax(T)
         # and Λ = [0]: the currents are zero for B0 = 0 and for one flux quantum B0 = 2π ħ.
