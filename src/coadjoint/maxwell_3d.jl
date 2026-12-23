@@ -245,12 +245,15 @@ Fields:
   - `Ax::Array{T, 3}`, `Ay::Array{T, 3}`, `Az::Array{T, 3}` (`const`): `Nx × Ny × Nz`
     Coulomb-gauge vector potential components;
   - `Ex_perp::Array{T, 3}`, `Ey_perp::Array{T, 3}`, `Ez_perp::Array{T, 3}` (`const`):
-    `Nx × Ny × Nz` solenoidal transverse electric field components.
+    `Nx × Ny × Nz` solenoidal transverse electric field components;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of the profile, each of type `T`,
+    that the constructor dropped, as [`CoadjointOrbitDistribution`](@ref) defines them.
 
 The array fields cannot be rebound and are updated in place; each holds its own storage.
 
     CoadjointMaxwellState3D(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-        q = -one(T), B0 = zero(T), project_coulomb = false)
+        q = -one(T), B0 = zero(T), project_coulomb = false,
+        losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
@@ -279,9 +282,9 @@ When `project_coulomb = true` (default), applies the exact 3D Leray projection t
 which also removes the Nyquist mode of each component along its own axis. The factors take the
 kinetic velocity ``v = p - q A``, with the projected `A` that the state stores.
 
-Where each component of `A` is uniform to round-off, zero included, the shifted distribution stays
-separable: the constructor builds 1D positive square-root factorisations along each axis in
-``O(N_x^3 + N_y^3 + N_z^3)`` time and selects the top `R ≤ rmax` Kronecker product orbitals
+Where each component of `q A` is uniform to round-off of the velocity lattice, zero included, the
+shifted distribution stays separable: the constructor builds 1D positive square-root
+factorisations along each axis in ``O(N_x^3 + N_y^3 + N_z^3)`` time and selects the top `R ≤ rmax` Kronecker product orbitals
 ``U_{i, j, l, r} = U_{x, i, a} U_{y, j, b} U_{z, l, c}`` with
 ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode). For any other `A` it takes the singular value decomposition of the dense
@@ -293,6 +296,11 @@ Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; 
 non-finite values, and a velocity ``p - q A`` that overflows in `T`, throw `ArgumentError`. An
 identically zero or non-positive factor or underflowing weight product yields rank `1` with
 `Λ = [zero(T)]` and a canonical unit orbital.
+
+The constructor stores what it dropped in `losses`, with the factors at the same ``p - q A``, and
+logs a warning for a loss above its bound. For a uniform `A` the losses ``l`` of the three axes join
+to ``1 - \prod (1 - l)``. For any other `A` the sums take ``27 N^2`` calls of each factor, and a
+product with a negative factor counts as clipped.
 
 The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
 (FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can
@@ -310,6 +318,7 @@ mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
     const Ex_perp::Array{T, 3}
     const Ey_perp::Array{T, 3}
     const Ez_perp::Array{T, 3}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
             @nospecialize(U::AbstractArray{<:Number, 4}),
@@ -322,12 +331,14 @@ mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
             @nospecialize(Ez_perp::AbstractArray{<:Real, 3});
             @nospecialize(q::Real = -one(T)),
             @nospecialize(B0::Real = zero(T)),
-            project_coulomb::Bool = false) where {T <: Union{Float32, Float64}}
+            project_coulomb::Bool = false,
+            losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T = _validate_maxwell_3d_state(
             basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, q, project_coulomb)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState3D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T)
+        return new{T}(
+            basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T, losses)
     end
 end
 
@@ -430,42 +441,36 @@ function _build_maxwell_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
     return A
 end
 
-# Per-component bound on the rounding error of the Coulomb-gauge projection of A, from the A
-# before it: the k = 0 mean stays in its own component, while non-uniform modes can mix across
-# components
-function _projection_rounding_3d(Ax::Array{T, 3}, Ay::Array{T, 3},
-        Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
-    A = (Ax, Ay, Az)
-    span_max = maximum(a -> maximum(a) - minimum(a), A)
-    return map(a -> 16 * eps(T) * max(maximum(abs, a), span_max), A)
-end
-
-# Whether each component of A is uniform to within its bound and within round-off of its velocity
-# lattice
+# Whether each component of q A is uniform to within round-off of its velocity lattice
 function _is_uniform_potential_3d(basis::CoadjointFourierBasis3D{T}, q::T,
-        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3},
-        bounds::NTuple{3, T}) where {T <: Union{Float32, Float64}}
+        Ax::Array{T, 3}, Ay::Array{T, 3},
+        Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
     abs_q = abs(q)
     sx = maximum(Ax) - minimum(Ax)
     sy = maximum(Ay) - minimum(Ay)
     sz = maximum(Az) - minimum(Az)
-    return sx <= bounds[1] && abs_q * sx <= 16 * eps(T) * maximum(abs, basis.vx) &&
-           sy <= bounds[2] && abs_q * sy <= 16 * eps(T) * maximum(abs, basis.vy) &&
-           sz <= bounds[3] && abs_q * sz <= 16 * eps(T) * maximum(abs, basis.vz)
+    return abs_q * sx <= 16 * eps(T) * maximum(abs, basis.vx) &&
+           abs_q * sy <= 16 * eps(T) * maximum(abs, basis.vy) &&
+           abs_q * sz <= 16 * eps(T) * maximum(abs, basis.vz)
 end
 
-# Whether each component of A is zero to within its bound and within round-off of its velocity
-# lattice
+# Whether each component of q A is zero to within round-off of its velocity lattice
 function _is_zero_potential_3d(basis::CoadjointFourierBasis3D{T}, q::T,
-        Ax::Array{T, 3}, Ay::Array{T, 3}, Az::Array{T, 3},
-        bounds::NTuple{3, T}) where {T <: Union{Float32, Float64}}
+        Ax::Array{T, 3}, Ay::Array{T, 3},
+        Az::Array{T, 3}) where {T <: Union{Float32, Float64}}
     abs_q = abs(q)
-    mx = maximum(abs, Ax)
-    my = maximum(abs, Ay)
-    mz = maximum(abs, Az)
-    return mx <= bounds[1] && abs_q * mx <= 16 * eps(T) * maximum(abs, basis.vx) &&
-           my <= bounds[2] && abs_q * my <= 16 * eps(T) * maximum(abs, basis.vy) &&
-           mz <= bounds[3] && abs_q * mz <= 16 * eps(T) * maximum(abs, basis.vz)
+    return abs_q * maximum(abs, Ax) <= 16 * eps(T) * maximum(abs, basis.vx) &&
+           abs_q * maximum(abs, Ay) <= 16 * eps(T) * maximum(abs, basis.vy) &&
+           abs_q * maximum(abs, Az) <= 16 * eps(T) * maximum(abs, basis.vz)
+end
+
+# Losses of the profile f(I, v) at v = p - q A, with the index I of a node of the 3D grid
+function _maxwell_lattice_losses_3d(basis::CoadjointFourierBasis3D{T}, f::F, q::T,
+        Ax::Array{T, 3}, Ay::Array{T, 3},
+        Az::Array{T, 3}) where {F, T <: Union{Float32, Float64}}
+    kinetic = (I, p) -> f(I, (p[1] - q * Ax[I], p[2] - q * Ay[I], p[3] - q * Az[I]))
+    return _lattice_losses(T, kinetic, CartesianIndices(size(basis)),
+        (basis.vx, basis.vy, basis.vz), _velocity_periods(basis))
 end
 
 # Square root of h hv f(x, p - q A) e^{ikx} along one axis, one row per node of the 3D grid and
@@ -508,19 +513,22 @@ function _build_maxwell_positive_factor_3d(basis::CoadjointFourierBasis3D{T}, q:
 end
 
 # Leading orbitals and weights of B B', at most `rmax`, with the weights at or above `rtol` times
-# the largest; the rank-1 zero state for B = 0
+# the largest; the rank-1 zero state for B = 0. Also returns the trace of these modes before the
+# rescaling and that of all modes.
 function _truncated_orbitals_3d(basis::CoadjointFourierBasis3D{T}, B::Matrix{Complex{T}},
         rmax::Int, rtol::T, rescale_mass::Bool) where {T <: Union{Float32, Float64}}
     F = svd!(B)
     Λ_all = F.S .^ 2
-    iszero(Λ_all[1]) && return _canonical_unit_orbital_3d(basis), zeros(T, 1)
+    iszero(Λ_all[1]) &&
+        return _canonical_unit_orbital_3d(basis), zeros(T, 1), zero(T), zero(T)
     R = min(rmax, max(1, count(>=(rtol * Λ_all[1]), Λ_all)))
     U = reshape(view(F.U, :, 1:R), basis.Nx, basis.Ny, basis.Nz, R)
     Λ = Λ_all[1:R]
+    kept, total = sum(Λ), sum(Λ_all)
     if rescale_mass && R < length(Λ_all)
-        Λ .*= sum(Λ_all) / sum(Λ)
+        Λ .*= total / kept
     end
-    return U, Λ
+    return U, Λ, kept, total
 end
 
 function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
@@ -550,8 +558,6 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
 
-    rounding = project_coulomb ? _projection_rounding_3d(Ax, Ay, Az) :
-               map(a -> 16 * eps(T) * maximum(abs, a), (Ax, Ay, Az))
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -570,21 +576,27 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
                 "CoadjointMaxwellState3D: kinetic velocity p - q * A overflowed in $T"))
     end
 
-    if !_is_uniform_potential_3d(basis, q_T, Ax, Ay, Az, rounding)
+    if !_is_uniform_potential_3d(basis, q_T, Ax, Ay, Az)
         B = _build_maxwell_positive_factor_3d(basis, q_T, Ax, Ay, Az, fx, fy, fz)
-        U, Λ = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
+        U, Λ, kept, total = _truncated_orbitals_3d(
+            basis, B, Int(rmax), rtol_T, rescale_mass)
+        f = (I, v) -> _clipped_product(
+            fx(basis.x[I[1]], v[1]), fy(basis.y[I[2]], v[2]), fz(basis.z[I[3]], v[3]))
+        lattice = _maxwell_lattice_losses_3d(basis, f, q_T, Ax, Ay, Az)
         return CoadjointMaxwellState3D(
             basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-            q = q_T, project_coulomb = false)
+            q = q_T, project_coulomb = false,
+            losses = _report_losses(T, "CoadjointMaxwellState3D", kept, total, lattice))
     end
 
     # A uniform potential shifts the velocity lattice of each axis, so the state stays separable
+    vx, vy, vz = basis.vx .- q_T * Ax[1], basis.vy .- q_T * Ay[1], basis.vz .- q_T * Az[1]
     Ax_f = _build_maxwell_positive_factor_1d_3d(
-        T, basis.x, basis.vx .- q_T * Ax[1], basis.hx, basis.hvx, fx, "x")
+        T, basis.x, vx, basis.hx, basis.hvx, fx, "x")
     Ay_f = _build_maxwell_positive_factor_1d_3d(
-        T, basis.y, basis.vy .- q_T * Ay[1], basis.hy, basis.hvy, fy, "y")
+        T, basis.y, vy, basis.hy, basis.hvy, fy, "y")
     Az_f = _build_maxwell_positive_factor_1d_3d(
-        T, basis.z, basis.vz .- q_T * Az[1], basis.hz, basis.hvz, fz, "z")
+        T, basis.z, vz, basis.hz, basis.hvz, fz, "z")
 
     Fx = svd!(Ax_f)
     Fy = svd!(Ay_f)
@@ -593,10 +605,15 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     Λy_all = Fy.S .^ 2
     Λz_all = Fz.S .^ 2
 
+    lattice_axes = _separable_losses_3d(basis, (fx, fy, fz), (vx, vy, vz))
+    report(kept) = _report_losses(T, "CoadjointMaxwellState3D", kept,
+        (sum(Λx_all) * sum(Λy_all)) * sum(Λz_all), lattice_axes...)
+
     if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
         return CoadjointMaxwellState3D(
             basis, _canonical_unit_orbital_3d(basis), zeros(T, 1),
-            Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp; q = q_T, project_coulomb = false)
+            Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
+            q = q_T, project_coulomb = false, losses = report(zero(T)))
     end
 
     r_x = max(1, count(>=(rtol_T * Λx_all[1]), Λx_all))
@@ -620,7 +637,8 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     if iszero(triples[1][1])
         return CoadjointMaxwellState3D(
             basis, _canonical_unit_orbital_3d(basis), zeros(T, 1),
-            Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp; q = q_T, project_coulomb = false)
+            Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
+            q = q_T, project_coulomb = false, losses = report(zero(T)))
     end
 
     thresh = rtol_T * triples[1][1]
@@ -646,12 +664,13 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
             end
         end
     end
+    losses = report(sum(Λ_sel))
     if rescale_mass && R < N_tot
         Λ_sel .*= ((sum(Λx_all) * sum(Λy_all)) * sum(Λz_all)) / sum(Λ_sel)
     end
     return CoadjointMaxwellState3D(
         basis, U_sel, Λ_sel, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-        q = q_T, project_coulomb = false)
+        q = q_T, project_coulomb = false, losses)
 end
 
 @doc raw"""
@@ -668,8 +687,8 @@ electromagnetic fields under a uniform external magnetic field
 
 The profiles take the kinetic velocity ``\mathbf{v} = \mathbf{p} - q \mathbf{A}``, with the
 potential ``\mathbf{A}`` that the state stores, after the projection where
-`project_coulomb = true`. Where that ``\mathbf{A}`` is zero to round-off, the orbitals and
-weights are those of [`coadjoint_landau_distribution`](@ref), in the exact discrete
+`project_coulomb = true`. Where that ``q \mathbf{A}`` is zero to round-off of the velocity lattice,
+the orbitals and weights are those of [`coadjoint_landau_distribution`](@ref), in the exact discrete
 Landau–Fourier eigenbasis. Otherwise the state is ``B B^\dagger`` with the dense factor
 
 ```math
@@ -683,6 +702,9 @@ node. Negative values of the profiles are clipped to zero. The singular value de
 potential that is not zero. ``B`` alone holds 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, and
 the constructor allocates about six to eight times as much (rising with `rmax`). Throws `ArgumentError` where the kinetic energy
 of ``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
+
+The field `losses` of the state is that of [`coadjoint_landau_distribution`](@ref) with
+``\mathbf{v} = \mathbf{p} - q \mathbf{A}``, and a loss above its bound gives a warning.
 """
 function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
         @nospecialize(g_xyz), @nospecialize(F_perp), @nospecialize(F_vz),
@@ -704,8 +726,6 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
     Ex_perp = _init_maxwell_3d_field(basis, Ex_perp_init, "Ex_perp_init")
     Ey_perp = _init_maxwell_3d_field(basis, Ey_perp_init, "Ey_perp_init")
     Ez_perp = _init_maxwell_3d_field(basis, Ez_perp_init, "Ez_perp_init")
-    rounding = project_coulomb ? _projection_rounding_3d(Ax, Ay, Az) :
-               (zero(T), zero(T), zero(T))
     if project_coulomb
         _leray_project_3d_pair!(basis, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -713,12 +733,12 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
             throw(ArgumentError(
                 "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
-    if _is_zero_potential_3d(basis, q_T, Ax, Ay, Az, rounding)
-        d = coadjoint_landau_distribution(basis, g_xyz, F_perp, F_vz;
-            q = q_T, B0, drift, rmax, rtol, rescale_mass)
+    if _is_zero_potential_3d(basis, q_T, Ax, Ay, Az)
+        d = _landau_distribution_3d(basis, g_xyz, F_perp, F_vz, q_T, B0, drift, rmax, rtol,
+            rescale_mass, caller)
         return CoadjointMaxwellState3D(
             basis, d.U, d.Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-            q = d.q, B0 = d.B0, project_coulomb = false)
+            q = d.q, B0 = d.B0, project_coulomb = false, d.losses)
     end
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
@@ -729,10 +749,14 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
     ux, uy = _validate_drift_2d(T, drift, caller)
     B = _build_landau_factor_3d(
         basis, g_xyz, F_perp, F_vz, q_T .* Ax, q_T .* Ay, q_T .* Az, q_T, B0_T, ux, uy, caller)
-    U, Λ = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
+    U, Λ, kept, total = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
+    f = (I, v) -> _clipped_product(g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
+        F_perp(_perpendicular_energy(v[1], v[2], (ux, uy))), F_vz(v[3]))
+    lattice = _maxwell_lattice_losses_3d(basis, f, q_T, Ax, Ay, Az)
     return CoadjointMaxwellState3D(
         basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
-        q = q_T, B0 = B0_T, project_coulomb = false)
+        q = q_T, B0 = B0_T, project_coulomb = false,
+        losses = _report_losses(T, caller, kept, total, lattice))
 end
 
 # Positive factor √g √F_perp(H_perp) √F_vz(v̂_z) of a Landau state with a vector potential, up to
