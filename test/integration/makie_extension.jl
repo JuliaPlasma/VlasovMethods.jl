@@ -1169,7 +1169,7 @@ end
         @test last.(points) == drift
     end
 
-    # the axis spans the drawn values, and not the hundreds of decades down to `floatmin`
+    # the axis spans the drawn values, and not down to the 1e-17 fallback
     file = tempname() * ".png"
     save(file, fig)
     @test filesize(file) > 0
@@ -1404,8 +1404,8 @@ end
         message_of(() -> plot_cost(T[1, 0], T[0, 1])))
 end
 
-# The limits that are set on the axis of `fig`, `(x, y)` with `nothing` where Makie chooses them,
-# after `fig` is saved.
+# Save `fig` and return the limits set on its first axis, `(x, y)` with `nothing` where Makie
+# chooses them.
 function saved_log_limits(fig)
     ax = fig.content[1]
     file = tempname() * ".png"
@@ -1414,51 +1414,48 @@ function saved_log_limits(fig)
     return ax.limits[]
 end
 
-# The limits of an axis whose every value is `c`: a range of positive width around `c`, within
-# the positive finite `Float64`s, so that neither end is zero or infinite.
-function test_flat_limits(limits, c)
-    @test limits isa Tuple{Real, Real}
-    lo, hi = limits
-    @test floatmin(Float64) ≤ lo ≤ c ≤ hi ≤ floatmax(Float64)
-    @test lo < hi
-end
-
-@testset "a log axis whose every value is one value is saved, $T" for T in (Float64, Float32)
+@testset "all-zero and flat log axes save cleanly at 1e-17, $T" for T in (Float64, Float32)
     t = collect(T, 0:0.5:1)
-    tiny = Float64(floatmin(T))
+    floor_zero = T(1e-17)
 
-    # exactly conserved quantities: every drift is zero, drawn at `floatmin`
-    xlims, ylims = saved_log_limits(plot_conservation(t, (T[2, 2, 2],); labels = ["mass"]))
+    # exactly conserved quantities: every drift is zero, drawn at `T(1e-17)`
+    fig_c1 = plot_conservation(t, (T[2, 2, 2],); labels = ["mass"])
+    xlims, ylims = saved_log_limits(fig_c1)
     @test xlims == (first(t), last(t))
-    test_flat_limits(ylims, tiny)
-    _, ylims = saved_log_limits(plot_conservation(t, (T[2, 2, 2], T[1, 1, 1], T[4, 4, 4])))
-    test_flat_limits(ylims, tiny)
+    @test isnothing(ylims)
+    @test last.(only(fig_c1.content[1].scene.plots)[1][]) == fill(floor_zero, length(t))
+
+    fig_c3 = plot_conservation(t, (T[2, 2, 2], T[1, 1, 1], T[4, 4, 4]))
+    _, ylims = saved_log_limits(fig_c3)
+    @test isnothing(ylims)
+    for plot in fig_c3.content[1].scene.plots
+        @test last.(plot[1][]) == fill(floor_zero, length(t))
+    end
 
     # an error and a closed form that are zero, or one value of each that is the same
-    _, ylims = saved_log_limits(plot_error(t, zeros(T, 3), zeros(T, 3)))
-    test_flat_limits(ylims, tiny)
+    fig_e0 = plot_error(t, zeros(T, 3), zeros(T, 3))
+    _, ylims = saved_log_limits(fig_e0)
+    @test isnothing(ylims)
+    for plot in fig_e0.content[1].scene.plots
+        @test last.(plot[1][]) == fill(floor_zero, length(t))
+    end
     _, ylims = saved_log_limits(plot_error(T[0], T[1e-30], T[1e-30]))
-    test_flat_limits(ylims, Float64(T(1e-30)))
+    @test isnothing(ylims)
 
     # the costs and the errors of runs, each axis on its own
-    xlims, ylims = saved_log_limits(plot_cost(T[1, 2, 4], zeros(T, 3)))
-    @test isnothing(xlims)
-    test_flat_limits(ylims, tiny)
-    xlims, ylims = saved_log_limits(plot_cost(zeros(T, 3), T[1e-2, 1e-3, 1e-4]))
-    test_flat_limits(xlims, tiny)
-    @test isnothing(ylims)
-    _, ylims = saved_log_limits(plot_cost(T[1, 2, 4], fill(floatmax(T), 3)))
-    test_flat_limits(ylims, Float64(floatmax(T)))
+    fig_cy = plot_cost(T[1, 2, 4], zeros(T, 3))
+    xlims, ylims = saved_log_limits(fig_cy)
+    @test isnothing(xlims) && isnothing(ylims)
+    @test last.(only(fig_cy.content[1].scene.plots)[1][]) == fill(floor_zero, 3)
 
-    # an error that is the same at each width, which the fitted line of slope zero meets; at
-    # `1e-170` Makie's own limits reach zero
+    fig_cx = plot_cost(zeros(T, 3), T[1e-2, 1e-3, 1e-4])
+    xlims, ylims = saved_log_limits(fig_cx)
+    @test isnothing(xlims) && isnothing(ylims)
+    @test first.(only(fig_cx.content[1].scene.plots)[1][]) == fill(floor_zero, 3)
+
+    # an error that is the same at each width, which the fitted line of slope zero meets
     xlims, ylims = saved_log_limits(plot_convergence(T[0.5, 2], T[1, 1]))
-    @test isnothing(xlims)
-    test_flat_limits(ylims, 1.0)
-    if T == Float64
-        _, ylims = saved_log_limits(plot_convergence([0.5, 2.0], [1e-170, 1e-170]))
-        test_flat_limits(ylims, 1e-170)
-    end
+    @test isnothing(xlims) && isnothing(ylims)
 
     # where the values differ, Makie's own limits stay: a conserved mass beside a drifting
     # energy, an error beside a closed form of another value, and errors that fall with `h`
@@ -1469,6 +1466,19 @@ end
     @test isnothing(ylims)
     _, ylims = saved_log_limits(plot_convergence(T[0.4, 0.2, 0.1], T[0.1, 0.02, 0.005]))
     @test isnothing(ylims)
+end
+
+@testset "all-zero log axes stay positive for Float16" begin
+    t16 = Float16[0, 1]
+    fmin = Float32(floatmin(Float16))
+    fig_e16 = plot_error(t16, zeros(Float16, 2), zeros(Float16, 2))
+    for plot in fig_e16.content[1].scene.plots
+        @test last.(plot[1][]) == fill(fmin, 2)
+    end
+    fig_c16 = plot_conservation(t16, (Float16[2, 2],); labels = ("mass",))
+    @test last.(only(fig_c16.content[1].scene.plots)[1][]) == fill(fmin, 2)
+    fig_k16 = plot_cost(Float16[1, 2], zeros(Float16, 2))
+    @test last.(only(fig_k16.content[1].scene.plots)[1][]) == fill(fmin, 2)
 end
 
 @testset "Unified 2D particle and pure-spline collision plotting and animations, $T" for T in (
@@ -1827,8 +1837,16 @@ end
         merge(run1, (momentum = fill(T(NaN), 2, 11),)))
     @test_throws r"^ArgumentError: `mass` must hold real numbers, not Bool$" plot_conservation(
         merge(run1, (mass = trues(11),)))
+    @test_throws r"^ArgumentError: `mass` must hold real numbers, not Bool$" plot_conservation(
+        merge(run1, (mass = Real[true; ones(T, 10)],)))
+    @test_throws r"^ArgumentError: `momentum` must hold real numbers, not Bool$" plot_conservation(
+        merge(run1, (momentum = trues(2, 11),)))
+    @test_throws r"^ArgumentError: `momentum` must hold real numbers, not Bool$" plot_conservation(
+        merge(run1, (momentum = Real[true fill(one(T), 1, 10); fill(one(T), 1, 11)],)))
     @test_throws r"^ArgumentError: `q` must hold real numbers, not Bool$" plot_conservation(
         t, (trues(11),); labels = ("q",))
+    @test_throws r"^ArgumentError: `q` must hold real numbers, not Bool$" plot_conservation(
+        t, (Real[true; ones(T, 10)],); labels = ("q",))
     @test_throws r"^ArgumentError: `quantities` holds no quantity$" plot_conservation(
         t, (); labels = ())
 
@@ -1845,6 +1863,10 @@ end
         trues(2), T[1.0, 2.0])
     @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
         T[0.0, 1.0], trues(2))
+    @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
+        T[0.0, 1.0], Real[true, false])
+    @test_throws r"^ArgumentError: `S` must hold real numbers, not Bool$" plot_entropy(
+        T[0.0, 1.0], Union{T, Bool}[true, one(T)])
 
     @test_throws r"^ArgumentError: no collision run to plot$" plot_moments(
         NamedTuple[]; case = "bimaxwellian")

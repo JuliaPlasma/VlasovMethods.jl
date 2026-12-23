@@ -8,27 +8,22 @@ function _collision_fmt(x::Real; digits::Int = 3)
 end
 
 function _vec_f64(v::AbstractVector{<:Real}, name::AbstractString = "vector")
-    eltype(v) === Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    _check_not_bool(v, name)
     out = Vector{Float64}(undef, length(v))
-    idx = 1
-    for x in v
-        x isa Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    for (idx, x) in enumerate(v)
         out[idx] = Float64(x)
-        idx += 1
     end
     return out
 end
 
 function _mat_f64(A::AbstractMatrix{<:Real}, name::AbstractString = "matrix")
-    eltype(A) === Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
+    _check_not_bool(A, name)
     m, n = size(A)
     out = Matrix{Float64}(undef, m, n)
     r_axes, c_axes = axes(A)
     for (j, cj) in enumerate(c_axes), (i, ri) in enumerate(r_axes)
 
-        val = A[ri, cj]
-        val isa Bool && throw(ArgumentError("`$name` must hold real numbers, not Bool"))
-        out[i, j] = Float64(val)
+        out[i, j] = Float64(A[ri, cj])
     end
     return out
 end
@@ -63,7 +58,7 @@ function _check_positive_int(n::Integer, name::AbstractString)
 end
 
 function _check_not_bool(v::AbstractArray, name::AbstractString)
-    (eltype(v) === Bool || any(x -> x isa Bool, v)) &&
+    (eltype(v) === Bool || (Bool <: eltype(v) && any(x -> x isa Bool, v))) &&
         throw(ArgumentError("`$name` must hold real numbers, not Bool"))
     return nothing
 end
@@ -995,11 +990,9 @@ function VlasovMethods.plot_conservation(t::AbstractVector{<:Real}, quantities;
         x, drift = _finite_pairs(t, _rel_drift_typed(Q, Q₀), "t", label)
         (string(label), x, _log_values(drift, label))
     end
-    plotted = map(series, _log_axis(map(last, series))) do (label, x, _), (keep, y)
+    for ((label, x, _), (keep, y)) in zip(series, _log_axis(map(last, series)))
         _series!(ax, x[keep], y[keep]; label = label)
-        y[keep]
     end
-    _flat_log_limits!(ylims!, ax, plotted)
     _time_limits!(ax, t)
     axislegend(ax)
     return fig
