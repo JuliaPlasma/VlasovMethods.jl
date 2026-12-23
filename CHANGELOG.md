@@ -140,6 +140,30 @@ their own, except for what they removed and narrowed, which is listed in full be
   (see Performance). Code that accesses `coll.L` or `coll.F` must be updated to use `coll.up` and
   `coll.down`.
 
+- **The Maxwell constructors read the initial profiles at the kinetic velocity `v = p - q A`
+  (closes K299).** Four constructors read them at the canonical momentum `p` along the axes named
+  here, and nothing throws for an old call with a potential that is not zero: **its state changes**.
+
+  - `CoadjointMaxwellState(basis, f0, …)` passes `p₁ - q A1_bar` for `v₁`, on the Fourier and on the
+    spline basis. It passed `p₁`. The argument `v₂ = p₂ - q A₂(x)` does not change.
+  - `coadjoint_landau_maxwell_state` in 2D applies `F_perp` to the eigenvalues of the discrete
+    kinetic Hamiltonian with the initial `A`.
+  - `coadjoint_landau_maxwell_state` in 3D does the same at each `z` node, and applies `F_vz` to the
+    discrete velocity along `z` with `A_z`.
+  - `CoadjointMaxwellState3D(basis, fx, fy, fz, …)` passes `p - q A` to each factor.
+
+  Each takes the `A` that the state stores, in 2D and 3D after the Coulomb-gauge projection. A
+  Maxwellian of temperature 1 at rest with `q = -1` and `A1_bar = 1` has the mean velocity 0 and
+  the kinetic energy 0.5 per mass along `x`; on the base (`a88cabbd`) it is a beam with the mean
+  velocity 1 and the energy 1. A state with `A = 0` does not change. For the old state, pass
+  `v -> f0(v + q A)` for a uniform `A`, or build the factors without `A` and pass their `U` and `Λ`
+  to the direct constructor: with `CoadjointOrbitDistribution3D` for `fx`, `fy` and `fz`, and with
+  `coadjoint_landau_distribution` for a Landau state.
+
+  In 3D a potential that is not uniform, and for `coadjoint_landau_maxwell_state` every potential
+  that is not zero, takes the singular value decomposition of a dense `N × N` complex matrix with
+  `N = Nx Ny Nz`: 268 MB on 16³ and 17 GB on 32³ modes in `Float64`, in a time that grows as `N³`.
+
 ### Bug Fixes
 
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual

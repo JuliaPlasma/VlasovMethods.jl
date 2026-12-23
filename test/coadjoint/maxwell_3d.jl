@@ -141,7 +141,7 @@ function _idft3(Ah::AbstractArray{Complex{T}, 3}) where {T <: AbstractFloat}
     return out ./ T(Nx * Ny * Nz)
 end
 
-# Round-off bound of every tolerance in this file, with one factor for Float32 and Float64:
+# Round-off bound of the FFT-based quantities, with one factor for Float32 and Float64:
 # each of `s` FFT-based stages on an `n`-point grid rounds once per butterfly level, and the
 # stages accumulate linearly, so a relative error stays below s * log2(n) * eps(T).
 function _roundoff_tol(::Type{T}, s::Int, n::Int) where {T <: AbstractFloat}
@@ -171,7 +171,7 @@ end
     basis = CoadjointFourierBasis3D((ax, bx), (ay, by), (az, bz), Nx, Ny, Nz; hbar)
     # s = 4: a transform pair for the projection and one for the divergence it is checked by;
     # s = 8: the field chain (A, E_perp, curl, Poisson solve), a transform pair each.
-    # Observed maxima over both precisions: 2.75 eps and 14.7 eps, against 26.3 eps and 52.7 eps.
+    # Observed maxima over both precisions: 2.75 eps and 9.0 eps, against 26.3 eps and 52.7 eps.
     tol_div = _roundoff_tol(T, 4, Nx * Ny * Nz)
     tol_exact = _roundoff_tol(T, 8, Nx * Ny * Nz)
 
@@ -502,11 +502,32 @@ end
         (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
     b_s = CoadjointFourierBasis3D(
         (sx, sx + Lx), (sy, sy + Ly), (sz, sz + Lz), Nx, Ny, Nz; hbar)
-    inv_u = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_u; q, rmax = 6))
-    inv_s = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_s; q, rmax = 6))
-    for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z,
-        :energy_E_long, :energy_E_perp, :energy_B, :purity_casimir, :cubic_casimir)
-        @test isapprox(getfield(inv_u, k), getfield(inv_s, k); rtol = tol_exact)
+    # The states keep all N = Nx Ny Nz orbitals. A cut between two close weights mixes the
+    # orbitals on its two sides by the rounding error over their gap, and so moves the kinetic
+    # energies; with no cut, no gap enters. A backward-stable SVD moves each singular value of
+    # the factor B, U Λ U' = B B', by at most p(N) eps(T) σ₁, with p(N) = N taken here. The
+    # invariants have degree at most 6 in B, the degree of the cubic Casimir.
+    N_shift = Nx * Ny * Nz
+    tol_shift = T(6 * N_shift) * eps(T)
+    # A non-uniform A takes the dense factor, a uniform A the separable one
+    dense_state(b) = _make_maxwell_3d_state(b; q, rmax = N_shift, rtol = zero(T))
+    function separable_state(b)
+        gx = _separable_axis_vm3d(
+            T, b.Lx; a0 = first(b.x_domain), alpha = T(0.18), v_drift = T(0.15))
+        gy = _separable_axis_vm3d(T, b.Ly; a0 = first(b.y_domain), alpha = T(0.14),
+            v_drift = -T(0.12), use_sin = true)
+        gz = _separable_axis_vm3d(
+            T, b.Lz; a0 = first(b.z_domain), alpha = T(0.16), v_drift = T(0.10))
+        return CoadjointMaxwellState3D(
+            b, gx, gy, gz, Ax_c, Ay_c, Az_c, Z, Z, Z; q, rmax = N_shift, rtol = zero(T))
+    end
+    for make_state in (dense_state, separable_state)
+        inv_u = coadjoint_maxwell_invariants(make_state(b_u))
+        inv_s = coadjoint_maxwell_invariants(make_state(b_s))
+        for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z,
+            :energy_E_long, :energy_E_perp, :energy_B, :purity_casimir, :cubic_casimir)
+            @test isapprox(getfield(inv_u, k), getfield(inv_s, k); rtol = tol_shift)
+        end
     end
 
     # 6. Zero/negative clipping, truncation, and rescale_mass
@@ -1766,6 +1787,273 @@ end
     @test gx0 != gy0 && gy0 != gz0 && gx0 != gz0
     VlasovMethods._maxwell_3d_step_phi!(st, ws.data, T(0.1), false)
     @test ws.data.Gx_phase == gx0 && ws.data.Gy_phase == gy0 && ws.data.Gz_phase == gz0
+end
+
+@testset "f0 takes the kinetic velocity, $T" for T in (Float64, Float32)
+    L = T(4π)
+    zero3(x, y, z) = zero(T)
+    one3(x, y, z) = one(T)
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    perp(E) = exp(-E) / T(2π)
+    # fx, fy and fz have temperatures of their own, so an exchange of two axes shows
+    profile(θ) = (x, v) -> maxwellian(v / sqrt(T(θ)))
+    landau(b, A...; g = one3, F = perp, Fz = maxwellian,
+        kw...) = coadjoint_landau_maxwell_state(
+        b, g, F, Fz, A..., zero3, zero3, zero3; kw...)
+    separable(
+        b, A...; f = (
+            profile(1), profile(0.8), profile(1.2)), kw...) = CoadjointMaxwellState3D(
+        b, f..., A..., zero3, zero3, zero3; kw...)
+    function energies(st)
+        i = coadjoint_maxwell_invariants(st)
+        return [i.energy_kinetic_x, i.energy_kinetic_y, i.energy_kinetic_z] ./ i.mass
+    end
+    density(st) = (U = reshape(st.U, :, size(st, 4)); U * Diagonal(st.Λ) * U')
+
+    @testset "energies" begin
+        basis = CoadjointFourierBasis3D(L, L, L, 8, 6, 4; hbar = T(2))
+        amplitudes = ((x, y, z) -> cos(y / 2) / 2, (x, y, z) -> sin(z / 2) / 2,
+            (x, y, z) -> cos(x / 2) / 2)
+        for state in (landau, separable)
+            st0 = state(basis, zero3, zero3, zero3)
+            e0 = energies(st0)
+            # A uniform A = 1 is one node of the velocity lattice, along each axis in turn
+            for d in 1:3
+                A = ntuple(k -> k == d ? one3 : zero3, 3)
+                @test maximum(abs, energies(state(basis, A...)) - e0) < 5e-3
+            end
+            st = state(basis, amplitudes...)
+            @test abs(sum(energies(st) - e0)) < 0.08
+            # Control: the factors of A = 0 with the same A, the profile of the canonical momentum
+            control = CoadjointMaxwellState3D(basis, st0.U, st0.Λ, st.Ax, st.Ay, st.Az,
+                st.Ex_perp, st.Ey_perp, st.Ez_perp)
+            @test sum(energies(control) - e0) > 0.18
+        end
+    end
+
+    # The dense factor of a non-uniform A tends to the state of a uniform A
+    δ = sqrt(eps(T))
+    basis = CoadjointFourierBasis3D(
+        (T(-1), T(-1) + L), (T(2), T(2) + T(3π)), (zero(T), T(2.5π)), 6, 4, 4;
+        hbar = coadjoint_magnetic_hbar(L, T(3π), one(T), T(4), 24))
+    ripple(a) = (x, y, z) -> T(a) + δ * cos(x / 2 + T(0.4)) * cos(T(0.8) * z)
+    uniform(a) = (x, y, z) -> T(a)
+    @testset "limit of a uniform potential" begin
+        a = (0.3, -0.2, 0.4)
+        f = (
+            (x, v) -> (1 + T(0.2) * cos(x / 2)) * maxwellian(v), profile(0.8), profile(1.2))
+        near = density(separable(
+            basis, ripple.(a)...; f, rtol = 0, project_coulomb = false))
+        far = density(separable(
+            basis, uniform.(a)...; f, rtol = 0, project_coulomb = false))
+        @test norm(near - far) < 100 * δ * norm(far)
+        # A uniform A keeps the Kronecker orbitals of the separable factors, bit for bit
+        q = T(1.3)
+        shifted = ntuple(d -> (x, v) -> f[d](x, v - q * T(a[d])), 3)
+        d = CoadjointOrbitDistribution3D(basis, shifted...; q, rmax = 20)
+        st = separable(basis, uniform.(a)...; f, q, rmax = 20, project_coulomb = false)
+        @test st.U == d.U && st.Λ == d.Λ
+        g(x, y, z) = 1 + T(0.2) * cos(x / 2) * sin(T(0.8) * z)
+        # With B0 ≠ 0 a velocity at the edge of the Brillouin zone jumps from -Vmax to Vmax under a
+        # small shift, which leaves (v - drift)² continuous for a zero drift only
+        for (B0, drift) in ((zero(T), (T(0.3), T(-0.2))), (one(T), (zero(T), zero(T)))),
+            rmax in (length(basis), 20)
+
+            kw = (; g, B0, rtol = 0, rmax, drift, project_coulomb = false)
+            near = landau(basis, ripple.((0, 0, 0))...; kw...)
+            far = landau(basis, zero3, zero3, zero3; kw...)
+            @test size(near) == size(far)
+            @test isapprox(sum(near.Λ), sum(far.Λ); rtol = 100 * δ)
+            rmax == 20 ||
+                @test norm(density(near) - density(far)) < 100 * δ * norm(density(far))
+        end
+        st = separable(basis, ripple.(a)...; rmax = 20, project_coulomb = false)
+        full = separable(basis, ripple.(a)...; rtol = 0, project_coulomb = false)
+        @test size(st, 4) == 20 && isapprox(sum(st.Λ), sum(full.Λ); rtol = 256 * eps(T))
+        cut = separable(
+            basis, ripple.(a)...; rmax = 20, rescale_mass = false, project_coulomb = false)
+        @test sum(cut.Λ) < 0.99 * sum(full.Λ)
+        @test size(separable(basis, ripple.(a)...; rtol = 0.5, project_coulomb = false), 4) <
+              20
+    end
+
+    @testset "A = 0 gives the factors of the distribution, bit for bit" begin
+        g(x, y, z) = 1 + T(0.2) * cos(x / 2)
+        for profile in (one3, g), B0 in (zero(T), one(T))
+
+            d = coadjoint_landau_distribution(
+                basis, profile, perp, maxwellian; B0, rmax = 20)
+            st = landau(basis, zero3, zero3, zero3; g = profile, B0, rmax = 20)
+            @test st.U == d.U && st.Λ == d.Λ
+        end
+    end
+
+    @testset "Landau factor against its parts" begin
+        tol = 256 * eps(T)
+        ky = 2 * T(π) / T(3π)
+        # A in the plane that does not depend on z: the 2D Landau state times the z modes
+        Ax(x, y) = T(0.7) * cos(x / 2) + T(0.5) * sin(ky * y)
+        Ay(x, y) = T(0.6) * cos(x / 2) + T(0.4) * cos(ky * y)
+        basis2 = CoadjointFourierBasis2D(
+            basis.x_domain, basis.y_domain, 6, 4; hbar = basis.hbar)
+        zero2(x, y) = zero(T)
+        kw = (; B0 = one(T), rtol = 0, project_coulomb = false)
+        st3 = landau(basis, (x, y, z) -> Ax(x, y), (x, y, z) -> Ay(x, y), zero3; kw...)
+        st2 = coadjoint_landau_maxwell_state(
+            basis2, (x, y) -> one(T), perp, Ax, Ay, zero2, zero2; kw...)
+        wz = basis.Lz * basis.hvz .* maxwellian.(basis.vz)
+        Λ = sort(vec(st2.Λ * wz'); rev = true)
+        @test maximum(abs, st3.Λ - Λ) < tol * Λ[1]
+
+        # F_perp constant: the weight of an orbital is F_vz of its own kinetic energy along z,
+        # with a longitudinal part of A_z that the gauge factor carries
+        Az(x, y, z) = T(0.5) * cos(x / 2) + T(0.4) * sin(ky * y) + T(0.6) * cos(T(0.8) * z)
+        st = landau(basis, zero3, zero3, Az; F = E -> one(T), kw...)
+        worst = maximum(1:size(st, 4)) do c
+            orbital = CoadjointMaxwellState3D(
+                basis, st.U[:, :, :, c:c], T[1], st.Ax, st.Ay,
+                st.Az, st.Ex_perp, st.Ey_perp, st.Ez_perp; B0 = st.B0)
+            i = coadjoint_maxwell_invariants(orbital)
+            w = (2 * T(π) * basis.hbar)^2 * (basis.Lz * basis.hvz) *
+                exp(-i.energy_kinetic_z / i.mass) / sqrt(T(2π))
+            abs(st.Λ[c] - w)
+        end
+        @test worst < tol * st.Λ[1]
+    end
+
+    @testset "the profiles take the projected potential" begin
+        # Transverse, longitudinal and uniform parts: the projection removes the longitudinal one
+        # and leaves a non-uniform A, which takes the dense factor
+        ky, kz = 2 * T(π) / T(3π), T(0.8)
+        mixed = (
+            (x, y, z) -> T(0.5) * cos(ky * y) + T(0.4) * cos(x / 2) + T(0.1),
+            (x, y, z) -> T(0.3) * sin(kz * z) + T(0.2) * cos(ky * y),
+            (x, y, z) -> T(0.4) * cos(x / 2) - T(0.3) * sin(kz * z))
+        for state in (landau, separable)
+            st = state(basis, mixed...; rtol = 0)
+            @test !VlasovMethods._is_uniform_potential_3d(
+                basis, st.q, st.Ax, st.Ay, st.Az, (T(0.1), T(0.1), T(0.1)))
+            ρ = density(st)
+            stored = state(basis, st.Ax, st.Ay, st.Az; rtol = 0, project_coulomb = false)
+            @test norm(ρ - density(stored)) < 256 * eps(T) * norm(ρ)
+            # Control: the potential before the projection gives another state
+            raw = state(basis, mixed...; rtol = 0, project_coulomb = false)
+            @test norm(ρ - density(raw)) > 0.05 * norm(ρ)
+        end
+    end
+
+    @testset "uniform potential after the projection" begin
+        # On 26 modes the projection leaves a uniform potential uniform to round-off only
+        b = CoadjointFourierBasis3D(L, L, L, 22, 26, 4; hbar = T(2))
+        A = [fill(T(a), 22, 26, 4) for a in (1.1, -0.7, 0)]
+        bounds = VlasovMethods._projection_rounding_3d(A...)
+        VlasovMethods._leray_project_3d_pair!(b, A..., map(copy, A)...)
+        @test VlasovMethods._is_uniform_potential_3d(b, -one(T), A..., bounds)
+        for d in 1:3
+            B = map(copy, A)
+            B[d][3, 2, 1] += T(1e-4)
+            @test !VlasovMethods._is_uniform_potential_3d(b, -one(T), B..., bounds)
+        end
+        # A large component must not mask an O(1) transverse or non-uniform field in another
+        # component (both with and without Coulomb projection)
+        b_small = CoadjointFourierBasis3D(L, L, L, 6, 4, 4; hbar = T(2))
+        big = T === Float32 ? 1.0f6 : 1.0e15
+        Ax_uni(x, y, z) = big
+        Ax_long(x, y, z) = big * cos(x / 2)
+        Ay_tr(x, y, z) = T(0.5) * cos(x / 2)
+        f_flat = ((x, v) -> one(T), profile(1), profile(1))
+        e_ref_sep = energies(separable(b_small, zero3, Ay_tr, zero3; f = f_flat))[2]
+        for pc in (true, false)
+            st_sep = separable(
+                b_small, Ax_uni, Ay_tr, zero3; f = f_flat, project_coulomb = pc)
+            @test isapprox(energies(st_sep)[2], e_ref_sep; rtol = 64 * eps(T))
+        end
+        st_lan = landau(b_small, Ax_long, Ay_tr, zero3; project_coulomb = true)
+        e_ref_lan = energies(landau(b_small, zero3, Ay_tr, zero3; project_coulomb = true))[2]
+        @test abs(energies(st_lan)[2] - e_ref_lan) < T(1e-3)
+        # F_vz depends on (i, j, m) only, not on z node l
+        fz_calls = Ref(0)
+        fz_counted(v) = (fz_calls[] += 1; maxwellian(v))
+        landau(b_small, zero3, zero3, Ay_tr; Fz = fz_counted, project_coulomb = false)
+        @test fz_calls[] == length(b_small)
+        # A longitudinal potential, of which the projection leaves rounding error only, takes the
+        # factors of A = 0: the N × N factor would give other orbitals. The drifts leave no two
+        # orbitals of one weight, so that the rounding error does not mix them.
+        drifting(u) = (x, v) -> maxwellian(v - T(u))
+        f = (drifting(0.3), drifting(-0.2), drifting(0.15))
+        ky, kz = 2 * T(π) / T(3π), T(0.8)
+        longitudinal = ((x, y, z) -> cos(x / 2) * cos(ky * y) - sin(x / 2 + kz * z),
+            (x, y, z) -> -2 * ky * sin(x / 2) * sin(ky * y),
+            (x, y, z) -> -2 * kz * sin(x / 2 + kz * z))
+        for state in (landau, (b, A...) -> separable(b, A...; f))
+            st, st0 = state(basis, longitudinal...), state(basis, zero3, zero3, zero3)
+            @test 0 < maximum(abs, st.Ax) < 32 * eps(T)
+            @test size(st) == size(st0) && isapprox(st.U, st0.U; rtol = sqrt(eps(T)))
+        end
+    end
+
+    @testset "refusals, clipping and the zero state" begin
+        for A in (one3, (x, y, z) -> cos(T(0.8) * z))
+            scaled(a) = (x, y, z) -> a * A(x, y, z)
+            build_l(; a = one(T), kw...) = landau(basis, scaled(a), zero3, scaled(a); kw...)
+            build_s(; a = one(T), kw...) = separable(
+                basis, scaled(a), zero3, scaled(a); kw...)
+            for d in 1:3
+                fields = ntuple(k -> k == d ? scaled(4 * sqrt(floatmax(T))) : zero3, 3)
+                kw = (; q = sqrt(floatmax(T)), project_coulomb = false)
+                @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: kinetic energy .* overflowed in" landau(
+                    basis, fields...; kw...)
+                @test_throws r"^ArgumentError: CoadjointMaxwellState3D: kinetic velocity .* overflowed in" separable(
+                    basis, fields...; kw...)
+            end
+            for rmax in (0, length(basis) + 1, true)
+                @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: rmax = " build_l(;
+                    rmax)
+            end
+
+            for (name, bad) in (("g_xyz", (; g = (x, y, z) -> T(NaN))), (
+                "F_perp", (; F = E -> T(NaN))),
+                ("F_vz", (; Fz = v -> T(NaN))))
+                @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name returned non-finite") build_l(;
+                    bad...)
+            end
+            for (name, bad) in (("F_perp", (; F = E -> one(T) * im)),
+                ("F_vz", (; Fz = v -> one(T) * im)),
+                ("g_xyz", (; g = (x, y, z) -> one(T) * im)))
+                @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name must return a real number") build_l(;
+                    bad...)
+            end
+            for (d, name) in enumerate(("fx", "fy", "fz")),
+                (value, text) in (
+                    (T(NaN), "returned non-finite"),
+                    (one(T) * im, "must return a real number"))
+
+                f = ntuple(k -> k == d ? (x, v) -> value : profile(1), 3)
+                @test_throws Regex("^ArgumentError: CoadjointMaxwellState3D: $name $text") build_s(;
+                    f)
+            end
+            @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fy must be callable" build_s(;
+                f = (profile(1), 1, profile(1)))
+
+            half(value) = v -> v > 0 ? maxwellian(v) : value
+            pairs = ((build_l(; Fz = half(-one(T))), build_l(; Fz = half(zero(T)))),
+                (build_l(; F = E -> E < 1 ? perp(E) : -one(T)),
+                    build_l(; F = E -> E < 1 ? perp(E) : zero(T))),
+                (build_l(; g = (x, y, z) -> cos(x / 2)),
+                    build_l(; g = (x, y, z) -> max(cos(x / 2), zero(T)))),
+                (build_s(; f = (profile(1), (y, v) -> half(-one(T))(v), profile(1))),
+                    build_s(; f = (profile(1), (y, v) -> half(zero(T))(v), profile(1)))))
+            for (clipped, reference) in pairs
+                @test clipped.U == reference.U && clipped.Λ == reference.Λ
+                @test sum(clipped.Λ) > 0
+            end
+            for empty in (build_l(; F = E -> zero(T)), build_l(; Fz = v -> zero(T)),
+                build_l(; g = zero3), build_s(;
+                f = (profile(1), profile(1), (z, v) -> zero(T))))
+                @test size(empty) == (6, 4, 4, 1) && empty.Λ == [zero(T)]
+            end
+        end
+    end
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (

@@ -140,18 +140,27 @@ function _build_landau_gauge_xy(::Type{T}, x::Vector{T}, y::Vector{T},
     return G_xy
 end
 
-# Exact Hermitian shifted magnetic kinetic Hamiltonian
-# H_mag(u) = (1/2) * (G_xy' * (v_x - u_x)^2 * G_xy + (v_y - u_y)^2) on the periodic 2D grid.
+# Exact Hermitian shifted magnetic kinetic Hamiltonian on the periodic 2D grid,
+# H_mag(u) = (1/2) * (D_x' * (v_x - u_x)^2 * D_x + D_y' * (v_y - u_y)^2 * D_y),
+# D_x = conj(Gx) * G_xy, D_y = conj(Gy). A vector potential A enters through its Peierls
+# decomposition along each axis: the line means `qAx_bar` (one per y node) and `qAy_bar` (one per
+# x node) of q A, which shift v_x and v_y, and the gauge factors `Gx` and `Gy`. These are the
+# terms of `coadjoint_maxwell_invariants`; the defaults are those of A = 0.
 function _build_landau_hamiltonian_2d(::Type{T}, x::Vector{T}, y::Vector{T},
         ax::T, ay::T, hx::T, hy::T, vx_grid::Vector{T}, vy_grid::Vector{T},
-        hbar::T, q::T, B0::T, ux::T, uy::T) where {T <: Union{Float32, Float64}}
+        hbar::T, q::T, B0::T, ux::T, uy::T,
+        qAx_bar::Vector{T} = zeros(T, length(y)),
+        Gx::Matrix{Complex{T}} = ones(Complex{T}, length(x), length(y)),
+        qAy_bar::Vector{T} = zeros(T, length(x)),
+        Gy::Matrix{Complex{T}} = ones(Complex{T}, size(Gx))) where {T <: Union{
+        Float32, Float64}}
     Nx = length(x)
     Ny = length(y)
     N_tot = Nx * Ny
     Vmax_x = (T(π) * hbar) / hx
     Vmax_y = (T(π) * hbar) / hy
     qB0 = q * B0
-    G_xy = _build_landau_gauge_xy(T, x, y, ax, ay, q, B0, hbar)
+    D_x = conj.(Gx) .* _build_landau_gauge_xy(T, x, y, ax, ay, q, B0, hbar)
     has_B0 = !iszero(B0)
 
     H = zeros(Complex{T}, N_tot, N_tot)
@@ -171,38 +180,30 @@ function _build_landau_hamiltonian_2d(::Type{T}, x::Vector{T}, y::Vector{T},
 
             # y kinetic energy in Landau-y gauge (acts along column i0)
             fill!(buf_y, zero(Complex{T}))
-            buf_y[j0] = one(Complex{T})
+            buf_y[j0] = conj(Gy[i0, j0])
             mul!(buf_y, plan_fy, buf_y)
             for j in 1:Ny
-                vy_raw = has_B0 ? _wrap_brillouin(vy_grid[j] - qB0 * x0, Vmax_y) :
-                         vy_grid[j]
-                vy = vy_raw - uy
+                vy_raw = vy_grid[j] - (qAy_bar[i0] + qB0 * x0)
+                vy = (has_B0 ? _wrap_brillouin(vy_raw, Vmax_y) : vy_raw) - uy
                 buf_y[j] *= T(0.5) * (vy * vy)
             end
             mul!(buf_y, plan_by, buf_y)
             for j in 1:Ny
-                H[(j - 1) * Nx + i0, col] += buf_y[j]
+                H[(j - 1) * Nx + i0, col] += Gy[i0, j] * buf_y[j]
             end
 
             # x kinetic energy in Landau-x gauge (acts along row j0)
             fill!(buf_x, zero(Complex{T}))
-            buf_x[i0] = has_B0 ? G_xy[i0, j0] : one(Complex{T})
+            buf_x[i0] = D_x[i0, j0]
             mul!(buf_x, plan_fx, buf_x)
             for i in 1:Nx
-                vx_raw = has_B0 ? _wrap_brillouin(vx_grid[i] + qB0 * y0, Vmax_x) :
-                         vx_grid[i]
-                vx = vx_raw - ux
+                vx_raw = vx_grid[i] - (qAx_bar[j0] - qB0 * y0)
+                vx = (has_B0 ? _wrap_brillouin(vx_raw, Vmax_x) : vx_raw) - ux
                 buf_x[i] *= T(0.5) * (vx * vx)
             end
             mul!(buf_x, plan_bx, buf_x)
-            if has_B0
-                for i in 1:Nx
-                    H[row_j0 + i, col] += conj(G_xy[i, j0]) * buf_x[i]
-                end
-            else
-                for i in 1:Nx
-                    H[row_j0 + i, col] += buf_x[i]
-                end
+            for i in 1:Nx
+                H[row_j0 + i, col] += conj(D_x[i, j0]) * buf_x[i]
             end
         end
     end
@@ -220,12 +221,24 @@ function _validate_drift_2d(::Type{T}, drift::Tuple{Real, Real},
     return ux, uy
 end
 
+# Refuse a potential where the kinetic energy of p - q A is not finite for the momenta `p` of the
+# lattice. `qA` holds q A.
+function _check_kinetic_energy(p::Vector{T}, qA::Array{T},
+        caller::AbstractString) where {T <: Union{Float32, Float64}}
+    lo, hi = extrema(p)
+    all(a -> isfinite(abs2(lo - a)) && isfinite(abs2(hi - a)), qA) || throw(ArgumentError(
+        "$caller: kinetic energy of p - q * A overflowed in $T"))
+    return nothing
+end
+
+# Eigenvectors of the kinetic Hamiltonian and the clipped values of `F_perp` at its eigenvalues.
+# `peierls` holds the terms `(qAx_bar, Gx, qAy_bar, Gy)` of a vector potential, or nothing.
 function _build_landau_modes_2d(::Type{T}, x::Vector{T}, y::Vector{T},
         ax::T, ay::T, hx::T, hy::T, vx::Vector{T}, vy::Vector{T},
         hbar::T, q::T, B0::T, ux::T, uy::T, F_perp,
-        caller::AbstractString) where {T <: Union{Float32, Float64}}
+        caller::AbstractString, peierls...) where {T <: Union{Float32, Float64}}
     H = _build_landau_hamiltonian_2d(
-        T, x, y, ax, ay, hx, hy, vx, vy, hbar, q, B0, ux, uy)
+        T, x, y, ax, ay, hx, hy, vx, vy, hbar, q, B0, ux, uy, peierls...)
     ev = eigen(Hermitian(H))
     E_vals = Vector{T}(ev.values)
     V = Matrix{Complex{T}}(ev.vectors)

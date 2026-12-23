@@ -137,11 +137,15 @@ spectrum of each slice.
 Construct a positive coadjoint-orbit 1D2V Vlasov–Maxwell state from `f0(x, v1, v2)` on `Np2`
 midpoint nodes in `p2_domain = (p2_lo, p2_hi)` and initial transverse fields `A2_init`,
 `E2_init` (each either an `AbstractVector{<:Real}` of length `length(basis)` or a callable
-`g(x)` sampled on Fourier nodes or ``L^2``-projected onto B-splines). Each slice applies the
-exact canonical shift ``v_2 = p_{2,\ell} - q A_2(x)``, clips negative `f0` values to zero, and
+`g(x)` sampled on Fourier nodes or ``L^2``-projected onto B-splines). `f0` takes the kinetic
+velocity: each slice applies the exact shifts ``v_1 = p_1 - q \bar{A}_1``, with `A1_bar` for
+``\bar{A}_1``, and ``v_2 = p_{2,\ell} - q A_2(x)``. Along ``v_1``, `f0` is sampled on the shifted
+lattice ``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar{A}_1]`` and mass
+outside this window is dropped. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
-orbital.
+orbital. Throws `ArgumentError` where `f0` returns a non-finite value, or where ``p - q A``
+overflows in `T`.
 """
 mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
     const basis::BT
@@ -260,8 +264,23 @@ function _init_maxwell_field_callable(basis::CoadjointSplineBasis{T},
     return c
 end
 
-function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0,
-        p2l::T, w_l::T, q::T, A2::Vector{T}) where {T <: AbstractFloat}
+# f0 at the position x and the kinetic velocity v = p - q A, with `qA1` and `qA2` the values of q A
+function _kinetic_f0_value(
+        f0, x::T, p1::T, p2::T, qA1::T, qA2::T) where {T <: AbstractFloat}
+    v1 = p1 - qA1
+    v2 = p2 - qA2
+    isfinite(v1) && isfinite(v2) || throw(ArgumentError(
+        "CoadjointMaxwellState: kinetic velocity p - q * A overflowed in $T"))
+    f_raw = f0(x, v1, v2)
+    fv = convert(T, f_raw)
+    isfinite(fv) || throw(ArgumentError(
+        "CoadjointMaxwellState: f0 returned non-finite value $f_raw at ($x, $v1, $v2)"))
+    return fv
+end
+
+# `F` makes Julia specialise on f0, which this function only passes on.
+function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0::F,
+        p2l::T, w_l::T, q::T, A1_bar::T, A2::Vector{T}) where {T <: AbstractFloat, F}
     N = basis.N
     a = first(basis.domain)
     x = basis.x
@@ -270,16 +289,9 @@ function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0,
     sqrt_vol = sqrt(basis.hx) * sqrt(basis.hv) * sqrt(w_l)
     A = zeros(Complex{T}, N, N)
     for m in 1:N
-        vm = v[m]
         km = k[m]
         for j in 1:N
-            v2 = p2l - q * A2[j]
-            isfinite(v2) || throw(ArgumentError(
-                "CoadjointMaxwellState: canonical velocity p2 - q * A2 overflowed in $T"))
-            f_raw = f0(x[j], vm, v2)
-            fv = convert(T, f_raw)
-            isfinite(fv) || throw(ArgumentError(
-                "CoadjointMaxwellState: f0 returned non-finite value $f_raw at ($(x[j]), $vm, $v2)"))
+            fv = _kinetic_f0_value(f0, x[j], v[m], p2l, q * A1_bar, q * A2[j])
             if fv > zero(T)
                 A[j, m] = (sqrt_vol * sqrt(fv)) * cis(km * (x[j] - a))
             end
@@ -288,8 +300,8 @@ function _build_maxwell_positive_factor(basis::CoadjointFourierBasis{T}, f0,
     return A
 end
 
-function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0,
-        p2l::T, w_l::T, q::T, A2_q::Vector{T}) where {T <: AbstractFloat}
+function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0::F,
+        p2l::T, w_l::T, q::T, A1_bar::T, A2_q::Vector{T}) where {T <: AbstractFloat, F}
     N = basis.N
     Nq = length(basis.xq)
     a = first(basis.domain)
@@ -303,16 +315,9 @@ function _build_maxwell_positive_factor(basis::CoadjointSplineBasis{T}, f0,
     G = Matrix{Complex{T}}(undef, N, N)
     phi_w = Vector{Complex{T}}(undef, Nq)
     for m in 1:N
-        vm = v[m]
         km = k[m]
         for q_idx in 1:Nq
-            v2 = p2l - q * A2_q[q_idx]
-            isfinite(v2) || throw(ArgumentError(
-                "CoadjointMaxwellState: canonical velocity p2 - q * A2 overflowed in $T"))
-            f_raw = f0(xq[q_idx], vm, v2)
-            fv = convert(T, f_raw)
-            isfinite(fv) || throw(ArgumentError(
-                "CoadjointMaxwellState: f0 returned non-finite value $f_raw at ($(xq[q_idx]), $vm, $v2)"))
+            fv = _kinetic_f0_value(f0, xq[q_idx], v[m], p2l, q * A1_bar, q * A2_q[q_idx])
             phi_w[q_idx] = fv > zero(T) ?
                            ((wq[q_idx] * sqrt_hvw) * sqrt(fv)) * cis(km * (xq[q_idx] - a)) :
                            zero(Complex{T})
@@ -364,7 +369,7 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
     col_offset = 0
     for l in 1:Np2_int
         U_raw = _build_maxwell_positive_factor(
-            basis, f0, p2_nodes[l], p2_weights[l], q_T, A2_eval)
+            basis, f0, p2_nodes[l], p2_weights[l], q_T, A1_T, A2_eval)
         F = svd!(U_raw)
         Λ_all = Vector{T}(F.S .^ 2)
         if iszero(Λ_all[1])

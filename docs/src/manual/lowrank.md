@@ -573,9 +573,12 @@ longitudinal pair ``(\bar{A}_1, \bar{E}_1)`` and transverse fields ``(A_2, E_2)`
 ``B_3 = \partial_x A_2`` and ``-\partial_x^2 \phi = q(n - \bar{n})``.
 
 [`CoadjointMaxwellState`](@ref) builds this state either directly from factors and fields or from a
-kinetic initial condition `f0(x, v1, v2)` by applying the exact canonical shift
-``v_2 = p_{2,\ell} - q A_2(x)`` during positive square-root factorisation on either a
-[`CoadjointFourierBasis`](@ref) or a [`CoadjointSplineBasis`](@ref). [`coadjoint_maxwell_fields`](@ref)
+kinetic initial condition `f0(x, v1, v2)`, which takes the kinetic velocity: the exact shifts
+``v_1 = p_1 - q \bar{A}_1`` and ``v_2 = p_{2,\ell} - q A_2(x)`` apply during positive square-root
+factorisation on either a [`CoadjointFourierBasis`](@ref) or a
+[`CoadjointSplineBasis`](@ref), sampling `f0` on the shifted window
+``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar{A}_1]`` (mass outside this
+window is dropped). [`coadjoint_maxwell_fields`](@ref)
 evaluates `(; n, ϕ, E1, E2, B3, J2)` and [`coadjoint_maxwell_invariants`](@ref) evaluates the exact
 operator mass, longitudinal and transverse kinetic energies, electromagnetic field energies, total
 energy, purity Casimir
@@ -803,12 +806,17 @@ to the 3D Coulomb-gauge electromagnetic fields
 ``E = -\nabla\phi + E_\perp``, ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` with the uniform
 external field `B0`, zero by default, and ``\nabla \cdot B = 0``) in `Float32`
 or `Float64`. It provides both a copying direct constructor (with optional `project_coulomb = false`)
-and a separable ``O(N_x^3 + N_y^3 + N_z^3)`` positive-factorisation constructor from
-`(fx, fy, fz)` and array or callable initial fields (defaulting to `project_coulomb = true`), which
-samples the factors at the canonical momenta ``p`` with no shift by ``q A``. The
-projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and
-`Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative
-of the Peierls substeps cannot see; the step applies the same projection to its currents.
+and a positive-factorisation constructor from `(fx, fy, fz)` and array or callable initial fields
+(defaulting to `project_coulomb = true`). The profiles take the kinetic velocity ``v = p - q A``
+with the projected ``A``, as `F_perp` and `F_vz` of [`coadjoint_landau_maxwell_state`](@ref) do.
+Where each component of ``A`` is uniform, zero included, the separable constructor costs
+``O(N_x^3 + N_y^3 + N_z^3)``. For any other ``A``, and in `coadjoint_landau_maxwell_state` for every
+``A \ne 0``, the factor is a dense ``N \times N`` complex matrix, ``N = N_x N_y N_z``, and its
+singular value decomposition costs ``O(N^3)``: the matrix takes 268 MB on 16³ and 17 GB on 32³ modes
+in `Float64`. The projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist
+mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed
+first derivative of the Peierls substeps cannot see; the step applies the same projection to its
+currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
 as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and

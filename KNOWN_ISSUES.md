@@ -2630,21 +2630,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K299 · The 1D2V kinetic Maxwell constructor ignores `A1_bar`, and `coadjoint_landau_maxwell_state` ignores the initial `A`, so both take the distribution at the canonical momentum.
-
-- **location:** `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(x[j], vm, v2)`,
-  `src/coadjoint/maxwell_distribution.jl` `f_raw = f0(xq[q_idx], vm, v2)`,
-  `src/coadjoint/maxwell_2d.jl` `function coadjoint_landau_maxwell_state(`
-- **evidence:** The 1D2V kinetic constructor passes the kinetic `v₂` and the canonical `p₁`, on the
-  Fourier and on the spline basis, and its docstring names the shift of `v₂` only. With
-  `A1_bar = 1`, `q = -1` and an `f₀` centred at zero, the state has the mean velocity 1 and the
-  kinetic energy per mass 1.0 instead of 0.5. `coadjoint_landau_maxwell_state` in 2D ignores the
-  initial `A`: with an amplitude of 1 the kinetic energy per mass along `x` is 0.749, against 0.496
-  from the constructor that takes `f₀`. A test, `test/coadjoint/maxwell_distribution.jl`
-  `inv_shift_kw.energy_kinetic_x - inv_base_kw.energy_kinetic_x`, asserts the present value in 1D2V.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K300 · The Wigner readout, and the Husimi readout on `CoadjointFourierBasis`, repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`
@@ -2895,3 +2880,58 @@ has left the file, or that lived only on a merged branch, stays taken.
   All-zero series are drawn at `max(T(1e-17), floatmin(T))` and save cleanly without explicit flat-axis limits.
 - **kind:** upstream
 - **found:** PR #296, review of the removal of `_flat_log_limits!` (related to K266)
+
+### K321 · At a large step, the implicit plasma substep of `coadjoint_maxwell_step!` can lose orthonormality far above rounding, because each Krylov solve bounds its residual relative to the right-hand side and not to the solution.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_krylov_solve!(`
+- **evidence:** each column `û` of the Cayley system `S û = b` ends at a residual of at most
+  `16 eps(T) ‖b‖`, so its forward error is up to `16 eps(T) ‖b‖ / ‖û‖`. On the state of
+  `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl` (`L = 4π`, `rmax = 4`,
+  `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`) on
+  `CoadjointSplineBasis((0, L), 32, 3; hbar)`,
+  `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)` at `dt = 10 hx`
+  (`ωp·dt = 5.16`) raises the largest `‖b‖ / ‖û‖` of a step from 7.8 at step 1 to 254 at step 10
+  and to 1.0e4 at step 15. Over 200 runs from one-ulp changes of the initial orbitals, the largest
+  `max_orthonormality_error` in `Float32` is 82 `eps(T)` at step 10 and 1747 `eps(T)` (2.1e-4) at
+  step 15, and 6 runs exceed `1e-4` at step 15; in `Float64` it is 90 and 144 `eps(T)`. With both
+  Krylov tolerances 1024 times larger, the error at step 10 is 5.1e-3 in `Float32` and 1.2e-11 in
+  `Float64`, so it follows the residual bound. On `CoadjointFourierBasis((0, L), 64; hbar)` with
+  the same `dt`, the error after 15 steps is 1334 `eps(T)` in `Float64` (Julia 1.13.5, Apple M4
+  Max). The docstring of `CoadjointMaxwellSplitting` (`src/coadjoint/maxwell_integrator.jl`
+  `old and new density, unitary in the metric of the basis to`) and the manual
+  (`docs/src/manual/lowrank.md` `the metric of the basis to rounding: each Krylov solve ends`)
+  state that the transform is unitary to rounding, without this limit.
+- **kind:** defect
+- **found:** 2026-12-23, a CI run on Linux, where the CFL-free testset of
+  `test/coadjoint/maxwell_integrator.jl` gave 1.7e-4 in `Float32` after step 15
+
+### K322 · With `diamagnetic = true`, the energy of a perturbed 1D2V Maxwell state grows by a factor of 7e4 in 15 steps at `ωp·dt = 5.16`, and the test of the CFL-free stepping does not check the energy.
+
+- **location:** `test/coadjoint/maxwell_integrator.jl` `@testset "CFL-free (c*dt/hx = 10)`,
+  `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
+- **evidence:** on the state of `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl`
+  (`L = 4π`, `rmax = 4`, `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`),
+  `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)` at `dt = 10 (4π / 32)`
+  (`ωp·dt = 5.16`) raises the energy of `coadjoint_maxwell_invariants` in 15 steps from 15.28 to
+  1.087e6 on 32 cubic spline elements, to 1.144e6 on 32 Fourier modes and to 1.174e6 on 64
+  Fourier modes, in `Float64`. At half that step (`ωp·dt = 2.58`) it is 15.63 after 15 steps and
+  16.58 after 30 steps, on the 32 spline elements and on the 64 Fourier modes (Julia 1.13.5). The
+  testset takes `dt = 10 hx`, which is the larger step on its spline basis and the smaller one on
+  its Fourier basis. It checks that the fields are finite, and the mass, the purity and the
+  orthonormality, but not the energy. The cause of the growth is not located.
+- **kind:** defect
+- **found:** 2026-12-23, the analysis of a CI failure of that testset
+
+### K323 · The texts of the 2D2V constructor from `f0` call the kinetic velocity `p - q A` the canonical velocity.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `canonical velocity shift`,
+  `src/coadjoint/maxwell_2d.jl` `canonical velocity p - q * A overflowed in $T`,
+  `docs/src/manual/lowrank.md` `canonical velocity shift`
+- **evidence:** the docstring of `CoadjointMaxwellState2D`, its error message for an overflow and
+  the manual name `(p_x - q A_x, p_y - q A_y)` canonical. The canonical momentum is `p`. The
+  constructor passes the kinetic velocity to `f0`, so its result is right. The texts of the other
+  Maxwell constructors say kinetic. A test, `test/coadjoint/maxwell_2d.jl`
+  `CoadjointMaxwellState2D: canonical velocity`, matches the message.
+- **kind:** docs
+- **found:** 2026-12-23, the check of the branch that passes the kinetic velocity to the profiles
+  of the Maxwell constructors
