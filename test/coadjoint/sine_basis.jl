@@ -176,12 +176,14 @@ end
         C[2, 1] = im / sqrt(2)
         d = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[1])
         inv_d = coadjoint_invariants(d)
-        @test keys(inv_d) ==
-              (
-            :mass, :momentum, :energy_kinetic, :energy_potential, :energy, :purity_casimir)
+        # The basis has no readout of f, so the field `minimum` is absent.
+        @test keys(inv_d) === (:mass, :momentum, :energy, :evolved_energy, :l2,
+            :energy_kinetic, :energy_potential, :purity_casimir)
         for v in values(inv_d)
             @test v isa T
         end
+        @test inv_d.evolved_energy == inv_d.energy
+        @test inv_d.l2 ≈ inv(sqrt(2 * T(π) * hbar)) rtol = 16 * eps(T)
         @test inv_d.mass ≈ one(T) rtol = 16 * eps(T)
         @test inv_d.momentum ≈ -8 * hbar / (3 * L) rtol = 64 * eps(T)
         @test inv_d.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 * T(5) / 2 rtol = 64 * eps(T)
@@ -209,6 +211,29 @@ end
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
         d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
         @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
+
+        # l2 avoids overflow and underflow from squaring Λ, and preserves zero states.
+        b_s = CoadjointSineBasis((zero(T), one(T)), K; hbar = one(T))
+        U_s = fill(Complex{T}(inv(sqrt(T(K)))), K, 1)
+        Λ_hi = T === Float32 ? T(6.0f19) : T(6.0e154)
+        Λ_lo = T === Float32 ? T(1.0f-30) : T(1.0e-200)
+        @test coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[zero(T)])).l2 ===
+              zero(T)
+        i_hi = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_hi]))
+        @test isfinite(i_hi.l2)
+        @test i_hi.l2 ≈ Λ_hi / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+        i_lo = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_lo]))
+        @test i_lo.l2 > zero(T)
+        @test i_lo.l2 ≈ Λ_lo / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+
+        # Dead zero-column orbital with huge weight preserves the live mode's l2.
+        Λ_dead = T === Float32 ? T(1.0f30) : T(1.0e250)
+        Λ_live = T === Float32 ? T(1.0f-18) : T(1.0e-150)
+        U_dead = hcat(zeros(Complex{T}, K), U_s)
+        i_dead = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_dead, T[Λ_dead, Λ_live]))
+        i_live = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_live]))
+        @test i_dead.l2 > zero(T)
+        @test i_dead.l2 ≈ i_live.l2 rtol = 16 * eps(T)
 
         # A rebound U or a resized Λ that no longer fits the basis
         U0 = d.U
