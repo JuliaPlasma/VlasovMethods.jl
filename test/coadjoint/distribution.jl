@@ -1328,9 +1328,14 @@ end
         # One loss at a time, on both sides of its bound
         report(kept, clipped, outside) = with_warnings() do
             VlasovMethods._report_losses(
-                T, "caller", kept, one(T), (; clipped = T(clipped), outside = T(outside)))
+                T, "caller",
+                kept,
+                one(T),
+                (; clipped = T(clipped), outside = T(outside),
+                    no_clipped = false, no_outside = false))
         end
         @test isempty(report(T(0.9951), 4.9e-3, 9.9e-4)[2])
+        @test isempty(report(one(T), 5e-3, 1e-3)[2])
         for losses in ((T(0.9949), 0, 0), (one(T), 5.1e-3, 0), (one(T), 0, 1.1e-3))
             @test length(report(losses...)[2]) == 1
         end

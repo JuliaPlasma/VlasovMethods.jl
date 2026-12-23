@@ -1474,6 +1474,8 @@ end
     @test given(; state.losses).losses === state.losses
     zero_state, messages = with_warnings(() -> build((x, y, vx, vy) -> zero(T)))
     @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+    negative_state, messages = with_warnings(() -> build((x, y, vx, vy) -> -one(T)))
+    @test negative_state.losses.clipped === one(T) && length(messages) == 1
 end
 
 @testset "Three-argument 2D coadjoint_maxwell_step! infers state type, $T" for T in (

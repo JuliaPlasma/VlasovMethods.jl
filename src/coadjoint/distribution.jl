@@ -310,10 +310,10 @@ const _LOSS_BOUNDS = (; rank = 5e-3, clipped = 5e-3, outside = 1e-3)
 _no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside = zero(T))
 
 # The losses `clipped` and `outside` of the profile `f(I, v)` at the positions `I` and the
-# velocities `v`, a tuple with one component per vector of `velocities`. `outside` samples one more
-# period of the lattice on each side, `periods` in each direction. The sums run in `T`, first over
-# the positions, so that the rounding error grows with the number of positions plus that of
-# velocities and not with their product.
+# velocities `v`, a tuple with one component per vector of `velocities`, and whether each is the
+# share of a zero sum. `outside` samples one more period of the lattice on each side, `periods` in
+# each direction. The sums run in `T`, first over the positions, so that the rounding error grows
+# with the number of positions plus that of velocities and not with their product.
 function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vector{T}},
         periods::NTuple{D, T}) where {T <: AbstractFloat, F, D}
     plus = minus = outside = zero(T)
@@ -335,7 +335,9 @@ function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vecto
         end
     end
     share(lost) = iszero(lost) ? zero(T) : lost / (plus + lost)
-    return (; clipped = share(minus), outside = share(outside))
+    return (; clipped = share(minus), outside = share(outside),
+        no_clipped = iszero(plus) && iszero(minus),
+        no_outside = iszero(plus) && iszero(outside))
 end
 
 # The product of the factors of a profile that its constructor clips one by one: negative where a
@@ -346,16 +348,20 @@ function _clipped_product(factors...)
 end
 
 # The field `losses` of a state that keeps the trace `kept` of the trace `total` of all modes. A
-# profile that is a product of `factors` has the clipped and outside shares 1 - Π(1 - loss). Logs a
-# warning where a loss is above its bound.
+# profile that is a product, with the losses `factors` of each factor, has the clipped and outside
+# shares 1 - Π(1 - loss). Logs a warning where a loss is above its bound.
 function _report_losses(::Type{T}, caller::AbstractString, kept::Real, total::Real,
-        factors::@NamedTuple{clipped::T, outside::T}...) where {T <: AbstractFloat}
+        factors::NamedTuple...) where {T <: AbstractFloat}
     rank = iszero(total) ? zero(T) : max(zero(T), convert(T, 1 - kept / total))
-    either(a, b) = a + b * (one(T) - a)
-    clipped = foldl(either, map(l -> l.clipped, factors))
-    outside = foldl(either, map(l -> l.outside, factors))
+    # A factor with a zero sum makes the sum of the product zero, and a NaN stays
+    function join_shares(share, is_zero)
+        joint = foldl((a, b) -> a + b * (one(T) - a), map(share, factors))
+        return any(is_zero, factors) ? zero(T) * joint : joint
+    end
+    clipped = join_shares(l -> l.clipped, l -> l.no_clipped)
+    outside = join_shares(l -> l.outside, l -> l.no_outside)
     losses = (; rank, clipped, outside)
-    if !all(map(<=, values(losses), values(_LOSS_BOUNDS)))
+    if !all(map((loss, bound) -> loss <= T(bound), values(losses), values(_LOSS_BOUNDS)))
         shown = map(l -> round(l; sigdigits = 2), losses)
         @warn "$caller: the state does not hold all of f0. It drops the share $(shown.rank) of " *
               "the trace by its rank, $(shown.clipped) of f0 by clipping negative values, and at " *

@@ -1106,12 +1106,23 @@ end
 
     @testset "zero profile and full rank" begin
         none(x...) = zero(T)
-        for args in ((none,), (none, gy, Fvx, Fvy))
-            state, _ = with_warnings(() -> CoadjointOrbitDistribution2D(b, args...))
-            @test state.Λ == [zero(T)] && state.losses.rank === zero(T)
+        # The product is zero where one factor is, whatever the others lose
+        for args in ((none,), (none, gy, Fvx, Fvy), (gx, gy, Fvx, none))
+            state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, args...))
+            @test state.Λ == [zero(T)] && isempty(messages)
+            @test state.losses === map(T, NO_LOSSES)
         end
-        state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, none))
-        @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        # A profile that is clipped as a whole, and factors whose product underflows
+        negative(x...) = -one(T)
+        for args in ((negative,), (negative, one, one, one))
+            state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, args...))
+            @test state.Λ == [zero(T)] && length(messages) == 1
+            @test state.losses === (; rank = zero(T), clipped = one(T), outside = zero(T))
+        end
+        tiny = T === Float64 ? 1e-170 : 1.0f-24
+        state, _ = with_warnings(() -> CoadjointOrbitDistribution2D(
+            b, x -> tiny, y -> tiny, Fvx, Fvy))
+        @test state.Λ == [zero(T)] && state.losses.outside > 0.01
         # A wide lattice that holds all of f0
         wide = CoadjointFourierBasis2D(T(4π), T(4π), 8, 8; hbar = T(2.5))
         g(x) = 1 + T(0.2) * cos(x / 2)

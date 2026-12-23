@@ -1193,8 +1193,17 @@ end
           state.losses
 
     none(x, v) = zero(T)
-    state, messages = with_warnings(() -> CoadjointOrbitDistribution3D(b, none, none, none))
-    @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+    for args in ((none, none, none), (fx, fy, none))
+        state, messages = with_warnings(() -> CoadjointOrbitDistribution3D(b, args...))
+        @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+    end
+    # A factor that is clipped as a whole, and factors whose product underflows
+    state, _ = with_warnings(() -> CoadjointOrbitDistribution3D(b, fx, (y, v) -> -one(T), fz))
+    @test state.Λ == [zero(T)] && state.losses.clipped === one(T)
+    tiny = T === Float64 ? 1e-110 : 1.0f-16
+    state, _ = with_warnings(() -> CoadjointOrbitDistribution3D(
+        b, ntuple(_ -> (x, v) -> tiny * maxwellian(v), 3)...))
+    @test state.Λ == [zero(T)] && state.losses.outside > 0.01
     wide = CoadjointFourierBasis3D(T(4π), T(4π), T(4π), 6, 6, 6; hbar = T(4))
     m(x, v) = maxwellian(v)
     state, messages = with_warnings(() -> CoadjointOrbitDistribution3D(wide, m, m, m))

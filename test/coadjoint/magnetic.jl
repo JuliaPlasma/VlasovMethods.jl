@@ -1355,10 +1355,18 @@ end
             () -> coadjoint_landau_distribution(b3, none, none, none),
             () -> coadjoint_landau_maxwell_state(
             b3, none, none, none, none, none, none, none, none, none))
-            state = with_warnings(build)[1]
-            @test state.Λ == [zero(T)] && state.losses.rank === zero(T)
+            state, messages = with_warnings(build)
+            @test state.Λ == [zero(T)] && isempty(messages)
+            @test state.losses === map(T, NO_LOSSES)
         end
-        state, messages = with_warnings(() -> coadjoint_landau_distribution(b2, none, none))
-        @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        negative(x...) = -one(T)
+        for build in (() -> coadjoint_landau_distribution(b2, negative, F),
+            () -> coadjoint_landau_distribution(b3, negative, F, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, negative, F, Fz, (x, y, z) -> sin(2 * y / 3), none, none, none, none, none))
+            state, messages = with_warnings(build)
+            @test state.Λ == [zero(T)] && length(messages) == 1
+            @test state.losses.clipped === one(T)
+        end
     end
 end

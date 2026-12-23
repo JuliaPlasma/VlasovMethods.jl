@@ -2103,9 +2103,19 @@ end
         @test given().losses === map(T, NO_LOSSES)
         @test given(; state.losses).losses === state.losses
         zero_axis(x, v) = zero(T)
-        zero_state, messages = with_warnings(() -> build(zero_axis, zero_axis, zero_axis))
-        @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+        for fs in ((zero_axis, zero_axis, zero_axis), (fx, zero_axis, fz))
+            zero_state, messages = with_warnings(() -> build(fs...))
+            @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+        end
+        # A factor that is clipped as a whole, and factors whose product underflows
+        clipped_state, _ = with_warnings(() -> build(fx, (y, v) -> -one(T), fz))
+        @test clipped_state.Λ == [zero(T)] && clipped_state.losses.clipped === one(T)
     end
+    tiny = T === Float64 ? 1e-110 : 1.0f-16
+    small = ntuple(_ -> (x, v) -> tiny * maxwellian(v), 3)
+    state, _ = with_warnings(() -> CoadjointMaxwellState3D(
+        b, small..., none, none, none, none, none, none; q))
+    @test state.Λ == [zero(T)] && state.losses.outside > 0.01
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (
