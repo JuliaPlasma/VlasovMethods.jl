@@ -141,7 +141,7 @@ function _idft3(Ah::AbstractArray{Complex{T}, 3}) where {T <: AbstractFloat}
     return out ./ T(Nx * Ny * Nz)
 end
 
-# Round-off bound of every tolerance in this file, with one factor for Float32 and Float64:
+# Round-off bound of the FFT-based quantities, with one factor for Float32 and Float64:
 # each of `s` FFT-based stages on an `n`-point grid rounds once per butterfly level, and the
 # stages accumulate linearly, so a relative error stays below s * log2(n) * eps(T).
 function _roundoff_tol(::Type{T}, s::Int, n::Int) where {T <: AbstractFloat}
@@ -171,7 +171,7 @@ end
     basis = CoadjointFourierBasis3D((ax, bx), (ay, by), (az, bz), Nx, Ny, Nz; hbar)
     # s = 4: a transform pair for the projection and one for the divergence it is checked by;
     # s = 8: the field chain (A, E_perp, curl, Poisson solve), a transform pair each.
-    # Observed maxima over both precisions: 2.75 eps and 14.7 eps, against 26.3 eps and 52.7 eps.
+    # Observed maxima over both precisions: 2.75 eps and 9.0 eps, against 26.3 eps and 52.7 eps.
     tol_div = _roundoff_tol(T, 4, Nx * Ny * Nz)
     tol_exact = _roundoff_tol(T, 8, Nx * Ny * Nz)
 
@@ -502,11 +502,32 @@ end
         (zero(T), Lx), (zero(T), Ly), (zero(T), Lz), Nx, Ny, Nz; hbar)
     b_s = CoadjointFourierBasis3D(
         (sx, sx + Lx), (sy, sy + Ly), (sz, sz + Lz), Nx, Ny, Nz; hbar)
-    inv_u = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_u; q, rmax = 6))
-    inv_s = coadjoint_maxwell_invariants(_make_maxwell_3d_state(b_s; q, rmax = 6))
-    for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z,
-        :energy_E_long, :energy_E_perp, :energy_B, :purity_casimir, :cubic_casimir)
-        @test isapprox(getfield(inv_u, k), getfield(inv_s, k); rtol = tol_exact)
+    # The states keep all N = Nx Ny Nz orbitals. A cut between two close weights mixes the
+    # orbitals on its two sides by the rounding error over their gap, and so moves the kinetic
+    # energies; with no cut, no gap enters. A backward-stable SVD moves each singular value of
+    # the factor B, U Λ U' = B B', by at most p(N) eps(T) σ₁, with p(N) = N taken here. The
+    # invariants have degree at most 6 in B, the degree of the cubic Casimir.
+    N_shift = Nx * Ny * Nz
+    tol_shift = T(6 * N_shift) * eps(T)
+    # A non-uniform A takes the dense factor, a uniform A the separable one
+    dense_state(b) = _make_maxwell_3d_state(b; q, rmax = N_shift, rtol = zero(T))
+    function separable_state(b)
+        gx = _separable_axis_vm3d(
+            T, b.Lx; a0 = first(b.x_domain), alpha = T(0.18), v_drift = T(0.15))
+        gy = _separable_axis_vm3d(T, b.Ly; a0 = first(b.y_domain), alpha = T(0.14),
+            v_drift = -T(0.12), use_sin = true)
+        gz = _separable_axis_vm3d(
+            T, b.Lz; a0 = first(b.z_domain), alpha = T(0.16), v_drift = T(0.10))
+        return CoadjointMaxwellState3D(
+            b, gx, gy, gz, Ax_c, Ay_c, Az_c, Z, Z, Z; q, rmax = N_shift, rtol = zero(T))
+    end
+    for make_state in (dense_state, separable_state)
+        inv_u = coadjoint_maxwell_invariants(make_state(b_u))
+        inv_s = coadjoint_maxwell_invariants(make_state(b_s))
+        for k in (:mass, :energy_kinetic_x, :energy_kinetic_y, :energy_kinetic_z,
+            :energy_E_long, :energy_E_perp, :energy_B, :purity_casimir, :cubic_casimir)
+            @test isapprox(getfield(inv_u, k), getfield(inv_s, k); rtol = tol_shift)
+        end
     end
 
     # 6. Zero/negative clipping, truncation, and rescale_mass

@@ -2908,3 +2908,44 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
   its pull request
+
+### K319 · At a large step, the implicit plasma substep of `coadjoint_maxwell_step!` can lose orthonormality far above rounding, because each Krylov solve bounds its residual relative to the right-hand side and not to the solution.
+
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_krylov_solve!(`
+- **evidence:** each column `û` of the Cayley system `S û = b` ends at a residual of at most
+  `16 eps(T) ‖b‖`, so its forward error is up to `16 eps(T) ‖b‖ / ‖û‖`. On the state of
+  `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl` (`L = 4π`, `rmax = 4`,
+  `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`) on
+  `CoadjointSplineBasis((0, L), 32, 3; hbar)`,
+  `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)` at `dt = 10 hx`
+  (`ωp·dt = 5.16`) raises the largest `‖b‖ / ‖û‖` of a step from 7.8 at step 1 to 254 at step 10
+  and to 1.0e4 at step 15. Over 200 runs from one-ulp changes of the initial orbitals, the largest
+  `max_orthonormality_error` in `Float32` is 82 `eps(T)` at step 10 and 1747 `eps(T)` (2.1e-4) at
+  step 15, and 6 runs exceed `1e-4` at step 15; in `Float64` it is 90 and 144 `eps(T)`. With both
+  Krylov tolerances 1024 times larger, the error at step 10 is 5.1e-3 in `Float32` and 1.2e-11 in
+  `Float64`, so it follows the residual bound. On `CoadjointFourierBasis((0, L), 64; hbar)` with
+  the same `dt`, the error after 15 steps is 1334 `eps(T)` in `Float64` (Julia 1.13.5, Apple M4
+  Max). The docstring of `CoadjointMaxwellSplitting` (`src/coadjoint/maxwell_integrator.jl`
+  `old and new density, unitary in the metric of the basis to`) and the manual
+  (`docs/src/manual/lowrank.md` `the metric of the basis to rounding: each Krylov solve ends`)
+  state that the transform is unitary to rounding, without this limit.
+- **kind:** defect
+- **found:** 2026-12-23, a CI run on Linux, where the CFL-free testset of
+  `test/coadjoint/maxwell_integrator.jl` gave 1.7e-4 in `Float32` after step 15
+
+### K320 · With `diamagnetic = true`, the energy of a perturbed 1D2V Maxwell state grows by a factor of 7e4 in 15 steps at `ωp·dt = 5.16`, and the test of the CFL-free stepping does not check the energy.
+
+- **location:** `test/coadjoint/maxwell_integrator.jl` `@testset "CFL-free (c*dt/hx = 10)`,
+  `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
+- **evidence:** on the state of `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl`
+  (`L = 4π`, `rmax = 4`, `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`),
+  `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)` at `dt = 10 (4π / 32)`
+  (`ωp·dt = 5.16`) raises the energy of `coadjoint_maxwell_invariants` in 15 steps from 15.28 to
+  1.087e6 on 32 cubic spline elements, to 1.144e6 on 32 Fourier modes and to 1.174e6 on 64
+  Fourier modes, in `Float64`. At half that step (`ωp·dt = 2.58`) it is 15.63 after 15 steps and
+  16.58 after 30 steps, on the 32 spline elements and on the 64 Fourier modes (Julia 1.13.5). The
+  testset takes `dt = 10 hx`, which is the larger step on its spline basis and the smaller one on
+  its Fourier basis. It checks that the fields are finite, and the mass, the purity and the
+  orthonormality, but not the energy. The cause of the growth is not located.
+- **kind:** defect
+- **found:** 2026-12-23, the analysis of a CI failure of that testset
