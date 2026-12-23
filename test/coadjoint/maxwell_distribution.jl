@@ -3,6 +3,8 @@ using SparseArrays
 using Test
 using VlasovMethods
 
+include("../helpers/losses.jl")
+
 struct _ZeroBasedMaxwellVector{T} <: AbstractVector{T}
     data::Vector{T}
 end
@@ -1008,4 +1010,55 @@ end
     inv_uf = coadjoint_maxwell_invariants(st_uf)
     @test isnan(inv_uf.momentum_y_physical)
     @test any(isnan, coadjoint_maxwell_fields(st_uf).ϕ)
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    L = T(4π)
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    f(x, v1, v2) = (T(0.9) + cos(x / 2)) * maxwellian(v1 - T(0.2)) * maxwellian(v2)
+    q, A1_bar = T(1.3), T(0.4)
+    A2(x) = T(0.5) * sin(x / 2)
+    lo, hi, Np2 = T(-1.8), T(2.2), 6
+    hp2 = (hi - lo) / Np2
+    nodes = T[lo + (l - T(0.5)) * hp2 for l in 1:Np2]
+    for b in (CoadjointFourierBasis((zero(T), L), 16; hbar = T(0.75)),
+        CoadjointSplineBasis((zero(T), L), 16, 3; hbar = T(0.75)))
+        build(f0; kw...) = CoadjointMaxwellState(
+            b, f0, (lo, hi), Np2, A2, x -> zero(T); q, A1_bar, kw...)
+        raw = build(f; rmax = 7, rescale_mass = false)
+        state, messages = with_warnings(() -> build(f; rmax = 7))
+        # The positions carry their weight and the value of A2 that the state stores
+        spline = b isa CoadjointSplineBasis
+        x, w = spline ? (b.xq, b.wq) : (b.x, fill(b.hx, 16))
+        a = spline ? b.B0T * state.A2 : state.A2
+        kinetic(j, p1, p2) = w[j] * f(x[j], p1 - q * A1_bar, p2 - q * a[j])
+        reference = reference_losses(kinetic, (eachindex(x),), (b.v, nodes))
+        rank = 1 - sum(Float64, raw.Λ) / sum(Float64, build(f; rtol = 0).Λ)
+        @test min(rank, reference.clipped, reference.outside) > 5e-3
+        @test holds_losses(state, rank, reference.clipped, reference.outside)
+        @test raw.losses === state.losses
+        @test startswith(only(messages), "CoadjointMaxwellState: ")
+
+        given(; kw...) = CoadjointMaxwellState(b, state.U, state.Λ, state.p2_nodes,
+            state.p2_weights, state.slice_ranges, state.A2, state.E2; q, A1_bar, kw...)
+        @test given().losses === map(T, NO_LOSSES)
+        @test given(; state.losses).losses === state.losses
+        zero_state, messages = with_warnings(() -> build((x, v1, v2) -> zero(T)))
+        @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+        # A profile that is not finite at a kinetic velocity beyond the lattice only
+        v_edge = maximum(abs, b.v) + b.hv / 2
+        edge(x, v1, v2) = abs(v1 + q * A1_bar) > v_edge ? T(NaN) : f(x, v1, v2)
+        nan_state, messages = with_warnings(() -> build(edge; rmax = 7))
+        @test isnan(nan_state.losses.outside) && length(messages) == 1
+        @test nan_state.U == state.U && nan_state.Λ == state.Λ
+    end
+    # One p2 node, and a lattice that holds f0
+    b = CoadjointFourierBasis((zero(T), L), 32; hbar = T(0.75))
+    narrow(x, v1, v2) = maxwellian(v1) * exp(-50 * v2^2)
+    for (Np2, p2_domain) in ((1, (-1, 1)), (24, (-6, 6)))
+        state, messages = with_warnings(
+            () -> CoadjointMaxwellState(
+            b, narrow, p2_domain, Np2, zeros(T, 32), zeros(T, 32)))
+        @test maximum(state.losses) < 1e-6 && isempty(messages)
+    end
 end

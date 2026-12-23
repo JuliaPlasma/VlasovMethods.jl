@@ -5,6 +5,8 @@ using Test
 using VlasovMethods
 using VlasovMethods: AbstractCoadjointBasis, DistributionFunction
 
+include("../helpers/losses.jl")
+
 struct _ZeroBasedVector{T} <: AbstractVector{T}
     data::Vector{T}
 end
@@ -1238,5 +1240,100 @@ end
                                                                              T(2))
             @test all(isfinite, H_giant) && minimum(H_giant) >= zero(T)
         end
+    end
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    L = T(4π)
+    name = "CoadjointOrbitDistribution"
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    f(x, v) = (1 + T(0.4) * cos(x / 2)) * maxwellian(v - T(0.3))
+    signed(x, v) = maxwellian(v) * (1 + T(0.2) * cos(x / 2) - v^2 / 4)
+    fourier(ħ) = CoadjointFourierBasis((zero(T), L), 32; hbar = T(ħ))
+    b = fourier(0.75)
+    build(b, f; kw...) = with_warnings(() -> CoadjointOrbitDistribution(b, f; kw...))
+
+    @testset "against sums over the lattice" begin
+        spline = CoadjointSplineBasis((zero(T), L), 32, 3; hbar = T(0.25))
+        weights = Dict(zip(spline.xq, spline.wq))
+        for (b, f, rmax, warns) in ((b, f, 32, 0), (b, f, 8, 1), (b, signed, 32, 1),
+            (fourier(0.25), f, 32, 1), (spline, f, 32, 1), (spline, signed, 6, 1))
+            x, weight = b === spline ? (b.xq, x -> weights[x]) : (b.x, x -> b.hx)
+            reference = reference_losses(f, (x,), (b.v,); weight)
+            raw, _ = build(b, f; rmax, rescale_mass = false)
+            state, messages = build(b, f; rmax)
+            # On splines the projection drops a part of f that the trace of all modes excludes too
+            all_modes = build(b, f; rtol = 0)[1]
+            rank = 1 - sum(Float64, raw.Λ) / sum(Float64, all_modes.Λ)
+            @test holds_losses(state, rank, reference.clipped, reference.outside)
+            b === spline ||
+                @test isapprox(sum(all_modes.Λ), reference.mass * b.hv; rtol = 512 * eps(T))
+            @test raw.losses === state.losses
+            @test length(messages) == warns
+            @test all(startswith("$name: "), messages)
+            warns == 0 || @test all(values(state.losses)) do loss
+                occursin(string(round(loss; sigdigits = 2)), only(messages))
+            end
+        end
+        # Controls: each case has the loss that it is built for
+        @test build(b, f; rmax = 8)[1].losses.rank > 0.1
+        @test build(b, signed)[1].losses.clipped > 0.02
+        @test build(fourier(0.25), f)[1].losses.outside > 0.04
+        @test build(b, f; rtol = 0)[1].losses.rank === zero(T)
+    end
+
+    @testset "given factors" begin
+        d = CoadjointOrbitDistribution(b, f; rmax = 8)
+        copied, messages = with_warnings(
+            () -> CoadjointOrbitDistribution(b, d.U, d.Λ))
+        @test copied.losses === map(T, NO_LOSSES) && isempty(messages)
+        @test CoadjointOrbitDistribution(b, d.U, d.Λ; losses = d.losses).losses ===
+              d.losses
+        @test isconst(typeof(d), :losses) && isconcretetype(fieldtype(typeof(d), :losses))
+        @test_throws r"const field .losses" d.losses = copied.losses
+    end
+
+    @testset "zero, non-finite and extreme profiles" begin
+        edge = maximum(abs, b.v) + b.hv / 2
+        zero_state, messages = build(b, (x, v) -> zero(T))
+        @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+        # A state with no mass on the lattice reports what it does not hold
+        for (g, loss) in (((x, v) -> -maxwellian(v), :clipped),
+            ((x, v) -> abs(v) > edge ? one(T) : zero(T), :outside))
+            state, messages = build(b, g)
+            @test state.Λ == [zero(T)] && length(messages) == 1
+            @test state.losses === merge(map(T, NO_LOSSES), NamedTuple{(loss,)}((one(T),)))
+        end
+        plain = CoadjointOrbitDistribution(b, f)
+        for bad in (T(NaN), T(Inf))
+            state, messages = build(b, (x, v) -> abs(v) > edge ? bad : f(x, v))
+            @test isnan(state.losses.outside) && length(messages) == 1
+            @test state.losses.rank === plain.losses.rank
+            @test state.losses.clipped === zero(T)
+            @test state.U == plain.U && state.Λ == plain.Λ
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution: f0 returned non-finite" CoadjointOrbitDistribution(
+                b, (x, v) -> bad)
+        end
+        @test_throws r"^DomainError.*beyond the table"s CoadjointOrbitDistribution(
+            b, (x, v) -> abs(v) > edge ? throw(DomainError(v, "beyond the table")) :
+                         f(x, v))
+        reference = CoadjointOrbitDistribution(b, signed; rmax = 8).losses
+        for scale in (3e8, 3e-8)
+            scaled = CoadjointOrbitDistribution(b, (x, v) -> T(scale) * signed(x, v); rmax = 8)
+            @test holds_losses(scaled, values(reference)...)
+        end
+    end
+
+    @testset "thresholds" begin
+        # One loss at a time, on both sides of its bound
+        report(kept, clipped, outside) = with_warnings() do
+            VlasovMethods._report_losses(
+                T, "caller", kept, one(T), (; clipped = T(clipped), outside = T(outside)))
+        end
+        @test isempty(report(T(0.9951), 4.9e-3, 9.9e-4)[2])
+        for losses in ((T(0.9949), 0, 0), (one(T), 5.1e-3, 0), (one(T), 0, 1.1e-3))
+            @test length(report(losses...)[2]) == 1
+        end
+        @test report(1 + eps(T), 0, 0)[1] === map(T, NO_LOSSES)
     end
 end

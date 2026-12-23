@@ -4,6 +4,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 const COADJOINT_3D_EXPORTS = (
     :CoadjointFourierBasis3D,
@@ -1164,4 +1165,38 @@ end
     coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
     @test eltype(d_reused.U) === Complex{T}
     @test d_reused.U == d_fresh.U
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    name = "CoadjointOrbitDistribution3D"
+    b = CoadjointFourierBasis3D(T(4π), T(3π), T(2.5π), 6, 4, 4; hbar = T(1.5))
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    fx(x, v) = (T(0.9) + cos(x / 2)) * maxwellian(v - T(0.4))
+    fy(y, v) = (T(0.8) + sin(2 * y / 3)) * maxwellian(T(0.8) * v)
+    fz(z, v) = (1 + T(0.3) * cos(T(0.8) * z)) * maxwellian(v) * (1 - v^2 / 20)
+    axes = (reference_losses(fx, (b.x,), (b.vx,)), reference_losses(fy, (b.y,), (b.vy,)),
+        reference_losses(fz, (b.z,), (b.vz,)))
+    mass = prod(a.mass for a in axes) *
+           (b.hx * b.hvx) * (b.hy * b.hvy) * (b.hz * b.hvz)
+
+    raw = CoadjointOrbitDistribution3D(b, fx, fy, fz; rmax = 20, rescale_mass = false)
+    state, messages = with_warnings(
+        () -> CoadjointOrbitDistribution3D(b, fx, fy, fz; rmax = 20))
+    rank = 1 - sum(Float64, raw.Λ) / mass
+    @test min(rank, minimum(a.outside for a in axes)) > 5e-3
+    @test holds_losses(state, rank, joint_loss((a.clipped for a in axes)...),
+        joint_loss((a.outside for a in axes)...))
+    @test raw.losses === state.losses
+    @test startswith(only(messages), "$name: ")
+    @test CoadjointOrbitDistribution3D(b, state.U, state.Λ).losses === map(T, NO_LOSSES)
+    @test CoadjointOrbitDistribution3D(b, state.U, state.Λ; state.losses).losses ===
+          state.losses
+
+    none(x, v) = zero(T)
+    state, messages = with_warnings(() -> CoadjointOrbitDistribution3D(b, none, none, none))
+    @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+    wide = CoadjointFourierBasis3D(T(4π), T(4π), T(4π), 6, 6, 6; hbar = T(4))
+    m(x, v) = maxwellian(v)
+    state, messages = with_warnings(() -> CoadjointOrbitDistribution3D(wide, m, m, m))
+    @test isempty(messages) && maximum(state.losses) < 1e-6
 end
