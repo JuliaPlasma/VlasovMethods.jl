@@ -2618,18 +2618,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K297 · The coadjoint constructors rescale the mass without a report of what the truncated state lost.
-
-- **location:** `src/coadjoint/distribution_3d.jl` `if rescale_mass && R < N_tot`,
-  `src/coadjoint/distribution_2d.jl`, and the keyword `rescale_mass` of the Maxwell states
-- **evidence:** The 2D example of the manual, `rmax = 12`, holds 38 % of the mass before the
-  rescaling, and its kinetic energy per mass is 0.23 instead of 1.0. The 3D example, `rmax = 8`,
-  holds 12 % and has 0.26 instead of 1.5. The mass of the returned state is right in both, so
-  nothing shows the loss. In 1D a lattice with `v_max = 2` for a wider `f₀` keeps 2.0 of a mass of
-  12.6, and the negative part of an `f₀` that changes sign is clipped, both without a message.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
 ### K300 · The Wigner readout, and the Husimi readout on `CoadjointFourierBasis`, repeat the state with the period `2πħ/hx` in `v`, and nothing reports a state that reaches the edge of the momentum lattice.
 
 - **location:** `src/coadjoint/readout.jl` `function _wigner_vel_matrix(`

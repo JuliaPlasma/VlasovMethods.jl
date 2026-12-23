@@ -431,8 +431,8 @@ orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier or sine basis o
 
 Construct a positive rank-``r`` coadjoint-orbit distribution from a phase-space function
 `f0(x, v)` via positive square-root factorisation. Negative values of `f0` are clipped to zero;
-any non-finite value throws `ArgumentError`. When `f0` is identically zero (or non-positive
-everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
+any non-finite value on the lattice throws `ArgumentError`. When `f0` is zero or negative on the
+whole lattice, returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
 Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
 and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
 mass when `rescale_mass` is `true`. Throws an `ArgumentError` on a [`CoadjointSineBasis`](@ref).

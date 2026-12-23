@@ -293,8 +293,8 @@ mode). For any other `A` it takes the singular value decomposition of the dense
 allocates about six to seven times as much (rising with `rmax`). Both keep the leading modes under the same `rmax` and `rtol`,
 and rescale `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
 Negative values of `fx`, `fy`, `fz` are clipped to zero independently per axis; non-real or
-non-finite values, and a velocity ``p - q A`` that overflows in `T`, throw `ArgumentError`. An
-identically zero or non-positive factor or underflowing weight product yields rank `1` with
+non-finite values on the lattice, and a velocity ``p - q A`` there that overflows in `T`, throw
+`ArgumentError`. An identically zero or non-positive factor or underflowing weight product yields rank `1` with
 `Λ = [zero(T)]` and a canonical unit orbital.
 
 The constructor stores what it dropped in `losses`, with the factors at the same ``p - q A``, and

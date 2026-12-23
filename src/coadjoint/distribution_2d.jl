@@ -313,8 +313,8 @@ when `Λ` is to hold the spectrum of ``\rho``.
     CoadjointOrbitDistribution2D(basis, f0; q = -one(T), rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
 Construct a positive rank-`R` 2D2V coadjoint-orbit distribution from `f0(x, y, vx, vy)` via
-positive square-root factorisation. Negative values are clipped to zero; non-finite values throw
-`ArgumentError`. An identically zero (or non-positive) `f0` yields rank `1` with `Λ = [zero(T)]`
+positive square-root factorisation. Negative values are clipped to zero; non-finite values on the
+lattice throw `ArgumentError`. An identically zero (or non-positive) `f0` yields rank `1` with `Λ = [zero(T)]`
 and a canonical unit orbital. Keeps `R = min(rmax, r_tol)` modes with
 ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one mode) and rescales `Λ` to preserve
 total projected mass when `rescale_mass && R < length(basis)`. Stores what it dropped in `losses`

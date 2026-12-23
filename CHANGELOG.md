@@ -166,6 +166,28 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **A coadjoint state reports what its constructor dropped of `f₀` (closes K297).** Every coadjoint
+  state has a new field `losses = (; rank, clipped, outside)`: the share of the trace that the rank
+  cut drops, the share of the negative part of `f₀` that is clipped, and the share of `f₀` beyond
+  the velocity lattice. Each constructor from a profile, `coadjoint_landau_distribution`,
+  `coadjoint_landau_maxwell_state` and `coadjoint_guiding_center_distribution` included, logs one
+  warning unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3`. Before, `rescale_mass = true`
+  gave a truncated state the right mass, so nothing showed the loss. The factors `U` and `Λ` do not
+  change. A state from given factors has three zeros, and the keyword `losses` of the constructors
+  from factors passes on those of another state.
+
+  **A constructor now calls `f₀` at velocities up to three times the edge of the lattice**, to find
+  `outside`. An error that `f₀` throws there reaches the caller, and a `NaN` or `Inf` there gives
+  `outside = NaN` with the warning. The 2D and the 3D examples of the manual held 38 % and 12 % of
+  the mass before the rescaling. They now take `rmax = 144` in 2D, and 8 × 6 × 6 modes with `ħ = 2`
+  and `rmax = 96` in 3D, and hold more than 99 %.
+- **The 3D Maxwell constructors test a potential against the velocity lattice alone.**
+  `CoadjointMaxwellState3D` takes its separable path where the span of each component of `q A`, and
+  `coadjoint_landau_maxwell_state` that of `coadjoint_landau_distribution` where each component
+  itself, is at most `16 eps(T)` times the largest lattice velocity of its axis. They also compared
+  `A` with a bound on the rounding error of its Coulomb-gauge projection, and with `16 eps(T)` times
+  `A` without a projection. A potential between the two bounds now takes the separable path, whose
+  state differs by round-off.
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
   (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
   default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic

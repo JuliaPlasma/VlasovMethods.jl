@@ -350,7 +350,7 @@ by weight ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \L
 at `rmax` through a group of equal weights keeps its lexicographically first members, and the
 selected state need not be symmetric under an exchange of axes. Negative values of `fx`, `fy`,
 `fz` are clipped to zero independently per
-axis; non-real or non-finite values throw `ArgumentError`. An identically zero (or non-positive)
+axis; non-real or non-finite values on the lattice throw `ArgumentError`. An identically zero (or non-positive)
 factor or underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit
 orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass && R < length(basis)`.
 In `losses`, `clipped` and `outside` join the losses ``l`` of the three axes to
