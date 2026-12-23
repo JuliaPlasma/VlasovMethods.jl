@@ -176,12 +176,14 @@ end
         C[2, 1] = im / sqrt(2)
         d = CoadjointOrbitDistribution(basis, _sine_orbitals(T, K, C), T[1])
         inv_d = coadjoint_invariants(d)
-        @test keys(inv_d) ==
-              (
-            :mass, :momentum, :energy_kinetic, :energy_potential, :energy, :purity_casimir)
+        # The basis has no readout of f, so the field `minimum` is absent.
+        @test keys(inv_d) === (:mass, :momentum, :energy, :evolved_energy, :l2,
+            :energy_kinetic, :energy_potential, :purity_casimir)
         for v in values(inv_d)
             @test v isa T
         end
+        @test inv_d.evolved_energy == inv_d.energy
+        @test inv_d.l2 ≈ inv(sqrt(2 * T(π) * hbar)) rtol = 16 * eps(T)
         @test inv_d.mass ≈ one(T) rtol = 16 * eps(T)
         @test inv_d.momentum ≈ -8 * hbar / (3 * L) rtol = 64 * eps(T)
         @test inv_d.energy_kinetic ≈ hbar^2 / 2 * (T(π) / L)^2 * T(5) / 2 rtol = 64 * eps(T)
@@ -209,6 +211,29 @@ end
         b1 = CoadjointSineBasis((zero(T), one(T)), 1; hbar)
         d_big = CoadjointOrbitDistribution(b1, ones(Complex{T}, 1, 1), [floatmax(T)])
         @test coadjoint_invariants(d_big).mass ≈ floatmax(T) rtol = 8 * eps(T)
+
+        # l2 avoids overflow and underflow from squaring Λ, and preserves zero states.
+        b_s = CoadjointSineBasis((zero(T), one(T)), K; hbar = one(T))
+        U_s = fill(Complex{T}(inv(sqrt(T(K)))), K, 1)
+        Λ_hi = T === Float32 ? T(6.0f19) : T(6.0e154)
+        Λ_lo = T === Float32 ? T(1.0f-30) : T(1.0e-200)
+        @test coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[zero(T)])).l2 ===
+              zero(T)
+        i_hi = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_hi]))
+        @test isfinite(i_hi.l2)
+        @test i_hi.l2 ≈ Λ_hi / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+        i_lo = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_lo]))
+        @test i_lo.l2 > zero(T)
+        @test i_lo.l2 ≈ Λ_lo / sqrt(T(2) * T(π)) rtol = 16 * eps(T)
+
+        # Dead zero-column orbital with huge weight preserves the live mode's l2.
+        Λ_dead = T === Float32 ? T(1.0f30) : T(1.0e250)
+        Λ_live = T === Float32 ? T(1.0f-18) : T(1.0e-150)
+        U_dead = hcat(zeros(Complex{T}, K), U_s)
+        i_dead = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_dead, T[Λ_dead, Λ_live]))
+        i_live = coadjoint_invariants(CoadjointOrbitDistribution(b_s, U_s, T[Λ_live]))
+        @test i_dead.l2 > zero(T)
+        @test i_dead.l2 ≈ i_live.l2 rtol = 16 * eps(T)
 
         # A rebound U or a resized Λ that no longer fits the basis
         U0 = d.U
@@ -373,7 +398,7 @@ end
     @test energy_drift(Float64, 4, 32) / energy_drift(Float64, 4, 64) >= 12
 end
 
-@testset "CoadjointSineBasis step edges and rollback" begin
+@testset "CoadjointSineBasis step edges" begin
     for T in (Float32, Float64)
         d = _sine_state(T, (0.0, 1.0), 8; hbar = 0.1)
         ws = CoadjointWorkspace(d)
@@ -389,34 +414,6 @@ end
                 d, CoadjointSplitting(2), ws, τ)
             @test d.U == U0
         end
-
-        # A kinetic phase overflow after the first potential kick rolls d.U back bit-exact.
-        for order in (2, 4)
-            @test_throws r"^coadjoint_step!: sine kinetic phase overflowed" coadjoint_step!(
-                d, CoadjointSplitting(order), ws, floatmax(T) / 4)
-            @test d.U == U0
-        end
-        # A potential-kick phase overflow rolls d.U back bit-exact too: with a large τ and a
-        # tiny hbar the kick phase of the first substep overflows.
-        dk = _sine_state(T, (0.0, 1.0), 8; hbar = 1e-12)
-        Uk = copy(dk.U)
-        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
-            dk, CoadjointSplitting(2), floatmax(T) / 4)
-        @test dk.U == Uk
-        # The second half kick of an order-2 step overflows after a finite first kick: the
-        # message names the sine kick, and d.U rolls back bit-exact.
-        b2 = CoadjointSineBasis((zero(T), one(T)), 4; hbar = T(1e-3))
-        U2 = zeros(Complex{T}, 4, 2)
-        U2[1, 1] = 1
-        U2[4, 2] = 1
-        d2 = CoadjointOrbitDistribution(b2, U2, fill(floatmax(T) / 1800, 2))
-        ws2 = CoadjointWorkspace(d2)
-        U20 = copy(d2.U)
-        _, ϕ0 = VlasovMethods._coadjoint_density_potential!(ws2.data, b2, copy(d2.U), d2.Λ)
-        @test all(isfinite, (T(0.5) * T(64)) .* ϕ0 ./ b2.hbar)
-        @test_throws r"^coadjoint_step!: sine potential kick phase overflowed" coadjoint_step!(
-            d2, CoadjointSplitting(2), ws2, T(64))
-        @test d2.U == U20
 
         # A workspace of another basis kind throws before any write.
         kind = r"^ArgumentError: coadjoint_step!: workspace basis kind"

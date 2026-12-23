@@ -552,9 +552,9 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative or non-finite Λ, non-finite U, and Bool entries in U / Λ
+    # Negative or non-finite Λ, non-finite U, and concrete Bool arrays U / Λ
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
-        T[-T(Inf), one(T)], Bool[true, false], Real[true, one(T)])
+        T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, bad_Λ)
     end
@@ -562,10 +562,6 @@ end
         basis, falses(Nx, Ny, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, fill(Complex(true, false), Nx, Ny, 2), Λ_ok)
-    U_any_bool = Array{Number, 3}(copy(U_ok))
-    U_any_bool[1, 1, 1] = true
-    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-        basis, U_any_bool, Λ_ok)
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -606,9 +602,9 @@ end
     @test size(dz_sep_uf) == (Nx, Ny, 1)
     @test dz_sep_uf.Λ == T[zero(T)]
 
-    # Non-finite or Bool f0 and invalid kwargs in general and separable constructors
+    # Non-finite f0 and invalid kwargs in general and separable constructors
     for bad_f in ((x, y, vx, vy) -> T(NaN), (x, y, vx, vy) -> T(Inf),
-        (x, y, vx, vy) -> -T(Inf), (x, y, vx, vy) -> true)
+        (x, y, vx, vy) -> -T(Inf))
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, bad_f)
     end
@@ -627,17 +623,14 @@ end
     # Separable constructor guards
     ok1(z) = one(T)
     nan1(z) = T(NaN)
-    bool1(z) = true
-    for bad1 in (nan1, bool1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, bad1, ok1, ok1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, bad1, ok1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, ok1, bad1, ok1)
-        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
-            basis, ok1, ok1, ok1, bad1)
-    end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, nan1, ok1, ok1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, nan1, ok1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, ok1, nan1, ok1)
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
+        basis, ok1, ok1, ok1, nan1)
     for bad_rx in (0, -1, Nx + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, ok1, ok1, ok1, ok1; rx = bad_rx)
@@ -1002,8 +995,7 @@ end
     @test isapprox(ep_ob_dens, ep_1d_dens; rtol = 5e-3)
 end
 
-@testset "2D2V coadjoint_step!: 0 B warm allocation and overflow rollback, $T" for T in (
-    Float64, Float32)
+@testset "2D2V coadjoint_step!: 0 B warm allocation, $T" for T in (Float64, Float32)
     Lx, Ly = T(4π), T(3π)
     Nx, Ny = 8, 6
     basis = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), Nx, Ny; hbar = one(T))
@@ -1020,45 +1012,6 @@ end
                   0
         end
     end
-
-    # Overflow in potential kick after first kinetic substep mutates d.U -> exact rollback
-    b_ov = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 4, 4; hbar = one(T))
-    # Pick non-uniform orbital so kinetic substep modifies U_ov and ϕ != 0
-    U_ov = zeros(Complex{T}, 4, 4, 1)
-    U_ov[1, 1, 1] = Complex{T}(T(0.6), zero(T))
-    U_ov[2, 2, 1] = Complex{T}(T(0.8), zero(T))
-    q_ov = T === Float32 ? T(1.0f15) : T(1.0e120)
-    τ_ov = T === Float32 ? T(1.0f20) : T(1.0e200)
-    d_ov = CoadjointOrbitDistribution2D(b_ov, U_ov, T[one(T)]; q = q_ov)
-    ws_ov = CoadjointWorkspace(d_ov)
-    U_saved = copy(d_ov.U)
-    for ord in (2, 4)
-        @test_throws r"^coadjoint_step!: 2D Fourier potential kick phase overflowed" coadjoint_step!(
-            d_ov, CoadjointSplitting(ord), ws_ov, τ_ov)
-        @test d_ov.U == U_saved
-    end
-
-    # Kinetic phase overflow also throws ErrorException and rolls back (half_τ * max(Tx+Ty) / hbar > floatmax(T))
-    b_kov = CoadjointFourierBasis2D(
-        (zero(T), T(2.0)), (zero(T), T(2.0)), 4, 4; hbar = one(T))
-    τ_kin_ov = floatmax(T)
-    d_kov = CoadjointOrbitDistribution2D(b_kov, U_ov, T[zero(T)]; q = -one(T))
-    ws_kov = CoadjointWorkspace(d_kov)
-    U_ksaved = copy(d_kov.U)
-    @test_throws r"^coadjoint_step!: 2D Fourier kinetic phase overflowed" coadjoint_step!(
-        d_kov, CoadjointSplitting(2), ws_kov, τ_kin_ov)
-    @test d_kov.U == U_ksaved
-
-    # Order-4 substep overflow when w1 * τ is finite, w0 * τ overflows to -Inf, and ϕ ≡ 0
-    L_sub_ov = T(1e10)
-    b_sub_ov = CoadjointFourierBasis2D(
-        (zero(T), L_sub_ov), (zero(T), L_sub_ov), 4, 4; hbar = one(T))
-    U_sub_ov = fill(Complex{T}(inv(T(4))), 4, 4, 1)
-    d_sub_ov = CoadjointOrbitDistribution2D(b_sub_ov, copy(U_sub_ov), T[zero(T)])
-    τ_w0_ov = floatmax(T) / T(1.5)
-    @test_throws Regex("^coadjoint_step!: 2D Fourier kinetic phase overflowed in $T\$") coadjoint_step!(
-        d_sub_ov, CoadjointSplitting(4), τ_w0_ov)
-    @test all(((a, b),) -> a === b, zip(d_sub_ov.U, U_sub_ov))
 end
 
 @testset "2D2V order-4 Yoshida composition, reversibility, and workspace reuse, $T" for T in (

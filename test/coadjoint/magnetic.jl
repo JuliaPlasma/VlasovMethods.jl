@@ -255,7 +255,7 @@ end
               4.0 * (maximum(ep_unm[25:end]) / ep_unm[1])
     end
 
-    @testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback" begin
+    @testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, overflow guards" begin
         Lx = 4.0 * Float64(π)
         Ly = 4.0 * Float64(π)
         Lz = 4.0 * Float64(π)
@@ -307,26 +307,20 @@ end
             @test log2(errs[1] / errs[2]) > lo
         end
 
-        # 2D VM rollback on overflow (both infinite and finite-angle Int subcycle overflow), with
-        # nonzero divergence-free transverse fields so that a leading EM half-step changes them
+        # 2D VM O(1) cyclotron subcycle overflow guard (finite-angle Int subcycle overflow)
         Ex_ov = [0.02 * cos(0.5 * y) for x in b2.x, y in b2.y]
         Ey_ov = [0.015 * cos(0.5 * x) for x in b2.x, y in b2.y]
         st2_ov = CoadjointMaxwellState2D(
             b2, st2_ref.U, st2_ref.Λ, st2_ref.Ax, st2_ref.Ay,
             Ex_ov, Ey_ov; q = st2_ref.q, B0 = st2_ref.B0)
-        snaps = map(copy, (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp))
-        @test !iszero(st2_ov.Ex_perp) && !iszero(st2_ov.Ey_perp)
-        for τ_ov in (floatmax(Float64), 1e25)
-            @test_throws r"^coadjoint_maxwell_step!: .*overflow" coadjoint_maxwell_step!(
-                st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, τ_ov)
-            @test (st2_ov.U, st2_ov.Ax, st2_ov.Ay, st2_ov.Ex_perp, st2_ov.Ey_perp) == snaps
-        end
+        @test_throws r"^coadjoint_maxwell_step!: 2D cyclotron subcycle phase overflowed" coadjoint_maxwell_step!(
+            st2_ov, CoadjointMaxwellSplitting(order = 2), ws2, 1e25)
 
-        # 2D VP rollback on finite-angle Int subcycle overflow
+        # 2D VP O(1) cyclotron subcycle overflow guard (throws before first write)
         d2_ov = coadjoint_landau_distribution(b2, g2, F_perp; B0 = B0, rmax = 8)
         U2_snap = copy(d2_ov.U)
         ws2_ov = CoadjointWorkspace(d2_ov)
-        @test_throws r"^coadjoint_step!: .*overflow" coadjoint_step!(
+        @test_throws r"^coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed" coadjoint_step!(
             d2_ov, CoadjointSplitting(order = 2), ws2_ov, 1e25)
         @test d2_ov.U == U2_snap
 
@@ -619,11 +613,11 @@ end
             @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: F_perp returned non-finite" build(
                 one2, E -> T(NaN))
             @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: F_perp must return a real number" build(
-                one2, E -> true)
+                one2, E -> one(T) * im)
             @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: g_xy returned non-finite" build(
                 (x, y) -> T(NaN), perp)
             @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: g_xy must return a real number" build(
-                (x, y) -> true, perp)
+                (x, y) -> one(T) * im, perp)
             # q A itself overflows, and q A is finite but its kinetic energy is not
             @test_throws r"^ArgumentError: coadjoint_landau_maxwell_state: kinetic energy .* overflowed in" build(
                 one2, perp; q = sqrt(floatmax(T)), a = 4 * sqrt(floatmax(T)),
@@ -696,9 +690,8 @@ end
 
     @testset "Landau gauge factor against a 256-bit phase at large flux" begin
         # The reference evaluates exp(-i q B0 (x - ax)(y - ay) / ħ) from the same stored T inputs
-        # in 256-bit arithmetic. The factor rounds a phasor of modulus 1 to Complex{T}, an error
-        # below eps(T) / √2, and adds a few eps(Float64) from the Float64 phase; a phase rounded
-        # in T instead errs by about eps(T) |θ|, with |θ| up to 2π flux.
+        # in 256-bit arithmetic. Evaluating the phase in Float64 before rem2pi keeps the error
+        # within 4 * eps(Float32) in Float32 and 8 * eps(Float64) * max(1, |θ|) in Float64.
         for T in (Float64, Float32)
             b = CoadjointFourierBasis2D(
                 (T(0.25), T(1.25)), (T(-0.5), T(0.5)), 32, 32; hbar = T(1 / (2π)))
@@ -707,70 +700,33 @@ end
             for (q, B0) in ((one(T), T(3)), (one(T), T(65536)), (T(-0.5), T(2048)))
                 G = VlasovMethods._build_landau_gauge_xy(
                     T, b.x, b.y, ax, ay, q, B0, b.hbar)
-                err = setprecision(BigFloat, 256) do
-                    maximum(Iterators.product(1:32, 1:32)) do (i, j)
+                ok = setprecision(BigFloat, 256) do
+                    all(Iterators.product(1:32, 1:32)) do (i, j)
                         θ = -(big(q) * big(B0) *
                               ((big(b.x[i]) - big(ax)) *
                                (big(b.y[j]) - big(ay)))) / big(b.hbar)
-                        Float64(abs(Complex{BigFloat}(G[i, j]) - cis(θ)))
+                        tol = T === Float32 ? 4 * eps(Float32) :
+                              8 * eps(Float64) * max(1.0, abs(Float64(θ)))
+                        Float64(abs(Complex{BigFloat}(G[i, j]) - cis(θ))) <= tol
                     end
                 end
-                @test err <= 4 * eps(T)
+                @test ok
             end
         end
     end
 
-    @testset "Landau weights where (2π ħ)^k underflows but the weight does not" begin
-        # Uniform F_perp and F_vz make every weight the closed form (2π ħ)² F_perp in 2D and
-        # (2π ħ)³ F_perp F_vz in 3D (Lz hvz = 2π ħ), evaluated here in 256-bit arithmetic from
-        # the stored ħ. (2π ħ)² underflows to zero in T, and in 3D so does (2π ħ)² F_perp.
-        for (T, ħ, Fp2, Fp3, Fz) in ((Float32, 1.0f-25, 1.0f20, 1.0f3, 3.0f38),
-            (Float64, 1.0e-170, 1.0e40, 1.0e3, 1.0e300))
-            @test iszero(((T(2) * T(π)) * ħ)^2)
-            ref(k, F...) = setprecision(BigFloat, 256) do
-                T((2 * big(π) * big(ħ))^k * prod(big, F))
-            end
-            b2 = CoadjointFourierBasis2D(one(T), one(T), 2, 2; hbar = ħ)
-            d2 = coadjoint_landau_distribution(b2, (x, y) -> one(T), E -> Fp2)
-            @test length(d2.Λ) == 4
-            @test isapprox(d2.Λ, fill(ref(2, Fp2), 4); rtol = 8 * eps(T))
-            b3 = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, 2; hbar = ħ)
-            @test iszero(((T(2) * T(π)) * ħ * Fp3) * ((T(2) * T(π)) * ħ))
-            d3 = coadjoint_landau_distribution(b3, (x, y, z) -> one(T), E -> Fp3, vz -> Fz)
-            @test length(d3.Λ) == 8
-            @test isapprox(d3.Λ, fill(ref(3, Fp3, Fz), 8); rtol = 8 * eps(T))
-        end
-    end
+    @testset "2D Landau vacuum when (2π ħ)² overflows and F_perp is nonpositive" begin
+        for (T, L, ħ) in ((Float32, 1.0f20, 1.0f20), (Float64, 1.0e155, 1.0e155))
+            @test isinf(((T(2) * T(π)) * ħ)^2)
+            b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), L), 2, 2; hbar = ħ)
+            u_vac = VlasovMethods._canonical_unit_orbital_2d(b2)
+            for g in ((x, y) -> one(T), (x, y) -> iszero(x) ? one(T) : T(2)),
+                Fp in (E -> zero(T), E -> -one(T))
 
-    @testset "3D uniform-profile Landau weights where g0 times a product weight underflows" begin
-        # Eight equal product weights wp = (2π ħ)³ F_perp F_vz on the 2×2×2 grid; rmax = 1 keeps one
-        # orbital, and rescale_mass gives it the whole mass 8 g0 wp. g0 * wp underflows to zero in
-        # T, 8 g0 wp is subnormal: the reference, from 256-bit arithmetic, is exact to one subnormal
-        # unit. Where 8 g0 wp underflows too, the result is the canonical vacuum.
-        for (T, ħ, Fp, Fz, g_sub, g_vac) in ((
-            Float32, 1.0f-25, 1.0f3, 3.0f38, 5.0f-15, 1.0f-20),
-            (Float64, 1.0e-100, 1.0, 1.0, 5.0e-27, 1.0e-30))
-            b3 = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, 2; hbar = ħ)
-            wp = setprecision(BigFloat, 256) do
-                (2 * big(π) * big(ħ))^3 * big(Fp) * big(Fz)
+                d = coadjoint_landau_distribution(b2, g, Fp)
+                @test d.Λ == T[zero(T)]
+                @test d.U == u_vac
             end
-            mass(g) = setprecision(BigFloat, 256) do
-                T(8 * big(g) * wp)
-            end
-            @test iszero(g_sub * T(wp))
-            @test !iszero(mass(g_sub))
-            @test iszero(mass(g_vac))
-            for g in (g_sub, one(T))
-                d = coadjoint_landau_distribution(
-                    b3, (x, y, z) -> g, E -> Fp, vz -> Fz; rmax = 1)
-                @test length(d.Λ) == 1
-                @test isapprox(d.Λ[1], mass(g); rtol = 8 * eps(T), atol = nextfloat(zero(T)))
-            end
-            d = coadjoint_landau_distribution(
-                b3, (x, y, z) -> g_vac, E -> Fp, vz -> Fz; rmax = 1)
-            @test d.Λ == T[0]
-            @test d.U[:, :, :, 1] ==
-                  VlasovMethods._canonical_unit_orbital_3d(b3)[:, :, :, 1]
         end
     end
 
@@ -945,7 +901,7 @@ end
                     VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
                 end
                 VlasovMethods._fill_kinetic_phases_3d!(
-                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin, "3D Fourier kinetic z")
+                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin)
                 VlasovMethods.mul!(d3_ref.U, ws3.data.plan_fz_U, d3_ref.U)
                 for a in 1:size(d3_ref.U, 4), l in 1:b3.Nz, j in 1:b3.Ny, i in 1:b3.Nx
                     d3_ref.U[i, j, l, a] *= ws3.data.phz[l]

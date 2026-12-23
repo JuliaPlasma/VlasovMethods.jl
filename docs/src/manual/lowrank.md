@@ -415,7 +415,11 @@ or from a phase-space function `f0(x, v)` via positive square-root factorisation
 rank truncation (`rmax`, `rtol`) and mass rescaling (`rescale_mass = true`). Exact operator
 invariants—mass, momentum, kinetic energy, electrostatic potential energy, total energy, and the
 purity Casimir ``\operatorname{Tr}(\rho^2) / (4\pi\hbar)``—are evaluated by
-[`coadjoint_invariants`](@ref).
+[`coadjoint_invariants`](@ref). Its first six fields, `mass`, `momentum`, `energy`,
+`evolved_energy`, `l2` and `minimum`, have the names of [`invariants`](@ref) for the full-order
+models. `energy` is the physical energy and equals `evolved_energy`, `l2` is the ``L^2`` norm of the
+Wigner function, and `minimum` is its least value on the ``N \times N`` lattice of the basis, which
+is negative for many states and takes ``O(N^3)`` time.
 
 Two phase-space readouts map the operator factors to arbitrary `(x_eval, v_eval)` grids:
 [`wigner_distribution`](@ref) evaluates the discrete Wigner function (also backing `d(x, v)` via
@@ -479,7 +483,8 @@ in the sine modes, with eigenvalues ``\tfrac{\hbar^2}{2}(m\pi/L)^2``, and the po
 ``-\partial_x^2 \phi = n - \bar{n}`` with ``\phi(a) = \phi(b) = 0`` and the uniform background
 ``\bar{n} = \mathrm{mass}/L``; both use FFTW's orthonormal DST-I. A state on this basis is
 built from factors, and [`coadjoint_invariants`](@ref), [`CoadjointWorkspace`](@ref) and
-[`coadjoint_step!`](@ref) with `CoadjointSplitting(2)` or `CoadjointSplitting(4)` apply to it:
+[`coadjoint_step!`](@ref) with `CoadjointSplitting(2)` or `CoadjointSplitting(4)` apply to it. The
+basis has no readout of ``f``, so its invariants have no field `minimum`:
 
 ```julia
 K = 32
@@ -518,9 +523,9 @@ K_j = \sqrt{h_s}\, L_j \quad (j = 1, 2) , \qquad
 \sum_{\ell=0}^{2} K_\ell^\dagger K_\ell = I ,
 ```
 
-and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each substep. The
-Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt` while one
-substep is enough, and at larger steps its error stays below a bound of order
+and re-diagonalises ``\rho' = \sum_{\ell=0}^{2} K_\ell \rho K_\ell^\dagger`` to rank `rmax` in each
+substep. The Gibbs state is a fixed point of the step for every `dt`. The step has order one in `dt`
+while one substep is enough, and at larger steps its error stays below a bound of order
 ``h_v^2 / T_{\mathrm{eq}}``. At a fixed ``\nu \Delta t`` the number of substeps grows as
 ``\hbar^{-2}``, and a step that needs more than 100 000 substeps throws an `ArgumentError`.
 
@@ -694,7 +699,7 @@ and cubic Casimir ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(48\pi^4\hbar^
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref)
 (`order = 2` symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4`
 Yoshida triple jump) and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm
-allocations and exact rollback of `d.U` on phase overflow:
+allocations:
 
 ```julia
 basis = CoadjointFourierBasis2D((0.0, 4π), (0.0, 4π), 16, 16; hbar = 1.0)
@@ -737,9 +742,9 @@ exactly, up to round-off.
 [`CoadjointMaxwellSplitting`](@ref) (`order = 2` Strang or `order = 4` Yoshida,
 `diamagnetic ∈ (true, false)`) via the four-piece Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}}``,
-recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step, Leray-projecting
-the summed substep exact closed-form continuity current ``(\Delta Q_x, \Delta Q_y)``, and rolling
-back all five mutable fields `(U, Ax, Ay, Ex_perp, Ey_perp)` on overflow. The state, the fields,
+recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)`` dynamically on each step and
+Leray-projecting the summed substep exact closed-form continuity current ``(\Delta Q_x, \Delta Q_y)``.
+The state, the fields,
 the invariants and the step evaluate in plain `T` arithmetic without rescaling intermediate
 quantities, so a step, state, or basis whose phases, ``\omega_p^2``, Casimirs, FFTs, or density
 sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
@@ -776,8 +781,7 @@ max_orthonormality_error)` with purity Casimir
 ``\operatorname{Tr}((G_{\mathrm{ov}}\Lambda)^3)/(192\pi^6\hbar^6)``.
 [`coadjoint_step!`](@ref) advances `d` in place using [`CoadjointSplitting`](@ref) (`order = 2`
 symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yoshida triple jump)
-and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations and bit-exact
-rollback of `d.U` on phase or orbital overflow:
+and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations:
 
 ```julia
 basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
@@ -832,9 +836,8 @@ and no longitudinal field.
 Peierls–Coulomb exact Hamiltonian splitting
 ``\mathcal{H} = \mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}} + \mathcal{H}_\phi + \mathcal{H}_x^{\mathrm{dia}} + \mathcal{H}_y^{\mathrm{dia}} + \mathcal{H}_z^{\mathrm{dia}}``,
 recomputing ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` dynamically on each step, applying
-the exact 3D Leray projection to the discrete continuity currents, allocating 0 B on warm calls
-with a preallocated [`CoadjointMaxwellWorkspace`](@ref), and restoring all seven mutable fields
-`(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact on overflow. The state, fields, invariants,
+the exact 3D Leray projection to the discrete continuity currents, and allocating 0 B on warm calls
+with a preallocated [`CoadjointMaxwellWorkspace`](@ref). The state, fields, invariants,
 and step evaluate in plain `T` arithmetic without rescaling intermediate quantities, so values near
 `floatmin(T)` or `floatmax(T)` can underflow or overflow:
 

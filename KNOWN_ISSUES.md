@@ -1178,28 +1178,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K180 · The four `measure_*` functions of `scripts/spline_parity_benchmark.jl` hold four copies of one sample loop, which differ only in the stepper and in how the coefficient matrix is formed.
 
-- **location:** `scripts/spline_parity_benchmark.jl:124`
-- **evidence:** `measure_galerkin` (lines 124–165), `measure_parity` (168–213),
-  `measure_lowrank_parity` (216–260) and `measure_projector_splitting` (263–307) each repeat the
-  initial energy drift and L² drift after the warm-up (lines 137, 183, 230, 277), the
-  `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and the running maxima of
-  both drifts (lines 140, 186, 233, 280), and the record `Dict` of the same keys (ending at lines
-  165, 213, 260, 307). A change of a drift or a key has to be made four times, and a copy that is
-  missed records a different quantity under the same key with no error.
+- **location:** `scripts/spline_parity_benchmark.jl` `function measure_galerkin(`
+- **evidence:** `measure_galerkin`, `measure_parity`, `measure_lowrank_parity` and
+  `measure_projector_splitting` each repeat the first changes of the invariants and of the L² norm
+  after the warm-up, the `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and
+  the running maxima, and the record `Dict` of the same keys. The entries of the two energies and
+  the mass come from one function, `conservation_entries`. A change of the L² drift or of another
+  key has to be made four times, and a copy that is missed records a different quantity under the
+  same key with no error.
 - **kind:** defect
 - **found:** #179
 
 ### K181 · `package_versions` and `write_record` exist in three copies in `scripts/`, and the record that they write does not identify the commit of VlasovMethods that made it.
 
-- **location:** `scripts/spline_parity_benchmark.jl:311`
-- **evidence:** `package_versions` is at `scripts/spline_parity_benchmark.jl:311`,
-  `scripts/spline_parity_probes.jl:227` and `scripts/geometric_integrators_scaling.jl:220`, with
-  the same body; `write_record` is at `scripts/spline_parity_benchmark.jl:383`,
-  `scripts/spline_parity_probes.jl:257` and `scripts/geometric_integrators_scaling.jl:130`, with
-  the same body. `scripts/options.jl`, which all three include, holds neither. The metadata of
-  each record is the Julia version, the threads, the load average and `pkgversion` of each
-  package; `grep -n "commit\|git"` over the three scripts finds nothing, so a record of an
-  unreleased branch carries the same `VlasovMethods` version as one of `main`.
+- **location:** `scripts/spline_parity_benchmark.jl` `function package_versions()`
+- **evidence:** `scripts/spline_parity_benchmark.jl`, `scripts/spline_parity_probes.jl` and
+  `scripts/geometric_integrators_scaling.jl` each define `function package_versions()` with the same
+  body and `function write_record(dir, record)` with the same body. `scripts/options.jl`, which
+  all three include, holds neither. The metadata of each record is the Julia version, the threads,
+  the load average and `pkgversion` of each package; `grep -n "commit\|git"` over the three scripts
+  finds nothing, so a record of an unreleased branch carries the same `VlasovMethods` version as
+  one of `main`.
 - **kind:** defect
 - **found:** #179
 
@@ -1287,25 +1286,16 @@ has left the file, or that lived only on a merged branch, stays taken.
   by `hbar`, the implicit plasma substep `_maxwell_implicit_plasma_step!` of
   `diamagnetic = true` evaluates `τ * λ_m`, `(ωp τ / 2)²` and the potential energies `V`, and
   `_maxwell_plasma_freq` and the Picard floor `phi_floor` evaluate their products in plain `T`
-  arithmetic. On overflow, the step throws `ErrorException` and rolls back all five mutable state
-  fields. In `Float32`, on `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with a
-  single orbital `U[1, 1] = 1`, `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0`
-  and `τ = 20.0f0`, `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
-  `coadjoint_maxwell_step!: Fourier potential kick phase overflowed in Float32`, although the phase
-  `τ * V / hbar` is finite. On `CoadjointSplineBasis((0.0f0, 1.0f-10), 8, 3; hbar = 1.0f-10)` with
-  `U = fill(ComplexF32(1 / sqrt(sum(sb.M))), 8, 1)`, `Λ = Float32[1.0f0]`,
-  `A2 = Float32[1.0f20, 0, 0, 0, 0, 0, 0, 0]`, `E2 = zeros(Float32, 8)`, and `τ = 1.0f-15`,
-  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `ErrorException:
-  coadjoint_maxwell_step!: spline potential overflowed in Float32` (and leaves all five state
-  fields bit-exact unchanged), and `diamagnetic = true` throws `spline implicit potential energy
-  overflowed in Float32`; on `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with
-  `U = fill(ComplexF32(2.0f19), 8, 1)` and `Λ = Float32[1.0f-38]`, `diamagnetic = false` throws
-  `ErrorException: coadjoint_maxwell_step!: spline initial potential overflowed in Float32` and
-  `diamagnetic = true` throws `spline implicit potential overflowed in Float32`; on
-  `CoadjointSplineBasis((0.0f0, 1.0f-12), 8, 3; hbar = 1.0f-10)` with `A1_bar = 1.0f20` and
-  `τ = 1.0f-25`, `diamagnetic = false` throws `ErrorException: coadjoint_maxwell_step!: spline
-  kinetic phase overflowed in Float32` and `diamagnetic = true` throws `spline implicit kinetic
-  phase overflowed in Float32`.
+  arithmetic without rescaling. Any substep throw (such as `DomainError` from `cis(±Inf)`,
+  `ArgumentError` from `CyclicBandedLU` on non-finite Padé entries, or `ErrorException` from outer
+  Picard, Krylov, or plasma-frequency checks) rolls back all five mutable state fields in 1D2V
+  `coadjoint_maxwell_step!`. For example, in `Float32`, on
+  `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 100.0f0)` with `U[1, 1] = 1`,
+  `Λ = Float32[0.0f0]`, `p2_nodes = Float32[1.0f19]`, `q = -1.0f0`, and `τ = 20.0f0`, the
+  intermediate `τ * V` overflows in `Float32` before division by `hbar` although `τ * V / hbar`
+  is finite; on `CoadjointSplineBasis((0.0f0, 4.0f0), 8, 3; hbar = 1.0f0)` with
+  `U = fill(ComplexF32(2.0f19), 8, 1)` and `Λ = Float32[1.0f-38]`, `abs2(Ψ_q)` overflows in
+  `Float32` before multiplication by `Λ`.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_maxwell_step!`
@@ -1333,15 +1323,15 @@ has left the file, or that lived only on a merged branch, stays taken.
   `phi_floor = (abs(mass) * basis.L) * c_floor`) evaluates `abs(mass) * L * c_floor`, and
   `coadjoint_hbar` (`src/coadjoint/distribution.jl` `function coadjoint_hbar(`) evaluates
   `L * V_eff` and `T(rank)`, all in plain `T` arithmetic. On
-  overflow, `coadjoint_step!` throws `ErrorException` and restores `d.U`. In `Float32`, on
   `CoadjointFourierBasis((0.0f0, Float32(4π)), 8; hbar = 1.0f10)` with a single orbital
-  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
-  `CoadjointSplitting(2)` throws `coadjoint_step!: Fourier kinetic phase overflowed in Float32`,
-  although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite. On
+  `U[1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `τ_sub * tm` overflows to `Inf32` before
+  division by `hbar` (although the phase `τ * maximum(T_kin) / hbar = 2.0e29` is finite), and
+  `cis(-Inf32)` throws `DomainError` without rolling back `d.U`. On
   `CoadjointSplineBasis((0.0f0, 1.0f6), 8, 3; hbar = 1.0f34)` with a constant normalised orbital,
-  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, it throws `coadjoint_step!: spline Picard floor
-  overflowed in Float32`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws `coadjoint_hbar:
-  resulting hbar = Inf is not finite and positive in Float32`, although `hbar = 3.2e35` is finite.
+  `Λ = Float32[1.0f34]` and `τ = 0.1f0`, `coadjoint_step!` throws `coadjoint_step!: spline Picard
+  floor overflowed in Float32` and restores `d.U`. `coadjoint_hbar(1.0f20, 1.0f20, 10_000)` throws
+  `coadjoint_hbar: resulting hbar = Inf is not finite and positive in Float32`, although
+  `hbar = 3.2e35` is finite.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain arithmetic for every element type,
   without rescaling, decided by the user on PR #193 and extended to `coadjoint_step!` and
@@ -1356,9 +1346,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)` and `Λ = Float32[1.0f-38]`, the exact product
   `Λ[1] |U[1, 1, 1]|² = 4` is finite, but `abs2(U[1, 1, 1])` overflows first, so
   `coadjoint_invariants(d)` returns `mass = Inf32` and `energy_kinetic = NaN32`, and
-  `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` throws
-  `ErrorException: coadjoint_step!: 2D Fourier potential kick phase overflowed in Float32` while
-  restoring `d.U` bit-exact.
+  `coadjoint_step!(d, CoadjointSplitting(2), ws, 0.1f0)` produces non-finite `ϕ` in
+  `_fourier_2d_density_potential!` and propagates the overflow in plain `Float32` arithmetic
+  without rolling back `d.U`.
 - **kind:** defect
 - **found:** 2026-12-06; a limit of the decided form: plain-`T` FFT, SVD, and orbital-square
   arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts (see K187)
@@ -1371,9 +1361,9 @@ has left the file, or that lived only on a merged branch, stays taken.
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 4, 4; hbar = 1.0f0)` with
   `U = fill(ComplexF32(2.0f19), 4, 4, 1)`, `Λ = Float32[1.0f-38]`, and zero electromagnetic
   fields, `coadjoint_maxwell_invariants(st)` returns `mass = Inf32` and `energy_kinetic_x = NaN32`,
-  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` throws
-  `ErrorException: coadjoint_maxwell_step!: 2D Fourier potential kick phase overflowed in Float32`
-  while restoring `(U, Ax, Ay, Ex_perp, Ey_perp)` bit-exact.
+  and `coadjoint_maxwell_step!(st, CoadjointMaxwellSplitting(2), ws, 0.1f0)` produces non-finite
+  `ϕ` in `_maxwell_2d_step_phi!` and propagates the overflow in plain `Float32` arithmetic without
+  rolling back the state fields.
 - **kind:** defect
 - **found:** 2026-12-07; a limit of the decided form: plain-`T` FFT, SVD, orbital-square, and
   field-square arithmetic without rescaling, decided plan-wide for the 2D2V coadjoint-orbit parts
@@ -1402,14 +1392,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `τ_kin * (Tx[i] + Ty[j])` and the potential kick (`src/coadjoint/distribution_2d.jl` `θ = -(τ_kick * (q * ϕij)) / hbar`) evaluates `τ_kick * (q * ϕ[i, j])`
   before the division by `hbar`, the Yoshida composition multiplies `τ` by its weights before
   the substeps, and `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_2d.jl` `purity = t2 / ((T(8) * T(π)^2) * h2)`, `src/coadjoint/distribution_2d.jl` `cubic = t3 / ((T(48) * (T(π)^2 * T(π)^2)) * (h2 * h2))`) evaluate `Λ^2`, `Λ^3`,
-  `hbar^2` and `hbar^4`, all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
-  `ErrorException` and restores `d.U`. In `Float32`, on
+  `hbar^2` and `hbar^4`, all in plain `T` arithmetic without per-step rollback. In `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
-  a single orbital `U[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `coadjoint_step!` with
-  `CoadjointSplitting(2)` throws `coadjoint_step!: 2D Fourier kinetic phase overflowed in
-  Float32`, although the phase `(τ / 2) * maximum(Tx + Ty) / hbar = 2.0e29` is finite. On
+  a single orbital `U[1, 1, 1] = 1`, `Λ = Float32[0]` and `τ = 1.0f19`, `τ_kin * t` overflows to
+  `Inf32` before division by `hbar` (although `(τ / 2) * maximum(Tx + Ty) / hbar = 2.0e29` is
+  finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis2D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2; hbar = 1.0f-10)`,
-  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message, because `w1 * τ` overflows.
+  `CoadjointSplitting(4)` with `τ = 2.8f38` overflows `w1 * τ` to `Inf32`.
   On
   `CoadjointFourierBasis2D((0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4; hbar = 1.0f10)` with
   `U[1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
@@ -1432,14 +1421,12 @@ has left the file, or that lived only on a merged branch, stays taken.
   currents form `q / (Lx * hy)` and `q / (hx * Ly)` (`src/coadjoint/maxwell_2d.jl` `fac_J0 = q / _axis_strip(basis, axis)`, with the strips at `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{1})`, `src/coadjoint/maxwell_2d.jl` `_axis_strip(basis::CoadjointFourierBasis2D, ::Val{2})`)
   and `q / k` (`src/coadjoint/maxwell_2d.jl` `qk = q / k`); and
   `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_2d.jl` `_casimirs_2d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs with `_casimirs_2d`, which forms
-  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic. On overflow,
-  `coadjoint_maxwell_step!` throws `ErrorException` and restores
-  `(U, Ax, Ay, Ex_perp, Ey_perp)`. In `Float32`, on
+  `Λ^2`, `Λ^3`, `hbar^2` and `hbar^4`; all in plain `T` arithmetic without per-step rollback. In
+  `Float32`, on
   `CoadjointFourierBasis2D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8; hbar = 1.0f10)` with
-  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `coadjoint_maxwell_step!` with
-  `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws `coadjoint_maxwell_step!: 2D Fourier
-  kinetic x phase overflowed in Float32` and restores `U` bit-exact, although the largest phase
-  `(τ / 2) * maximum(vx)^2 / 2 / hbar = 1.0e29` is finite. On
+  `U[1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields and `τ = 1.0f19`, `τ_sub * ((v1 * T(0.5)) * v1)`
+  overflows to `Inf32` before division by `hbar` (although `(τ / 2) * maximum(vx)^2 / 2 / hbar =
+  1.0e29` is finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis2D((0.0f0, 1.0f18), (0.0f0, 1.0f18), 4, 4; hbar = 1.0f18)` with
   `U = fill(ComplexF32(0.25), 4, 4, 1)`, `Λ = Float32[4.0f-4]` and `q = -1.0f20`, the step with
   `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0` throws
@@ -1499,15 +1486,13 @@ has left the file, or that lived only on a merged branch, stays taken.
   `coadjoint_maxwell_invariants` (`src/coadjoint/maxwell_3d.jl`
   `_casimirs_3d(G_ov, Λ, basis.hbar)`) evaluates the Casimirs via `_casimirs_3d`, forming `Λ^2`,
   `Λ^3`, `hbar^3`, and `hbar^6`; and the 1D/3D FFTs, SVDs, density sums, and field squares
-  evaluate without rescaling — all in plain `T` arithmetic. On overflow,
-  `coadjoint_maxwell_step!` throws `ErrorException` and restores
-  `(U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)` bit-exact. In `Float32`, on
+  evaluate without rescaling — all in plain `T` arithmetic without per-step rollback. In `Float32`,
+  on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
   with `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, zero fields, and `τ = 1.0f19`,
-  `coadjoint_maxwell_step!` with `CoadjointMaxwellSplitting(2; diamagnetic = false)` throws
-  `coadjoint_maxwell_step!: 3D Fourier kinetic x phase overflowed in Float32` and restores all
-  seven fields bit-exact, although the largest phase
-  `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite. On
+  `τ_sub * ((v1 * T(0.5)) * v1)` overflows to `Inf32` before division by `hbar` (although the
+  largest phase `(τ / 2) * (maximum(abs, vx)^2 / 2) / hbar = 1.0e29` is finite), and `cis(-Inf32)`
+  throws `DomainError`. On
   `CoadjointFourierBasis3D((0.0f0, 1.0f12), (0.0f0, 1.0f12), (0.0f0, 1.0f12), 4, 4, 4; hbar = 1.0f12)`
   with `U = fill(ComplexF32(0.125), 4, 4, 4, 1)`, `Λ = Float32[4.0f-4]`, zero fields, and
   `q = -1.0f20`, the step with `CoadjointMaxwellSplitting(2; diamagnetic = true)` and `τ = 0.25f0`
@@ -1528,20 +1513,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K204 · The phases of the 3D3V `coadjoint_step!` and the Casimirs, FFTs, and density sums of the 3D3V `coadjoint_invariants` overflow or underflow for steps, states, or bases near `floatmax(T)` or `floatmin(T)`.
 
-- **location:** `src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`
-- **evidence:** the 3D Fourier kinetic substep (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kin * ti) / hbar`, called at `src/coadjoint/distribution_3d.jl` `_fill_kinetic_phases_3d!(phx, basis.Tx`) evaluates
+- **location:** `src/coadjoint/distribution_3d.jl` `ph[i] = cis(-(τ_kin * ti) / hbar)`
+- **evidence:** the 3D Fourier kinetic substep (`src/coadjoint/distribution_3d.jl` `ph[i] = cis(-(τ_kin * ti) / hbar)`, called at `src/coadjoint/distribution_3d.jl` `_fill_kinetic_phases_3d!(phx, basis.Tx`) evaluates
   `τ_kin * T_axis[i]` and the potential kick (`src/coadjoint/distribution_3d.jl` `θ = -(τ_kick * (q * ϕijl)) / hbar`) evaluates
   `τ_kick * (q * ϕ[i, j, l])` before dividing by `hbar`; the Yoshida composition multiplies `τ` by
-  its weights before the substeps (`src/coadjoint/distribution_3d.jl` `w1, w0 = _yoshida_weights(T)`); `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_3d.jl` `purity = t2 / ((T(16) * pi3) * h3)`, `src/coadjoint/distribution_3d.jl` `cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))`)
+  its weights before the substeps (`src/coadjoint/distribution_3d.jl` `function _coadjoint_step_3d_impl!(`); `purity_casimir` and `cubic_casimir` (`src/coadjoint/distribution_3d.jl` `purity = t2 / ((T(16) * pi3) * h3)`, `src/coadjoint/distribution_3d.jl` `cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))`)
   evaluate `Λ^2`, `Λ^3`, `hbar^3`, and `hbar^6`; and the density sums, 3D FFTs, and 1D SVDs
-  evaluate without rescaling — all in plain `T` arithmetic. On overflow, `coadjoint_step!` throws
-  `ErrorException` and restores `d.U` bit-exact. In `Float32`, on
+  evaluate without rescaling — all in plain `T` arithmetic without per-step rollback. In `Float32`,
+  on
   `CoadjointFourierBasis3D((0.0f0, Float32(4π)), (0.0f0, Float32(4π)), (0.0f0, Float32(4π)), 8, 8, 8; hbar = 1.0f10)`
-  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `coadjoint_step!`
-  with `CoadjointSplitting(2)` throws `coadjoint_step!: 3D Fourier kinetic x phase overflowed in
-  Float32`, although the phase `(τ / 2) * maximum(Tx) / hbar = 1.0e29` is finite. On
+  with a single orbital `U[1, 1, 1, 1] = 1`, `Λ = Float32[0]`, and `τ = 1.0f19`, `τ_kin * ti`
+  overflows to `Inf32` before division by `hbar` (although `(τ / 2) * maximum(Tx) / hbar = 1.0e29`
+  is finite), and `cis(-Inf32)` throws `DomainError`. On
   `CoadjointFourierBasis3D((0.0f0, Float32(2π)), (0.0f0, Float32(2π)), (0.0f0, Float32(2π)), 2, 2, 2; hbar = 1.0f-10)`,
-  `CoadjointSplitting(4)` with `τ = 2.8f38` throws the same message because `w1 * τ` overflows. On
+  `CoadjointSplitting(4)` with `τ = 2.8f38` overflows `w1 * τ` to `Inf32`. On
   `CoadjointFourierBasis3D((0.0f0, 4.0f0), (0.0f0, 4.0f0), (0.0f0, 4.0f0), 4, 4, 4; hbar = 1.0f7)`
   with `U[1, 1, 1, 1] = 1` and `Λ = Float32[1.0f20]`, `coadjoint_invariants(d)` returns
   `purity_casimir = Inf32` and `cubic_casimir = NaN32`, where the exact values are `2.02e16` and
@@ -1589,7 +1574,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 ### K211 · No test runs the `B0 ≠ 0` branch of the 2D2V `coadjoint_maxwell_invariants` or checks the Vlasov–Maxwell energy with `B0 ≠ 0`.
 
 - **location:** `test/coadjoint/magnetic.jl`
-- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, rollback"
+- **evidence:** the testset "2D2V and 3D3V VM with B0: invariants, convergence, fields, overflow guards"
   calls `coadjoint_maxwell_invariants` only on the 3D state `st3`, and asserts no energy. The
   review of PR #211 reports that the order-4 energy error of the 2D2V Vlasov–Maxwell step with
   `B0 ≠ 0` is not monotone in `dt`, and asks whether the Yoshida stages lose order when their
@@ -1620,24 +1605,6 @@ has left the file, or that lived only on a merged branch, stays taken.
   `_maxwell_3d_step_axis!` in `src/coadjoint/maxwell_3d.jl` repeats the same pairs. One loop with a
   loop-invariant factor gives the same values, apart from the sign of a zero, and removes about
   50 lines; its effect on the zero-allocation warm steps is not measured.
-- **kind:** defect
-- **found:** PR #211
-
-### K215 · The compensated Landau gauge phase loses accuracy where the rounding error of a `Float64` product is subnormal, as for lengths near `1e-152` and `hbar` near `floatmin(Float64)`.
-
-- **location:** `src/coadjoint/magnetic.jl` `function _build_landau_gauge_xy(`
-- **evidence:** `_two_prod` returns the error of a product as `fma(a, b, -p)`, which is exact only
-  while that error is a normal number. In `_build_landau_gauge_xy`
-  (`src/coadjoint/magnetic.jl` `p, p_lo = _two_prod(dx, dy)`), the product of two coordinate
-  differences near `1e-153` has its error below `floatmin(Float64)`, so the error term loses bits,
-  and the division by an `hbar` near `floatmin` amplifies the loss. On
-  `CoadjointFourierBasis2D((0.0, 1.1 * 2.0^-506), (0.0, 1.2 * 2.0^-506), 4, 4; hbar = 2.0^-1022)`
-  with `q = 1` and `B0 = 0x1.30a3a85a80321p+37` (flux `3.5e13`, which the flux check accepts), the
-  gauge factor differs from a 256-bit evaluation of `exp(-i q B0 x y / ħ)` from the same stored
-  inputs by `1.02e-5` at node `(4, 4)` and by at most `1.74e-5`. With the lengths scaled by
-  `2^500` and `hbar` by `2^1000`, which leaves every phase unchanged, the error is at most
-  `5.2e-17`. A power-of-two scaling of the operands before the products removes the loss; no
-  physical setup of the solvers has lengths and `hbar` this small, so the code is not changed.
 - **kind:** defect
 - **found:** PR #211
 
@@ -2258,24 +2225,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** #239
 
-### K259 · The Newton–GMRES `f⁺` solve of the spline `ParitySplitting` with `stage2_solver = :gmres` throws `MAXITERS` in Float32 at a step at which the Float64 run converges; the cause is not located.
-
-- **location:** `src/splinebased/parity.jl` `the f⁺ solve of the spline parity splitting returned`
-- **evidence:** from `(1 + 0.2 cos(x/2)) e^{-v²/2}/√(2π) (1 + 0.3 v)` on a periodic cubic basis
-  of 16 cells of [0, 4π) and a cubic `Free()` basis of 29 cells of [−7.5, 7.5], with the default
-  `tol` and `max_iterations`, 10 steps of `τ = 0.025` in Float32 throw "the f⁺ solve of the spline
-  parity splitting returned MAXITERS, with ‖F‖ = 7219.4272 after 10 iterations", and the Float64
-  run converges; 10 steps of `τ = 0.01` converge in both types. VlasovMethods at `37858770` gives
-  the same message, so the GMRES forcing in the element type of the state does not cause it. The
-  stop is `‖F‖ ≤ tol ‖F₀ + f⁺ + f⁻‖` with `tol = 64 eps(T)`, and the norm of the initial
-  coefficients is 3.1303751 in Float32; a residual of 7219 is more than 2000 times that norm, so
-  the Newton iterate moves away from the solution, and the round-off of the residual does not set
-  this stop. At `τ = 0.1` both types throw `MAXITERS`, with `‖F‖ = 0.068839096` in Float32 and
-  `1.5344325e-12` in Float64; whether that run shares the cause of the `τ = 0.025` run is not
-  measured. Julia 1.13.5, `--check-bounds=auto`, GeometricSolvers 0.1.9.
-- **kind:** found late
-- **found:** 2026-12-14
-
 ### K260 · The convenience constructor `SplineDistribution(xdim, vdim, nknots, s_order, domain, …)` throws an `InexactError` for a `Rational` `domain` with `length_big_cell = 0`.
 
 - **location:** `src/distributions/spline_distribution.jl` `q = SplineQuadrature(axis)`
@@ -2602,19 +2551,6 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-20, the coadjoint hoist plan (phase-kick junctions only)
 
-### K286 · Direct internal calls to `_maxwell_2d_apply_leray!` and `_maxwell_3d_apply_leray!` partially mutate `E_perp` if an overflow occurs after earlier finite entries.
-
-- **location:** `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(`
-- **evidence:** Both `src/coadjoint/maxwell_2d.jl` `function _maxwell_2d_apply_leray!(` and
-  `src/coadjoint/maxwell_3d.jl` `function _maxwell_3d_apply_leray!(` assign `Ex_perp`, `Ey_perp`
-  (and `Ez_perp` in 3D) inside the same loop that checks `isfinite(ex_new)` / `isfinite(ey_new)`
-  (and `isfinite(ez_new)`). A direct internal call whose output is finite at earlier grid
-  indices and overflows at a later index mutates the earlier entries before throwing
-  `ErrorException`. Public `coadjoint_maxwell_step!` is unaffected because it restores all five
-  or seven mutable fields from backup on any throw.
-- **kind:** found late
-- **found:** 2026-12-20, round-1 critics of the coadjoint hoist pull request
-
 ### K287 · Scaling `Λ` to large magnitudes amplifies Yoshida-junction reused-potential phase round-off beyond `256 eps(T)`.
 
 - **location:** `src/coadjoint/integrator.jl` `function _strang_substep!(`
@@ -2670,48 +2606,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
 
-### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `tstep::Real; tol::Real = 4eps(T)`,
-  `src/splinebased/parity_midpoint.jl` `tol::Real = 64 * eps(T), max_iterations::Integer = 20`
-- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)`, `V = 6`, `τ = 0.05` and the shifted gauge,
-  `GalerkinMidpoint` with default arguments stops at step 1 on 32 × 64 and 64 × 128 cubic splines,
-  and at step 4 on 16 × 32. On 64 × 128 it needs `tol = 64eps(T)`. The smallest residual that the
-  solve reaches is 5.4, 15.9 and 74 `eps ‖A‖` for (16 × 32, `τ = 0.05`), (32 × 64, 0.05) and
-  (32 × 64, 0.2): it grows with the mesh and the step, so no fixed default fits every run. The
-  spline `ParityMidpoint` runs at `τ = 0.05` and 0.2 on 32 × 64 and stops at `τ = 0.5` with
-  `‖F‖ = 3.3e-13`. The tests pass a larger tolerance by hand.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K293 · Above its step limit, the spline `ParitySplitting` reports a solve that did not converge, not the instability that causes it.
-
-- **location:** `src/splinebased/parity.jl` `max_iterations::Integer = 10) where {T}`
-- **evidence:** The composed `ParitySplitting` step (with explicit `f⁻` half-steps) is unstable
-  above a step limit. `‖f‖` grows first, by
-  factors of 1.4 to 170 in the runs of the audit, and then the Stage 2 solve throws "did not
-  converge in 10 iterations". A user who raises `max_iterations` gets the same failure later. The
-  limits on a grid of steps with the ratio `√2`, 200 steps, are 0.0125 (16 × 32 and 32 × 32) and
-  0.0088 (32 × 64) in the shifted gauge, and 0.0044, 0.0022 and 0.0008 in the unshifted one.
-- **kind:** defect
-- **found:** 2026-12-21, audit of the structure-preserving methods
-
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V grid, tensor-spline or low-rank state, and the spline scripts report the energy of the gauge only.
-
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _spline_energy(`,
-  `scripts/spline_parity_benchmark.jl`, `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
-- **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
-  grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
-  state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
-  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift
-  4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change `|ΔH| / |H₀|` of
-  4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
-  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
-  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
-  report the first number only. The low-rank steps return no norm of the part that the truncation
-  discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
-  grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
-  mass and energy are at round-off. The parity methods have no `run!` that writes these numbers.
+- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
+- **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
+  `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
+  method for a spline low-rank state or a `LowRankParityDistribution`. In the shifted gauge a run
+  keeps `H̃ = H - (V²/2) M` and not the physical energy `H`. At `V = 3.5` a shifted run keeps `H̃` to
+  relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change
+  `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching
+  `ΔH = (V²/2) ΔM`, since `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`). The low-rank steps
+  return no norm of the part that the truncation discards: `AugmentedBUG(1e-10; rmax = 4)` discards
+  2.9e-4 in the audit's test without a signal. A grid two-stream run of rank (8, 8) reaches
+  `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while mass and energy are at round-off. The
+  low-rank parity methods have no `run!` that writes these numbers.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2892,22 +2800,70 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
   (pre-existing)
 
-### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
+### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
 
-- **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
-- **evidence:** the eigenvectors of LAPACK's `?heevr` for the cluster of near-zero eigenvalues of
-  `ρ'` lose orthogonality in rare steps of a long run. On
-  `CoadjointFourierBasis((0, 2π), 16; hbar = 0.2)`, from the plane wave `k = 7` with
-  `ν = 0.05 hv² / T_eq`, 4000 steps of `dt = 1` with one substep each and 100 values of `T_eq`
-  between 0.045 and 0.055, the largest `opnorm(UᴴU - I)` of a run exceeds the bound in 3 runs in
-  `Float32` (largest 12082 eps) and in 1 run in `Float64` (largest 30630 eps). With `ν` 20 times as
-  large, 1000 steps of 11 to 14 substeps exceed it in none of 100 runs in `Float32` (largest
-  1516 eps) and in none of 40 in `Float64` (largest 2773 eps). The cases of the testset "Relative
-  entropy to the Gibbs state decreases" in `test/coadjoint/collisions.jl` stay below the bound on
-  an Apple M4 Max; the round-off of another CPU or BLAS can move one of them above it.
-- **kind:** defect
-- **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
-  its pull request
+- **location:** `src/VlasovMethods.jl` `export invariants`
+- **evidence:** VlasovMethods adds methods to `GeometricBase.invariants` and exports it.
+  `GeometricBrackets.invariants === GeometricBase.invariants` is `false`, so in a module that loads
+  both packages with `using` the bare name throws an `UndefVarError`, whose hint says that two or
+  more modules export different bindings with this name. The qualified name
+  `VlasovMethods.invariants` works. The fix is in GeometricBrackets: its methods extend the
+  function of GeometricBase.
+- **kind:** upstream
+- **found:** 2026-12-22, a critic of the pull request that adds `invariants`
+
+### K315 · The default `GalerkinMidpoint` stops with `MAXITERS` on 128 × 256 cubic splines, because the GMRES dimension of 100 is too small for that mesh.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl`
+  `maxiter = 100, forcing = GeometricSolvers.FixedForcing(T(1e-3))`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)`, `V = 6`, the shifted gauge and `τ = 0.05` in
+  `Float64`, `run!` with default arguments throws "the implicit midpoint solve of GalerkinMidpoint
+  at step 1 returned MAXITERS: ‖F‖ = 2.2252286899870084e-12 against the target
+  1.7457778234414294e-12 after 10 iterations", which is 342 against 269 `eps ‖A‖`. The noise of the
+  residual is 67 `eps ‖A‖`. With the dimension 100 each Newton iteration reduces the residual by a
+  factor of about 5, so the GMRES forcing of `1e-3` is not met. With the dimension 200 the residual
+  is 326 `eps ‖A‖` after 4 iterations and 129 after 5, so the stop is not below the round-off
+  floor. Julia 1.13.5, GeometricSolvers 0.1.10.
+- **kind:** found late
+- **found:** 2026-12-22, the measurement of the round-off floor of the spline midpoint methods
+
+### K316 · The default `GalerkinMidpoint` can stop with `MAXITERS` on splines of degree 5, because the measured noise of the residual varies between states that differ by round-off.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _midpoint_noise!(`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)` on 16 × 32 splines of degree 5, `V = 6`, the shifted
+  gauge and `Float64`, `run!` of 20 steps of 0.05 with default arguments throws "the implicit
+  midpoint solve of GalerkinMidpoint at step 10 returned MAXITERS: ‖F‖ = 1.5683326140562159e-13
+  against the target 1.2720684024245092e-13 after 10 iterations". The noise is one sample of
+  round-off: over 300 relative perturbations of size `eps` of the initial coefficients it is 42 to
+  144 `eps ‖A‖`, and 2.7 to 7.7 on cubic splines. The failure is rare: 20 runs from such perturbed
+  states end, and so do 20 in each of the unshifted gauge, `Float32` and degree 4.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the round-off floor
+
+### K317 · The default `GalerkinMidpoint` and spline `ParityMidpoint` can stop with `MAXITERS` from a state with a very large part that is odd in `v`, because the least residual is above the floor of four times the noise.
+
+- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _midpoint_target(`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v) + 50 sin(x) v exp(-v²/2)` on 16 × 32 cubic splines,
+  `V = 6`, the unshifted gauge and one step of 0.2, 30 relative perturbations of size `eps` of the
+  coefficients give a least residual of 2.7 to 7.0 times the noise for `GalerkinMidpoint` and of
+  4.2 to 13.7 times for `ParityMidpoint`. With default arguments 22 (`Float64`) and 25 (`Float32`)
+  of the 30 steps of `GalerkinMidpoint` throw, and 15 and 11 of `ParityMidpoint`. In the shifted
+  gauge all of them end.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the round-off floor
+
+### K318 · The spline `ParitySplitting` does not name its instability for steps just above `2/ρ` on 64 × 128 splines in the shifted gauge, because 20 power steps give 0.85 `ρ`.
+
+- **location:** `src/splinebased/parity.jl` `for _ in 1:20`
+- **evidence:** For `(1 + 0.5 cos(x/2)) M(v)` on 64 × 128 cubic splines with `V = 6`, the power
+  iteration gives 723 after 20 steps, 848 after 40 and 851.2478 after 200, so `2/ρ` is 0.00235 and a
+  step up to 1.18 times that is not reported as unstable. At 1.1 times `2/ρ` the `L²` norm of a
+  stored state reaches 8.5 times that of the initial state, and `run!` throws "the f⁺ midpoint
+  solve of spline ParitySplitting did not converge in 10 iterations". At 1.25 times it names the
+  instability. In the unshifted gauge the 20 steps give 0.998 `ρ`.
+- **kind:** found late
+- **found:** 2026-12-22, a critic of the pull request that adds the check of the growth; its
+  specification prescribes the 20 steps
 
 ### K319 · At a large step, the implicit plasma substep of `coadjoint_maxwell_step!` can lose orthonormality far above rounding, because each Krylov solve bounds its residual relative to the right-hand side and not to the solution.
 
@@ -2949,3 +2905,17 @@ has left the file, or that lived only on a merged branch, stays taken.
   orthonormality, but not the energy. The cause of the growth is not located.
 - **kind:** defect
 - **found:** 2026-12-23, the analysis of a CI failure of that testset
+
+### K321 · The texts of the 2D2V constructor from `f0` call the kinetic velocity `p - q A` the canonical velocity.
+
+- **location:** `src/coadjoint/maxwell_2d.jl` `canonical velocity shift`,
+  `src/coadjoint/maxwell_2d.jl` `canonical velocity p - q * A overflowed in $T`,
+  `docs/src/manual/lowrank.md` `canonical velocity shift`
+- **evidence:** the docstring of `CoadjointMaxwellState2D`, its error message for an overflow and
+  the manual name `(p_x - q A_x, p_y - q A_y)` canonical. The canonical momentum is `p`. The
+  constructor passes the kinetic velocity to `f0`, so its result is right. The texts of the other
+  Maxwell constructors say kinetic. A test, `test/coadjoint/maxwell_2d.jl`
+  `CoadjointMaxwellState2D: canonical velocity`, matches the message.
+- **kind:** docs
+- **found:** 2026-12-23, the check of the branch that passes the kinetic velocity to the profiles
+  of the Maxwell constructors

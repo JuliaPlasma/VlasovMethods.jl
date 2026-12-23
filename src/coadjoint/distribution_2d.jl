@@ -247,13 +247,10 @@ function _validate_orbit_factors_2d(basis::CoadjointFourierBasis2D{T},
     1 <= R <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution2D: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
-    (eltype(U) !== Bool && !(eltype(U) <: Complex{Bool}) &&
-     (isconcretetype(eltype(U)) ||
-      !any(x -> x isa Bool || x isa Complex{Bool}, U))) ||
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution2D: U entries must be numeric, not Bool"))
-    (eltype(Λ) !== Bool &&
-     (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ))) ||
+    eltype(Λ) !== Bool ||
         throw(ArgumentError(
             "CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, 3}(U)
@@ -303,8 +300,9 @@ Fields:
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
-arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool`, negative, or non-finite
-`Λ`, `Bool` or non-finite `U`, or a `B0` that is `Bool`, non-finite, nonzero but zero in `T`, or
+arrays, `R ∉ 1:length(basis)`, zero, `Bool`, or non-finite `q`, `Bool` array, negative, or
+non-finite `Λ`, `Bool` or `Complex{Bool}` array or non-finite `U`, or a `B0` that is `Bool`,
+non-finite, nonzero but zero in `T`, or
 not verifiably flux-quantised in `T`. It does not check or normalise the orthonormality of `U`:
 callers must supply orthonormal columns (``U_{\mathrm{mat}}^\dagger U_{\mathrm{mat}} = I_R``)
 when `Λ` is to hold the spectrum of ``\rho``.
@@ -409,8 +407,6 @@ function _build_positive_factor_2d(
                 row_off = (j - 1) * Nx
                 for i in 1:Nx
                     f_raw = f0(x[i], yj, vxm, vyn)
-                    !(f_raw isa Bool) || throw(ArgumentError(
-                        "CoadjointOrbitDistribution2D: f0 must return a real number, got Bool $f_raw"))
                     fv = convert(T, f_raw)
                     isfinite(fv) || throw(ArgumentError(
                         "CoadjointOrbitDistribution2D: f0 returned non-finite value $f_raw " *
@@ -462,8 +458,6 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
     Fv_vals = Vector{T}(undef, N)
     for i in 1:N
         gv_raw = g(grid[i])
-        !(gv_raw isa Bool) || throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: g$axis_name must return a real number, got Bool $gv_raw"))
         gv = convert(T, gv_raw)
         isfinite(gv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: g$axis_name returned non-finite value $gv_raw at $(grid[i])"))
@@ -471,8 +465,6 @@ function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
     end
     for m in 1:N
         fv_raw = Fv(v[m])
-        !(fv_raw isa Bool) || throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: Fv$axis_name must return a real number, got Bool $fv_raw"))
         fv = convert(T, fv_raw)
         isfinite(fv) || throw(ArgumentError(
             "CoadjointOrbitDistribution2D: Fv$axis_name returned non-finite value $fv_raw at $(v[m])"))
@@ -623,7 +615,7 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
         row_off = (j - 1) * Nx
         for i in 1:Nx
             g_raw = g_xy(basis.x[i], yj)
-            (g_raw isa Real && !(g_raw isa Bool)) || throw(ArgumentError(
+            g_raw isa Real || throw(ArgumentError(
                 "$caller: g_xy must return a real number, got $(typeof(g_raw)) $g_raw"))
             gv = convert(T, g_raw)
             isfinite(gv) || throw(ArgumentError(
@@ -644,7 +636,8 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
         basis.hx, basis.hy, basis.vx, basis.vy, basis.hbar, q_T, B0_T, ux, uy,
         F_perp, caller, peierls...)
     planck = (T(2) * T(π)) * basis.hbar
-    w = map(fα -> _scaled_prod(planck, fα, planck), f_perp)
+    planck2 = planck * planck
+    w = map(fα -> iszero(fα) ? zero(T) : planck2 * fα, f_perp)
 
     w_sum = sum(w)
     (iszero(w_sum) || all(iszero, g_vals)) && return zero_state()
@@ -880,7 +873,6 @@ struct _Fourier2DWorkspaceData{
     n_hat::Matrix{Complex{T}}
     ϕ_hat::Matrix{Complex{T}}
     ϕ_c::Matrix{Complex{T}}
-    U_backup::Array{Complex{T}, 3}
     plan_fft_U::PFU
     plan_ifft_U::PBU
     plan_fft_2d::PF2
@@ -904,7 +896,6 @@ function _build_workspace_data_2d(
     n_hat = zeros(Complex{T}, Nx, Ny)
     ϕ_hat = zeros(Complex{T}, Nx, Ny)
     ϕ_c = zeros(Complex{T}, Nx, Ny)
-    U_backup = Array{Complex{T}, 3}(undef, Nx, Ny, R)
     U_plan = zeros(Complex{T}, Nx, Ny, R)
     plan_fft_U = plan_fft!(U_plan, (1, 2))
     plan_ifft_U = plan_ifft!(U_plan, (1, 2))
@@ -915,7 +906,7 @@ function _build_workspace_data_2d(
     plan_fy_U = plan_fft!(U_plan, 2)
     plan_by_U = plan_ifft!(U_plan, 2)
     return _Fourier2DWorkspaceData(
-        q, B0, G_xy, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c, U_backup,
+        q, B0, G_xy, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c,
         plan_fft_U, plan_ifft_U, plan_fft_2d, plan_ifft_2d,
         plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U)
 end
@@ -1033,7 +1024,6 @@ function _fourier_2d_magnetic_x_shear!(U::Array{Complex{T}, 3},
             v = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
             iszero(v) && continue
             θ = -(τ_x * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier magnetic kinetic x", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1065,7 +1055,6 @@ function _fourier_2d_magnetic_y_shear!(U::Array{Complex{T}, 3},
             v = _wrap_brillouin(vyj - qB0 * (x[i] - ax), Vmax_y)
             iszero(v) && continue
             θ = -(τ_y * ((v * T(0.5)) * v)) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier magnetic kinetic y", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1091,7 +1080,6 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
             t = Tx[i] + Ty[j]
             iszero(t) && continue
             θ = -(τ_kin * t) / hbar
-            isfinite(θ) || _throw_phase_overflow("2D Fourier kinetic", T)
             p = cis(θ)
             for a in 1:R
                 U[i, j, a] *= p
@@ -1107,16 +1095,17 @@ function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
     # constant, so it approximates exp(-iτ H_mag / ħ) with a local error O(τ³) (K210).
     qB0 = data.q * data.B0
     θ_tot = qB0 * τ_kin
-    isfinite(θ_tot) || _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    isfinite(θ_tot) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
-    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) ||
-        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     nsub = max(1, Int(nsub_f))
     θ_sub = θ_tot / T(nsub)
     τ_x = tan(T(0.5) * θ_sub) / qB0
     τ_y = sin(θ_sub) / qB0
-    (isfinite(τ_x) && isfinite(τ_y)) ||
-        _throw_phase_overflow("2D Fourier magnetic cyclotron angle", T)
+    (isfinite(τ_x) && isfinite(τ_y)) || throw(ErrorException(
+        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
     _fourier_2d_magnetic_x_shear!(U, basis, data, τ_x)
     _fourier_2d_magnetic_y_shear!(U, basis, data, τ_y)
     if nsub > 1
@@ -1143,7 +1132,6 @@ function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
         ϕij = ϕ[i, j]
         iszero(ϕij) && continue
         θ = -(τ_kick * (q * ϕij)) / hbar
-        isfinite(θ) || _throw_phase_overflow("2D Fourier potential kick", T)
         p = cis(θ)
         for a in 1:R
             U[i, j, a] *= p
@@ -1171,33 +1159,26 @@ function _coadjoint_step_2d_impl!(d::CoadjointOrbitDistribution2D{T},
     Λ = d.Λ
     basis = d.basis
     data = workspace.data
-    copyto!(data.U_backup, U)
-    try
-        if method.order == 2
-            _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
-        elseif iszero(data.B0)
-            w1, w0 = _yoshida_weights(T)
-            τ1 = w1 * τ_T
-            τ0 = w0 * τ_T
-            (isfinite(τ1) && isfinite(τ0)) || _throw_phase_overflow("2D Fourier kinetic", T)
-            half_τ1 = T(0.5) * τ1
-            τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-            _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ0)
-            _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-            _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-            _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-        else
-            w1, w0 = _yoshida_weights(T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-            _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        end
-    catch
-        copyto!(U, data.U_backup)
-        rethrow()
+    if method.order == 2
+        _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
+    elseif iszero(data.B0)
+        w1, w0 = _yoshida_weights(T)
+        τ1 = w1 * τ_T
+        τ0 = w0 * τ_T
+        half_τ1 = T(0.5) * τ1
+        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
+        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ0)
+        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
+        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
+        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
+    else
+        w1, w0 = _yoshida_weights(T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
+        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
     end
     return d
 end

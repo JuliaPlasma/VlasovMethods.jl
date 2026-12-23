@@ -142,8 +142,8 @@ velocity: each slice applies the exact shifts ``v_1 = p_1 - q \bar{A}_1``, with 
 ``\bar{A}_1``, and ``v_2 = p_{2,\ell} - q A_2(x)``. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
-orbital. Throws `ArgumentError` where `f0` returns a `Bool` or a non-finite value, or where
-``p - q A`` overflows in `T`.
+orbital. Throws `ArgumentError` where `f0` returns a non-finite value, or where ``p - q A``
+overflows in `T`.
 """
 mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
     const basis::BT
@@ -270,8 +270,6 @@ function _kinetic_f0_value(
     isfinite(v1) && isfinite(v2) || throw(ArgumentError(
         "CoadjointMaxwellState: kinetic velocity p - q * A overflowed in $T"))
     f_raw = f0(x, v1, v2)
-    !(f_raw isa Bool) || throw(ArgumentError(
-        "CoadjointMaxwellState: f0 must return a real number, got Bool $f_raw"))
     fv = convert(T, f_raw)
     isfinite(fv) || throw(ArgumentError(
         "CoadjointMaxwellState: f0 returned non-finite value $f_raw at ($x, $v1, $v2)"))

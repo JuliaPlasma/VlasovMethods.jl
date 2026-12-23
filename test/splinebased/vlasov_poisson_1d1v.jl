@@ -36,6 +36,54 @@ function run_states(method)
     return dist, h5read(file, "z"), h5read(file, "t")
 end
 
+# the Landau state on 16 × 32 splines of [-6, 6] in the shifted gauge, times `scale`
+function landau_start(T; scale = one(T))
+    xb, vb = spline_bases(T; nv = 32, V = 6)
+    dist = TensorSplineDistribution(xb, vb, landau_state(T, 0.5))
+    dist.coefficients .*= scale
+    return VlasovPoisson(dist, Potential(xb); energy_gauge = ShiftedKineticEnergy())
+end
+
+# the error of one step of `τ`, or `nothing`
+function midpoint_error(model, τ; kwargs...)
+    try
+        run!(GalerkinMidpoint(model, (0, τ), τ; kwargs...), tempname(; suffix = ".hdf5"))
+    catch e
+        return e
+    end
+    return nothing
+end
+
+# the Newton–GMRES solver of the midpoint step from A with no stop but the iteration count; for
+# `sign = -1` the bracket term of its derivative has the wrong sign
+function unstopped_newton(T, model, A, τ, sign)
+    function jvp!(Jv, y, w, p)
+        VlasovMethods._midpoint_jvp!(Jv, model, A, τ, y, w)
+        sign == 1 || (Jv .= 2 .* w .- Jv)
+        return Jv
+    end
+    return GS.Newton(;
+        linsolve = GS.GMRES(; maxiter = 100, forcing = GS.FixedForcing(T(1e-3))),
+        jacobian = GS.JVPFunction(jvp!))
+end
+function unstopped_options(T, max_iterations)
+    GS.Options(T; f_abstol = 0, f_reltol = 0, x_reltol = 0, max_iterations)
+end
+
+# the least and the last ‖F‖₂ of `n` Newton iterations of the midpoint step from A
+function newton_residuals(model, A, τ, n; sign = 1)
+    T = eltype(A)
+    norms = T[]
+    function residual!(r, y, p)
+        VlasovMethods._midpoint_residual!(r, model, A, τ, y)
+        push!(norms, norm(r))
+        return r
+    end
+    GS.solve(GS.NonlinearProblem(residual!), copy(vec(A)),
+        unstopped_newton(T, model, A, τ, sign); options = unstopped_options(T, n))
+    return minimum(norms), last(norms)
+end
+
 # the number of HDF5 files that the process holds open
 open_hdf5_files() = HDF5.API.h5f_get_obj_count(HDF5.API.H5F_OBJ_ALL, HDF5.API.H5F_OBJ_FILE)
 
@@ -578,16 +626,102 @@ end
     @test Y != A
     @test norm(F(vec(Y))) ≤ tol * norm(A)
 
-    # with tol = 0 only the iteration count ends the solve, because the step test is off
-    model, _ = spline_model(T, landau_state(T))
-    err = try
-        run!(GalerkinMidpoint(model, (0, τ), τ; tol = 0, max_iterations = 8),
-            tempname(; suffix = ".hdf5"))
-    catch e
-        e
-    end
+    # above the target only the iteration count ends the solve, because the step test is off
+    err = midpoint_error(landau_start(T), τ; max_iterations = 1)
     @test err isa ErrorException
-    @test occursin("returned MAXITERS", err.msg) && occursin("after 8 iterations", err.msg)
+    @test occursin("returned MAXITERS", err.msg) && occursin("after 1 iterations", err.msg)
+
+    # with tol = 0 the solve stops at the round-off floor
+    zero_tol = landau_start(T)
+    A₀ = copy(zero_tol.distribution.coefficients)
+    @test midpoint_error(zero_tol, τ; tol = 0) === nothing
+    A₁ = zero_tol.distribution.coefficients
+    r = VlasovMethods._midpoint_residual!(similar(vec(A₀)), zero_tol, A₀, τ, vec(A₁))
+    @test A₁ != A₀
+    @test 0 < norm(r) ≤ 64eps(T) * norm(A₀)
+
+    # the target: tol ‖A‖, or four times the noise where that is larger, up to √eps ‖A‖, which
+    # also stands for a noise that is not finite
+    target(tol, scale, noise) = VlasovMethods._midpoint_target(T(tol), T(scale), T(noise))
+    tol = 4eps(T)
+    @test target(tol, 1, 0) === tol
+    @test target(tol, 1, 16eps(T)) === 64eps(T)
+    @test target(tol, 2, 16eps(T)) === 64eps(T)
+    @test target(1e-2, 2, 16eps(T)) === 2 * T(1e-2)
+    @test all(noise -> target(tol, 1, noise) === sqrt(eps(T)), (1, Inf, NaN))
+    @test all(noise -> target(tol, 2, noise) === 2 * sqrt(eps(T)), (1, Inf, NaN))
+    @test all(noise -> target(tol, 0, noise) === zero(T), (0, 1, Inf, NaN))
+    @test all(noise -> target(0, Inf, noise) === T(Inf), (Inf, NaN))
+    @test all(noise -> target(tol, Inf, noise) === T(Inf), (Inf, NaN))
+
+    # a state of size √floatmin(T) takes the step, and a state whose field overflows throws and
+    # leaves the distribution as it was
+    small = landau_start(T; scale = sqrt(floatmin(T)))
+    A₀ = copy(small.distribution.coefficients)
+    @test midpoint_error(small, τ) === nothing
+    @test small.distribution.coefficients != A₀
+    @test all(isfinite, small.distribution.coefficients)
+    big = landau_start(T; scale = 16 * sqrt(floatmax(T)))
+    A₀ = copy(big.distribution.coefficients)
+    @test midpoint_error(big, τ) isa ErrorException
+    @test big.distribution.coefficients == A₀
+    big_inf = landau_start(T)
+    fill!(big_inf.distribution.coefficients, floatmax(T) / 2)
+    A₀ = copy(big_inf.distribution.coefficients)
+    @test midpoint_error(big_inf, τ; tol = 0) isa ErrorException
+    @test big_inf.distribution.coefficients == A₀
+end
+
+# Both solves with default arguments: on 32 × 64 splines the round-off of the residual is above
+# 4 eps(T) ‖A‖, and the runs reach the floor and not less.
+@testset "default tolerance ($(nameof(typeof(bracket))), $T)" for T in (Float64, Float32),
+    bracket in (CyclicBracket(), WallProjectedBracket())
+
+    τ = T(0.05)
+    xb, vb = spline_bases(T; nx = 32, nv = 64, V = 6)
+    t = spline_tables(xb, vb)
+    model = VlasovPoisson(
+        TensorSplineDistribution(xb, vb, landau_state(T, 0.5)), Potential(xb);
+        energy_gauge = ShiftedKineticEnergy(), bracket)
+    A = copy(model.distribution.coefficients)
+
+    # one step ends within ten times the least residual of 14 Newton iterates with no stop, and
+    # the least residual is above the default tolerance
+    least, _ = newton_residuals(model, A, τ, 14)
+    A₁ = VlasovMethods._midpoint_step(GalerkinMidpoint(model, (0, τ), τ), A, 1)
+    F = VlasovMethods._midpoint_residual!(similar(vec(A)), model, A, τ, vec(A₁))
+    @test 4eps(T) * norm(A) < least
+    @test norm(F) ≤ 10 * least
+
+    # a derivative whose bracket term has the wrong sign does not reach the target
+    if T === Float64
+        _, last = newton_residuals(model, A, τ, 10; sign = -1)
+        @test last > 1e5 * 10 * least
+        method = GalerkinMidpoint(model, (0, τ), τ)
+        ws = VlasovMethods._galerkin_midpoint_workspace(model)
+        cache = VlasovMethods._midpoint_cache(A)
+        solver = GS.init(
+            GS.NonlinearProblem((r, y, p) -> VlasovMethods._midpoint_residual!(
+                r, model, ws.A, τ, y, cache, ws)),
+            ws.y_guess, unstopped_newton(T, model, ws.A, τ, -1);
+            options = unstopped_options(T, method.max_iterations))
+        err = try
+            VlasovMethods._midpoint_step!(solver, ws, cache, method, A, 1)
+        catch e
+            e
+        end
+        @test err isa ErrorException && occursin("returned MAXITERS", err.msg)
+    end
+
+    # the run keeps the evolved energy H - (V²/2) M and the L² norm
+    _, z, _ = run_states(GalerkinMidpoint(model, (0, 20τ), τ))
+    @test size(z, 2) == 21
+    states = [reshape(c, size(A)) for c in eachcol(z)]
+    @test states[2] != A
+    for q in (S -> spline_H(t, S) - 18 * spline_M(t, S), S -> sqrt(dot(S, t.Mx * S * t.Mv)))
+        q₀ = q(A)
+        @test maximum(abs(q(S) - q₀) for S in states) ≤ 512eps(T) * abs(q₀)
+    end
 end
 
 @testset "zero state ($T)" for T in (Float64, Float32)
@@ -637,8 +771,7 @@ end
 @testset "run ($T)" for T in (Float64, Float32)
     model, _ = spline_model(T, landau_state(T))
     A = copy(model.distribution.coefficients)
-    # the residual floor of a step of 0.3 is about 4 eps(T) ‖A‖ in Float64, the default tolerance
-    dist, z, times = run_states(GalerkinMidpoint(model, (0.0, 1.0), 0.3; tol = 64eps(T)))
+    dist, z, times = run_states(GalerkinMidpoint(model, (0.0, 1.0), 0.3))
     @test size(z) == (16 * 100, 4)
     @test times == collect(T(0):T(0.3):T(1))
     @test eltype(z) === T && eltype(times) === T && eltype(dist.coefficients) === T
@@ -835,6 +968,130 @@ end
     bound = T === Float64 ? 1e-12 : 1e-4
     @test maximum(abs(_spline_energy(model_s, S) - H̃) / abs(H̃) for S in states_s) ≤ bound
     @test maximum(abs(_spline_energy(model_u, S) - H) / abs(H) for S in states_s) ≥ T(1e-3)
+end
+
+# A state with momentum, not symmetric in v, that does not vanish at the ends ±3.5
+function invariants_model(T; energy_gauge = ShiftedKineticEnergy(), bracket = CyclicBracket())
+    xb, vb = spline_bases(T; nv = 32, V = 3.5)
+    f₀(x, v) = (1 + T(0.3) * cos(x / 2)) * exp(-(v - T(0.5))^2 / 2) / sqrt(T(2π))
+    dist = TensorSplineDistribution(xb, vb, f₀)
+    return VlasovPoisson(dist, Potential(xb); energy_gauge, bracket)
+end
+
+# The six invariants from the node values of f on the test's own tables, for the shift s of the
+# gauge
+function reference_invariants(t, A, s)
+    f, _, _ = grid_values(t, A)
+    H, M = spline_H(t, A), sum(t.W .* f)
+    return (mass = M, momentum = sum(t.W .* f .* t.vq'), energy = H,
+        evolved_energy = H - s / 2 * M, l2 = sqrt(sum(t.W .* f .^ 2)), minimum = minimum(f))
+end
+
+# the invariants of the first and the last state of ten steps of `τ`, and both states
+function invariants_run(method, model::VlasovPoisson, τ)
+    T = eltype(model.distribution)
+    A₀ = copy(model.distribution.coefficients)
+    _, z, _ = run_states(method(
+        model, (zero(T), 10τ), τ; tol = 64eps(T), max_iterations = 20))
+    # the parity methods store the sum of the two parts of the initial state
+    @test norm(z[:, 1] - vec(A₀)) ≤ 8eps(T) * norm(A₀)
+    @test norm(z[:, end] - z[:, 1]) > 1e-4 * norm(A₀)
+    return invariants(model, z[:, 1]), invariants(model, z[:, end]),
+    reshape(z[:, end], size(A₀))
+end
+
+@testset "invariants ($T)" for T in (Float64, Float32)
+    s = T(3.5)^2
+    relative(a, b) = abs(a - b) / abs(b)
+    model = invariants_model(T)
+    dist = model.distribution
+    t = spline_tables(dist.xbasis, dist.vbasis)
+    A = copy(dist.coefficients)
+
+    a, b, B = invariants_run(GalerkinMidpoint, model, T(0.05))
+    for (i, S) in ((a, A), (b, B))
+        r = reference_invariants(t, S, s)
+        @test keys(i) === (:mass, :momentum, :energy, :evolved_energy, :l2, :minimum)
+        @test all(x -> x isa T, values(i))
+        for k in keys(r)
+            @test abs(i[k] - r[k]) ≤
+                  (T === Float64 ? 1e-12 : 2e-4) * max(abs(r[k]), maximum(S))
+        end
+    end
+    @test a.momentum > 6
+    @test abs(b.minimum - minimum(B)) > 1e-4
+
+    # the state is the matrix or the vector of a column of `z`; neither it nor the model is written
+    A₀ = copy(A)
+    @test invariants(model, A) === a
+    @test A == A₀ && dist.coefficients == B
+
+    # in the shifted gauge the evolved energy is kept, and the physical one follows the mass
+    unshifted = invariants_model(T; energy_gauge = UnshiftedKineticEnergy())
+    for (method, τ, change) in ((GalerkinMidpoint, T(0.05), 1e-4),
+        (ParitySplitting, T(0.01), 1e-5), (ParityMidpoint, T(0.01), 1e-5))
+        a, b, B = invariants_run(method, invariants_model(T), τ)
+        @test relative(b.energy, a.energy) > change
+        @test relative(b.evolved_energy, a.evolved_energy) ≤ 64eps(T)
+        @test abs((b.energy - a.energy) - (b.evolved_energy - a.evolved_energy) -
+                  s / 2 * (b.mass - a.mass)) ≤ 64eps(T) * s / 2 * a.mass
+
+        # the control: without the shift the two energies of the state are one number, and the
+        # physical energy does not depend on the gauge
+        u = invariants(unshifted, B)
+        @test u.energy === u.evolved_energy
+        @test u.energy == b.energy
+    end
+
+    # in the unshifted gauge the stepped trajectory keeps the physical energy (= evolved_energy)
+    for (method, τ) in ((GalerkinMidpoint, T(0.05)),
+        (ParitySplitting, T(0.002)), (ParityMidpoint, T(0.01)))
+        a, b, _ = invariants_run(
+            method, invariants_model(T; energy_gauge = UnshiftedKineticEnergy()), τ)
+        @test a.energy === a.evolved_energy
+        @test b.energy === b.evolved_energy
+        @test relative(b.energy, a.energy) ≤ 64eps(T)
+    end
+
+    # the wall-projected bracket keeps the physical energy, and `evolved_energy` is the gauge's
+    a, b, _ = invariants_run(
+        GalerkinMidpoint, invariants_model(T; bracket = WallProjectedBracket()), T(0.05))
+    @test relative(b.energy, a.energy) ≤ 512eps(T)
+    for i in (a, b)
+        @test abs(i.evolved_energy - (i.energy - s / 2 * i.mass)) ≤
+              64eps(T) * s / 2 * i.mass
+    end
+
+    # zero, scaled and non-finite states
+    @test all(iszero, invariants(model, zero(A)))
+    i = invariants(model, A)
+    for c in (T(1e8), T(1e-8))
+        j = invariants(model, c .* A)
+        for k in (:mass, :momentum, :l2)
+            @test j[k] ≈ c * i[k] rtol = 512eps(T)
+        end
+    end
+    # the squares of 1e-30 underflow in Float32
+    @test invariants(model, T(1e-30) .* A).l2 ≈ T(1e-30) * i.l2 rtol = 512eps(T)
+    for bad in (T(NaN), T(Inf))
+        C = copy(A)
+        C[3, 5] = bad
+        j = invariants(model, C)
+        @test !any(isfinite, (j.mass, j.energy, j.evolved_energy, j.l2))
+        isnan(bad) && @test isnan(j.minimum)
+    end
+
+    # a state that does not fit
+    @test_throws r"^DimensionMismatch: a coefficient matrix of the distribution" invariants(
+        model, A[:, 1:(end - 1)])
+    # `reshape` raises this one
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws DimensionMismatch invariants(model, vec(A)[2:end])
+    S = T === Float64 ? Float32 : Float64
+    for C in (S.(A), vec(S.(A)))
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError invariants(model, C)
+    end
 end
 
 @testset "shifted spectral-radius reduction" begin

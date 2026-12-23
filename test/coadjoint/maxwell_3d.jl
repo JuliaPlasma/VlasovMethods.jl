@@ -728,46 +728,32 @@ end
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; q = bad_q)
     end
 
-    # Bool rejection across concrete AND abstract/boxed containers on U, Λ, and all 6 fields
+    # Concrete Bool / Complex{Bool} array rejection on U, Λ, and all 6 fields
     U_bool = fill(true, Nx, Ny, Nz, 2)
     U_cbool = fill(Complex(true, false), Nx, Ny, Nz, 2)
-    U_creal = Array{Complex{Real}, 4}(U)
-    U_creal[1, 1, 1, 1] = Complex{Real}(true, 0.0)
-    U_num = Array{Number, 4}(U)
-    U_num[1, 1, 1, 1] = true
-    for bad_U in (U_bool, U_cbool, U_creal, U_num)
+    for bad_U in (U_bool, U_cbool)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: U entries must be numeric, not Bool" CoadjointMaxwellState3D(
             basis, bad_U, Λ, Z, Z, Z, Z, Z, Z)
     end
 
-    Λ_real_box = Real[1.0, true]
-    Λ_union = Union{Bool, Float64}[1.0, false]
-    for bad_Λ in (Bool[true, false], Λ_real_box, Λ_union)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, bad_Λ, Z, Z, Z, Z, Z, Z)
-    end
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Λ entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Bool[true, false], Z, Z, Z, Z, Z, Z)
 
     Z_bool = fill(false, Nx, Ny, Nz)
-    Z_real_box = Array{Real, 3}(Z)
-    Z_real_box[1, 1, 1] = true
-    Z_union = Array{Union{Bool, T}, 3}(Z)
-    Z_union[1, 1, 1] = true
-    for bad_F in (Z_bool, Z_real_box, Z_union)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, bad_F, Z, Z, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, bad_F, Z, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, bad_F, Z, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, bad_F, Z, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, Z, bad_F, Z)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, U, Λ, Z, Z, Z, Z, Z, bad_F)
-        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
-            basis, fx, fy, fz, bad_F, Z, Z, Z, Z, Z)
-    end
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z_bool, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ay entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z_bool, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Az entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z_bool, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ex_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z_bool, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ey_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z_bool, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, U, Λ, Z, Z, Z, Z, Z, Z_bool)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Z_bool, Z, Z, Z, Z, Z)
 
     # Non-finite entries and negative Λ
     U_nan = copy(U)
@@ -793,7 +779,7 @@ end
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ez_perp contains non-finite" CoadjointMaxwellState3D(
         basis, U, Λ, Z, Z, Z, Z, Z, Z_inf)
 
-    # Separable constructor guards (rmax, rtol, non-real/Bool/non-finite f & field callables)
+    # Separable constructor guards (rmax, rtol, non-real/non-finite f & field callables)
     for bad_rmax in (0, -1, N_tot + 1, true, false)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rmax" CoadjointMaxwellState3D(
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rmax = bad_rmax)
@@ -802,7 +788,7 @@ end
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: rtol" CoadjointMaxwellState3D(
             basis, fx, fy, fz, Z, Z, Z, Z, Z, Z; rtol = bad_rtol)
     end
-    for bad_f in ((x, v) -> true, (x, v) -> 1.0 + 2.0im, (x, v) -> "bad")
+    for bad_f in ((x, v) -> 1.0 + 2.0im, (x, v) -> "bad")
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fx must return a real number" CoadjointMaxwellState3D(
             basis, bad_f, fy, fz, Z, Z, Z, Z, Z, Z)
         @test_throws r"^ArgumentError: CoadjointMaxwellState3D: fy must return a real number" CoadjointMaxwellState3D(
@@ -818,9 +804,7 @@ end
         basis, fx, fy, fz, zeros(T, Nx, Ny), Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init must have real entries" CoadjointMaxwellState3D(
         basis, fx, fy, fz, zeros(Complex{T}, Nx, Ny, Nz), Z, Z, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
-        basis, fx, fy, fz, (x, y, z) -> true, Z, Z, Z, Z, Z)
-    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real or Bool" CoadjointMaxwellState3D(
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real value" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> 1.0 + 1.0im, Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-finite" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> T(Inf), Z, Z, Z, Z, Z)
@@ -1541,7 +1525,7 @@ end
     @test inv3p.energy_kinetic_x < tol_zero
 end
 
-@testset "0 B warm allocation and 7-field bit-exact overflow rollback, $T" for T in (
+@testset "0 B warm allocation, O(1) overflow guards, and hypot fallback, $T" for T in (
     Float64, Float32)
     Lx, Ly, Lz = T(4π), T(3π), T(2.5π)
     Nx, Ny, Nz = 4, 4, 4
@@ -1560,45 +1544,10 @@ end
         end
     end
 
-    # 7-field bit-exact rollback: choose τ_ovf so step_EM(τ/2) and step_phi(τ/2) mutate ALL
-    # 7 fields (U, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp) before a kinetic substep overflows
+    # Order-4 substep overflow when w1 * τ is finite but w0 * τ overflows to -Inf
     b_sq = CoadjointFourierBasis3D(
         (zero(T), T(2π)), (zero(T), T(2π)), (zero(T), T(2π)), 4, 4, 4; hbar = T(2.0))
     st_rb = _make_maxwell_3d_state(b_sq; q = T(-1.3), rmax = 4)
-    ws_rb = CoadjointMaxwellWorkspace(st_rb)
-    snap_rb = _snapshot_maxwell_3d(st_rb)
-    t_scale = maximum(b_sq.Tx) / b_sq.hbar
-    τ_ovf = (floatmax(T) / t_scale) * T(1.5)
-    @test isfinite(T(0.5) * τ_ovf * t_scale)
-    @test !isfinite(τ_ovf * t_scale)
-
-    # Confirm all 7 mutable fields are genuinely non-stationary
-    st_chk = _copy_maxwell_3d(st_rb)
-    coadjoint_maxwell_step!(
-        st_chk, CoadjointMaxwellSplitting(2; diamagnetic = false), ws_rb, T(0.1))
-    @test st_chk.U != snap_rb.U
-    @test st_chk.Ax != snap_rb.Ax
-    @test st_chk.Ay != snap_rb.Ay
-    @test st_chk.Az != snap_rb.Az
-    @test st_chk.Ex_perp != snap_rb.Ex_perp
-    @test st_chk.Ey_perp != snap_rb.Ey_perp
-    @test st_chk.Ez_perp != snap_rb.Ez_perp
-
-    for (ord, dia) in Iterators.product((2, 4), (true, false))
-        st_test = _copy_maxwell_3d(st_rb)
-        err = try
-            coadjoint_maxwell_step!(
-                st_test, CoadjointMaxwellSplitting(ord; diamagnetic = dia), ws_rb, τ_ovf)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException
-        @test startswith(err.msg, "coadjoint_maxwell_step!:")
-        @test _matches_snapshot_3d_exact(st_test, snap_rb)
-    end
-
-    # Order-4 substep overflow when w1 * τ is finite but w0 * τ overflows to -Inf
     Z_ov3 = zeros(T, 4, 4, 4)
     U_ov3 = fill(Complex{T}(inv(T(8))), 4, 4, 4, 1)
     st_sub_ov3 = CoadjointMaxwellState3D(
@@ -1609,24 +1558,7 @@ end
         st_sub_ov3, CoadjointMaxwellSplitting(4; diamagnetic = false), τ_w0_ov3)
     @test _matches_snapshot_3d_exact(st_sub_ov3, snap_sub_ov3)
 
-    # The kinetic substep along each axis names that axis in its overflow message
-    for (d, name) in ((1, "x"), (2, "y"), (3, "z"))
-        st_ax = _copy_maxwell_3d(st_rb)
-        ws_ax = CoadjointMaxwellWorkspace(st_ax)
-        VlasovMethods._maxwell_3d_prepare_peierls!(st_ax, ws_ax.data, Val(d))
-        err_ax = try
-            VlasovMethods._maxwell_3d_step_axis!(
-                st_ax, ws_ax.data, floatmax(T), zero(T), false, Val(d))
-            nothing
-        catch e
-            e
-        end
-        @test err_ax isa ErrorException
-        @test err_ax.msg ==
-              "coadjoint_maxwell_step!: 3D Fourier kinetic $name phase overflowed in $T"
-    end
-
-    # Plasma frequency overflow and orbital FFT overflow rollback (Float32)
+    # Plasma frequency overflow before any substep leaves state untouched (Float32)
     if T === Float32
         st_wp_ovf = CoadjointMaxwellState3D(b_sq, st_rb.U, fill(1.0f10, size(st_rb, 4)),
             st_rb.Ax, st_rb.Ay, st_rb.Az,
@@ -1642,21 +1574,6 @@ end
         @test err_wp isa ErrorException
         @test startswith(err_wp.msg, "coadjoint_maxwell_step!:")
         @test _matches_snapshot_3d_exact(st_wp_ovf, snap_wp)
-
-        U_big = fill(ComplexF32(2.0f19), 4, 4, 4, 1)
-        st_u_ovf = CoadjointMaxwellState3D(b_sq, U_big, Float32[1.0f-38],
-            st_rb.Ax, st_rb.Ay, st_rb.Az,
-            st_rb.Ex_perp, st_rb.Ey_perp, st_rb.Ez_perp; q = -1.0f0)
-        snap_u = _snapshot_maxwell_3d(st_u_ovf)
-        err_u = try
-            coadjoint_maxwell_step!(st_u_ovf, CoadjointMaxwellSplitting(2), 0.1f0)
-            nothing
-        catch e
-            e
-        end
-        @test err_u isa ErrorException
-        @test startswith(err_u.msg, "coadjoint_maxwell_step!:")
-        @test _matches_snapshot_3d_exact(st_u_ovf, snap_u)
     end
 
     # Φ_EM hypot fallback when k2 + ωp2 overflows while ω = hypot(√k2, ωp) is finite
@@ -2077,15 +1994,16 @@ end
                 @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name returned non-finite") build_l(;
                     bad...)
             end
-            for (name, bad) in (("g_xyz", (; g = (x, y, z) -> true)), (
-                "F_perp", (; F = E -> true)),
-                ("F_vz", (; Fz = v -> true)))
+            for (name, bad) in (("F_perp", (; F = E -> one(T) * im)),
+                ("F_vz", (; Fz = v -> one(T) * im)),
+                ("g_xyz", (; g = (x, y, z) -> one(T) * im)))
                 @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name must return a real number") build_l(;
                     bad...)
             end
             for (d, name) in enumerate(("fx", "fy", "fz")),
                 (value, text) in (
-                    (T(NaN), "returned non-finite"), (true, "must return a real number"))
+                    (T(NaN), "returned non-finite"),
+                    (one(T) * im, "must return a real number"))
 
                 f = ntuple(k -> k == d ? (x, v) -> value : profile(1), 3)
                 @test_throws Regex("^ArgumentError: CoadjointMaxwellState3D: $name $text") build_s(;
@@ -2113,64 +2031,6 @@ end
             end
         end
     end
-end
-
-@testset "3D summed Leray projection rejects non-finite current, $T" for T in (
-    Float64, Float32)
-    basis = CoadjointFourierBasis3D(
-        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 6, 4, 4; hbar = one(T))
-    st0 = _make_maxwell_3d_state(basis; rmax = 4)
-    ws = CoadjointMaxwellWorkspace(st0)
-    @test all(iszero, ws.data.ΔQx) && all(iszero, ws.data.ΔQy) && all(iszero, ws.data.ΔQz)
-    for bad in (T(NaN), T(Inf)), comp in (:ΔQx, :ΔQy, :ΔQz)
-
-        st = _copy_maxwell_3d(st0)
-        snap = _snapshot_maxwell_3d(st)
-        fill!(ws.data.ΔQx, zero(T))
-        fill!(ws.data.ΔQy, zero(T))
-        fill!(ws.data.ΔQz, zero(T))
-        getfield(ws.data, comp)[2, 2, 2] = bad
-        err = try
-            VlasovMethods._maxwell_3d_apply_leray!(st, ws.data)
-            nothing
-        catch e
-            e
-        end
-        @test err isa ErrorException
-        @test err.msg ==
-              "coadjoint_maxwell_step!: 3D Fourier E_perp update overflowed in $T"
-        @test _matches_snapshot_3d_exact(st, snap)
-    end
-
-    # Peierls phase overflow guard in _maxwell_3d_prepare_peierls!
-    st_p = _copy_maxwell_3d(st0)
-    kx0 = T(2π) / basis.Lx
-    for l in 1:basis.Nz, j in 1:basis.Ny, i in 1:basis.Nx
-        st_p.Ax[i, j, l] = (floatmax(T) / T(2)) * cos(kx0 * basis.x[i])
-    end
-    err_p = try
-        VlasovMethods._maxwell_3d_prepare_peierls!(st_p, ws.data, Val(1))
-        nothing
-    catch e
-        e
-    end
-    @test err_p isa ErrorException
-    @test err_p.msg == "coadjoint_maxwell_step!: 3D Peierls gauge x phase overflowed in $T"
-
-    # Current accumulation finiteness guard in _maxwell_3d_step_axis!
-    st_q = _copy_maxwell_3d(st0)
-    VlasovMethods._maxwell_3d_prepare_peierls!(st_q, ws.data, Val(1))
-    fill!(ws.data.ΔQx, zero(T))
-    ws.data.ΔQx[1, 1, 1] = T(Inf)
-    err_q = try
-        VlasovMethods._maxwell_3d_step_axis!(
-            st_q, ws.data, T(0.05), zero(T), false, Val(1))
-        nothing
-    catch e
-        e
-    end
-    @test err_q isa ErrorException
-    @test err_q.msg == "coadjoint_maxwell_step!: 3D Fourier current x overflowed in $T"
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (

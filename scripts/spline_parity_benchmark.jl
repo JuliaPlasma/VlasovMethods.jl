@@ -9,11 +9,18 @@
 #
 # Each timed sample runs through a function barrier with `@timed`; `seconds_per_step` is the
 # minimum sample time per step and `bytes_per_step` the maximum sample allocation per step.
-# `energy_drift` is relative to `initial_energy`, the energy in the entry's own gauge (`H` when
-# unshifted, `H̃` when shifted), so it does not compare across gauges. `energy_drift_abs` is the
-# same maximum drift without the division by `|initial_energy|`. `main` pins BLAS to one
-# thread. The record, with machine and package metadata, goes to `--results-dir` as
-# `spline_parity_benchmark.toml`. Run it in a fresh process so timings measure compiled code.
+#
+# Each entry holds two energies. `initial_energy`, `energy_drift` and `energy_drift_abs` are those
+# of the physical energy `H`. `initial_evolved_energy`, `evolved_energy_drift` and
+# `evolved_energy_drift_abs` are those of the evolved energy, that of the entry's gauge: `H` when
+# unshifted, `H̃ = H - (V²/2) M` with the mass `M` when shifted. A drift is the largest change of
+# the states after the warm-up and after each sample, relative to the absolute initial value, and
+# `_abs` is the same change without the division. `mass_drift` is the relative one of `M`; in the
+# shifted gauge `ΔH - ΔH̃ = (V²/2) ΔM`.
+#
+# `main` pins BLAS to one thread. The record, with machine and package metadata, goes to
+# `--results-dir` as `spline_parity_benchmark.toml`. Run it in a fresh process so timings measure
+# compiled code.
 
 include(joinpath(@__DIR__, "options.jl"))
 
@@ -22,8 +29,7 @@ using PoissonSolvers: Potential
 using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, (..)
 using TOML
 using VlasovMethods
-using VlasovMethods: SplineLowRankFields1D1V, _midpoint_step, _spline_energy,
-                     _spline_parity_step
+using VlasovMethods: SplineLowRankFields1D1V, _midpoint_step, _spline_parity_step
 
 "The options of the driver from the command line `args`: the two output directories alone."
 driver_options(args) = parse_arguments(args)
@@ -60,14 +66,40 @@ function per_step(times, bytes, nsteps)
     return (seconds = minimum(times) / nsteps, bytes = maximum(bytes) / nsteps)
 end
 
+"The changes of the invariants before the first step."
+const NO_CHANGES = (mass = 0.0, energy = 0.0, evolved_energy = 0.0)
+
+# The larger, for the mass and the two energies, of `changes` and of the absolute change of the
+# invariants `now` from `start`.
+function largest_changes(changes, start, now)
+    names = keys(changes)
+    return map((c, q0, q) -> max(c, abs(q - q0)), changes, start[names], now[names])
+end
+
+# The entries of a record for the two energies and the mass: `start` holds the invariants of the
+# initial state and `changes` their largest absolute changes.
+function conservation_entries(start, changes)
+    return (
+        "initial_energy" => start.energy,
+        "energy_drift" => changes.energy / abs(start.energy),
+        "energy_drift_abs" => changes.energy,
+        "initial_evolved_energy" => start.evolved_energy,
+        "evolved_energy_drift" => changes.evolved_energy / abs(start.evolved_energy),
+        "evolved_energy_drift_abs" => changes.evolved_energy,
+        "mass_drift" => changes.mass / abs(start.mass))
+end
+
 l2_norm_sq(space, A) = abs2(norm(space.Ux * A * space.Uv'))
 
 function rel_l2_diff(space, A, A0)
     return norm(space.Ux * (A .- A0) * space.Uv') / norm(space.Ux * A0 * space.Uv')
 end
 
-# Stable CFL step size for each gauge: `O(hx / V)` for the shifted gauge where `k0(±V) = 0`, and
-# `O(hx * hv / V²)` for the unshifted gauge where `k0(±V) = V² / 2`.
+# The step size for each gauge: `O(hx / V)` for the shifted gauge where `k0(±V) = 0`, and
+# `O(hx * hv / V²)` for the unshifted gauge where `k0(±V) = V² / 2`. For nonlinear Landau damping in
+# the shifted gauge it is above the limit `2/ρ` of `ParitySplitting` at the initial state: 0.0049
+# against 0.0034 on 64 × 128 and 0.0025 against 0.0009 on 128 × 256 splines. A run longer than that
+# of the driver can throw there.
 method_tstep(L, nx, ncv, V, ::ShiftedKineticEnergy) = 0.25 * (L / nx) / V
 
 function method_tstep(L, nx, ncv, V, ::UnshiftedKineticEnergy)
@@ -130,11 +162,11 @@ function measure_galerkin(setup, problem; warmup, samples, steps)
 
     A0 = copy(setup.dist.coefficients)
     A = copy(A0)
-    H0 = _spline_energy(model, A0)
+    start = invariants(model, A0)
     l2_0 = l2_norm_sq(setup.space, A0)
 
     galerkin_steps!(A, gm, 0, warmup)
-    energy_drift_abs = abs(_spline_energy(model, A) - H0)
+    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
     l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
 
     times = zeros(samples)
@@ -142,7 +174,7 @@ function measure_galerkin(setup, problem; warmup, samples, steps)
     for k in 1:samples
         t = @timed galerkin_steps!(A, gm, warmup + (k - 1) * steps, steps)
         times[k], bytes[k] = t.time, t.bytes
-        energy_drift_abs = max(energy_drift_abs, abs(_spline_energy(model, A) - H0))
+        changes = largest_changes(changes, start, invariants(model, A))
         l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
     end
     stats = per_step(times, bytes, steps)
@@ -158,9 +190,7 @@ function measure_galerkin(setup, problem; warmup, samples, steps)
         "steps_per_sample" => steps,
         "seconds_per_step" => stats.seconds,
         "bytes_per_step" => stats.bytes,
-        "initial_energy" => H0,
-        "energy_drift" => energy_drift_abs / abs(H0),
-        "energy_drift_abs" => energy_drift_abs,
+        conservation_entries(start, changes)...,
         "l2_drift" => l2_drift,
         "state_change" => rel_l2_diff(setup.space, A, A0))
 end
@@ -175,12 +205,12 @@ function measure_parity(setup, problem; warmup, samples, steps)
 
     A0 = copy(setup.dist.coefficients)
     fp, fm = parity_split(A0, ps.background)
-    H0 = _spline_energy(model, A0)
+    start = invariants(model, A0)
     l2_0 = l2_norm_sq(setup.space, A0)
 
     fp, fm = parity_steps!(fp, fm, ps, F0, τ, warmup)
     A = parity_merge(ps.background, fp, fm)
-    energy_drift_abs = abs(_spline_energy(model, A) - H0)
+    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
     l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
 
     times = zeros(samples)
@@ -190,7 +220,7 @@ function measure_parity(setup, problem; warmup, samples, steps)
         fp, fm = t.value
         times[k], bytes[k] = t.time, t.bytes
         A = parity_merge(ps.background, fp, fm)
-        energy_drift_abs = max(energy_drift_abs, abs(_spline_energy(model, A) - H0))
+        changes = largest_changes(changes, start, invariants(model, A))
         l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
     end
     stats = per_step(times, bytes, steps)
@@ -206,9 +236,7 @@ function measure_parity(setup, problem; warmup, samples, steps)
         "steps_per_sample" => steps,
         "seconds_per_step" => stats.seconds,
         "bytes_per_step" => stats.bytes,
-        "initial_energy" => H0,
-        "energy_drift" => energy_drift_abs / abs(H0),
-        "energy_drift_abs" => energy_drift_abs,
+        conservation_entries(start, changes)...,
         "l2_drift" => l2_drift,
         "state_change" => rel_l2_diff(setup.space, A, A0))
 end
@@ -222,12 +250,12 @@ function measure_lowrank_parity(
     method = LowRankParitySplitting((rank, rank))
 
     A0 = copy(TensorSplineDistribution(Y).coefficients)
-    H0 = _spline_energy(model, A0)
+    start = invariants(model, A0)
     l2_0 = l2_norm_sq(setup.space, A0)
 
     lowrank_steps!(Y, method, w, τ, warmup)
     A = TensorSplineDistribution(Y).coefficients
-    energy_drift_abs = abs(_spline_energy(model, A) - H0)
+    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
     l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
 
     times = zeros(samples)
@@ -236,7 +264,7 @@ function measure_lowrank_parity(
         t = @timed lowrank_steps!(Y, method, w, τ, steps)
         times[k], bytes[k] = t.time, t.bytes
         A = TensorSplineDistribution(Y).coefficients
-        energy_drift_abs = max(energy_drift_abs, abs(_spline_energy(model, A) - H0))
+        changes = largest_changes(changes, start, invariants(model, A))
         l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
     end
     stats = per_step(times, bytes, steps)
@@ -253,9 +281,7 @@ function measure_lowrank_parity(
         "steps_per_sample" => steps,
         "seconds_per_step" => stats.seconds,
         "bytes_per_step" => stats.bytes,
-        "initial_energy" => H0,
-        "energy_drift" => energy_drift_abs / abs(H0),
-        "energy_drift_abs" => energy_drift_abs,
+        conservation_entries(start, changes)...,
         "l2_drift" => l2_drift,
         "state_change" => rel_l2_diff(setup.space, A, A0))
 end
@@ -269,12 +295,12 @@ function measure_projector_splitting(
     Y = LowRankDistribution(setup.dist, rank)
 
     A0 = Y.X * Y.S * Y.V'
-    H0 = _spline_energy(model, A0)
+    start = invariants(model, A0)
     l2_0 = l2_norm_sq(setup.space, A0)
 
     lowrank_steps!(Y, method, w, τ, warmup)
     A = Y.X * Y.S * Y.V'
-    energy_drift_abs = abs(_spline_energy(model, A) - H0)
+    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
     l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
 
     times = zeros(samples)
@@ -283,7 +309,7 @@ function measure_projector_splitting(
         t = @timed lowrank_steps!(Y, method, w, τ, steps)
         times[k], bytes[k] = t.time, t.bytes
         A = Y.X * Y.S * Y.V'
-        energy_drift_abs = max(energy_drift_abs, abs(_spline_energy(model, A) - H0))
+        changes = largest_changes(changes, start, invariants(model, A))
         l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
     end
     stats = per_step(times, bytes, steps)
@@ -300,9 +326,7 @@ function measure_projector_splitting(
         "steps_per_sample" => steps,
         "seconds_per_step" => stats.seconds,
         "bytes_per_step" => stats.bytes,
-        "initial_energy" => H0,
-        "energy_drift" => energy_drift_abs / abs(H0),
-        "energy_drift_abs" => energy_drift_abs,
+        conservation_entries(start, changes)...,
         "l2_drift" => l2_drift,
         "state_change" => rel_l2_diff(setup.space, A, A0))
 end
@@ -316,10 +340,11 @@ end
 """
     benchmark_record(sizes, ranks, problems; warmup = 1, samples = 3, steps = 5) -> Dict
 
-Measure wall-clock time per step, bytes per step, energy drift and L² drift across `sizes`,
-`ranks` and `problems`, returning a TOML-serialisable dictionary with machine and package
-metadata. Throws an `ArgumentError`, before building any solver, for empty inputs, unknown
-problem names, sizes with `nx < 4` or `nv < 4`, ranks `< 2`, or invalid sample counts.
+Measure wall-clock time per step, bytes per step and the drifts of the physical energy, the evolved
+energy, the mass and the L² norm across `sizes`, `ranks` and `problems`, returning a
+TOML-serialisable dictionary with machine and package metadata. Throws an `ArgumentError`, before
+building any solver, for empty inputs, unknown problem names, sizes with `nx < 4` or `nv < 4`,
+ranks `< 2`, or invalid sample counts.
 """
 function benchmark_record(sizes, ranks, problems; warmup = 1, samples = 3, steps = 5)
     isempty(sizes) && throw(ArgumentError("benchmark_record needs at least one size"))
@@ -397,7 +422,8 @@ function main(options)
         println(e["problem"], " ", e["nx"], "×", e["nv"], " ", e["method"], rstr,
             " (", e["gauge"], ", dt=", e["tstep"], "): ",
             e["seconds_per_step"], " s/step, ", e["bytes_per_step"], " B/step, ",
-            "dH=", e["energy_drift"], ", dL2=", e["l2_drift"])
+            "dH=", e["energy_drift"], " (physical), dHe=", e["evolved_energy_drift"],
+            " (evolved), dM=", e["mass_drift"], ", dL2=", e["l2_drift"])
     end
     println("  wrote ", path)
     return nothing

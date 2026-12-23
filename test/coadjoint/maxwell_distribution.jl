@@ -576,8 +576,6 @@ end
             build(f; q = -one(T), A1 = one(T)) = state(f, q, A1; A2, Np2 = 2)
             @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 returned non-finite" build(
                 (x, v1, v2) -> v1 > 1 ? T(NaN) : f0(x, v1, v2))
-            @test_throws r"^ArgumentError: CoadjointMaxwellState: f0 must return a real number, got Bool" build(
-                (x, v1, v2) -> true)
             @test_throws r"^ArgumentError: CoadjointMaxwellState: kinetic velocity .* overflowed in" build(
                 f0; q = sqrt(floatmax(T)), A1 = 2 * sqrt(floatmax(T)))
             clipped = build((x, v1, v2) -> v1 > 0 ? f0(x, v1, v2) : -one(T))
