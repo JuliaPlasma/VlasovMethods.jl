@@ -11,6 +11,8 @@ using VlasovMethods
 using VlasovMethods: _galerkin_form, _averaged_form, _spline_1d1v_rhs!, _spline_energy,
                      _spline_mass
 
+include("../helpers/allocations.jl")
+
 struct _S1dBadGauge <: VlasovMethods.KineticEnergyGauge end
 
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
@@ -509,21 +511,18 @@ end
         r_buf = similar(y₀)
         w_buf = copy(y₀)
         Jv_buf = similar(y₀)
-        res_alloc(r, m, a, dt, y, c, w) = (
-            VlasovMethods._midpoint_residual!(
-                r, m, a, dt, y, c, w);
-            @allocated VlasovMethods._midpoint_residual!(r, m, a, dt, y, c, w))
-        jvp_alloc(jv, m, a, dt, y, v, c, w) = (
-            VlasovMethods._midpoint_jvp!(
-                jv, m, a, dt, y, v, c, w);
-            @allocated VlasovMethods._midpoint_jvp!(jv, m, a, dt, y, v, c, w))
-        step_alloc(sv, w, c, m, a) = (VlasovMethods._midpoint_step!(sv, w, c, m, a, 1);
-            @allocated VlasovMethods._midpoint_step!(sv, w, c, m, a, 1))
-        @test res_alloc(r_buf, model, A₀, τ, y₀, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
-        @test jvp_alloc(Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
-        @test step_alloc(solver, ws, cache, method, A₀) < 512
+        @test min_allocated(
+            VlasovMethods._midpoint_residual!, r_buf, model, A₀, τ, y₀, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, y₀, w_buf, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, z₀, w_buf, cache, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_jvp!, Jv_buf, model, A₀, τ, y₀, w_buf, nothing, ws) == 0
+        @test min_allocated(
+            VlasovMethods._midpoint_step!, solver, ws, cache, method, A₀, 1) <
+              512
+        @test min_allocated(collect, y₀) > 0
     end
 end
 
@@ -836,6 +835,130 @@ end
     bound = T === Float64 ? 1e-12 : 1e-4
     @test maximum(abs(_spline_energy(model_s, S) - H̃) / abs(H̃) for S in states_s) ≤ bound
     @test maximum(abs(_spline_energy(model_u, S) - H) / abs(H) for S in states_s) ≥ T(1e-3)
+end
+
+# A state with momentum, not symmetric in v, that does not vanish at the ends ±3.5
+function invariants_model(T; energy_gauge = ShiftedKineticEnergy(), bracket = CyclicBracket())
+    xb, vb = spline_bases(T; nv = 32, V = 3.5)
+    f₀(x, v) = (1 + T(0.3) * cos(x / 2)) * exp(-(v - T(0.5))^2 / 2) / sqrt(T(2π))
+    dist = TensorSplineDistribution(xb, vb, f₀)
+    return VlasovPoisson(dist, Potential(xb); energy_gauge, bracket)
+end
+
+# The six invariants from the node values of f on the test's own tables, for the shift s of the
+# gauge
+function reference_invariants(t, A, s)
+    f, _, _ = grid_values(t, A)
+    H, M = spline_H(t, A), sum(t.W .* f)
+    return (mass = M, momentum = sum(t.W .* f .* t.vq'), energy = H,
+        evolved_energy = H - s / 2 * M, l2 = sqrt(sum(t.W .* f .^ 2)), minimum = minimum(f))
+end
+
+# the invariants of the first and the last state of ten steps of `τ`, and both states
+function invariants_run(method, model::VlasovPoisson, τ)
+    T = eltype(model.distribution)
+    A₀ = copy(model.distribution.coefficients)
+    _, z, _ = run_states(method(
+        model, (zero(T), 10τ), τ; tol = 64eps(T), max_iterations = 20))
+    # the parity methods store the sum of the two parts of the initial state
+    @test norm(z[:, 1] - vec(A₀)) ≤ 8eps(T) * norm(A₀)
+    @test norm(z[:, end] - z[:, 1]) > 1e-4 * norm(A₀)
+    return invariants(model, z[:, 1]), invariants(model, z[:, end]),
+    reshape(z[:, end], size(A₀))
+end
+
+@testset "invariants ($T)" for T in (Float64, Float32)
+    s = T(3.5)^2
+    relative(a, b) = abs(a - b) / abs(b)
+    model = invariants_model(T)
+    dist = model.distribution
+    t = spline_tables(dist.xbasis, dist.vbasis)
+    A = copy(dist.coefficients)
+
+    a, b, B = invariants_run(GalerkinMidpoint, model, T(0.05))
+    for (i, S) in ((a, A), (b, B))
+        r = reference_invariants(t, S, s)
+        @test keys(i) === (:mass, :momentum, :energy, :evolved_energy, :l2, :minimum)
+        @test all(x -> x isa T, values(i))
+        for k in keys(r)
+            @test abs(i[k] - r[k]) ≤
+                  (T === Float64 ? 1e-12 : 2e-4) * max(abs(r[k]), maximum(S))
+        end
+    end
+    @test a.momentum > 6
+    @test abs(b.minimum - minimum(B)) > 1e-4
+
+    # the state is the matrix or the vector of a column of `z`; neither it nor the model is written
+    A₀ = copy(A)
+    @test invariants(model, A) === a
+    @test A == A₀ && dist.coefficients == B
+
+    # in the shifted gauge the evolved energy is kept, and the physical one follows the mass
+    unshifted = invariants_model(T; energy_gauge = UnshiftedKineticEnergy())
+    for (method, τ, change) in ((GalerkinMidpoint, T(0.05), 1e-4),
+        (ParitySplitting, T(0.01), 1e-5), (ParityMidpoint, T(0.01), 1e-5))
+        a, b, B = invariants_run(method, invariants_model(T), τ)
+        @test relative(b.energy, a.energy) > change
+        @test relative(b.evolved_energy, a.evolved_energy) ≤ 64eps(T)
+        @test abs((b.energy - a.energy) - (b.evolved_energy - a.evolved_energy) -
+                  s / 2 * (b.mass - a.mass)) ≤ 64eps(T) * s / 2 * a.mass
+
+        # the control: without the shift the two energies of the state are one number, and the
+        # physical energy does not depend on the gauge
+        u = invariants(unshifted, B)
+        @test u.energy === u.evolved_energy
+        @test u.energy == b.energy
+    end
+
+    # in the unshifted gauge the stepped trajectory keeps the physical energy (= evolved_energy)
+    for (method, τ) in ((GalerkinMidpoint, T(0.05)),
+        (ParitySplitting, T(0.002)), (ParityMidpoint, T(0.01)))
+        a, b, _ = invariants_run(
+            method, invariants_model(T; energy_gauge = UnshiftedKineticEnergy()), τ)
+        @test a.energy === a.evolved_energy
+        @test b.energy === b.evolved_energy
+        @test relative(b.energy, a.energy) ≤ 64eps(T)
+    end
+
+    # the wall-projected bracket keeps the physical energy, and `evolved_energy` is the gauge's
+    a, b, _ = invariants_run(
+        GalerkinMidpoint, invariants_model(T; bracket = WallProjectedBracket()), T(0.05))
+    @test relative(b.energy, a.energy) ≤ 512eps(T)
+    for i in (a, b)
+        @test abs(i.evolved_energy - (i.energy - s / 2 * i.mass)) ≤
+              64eps(T) * s / 2 * i.mass
+    end
+
+    # zero, scaled and non-finite states
+    @test all(iszero, invariants(model, zero(A)))
+    i = invariants(model, A)
+    for c in (T(1e8), T(1e-8))
+        j = invariants(model, c .* A)
+        for k in (:mass, :momentum, :l2)
+            @test j[k] ≈ c * i[k] rtol = 512eps(T)
+        end
+    end
+    # the squares of 1e-30 underflow in Float32
+    @test invariants(model, T(1e-30) .* A).l2 ≈ T(1e-30) * i.l2 rtol = 512eps(T)
+    for bad in (T(NaN), T(Inf))
+        C = copy(A)
+        C[3, 5] = bad
+        j = invariants(model, C)
+        @test !any(isfinite, (j.mass, j.energy, j.evolved_energy, j.l2))
+        isnan(bad) && @test isnan(j.minimum)
+    end
+
+    # a state that does not fit
+    @test_throws r"^DimensionMismatch: a coefficient matrix of the distribution" invariants(
+        model, A[:, 1:(end - 1)])
+    # `reshape` raises this one
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws DimensionMismatch invariants(model, vec(A)[2:end])
+    S = T === Float64 ? Float32 : Float64
+    for C in (S.(A), vec(S.(A)))
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws MethodError invariants(model, C)
+    end
 end
 
 @testset "shifted spectral-radius reduction" begin

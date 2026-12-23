@@ -745,11 +745,14 @@ end
     end
 end
 
-# the bytes of one step through a function barrier, after a warm step
+# the minimum bytes of five warm steps on fresh copies of `Y`, through `min_allocated`
 function step_bytes(Y::LT, method::MT, w::WT) where {LT, MT, WT}
-    lowrank_step!(copy_state(Y), method, w, 0, 1e-3)
-    Z = copy_state(Y)
-    return @allocated lowrank_step!(Z, method, w, 0, 1e-3)
+    n_samples = 5
+    Zs = [copy_state(Y) for _ in 1:(n_samples + 1)]
+    idx = Ref(0)
+    return min_allocated(n_samples,
+        (zs, i, m, ws) -> lowrank_step!(zs[i[] += 1], m, ws, 0, 1e-3),
+        Zs, idx, method, w)
 end
 
 # every allocation of one step, recorded through a function barrier after a warm step

@@ -4,6 +4,8 @@ using Random
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 const MAXWELL_2D_EXPORTS = (
     :CoadjointMaxwellState2D,
     :coadjoint_maxwell_fields,
@@ -80,16 +82,6 @@ end
 function _matches_snapshot_2d(st::CoadjointMaxwellState2D, snap)
     return st.U == snap.U && st.Λ == snap.Λ && st.Ax == snap.Ax && st.Ay == snap.Ay &&
            st.Ex_perp == snap.Ex_perp && st.Ey_perp == snap.Ey_perp
-end
-
-function _alloc_maxwell_2d_step(st::S, method::M, ws::W, τ::T) where {S, M, W, T}
-    coadjoint_maxwell_step!(st, method, ws, τ)
-    return @allocated coadjoint_maxwell_step!(st, method, ws, τ)
-end
-
-function _alloc_control_2d(a::A) where {A}
-    collect(a)
-    return @allocated collect(a)
 end
 
 function _fit_growth_rate(t::Vector{Float64}, E_B::Vector{Float64}, t1::Float64, t2::Float64)
@@ -824,11 +816,11 @@ end
 
     # Zero-allocation warm step check at two grid sizes (skipped where a run forces --check-bounds=yes)
     if Base.JLOptions().check_bounds != 1
-        @test _alloc_control_2d(st.Λ) > 0
+        @test min_allocated(collect, st.Λ) > 0
         for (ord, dia) in Iterators.product((2, 4), (true, false))
             m_a = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
             st_a = _copy_maxwell_2d(st)
-            @test _alloc_maxwell_2d_step(st_a, m_a, ws, T(0.05)) == 0
+            @test min_allocated(coadjoint_maxwell_step!, st_a, m_a, ws, T(0.05)) == 0
         end
         b_big = CoadjointFourierBasis2D(
             (zero(T), T(4π)), (zero(T), T(3π)), 16, 12; hbar = T(0.8))
@@ -837,7 +829,7 @@ end
         for (ord, dia) in Iterators.product((2, 4), (true, false))
             m_a = CoadjointMaxwellSplitting(ord; diamagnetic = dia)
             st_a = _copy_maxwell_2d(st_big)
-            @test _alloc_maxwell_2d_step(st_a, m_a, ws_big, T(0.05)) == 0
+            @test min_allocated(coadjoint_maxwell_step!, st_a, m_a, ws_big, T(0.05)) == 0
         end
     end
 end

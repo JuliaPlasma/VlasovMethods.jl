@@ -4,6 +4,8 @@ using Random
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
+
 const MAXWELL_3D_EXPORTS = (
     :CoadjointMaxwellState3D,
     :coadjoint_maxwell_fields,
@@ -102,16 +104,6 @@ function _matches_snapshot_3d_exact(st::CoadjointMaxwellState3D, snap)
            all(((a, b),) -> a === b, zip(st.Ex_perp, snap.Ex_perp)) &&
            all(((a, b),) -> a === b, zip(st.Ey_perp, snap.Ey_perp)) &&
            all(((a, b),) -> a === b, zip(st.Ez_perp, snap.Ez_perp))
-end
-
-function _alloc_maxwell_3d_step(st::S, method::M, ws::W, τ::T) where {S, M, W, T}
-    coadjoint_maxwell_step!(st, method, ws, τ)
-    return @allocated coadjoint_maxwell_step!(st, method, ws, τ)
-end
-
-function _alloc_control_3d(a::A) where {A}
-    collect(a)
-    return @allocated collect(a)
 end
 
 function _dft3(A::AbstractArray{T, 3}) where {T <: AbstractFloat}
@@ -1538,11 +1530,11 @@ end
     ws = CoadjointMaxwellWorkspace(st)
 
     # Control verifies allocation helper sees allocations
-    @test _alloc_control_3d(st.Λ) > 0
+    @test min_allocated(collect, st.Λ) > 0
     # skipped where a run forces --check-bounds=yes
     if Base.JLOptions().check_bounds != 1
         for (ord, dia) in Iterators.product((2, 4), (true, false))
-            @test _alloc_maxwell_3d_step(
+            @test min_allocated(coadjoint_maxwell_step!,
                 st, CoadjointMaxwellSplitting(ord; diamagnetic = dia), ws, T(0.05)) == 0
         end
     end

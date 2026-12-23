@@ -1,32 +1,7 @@
 using Test
 using VlasovMethods
 
-function _alloc_vp_mag(d::D, m::M, ws::W, τ::T) where {D, M, W, T}
-    coadjoint_step!(d, m, ws, τ)
-    coadjoint_step!(d, m, ws, τ)
-    return @allocated coadjoint_step!(d, m, ws, τ)
-end
-
-function _alloc_vm_mag(st::S, m::M, ws::W, τ::T) where {S, M, W, T}
-    coadjoint_maxwell_step!(st, m, ws, τ)
-    coadjoint_maxwell_step!(st, m, ws, τ)
-    return @allocated coadjoint_maxwell_step!(st, m, ws, τ)
-end
-
-function _alloc_landau_3d(b::B, g::G, Fp::P, Fz::Z) where {B, G, P, Z}
-    coadjoint_landau_distribution(b, g, Fp, Fz; rmax = 1)
-    return @allocated coadjoint_landau_distribution(b, g, Fp, Fz; rmax = 1)
-end
-
-function _min_alloc_mag(n::Int, f::F, args...) where {F}
-    f(args...)
-    a = typemax(Int)
-    for _ in 1:n
-        a = min(a, @allocated f(args...))
-    end
-    return a
-end
-_min_alloc_mag(f::F, args...) where {F} = _min_alloc_mag(5, f, args...)
+include("../helpers/allocations.jl")
 
 function _rel_frob_mag(a, b)
     nb = sqrt(sum(abs2, b))
@@ -413,14 +388,14 @@ end
                   eltype(st3) === T
             # skipped where a run forces --check-bounds=yes
             if Base.JLOptions().check_bounds != 1
-                @test _alloc_vp_mag(
+                @test min_allocated(coadjoint_step!,
                     d2, CoadjointSplitting(order = 2), CoadjointWorkspace(d2), T(0.1)) == 0
-                @test _alloc_vm_mag(
+                @test min_allocated(coadjoint_maxwell_step!,
                     st2, CoadjointMaxwellSplitting(order = 2),
                     CoadjointMaxwellWorkspace(st2), T(0.1)) == 0
-                @test _alloc_vp_mag(
+                @test min_allocated(coadjoint_step!,
                     d3, CoadjointSplitting(order = 2), CoadjointWorkspace(d3), T(0.1)) == 0
-                @test _alloc_vm_mag(
+                @test min_allocated(coadjoint_maxwell_step!,
                     st3, CoadjointMaxwellSplitting(order = 2),
                     CoadjointMaxwellWorkspace(st3), T(0.1)) == 0
             end
@@ -552,7 +527,8 @@ end
                 a = map((1024, 2048)) do n
                     bn = CoadjointFourierBasis3D(one(T), one(T), one(T), 2, 2, n;
                         hbar = T(1 / (2π)))
-                    _alloc_landau_3d(bn, g1, E -> one(T), Fz0)
+                    min_allocated(
+                        coadjoint_landau_distribution, bn, g1, E -> one(T), Fz0; rmax = 1)
                 end
                 @test a[2] - a[1] < 2^21
             end
@@ -918,13 +894,13 @@ end
             @test _rel_frob_mag(d3_4.U, d3_0.U) <= 256 * eps(T)
 
             # Zero-allocation warm steps at nsub >= 2 for order 2 and order 4.
-            @test _min_alloc_mag(collect, d2_0.Λ) > 0
+            @test min_allocated(collect, d2_0.Λ) > 0
             # skipped where a run forces --check-bounds=yes
             if Base.JLOptions().check_bounds != 1
                 for ord in (2, 4)
-                    @test _min_alloc_mag(
+                    @test min_allocated(
                         coadjoint_step!, d2_4, CoadjointSplitting(ord), ws2, τ_o4) == 0
-                    @test _min_alloc_mag(
+                    @test min_allocated(
                         coadjoint_step!, d3_4, CoadjointSplitting(ord), ws3, τ_o4) == 0
                 end
             end
@@ -1202,7 +1178,7 @@ end
             end
 
             # Zero-allocation warm steps at n_cyc >= 2 for order 2 and order 4.
-            @test _min_alloc_mag(collect, st2_0.Λ) > 0
+            @test min_allocated(collect, st2_0.Λ) > 0
             # skipped where a run forces --check-bounds=yes
             if Base.JLOptions().check_bounds != 1
                 st2_a = copy_st2(st2_0)
@@ -1211,10 +1187,10 @@ end
                 ws3_a = CoadjointMaxwellWorkspace(st3_a)
                 for dia in (true, false), ord in (2, 4)
 
-                    @test _min_alloc_mag(coadjoint_maxwell_step!, st2_a,
+                    @test min_allocated(coadjoint_maxwell_step!, st2_a,
                         CoadjointMaxwellSplitting(ord; diamagnetic = dia),
                         ws2_a, T(0.8)) == 0
-                    @test _min_alloc_mag(coadjoint_maxwell_step!, st3_a,
+                    @test min_allocated(coadjoint_maxwell_step!, st3_a,
                         CoadjointMaxwellSplitting(ord; diamagnetic = dia),
                         ws3_a, T(1.2)) == 0
                 end

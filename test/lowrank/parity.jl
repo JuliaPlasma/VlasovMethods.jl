@@ -744,12 +744,10 @@ end
           4 * eps(T) * norm(T[4, 6])
 end
 
-# one warm step, then the bytes of the next, through a function barrier
+# minimum of five warm steps through `min_allocated`
 function step_allocations(Y, method, field, τ)
-    lowrank_step!(Y, method, field, 0, τ)
-    return @allocated lowrank_step!(Y, method, field, 0, τ)
+    return min_allocated(lowrank_step!, Y, method, field, 0, τ)
 end
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
 
 @testset "at the fixed rank (4, 4) the bytes of a step grow with nx + nv, not nx nv, $T" for T in (
     Float32, Float64)
@@ -769,7 +767,7 @@ allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
         end
         @test abs(mixed[4] - mixed[3] - mixed[2] + mixed[1]) ≤ 128 * 256 * sizeof(T) / 10
         # the control: the barrier sees an allocation
-        @test allocations(collect, 1:4) > 0
+        @test min_allocated(collect, 1:4) > 0
     end
 end
 

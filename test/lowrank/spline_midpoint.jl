@@ -10,6 +10,8 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V, orthonormalize_
 
 const VM = VlasovMethods
 
+include("../helpers/allocations.jl")
+
 # Projector splitting with implicit-midpoint substeps on a state of a spline factor space. Its
 # oracles are the dense averaged bracket of the spline Galerkin model for the factored fields,
 # the K-field of the spline workspace at the gradient of the Hamiltonian, the central difference
@@ -487,12 +489,6 @@ end
     end
 end
 
-# the least of three readings of one call, after one warm-up call, through a function barrier
-function allocations(f::F, args::A) where {F, A}
-    f(args...)
-    return minimum(@allocated(f(args...)) for _ in 1:3)
-end
-
 # the control: one nx × nv array, (K Vᵀ) V
 control(K, V) = (K * V') * V
 
@@ -512,12 +508,12 @@ control(K, V) = (K * V') * V
         draw(rng, T, nv)
         bound = 160 * (nx + nv) * r * sizeof(T) + 65536
 
-        @test allocations(VM._separable_kfield!, (similar(K), K, V, w, a₁, b₁, a₂, b₂)) ≤
+        @test min_allocated(VM._separable_kfield!, similar(K), K, V, w, a₁, b₁, a₂, b₂) ≤
               bound
-        @test allocations(VM._separable_sfield!, (similar(S), X, S, V, w, a₁, b₁, a₂, b₂)) ≤
+        @test min_allocated(VM._separable_sfield!, similar(S), X, S, V, w, a₁, b₁, a₂, b₂) ≤
               bound
-        @test allocations(VM._separable_lfield!, (similar(L), X, L, w, a₁, b₁, a₂, b₂)) ≤
+        @test min_allocated(VM._separable_lfield!, similar(L), X, L, w, a₁, b₁, a₂, b₂) ≤
               bound
-        @test allocations(control, (K, V)) > bound
+        @test min_allocated(control, K, V) > bound
     end
 end

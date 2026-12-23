@@ -14,6 +14,7 @@ using VlasovMethods: SplineLowRankFields1D1V, reflect_v, inner_x, inner_v, ortho
 
 struct _S1dBadSpaceGauge <: VlasovMethods.KineticEnergyGauge end
 
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
 include(joinpath(@__DIR__, "..", "helpers", "spline_galerkin.jl"))
 
 const VM = VlasovMethods
@@ -576,13 +577,6 @@ end
     end
 end
 
-# The bytes of one call of `f(args...)` after a warm call, the minimum over three calls, through
-# a barrier with concrete argument types.
-function allocations(f::F, args::A) where {F, A}
-    f(args...)
-    return minimum(@allocated(f(args...)) for _ in 1:3)
-end
-
 # the control: one nx × nv array, (K Vᵀ) V
 control(K, V) = (K * V') * V
 
@@ -601,18 +595,18 @@ control(K, V) = (K * V') * V
             K, L, ϕ = draw(rng, T, nx, r), draw(rng, T, nv, r), draw(rng, T, nx)
             bound = 160 * (nx + nv) * r * sizeof(T) + 65536
 
-            @test allocations(_kfield!, (similar(K), K, V, w)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w)) ≤ bound
-            @test allocations(_kfield!, (similar(K), K, V, w, ϕ)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w, ϕ)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w, ϕ)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), K, V, w)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), X, S, V, w)) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w, ϕ) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w, ϕ) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w, ϕ) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), K, V, w) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), X, S, V, w) ≤ bound
 
             if nv == 4096
                 @test bound < nx * nv * sizeof(T)
-                @test allocations(control, (K, V)) > bound
+                @test min_allocated(control, K, V) > bound
             end
         end
     end

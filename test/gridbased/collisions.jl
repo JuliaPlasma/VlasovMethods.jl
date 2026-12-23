@@ -85,19 +85,6 @@ end
 
 _relative_drift(a, b) = norm(b .- a) / norm(a)
 
-# Function barriers for the allocation assertions: the argument is concrete, and the
-# call runs once before `@allocated` measures it. For the function argument `f::F`, the `where`
-# clause forces specialization: without it the call would dispatch dynamically and allocate on
-# its own.
-_getindex3(x, i, j, k) = x[i, j, k]
-function _alloc_getindex(x::X, i::Int, j::Int, k::Int) where {X}
-    (_getindex3(x, i, j, k); @allocated _getindex3(x, i, j, k))
-end
-function _alloc_call3(f::F, a::A, b::B, c::C) where {F, A, B, C}
-    (f(a, b, c); @allocated f(a, b, c))
-end
-_alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-
 @testset "Collisions" begin
     # every test below runs in Float32 and Float64 with nx ≠ nv and nv ≥ 3
     for T in (Float32, Float64)
@@ -214,16 +201,16 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
             @test @inferred(rt[1, 2, 1]) isa T
 
             # each hot path asserts type stability and an empty allocation, measured
-            # through a function barrier whose arguments are concrete
-            @test _alloc_call3(qc, I, I, I) == 0
-            @test _alloc_getindex(ct, 1, 2, 3) == 0
-            @test _alloc_getindex(rt, 1, 2, 1) == 0
-            @test _alloc_call1(collect, v) > 0   # the control: the barrier sees an allocation
+            # through `min_allocated` whose arguments are concrete
+            @test min_allocated(qc, I, I, I) == 0
+            @test min_allocated(getindex, ct, 1, 2, 3) == 0
+            @test min_allocated(getindex, rt, 1, 2, 1) == 0
+            @test min_allocated(collect, v) > 0   # the control: the barrier sees an allocation
         end
 
         @testset "the CartesianIndex getindex of CollisionTensor is inferred and allocates nothing" begin
             # The reading follows a warm call and an `@inferred` call at the same argument types,
-            # and is the minimum of three readings through the barrier of four arguments.
+            # and is the minimum of five readings through the barrier of four arguments.
             # Coverage instrumentation allocates on every counted line, so the assertion does not
             # run under it rather than being weakened.
             nx, nv = 3, 5
@@ -237,7 +224,7 @@ _alloc_call1(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
             @test @inferred(ct[I, J, K]) isa T
             @test ct[I, J, K] == qc(I, J, K)
             if Base.JLOptions().code_coverage == 0
-                @test minimum(_ -> _alloc4(getindex, ct, I, J, K), 1:3) == 0
+                @test _alloc4(getindex, ct, I, J, K) == 0
             end
             # the control: the barrier sees an allocation
             @test _alloc4((x, I, J, K) -> collect(Tuple(I)), ct, I, J, K) > 0

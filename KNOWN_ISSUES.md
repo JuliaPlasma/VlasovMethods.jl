@@ -120,11 +120,12 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K34 · Two testsets check words of a docstring.
 
-- **location:** `test/gridbased/collisions.jl:294`
-- **evidence:** `the docstrings name the invariants` (`:294-301`) and
-  `the docstrings state the v-end requirement` (`:303-308`) test `occursin` on the text of
-  `@doc`, so a rewording that keeps the facts fails them and a docstring that names the words
-  but is wrong passes them. The plan of the part names both checks. Whether to keep them is open.
+- **location:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"`
+- **evidence:** `test/gridbased/collisions.jl` `@testset "the docstrings name the invariants"` and
+  `test/gridbased/collisions.jl` `@testset "the docstrings state the v-end requirement"` test
+  `occursin` on the text of `@doc`, so a rewording that keeps the facts fails them and a docstring
+  that names the words but is wrong passes them. The plan of the part names both checks. Whether to
+  keep them is open.
 - **kind:** missing test
 - **found:** #62
 
@@ -751,11 +752,14 @@ has left the file, or that lived only on a merged branch, stays taken.
   [−12, 12], RK4 at τ = 0.05 gives a non-finite E₁ from t = 24.7 and runs at τ = 0.025. The tests
   of the bounded closure step with the implicit midpoint, which is unconditionally stable, except
   one that takes three RK4 steps of τ = 0.1 on 16 × 64 nodes of [−7.5, 7.5]
-  (`test/gridbased/vlasov_poisson_1d1v.jl:682`). That τ is past the limit 0.064: a longer run
-  from the test's own state (α = 0.5, `vlasov_poisson_1d1v.jl:101`) gives a non-finite state
+  (`test/gridbased/vlasov_poisson_1d1v.jl` `@testset "the initial state of a bounded run, $T"`).
+  That τ is past the limit 0.064: a longer run from the test's own state (α = 0.5,
+  `test/gridbased/vlasov_poisson_1d1v.jl` `function seeded_problem(`) gives a non-finite state
   from t = 2.0, step 20, in Float64. The test does not see this: its assertions after the run
-  (`:691-692`) check that the end columns are zero and that the interior has changed, not that
-  the state is finite, and a non-finite interior also differs from the initial one. A low-rank
+  (`@test all(==(0), model.distribution.values[:, [1, nv]])` and
+  `@test model.distribution.values[:, 2:(nv - 1)] != before[:, 2:(nv - 1)]`) check that the end
+  columns are zero and that the interior has changed, not that the state is finite, and a
+  non-finite interior also differs from the initial one. A low-rank
   step with RK4 substeps on bounded fields is expected to meet the same limit; no run measures
   it. `scripts/landau_turn_level.jl` prints ρ and the limit for each grid
   (group `linear`) and runs both unstable cases in Float64, the second from the test's state
@@ -1157,28 +1161,27 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K180 · The four `measure_*` functions of `scripts/spline_parity_benchmark.jl` hold four copies of one sample loop, which differ only in the stepper and in how the coefficient matrix is formed.
 
-- **location:** `scripts/spline_parity_benchmark.jl:124`
-- **evidence:** `measure_galerkin` (lines 124–165), `measure_parity` (168–213),
-  `measure_lowrank_parity` (216–260) and `measure_projector_splitting` (263–307) each repeat the
-  initial energy drift and L² drift after the warm-up (lines 137, 183, 230, 277), the
-  `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and the running maxima of
-  both drifts (lines 140, 186, 233, 280), and the record `Dict` of the same keys (ending at lines
-  165, 213, 260, 307). A change of a drift or a key has to be made four times, and a copy that is
-  missed records a different quantity under the same key with no error.
+- **location:** `scripts/spline_parity_benchmark.jl` `function measure_galerkin(`
+- **evidence:** `measure_galerkin`, `measure_parity`, `measure_lowrank_parity` and
+  `measure_projector_splitting` each repeat the first changes of the invariants and of the L² norm
+  after the warm-up, the `times = zeros(samples)` / `bytes = zeros(samples)` loop with `@timed` and
+  the running maxima, and the record `Dict` of the same keys. The entries of the two energies and
+  the mass come from one function, `conservation_entries`. A change of the L² drift or of another
+  key has to be made four times, and a copy that is missed records a different quantity under the
+  same key with no error.
 - **kind:** defect
 - **found:** #179
 
 ### K181 · `package_versions` and `write_record` exist in three copies in `scripts/`, and the record that they write does not identify the commit of VlasovMethods that made it.
 
-- **location:** `scripts/spline_parity_benchmark.jl:311`
-- **evidence:** `package_versions` is at `scripts/spline_parity_benchmark.jl:311`,
-  `scripts/spline_parity_probes.jl:227` and `scripts/geometric_integrators_scaling.jl:220`, with
-  the same body; `write_record` is at `scripts/spline_parity_benchmark.jl:383`,
-  `scripts/spline_parity_probes.jl:257` and `scripts/geometric_integrators_scaling.jl:130`, with
-  the same body. `scripts/options.jl`, which all three include, holds neither. The metadata of
-  each record is the Julia version, the threads, the load average and `pkgversion` of each
-  package; `grep -n "commit\|git"` over the three scripts finds nothing, so a record of an
-  unreleased branch carries the same `VlasovMethods` version as one of `main`.
+- **location:** `scripts/spline_parity_benchmark.jl` `function package_versions()`
+- **evidence:** `scripts/spline_parity_benchmark.jl`, `scripts/spline_parity_probes.jl` and
+  `scripts/geometric_integrators_scaling.jl` each define `function package_versions()` with the same
+  body and `function write_record(dir, record)` with the same body. `scripts/options.jl`, which
+  all three include, holds neither. The metadata of each record is the Julia version, the threads,
+  the load average and `pkgversion` of each package; `grep -n "commit\|git"` over the three scripts
+  finds nothing, so a record of an unreleased branch carries the same `VlasovMethods` version as
+  one of `main`.
 - **kind:** defect
 - **found:** #179
 
@@ -2638,28 +2641,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and adds moment
   projection tests (the four projection functions are kept unchanged by the spec)
 
-### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `_alloc_step` with `Base.JLOptions().check_bounds != 1`.
+### K290 · The warm-step allocation test of `test/coadjoint/integrator.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
 
-- **location:** `test/coadjoint/integrator.jl` `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`
-- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` calls `_alloc_step`
-  (`test/coadjoint/integrator.jl` `function _alloc_step(`) and asserts `== 0` unconditionally
-  (`test/coadjoint/integrator.jl`
-  `@test _alloc_step(d, CoadjointSplitting(order), ws, T(0.01)) == 0`) without checking
-  `Base.JLOptions().check_bounds != 1`.
+- **location:** `test/coadjoint/integrator.jl` `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`
+- **evidence:** The testset `"Fourier and spline warm-step allocation, $T"` measures
+  `coadjoint_step!` through `min_allocated` (`test/coadjoint/integrator.jl`
+  `coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==`) and asserts `== 0`
+  unconditionally without checking `Base.JLOptions().check_bounds != 1`.
 - **kind:** missing test
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
-
-### K291 · `test/helpers/allocation_barriers.jl` provides single-call `@allocated` barriers only and lacks a shared multi-sample `min_allocated` helper.
-
-- **location:** `test/helpers/allocation_barriers.jl` `function _alloc_update(`
-- **evidence:** `test/helpers/allocation_barriers.jl` defines fixed-arity single-call barriers
-  (`_alloc_update`, `_alloc_efield`, `_alloc_energy`, `_alloc4`, `_alloc5`, `_alloc6`,
-  `_alloc_save`, `_alloc8`) and no shared multi-reading `min_allocated` barrier, so
-  `test/coadjoint/magnetic.jl` defines a local `function _min_alloc_mag(` helper instead of
-  sharing one from `test/helpers/`.
-- **kind:** missing test
-- **found:** 2026-12-21, round-1a critic of the coadjoint flow-merge pull request
 
 ### K292 · The default tolerances of the spline `GalerkinMidpoint` and `ParityMidpoint` can lie below the round-off floor of the residual, which grows with the mesh and the step, so a run stops with `MAXITERS`.
 
@@ -2687,22 +2678,20 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V grid, tensor-spline or low-rank state, and the spline scripts report the energy of the gauge only.
+### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`.
 
-- **location:** `src/splinebased/vlasov_poisson_1d1v.jl` `function _spline_energy(`,
-  `scripts/spline_parity_benchmark.jl`, `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
-- **evidence:** `velocity_moments` returns the moments per `x`-node of a `GridDistribution` and of a
-  grid `LowRankDistribution`; it has no method for a `TensorSplineDistribution`, a spline low-rank
-  state or a `LowRankParityDistribution`. `_spline_energy` is internal and returns
-  `H̃ = H - (V²/2) M` in the shifted gauge. At `V = 3.5` a shifted run keeps `H̃` to relative drift
-  4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change `|ΔH| / |H₀|` of
-  4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching `ΔH = (V²/2) ΔM`, since
-  `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`), and
-  `scripts/spline_parity_benchmark.jl` and `scripts/spline_parity_probes.jl`
-  report the first number only. The low-rank steps return no norm of the part that the truncation
-  discards: `AugmentedBUG(1e-10; rmax = 4)` discards 2.9e-4 in the audit's test without a signal. A
-  grid two-stream run of rank (8, 8) reaches `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while
-  mass and energy are at round-off. The parity methods have no `run!` that writes these numbers.
+- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
+- **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
+  `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
+  method for a spline low-rank state or a `LowRankParityDistribution`. In the shifted gauge a run
+  keeps `H̃ = H - (V²/2) M` and not the physical energy `H`. At `V = 3.5` a shifted run keeps `H̃` to
+  relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change
+  `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching
+  `ΔH = (V²/2) ΔM`, since `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`). The low-rank steps
+  return no norm of the part that the truncation discards: `AugmentedBUG(1e-10; rmax = 4)` discards
+  2.9e-4 in the audit's test without a signal. A grid two-stream run of rank (8, 8) reaches
+  `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while mass and energy are at round-off. The
+  low-rank parity methods have no `run!` that writes these numbers.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2868,6 +2857,36 @@ has left the file, or that lived only on a merged branch, stays taken.
   pull request; the spec clause prescribes `isfinite(tol_T) && tol_T ≥ zero(T)` and acceptance of
   `tol == 0`
 
+### K310 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0`.
+
+- **location:** `test/helpers/allocations.jl` `function min_allocated(n::Int,`
+- **evidence:** `min_allocated(0, identity, 1)` returns `typemax(Int)` (`9223372036854775807`)
+  because `bytes` starts at `typemax(Int)` and `for _ in 1:n` runs zero times. No caller in `test/`
+  passes `n ≤ 0`.
+- **kind:** found late
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request; the
+  helper contract prescribes the exact body without a guard on `n ≤ 0`
+
+### K311 · The warm-step allocation test of `test/coadjoint/sine_basis.jl` does not guard `min_allocated(coadjoint_step!, ...)` with `Base.JLOptions().check_bounds != 1`.
+
+- **location:** `test/coadjoint/sine_basis.jl` `@testset "CoadjointSineBasis warm-step allocation"`
+- **evidence:** The testset `"CoadjointSineBasis warm-step allocation"` asserts
+  `min_allocated(coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) == 0` unconditionally
+  for `order in (2, 4)` and `T in (Float32, Float64)`, without checking
+  `Base.JLOptions().check_bounds != 1`.
+- **kind:** missing test
+- **found:** 2026-12-22, round-1a critic of the test allocation-check unification pull request
+  (pre-existing; existing `check_bounds` guards stay unchanged)
+
+### K312 · Comments in `test/quality/jet.jl` refer to `@allocated` assertions in test files that measure through `min_allocated`.
+
+- **location:** `test/quality/jet.jl` `Static optimisation analysis of the hot paths:`
+- **evidence:** `grep -c '@allocated' test/quality/jet.jl` returns `11` comment lines naming
+  `@allocated` calls in other test files that measure allocations through `min_allocated`.
+- **kind:** docs
+- **found:** 2026-12-22, round-1 critics of the test allocation-check unification pull request
+  (pre-existing)
+
 ### K313 · A single step of `coadjoint_collision_step!` can return orbitals whose orthogonality error is above the bound `_unitary_tol` of the test suite, 4096 `eps(Float32)` and `1e-12` in `Float64`.
 
 - **location:** `src/coadjoint/collisions.jl` `_heevr_top!(k.w, Z, M, n - r + 1`
@@ -2884,3 +2903,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** defect
 - **found:** 2026-12-22, the check of the branch that makes the collision step `O(N log N)` before
   its pull request
+
+### K314 · The name `invariants` is ambiguous after `using GeometricBrackets, VlasovMethods`, because GeometricBrackets exports a function of its own with that name.
+
+- **location:** `src/VlasovMethods.jl` `export invariants`
+- **evidence:** VlasovMethods adds methods to `GeometricBase.invariants` and exports it.
+  `GeometricBrackets.invariants === GeometricBase.invariants` is `false`, so in a module that loads
+  both packages with `using` the bare name throws an `UndefVarError`, whose hint says that two or
+  more modules export different bindings with this name. The qualified name
+  `VlasovMethods.invariants` works. The fix is in GeometricBrackets: its methods extend the
+  function of GeometricBase.
+- **kind:** upstream
+- **found:** 2026-12-22, a critic of the pull request that adds `invariants`

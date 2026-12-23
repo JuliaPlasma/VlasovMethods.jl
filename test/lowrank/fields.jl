@@ -358,13 +358,6 @@ end
     end
 end
 
-# The bytes of one call of `f(args...)` after a warm call, the minimum over three calls, through
-# a barrier with concrete argument types.
-function allocations(f::F, args::A) where {F, A}
-    f(args...)
-    return minimum(@allocated(f(args...)) for _ in 1:3)
-end
-
 # the K-field formed through the full-order right-hand side, as a control that forms f
 function dense_kfield!(K̇, K, V, p)
     f = K * V'
@@ -397,19 +390,19 @@ end
             # nx × r array breaks the bound at (512, 1024), one more nv × r at (64, 128).
             bound = (3nx + nv + 2r + 5r^2) * sizeof(T) + 2048
 
-            @test allocations(_kfield!, (similar(K), K, V, w)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w)) ≤ bound
-            @test allocations(_kfield!, (similar(K), K, V, w, ϕ)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w, ϕ)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w, ϕ)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), K, V, w)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), X, S, V, w)) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w, ϕ) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w, ϕ) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w, ϕ) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), K, V, w) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), X, S, V, w) ≤ bound
 
             if (nx, nv, r) == (512, 1024, 4)
                 @test bound < nx * nv * sizeof(T)
                 p = (arakawa = a, v = dist.v, G = model.work)
-                @test allocations(dense_kfield!, (similar(K), K, V, p)) > bound
+                @test min_allocated(dense_kfield!, similar(K), K, V, p) > bound
             end
         end
     end
@@ -639,14 +632,14 @@ end
             # an nx × nv array breaks the bound at (512, 1024)
             bound = 32 * (nx + nv) * r * sizeof(T) + 16384
 
-            @test allocations(_kfield!, (similar(K), K, V, w)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w)) ≤ bound
-            @test allocations(_kfield!, (similar(K), K, V, w, ϕ)) ≤ bound
-            @test allocations(_lfield!, (similar(L), X, L, w, ϕ)) ≤ bound
-            @test allocations(_sfield!, (similar(S), X, S, V, w, ϕ)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), K, V, w)) ≤ bound
-            @test allocations(_potential!, (similar(ϕ), X, S, V, w)) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w) ≤ bound
+            @test min_allocated(_kfield!, similar(K), K, V, w, ϕ) ≤ bound
+            @test min_allocated(_lfield!, similar(L), X, L, w, ϕ) ≤ bound
+            @test min_allocated(_sfield!, similar(S), X, S, V, w, ϕ) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), K, V, w) ≤ bound
+            @test min_allocated(_potential!, similar(ϕ), X, S, V, w) ≤ bound
             (nx, nv, r) == (512, 1024, 4) && @test bound < nx * nv * sizeof(T)
         end
     end
@@ -656,9 +649,10 @@ end
 # reference fields `reference_kfield!` and its twins of
 # `test/helpers/reference_lowrank_path.jl`, by `agree`: the two compile apart, so FMA contraction
 # and the order of a sum may differ by a few ulp, and `8 * eps(T)` in norm admits that. Each
-# `@allocated` runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
-# arity, which calls once to warm and then measures. Coverage instrumentation changes the
-# compiled code, so the byte counts are skipped under it, as in the other test files.
+# allocation check runs through a barrier of `test/helpers/allocation_barriers.jl` of the call's
+# arity, which calls once to warm and takes the minimum of five warm readings via `min_allocated`.
+# Coverage instrumentation changes the compiled code, so the byte counts are skipped under it, as
+# in the other test files.
 
 # the cubic spline workspace of fixture A of `test/lowrank/spline_parity.jl`, 16 × 29 cells of
 # [0, 4π) × [-7.5, 7.5], with the x-mesh `xmesh`
@@ -694,14 +688,6 @@ barrier(f, a, b, c, d, e, g) = _alloc6(f, a, b, c, d, e, g)
 barrier(f, a, b, c, d, e, g, h) = _alloc_save(f, a, b, c, d, e, g, h)
 barrier(f, a, b, c, d, e, g, h, k) = _alloc8(f, a, b, c, d, e, g, h, k)
 
-# the bytes of the call itself, with no warm call before it in the barrier
-function bytes_now(f::F, a::A, b::B, c::C, d::D, e::E) where {F, A, B, C, D, E}
-    return @allocated f(a, b, c, d, e)
-end
-function bytes_now(f::F, a::A, b::B, c::C, d::D) where {F, A, B, C, D}
-    return @allocated f(a, b, c, d)
-end
-
 counted() = Base.JLOptions().code_coverage == 0
 
 # a NaN wherever the reference has one, and the other entries in agreement with it
@@ -726,8 +712,8 @@ end
             first = f!(similar(out), args..., w, extra...)
             @test eltype(first) === T
             @test agree(first, expected)
-            # the barrier calls twice into one output: the second result must be the field, not
-            # the sum of two
+            # the barrier calls repeatedly into one output: the final result must be the field,
+            # not the sum of calls
             second = similar(out)
             bytes = barrier(f!, second, args..., w, extra...)
             counted() && @test bytes == 0
@@ -870,8 +856,8 @@ end
             result = written(f!, similar(out), args..., w, ϕ)
             @test eltype(result) === T
             @test same(result, expected)
-            # the barrier calls twice into one output: the second result must be the field, also
-            # on a scratch at NaN
+            # the barrier calls repeatedly into one output: the final result must be the field,
+            # also on a scratch at NaN
             second = similar(out)
             bytes = barrier(f!, second, args..., poison!(w), ϕ)
             counted() && @test bytes == 0
@@ -974,17 +960,26 @@ end
 
 @testset "calls that alternate between ranks allocate nothing on the third" begin
     T = Float64
-    for w in (cached_problem(T, 16, 24).w, spline_workspace(T))
-        nx, nv = dims(w)
+    n_samples = 5
+    for make_w in (
+        () -> problem(T, 16, 24, PeriodicVelocityClosure()).w, () -> spline_workspace(T))
+        ws = [make_w() for _ in 1:(n_samples + 1)]
+        nx, nv = dims(ws[1])
         ϕ = draw(Xoshiro(2), T, nx)
         calls = [(similar(K), K, V)
                  for (_, _, V, K, _) in (factors(T, nx, nv, r, r) for r in (12, 23, 12))]
-        for (out, K, V) in calls[1:2]
-            _kfield!(out, K, V, w, ϕ)
+        for w in ws
+            for (out, K, V) in calls[1:2]
+                _kfield!(out, K, V, w, ϕ)
+            end
         end
-        out, K, V = calls[3]
-        bytes = bytes_now(_kfield!, out, K, V, w, ϕ)
+        out3, K3, V3 = calls[3]
+        idx = Ref(0)
+        bytes = min_allocated(n_samples,
+            (out, K, V, ws_vec, i, ϕ) -> _kfield!(out, K, V, ws_vec[i[] += 1], ϕ),
+            out3, K3, V3, ws, idx, ϕ)
         counted() && @test bytes == 0
+        w = ws[end]
         for (out, K, V) in calls
             @test agree(_kfield!(out, K, V, w, ϕ), reference_kfield!(
                 similar(K), K, V, w, ϕ))
@@ -1183,7 +1178,9 @@ end
         @test VM._buffer!(w, :a, 3, 4) === a34
         @test VM._buffer!(w, :a, 5) === a5
         @test VM._pivots!(w, :a, 5) === p5
-        counted() && @test bytes_now(VM._buffer!, w, :a, 3, 4) == 0
+        counted() &&
+            @test min_allocated(w -> (VM._buffer!(w, :a, 4, 3); VM._buffer!(w, :a, 3, 4)),
+                w) == 0
         counted() && @test _alloc_efield(VM._buffer!, w, :a, 5) == 0
         counted() && @test _alloc_efield(VM._pivots!, w, :a, 5) == 0
 
