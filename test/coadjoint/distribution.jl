@@ -1322,6 +1322,39 @@ end
             scaled = CoadjointOrbitDistribution(b, (x, v) -> T(scale) * signed(x, v); rmax = 8)
             @test holds_losses(scaled, values(reference)...)
         end
+        # The mass is finite, and the plain sums of f0 or of its product with the weights are not
+        huge = floatmax(T) / 1000
+        flat = CoadjointOrbitDistribution(b, (x, v) -> one(T)).losses
+        @test isapprox(flat.outside, 2 / 3; rtol = 512 * eps(T))
+        spline = CoadjointSplineBasis((zero(T), T(400)), 32, 3; hbar = T(1e-4))
+        for (b, g, losses, warns) in ((b, (x, v) -> huge, flat, 1),
+            (spline, (x, v) -> floatmax(T) / 2, flat, 1),
+            (b, (x, v) -> huge * signed(x, v), build(b, signed)[1].losses, 1),
+            (b, (x, v) -> huge * f(x, v), plain.losses, 0))
+            state, messages = build(b, g)
+            @test isfinite(sum(state.Λ)) && length(messages) == warns
+            @test holds_losses(state, values(losses)...)
+        end
+        # Beyond the lattice too, a sum overflows where its values do not
+        rim, _ = build(b, (x, v) -> abs(v) > edge ? floatmax(T) : f(x, v))
+        @test rim.losses.outside === one(T)
+    end
+
+    @testset "sums with a value that is not finite" begin
+        lost(values) = VlasovMethods._lattice_losses(
+            T, (i, v) -> T(values[i]), eachindex(values), (), ())
+        for bad in (Inf, -Inf, NaN)
+            @test isnan(lost((1, bad)).clipped)
+        end
+        @test isnan(lost((1, Inf)).outside) && isnan(lost((1, NaN)).outside)
+        @test lost((1, -Inf)).outside === zero(T)
+        # As many values of floatmax as the scale of the sums has to allow for
+        @test lost(fill(floatmax(T), 1000)).clipped === zero(T)
+        @test lost([fill(floatmax(T), 500); fill(-floatmax(T), 500)]).clipped ≈ T(0.5)
+        v = T[-1, 0, 1]
+        flat = VlasovMethods._lattice_losses(
+            T, (i, v) -> floatmax(T), 1:5, (v, v), (T(3), T(3)))
+        @test flat.outside ≈ T(8 / 9)
     end
 
     @testset "thresholds" begin

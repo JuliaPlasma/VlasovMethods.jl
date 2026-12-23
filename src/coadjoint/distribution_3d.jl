@@ -563,7 +563,8 @@ and extracts the top `R ≤ rmax` modes by thin SVD.
 The field `losses` of the state (see [`CoadjointOrbitDistribution`](@ref)) joins the losses ``l`` of
 the three profiles to ``1 - \prod (1 - l)``, with `F_perp` at the energy
 ``|\mathbf{v}_\perp - \mathbf{u}|^2 / 2`` of the lattice velocities; the quantisation of the energy
-for ``B_0 \ne 0`` is no loss. A loss above its bound gives a warning.
+for ``B_0 \ne 0`` is no loss, and a value of `F_perp` that is not finite at such an energy, which is
+then no eigenvalue, gives losses that are `NaN`. A loss above its bound gives a warning.
 """
 function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         g_xyz, F_perp, F_vz; q::Real = -one(T), B0::Real = zero(T),

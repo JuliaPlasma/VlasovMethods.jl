@@ -1348,6 +1348,18 @@ end
         @test 1e-5 < state.losses.outside < 1e-3 && isempty(messages)
     end
 
+    @testset "infinite at a lattice energy that is no eigenvalue" begin
+        singular(E) = F(E) / sqrt(E)
+        one2, one3 = (x, y) -> one(T), (x, y, z) -> one(T)
+        kw = (; q, B0)
+        for build in (() -> coadjoint_landau_distribution(b2, one2, singular; kw...),
+            () -> coadjoint_landau_distribution(b3, one3, singular, maxwellian; kw...))
+            state, messages = with_warnings(build)
+            @test all(isfinite, state.U) && 0 < sum(state.Λ) < Inf
+            @test isnan(state.losses.outside) && length(messages) == 1
+        end
+    end
+
     @testset "zero profiles" begin
         for build in (() -> coadjoint_landau_distribution(b2, none, F),
             () -> coadjoint_landau_distribution(b2, none, none),

@@ -1957,6 +1957,12 @@ end
             @test VlasovMethods._is_zero_potential_3d(b, -one(T), Z...)
             Z[d][3, 2, 1] = T(1e-4)
             @test !VlasovMethods._is_zero_potential_3d(b, -one(T), Z...)
+            # The bound of 16 eps(T) holds for q A and not for A
+            Z[d][3, 2, 1] = 8 * eps(T) * maximum(abs, (b.vx, b.vy, b.vz)[d])
+            for uniform in (VlasovMethods._is_uniform_potential_3d,
+                VlasovMethods._is_zero_potential_3d)
+                @test uniform(b, -T(1.5), Z...) && !uniform(b, -T(3), Z...)
+            end
         end
         # A large component must not mask an O(1) transverse or non-uniform field in another
         # component (both with and without Coulomb projection)
@@ -2111,6 +2117,13 @@ end
         clipped_state, _ = with_warnings(() -> build(fx, (y, v) -> -one(T), fz))
         @test clipped_state.Λ == [zero(T)] && clipped_state.losses.clipped === one(T)
     end
+    # The sums for the losses call the profiles without run-time dispatch, which would allocate
+    # hundreds of times the N × N factor
+    factor = sizeof(Complex{T}) * length(b)^2
+    @test min_allocated(1, CoadjointMaxwellState3D, b, fx, fy, fz, varying..., none, none,
+        none; rmax = 20) < 20 * factor
+    @test min_allocated(1, coadjoint_landau_maxwell_state, b, (x, y, z) -> one(T),
+        E -> exp(-E), maxwellian, varying..., none, none, none; rmax = 20) < 20 * factor
     tiny = T === Float64 ? 1e-110 : 1.0f-16
     small = ntuple(_ -> (x, v) -> tiny * maxwellian(v), 3)
     state, _ = with_warnings(() -> CoadjointMaxwellState3D(

@@ -313,19 +313,23 @@ _no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside 
 # velocities `v`, a tuple with one component per vector of `velocities`, and whether each is the
 # share of a zero sum. `outside` samples one more period of the lattice on each side, `periods` in
 # each direction. The sums run in `T`, first over the positions, so that the rounding error grows
-# with the number of positions plus that of velocities and not with their product.
+# with the number of positions plus that of velocities and not with their product. The second
+# component of each sum is scaled by twice the number of its terms, so that it is finite for finite
+# values of `f`; it serves where the first one overflows. A share is NaN where a value is not finite.
 function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vector{T}},
         periods::NTuple{D, T}) where {T <: AbstractFloat, F, D}
-    plus = minus = outside = zero(T)
+    terms = 3^D * length(positions) * prod(length, velocities; init = 1)
+    scales = SVector(one(T), inv(2 * T(terms)))
+    plus = minus = outside = zero(scales)
     for s in CartesianIndices(ntuple(_ -> -1:1, Val(D))),
         m in CartesianIndices(map(eachindex, velocities))
 
         v = ntuple(d -> velocities[d][m[d]] + T(s[d]) * periods[d], Val(D))
-        above = below = zero(T)
+        above = below = zero(scales)
         for I in positions
             fv = convert(T, f(I, v))
-            above += max(fv, zero(T))
-            below += max(-fv, zero(T))
+            above += max(fv, zero(T)) * scales
+            below += max(-fv, zero(T)) * scales
         end
         if all(iszero, Tuple(s))
             plus += above
@@ -334,7 +338,12 @@ function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vecto
             outside += above
         end
     end
-    share(lost, plus) = iszero(lost) ? zero(T) : lost / (plus + lost)
+    function share(lost, plus)
+        total = plus + lost
+        i = isfinite(total[1]) ? 1 : 2
+        isfinite(total[i]) || return T(NaN)
+        return iszero(lost[i]) ? zero(T) : lost[i] / total[i]
+    end
     return (; clipped = share(minus, plus), outside = share(outside, plus),
         no_clipped = iszero(plus) && iszero(minus),
         no_outside = iszero(plus) && iszero(outside))
@@ -365,8 +374,10 @@ function _report_losses(::Type{T}, caller::AbstractString, kept::Real, total::Re
         shown = map(l -> round(l; sigdigits = 2), losses)
         @warn "$caller: the state does not hold all of f0. It drops the share $(shown.rank) of " *
               "the trace by its rank, $(shown.clipped) of f0 by clipping negative values, and at " *
-              "least $(shown.outside) of f0 outside the velocity lattice. A larger rmax lowers " *
-              "the first, a non-negative f0 the second, and a larger hbar or more modes the third."
+              "least $(shown.outside) of f0 outside the velocity lattice. Of the arguments " *
+              "that the constructor takes, a larger rmax, rx, ry or mass_fraction lowers the " *
+              "first, a non-negative f0 the second, and a larger hbar, more modes or a wider " *
+              "p2_domain the third."
     end
     return losses
 end
@@ -450,8 +461,8 @@ whether or not it rescales the mass:
     lattice, with ``M_{\mathrm{out}}`` the sum of the positive part over one more period of the
     lattice on each side. An `f0` that is wider still has more mass outside, so this is a lower
     bound. The constructor therefore calls `f0` at velocities up to three times the edge of the
-    lattice: an error of `f0` there reaches the caller, and a `NaN` or `Inf` there gives
-    `outside = NaN`.
+    lattice: an error of `f0` there reaches the caller, and a `NaN` or `+Inf` there gives
+    `outside = NaN`. A `-Inf` there counts as zero, like every negative value.
 
 A share of a zero sum is zero, so a zero `f0` has no losses. The constructor logs one warning
 unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3` hold. No warning is no proof that the
@@ -561,9 +572,10 @@ function _unwhiten_orbitals(
     return _apply_M_pow(basis, U, T(-0.5))
 end
 
-# Positions at which a constructor samples f0, and their quadrature weights
-_sampling_positions(basis::CoadjointFourierBasis) = basis.x, fill(basis.hx, basis.N)
-_sampling_positions(basis::CoadjointSplineBasis) = basis.xq, basis.wq
+# Positions at which a constructor samples f0, and their quadrature weights relative to the largest
+# one, which cannot make a value of f0 overflow
+_sampling_positions(basis::CoadjointFourierBasis{T}) where {T} = basis.x, ones(T, basis.N)
+_sampling_positions(basis::CoadjointSplineBasis) = basis.xq, basis.wq ./ maximum(basis.wq)
 
 function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
         rmax::Integer = length(basis), rtol::Real = T(1e-10),

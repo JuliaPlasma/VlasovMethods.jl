@@ -464,6 +464,21 @@ function _is_zero_potential_3d(basis::CoadjointFourierBasis3D{T}, q::T,
            abs_q * maximum(abs, Az) <= 16 * eps(T) * maximum(abs, basis.vz)
 end
 
+# Profiles f(I, v) at a node I of the 3D grid. The type parameters make the closures concrete: their
+# callers take the factors as `@nospecialize` arguments, and a closure there would call each factor
+# with run-time dispatch.
+function _axis_profile_3d(basis::CoadjointFourierBasis3D,
+        fx::FX, fy::FY, fz::FZ) where {FX, FY, FZ}
+    return (I, v) -> _clipped_product(
+        fx(basis.x[I[1]], v[1]), fy(basis.y[I[2]], v[2]), fz(basis.z[I[3]], v[3]))
+end
+
+function _landau_profile_3d(basis::CoadjointFourierBasis3D{T}, g_xyz::G, F_perp::FP,
+        F_vz::FZ, u::NTuple{2, T}) where {T, G, FP, FZ}
+    return (I, v) -> _clipped_product(g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
+        F_perp(_perpendicular_energy(v[1], v[2], u)), F_vz(v[3]))
+end
+
 # Losses of the profile f(I, v) at v = p - q A, with the index I of a node of the 3D grid
 function _maxwell_lattice_losses_3d(basis::CoadjointFourierBasis3D{T}, f::F, q::T,
         Ax::Array{T, 3}, Ay::Array{T, 3},
@@ -580,8 +595,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
         B = _build_maxwell_positive_factor_3d(basis, q_T, Ax, Ay, Az, fx, fy, fz)
         U, Λ, kept, total = _truncated_orbitals_3d(
             basis, B, Int(rmax), rtol_T, rescale_mass)
-        f = (I, v) -> _clipped_product(
-            fx(basis.x[I[1]], v[1]), fy(basis.y[I[2]], v[2]), fz(basis.z[I[3]], v[3]))
+        f = _axis_profile_3d(basis, fx, fy, fz)
         lattice = _maxwell_lattice_losses_3d(basis, f, q_T, Ax, Ay, Az)
         return CoadjointMaxwellState3D(
             basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
@@ -750,8 +764,7 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
     B = _build_landau_factor_3d(
         basis, g_xyz, F_perp, F_vz, q_T .* Ax, q_T .* Ay, q_T .* Az, q_T, B0_T, ux, uy, caller)
     U, Λ, kept, total = _truncated_orbitals_3d(basis, B, Int(rmax), rtol_T, rescale_mass)
-    f = (I, v) -> _clipped_product(g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
-        F_perp(_perpendicular_energy(v[1], v[2], (ux, uy))), F_vz(v[3]))
+    f = _landau_profile_3d(basis, g_xyz, F_perp, F_vz, (ux, uy))
     lattice = _maxwell_lattice_losses_3d(basis, f, q_T, Ax, Ay, Az)
     return CoadjointMaxwellState3D(
         basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;

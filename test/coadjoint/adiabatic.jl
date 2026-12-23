@@ -502,5 +502,10 @@ end
         state, messages = with_warnings(
             () -> coadjoint_guiding_center_distribution(b, none, Tp))
         @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        # Weights that are not finite select no mode, which is no state without losses
+        state, messages = with_warnings(
+            () -> coadjoint_guiding_center_distribution(b, n, rx -> 1e-310))
+        @test state.Λ == [zero(T)] && length(messages) == 1
+        @test isnan(state.losses.rank)
     end
 end

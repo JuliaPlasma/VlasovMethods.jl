@@ -2923,3 +2923,22 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** docs
 - **found:** 2026-12-23, the check of the branch that passes the kinetic velocity to the profiles
   of the Maxwell constructors
+
+### K324 · `coadjoint_guiding_center_distribution` drops a column whose weights all underflow, and neither `losses` nor a warning shows it.
+
+- **location:** `src/coadjoint/adiabatic.jl` `(planck2 * n_loc / (2.0 * Float64(π) * T_loc)) * exp(-E_xy[α] / T_loc)`
+- **evidence:** a column far colder than its lowest Landau level has the weight
+  `exp(-E / T) = 0` for each of its modes, so the constructor skips it, also with
+  `normalize_density = true`, which gives every other column its target mass.
+
+  ```julia
+  b = CoadjointFourierBasis2D(4π, 2π, 12, 8; hbar = 1.0π)
+  d = coadjoint_guiding_center_distribution(b, x -> 1.0, x -> x < 1 ? 1e-3 : 3.0)
+  sum(d.Λ)      # 59.2, where the density 1 on the domain has the mass 79.0
+  d.losses      # rank = 1.9e-3, clipped = 0.0, outside = 5.2e-10, and no warning
+  ```
+
+  `rank` compares the raw weights, in which such a column has no share.
+- **kind:** found late
+- **found:** 2026-12-23, the review of the branch that adds the field `losses`; its spec takes
+  `rank` from the raw column weights

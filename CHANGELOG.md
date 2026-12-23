@@ -177,7 +177,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   from factors passes on those of another state.
 
   **A constructor now calls `f₀` at velocities up to three times the edge of the lattice**, to find
-  `outside`. An error that `f₀` throws there reaches the caller, and a `NaN` or `Inf` there gives
+  `outside`. An error that `f₀` throws there reaches the caller, and a `NaN` or `+Inf` there gives
   `outside = NaN` with the warning. The 2D and the 3D examples of the manual held 38 % and 12 % of
   the mass before the rescaling. They now take `rmax = 144` in 2D, and 8 × 6 × 6 modes with `ħ = 2`
   and `rmax = 96` in 3D, and hold more than 99 %.

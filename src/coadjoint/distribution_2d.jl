@@ -611,7 +611,9 @@ The field `losses` of the state (see [`CoadjointOrbitDistribution`](@ref)) takes
 `outside` from ``g_{xy}(x, y) F_\perp(|\mathbf{v} - \mathbf{u}|^2 / 2)`` on the lattice of
 ``(v_x, v_y)``, where a negative value of either profile counts as clipped. For ``B_0 \ne 0`` the
 quantised energies give the state another mass than that lattice does, which is no loss and is not
-reported as one. A loss above its bound gives a warning.
+reported as one. The energies of the lattice are then no eigenvalues, so a value of ``F_\perp`` there
+that is not finite throws no error and gives losses that are `NaN`. A loss above its bound gives a
+warning.
 """
 function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         g_xy, F_perp; q::Real = -one(T), B0::Real = zero(T),

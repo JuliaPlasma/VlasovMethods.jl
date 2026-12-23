@@ -1085,6 +1085,12 @@ end
         @test given.losses === map(T, NO_LOSSES)
         @test CoadjointOrbitDistribution2D(b, state.U, state.Λ; state.losses).losses ===
               state.losses
+        # The mass is finite, and the plain sum of f0 over the lattice is not
+        scale = floatmax(T) / 1000
+        huge, messages = with_warnings(() -> CoadjointOrbitDistribution2D(
+            b, (args...) -> scale * f(args...); rmax = 9))
+        @test isfinite(sum(huge.Λ)) && length(messages) == 1
+        @test holds_losses(huge, values(state.losses)...)
     end
 
     @testset "separable" begin

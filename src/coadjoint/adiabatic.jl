@@ -423,8 +423,9 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
         end
     end
 
+    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution2D(
-        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2]))
     R = min(rmax_int, length(selected))
 
@@ -440,7 +441,6 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
             end
         end
     end
-    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses)
 end
 
@@ -538,8 +538,9 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         end
     end
 
+    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution3D(
-        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2], p[3]))
     R = min(rmax_int, length(selected))
 
@@ -565,7 +566,6 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
             end
         end
     end
-    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses)
 end
 
