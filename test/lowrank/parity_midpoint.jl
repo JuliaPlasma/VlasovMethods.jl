@@ -203,7 +203,46 @@ end
     rtol = T === Float64 ? 1e-11 : T(5e-4)
     @test isapprox(inv1.H, inv0.H; rtol)
     @test isapprox(inv1.M, inv0.M; rtol)
-    @test abs(inv1.P - inv0.P) ≤ rtol * max(abs(inv0.P), one(T))
+end
+
+# The state has P₀ = 6.28 and is not symmetric under (x, v) → (-x, -v), under which P would stay
+# zero whatever the step does. The full-order method is the control: the tail of f at v = ±8 sets
+# its change, 2.4e-7 in Float64, and round-off sets it in Float32.
+@testset "momentum, $T" for T in (Float64, Float32)
+    f(x, v) = (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
+              sqrt(T(2π))
+    nx, nv, xd, vd = 16, 32, (zero(T), T(4π)), (T(-8), T(8))
+    basis = FFTWBasis(xd, nx)
+    dist = GridDistribution(
+        [f(x, v) for x in basis.xgrid[1:nx], v in range(vd...; length = nv)], xd, vd)
+    model = VlasovPoisson(dist, Potential(basis))
+    momentum(F) = invariants(model, F).momentum
+    bound = T == Float64 ? 1e-6 : 2e-4
+
+    # the low-rank states are factorised before `run!` writes into `dist`
+    for truncation in (:weighted, :unweighted)
+        Y = LowRankParityDistribution(dist, (4, 4))
+        field = LowRankFields1D1V(Y.plus.space, model.work)
+        P₀ = momentum(GridDistribution(Y).values)
+        @test P₀ > 6
+        for n in 0:19
+            lowrank_step!(
+                Y, LowRankParityMidpoint((4, 4); truncation), field, T(0.1) * n, T(0.1))
+        end
+        ΔP = momentum(GridDistribution(Y).values) - P₀
+        @test isfinite(ΔP)
+        @test_broken abs(ΔP) ≤ bound  # K303, issue #298
+    end
+
+    P₀ = momentum(dist.values)
+    F₀ = copy(dist.values)
+    @test P₀ > 6
+    method = ParityMidpoint(
+        model, (zero(T), T(2)), T(0.1); tol = 64 * eps(T), max_iterations = 20)
+    run!(method, joinpath(mktempdir(), "parity_midpoint.h5"))
+    @test norm(dist.values - F₀) > T(1e-3) * norm(F₀)
+    @test abs(momentum(dist.values) - P₀) ≤ bound
 end
 
 @testset "LowRankParityMidpoint zero solver tolerances converge to round-off ($T)" for T in (

@@ -394,6 +394,48 @@ end
         lie, strang = states[(T, :lie)], states[(T, :strang)]
         @test norm_l2(T, lie[end] - strang[end]) ≤ 2 * differences(T, lie)[end]
     end
+
+    # Strang against RK4 of the full-order model at t = 0.5 on 16 × 32 nodes, in Float64: in
+    # Float32 the solve tolerance bends the error at τ ≤ 0.05
+    P = cached_problem(Float64, 16, 32)
+    start = GridDistribution(
+        [(1 + cos(x / 2) / 2) * v^2 * exp(-v^2 / 2) / sqrt(2π) for x in P.x, v in P.v],
+        (0.0, 4π), (-6.0, 6.0))
+    params = (arakawa = P.w.arakawa, v = P.v, G = P.G)
+    rhs(F) = reshape(VM._grid_1d1v_rhs!(zeros(16 * 32), 0.0, vec(F), params), 16, 32)
+    function rk4(n)
+        F, τ = copy(start.values), 0.5 / n
+        for _ in 1:n
+            k1 = rhs(F)
+            k2 = rhs(F .+ τ / 2 .* k1)
+            k3 = rhs(F .+ τ / 2 .* k2)
+            k4 = rhs(F .+ τ .* k3)
+            F = F .+ τ / 6 .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+        end
+        return F
+    end
+    reference = rk4(400)
+    @test rel(rk4(200), reference) ≤ 1e-9
+    function strang_error(r, projected, τ)
+        Y = LowRankDistribution(start, r)
+        for s in 1:round(Int, 0.5 / τ)
+            lowrank_step!(Y, midpoint(Float64, :strang; projected), P.w, (s - 1) * τ, τ)
+        end
+        return rel(dense(Y), reference)
+    end
+    # rank 12 resolves the reference
+    for projected in (false, true)
+        errors = [strang_error(12, projected, τ) for τ in ORDER_STEPS[1:3]]
+        @test all(p -> abs(p - 2) ≤ 0.2, log2.(errors[1:2] ./ errors[2:3]))
+    end
+    # rank 8 does not: its best approximation of the reference has the error 4.0e-5, and the
+    # projected gradients stay at 31 times that error
+    σ = svd(reference).S
+    best = norm(σ[9:end]) / norm(σ)
+    @test strang_error(8, false, ORDER_STEPS[end]) ≤ 2 * best
+    projected_error = strang_error(8, true, ORDER_STEPS[end])
+    @test isfinite(projected_error)
+    @test_broken projected_error ≤ 2 * best  # K302, issue #299
 end
 
 @testset "Strang is symmetric" begin
