@@ -3,6 +3,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 function _alloc_adiabatic_mul!(basis)
     return min_allocated(
@@ -460,5 +461,51 @@ end
                   (T === Float64 ? 1e-4 : 5e-4)
             @test inv1.max_orthonormality_error < (T === Float64 ? 1e-11 : 5e-5)
         end
+    end
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    caller = "coadjoint_guiding_center_distribution"
+    Lx, Ly, Lz, ħ = T(4π), T(2π), T(8π), T(π)
+    b2 = CoadjointFourierBasis2D(Lx, Ly, 12, 8; hbar = ħ)
+    b3 = CoadjointFourierBasis3D(Lx, Ly, Lz, 12, 8, 4; hbar = ħ)
+    # The four columns R_x = c Lx / 4 have a density and a temperature of their own
+    n(rx) = 1 + 0.4 * cos(rx / 2) + 0.2 * sin(rx / 2)
+    Tp(rx) = 6 + 2 * sin(rx / 2) + 0.8 * cos(rx / 2)
+    Tz(rx) = 1.8 + 0.4 * cos(rx / 2)
+    columns = [c * Float64(Lx) / 4 for c in 0:3]
+    f2(rx, vx, vy) = n(rx) / (2π * Tp(rx)) * exp(-(vx^2 + vy^2) / (2 * Tp(rx)))
+    f3(rx, vx, vy, vz) = f2(rx, vx, vy) / sqrt(2π * Tz(rx)) * exp(-vz^2 / (2 * Tz(rx)))
+    build2(; kw...) = coadjoint_guiding_center_distribution(b2, n, Tp; kw...)
+    build3(; kw...) = coadjoint_guiding_center_distribution(b3, n, Tp; T_par_rx = Tz, kw...)
+    for (build, f, vs) in ((build2, f2, (b2.vx, b2.vy)), (
+        build3, f3, (b3.vx, b3.vy, b3.vz)))
+        reference = reference_losses(f, (columns,), vs)
+        @test reference.outside > 1e-6
+        all_modes = build(; mass_fraction = 1, normalize_density = false)
+        for (kw, bound) in (((; mass_fraction = 0.9), 0.1), ((; rmax = 8), 1.0))
+            raw = build(; kw..., normalize_density = false)
+            state, messages = with_warnings(() -> build(; kw...))
+            rank = 1 - sum(Float64, raw.Λ) / sum(Float64, all_modes.Λ)
+            @test 5e-3 < state.losses.rank <= bound
+            @test holds_losses(state, rank, 0.0, reference.outside)
+            @test raw.losses === state.losses
+            @test startswith(only(messages), "$caller: ")
+        end
+        # The default mass fraction stays below the bound of the warning
+        state, messages = with_warnings(build)
+        @test 0 < state.losses.rank <= 5e-3
+        @test length(messages) == (state.losses.outside > 1e-3)
+    end
+    none(rx) = 0.0
+    for b in (b2, b3)
+        state, messages = with_warnings(
+            () -> coadjoint_guiding_center_distribution(b, none, Tp))
+        @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        # Weights that are not finite select no mode, which is no state without losses
+        state, messages = with_warnings(
+            () -> coadjoint_guiding_center_distribution(b, n, rx -> 1e-310))
+        @test state.Λ == [zero(T)] && length(messages) == 1
+        @test isnan(state.losses.rank)
     end
 end

@@ -5,6 +5,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 const MAXWELL_2D_EXPORTS = (
     :CoadjointMaxwellState2D,
@@ -1442,6 +1443,44 @@ end
     VlasovMethods._maxwell_2d_step_phi!(st, ws.data, T(0.1), false)
     @test ws.data.Gx_phase == gx0
     @test ws.data.Gy_phase == gy0
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    b = CoadjointFourierBasis2D(T(4π), T(3π), 8, 6; hbar = T(1.2))
+    q = T(1.3)
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    f(x, y, vx, vy) = (T(0.6) + cos(x / 2) * sin(2 * y / 3)) * maxwellian(vx - T(0.4)) *
+                      maxwellian(T(0.8) * vy)
+    none(x, y) = zero(T)
+    build(f0; kw...) = CoadjointMaxwellState2D(b, f0, (x, y) -> T(0.6) * cos(2 * y / 3),
+        (x, y) -> T(-0.5) * sin(x / 2), none, none; q, kw...)
+    raw = build(f; rmax = 9, rescale_mass = false)
+    state, messages = with_warnings(() -> build(f; rmax = 9))
+    kinetic(i, j, px, py) = f(
+        b.x[i], b.y[j], px - q * state.Ax[i, j], py - q * state.Ay[i, j])
+    reference = reference_losses(kinetic, (1:8, 1:6), (b.vx, b.vy))
+    rank = 1 - sum(Float64, raw.Λ) / (reference.mass * b.hx * b.hy * b.hvx * b.hvy)
+    @test min(rank, reference.clipped, reference.outside) > 5e-3
+    @test holds_losses(state, rank, reference.clipped, reference.outside)
+    @test raw.losses === state.losses
+    @test startswith(only(messages), "CoadjointMaxwellState2D: ")
+    # Control: the profile at the canonical momentum has another loss
+    canonical = CoadjointOrbitDistribution2D(b, f; rmax = 9).losses
+    @test abs(canonical.outside - state.losses.outside) > 1e-4
+
+    given(; kw...) = CoadjointMaxwellState2D(
+        b, state.U, state.Λ, state.Ax, state.Ay, state.Ex_perp, state.Ey_perp; q, kw...)
+    @test given().losses === map(T, NO_LOSSES)
+    @test given(; state.losses).losses === state.losses
+    @test given(;
+        losses = (; clipped = state.losses.clipped, outside = state.losses.outside,
+        rank = state.losses.rank)).losses === state.losses
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: losses\.outside must lie in \[0, 1\] or be NaN" given(;
+        losses = (; rank = 0.0, clipped = 0.0, outside = Inf))
+    zero_state, messages = with_warnings(() -> build((x, y, vx, vy) -> zero(T)))
+    @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+    negative_state, messages = with_warnings(() -> build((x, y, vx, vy) -> -one(T)))
+    @test negative_state.losses.clipped === one(T) && length(messages) == 1
 end
 
 @testset "Three-argument 2D coadjoint_maxwell_step! infers state type, $T" for T in (

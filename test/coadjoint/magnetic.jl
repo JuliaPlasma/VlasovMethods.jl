@@ -2,6 +2,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 function _rel_frob_mag(a, b)
     nb = sqrt(sum(abs2, b))
@@ -1260,6 +1261,148 @@ end
                         ws3_a, T(1.2)) == 0
                 end
             end
+        end
+    end
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    F(E) = exp(-E) / T(2π)
+    F_signed(E) = F(E) * (1 - E / 3)
+    Fz(v) = maxwellian(v) * (1 - v^2 / 20)
+    # The constructor clips each factor on its own
+    clipped_product(a, b, c = 1) = min(a, b, c) < 0 ? -abs(a * b * c) : a * b * c
+    energy(vx, vy, u) = ((vx - u[1])^2 + (vy - u[2])^2) / 2
+
+    # Losses of `build(; kw...)` against the profile `f` at the canonical momenta
+    function test_losses(build, f, xs, vs, caller; rmax)
+        reference = reference_losses(f, xs, vs)
+        all_modes = build(; rtol = 0, rescale_mass = false)
+        raw = build(; rmax, rescale_mass = false)
+        state, messages = with_warnings(() -> build(; rmax))
+        rank = 1 - sum(Float64, raw.Λ) / sum(Float64, all_modes.Λ)
+        @test rank > 5e-3
+        @test holds_losses(state, rank, reference.clipped, reference.outside)
+        @test raw.losses === state.losses
+        @test startswith(only(messages), "$caller: ")
+        return state
+    end
+
+    b2 = CoadjointFourierBasis2D(T(4π), T(3π), 8, 6; hbar = T(1.5))
+    b3 = CoadjointFourierBasis3D(T(4π), T(3π), T(2.5π), 6, 4, 4; hbar = T(1.5))
+    none(x...) = zero(T)
+    u = (T(0.3), T(-0.2))
+    q = T(1.3)
+    # B0 = 1 for one flux quantum number of the domain
+    B0 = 2 * T(π) * b2.hbar * 8 / (q * b2.Lx * b2.Ly)
+    for B0 in (zero(T), B0),
+        (signed, g_const) in ((false, true), (true, true), (true, false))
+
+        Fp = signed ? F_signed : F
+        g2 = g_const ? (x, y) -> T(0.7) : (x, y) -> T(0.5) + cos(x / 2)
+        g3 = g_const ? (x, y, z) -> T(0.7) :
+             (x, y, z) -> T(0.5) + cos(x / 2) * cos(T(0.8) * z)
+        kw = (; q, B0, drift = u)
+        profile2(i, j, vx, vy) = clipped_product(g2(b2.x[i], b2.y[j]), Fp(energy(vx, vy, u)))
+        landau2(; more...) = coadjoint_landau_distribution(b2, g2, Fp; kw..., more...)
+        test_losses(landau2, profile2, (1:8, 1:6), (b2.vx, b2.vy),
+            "coadjoint_landau_distribution"; rmax = 9)
+        profile3(i, j, l, vx, vy, vz) = clipped_product(
+            g3(b3.x[i], b3.y[j], b3.z[l]), Fp(energy(vx, vy, u)), Fz(vz))
+        xs3, vs3 = (1:6, 1:4, 1:4), (b3.vx, b3.vy, b3.vz)
+        landau3(; more...) = coadjoint_landau_distribution(b3, g3, Fp, Fz; kw..., more...)
+        test_losses(
+            landau3, profile3, xs3, vs3, "coadjoint_landau_distribution"; rmax = 20)
+
+        # With a vector potential the profiles take p - q A
+        A2 = ((x, y) -> T(0.6) * cos(2 * y / 3), (x, y) -> T(-0.5) * sin(x / 2))
+        maxwell2(; more...) = coadjoint_landau_maxwell_state(
+            b2, g2, Fp, A2..., none, none; kw..., more...)
+        st2 = with_warnings(maxwell2)[1]
+        test_losses(maxwell2,
+            (i, j, px, py) -> profile2(i, j, px - q * st2.Ax[i, j], py - q * st2.Ay[i, j]),
+            (1:8, 1:6), (b2.vx, b2.vy), "coadjoint_landau_maxwell_state"; rmax = 9)
+        A3 = ((x, y, z) -> T(0.6) * cos(2 * y / 3), (x, y, z) -> T(-0.5) * sin(x / 2),
+            (x, y, z) -> T(0.4) * cos(x / 2 + 2 * y / 3))
+        for A in ((none, none, none), A3)
+            maxwell3(; more...) = coadjoint_landau_maxwell_state(
+                b3, g3, Fp, Fz, A..., none, none, none; kw..., more...)
+            st3 = with_warnings(maxwell3)[1]
+            kinetic3(i, j, l, px, py, pz) = profile3(i, j, l, px - q * st3.Ax[i, j, l],
+                py - q * st3.Ay[i, j, l], pz - q * st3.Az[i, j, l])
+            test_losses(
+                maxwell3, kinetic3, xs3, vs3, "coadjoint_landau_maxwell_state"; rmax = 20)
+        end
+    end
+
+    @testset "the quantisation of the energy is no loss" begin
+        ħ = T(4π / 9.5) # flux quantum number 19
+        b = CoadjointFourierBasis2D(T(4π), T(4π), 12, 12; hbar = ħ)
+        state, messages = with_warnings() do
+            coadjoint_landau_distribution(b, (x, y) -> one(T), F; B0 = one(T), rtol = 0)
+        end
+        share = (ħ / 2) / sinh(ħ / 2)
+        @test share < 0.94
+        @test isapprox(sum(state.Λ) / T(4π)^2, share; atol = 5e-3)
+        @test state.losses.rank <= 8 * eps(T) && iszero(state.losses.clipped)
+        @test 1e-5 < state.losses.outside < 1e-3 && isempty(messages)
+    end
+
+    @testset "infinite at a lattice energy that is no eigenvalue" begin
+        singular(E) = F(E) / sqrt(E)
+        one2, one3 = (x, y) -> one(T), (x, y, z) -> one(T)
+        kw = (; q, B0)
+        for build in (() -> coadjoint_landau_distribution(b2, one2, singular; kw...),
+            () -> coadjoint_landau_distribution(b3, one3, singular, maxwellian; kw...))
+            state, messages = with_warnings(build)
+            @test all(isfinite, state.U) && 0 < sum(state.Λ) < Inf
+            @test isnan(state.losses.outside) && length(messages) == 1
+        end
+    end
+
+    @testset "zero profiles" begin
+        for build in (() -> coadjoint_landau_distribution(b2, none, F),
+            () -> coadjoint_landau_distribution(b2, none, none),
+            () -> coadjoint_landau_distribution(b3, none, F, Fz),
+            () -> coadjoint_landau_distribution(b3, none, none, none),
+            () -> coadjoint_landau_maxwell_state(
+            b3, none, none, none, none, none, none, none, none, none))
+            state, messages = with_warnings(build)
+            @test state.Λ == [zero(T)] && isempty(messages)
+            @test state.losses === map(T, NO_LOSSES)
+        end
+        negative(x...) = -one(T)
+        for build in (() -> coadjoint_landau_distribution(b2, negative, F),
+            () -> coadjoint_landau_distribution(b3, negative, F, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, negative, F, Fz, (x, y, z) -> sin(2 * y / 3), none, none, none, none, none))
+            state, messages = with_warnings(build)
+            @test state.Λ == [zero(T)] && length(messages) == 1
+            @test state.losses.clipped === one(T)
+        end
+        # Infinite outside values behave identically with A == 0 and nonzero A
+        A2_inf = ((x, y) -> T(0.2) * cos(2 * y / 3), (x, y) -> T(-0.2) * sin(x / 2))
+        A3_inf = ((x, y, z) -> T(0.2) * cos(2 * y / 3), (x, y, z) -> T(-0.2) * sin(x / 2),
+            none)
+        E_edge = ((maximum(abs, b2.vx) + T(0.5))^2 + (maximum(abs, b2.vy) + T(0.5))^2) / 2
+        F_neginf(E) = E > E_edge ? T(-Inf) : F(E)
+        F_posinf(E) = E > E_edge ? T(Inf) : F(E)
+        for build in (() -> coadjoint_landau_distribution(b2, none, F_neginf),
+            () -> coadjoint_landau_maxwell_state(b2, none, F_neginf, A2_inf..., none, none),
+            () -> coadjoint_landau_distribution(b3, none, F_neginf, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, none, F_neginf, Fz, A3_inf..., none, none, none))
+            state, messages = with_warnings(build)
+            @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        end
+        for build in (() -> coadjoint_landau_distribution(b2, negative, F_posinf),
+            () -> coadjoint_landau_maxwell_state(
+            b2, negative, F_posinf, A2_inf..., none, none),
+            () -> coadjoint_landau_distribution(b3, negative, F_posinf, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, negative, F_posinf, Fz, A3_inf..., none, none, none))
+            state, messages = with_warnings(build)
+            @test isnan(state.losses.outside) && length(messages) == 1
         end
     end
 end
