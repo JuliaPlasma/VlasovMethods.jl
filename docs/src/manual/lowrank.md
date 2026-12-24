@@ -828,12 +828,12 @@ and a positive-factorisation constructor from `(fx, fy, fz)` and array or callab
 with the projected ``A``, as `F_perp` and `F_vz` of [`coadjoint_landau_maxwell_state`](@ref) do.
 Where each component of ``q A`` is uniform to round-off of the velocity lattice, zero included, the
 separable constructor costs ``O(N_x^3 + N_y^3 + N_z^3)``. For any other ``A``, and in
-`coadjoint_landau_maxwell_state` for every ``A \ne 0``, the factor is a dense ``N \times N`` complex
-matrix, ``N = N_x N_y N_z``, and its singular value decomposition costs ``O(N^3)``: the matrix takes
-268 MB on 16³ and 17 GB on 32³ modes in `Float64`. The projection also removes the x-Nyquist mode of
-`Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and
-`Ez_perp`, which the Nyquist-zeroed first derivative of the Peierls substeps cannot see; the step
-applies the same projection to its currents.
+`coadjoint_landau_maxwell_state` for every ``q A`` that is not zero to the same round-off, the factor
+is a dense ``N \times N`` complex matrix, ``N = N_x N_y N_z``, and its singular value decomposition
+costs ``O(N^3)``: the matrix takes 268 MB on 16³ and 17 GB on 32³ modes in `Float64`. The projection
+also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and
+the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative of the Peierls
+substeps cannot see; the step applies the same projection to its currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
 as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
