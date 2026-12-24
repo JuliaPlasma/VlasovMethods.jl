@@ -110,7 +110,8 @@ The invariants of the low-rank state `Y`, a [`LowRankDistribution`](@ref) or a
 `field` is the workspace that [`lowrank_step!`](@ref) takes for `Y`, a
 [`VlasovMethods.LowRankFields1D1V`](@ref) or a [`VlasovMethods.SplineLowRankFields1D1V`](@ref).
 
-The first six are those of `invariants(model, state)` for the full-order state of the same values:
+The first six are those of `invariants(model, state)` for the full-order state of the same values,
+with the gauge of `field`, except for `evolved_energy` with the [`BoundedVelocityClosure`](@ref):
 the integrals are the rectangle sums over the nodes of the grid, or the tensor quadrature of the
 two spline bases, and `minimum` is the least value at these nodes. `energy` is the physical energy
 ``H = \int\!\!\int \frac{v^2}{2} f \, dx \, dv + \frac{1}{2} \int (\phi')^2 \, dx``.
@@ -125,7 +126,8 @@ two spline bases, and `minimum` is the least value at these nodes. `energy` is t
 
 `discarded` is the ``L^2`` norm of the part that the truncation of the last step dropped: the field
 `Y.discarded`, or `hypot(Y.plus.discarded, Y.minus.discarded)` of a parity state, whose parts are
-orthogonal in ``L^2``.
+orthogonal in ``L^2``. After a step of [`LowRankParitySplitting`](@ref), which truncates ``f^-``
+twice, it is an upper bound of that norm.
 
 The values come from the factors, without an ``n_x \times n_v`` array; `minimum` reads the
 ``n_x n_v`` values one velocity node at a time. The call changes neither `Y` nor a value of `field`
@@ -146,17 +148,17 @@ function _factored_invariants(field::LowRankFields1D1V, space, K::Matrix{T},
     hx, hv = step(space.x), step(space.v)
     v = Vector{T}(space.v)
     mx = hx .* vec(sum(K; dims = 1))
-    mv = hv .* vec(sum(W; dims = 1))
+    sums = vec(sum(W; dims = 1))
     # the energy of the kinetic energy k per velocity node and the velocity sums u of W
     function energy(k, u)
         ρ = hv .* (K * u)
         return hv * dot(mx, W' * k) + hx * dot(ρ, field.G, ρ) / 2
     end
-    physical = energy(v .^ 2 ./ 2, vec(sum(W; dims = 1)))
+    physical = energy(v .^ 2 ./ 2, sums)
     evolved = _bounded(field) ? energy(field.kinetic, _velocity_sum(W, field)) : physical
-    return (; mass = dot(mx, mv), momentum = hv * dot(mx, W' * v), energy = physical,
-        evolved_energy = evolved, l2 = sqrt(hx * hv) * _factored_norm(K, W),
-        minimum = _factored_minimum(K, W))
+    return (; mass = hv * dot(mx, sums), momentum = hv * dot(mx, W' * v),
+        energy = physical, evolved_energy = evolved,
+        l2 = sqrt(hx * hv) * _factored_norm(K, W), minimum = _factored_minimum(K, W))
 end
 
 # as the coefficients of the spline basis, with the tables and weights of the tensor quadrature

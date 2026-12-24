@@ -32,8 +32,9 @@ orthonormalisations return `Q` and `R` of `A = Q R`, with ``h_x Q^\mathsf{T} Q =
 
 ## The low-rank distribution
 
-[`LowRankDistribution`](@ref) holds the factor space, the factors `X`, `S` and `V`, and the
-number `nfixed` of leading columns of `V` that span fixed velocity modes. It factorises the node
+[`LowRankDistribution`](@ref) holds the factor space, the factors `X`, `S` and `V`, the number
+`nfixed` of leading columns of `V` that span fixed velocity modes, and the ``L^2`` norm
+`discarded` of the part that the truncation of the last step dropped. It factorises the node
 values of a grid distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of
 `V` span 1, ``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the
 part of ``f`` outside them. The factorisation is then the weighted orthogonal projection of ``f``

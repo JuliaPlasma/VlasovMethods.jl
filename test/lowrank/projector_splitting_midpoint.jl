@@ -429,7 +429,7 @@ end
         @test all(p -> abs(p - 2) ≤ 0.2, log2.(errors[1:2] ./ errors[2:3]))
     end
     # rank 8 does not: its best approximation of the reference has the error 4.0e-5, and the
-    # projected gradients stay at 31 times that error
+    # projected gradients stay at 32 times that error
     σ = svd(reference).S
     best = norm(σ[9:end]) / norm(σ)
     @test strang_error(8, false, ORDER_STEPS[end]) ≤ 2 * best

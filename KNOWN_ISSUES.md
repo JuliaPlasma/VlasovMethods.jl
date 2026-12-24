@@ -641,14 +641,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K108 · `GridDistribution(values, xdomain, vdomain)` accepts a reversed x or v domain, whose negative step gives negative moment weights and makes `LowRankDistribution(dist, r)` throw a `DomainError`.
 
-- **location:** `src/distributions/grid_distribution.jl:54`
+- **location:** `src/distributions/grid_distribution.jl`
+  `function GridDistribution(values::AbstractMatrix{DT}, xdomain, vdomain) where {DT}`
 - **evidence:** the constructor builds `range(first(domain), last(domain))` without a check of the
   order, so `step(dist.v) < 0` for `vdomain = (10, -10)` and `step(dist.x) < 0` for
   `xdomain = (4π, 0)`. On the `24 × 40` grid of the smooth fixture of
   `test/lowrank/distribution.jl`, `velocity_moments(dist).density[1]` is `-1.69` with
   `vdomain = (10.0, -10.0)`, against `1.69` with `(-10.0, 10.0)`. `LowRankDistribution(dist, 4)`
   then throws a `DomainError` (`sqrt was called with a negative real argument`), from
-  `sqrt(h)` in `src/lowrank/grid_space.jl:107` for the reversed v domain, and from
+  `src/lowrank/grid_space.jl` `s = sqrt(h)` for the reversed v domain, and from
   `src/lowrank/distribution.jl` `w = sqrt(hx * hv)` for the reversed x domain. Whether a
   reversed domain is refused or reordered is not decided; the check belongs in the constructor of
   `GridDistribution`, so that every consumer of its grid gets it.
@@ -2657,7 +2658,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   7.2e-3 and 1.1e-2 with `projected = true`, against 1.7e-4 and 3.2e-5 with `projected = false`; at
   rank 12, 2.2e-3 and 5.7e-3 against 1.7e-4 and 1.1e-5. The testset "the orders" compares with a
   full-order RK4 reference on 16 × 32 nodes: at rank 8 and `τ = 0.0125` the error is 1.3e-3 with
-  `projected = true`, 31 times that of the best approximation, against 4.6e-5 with
+  `projected = true`, 32 times that of the best approximation, against 4.6e-5 with
   `projected = false`. Its `@test_broken` (issue #299) passes once the defect is gone. The manual
   and the docstring state the limit.
 - **kind:** defect
