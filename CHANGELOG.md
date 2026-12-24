@@ -47,6 +47,23 @@ their own, except for what they removed and narrowed, which is listed in full be
   fields `evolved_energy`, equal to `energy`, `l2`, the `L²` norm of the Wigner function, and
   `minimum`, its least value on the lattice of the basis, which takes `O(N³)` time per call. A state
   on `CoadjointSineBasis` has no field `minimum`. Its field order changes (see Breaking Changes).
+- **`invariants`**`(field, Y)` returns the same six values and `discarded` of a low-rank state on a
+  grid or a spline space, a `LowRankDistribution` or a `LowRankParityDistribution`, with `field` the
+  workspace that `lowrank_step!` takes (K294, whose entry keeps the missing `run!` of the parity
+  methods). The values come from the factors, without an `nx × nv` array. `energy` is the physical
+  energy, and `evolved_energy` that of the gauge and of the velocity closure of `field`: with
+  `BoundedVelocityClosure()` it leaves out the two end nodes of the velocity grid.
+- **`discarded`** is a new field of `LowRankDistribution`: the `L²` norm of the part that the
+  truncation of the last step dropped. A step whose `rmax` binds, such as that of
+  `AugmentedBUG(1e-10; rmax = 4)`, now reports how much it dropped. It is zero after a step of `BUG`
+  or `ProjectorSplitting` and `NaN` after a step from a core that is not finite. For the `f⁻` of
+  `LowRankParitySplitting`, truncated twice in a step, it is the sum of the two norms, an upper
+  bound. `run!` of a `LowRankIntegrator` writes it to the dataset `discarded`, zero at the initial
+  time. No constructor takes it.
+- **Two tests of the low-rank methods compare with the full-order model** and mark two open defects
+  with `@test_broken`: the momentum that a step of `LowRankParityMidpoint` changes, from a state
+  whose momentum is not zero (K303), and the wrong limit of `ImplicitMidpointSubsteps` with
+  `projected = true` at a rank that does not resolve the solution (K302).
 
 ### Breaking Changes
 
