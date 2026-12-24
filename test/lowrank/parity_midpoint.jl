@@ -9,6 +9,8 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V
 
 const VM = VlasovMethods
 
+include("../helpers/reference_lowrank_path.jl")
+
 # A with zero columns up to n
 pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
 
@@ -204,13 +206,6 @@ end
     @test isapprox(inv1.M, inv0.M; rtol)
 end
 
-# a state with a momentum of 6.28 that is not symmetric under (x, v) → (-x, -v)
-function asymmetric(T)
-    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
-              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
-              sqrt(T(2π))
-end
-
 # The expected value of each part is the L² norm of the difference from the step without a bound of
 # the rank, whose round-off eps(T) ‖f‖ sets the tolerance. At the ranks (3, 2) each part drops more
 # than ‖f‖/1000.
@@ -235,12 +230,8 @@ end
             F -> norm(space.Ux * F * space.Uv'), 8))
     for (Y₀, field, l2, full) in cases
         τ = T(0.05)
-        copy_part(p) = LowRankDistribution(
-            p.space, copy(p.X), copy(p.S), copy(p.V); nfixed = p.nfixed)
-        copy_parity(Y) = LowRankParityDistribution(
-            copy(Y.f0), copy_part(Y.plus), copy_part(Y.minus))
         values(p) = p.X * p.S * p.V'
-        Y, U = copy_parity(Y₀), copy_parity(Y₀)
+        Y, U = undiscarded_copy(Y₀), undiscarded_copy(Y₀)
         method = LowRankParityMidpoint((3, 2); truncation)
         lowrank_step!(Y, method, field, zero(T), τ)
         lowrank_step!(U, LowRankParityMidpoint((full, full); truncation, minrank = (3, 2)),

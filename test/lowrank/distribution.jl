@@ -10,7 +10,7 @@ using VlasovMethods: AbstractFactorSpace, DistributionFunction, LowRankFields1D1
                      SplineLowRankFields1D1V, inner_v, inner_x, orthonormalize_v,
                      orthonormalize_x
 
-include("../helpers/allocations.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # Every expected value comes from somewhere other than the code under test: `svdvals` of the
 # weighted grid function (Eckart–Young), `velocity_moments` and `evaluate` of the
@@ -487,13 +487,6 @@ end
 
 # The expected values of `invariants(field, Y)` are sums over the dense nx × nv values, with the
 # potential of the full-order model.
-
-# a state with a momentum of 6.28 that is not symmetric under (x, v) → (-x, -v)
-function asymmetric(T)
-    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
-              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
-              sqrt(T(2π))
-end
 
 function grid_case(T, f = asymmetric(T); nx = 16, nv = 32, V = 8,
         closure = PeriodicVelocityClosure())

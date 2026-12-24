@@ -1254,6 +1254,13 @@ function with_reference_path(f)
     end
 end
 
+# a state with a momentum of 6.28 that is not symmetric under (x, v) → (-x, -v)
+function asymmetric(T)
+    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
+              sqrt(T(2π))
+end
+
 # a copy of a parity state, whose parts have discarded nothing
 function undiscarded_copy(Y)
     part(p) = RVM.LowRankDistribution(

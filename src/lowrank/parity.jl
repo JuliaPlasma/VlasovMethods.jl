@@ -909,10 +909,9 @@ end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
 # ranks, Stage-2 tolerance, `weight_sigma` and (for `:unweighted`) `nfixed` before any write, then
-# the three substeps. The first
-# f⁻ substep assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus
-# moved: the step keeps the old factors and puts them back before it rethrows, and so leaves Y as
-# it was.
+# the three substeps. Each substep assigns new factors and `discarded` to its part, so a later one
+# that throws finds Y moved: the step keeps the old values of both parts and puts them back before
+# it rethrows, and so leaves Y as it was.
 function _parity_step!(
         Y::LowRankParityDistribution{T}, method::LowRankParitySplitting, field, τ) where {T}
     nx, nv = size(Y)
@@ -932,16 +931,18 @@ function _parity_step!(
             "Step it with truncation = :weighted or LowRankParityMidpoint."))
     end
     iszero(τ) && return Y
-    minus = Y.minus
-    before = (minus.X, minus.S, minus.V, minus.nfixed, minus.discarded)
-    minus.discarded = zero(T)
-    _parity_fminus_substep!(Y, method, field, τ / 2)
+    plus, minus = Y.plus, Y.minus
+    plus₀ = (plus.X, plus.S, plus.V, plus.nfixed, plus.discarded)
+    minus₀ = (minus.X, minus.S, minus.V, minus.nfixed, minus.discarded)
     try
+        minus.discarded = zero(T)
+        _parity_fminus_substep!(Y, method, field, τ / 2)
         _parity_fplus_step!(Y, method, field, τ)
+        _parity_fminus_substep!(Y, method, field, τ / 2)
     catch
-        minus.X, minus.S, minus.V, minus.nfixed, minus.discarded = before
+        plus.X, plus.S, plus.V, plus.nfixed, plus.discarded = plus₀
+        minus.X, minus.S, minus.V, minus.nfixed, minus.discarded = minus₀
         rethrow()
     end
-    _parity_fminus_substep!(Y, method, field, τ / 2)
     return Y
 end

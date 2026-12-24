@@ -58,8 +58,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   `AugmentedBUG(1e-10; rmax = 4)`, now reports how much it dropped. It is zero after a step of `BUG`
   or `ProjectorSplitting`, and `NaN` after a step that skips its truncation because the core is not
   finite. For the `f⁻` of `LowRankParitySplitting`, truncated twice in a step, it is the sum of the
-  two norms, an upper bound. `run!` of a `LowRankIntegrator` writes it to the dataset `discarded`,
-  zero at the initial time. No constructor takes it.
+  two norms, an upper bound. A step that throws leaves it as it was. `run!` of a
+  `LowRankIntegrator` writes it to the dataset `discarded`, zero at the initial time. No constructor
+  takes it.
 - **Two tests of the low-rank methods compare with the full-order model** and mark two open defects
   with `@test_broken`: the momentum that a step of `LowRankParityMidpoint` changes, from a state
   whose momentum is not zero (K303), and the wrong limit of `ImplicitMidpointSubsteps` with
@@ -183,6 +184,9 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Bug Fixes
 
+- **A `LowRankParitySplitting` step that throws in its second `f⁻` substep leaves the state as it
+  was.** The step put back only `f⁻`, and only after a throw in the `f⁺` step, so such a throw left
+  the new factors of both parts. A step that throws in any substep now leaves both parts.
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
   (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
   default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic

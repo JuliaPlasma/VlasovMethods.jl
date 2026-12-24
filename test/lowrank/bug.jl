@@ -846,9 +846,13 @@ for T in (Float64, Float32)
         # ast-grep-ignore: test-throws-bare-type
         @test_throws InterruptException VlasovMethods._check_hdf5_type(InterruptingType)
 
+        # The methods of the test file below leave `discarded` as it is, so the value given to the
+        # state is that of each step that they complete.
+
         # a method of the test file that keeps the rank, and a run that fails at its third step
         file = joinpath(dir, "failing.h5")
         Y = copy_state(fx.Y)
+        Y.discarded = T(0.25)
         S₀ = copy(Y.S)
         @test run!(LowRankIntegrator(Y, DoublingMethod(Ref(0)), fx.w, (0, 0.5), 0.1), file) ===
               Y
@@ -858,6 +862,7 @@ for T in (Float64, Float32)
             @test S[:, :, 1] == S₀
             @test S[:, :, 2] == 2S₀ && S[:, :, 3] == 4S₀
             @test rank == [3, 3, 3, 0, 0, 0]
+            @test read(h5["discarded"]) == [0, 0.25, 0.25, 0, 0, 0]
             @test iszero(S[:, :, 4:6])
         end
 
@@ -867,6 +872,7 @@ for T in (Float64, Float32)
             (ProbeError(), "ProbeError"))
             file = joinpath(dir, "throwing.h5")
             Y = copy_state(fx.Y)
+            Y.discarded = T(0.25)
             S₀ = copy(Y.S)
             @test_throws exception run!(
                 LowRankIntegrator(
@@ -878,6 +884,7 @@ for T in (Float64, Float32)
                 @test eltype(S) == T
                 @test S[:, :, 1] == S₀ && S[:, :, 2] == 2S₀
                 @test rank == [3, 3, 0, 0, 0, 0]
+                @test read(h5["discarded"]) == [0, 0.25, 0, 0, 0, 0]
                 @test iszero(S[:, :, 3:6])
             end
         end
@@ -885,6 +892,7 @@ for T in (Float64, Float32)
         # a step that grows the rank beyond the stored columns throws, and sets the status
         file = joinpath(dir, "growing.h5")
         Y = copy_state(fx.Y)
+        Y.discarded = T(0.25)
         S₀ = copy(Y.S)
         @test_throws r"^ArgumentError: step 1 of the run changes the rank to 4, beyond the 3 columns that run! stores" run!(
             LowRankIntegrator(Y, GrowingMethod(), fx.w, (0, 0.2), 0.1), file)
@@ -892,6 +900,7 @@ for T in (Float64, Float32)
             @test attrs(h5)["status"] ==
                   "failed at step 1: rank 4 beyond the 3 stored columns"
             @test read(h5["rank"]) == [3, 0, 0]
+            @test iszero(read(h5["discarded"]))
             @test read(h5["S"])[:, :, 1] == S₀
             @test iszero(read(h5["S"])[:, :, 2:3])
         end
