@@ -205,6 +205,57 @@ end
     @test isapprox(inv1.M, inv0.M; rtol)
 end
 
+# The expected value of each part is the L² norm of the difference from the step without a bound of
+# the rank, whose round-off eps(T) ‖f‖ sets the tolerance.
+@testset "discarded, $T, $truncation" for T in (Float64, Float32),
+    truncation in (:weighted, :unweighted)
+
+    grid = make_grid_lr(T)
+    spline = make_spline_lr(T)
+    space = spline[2]
+    cases = (
+        (grid[3], grid[4], F -> sqrt(step(grid[1].x) * step(grid[1].v)) * norm(F), 12),
+        (spline[4], spline[5], F -> norm(space.Ux * F * space.Uv'), 8))
+    for (Y₀, field, l2, full) in cases
+        τ = T(0.1)
+        copy_part(p) = LowRankDistribution(
+            p.space, copy(p.X), copy(p.S), copy(p.V); nfixed = p.nfixed)
+        copy_parity(Y) = LowRankParityDistribution(
+            copy(Y.f0), copy_part(Y.plus), copy_part(Y.minus))
+        values(p) = p.X * p.S * p.V'
+        Y, U = copy_parity(Y₀), copy_parity(Y₀)
+        method = LowRankParityMidpoint((4, 4); truncation)
+        lowrank_step!(Y, method, field, zero(T), τ)
+        lowrank_step!(U, LowRankParityMidpoint((full, full); truncation, minrank = (4, 4)),
+            field, zero(T), τ)
+        norm_f = l2(Y.f0' .+ values(Y.plus) .+ values(Y.minus))
+        for part in (:plus, :minus)
+            p = getfield(Y, part)
+            δ = l2(values(p) - values(getfield(U, part)))
+            @test p.discarded isa T
+            @test δ > 1e-5 * norm_f
+            @test abs(p.discarded - δ) ≤
+                  (T === Float64 ? 1e-9 : 1e-2) * max(δ, norm_f / 1000)
+        end
+        kept = (Y.plus.discarded, Y.minus.discarded)
+        @test invariants(field, Y).discarded == hypot(kept...)
+
+        # a step of length zero and a step that throws leave the values
+        lowrank_step!(Y, method, field, zero(T), zero(T))
+        @test_throws r"^the K-substep Newton–GMRES solve of LowRankParityMidpoint returned MAXITERS" lowrank_step!(
+            Y, LowRankParityMidpoint((4, 4); truncation, max_iterations = 0),
+            field, zero(T), τ)
+        @test (Y.plus.discarded, Y.minus.discarded) == kept
+
+        # a core that is not finite gives NaN in both parts
+        Y.minus.S[1, 1] = T(NaN)
+        lowrank_step!(Y, method, field, zero(T), τ)
+        @test isnan(Y.plus.discarded) && isnan(Y.minus.discarded)
+        @test all(isnan, Y.plus.S) && all(isnan, Y.minus.S)
+        @test size(Y.plus.S) == size(Y.minus.S) == (4, 4)
+    end
+end
+
 # The state has P₀ = 6.28 and is not symmetric under (x, v) → (-x, -v), under which P would stay
 # zero whatever the step does. The full-order method is the control: the tail of f at v = ±8 sets
 # its change, 2.4e-7 in Float64, and round-off sets it in Float32.

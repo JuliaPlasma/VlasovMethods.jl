@@ -1276,6 +1276,15 @@ end
     end
 end
 
+@testset "discarded, $T, $truncation" for T in PRECISIONS,
+    truncation in (:unweighted, :weighted)
+
+    P = fixture_A(T)
+    Y = LowRankParityDistribution(distribution(P, rich(P)), (4, 4))
+    l2(F) = norm(P.space.Ux * F * P.space.Uv')
+    check_parity_discarded(Y, P.w, T(1e-3), l2; truncation)
+end
+
 @testset "held spline factors survive the next step, $T" for T in PRECISIONS
     P = fixture_A(T)
     τ = T(1e-3)

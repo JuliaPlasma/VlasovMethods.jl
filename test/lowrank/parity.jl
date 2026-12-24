@@ -1370,6 +1370,16 @@ end
     end
 end
 
+@testset "discarded, $T, $truncation" for T in (Float64, Float32),
+    truncation in (:unweighted, :weighted)
+
+    (; dist, Y, field) = fixture(T; rank = (4, 4),
+        f₀ = (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+                       (maxwellian(v - T(0.5)) + T(0.2) * v^2 * maxwellian(v) * sin(x / 2)))
+    l2(f) = sqrt(step(dist.x) * step(dist.v)) * norm(f)
+    check_parity_discarded(Y, field, T(0.05), l2; truncation)
+end
+
 @testset "a weighted step of a Float16 state" begin
     # The LU factor of the weighted truncation takes element types that LAPACK does not, so a
     # Float16 state steps. `Potential(FFTWBasis)` refuses Float16, so the field takes the Green's
