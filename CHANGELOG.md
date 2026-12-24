@@ -733,6 +733,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   - The coadjoint splitting has no velocity CFL limit, but is unstable for a step of the order of the
     inverse plasma frequency.
 
+- **The coadjoint docstrings of the 2D and 3D states have a library page of their own**,
+  `library/coadjoint_2d_3d.md`: the 2D2V and 3D3V bases, the Vlasov–Poisson and Vlasov–Maxwell
+  states, the Landau and guiding-centre equilibria and the adiabatic electrons. On one page with
+  the 1D and 1D2V docstrings, the HTML would be 200.1 KiB, above the 200 KiB that Documenter
+  allows. A link from outside to such a docstring on `library/coadjoint` needs the new page.
+
 - **Cleaned up docstrings and moment comments across `src/`.** Removed KNOWN_ISSUES IDs and
   stale `Float16` remarks from exported coadjoint-orbit docstrings, rewrote the historical notes in
   `MaxwellianDistribution` and `compute_coefficients` in the present tense, replaced empirical

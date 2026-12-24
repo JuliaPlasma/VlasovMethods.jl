@@ -2924,7 +2924,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-23, the check of the branch that passes the kinetic velocity to the profiles
   of the Maxwell constructors
 
-### K324 · `coadjoint_guiding_center_distribution` drops a column whose weights all underflow, and neither `losses` nor a warning shows it.
+### K324 · `coadjoint_guiding_center_distribution` drops each column whose weights all underflow, up to every column of the state, and neither `losses` nor a warning shows it.
 
 - **location:** `src/coadjoint/adiabatic.jl` `(planck2 * n_loc / (2.0 * Float64(π) * T_loc)) * exp(-E_xy[α] / T_loc)`
 - **evidence:** a column far colder than its lowest Landau level has the weight
@@ -2938,7 +2938,44 @@ has left the file, or that lived only on a merged branch, stays taken.
   d.losses      # rank = 1.9e-3, clipped = 0.0, outside = 5.2e-10, and no warning
   ```
 
-  `rank` compares the raw weights, in which such a column has no share.
+  `rank` compares the raw weights, in which such a column has no share. Where every column is that
+  cold, the state is zero, although the density is 1:
+
+  ```julia
+  d = coadjoint_guiding_center_distribution(b, x -> 1.0, x -> 1e-3)
+  sum(d.Λ)      # 0.0
+  d.losses      # rank = 0.0, clipped = 0.0, outside = 0.0, and no warning
+  ```
+
+  `Float32` gives the same in both cases, and so does the 3D method where every column is that cold.
 - **kind:** found late
 - **found:** 2026-12-23, the review of the branch that adds the field `losses`; its spec takes
   `rank` from the raw column weights
+
+### K325 · In `Float32`, `coadjoint_guiding_center_distribution` reports `outside = 0` and gives no warning where the Maxwellian prefactor of its columns, `n_rx / T_rx` in 2D, underflows in `Float32`.
+
+- **location:** `src/coadjoint/adiabatic.jl` `T, (α, v) -> n_vals[α] / T_vals[α] * exp(`,
+  `src/coadjoint/adiabatic.jl` `T, (α, v) -> n_vals[α] / (Tp_vals[α] * sqrt(Tz_vals[α])) *`,
+  `src/coadjoint/distribution.jl` `fv = convert(T, f(I, v))`
+- **evidence:** the profile of a column is formed in `Float64` and converted to the element type of
+  the basis before it is summed. Where every value becomes zero, `outside` is `0/0`, which is 0 by
+  definition. The mass of the state is right.
+
+  ```julia
+  b = CoadjointFourierBasis2D(4.0f0π, 2.0f0π, 12, 8; hbar = 1.0f0π)
+  coadjoint_guiding_center_distribution(b, x -> n, x -> T_loc).losses.outside
+  ```
+
+  | `n` | `T_loc` | `Float32` | `Float64` |
+  |--:|--:|:--|:--|
+  | 1 | 1e44 | 0.889, warning | 0.889, warning |
+  | 1 | 1e46 | 0, no warning | 0.889, warning |
+  | 1e-30 | 1e30 | 0, no warning | 0.889, warning |
+  | 1e-40 | 1e6 | 0, no warning | 0.889, warning |
+
+  The ratio decides, so a low density fails at a temperature that `Float32` represents. The 3D
+  method, whose prefactor is `n_rx / (T_rx * sqrt(T_par_rx))`, fails for the second and the third
+  row too, where `Float64` gives 0.963 and a warning.
+- **kind:** found late
+- **found:** 2026-12-24, the review of the branch that adds the field `losses`; its spec decides
+  that the sums of the losses run in the element type of the basis
