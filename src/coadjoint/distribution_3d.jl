@@ -386,7 +386,8 @@ mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T = _validate_orbit_factors_3d(basis, U, Λ, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution3D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution3D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses_T)
     end
 end
 

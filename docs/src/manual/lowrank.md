@@ -426,7 +426,8 @@ that its constructor dropped, whether or not it rescaled the mass:
 
   - `rank`: the share of the trace in the modes that the constructor cut, through `rmax` or `rtol`;
   - `clipped`: the share of the negative part of `f0` on the lattice, which the square root sets to
-    zero;
+    zero (constructors that take separate factors clip each factor independently, joining per-factor
+    shares ``l`` as ``1 - \prod (1 - l)`` on separable paths);
   - `outside`: the share of `f0` beyond the velocity lattice, sampled over one more period of the
     lattice on each side, so `f0` is called at velocities up to three times the edge of the lattice.
 

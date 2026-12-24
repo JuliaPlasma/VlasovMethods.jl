@@ -1043,6 +1043,11 @@ end
             state.p2_weights, state.slice_ranges, state.A2, state.E2; q, A1_bar, kw...)
         @test given().losses === map(T, NO_LOSSES)
         @test given(; state.losses).losses === state.losses
+        @test given(;
+            losses = (; clipped = state.losses.clipped, rank = state.losses.rank,
+            outside = state.losses.outside)).losses === state.losses
+        @test_throws r"^ArgumentError: CoadjointMaxwellState: losses\.rank must lie in \[0, 1\] or be NaN" given(;
+            losses = (; rank = -0.1, clipped = 0.0, outside = 0.0))
         zero_state, messages = with_warnings(() -> build((x, v1, v2) -> zero(T)))
         @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
         # A profile that is not finite at a kinetic velocity beyond the lattice only

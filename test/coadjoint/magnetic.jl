@@ -1380,5 +1380,29 @@ end
             @test state.Λ == [zero(T)] && length(messages) == 1
             @test state.losses.clipped === one(T)
         end
+        # Infinite outside values behave identically with A == 0 and nonzero A
+        A2_inf = ((x, y) -> T(0.2) * cos(2 * y / 3), (x, y) -> T(-0.2) * sin(x / 2))
+        A3_inf = ((x, y, z) -> T(0.2) * cos(2 * y / 3), (x, y, z) -> T(-0.2) * sin(x / 2),
+            none)
+        E_edge = ((maximum(abs, b2.vx) + T(0.5))^2 + (maximum(abs, b2.vy) + T(0.5))^2) / 2
+        F_neginf(E) = E > E_edge ? T(-Inf) : F(E)
+        F_posinf(E) = E > E_edge ? T(Inf) : F(E)
+        for build in (() -> coadjoint_landau_distribution(b2, none, F_neginf),
+            () -> coadjoint_landau_maxwell_state(b2, none, F_neginf, A2_inf..., none, none),
+            () -> coadjoint_landau_distribution(b3, none, F_neginf, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, none, F_neginf, Fz, A3_inf..., none, none, none))
+            state, messages = with_warnings(build)
+            @test state.losses === map(T, NO_LOSSES) && isempty(messages)
+        end
+        for build in (() -> coadjoint_landau_distribution(b2, negative, F_posinf),
+            () -> coadjoint_landau_maxwell_state(
+            b2, negative, F_posinf, A2_inf..., none, none),
+            () -> coadjoint_landau_distribution(b3, negative, F_posinf, Fz),
+            () -> coadjoint_landau_maxwell_state(
+            b3, negative, F_posinf, Fz, A3_inf..., none, none, none))
+            state, messages = with_warnings(build)
+            @test isnan(state.losses.outside) && length(messages) == 1
+        end
     end
 end

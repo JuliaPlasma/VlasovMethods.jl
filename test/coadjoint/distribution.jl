@@ -1289,6 +1289,29 @@ end
         @test copied.losses === map(T, NO_LOSSES) && isempty(messages)
         @test CoadjointOrbitDistribution(b, d.U, d.Λ; losses = d.losses).losses ===
               d.losses
+        reordered = (; clipped = d.losses.clipped, outside = d.losses.outside,
+            rank = d.losses.rank)
+        @test CoadjointOrbitDistribution(b, d.U, d.Λ; losses = reordered).losses ===
+              d.losses
+        nan_out = (; rank = zero(T), clipped = zero(T), outside = T(NaN))
+        @test isnan(CoadjointOrbitDistribution(b, d.U, d.Λ; losses = nan_out).losses.outside)
+        for bad in ((; rank = 0.0, clipped = 0.0),
+            (; rank = 0.0, clipped = 0.0, outside = 0.0, extra = 0.0))
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution: losses must have keys" CoadjointOrbitDistribution(
+                b, d.U, d.Λ; losses = bad)
+        end
+        for bad in ((; rank = false, clipped = 0.0, outside = 0.0),
+            (; rank = "0", clipped = 0.0, outside = 0.0))
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution: losses\.rank must be a real number" CoadjointOrbitDistribution(
+                b, d.U, d.Λ; losses = bad)
+        end
+        for bad in ((; rank = -0.1, clipped = 0.0, outside = 0.0),
+            (; rank = 0.0, clipped = 1.1, outside = 0.0),
+            (; rank = 0.0, clipped = 0.0, outside = Inf),
+            (; rank = 0.0, clipped = 0.0, outside = -Inf))
+            @test_throws r"^ArgumentError: CoadjointOrbitDistribution: losses\.\w+ must lie in \[0, 1\] or be NaN" CoadjointOrbitDistribution(
+                b, d.U, d.Λ; losses = bad)
+        end
         @test isconst(typeof(d), :losses) && isconcretetype(fieldtype(typeof(d), :losses))
         @test_throws r"const field .losses" d.losses = copied.losses
     end

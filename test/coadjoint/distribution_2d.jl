@@ -1085,6 +1085,11 @@ end
         @test given.losses === map(T, NO_LOSSES)
         @test CoadjointOrbitDistribution2D(b, state.U, state.Λ; state.losses).losses ===
               state.losses
+        @test CoadjointOrbitDistribution2D(b, state.U, state.Λ;
+            losses = (; outside = state.losses.outside, rank = state.losses.rank,
+                clipped = state.losses.clipped)).losses === state.losses
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: losses\.clipped must lie in \[0, 1\] or be NaN" CoadjointOrbitDistribution2D(
+            b, state.U, state.Λ; losses = (; rank = 0.0, clipped = 2.0, outside = 0.0))
         # The mass is finite, and the plain sum of f0 over the lattice is not
         scale = floatmax(T) / 1000
         huge, messages = with_warnings(() -> CoadjointOrbitDistribution2D(

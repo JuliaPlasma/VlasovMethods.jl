@@ -180,8 +180,9 @@ mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjoint
         q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T,
         E1_T, A2_T, E2_T = _validate_maxwell_state(
             basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2, q, A1_bar, E1_bar)
+        losses_T = _validate_losses(T, losses, "CoadjointMaxwellState")
         return new{T, BT}(
-            basis, q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T, E1_T, A2_T, E2_T, losses)
+            basis, q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T, E1_T, A2_T, E2_T, losses_T)
     end
 end
 

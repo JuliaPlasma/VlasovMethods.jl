@@ -1191,6 +1191,11 @@ end
     @test CoadjointOrbitDistribution3D(b, state.U, state.Λ).losses === map(T, NO_LOSSES)
     @test CoadjointOrbitDistribution3D(b, state.U, state.Λ; state.losses).losses ===
           state.losses
+    @test CoadjointOrbitDistribution3D(b, state.U, state.Λ;
+        losses = (; clipped = state.losses.clipped, rank = state.losses.rank,
+            outside = state.losses.outside)).losses === state.losses
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: losses must have keys" CoadjointOrbitDistribution3D(
+        b, state.U, state.Λ; losses = (; rank = 0.0))
 
     none(x, v) = zero(T)
     for args in ((none, none, none), (fx, fy, none))

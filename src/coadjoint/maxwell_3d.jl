@@ -337,8 +337,9 @@ mutable struct CoadjointMaxwellState3D{T <: Union{Float32, Float64}}
             basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, q, project_coulomb)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState3D")
+        losses_T = _validate_losses(T, losses, "CoadjointMaxwellState3D")
         return new{T}(
-            basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T, losses)
+            basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Az_T, Ex_T, Ey_T, Ez_T, losses_T)
     end
 end
 
@@ -469,13 +470,14 @@ end
 # with run-time dispatch.
 function _axis_profile_3d(basis::CoadjointFourierBasis3D,
         fx::FX, fy::FY, fz::FZ) where {FX, FY, FZ}
-    return (I, v) -> _clipped_product(
+    return (I, v) -> _clipped_product(eltype(basis),
         fx(basis.x[I[1]], v[1]), fy(basis.y[I[2]], v[2]), fz(basis.z[I[3]], v[3]))
 end
 
 function _landau_profile_3d(basis::CoadjointFourierBasis3D{T}, g_xyz::G, F_perp::FP,
         F_vz::FZ, u::NTuple{2, T}) where {T, G, FP, FZ}
-    return (I, v) -> _clipped_product(g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
+    return (I, v) -> _clipped_product(
+        eltype(basis), g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
         F_perp(_perpendicular_energy(v[1], v[2], u)), F_vz(v[3]))
 end
 

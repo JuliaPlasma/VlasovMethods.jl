@@ -309,6 +309,23 @@ const _LOSS_BOUNDS = (; rank = 5e-3, clipped = 5e-3, outside = 1e-3)
 
 _no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside = zero(T))
 
+function _validate_losses(::Type{T}, losses::NamedTuple,
+        caller::AbstractString) where {T <: AbstractFloat}
+    (length(losses) == 3 && haskey(losses, :rank) && haskey(losses, :clipped) &&
+     haskey(losses, :outside)) || throw(ArgumentError(
+        "$caller: losses must have keys (:rank, :clipped, :outside), got $(keys(losses))"))
+    function check(name, value)
+        !(value isa Bool) && value isa Real || throw(ArgumentError(
+            "$caller: losses.$name must be a real number, got $(typeof(value)) $value"))
+        v = convert(T, value)
+        (zero(T) <= v <= one(T) || isnan(v)) || throw(ArgumentError(
+            "$caller: losses.$name must lie in [0, 1] or be NaN in $T, got $value"))
+        return v
+    end
+    return (; rank = check(:rank, losses.rank), clipped = check(:clipped, losses.clipped),
+        outside = check(:outside, losses.outside))
+end
+
 # The losses `clipped` and `outside` of the profile `f(I, v)` at the positions `I` and the
 # velocities `v`, a tuple with one component per vector of `velocities`, and whether each is the
 # share of a zero sum. `outside` samples one more period of the lattice on each side, `periods` in
@@ -350,10 +367,25 @@ function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vecto
 end
 
 # The product of the factors of a profile that its constructor clips one by one: negative where a
-# factor is negative
-function _clipped_product(factors...)
-    p = prod(factors)
-    return all(>=(0), factors) ? p : -abs(p)
+# factor is negative. A `NaN` or `+Inf` factor yields `NaN`, and a `-Inf` factor without one
+# counts as zero, matching the separable paths.
+function _clipped_product(
+        ::Type{T}, factors::Vararg{Real, N}) where {T <: AbstractFloat, N}
+    any_neg = false
+    has_neginf = false
+    p = one(T)
+    for x in factors
+        v = convert(T, x)
+        (isnan(v) || v == T(Inf)) && return T(NaN)
+        if v == T(-Inf)
+            has_neginf = true
+        else
+            any_neg |= v < zero(T)
+            p *= v
+        end
+    end
+    has_neginf && return zero(T)
+    return any_neg ? -abs(p) : p
 end
 
 # The field `losses` of a state that keeps the trace `kept` of the trace `total` of all modes. A
@@ -469,7 +501,9 @@ unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3` hold. No warni
 rank and the lattice are large enough: a state just below the bound of `rank` can still be too
 coarse, with `1e-4` to `1e-3` as the useful range, and strong Landau damping already suffers at
 `outside = 6.5e-5`. `losses` describes the construction, and no step updates it. A state from given
-factors has three zeros, unless the keyword `losses` passes on those of another state.
+factors has three zeros, unless the keyword `losses` passes on those of another state. The direct
+constructors accept keys `(:rank, :clipped, :outside)` in any order and throw `ArgumentError` for
+other keys or values outside `[0, 1]` (other than `NaN`).
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
@@ -482,7 +516,8 @@ mutable struct CoadjointOrbitDistribution{
             Λ::AbstractVector{<:Real}; losses::NamedTuple = _no_losses(T)) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         U_T, Λ_T = _validate_orbit_factors(basis, U, Λ)
-        return new{T, BT}(basis, U_T, Λ_T, losses)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution")
+        return new{T, BT}(basis, U_T, Λ_T, losses_T)
     end
 end
 

@@ -1472,6 +1472,11 @@ end
         b, state.U, state.Λ, state.Ax, state.Ay, state.Ex_perp, state.Ey_perp; q, kw...)
     @test given().losses === map(T, NO_LOSSES)
     @test given(; state.losses).losses === state.losses
+    @test given(;
+        losses = (; clipped = state.losses.clipped, outside = state.losses.outside,
+        rank = state.losses.rank)).losses === state.losses
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: losses\.outside must lie in \[0, 1\] or be NaN" given(;
+        losses = (; rank = 0.0, clipped = 0.0, outside = Inf))
     zero_state, messages = with_warnings(() -> build((x, y, vx, vy) -> zero(T)))
     @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
     negative_state, messages = with_warnings(() -> build((x, y, vx, vy) -> -one(T)))

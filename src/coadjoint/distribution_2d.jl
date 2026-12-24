@@ -362,7 +362,8 @@ mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T = _validate_orbit_factors_2d(basis, U, Λ, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution2D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution2D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses_T)
     end
 end
 
@@ -644,7 +645,7 @@ end
 function _landau_losses_2d(
         basis::CoadjointFourierBasis2D{T}, g_xy, F_perp, u::NTuple{2, T},
         q::T, Ax::Matrix{T}, Ay::Matrix{T}) where {T <: Union{Float32, Float64}}
-    f = (I, p) -> _clipped_product(g_xy(basis.x[I[1]], basis.y[I[2]]),
+    f = (I, p) -> _clipped_product(eltype(basis), g_xy(basis.x[I[1]], basis.y[I[2]]),
         F_perp(_perpendicular_energy(p[1] - q * Ax[I], p[2] - q * Ay[I], u)))
     return (_lattice_losses(T, f, CartesianIndices(size(basis)), (basis.vx, basis.vy),
         _velocity_periods(basis)),)

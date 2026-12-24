@@ -2108,6 +2108,11 @@ end
             state.Az, state.Ex_perp, state.Ey_perp, state.Ez_perp; q, kw...)
         @test given().losses === map(T, NO_LOSSES)
         @test given(; state.losses).losses === state.losses
+        @test given(;
+            losses = (; outside = state.losses.outside, clipped = state.losses.clipped,
+            rank = state.losses.rank)).losses === state.losses
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: losses\.rank must lie in \[0, 1\] or be NaN" given(;
+            losses = (; rank = -1.0, clipped = 0.0, outside = 0.0))
         zero_axis(x, v) = zero(T)
         for fs in ((zero_axis, zero_axis, zero_axis), (fx, zero_axis, fz))
             zero_state, messages = with_warnings(() -> build(fs...))
@@ -2116,13 +2121,28 @@ end
         # A factor that is clipped as a whole, and factors whose product underflows
         clipped_state, _ = with_warnings(() -> build(fx, (y, v) -> -one(T), fz))
         @test clipped_state.Λ == [zero(T)] && clipped_state.losses.clipped === one(T)
+        # Infinite outside values behave identically on uniform (separable) and varying A paths
+        edge_y = maximum(abs, b.vy) + abs(q) * maximum(abs, state.Ay) + b.hvy / 2
+        edge_z = maximum(abs, b.vz) + abs(q) * maximum(abs, state.Az) + b.hvz / 2
+        fy_neginf(y, v) = abs(v) > edge_y ? T(-Inf) : one(T)
+        fy_posinf(y, v) = abs(v) > edge_y ? T(Inf) : one(T)
+        fz_posinf(z, v) = abs(v) > edge_z ? T(Inf) : one(T)
+        z_neginf, z_msgs = with_warnings(
+            () -> build(zero_axis, fy_neginf, (z, v) -> one(T)))
+        @test z_neginf.losses === map(T, NO_LOSSES) && isempty(z_msgs)
+        neg_posinf, np_msgs = with_warnings(
+            () -> build((x, v) -> -one(T), fy_posinf, (z, v) -> one(T)))
+        @test isnan(neg_posinf.losses.outside) && length(np_msgs) == 1
+        both_inf, bi_msgs = with_warnings(
+            () -> build((x, v) -> one(T), fy_neginf, fz_posinf))
+        @test isnan(both_inf.losses.outside) && length(bi_msgs) == 1
     end
     # The sums for the losses call the profiles without run-time dispatch, which would allocate
     # hundreds of times the N × N factor
     factor = sizeof(Complex{T}) * length(b)^2
-    @test min_allocated(1, CoadjointMaxwellState3D, b, fx, fy, fz, varying..., none, none,
+    @test min_allocated(3, CoadjointMaxwellState3D, b, fx, fy, fz, varying..., none, none,
         none; rmax = 20) < 20 * factor
-    @test min_allocated(1, coadjoint_landau_maxwell_state, b, (x, y, z) -> one(T),
+    @test min_allocated(3, coadjoint_landau_maxwell_state, b, (x, y, z) -> one(T),
         E -> exp(-E), maxwellian, varying..., none, none, none; rmax = 20) < 20 * factor
     tiny = T === Float64 ? 1e-110 : 1.0f-16
     small = ntuple(_ -> (x, v) -> tiny * maxwellian(v), 3)

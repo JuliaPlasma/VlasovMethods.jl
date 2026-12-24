@@ -166,7 +166,8 @@ mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
             basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState2D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T, losses)
+        losses_T = _validate_losses(T, losses, "CoadjointMaxwellState2D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T, losses_T)
     end
 end
 

@@ -168,13 +168,21 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **A coadjoint state reports what its constructor dropped of `f₀` (closes K297).** Every coadjoint
   state has a new field `losses = (; rank, clipped, outside)`: the share of the trace that the rank
-  cut drops, the share of the negative part of `f₀` that is clipped, and the share of `f₀` beyond
-  the velocity lattice. Each constructor from a profile, `coadjoint_landau_distribution`,
-  `coadjoint_landau_maxwell_state` and `coadjoint_guiding_center_distribution` included, logs one
-  warning unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3`. Before, `rescale_mass = true`
-  gave a truncated state the right mass, so nothing showed the loss. The factors `U` and `Λ` do not
-  change. A state from given factors has three zeros, and the keyword `losses` of the constructors
-  from factors passes on those of another state.
+  cut drops, the share of the negative part of `f₀` on the lattice that is clipped to zero, and the
+  share of `f₀` beyond the velocity lattice. Constructors that take separate factors
+  (`CoadjointOrbitDistribution2D` separable, `CoadjointOrbitDistribution3D`,
+  `CoadjointMaxwellState3D`, `coadjoint_landau_distribution`, `coadjoint_landau_maxwell_state`) clip
+  each factor independently—joining per-factor shares `l` as `1 - ∏(1 - l)` on separable paths and
+  treating any point with a negative factor as clipped on non-separable Maxwell paths—so two
+  negative factors whose product is non-negative still clip to zero and report `clipped = 1`. Each
+  constructor from a profile, `coadjoint_landau_distribution`, `coadjoint_landau_maxwell_state` and
+  `coadjoint_guiding_center_distribution` included, logs one warning unless `rank ≤ 5e-3`,
+  `clipped ≤ 5e-3` and `outside ≤ 1e-3`. Before, `rescale_mass = true` gave a truncated state the
+  right mass, so nothing showed the loss. The factors `U` and `Λ` do not change. A state from
+  given factors has three zeros, and the keyword `losses` of the constructors from factors passes
+  on those of another state (accepting keys `(:rank, :clipped, :outside)` in any order with real
+  values in `[0, 1]` in `T` or `NaN`, and throwing `ArgumentError` for other keys, `Bool`, or
+  out-of-range values).
 
   **A constructor now calls `f₀` at velocities up to three times the edge of the lattice**, to find
   `outside`. An error that `f₀` throws there reaches the caller, and a `NaN` or `+Inf` there gives
@@ -187,8 +195,9 @@ their own, except for what they removed and narrowed, which is listed in full be
   itself, is at most `16 eps(T)` times the largest lattice velocity of its axis. They also compared
   `A` with a bound on the rounding error of its Coulomb-gauge projection. Without a projection that
   bound was `16 eps(T)` times the largest value of the component in the first constructor, and zero
-  in the second. A potential between the two bounds now takes the path without the `N × N` factor,
-  whose state differs by round-off.
+  in the second. A potential between the two bounds now takes the path without the `N × N` factor;
+  the ignored variation or velocity perturbation of `q A` is at the round-off of the velocity
+  lattice, though an arbitrary profile with finer features can still change by `O(1)`.
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
   (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
   default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic
