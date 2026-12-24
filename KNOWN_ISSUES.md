@@ -2974,8 +2974,8 @@ has left the file, or that lived only on a merged branch, stays taken.
   | 1e-40 | 1e6 | 0, no warning | 0.889, warning |
 
   The ratio decides, so a low density fails at a temperature that `Float32` represents. The 3D
-  method, whose prefactor is `n_rx / (T_rx * sqrt(T_par_rx))`, fails for the second and the third
-  row too, where `Float64` gives 0.963 and a warning.
+  method, whose prefactor is `n_rx / (T_rx * sqrt(T_par_rx))`, fails for all four rows, the first one
+  included: `Float32` gives 0 and no warning, where `Float64` gives 0.963 and a warning.
 - **kind:** found late
 - **found:** 2026-12-24, the review of the branch that adds the field `losses`; its spec decides
   that the sums of the losses run in the element type of the basis

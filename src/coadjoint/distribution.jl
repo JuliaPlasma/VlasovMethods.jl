@@ -315,7 +315,7 @@ _no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside 
 # each direction. The sums run in `T`, first over the positions, so that the rounding error grows
 # with the number of positions plus that of velocities and not with their product. The second
 # component of each sum is scaled by twice the number of its terms, so that it is finite for finite
-# values of `f`; it serves where the first one overflows. A share is NaN where a value is not finite.
+# values of `f`; it serves where the first one overflows. A share is NaN where a term is not finite.
 function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vector{T}},
         periods::NTuple{D, T}) where {T <: AbstractFloat, F, D}
     terms = 3^D * length(positions) * prod(length, velocities; init = 1)
