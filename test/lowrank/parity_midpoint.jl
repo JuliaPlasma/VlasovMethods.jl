@@ -51,11 +51,10 @@ function grid_inv(model, F)
     ρ = hv .* vec(sum(F; dims = 2))
     ϕ = model.work * ρ
     M = hx * sum(ρ)
-    P = hx * hv * sum(F[i, j] * v[j] for i in 1:nx, j in 1:nv)
     H = (hx * hv / 2) * sum(F[i, j] * v[j]^2 for i in 1:nx, j in 1:nv) +
         (hx / 2) * dot(ρ, ϕ)
     C2 = (hx * hv / 2) * sum(abs2, F)
-    return (; M, P, H, C2)
+    return (; M, H, C2)
 end
 
 function spline_inv(model, space, A)
@@ -273,8 +272,8 @@ end
     end
 end
 
-# On a state symmetric under (x, v) → (-x, -v), P stays zero whatever the step does. The full-order method is the control: the tail of f at v = ±8 sets
-# its change, 2.4e-7 in Float64, and round-off sets it in Float32.
+# On a state symmetric under (x, v) → (-x, -v), P stays zero whatever the step does, so the state
+# here has P₀ = 6.28. The full-order method is the control: it changes P by 2.4e-7 in Float64.
 @testset "momentum, $T" for T in (Float64, Float32)
     f = asymmetric(T)
     nx, nv, xd, vd = 16, 32, (zero(T), T(4π)), (T(-8), T(8))

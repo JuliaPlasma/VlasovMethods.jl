@@ -201,8 +201,9 @@ least `r ≥ m` with ``(\sum_{j > r - m} \sigma_j^2)^{1/2} \le`` `tol` ``\|f\|``
 
 Returns `(X, S, V′, δ)`: `X, S = orthonormalize_x(space, [K[:, 1:m]  K⊥ Q₁])`, so `S` is upper
 triangular, `V′ = [V[:, 1:m]  V⊥ Q₁]`, and `δ` the norm of the dropped singular values, which is
-``\|f - X S V'^\mathsf{T}\|``. So ``X S V'^\mathsf{T} h_v V_{:, 1:m} = K_{:, 1:m}`` to round-off. Returns `nothing` when ``\|f\|`` is not finite: when `K` holds a `NaN` or an `Inf`,
-or when its entries are finite and its norm overflows.
+``\|f - X S V'^\mathsf{T}\|``. So ``X S V'^\mathsf{T} h_v V_{:, 1:m} = K_{:, 1:m}`` to round-off.
+Returns `nothing` when ``\|f\|`` is not finite: when `K` holds a `NaN` or an `Inf`, or when its
+entries are finite and its norm overflows.
 """
 function _truncate_keeping_moments(space::GridFactorSpace, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, nfixed; tol, minrank, rank) where {T}

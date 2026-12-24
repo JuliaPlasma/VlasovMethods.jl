@@ -272,7 +272,8 @@ truncation makes to `X S Vᵀ` in the norm of the space, and to zero for `BUG()`
 An S-step or a Galerkin step that leaves a non-finite value does not throw. `BUG()` keeps its
 factors of rank `r`, non-finite as they come; the augmented and the midpoint BUG skip the
 truncation and install the first `r` columns of the augmented bases and an `r × r` core of `NaN`,
-with `r` the rank of the input, and set `Y.discarded` to `NaN`. The status that a caller tests is `all(isfinite, Y.S)`.
+with `r` the rank of the input, and set `Y.discarded` to `NaN`. The status that a caller tests is
+`all(isfinite, Y.S)`.
 """
 function lowrank_step!(Y::LowRankDistribution{T}, method::BUGMethod,
         field::Union{LowRankFields1D1V, SplineLowRankFields1D1V}, t, τ::Real) where {T}

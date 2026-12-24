@@ -17,8 +17,8 @@ a `DistributionFunction{DT, 1, 1}`. Its fields:
   - `nfixed`, the number of leading columns of `V` that span the fixed velocity modes;
   - `discarded`, the ``L^2`` norm of the part of ``f`` that the truncation of the last step
     dropped, a `DT`: zero at construction and after a step of a method that does not truncate,
-    `NaN` after a step whose core is not finite. The docstring of [`lowrank_step!`](@ref) states
-    the value of each method.
+    `NaN` after a step that skips its truncation because the core is not finite. The docstring of
+    [`lowrank_step!`](@ref) states the value of each method.
 
 The type is mutable: a step may assign to `X`, `S`, `V` and `nfixed` factors of another rank, and
 to `discarded`.

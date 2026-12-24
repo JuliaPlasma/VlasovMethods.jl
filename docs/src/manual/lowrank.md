@@ -188,10 +188,11 @@ S-step starts from ``(\hat{X}^\mathsf{T} M_x X) S (V^\mathsf{T} M_v \hat{V})``. 
 values of the core are then those of the spline, so the tolerance of
 `AugmentedBUG(tol; rmin, rmax)` bounds the ``L^2`` norm of the discarded part, unless `rmax`
 binds: then the step discards more than `tol` allows. On either space the step sets `Y.discarded`
-to that norm, which a caller compares with `tol`. The spline field needs a small step: on the cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the
-spectral radius of the linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the
-Maxwellian ``M``, is about ``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below
-about ``4.7 \cdot 10^{-4}``.
+to that norm, which a caller compares with `tol`. The spline field needs a small step: on the
+cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the spectral radius of the
+linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the Maxwellian ``M``, is about
+``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below about
+``4.7 \cdot 10^{-4}``.
 
 [`LowRankIntegrator`](@ref)`(Y, method, field, tspan, tstep)` holds a run of a method whose
 `lowrank_step!` keeps the rank, or of `AugmentedBUG(tol; rmin, rmax)`, whose rank stays within

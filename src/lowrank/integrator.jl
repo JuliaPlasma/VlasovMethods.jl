@@ -318,9 +318,9 @@ not store, such as `Int128`, `Float16` or `BigFloat`; an existing file is then l
 Time `t₀` is the initial state, written before any step, and step `s` is the `s`-th call of
 `lowrank_step!`, which writes the time `t₀ + s · tstep`. The file holds the datasets `t` of the
 `nt` times, `rank` of the `nt` ranks, `discarded` of the `nt` values of `Y.discarded` after each
-step, in the element type of `Y` and zero at `t₀`, and `X` of size `(nx, R, nt)`, `S` of size `(R, R, nt)`
-and `V` of size `(nv, R, nt)`, zero beyond the rank of each state, with `R` the rank of `Y` or,
-for `AugmentedBUG(tol; rmin, rmax)`, `min(rmax, nx, nv)`.
+step, in the element type of `Y` and zero at `t₀`, and `X` of size `(nx, R, nt)`, `S` of size
+`(R, R, nt)` and `V` of size `(nv, R, nt)`, zero beyond the rank of each state, with `R` the rank
+of `Y` or, for `AugmentedBUG(tol; rmin, rmax)`, `min(rmax, nx, nv)`.
 
 A step that leaves `all(isfinite, Y.S)` false stops the run without an error: nothing is written
 for it, its `rank`, `discarded` and factors stay zero, and the file attribute `status` is

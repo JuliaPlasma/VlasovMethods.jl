@@ -649,7 +649,7 @@ has left the file, or that lived only on a merged branch, stays taken.
   `vdomain = (10.0, -10.0)`, against `1.69` with `(-10.0, 10.0)`. `LowRankDistribution(dist, 4)`
   then throws a `DomainError` (`sqrt was called with a negative real argument`), from
   `sqrt(h)` in `src/lowrank/grid_space.jl:107` for the reversed v domain, and from
-  `sqrt(hx * hv)` in `src/lowrank/distribution.jl:114` for the reversed x domain. Whether a
+  `src/lowrank/distribution.jl` `w = sqrt(hx * hv)` for the reversed x domain. Whether a
   reversed domain is refused or reordered is not decided; the check belongs in the constructor of
   `GridDistribution`, so that every consumer of its grid gets it.
 - **kind:** defect
@@ -1010,7 +1010,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K154 · `LowRankDistribution(::GridDistribution, r)` keeps no singular vector of a finite `F` whose norm overflows, because its rank threshold is `Inf`, so the factorisation misses `F` by many orders of magnitude.
 
-- **location:** `src/lowrank/distribution.jl:117`
+- **location:** `src/lowrank/distribution.jl` `q = min(r - m, count(`
 - **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 3, on
   Julia 1.13.4, on the grid of 24 × 40 nodes of [0, 4π) × [−10, 10], at the full rank 24, for
   the seeded `F = T.((randn(Xoshiro(3), 24, 40) ./ 3) .* (floatmax(T) / 2))`, whose entries are

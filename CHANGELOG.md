@@ -56,10 +56,10 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **`discarded`** is a new field of `LowRankDistribution`: the `L²` norm of the part that the
   truncation of the last step dropped. A step whose `rmax` binds, such as that of
   `AugmentedBUG(1e-10; rmax = 4)`, now reports how much it dropped. It is zero after a step of `BUG`
-  or `ProjectorSplitting` and `NaN` after a step from a core that is not finite. For the `f⁻` of
-  `LowRankParitySplitting`, truncated twice in a step, it is the sum of the two norms, an upper
-  bound. `run!` of a `LowRankIntegrator` writes it to the dataset `discarded`, zero at the initial
-  time. No constructor takes it.
+  or `ProjectorSplitting`, and `NaN` after a step that skips its truncation because the core is not
+  finite. For the `f⁻` of `LowRankParitySplitting`, truncated twice in a step, it is the sum of the
+  two norms, an upper bound. `run!` of a `LowRankIntegrator` writes it to the dataset `discarded`,
+  zero at the initial time. No constructor takes it.
 - **Two tests of the low-rank methods compare with the full-order model** and mark two open defects
   with `@test_broken`: the momentum that a step of `LowRankParityMidpoint` changes, from a state
   whose momentum is not zero (K303), and the wrong limit of `ImplicitMidpointSubsteps` with
