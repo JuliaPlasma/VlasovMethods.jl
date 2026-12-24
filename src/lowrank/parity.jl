@@ -95,6 +95,17 @@ function _check_parity_ranks(rank, nx, nv)
     return nothing
 end
 
+# The docstring of `invariants` is in `src/lowrank/integrator.jl`. The state is K Wᵀ with
+# K = [1 X⁺S⁺ X⁻S⁻] and W = [f0 V⁺ V⁻]; the constant has the coefficients 1 in the spline basis too.
+function invariants(field::Union{LowRankFields1D1V, SplineLowRankFields1D1V},
+        Y::LowRankParityDistribution{T}) where {T}
+    p, m = Y.plus, Y.minus
+    _check_field_workspace(p.space, field, "invariants")
+    K = hcat(ones(T, size(Y)[1]), p.X * p.S, m.X * m.S)
+    return (; _factored_invariants(field, p.space, K, hcat(Y.f0, p.V, m.V))...,
+        discarded = hypot(p.discarded, m.discarded))
+end
+
 Base.eltype(::LowRankParityDistribution{T}) where {T} = T
 Base.size(Y::LowRankParityDistribution) = size(Y.plus)
 
