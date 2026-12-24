@@ -446,7 +446,8 @@ finite in `T`, and an `ArgumentError` for a `τ` that is zero in `T`, for a non-
 with the [`BoundedVelocityClosure`](@ref). A solve that does not
 return `SUCCESS` throws an `ErrorException` whose message names the substep, `K`, `S` or `L`, the
 return code and ``\|R\|_2 / \|y_0\|_2``. Each throw leaves `Y` as it was. The step forms no
-``n_x \times n_v`` array, and sets `Y.nfixed = 0`. A zero `S` stays zero.
+``n_x \times n_v`` array, truncates nothing, and sets `Y.nfixed` and `Y.discarded` to zero. A
+zero `S` stays zero.
 """
 function lowrank_step!(Y::LowRankDistribution,
         method::ProjectorSplitting{:lie, <:ImplicitMidpointSubsteps}, field, t, τ)
@@ -455,7 +456,7 @@ function lowrank_step!(Y::LowRankDistribution,
     X, S₁ = _midpoint_kstep(Y.space, Y.X * Y.S, Y.V, field, τ, tol, sub)
     S₂ = _midpoint_sstep(X, S₁, Y.V, field, τ, tol, sub)
     S₃, V = _midpoint_lstep(Y.space, X, S₂, Y.V, field, τ, tol, sub)
-    Y.X, Y.S, Y.V, Y.nfixed = X, S₃, V, 0
+    Y.X, Y.S, Y.V, Y.nfixed, Y.discarded = X, S₃, V, 0, zero(τ)
     return Y
 end
 
@@ -469,6 +470,6 @@ function lowrank_step!(Y::LowRankDistribution,
     S₃, V₁ = _midpoint_lstep(Y.space, X₁, S₂, Y.V, field, τ, tol, sub)
     S₄ = _midpoint_sstep(X₁, S₃, V₁, field, τ½, tol, sub)
     X₂, S₅ = _midpoint_kstep(Y.space, X₁ * S₄, V₁, field, τ½, tol, sub)
-    Y.X, Y.S, Y.V, Y.nfixed = X₂, S₅, V₁, 0
+    Y.X, Y.S, Y.V, Y.nfixed, Y.discarded = X₂, S₅, V₁, 0, zero(τ)
     return Y
 end

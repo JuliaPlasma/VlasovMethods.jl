@@ -205,37 +205,54 @@ end
     @test isapprox(inv1.M, inv0.M; rtol)
 end
 
+# a state with a momentum of 6.28 that is not symmetric under (x, v) → (-x, -v)
+function asymmetric(T)
+    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
+              sqrt(T(2π))
+end
+
 # The expected value of each part is the L² norm of the difference from the step without a bound of
-# the rank, whose round-off eps(T) ‖f‖ sets the tolerance.
+# the rank, whose round-off eps(T) ‖f‖ sets the tolerance. At the ranks (3, 2) each part drops more
+# than ‖f‖/1000.
 @testset "discarded, $T, $truncation" for T in (Float64, Float32),
     truncation in (:weighted, :unweighted)
 
-    grid = make_grid_lr(T)
-    spline = make_spline_lr(T)
-    space = spline[2]
+    xgrid = FFTWBasis((zero(T), T(4π)), 12).xgrid[1:12]
+    grid = GridDistribution(
+        [asymmetric(T)(x, v) for x in xgrid, v in range(-T(6), T(6); length = 24)],
+        (zero(T), T(4π)), (-T(6), T(6)))
+    model = VlasovPoisson(grid, Potential(FFTWBasis((zero(T), T(4π)), 12)))
+    spline = TensorSplineDistribution(
+        PeriodicBSplineBasis(UniformMesh(10, zero(T) .. T(4π)), 3),
+        BSplineBasis(UniformMesh(13, -T(6) .. T(6)), 3, Free()), asymmetric(T))
+    space = SplineFactorSpace(spline)
     cases = (
-        (grid[3], grid[4], F -> sqrt(step(grid[1].x) * step(grid[1].v)) * norm(F), 12),
-        (spline[4], spline[5], F -> norm(space.Ux * F * space.Uv'), 8))
+        (LowRankParityDistribution(grid, (3, 2)),
+            LowRankFields1D1V(GridFactorSpace(grid), model.work),
+            F -> sqrt(step(grid.x) * step(grid.v)) * norm(F), 12),
+        (LowRankParityDistribution(spline, (3, 2)),
+            SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy()),
+            F -> norm(space.Ux * F * space.Uv'), 8))
     for (Y₀, field, l2, full) in cases
-        τ = T(0.1)
+        τ = T(0.05)
         copy_part(p) = LowRankDistribution(
             p.space, copy(p.X), copy(p.S), copy(p.V); nfixed = p.nfixed)
         copy_parity(Y) = LowRankParityDistribution(
             copy(Y.f0), copy_part(Y.plus), copy_part(Y.minus))
         values(p) = p.X * p.S * p.V'
         Y, U = copy_parity(Y₀), copy_parity(Y₀)
-        method = LowRankParityMidpoint((4, 4); truncation)
+        method = LowRankParityMidpoint((3, 2); truncation)
         lowrank_step!(Y, method, field, zero(T), τ)
-        lowrank_step!(U, LowRankParityMidpoint((full, full); truncation, minrank = (4, 4)),
+        lowrank_step!(U, LowRankParityMidpoint((full, full); truncation, minrank = (3, 2)),
             field, zero(T), τ)
         norm_f = l2(Y.f0' .+ values(Y.plus) .+ values(Y.minus))
         for part in (:plus, :minus)
             p = getfield(Y, part)
             δ = l2(values(p) - values(getfield(U, part)))
             @test p.discarded isa T
-            @test δ > 1e-5 * norm_f
-            @test abs(p.discarded - δ) ≤
-                  (T === Float64 ? 1e-9 : 1e-2) * max(δ, norm_f / 1000)
+            @test δ > norm_f / 1000
+            @test abs(p.discarded - δ) ≤ (T === Float64 ? 1e-9 : 1e-2) * δ
         end
         kept = (Y.plus.discarded, Y.minus.discarded)
         @test invariants(field, Y).discarded == hypot(kept...)
@@ -243,7 +260,7 @@ end
         # a step of length zero and a step that throws leave the values
         lowrank_step!(Y, method, field, zero(T), zero(T))
         @test_throws r"^the K-substep Newton–GMRES solve of LowRankParityMidpoint returned MAXITERS" lowrank_step!(
-            Y, LowRankParityMidpoint((4, 4); truncation, max_iterations = 0),
+            Y, LowRankParityMidpoint((3, 2); truncation, max_iterations = 0),
             field, zero(T), τ)
         @test (Y.plus.discarded, Y.minus.discarded) == kept
 
@@ -252,17 +269,14 @@ end
         lowrank_step!(Y, method, field, zero(T), τ)
         @test isnan(Y.plus.discarded) && isnan(Y.minus.discarded)
         @test all(isnan, Y.plus.S) && all(isnan, Y.minus.S)
-        @test size(Y.plus.S) == size(Y.minus.S) == (4, 4)
+        @test (size(Y.plus.S), size(Y.minus.S)) == ((3, 3), (2, 2))
     end
 end
 
-# The state has P₀ = 6.28 and is not symmetric under (x, v) → (-x, -v), under which P would stay
-# zero whatever the step does. The full-order method is the control: the tail of f at v = ±8 sets
+# On a state symmetric under (x, v) → (-x, -v), P stays zero whatever the step does. The full-order method is the control: the tail of f at v = ±8 sets
 # its change, 2.4e-7 in Float64, and round-off sets it in Float32.
 @testset "momentum, $T" for T in (Float64, Float32)
-    f(x, v) = (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
-              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
-              sqrt(T(2π))
+    f = asymmetric(T)
     nx, nv, xd, vd = 16, 32, (zero(T), T(4π)), (T(-8), T(8))
     basis = FFTWBasis(xd, nx)
     dist = GridDistribution(

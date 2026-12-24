@@ -488,8 +488,9 @@ S-step does not keep the momentum.
 
 Workspace, `τ`, closure, rank and tolerance checks run before `iszero(τ)` and before any write.
 A step of `τ = 0` returns `Y` unchanged with no truncation. A non-finite input state or initial
-residual sets both cores to `NaN` without throwing, while Newton–GMRES non-convergence on
-finite inputs throws an `ErrorException` and leaves `Y` unchanged.
+residual sets both cores and both `discarded` to `NaN` without throwing, while Newton–GMRES
+non-convergence on finite inputs throws an `ErrorException` and leaves `Y` unchanged.
+`Y.plus.discarded` and `Y.minus.discarded` are the ``L^2`` norms of the parts that step 5 drops.
 """
 function lowrank_step!(Y::LowRankParityDistribution{T},
         method::LowRankParityMidpoint,
@@ -502,6 +503,13 @@ function lowrank_step!(Y::LowRankParityDistribution{T},
             "$(typeof(field.closure))"))
     end
     return _parity_midpoint_step!(Y, method, field, τ)
+end
+
+# both parts of a state that the step does not advance because a value is not finite
+function _set_nan!(Y::LowRankParityDistribution)
+    _set_nan!(Y.plus)
+    _set_nan!(Y.minus)
+    return Y
 end
 
 function _parity_midpoint_step!(
@@ -529,9 +537,7 @@ function _parity_midpoint_step!(
     if !(all(isfinite, f0) && all(isfinite, X0p) && all(isfinite, S0p) &&
          all(isfinite, V0p) &&
          all(isfinite, X0m) && all(isfinite, S0m) && all(isfinite, V0m))
-        plus.S = fill(T(NaN), size(S0p))
-        minus.S = fill(T(NaN), size(S0m))
-        return Y
+        return _set_nan!(Y)
     end
 
     # --- 1. Coupled K-step (Schur-eliminated on K̄⁺) ---
@@ -578,9 +584,7 @@ function _parity_midpoint_step!(
     xk, ok_k = _coupled_schur_solve(k_res!, k_jvp!, vec(K0p), scale_K, "K";
         tol = ktol, max_iterations, abs_floor = 4 * eps(T) * bg_K)
     if !ok_k
-        plus.S = fill(T(NaN), size(S0p))
-        minus.S = fill(T(NaN), size(S0m))
-        return Y
+        return _set_nan!(Y)
     end
     Kbar_p = reshape(xk, nx, r⁺)
     ϕk = _parity_potential(field, f0, Kbar_p, V0p)
@@ -631,9 +635,7 @@ function _parity_midpoint_step!(
         l_res!, l_jvp!, vec(_pack_even_cols(L0p)), scale_L, "L";
         tol = ktol, max_iterations, abs_floor = 4 * eps(T) * bg_L)
     if !ok_l
-        plus.S = fill(T(NaN), size(S0p))
-        minus.S = fill(T(NaN), size(S0m))
-        return Y
+        return _set_nan!(Y)
     end
     Lbar_p = _unpack_even_cols(reshape(xl, nh, r⁺), nv)
     ϕl = _parity_potential(field, f0, X0p, Lbar_p)
@@ -705,9 +707,7 @@ function _parity_midpoint_step!(
     xs, ok_s = _coupled_schur_solve(s_res!, s_jvp!, vec(S0p_hat), scale_S, "S";
         tol = stol, max_iterations, abs_floor = 4 * eps(T) * bg_S)
     if !ok_s
-        plus.S = fill(T(NaN), size(S0p))
-        minus.S = fill(T(NaN), size(S0m))
-        return Y
+        return _set_nan!(Y)
     end
     Sbar_p = reshape(xs, pp, qp)
     ϕs = _parity_potential(field, f0, Xap * Sbar_p, V̂p)
@@ -720,11 +720,9 @@ function _parity_midpoint_step!(
     tm = _truncate_parity_part(space, X̂m * S1m, V̂m, -1, method;
         tol = T(method.tol[2]), minrank = method.minrank[2], rank = method.rank[2])
     if tp === nothing || tm === nothing
-        plus.S = fill(T(NaN), size(S0p))
-        minus.S = fill(T(NaN), size(S0m))
-        return Y
+        return _set_nan!(Y)
     end
-    plus.X, plus.S, plus.V, plus.nfixed = tp
-    minus.X, minus.S, minus.V, minus.nfixed = tm
+    plus.X, plus.S, plus.V, plus.nfixed, plus.discarded = tp
+    minus.X, minus.S, minus.V, minus.nfixed, minus.discarded = tm
     return Y
 end

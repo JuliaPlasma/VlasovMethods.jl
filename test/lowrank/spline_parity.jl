@@ -1280,9 +1280,11 @@ end
     truncation in (:unweighted, :weighted)
 
     P = fixture_A(T)
-    Y = LowRankParityDistribution(distribution(P, rich(P)), (4, 4))
+    f(x, v) = (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+              (maxwellian(v - T(0.5)) + T(0.2) * v^2 * maxwellian(v) * sin(x / 2))
+    Y = LowRankParityDistribution(TensorSplineDistribution(P.xb, P.vb, f), (3, 2))
     l2(F) = norm(P.space.Ux * F * P.space.Uv')
-    check_parity_discarded(Y, P.w, T(1e-3), l2; truncation)
+    check_parity_discarded(Y, P.w, T(0.05), l2; truncation)
 end
 
 @testset "held spline factors survive the next step, $T" for T in PRECISIONS

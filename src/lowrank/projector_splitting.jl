@@ -119,7 +119,7 @@ The step needs no inverse of `S`, so a rank-deficient `S`, the zero state includ
 forms no ``n_x \times n_v`` array, writes only `Y` and the `scratch` and `buffers` of a built-in
 workspace `field`, whose `buffers` hold the RK4 stages across steps, assigns new factors to `Y`,
 and sets `Y.nfixed = 0`: the splitting does not keep fixed velocity modes in the leading columns
-of `V`.
+of `V`. It truncates nothing and sets `Y.discarded` to zero.
 
 `τ` is a signed step; `τ = 0` leaves `X S Vᵀ` unchanged up to round-off, while the factors can
 change. A non-finite entry of `Y` propagates. For a built-in workspace
@@ -149,7 +149,7 @@ function lowrank_step!(
     L₀ = mul!(_step_buffer!(ws, :L₀, size(Y.V, 1), size(S₂, 1)), Y.V, S₂')
     L = _lstep(X, L₀, field, t, τ, ws)
     V, R = orthonormalize_v(Y.space, L)
-    Y.X, Y.S, Y.V, Y.nfixed = X, permutedims(R), V, 0
+    Y.X, Y.S, Y.V, Y.nfixed, Y.discarded = X, permutedims(R), V, 0, zero(T)
     return Y
 end
 
@@ -179,6 +179,6 @@ function lowrank_step!(
         mul!(_step_buffer!(ws, :K₀, size(X₁, 1), size(S₃, 2)), X₁, S₃), V₁, field, t½,
         τ½, ws)
     X₂, S₄ = orthonormalize_x(Y.space, K₂)
-    Y.X, Y.S, Y.V, Y.nfixed = X₂, S₄, V₁, 0
+    Y.X, Y.S, Y.V, Y.nfixed, Y.discarded = X₂, S₄, V₁, 0, zero(T)
     return Y
 end

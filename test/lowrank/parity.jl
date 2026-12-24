@@ -1373,7 +1373,7 @@ end
 @testset "discarded, $T, $truncation" for T in (Float64, Float32),
     truncation in (:unweighted, :weighted)
 
-    (; dist, Y, field) = fixture(T; rank = (4, 4),
+    (; dist, Y, field) = fixture(T; rank = (3, 2),
         f₀ = (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
                        (maxwellian(v - T(0.5)) + T(0.2) * v^2 * maxwellian(v) * sin(x / 2)))
     l2(f) = sqrt(step(dist.x) * step(dist.v)) * norm(f)

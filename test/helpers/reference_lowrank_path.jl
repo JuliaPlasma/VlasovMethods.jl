@@ -716,10 +716,12 @@ function reference_augmented(X, S, V, w, space, t, τ, ws)
 end
 
 function reference_truncate(method, X̂, Ŝ, V̂, r)
-    all(isfinite, Ŝ) || return X̂[:, 1:r], fill(eltype(Ŝ)(NaN), r, r), V̂[:, 1:r]
+    T = eltype(Ŝ)
+    all(isfinite, Ŝ) || return X̂[:, 1:r], fill(T(NaN), r, r), V̂[:, 1:r], T(NaN)
     F = svd(Ŝ)
     r₁ = RVM._truncation_rank(method, F.S, r)
-    return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁]
+    return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁],
+    norm(F.S[(r₁ + 1):end])
 end
 
 function reference_bug_step(::RVM.BUG, X, S, V, w, space, t, τ)
@@ -727,7 +729,7 @@ function reference_bug_step(::RVM.BUG, X, S, V, w, space, t, τ)
     K, L = reference_klsteps(X, S, V, w, t, τ, ws)
     X₁, V₁ = reference_basis_x(space, K), reference_basis_v(space, L)
     S₀ = RVM.inner_x(space, X₁, X) * S * RVM.inner_v(space, V, V₁)
-    return X₁, reference_sstep(X₁, S₀, V₁, w, t, τ, ws), V₁
+    return X₁, reference_sstep(X₁, S₀, V₁, w, t, τ, ws), V₁, zero(eltype(S))
 end
 
 function reference_bug_step(method::RVM.AugmentedBUG, X, S, V, w, space, t, τ)
@@ -1273,7 +1275,7 @@ function check_parity_discarded(Y, field, τ, l2; truncation)
         (min(nx, cld(nv, 2)), min(nx, fld(nv, 2))); truncation, minrank = ranks)
     values(p) = p.X * p.S * p.V'
     norm_f = l2(Y.f0' .+ values(Y.plus) .+ values(Y.minus))
-    close(a, b) = abs(a - b) ≤ (T === Float64 ? 1e-9 : 1e-2) * max(b, norm_f / 1000)
+    close(a, b) = abs(a - b) ≤ (T === Float64 ? 1e-9 : 1e-2) * b
 
     Z = undiscarded_copy(Y)
     function cut(substep!, part, h)
@@ -1285,7 +1287,7 @@ function check_parity_discarded(Y, field, τ, l2; truncation)
     first⁻ = cut(RVM._parity_fminus_substep!, :minus, τ / 2)
     f⁺ = cut(RVM._parity_fplus_step!, :plus, τ)
     second⁻ = cut(RVM._parity_fminus_substep!, :minus, τ / 2)
-    @test min(first⁻, second⁻, f⁺) > (T === Float64 ? 1e-8 : 1e-5) * norm_f
+    @test min(first⁻, second⁻, f⁺) > norm_f / 1000
 
     Y = undiscarded_copy(Y)
     RVM.lowrank_step!(Y, method, field, 0, τ)
