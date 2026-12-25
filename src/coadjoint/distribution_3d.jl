@@ -321,11 +321,14 @@ Fields:
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
   - `U::Array{Complex{T}, 4}` (`const`): `Nx × Ny × Nz × R` orbital tensor;
-  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights.
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of the profile, each of type `T`,
+    that the constructor dropped, as [`CoadjointOrbitDistribution`](@ref) defines them.
 
 `U` and `Λ` cannot be rebound and are updated in place.
 
-    CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T), B0 = zero(T))
+    CoadjointOrbitDistribution3D(basis, U, Λ; q = -one(T), B0 = zero(T),
+        losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 4}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
@@ -347,9 +350,11 @@ by weight ``\lambda_{x,a} \lambda_{y,b} \lambda_{z,c} \ge \mathrm{rtol} \cdot \L
 at `rmax` through a group of equal weights keeps its lexicographically first members, and the
 selected state need not be symmetric under an exchange of axes. Negative values of `fx`, `fy`,
 `fz` are clipped to zero independently per
-axis; non-real or non-finite values throw `ArgumentError`. An identically zero (or non-positive)
+axis; non-real or non-finite values on the lattice throw `ArgumentError`. An identically zero (or non-positive)
 factor or underflowing weight product yields rank `1` with `Λ = [zero(T)]` and a canonical unit
 orbital. Rescales `Λ` to preserve the total projected mass when `rescale_mass && R < length(basis)`.
+In `losses`, `clipped` and `outside` join the losses ``l`` of the three axes to
+``1 - \prod (1 - l)``; a loss above its bound gives a warning.
 
 [`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, momentum_z,
@@ -372,14 +377,32 @@ mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
     const B0::T
     const U::Array{Complex{T}, 4}
     const Λ::Vector{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
             U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real};
-            q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
+            q::Real = -one(T), B0::Real = zero(T),
+            losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T = _validate_orbit_factors_3d(basis, U, Λ, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution3D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution3D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses_T)
+    end
+end
+
+# Periods of the velocity lattice of each axis
+function _velocity_periods(basis::CoadjointFourierBasis3D{T}) where {T}
+    return T(basis.Nx) * basis.hvx, T(basis.Ny) * basis.hvy, T(basis.Nz) * basis.hvz
+end
+
+# Losses of the factors fx(x, vx), fy(y, vy) and fz(z, vz) on the velocity lattices `velocities`,
+# which a uniform vector potential shifts
+function _separable_losses_3d(basis::CoadjointFourierBasis3D{T}, factors::Tuple,
+        velocities::NTuple{3, Vector{T}}) where {T <: Union{Float32, Float64}}
+    return map(factors, (basis.x, basis.y, basis.z), velocities,
+        _velocity_periods(basis)) do f1d, grid, v, period
+        _lattice_losses(T, (i, v) -> f1d(grid[i], v[1]), eachindex(grid), (v,), (period,))
     end
 end
 
@@ -449,9 +472,13 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
     Λy_all = Fy.S .^ 2
     Λz_all = Fz.S .^ 2
 
+    lattice = _separable_losses_3d(basis, (fx, fy, fz), (basis.vx, basis.vy, basis.vz))
+    report(kept) = _report_losses(T, "CoadjointOrbitDistribution3D", kept,
+        (sum(Λx_all) * sum(Λy_all)) * sum(Λz_all), lattice...)
+
     if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
-        return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T)
+        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+            zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
     r_x = max(1, count(>=(rtol_T * Λx_all[1]), Λx_all))
@@ -473,8 +500,8 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
     sort!(triples; by = p -> (-p[1], p[2], p[3], p[4]))
 
     if iszero(triples[1][1])
-        return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T)
+        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+            zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
     thresh = rtol_T * triples[1][1]
@@ -500,10 +527,23 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
             end
         end
     end
+    losses = report(sum(Λ_sel))
     if rescale_mass && R < N_tot
         Λ_sel .*= ((sum(Λx_all) * sum(Λy_all)) * sum(Λz_all)) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T)
+    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, losses)
+end
+
+# Losses of the factors g_xyz(x, y, z), F_perp(|v_perp - u|² / 2) and F_vz(vz) of a Landau state
+function _landau_losses_3d(basis::CoadjointFourierBasis3D{T}, g_xyz, F_perp, F_vz,
+        u::NTuple{2, T}) where {T <: Union{Float32, Float64}}
+    period_x, period_y, period_z = _velocity_periods(basis)
+    g = _lattice_losses(T, (I, v) -> g_xyz(basis.x[I[1]], basis.y[I[2]], basis.z[I[3]]),
+        CartesianIndices(size(basis)), (), ())
+    F = _lattice_losses(T, (_, v) -> F_perp(_perpendicular_energy(v..., u)), 1:1,
+        (basis.vx, basis.vy), (period_x, period_y))
+    Fz = _lattice_losses(T, (_, v) -> F_vz(v[1]), 1:1, (basis.vz,), (period_z,))
+    return g, F, Fz
 end
 
 @doc raw"""
@@ -520,12 +560,27 @@ parallel velocity profile `F_vz(vz)`), modulated by the 3D spatial profile `g_xy
 When `g_xyz` is spatially uniform, returns the exact Kronecker eigenstates without an SVD;
 otherwise modulates the active Landau–Fourier product orbitals by ``\sqrt{\max(g_{xyz}, 0)}``
 and extracts the top `R ≤ rmax` modes by thin SVD.
+
+The field `losses` of the state (see [`CoadjointOrbitDistribution`](@ref)) joins the losses ``l`` of
+the three profiles to ``1 - \prod (1 - l)``, with `F_perp` at the energy
+``|\mathbf{v}_\perp - \mathbf{u}|^2 / 2`` of the lattice velocities; the quantisation of the energy
+for ``B_0 \ne 0`` is no loss, and a value of `F_perp` that is not finite at such an energy, which is
+then no eigenvalue, gives losses that are `NaN`. A loss above its bound gives a warning.
 """
 function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         g_xyz, F_perp, F_vz; q::Real = -one(T), B0::Real = zero(T),
         drift::Tuple{Real, Real} = (zero(T), zero(T)),
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: Union{Float32, Float64}}
+    return _landau_distribution_3d(basis, g_xyz, F_perp, F_vz, q, B0, drift, rmax, rtol,
+        rescale_mass, "coadjoint_landau_distribution")
+end
+
+# The state of `coadjoint_landau_distribution`, whose warning about losses names `caller`
+function _landau_distribution_3d(basis::CoadjointFourierBasis3D{T},
+        g_xyz, F_perp, F_vz, q::Real, B0::Real, drift::Tuple{Real, Real}, rmax::Integer,
+        rtol::Real, rescale_mass::Bool,
+        caller::AbstractString) where {T <: Union{Float32, Float64}}
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "coadjoint_landau_distribution: rmax = $rmax must be an integer in 1:$N_tot"))
@@ -581,9 +636,13 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
         f_z[m] = fv > zero(T) ? fv : zero(T)
     end
 
+    lattice = _landau_losses_3d(basis, g_xyz, F_perp, F_vz, (ux, uy))
+    report(kept, total) = _report_losses(T, caller, kept, total, lattice...)
+    zero_state() = CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+        zeros(T, 1); q = q_T, B0 = B0_T, losses = report(zero(T), zero(T)))
+
     if all(iszero, f_xy) || all(iszero, f_z) || all(iszero, g_vals)
-        return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+        return zero_state()
     end
 
     pairs = Vector{Tuple{T, Int, Int}}()
@@ -599,8 +658,7 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
             push!(pairs, (w_prod, α, m))
         end
     end
-    isempty(pairs) && return CoadjointOrbitDistribution3D(
-        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+    isempty(pairs) && return zero_state()
     sort!(pairs; by = p -> (-p[1], p[2], p[3]))
 
     # Normalised z Fourier mode m at node l, evaluated where it is used so that only the active
@@ -628,13 +686,14 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
             end
         end
         # The mass ratio is taken on the unmodulated weights, where g0 * wp cannot have rounded to zero
+        kept, total = sum(Λ_sel), sum(first, pairs)
         if rescale_mass && R < length(pairs)
-            Λ_sel .*= sum(first, pairs) / sum(Λ_sel)
+            Λ_sel .*= total / kept
         end
         Λ_sel .*= g0
-        iszero(Λ_sel[1]) && return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
-        return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+        iszero(Λ_sel[1]) && return zero_state()
+        return CoadjointOrbitDistribution3D(
+            basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses = report(kept, total))
     end
 
     # The modulation by g_xyz changes the spectrum, so rtol applies to the singular values of the
@@ -659,19 +718,17 @@ function coadjoint_landau_distribution(basis::CoadjointFourierBasis3D{T},
     end
     F = svd!(A)
     Λ_all = Vector{T}(F.S .^ 2)
-    if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
-    end
+    iszero(Λ_all[1]) && return zero_state()
     thresh = rtol_T * Λ_all[1]
     r_tol = max(1, count(>=(thresh), Λ_all))
     R = min(Int(rmax), r_tol)
     U_sel = reshape(Matrix{Complex{T}}(F.U[:, 1:R]), Nx, Ny, Nz, R)
     Λ_sel = Vector{T}(Λ_all[1:R])
+    losses = report(sum(Λ_sel), sum(Λ_all))
     if rescale_mass && R < length(Λ_all)
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses)
 end
 
 Base.eltype(::CoadjointOrbitDistribution3D{T}) where {T} = T

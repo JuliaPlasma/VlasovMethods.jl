@@ -432,6 +432,23 @@ models. `energy` is the physical energy and equals `evolved_energy`, `l2` is the
 Wigner function, and `minimum` is its least value on the ``N \times N`` lattice of the basis, which
 is negative for many states and takes ``O(N^3)`` time.
 
+Every coadjoint state, here and in the sections below, has a field `losses` with the shares of `f0`
+that its constructor dropped, whether or not it rescaled the mass:
+
+  - `rank`: the share of the trace in the modes that the constructor cut, through `rmax` or `rtol`;
+  - `clipped`: the share of the negative part of `f0` on the lattice, which the square root sets to
+    zero (constructors that take separate factors clip each factor independently, joining per-factor
+    shares ``l`` as ``1 - \prod (1 - l)`` on separable paths);
+  - `outside`: the share of `f0` beyond the velocity lattice, sampled over one more period of the
+    lattice on each side, so `f0` is called at velocities up to three times the edge of the lattice.
+
+The constructor logs one warning unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3`. A
+larger `rmax` lowers `rank`, and a larger ``\hbar`` or more modes widen the lattice and lower
+`outside`. No warning does not show that the rank and the lattice are large enough: a run can need a
+`rank` of `1e-4` to `1e-3`, strong Landau damping already suffers at `outside = 6.5e-5`, `outside`
+is a lower bound, and no step updates `losses`. A copy of a state from its factors takes
+`losses = d.losses`.
+
 Two phase-space readouts map the operator factors to arbitrary `(x_eval, v_eval)` grids:
 [`wigner_distribution`](@ref) evaluates the discrete Wigner function (also backing `d(x, v)` via
 `evaluate`) with exact ``2N`` split-Nyquist upsampling on Fourier bases and exact periodic
@@ -448,6 +465,7 @@ d = CoadjointOrbitDistribution(basis, f0)
 invs = coadjoint_invariants(d)
 W = wigner_distribution(d, basis.x, basis.v)
 H = husimi_distribution(d, basis.x, basis.v)
+d.losses # (rank, clipped, outside)
 ```
 
 ### Coadjoint-orbit split-step time integration
@@ -717,7 +735,7 @@ allocations:
 ```julia
 basis = CoadjointFourierBasis2D((0.0, 4π), (0.0, 4π), 16, 16; hbar = 1.0)
 f0(x, y, vx, vy) = (1 + 0.1 * cos(0.5 * x + 0.5 * y)) * exp(-(vx^2 + vy^2) / 2) / (2π)
-d = CoadjointOrbitDistribution2D(basis, f0; rmax = 12)
+d = CoadjointOrbitDistribution2D(basis, f0; rmax = 144)
 ws = CoadjointWorkspace(d)
 coadjoint_step!(d, CoadjointSplitting(4), ws, 0.1)
 invs = coadjoint_invariants(d)
@@ -765,7 +783,7 @@ sums approach `floatmin(T)` or `floatmax(T)` can underflow or overflow:
 ```julia
 st2 = CoadjointMaxwellState2D(basis, f0,
     (x, y) -> 0.05 * cos(0.5 * y), (x, y) -> -0.05 * sin(0.5 * x),
-    (x, y) -> 0.0, (x, y) -> 0.0; rmax = 12)
+    (x, y) -> 0.0, (x, y) -> 0.0; rmax = 144)
 ws2 = CoadjointMaxwellWorkspace(st2)
 coadjoint_maxwell_step!(st2, CoadjointMaxwellSplitting(4), ws2, 0.1)
 fields2 = coadjoint_maxwell_fields(st2)
@@ -797,11 +815,11 @@ symmetric Strang ``T(\tau/2) \circ V(\tau) \circ T(\tau/2)`` or `order = 4` Yosh
 and a preallocated [`CoadjointWorkspace`](@ref)`(d)` with zero warm allocations:
 
 ```julia
-basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 4; hbar = 1.0)
+basis3 = CoadjointFourierBasis3D((0.0, 4π), (0.0, 3π), (0.0, 2.5π), 8, 6, 6; hbar = 2.0)
 fx(x, vx) = (1 + 0.2 * cos(0.5 * x)) * exp(-vx^2 / 2) / sqrt(2π)
 fy(y, vy) = (1 + 0.15 * sin(2π * y / 3π)) * exp(-vy^2 / 2) / sqrt(2π)
 fz(z, vz) = (1 + 0.1 * cos(2π * z / 2.5π)) * exp(-vz^2 / 2) / sqrt(2π)
-d3 = CoadjointOrbitDistribution3D(basis3, fx, fy, fz; rmax = 8)
+d3 = CoadjointOrbitDistribution3D(basis3, fx, fy, fz; rmax = 96)
 ws3 = CoadjointWorkspace(d3)
 coadjoint_step!(d3, CoadjointSplitting(4), ws3, 0.1)
 invs3 = coadjoint_invariants(d3)
@@ -820,14 +838,14 @@ or `Float64`. It provides both a copying direct constructor (with optional `proj
 and a positive-factorisation constructor from `(fx, fy, fz)` and array or callable initial fields
 (defaulting to `project_coulomb = true`). The profiles take the kinetic velocity ``v = p - q A``
 with the projected ``A``, as `F_perp` and `F_vz` of [`coadjoint_landau_maxwell_state`](@ref) do.
-Where each component of ``A`` is uniform, zero included, the separable constructor costs
-``O(N_x^3 + N_y^3 + N_z^3)``. For any other ``A``, and in `coadjoint_landau_maxwell_state` for every
-``A \ne 0``, the factor is a dense ``N \times N`` complex matrix, ``N = N_x N_y N_z``, and its
-singular value decomposition costs ``O(N^3)``: the matrix takes 268 MB on 16³ and 17 GB on 32³ modes
-in `Float64`. The projection also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist
-mode of `Ay` and `Ey_perp`, and the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed
-first derivative of the Peierls substeps cannot see; the step applies the same projection to its
-currents.
+Where each component of ``q A`` is uniform to round-off of the velocity lattice, zero included, the
+separable constructor costs ``O(N_x^3 + N_y^3 + N_z^3)``. For any other ``A``, and in
+`coadjoint_landau_maxwell_state` for every ``q A`` that is not zero to the same round-off, the factor
+is a dense ``N \times N`` complex matrix, ``N = N_x N_y N_z``, and its singular value decomposition
+costs ``O(N^3)``: the matrix takes 268 MB on 16³ and 17 GB on 32³ modes in `Float64`. The projection
+also removes the x-Nyquist mode of `Ax` and `Ex_perp`, the y-Nyquist mode of `Ay` and `Ey_perp`, and
+the z-Nyquist mode of `Az` and `Ez_perp`, which the Nyquist-zeroed first derivative of the Peierls
+substeps cannot see; the step applies the same projection to its currents.
 
 [`coadjoint_maxwell_fields`](@ref) returns `(; n, ϕ, Ex_long, Ey_long, Ez_long, Ex, Ey, Ez, Bx, By, Bz, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp, Jx, Jy, Jz)`
 as independent `Array{T, 3}` fields with exact 3D spectral curl ``B = \nabla \times A + B_0 \hat{\mathbf{z}}`` and
@@ -859,7 +877,7 @@ st3 = CoadjointMaxwellState3D(basis3, fx, fy, fz,
     (x, y, z) -> 0.05 * cos(2π * y / 3π),
     (x, y, z) -> -0.05 * sin(0.5 * x),
     (x, y, z) -> 0.04 * cos(0.5 * x + 2π * y / 3π),
-    (x, y, z) -> 0.0, (x, y, z) -> 0.0, (x, y, z) -> 0.0; rmax = 8)
+    (x, y, z) -> 0.0, (x, y, z) -> 0.0, (x, y, z) -> 0.0; rmax = 96)
 ws_vm3 = CoadjointMaxwellWorkspace(st3)
 coadjoint_maxwell_step!(st3, CoadjointMaxwellSplitting(4), ws_vm3, 0.1)
 fields3 = coadjoint_maxwell_fields(st3)

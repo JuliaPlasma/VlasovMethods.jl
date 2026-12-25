@@ -5,6 +5,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 const MAXWELL_3D_EXPORTS = (
     :CoadjointMaxwellState3D,
@@ -1932,7 +1933,7 @@ end
         for state in (landau, separable)
             st = state(basis, mixed...; rtol = 0)
             @test !VlasovMethods._is_uniform_potential_3d(
-                basis, st.q, st.Ax, st.Ay, st.Az, (T(0.1), T(0.1), T(0.1)))
+                basis, st.q, st.Ax, st.Ay, st.Az)
             ρ = density(st)
             stored = state(basis, st.Ax, st.Ay, st.Az; rtol = 0, project_coulomb = false)
             @test norm(ρ - density(stored)) < 256 * eps(T) * norm(ρ)
@@ -1946,13 +1947,22 @@ end
         # On 26 modes the projection leaves a uniform potential uniform to round-off only
         b = CoadjointFourierBasis3D(L, L, L, 22, 26, 4; hbar = T(2))
         A = [fill(T(a), 22, 26, 4) for a in (1.1, -0.7, 0)]
-        bounds = VlasovMethods._projection_rounding_3d(A...)
         VlasovMethods._leray_project_3d_pair!(b, A..., map(copy, A)...)
-        @test VlasovMethods._is_uniform_potential_3d(b, -one(T), A..., bounds)
+        @test VlasovMethods._is_uniform_potential_3d(b, -one(T), A...)
         for d in 1:3
             B = map(copy, A)
             B[d][3, 2, 1] += T(1e-4)
-            @test !VlasovMethods._is_uniform_potential_3d(b, -one(T), B..., bounds)
+            @test !VlasovMethods._is_uniform_potential_3d(b, -one(T), B...)
+            Z = [zeros(T, 22, 26, 4) for _ in 1:3]
+            @test VlasovMethods._is_zero_potential_3d(b, -one(T), Z...)
+            Z[d][3, 2, 1] = T(1e-4)
+            @test !VlasovMethods._is_zero_potential_3d(b, -one(T), Z...)
+            # The bound of 16 eps(T) holds for q A and not for A
+            Z[d][3, 2, 1] = 8 * eps(T) * maximum(abs, (b.vx, b.vy, b.vz)[d])
+            for uniform in (VlasovMethods._is_uniform_potential_3d,
+                VlasovMethods._is_zero_potential_3d)
+                @test uniform(b, -T(1.5), Z...) && !uniform(b, -T(3), Z...)
+            end
         end
         # A large component must not mask an O(1) transverse or non-uniform field in another
         # component (both with and without Coulomb projection)
@@ -1968,13 +1978,22 @@ end
                 b_small, Ax_uni, Ay_tr, zero3; f = f_flat, project_coulomb = pc)
             @test isapprox(energies(st_sep)[2], e_ref_sep; rtol = 64 * eps(T))
         end
+        # The projection removes the large longitudinal component and keeps the transverse one
+        st_sep = separable(b_small, Ax_long, Ay_tr, zero3; f = f_flat)
+        @test maximum(abs, st_sep.Ay) > 0.4
+        @test isapprox(energies(st_sep)[2], e_ref_sep; rtol = 64 * eps(T))
+        e_no_A = energies(separable(b_small, zero3, zero3, zero3; f = f_flat))[2]
+        @test abs(e_no_A - e_ref_sep) > 1e-3
         st_lan = landau(b_small, Ax_long, Ay_tr, zero3; project_coulomb = true)
         e_ref_lan = energies(landau(b_small, zero3, Ay_tr, zero3; project_coulomb = true))[2]
         @test abs(energies(st_lan)[2] - e_ref_lan) < T(1e-3)
-        # F_vz depends on (i, j, m) only, not on z node l
+        # In the factor, F_vz depends on (i, j, m) only, not on z node l
         fz_calls = Ref(0)
         fz_counted(v) = (fz_calls[] += 1; maxwellian(v))
-        landau(b_small, zero3, zero3, Ay_tr; Fz = fz_counted, project_coulomb = false)
+        no_A = zeros(T, size(b_small))
+        qAz = T[-Ay_tr(x, y, z) for x in b_small.x, y in b_small.y, z in b_small.z]
+        VlasovMethods._build_landau_factor_3d(b_small, one3, perp, fz_counted, no_A, no_A,
+            qAz, -one(T), zero(T), zero(T), zero(T), "test")
         @test fz_calls[] == length(b_small)
         # A longitudinal potential, of which the projection leaves rounding error only, takes the
         # factors of A = 0: the N × N factor would give other orbitals. The drifts leave no two
@@ -2054,6 +2073,82 @@ end
             end
         end
     end
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    b = CoadjointFourierBasis3D(T(4π), T(3π), T(2.5π), 6, 4, 4; hbar = T(1.5))
+    q = T(1.3)
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    fx(x, v) = (T(0.9) + cos(x / 2)) * maxwellian(v - T(0.4))
+    fy(y, v) = (T(0.8) + sin(2 * y / 3)) * maxwellian(T(0.8) * v)
+    fz(z, v) = (1 + T(0.3) * cos(T(0.8) * z)) * maxwellian(v) * (1 - v^2 / 20)
+    none(x, y, z) = zero(T)
+    uniform = ((x, y, z) -> T(0.5), (x, y, z) -> T(-0.3), (x, y, z) -> T(0.2))
+    varying = ((x, y, z) -> T(0.6) * cos(2 * y / 3), (x, y, z) -> T(-0.5) * sin(x / 2),
+        (x, y, z) -> T(0.4) * cos(x / 2 + 2 * y / 3))
+    # Each factor is clipped on its own, so the product of two negative values is clipped too
+    clipped_product(a, b, c) = min(a, b, c) < 0 ? -abs(a * b * c) : a * b * c
+    for A in (uniform, varying)
+        build(fs...; kw...) = CoadjointMaxwellState3D(
+            b, fs..., A..., none, none, none; q, kw...)
+        raw = build(fx, fy, fz; rmax = 20, rescale_mass = false)
+        state, messages = with_warnings(() -> build(fx, fy, fz; rmax = 20))
+        kinetic(i, j, l, px, py, pz) = clipped_product(
+            fx(b.x[i], px - q * state.Ax[i, j, l]),
+            fy(b.y[j], py - q * state.Ay[i, j, l]), fz(b.z[l], pz - q * state.Az[i, j, l]))
+        reference = reference_losses(kinetic, (1:6, 1:4, 1:4), (b.vx, b.vy, b.vz))
+        mass = reference.mass * (b.hx * b.hvx) * (b.hy * b.hvy) * (b.hz * b.hvz)
+        rank = 1 - sum(Float64, raw.Λ) / mass
+        @test min(rank, reference.clipped, reference.outside) > 5e-3
+        @test holds_losses(state, rank, reference.clipped, reference.outside)
+        @test raw.losses === state.losses
+        @test startswith(only(messages), "CoadjointMaxwellState3D: ")
+
+        given(; kw...) = CoadjointMaxwellState3D(b, state.U, state.Λ, state.Ax, state.Ay,
+            state.Az, state.Ex_perp, state.Ey_perp, state.Ez_perp; q, kw...)
+        @test given().losses === map(T, NO_LOSSES)
+        @test given(; state.losses).losses === state.losses
+        @test given(;
+            losses = (; outside = state.losses.outside, clipped = state.losses.clipped,
+            rank = state.losses.rank)).losses === state.losses
+        @test_throws r"^ArgumentError: CoadjointMaxwellState3D: losses\.rank must lie in \[0, 1\] or be NaN" given(;
+            losses = (; rank = -1.0, clipped = 0.0, outside = 0.0))
+        zero_axis(x, v) = zero(T)
+        for fs in ((zero_axis, zero_axis, zero_axis), (fx, zero_axis, fz))
+            zero_state, messages = with_warnings(() -> build(fs...))
+            @test zero_state.losses === map(T, NO_LOSSES) && isempty(messages)
+        end
+        # A factor that is clipped as a whole, and factors whose product underflows
+        clipped_state, _ = with_warnings(() -> build(fx, (y, v) -> -one(T), fz))
+        @test clipped_state.Λ == [zero(T)] && clipped_state.losses.clipped === one(T)
+        # Infinite outside values behave identically on uniform (separable) and varying A paths
+        edge_y = maximum(abs, b.vy) + abs(q) * maximum(abs, state.Ay) + b.hvy / 2
+        edge_z = maximum(abs, b.vz) + abs(q) * maximum(abs, state.Az) + b.hvz / 2
+        fy_neginf(y, v) = abs(v) > edge_y ? T(-Inf) : one(T)
+        fy_posinf(y, v) = abs(v) > edge_y ? T(Inf) : one(T)
+        fz_posinf(z, v) = abs(v) > edge_z ? T(Inf) : one(T)
+        z_neginf, z_msgs = with_warnings(
+            () -> build(zero_axis, fy_neginf, (z, v) -> one(T)))
+        @test z_neginf.losses === map(T, NO_LOSSES) && isempty(z_msgs)
+        neg_posinf, np_msgs = with_warnings(
+            () -> build((x, v) -> -one(T), fy_posinf, (z, v) -> one(T)))
+        @test isnan(neg_posinf.losses.outside) && length(np_msgs) == 1
+        both_inf, bi_msgs = with_warnings(
+            () -> build((x, v) -> one(T), fy_neginf, fz_posinf))
+        @test isnan(both_inf.losses.outside) && length(bi_msgs) == 1
+    end
+    # The sums for the losses call the profiles without run-time dispatch, which would allocate
+    # hundreds of times the N × N factor
+    factor = sizeof(Complex{T}) * length(b)^2
+    @test min_allocated(3, CoadjointMaxwellState3D, b, fx, fy, fz, varying..., none, none,
+        none; rmax = 20) < 20 * factor
+    @test min_allocated(3, coadjoint_landau_maxwell_state, b, (x, y, z) -> one(T),
+        E -> exp(-E), maxwellian, varying..., none, none, none; rmax = 20) < 20 * factor
+    tiny = T === Float64 ? 1e-110 : 1.0f-16
+    small = ntuple(_ -> (x, v) -> tiny * maxwellian(v), 3)
+    state, _ = with_warnings(() -> CoadjointMaxwellState3D(
+        b, small..., none, none, none, none, none, none; q))
+    @test state.Λ == [zero(T)] && state.losses.outside > 0.01
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (

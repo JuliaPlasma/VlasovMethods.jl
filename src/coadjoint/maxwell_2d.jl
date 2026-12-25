@@ -100,11 +100,14 @@ Fields:
   - `Ax::Matrix{T}`, `Ay::Matrix{T}` (`const`): `Nx × Ny` Coulomb-gauge vector potential
     components;
   - `Ex_perp::Matrix{T}`, `Ey_perp::Matrix{T}` (`const`): `Nx × Ny` solenoidal transverse electric
-    field components.
+    field components;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of the profile, each of type `T`,
+    that the constructor dropped, as [`CoadjointOrbitDistribution`](@ref) defines them.
 
 The array fields cannot be rebound and are updated in place; each holds its own storage.
 
-    CoadjointMaxwellState2D(basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = -one(T), B0 = zero(T))
+    CoadjointMaxwellState2D(basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = -one(T), B0 = zero(T),
+        losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor copying all mutable inputs into fresh typed arrays in `T` / `Complex{T}`.
 Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based arrays,
@@ -134,6 +137,8 @@ factorisation. Negative values of `f0` are clipped to zero; an identically zero 
 `f0` yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital. Keeps
 `R = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
 mode) and rescales `Λ` to preserve total projected mass when `rescale_mass && R < length(basis)`.
+Stores what it dropped in `losses`, with `f0` at the same ``p - q A``, and logs a warning for a loss
+above its bound; the sums for `losses` take ``9 (N_x N_y)^2`` calls of `f0`.
 
 The constructors evaluate in plain `T` arithmetic without rescaling intermediate quantities
 (FFTs, SVDs, orbital squares `abs2(U)`), so values near `floatmin(T)` or `floatmax(T)` can
@@ -149,17 +154,20 @@ mutable struct CoadjointMaxwellState2D{T <: Union{Float32, Float64}}
     const Ay::Matrix{T}
     const Ex_perp::Matrix{T}
     const Ey_perp::Matrix{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T},
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real},
             Ax::AbstractMatrix{<:Real}, Ay::AbstractMatrix{<:Real},
             Ex_perp::AbstractMatrix{<:Real}, Ey_perp::AbstractMatrix{<:Real};
-            q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
+            q::Real = -one(T), B0::Real = zero(T),
+            losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T = _validate_maxwell_2d_state(
             basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellState2D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T)
+        losses_T = _validate_losses(T, losses, "CoadjointMaxwellState2D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, Ax_T, Ay_T, Ex_T, Ey_T, losses_T)
     end
 end
 
@@ -330,6 +338,14 @@ function _build_maxwell_positive_factor_2d(basis::CoadjointFourierBasis2D{T}, f0
     return A
 end
 
+# Losses of the profile f0(x, y, p - q A)
+function _maxwell_lattice_losses_2d(basis::CoadjointFourierBasis2D{T}, f0, q::T,
+        Ax::Matrix{T}, Ay::Matrix{T}) where {T <: Union{Float32, Float64}}
+    f = (I, p) -> f0(basis.x[I[1]], basis.y[I[2]], p[1] - q * Ax[I], p[2] - q * Ay[I])
+    return _lattice_losses(T, f, CartesianIndices(size(basis)), (basis.vx, basis.vy),
+        _velocity_periods(basis))
+end
+
 function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
         Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
         q::Real = -one(T), rmax::Integer = length(basis), rtol::Real = T(1e-10),
@@ -363,10 +379,13 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     F = svd!(A)
     Λ_all = Vector{T}(F.S .^ 2)
 
+    lattice = _maxwell_lattice_losses_2d(basis, f0, q_T, Ax, Ay)
+    report(kept) = _report_losses(T, "CoadjointMaxwellState2D", kept, sum(Λ_all), lattice)
+
     if iszero(Λ_all[1])
         return CoadjointMaxwellState2D(
             basis, _canonical_unit_orbital_2d(basis), zeros(T, 1),
-            Ax, Ay, Ex_perp, Ey_perp; q = q_T)
+            Ax, Ay, Ex_perp, Ey_perp; q = q_T, losses = report(zero(T)))
     end
 
     thresh = rtol_T * Λ_all[1]
@@ -374,10 +393,12 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     R = min(Int(rmax), r_tol)
     U_sel = reshape(Matrix{Complex{T}}(F.U[:, 1:R]), basis.Nx, basis.Ny, R)
     Λ_sel = Vector{T}(Λ_all[1:R])
+    losses = report(sum(Λ_sel))
     if rescale_mass && R < N_tot
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointMaxwellState2D(basis, U_sel, Λ_sel, Ax, Ay, Ex_perp, Ey_perp; q = q_T)
+    return CoadjointMaxwellState2D(
+        basis, U_sel, Λ_sel, Ax, Ay, Ex_perp, Ey_perp; q = q_T, losses)
 end
 
 @doc raw"""
@@ -400,6 +421,9 @@ uniform `g_xy`, `drift = (0, 0)` and no mass rescaling, the weight of an orbital
 for it. For ``\mathbf{A} = 0`` the orbitals and weights are those of
 [`coadjoint_landau_distribution`](@ref). Throws `ArgumentError` where the kinetic energy of
 ``\mathbf{p} - q \mathbf{A}`` overflows in `T`.
+
+The field `losses` of the state is that of [`coadjoint_landau_distribution`](@ref) with
+``\mathbf{v} = \mathbf{p} - q \mathbf{A}``, and a loss above its bound gives a warning.
 """
 function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
         g_xy, F_perp, Ax_init, Ay_init, Ex_perp_init, Ey_perp_init;
@@ -420,11 +444,11 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
             throw(ArgumentError(
                 "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
-    U, Λ, q_T, B0_T = _landau_orbitals_2d(
+    U, Λ, q_T, B0_T, losses = _landau_orbitals_2d(
         basis, g_xy, F_perp, q, B0, drift, rmax, rtol, rescale_mass,
         "coadjoint_landau_maxwell_state", (Ax, Ay))
     return CoadjointMaxwellState2D(
-        basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = q_T, B0 = B0_T)
+        basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = q_T, B0 = B0_T, losses)
 end
 
 # Peierls terms of the kinetic Hamiltonian with the potential (Ax, Ay), in the argument order of

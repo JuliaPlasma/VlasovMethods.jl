@@ -111,7 +111,9 @@ Fields:
   - `slice_ranges::Vector{UnitRange{Int}}` (`const`): contiguous column ranges per ``p_2`` slice;
   - `A1_bar::T`, `E1_bar::T`: uniform longitudinal vector potential and electric field;
   - `A2::Vector{T}`, `E2::Vector{T}` (`const`): length-``N`` transverse fields (nodal on Fourier,
-    B-spline coefficients on Spline).
+    B-spline coefficients on Spline);
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of `f0`, each of type `T`, that the
+    constructor dropped, as [`CoadjointOrbitDistribution`](@ref) defines them.
 
 The `const` vector fields `p2_nodes`, `p2_weights`, `p2_col`, and `slice_ranges` are read-only
 structural metadata (with `p2_col` cached from `p2_nodes` and `slice_ranges`) and must not be
@@ -120,7 +122,8 @@ in place; [`coadjoint_maxwell_fields`](@ref) and [`coadjoint_maxwell_invariants`
 `DimensionMismatch` if `Λ`, `A2`, or `E2` has been resized.
 
     CoadjointMaxwellState(basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
-        q = -one(T), A1_bar = zero(T), E1_bar = zero(T))
+        q = -one(T), A1_bar = zero(T), E1_bar = zero(T),
+        losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor converting all mutable inputs to fresh arrays in `T` / `Complex{T}` and
 deriving `p2_col` from `(p2_nodes, slice_ranges)`. Throws `DimensionMismatch` on shape
@@ -144,8 +147,12 @@ lattice ``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar
 outside this window is dropped. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
-orbital. Throws `ArgumentError` where `f0` returns a non-finite value, or where ``p - q A``
-overflows in `T`.
+orbital. Throws `ArgumentError` where `f0` returns a non-finite value on the lattice, or where
+``p - q A`` overflows in `T`.
+
+In `losses`, `rank` compares the sums over all slices, and `outside` also counts the part of `f0`
+that `p2_domain` cuts: it samples one more period of the ``v_1`` lattice and one more width of
+`p2_domain` on each side. The constructor logs a warning for a loss above its bound.
 """
 mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
     const basis::BT
@@ -160,6 +167,7 @@ mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjoint
     E1_bar::T
     const A2::Vector{T}
     const E2::Vector{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointMaxwellState(basis::BT, U::AbstractMatrix{<:Number},
             Λ::AbstractVector{<:Real}, p2_nodes::AbstractVector{<:Real},
@@ -167,13 +175,14 @@ mutable struct CoadjointMaxwellState{T <: AbstractFloat, BT <: AbstractCoadjoint
             slice_ranges::AbstractVector{<:AbstractUnitRange{<:Integer}},
             A2::AbstractVector{<:Real}, E2::AbstractVector{<:Real};
             q::Real = -one(T), A1_bar::Real = zero(T),
-            E1_bar::Real = zero(T)) where {
+            E1_bar::Real = zero(T), losses::NamedTuple = _no_losses(T)) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T,
         E1_T, A2_T, E2_T = _validate_maxwell_state(
             basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2, q, A1_bar, E1_bar)
+        losses_T = _validate_losses(T, losses, "CoadjointMaxwellState")
         return new{T, BT}(
-            basis, q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T, E1_T, A2_T, E2_T)
+            basis, q_T, p2n_T, p2w_T, U_T, Λ_T, p2_col, sr, A1_T, E1_T, A2_T, E2_T, losses_T)
     end
 end
 
@@ -367,6 +376,7 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
     Λ_slices = Vector{Vector{T}}(undef, Np2_int)
     slice_ranges = Vector{UnitRange{Int}}(undef, Np2_int)
     col_offset = 0
+    kept = total = zero(T)
     for l in 1:Np2_int
         U_raw = _build_maxwell_positive_factor(
             basis, f0, p2_nodes[l], p2_weights[l], q_T, A1_T, A2_eval)
@@ -381,6 +391,8 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
             r_l = min(Int(rmax), r_tol)
             U_l = _unwhiten_orbitals(basis, Matrix{Complex{T}}(F.U[:, 1:r_l]))
             Λ_l = Vector{T}(Λ_all[1:r_l])
+            kept += sum(Λ_l)
+            total += sum(Λ_all)
             if rescale_mass && r_l < N
                 Λ_l .*= sum(Λ_all) / sum(Λ_l)
             end
@@ -399,9 +411,14 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
         U[:, rng] .= U_slices[l]
         Λ[rng] .= Λ_slices[l]
     end
+    x, w = _sampling_positions(basis)
+    lattice = _lattice_losses(
+        T, (j, p) -> w[j] * f0(x[j], p[1] - q_T * A1_T, p[2] - q_T * A2_eval[j]),
+        eachindex(x), (basis.v, p2_nodes), (T(N) * basis.hv, p2_width))
+    losses = _report_losses(T, "CoadjointMaxwellState", kept, total, lattice)
     return CoadjointMaxwellState(
         basis, U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2;
-        q = q_T, A1_bar = A1_T, E1_bar = E1_T)
+        q = q_T, A1_bar = A1_T, E1_bar = E1_T, losses)
 end
 
 function _max_gram_error(G_ov::Matrix{Complex{T}}) where {T <: AbstractFloat}

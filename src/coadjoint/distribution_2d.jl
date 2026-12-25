@@ -292,11 +292,14 @@ Fields:
     ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}`` (see
     [`coadjoint_magnetic_hbar`](@ref));
   - `U::Array{Complex{T}, 3}` (`const`): `Nx × Ny × R` orbital tensor;
-  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights.
+  - `Λ::Vector{T}` (`const`): length-`R` vector of non-negative orbital weights;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of the profile, each of type `T`,
+    that the constructor dropped, as [`CoadjointOrbitDistribution`](@ref) defines them.
 
 `U` and `Λ` cannot be rebound and are updated in place.
 
-    CoadjointOrbitDistribution2D(basis, U, Λ; q = -one(T), B0 = zero(T))
+    CoadjointOrbitDistribution2D(basis, U, Λ; q = -one(T), B0 = zero(T),
+        losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor copying `U` into a fresh `Array{Complex{T}, 3}` and `Λ` into a fresh
 `Vector{T}`. Throws `DimensionMismatch` on shape mismatches and `ArgumentError` on non-1-based
@@ -310,11 +313,13 @@ when `Λ` is to hold the spectrum of ``\rho``.
     CoadjointOrbitDistribution2D(basis, f0; q = -one(T), rmax = length(basis), rtol = T(1e-10), rescale_mass = true)
 
 Construct a positive rank-`R` 2D2V coadjoint-orbit distribution from `f0(x, y, vx, vy)` via
-positive square-root factorisation. Negative values are clipped to zero; non-finite values throw
-`ArgumentError`. An identically zero (or non-positive) `f0` yields rank `1` with `Λ = [zero(T)]`
+positive square-root factorisation. Negative values are clipped to zero; non-finite values on the
+lattice throw `ArgumentError`. An identically zero (or non-positive) `f0` yields rank `1` with `Λ = [zero(T)]`
 and a canonical unit orbital. Keeps `R = min(rmax, r_tol)` modes with
 ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one mode) and rescales `Λ` to preserve
-total projected mass when `rescale_mass && R < length(basis)`.
+total projected mass when `rescale_mass && R < length(basis)`. Stores what it dropped in `losses`
+and logs a warning for a loss above its bound; the sums for `losses` take ``9 (N_x N_y)^2`` calls of
+`f0`.
 
     CoadjointOrbitDistribution2D(basis, gx, gy, Fvx, Fvy; q = -one(T), rx = basis.Nx, ry = basis.Ny, rtol = T(1e-10), rescale_mass = true)
 
@@ -323,7 +328,9 @@ that factorises the 1D `x` and `y` positive factor matrices independently in ``O
 time and forms the exact Kronecker orbitals ``U_{i,j,c} = U_{x,i,a} U_{y,j,b}``. Negative values
 of ``g_x(x) F_{v_x}(v_x)`` and ``g_y(y) F_{v_y}(v_y)`` are clipped to zero independently per axis,
 matching the general `f0` constructor whenever ``g_x(x) F_{v_x}(v_x) \ge 0`` and
-``g_y(y) F_{v_y}(v_y) \ge 0``.
+``g_y(y) F_{v_y}(v_y) \ge 0``. In `losses`, `clipped` and `outside` join the losses ``l`` of the two
+axes to ``1 - \prod (1 - l)``, and `rank` also counts the cuts `rx` and `ry`; a loss above its bound
+gives a warning.
 
 [`coadjoint_invariants`](@ref)`(d)` returns the exact typed `NamedTuple`
 `(; mass, energy_kinetic, energy_potential, energy, momentum_x, momentum_y, purity_casimir,
@@ -346,15 +353,23 @@ mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
     const B0::T
     const U::Array{Complex{T}, 3}
     const Λ::Vector{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real};
-            q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
+            q::Real = -one(T), B0::Real = zero(T),
+            losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
         q_T, U_T, Λ_T = _validate_orbit_factors_2d(basis, U, Λ, q)
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution2D")
-        return new{T}(basis, q_T, B0_T, U_T, Λ_T)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution2D")
+        return new{T}(basis, q_T, B0_T, U_T, Λ_T, losses_T)
     end
+end
+
+# Periods of the velocity lattice of each axis
+function _velocity_periods(basis::CoadjointFourierBasis2D{T}) where {T}
+    return T(basis.Nx) * basis.hvx, T(basis.Ny) * basis.hvy
 end
 
 function _canonical_unit_orbital_2d(
@@ -434,9 +449,15 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T}, f0;
     F = svd!(A)
     Λ_all = Vector{T}(F.S .^ 2)
 
+    lattice = _lattice_losses(
+        T, (I, v) -> f0(basis.x[I[1]], basis.y[I[2]], v...),
+        CartesianIndices(size(basis)), (basis.vx, basis.vy), _velocity_periods(basis))
+    report(kept) = _report_losses(
+        T, "CoadjointOrbitDistribution2D", kept, sum(Λ_all), lattice)
+
     if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T)
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+            zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
     thresh = rtol_T * Λ_all[1]
@@ -444,10 +465,11 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T}, f0;
     R = min(Int(rmax), r_tol)
     U_sel = reshape(Matrix{Complex{T}}(F.U[:, 1:R]), basis.Nx, basis.Ny, R)
     Λ_sel = Vector{T}(Λ_all[1:R])
+    losses = report(sum(Λ_sel))
     if rescale_mass && R < N_tot
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T)
+    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, losses)
 end
 
 function _build_separable_factor_1d(::Type{T}, grid::Vector{T},
@@ -506,9 +528,17 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
     Λx_all = Vector{T}(Fx.S .^ 2)
     Λy_all = Vector{T}(Fy.S .^ 2)
 
+    period_x, period_y = _velocity_periods(basis)
+    lattice_x = _lattice_losses(T, (i, v) -> gx(basis.x[i]) * Fvx(v[1]),
+        eachindex(basis.x), (basis.vx,), (period_x,))
+    lattice_y = _lattice_losses(T, (j, v) -> gy(basis.y[j]) * Fvy(v[1]),
+        eachindex(basis.y), (basis.vy,), (period_y,))
+    report(kept) = _report_losses(T, "CoadjointOrbitDistribution2D", kept,
+        sum(Λx_all) * sum(Λy_all), lattice_x, lattice_y)
+
     if iszero(Λx_all[1]) || iszero(Λy_all[1])
-        return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T)
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+            zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
     r_x = min(Int(rx), max(1, count(>=(rtol_T * Λx_all[1]), Λx_all)))
@@ -526,8 +556,8 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
     sort!(pairs; by = p -> (-p[1], p[2], p[3]))
 
     if iszero(pairs[1][1])
-        return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T)
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+            zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
     thresh = rtol_T * pairs[1][1]
@@ -548,10 +578,11 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
             end
         end
     end
+    losses = report(sum(Λ_sel))
     if rescale_mass && R < Nx * Ny
         Λ_sel .*= (sum(Λx_all) * sum(Λy_all)) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T)
+    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, losses)
 end
 
 @doc raw"""
@@ -576,21 +607,53 @@ order, so for `drift == (0, 0)` it keeps them stationary up to that splitting er
 
 Requires periodic Dirac flux quantisation ``q B_0 L_x L_y / (2\pi \hbar) \in \mathbb{Z} \setminus \{0\}``
 whenever `B0 ≠ 0` (see [`coadjoint_magnetic_hbar`](@ref)). Works for `B0 == 0` as well.
+
+The field `losses` of the state (see [`CoadjointOrbitDistribution`](@ref)) takes `clipped` and
+`outside` from ``g_{xy}(x, y) F_\perp(|\mathbf{v} - \mathbf{u}|^2 / 2)`` on the lattice of
+``(v_x, v_y)``, where a negative value of either profile counts as clipped. For ``B_0 \ne 0`` the
+quantised energies give the state another mass than that lattice does, which is no loss and is not
+reported as one. The energies of the lattice are then no eigenvalues, so a value of ``F_\perp`` there
+that is not finite throws no error and gives losses that are `NaN`. A loss above its bound gives a
+warning.
 """
 function coadjoint_landau_distribution(basis::CoadjointFourierBasis2D{T},
         g_xy, F_perp; q::Real = -one(T), B0::Real = zero(T),
         drift::Tuple{Real, Real} = (zero(T), zero(T)),
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: Union{Float32, Float64}}
-    U, Λ, q_T, B0_T = _landau_orbitals_2d(
+    U, Λ, q_T, B0_T, losses = _landau_orbitals_2d(
         basis, g_xy, F_perp, q, B0, drift, rmax, rtol, rescale_mass,
         "coadjoint_landau_distribution")
-    return CoadjointOrbitDistribution2D(basis, U, Λ; q = q_T, B0 = B0_T)
+    return CoadjointOrbitDistribution2D(basis, U, Λ; q = q_T, B0 = B0_T, losses)
 end
 
-# Orbitals and weights of the Landau states, with the charge and the field in `T`. `F_perp` acts
-# on the eigenvalues of the kinetic Hamiltonian with the vector potential `A = (Ax, Ay)`, or with
-# none.
+# Energy of the velocity (vx, vy) relative to the drift `u`
+_perpendicular_energy(vx, vy, u) = ((vx - u[1])^2 + (vy - u[2])^2) / 2
+
+# Losses of the factors g_xy(x, y) and F_perp(|v - u|² / 2) of a Landau state
+function _landau_losses_2d(
+        basis::CoadjointFourierBasis2D{T}, g_xy, F_perp, u::NTuple{2, T},
+        ::T) where {T <: Union{Float32, Float64}}
+    g = _lattice_losses(T, (I, v) -> g_xy(basis.x[I[1]], basis.y[I[2]]),
+        CartesianIndices(size(basis)), (), ())
+    F = _lattice_losses(T, (_, v) -> F_perp(_perpendicular_energy(v..., u)), 1:1,
+        (basis.vx, basis.vy), _velocity_periods(basis))
+    return g, F
+end
+
+# With a vector potential, v = p - q A depends on the position, so the two factors are one profile
+function _landau_losses_2d(
+        basis::CoadjointFourierBasis2D{T}, g_xy, F_perp, u::NTuple{2, T},
+        q::T, Ax::Matrix{T}, Ay::Matrix{T}) where {T <: Union{Float32, Float64}}
+    f = (I, p) -> _clipped_product(eltype(basis), g_xy(basis.x[I[1]], basis.y[I[2]]),
+        F_perp(_perpendicular_energy(p[1] - q * Ax[I], p[2] - q * Ay[I], u)))
+    return (_lattice_losses(T, f, CartesianIndices(size(basis)), (basis.vx, basis.vy),
+        _velocity_periods(basis)),)
+end
+
+# Orbitals and weights of the Landau states, with the charge and the field in `T`, and the field
+# `losses` of the state. `F_perp` acts on the eigenvalues of the kinetic Hamiltonian with the
+# vector potential `A = (Ax, Ay)`, or with none.
 function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
         q::Real, B0::Real, drift::Tuple{Real, Real}, rmax::Integer, rtol::Real,
         rescale_mass::Bool, caller::AbstractString,
@@ -604,7 +667,6 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, caller)
     ux, uy = _validate_drift_2d(T, drift, caller)
     peierls = isempty(A) ? () : _landau_peierls_2d(basis, q_T, A..., caller)
-    zero_state() = (_canonical_unit_orbital_2d(basis), zeros(T, 1), q_T, B0_T)
 
     Nx, Ny = basis.Nx, basis.Ny
     g_vals = Vector{T}(undef, N_tot)
@@ -639,6 +701,11 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
     planck2 = planck * planck
     w = map(fα -> iszero(fα) ? zero(T) : planck2 * fα, f_perp)
 
+    lattice = _landau_losses_2d(basis, g_xy, F_perp, (ux, uy), q_T, A...)
+    report(kept, total) = _report_losses(T, caller, kept, total, lattice...)
+    zero_state() = (_canonical_unit_orbital_2d(basis), zeros(T, 1), q_T, B0_T,
+        report(zero(T), zero(T)))
+
     w_sum = sum(w)
     (iszero(w_sum) || all(iszero, g_vals)) && return zero_state()
 
@@ -652,10 +719,11 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
         R = min(Int(rmax), r_tol)
         U_sel = reshape(Matrix{Complex{T}}(V[:, perm[1:R]]), Nx, Ny, R)
         Λ_sel = Vector{T}(Λ_all[1:R])
+        losses = report(sum(Λ_sel), sum(Λ_all))
         if rescale_mass && R < N_tot
             Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
         end
-        return U_sel, Λ_sel, q_T, B0_T
+        return U_sel, Λ_sel, q_T, B0_T, losses
     end
 
     active = findall(>(zero(T)), w)
@@ -675,10 +743,11 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
     R = min(Int(rmax), r_tol)
     U_sel = reshape(Matrix{Complex{T}}(F.U[:, 1:R]), Nx, Ny, R)
     Λ_sel = Vector{T}(Λ_all[1:R])
+    losses = report(sum(Λ_sel), sum(Λ_all))
     if rescale_mass && R < length(Λ_all)
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return U_sel, Λ_sel, q_T, B0_T
+    return U_sel, Λ_sel, q_T, B0_T, losses
 end
 
 Base.eltype(::CoadjointOrbitDistribution2D{T}) where {T} = T

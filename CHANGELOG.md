@@ -187,6 +187,38 @@ their own, except for what they removed and narrowed, which is listed in full be
 - **A `LowRankParitySplitting` step that throws in its second `f⁻` substep leaves the state as it
   was.** The step put back only `f⁻`, and only after a throw in the `f⁺` step, so such a throw left
   the new factors of both parts. A step that throws in any substep now leaves both parts.
+- **A coadjoint state reports what its constructor dropped of `f₀` (closes K297).** Every coadjoint
+  state has a new field `losses = (; rank, clipped, outside)`: the share of the trace that the rank
+  cut drops, the share of the negative part of `f₀` on the lattice that is clipped to zero, and the
+  share of `f₀` beyond the velocity lattice. Constructors that take separate factors
+  (`CoadjointOrbitDistribution2D` separable, `CoadjointOrbitDistribution3D`,
+  `CoadjointMaxwellState3D`, `coadjoint_landau_distribution`, `coadjoint_landau_maxwell_state`) clip
+  each factor independently—joining per-factor shares `l` as `1 - ∏(1 - l)` on separable paths and
+  treating any point with a negative factor as clipped on non-separable Maxwell paths—so two
+  negative factors whose product is non-negative still clip to zero and report `clipped = 1`. Each
+  constructor from a profile, `coadjoint_landau_distribution`, `coadjoint_landau_maxwell_state` and
+  `coadjoint_guiding_center_distribution` included, logs one warning unless `rank ≤ 5e-3`,
+  `clipped ≤ 5e-3` and `outside ≤ 1e-3`. Before, `rescale_mass = true` gave a truncated state the
+  right mass, so nothing showed the loss. The factors `U` and `Λ` do not change. A state from
+  given factors has three zeros, and the keyword `losses` of the constructors from factors passes
+  on those of another state (accepting keys `(:rank, :clipped, :outside)` in any order with real
+  values in `[0, 1]` in `T` or `NaN`, and throwing `ArgumentError` for other keys, `Bool`, or
+  out-of-range values).
+
+  **A constructor now calls `f₀` at velocities up to three times the edge of the lattice**, to find
+  `outside`. An error that `f₀` throws there reaches the caller, and a `NaN` or `+Inf` there gives
+  `outside = NaN` with the warning. The 2D and the 3D examples of the manual held 38 % and 12 % of
+  the mass before the rescaling. They now take `rmax = 144` in 2D, and 8 × 6 × 6 modes with `ħ = 2`
+  and `rmax = 96` in 3D, and hold more than 99 %.
+- **The 3D Maxwell constructors test a potential against the velocity lattice alone.**
+  `CoadjointMaxwellState3D` takes its separable path where the span of each component of `q A`, and
+  `coadjoint_landau_maxwell_state` that of `coadjoint_landau_distribution` where each component
+  itself, is at most `16 eps(T)` times the largest lattice velocity of its axis. They also compared
+  `A` with a bound on the rounding error of its Coulomb-gauge projection. Without a projection that
+  bound was `16 eps(T)` times the largest value of the component in the first constructor, and zero
+  in the second. A potential between the two bounds now takes the path without the `N × N` factor;
+  the ignored variation or velocity perturbation of `q A` is at the round-off of the velocity
+  lattice, though an arbitrary profile with finer features can still change by `O(1)`.
 - **The spline `GalerkinMidpoint` and `ParityMidpoint` stop at the round-off floor of their residual
   (closes K292).** The round-off of the residual grows with the mesh and the step, so with the
   default `tol` a run could stop with `MAXITERS` although its iterate was as good as the arithmetic
@@ -730,6 +762,12 @@ their own, except for what they removed and narrowed, which is listed in full be
   - The tolerance of `AugmentedBUG` bounds the discarded part only while `rmax` does not bind.
   - The coadjoint splitting has no velocity CFL limit, but is unstable for a step of the order of the
     inverse plasma frequency.
+
+- **The coadjoint docstrings of the 2D and 3D states have a library page of their own**,
+  `library/coadjoint_2d_3d.md`: the 2D2V and 3D3V bases, the Vlasov–Poisson and Vlasov–Maxwell
+  states, the Landau and guiding-centre equilibria and the adiabatic electrons. On one page with
+  the 1D and 1D2V docstrings, the HTML would be 200.1 KiB, above the 200 KiB that Documenter
+  allows. A link from outside to such a docstring on `library/coadjoint` needs the new page.
 
 - **Cleaned up docstrings and moment comments across `src/`.** Removed KNOWN_ISSUES IDs and
   stale `Float16` remarks from exported coadjoint-orbit docstrings, rewrote the historical notes in

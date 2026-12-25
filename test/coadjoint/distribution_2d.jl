@@ -4,6 +4,7 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+include("../helpers/losses.jl")
 
 const COADJOINT_2D_EXPORTS = (
     :CoadjointFourierBasis2D,
@@ -1057,4 +1058,90 @@ end
     coadjoint_step!(d_fresh, CoadjointSplitting(4), ws_fresh, τ)
     @test eltype(d_reused.U) === Complex{T}
     @test d_reused.U == d_fresh.U
+end
+
+@testset "losses, $T" for T in (Float64, Float32)
+    name = "CoadjointOrbitDistribution2D"
+    b = CoadjointFourierBasis2D(T(4π), T(3π), 8, 6; hbar = T(1.2))
+    cell = b.hx * b.hy * b.hvx * b.hvy
+    maxwellian(v) = exp(-v^2 / 2) / sqrt(T(2π))
+    # Changes sign, with another lattice, drift and density along each axis
+    gx(x) = T(0.9) + cos(x / 2)
+    gy(y) = T(0.8) + sin(2 * y / 3)
+    Fvx(v) = maxwellian(v - T(0.4))
+    Fvy(v) = maxwellian(T(0.8) * v)
+    f(x, y, vx, vy) = (T(0.6) + cos(x / 2) * sin(2 * y / 3)) * Fvx(vx) * Fvy(vy)
+
+    @testset "pointwise" begin
+        reference = reference_losses(f, (b.x, b.y), (b.vx, b.vy))
+        raw = CoadjointOrbitDistribution2D(b, f; rmax = 9, rescale_mass = false)
+        state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, f; rmax = 9))
+        rank = 1 - sum(Float64, raw.Λ) / (reference.mass * cell)
+        @test min(rank, reference.clipped, reference.outside) > 1e-3
+        @test holds_losses(state, rank, reference.clipped, reference.outside)
+        @test raw.losses === state.losses
+        @test startswith(only(messages), "$name: ")
+        given = CoadjointOrbitDistribution2D(b, state.U, state.Λ)
+        @test given.losses === map(T, NO_LOSSES)
+        @test CoadjointOrbitDistribution2D(b, state.U, state.Λ; state.losses).losses ===
+              state.losses
+        @test CoadjointOrbitDistribution2D(b, state.U, state.Λ;
+            losses = (; outside = state.losses.outside, rank = state.losses.rank,
+                clipped = state.losses.clipped)).losses === state.losses
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: losses\.clipped must lie in \[0, 1\] or be NaN" CoadjointOrbitDistribution2D(
+            b, state.U, state.Λ; losses = (; rank = 0.0, clipped = 2.0, outside = 0.0))
+        # The mass is finite, and the plain sum of f0 over the lattice is not
+        scale = floatmax(T) / 1000
+        huge, messages = with_warnings(() -> CoadjointOrbitDistribution2D(
+            b, (args...) -> scale * f(args...); rmax = 9))
+        @test isfinite(sum(huge.Λ)) && length(messages) == 1
+        @test holds_losses(huge, values(state.losses)...)
+    end
+
+    @testset "separable" begin
+        axis_x = reference_losses((x, v) -> gx(x) * Fvx(v), (b.x,), (b.vx,))
+        axis_y = reference_losses((y, v) -> gy(y) * Fvy(v), (b.y,), (b.vy,))
+        for (rx, ry) in ((3, 4), (8, 2))
+            build(; kw...) = CoadjointOrbitDistribution2D(
+                b, gx, gy, Fvx, Fvy; rx, ry, kw...)
+            raw = build(; rescale_mass = false)
+            state, messages = with_warnings(build)
+            rank = 1 - sum(Float64, raw.Λ) / (axis_x.mass * axis_y.mass * cell)
+            @test rank > 5e-3
+            @test holds_losses(state, rank, joint_loss(axis_x.clipped, axis_y.clipped),
+                joint_loss(axis_x.outside, axis_y.outside))
+            @test raw.losses === state.losses
+            @test startswith(only(messages), "$name: ")
+        end
+    end
+
+    @testset "zero profile and full rank" begin
+        none(x...) = zero(T)
+        # The product is zero where one factor is, whatever the others lose
+        for args in ((none,), (none, gy, Fvx, Fvy), (gx, gy, Fvx, none))
+            state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, args...))
+            @test state.Λ == [zero(T)] && isempty(messages)
+            @test state.losses === map(T, NO_LOSSES)
+        end
+        # A profile that is clipped as a whole, and factors whose product underflows
+        negative(x...) = -one(T)
+        for args in ((negative,), (negative, one, one, one))
+            state, messages = with_warnings(() -> CoadjointOrbitDistribution2D(b, args...))
+            @test state.Λ == [zero(T)] && length(messages) == 1
+            @test state.losses === (; rank = zero(T), clipped = one(T), outside = zero(T))
+        end
+        tiny = T === Float64 ? 1e-170 : 1.0f-24
+        state, _ = with_warnings(() -> CoadjointOrbitDistribution2D(
+            b, x -> tiny, y -> tiny, Fvx, Fvy))
+        @test state.Λ == [zero(T)] && state.losses.outside > 0.01
+        # A wide lattice that holds all of f0
+        wide = CoadjointFourierBasis2D(T(4π), T(4π), 8, 8; hbar = T(2.5))
+        g(x) = 1 + T(0.2) * cos(x / 2)
+        for args in (((x, y, vx, vy) -> g(x) * maxwellian(vx) * maxwellian(vy),),
+            (g, g, maxwellian, maxwellian))
+            state, messages = with_warnings(
+                () -> CoadjointOrbitDistribution2D(wide, args...))
+            @test isempty(messages) && maximum(state.losses) < 1e-4
+        end
+    end
 end

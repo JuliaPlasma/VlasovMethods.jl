@@ -301,6 +301,119 @@ function _apply_M_pow(
     return Matrix{Complex{T}}(ifft(fac .* fft(X, 1), 1))
 end
 
+# The shares of f0 that a constructor drops: the field `losses` of every coadjoint state
+const _CoadjointLosses{T} = @NamedTuple{rank::T, clipped::T, outside::T}
+
+# Above one of these bounds, and for a loss that is NaN, a constructor logs a warning
+const _LOSS_BOUNDS = (; rank = 5e-3, clipped = 5e-3, outside = 1e-3)
+
+_no_losses(::Type{T}) where {T} = (; rank = zero(T), clipped = zero(T), outside = zero(T))
+
+function _validate_losses(::Type{T}, losses::NamedTuple,
+        caller::AbstractString) where {T <: AbstractFloat}
+    (length(losses) == 3 && haskey(losses, :rank) && haskey(losses, :clipped) &&
+     haskey(losses, :outside)) || throw(ArgumentError(
+        "$caller: losses must have keys (:rank, :clipped, :outside), got $(keys(losses))"))
+    function check(name, value)
+        !(value isa Bool) && value isa Real || throw(ArgumentError(
+            "$caller: losses.$name must be a real number, got $(typeof(value)) $value"))
+        v = convert(T, value)
+        (zero(T) <= v <= one(T) || isnan(v)) || throw(ArgumentError(
+            "$caller: losses.$name must lie in [0, 1] or be NaN in $T, got $value"))
+        return v
+    end
+    return (; rank = check(:rank, losses.rank), clipped = check(:clipped, losses.clipped),
+        outside = check(:outside, losses.outside))
+end
+
+# The losses `clipped` and `outside` of the profile `f(I, v)` at the positions `I` and the
+# velocities `v`, a tuple with one component per vector of `velocities`, and whether each is the
+# share of a zero sum. `outside` samples one more period of the lattice on each side, `periods` in
+# each direction. The sums run in `T`, first over the positions, so that the rounding error grows
+# with the number of positions plus that of velocities and not with their product. The second
+# component of each sum is scaled by twice the number of its terms, so that it is finite for finite
+# values of `f`; it serves where the first one overflows. A share is NaN where a term is not finite.
+function _lattice_losses(::Type{T}, f::F, positions, velocities::NTuple{D, Vector{T}},
+        periods::NTuple{D, T}) where {T <: AbstractFloat, F, D}
+    terms = 3^D * length(positions) * prod(length, velocities; init = 1)
+    scales = SVector(one(T), inv(2 * T(terms)))
+    plus = minus = outside = zero(scales)
+    for s in CartesianIndices(ntuple(_ -> -1:1, Val(D))),
+        m in CartesianIndices(map(eachindex, velocities))
+
+        v = ntuple(d -> velocities[d][m[d]] + T(s[d]) * periods[d], Val(D))
+        above = below = zero(scales)
+        for I in positions
+            fv = convert(T, f(I, v))
+            above += max(fv, zero(T)) * scales
+            below += max(-fv, zero(T)) * scales
+        end
+        if all(iszero, Tuple(s))
+            plus += above
+            minus += below
+        else
+            outside += above
+        end
+    end
+    function share(lost, plus)
+        total = plus + lost
+        i = isfinite(total[1]) ? 1 : 2
+        isfinite(total[i]) || return T(NaN)
+        return iszero(lost[i]) ? zero(T) : lost[i] / total[i]
+    end
+    return (; clipped = share(minus, plus), outside = share(outside, plus),
+        no_clipped = iszero(plus) && iszero(minus),
+        no_outside = iszero(plus) && iszero(outside))
+end
+
+# The product of the factors of a profile that its constructor clips one by one: negative where a
+# factor is negative. A `NaN` or `+Inf` factor yields `NaN`, and a `-Inf` factor without one
+# counts as zero, matching the separable paths.
+function _clipped_product(
+        ::Type{T}, factors::Vararg{Real, N}) where {T <: AbstractFloat, N}
+    any_neg = false
+    has_neginf = false
+    p = one(T)
+    for x in factors
+        v = convert(T, x)
+        (isnan(v) || v == T(Inf)) && return T(NaN)
+        if v == T(-Inf)
+            has_neginf = true
+        else
+            any_neg |= v < zero(T)
+            p *= v
+        end
+    end
+    has_neginf && return zero(T)
+    return any_neg ? -abs(p) : p
+end
+
+# The field `losses` of a state that keeps the trace `kept` of the trace `total` of all modes. A
+# profile that is a product, with the losses `factors` of each factor, has the clipped and outside
+# shares 1 - Π(1 - loss). Logs a warning where a loss is above its bound.
+function _report_losses(::Type{T}, caller::AbstractString, kept::Real, total::Real,
+        factors::NamedTuple...) where {T <: AbstractFloat}
+    rank = iszero(total) ? zero(T) : max(zero(T), convert(T, 1 - kept / total))
+    # A factor with a zero sum makes the sum of the product zero, and a NaN stays
+    function join_shares(share, is_zero)
+        joint = foldl((a, b) -> a + b * (one(T) - a), map(share, factors))
+        return any(is_zero, factors) ? zero(T) * joint : joint
+    end
+    clipped = join_shares(l -> l.clipped, l -> l.no_clipped)
+    outside = join_shares(l -> l.outside, l -> l.no_outside)
+    losses = (; rank, clipped, outside)
+    if !all(map((loss, bound) -> loss <= T(bound), values(losses), values(_LOSS_BOUNDS)))
+        shown = map(l -> round(l; sigdigits = 2), losses)
+        @warn "$caller: the state does not hold all of f0. It drops the share $(shown.rank) of " *
+              "the trace by its rank, $(shown.clipped) of f0 by clipping negative values, and at " *
+              "least $(shown.outside) of f0 outside the velocity lattice. Of the arguments " *
+              "that the constructor takes, a larger rmax, rx, ry or mass_fraction lowers the " *
+              "first, a non-negative f0 the second, and a larger hbar, more modes or a wider " *
+              "p2_domain the third."
+    end
+    return losses
+end
+
 function _validate_orbit_factors(basis::AbstractCoadjointBasis{T},
         U::AbstractMatrix{<:Number}, Λ::AbstractVector{<:Real}) where {T <: AbstractFloat}
     Base.require_one_based_indexing(U, Λ)
@@ -341,12 +454,14 @@ Fields:
 
   - `basis::BT` (`const`): spatial basis;
   - `U::Matrix{Complex{T}}`: ``N \times r`` orbital matrix;
-  - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights.
+  - `Λ::Vector{T}`: length-``r`` vector of non-negative orbital weights;
+  - `losses` (`const`): the shares `(; rank, clipped, outside)` of `f0`, each of type `T`, that the
+    constructor dropped.
 
 `U` and `Λ` can be rebound, because a step that changes the rank, such as
 [`coadjoint_collision_step!`](@ref), replaces them by arrays of another shape.
 
-    CoadjointOrbitDistribution(basis, U, Λ)
+    CoadjointOrbitDistribution(basis, U, Λ; losses = (; rank = 0, clipped = 0, outside = 0))
 
 Direct constructor converting `U` to a fresh `Matrix{Complex{T}}` and `Λ` to a fresh `Vector{T}`.
 Throws `DimensionMismatch` if `size(U, 1) != length(basis)` or `length(Λ) != size(U, 2)`, and
@@ -359,23 +474,50 @@ orthonormality of `U`: supply ``U^\dagger U = I_r`` on a Fourier or sine basis o
 
 Construct a positive rank-``r`` coadjoint-orbit distribution from a phase-space function
 `f0(x, v)` via positive square-root factorisation. Negative values of `f0` are clipped to zero;
-any non-finite value throws `ArgumentError`. When `f0` is identically zero (or non-positive
-everywhere), returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
+any non-finite value on the lattice throws `ArgumentError`. When `f0` is zero or negative on the
+whole lattice, returns rank `1` with `Λ = [zero(T)]` and a canonical unit orthonormal orbital.
 Otherwise keeps `r = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1``,
 and at least one mode, so `rtol > 1` keeps rank `1`; it rescales `Λ` to preserve total projected
 mass when `rescale_mass` is `true`. Throws an `ArgumentError` on a [`CoadjointSineBasis`](@ref).
+
+# Losses
+
+Every coadjoint constructor that takes a profile `f0` stores what it dropped in the field `losses`,
+whether or not it rescales the mass:
+
+  - `rank`: one minus the trace that the kept modes hold before the rescaling, relative to the
+    trace of all modes;
+  - `clipped`: the share ``M_- / (M_+ + M_-)`` of the negative part of `f0` on the lattice, with
+    ``M_+`` and ``M_-`` the sums of the positive and of the negative part;
+  - `outside`: the share ``M_{\mathrm{out}} / (M_+ + M_{\mathrm{out}})`` of `f0` beyond the velocity
+    lattice, with ``M_{\mathrm{out}}`` the sum of the positive part over one more period of the
+    lattice on each side. An `f0` that is wider still has more mass outside, so this is a lower
+    bound. The constructor therefore calls `f0` at velocities up to three times the edge of the
+    lattice: an error of `f0` there reaches the caller, and a `NaN` or `+Inf` there gives
+    `outside = NaN`. A `-Inf` there counts as zero, like every negative value.
+
+A share of a zero sum is zero, so a zero `f0` has no losses. The constructor logs one warning
+unless `rank ≤ 5e-3`, `clipped ≤ 5e-3` and `outside ≤ 1e-3` hold. No warning is no proof that the
+rank and the lattice are large enough: a state just below the bound of `rank` can still be too
+coarse, with `1e-4` to `1e-3` as the useful range, and strong Landau damping already suffers at
+`outside = 6.5e-5`. `losses` describes the construction, and no step updates it. A state from given
+factors has three zeros, unless the keyword `losses` passes on those of another state. The direct
+constructors accept keys `(:rank, :clipped, :outside)` in any order and throw `ArgumentError` for
+other keys or values outside `[0, 1]` (other than `NaN`).
 """
 mutable struct CoadjointOrbitDistribution{
     T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}} <: DistributionFunction{T, 1, 1}
     const basis::BT
     U::Matrix{Complex{T}}
     Λ::Vector{T}
+    const losses::_CoadjointLosses{T}
 
     function CoadjointOrbitDistribution(basis::BT, U::AbstractMatrix{<:Number},
-            Λ::AbstractVector{<:Real}) where {
+            Λ::AbstractVector{<:Real}; losses::NamedTuple = _no_losses(T)) where {
             T <: AbstractFloat, BT <: AbstractCoadjointBasis{T}}
         U_T, Λ_T = _validate_orbit_factors(basis, U, Λ)
-        return new{T, BT}(basis, U_T, Λ_T)
+        losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution")
+        return new{T, BT}(basis, U_T, Λ_T, losses_T)
     end
 end
 
@@ -465,6 +607,11 @@ function _unwhiten_orbitals(
     return _apply_M_pow(basis, U, T(-0.5))
 end
 
+# Positions at which a constructor samples f0, and their quadrature weights relative to the largest
+# one, which cannot make a value of f0 overflow
+_sampling_positions(basis::CoadjointFourierBasis{T}) where {T} = basis.x, ones(T, basis.N)
+_sampling_positions(basis::CoadjointSplineBasis) = basis.xq, basis.wq ./ maximum(basis.wq)
+
 function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: AbstractFloat}
@@ -479,8 +626,15 @@ function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
     F = svd!(U_raw)
     Λ_all = Vector{T}(F.S .^ 2)
 
+    x, w = _sampling_positions(basis)
+    lattice = _lattice_losses(T, (j, v) -> w[j] * f0(x[j], v[1]), eachindex(x),
+        (basis.v,), (T(N) * basis.hv,))
+    report(kept) = _report_losses(
+        T, "CoadjointOrbitDistribution", kept, sum(Λ_all), lattice)
+
     if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution(basis, _canonical_unit_orbital(basis), zeros(T, 1))
+        return CoadjointOrbitDistribution(
+            basis, _canonical_unit_orbital(basis), zeros(T, 1); losses = report(zero(T)))
     end
 
     thresh = rtol_T * Λ_all[1]
@@ -488,10 +642,11 @@ function CoadjointOrbitDistribution(basis::AbstractCoadjointBasis{T}, f0;
     r = min(Int(rmax), r_tol)
     U_sel = _unwhiten_orbitals(basis, Matrix{Complex{T}}(F.U[:, 1:r]))
     Λ_sel = Vector{T}(Λ_all[1:r])
+    losses = report(sum(Λ_sel))
     if rescale_mass && r < N
         Λ_sel .*= sum(Λ_all) / sum(Λ_sel)
     end
-    return CoadjointOrbitDistribution(basis, U_sel, Λ_sel)
+    return CoadjointOrbitDistribution(basis, U_sel, Λ_sel; losses)
 end
 
 Base.eltype(::CoadjointOrbitDistribution{T}) where {T} = T

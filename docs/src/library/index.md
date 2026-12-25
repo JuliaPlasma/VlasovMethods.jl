@@ -15,11 +15,12 @@ module, as `VlasovMethods.compute_coefficients`.
 | [Landau collisions](landau.md) | particle and pure B-spline Landau operators, discrete gradients, and collision diagnostics |
 | [Reduction](reduction.md) | grid reduced tensors, reduced-order models, autoencoder frontends |
 | [Dynamical low rank](lowrank.md) | low-rank distributions, the grid factor space, the factored fields, the projector splitting |
-| [Coadjoint-orbit low rank](coadjoint.md) | coadjoint-orbit bases, distributions, invariants, phase-space readouts, split-step integrators |
+| [Coadjoint-orbit low rank](coadjoint.md) | coadjoint-orbit bases, distributions, invariants, phase-space readouts, split-step integrators, Lindblad collisions, 1D2V Vlasov–Maxwell states |
+| [Coadjoint-orbit low rank in 2D and 3D](coadjoint_2d_3d.md) | 2D2V and 3D3V bases, Vlasov–Poisson and Vlasov–Maxwell states, Landau and guiding-center equilibria, adiabatic electrons |
 | [Plotting](plotting.md) | the plotting functions |
 
 ## Index
 
 ```@index
-Pages = ["distributions.md", "models.md", "landau.md", "reduction.md", "lowrank.md", "coadjoint.md", "plotting.md"]
+Pages = ["distributions.md", "models.md", "landau.md", "reduction.md", "lowrank.md", "coadjoint.md", "coadjoint_2d_3d.md", "plotting.md"]
 ```

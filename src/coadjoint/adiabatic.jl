@@ -339,6 +339,11 @@ keeps at most `rmax ÷ N_Φ` modes, so hotter columns with lower peak phase-spac
 selectively clipped relative to colder columns. `rmax` must be at least ``N_\Phi``. When
 `normalize_density = true`, each guiding-center column is renormalised to match its target mass
 ``n(R_x) |\Omega| / N_\Phi``.
+
+In the field `losses` of the state (see [`CoadjointOrbitDistribution`](@ref)), `rank` is the share
+of the weights that the truncation drops before the renormalisation, and `outside` comes from the
+Maxwellians of the columns on the velocity lattice. The default `mass_fraction` drops at most
+`5e-3` and gives no warning for `rank`, unless `rmax` cuts a column further.
 """
 function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T},
         n_rx, T_rx; q::Real = one(T), B0::Real = one(T),
@@ -359,20 +364,29 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
     planck2 = (2.0 * Float64(π) * Float64(basis.hbar))^2
     W_raw = Vector{Float64}(undef, N_tot)
     n_vals = Vector{Float64}(undef, N_tot)
+    T_vals = Vector{Float64}(undef, N_tot)
     for α in 1:N_tot
         rx = Rx_xy[α]
         n_loc = _eval_positive_profile(n_rx, rx, "n_rx", caller; allow_zero = true)
         T_loc = _eval_positive_profile(T_rx, rx, "T_rx", caller; allow_zero = false)
         n_vals[α] = n_loc
+        T_vals[α] = T_loc
         W_raw[α] = (planck2 * n_loc / (2.0 * Float64(π) * T_loc)) * exp(-E_xy[α] / T_loc)
     end
 
-    if iszero(sum(W_raw))
+    clusters = _cluster_guiding_centers(Rx_xy, Float64(ax), Float64(basis.Lx))
+    lattice = _lattice_losses(
+        T, (α, v) -> n_vals[α] / T_vals[α] * exp(-(v[1]^2 + v[2]^2) / (2 * T_vals[α])),
+        first.(clusters), (basis.vx, basis.vy), _velocity_periods(basis))
+    total_raw = sum(W_raw)
+    kept_raw = zero(total_raw)
+
+    if iszero(total_raw)
         return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
-    clusters = _cluster_guiding_centers(Rx_xy, Float64(ax), Float64(basis.Lx))
     area = Float64(basis.Lx) * Float64(basis.Ly)
     selected = Tuple{Float64, Int}[]
 
@@ -397,6 +411,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
         per_col_cap = max(1, div(rmax_int * length(cl), N_tot))
         n_keep = min(n_keep, per_col_cap)
         kept = col_pairs[1:n_keep]
+        kept_raw += sum(first, kept)
         if normalize_density
             target_mass = n_vals[cl[1]] * area * (length(cl) / N_tot)
             col_scale = target_mass / sum(first, kept)
@@ -408,8 +423,9 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
         end
     end
 
+    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution2D(
-        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2]))
     R = min(rmax_int, length(selected))
 
@@ -425,7 +441,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
             end
         end
     end
-    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+    return CoadjointOrbitDistribution2D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses)
 end
 
 function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T},
@@ -450,6 +466,8 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
     Tz64 = Float64.(basis.Tz)
     W_raw = Matrix{Float64}(undef, Nxy, Nz)
     n_vals = Vector{Float64}(undef, Nxy)
+    Tp_vals = Vector{Float64}(undef, Nxy)
+    Tz_vals = Vector{Float64}(undef, Nxy)
     for α in 1:Nxy
         rx = Rx_xy[α]
         n_loc = _eval_positive_profile(n_rx, rx, "n_rx", caller; allow_zero = true)
@@ -457,6 +475,8 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         Tz_loc = _eval_positive_profile(
             T_par_rx, rx, "T_par_rx", caller; allow_zero = false)
         n_vals[α] = n_loc
+        Tp_vals[α] = Tp_loc
+        Tz_vals[α] = Tz_loc
         pref = planck2 * z_fac * n_loc /
                ((2.0 * Float64(π) * Tp_loc) * sqrt(2.0 * Float64(π) * Tz_loc))
         e_perp = E_xy[α]
@@ -467,12 +487,20 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         end
     end
 
-    if iszero(sum(W_raw))
+    clusters = _cluster_guiding_centers(Rx_xy, Float64(ax), Float64(basis.Lx))
+    lattice = _lattice_losses(
+        T, (α, v) -> n_vals[α] / (Tp_vals[α] * sqrt(Tz_vals[α])) *
+                     exp(-(v[1]^2 + v[2]^2) / (2 * Tp_vals[α]) - v[3]^2 / (2 * Tz_vals[α])),
+        first.(clusters), (basis.vx, basis.vy, basis.vz), _velocity_periods(basis))
+    total_raw = sum(W_raw)
+    kept_raw = zero(total_raw)
+
+    if iszero(total_raw)
         return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
-    clusters = _cluster_guiding_centers(Rx_xy, Float64(ax), Float64(basis.Lx))
     vol = Float64(basis.Lx) * Float64(basis.Ly) * Float64(basis.Lz)
     selected = Tuple{Float64, Int, Int}[]
 
@@ -498,6 +526,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         per_col_cap = max(1, div(rmax_int * length(cl), Nxy))
         n_keep = min(n_keep, per_col_cap)
         kept = col_pairs[1:n_keep]
+        kept_raw += sum(first, kept)
         if normalize_density
             target_mass = n_vals[cl[1]] * vol * (length(cl) / Nxy)
             col_scale = target_mass / sum(first, kept)
@@ -509,8 +538,9 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
         end
     end
 
+    losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution3D(
-        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T)
+        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2], p[3]))
     R = min(rmax_int, length(selected))
 
@@ -536,7 +566,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
             end
         end
     end
-    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T)
+    return CoadjointOrbitDistribution3D(basis, U_sel, Λ_sel; q = q_T, B0 = B0_T, losses)
 end
 
 function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
