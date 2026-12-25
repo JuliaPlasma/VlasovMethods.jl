@@ -1,7 +1,7 @@
 # Labels, densities and references of the flow-map tests. Included by the files of `test/flowmap/`.
 # The references share no code with `src/flowmap/`: `reference_scheme` is the same scheme with the
-# coefficients of the potential eliminated, and `exact_flow` integrates the motion of the labels in
-# their own field.
+# coefficients of the potential eliminated, `field_defect` is the field equation of a window, and
+# `exact_flow` integrates the motion of the labels in their own field.
 
 using LinearAlgebra: Diagonal, norm
 using ParticleMethods: ParticleList
@@ -96,6 +96,22 @@ function reference_energy(x, v, w, L, K)
     pairs = Iterators.product(eachindex(x), eachindex(x))
     return (sum(w .* v .^ 2) +
             sum(w[p] * w[q] * well(x[p] - x[q], L, K) for (p, q) in pairs)) / 2
+end
+
+# C M - G(C), a 2K × 2 matrix, for one window of one substep from (x, v), with M = diag(1, 1/3).
+function field_defect(C, x, v, w, L, K, h)
+    d, b, l = suzuki()
+    k = 2pi .* (1:K)' ./ L
+    a = sqrt(2 / L) ./ k
+    basis(x) = [a .* cos.(k .* x) a .* sin.(k .* x)]
+    slope(x) = [-a .* k .* sin.(k .* x) a .* k .* cos.(k .* x)]
+    g = C .* [1 1 / 3]
+    for i in eachindex(b)
+        x = x .+ h * d[i] .* v
+        g = g .- b[i] .* (transpose(basis(x)) * w) .* [1 l[i]]
+        v = v .- h * b[i] .* (slope(x) * (C[:, 1] .+ l[i] .* C[:, 2]))
+    end
+    return g
 end
 
 # The motion of the labels in their own exact field up to the time t, by n steps of the classical

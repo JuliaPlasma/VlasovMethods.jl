@@ -1,6 +1,6 @@
 # The arguments of the flow-map method, the solve of a window, and its scales.
 
-using LinearAlgebra: det, svdvals
+using LinearAlgebra: det, norm, svdvals
 using ParticleMethods: ParticleList, Species
 using Test
 using VlasovMethods
@@ -212,6 +212,12 @@ end
     value = one_window.(5, positions(one_window.labels), velocities(one_window.labels))
     first_labels = one_window.initial_labels
     @test value ≈ landau.(positions(first_labels), velocities(first_labels)) atol = 1e-10
+    # the stored residual is that of the stored potential, not that of the last iterate
+    w = vec(first_labels.particles.w)
+    g = field_defect(one_window.potential.coefficients[:, :, 1], positions(first_labels),
+        velocities(first_labels), w, 4pi, 8, 5)
+    a₁ = sqrt(2 / 4pi) / (1 / 2)
+    @test one_window.residual[1] ≈ norm(g) / (a₁ * sum(w)) rtol = 1e-10
 
     a = run_nodes(Float64, 0.25; n = 3)
     b = @test_logs run_nodes(Float64, 0.25; n = 3, on_failure = :warn)
@@ -257,6 +263,19 @@ end
     for h in (0.5, 2.0, 4.0)
         @test beam(h).singular_value[1] ≈ minimum(svdvals(beam_matrix(h))) atol = 1e-13
     end
+    # The Jacobian of the field equation at the stored coefficients, by differences. It holds the
+    # curvature of the potential, which is zero for the beam.
+    x, v, w = random_labels(20, 4pi)
+    K = 3
+    for h in (1.0, 2.0)
+        sol = run_labels(x, v, w, 4pi, K, h, 1)
+        J = difference_jacobian(vec(sol.potential.coefficients), 1e-2) do c
+            vec(field_defect(reshape(c, 2K, 2), x, v, w, 4pi, K, h))
+        end
+        s = [ones(2K); fill(sqrt(3), 2K)]       # M^(-1/2)
+        @test sol.singular_value[1] ≈ minimum(svdvals(s .* J .* transpose(s))) atol = 1e-10
+    end
+
     h = singular_step()
     @test h ≈ 6.99051 atol = 1e-5
     slope = minimum(svdvals(beam_matrix(h + 1e-4))) / 1e-4

@@ -66,7 +66,7 @@ are also advanced by [`GeometricIntegrator`](@ref), in the table above.
 ## The output of `run!`
 
 `run!(method)` of a [`FlowMapIntegrator`](@ref) takes no file and returns a
-[`FlowMapSolution`](@ref), which holds the whole run in memory. This section describes the methods
+[`FlowMapSolution`](@ref), which holds the result in memory. This section describes the methods
 that write a file.
 
 `run!(method, h5file)` creates the file `h5file`, or overwrites it. It writes one state per time

@@ -16,7 +16,7 @@ k_j = \frac{2 \pi j}{L} , \qquad a_j = \frac{\sqrt{2 / L}}{k_j} , \qquad j = 1, 
 
 The ``2K`` functions are orthonormal in ``\int_0^L f'(x) \, g'(x) \, dx``.
 
-The fields are `L`, a floating-point number, and `K`, an `Int`. An integer period becomes a
+The fields are `L`, a floating-point number, and `K`, an `Int`. An `Int` period becomes a
 `Float64`. The constructor throws an `ArgumentError` when `K` is not an integer of at least 1, or
 when `L` is not finite and positive.
 """

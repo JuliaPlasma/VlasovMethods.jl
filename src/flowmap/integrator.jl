@@ -129,9 +129,10 @@ give. The energy is not conserved exactly.
 # Errors
 
 The constructor throws an `ArgumentError` for labels of another dimension, element type, charge or
-mass, for a list that is empty or has no `x`, `v` or `w`, for a number that is not finite, a
-negative weight or a position beyond ``L / \sqrt\varepsilon``, for an `f₀` that does not take two
-numbers, for a `tstep` that is not positive or at most
+mass, for a list that is empty or has not one number for each label in each of `x`, `v` and `w`,
+for a number that is not finite, a negative weight, weights whose sum overflows or a position
+beyond ``L / \sqrt\varepsilon``, for an `f₀` that does not take two numbers, for a period that is
+zero in the element type of the labels, for a `tstep` that is not positive or at most
 ``16 \, \varepsilon \max(|t_0|, |t_1|)``, for a decreasing `tspan`, and for a wrong `substeps` or
 `on_failure`.
 
