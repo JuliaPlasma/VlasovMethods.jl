@@ -14,18 +14,23 @@ A simulation in VlasovMethods has three parts.
  3. A **method** advances the model in time. It is built from the model, the time span and the
     time step.
 
-The methods are thin wrappers around
-[GeometricIntegrators](https://github.com/JuliaGNI/GeometricIntegrators.jl). A method holds the
-`GeometricEquations` problem of its model and the integrator that solves it. [`run!`](@ref)
+[`SplittingMethod`](@ref) and [`GeometricIntegrator`](@ref) are thin wrappers around
+[GeometricIntegrators](https://github.com/JuliaGNI/GeometricIntegrators.jl). Such a method holds
+the `GeometricEquations` problem of its model and the integrator that solves it. [`run!`](@ref)
 advances the integrator over the whole time span, writes every state into an HDF5 file, and
 copies the final state back into the distribution of the model.
 
-## The two method types
+[`FlowMapIntegrator`](@ref) is no such wrapper and has no model. It is built from an initial
+distribution, a set of labels and the modes of the potential, and [`run!`](@ref)`(method)` returns
+a [`FlowMapSolution`](@ref). [The flow-map method](flowmap.md) describes it.
+
+## The method types
 
 | method | built by | problem | state | models |
 |:--|:--|:--|:--|:--|
 | [`SplittingMethod`](@ref) | `SplittingMethod(model, tspan, tstep)` | `SODEProblem` | `dist.particles.z`, positions and velocities | particle [`VlasovPoisson`](@ref), [`VlasovWithExternalFields`](@ref) |
 | [`GeometricIntegrator`](@ref) | `GeometricIntegrator(model, tspan, tstep[, method]; solver)` | `ODEProblem` | `dist.particles.v[1, :]` or `vec(dist.values)` | [`LenardBernstein`](@ref), [`ConservativeLenardBernstein`](@ref), [`RescaledConservativeLenardBernstein`](@ref), grid [`VlasovPoisson`](@ref) |
+| [`FlowMapIntegrator`](@ref) | `FlowMapIntegrator(f₀, labels, modes, tspan, tstep; substeps, on_failure)` | none | the labels, positions and velocities, and the potential of each window | none; the 1D1V Vlasov–Poisson equation |
 
 A `SplittingMethod` composes the steps of the parts of a split vector field with the Strang
 composition of GeometricIntegrators. Each step is the exact flow of its part, except for the
@@ -59,6 +64,10 @@ The pages of these models show the loop. The three Lenard–Bernstein operators 
 are also advanced by [`GeometricIntegrator`](@ref), in the table above.
 
 ## The output of `run!`
+
+`run!(method)` of a [`FlowMapIntegrator`](@ref) takes no file and returns a
+[`FlowMapSolution`](@ref), which holds the whole run in memory. This section describes the methods
+that write a file.
 
 `run!(method, h5file)` creates the file `h5file`, or overwrites it. It writes one state per time
 of the solution that `GeometricIntegrators.integrate` returns for the same problem, the initial

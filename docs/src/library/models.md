@@ -12,6 +12,13 @@ Pages = ["methods/splitting.jl", "methods/geometric_integrator.jl",
     "methods/collision_integrator.jl"]
 ```
 
+## The flow-map method
+
+```@autodocs
+Modules = [VlasovMethods]
+Pages = ["flowmap/potential.jl", "flowmap/integrator.jl", "flowmap/solution.jl"]
+```
+
 ## Vlasov–Poisson
 
 ```@autodocs
