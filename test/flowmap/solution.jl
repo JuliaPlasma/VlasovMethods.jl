@@ -158,6 +158,62 @@ end
         @test r.potential.coefficients == go(T.(weights)).potential.coefficients
         @test typeof(given) === typeof(copy(weights)) && given == weights
     end
+
+    for (T, S) in ((Float64, Float32), (Float32, Float64))
+        go(list) = run!(FlowMapIntegrator(unit_density, ParticleDistribution(1, 1, list),
+            FourierModes(T(L), K), (0, 0.6), 0.3))
+        rows = T.(permutedims([x v w]))
+        names = (:x, :v, :w)
+        # each of x, v and w as a parameter: a range of integers, and a matrix in the other
+        # precision, against the run with all three as variables
+        for (i, name) in enumerate(names), kind in (:particle_parameters, :parameters),
+            a in (1:20, permutedims(S.(range(0.1, 2, 20))))
+            others = setdiff(1:3, i)
+            given = copy(a)
+            r = go(ParticleList(rows[others, :];
+                variables = NamedTuple{names[others]}((1:1, 2:2)),
+                (kind => NamedTuple{(name, :tag)}((given, 1:20)),)...))
+            full = copy(rows)
+            full[i, :] .= vec(a)
+            expected = go(ParticleList(full; variables = (x = 1:1, v = 2:2, w = 3:3)))
+            for (labels, reference) in ((r.initial_labels, expected.initial_labels),
+                (r.labels, expected.labels))
+                for n in names
+                    entry = getproperty(labels.particles, n)
+                    @test eltype(entry) === T
+                    @test vec(entry) == vec(getproperty(reference.particles, n))
+                end
+                @test size(getproperty(labels.particles, name)) == size(a)
+                @test labels.particles.tag == 1:20
+            end
+            @test typeof(given) === typeof(copy(a)) && given == a
+        end
+        # one array as both x and v
+        a = collect(T, range(0.1, 2, 20))
+        shared, separate = map((a, copy(a))) do b
+            go(ParticleList(rows[3:3, :]; variables = (w = 1:1,),
+                particle_parameters = (x = a, v = b)))
+        end
+        @test state(shared.labels) == state(separate.labels)
+        @test state(shared.labels) != [a; a]
+        @test a == collect(T, range(0.1, 2, 20))
+        # a list that cannot be written
+        fixed = reshape(range(T(0.1), T(6), 60), 3, 20)
+        readonly, written = map((fixed, Matrix(fixed))) do z
+            go(ParticleList(z; variables = (x = 1:1, v = 2:2, w = 3:3)))
+        end
+        @test state(readonly.labels) == state(written.labels)
+        @test readonly.labels.particles.w == written.labels.particles.w
+    end
+
+    # the method has a copy of the other parameters too
+    tag = collect(1:20)
+    list = ParticleList(permutedims([x v w]); variables = (x = 1:1, v = 2:2, w = 3:3),
+        parameters = (; tag))
+    method = FlowMapIntegrator(
+        unit_density, ParticleDistribution(1, 1, list), modes, (0.0, 1.5), 0.3)
+    tag .= 0
+    @test method.labels.particles.tag == 1:20
 end
 
 @testset "Two precisions" begin

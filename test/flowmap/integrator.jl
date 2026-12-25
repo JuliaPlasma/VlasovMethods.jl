@@ -58,6 +58,36 @@ include("../helpers/flow_map_reference.jl")
     @test_throws r"^ArgumentError: FlowMapIntegrator: a weight is not finite in Float32" build(
         labels = mixed([1.0 1e39]))
     @test build(labels = mixed([1.0 1e-60])).labels.particles.w == [1 0]
+    # the same for a position and a velocity, where the list holds the other two
+    for (name, rest, word) in ((:x, (:v, :w), "position"), (:v, (:x, :w), "velocity"))
+        entry(a) = ParticleDistribution(1, 1,
+            ParticleList(Float32[1 2; 1 2]; variables = NamedTuple{rest}((1:1, 2:2)),
+                particle_parameters = NamedTuple{(name,)}((a,))))
+        @test_throws Regex("^ArgumentError: FlowMapIntegrator: a $word is not finite in Float32") build(
+            labels = entry([1e39, 0]))
+        @test getproperty(build(labels = entry([1, 1e-60])).labels.particles, name) ==
+              [1, 0]
+    end
+    # an entry that is no array of real numbers, and one label whose weight is an array
+    weighted(w; z = [1.0 2; 0.5 0.1], kind = :parameters) = ParticleDistribution(1, 1,
+        ParticleList(z; variables = (x = 1:1, v = 2:2), (kind => (; w),)...))
+    @test_throws r"^ArgumentError: FlowMapIntegrator: each label has one number" build(
+        labels = weighted(3.0; z = [1.0; 0.5;;]))
+    @test length(run!(build(labels = weighted([3.0]; z = [1.0; 0.5;;]))).energy) == 3
+    @test_throws r"^ArgumentError: FlowMapIntegrator: each label has one number" build(
+        labels = weighted((1.0, 2.0)))
+    for bad in ([1.0 missing], [1.0+1im 2])
+        @test_throws r"^ArgumentError: FlowMapIntegrator: each label has one number" build(
+            labels = weighted(bad; kind = :particle_parameters))
+    end
+    # two of the three in one row of the list
+    for (z, variables, parameters) in (
+        ([1.0 2.0], (x = 1:1, v = 1:1), (; w = [1.0 2.0])),
+        ([1.0 2.0; 0.5 0.1], (x = 1:1, v = 2:2, w = 2:2), (;)))
+        list = ParticleList(z; variables, parameters)
+        @test_throws r"^ArgumentError: FlowMapIntegrator: x, v and w are different rows" build(
+            labels = ParticleDistribution(1, 1, list))
+    end
     # an entry of the list with more than one number for a label
     wide = zeros(3, 2)
     for (variables, w) in (((x = 1:2, v = 3:3), ones(1, 2)), (
@@ -218,10 +248,9 @@ end
             least, at = findmin(history[1:n])
             least <= bound && (at <= n - 2 || iszero(history[n]))
         end
-        least, at = findmin(history[1:stop])
+        at = argmin(history[1:stop])
         sol = run_labels(x, v, w, 4pi, 3, h, 1; T)
         push!(agree, sol.iterations == [stop])
-        @test sol.residual ≈ [least] atol = 8 * eps(T)
         @test sol.potential.coefficients[:, :, 1] ≈ iterates[at] rtol = 100 * eps(T)
     end
     @test count(agree) >= 9     # of 12

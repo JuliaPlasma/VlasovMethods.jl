@@ -28,7 +28,7 @@ their own, except for what they removed and narrowed, which is listed in full be
   `run!(method)` takes no file. It throws an `ErrorException` for a window whose field equation is
   singular or does not converge; `on_failure = :warn` lets the second one pass, with a warning and a
   mark in the result. The labels have the charge 1 and the mass 1, in `Float32` or `Float64`; the
-  method keeps a copy, with the weights in the same type.
+  method keeps a copy, with the positions, the velocities and the weights in the same type.
 - **`FourierModes`**`(L, K)` is the space of the `K` lowest pairs of Fourier modes of the period `L`,
   in which `FlowMapIntegrator` looks for the potential.
 - **`flow_map_labels`**`(f₀, modes, (v₁, v₂), nx, nv)` returns the labels of a `FlowMapIntegrator` on

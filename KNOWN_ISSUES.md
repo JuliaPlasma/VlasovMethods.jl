@@ -3017,3 +3017,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-25, the review of the branch that adds `FlowMapIntegrator`; its spec decides
   that the loads are summed in the order of the labels
+
+### K328 · The smallest singular value of a window of a `FlowMapIntegrator` allocates its matrices of labels by coefficients again in each window, and takes as long as the solve of the window or longer.
+
+- **location:** `src/flowmap/integrator.jl` `dX, dV, wdX = zeros(T, N, 2n)`
+- **evidence:** `_smallest_singular_value` makes three matrices of `N × 4K` numbers and one of
+  `N × 2K` for `N` labels and `K` modes at each call, and `run!` calls it once for each window. For
+  strong Landau damping with 8 modes on 32 × 4096 labels in `Float64`, a window of `h = 0.25`, one
+  BLAS thread and Julia 1.13.5 on aarch64, five warm calls in one process allocate 126 MB each and
+  take 0.21 to 0.52 s, garbage collection included. The solve of the same window takes 0.21 s.
+- **kind:** found late
+- **found:** 2026-12-25, the review of the branch that adds `FlowMapIntegrator`; its spec accepts
+  "several arrays of N × 4K numbers" for the singular value, once for each window after the solve

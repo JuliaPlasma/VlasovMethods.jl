@@ -51,14 +51,17 @@ function flow_map_labels(
     return ParticleDistribution(1, 1, list)
 end
 
-# A copy of the labels with the weights in their element type T. The weights are a variable of the
-# list, which has the type T, or a parameter in a type of its own.
+# A copy of the labels that owns x, v and w as arrays in the element type T. Each of the three is a
+# variable of the list or a parameter. A parameter can have another element type, share its memory
+# with another one, or be read-only, such as a range, and a run writes into x and v of a copy.
 function _copy_labels(labels::ParticleDistribution{T}) where {T}
-    p = deepcopy(labels.particles)
-    in_T(params) = haskey(params, :w) ? merge(params, (; w = T.(params.w))) : params
+    p = labels.particles
+    own(params) = NamedTuple{keys(params)}(map(keys(params), values(params)) do name, a
+        name in (:x, :v, :w) ? copyto!(Array{T}(undef, size(a)), a) : deepcopy(a)
+    end)
     return ParticleDistribution(1, 1,
-        ParticleList(p.list, p.views, in_T(p.params), p.variables, p.indices, p.species,
-            p.speciesindex, in_T(p.pparams)))
+        ParticleList(Matrix{T}(p.list); variables = p.indices, parameters = own(p.params),
+            particle_parameters = own(p.pparams), p.species, p.speciesindex))
 end
 
 # The largest position, 1/√eps periods. Beyond it the phase k₁ x has lost half of its digits.
@@ -86,8 +89,8 @@ potentials of the windows define this map. The scheme is a discretisation of Low
   - `labels`: a `ParticleDistribution(1, 1, …)` with the positions `x`, the velocities `v` and the
     weights `w`, such as that of [`flow_map_labels`](@ref). A label stands for the mass `w`, with
     the charge 1 and the mass 1. A label of weight zero is a tracer. The method keeps a copy, with
-    the weights in the element type of the labels. This type, `Float32` or `Float64`, is that of
-    the run.
+    the positions, the velocities and the weights in the element type of the labels. This type,
+    `Float32` or `Float64`, is that of the run.
   - `modes`: the [`FourierModes`](@ref) of the potential.
   - `tspan`: the first and the last time. The run has as many whole windows as fit into the span.
   - `tstep`: the length ``h`` of a window.
@@ -143,11 +146,12 @@ give. The energy is not conserved exactly.
 
 The constructor throws an `ArgumentError` for labels of another dimension, element type, charge or
 mass, for a list that is empty or has not one number for each label in each of `x`, `v` and `w`,
-for a number that is not finite, a negative weight, weights whose sum overflows or a position
-beyond ``L / \sqrt\varepsilon``, for an `f₀` that does not take two numbers, for a period that is
-zero in the element type of the labels or so small that the second derivative of a mode overflows,
-for a `tstep` that is not positive or at most ``16 \, \varepsilon \max(|t_0|, |t_1|)``, for a
-`tspan` that decreases or whose length overflows, and for a wrong `substeps` or `on_failure`.
+for two of these three in the same row of the list, for a number that is not finite in the element
+type of the labels, a negative weight, weights whose sum overflows or a position beyond
+``L / \sqrt\varepsilon``, for an `f₀` that does not take two numbers, for a period that is zero in
+the element type of the labels or so small that the second derivative of a mode overflows, for a
+`tstep` that is not positive or at most ``16 \, \varepsilon \max(|t_0|, |t_1|)``, for a `tspan`
+that decreases or whose length overflows, and for a wrong `substeps` or `on_failure`.
 
 [`run!`](@ref) throws an `ErrorException` that names the window
 
@@ -178,12 +182,18 @@ struct FlowMapIntegrator{T, F, D <: ParticleDistribution{T, 1, 1}} <: ParticleMe
         all(name -> hasproperty(particles, name), (:x, :v, :w)) ||
             refuse("the particle list of the labels has the entries x, v and w")
         length(particles) >= 1 || refuse("there are no labels")
-        length(particles.x) == length(particles.v) == length(particles.w) ==
-        length(particles) || refuse("each label has one number in each of x, v and w")
-        all(isfinite, particles.x) || refuse("a position is not finite")
-        all(isfinite, particles.v) || refuse("a velocity is not finite")
+        numbers(a) = a isa AbstractArray && length(a) == length(particles) &&
+                     all(q -> q isa Real, a)
+        numbers(particles.x) && numbers(particles.v) && numbers(particles.w) ||
+            refuse("each label has one number in each of x, v and w")
+        # a run writes the last positions and velocities into the rows of a copy
+        indices = [i for (name, i) in pairs(particles.indices) if name in (:x, :v, :w)]
+        allunique(only(axes(particles.list, 1)[i]) for i in indices) ||
+            refuse("x, v and w are different rows of the particle list")
         own = _copy_labels(labels)
-        w = own.particles.w
+        (; x, v, w) = own.particles
+        all(isfinite, x) || refuse("a position is not finite in $T")
+        all(isfinite, v) || refuse("a velocity is not finite in $T")
         all(isfinite, w) || refuse("a weight is not finite in $T")
         isfinite(sum(w)) || refuse("the sum of the weights is not finite in $T")
         all(>=(0), w) || refuse("a weight is negative")
@@ -198,7 +208,7 @@ struct FlowMapIntegrator{T, F, D <: ParticleDistribution{T, 1, 1}} <: ParticleMe
         isfinite(2 * T(pi) * modes.K / L * sqrt(2 / L)) ||
             refuse("the period $L is too small for K = $(modes.K): the second derivative of a " *
                    "mode overflows in $T")
-        reach = maximum(abs, particles.x)
+        reach = maximum(abs, x)
         reach <= _largest_position(converted) ||
             refuse("the position $reach is more than 1/√eps periods from the origin, where " *
                    "its phase has lost half of its digits")
