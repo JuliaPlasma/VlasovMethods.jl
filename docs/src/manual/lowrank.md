@@ -34,9 +34,10 @@ orthonormalisations return `Q` and `R` of `A = Q R`, with ``h_x Q^\mathsf{T} Q =
 
 [`LowRankDistribution`](@ref) holds the factor space, the factors `X`, `S` and `V`, the number
 `nfixed` of leading columns of `V` that span fixed velocity modes, and the ``L^2`` norm
-`discarded` of the part that the truncation of the last step dropped. It factorises the node
-values of a grid distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of
-`V` span 1, ``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the
+`discarded` of the part that the truncation of the last step dropped. A step that truncates a
+state twice, as [`LowRankParitySplitting`](@ref) does with ``f^-``, stores the sum of the two
+norms there, an upper bound of the loss. The distribution factorises the node values of a grid
+distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of `V` span 1, ``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the
 part of ``f`` outside them. The factorisation is then the weighted orthogonal projection of ``f``
 onto the span of `V`, which keeps the density, the momentum and the energy of ``f``:
 
@@ -348,7 +349,8 @@ S-step runs on the closed spatial space ``[\hat{X}, 1, G \hat{X}]``, and a secon
 ``f^-``. Its substeps are implicit midpoint steps, and its truncations keep the fixed modes'
 moments exactly, so the step keeps ``H`` and the mass to round-off, by its formulation, and keeps
 `nfixed`. In the example, `energy_drift` is the relative change of the physical energy ``H``, and
-`discarded` combines the norms that the truncations of the two parts drop in the last step:
+`discarded` combines the norms that the truncations of the two parts drop in the last step, an
+upper bound of the ``L^2`` norm of the loss, because ``f^-`` is truncated twice:
 
 ```@example lowrank
 Y = LowRankParityDistribution(dist, (6, 6))
