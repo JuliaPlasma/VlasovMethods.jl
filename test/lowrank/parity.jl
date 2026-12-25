@@ -1,5 +1,5 @@
 using HDF5: h5read
-using LinearAlgebra: I, dot, istriu, norm, svd, svdvals
+using LinearAlgebra: LinearAlgebra, I, dot, istriu, mul!, norm, svd, svdvals
 using PoissonSolvers: FFTWBasis, Potential
 using Random: Xoshiro, rand, randn
 using Test
@@ -1367,6 +1367,60 @@ end
         @test held == before
         @test !isequal(factors(Z)[2:end], before)
         @test eltype(Z.plus.S) === eltype(Z.plus.X) === eltype(Z.minus.V) === T
+    end
+end
+
+@testset "discarded, $T, $truncation" for T in (Float64, Float32),
+    truncation in (:unweighted, :weighted)
+
+    (; dist, Y, field) = fixture(T; rank = (3, 2), f₀ = asymmetric(T))
+    l2(f) = sqrt(step(dist.x) * step(dist.v)) * norm(f)
+    check_parity_discarded(Y, field, T(0.05), l2; truncation)
+end
+
+# the Green's matrix `G`, which counts the potentials it evaluates and throws at number `last`
+struct ThrowingGreen{T} <: AbstractMatrix{T}
+    G::Matrix{T}
+    calls::Base.RefValue{Int}
+    last::Int
+end
+
+Base.size(A::ThrowingGreen) = size(A.G)
+Base.getindex(A::ThrowingGreen, i::Int, j::Int) = A.G[i, j]
+function LinearAlgebra.mul!(ϕ::AbstractVector, A::ThrowingGreen, ρ::AbstractVector)
+    A.calls[] += 1
+    A.calls[] == A.last && error("the potential $(A.last) of the test")
+    return mul!(ϕ, A.G, ρ)
+end
+
+# The first and the last potential of a step are those of the two f⁻ substeps, and the others are
+# those of the f⁺ step.
+@testset "a step that throws in any substep leaves the state, $T, $truncation" for T in (
+        Float64, Float32),
+    truncation in (:unweighted, :weighted)
+
+    (; Y, field) = fixture(T; rank = (3, 2), f₀ = asymmetric(T))
+    method = LowRankParitySplitting((3, 2); truncation)
+    Y.plus.discarded, Y.minus.discarded = T(0.25), T(0.5)
+    everything(Z) = (factors(Z), Z.plus.nfixed, Z.minus.nfixed,
+        Z.plus.discarded, Z.minus.discarded)
+    before = everything(Y)
+    function stepped(last)
+        Z = undiscarded_copy(Y)
+        Z.plus.discarded, Z.minus.discarded = Y.plus.discarded, Y.minus.discarded
+        G = ThrowingGreen(Matrix{T}(field.G), Ref(0), last)
+        w = LowRankFields1D1V(Z.plus.space, G)
+        return Z, G, () -> lowrank_step!(Z, method, w, 0, T(0.05))
+    end
+    Z, G, step! = stepped(0)
+    step!()
+    n = G.calls[]
+    @test n > 4
+    @test everything(Z) != before
+    for last in 1:n
+        Z, _, step! = stepped(last)
+        @test_throws "the potential $last of the test" step!()
+        @test everything(Z) == before
     end
 end
 

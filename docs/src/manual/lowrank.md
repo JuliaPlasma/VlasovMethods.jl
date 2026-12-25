@@ -32,12 +32,15 @@ orthonormalisations return `Q` and `R` of `A = Q R`, with ``h_x Q^\mathsf{T} Q =
 
 ## The low-rank distribution
 
-[`LowRankDistribution`](@ref) holds the factor space, the factors `X`, `S` and `V`, and the
-number `nfixed` of leading columns of `V` that span fixed velocity modes. It factorises the node
-values of a grid distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of
-`V` span 1, ``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the
-part of ``f`` outside them. The factorisation is then the weighted orthogonal projection of ``f``
-onto the span of `V`, which keeps the density, the momentum and the energy of ``f``:
+[`LowRankDistribution`](@ref) holds the factor space, the factors `X`, `S` and `V`, the number
+`nfixed` of leading columns of `V` that span fixed velocity modes, and the ``L^2`` norm
+`discarded` of the part that the truncation of the last step dropped. A step that truncates a
+state twice, as [`LowRankParitySplitting`](@ref) does with ``f^-``, stores the sum of the two
+norms there, an upper bound of the loss. The distribution factorises the node values of a grid
+distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of `V` span 1,
+``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the part of ``f``
+outside them. The factorisation is then the weighted orthogonal projection of ``f`` onto the
+span of `V`, which keeps the density, the momentum and the energy of ``f``:
 
 ```@example lowrank
 using VlasovMethods
@@ -187,17 +190,28 @@ weights of the grid replaced by the inner products of the space: the new bases a
 S-step starts from ``(\hat{X}^\mathsf{T} M_x X) S (V^\mathsf{T} M_v \hat{V})``. The singular
 values of the core are then those of the spline, so the tolerance of
 `AugmentedBUG(tol; rmin, rmax)` bounds the ``L^2`` norm of the discarded part, unless `rmax`
-binds: then the step discards more than `tol` allows and does not report it. The spline field
-needs a small step: on the cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the
-spectral radius of the linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the
-Maxwellian ``M``, is about ``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below
-about ``4.7 \cdot 10^{-4}``.
+binds: then the step discards more than `tol` allows. On either space the step sets `Y.discarded`
+to that norm, which a caller compares with `tol`. The spline field needs a small step: on the
+cubic splines of 16 × 97 cells of ``[0, 4\pi) \times [-25, 25]``, the spectral radius of the
+linearised field at ``(1 + 0.3 \cos(x/2)) M(v - \sin(x/2))``, with the Maxwellian ``M``, is about
+``6 \cdot 10^3``, so an RK4 substep is stable only for ``\tau`` below about
+``4.7 \cdot 10^{-4}``.
 
 [`LowRankIntegrator`](@ref)`(Y, method, field, tspan, tstep)` holds a run of a method whose
 `lowrank_step!` keeps the rank, or of `AugmentedBUG(tol; rmin, rmax)`, whose rank stays within
-`rmax`. [`run!`](@ref) writes the times, the ranks and the factors of every state into an HDF5
-file, with the file attribute `status`, and it stops with an error, after it sets `status`, at a
-step that grows the rank beyond the columns that it stores.
+`rmax`. [`run!`](@ref) writes the times, the ranks, the norms `discarded` and the factors of every
+state into an HDF5 file, with the file attribute `status`, and it stops with an error, after it
+sets `status`, at a step that grows the rank beyond the columns that it stores.
+
+[`invariants`](@ref)`(field, Y)` returns the mass, the momentum, the physical energy `energy`, the
+energy `evolved_energy` of the gauge and of the velocity closure of `field`, the ``L^2`` norm, the
+least value at the nodes and `discarded` of a low-rank state, from its factors:
+
+```@example lowrank
+Y = LowRankDistribution(dist, 4)
+lowrank_step!(Y, AugmentedBUG(1e-10; rmax = 4), field, 0.0, 0.05)
+invariants(field, Y)
+```
 
 ## The projector splitting
 
@@ -335,21 +349,21 @@ constant right-hand side, a step of ``f^+`` with ``f^-`` frozen, an augmented BU
 S-step runs on the closed spatial space ``[\hat{X}, 1, G \hat{X}]``, and a second half step of
 ``f^-``. Its substeps are implicit midpoint steps, and its truncations keep the fixed modes'
 moments exactly, so the step keeps ``H`` and the mass to round-off, by its formulation, and keeps
-`nfixed`:
+`nfixed`. In the example, `energy_drift` is the relative change of the physical energy ``H``, and
+`discarded` combines the norms that the truncations of the two parts drop in the last step, an
+upper bound of the ``L^2`` norm of the loss, because ``f^-`` is truncated twice:
 
 ```@example lowrank
 Y = LowRankParityDistribution(dist, (6, 6))
 field = VlasovMethods.LowRankFields1D1V(Y.plus.space, model.work)
 method = LowRankParitySplitting((6, 6))
-energy(f) = (ρ = step(dist.v) .* vec(sum(f; dims = 2));
-             step(dist.x) * (step(dist.v) * sum(f .* (collect(dist.v)' .^ 2 ./ 2)) +
-                             ρ' * model.work * ρ / 2))
-H₀ = energy(GridDistribution(Y).values)
+H₀ = invariants(field, Y).energy
 for n in 0:9
     lowrank_step!(Y, method, field, 0.05n, 0.05)
 end
+(; energy, discarded) = invariants(field, Y)
 (ranks = (size(Y.plus.S, 1), size(Y.minus.S, 1)), nfixed = (Y.plus.nfixed, Y.minus.nfixed),
- energy_drift = abs(energy(GridDistribution(Y).values) - H₀) / H₀)
+ energy_drift = abs(energy - H₀) / H₀, discarded = discarded)
 ```
 
 ## The low-rank parity splitting on a spline state

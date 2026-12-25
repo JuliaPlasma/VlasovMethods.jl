@@ -22,6 +22,12 @@ factors to `Y`, possibly of another rank, and sets `nfixed = 0`; the parity step
 `truncation = :weighted`.
 The entries of `Y` are not checked.
 
+The step sets `Y.discarded` to the ``L^2`` norm of the part of ``f`` that its own truncation
+drops, not added to that of earlier steps: the norm of the dropped singular values for
+`AugmentedBUG` and `MidpointBUG`, and zero for `BUG` and `ProjectorSplitting`, which do not
+truncate. The parity steps set it on both parts of `Y`. It is `NaN` where a core that is not finite
+skips the truncation, and a step that throws or, for the parity steps, that has `τ = 0` leaves it.
+
 [`LowRankIntegrator`](@ref) and [`run!`](@ref) take a run of steps of a `LowRankDistribution`.
 """
 function lowrank_step! end
@@ -93,6 +99,91 @@ function _check_field_workspace(space::AbstractFactorSpace{TS},
             "field.kinetic[$j] = $(kinetic[j]) differs from expected $expected"))
     end
     return nothing
+end
+
+@doc raw"""
+    invariants(field, Y)
+
+The invariants of the low-rank state `Y`, a [`LowRankDistribution`](@ref) or a
+[`LowRankParityDistribution`](@ref), as the named tuple
+`(; mass, momentum, energy, evolved_energy, l2, minimum, discarded)` in the element type of `Y`.
+`field` is the workspace that [`lowrank_step!`](@ref) takes for `Y`, a
+[`VlasovMethods.LowRankFields1D1V`](@ref) or a [`VlasovMethods.SplineLowRankFields1D1V`](@ref).
+
+The first six are those of `invariants(model, state)` for the full-order state of the same values,
+with the gauge of `field`, except for `evolved_energy` with the [`BoundedVelocityClosure`](@ref):
+the integrals are the rectangle sums over the nodes of the grid, or the tensor quadrature of the
+two spline bases, and `minimum` is the least value at these nodes. `energy` is the physical energy
+``H = \int\!\!\int \frac{v^2}{2} f \, dx \, dv + \frac{1}{2} \int (\phi')^2 \, dx``.
+`evolved_energy` is the energy whose gradient the fields of `field` take:
+
+| `field` | `evolved_energy` |
+|:--|:--|
+| a grid with the [`PeriodicVelocityClosure`](@ref) | `energy` |
+| a grid with the [`BoundedVelocityClosure`](@ref) | ``H`` without the two end nodes of the velocity grid, in the kinetic energy and in the density |
+| splines with [`UnshiftedKineticEnergy`](@ref) | `energy` |
+| splines with [`ShiftedKineticEnergy`](@ref) | ``\tilde{H} = H - (V^2/2) M``, with the mass ``M`` |
+
+`discarded` is the ``L^2`` norm of the part that the truncation of the last step dropped: the field
+`Y.discarded`, or `hypot(Y.plus.discarded, Y.minus.discarded)` of a parity state, whose parts are
+orthogonal in ``L^2``. After a step of [`LowRankParitySplitting`](@ref), which truncates ``f^-``
+twice, it is an upper bound of that norm.
+
+The values come from the factors, without an ``n_x \times n_v`` array; `minimum` reads the
+``n_x n_v`` values one velocity node at a time. The call changes neither `Y` nor a value of `field`
+that a step reads. A state that holds a `NaN` or an `Inf` does not throw: its mass, energies and
+norm are not finite. Throws an `ArgumentError` for a `field` that does not match the factor space of
+`Y`, by the check of `lowrank_step!`.
+"""
+function invariants(field::Union{LowRankFields1D1V, SplineLowRankFields1D1V},
+        Y::LowRankDistribution)
+    _check_field_workspace(Y.space, field, "invariants")
+    return (; _factored_invariants(field, Y.space, Y.X * Y.S, Y.V)..., Y.discarded)
+end
+
+# The invariants but `discarded` of f = K Wᵀ, for factors that need not be orthonormal, as the
+# values of the grid nodes.
+function _factored_invariants(field::LowRankFields1D1V, space, K::Matrix{T},
+        W::Matrix{T}) where {T}
+    hx, hv = step(space.x), step(space.v)
+    v = Vector{T}(space.v)
+    mx = hx .* vec(sum(K; dims = 1))
+    sums = vec(sum(W; dims = 1))
+    # the energy of the kinetic energy k per velocity node and the velocity sums u of W
+    function energy(k, u)
+        ρ = hv .* (K * u)
+        return hv * dot(mx, W' * k) + hx * dot(ρ, field.G, ρ) / 2
+    end
+    physical = energy(v .^ 2 ./ 2, sums)
+    evolved = _bounded(field) ? energy(field.kinetic, _velocity_sum(W, field)) : physical
+    return (; mass = hv * dot(mx, sums), momentum = hv * dot(mx, W' * v),
+        energy = physical, evolved_energy = evolved,
+        l2 = sqrt(hx * hv) * _factored_norm(K, W), minimum = _factored_minimum(K, W))
+end
+
+# as the coefficients of the spline basis, with the tables and weights of the tensor quadrature
+function _factored_invariants(field::SplineLowRankFields1D1V, space, K::Matrix{T},
+        W::Matrix{T}) where {T}
+    (; wx, wv, k0, k1) = field
+    Kq, Wq = field.Φ0 * K, field.Ψ0 * W
+    mx = Kq' * wx
+    integral(g) = dot(mx, Wq' * (wv .* g))
+    ϕ = _potential!(Vector{T}(undef, size(K, 1)), K, W, field)
+    field_energy = dot(ϕ, space.Mx * (K * (W' * field.ιv))) / 2
+    return (; mass = integral(one(T)), momentum = integral(k1),
+        energy = integral(k1 .^ 2 ./ 2) + field_energy,
+        evolved_energy = integral(k0) + field_energy,
+        l2 = _factored_norm(sqrt.(wx) .* Kq, sqrt.(wv) .* Wq),
+        minimum = _factored_minimum(Kq, Wq))
+end
+
+# ‖K Wᵀ‖_F = ‖R_K R_Wᵀ‖_F with the triangular factors of the QR of K and of W
+_factored_norm(K, W) = norm(qr(K).R * qr(W).R')
+
+# the least entry of K Wᵀ, one column at a time
+function _factored_minimum(K::Matrix{T}, W::Matrix{T}) where {T}
+    f = Vector{T}(undef, size(K, 1))
+    return minimum(minimum(mul!(f, K, w)) for w in eachrow(W))
 end
 
 # One step of the classical RK4 tableau, b = (1, 2, 2, 1)/6, of ẏ = rhs(y, s) over [t, t + τ],
@@ -228,12 +319,13 @@ not store, such as `Int128`, `Float16` or `BigFloat`; an existing file is then l
 
 Time `t₀` is the initial state, written before any step, and step `s` is the `s`-th call of
 `lowrank_step!`, which writes the time `t₀ + s · tstep`. The file holds the datasets `t` of the
-`nt` times, `rank` of the `nt` ranks, and `X` of size `(nx, R, nt)`, `S` of size `(R, R, nt)`
-and `V` of size `(nv, R, nt)`, zero beyond the rank of each state, with `R` the rank of `Y` or,
-for `AugmentedBUG(tol; rmin, rmax)`, `min(rmax, nx, nv)`.
+`nt` times, `rank` of the `nt` ranks, `discarded` of the `nt` values of `Y.discarded` after each
+step, in the element type of `Y` and zero at `t₀`, and `X` of size `(nx, R, nt)`, `S` of size
+`(R, R, nt)` and `V` of size `(nv, R, nt)`, zero beyond the rank of each state, with `R` the rank
+of `Y` or, for `AugmentedBUG(tol; rmin, rmax)`, `min(rmax, nx, nv)`.
 
 A step that leaves `all(isfinite, Y.S)` false stops the run without an error: nothing is written
-for it, its `rank` and factors stay zero, and the file attribute `status` is
+for it, its `rank`, `discarded` and factors stay zero, and the file attribute `status` is
 `"failed at step <s>"`. A step that leaves a rank `r > R` stops the run the same way, with
 `status` set to `"failed at step <s>: rank <r> beyond the <R> stored columns"`, and then throws
 an `ArgumentError`. A step that throws sets `status` to `"failed at step <s>: <E>"`, with `E`
@@ -256,6 +348,7 @@ function run!(int::LowRankIntegrator, h5file)
     h5open(h5file, "w") do h5
         h5t = create_dataset(h5, "t", eltype(times), (nt,); chunk = (1,))
         h5r = create_dataset(h5, "rank", Int, (nt,); chunk = (1,))
+        h5d = create_dataset(h5, "discarded", DT, (nt,); chunk = (1,))
         h5X = create_dataset(h5, "X", DT, (nx, R, nt); chunk = (nx, R, 1))
         h5S = create_dataset(h5, "S", DT, (R, R, nt); chunk = (R, R, 1))
         h5V = create_dataset(h5, "V", DT, (nv, R, nt); chunk = (nv, R, 1))
@@ -267,6 +360,8 @@ function run!(int::LowRankIntegrator, h5file)
             S[axes(Y.S)...] .= Y.S
             V[:, axes(Y.V, 2)] .= Y.V
             h5t[n], h5r[n] = times[n], size(Y.S, 1)
+            # no step of the run made the initial state
+            h5d[n] = n == 1 ? zero(DT) : Y.discarded
             h5X[:, :, n], h5S[:, :, n], h5V[:, :, n] = X, S, V
             return nothing
         end

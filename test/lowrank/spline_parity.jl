@@ -1276,6 +1276,16 @@ end
     end
 end
 
+@testset "discarded, $T, $truncation" for T in PRECISIONS,
+    truncation in (:unweighted, :weighted)
+
+    P = fixture_A(T)
+    Y = LowRankParityDistribution(
+        TensorSplineDistribution(P.xb, P.vb, asymmetric(T)), (3, 2))
+    l2(F) = norm(P.space.Ux * F * P.space.Uv')
+    check_parity_discarded(Y, P.w, T(0.05), l2; truncation)
+end
+
 @testset "held spline factors survive the next step, $T" for T in PRECISIONS
     P = fixture_A(T)
     τ = T(1e-3)

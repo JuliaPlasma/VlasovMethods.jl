@@ -143,7 +143,8 @@ end
 
 # The truncation of f = K Vᵀ that keeps K[:, 1:m] V[:, 1:m]ᵀ, as the method for a grid space does,
 # in the L² norm of the space: with V orthonormal in Mv, the L² norm of K Vᵀ is ‖Ux K‖_F, the rest
-# is truncated by the SVD of Ux K⊥, and `tol` is relative to ‖Ux K‖_F.
+# is truncated by the SVD of Ux K⊥, and `tol` is relative to ‖Ux K‖_F. The last value is the norm
+# of the dropped singular values.
 function _truncate_keeping_moments(space::SplineFactorSpace, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, nfixed; tol, minrank, rank) where {T}
     Ux = space.Ux
@@ -158,7 +159,7 @@ function _truncate_keeping_moments(space::SplineFactorSpace, K::AbstractMatrix{T
     r = tol ≥ 1 ? lo : clamp(_least_rank(F.S, tol * ν), lo, hi)
     Q₁ = F.V[:, 1:r]
     X, S = orthonormalize_x(space, hcat(K[:, 1:m], K⊥ * Q₁))
-    return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁)
+    return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁), norm(view(F.S, (r + 1):n))
 end
 
 # Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted

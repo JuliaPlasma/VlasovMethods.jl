@@ -716,10 +716,12 @@ function reference_augmented(X, S, V, w, space, t, τ, ws)
 end
 
 function reference_truncate(method, X̂, Ŝ, V̂, r)
-    all(isfinite, Ŝ) || return X̂[:, 1:r], fill(eltype(Ŝ)(NaN), r, r), V̂[:, 1:r]
+    T = eltype(Ŝ)
+    all(isfinite, Ŝ) || return X̂[:, 1:r], fill(T(NaN), r, r), V̂[:, 1:r], T(NaN)
     F = svd(Ŝ)
     r₁ = RVM._truncation_rank(method, F.S, r)
-    return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁]
+    return X̂ * F.U[:, 1:r₁], Matrix(Diagonal(F.S[1:r₁])), V̂ * F.V[:, 1:r₁],
+    norm(F.S[(r₁ + 1):end])
 end
 
 function reference_bug_step(::RVM.BUG, X, S, V, w, space, t, τ)
@@ -727,7 +729,7 @@ function reference_bug_step(::RVM.BUG, X, S, V, w, space, t, τ)
     K, L = reference_klsteps(X, S, V, w, t, τ, ws)
     X₁, V₁ = reference_basis_x(space, K), reference_basis_v(space, L)
     S₀ = RVM.inner_x(space, X₁, X) * S * RVM.inner_v(space, V, V₁)
-    return X₁, reference_sstep(X₁, S₀, V₁, w, t, τ, ws), V₁
+    return X₁, reference_sstep(X₁, S₀, V₁, w, t, τ, ws), V₁, zero(eltype(S))
 end
 
 function reference_bug_step(method::RVM.AugmentedBUG, X, S, V, w, space, t, τ)
@@ -1249,6 +1251,82 @@ function with_reference_path(f)
         return Base.invokelatest(f)
     finally
         foreach(Base.delete_method, setdiff(Base.invokelatest(kernel_methods), before))
+    end
+end
+
+# a state with a momentum of 6.28 that is not symmetric under (x, v) → (-x, -v)
+function asymmetric(T)
+    (x, v) -> (1 + T(0.3) * cos(x / 2) + T(0.1) * sin(x)) *
+              (exp(-(v - T(0.5))^2 / 2) + T(0.2) * v^2 * exp(-v^2 / 2) * sin(x / 2)) /
+              sqrt(T(2π))
+end
+
+# a copy of a parity state, whose parts have discarded nothing
+function undiscarded_copy(Y)
+    part(p) = RVM.LowRankDistribution(
+        p.space, copy(p.X), copy(p.S), copy(p.V); nfixed = p.nfixed)
+    return RVM.LowRankParityDistribution(copy(Y.f0), part(Y.plus), part(Y.minus))
+end
+
+# `discarded` of the parts after steps of LowRankParitySplitting of length τ from Y at its ranks.
+# The expected values are the norms `l2` of the differences between each substep and the same
+# substep without a bound of the rank, from one state; f⁻ is truncated in two substeps, and its
+# value is the sum of the two norms. A difference of two dense matrices has the round-off
+# eps(T) ‖f‖, which sets the tolerance.
+function check_parity_discarded(Y, field, τ, l2; truncation)
+    T = eltype(Y)
+    ranks = (size(Y.plus.S, 1), size(Y.minus.S, 1))
+    nx, nv = size(Y)
+    method = RVM.LowRankParitySplitting(ranks; truncation)
+    whole = RVM.LowRankParitySplitting(
+        (min(nx, cld(nv, 2)), min(nx, fld(nv, 2))); truncation, minrank = ranks)
+    values(p) = p.X * p.S * p.V'
+    norm_f = l2(Y.f0' .+ values(Y.plus) .+ values(Y.minus))
+    close(a, b) = abs(a - b) ≤ (T === Float64 ? 1e-9 : 1e-2) * b
+
+    Z = undiscarded_copy(Y)
+    function cut(substep!, part, h)
+        U = undiscarded_copy(Z)
+        substep!(U, whole, field, h)
+        substep!(Z, method, field, h)
+        return l2(values(getfield(Z, part)) - values(getfield(U, part)))
+    end
+    first⁻ = cut(RVM._parity_fminus_substep!, :minus, τ / 2)
+    f⁺ = cut(RVM._parity_fplus_step!, :plus, τ)
+    second⁻ = cut(RVM._parity_fminus_substep!, :minus, τ / 2)
+    @test min(first⁻, second⁻, f⁺) > norm_f / 1000
+
+    Y = undiscarded_copy(Y)
+    RVM.lowrank_step!(Y, method, field, 0, τ)
+    @test Y.plus.discarded isa T && Y.minus.discarded isa T
+    @test close(Y.plus.discarded, f⁺)
+    @test close(Y.minus.discarded, first⁻ + second⁻)
+    @test RVM.invariants(field, Y).discarded == hypot(Y.plus.discarded, Y.minus.discarded)
+
+    # the second step reports its own part alone
+    alone = undiscarded_copy(Y)
+    RVM.lowrank_step!(Y, method, field, 0, τ)
+    RVM.lowrank_step!(alone, method, field, 0, τ)
+    @test (Y.plus.discarded, Y.minus.discarded) ==
+          (alone.plus.discarded, alone.minus.discarded)
+
+    # a step of length zero and a step that throws after the first truncation of f⁻ leave both
+    kept = (Y.plus.discarded, Y.minus.discarded)
+    RVM.lowrank_step!(Y, method, field, 0, 0)
+    @test (Y.plus.discarded, Y.minus.discarded) == kept
+    refused = RVM.LowRankParitySplitting(
+        ranks; truncation, stage2_solver = :gmres, max_iterations = 0)
+    @test_throws r"^the K-substep Newton–GMRES solve of LowRankParitySplitting returned MAXITERS" RVM.lowrank_step!(
+        Y, refused, field, 0, τ)
+    @test (Y.plus.discarded, Y.minus.discarded) == kept
+
+    # a core that is not finite gives NaN
+    for part in (:plus, :minus)
+        Z = undiscarded_copy(Y)
+        getfield(Z, part).S[1, 1] = T(NaN)
+        RVM.lowrank_step!(Z, method, field, 0, τ)
+        @test isnan(getfield(Z, part).discarded)
+        @test isnan(RVM.invariants(field, Z).discarded)
     end
 end
 

@@ -584,6 +584,100 @@ for T in (Float64, Float32)
     end
 end
 
+# The expected value is the L² norm of the difference between a step and the same step without a
+# bound of the rank. That difference has the absolute round-off eps(T) ‖f‖, and the discarded part
+# is above 1e-5, which sets the relative tolerance.
+@testset "discarded, $T" for T in (Float64, Float32)
+    rtol = T === Float64 ? 1e-9 : 1e-2
+    fx = fixture(T, 16, 32; r = 4, f₀ = rank_four(T))
+    τ = T(0.05)
+    step!(Y, method) = lowrank_step!(Y, method, fx.w, zero(T), τ)
+    distance(A, B) = sqrt(fx.d.hx * fx.d.hv) * norm(reconstruction(A) - reconstruction(B))
+    bounded = AugmentedBUG(1e-10; rmax = 4)
+
+    # each step reports its own part alone, and a step that drops nothing reports 0
+    @test fx.Y.discarded === zero(T)
+    Y = copy_state(fx.Y)
+    for _ in 1:2
+        Yu = copy_state(Y)
+        step!(Yu, AugmentedBUG(0; rmax = 16))
+        @test Yu.discarded === zero(T)
+        step!(Y, bounded)
+        δ = distance(Y, Yu)
+        @test size(Y.S, 1) == 4 && δ > 1e-5
+        @test Y.discarded isa T
+        @test isapprox(Y.discarded, δ; rtol)
+    end
+
+    # the last value of the truncation, for each method that truncates: the norm of the dropped
+    # singular values, and NaN for a core that is not finite
+    X̂, V̂ = T.(cos.((1:16) .* (1:6)' ./ 7)), T.(sin.((1:24) .* (1:6)' ./ 5))
+    Ŝ = T.(cos.((1:6) .* (2:7)' ./ 3))
+    σ = svdvals(Ŝ)
+    @test σ[4] < norm(σ[4:end]) * (1 - T(0.01))
+    for method in (AugmentedBUG(), AugmentedBUG(0; rmax = 3), MidpointBUG())
+        @test VlasovMethods._truncate(method, X̂, Ŝ, V̂, 3)[4] ≈ norm(σ[4:end]) rtol = 64 *
+                                                                                     eps(T)
+        @test isnan(VlasovMethods._truncate(method, X̂, T(Inf) .* Ŝ, V̂, 3)[4])
+    end
+    Yₘ = copy_state(fx.Y)
+    step!(Yₘ, MidpointBUG())
+    @test Yₘ.discarded > 1e-5
+
+    # a refused step and a step that throws leave the value
+    kept = Y.discarded
+    one_iteration = ProjectorSplitting(
+        :lie; substeps = ImplicitMidpointSubsteps(; max_iterations = 1))
+    @test_throws r"^ArgumentError: the step τ is not finite" lowrank_step!(
+        Y, bounded, fx.w, zero(T), T(NaN))
+    @test_throws r"^ArgumentError: the rank 4 of the state is not in rmin:rmax" step!(
+        Y, AugmentedBUG(0; rmax = 3))
+    @test_throws r"^the K-substep solve of ImplicitMidpointSubsteps returned MAXITERS" step!(
+        Y, one_iteration)
+    @test Y.discarded === kept > 0
+
+    # a method that does not truncate sets 0
+    for method in (BUG(), ProjectorSplitting(:lie), ProjectorSplitting(:strang),
+        ProjectorSplitting(:lie; substeps = ImplicitMidpointSubsteps()),
+        ProjectorSplitting(:strang; substeps = ImplicitMidpointSubsteps()))
+        Z = copy_state(fx.Y)
+        Z.discarded = one(T)
+        step!(Z, method)
+        @test Z.discarded === zero(T)
+    end
+
+    # the truncation of AugmentedBUG applies at τ = 0: tol = 0.6 drops 1/2 and 1/4
+    Z = LowRankDistribution(fx.Y.space, fx.Y.X[:, 1:3], T[1 0 0; 0 0.5 0; 0 0 0.25],
+        fx.Y.V[:, 1:3])
+    lowrank_step!(Z, AugmentedBUG(0.6; rmax = 3), fx.w, zero(T), zero(T))
+    @test Z.discarded ≈ sqrt(T(5) / 16) rtol = 64 * eps(T)
+
+    # a core that is not finite gives NaN
+    for method in (bounded, AugmentedBUG(), MidpointBUG())
+        Z = copy_state(fx.Y)
+        Z.S[1, 1] = T(NaN)
+        step!(Z, method)
+        @test isnan(Z.discarded)
+    end
+
+    # the dataset of a run: 0 at t₀, also from a state whose last step discarded a part
+    file = joinpath(mktempdir(), "discarded.h5")
+    Yr, Yh = copy_state(Y), copy_state(Y)
+    Yr.discarded = kept
+    hand = [zero(T)]
+    for _ in 1:4
+        step!(Yh, bounded)
+        push!(hand, Yh.discarded)
+    end
+    run!(LowRankIntegrator(Yr, bounded, fx.w, (zero(T), 4τ), τ), file)
+    h5open(file, "r") do h5
+        δ = read(h5["discarded"])
+        @test δ isa Vector{T}
+        @test δ == hand
+        @test all(>(0), δ[2:end])
+    end
+end
+
 # a method of the test file whose step doubles S, and writes a NaN at its third call
 struct DoublingMethod
     calls::Base.RefValue{Int}
@@ -752,9 +846,13 @@ for T in (Float64, Float32)
         # ast-grep-ignore: test-throws-bare-type
         @test_throws InterruptException VlasovMethods._check_hdf5_type(InterruptingType)
 
+        # The methods of the test file below leave `discarded` as it is, so the value given to the
+        # state is that of each step that they complete.
+
         # a method of the test file that keeps the rank, and a run that fails at its third step
         file = joinpath(dir, "failing.h5")
         Y = copy_state(fx.Y)
+        Y.discarded = T(0.25)
         S₀ = copy(Y.S)
         @test run!(LowRankIntegrator(Y, DoublingMethod(Ref(0)), fx.w, (0, 0.5), 0.1), file) ===
               Y
@@ -764,6 +862,7 @@ for T in (Float64, Float32)
             @test S[:, :, 1] == S₀
             @test S[:, :, 2] == 2S₀ && S[:, :, 3] == 4S₀
             @test rank == [3, 3, 3, 0, 0, 0]
+            @test read(h5["discarded"]) == [0, 0.25, 0.25, 0, 0, 0]
             @test iszero(S[:, :, 4:6])
         end
 
@@ -773,6 +872,7 @@ for T in (Float64, Float32)
             (ProbeError(), "ProbeError"))
             file = joinpath(dir, "throwing.h5")
             Y = copy_state(fx.Y)
+            Y.discarded = T(0.25)
             S₀ = copy(Y.S)
             @test_throws exception run!(
                 LowRankIntegrator(
@@ -784,6 +884,7 @@ for T in (Float64, Float32)
                 @test eltype(S) == T
                 @test S[:, :, 1] == S₀ && S[:, :, 2] == 2S₀
                 @test rank == [3, 3, 0, 0, 0, 0]
+                @test read(h5["discarded"]) == [0, 0.25, 0, 0, 0, 0]
                 @test iszero(S[:, :, 3:6])
             end
         end
@@ -791,6 +892,7 @@ for T in (Float64, Float32)
         # a step that grows the rank beyond the stored columns throws, and sets the status
         file = joinpath(dir, "growing.h5")
         Y = copy_state(fx.Y)
+        Y.discarded = T(0.25)
         S₀ = copy(Y.S)
         @test_throws r"^ArgumentError: step 1 of the run changes the rank to 4, beyond the 3 columns that run! stores" run!(
             LowRankIntegrator(Y, GrowingMethod(), fx.w, (0, 0.2), 0.1), file)
@@ -798,6 +900,7 @@ for T in (Float64, Float32)
             @test attrs(h5)["status"] ==
                   "failed at step 1: rank 4 beyond the 3 stored columns"
             @test read(h5["rank"]) == [3, 0, 0]
+            @test iszero(read(h5["discarded"]))
             @test read(h5["S"])[:, :, 1] == S₀
             @test iszero(read(h5["S"])[:, :, 2:3])
         end

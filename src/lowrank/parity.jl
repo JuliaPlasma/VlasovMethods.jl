@@ -95,6 +95,17 @@ function _check_parity_ranks(rank, nx, nv)
     return nothing
 end
 
+# The docstring of `invariants` is in `src/lowrank/integrator.jl`. The state is K Wᵀ with
+# K = [1 X⁺S⁺ X⁻S⁻] and W = [f0 V⁺ V⁻]; the constant has the coefficients 1 in the spline basis too.
+function invariants(field::Union{LowRankFields1D1V, SplineLowRankFields1D1V},
+        Y::LowRankParityDistribution{T}) where {T}
+    p, m = Y.plus, Y.minus
+    _check_field_workspace(p.space, field, "invariants")
+    K = hcat(ones(T, size(Y)[1]), p.X * p.S, m.X * m.S)
+    return (; _factored_invariants(field, p.space, K, hcat(Y.f0, p.V, m.V))...,
+        discarded = hypot(p.discarded, m.discarded))
+end
+
 Base.eltype(::LowRankParityDistribution{T}) where {T} = T
 Base.size(Y::LowRankParityDistribution) = size(Y.plus)
 
@@ -188,10 +199,11 @@ least `r ≥ m` with ``(\sum_{j > r - m} \sigma_j^2)^{1/2} \le`` `tol` ``\|f\|``
 ``\|f\| = \sqrt{h_x} \|K\|_F``: `tol` is relative to the norm of `f`. The whole tail is at most
 ``\|f\|``, so a `tol ≥ 1`, `Inf` included, gives `r₁ = minrank` with the same cap.
 
-Returns `(X, S, V′)`: `X, S = orthonormalize_x(space, [K[:, 1:m]  K⊥ Q₁])`, so `S` is upper
-triangular, and `V′ = [V[:, 1:m]  V⊥ Q₁]`. So ``X S V'^\mathsf{T} h_v V_{:, 1:m} = K_{:, 1:m}``
-to round-off. Returns `nothing` when ``\|f\|`` is not finite: when `K` holds a `NaN` or an `Inf`,
-or when its entries are finite and its norm overflows.
+Returns `(X, S, V′, δ)`: `X, S = orthonormalize_x(space, [K[:, 1:m]  K⊥ Q₁])`, so `S` is upper
+triangular, `V′ = [V[:, 1:m]  V⊥ Q₁]`, and `δ` the norm of the dropped singular values, which is
+``\|f - X S V'^\mathsf{T}\|``. So ``X S V'^\mathsf{T} h_v V_{:, 1:m} = K_{:, 1:m}`` to round-off.
+Returns `nothing` when ``\|f\|`` is not finite: when `K` holds a `NaN` or an `Inf`, or when its
+entries are finite and its norm overflows.
 """
 function _truncate_keeping_moments(space::GridFactorSpace, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, nfixed; tol, minrank, rank) where {T}
@@ -207,7 +219,7 @@ function _truncate_keeping_moments(space::GridFactorSpace, K::AbstractMatrix{T},
     r = tol ≥ 1 ? lo : clamp(_least_rank(F.S, tol * ν), lo, hi)
     Q₁ = F.V[:, 1:r]
     X, S = orthonormalize_x(space, hcat(K[:, 1:m], K⊥ * Q₁))
-    return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁)
+    return X, S, hcat(V[:, 1:m], V[:, (m + 1):end] * Q₁), norm(view(F.S, (r + 1):n))
 end
 
 # Unweighted moment dual vectors `M` (`{1, v²}` for even, `{v}` for odd) and Gaussian-weighted
@@ -234,8 +246,9 @@ end
 # projection `f_mac = (f M_v M) (Mᵀ M_v Ψ)⁻¹ Ψᵀ` onto the Gaussian-weighted macro basis `Ψ`.
 # The micro remainder `f_mic = f - f_mac` has vanishing `{1, v²}` or `{v}` moments identically,
 # so truncating `f_mic` by its unweighted L² SVD preserves those moments without leaving
-# uncancelled polynomial residuals at the velocity walls. Returns `(X, S, V′)` or `nothing`
-# when the norm is not finite.
+# uncancelled polynomial residuals at the velocity walls. Returns `(X, S, V′, δ)`, with `δ` the
+# norm of the dropped singular values of `f_mic`, the unweighted L² norm of the discarded part, or
+# `nothing` when the norm is not finite.
 function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, parity; tol, minrank, rank, sigma::T) where {T}
     nv, m = size(V, 1), parity > 0 ? 2 : 1
@@ -280,11 +293,12 @@ function _truncate_weighted_moments(space::AbstractFactorSpace{T}, K::AbstractMa
     V_new = _parity_basis(space, W_mac, W * Q_mic, parity)
     K_new = K_trunc_W * inner_v(space, W, V_new)
     X, S = orthonormalize_x(space, K_new)
-    return X, S, _mirror!(V_new, parity)
+    return X, S, _mirror!(V_new, parity), norm(view(F.S, (r_mic + 1):n))
 end
 
 # Dispatch truncation of a parity part according to `method.truncation` (`:unweighted` or
-# `:weighted`), returning `(X, S, V′, nfixed)` or `nothing` when the norm is not finite.
+# `:weighted`), returning `(X, S, V′, nfixed, δ)`, with `δ` the norm of the dropped singular
+# values, or `nothing` when the norm is not finite.
 function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{T},
         V::AbstractMatrix{T}, parity::Int, method; tol, minrank, rank) where {T}
     m = parity > 0 ? 2 : 1
@@ -292,13 +306,13 @@ function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{
         σ = _weight_sigma(method, T)
         t = _truncate_weighted_moments(space, K, V, parity; tol, minrank, rank, sigma = σ)
         t === nothing && return nothing
-        X, S, V′ = t
-        return X, S, V′, 0
+        X, S, V′, δ = t
+        return X, S, V′, 0, δ
     end
     t = _truncate_keeping_moments(space, K, V, m; tol, minrank, rank)
     t === nothing && return nothing
-    X, S, V′ = t
-    return X, S, _mirror!(V′, parity), m
+    X, S, V′, δ = t
+    return X, S, _mirror!(V′, parity), m, δ
 end
 
 # The truncation above, whose `:weighted` form takes its moment bases, Gram matrix and pivots from
@@ -316,8 +330,8 @@ function _truncate_parity_part(space::AbstractFactorSpace{T}, K::AbstractMatrix{
     t = _truncate_weighted_moments(
         space, K, V, parity, arrays; tol, minrank, rank, sigma = σ)
     t === nothing && return nothing
-    X, S, V′ = t
-    return X, S, V′, 0
+    X, S, V′, δ = t
+    return X, S, V′, 0, δ
 end
 
 """
@@ -534,12 +548,21 @@ function _parity_sstep_rates(field, f0, X⁻, S⁻, V⁻, Xa, V̂)
     return R, R_lin
 end
 
+# the state of a part whose core or whose truncated matrix is not finite: a NaN core of the same
+# rank on the same bases, and NaN for the norm of the discarded part
+function _set_nan!(p::LowRankDistribution{T}) where {T}
+    p.S = fill(T(NaN), size(p.S))
+    p.discarded = T(NaN)
+    return p
+end
+
 # The f⁻ substep of length τ: f⁻ + τ F(g), g = 1 ⊗ f0 + f⁺, on V, the odd orthonormal basis of
 # [V⁻ R] with R the velocity range of [f0 V⁺] in `field`, the fixed mode first, then the
 # truncation that keeps the fixed mode. The rows of F(g) are odd and lie in span R, so
 # F(g) = K_inc Vᵀ with K_inc = F(g) M V, M the velocity inner product of the space, and the sum is
 # exact on V. When the norm of the truncated K is not finite, the truncation returns nothing and
-# the substep leaves a NaN core.
+# the substep leaves a NaN core. The substep adds the norm of its discarded part to
+# `minus.discarded`, NaN for a NaN core, because a step has two of them.
 function _parity_fminus_substep!(Y::LowRankParityDistribution{T}, method, field, τ) where {T}
     plus, minus = Y.plus, Y.minus
     space = minus.space
@@ -568,11 +591,12 @@ function _parity_fminus_substep!(Y::LowRankParityDistribution{T}, method, field,
     t = _truncate_parity_part(space, K, V, -1, method, field;
         tol = T(method.tol[2]), minrank = method.minrank[2], rank = method.rank[2])
     if t === nothing
-        minus.S = fill(T(NaN), size(S⁻))
+        _set_nan!(minus)
         return Y
     end
-    X, S, V′, nfixed = t
+    X, S, V′, nfixed, δ = t
     minus.X, minus.S, minus.V, minus.nfixed = X, S, V′, nfixed
+    minus.discarded += δ
     return Y
 end
 
@@ -620,11 +644,10 @@ function _parity_fplus_step!(Y::LowRankParityDistribution{T}, method, field, τ)
     t = _truncate_parity_part(space, Xa * S₁, V̂, +1, method, field;
         tol = T(method.tol[1]), minrank = method.minrank[1], rank = method.rank[1])
     if t === nothing
-        plus.S = fill(T(NaN), size(S₀))
+        _set_nan!(plus)
         return Y
     end
-    X, S, V′, nfixed = t
-    plus.X, plus.S, plus.V, plus.nfixed = X, S, V′, nfixed
+    plus.X, plus.S, plus.V, plus.nfixed, plus.discarded = t
     return Y
 end
 
@@ -866,6 +889,10 @@ skips its truncation and writes a core of `NaN` at the input rank of its part, w
 is the matrix that the truncation reads, and a core whose norm is not finite takes the same
 path: one with a `NaN` or `Inf` entry, and one whose entries are finite and whose norm
 overflows.
+
+`Y.plus.discarded` is the ``L^2`` norm of the part that the truncation of ``f^+`` drops, and
+`Y.minus.discarded` the sum of the two norms of the truncations of ``f^-``, an upper bound of the
+norm of the sum of the two parts. Either is `NaN` where a truncation of its part is skipped.
 """
 function lowrank_step!(Y::LowRankParityDistribution{T},
         method::LowRankParitySplitting,
@@ -882,10 +909,9 @@ end
 
 # The step of `lowrank_step!` on either space from a τ in the element type of Y: the checks of the
 # ranks, Stage-2 tolerance, `weight_sigma` and (for `:unweighted`) `nfixed` before any write, then
-# the three substeps. The first
-# f⁻ substep assigns new factors to Y.minus, so a midpoint of the f⁺ step that throws finds Y.minus
-# moved: the step keeps the old factors and puts them back before it rethrows, and so leaves Y as
-# it was.
+# the three substeps. Each substep assigns new factors and `discarded` to its part, so a later one
+# that throws finds Y moved: the step keeps the old values of both parts and puts them back before
+# it rethrows, and so leaves Y as it was.
 function _parity_step!(
         Y::LowRankParityDistribution{T}, method::LowRankParitySplitting, field, τ) where {T}
     nx, nv = size(Y)
@@ -905,15 +931,18 @@ function _parity_step!(
             "Step it with truncation = :weighted or LowRankParityMidpoint."))
     end
     iszero(τ) && return Y
-    minus = Y.minus
-    before = (minus.X, minus.S, minus.V, minus.nfixed)
-    _parity_fminus_substep!(Y, method, field, τ / 2)
+    plus, minus = Y.plus, Y.minus
+    plus₀ = (plus.X, plus.S, plus.V, plus.nfixed, plus.discarded)
+    minus₀ = (minus.X, minus.S, minus.V, minus.nfixed, minus.discarded)
     try
+        minus.discarded = zero(T)
+        _parity_fminus_substep!(Y, method, field, τ / 2)
         _parity_fplus_step!(Y, method, field, τ)
+        _parity_fminus_substep!(Y, method, field, τ / 2)
     catch
-        minus.X, minus.S, minus.V, minus.nfixed = before
+        plus.X, plus.S, plus.V, plus.nfixed, plus.discarded = plus₀
+        minus.X, minus.S, minus.V, minus.nfixed, minus.discarded = minus₀
         rethrow()
     end
-    _parity_fminus_substep!(Y, method, field, τ / 2)
     return Y
 end

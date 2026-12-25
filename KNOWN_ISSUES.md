@@ -641,15 +641,16 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K108 · `GridDistribution(values, xdomain, vdomain)` accepts a reversed x or v domain, whose negative step gives negative moment weights and makes `LowRankDistribution(dist, r)` throw a `DomainError`.
 
-- **location:** `src/distributions/grid_distribution.jl:54`
+- **location:** `src/distributions/grid_distribution.jl`
+  `function GridDistribution(values::AbstractMatrix{DT}, xdomain, vdomain) where {DT}`
 - **evidence:** the constructor builds `range(first(domain), last(domain))` without a check of the
   order, so `step(dist.v) < 0` for `vdomain = (10, -10)` and `step(dist.x) < 0` for
   `xdomain = (4π, 0)`. On the `24 × 40` grid of the smooth fixture of
   `test/lowrank/distribution.jl`, `velocity_moments(dist).density[1]` is `-1.69` with
   `vdomain = (10.0, -10.0)`, against `1.69` with `(-10.0, 10.0)`. `LowRankDistribution(dist, 4)`
   then throws a `DomainError` (`sqrt was called with a negative real argument`), from
-  `sqrt(h)` in `src/lowrank/grid_space.jl:107` for the reversed v domain, and from
-  `sqrt(hx * hv)` in `src/lowrank/distribution.jl:114` for the reversed x domain. Whether a
+  `src/lowrank/grid_space.jl` `s = sqrt(h)` for the reversed v domain, and from
+  `src/lowrank/distribution.jl` `w = sqrt(hx * hv)` for the reversed x domain. Whether a
   reversed domain is refused or reordered is not decided; the check belongs in the constructor of
   `GridDistribution`, so that every consumer of its grid gets it.
 - **kind:** defect
@@ -1010,7 +1011,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K154 · `LowRankDistribution(::GridDistribution, r)` keeps no singular vector of a finite `F` whose norm overflows, because its rank threshold is `Inf`, so the factorisation misses `F` by many orders of magnitude.
 
-- **location:** `src/lowrank/distribution.jl:117`
+- **location:** `src/lowrank/distribution.jl` `q = min(r - m, count(`
 - **evidence:** `julia --startup-file=no --project=. scripts/lowrank_overflow.jl`, case 3, on
   Julia 1.13.4, on the grid of 24 × 40 nodes of [0, 4π) × [−10, 10], at the full rank 24, for
   the seeded `F = T.((randn(Xoshiro(3), 24, 40) ./ 3) .* (floatmax(T) / 2))`, whose entries are
@@ -2589,20 +2590,13 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **found:** 2026-12-21, the critic of the pull request that removes dead helpers and unused
   coadjoint workspace fields
 
-### K294 · No public function returns the total mass, the total momentum, the physical energy or the minimum of `f` of a 1D1V `LowRankDistribution` or `LowRankParityDistribution`.
+### K294 · The low-rank parity methods have no `run!` that writes the states and the discarded norms of a run.
 
-- **location:** `src/lowrank/integrator.jl` `function run!(int::LowRankIntegrator`
-- **evidence:** `invariants` has methods for the grid and the tensor-spline states only.
-  `velocity_moments` returns the moments per `x`-node of a grid `LowRankDistribution`; it has no
-  method for a spline low-rank state or a `LowRankParityDistribution`. In the shifted gauge a run
-  keeps `H̃ = H - (V²/2) M` and not the physical energy `H`. At `V = 3.5` a shifted run keeps `H̃` to
-  relative drift 4.2e-16 (`|ΔH̃| / |H̃₀|`), while the physical energy has a relative change
-  `|ΔH| / |H₀|` of 4.6e-3 and the mass a relative change `|ΔM| / M₀` of 5.6e-4 (matching
-  `ΔH = (V²/2) ΔM`, since `|ΔH| / |H₀| = (V²/2) (M₀ / |H₀|) (|ΔM| / M₀)`). The low-rank steps
-  return no norm of the part that the truncation discards: `AugmentedBUG(1e-10; rmax = 4)` discards
-  2.9e-4 in the audit's test without a signal. A grid two-stream run of rank (8, 8) reaches
-  `min f = -0.16` at `t = 30` for `max f₀ = 0.31`, while mass and energy are at round-off. The
-  low-rank parity methods have no `run!` that writes these numbers.
+- **location:** `src/lowrank/integrator.jl` `struct LowRankIntegrator{YT <: LowRankDistribution`
+- **evidence:** `LowRankIntegrator` takes a `LowRankDistribution`, so a `LowRankParityDistribution`
+  is a `MethodError`, and `run!` has no other method for a low-rank state. A caller of
+  `LowRankParitySplitting` or `LowRankParityMidpoint` writes the loop over `lowrank_step!`, and
+  stores `invariants(field, Y)` and the factors itself.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
@@ -2642,31 +2636,35 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** missing test
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K302 · With `projected = true`, the default, `ImplicitMidpointSubsteps` does not converge to the Vlasov solution as the step vanishes, and its order test cannot see that.
+### K302 · With `projected = true`, the default, `ImplicitMidpointSubsteps` does not converge to the Vlasov solution as the step vanishes.
 
 - **location:** `src/lowrank/projector_splitting_midpoint.jl` `struct ImplicitMidpointSubsteps`,
-  `test/lowrank/projector_splitting_midpoint.jl` `@testset "the orders" begin`
+  `test/lowrank/projector_splitting_midpoint.jl` `@test_broken projected_error`
 - **evidence:** The K-, S- and L-substeps use the gradients `P_V h`, `P_X P_V h` and `P_X h`, whose
   fields do not add up to the projected Vlasov field. Relative error of `f` against a full-rank RK4
   reference at `t = 0.5`, grid state, Strang composition, for `τ = 0.05` and 0.0125: at rank 8,
   7.2e-3 and 1.1e-2 with `projected = true`, against 1.7e-4 and 3.2e-5 with `projected = false`; at
-  rank 12, 2.2e-3 and 5.7e-3 against 1.7e-4 and 1.1e-5. The test fits the differences of successive
-  steps of the method itself, and compares Lie with Strang, so a common wrong limit passes. The
-  manual and the docstring state the limit.
+  rank 12, 2.2e-3 and 5.7e-3 against 1.7e-4 and 1.1e-5. The testset "the orders" compares with a
+  full-order RK4 reference on 16 × 32 nodes: at rank 8 and `τ = 0.0125` the error is 1.3e-3 with
+  `projected = true`, 32 times that of the best approximation, against 4.6e-5 with
+  `projected = false`. Its `@test_broken` (issue #299) passes once the defect is gone. The manual
+  and the docstring state the limit.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 
-### K303 · A step of `LowRankParityMidpoint` changes the momentum, the cause is not located, and the momentum test uses a state whose momentum is zero by symmetry.
+### K303 · A step of `LowRankParityMidpoint` changes the momentum, and the cause is not located.
 
 - **location:** `src/lowrank/parity_midpoint.jl`, `test/lowrank/parity_midpoint.jl`
-  `@test abs(inv1.P - inv0.P)`
+  `@test_broken abs(ΔP)`
 - **evidence:** From a state with `P = 6.5` on a 32 × 64 grid with `v_max = 8` and rank (4, 4), 20
   steps of 0.1 change `P` by 9.5e-4 (`:weighted`) and 1.5e-3 (`:unweighted`); the full-order
   `ParityMidpoint` changes it by 4.8e-11. A domain of `v_max = 16` does not remove the change. In the
   same runs the `L²` norm squared grows by 0.5 % and 1.6 %, because the truncated part is not
   orthogonal to the part that is kept. Two candidates for the momentum are a basis `X̂⁻` that does not
-  hold the constant, and low-rank tails that cross the periodic velocity edge. The test state is
-  symmetric under `(x, v) → (-x, -v)`, so its momentum stays zero whatever the step does.
+  hold the constant, and low-rank tails that cross the periodic velocity edge. The testset
+  "momentum" starts from `P = 6.28` on 16 × 32 nodes: the change is 6.7e-4 (`:weighted`) and 1.3e-2
+  (`:unweighted`), against 2.4e-7 of the full-order method. Its `@test_broken` (issue #298) passes
+  once the defect is gone.
 - **kind:** defect
 - **found:** 2026-12-21, audit of the structure-preserving methods
 

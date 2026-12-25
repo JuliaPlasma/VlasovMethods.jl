@@ -14,9 +14,14 @@ a `DistributionFunction{DT, 1, 1}`. Its fields:
   - `X`, the `nx × r` `Matrix{DT}` of the x factors;
   - `S`, the `r × r` coefficient `Matrix{DT}`, so the rank is `r = size(S, 1)`;
   - `V`, the `nv × r` `Matrix{DT}` of the v factors;
-  - `nfixed`, the number of leading columns of `V` that span the fixed velocity modes.
+  - `nfixed`, the number of leading columns of `V` that span the fixed velocity modes;
+  - `discarded`, the ``L^2`` norm of the part of ``f`` that the truncation of the last step
+    dropped, a `DT`: zero at construction and after a step of a method that does not truncate,
+    `NaN` after a step that skips its truncation because the core is not finite. The docstring of
+    [`lowrank_step!`](@ref) states the value of each method.
 
-The type is mutable: a step may assign to `X`, `S`, `V` and `nfixed` factors of another rank.
+The type is mutable: a step may assign to `X`, `S`, `V` and `nfixed` factors of another rank, and
+to `discarded`.
 An assignment of another `AbstractMatrix{DT}` to `X`, `S` or `V` converts it to a `Matrix{DT}`.
 The assignment is not checked against the sizes. `size(d)` is `size(d.space)` and `eltype(d)` is
 `DT`.
@@ -64,6 +69,7 @@ mutable struct LowRankDistribution{DT, ST <: AbstractFactorSpace{DT}} <:
     S::Matrix{DT}
     V::Matrix{DT}
     nfixed::Int
+    discarded::DT
 
     function LowRankDistribution(space::ST, X::AbstractMatrix{DT}, S::AbstractMatrix{DT},
             V::AbstractMatrix{DT}; nfixed::Integer = 0) where {
@@ -77,7 +83,7 @@ mutable struct LowRankDistribution{DT, ST <: AbstractFactorSpace{DT}} <:
         0 ≤ nfixed ≤ r || throw(ArgumentError(
             "the number of fixed modes $nfixed is not in 0:$r for the rank $r"))
         new{DT, ST}(space, convert(Matrix{DT}, X), convert(Matrix{DT}, S),
-            convert(Matrix{DT}, V), nfixed)
+            convert(Matrix{DT}, V), nfixed, zero(DT))
     end
 end
 

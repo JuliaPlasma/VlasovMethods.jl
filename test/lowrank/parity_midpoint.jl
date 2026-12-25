@@ -9,6 +9,8 @@ using VlasovMethods: LowRankFields1D1V, SplineLowRankFields1D1V
 
 const VM = VlasovMethods
 
+include("../helpers/reference_lowrank_path.jl")
+
 # A with zero columns up to n
 pad(A, n) = hcat(A, zeros(eltype(A), size(A, 1), n - size(A, 2)))
 
@@ -51,11 +53,10 @@ function grid_inv(model, F)
     ρ = hv .* vec(sum(F; dims = 2))
     ϕ = model.work * ρ
     M = hx * sum(ρ)
-    P = hx * hv * sum(F[i, j] * v[j] for i in 1:nx, j in 1:nv)
     H = (hx * hv / 2) * sum(F[i, j] * v[j]^2 for i in 1:nx, j in 1:nv) +
         (hx / 2) * dot(ρ, ϕ)
     C2 = (hx * hv / 2) * sum(abs2, F)
-    return (; M, P, H, C2)
+    return (; M, H, C2)
 end
 
 function spline_inv(model, space, A)
@@ -203,7 +204,100 @@ end
     rtol = T === Float64 ? 1e-11 : T(5e-4)
     @test isapprox(inv1.H, inv0.H; rtol)
     @test isapprox(inv1.M, inv0.M; rtol)
-    @test abs(inv1.P - inv0.P) ≤ rtol * max(abs(inv0.P), one(T))
+end
+
+# The expected value of each part is the L² norm of the difference from the step without a bound of
+# the rank, whose round-off eps(T) ‖f‖ sets the tolerance. At the ranks (3, 2) each part drops more
+# than ‖f‖/1000.
+@testset "discarded, $T, $truncation" for T in (Float64, Float32),
+    truncation in (:weighted, :unweighted)
+
+    xgrid = FFTWBasis((zero(T), T(4π)), 12).xgrid[1:12]
+    grid = GridDistribution(
+        [asymmetric(T)(x, v) for x in xgrid, v in range(-T(6), T(6); length = 24)],
+        (zero(T), T(4π)), (-T(6), T(6)))
+    model = VlasovPoisson(grid, Potential(FFTWBasis((zero(T), T(4π)), 12)))
+    spline = TensorSplineDistribution(
+        PeriodicBSplineBasis(UniformMesh(10, zero(T) .. T(4π)), 3),
+        BSplineBasis(UniformMesh(13, -T(6) .. T(6)), 3, Free()), asymmetric(T))
+    space = SplineFactorSpace(spline)
+    cases = (
+        (LowRankParityDistribution(grid, (3, 2)),
+            LowRankFields1D1V(GridFactorSpace(grid), model.work),
+            F -> sqrt(step(grid.x) * step(grid.v)) * norm(F), 12),
+        (LowRankParityDistribution(spline, (3, 2)),
+            SplineLowRankFields1D1V(space; energy_gauge = ShiftedKineticEnergy()),
+            F -> norm(space.Ux * F * space.Uv'), 8))
+    for (Y₀, field, l2, full) in cases
+        τ = T(0.05)
+        values(p) = p.X * p.S * p.V'
+        Y, U = undiscarded_copy(Y₀), undiscarded_copy(Y₀)
+        method = LowRankParityMidpoint((3, 2); truncation)
+        lowrank_step!(Y, method, field, zero(T), τ)
+        lowrank_step!(U, LowRankParityMidpoint((full, full); truncation, minrank = (3, 2)),
+            field, zero(T), τ)
+        norm_f = l2(Y.f0' .+ values(Y.plus) .+ values(Y.minus))
+        for part in (:plus, :minus)
+            p = getfield(Y, part)
+            δ = l2(values(p) - values(getfield(U, part)))
+            @test p.discarded isa T
+            @test δ > norm_f / 1000
+            @test abs(p.discarded - δ) ≤ (T === Float64 ? 1e-9 : 1e-2) * δ
+        end
+        kept = (Y.plus.discarded, Y.minus.discarded)
+        @test invariants(field, Y).discarded == hypot(kept...)
+
+        # a step of length zero and a step that throws leave the values
+        lowrank_step!(Y, method, field, zero(T), zero(T))
+        @test_throws r"^the K-substep Newton–GMRES solve of LowRankParityMidpoint returned MAXITERS" lowrank_step!(
+            Y, LowRankParityMidpoint((3, 2); truncation, max_iterations = 0),
+            field, zero(T), τ)
+        @test (Y.plus.discarded, Y.minus.discarded) == kept
+
+        # a core that is not finite gives NaN in both parts
+        Y.minus.S[1, 1] = T(NaN)
+        lowrank_step!(Y, method, field, zero(T), τ)
+        @test isnan(Y.plus.discarded) && isnan(Y.minus.discarded)
+        @test all(isnan, Y.plus.S) && all(isnan, Y.minus.S)
+        @test (size(Y.plus.S), size(Y.minus.S)) == ((3, 3), (2, 2))
+    end
+end
+
+# On a state symmetric under (x, v) → (-x, -v), P stays zero whatever the step does, so the state
+# here has P₀ = 6.28. The full-order method is the control: it changes P by 2.4e-7 in Float64.
+@testset "momentum, $T" for T in (Float64, Float32)
+    f = asymmetric(T)
+    nx, nv, xd, vd = 16, 32, (zero(T), T(4π)), (T(-8), T(8))
+    basis = FFTWBasis(xd, nx)
+    dist = GridDistribution(
+        [f(x, v) for x in basis.xgrid[1:nx], v in range(vd...; length = nv)], xd, vd)
+    model = VlasovPoisson(dist, Potential(basis))
+    momentum(F) = invariants(model, F).momentum
+    bound = T == Float64 ? 1e-6 : 2e-4
+
+    # the low-rank states are factorised before `run!` writes into `dist`
+    for truncation in (:weighted, :unweighted)
+        Y = LowRankParityDistribution(dist, (4, 4))
+        field = LowRankFields1D1V(Y.plus.space, model.work)
+        P₀ = momentum(GridDistribution(Y).values)
+        @test P₀ > 6
+        for n in 0:19
+            lowrank_step!(
+                Y, LowRankParityMidpoint((4, 4); truncation), field, T(0.1) * n, T(0.1))
+        end
+        ΔP = momentum(GridDistribution(Y).values) - P₀
+        @test isfinite(ΔP)
+        @test_broken abs(ΔP) ≤ bound  # K303, issue #298
+    end
+
+    P₀ = momentum(dist.values)
+    F₀ = copy(dist.values)
+    @test P₀ > 6
+    method = ParityMidpoint(
+        model, (zero(T), T(2)), T(0.1); tol = 64 * eps(T), max_iterations = 20)
+    run!(method, joinpath(mktempdir(), "parity_midpoint.h5"))
+    @test norm(dist.values - F₀) > T(1e-3) * norm(F₀)
+    @test abs(momentum(dist.values) - P₀) ≤ bound
 end
 
 @testset "LowRankParityMidpoint zero solver tolerances converge to round-off ($T)" for T in (

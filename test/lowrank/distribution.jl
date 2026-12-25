@@ -1,12 +1,16 @@
 using LinearAlgebra
+using PoissonSolvers: FFTWBasis, Potential
 using Random
+using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, basis_values,
+                     quadrature_nodes, quadrature_weights, (..)
 using SparseArrays
 using Test
 using VlasovMethods
-using VlasovMethods: AbstractFactorSpace, DistributionFunction, inner_v, inner_x,
-                     orthonormalize_v, orthonormalize_x
+using VlasovMethods: AbstractFactorSpace, DistributionFunction, LowRankFields1D1V,
+                     SplineLowRankFields1D1V, inner_v, inner_x, orthonormalize_v,
+                     orthonormalize_x
 
-include("../helpers/allocations.jl")
+include("../helpers/reference_lowrank_path.jl")
 
 # Every expected value comes from somewhere other than the code under test: `svdvals` of the
 # weighted grid function (Eckart–Young), `velocity_moments` and `evaluate` of the
@@ -478,5 +482,191 @@ end
             @test_throws inexact evaluate(G, [x], [T(0.1)])
             @test_throws inexact evaluate(d, [x], [T(0.1)])
         end
+    end
+end
+
+# The expected values of `invariants(field, Y)` are sums over the dense nx × nv values, with the
+# potential of the full-order model.
+
+function grid_case(T, f = asymmetric(T); nx = 16, nv = 32, V = 8,
+        closure = PeriodicVelocityClosure())
+    basis = FFTWBasis((zero(T), T(4π)), nx)
+    dist = GridDistribution(
+        [f(x, v) for x in basis.xgrid[1:nx], v in range(-T(V), T(V); length = nv)],
+        (zero(T), T(4π)), (-T(V), T(V)))
+    G = VlasovPoisson(dist, Potential(basis)).work
+    return (; dist, G, field = LowRankFields1D1V(GridFactorSpace(dist), G; closure))
+end
+
+# the shift V² of the shifted gauge is 36
+function spline_case(T, f = asymmetric(T); nx = 12, nv = 24, gauge = ShiftedKineticEnergy())
+    xb = PeriodicBSplineBasis(UniformMesh(nx, zero(T) .. T(4π)), 3)
+    vb = BSplineBasis(UniformMesh(nv - 3, -T(6) .. T(6)), 3, Free())
+    dist = TensorSplineDistribution(xb, vb, f)
+    model = VlasovPoisson(dist, Potential(xb); energy_gauge = gauge)
+    shift = gauge isa ShiftedKineticEnergy ? T(36) : zero(T)
+    field = SplineLowRankFields1D1V(SplineFactorSpace(dist); energy_gauge = gauge)
+    return (; dist, model, shift, field)
+end
+
+dense(Y::LowRankDistribution) = Y.X * Y.S * Y.V'
+dense(Y::LowRankParityDistribution) = Y.f0' .+ dense(Y.plus) .+ dense(Y.minus)
+
+function grid_energy(dist, G, F)
+    hx, hv = step(dist.x), step(dist.v)
+    ρ = hv .* vec(sum(F; dims = 2))
+    return hx * hv * sum(F .* collect(dist.v)' .^ 2) / 2 + hx * dot(ρ, G * ρ) / 2
+end
+
+function dense_invariants(P::NamedTuple{(:dist, :G, :field)}, F)
+    v = collect(P.dist.v)'
+    h = step(P.dist.x) * step(P.dist.v)
+    energy = grid_energy(P.dist, P.G, F)
+    return (; mass = h * sum(F), momentum = h * sum(F .* v), energy,
+        evolved_energy = energy, l2 = sqrt(h * sum(abs2, F)), minimum = minimum(F))
+end
+
+function dense_invariants(P::NamedTuple{(:dist, :model, :shift, :field)}, A)
+    qx, qv = P.dist.xquadrature, P.dist.vquadrature
+    W, v = quadrature_weights(qx) * quadrature_weights(qv)', quadrature_nodes(qv)'
+    f = basis_values(qx, 0)' * A * basis_values(qv, 0)
+    load = VlasovMethods._spline_load(P.model, A)
+    field_energy = dot(VlasovMethods._load_potential(P.model, load), load) / 2
+    return (; mass = sum(W .* f), momentum = sum(W .* f .* v),
+        energy = sum(W .* f .* v .^ 2) / 2 + field_energy,
+        evolved_energy = sum(W .* f .* (v .^ 2 .- P.shift)) / 2 + field_energy,
+        l2 = sqrt(sum(W .* f .^ 2)), minimum = minimum(f))
+end
+
+# copies of every array of a state, and of every array of a workspace that is not scratch
+arrays(Y::LowRankDistribution) = deepcopy((Y.X, Y.S, Y.V, Y.nfixed, Y.discarded))
+arrays(Y::LowRankParityDistribution) = (copy(Y.f0), arrays(Y.plus), arrays(Y.minus))
+function arrays(w::Union{LowRankFields1D1V, SplineLowRankFields1D1V})
+    names = filter(n -> getfield(w, n) isa AbstractArray, fieldnames(typeof(w)))
+    return map(n -> copy(getfield(w, n)), names)
+end
+
+const INVARIANTS = (
+    :mass, :momentum, :energy, :evolved_energy, :l2, :minimum, :discarded)
+
+@testset "invariants, $T" for T in (Float64, Float32)
+    rtol = T === Float64 ? 1e-12 : 2e-4
+
+    @testset "against dense sums" begin
+        for P in (grid_case(T), spline_case(T), spline_case(T; gauge = UnshiftedKineticEnergy())),
+            Y in (LowRankDistribution(P.dist, 6), LowRankParityDistribution(P.dist, (4, 4)))
+
+            before = (arrays(Y), arrays(P.field))
+            inv = invariants(P.field, Y)
+            @test (arrays(Y), arrays(P.field)) == before
+            expected = dense_invariants(P, dense(Y))
+            @test keys(inv) == INVARIANTS
+            @test inv isa NamedTuple{INVARIANTS, NTuple{7, T}}
+            @test expected.momentum > 6
+            for k in keys(expected)
+                @test abs(inv[k] - expected[k]) ≤ rtol * max(abs(expected[k]), one(T))
+            end
+            @test iszero(inv.discarded)
+            @test (@inferred invariants(P.field, Y)) == inv
+        end
+        # the two energies differ by the shift of the gauge, (V²/2) M
+        P = spline_case(T)
+        inv = invariants(P.field, LowRankDistribution(P.dist, 6))
+        @test inv.energy - inv.evolved_energy ≈ 18 * inv.mass rtol = 64 * rtol
+        # `discarded` of a state, and of the two parts of a parity state
+        P = grid_case(T)
+        Y, Z = LowRankDistribution(P.dist, 6), LowRankParityDistribution(P.dist, (4, 4))
+        Y.discarded, Z.plus.discarded, Z.minus.discarded = T(2), T(3), T(4)
+        @test invariants(P.field, Y).discarded === T(2)
+        @test invariants(P.field, Z).discarded === T(5)
+    end
+
+    @testset "a call between two steps does not change the second" begin
+        for P in (grid_case(T), spline_case(T))
+            run = map((false, true)) do called
+                Y = LowRankDistribution(P.dist, 4)
+                for _ in 1:2
+                    lowrank_step!(Y, ProjectorSplitting(:strang), P.field, 0, T(0.01))
+                    called && invariants(P.field, Y)
+                end
+                dense(Y)
+            end
+            @test run[1] == run[2]
+        end
+    end
+
+    @testset "the bounded closure" begin
+        wide(x, v) = asymmetric(T)(x, v) + T(0.01)
+        P = grid_case(T, wide; V = 6, closure = BoundedVelocityClosure())
+        close(a, b) = isapprox(a, b; rtol = T === Float64 ? 1e-12 : 1e-5)
+        for Y in (LowRankDistribution(P.dist, 6), LowRankParityDistribution(P.dist, (4, 4)))
+            inv = invariants(P.field, Y)
+            F = dense(Y)
+            E = grid_energy(P.dist, P.G, F)
+            F[:, [1, end]] .= 0
+            Ẽ = grid_energy(P.dist, P.G, F)
+            @test E - Ẽ > 1e-3 * E
+            @test close(inv.energy, E)
+            @test close(inv.evolved_energy, Ẽ)
+        end
+    end
+
+    @testset "zero, scaled and non-finite states" begin
+        for P in (grid_case(T), spline_case(T))
+            Y = LowRankDistribution(P.dist, 6)
+            inv = invariants(P.field, Y)
+            scaled(c) = LowRankDistribution(Y.space, Y.X, T(c) .* Y.S, Y.V)
+            zero_state = LowRankParityDistribution(P.dist, (4, 4))
+            zero_state.f0 .= 0
+            zero_state.plus.S .= 0
+            zero_state.minus.S .= 0
+            @test all(iszero, invariants(P.field, scaled(0)))
+            @test all(iszero, invariants(P.field, zero_state))
+            for c in (1e8, 1e-8, 1e-30), k in (:mass, :momentum, :l2)
+
+                @test invariants(P.field, scaled(c))[k] ≈ T(c) * inv[k] rtol = 512 * eps(T)
+            end
+            Z = LowRankParityDistribution(P.dist, (4, 4))
+            for bad in (T(NaN), T(Inf)),
+                (state, core) in ((Y, Y.S), (Z, Z.plus.S), (Z, Z.minus.S))
+
+                kept, core[1, 1] = core[1, 1], bad
+                b = invariants(P.field, state)
+                @test !any(isfinite, (b.mass, b.energy, b.evolved_energy, b.l2))
+                @test isnan(bad) ? isnan(b.minimum) : !isfinite(b.minimum)
+                core[1, 1] = kept
+            end
+        end
+    end
+
+    @testset "a workspace of another space" begin
+        P, Q = grid_case(T), spline_case(T)
+        S = T === Float64 ? Float32 : Float64
+        for f in (d -> LowRankDistribution(d, 6), d -> LowRankParityDistribution(d, (4, 4)))
+            Y, Z = f(P.dist), f(Q.dist)
+            @test_throws r"^ArgumentError: .*of grid size \(16, 32\); got \(16, 30\)" invariants(
+                grid_case(T; nv = 30).field, Y)
+            @test_throws r"^ArgumentError: .*takes a field of the state's factor space" invariants(
+                Q.field, Y)
+            @test_throws r"^ArgumentError: .*takes a field of the state's factor space" invariants(
+                P.field, Z)
+            @test_throws r"^ArgumentError: .*takes a field of the element type" invariants(
+                grid_case(S).field, Y)
+            @test_throws r"^ArgumentError: .*the field's v basis does not match" invariants(
+                spline_case(T; nv = 26).field, Z)
+        end
+    end
+
+    @testset "no nx × nv array" begin
+        n = 512
+        space = GridFactorSpace(GridDistribution(zeros(T, n, n), T.(XD), T.(VD)))
+        G = Matrix{T}(I, n, n)
+        field = LowRankFields1D1V(space, G)
+        X, _ = orthonormalize_x(space, randn(Xoshiro(1), n, 4) .|> T)
+        V, _ = orthonormalize_v(space, randn(Xoshiro(2), n, 4) .|> T)
+        Y = LowRankDistribution(space, X, Matrix{T}(I, 4, 4), V)
+        full = n * n * sizeof(T)
+        @test min_allocated(invariants, field, Y) < full ÷ 8
+        @test min_allocated((w, Y) -> sum(dense(Y)), field, Y) ≥ full
     end
 end
