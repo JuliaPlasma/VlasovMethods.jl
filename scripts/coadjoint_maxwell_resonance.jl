@@ -29,7 +29,7 @@ disable_logging(Logging.Warn)   # the states here drop a share of f0 on purpose
 const L = 4π
 const HBAR = coadjoint_hbar(L, 4.0, 4)
 const Q = -1.3
-const LARGE = 5.155415          # ωp Δt at Δt = 10 L / 32
+const LARGE = 5.15541510197     # ωp Δt at Δt = 10 L / 32
 const SMALL = LARGE / 2
 const METHOD = CoadjointMaxwellSplitting(2; max_iterations = 60)
 

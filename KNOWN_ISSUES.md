@@ -2912,7 +2912,7 @@ has left the file, or that lived only on a merged branch, stays taken.
 
   Controls with the same `P`: at `ωp·dt = 5.16` a seed of 1e-8 grows by 1.94 per step. It does not
   grow (1.002) where Φ_EM turns by `2 atan(θ/2) < π`, nor (1.001) with `p₂ = 0` on every slice. At
-  `ωp·dt = 2.58` it does not grow (1.002), and it grows by 1.72 where Φ_EM turns by `2θ`.
+  `ωp·dt = 2.58` it does not grow (1.002), and it grows by 1.71 where Φ_EM turns by `2θ`.
 
   On the state of `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl`
   (`L = 4π`, `rmax = 4`, `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`),

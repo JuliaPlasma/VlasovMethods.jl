@@ -857,9 +857,10 @@ end
         # The energy at ωp dt = 2.58. The step dt_use is this one on the Fourier basis and twice
         # this one, ωp dt = 5.16, on the spline basis. The latter is above the step limit of the
         # method (K322): the transverse mode k = 1 resonates with the plasma substep, and the
-        # energy grows by 7e4 in the 15 steps, so the run above checks no energy. At 2.58 the
-        # energy oscillates by the splitting error, at most 0.113 of its initial value over 30
-        # steps on both bases; at 5.16 the first step already changes it by 1.095.
+        # energy grows by 7e4 (Float64) or 5e4 (Float32) in the 15 steps, so the run above checks
+        # no energy. At 2.58 the energy oscillates by the splitting error, at most 0.113 of its
+        # initial value over 30 steps on both bases; at 5.16 the first step already changes it by
+        # 1.095.
         dt_H = T(5) * L_cfl / T(32)
         @test T(2.5) < sqrt(st.q^2 * sum(st.Λ) / L_cfl) * dt_H < T(2.65)
         st_H = _make_perturbed_state(basis; rmax = rmax_cfl, Np2 = Np2_cfl)
