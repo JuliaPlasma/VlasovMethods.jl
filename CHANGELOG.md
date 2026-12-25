@@ -412,6 +412,9 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 ### Internal
 
+- **The package allows GeometricIntegrators 0.22**: `GeometricIntegrators = "0.21"` becomes
+  `"0.21, 0.22"`. The breaking changes of 0.22 are in its VPRK and projection methods, which this
+  package does not use, so no code changes.
 - **Removed non-coadjoint dead-edge guards across parity, low-rank spline, Landau, and plotting
   paths (closes K155).** No public export or method signature changes.
   - **Parity round-off floor and midpoint check:** `_parity_roundoff_floor` returns the unscaled

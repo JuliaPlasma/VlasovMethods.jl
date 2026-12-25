@@ -62,7 +62,7 @@ GeometricEquations = "0.21.9"
 # 0.21 is the first GeometricIntegrators on GeometricIntegratorsBase 0.8, whose `solver` of a
 # `GeometricIntegrator` is a GeometricSolvers `NonlinearSolver` and whose step returns its
 # `GeometricSolvers.SolverStatus`, which `run!` reads.
-GeometricIntegrators = "0.21"
+GeometricIntegrators = "0.21, 0.22"
 # 0.8.2 is the first GeometricIntegratorsBase that declares `solutionstep` public, which the
 # public-access check of `test/quality/explicit_imports.jl` requires.
 GeometricIntegratorsBase = "0.8.2"
