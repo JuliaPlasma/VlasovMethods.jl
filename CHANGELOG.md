@@ -186,7 +186,8 @@ their own, except for what they removed and narrowed, which is listed in full be
 
 - **A `LowRankParitySplitting` step that throws in its second `f⁻` substep leaves the state as it
   was.** The step put back only `f⁻`, and only after a throw in the `f⁺` step, so such a throw left
-  the new factors of both parts. A step that throws in any substep now leaves both parts.
+  the new factors of both parts. A step that throws in any substep now leaves both parts as they
+  were.
 - **A coadjoint state reports what its constructor dropped of `f₀` (closes K297).** Every coadjoint
   state has a new field `losses = (; rank, clipped, outside)`: the share of the trace that the rank
   cut drops, the share of the negative part of `f₀` on the lattice that is clipped to zero, and the
