@@ -117,8 +117,10 @@ for each problem, as in the run above.
 ## The solve of a window
 
 The coefficients of a window are the fixed point of an iteration, from the potential of the labels
-at its start. A window has converged where the residual reaches round-off. The iteration ends
-unconverged after 300 iterations.
+at its start. A window has converged where the residual reaches round-off, a bound of
+``\varepsilon (1 + k_1 \max(|X_0| + h |V_0|))`` with the labels ``(X_0, V_0)`` at its start. The
+iteration ends unconverged after 300 iterations. Take at least ``2K + 1`` labels for ``K`` modes,
+or a smaller `tstep`: with fewer labels the iteration can stall above this bound or diverge.
 
   - **A window that does not converge** ends the run with an error that asks for a smaller `tstep`.
     With `on_failure = :warn` the run warns once, goes on, and marks each such window in
@@ -146,3 +148,8 @@ has ``4 \cdot 3 \cdot 12 / 256 \approx 0.56``.
 
 In ``x``, [`flow_map_labels`](@ref) needs at least ``2K + 1`` nodes. On ``2K`` nodes the cosine of
 the last mode is zero at each node.
+
+The loads are summed in the element type of the labels, so their round-off grows with the number
+of labels. For strong Landau damping with 8 modes over 8 windows of 0.25, the coefficients in
+`Float32` differ from those in `Float64` by 1e-6 of the largest one at 8192 labels, 8e-6 at
+131 072 and 5e-5 at 524 288. Use `Float64` where this matters.

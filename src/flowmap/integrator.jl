@@ -18,8 +18,8 @@ density that is constant in ``x`` gives no field. On ``2K`` nodes ``\cos(k_K x)`
 node, so the labels lose that part of ``f_0``.
 
 It throws an `ArgumentError` when `nx < 2K + 1`, when `nx` or `nv` is not an integer of at least
-1, when the velocity span is not finite and increasing, or when a value of `f₀` is negative or not
-finite.
+1, when no array holds `nx * nv` labels, when the velocity span is not finite and increasing, or
+when a value of `f₀` is negative or not finite.
 """
 function flow_map_labels(
         f₀, modes::FourierModes{T}, vspan::Tuple{Real, Real}, nx, nv) where {T}
@@ -28,6 +28,10 @@ function flow_map_labels(
     needed = 2 * big(modes.K) + 1
     nx >= needed || throw(ArgumentError(
         "flow_map_labels: $nx nodes in x do not resolve $(modes.K) modes; take at least $needed"))
+    2 * sizeof(T) * big(nx) * nv <= typemax(Int) || throw(ArgumentError(
+        "flow_map_labels: $nx × $nv nodes do not fit into an array"))
+    # the products of the numbers wrap in a short integer type
+    nx, nv = Int(nx), Int(nv)
     v₁, v₂ = T.(vspan)
     isfinite(v₂ - v₁) && v₁ < v₂ || throw(ArgumentError(
         "flow_map_labels: the velocity span is finite and increasing in $T, got $vspan"))
@@ -47,8 +51,15 @@ function flow_map_labels(
     return ParticleDistribution(1, 1, list)
 end
 
-# The weights of the labels as a vector of the element type T.
-_label_weights(::Type{T}, labels) where {T} = T[w for w in vec(labels.particles.w)]
+# A copy of the labels with the weights in their element type T. The weights are a variable of the
+# list, which has the type T, or a parameter in a type of its own.
+function _copy_labels(labels::ParticleDistribution{T}) where {T}
+    p = deepcopy(labels.particles)
+    in_T(params) = haskey(params, :w) ? merge(params, (; w = T.(params.w))) : params
+    return ParticleDistribution(1, 1,
+        ParticleList(p.list, p.views, in_T(p.params), p.variables, p.indices, p.species,
+            p.speciesindex, in_T(p.pparams)))
+end
 
 # The largest position, 1/√eps periods. Beyond it the phase k₁ x has lost half of its digits.
 _largest_position(modes::FourierModes{T}) where {T} = modes.L / sqrt(eps(T))
@@ -74,8 +85,9 @@ potentials of the windows define this map. The scheme is a discretisation of Low
     evaluation of the result does, with ``x`` in ``[0, L]``.
   - `labels`: a `ParticleDistribution(1, 1, …)` with the positions `x`, the velocities `v` and the
     weights `w`, such as that of [`flow_map_labels`](@ref). A label stands for the mass `w`, with
-    the charge 1 and the mass 1. A label of weight zero is a tracer. The method keeps a copy. The
-    element type of the labels, `Float32` or `Float64`, is that of the run.
+    the charge 1 and the mass 1. A label of weight zero is a tracer. The method keeps a copy, with
+    the weights in the element type of the labels. This type, `Float32` or `Float64`, is that of
+    the run.
   - `modes`: the [`FourierModes`](@ref) of the potential.
   - `tspan`: the first and the last time. The run has as many whole windows as fit into the span.
   - `tstep`: the length ``h`` of a window.
@@ -110,7 +122,8 @@ window has converged where the smallest residual is at most
 ``\varepsilon (1 + k_1 \max(|X_0| + h |V_0|))``, the round-off of the largest phase. The iteration
 stops there once two iterations have brought no smaller residual, or at once where the residual is
 zero, and it stops unconverged after 300 iterations. The result is the iterate with the smallest
-residual.
+residual. Take at least ``2K + 1`` labels for ``K`` modes, or a smaller `tstep`: with fewer labels
+the iteration can stall above this bound or diverge.
 
 # The structure
 
@@ -132,9 +145,9 @@ The constructor throws an `ArgumentError` for labels of another dimension, eleme
 mass, for a list that is empty or has not one number for each label in each of `x`, `v` and `w`,
 for a number that is not finite, a negative weight, weights whose sum overflows or a position
 beyond ``L / \sqrt\varepsilon``, for an `f₀` that does not take two numbers, for a period that is
-zero in the element type of the labels, for a `tstep` that is not positive or at most
-``16 \, \varepsilon \max(|t_0|, |t_1|)``, for a decreasing `tspan`, and for a wrong `substeps` or
-`on_failure`.
+zero in the element type of the labels or so small that the second derivative of a mode overflows,
+for a `tstep` that is not positive or at most ``16 \, \varepsilon \max(|t_0|, |t_1|)``, for a
+`tspan` that decreases or whose length overflows, and for a wrong `substeps` or `on_failure`.
 
 [`run!`](@ref) throws an `ErrorException` that names the window
 
@@ -169,7 +182,8 @@ struct FlowMapIntegrator{T, F, D <: ParticleDistribution{T, 1, 1}} <: ParticleMe
         length(particles) || refuse("each label has one number in each of x, v and w")
         all(isfinite, particles.x) || refuse("a position is not finite")
         all(isfinite, particles.v) || refuse("a velocity is not finite")
-        w = _label_weights(T, labels)
+        own = _copy_labels(labels)
+        w = own.particles.w
         all(isfinite, w) || refuse("a weight is not finite in $T")
         isfinite(sum(w)) || refuse("the sum of the weights is not finite in $T")
         all(>=(0), w) || refuse("a weight is negative")
@@ -180,6 +194,10 @@ struct FlowMapIntegrator{T, F, D <: ParticleDistribution{T, 1, 1}} <: ParticleMe
         L = T(modes.L)
         isfinite(L) && L > 0 || refuse("the period $(modes.L) is zero or not finite in $T")
         converted = FourierModes(L, modes.K)
+        # |e_K''| is at most k_K² a_K = k_K √(2 / L)
+        isfinite(2 * T(pi) * modes.K / L * sqrt(2 / L)) ||
+            refuse("the period $L is too small for K = $(modes.K): the second derivative of a " *
+                   "mode overflows in $T")
         reach = maximum(abs, particles.x)
         reach <= _largest_position(converted) ||
             refuse("the position $reach is more than 1/√eps periods from the origin, where " *
@@ -190,12 +208,12 @@ struct FlowMapIntegrator{T, F, D <: ParticleDistribution{T, 1, 1}} <: ParticleMe
             refuse("on_failure is :error or :warn, got $(repr(on_failure))")
         t₀, t₁, h = T(tspan[1]), T(tspan[2]), T(tstep)
         isfinite(h) && h > 0 || refuse("tstep is finite and positive in $T, got $tstep")
-        isfinite(t₀) && isfinite(t₁) && t₀ <= t₁ ||
-            refuse("tspan is finite in $T and does not decrease, got $tspan")
+        isfinite(t₁ - t₀) && t₀ <= t₁ ||
+            refuse("tspan has a finite length in $T and does not decrease, got $tspan")
         h > 16 * eps(T) * max(abs(t₀), abs(t₁)) ||
             refuse("tstep = $tstep does not separate the times of tspan = $tspan in $T")
-        return new{T, typeof(f₀), typeof(labels)}(
-            f₀, deepcopy(labels), converted, (t₀, t₁), h, Int(substeps), on_failure)
+        return new{T, typeof(f₀), typeof(own)}(
+            f₀, own, converted, (t₀, t₁), h, Int(substeps), on_failure)
     end
 end
 
@@ -250,12 +268,14 @@ function _flow_map_loads(W::_FlowMapWork{T}, X) where {T}
     return r
 end
 
+# The sums over the labels take a function and an index range, because `sum` adds these pairwise
+# and a generator in order. The round-off of the second grows with the number of labels.
 function _flow_map_energy(W::_FlowMapWork, X, V)
-    return sum(W.w[p] * V[p]^2 for p in eachindex(V)) / 2 +
+    return sum(p -> W.w[p] * V[p]^2, eachindex(V)) / 2 +
            sum(abs2, _flow_map_loads(W, X)) / 2
 end
 
-_flow_map_momentum(W::_FlowMapWork, V) = sum(W.w[p] * V[p] for p in eachindex(V))
+_flow_map_momentum(W::_FlowMapWork, V) = sum(p -> W.w[p] * V[p], eachindex(V))
 
 # Move the labels from (X₀, V₀) through a window with the coefficients C, into W.X and W.V, and
 # write G(C) into W.G. The return value is false where a label is not finite.
@@ -335,7 +355,8 @@ function _smallest_singular_value(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) wh
             for j in 1:K
                 E[p, j] = -W.k[j] * W.a[j] * sn
                 E[p, K + j] = W.k[j] * W.a[j] * cs
-                q -= W.k[j]^2 * W.a[j] * (c[j] * cs + c[K + j] * sn)
+                # k² can overflow where k² a does not
+                q -= W.k[j] * (W.k[j] * W.a[j]) * (c[j] * cs + c[K + j] * sn)
                 sn, cs = sn * c₁ + cs * s₁, cs * c₁ - sn * s₁
             end
             curvature[p] = q
@@ -376,7 +397,7 @@ function run!(method::FlowMapIntegrator{T}) where {T}
     rule = _particle_rule(T, substeps)
     initial = deepcopy(method.labels)
     X, V = Vector{T}(vec(initial.particles.x)), Vector{T}(vec(initial.particles.v))
-    W = _FlowMapWork(modes, _label_weights(T, initial))
+    W = _FlowMapWork(modes, Vector{T}(vec(initial.particles.w)))
     coefficients = zeros(T, 2 * modes.K, 2, N)
     energy, momentum = T[_flow_map_energy(W, X, V)], T[_flow_map_momentum(W, V)]
     residual, iterations, singular_value, converged = T[], Int[], T[], Bool[]

@@ -21,6 +21,8 @@ include("../helpers/flow_map_reference.jl")
         @test largest_difference(value, f.(mod.(x, 4pi), v)) < tol
         @test sol(4, 1.0, 0.5) ≈ sol(4, 1.0 + 4pi, 0.5) atol = tol
         @test sol(1, 1, 0.5) === T(f(T(1), T(0.5)))
+        # the buffers of a run are in T, so its result does not show a rule in another type
+        @test all(a -> eltype(a) === T, VlasovMethods._particle_rule(T, substeps))
 
         seen = Set{Type}()
         g(x, v) = (push!(seen, typeof(x), typeof(v)); one(x))
@@ -134,6 +136,28 @@ end
     other = run!(FlowMapIntegrator(unit_density, ParticleDistribution(1, 1, list), modes,
         (0.0, 1.5), 0.3; substeps = 2))
     @test other.potential.coefficients == again.potential.coefficients
+
+    # weights of another element type become weights in T, in their own shape, as a parameter of
+    # each particle and as one of the list
+    for (T, weights) in ((Float32, permutedims(w)), (Float32, permutedims(1:20)),
+            (Float64, permutedims(1:20)), (Float32, w), (Float64, Float32.(w))),
+        kind in (:particle_parameters, :parameters)
+
+        go(w) = run!(FlowMapIntegrator(unit_density,
+            ParticleDistribution(1, 1,
+                ParticleList(T.(permutedims([x v])); variables = (x = 1:1, v = 2:2),
+                    (kind => (; w, tag = 1:20),)...)),
+            FourierModes(T(L), K), (0, 0.6), 0.3))
+        given = copy(weights)
+        r = go(given)
+        for labels in (r.initial_labels, r.labels)
+            @test eltype(labels.particles.w) === T
+            @test labels.particles.w == T.(weights)
+            @test labels.particles.tag == 1:20
+        end
+        @test r.potential.coefficients == go(T.(weights)).potential.coefficients
+        @test typeof(given) === typeof(copy(weights)) && given == weights
+    end
 end
 
 @testset "Two precisions" begin
@@ -155,5 +179,19 @@ end
         # Σ w |v| is about 10
         @test largest_difference(r.momentum, r.momentum[1]) < 1000 * eps(T)
         @test largest_difference(r.energy ./ r.energy[1], 1) < 1e-4
+    end
+
+    # The sums of the energy and the momentum over many labels, against BigFloat. The density does
+    # not depend on x, so the energy of the field is round-off squared.
+    drift(x, v) = exp(-(v - 1)^2 / 2) / sqrt(2 * oftype(v, pi))
+    for T in (Float64, Float32), nv in (1, 4096)
+
+        modes = FourierModes(T(4pi), 1)
+        labels = flow_map_labels(drift, modes, (-5, 7), 3, nv)
+        start = run!(FlowMapIntegrator(drift, labels, modes, (0, 0), 0.25))
+        w, v = big.(vec(labels.particles.w)), big.(velocities(labels))
+        @test start.energy[1]≈sum(w .* v .^ 2) / 2 rtol=5 * eps(T)
+        @test start.momentum[1] ≈ sum(w .* v) rtol = 5 * eps(T)
+        @test eltype(start.energy) === eltype(start.momentum) === T
     end
 end
