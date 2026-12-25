@@ -1,0 +1,8 @@
+- **The documentation of `CoadjointMaxwellSplitting` states two limits of the 1D2V step at large
+  steps.** No result changes. With `diamagnetic = true`, a transverse wave with the phase
+  `Δt √(k² + ωp²) > π` can resonate with the implicit plasma substep and grow without bound (K322);
+  the docstring and the manual called the step CFL-free. The manual gives the bands of unstable
+  steps for one plasma, and `scripts/coadjoint_maxwell_resonance.jl` computes them. The plasma
+  substep is unitary up to the residual of its Krylov solves relative to the right-hand side, so
+  the loss of orthonormality exceeds rounding at large steps (K321); the texts promised rounding
+  accuracy at every step.

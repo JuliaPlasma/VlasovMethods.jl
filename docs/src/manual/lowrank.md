@@ -637,22 +637,29 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ``\frac{L}{2}\omega_p^2 \bar{A}_1^2`` and ``\frac{1}{2}\omega_p^2 \|A_2\|^2``
     (``\omega_p^2 = q^2 \sum \Lambda / L``, recomputed dynamically from `st.Λ` on each step) are
     grouped into ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by
-    trigonometric rotation. This removes the light-speed CFL limit and the plasma-frequency
-    step limit of the spatially uniform (``k = 0``) plasma oscillation.
+    trigonometric rotation. This removes the light-speed CFL limit of the free waves and the
+    plasma-frequency step limit of the spatially uniform (``k = 0``) plasma oscillation.
   - With `diamagnetic = true` and ``\omega_p \ne 0``, the non-uniform plasma response is
     integrated implicitly: between the two halves of ``\Phi_{\mathrm{EM}}``, one plasma substep
     applies the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1``
     and ``A_2``, with the potential of the mean of the old and new density. A Picard iteration
     with a per-mode linear-response preconditioner and Anderson acceleration solves for that
-    potential, and `tol` and `max_iterations` bound it on both bases. The transform is unitary in
-    the metric of the basis to rounding: each Krylov solve ends at a relative residual
-    ≤ `16 eps(T)`, independent of `tol`. So it keeps the orthonormality and the purity Casimir to
-    rounding at every `tol`. Each slice's reference energy is applied as an exact phase, and the
+    potential, and `tol` and `max_iterations` bound it on both bases. The exact transform is
+    unitary in the metric of the basis; the computed one is unitary up to the error of its Krylov
+    solves. Each solve of ``S \hat{u} = b`` ends at a residual ≤ `16 eps(T)` ``\|b\|``,
+    independent of `tol`, so the relative error of ``\hat{u}`` is of the order of `16 eps(T)`
+    ``\|b\| / \|\hat{u}\|``. While that ratio is of order one, the step keeps the orthonormality
+    and the purity Casimir to rounding at every `tol`. The ratio grows with the step and with the
+    potentials, and the loss of orthonormality then exceeds rounding: at
+    ``\omega_p \Delta t = 5.16`` on a perturbed state it reaches ``10^4`` after 15 steps, with a
+    loss of up to 1747 `eps(T)` in `Float32` (K321 of `KNOWN_ISSUES.md`). Each slice's reference
+    energy is applied as an exact phase, and the
     kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
     beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and
     ``N = 16`` (the fixture of the tests), a perturbation of amplitude ``10^{-10}`` in ``A_2``
     or in the orbital stays below ``10^{-6}`` over 500 steps up to ``\omega_p \Delta t = 3.5`` on
-    both bases and both orders: the non-uniform plasma response sets no stability step limit up to
+    both bases and both orders. That plasma has the one slice ``p_2 = 0``, so its waves do not
+    couple to the density: the longitudinal plasma response sets no stability step limit up to
     that step. The Picard iteration converges only up to a step that depends on the state;
     beyond it, the step throws `ErrorException` and rolls back the state (K222 of
     `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
@@ -663,9 +670,37 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     where a dense solve would succeed, and the step then also throws `ErrorException` and rolls
     back (K219 of `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
-  - The implicit plasma substep trades the plasma *stability* limit for a kinetic *accuracy*
-    condition. The Cayley argument reproduces the exact kinetic phase of an occupied Fourier mode
-    only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+  - The transverse waves keep a stability step limit with `diamagnetic = true`, because
+    ``\Phi_{\mathrm{EM}}`` and the plasma substep are split. ``\Phi_{\mathrm{EM}}`` turns the
+    mode ``k`` by ``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``, and the plasma substep turns the
+    density response of an occupied orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices
+    with ``p_2 \ne 0`` couple them through the current ``q \sum p_2 \, \delta n``, and near
+    ``\theta_k + \varphi_k = 2\pi`` the wave grows without bound, also about a stable uniform
+    plasma. Each ``k`` has bands of unstable steps. For ``L = 4\pi``,
+    `hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities 0.9 and 1.1 and
+    `order = 2`, the first band and its largest growth per step are:
+
+    | mode number ``k L / 2\pi`` | first unstable ``\omega_p \Delta t`` | ``\theta_k / \pi`` there | largest growth per step |
+    |:--|:--|:--|:--|
+    | 1 | 3.62 | 1.23 | 2.18 |
+    | 2 | 2.72 | 1.09 | 1.25 |
+    | 3 | 2.19 | 1.05 | 1.09 |
+    | 4 | 1.81 | 1.04 | 1.04 |
+    | 8 | 1.01 | 1.02 | 1.006 |
+
+    No growing mode was found there where ``\theta_k \le \pi``, so
+    ``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the basis avoids these
+    bands. This bound is measured, not proved. At `order = 4` a seed on the same plasma grows by
+    1.04 per step at ``\omega_p \Delta t = 2.25`` and by 1.12 at 2.5; no bound was determined for
+    that order.
+
+    The energy of a perturbed state of that plasma stays within 12 % over 30 steps at
+    ``\omega_p \Delta t = 2.58`` and grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16
+    (K322 of `KNOWN_ISSUES.md`). `scripts/coadjoint_maxwell_resonance.jl` computes the bands from
+    the closed-form linear map of a mode and measures the growth in the step itself.
+  - The implicit plasma substep trades the longitudinal plasma *stability* limit for a kinetic
+    *accuracy* condition. The Cayley argument reproduces the exact kinetic phase of an occupied
+    Fourier mode only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
     ``\lambda_m = (v_m - q \bar{A}_1)^2 / (2\hbar)`` at the frozen ``\bar{A}_1`` of that substep
     and ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its kinetic
     phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each

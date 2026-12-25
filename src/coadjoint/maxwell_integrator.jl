@@ -24,7 +24,7 @@ end
     CoadjointMaxwellSplitting(; order = 2, diamagnetic = true, tol = nothing, max_iterations = 20)
     CoadjointMaxwellSplitting(order; diamagnetic = true, tol = nothing, max_iterations = 20)
 
-CFL-free exact-Lie–Poisson split-step time integrator for [`CoadjointMaxwellState`](@ref) (1D2V),
+Exact-Lie–Poisson split-step time integrator for [`CoadjointMaxwellState`](@ref) (1D2V),
 [`CoadjointMaxwellState2D`](@ref) (2D2V), and [`CoadjointMaxwellState3D`](@ref) (3D3V) in Coulomb
 gauge.
 
@@ -55,15 +55,21 @@ When `diamagnetic = true` (default), the exact Casimir diamagnetic terms
 (with ``\omega_p^2 = q^2 \sum \Lambda / L`` in 1D2V, ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y)``
 in 2D2V, and ``\omega_p^2 = q^2 \sum \Lambda / (L_x L_y L_z)`` in 3D3V) are moved into
 ``\mathcal{H}_{\mathrm{EM}}^{\mathrm{dia}}`` and integrated exactly by trigonometric rotation.
-This removes the light-speed CFL limit and the plasma-frequency step limit of the spatially uniform
-(``k = 0``) plasma oscillation. In 2D2V and 3D3V, non-uniform modes keep a step limit: their plasma
-response stays split between the potential and kinetic substeps. In 1D2V with ``\omega_p \ne 0``,
-the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit plasma substep ``P``:
-the Cayley transform of the kinetic and potential Hamiltonian at frozen ``\bar A_1`` and ``A_2``,
-with the potential of the mean of the old and new density, unitary in the metric of the basis to
-rounding: each Krylov solve ends at a relative residual ≤ `16 eps(T)`, independent of `tol`. Its
-linearisation about a uniform plasma has unit-modulus eigenvalues for every step, and the
-non-uniform plasma response sets no stability step limit on either 1D basis up to the tested
+This removes the light-speed CFL limit of the free waves and the plasma-frequency step limit of the
+spatially uniform (``k = 0``) plasma oscillation. In 2D2V and 3D3V, non-uniform modes keep a step
+limit: their plasma response stays split between the potential and kinetic substeps. In 1D2V with
+``\omega_p \ne 0``, the substep between the two halves of ``\Phi_{\mathrm{EM}}`` is one implicit
+plasma substep ``P``: the Cayley transform of the kinetic and potential Hamiltonian at frozen
+``\bar A_1`` and ``A_2``, with the potential of the mean of the old and new density. The exact
+transform is unitary in the metric of the basis; the computed one is unitary up to the error of its
+Krylov solves. Each solve of ``S \hat u = b`` ends at a residual ≤ `16 eps(T)` ``\|b\|``,
+independent of `tol`, so the relative error of ``\hat u`` is of the order of `16 eps(T)`
+``\|b\| / \|\hat u\|``. While that ratio is of order one, the step keeps the orthonormality to
+rounding. The ratio grows with the step and with the potentials, and the loss of orthonormality
+then exceeds rounding: at ``\omega_p \Delta t = 5.16`` on a perturbed state it reaches ``10^4``
+after 15 steps, with a loss of up to 1747 `eps(T)` in `Float32` (K321 of `KNOWN_ISSUES.md`). The
+linearisation of ``P`` about a uniform plasma has unit-modulus eigenvalues for every step, and the
+longitudinal plasma response sets no stability step limit on either 1D basis up to the tested
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
 potential, with tolerance `tol` and budget `max_iterations`; it converges only up to a step that
 depends on the state, and beyond that step the step throws `ErrorException` and rolls back.
@@ -73,9 +79,23 @@ FFT, so the workspace grows as ``O(N R)``. `tol` sets only the Picard iteration.
 budget of 600 Arnoldi products; above ``N = 64`` the GMRES restarts and can stall, and the step
 then also throws `ErrorException` and rolls back.
 
-The implicit plasma substep removes the plasma *stability* limit and adds a kinetic *accuracy*
-condition. Its Cayley transform reproduces the exact kinetic phase of an occupied Fourier mode
-``m`` only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
+The transverse waves keep a stability step limit in 1D2V with `diamagnetic = true`, because
+``\Phi_{\mathrm{EM}}`` and ``P`` are split. ``\Phi_{\mathrm{EM}}`` turns the mode ``k`` by
+``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``, and ``P`` turns the density response of an
+occupied orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices with ``p_2 \ne 0`` couple
+them, and near ``\theta_k + \varphi_k = 2\pi`` the wave grows without bound, also about a stable
+uniform plasma. Each ``k`` has bands of unstable steps. For ``L = 4\pi``,
+`hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities 0.9 and 1.1 and
+`order = 2`, the growth per step is at most 1.09 for ``\omega_p \Delta t < 2.7``, 1.24 at 3.0 and
+1.93 at 5.16. No growing mode was found there where ``\theta_k \le \pi``, so
+``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the basis avoids these bands;
+this bound is measured, not proved. The energy of a perturbed state of that plasma stays within
+12 % over 30 steps at ``\omega_p \Delta t = 2.58`` and grows by a factor of ``7 \cdot 10^4`` in 15
+steps at 5.16 (K322 of `KNOWN_ISSUES.md`).
+
+The implicit plasma substep removes the longitudinal plasma *stability* limit and adds a kinetic
+*accuracy* condition. Its Cayley transform reproduces the exact kinetic phase of an occupied
+Fourier mode ``m`` only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with
 ``\lambda_m = (v_m - q \bar A_1)^2 / (2\hbar)`` at the frozen ``\bar A_1`` of that substep and the
 mode velocity ``v_m = \hbar k_m`` on [`CoadjointFourierBasis`](@ref). A step is exact in its
 kinetic phase when ``|\Delta t| \, w \, (\lambda_{\max} - \lambda_{\min}) \le \pi/2`` holds at each
@@ -1510,12 +1530,14 @@ end
 # reference energy, λ_min plus the mean V̄ of its potential energy, is taken out of the system and
 # applied as the exact phase cis(-(τ λ_min + 2 a V̄)); x_m is the Cayley argument of the remaining
 # kinetic phase τ (λ_m - λ_min). Each column of S x = b is solved matrix-free by the GMRES of
-# `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The transform is unitary in
-# the basis metric to rounding: each Krylov solve ends at ≤ 16 eps(T), independent of `tol`, which
-# sets only the Picard iteration of the trapezoid potential. Its linearisation about a
-# uniform plasma has unit-modulus eigenvalues for every τ, so the non-uniform plasma response
-# sets no stability step limit (the Picard iteration still converges only up to a
-# state-dependent step); an exact kinetic phase would alias and bring back resonance bands.
+# `_maxwell_krylov_solve!`, which applies Ŵ through the 1D FFT plans. The exact transform is
+# unitary in the basis metric. Each Krylov solve ends at a residual ≤ 16 eps(T) ‖b‖, independent of
+# `tol`, which sets only the Picard iteration of the trapezoid potential, so the computed columns
+# lose orthonormality in proportion to ‖b‖ / ‖x‖, which exceeds rounding at large steps (K321). The
+# linearisation of this substep about a uniform plasma has unit-modulus eigenvalues for every τ,
+# so the longitudinal plasma response sets no stability step limit (the Picard iteration still
+# converges only up to a state-dependent step); an exact kinetic phase would alias and bring back
+# resonance bands. The transverse waves of Φ_EM resonate with this substep at large steps (K322).
 # E1_bar and E2 advance with the trapezoid kinetic momentum and transverse current, minus
 # the uniform diamagnetic term `ωp² A` that Φ_EM integrates. The Picard update
 # divides each Fourier mode of the residual by `1 + g0 (2 x / θ) / (1 + x²)` with
