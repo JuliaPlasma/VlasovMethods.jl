@@ -37,9 +37,10 @@ orthonormalisations return `Q` and `R` of `A = Q R`, with ``h_x Q^\mathsf{T} Q =
 `discarded` of the part that the truncation of the last step dropped. A step that truncates a
 state twice, as [`LowRankParitySplitting`](@ref) does with ``f^-``, stores the sum of the two
 norms there, an upper bound of the loss. The distribution factorises the node values of a grid
-distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of `V` span 1, ``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the
-part of ``f`` outside them. The factorisation is then the weighted orthogonal projection of ``f``
-onto the span of `V`, which keeps the density, the momentum and the energy of ``f``:
+distribution at a rank `r`. With `fixed = [1 v v²]`, the first three columns of `V` span 1,
+``v`` and ``v^2``, and the rest of `V` comes from the weighted truncated SVD of the part of ``f``
+outside them. The factorisation is then the weighted orthogonal projection of ``f`` onto the
+span of `V`, which keeps the density, the momentum and the energy of ``f``:
 
 ```@example lowrank
 using VlasovMethods
