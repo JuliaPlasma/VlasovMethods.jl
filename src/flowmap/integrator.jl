@@ -320,7 +320,7 @@ function _smallest_singular_value(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) wh
     K, N = length(W.k), length(X₀)
     n = 2K
     X, V = copy(X₀), copy(V₀)
-    dX, dV = zeros(T, N, 2n), zeros(T, N, 2n)
+    dX, dV, wdX = zeros(T, N, 2n), zeros(T, N, 2n), zeros(T, N, 2n)
     A, R = zeros(T, 2n, 2n), zeros(T, n, 2n)
     E, curvature = zeros(T, N, n), zeros(T, N)      # E[p, j] = e_j'(X_p)
     for i in eachindex(rule.b)
@@ -340,7 +340,8 @@ function _smallest_singular_value(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) wh
             end
             curvature[p] = q
         end
-        mul!(R, transpose(E), W.w .* dX)
+        wdX .= W.w .* dX
+        mul!(R, transpose(E), wdX)
         view(A, 1:n, :) .-= rule.b[i] .* R
         view(A, (n + 1):(2n), :) .-= (rule.b[i] * ℓ) .* R
         dV .-= s .* (curvature .* dX)
