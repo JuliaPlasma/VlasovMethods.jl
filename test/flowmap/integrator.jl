@@ -1,0 +1,330 @@
+# The arguments of the flow-map method, the solve of a window, and its scales.
+
+using LinearAlgebra: det, svdvals
+using ParticleMethods: ParticleList, Species
+using Test
+using VlasovMethods
+
+include("../helpers/flow_map_reference.jl")
+
+@testset "The refusals of the constructors" begin
+    for K in (0, -1, true, 2.0, big(2)^70)
+        @test_throws r"^ArgumentError: FourierModes: the number K of modes" FourierModes(4pi, K)
+    end
+    for L in (0.0, -1.0, NaN, Inf)
+        @test_throws r"^ArgumentError: FourierModes: the period L" FourierModes(L, 2)
+    end
+    @test FourierModes(3, Int32(2)).L === 3.0
+    @test FourierModes(3, Int32(2)).K === 2
+    @test FourierModes(4.0f0, 1).L === 4.0f0
+
+    x, v, w = [1.0, 2.0], [0.5, -0.5], [1.0, 2.0]
+    modes = FourierModes(4pi, 2)
+    good = make_labels(x, v, w)
+    function build(; f = unit_density, labels = good, modes = modes, tspan = (0.0, 1.0),
+            tstep = 0.5, kwargs...)
+        return FlowMapIntegrator(f, labels, modes, tspan, tstep; kwargs...)
+    end
+    @test build() isa VlasovMethods.ParticleMethod
+    @test_throws MethodError FlowMapIntegrator(unit_density, good, modes, (0.0, 1.0))
+
+    # the labels
+    for bad in (ParticleDistribution(1, 2, 4), ParticleDistribution(2, 1, 4), [1.0 2.0])
+        @test_throws r"^ArgumentError: FlowMapIntegrator: .*one velocity dimension" build(labels = bad)
+    end
+    @test_throws r"^ArgumentError: FlowMapIntegrator: there are no labels" build(
+        labels = make_labels(Float64[], Float64[], Float64[]))
+    for T in (Int, BigFloat, Float16, Real)
+        @test_throws Regex("^ArgumentError: FlowMapIntegrator: .*Float32 or Float64, got $T") build(
+            labels = make_labels([1, 2], [0, 1], [1, 1]; T))
+    end
+    unweighted = ParticleList(zeros(2, 3); variables = (x = 1:1, v = 2:2))
+    @test_throws r"^ArgumentError: FlowMapIntegrator: .*x, v and w" build(
+        labels = ParticleDistribution(1, 1, unweighted))
+    for bad in (NaN, Inf, -Inf)
+        @test_throws r"^ArgumentError: FlowMapIntegrator: a position .*not finite" build(
+            labels = make_labels([1, bad], v, w))
+        @test_throws r"^ArgumentError: FlowMapIntegrator: a velocity .*not finite" build(
+            labels = make_labels(x, [1, bad], w))
+        @test_throws r"^ArgumentError: FlowMapIntegrator: a weight .*not finite" build(
+            labels = make_labels(x, v, [1, bad]))
+    end
+    @test_throws r"^ArgumentError: FlowMapIntegrator: the sum of the weights is not finite" build(
+        labels = make_labels(x, v, fill(0.6floatmax(), 2)))
+    # an entry of the list with more than one number for a label
+    wide = zeros(3, 2)
+    for (variables, w) in (((x = 1:2, v = 3:3), ones(1, 2)), (
+        (x = 1:1, v = 2:3), ones(1, 2)),
+        ((x = 1:1, v = 2:2), ones(2, 2)))
+        list = ParticleList(wide; variables, particle_parameters = (; w))
+        @test_throws r"^ArgumentError: FlowMapIntegrator: each label has one number" build(
+            labels = ParticleDistribution(1, 1, list))
+    end
+    @test_throws r"^ArgumentError: FlowMapIntegrator: a weight is negative" build(
+        labels = make_labels(x, v, [1, -1e-3]))
+    for species in (Species(:a, 2.0, 1.0), Species(:a, 1.0, 2.0))
+        @test_throws r"^ArgumentError: FlowMapIntegrator: .*charge 1 and the mass 1" build(
+            labels = make_labels(x, v, w; species = [species]))
+    end
+    limit = 4pi / sqrt(eps())
+    for s in (1, -1)
+        @test_throws r"^ArgumentError: FlowMapIntegrator: the position .*half of its digits" build(
+            labels = make_labels([1.25 * s * limit, 1], v, w))
+        @test build(labels = make_labels([0.75 * s * limit, 1], v, w)) isa FlowMapIntegrator
+    end
+
+    # f₀, the period, the times and the keywords
+    @test_throws r"^ArgumentError: FlowMapIntegrator: f₀ takes" build(f = x -> x)
+    single = make_labels(x, v, w; T = Float32)
+    @test_throws r"^ArgumentError: FlowMapIntegrator: the period .*Float32" build(
+        labels = single, modes = FourierModes(1e-60, 1))
+    @test_throws r"^ArgumentError: FlowMapIntegrator: the period .*Float32" build(
+        labels = single, modes = FourierModes(1e60, 1))
+    for tstep in (0.0, -0.5, NaN, Inf)
+        @test_throws r"^ArgumentError: FlowMapIntegrator: tstep is finite" build(; tstep)
+    end
+    @test_throws r"^ArgumentError: FlowMapIntegrator: tstep is finite" build(
+        labels = single, tstep = 1e-60)
+    for tspan in ((1.0, 0.0), (0.0, NaN), (NaN, 1.0), (-Inf, 1.0), (0.0, Inf))
+        @test_throws r"^ArgumentError: FlowMapIntegrator: tspan" build(; tspan)
+    end
+    @test_throws r"^ArgumentError: FlowMapIntegrator: tstep .* separate" build(
+        tspan = (1e16, 1e16 + 8), tstep = 2.0)
+    # the two sides of 16 eps · max(|t₀|, |t₁|)
+    @test_throws r"^ArgumentError: FlowMapIntegrator: tstep .* separate" build(
+        tspan = (-1.0, 0.0), tstep = 16eps())
+    @test build(tspan = (-1.0, 0.0), tstep = 17eps()) isa FlowMapIntegrator
+    for substeps in (0, true, 1.0)
+        @test_throws r"^ArgumentError: FlowMapIntegrator: substeps" build(; substeps)
+    end
+    for on_failure in (:stop, "warn")
+        @test_throws r"^ArgumentError: FlowMapIntegrator: on_failure is :error or :warn" build(;
+            on_failure)
+    end
+
+    # the method keeps a copy of the labels
+    mine = make_labels(x, v, w)
+    method = build(labels = mine)
+    expected = run!(build())
+    mine.particles.x .= NaN
+    mine.particles.v .= NaN
+    mine.particles.w .= NaN
+    @test state(run!(method).labels) == state(expected.labels)
+    @test run!(method).potential.coefficients == expected.potential.coefficients
+end
+
+@testset "The tensor nodes" begin
+    modes = FourierModes(4pi, 4)
+    d = flow_map_labels(landau, modes, (-6, 6), 9, 128)
+    x, v = reshape(positions(d), 9, 128), reshape(velocities(d), 9, 128)
+    w = reshape(vec(d.particles.w), 9, 128)
+    Δx, Δv = 4pi / 9, 12 / 128
+    @test x ≈ [(i - 0.5) * Δx for i in 1:9, j in 1:128] rtol = 1e-14
+    @test v ≈ [-6 + (j - 0.5) * Δv for i in 1:9, j in 1:128] rtol = 1e-14
+    @test w ≈ landau.(x, v) .* (Δx * Δv) rtol = 1e-14
+    # the midpoint rule is exact for the mode in x, and the tail beyond |v| = 6 is 2e-9
+    @test sum(w) ≈ 4pi rtol = 1e-8
+
+    single = flow_map_labels(landau, FourierModes(Float32(4pi), 4), (-6, 6), 9, 128)
+    @test eltype(single) === eltype(single.particles.w) === Float32
+    @test length(flow_map_labels(landau, modes, (-6, 6), 9, 1).particles) == 9
+
+    @test_throws r"^ArgumentError: flow_map_labels: 8 nodes.*at least 9" flow_map_labels(
+        landau, modes, (-6, 6), 8, 16)
+    # a number of modes whose 2K + 1 does not fit into an Int
+    @test_throws r"^ArgumentError: flow_map_labels: 9 nodes" flow_map_labels(
+        landau, FourierModes(4pi, typemax(Int)), (-6, 6), 9, 16)
+    for (nx, nv) in ((9, 0), (0, 16), (9, true), (9.0, 16))
+        @test_throws r"^ArgumentError: flow_map_labels: the numbers of nodes" flow_map_labels(
+            landau, modes, (-6, 6), nx, nv)
+    end
+    for vspan in ((6, -6), (1, 1), (NaN, 1), (0, Inf), (-floatmax(), floatmax()))
+        @test_throws r"^ArgumentError: flow_map_labels: the velocity span" flow_map_labels(
+            landau, modes, vspan, 9, 16)
+    end
+    for f in ((x, v) -> -one(x), (x, v) -> NaN, (x, v) -> Inf)
+        @test_throws r"^ArgumentError: flow_map_labels: f₀ is finite and not negative" flow_map_labels(
+            f, modes, (-6, 6), 9, 16)
+    end
+end
+
+@testset "The long window" begin
+    for (f, h) in ((landau, 3), (landau, 4), (two_stream, 3.5)), T in (Float64, Float32)
+
+        sol = run_nodes(T, h; f)
+        @test sol.converged == [true]
+        @test sol.residual[1] < 20eps(T)
+        @test sol.singular_value[1] > 0.3
+        # The residual rises from the third iteration on and falls later, so this window needs more
+        # iterations than a stop at a rise allows.
+        f === landau && h == 4 && T === Float64 && @test 100 < sol.iterations[1] < 300
+    end
+end
+
+@testset "The stop of the iteration" begin
+    # The history of the residual, from the sweep of the package, and the first iteration where the
+    # smallest residual is at the bound and two later ones are not smaller.
+    x, v, w = random_labels(20, 4pi)
+    for T in (Float64, Float32), h in (0.3, 1.0, 3.0)
+
+        X, V, H = T.(x), T.(v), T(h)
+        modes = FourierModes(T(4pi), 3)
+        W = VlasovMethods._FlowMapWork(modes, T.(w))
+        rule = VlasovMethods._particle_rule(T, 1)
+        m = VlasovMethods._time_mass(rule)
+        bound = eps(T) * (1 + maximum(abs.(X) .+ H .* abs.(V)) / 2)
+        C = [VlasovMethods._flow_map_loads(W, X) zeros(T, 6)]
+        history, iterates = T[], Matrix{T}[]
+        for _ in 1:100
+            VlasovMethods._flow_map_sweep!(W, rule, H, X, V, C)
+            push!(history, VlasovMethods._flow_map_residual(W, m, C))
+            push!(iterates, C)
+            C = W.G ./ [m[1] m[2]]
+        end
+        stop = findfirst(1:100) do n
+            least, at = findmin(history[1:n])
+            least <= bound && (at <= n - 2 || iszero(history[n]))
+        end
+        least, at = findmin(history[1:stop])
+        sol = run_labels(x, v, w, 4pi, 3, h, 1; T)
+        @test sol.iterations == [stop]
+        @test sol.residual ≈ [least] rtol = 8 * eps(T)
+        @test sol.potential.coefficients[:, :, 1] ≈ iterates[at] rtol = 8 * eps(T)
+    end
+end
+
+@testset "The window that does not converge" begin
+    for T in (Float64, Float32)
+        @test_throws r"^run!: .*does not converge in window 1, from t = 0.0 to t = 5.0: the residual is .* after 300 iterations.*smaller tstep" run_nodes(
+            T, 5)
+    end
+    sol = @test_logs (:warn, r"does not converge in window 1") run_nodes(
+        Float64, 5; n = 3, on_failure = :warn)
+    @test length(sol.converged) == size(sol.potential.coefficients, 3) == 3
+    @test !sol.converged[1]
+    @test sol.iterations[1] == 300
+    # the bound is eps · (1 + k₁ max(|X₀| + h |V₀|)), below 1e-13 for these labels
+    @test sol.converged == (sol.residual .< 1e-12)
+    @test sol.residual[1] > 1e-3
+    @test all(isfinite, sol.energy) && all(isfinite, state(sol.labels))
+    # the labels of an unconverged window are those of its stored potential, so f keeps its value
+    one_window = @test_logs (:warn,) run_nodes(Float64, 5; on_failure = :warn)
+    value = one_window.(5, positions(one_window.labels), velocities(one_window.labels))
+    first_labels = one_window.initial_labels
+    @test value ≈ landau.(positions(first_labels), velocities(first_labels)) atol = 1e-10
+
+    a = run_nodes(Float64, 0.25; n = 3)
+    b = @test_logs run_nodes(Float64, 0.25; n = 3, on_failure = :warn)
+    @test state(a.labels) == state(b.labels)
+    @test all(b.converged)
+end
+
+# The field equation of a cold uniform beam at rest with the density 1 and one mode is linear for a
+# small potential. This is its 2 × 2 matrix, normalised with the mass matrix in time.
+function beam_matrix(h)
+    d, b, l = suzuki()
+    A = zeros(2, 2)
+    for s in 1:2
+        X = V = 0.0
+        for i in 1:5
+            X += h * d[i] * V
+            A[1, s] += b[i] * X
+            A[2, s] += b[i] * l[i] * X
+            V += h * b[i] * (s == 1 ? 1 : l[i])
+        end
+    end
+    m = sum(b .* l .^ 2)
+    A[1, 1] += 1
+    A[2, 2] += m
+    return A ./ ([1, sqrt(m)] .* [1 sqrt(m)])
+end
+
+# The step between 6.5 and 7.5 where this matrix is singular, by bisection.
+function singular_step()
+    lo, hi = 6.5, 7.5
+    for _ in 1:60
+        mid = (lo + hi) / 2
+        det(beam_matrix(mid)) * det(beam_matrix(lo)) > 0 ? (lo = mid) : (hi = mid)
+    end
+    return lo
+end
+
+@testset "The singular field equation" begin
+    N, L = 16, 2pi
+    q = [(i - 0.5) * L / N for i in 1:N]
+    beam(h; T = Float64, kwargs...) = run_labels(
+        q, zero(q), fill(L / N, N), L, 1, h, 1; T, kwargs...)
+    for h in (0.5, 2.0, 4.0)
+        @test beam(h).singular_value[1] ≈ minimum(svdvals(beam_matrix(h))) atol = 1e-13
+    end
+    h = singular_step()
+    @test h ≈ 6.99051 atol = 1e-5
+    slope = minimum(svdvals(beam_matrix(h + 1e-4))) / 1e-4
+    for T in (Float64, Float32), on_failure in (:error, :warn)
+
+        δ = sqrt(eps(T)) / slope
+        singular = r"^run!: the field equation is singular in window 1, .*singular value is \d"
+        @test_throws singular beam(h; T, on_failure)
+        @test_throws singular beam(h + 0.75δ; T, on_failure)
+        @test beam(h + 1.25δ; T, on_failure).singular_value[1] ≈ 1.25 * sqrt(eps(T)) rtol = 0.1
+    end
+end
+
+@testset "Units and shifts" begin
+    x, v, w = random_labels(20, 4pi)
+    for T in (Float64, Float32)
+        base = run_labels(x, v, w, 4pi, 3, 0.3, 5; T)
+        for s in (3.0e-8, 7.0e7)
+            # another unit of length: x, v, w and L scale alike
+            r = run_labels(s .* x, s .* v, s .* w, s * 4pi, 3, 0.3, 5; T)
+            @test all(r.converged) && maximum(r.residual) < 20eps(T)
+            @test largest_difference(state(r.labels) ./ T(s), state(base.labels)) <
+                  1e4 * eps(T)
+            @test r.singular_value ≈ base.singular_value rtol = 1e3 * eps(T)
+            # another unit of time: v / s, w / s² and the times × s
+            r = run_labels(x, v ./ s, w ./ s^2, 4pi, 3, 0.3 * s, 5; T)
+            @test all(r.converged) && maximum(r.residual) < 20eps(T)
+            @test largest_difference(positions(r.labels), positions(base.labels)) <
+                  1e4 * eps(T)
+            @test r.energy[end] * T(s)^4≈base.energy[end] rtol=1e4 * eps(T)
+            @test r.singular_value ≈ base.singular_value rtol = 1e3 * eps(T)
+        end
+        for n in (3, 1000)
+            r = run_labels(x .+ n * 4pi, v, w, 4pi, 3, 0.3, 5; T)
+            @test all(r.converged)
+            @test largest_difference(r.potential.coefficients, base.potential.coefficients) <
+                  1000 * n * eps(T)
+        end
+        # The phases of fast labels lose digits, which the bound of the residual allows for.
+        fast = run_labels(x, v .+ 1000, w, 4pi, 3, 1.0, 1; T)
+        @test fast.converged == [true]
+        @test fast.residual[1] < 1000 * eps(T)
+
+        # a label that leaves the range of the positions
+        for speed in (1e20, -1e20)
+            @test_throws r"^run!: a label is more than 1/√eps periods from the origin after window 1, from t = 0.0" run_labels(
+                [1.0, 2.0], [speed, 0.0], [1.0, 1.0], 4pi, 3, 0.3, 5; T)
+        end
+        # a phase k₁ x that overflows, and a position that overflows in the last drift
+        big = floatmax(T)
+        for (L, h) in ((0.1, 0.3), (4pi, 1.2))
+            @test_throws r"^run!: a label is not finite in window 1, from t = 0.0" run_labels(
+                [L / 9, L / 3], [0.9big, 0], [1, 1], L, 3, h, 5; T)
+        end
+        # weights near the largest number
+        @test_throws r"^run!: .* window 1, from t = 0.0" run_labels(
+            [1.0, 2.0], [1.0, 0.0], [0.1big, 0.1big], 4pi, 3, 0.3, 5; T)
+        # one label at rest at x = 0 feels no force, and the Jacobian of the field equation overflows
+        @test_throws r"^run!: the field equation is singular in window 1, .* singular value is NaN" run_labels(
+            [0.0], [0.0], [0.3big], 4pi, 1, 30.0, 1; T)
+        # a kinetic energy that overflows while the labels stay in their period
+        speed = 2 * sqrt(big)
+        @test_throws r"^run!: the energy is not finite after window 1, from t = 0.0" run_labels(
+            [1.0], [speed], [1.0], 4pi, 3, inv(speed), 2; T)
+    end
+    # f₀ enters the result through its values alone
+    a = run_nodes(Float64, 0.25; n = 2)
+    b = run!(FlowMapIntegrator((x, v) -> 1e-30 * landau(x, v), a.initial_labels,
+        FourierModes(4pi, 8), (0, 0.5), 0.25))
+    @test b(0.5, 1.0, 0.3) ≈ 1e-30 * a(0.5, 1.0, 0.3) rtol = 1e-14
+end
