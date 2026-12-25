@@ -25,13 +25,14 @@
 #
 # `test` runs Ubuntu on `min` and `1` on every event. `test-other` runs macOS and Windows only
 # after every entry of `test` has passed, so a red Ubuntu job starts no macOS or Windows runner.
-# On a pull request and a push to a branch it runs `1` alone; on the weekly schedule, a tag, a
-# run by hand and any other event it runs `min` and `1`. The `groups` job writes the matrix rows
-# of both jobs from the event, each with its `version`, `os`, `arch`, `group` and test arguments
-# `args`, and both jobs read them as the `include` of their matrix. The two jobs share one name,
-# so their checks keep the names of a matrix over all three systems. When `min` resolves to the
-# same Julia release as `1`, `test` and `test-other` skip the cache, build and test steps and exit
-# cleanly with a notice, keeping the required check names without running the suite twice.
+# On a pull request, a merge group and a push to a branch it runs `1` alone; on the weekly
+# schedule, a tag, a run by hand and any other event it runs `min` and `1`. The `groups` job writes
+# the matrix rows of both jobs from the event, each with its `version`, `os`, `arch`, `group` and
+# test arguments `args`, and both jobs read them as the `include` of their matrix. The two jobs
+# share one name, so their checks keep the names of a matrix over all three systems. When `min`
+# resolves to the same Julia release as `1`, `test` and `test-other` skip the cache, build and test
+# steps and exit cleanly with a notice, keeping the required check names without running the suite
+# twice.
 #
 # `test` and `test-other` share one depot cache per platform, architecture, Julia alias and
 # coverage mode (`include-matrix: false`), because `Pkg.test` precompiles the full test environment
@@ -58,12 +59,12 @@
 # Two optional keys of the file plan these jobs. `split = false` runs all groups of an entry in
 # one job, with an empty group, so the names are those of a repository without groups; the job
 # names its groups, joined by a space, as its test arguments, so an empty ARGS never adds a device
-# group of `runtests.jl`. `once = [...]` names groups other than `core` that a pull request and a
-# push to a branch run on Ubuntu with `1` alone; the other entries of such an event run the
-# remaining groups. Every other event runs every group on every entry. harness ci-protection reads
-# the same file for the required checks of a pull request, and verify-workflows.jl checks it
-# against `runtests.jl`. The downgrade job runs every group, and `prerelease` runs the whole suite
-# in one job either way.
+# group of `runtests.jl`. `once = [...]` names groups other than `core` that a pull request, a
+# merge group and a push to a branch run on Ubuntu with `1` alone; the other entries of such an
+# event run the remaining groups. Every other event runs every group on every entry.
+# harness ci-protection reads the same file for the required checks of a pull request and a merge
+# group, and verify-workflows.jl checks it against `runtests.jl`. The downgrade job runs every
+# group, and `prerelease` runs the whole suite in one job either way.
 
 name: CI
 
@@ -74,6 +75,7 @@ on:
             - master
         tags: ["*"]
     pull_request:
+    merge_group:
     workflow_dispatch:
     # Weekly, Monday 03:17 UTC: the whole matrix. Off the full hour, which GitHub delays most.
     schedule:
@@ -121,7 +123,8 @@ jobs:
                   ):
                       raise SystemExit(f"{path}: `groups` is not a list of distinct group names: {groups!r}")
                   # `split = false` runs all groups of an entry in one job; `once` names the groups
-                  # that a pull request and a push to a branch run on Ubuntu with `1` alone.
+                  # that a pull request, a merge group and a push to a branch run on Ubuntu with `1`
+                  # alone.
                   split, once = data.get("split", True), data.get("once", [])
                   if not isinstance(split, bool):
                       raise SystemExit(f"{path}: `split` is not true or false")
@@ -134,12 +137,15 @@ jobs:
                   # macOS and Windows would run no group, or with `split = false` every group.
                   if len(once) == len(groups):
                       raise SystemExit(f"{path}: `once` holds every group of `groups`")
-                  # A pull request and a push to a branch are short: macOS and Windows on `1` alone,
-                  # and the groups of `once` on Ubuntu with `1` alone. A tag, the schedule, a run by
-                  # hand and every other event run every group on `min` and `1`, so a new trigger
-                  # never runs less.
+                  # A pull request, a merge group and a push to a branch are short: macOS and
+                  # Windows on `1` alone, and the groups of `once` on Ubuntu with `1` alone. A tag,
+                  # the schedule, a run by hand and every other event run every group on `min` and
+                  # `1`, so a new trigger never runs less.
                   event, ref = os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"]
-                  short = event == "pull_request" or (event == "push" and ref.startswith("refs/heads/"))
+                  short = (
+                      event in ("pull_request", "merge_group")
+                      or (event == "push" and ref.startswith("refs/heads/"))
+                  )
 
                   def rows(entries):
                       found = []
@@ -277,10 +283,10 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                # macOS and Windows on `1` on a pull request and a push to a branch, on `min` and
-                # `1` on every other event: the rows of the `groups` job. Their `arch` is
-                # 'default', the runner's native architecture, which is aarch64 on macOS-latest; a
-                # hardcoded 'x64' would test Julia under Rosetta there.
+                # macOS and Windows on `1` on a pull request, a merge group and a push to a branch,
+                # on `min` and `1` on every other event: the rows of the `groups` job. Their `arch`
+                # is 'default', the runner's native architecture, which is aarch64 on macOS-latest;
+                # a hardcoded 'x64' would test Julia under Rosetta there.
                 include: ${{ fromJSON(needs.groups.outputs.other) }}
         steps:
             - uses: actions/checkout@v7
@@ -595,8 +601,8 @@ jobs:
         # line of a comment, a docstring or a docs page dates its text, and each .jl file that the
         # pull request adds or changes is formatted to the .JuliaFormatter.toml of the repository.
         # The pre-commit hook runs the same file on the staged diff, where its stages only warn, and
-        # checks the formatting in a stage of its own. A pull request only: a push to `main` has no
-        # base to compare with.
+        # checks the formatting in a stage of its own. A pull request only: other events have no
+        # pull-request base and head to compare.
         #
         # JuliaFormatter goes into the default environment, in the range of the harness's own
         # [compat] entry, so CI and the pre-commit hook format alike.
