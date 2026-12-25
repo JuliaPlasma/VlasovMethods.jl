@@ -56,9 +56,9 @@ end
 # with another one, or be read-only, such as a range, and a run writes into x and v of a copy.
 function _copy_labels(labels::ParticleDistribution{T}) where {T}
     p = labels.particles
-    own(params) = NamedTuple{keys(params)}(map(keys(params), values(params)) do name, a
-        name in (:x, :v, :w) ? copyto!(Array{T}(undef, size(a)), a) : deepcopy(a)
-    end)
+    in_T(a) = copyto!(Array{T}(undef, size(a)), a)
+    own(params) = merge(deepcopy(params),
+        map(in_T, NamedTuple{filter(in((:x, :v, :w)), keys(params))}(params)))
     return ParticleDistribution(1, 1,
         ParticleList(Matrix{T}(p.list); variables = p.indices, parameters = own(p.params),
             particle_parameters = own(p.pparams), p.species, p.speciesindex))

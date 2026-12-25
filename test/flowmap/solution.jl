@@ -160,8 +160,8 @@ end
     end
 
     for (T, S) in ((Float64, Float32), (Float32, Float64))
-        go(list) = run!(FlowMapIntegrator(unit_density, ParticleDistribution(1, 1, list),
-            FourierModes(T(L), K), (0, 0.6), 0.3))
+        go(list) = run!(@inferred(FlowMapIntegrator(unit_density,
+            ParticleDistribution(1, 1, list), FourierModes(T(L), K), (0, 0.6), 0.3)))
         rows = T.(permutedims([x v w]))
         names = (:x, :v, :w)
         # each of x, v and w as a parameter: a range of integers, and a matrix in the other
@@ -210,7 +210,7 @@ end
     tag = collect(1:20)
     list = ParticleList(permutedims([x v w]); variables = (x = 1:1, v = 2:2, w = 3:3),
         parameters = (; tag))
-    method = FlowMapIntegrator(
+    method = @inferred FlowMapIntegrator(
         unit_density, ParticleDistribution(1, 1, list), modes, (0.0, 1.5), 0.3)
     tag .= 0
     @test method.labels.particles.tag == 1:20

@@ -128,8 +128,8 @@ const REMOVED_EXPORTS = Symbol[
     :run
 ]
 
-# The names the newest section records. Each is the bold lead of its bullet there, so a name that
-# ships without a line in the record fails here.
+# The names the newest section or a fragment of `changelog.d/` records. Each is the bold lead of its
+# bullet there, so a name that ships without a line in the record fails here.
 const NEW_EXPORTS = Symbol[
     :AnisotropicBiMaxwellian,
     :AugmentedBUG,
@@ -259,8 +259,14 @@ end
     # section, or the section of the version that `Project.toml` declares.
     newest = first(eachmatch(r"^## \[([^\]]+)\]"m, changelog)).captures[1]
     @test newest in ("Unreleased", string(pkgversion(VlasovMethods)))
+
+    # A fragment of `changelog.d/` holds entries that a release folds into that section.
+    fragments = filter(readdir(joinpath(pkgdir(VlasovMethods), "changelog.d"); join = true)) do path
+        endswith(path, ".md") && basename(path) != "README.md"
+    end
+    record = join([changelog; read.(fragments, String)], "\n")
     for name in NEW_EXPORTS
-        @test occursin("- **`" * string(name) * "`", changelog)
+        @test occursin("- **`" * string(name) * "`", record)
         @test name in names(VlasovMethods)
     end
 end
