@@ -3011,3 +3011,56 @@ has left the file, or that lived only on a merged branch, stays taken.
 - **kind:** found late
 - **found:** 2026-12-24, the review of the branch that adds the field `losses`; its spec decides
   that the sums of the losses run in the element type of the basis
+
+### K326 · With fewer than `2K + 1` labels for `K` modes, a window of a `FlowMapIntegrator` can stall above the bound of its stop, or diverge, at a step where more labels converge.
+
+- **location:** `src/flowmap/integrator.jl` `bound = eps(T) * (1 +`
+- **evidence:** the bound is `eps(T) * (1 + k₁ * max(|X₀| + h |V₀|))` and has no term in `K`. For 20
+  random labels and 128 modes the window of `h = 0.25` converges in both precisions. At `h = 1`,
+  where the bound is 7.4 eps, the residual is 5.7e-3 after 300 iterations with 1 substep, and
+  stalls at 11 eps in `Float64` and 16 eps in `Float32` with 3 substeps. `run!` then throws "the
+  field equation does not converge", or marks the window under `on_failure = :warn`:
+
+  ```julia
+  include("test/helpers/flow_map_reference.jl")
+  x, v, w = random_labels(20, 4pi)
+  run_labels(x, v, w, 4pi, 128, 0.25, 1).converged     # [true]
+  run_labels(x, v, w, 4pi, 128, 1.0, 1)                # ERROR: … does not converge in window 1
+  ```
+
+  The docstring of `FlowMapIntegrator` and the manual ask for `2K + 1` labels or a smaller `tstep`.
+- **kind:** found late
+- **found:** 2026-12-25, the review of the branch that adds `FlowMapIntegrator`; its spec decides
+  the bound of the stop without a term in `K`
+
+### K327 · In `Float32`, the round-off of the loads of a `FlowMapIntegrator` grows with the number of labels.
+
+- **location:** `src/flowmap/integrator.jl` `r[j] += w[p] * a[j] * cs`
+- **evidence:** a kick adds the loads in the order of the labels, in their element type. For strong
+  Landau damping, `f₀ = (1 + cos(x / 2) / 2) exp(-v² / 2) / √(2π)`, with 8 modes and 32 nodes in `x`
+  over 8 windows of 0.25, the largest difference between the coefficients in `Float32` and in
+  `Float64`, over the largest coefficient, is:
+
+  | labels | difference |
+  |--:|--:|
+  | 8192 | 9.8e-7 |
+  | 131072 | 8.1e-6 |
+  | 524288 | 4.5e-5 |
+
+  The section "The number of labels" of the manual states the effect.
+- **kind:** found late
+- **found:** 2026-12-25, the review of the branch that adds `FlowMapIntegrator`; its spec decides
+  that the loads are summed in the order of the labels
+
+### K328 · The smallest singular value of a window of a `FlowMapIntegrator` allocates its matrices of labels by coefficients again in each window, and its time is of the order of that of the solve of the window.
+
+- **location:** `src/flowmap/integrator.jl` `dX, dV, wdX = zeros(T, N, 2n)`
+- **evidence:** `_smallest_singular_value` makes three matrices of `N × 4K` numbers and one of
+  `N × 2K` for `N` labels and `K` modes at each call, and `run!` calls it once for each window. For
+  strong Landau damping with 8 modes on 32 × 4096 labels in `Float64`, a window of `h = 0.25`, one
+  BLAS thread and Julia 1.13.5 on aarch64, five warm calls in one process allocate 126 MB each and
+  take 0.21 to 0.52 s, garbage collection included. The solve of the same window takes 0.21 s. In
+  a second run the five calls take 0.17 to 0.28 s, and the solve 0.22 s.
+- **kind:** found late
+- **found:** 2026-12-25, the review of the branch that adds `FlowMapIntegrator`; its spec accepts
+  "several arrays of N × 4K numbers" for the singular value, once for each window after the solve

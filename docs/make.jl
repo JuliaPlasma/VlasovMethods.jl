@@ -25,6 +25,7 @@ makedocs(;
         "Collisionless models" => [
             "Running a model" => "manual/methods.md",
             "Vlasov–Poisson" => "manual/vlasov_poisson.md",
+            "The flow-map method" => "manual/flowmap.md",
             "External electromagnetic fields" => "manual/external_fields.md"
         ],
         "Collision operators" => [

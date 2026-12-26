@@ -128,8 +128,8 @@ const REMOVED_EXPORTS = Symbol[
     :run
 ]
 
-# The names the newest section records. Each is the bold lead of its bullet there, so a name that
-# ships without a line in the record fails here.
+# The names the newest section or a fragment of `changelog.d/` records. Each is the bold lead of its
+# bullet there, so a name that ships without a line in the record fails here.
 const NEW_EXPORTS = Symbol[
     :AnisotropicBiMaxwellian,
     :AugmentedBUG,
@@ -159,6 +159,9 @@ const NEW_EXPORTS = Symbol[
     :CyclicBracket,
     :DiscreteGradientScheme,
     :DoubleMaxwellian2D,
+    :FlowMapIntegrator,
+    :FlowMapSolution,
+    :FourierModes,
     :GalerkinMidpoint,
     :GridFactorSpace,
     :LowRankDistribution,
@@ -175,6 +178,7 @@ const NEW_EXPORTS = Symbol[
     :RingDistribution,
     :ShiftedKineticEnergy,
     :SkewedBimodal,
+    :SpaceTimePotential,
     :SplineFactorSpace,
     :TensorSplineDistribution,
     :UnshiftedKineticEnergy,
@@ -197,6 +201,7 @@ const NEW_EXPORTS = Symbol[
     :discrete_h_residual,
     :dual_parity_modes,
     :fisher_information,
+    :flow_map_labels,
     :husimi_distribution,
     :invariants,
     :klimontovich_bridge_loss,
@@ -254,8 +259,14 @@ end
     # section, or the section of the version that `Project.toml` declares.
     newest = first(eachmatch(r"^## \[([^\]]+)\]"m, changelog)).captures[1]
     @test newest in ("Unreleased", string(pkgversion(VlasovMethods)))
+
+    # A fragment of `changelog.d/` holds entries that a release folds into that section.
+    fragments = filter(readdir(joinpath(pkgdir(VlasovMethods), "changelog.d"); join = true)) do path
+        endswith(path, ".md") && basename(path) != "README.md"
+    end
+    record = join([changelog; read.(fragments, String)], "\n")
     for name in NEW_EXPORTS
-        @test occursin("- **`" * string(name) * "`", changelog)
+        @test occursin("- **`" * string(name) * "`", record)
         @test name in names(VlasovMethods)
     end
 end

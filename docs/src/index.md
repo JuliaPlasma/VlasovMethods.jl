@@ -52,7 +52,9 @@ The sections introduce the package from the bottom up.
     representations are converted into each other.
   - **Collisionless models**: [Running a model](manual/methods.md) describes the methods, the time
     integrators and the files that a run writes; [Vlasov–Poisson](manual/vlasov_poisson.md) and
-    [External electromagnetic fields](manual/external_fields.md) describe the models.
+    [External electromagnetic fields](manual/external_fields.md) describe the models;
+    [The flow-map method](manual/flowmap.md) solves Vlasov–Poisson through the map of the
+    characteristics.
   - **Collision operators**: [Lenard–Bernstein collisions](manual/lenard_bernstein.md),
     [Landau collisions](manual/landau.md), and
     [Collision diagnostics and benchmarks](manual/collision_diagnostics.md).
