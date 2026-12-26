@@ -853,6 +853,23 @@ end
         @test abs(inv1.purity_casimir - inv0.purity_casimir) / inv0.purity_casimir <=
               tol_inv
         @test inv1.max_orthonormality_error <= tol_inv
+
+        # The energy at ωp dt = 2.58. The step dt_use is this one on the Fourier basis and twice
+        # this one, ωp dt = 5.16, on the spline basis. Both exceed the full-spectrum Fourier bound
+        # dt sqrt(k_max^2 + ωp^2) <= π and the first unstable bands of k >= 3 (K322), but 2.58 sits
+        # below the k = 1 and k = 2 bands in a stable gap between the k = 3 and k = 2 bands, where
+        # the energy oscillates only by the splitting error (at most 0.113 of its initial value
+        # over 30 steps on both bases). At 5.16 the transverse mode k = 1 resonates strongly with
+        # the plasma substep: the first step already changes the energy by 1.095, and over 15 steps
+        # it grows by about 7.1e4 (Float64) or 6.7e4 (Float32), so the run above checks no energy.
+        dt_H = T(5) * L_cfl / T(32)
+        @test T(2.5) < sqrt(st.q^2 * sum(st.Λ) / L_cfl) * dt_H < T(2.65)
+        st_H = _make_perturbed_state(basis; rmax = rmax_cfl, Np2 = Np2_cfl)
+        for _ in 1:30
+            coadjoint_maxwell_step!(st_H, method, ws, dt_H)
+            @test abs(coadjoint_maxwell_invariants(st_H).energy - inv0.energy) <=
+                  T(0.2) * inv0.energy
+        end
     end
 
     # 2. Diamagnetic ωp * dt > 3 stability of the exactly uniform (k = 0) plasma oscillation on

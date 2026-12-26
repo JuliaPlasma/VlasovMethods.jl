@@ -2883,30 +2883,64 @@ has left the file, or that lived only on a merged branch, stays taken.
   Krylov tolerances 1024 times larger, the error at step 10 is 5.1e-3 in `Float32` and 1.2e-11 in
   `Float64`, so it follows the residual bound. On `CoadjointFourierBasis((0, L), 64; hbar)` with
   the same `dt`, the error after 15 steps is 1334 `eps(T)` in `Float64` (Julia 1.13.5, Apple M4
-  Max). The docstring of `CoadjointMaxwellSplitting` (`src/coadjoint/maxwell_integrator.jl`
-  `old and new density, unitary in the metric of the basis to`) and the manual
-  (`docs/src/manual/lowrank.md` `the metric of the basis to rounding: each Krylov solve ends`)
-  state that the transform is unitary to rounding, without this limit.
+  Max). At half that step (`ωp·dt = 2.58`) the largest error of 30 steps on these two bases is 33
+  `eps(T)` in `Float64` (28 on Fourier, 33 on spline) and 41 `eps(T)` in `Float32` (41 on Fourier,
+  38 on spline). The docstring of
+  `CoadjointMaxwellSplitting` and `docs/src/manual/lowrank.md` state this limit. The step
+  `ωp·dt = 5.16` is also above the stability limit of K322, whose growth of the fields raises
+  `‖b‖ / ‖û‖`.
 - **kind:** defect
 - **found:** 2026-12-23, a CI run on Linux, where the CFL-free testset of
   `test/coadjoint/maxwell_integrator.jl` gave 1.7e-4 in `Float32` after step 15
 
-### K322 · With `diamagnetic = true`, the energy of a perturbed 1D2V Maxwell state grows by a factor of 7e4 in 15 steps at `ωp·dt = 5.16`, and the test of the CFL-free stepping does not check the energy.
+### K322 · With `diamagnetic = true`, the 1D2V Maxwell step has a stability step limit: a transverse wave whose rotation phase exceeds π can resonate with the implicit plasma substep and grow without bound.
 
-- **location:** `test/coadjoint/maxwell_integrator.jl` `@testset "CFL-free (c*dt/hx = 10)`,
-  `src/coadjoint/maxwell_integrator.jl` `function _maxwell_implicit_plasma_step!(`
-- **evidence:** on the state of `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl`
+- **location:** `src/coadjoint/maxwell_integrator.jl` `function _maxwell_strang_substep!(`
+- **evidence:** the step is `R(θ/2) P R(θ/2)`, where Φ_EM turns the transverse mode by
+  `θ_k = dt √(k² + ωp²)` on `CoadjointFourierBasis` (on `CoadjointSplineBasis`, Φ_EM uses the
+  discrete spline dispersion frequency `ω_em[m] = √(K_eig[m] / M_eig[m])` in place of `|k|`, which
+  exceeds `|k|` near the grid limit — e.g. `√12 / hx` vs `π / hx` for degree-1 splines) and the
+  plasma substep `P` turns the density response of an occupied orbital mode by a Cayley phase
+  `φ_k < π`. The slices with `p₂ ≠ 0` couple them through the current `q Σ p₂ δn`, and near
+  `θ_k + φ_k = 2π` an eigenvalue of the step leaves the unit circle.
+  `scripts/coadjoint_maxwell_resonance.jl` (Julia 1.13.5) shows this on a uniform plasma at rest
+  with `ωp = 1.32` on `CoadjointFourierBasis`: the closed-form linear map of a mode and a
+  finite-difference Jacobian of `coadjoint_maxwell_step!` agree on the spectral radius to six
+  digits wherever it exceeds 1. Scanning `k = 1:31` on the 64-mode Fourier basis on the phase grid
+  `θ_k / π = 0.01:0.0005:2.0` with threshold `radius > 1.001`, the first sampled crossing `ωp·dt`
+  and the largest radius of that band are 3.61 and 2.18 for `k = 1` (in units of `2π/L`), 2.72 and
+  1.24 for `k = 2`, 2.19 and 1.09 for `k = 3`, 1.80 and 1.04 for `k = 4`, 1.01 and 1.007 for
+  `k = 8`, 0.90 and 1.006 for `k = 9`, and 0.69 and 1.003 for `k = 12` (modes `1:17` exceed 1.001,
+  all starting at `θ_k > π`; modes `18:31` stay `≤ 1.001`). Across all `k = 1:31` on that Fourier
+  basis, `max(radius - 1) = 3.9e-9` where `θ_k ≤ π`, so `dt √(k_max² + ωp²) ≤ π` avoids the
+  resonances of order 2 there. This bound is measured on `CoadjointFourierBasis` and not proved,
+  and it is as strict as a light-speed CFL limit; no corresponding band scan was run for
+  `CoadjointSplineBasis` (whose seed runs show the same low-mode growth, while high-mode phases
+  follow `ω_em`). At order 4 a seed grows by 1.04 per step at `ωp·dt = 2.25` and by 1.12 at 2.5 on
+  both bases; the bands of order 4 are not computed. The 2D2V and 3D3V steps and
+  `diamagnetic = false` are not analysed for this resonance.
+
+  Controls with the same `P`: at `ωp·dt = 5.16` a seed of 1e-8 grows by 1.94 per step. It does not
+  grow (1.002) where Φ_EM turns by `2 atan(θ/2) < π`, nor (1.001) with `p₂ = 0` on every slice. At
+  `ωp·dt = 2.58` it does not grow (1.002), and it grows by 1.71 where Φ_EM turns by `2θ`.
+
+  On the state of `_make_perturbed_state` in `test/coadjoint/maxwell_integrator.jl`
   (`L = 4π`, `rmax = 4`, `Np2 = 4`, `q = -1.3`, `hbar = coadjoint_hbar(L, 4, 4)`),
   `CoadjointMaxwellSplitting(2; diamagnetic = true, max_iterations = 40)` at `dt = 10 (4π / 32)`
   (`ωp·dt = 5.16`) raises the energy of `coadjoint_maxwell_invariants` in 15 steps from 15.28 to
   1.087e6 on 32 cubic spline elements, to 1.144e6 on 32 Fourier modes and to 1.174e6 on 64
-  Fourier modes, in `Float64`. At half that step (`ωp·dt = 2.58`) it is 15.63 after 15 steps and
-  16.58 after 30 steps, on the 32 spline elements and on the 64 Fourier modes (Julia 1.13.5). The
-  testset takes `dt = 10 hx`, which is the larger step on its spline basis and the smaller one on
-  its Fourier basis. It checks that the fields are finite, and the mass, the purity and the
-  orthonormality, but not the energy. The cause of the growth is not located.
+  Fourier modes, in `Float64`. At half that step (`ωp·dt = 2.58`, which sits in a stable gap
+  between the `k = 3` and `k = 2` bands) it is 15.63 after 15 steps and
+  16.58 after 30 steps, on the 32 spline elements and on the 64 Fourier modes. On 32 Fourier modes
+  with the angle `2 atan(θ/2)` in Φ_EM, the factor after 15 steps at `ωp·dt = 5.16` is 5.8 and not
+  7.5e4. The energy of that control still grows later, by 2.6e7 at step 30: the large uniform
+  oscillation of this state is not at rest, and its further resonances are not analysed. The growth
+  is not an error of the iteration or of the diamagnetic term: the energy after 7 steps is the same
+  to 13 digits with `tol = 2e-15`, each step is reversible to 5e-14, and the energy error falls at
+  order 2 and 4 as `dt → 0`.
 - **kind:** defect
-- **found:** 2026-12-23, the analysis of a CI failure of that testset
+- **found:** 2026-12-23, the analysis of a CI failure of the CFL-free testset of
+  `test/coadjoint/maxwell_integrator.jl`
 
 ### K323 · The texts of the 2D2V constructor from `f0` call the kinetic velocity `p - q A` the canonical velocity.
 
