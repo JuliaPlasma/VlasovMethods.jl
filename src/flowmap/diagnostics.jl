@@ -42,8 +42,8 @@ negative. The result is `NaN` where a weight is not finite, or where the state o
 another weight is not finite. With no labels it is zero.
 
 It throws an `ArgumentError` for fewer than 3 points, whose integral is zero for each loop, and for
-element types that promote to no concrete real type, and a `DimensionMismatch` where the sizes
-differ.
+element types that promote to no concrete real type or to one without a floating-point type, such as
+dual numbers. It throws a `DimensionMismatch` where the sizes differ.
 """
 function loop_integral(w::AbstractVecOrMat, X::AbstractMatrix, V::AbstractMatrix)
     Base.require_one_based_indexing(w, X, V)
