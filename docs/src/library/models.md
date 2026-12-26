@@ -16,7 +16,8 @@ Pages = ["methods/splitting.jl", "methods/geometric_integrator.jl",
 
 ```@autodocs
 Modules = [VlasovMethods]
-Pages = ["flowmap/potential.jl", "flowmap/integrator.jl", "flowmap/solution.jl"]
+Pages = ["flowmap/potential.jl", "flowmap/integrator.jl", "flowmap/solution.jl",
+    "flowmap/diagnostics.jl"]
 ```
 
 ## Vlasov–Poisson

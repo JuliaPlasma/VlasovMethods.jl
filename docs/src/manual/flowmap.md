@@ -85,6 +85,17 @@ with `C = sol.potential.coefficients[:, :, n]`. The potential is of degree 1 in 
 window, and it jumps between windows. See [`SpaceTimePotential`](@ref) and
 [`FourierModes`](@ref).
 
+The potential is a function of a time and a position, and [`electric_field`](@ref) gives
+``-\partial_x \phi``, the force on a label. Any time of the run is allowed. A window end belongs to
+the window that starts there, and the last one to the last window:
+
+```@example flowmap
+φ = sol.potential
+(φ(1.1, 0.5), electric_field(φ, 1.1, 0.5))
+```
+
+Both broadcast over points, as in `φ.(1.1, range(0, 4π; length = 65))`.
+
 The scheme is a discretisation of Low's action, the Lagrangian formulation of the Vlasov equation
 of F. E. Low, *A Lagrangian formulation of the Boltzmann–Vlasov equation for plasmas*, Proc. R.
 Soc. Lond. A 248, 282–287 (1958),
@@ -131,6 +142,55 @@ or a smaller `tstep`: with fewer labels the iteration can stall above this bound
     when all label weights are zero and is recorded in `sol.singular_value`. The run stops where
     it is below ``\sqrt\varepsilon``. For a cold beam at rest with the density 1 and one mode,
     this happens at `tstep` ≈ 6.99.
+
+## The reports of a window
+
+```@example flowmap
+(charge_singular_values = sol.charge_singular_values[:, end],
+    window_number = maximum(sol.window_number), dual_residual = dual_residual(sol, 1))
+```
+
+  - **`charge_singular_values`** holds the two singular values of the potential of each window, as a
+    function of ``t`` and ``x``. A small second one says that the potential is close to one product
+    ``a(t) \, b(x)`` in this window.
+  - **`window_number`** is ``h^2 (c_+ + G^2) / \pi^2``. ``c_+`` is the largest
+    ``\partial_x^2 \phi`` at a label, or zero where all are negative, and ``G^2`` is the largest
+    squared plasma frequency that the modes see. For a uniform cold beam of the density 1 the number
+    is ``h^2 / \pi^2``. The two constants are maxima over the start of the window, its kicks and its
+    end. They are sampled values and no bounds for the times between.
+  - **[`dual_residual`](@ref)`(sol, n)`** is the distance in the window `n` between the potential and
+    the potential of the labels on their exact path in it. It falls with ``h^{5/2}``.
+
+Where the window number is below 1, the dual residual bounds, up to a factor, the distance of the
+path and the potential to a solution **with the same end positions of the labels**. It is no bound
+for the error that accumulates over windows. The window number is no condition for the solve: a
+window can converge above 1, and `singular_value` tells whether its field equation is regular.
+
+[`loop_integral`](@ref)`(w, X, V)` tests the second property of [The structure](@ref), for this
+method and for any other particle method. It is ``\sum_p w_p \oint V_p \, dX_p`` over a closed loop
+of label states, one state in each column of `X` and `V`, and a symplectic update keeps it. The
+test is necessary and not sufficient, and it needs a small loop whose first integral is not zero.
+This example prints the relative change of the integral over two windows:
+
+```@example flowmap
+using ParticleMethods: ParticleList
+
+function moved(x, v, w)
+    list = ParticleList(permutedims([x v]); variables = (x = 1:1, v = 2:2),
+        particle_parameters = (; w = permutedims(w)))
+    labels = ParticleDistribution(1, 1, list)
+    last = run!(FlowMapIntegrator(f₀, labels, FourierModes(4π, 2), (0.0, 0.6), 0.3)).labels
+    return vec(last.particles.x), vec(last.particles.v)
+end
+
+w = fill(4π / 12, 12)
+x₀, v₀ = range(0.5, 12; length = 12), sin.(1:12)
+θ = 2π .* (0:15)' ./ 16
+X, V = x₀ .+ 0.01 .* cos.(1:12) .* cos.(θ), v₀ .+ 0.01 .* sin.(θ)
+states = [moved(X[:, m], V[:, m], w) for m in axes(X, 2)]
+X₁, V₁ = reduce(hcat, first.(states)), reduce(hcat, last.(states))
+loop_integral(w, X₁, V₁) / loop_integral(w, X, V) - 1
+```
 
 ## The number of labels
 
