@@ -161,9 +161,13 @@ potential is of degree 1 in ``t``.
 The path and the integral are of order 4 or higher in the number of pieces of the window. This
 number starts at 8, or where the phase of the last mode along the fastest label turns by at most 1
 in a piece, but at 8192 at most. It is doubled until the result changes by at most
-``\sqrt\varepsilon`` of its value, or by the round-off of ``\rho(X)``. The function moves the labels
-again through the windows before `n`, so its cost grows with `n`. The result has the element type of
-the run, and is zero where all label weights are zero. Labels of weight zero do not count.
+``\sqrt\varepsilon`` of its value, or by the round-off of ``\rho(X)``. This last change is an
+estimate of the error and no bound. In `Float64`, where that phase turns by 1 to 2 in each of 16384
+pieces, two values can agree by chance and the error can be larger than the change.
+
+The function moves the labels again through the windows before `n`, so its cost grows with `n`. The
+result has the element type of the run, and is zero where all label weights are zero. Labels of
+weight zero do not count.
 
 It throws an `ArgumentError` where `n` is not the number of a window, and an `ErrorException` where
 the integral does not converge with 16384 pieces, or where that phase turns by 2 or more in each of
