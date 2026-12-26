@@ -50,7 +50,7 @@ ForwardDiff = "1.4"
 # Test-only: `src/` does not call it. 0.6.6 is the first GeometricSolutions with the HDF5
 # extension that defines the `EnsembleSolution` methods of `h5save` and `h5load`;
 # GeometricIntegratorsBase 0.8 requires 0.7.4.
-GeometricSolutions = "0.7.4"
+GeometricSolutions = "0.7.4, 0.8"
 # 0.12 is the first JET whose own `[compat]` admits Julia 1.13, the floor of this package; 0.10
 # and 0.11 admit Julia 1.12 only.
 JET = "0.12, 0.13"
