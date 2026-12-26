@@ -53,8 +53,8 @@ window ``[t_{n-1}, t_n]`` and jumps between windows. With ``\ell = 2 (t - t_{n-1
     φ(t, x)
 
 The potential at the time `t` and the position `x`, a number of the element type `T` of the run.
-[`electric_field`](@ref)`(φ, t, x)` is the field ``-\partial_x \phi``, the force on a label. Both
-broadcast over times and positions.
+[`electric_field(φ, t, x)`](@ref electric_field(::SpaceTimePotential, ::Real, ::Real)) is the
+field ``-\partial_x \phi``, the force on a label. Both broadcast over times and positions.
 
 `t` is any time of the run, not a window end only. A window end belongs to the window that starts
 there, and the last one to the last window. A `t` counts as a window end within

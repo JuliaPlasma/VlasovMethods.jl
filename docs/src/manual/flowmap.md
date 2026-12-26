@@ -85,7 +85,8 @@ with `C = sol.potential.coefficients[:, :, n]`. The potential is of degree 1 in 
 window, and it jumps between windows. See [`SpaceTimePotential`](@ref) and
 [`FourierModes`](@ref).
 
-The potential is a function of a time and a position, and [`electric_field`](@ref) gives
+The potential is a function of a time and a position, and
+[`electric_field`](@ref electric_field(::SpaceTimePotential, ::Real, ::Real)) gives
 ``-\partial_x \phi``, the force on a label. Any time of the run is allowed. A window end belongs to
 the window that starts there, and the last one to the last window:
 

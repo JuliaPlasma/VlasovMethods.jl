@@ -160,13 +160,15 @@ has left the file, or that lived only on a merged branch, stays taken.
 
 ### K50 · `VlasovPoisson` does not warn on an empty particle list.
 
-- **location:** `src/models/vlasov_poisson.jl:11`
+- **location:** `src/models/vlasov_poisson.jl`
+  `function VlasovPoisson(dist::DistributionFunction{<:Any, XD, VD}, potential)`
 - **evidence:** An empty particle list is a vacuum run: the deposit gives `ρ ≡ 0` and the solve
   `ϕ ≡ 0`, and no error occurs. The author decided that `VlasovPoisson` warns in that case, and
-  the inner constructor at `:11-15` has no `@warn`. Three questions are open: the text of the message;
+  that inner constructor has no `@warn`. Three questions are open: the text of the message;
   whether `sodeensemble` also warns for an empty member; and whether `VlasovWithExternalFields`
-  warns too. It does not: `src/models/vlasov_with_external_fields.jl:67` and the "vacuum run"
-  bullet of `CHANGELOG.md` say that its constructor does not warn.
+  warns too. It does not: `src/models/vlasov_with_external_fields.jl`
+  `An empty particle list is a vacuum run` and the "vacuum run" bullet of `CHANGELOG.md` say that
+  its constructor does not warn.
 - **kind:** defect
 - **found:** #71
 
