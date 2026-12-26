@@ -9,6 +9,16 @@ function _add_scaled((m, e), (n, f))
     return (s, iszero(s) ? typemin(Int) ÷ 2 : top + shift)
 end
 
+# Write 2^-e (a - a[1]) into x and return e, for which the largest entry of 2^-e a is below 1. The
+# difference of two entries of a can overflow, and that of the scaled ones cannot.
+function _shift_and_scale!(x, a)
+    x .= a
+    e = last(frexp(maximum(abs, x)))
+    x .= ldexp.(x, -e)
+    x .-= x[1]
+    return e
+end
+
 @doc raw"""
     loop_integral(w, X, V)
 
@@ -29,14 +39,13 @@ where `X` and `V` are trigonometric polynomials of a degree below `M / 2`. The l
 The result has the floating-point type to which the element types of the three arrays promote, and
 `Float64` for integers. A label of weight zero does not count, whatever its state. A weight can be
 negative. The result is `NaN` where a weight is not finite, or where the state of a label of
-another weight is not finite or varies by more than the largest number of the type. With no labels
-it is zero.
+another weight is not finite. With no labels it is zero.
 
 It throws an `ArgumentError` for fewer than 3 points, whose integral is zero for each loop, and for
-element types that promote to no concrete type, and a `DimensionMismatch` where the sizes differ.
+element types that promote to no concrete real type, and a `DimensionMismatch` where the sizes
+differ.
 """
-function loop_integral(w::AbstractVecOrMat{<:Real}, X::AbstractMatrix{<:Real},
-        V::AbstractMatrix{<:Real})
+function loop_integral(w::AbstractVecOrMat, X::AbstractMatrix, V::AbstractMatrix)
     Base.require_one_based_indexing(w, X, V)
     N, M = size(X)
     size(V) == (N, M) && size(w) in ((N,), (1, N)) || throw(DimensionMismatch(
@@ -45,9 +54,9 @@ function loop_integral(w::AbstractVecOrMat{<:Real}, X::AbstractMatrix{<:Real},
     M >= 3 || throw(ArgumentError(
         "loop_integral: a loop has at least 3 points, one for each column, got $M"))
     S = promote_type(eltype(w), eltype(X), eltype(V))
-    T = float(S)
-    isconcretetype(S) && T <: AbstractFloat || throw(ArgumentError(
+    isconcretetype(S) && S <: Real && float(S) <: AbstractFloat || throw(ArgumentError(
         "loop_integral: the element types promote to a floating-point type, got $S"))
+    T = float(S)
     # 2π/M times the derivative at the point i has the entry d[i - j] at the point j
     half = isodd(M) ? (r -> inv(sinpi(T(r) / M))) : (r -> cospi(T(r) / M) / sinpi(T(r) / M))
     d = T[(isodd(r) ? -1 : 1) * T(pi) / M * half(r) for r in 1:(M - 1)]
@@ -57,8 +66,7 @@ function loop_integral(w::AbstractVecOrMat{<:Real}, X::AbstractMatrix{<:Real},
     for p in 1:N
         iszero(w[p]) && continue
         # a constant does not change the integral, and its round-off does
-        x .= T.(view(X, p, :)) .- T(X[p, 1])
-        v .= T.(view(V, p, :)) .- T(V[p, 1])
+        e = _shift_and_scale!(x, view(X, p, :)) + _shift_and_scale!(v, view(V, p, :))
         a, b = maximum(abs, x), maximum(abs, v)
         isfinite(T(w[p])) && isfinite(a) && isfinite(b) || return T(NaN)
         (iszero(a) || iszero(b)) && continue
@@ -71,7 +79,7 @@ function loop_integral(w::AbstractVecOrMat{<:Real}, X::AbstractMatrix{<:Real},
         end
         iszero(s) && continue
         parts = frexp.((T(w[p]), a, b, s))
-        push!(terms, (prod(first, parts), sum(last, parts)))
+        push!(terms, (prod(first, parts), e + sum(last, parts)))
     end
     isempty(terms) && return zero(T)
     # `reduce` adds pairwise, so the round-off does not grow with the number of labels
@@ -81,27 +89,47 @@ end
 # The most pieces of a window in the integral of `dual_residual`.
 const _DUAL_RESIDUAL_PIECES = 2^14
 
+# x .+= dx by Kahan's compensated sum. `carry` holds the round-off of the sums so far, and starts at
+# zero.
+function _add_with_carry!(x, carry, dx)
+    @inbounds for p in eachindex(x, carry, dx)
+        y = dx[p] - carry[p]
+        s = x[p] + y
+        carry[p] = (s - x[p]) - y
+        x[p] = s
+    end
+    return x
+end
+
 # (∫ |c(t) - ρ(X(t))|² dt)^(1/2) over a window, for the exact path X(t) from (X₀, V₀) in the
 # potential with the coefficients C, by M steps of order 4 for the path and Boole's rule at their
 # ends. M is a multiple of 4. The integrand is close to a polynomial of degree 4 in t, for which
-# Boole's rule is exact and Simpson's rule is not.
+# Boole's rule is exact and Simpson's rule is not. The path is added up with a carry: its round-off
+# would grow with M otherwise, and hide a small residual.
 function _dual_residual(W::_FlowMapWork{T}, rule, h, X₀, V₀, C, M) where {T}
     X, V = copyto!(W.X, X₀), copyto!(W.V, V₀)
+    carry_X, carry_V, step = zero(X), zero(V), zero(X)
+    function drift!(s)
+        step .= s .* V
+        _add_with_carry!(X, carry_X, step)
+    end
     τ = h / M
     values = zeros(T, M + 1)
     for i in 0:M
         if i > 0
             for q in eachindex(rule.b)
-                X .+= (τ * rule.d[q]) .* V
+                drift!(τ * rule.d[q])
                 ℓ = (2 * i - 1 + rule.ℓ[q]) / M - 1
                 W.c .= view(C, :, 1) .+ ℓ .* view(C, :, 2)
-                _flow_map_kick!(W.r, V, W.k, W.a, W.w, X, W.c, τ * rule.b[q])
+                fill!(step, 0)
+                _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, τ * rule.b[q])
+                _add_with_carry!(V, carry_V, step)
             end
-            X .+= (τ * rule.d[end]) .* V
+            drift!(τ * rule.d[end])
         end
         # a kick of the length zero gives the loads
         W.c .= view(C, :, 1) .+ (T(2 * i) / M - 1) .* view(C, :, 2)
-        _flow_map_kick!(W.r, V, W.k, W.a, W.w, X, W.c, zero(T))
+        _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, zero(T))
         W.r .-= W.c
         weight = isodd(i) ? 32 : i % 4 == 2 ? 12 : 0 < i < M ? 14 : 7
         values[i + 1] = sqrt(T(weight)) * norm(W.r)
@@ -132,13 +160,14 @@ potential is of degree 1 in ``t``.
 
 The path and the integral are of order 4 or higher in the number of pieces of the window. This
 number starts at 8, or where the phase of the last mode along the fastest label turns by at most 1
-in a piece, and it is doubled until the result changes by at most ``\sqrt\varepsilon`` of its value,
-or by the round-off of ``\rho(X)``. The function moves the labels again through the windows before
-`n`, so its cost grows with `n`. The result has the element type of the run, and is zero where all
-label weights are zero. Labels of weight zero do not count.
+in a piece, but at 8192 at most. It is doubled until the result changes by at most
+``\sqrt\varepsilon`` of its value, or by the round-off of ``\rho(X)``. The function moves the labels
+again through the windows before `n`, so its cost grows with `n`. The result has the element type of
+the run, and is zero where all label weights are zero. Labels of weight zero do not count.
 
 It throws an `ArgumentError` where `n` is not the number of a window, and an `ErrorException` where
-the integral does not converge with 16384 pieces.
+the integral does not converge with 16384 pieces, or where that phase turns by 2 or more in each of
+them.
 """
 function dual_residual(sol::FlowMapSolution{T}, n) where {T}
     φ, h = sol.potential, sol.potential.tstep
@@ -162,10 +191,16 @@ function dual_residual(sol::FlowMapSolution{T}, n) where {T}
     reach = W.k[1] * maximum(p -> abs(X[p]) + h * abs(V[p]), eachindex(X))
     noise = eps(T) * (1 + reach) * sqrt(h) * W.a[1] * sum(W.w)
     piece = _particle_rule(T, 1)
-    # A piece in which a mode turns by more than 1 along a label can give the same wrong value twice.
-    turn = h * W.k[end] * maximum(abs, V)
+    unresolved = "dual_residual: the integral over window $n does not converge with " *
+                 "$_DUAL_RESIDUAL_PIECES pieces"
+    # A mode that turns by 2π along a label in each piece has the same phase at all their ends, and
+    # gives the same wrong value twice. So a mode turns by at most 1 in a piece of the first number.
+    # That number is at most half of the largest one, so that two values are compared; the turns in
+    # the pieces of these two are below 4 and 2.
+    turn = W.k[end] * (h * maximum(abs, V))
+    turn < 2 * _DUAL_RESIDUAL_PIECES || error(unresolved)
     M = 8
-    while M < min(turn, _DUAL_RESIDUAL_PIECES)
+    while M < min(turn, _DUAL_RESIDUAL_PIECES ÷ 2)
         M *= 2
     end
     value = _dual_residual(W, piece, h, X, V, C, M)
@@ -174,5 +209,5 @@ function dual_residual(sol::FlowMapSolution{T}, n) where {T}
         last_value, value = value, _dual_residual(W, piece, h, X, V, C, M)
         abs(value - last_value) <= max(sqrt(eps(T)) * value, noise) && return value
     end
-    error("dual_residual: the integral over window $n does not converge with $M pieces")
+    error(unresolved)
 end

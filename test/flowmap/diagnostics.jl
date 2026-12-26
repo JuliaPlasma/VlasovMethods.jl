@@ -40,8 +40,13 @@ end
     @test loop_integral([1, 2], Float32.(X), Float32.(V)) isa Float32
     @test loop_integral([1.0, 2.0], Float32.(X), Float32.(V)) isa Float64
     @test loop_integral(big.([1, 2]), big.(X), big.(V)) isa BigFloat
-    @test_throws r"^ArgumentError: loop_integral: .* floating-point type, got Real" loop_integral(
-        Real[1, 2], X, V)
+    for E in (Real, Number, Any, Union{Missing, Float64}, ComplexF64)
+        refusal = "ArgumentError: loop_integral: the element types promote to a floating-point " *
+                  "type, got $E"
+        @test_throws refusal loop_integral(E[1, 2], X, V)
+        @test_throws refusal loop_integral([1, 2], Matrix{E}(X), V)
+        @test_throws refusal loop_integral(E[], zeros(0, 4), zeros(0, 4))
+    end
     sizes = r"^DimensionMismatch: loop_integral: "
     @test_throws sizes loop_integral([1, 2], X, V[:, 1:7])
     @test_throws r"\(2, 8\), \(2, 7\) and \(2,\)" loop_integral([1, 2], X, V[:, 1:7])
@@ -75,6 +80,22 @@ end
         for (q, r) in ((small, sqrt(large)), (large, sqrt(small)))
             @test loop_integral([q], r .* x, r .* v) ≈ -pi * product rtol = tol
         end
+        # a loop whose range is beyond floatmax
+        for g in (T(0.9) * floatmax(T), floatmax(T))
+            exact = pi * Float64(big(small) * big(g))
+            @test loop_integral([small], g .* x, v) ≈ -exact rtol = tol
+            @test loop_integral([small], v, g .* x) ≈ exact rtol = tol
+            # the largest entry is small and the smallest one is -g
+            below = g .* ((x .- 1) ./ 2)
+            below[1] = floatmin(T)
+            @test loop_integral([small], below, v) ≈ -exact / 2 rtol = tol
+        end
+        # a loop of subnormal numbers, whose cosine coefficient is 4 + 3√2 times the smallest one
+        least = nextfloat(zero(T))
+        steps = least .* T[8 6 0 -6 -8 -6 0 6]
+        exact = pi * Float64(big(T(1e30)) * big(least) * (4 + 3 * sqrt(big(2))))
+        @test loop_integral([T(1e30)], steps, v) ≈ -exact rtol = tol
+        @test loop_integral([T(1e30)], v, steps) ≈ exact rtol = tol
         # terms beyond floatmax that cancel, before a smaller term and before the smallest one
         @test loop_integral([large, -large, large], [4x; 4x; x ./ 8], [v; v; v]) ≈
               -pi * Float64(big(large) / 8) rtol = tol
@@ -135,6 +156,11 @@ end
         @test (@inferred dual_residual(sol, 2)) isa T
         @test dual_residual(sol, 2) ≈ free_load(1e-12, v, L, h) rtol = tol
     end
+    # labels whose phase turns by 8500 and 15000 in the window
+    for v in (1.7e4, 3e4)
+        sol = run_labels([1.0], [v], [1e-12], L, 1, 1.0, 1; T = Float32)
+        @test dual_residual(sol, 1) ≈ free_load(1e-12, v, L, 1.0) rtol = 2e-3
+    end
     # 13 equidistant labels load the mode 13 alone. It turns by 32π in the window, so its phase is the
     # same at the ends of 8 and of 16 pieces.
     row = run_labels(L / 13 .* (1:13), fill(16L / 13, 13), fill(1e-12, 13), L, 13, 1.0, 1)
@@ -194,8 +220,44 @@ end
             @test dual_residual(slow, 2) ≈ s^-1.5 * dual_residual(sol, 2) rtol = tol
         end
     end
-    # a label that crosses 8e5 periods in the window, which 16384 pieces do not resolve
-    racing = run_labels([1.0], [1e7], [1e-12], L, 1, 1.0, 1)
-    @test_throws r"^dual_residual: the integral over window 1 does not converge with 16384 pieces" dual_residual(
-        racing, 1)
+    # residuals near the round-off of ρ, which the round-off of the path does not hide, and labels in a
+    # fast frame. s and q are the units of length and of time.
+    function near_reference(N, K, h, m; s = 1, q = 1, u = 0, load = 1)
+        a, b, c = random_labels(N, L)
+        X, V, W = s .* a, s / q .* (b .+ u), load * s / q^2 .* c
+        P, H = s * L, q * h
+        sol = run_labels(X, V, W, P, K, H, 1; T = Float32)
+        start = sol.initial_labels
+        reference = reference_dual_residual(sol.potential.coefficients[:, :, 1],
+            Float64.(positions(start)), Float64.(velocities(start)), W, K, P, H; m)
+        k = 2pi / P
+        noise = eps(Float32) * (1 + k * maximum(abs.(X) .+ H .* abs.(V))) * sqrt(H) *
+                sqrt(2 / P) / k * sum(W)
+        return abs(dual_residual(sol, 1) - reference) <= max(noise, 2e-3 * reference)
+    end
+    @test near_reference(1, 4, 0.04, 400)
+    @test near_reference(1, 16, 0.003, 400)
+    @test near_reference(5, 1, 2.0, 40000; u = 5000, load = 2)
+    for (N, K, h) in ((1, 1, 0.04), (20, 8, 0.003)),
+        (s, q) in ((1, 1), (1e-8, 1), (1e8, 1), (1, 1e-8), (1, 1e8))
+
+        @test near_reference(N, K, h, 400; s, q)
+    end
+    # two fast labels whose loads cancel, so that the value is the round-off of their phases
+    for u in (5700, 6900, 8100)
+        pair = run_labels([-pi / 2, pi / 2], [u, u], [1, 1], 2pi, 1, 1.0, 1; T = Float32)
+        @test dual_residual(pair, 1) <= eps(Float32) * (1 + pi / 2 + u) * sqrt(1 / pi) * 2
+    end
+    # labels that 16384 pieces do not resolve: one that crosses 8e5 periods in the window, and one
+    # whose phase turns by 2π in each piece and is the same at all their ends
+    unresolved = r"^dual_residual: the integral over window 1 does not converge with 16384 pieces"
+    for u in (1e7, 2^14 * L)
+        racing = run_labels([1.0], [u], [1e-12], L, 1, 1.0, 1)
+        @test_throws unresolved dual_residual(racing, 1)
+    end
+    # a fast label too light to change the value, whose phase turns by 1.8 and by 2.2 in each of them
+    light(turn) = run_labels(
+        [x; 1.0], [v; turn * 2^14 / 0.15], [w; 1e-20], L, 1, 0.3, 1)
+    @test dual_residual(light(1.8), 1) ≈ dual_residual(run_labels(x, v, w, L, 1, 0.3, 1), 1) rtol = 1e-7
+    @test_throws unresolved dual_residual(light(2.2), 1)
 end
