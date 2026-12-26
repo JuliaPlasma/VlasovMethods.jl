@@ -671,33 +671,45 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     back (K219 of `KNOWN_ISSUES.md`).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The transverse waves keep a stability step limit with `diamagnetic = true`, because
-    ``\Phi_{\mathrm{EM}}`` and the plasma substep are split. ``\Phi_{\mathrm{EM}}`` turns the
-    mode ``k`` by ``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``, and the plasma substep turns the
-    density response of an occupied orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices
-    with ``p_2 \ne 0`` couple them through the current ``q \sum p_2 \, \delta n``, and near
+    ``\Phi_{\mathrm{EM}}`` and the plasma substep are split. On [`CoadjointFourierBasis`](@ref),
+    ``\Phi_{\mathrm{EM}}`` turns the mode ``k`` by ``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``;
+    on [`CoadjointSplineBasis`](@ref), it uses the discrete spline dispersion frequency
+    ``\omega_{\mathrm{em}, m} = \sqrt{K_{\mathrm{eig}, m} / M_{\mathrm{eig}, m}}`` in place of
+    ``|k|``, which exceeds ``|k|`` near the grid limit (for degree-1 splines, up to
+    ``\sqrt{12} / h_x`` rather than ``\pi / h_x``). The plasma substep turns the density response
+    of an occupied orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices with
+    ``p_2 \ne 0`` couple them through the current ``q \sum p_2 \, \delta n``, and near
     ``\theta_k + \varphi_k = 2\pi`` the wave grows without bound, also about a stable uniform
-    plasma. Each ``k`` has bands of unstable steps. For ``L = 4\pi``,
-    `hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities 0.9 and 1.1 and
-    `order = 2`, the first band and its largest growth per step are:
+    plasma. Each ``k`` has bands of unstable steps. On the 64-mode [`CoadjointFourierBasis`](@ref)
+    for ``L = 4\pi``, `hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities
+    0.9 and 1.1 and `order = 2`, scanning ``k = 1, \dots, 31`` on the phase grid
+    ``\theta_k / \pi = 0.01 : 0.0005 : 2.0`` gives the following first sampled crossings of
+    spectral radius ``> 1.001`` (growth in ``(1, 1.001]`` is not counted; modes ``18, \dots, 31``
+    stay ``\le 1.001`` over ``\theta_k \le 2\pi``) and peak growth per step in that band:
 
-    | mode number ``k L / 2\pi`` | first unstable ``\omega_p \Delta t`` | ``\theta_k / \pi`` there | largest growth per step |
+    | mode number ``k L / 2\pi`` | first sampled ``\omega_p \Delta t`` (``r > 1.001``) | ``\theta_k / \pi`` there | largest growth per step |
     |:--|:--|:--|:--|
-    | 1 | 3.62 | 1.23 | 2.18 |
-    | 2 | 2.72 | 1.09 | 1.25 |
+    | 1 | 3.61 | 1.23 | 2.18 |
+    | 2 | 2.72 | 1.08 | 1.24 |
     | 3 | 2.19 | 1.05 | 1.09 |
-    | 4 | 1.81 | 1.04 | 1.04 |
-    | 8 | 1.01 | 1.02 | 1.006 |
+    | 4 | 1.80 | 1.04 | 1.04 |
+    | 8 | 1.01 | 1.02 | 1.007 |
 
-    No growing mode was found there where ``\theta_k \le \pi``, so
-    ``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the basis avoids these
-    bands. This bound is measured, not proved. At `order = 4` a seed on the same plasma grows by
-    1.04 per step at ``\omega_p \Delta t = 2.25`` and by 1.12 at 2.5; no bound was determined for
-    that order.
+    Across all ``k = 1, \dots, 31`` on that 64-mode Fourier basis, no mode exceeded
+    ``1 + 4 \cdot 10^{-9}`` where ``\theta_k \le \pi``, so
+    ``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the Fourier basis avoids
+    these bands. This bound is measured on [`CoadjointFourierBasis`](@ref), not proved, and the
+    band scan covers only the Fourier basis; on [`CoadjointSplineBasis`](@ref) the high-mode phase
+    is ``\Delta t \sqrt{\omega_{\mathrm{em}, m}^2 + \omega_p^2}`` rather than
+    ``\Delta t \sqrt{k^2 + \omega_p^2}``, and seed runs show the same low-mode growth. At
+    `order = 4` a seed on the same plasma grows by 1.04 per step at ``\omega_p \Delta t = 2.25``
+    and by 1.12 at 2.5 on both bases; no bound was determined for that order.
 
     The energy of a perturbed state of that plasma stays within 12 % over 30 steps at
-    ``\omega_p \Delta t = 2.58`` and grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16
-    (K322 of `KNOWN_ISSUES.md`). `scripts/coadjoint_maxwell_resonance.jl` computes the bands from
-    the closed-form linear map of a mode and measures the growth in the step itself.
+    ``\omega_p \Delta t = 2.58`` (in a stable gap between the ``k = 3`` and ``k = 2`` bands) and
+    grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16 (K322 of `KNOWN_ISSUES.md`).
+    `scripts/coadjoint_maxwell_resonance.jl` computes the Fourier bands from the closed-form
+    linear map of a mode and measures the growth in the step itself on both bases.
   - The implicit plasma substep trades the longitudinal plasma *stability* limit for a kinetic
     *accuracy* condition. The Cayley argument reproduces the exact kinetic phase of an occupied
     Fourier mode only while ``|\tau_{\mathrm{sub}}| (\lambda_m - \lambda_{\min}) \le \pi/2``, with

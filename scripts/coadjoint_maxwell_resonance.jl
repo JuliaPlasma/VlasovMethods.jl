@@ -3,12 +3,13 @@
 #
 #   julia --startup-file=no --project=scripts scripts/coadjoint_maxwell_resonance.jl
 #
-# The step is R(θ/2) P R(θ/2): Φ_EM rotates each transverse mode k exactly by θ_k = ω_k Δt with
-# ω_k = √(k² + ωp²), and P is the implicit plasma substep, which rotates the density response of
-# an occupied orbital mode m by the Cayley phase φ_k = 2 atan(x_{m+k}) - 2 atan(x_m) < π. The slices
-# with p₂ ≠ 0 couple the two through the current q Σ p₂ δn. Where θ_k + φ_k ≈ 2π, two eigenvalues
-# of the linearised step collide on the unit circle and one leaves it: the wave grows although
-# the uniform plasma is stable. The parts:
+# The step is R(θ/2) P R(θ/2). On `CoadjointFourierBasis`, Φ_EM rotates each transverse mode k
+# exactly by θ_k = ω_k Δt with ω_k = √(k² + ωp²) (on `CoadjointSplineBasis`, Φ_EM uses the discrete
+# spline eigenvalue ω_em = √(K_eig / M_eig) in place of |k|), and P is the implicit plasma substep,
+# which rotates the density response of an occupied orbital mode m by the Cayley phase
+# φ_k = 2 atan(x_{m+k}) - 2 atan(x_m) < π. The slices with p₂ ≠ 0 couple the two through the current
+# q Σ p₂ δn. Where θ_k + φ_k ≈ 2π, two eigenvalues of the linearised step collide on the unit circle
+# and one leaves it: the wave grows although the uniform plasma is stable. The parts:
 #
 #  1. The energy of the fixture of test/coadjoint/maxwell_integrator.jl at ωp Δt = 5.16 and 2.58.
 #  2. The spectral radius of the closed-form linear map of mode k about a uniform plasma at rest,
@@ -60,7 +61,7 @@ cayley_argument(θ) = abs(θ) <= π / 2 ? tan(θ / 2) : copysign(1 + abs(θ) - �
 
 # Unknowns: A2 and E2 of mode k and, for each occupied orbital mode m of each slice, the
 # perturbations of the coefficients m + k and conj(m - k), in the frame of the phase of mode m.
-function wave_map(st, k, Δt)
+function wave_map(st::CoadjointMaxwellState{<:Any, <:CoadjointFourierBasis}, k, Δt)
     b = st.basis
     N = b.N
     ω = hypot(b.k[k + 1], plasma_frequency(st))
@@ -125,7 +126,7 @@ end
 
 # ---- Φ_EM with the angle g(θ) for θ, around the package's own plasma substep ----
 
-function rotate_fields!(st, Δt, g)
+function rotate_fields!(st::CoadjointMaxwellState{<:Any, <:CoadjointFourierBasis}, Δt, g)
     ωp = plasma_frequency(st)
     N = length(st.A2)
     dft = [cis(-2π * (j - 1) * m / N) for m in 0:(N - 1), j in 1:N]
@@ -197,20 +198,34 @@ function main()
     end
     st = uniform_plasma(fourier(64))
     ωp = plasma_frequency(st)
-    xs = 0.02:0.01:6.0
-    println("   first unstable step of mode k (radius > 1.001), its θ_k/π, and the largest")
-    println("   radius of the band; the step where θ_k + φ_k = 2π for m = 0")
-    for k in 1:12
+    k_modes = 1:(st.basis.N ÷ 2 - 1)
+    θ_over_π = 0.01:0.0005:2.0
+    le_pi = θ_over_π .<= 1.0
+    println("   Fourier 64, modes k = $(first(k_modes)):$(last(k_modes)), grid θ_k/π = 0.01:0.0005:2.0:")
+    println("   first sampled crossing of radius > 1.001, its θ_k/π, peak radius of the band,")
+    println("   and the step where θ_k + φ_k = 2π for m = 0")
+    max_le_pi = 0.0
+    below_threshold = Int[]
+    for k in k_modes
         ω = hypot(st.basis.k[k + 1], ωp)
-        r = [spectral_radius(wave_map(st, k, x / ωp)) for x in xs]
+        r = [spectral_radius(wave_map(st, k, s * π / ω)) for s in θ_over_π]
+        max_le_pi = max(max_le_pi, maximum(r[le_pi]))
         i = findfirst(>(1.001), r)
-        i === nothing && continue
+        if i === nothing
+            push!(below_threshold, k)
+            continue
+        end
         j = something(findnext(<=(1.001), r, i), length(r) + 1) - 1
-        φ(x) = 2 * atan(cayley_argument(x / ωp * st.basis.v[k + 1]^2 / (2 * HBAR)))
-        res = xs[findfirst(x -> ω * x / ωp + φ(x) >= 2π, xs)]
-        @printf("   k = %2d   ωpΔt = %.2f   θ_k/π = %.3f   radius %.3f   resonance %.2f\n",
-            k, xs[i], ω * xs[i] / ωp / π, maximum(r[i:j]), res)
+        φ(Δt) = 2 * atan(cayley_argument(Δt * st.basis.v[k + 1]^2 / (2 * HBAR)))
+        idx_res = findfirst(s -> s * π + φ(s * π / ω) >= 2π, θ_over_π)
+        res = idx_res === nothing ? NaN : θ_over_π[idx_res] * π * ωp / ω
+        @printf("   k = %2d   ωpΔt = %.3f   θ_k/π = %.3f   radius %.4f   resonance %.3f\n",
+            k, θ_over_π[i] * π * ωp / ω, θ_over_π[i], maximum(r[i:j]), res)
     end
+    @printf("   modes staying <= 1.001 over θ_k <= 2π: %s\n",
+        isempty(below_threshold) ? "none" : join(below_threshold, ", "))
+    @printf("   max(radius - 1) for θ_k <= π over k = %d:%d: %.3e\n",
+        first(k_modes), last(k_modes), max_le_pi - 1)
 
     println("3. Growth per step of a 1e-8 seed on the uniform plasma at rest")
     seeded = uniform_plasma(fourier(32); seed = 1e-8)

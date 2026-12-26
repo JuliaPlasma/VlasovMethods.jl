@@ -80,20 +80,27 @@ budget of 600 Arnoldi products; above ``N = 64`` the GMRES restarts and can stal
 then also throws `ErrorException` and rolls back.
 
 The transverse waves keep a stability step limit in 1D2V with `diamagnetic = true`, because
-``\Phi_{\mathrm{EM}}`` and ``P`` are split. ``\Phi_{\mathrm{EM}}`` turns the mode ``k`` by
-``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``, and ``P`` turns the density response of an
-occupied orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices with ``p_2 \ne 0`` couple
-them, and near ``\theta_k + \varphi_k = 2\pi`` the wave grows without bound, also about a stable
-uniform plasma. Each ``k`` has bands of unstable steps. For ``L = 4\pi``,
-`hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities 0.9 and 1.1 and
-`order = 2`, the growth per step is at most 1.09 for ``\omega_p \Delta t < 2.7``, 1.24 at 3.0 and
-1.93 at 5.16. No growing mode was found there where ``\theta_k \le \pi``, so
-``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the basis avoids these bands;
-this bound is measured, not proved. At `order = 4` a seed on the same plasma grows by 1.04 per step
-at ``\omega_p \Delta t = 2.25`` and by 1.12 at 2.5; no bound was determined for that order. At
-`order = 2` the energy of a perturbed state of that plasma stays within 12 % over 30 steps at
-``\omega_p \Delta t = 2.58`` and grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16 (K322 of
-`KNOWN_ISSUES.md`).
+``\Phi_{\mathrm{EM}}`` and ``P`` are split. On [`CoadjointFourierBasis`](@ref),
+``\Phi_{\mathrm{EM}}`` turns the mode ``k`` by ``\theta_k = \Delta t \sqrt{k^2 + \omega_p^2}``; on
+[`CoadjointSplineBasis`](@ref), it uses the discrete spline dispersion frequency
+``\omega_{\mathrm{em}, m} = \sqrt{K_{\mathrm{eig}, m} / M_{\mathrm{eig}, m}}`` in place of
+``|k|``, which exceeds ``|k|`` near the grid limit (for degree-1 splines, up to
+``\sqrt{12} / h_x`` rather than ``\pi / h_x``). ``P`` turns the density response of an occupied
+orbital mode by a Cayley phase ``\varphi_k < \pi``. The slices with ``p_2 \ne 0`` couple them, and
+near ``\theta_k + \varphi_k = 2\pi`` the wave grows without bound, also about a stable uniform
+plasma. Each ``k`` has bands of unstable steps. On the 64-mode [`CoadjointFourierBasis`](@ref) for
+``L = 4\pi``, `hbar = coadjoint_hbar(L, 4, 4)`, ``\omega_p = 1.32``, thermal velocities 0.9 and 1.1
+and `order = 2`, the growth per step is at most 1.09 for ``\omega_p \Delta t < 2.7``, 1.24 at 3.0
+and 1.93 at 5.16. No growing mode was found across ``k = 1, \dots, 31`` on that Fourier basis where
+``\theta_k \le \pi``, so ``\Delta t \sqrt{k_{\max}^2 + \omega_p^2} \le \pi`` over all modes of the
+Fourier basis avoids these bands; this bound is measured on [`CoadjointFourierBasis`](@ref), not
+proved, and no corresponding band scan was run for [`CoadjointSplineBasis`](@ref) (which shows the
+same low-mode growth in seed runs, while its high-mode phases follow ``\omega_{\mathrm{em}, m}``).
+At `order = 4` a seed on the same plasma grows by 1.04 per step at ``\omega_p \Delta t = 2.25`` and
+by 1.12 at 2.5 on both bases; no bound was determined for that order. At `order = 2` the energy of
+a perturbed state of that plasma stays within 12 % over 30 steps at ``\omega_p \Delta t = 2.58``
+(in a stable gap between the ``k = 3`` and ``k = 2`` bands) and grows by a factor of
+``7 \cdot 10^4`` in 15 steps at 5.16 (K322 of `KNOWN_ISSUES.md`).
 
 The implicit plasma substep removes the longitudinal plasma *stability* limit and adds a kinetic
 *accuracy* condition. Its Cayley transform reproduces the exact kinetic phase of an occupied
