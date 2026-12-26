@@ -5,6 +5,7 @@ using ParticleMethods: ParticleList, Species
 using Test
 using VlasovMethods
 
+include("../helpers/allocations.jl")
 include("../helpers/flow_map_reference.jl")
 
 @testset "The refusals of the constructors" begin
@@ -207,6 +208,11 @@ end
         @test_throws r"^ArgumentError: flow_map_labels: f₀ is finite and not negative" flow_map_labels(
             f, modes, (-6, 6), 9, 16)
     end
+    # a finite f₀ whose cell weight f₀ Δx Δv overflows
+    @test_throws r"^ArgumentError: flow_map_labels: a weight is not finite in Float32" flow_map_labels(
+        (x, v) -> 1.0f20, FourierModes(1.0f10, 1), (-1.0f10, 1.0f10), 3, 1)
+    @test_throws r"^ArgumentError: flow_map_labels: a weight is not finite in Float64" flow_map_labels(
+        (x, v) -> 1.0e200, FourierModes(1.0e100, 1), (-1.0e100, 1.0e100), 3, 1)
 end
 
 @testset "The long window" begin
@@ -414,10 +420,37 @@ end
         speed = 2 * sqrt(big)
         @test_throws r"^run!: the energy is not finite after window 1, from t = 0.0" run_labels(
             [1.0], [speed], [1.0], 4pi, 3, inv(speed), 2; T)
+        @test_throws r"^run!: the energy or momentum is not finite at t = 0\.0" run!(
+            FlowMapIntegrator(unit_density, make_labels([1.0], [speed], [1.0]; T),
+            FourierModes(T(4pi), 3), (zero(T), zero(T)), T(0.25)))
     end
     # f₀ enters the result through its values alone
     a = run_nodes(Float64, 0.25; n = 2)
     b = run!(FlowMapIntegrator((x, v) -> 1e-30 * landau(x, v), a.initial_labels,
         FourierModes(4pi, 8), (0, 0.5), 0.25))
     @test b(0.5, 1.0, 0.3) ≈ 1e-30 * a(0.5, 1.0, 0.3) rtol = 1e-14
+end
+
+function _reset_and_kick!(W, X, V, V₀, c, s)
+    copyto!(V, V₀)
+    return VlasovMethods._flow_map_kick!(W.r, V, W.k, W.a, W.w, X, c, s)
+end
+
+@testset "Hot-path allocations" begin
+    if Base.JLOptions().code_coverage == 0 && Base.JLOptions().check_bounds == 0 # skipped where a run forces --check-bounds=yes
+        @test min_allocated(collect, 1:4) > 0
+        x, v, w = random_labels(20, 4pi)
+        for T in (Float64, Float32)
+            modes = FourierModes(T(4pi), 3)
+            X, V₀, V = T.(x), T.(v), T.(v)
+            W = VlasovMethods._FlowMapWork(modes, T.(w))
+            rule = VlasovMethods._particle_rule(T, 1)
+            C = hcat(VlasovMethods._flow_map_loads(W, X), zero(W.r))
+            c = copy(view(C, :, 1))
+            @test min_allocated(_reset_and_kick!, W, X, V, V₀, c, T(0.25)) == 0
+            @test min_allocated(
+                VlasovMethods._flow_map_sweep!, W, rule, T(0.25), X, V₀, C) ==
+                  0
+        end
+    end
 end

@@ -18,8 +18,8 @@ density that is constant in ``x`` gives no field. On ``2K`` nodes ``\cos(k_K x)`
 node, so the labels lose that part of ``f_0``.
 
 It throws an `ArgumentError` when `nx < 2K + 1`, when `nx` or `nv` is not an integer of at least
-1, when no array holds `nx * nv` labels, when the velocity span is not finite and increasing, or
-when a value of `f₀` is negative or not finite.
+1, when no array holds `nx * nv` labels, when the velocity span is not finite and increasing, when
+a value of `f₀` is negative or not finite, or when a weight is not finite.
 """
 function flow_map_labels(
         f₀, modes::FourierModes{T}, vspan::Tuple{Real, Real}, nx, nv) where {T}
@@ -44,7 +44,10 @@ function flow_map_labels(
         f = T(f₀(x, v))
         isfinite(f) && f >= 0 || throw(ArgumentError(
             "flow_map_labels: f₀ is finite and not negative, got $f at x = $x, v = $v"))
-        z[1, n], z[2, n], w[1, n] = x, v, f * Δx * Δv
+        weight = f * Δx * Δv
+        isfinite(weight) || throw(ArgumentError(
+            "flow_map_labels: a weight is not finite in $T, got $weight at x = $x, v = $v"))
+        z[1, n], z[2, n], w[1, n] = x, v, weight
     end
     list = ParticleList(
         z; variables = (x = 1:1, v = 2:2, z = 1:2), particle_parameters = (; w))
@@ -439,6 +442,8 @@ function run!(method::FlowMapIntegrator{T}) where {T}
         push!(singular_value, σ)
         push!(converged, solve.state === :converged)
     end
+    isfinite(energy[1]) && isfinite(momentum[1]) ||
+        error("run!: the energy or momentum is not finite at t = $(times[1])")
     final = deepcopy(initial)
     vec(final.particles.x) .= X
     vec(final.particles.v) .= V

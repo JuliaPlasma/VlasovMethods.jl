@@ -67,10 +67,12 @@ end
     # the two sides of 4 eps · max(|first|, |last|)
     last_time = sol.potential.times[end]
     @test sol(last_time + 3 * eps() * last_time, 1.0, 0.0) == 1.0
-    @test_throws r"window ends" sol(last_time + 6 * eps() * last_time, 1.0, 0.0)
+    @test_throws r"^ArgumentError: FlowMapSolution: .*window ends" sol(
+        last_time + 6 * eps() * last_time, 1.0, 0.0)
     before = go((-1.0, 0.0), 0.25)
     @test before(3 * eps(), 1.0, 0.0) == 1.0
-    @test_throws r"window ends" before(6 * eps(), 1.0, 0.0)
+    @test_throws r"^ArgumentError: FlowMapSolution: .*window ends" before(
+        6 * eps(), 1.0, 0.0)
 
     for tspan in ((0.0, 0.2), (2.0, 2.0)), T in (Float64, Float32)
 
@@ -88,7 +90,8 @@ end
         late = go((1000, 1003), 0.1; T)
         @test length(late.residual) == 30
         @test all(==(1), [late(1000 + n / 10, 1.0, 0.0) for n in 0:30])
-        @test_throws r"window ends" late(1000.05, 1.0, 0.0)
+        @test_throws r"^ArgumentError: FlowMapSolution: .*window ends" late(
+            1000.05, 1.0, 0.0)
     end
 end
 
