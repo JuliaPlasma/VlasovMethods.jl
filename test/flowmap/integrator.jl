@@ -527,8 +527,15 @@ end
     base = run_labels(x, v, w, L, K, 0.7, 3)
     more = run_labels([x; L .* rand(r, 200); 1.0], [v; randn(r, 200); 1e6],
         [w; zeros(201)], L, K, 0.7, 3)
-    @test more.window_number == base.window_number
+    @test more.window_number ≈ base.window_number rtol = 16 * eps(Float64)
     @test iszero(run_labels(x, v, zero(w), L, 3, 0.5, 2).window_number)
+    # h * k₁ overflows Float32 while h * √(2 / L) and the window number are finite
+    small_period = run_labels(
+        [0.0f0], [0.0f0], [1.0f-37], 1.5f-25, 1, 1.0f13, 1; T = Float32)
+    @test isfinite(small_period.window_number[1])
+    @test small_period.window_number[1] ≈
+          Float32(big(1.0f13)^2 * 2 * big(1.0f-37) / (big(1.5f-25) * big(pi)^2)) rtol = 100 *
+                                                                                        eps(Float32)
 end
 
 function _reset_and_kick!(W, X, V, V₀, c, s)

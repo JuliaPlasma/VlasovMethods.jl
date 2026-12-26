@@ -409,6 +409,7 @@ function _window_constants!(moments, A, W::_FlowMapWork{T}, h, X, c, total) wher
     K = length(W.k)
     fill!(moments, 0)
     curvature = zero(T)
+    mh, eh = frexp(h)
     @inbounds for p in eachindex(X, W.w)
         iszero(W.w[p]) && continue
         w = W.w[p] / total
@@ -419,8 +420,14 @@ function _window_constants!(moments, A, W::_FlowMapWork{T}, h, X, c, total) wher
             moments[1, m + 1] += w * cs
             moments[2, m + 1] += w * sn
             if 1 <= m <= K
-                # h k is of the order of 1 where k² or φ/h² can overflow
-                q -= (h * W.k[m]) * ((h * W.k[m]) * W.a[m] * (c[m] * cs + c[K + m] * sn))
+                # h k, h², and k² can each overflow where h² k² a c does not
+                s = c[m] * cs + c[K + m] * sn
+                if !iszero(s)
+                    mk, ek = frexp(W.k[m])
+                    mka, eka = frexp(W.k[m] * W.a[m])
+                    ms, es = frexp(s)
+                    q -= ldexp((mh * mh) * (mk * mka) * ms, 2 * eh + ek + eka + es)
+                end
             end
             sn, cs = sn * c₁ + cs * s₁, cs * c₁ - sn * s₁
         end
@@ -455,9 +462,12 @@ function _window_number(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) where {T}
     end
     X .+= (h * rule.d[end]) .* V
     c₊, λ = max.((c₊, λ), constants(C[:, 1] .+ C[:, 2]))
-    # G² = λ (k₁ a₁)² Σw with k₁ a₁ = √(2 / L), and h² can overflow where h² G² does not
-    hG = h * W.k[1] * W.a[1] * sqrt(total)
-    return (c₊ + hG * λ * hG) / T(pi)^2
+    # G² = λ (k₁ a₁)² Σw with k₁ a₁ = √(2 / L), and h² or h k₁ can overflow where h² G² does not
+    mh, eh = frexp(h)
+    mka, eka = frexp(W.k[1] * W.a[1])
+    mw, ew = frexp(sqrt(total))
+    hG = ldexp(mh * mka * mw, eh + eka + ew) / T(pi)
+    return c₊ / T(pi)^2 + hG * λ * hG
 end
 
 @doc raw"""

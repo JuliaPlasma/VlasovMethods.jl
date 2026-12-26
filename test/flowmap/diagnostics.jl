@@ -40,6 +40,14 @@ end
     @test loop_integral([1, 2], Float32.(X), Float32.(V)) isa Float32
     @test loop_integral([1.0, 2.0], Float32.(X), Float32.(V)) isa Float64
     @test loop_integral(big.([1, 2]), big.(X), big.(V)) isa BigFloat
+    # Float16 loops where T(r) / M rounds to 1 or O(M²) summation would lose accuracy
+    for M in (512, 2048, 2049, 2050)
+        φ = loop_angles(M)
+        val = @inferred loop_integral(Float16[1], Float16.(cos.(φ)), Float16.(sin.(φ)))
+        @test val isa Float16
+        @test isfinite(val)
+        @test val ≈ Float16(-pi) rtol = 8 * eps(Float16)
+    end
     for E in (Real, Number, Any, Union{Missing, Float64}, ComplexF64)
         refusal = "ArgumentError: loop_integral: the element types promote to a floating-point " *
                   "type, got $E"
@@ -260,4 +268,17 @@ end
         [x; 1.0], [v; turn * 2^14 / 0.15], [w; 1e-20], L, 1, 0.3, 1)
     @test dual_residual(light(1.8), 1) ≈ dual_residual(run_labels(x, v, w, L, 1, 0.3, 1), 1) rtol = 1e-7
     @test_throws unresolved dual_residual(light(2.2), 1)
+    # a trajectory that leaves the finite numbers inside _dual_residual fails rather than returning
+    # a finite norm from partial loads
+    let modes = FourierModes(1.0f0, 1),
+        W = VlasovMethods._FlowMapWork(modes, Float32[1.0f0]),
+        rule = VlasovMethods._particle_rule(Float32, 1),
+        C = Float32[0.0 0.0; floatmax(Float32) 0.0]
+
+        @test isnan(VlasovMethods._dual_residual(
+            W, rule, 1.0f0, Float32[0.0f0],
+            Float32[floatmax(Float32)], zeros(Float32, 2, 2), 8))
+        @test isnan(VlasovMethods._dual_residual(
+            W, rule, 1.0f0, Float32[0.0f0], Float32[0.0f0], C, 8))
+    end
 end

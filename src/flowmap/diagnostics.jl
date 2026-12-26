@@ -11,8 +11,8 @@ end
 
 # Write 2^-e (a - a[1]) into x and return e, for which the largest entry of 2^-e a is below 1. The
 # difference of two entries of a can overflow, and that of the scaled ones cannot.
-function _shift_and_scale!(x, a)
-    x .= a
+function _shift_and_scale!(x, a, ::Type{T}) where {T}
+    x .= T.(a)
     e = last(frexp(maximum(abs, x)))
     x .= ldexp.(x, -e)
     x .-= x[1]
@@ -57,46 +57,45 @@ function loop_integral(w::AbstractVecOrMat, X::AbstractMatrix, V::AbstractMatrix
     isconcretetype(S) && S <: Real && float(S) <: AbstractFloat || throw(ArgumentError(
         "loop_integral: the element types promote to a floating-point type, got $S"))
     T = float(S)
+    K = promote_type(T, Float64)
     # 2π/M times the derivative at the point i has the entry d[i - j] at the point j
-    half = isodd(M) ? (r -> inv(sinpi(T(r) / M))) : (r -> cospi(T(r) / M) / sinpi(T(r) / M))
-    d = T[(isodd(r) ? -1 : 1) * T(pi) / M * half(r) for r in 1:(M - 1)]
+    half = isodd(M) ? (r -> inv(sinpi(K(r) / M))) : (r -> cospi(K(r) / M) / sinpi(K(r) / M))
+    d = K[(isodd(r) ? -1 : 1) * K(pi) / M * half(r) for r in 1:(M - 1)]
     # each term is a mantissa and an exponent, because its factors can overflow where the sum does not
-    terms = Tuple{T, Int}[]
-    x, v = zeros(T, M), zeros(T, M)
+    terms = Tuple{K, Int}[]
+    x, v = zeros(K, M), zeros(K, M)
     for p in 1:N
         iszero(w[p]) && continue
         # a constant does not change the integral, and its round-off does
-        e = _shift_and_scale!(x, view(X, p, :)) + _shift_and_scale!(v, view(V, p, :))
+        e = _shift_and_scale!(x, view(X, p, :), T) + _shift_and_scale!(v, view(V, p, :), T)
         a, b = maximum(abs, x), maximum(abs, v)
-        isfinite(T(w[p])) && isfinite(a) && isfinite(b) || return T(NaN)
+        wp = T(w[p])
+        isfinite(wp) && isfinite(a) && isfinite(b) || return T(NaN)
         (iszero(a) || iszero(b)) && continue
         x ./= a
         v ./= b
-        s = zero(T)
+        s = zero(K)
         for i in 2:M, j in 1:(i - 1)
 
             s += d[i - j] * (v[i] * x[j] - v[j] * x[i])
         end
         iszero(s) && continue
-        parts = frexp.((T(w[p]), a, b, s))
+        parts = frexp.((K(wp), a, b, s))
         push!(terms, (prod(first, parts), e + sum(last, parts)))
     end
     isempty(terms) && return zero(T)
     # `reduce` adds pairwise, so the round-off does not grow with the number of labels
-    return ldexp(reduce(_add_scaled, terms)...)
+    return T(ldexp(reduce(_add_scaled, terms)...))
 end
 
 # The most pieces of a window in the integral of `dual_residual`.
 const _DUAL_RESIDUAL_PIECES = 2^14
 
-# x .+= dx by Kahan's compensated sum. `carry` holds the round-off of the sums so far, and starts at
+# x .+= dx by compensated summation. `carry` holds the round-off of the sums so far, and starts at
 # zero.
 function _add_with_carry!(x, carry, dx)
     @inbounds for p in eachindex(x, carry, dx)
-        y = dx[p] - carry[p]
-        s = x[p] + y
-        carry[p] = (s - x[p]) - y
-        x[p] = s
+        x[p], carry[p] = compensated_summation(x[p], dx[p], carry[p])
     end
     return x
 end
@@ -122,14 +121,15 @@ function _dual_residual(W::_FlowMapWork{T}, rule, h, X₀, V₀, C, M) where {T}
                 ℓ = (2 * i - 1 + rule.ℓ[q]) / M - 1
                 W.c .= view(C, :, 1) .+ ℓ .* view(C, :, 2)
                 fill!(step, 0)
-                _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, τ * rule.b[q])
+                _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, τ * rule.b[q]) ||
+                    return T(NaN)
                 _add_with_carry!(V, carry_V, step)
             end
             drift!(τ * rule.d[end])
         end
         # a kick of the length zero gives the loads
         W.c .= view(C, :, 1) .+ (T(2 * i) / M - 1) .* view(C, :, 2)
-        _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, zero(T))
+        _flow_map_kick!(W.r, step, W.k, W.a, W.w, X, W.c, zero(T)) || return T(NaN)
         W.r .-= W.c
         weight = isodd(i) ? 32 : i % 4 == 2 ? 12 : 0 < i < M ? 14 : 7
         values[i + 1] = sqrt(T(weight)) * norm(W.r)
