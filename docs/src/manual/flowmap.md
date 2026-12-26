@@ -128,9 +128,9 @@ or a smaller `tstep`: with fewer labels the iteration can stall above this bound
     state converges at `tstep = 4` and not at `tstep = 5`.
   - **A singular window** stops the run with either value of `on_failure`. The smallest singular
     value of the Jacobian of the field equation, normalised with the mass matrix in time, is 1
-    without a field and is recorded in `sol.singular_value`. The run stops where it is below
-    ``\sqrt\varepsilon``. For a cold beam at rest with the density 1 and one mode, this happens at
-    `tstep` ≈ 6.99.
+    when all label weights are zero and is recorded in `sol.singular_value`. The run stops where
+    it is below ``\sqrt\varepsilon``. For a cold beam at rest with the density 1 and one mode,
+    this happens at `tstep` ≈ 6.99.
 
 ## The number of labels
 

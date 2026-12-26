@@ -213,6 +213,15 @@ end
         (x, v) -> 1.0f20, FourierModes(1.0f10, 1), (-1.0f10, 1.0f10), 3, 1)
     @test_throws r"^ArgumentError: flow_map_labels: a weight is not finite in Float64" flow_map_labels(
         (x, v) -> 1.0e200, FourierModes(1.0e100, 1), (-1.0e100, 1.0e100), 3, 1)
+    # a finite cell weight whose intermediate product f₀ Δx or Δx Δv overflows
+    for (T, fval, Lval, vspan, expected) in (
+        (Float64, 1.0e300, 1.0e10, (-1.0e-300, 1.0e-300), 2.0e10 / 3),
+        (Float32, 1.0f35, 1.0f10, (-1.0f-35, 1.0f-35), 2.0f10 / 3),
+        (Float64, 1.0e-300, 3.0e200, (0.0, 1.0e200), 1.0e100))
+        scaled = flow_map_labels((x, v) -> fval, FourierModes(Lval, 1), vspan, 3, 1)
+        @test eltype(scaled.particles.w) === T
+        @test all(wi -> isapprox(wi, expected; rtol = 8 * eps(T)), scaled.particles.w)
+    end
 end
 
 @testset "The long window" begin
@@ -423,6 +432,25 @@ end
         @test_throws r"^run!: the energy or momentum is not finite at t = 0\.0" run!(
             FlowMapIntegrator(unit_density, make_labels([1.0], [speed], [1.0]; T),
             FourierModes(T(4pi), 3), (zero(T), zero(T)), T(0.25)))
+        # a zero-weight tracer whose velocity squared overflows still has zero energy and momentum
+        tracer_v = T === Float64 ? 1.0e200 : 1.0f30
+        tracer = run!(FlowMapIntegrator(
+            unit_density, make_labels([zero(T)], [tracer_v], [zero(T)]; T),
+            FourierModes(T(4pi), 1), (zero(T), zero(T)), T(0.25)))
+        @test tracer.energy == [zero(T)]
+        @test tracer.momentum == [zero(T)]
+        # a load whose square overflows before dividing by two, while the field energy w² / π fits
+        w_hi = T === Float64 ? 2.0e154 : 2.5f19
+        high_field = run!(FlowMapIntegrator(
+            unit_density, make_labels([zero(T)], [zero(T)], [w_hi]; T),
+            FourierModes(T(4pi), 1), (zero(T), zero(T)), T(0.25)))
+        @test isapprox(high_field.energy[1], T(BigFloat(w_hi)^2 / BigFloat(pi)); rtol = 8 *
+                                                                                        eps(T))
+        @test high_field.momentum == [zero(T)]
+        @test_throws r"^run!: the energy or momentum is not finite at t = 0\.0" run!(
+            FlowMapIntegrator(
+            unit_density, make_labels([zero(T)], [zero(T)], [2 * w_hi]; T),
+            FourierModes(T(4pi), 1), (zero(T), zero(T)), T(0.25)))
     end
     # f₀ enters the result through its values alone
     a = run_nodes(Float64, 0.25; n = 2)

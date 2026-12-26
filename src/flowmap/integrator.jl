@@ -36,6 +36,9 @@ function flow_map_labels(
     isfinite(v₂ - v₁) && v₁ < v₂ || throw(ArgumentError(
         "flow_map_labels: the velocity span is finite and increasing in $T, got $vspan"))
     Δx, Δv = modes.L / nx, (v₂ - v₁) / nv
+    mx, ex = frexp(Δx)
+    mv, ev = frexp(Δv)
+    m_cell, e_cell = mx * mv, ex + ev
     z, w = zeros(T, 2, nx * nv), zeros(T, 1, nx * nv)
     for j in 1:nv, i in 1:nx
 
@@ -44,7 +47,8 @@ function flow_map_labels(
         f = T(f₀(x, v))
         isfinite(f) && f >= 0 || throw(ArgumentError(
             "flow_map_labels: f₀ is finite and not negative, got $f at x = $x, v = $v"))
-        weight = f * Δx * Δv
+        mf, ef = frexp(f)
+        weight = ldexp(mf * m_cell, ef + e_cell)
         isfinite(weight) || throw(ArgumentError(
             "flow_map_labels: a weight is not finite in $T, got $weight at x = $x, v = $v"))
         z[1, n], z[2, n], w[1, n] = x, v, weight
@@ -283,9 +287,14 @@ end
 
 # The sums over the labels take a function and an index range, because `sum` adds these pairwise
 # and a generator in order. The round-off of the second grows with the number of labels.
-function _flow_map_energy(W::_FlowMapWork, X, V)
-    return sum(p -> W.w[p] * V[p]^2, eachindex(V)) / 2 +
-           sum(abs2, _flow_map_loads(W, X)) / 2
+function _flow_map_energy(W::_FlowMapWork{T}, X, V) where {T}
+    kinetic = sum(eachindex(V)) do p
+        w = W.w[p]
+        v = ifelse(iszero(w), zero(T), V[p])
+        (w * (v / 2)) * v
+    end
+    field = abs2(norm(_flow_map_loads(W, X)) / sqrt(T(2)))
+    return kinetic + field
 end
 
 _flow_map_momentum(W::_FlowMapWork, V) = sum(p -> W.w[p] * V[p], eachindex(V))

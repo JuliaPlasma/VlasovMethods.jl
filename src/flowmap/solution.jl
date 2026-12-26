@@ -33,7 +33,8 @@ For a run of `N` windows:
     window.
   - `iterations`: the number of iterations of the solve of each window.
   - `singular_value`: the smallest singular value of the Jacobian of the field equation,
-    normalised with the mass matrix in time, for each window. It is 1 without a field.
+    normalised with the mass matrix in time, for each window. It is 1 when all label weights are
+    zero.
   - `converged`: whether the solve of each window converged.
 """
 struct FlowMapSolution{T, F, D <: ParticleDistribution{T, 1, 1}}
