@@ -141,10 +141,19 @@ The labels are a quadrature rule for the charge, and the flow shears them. With 
 k_{\max} \, T \, \Delta v \lesssim 0.7
 ```
 
-for a run to the time ``T``. This rule comes from one test problem, strong Landau damping. There
-the error of the charge at ``t = 30`` was 1.6e-3 and 2.2e-3 in two runs with
-``k_{\max} T \Delta v`` of about 0.7, and 47 % and 21 % in two runs with about 1.4. The run above
-has ``4 \cdot 3 \cdot 12 / 256 \approx 0.56``.
+for a run to the time ``T``. This rule comes from one test problem, strong Landau damping, with
+``f_0 = (1 + 0.5 \cos(x/2)) \, e^{-v^2/2} / \sqrt{2\pi}``, ``L = 4\pi``, 32 nodes in ``x``,
+``v \in (-6, 6)``, `tstep = 0.25` and `substeps = 1`:
+
+| `K` | `nv` | ``k_{\max} T \Delta v`` | error of the charge at ``t = 30`` |
+|:----|:-----|:------------------------|:----------------------------------|
+| 4   | 512  | 1.4                     | 47 %                              |
+| 4   | 1024 | 0.7                     | 1.6e-3                            |
+| 8   | 1024 | 1.4                     | 21 %                              |
+| 8   | 2048 | 0.7                     | 2.2e-3                            |
+
+The error is the relative ``\ell^2`` error of the Fourier coefficients 1 to `K` of the charge,
+against a run with `nv = 4096`. The run above has ``4 \cdot 3 \cdot 12 / 256 \approx 0.56``.
 
 In ``x``, [`flow_map_labels`](@ref) needs at least ``2K + 1`` nodes. On ``2K`` nodes the cosine of
 the last mode is zero at each node.
