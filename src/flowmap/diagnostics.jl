@@ -1,0 +1,178 @@
+# The diagnostics of the flow-map method: the loop integral of labels that any particle method moves,
+# and the dual residual of a window of a run.
+
+# The sum of m 2^e and n 2^f as a pair of this form, for terms beyond the range of the type. A sum of
+# zero has the lowest exponent, so that it does not set the scale of the next sum.
+function _add_scaled((m, e), (n, f))
+    top = max(e, f)
+    s, shift = frexp(ldexp(m, e - top) + ldexp(n, f - top))
+    return (s, iszero(s) ? typemin(Int) ÷ 2 : top + shift)
+end
+
+@doc raw"""
+    loop_integral(w, X, V)
+
+The integral ``\sum_p w_p \oint V_p \, dX_p`` over a closed loop of label states. Row ``p`` of the
+matrices `X` and `V` is a label, and column ``m`` is the state of all labels at the point
+``2 \pi (m - 1) / M`` of the loop, for `M` columns. `w` holds the weight of each label, as a vector
+or as a matrix of one row.
+
+A map that is symplectic in ``\sum_p w_p \, dX_p \wedge dV_p`` keeps this number. To test the
+update of a particle method, take a loop of initial states, move each column with a run of its
+own, and compare the integral before and after. The test is necessary and not sufficient. It needs
+an initial integral that is not zero, and a loop so small that `M` points resolve its image.
+
+The derivative along the loop is that of the trigonometric interpolant, so the integral is exact
+where `X` and `V` are trigonometric polynomials of a degree below `M / 2`. The loop closes in
+``x``: do not take the positions modulo a period.
+
+The result has the floating-point type to which the element types of the three arrays promote, and
+`Float64` for integers. A label of weight zero does not count, whatever its state. A weight can be
+negative. The result is `NaN` where a weight is not finite, or where the state of a label of
+another weight is not finite or varies by more than the largest number of the type. With no labels
+it is zero.
+
+It throws an `ArgumentError` for fewer than 3 points, whose integral is zero for each loop, and for
+element types that promote to no concrete type, and a `DimensionMismatch` where the sizes differ.
+"""
+function loop_integral(w::AbstractVecOrMat{<:Real}, X::AbstractMatrix{<:Real},
+        V::AbstractMatrix{<:Real})
+    Base.require_one_based_indexing(w, X, V)
+    N, M = size(X)
+    size(V) == (N, M) && size(w) in ((N,), (1, N)) || throw(DimensionMismatch(
+        "loop_integral: X and V have one size and w has one weight for each row, got " *
+        "$(size(X)), $(size(V)) and $(size(w))"))
+    M >= 3 || throw(ArgumentError(
+        "loop_integral: a loop has at least 3 points, one for each column, got $M"))
+    S = promote_type(eltype(w), eltype(X), eltype(V))
+    T = float(S)
+    isconcretetype(S) && T <: AbstractFloat || throw(ArgumentError(
+        "loop_integral: the element types promote to a floating-point type, got $S"))
+    # 2π/M times the derivative at the point i has the entry d[i - j] at the point j
+    half = isodd(M) ? (r -> inv(sinpi(T(r) / M))) : (r -> cospi(T(r) / M) / sinpi(T(r) / M))
+    d = T[(isodd(r) ? -1 : 1) * T(pi) / M * half(r) for r in 1:(M - 1)]
+    # each term is a mantissa and an exponent, because its factors can overflow where the sum does not
+    terms = Tuple{T, Int}[]
+    x, v = zeros(T, M), zeros(T, M)
+    for p in 1:N
+        iszero(w[p]) && continue
+        # a constant does not change the integral, and its round-off does
+        x .= T.(view(X, p, :)) .- T(X[p, 1])
+        v .= T.(view(V, p, :)) .- T(V[p, 1])
+        a, b = maximum(abs, x), maximum(abs, v)
+        isfinite(T(w[p])) && isfinite(a) && isfinite(b) || return T(NaN)
+        (iszero(a) || iszero(b)) && continue
+        x ./= a
+        v ./= b
+        s = zero(T)
+        for i in 2:M, j in 1:(i - 1)
+
+            s += d[i - j] * (v[i] * x[j] - v[j] * x[i])
+        end
+        iszero(s) && continue
+        parts = frexp.((T(w[p]), a, b, s))
+        push!(terms, (prod(first, parts), sum(last, parts)))
+    end
+    isempty(terms) && return zero(T)
+    # `reduce` adds pairwise, so the round-off does not grow with the number of labels
+    return ldexp(reduce(_add_scaled, terms)...)
+end
+
+# The most pieces of a window in the integral of `dual_residual`.
+const _DUAL_RESIDUAL_PIECES = 2^14
+
+# (∫ |c(t) - ρ(X(t))|² dt)^(1/2) over a window, for the exact path X(t) from (X₀, V₀) in the
+# potential with the coefficients C, by M steps of order 4 for the path and Boole's rule at their
+# ends. M is a multiple of 4. The integrand is close to a polynomial of degree 4 in t, for which
+# Boole's rule is exact and Simpson's rule is not.
+function _dual_residual(W::_FlowMapWork{T}, rule, h, X₀, V₀, C, M) where {T}
+    X, V = copyto!(W.X, X₀), copyto!(W.V, V₀)
+    τ = h / M
+    values = zeros(T, M + 1)
+    for i in 0:M
+        if i > 0
+            for q in eachindex(rule.b)
+                X .+= (τ * rule.d[q]) .* V
+                ℓ = (2 * i - 1 + rule.ℓ[q]) / M - 1
+                W.c .= view(C, :, 1) .+ ℓ .* view(C, :, 2)
+                _flow_map_kick!(W.r, V, W.k, W.a, W.w, X, W.c, τ * rule.b[q])
+            end
+            X .+= (τ * rule.d[end]) .* V
+        end
+        # a kick of the length zero gives the loads
+        W.c .= view(C, :, 1) .+ (T(2 * i) / M - 1) .* view(C, :, 2)
+        _flow_map_kick!(W.r, V, W.k, W.a, W.w, X, W.c, zero(T))
+        W.r .-= W.c
+        weight = isodd(i) ? 32 : i % 4 == 2 ? 12 : 0 < i < M ? 14 : 7
+        values[i + 1] = sqrt(T(weight)) * norm(W.r)
+    end
+    return sqrt(2 * τ / 45) * norm(values)
+end
+
+@doc raw"""
+    dual_residual(sol::FlowMapSolution, n)
+
+The dual residual of the window `n` of a run of the flow-map method,
+
+```math
+\Big( \int_{t_{n-1}}^{t_n} \| \phi(t) - \rho(X(t)) \|^2 \, dt \Big)^{1/2} , \qquad
+\| \psi \|^2 = \int_0^L \psi'(x)^2 \, dx .
+```
+
+``\phi`` is the potential of the window, ``\rho(X)`` that of the labels at ``X``, in the span of
+the modes, and ``X(t)`` the exact path of the labels in ``\phi`` from their state at the start of
+the window. The path is computed for this integral, because the kicks of the scheme define none.
+
+The number measures how far ``X(t)`` and ``\phi`` are from a solution of the equations with the
+modes of the run. Where `window_number` is below 1 it bounds the distance to the solution **with
+the same end positions of the labels**, up to a factor. It is no bound for the error that
+accumulates over windows. The residual of the field equation, `residual`, is another number: it is
+at round-off for each window that converged. The dual residual falls with ``h^{5/2}``, because the
+potential is of degree 1 in ``t``.
+
+The path and the integral are of order 4 or higher in the number of pieces of the window. This
+number starts at 8, or where the phase of the last mode along the fastest label turns by at most 1
+in a piece, and it is doubled until the result changes by at most ``\sqrt\varepsilon`` of its value,
+or by the round-off of ``\rho(X)``. The function moves the labels again through the windows before
+`n`, so its cost grows with `n`. The result has the element type of the run, and is zero where all
+label weights are zero. Labels of weight zero do not count.
+
+It throws an `ArgumentError` where `n` is not the number of a window, and an `ErrorException` where
+the integral does not converge with 16384 pieces.
+"""
+function dual_residual(sol::FlowMapSolution{T}, n) where {T}
+    φ, h = sol.potential, sol.potential.tstep
+    N = size(φ.coefficients, 3)
+    N >= 1 || throw(ArgumentError("dual_residual: the run has no window"))
+    _is_count(n) && n <= N || throw(ArgumentError(
+        "dual_residual: n is the number of a window, an integer from 1 to $N, got $n"))
+    (; x, v, w) = sol.initial_labels.particles
+    # a label of weight zero does not change ρ
+    charged = findall(!iszero, vec(w))
+    isempty(charged) && return zero(T)
+    X, V = Vector{T}(vec(x)[charged]), Vector{T}(vec(v)[charged])
+    W = _FlowMapWork(φ.modes, Vector{T}(vec(w)[charged]))
+    rule = _particle_rule(T, sol.substeps)
+    for m in 1:(n - 1)
+        _flow_map_sweep!(W, rule, h, X, V, view(φ.coefficients, :, :, m))
+        copyto!(X, W.X)
+        copyto!(V, W.V)
+    end
+    C = view(φ.coefficients, :, :, Int(n))
+    reach = W.k[1] * maximum(p -> abs(X[p]) + h * abs(V[p]), eachindex(X))
+    noise = eps(T) * (1 + reach) * sqrt(h) * W.a[1] * sum(W.w)
+    piece = _particle_rule(T, 1)
+    # A piece in which a mode turns by more than 1 along a label can give the same wrong value twice.
+    turn = h * W.k[end] * maximum(abs, V)
+    M = 8
+    while M < min(turn, _DUAL_RESIDUAL_PIECES)
+        M *= 2
+    end
+    value = _dual_residual(W, piece, h, X, V, C, M)
+    while M < _DUAL_RESIDUAL_PIECES
+        M *= 2
+        last_value, value = value, _dual_residual(W, piece, h, X, V, C, M)
+        abs(value - last_value) <= max(sqrt(eps(T)) * value, noise) && return value
+    end
+    error("dual_residual: the integral over window $n does not converge with $M pieces")
+end

@@ -50,6 +50,20 @@ window ``[t_{n-1}, t_n]`` and jumps between windows. With ``\ell = 2 (t - t_{n-1
 \qquad C = \mathtt{coefficients[:, :, n]} .
 ```
 
+    φ(t, x)
+
+The potential at the time `t` and the position `x`, a number of the element type `T` of the run.
+[`electric_field`](@ref)`(φ, t, x)` is the field ``-\partial_x \phi``, the force on a label. Both
+broadcast over times and positions.
+
+`t` is any time of the run, not a window end only. A window end belongs to the window that starts
+there, and the last one to the last window. A `t` counts as a window end within
+``4 \, \varepsilon`` times the larger size of the first and the last window end, as in
+[`FlowMapSolution`](@ref). `x` is any finite position, and ``\phi`` has the period ``L``.
+
+Both throw an `ArgumentError` for a `t` outside the run, for a run with no window, and for an `x`
+that is not finite in `T`.
+
 # Fields
 
   - `modes`: the [`FourierModes`](@ref).
@@ -62,6 +76,65 @@ struct SpaceTimePotential{T <: AbstractFloat}
     times::Vector{T}
     tstep::T
     coefficients::Array{T, 3}
+end
+
+Base.broadcastable(φ::SpaceTimePotential) = Ref(φ)
+
+# The number of windows before the window end s, and `nothing` where s is no window end.
+function _nearest_window_end(φ::SpaceTimePotential{T}, s::T) where {T}
+    (; times, tstep) = φ
+    isfinite(s) || return nothing
+    n = round(Int, clamp((s - first(times)) / tstep, 0, length(times) - 1))
+    tolerance = 4 * eps(T) * max(abs(first(times)), abs(last(times)))
+    return abs(s - times[n + 1]) <= tolerance ? n : nothing
+end
+
+# The window that holds the time t, and ℓ in [-1, 1] there.
+function _window_at(φ::SpaceTimePotential{T}, t::Real) where {T}
+    (; times, tstep) = φ
+    s, N = T(t), length(times) - 1
+    N >= 1 || throw(ArgumentError(
+        "SpaceTimePotential: the run has no window, so it has no potential"))
+    n = _nearest_window_end(φ, s)
+    n === nothing || return n == N ? (N, one(T)) : (n + 1, -one(T))
+    first(times) < s < last(times) || throw(ArgumentError(
+        "SpaceTimePotential: t = $t is not in the run from $(first(times)) to $(last(times))"))
+    m = searchsortedlast(times, s)
+    return m, 2 * (s - times[m]) / tstep - 1
+end
+
+# Σ_j term(j, c_j, c_{K+j}, cos k_j x, sin k_j x) with the coefficients c at the time t. The higher
+# modes come from the first one by the addition theorem.
+function _sum_modes(term, φ::SpaceTimePotential{T}, t::Real, x::Real) where {T}
+    n, ℓ = _window_at(φ, t)
+    isfinite(T(x)) || throw(ArgumentError("SpaceTimePotential: x is finite in $T, got $x"))
+    (; L, K) = φ.modes
+    C = view(φ.coefficients, :, :, n)
+    s₁, c₁ = sincos(2 * T(pi) / L * mod(T(x), L))
+    sn, cs = s₁, c₁
+    total = zero(T)
+    for j in 1:K
+        total += term(j, C[j, 1] + ℓ * C[j, 2], C[K + j, 1] + ℓ * C[K + j, 2], cs, sn)
+        sn, cs = sn * c₁ + cs * s₁, cs * c₁ - sn * s₁
+    end
+    return total
+end
+
+function (φ::SpaceTimePotential{T})(t::Real, x::Real) where {T}
+    a₁ = _amplitudes(φ.modes, 2 * T(pi) / φ.modes.L)
+    return _sum_modes((j, c, s, cs, sn) -> a₁ / j * (c * cs + s * sn), φ, t, x)
+end
+
+"""
+    electric_field(φ::SpaceTimePotential, t, x)
+
+The field ``-\\partial_x \\phi`` of a [`SpaceTimePotential`](@ref) at the time `t` and the position
+`x`, a number of the element type of `φ`. The times, the positions and the errors are those of
+`φ(t, x)`.
+"""
+function electric_field(φ::SpaceTimePotential, t::Real, x::Real)
+    slope = sqrt(2 / φ.modes.L)     # k_j a_j for each j
+    return _sum_modes((_, c, s, cs, sn) -> slope * (c * sn - s * cs), φ, t, x)
 end
 
 # The rule of a window on [0, 1]: `substeps` times Suzuki's composition of order 4 of the position

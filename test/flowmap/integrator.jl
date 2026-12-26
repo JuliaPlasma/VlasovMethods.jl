@@ -2,6 +2,7 @@
 
 using LinearAlgebra: det, norm, svdvals
 using ParticleMethods: ParticleList, Species
+using Random: MersenneTwister
 using Test
 using VlasovMethods
 
@@ -383,6 +384,9 @@ end
                   1e4 * eps(T)
             @test r.energy[end] / T(s)^3≈base.energy[end] rtol=1e4 * eps(T)
             @test r.singular_value ≈ base.singular_value rtol = 1e3 * eps(T)
+            @test r.window_number ≈ base.window_number rtol = 1e4 * eps(T)
+            charge = s^1.5 .* base.charge_singular_values
+            @test r.charge_singular_values ≈ charge rtol = 1e4 * eps(T)
             # another unit of time: v / s, w / s² and the times × s
             r = run_labels(x, v ./ s, w ./ s^2, 4pi, 3, 0.3 * s, 5; T)
             @test all(r.converged) && maximum(r.residual) < 20eps(T)
@@ -390,6 +394,14 @@ end
                   1e4 * eps(T)
             @test r.energy[end] * T(s)^4≈base.energy[end] rtol=1e4 * eps(T)
             @test r.singular_value ≈ base.singular_value rtol = 1e3 * eps(T)
+            @test r.window_number ≈ base.window_number rtol = 1e4 * eps(T)
+            charge = base.charge_singular_values ./ s^2
+            @test r.charge_singular_values ≈ charge rtol = 1e4 * eps(T)
+        end
+        # units in which h² overflows, or is subnormal, in Float32
+        for (s, q) in ((1e14, 1e20), (1e-14, 1e-19))
+            r = run_labels(s .* x, s / q .* v, s / q / q .* w, s * 4pi, 3, 0.3q, 5; T)
+            @test r.window_number ≈ base.window_number rtol = 1e4 * eps(T)
         end
         # a unit of length in which the square of a wave number overflows, but no mode does
         s = T === Float32 ? 3e-20 : 1e-155
@@ -457,6 +469,66 @@ end
     b = run!(FlowMapIntegrator((x, v) -> 1e-30 * landau(x, v), a.initial_labels,
         FourierModes(4pi, 8), (0, 0.5), 0.25))
     @test b(0.5, 1.0, 0.3) ≈ 1e-30 * a(0.5, 1.0, 0.3) rtol = 1e-14
+end
+
+@testset "The singular values of the charge" begin
+    L = 4pi
+    x, v, w = random_labels(20, L)
+    for T in (Float64, Float32), K in (1, 5)
+
+        sol = run_labels(x, v, w, L, K, 0.5, 4; T)
+        @test sol.charge_singular_values isa Matrix{T}
+        for n in 1:4
+            # σ² are the eigenvalues of the 2 × 2 matrix of the products in time, where 1 and ℓ
+            # have the mean squares 1 and 1/3
+            c₁, c₂ = eachcol(big.(sol.potential.coefficients[:, :, n]))
+            a, b, d = sum(abs2, c₁), sum(c₁ .* c₂) / sqrt(big(3)), sum(abs2, c₂) / 3
+            r = sqrt((a - d)^2 / 4 + b^2)
+            σ₁, σ₂ = sol.charge_singular_values[:, n]
+            @test σ₁ ≈ sqrt((a + d) / 2 + r) rtol = 20 * eps(T)
+            @test σ₂ ≈ sqrt((a + d) / 2 - r) atol = 20 * eps(T) * σ₁
+            @test σ₁ >= σ₂ > 1e-3
+        end
+    end
+    @test iszero(run_labels(x, v, zero(w), L, 3, 0.5, 2).charge_singular_values)
+end
+
+@testset "The window number" begin
+    L, N, K = 4pi, 32, 5
+    x, v, w = random_labels(20, L)
+    ξ = [(i - 0.5) * 2pi / N for i in 1:N]
+    for T in (Float64, Float32), h in (0.5, 4.0)
+
+        beam = run_labels(ξ, zero(ξ), fill(2pi / N, N), 2pi, K, h, 1; T)
+        @test beam.window_number[1] ≈ h^2 / pi^2 rtol = 100 * eps(T)
+        # the potential of one label is concave at the label, so c₊ is zero
+        one_label = run_labels([1.0], [0.0], [3.0], L, K, h / 10, 2; T)
+        @test one_label.window_number[2] ≈ (h / 10)^2 * 6K / (L * pi^2) rtol = 100 * eps(T)
+    end
+    for T in (Float64, Float32), K in (1, 5), substeps in (1, 2), n in (1, 3)
+        go(m) = run_labels(x, v, w, L, K, 0.7, m; T, substeps)
+        sol, start = go(3), go(n - 1).labels
+        reference = reference_window_number(sol.potential.coefficients[:, :, n],
+            Float64.(positions(start)), Float64.(velocities(start)), w, K, L, 0.7; substeps)
+        @test sol.window_number isa Vector{T}
+        @test sol.window_number[n] ≈ reference rtol = 200 * eps(T)
+    end
+    # labels that meet in the middle of the window, so that G² is largest at a kick
+    for T in (Float64, Float32), K in (1, 5)
+
+        meeting = 1 .- 0.35 .* v
+        sol = run_labels(meeting, v, w ./ 10, L, K, 0.7, 1; T)
+        reference = reference_window_number(
+            sol.potential.coefficients[:, :, 1], meeting, v, w ./ 10, K, L, 0.7)
+        @test sol.window_number[1] ≈ reference rtol = 200 * eps(T)
+    end
+    # labels of weight zero do not count, wherever they are
+    r = MersenneTwister(5)
+    base = run_labels(x, v, w, L, K, 0.7, 3)
+    more = run_labels([x; L .* rand(r, 200); 1.0], [v; randn(r, 200); 1e6],
+        [w; zeros(201)], L, K, 0.7, 3)
+    @test more.window_number == base.window_number
+    @test iszero(run_labels(x, v, zero(w), L, 3, 0.5, 2).window_number)
 end
 
 function _reset_and_kick!(W, X, V, V₀, c, s)

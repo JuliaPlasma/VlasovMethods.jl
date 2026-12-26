@@ -401,6 +401,65 @@ function _smallest_singular_value(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) wh
     return all(isfinite, A) ? last(svdvals(A)) : T(NaN)
 end
 
+# The largest h² ∂ₓ²φ at the labels X of positive weight, or zero where all are negative, and the
+# largest eigenvalue of the matrix A of Σ w e_i'(X) e_j'(X) L / (2 Σw), for the coefficients c.
+# A follows from the moments of cos(m k₁ X) and sin(m k₁ X) with m = 0, …, 2K; the last index of
+# `moments` is m + 1.
+function _window_constants!(moments, A, W::_FlowMapWork{T}, h, X, c, total) where {T}
+    K = length(W.k)
+    fill!(moments, 0)
+    curvature = zero(T)
+    @inbounds for p in eachindex(X, W.w)
+        iszero(W.w[p]) && continue
+        w = W.w[p] / total
+        s₁, c₁ = sincos(W.k[1] * X[p])
+        sn, cs = zero(T), one(T)
+        q = zero(T)
+        for m in 0:(2K)
+            moments[1, m + 1] += w * cs
+            moments[2, m + 1] += w * sn
+            if 1 <= m <= K
+                # h k is of the order of 1 where k² or φ/h² can overflow
+                q -= (h * W.k[m]) * ((h * W.k[m]) * W.a[m] * (c[m] * cs + c[K + m] * sn))
+            end
+            sn, cs = sn * c₁ + cs * s₁, cs * c₁ - sn * s₁
+        end
+        curvature = max(curvature, q)
+    end
+    for j in 1:K, i in 1:K
+
+        near, far = abs(i - j) + 1, i + j + 1
+        A[i, j] = (moments[1, near] - moments[1, far]) / 2
+        A[K + i, K + j] = (moments[1, near] + moments[1, far]) / 2
+        A[i, K + j] = -(moments[2, far] + sign(i - j) * moments[2, near]) / 2
+        A[K + j, i] = A[i, K + j]
+    end
+    # A is positive semidefinite, so this is its largest eigenvalue. `eigmax` can fail in LAPACK
+    # where all eigenvalues agree to round-off, as for labels on uniform nodes.
+    return curvature, first(svdvals(A))
+end
+
+# h² (c₊ + G²) / π² of the window from (X₀, V₀) with the coefficients C: the maxima of the two
+# constants over the start, the kicks and the end of the window.
+function _window_number(W::_FlowMapWork{T}, rule, h, X₀, V₀, C) where {T}
+    total, K = sum(W.w), length(W.k)
+    X, V = copy(X₀), copy(V₀)
+    moments, A = zeros(T, 2, 2K + 1), zeros(T, 2K, 2K)
+    constants(c) = _window_constants!(moments, A, W, h, X, c, total)
+    c₊, λ = constants(C[:, 1] .- C[:, 2])
+    for i in eachindex(rule.b)
+        X .+= (h * rule.d[i]) .* V
+        W.c .= view(C, :, 1) .+ rule.ℓ[i] .* view(C, :, 2)
+        c₊, λ = max.((c₊, λ), constants(W.c))
+        _flow_map_kick!(W.r, V, W.k, W.a, W.w, X, W.c, h * rule.b[i])
+    end
+    X .+= (h * rule.d[end]) .* V
+    c₊, λ = max.((c₊, λ), constants(C[:, 1] .+ C[:, 2]))
+    # G² = λ (k₁ a₁)² Σw with k₁ a₁ = √(2 / L), and h² can overflow where h² G² does not
+    hG = h * W.k[1] * W.a[1] * sqrt(total)
+    return (c₊ + hG * λ * hG) / T(pi)^2
+end
+
 @doc raw"""
     run!(method::FlowMapIntegrator)
 
@@ -423,6 +482,8 @@ function run!(method::FlowMapIntegrator{T}) where {T}
     coefficients = zeros(T, 2 * modes.K, 2, N)
     energy, momentum = T[_flow_map_energy(W, X, V)], T[_flow_map_momentum(W, V)]
     residual, iterations, singular_value, converged = T[], Int[], T[], Bool[]
+    charge_singular_values, window_number = zeros(T, 2, N), T[]
+    time_scale = transpose(collect(sqrt.(_time_mass(rule))))
     for n in 1:N
         window = "window $n, from t = $(times[n]) to t = $(times[n + 1])"
         solve = _solve_window!(W, rule, tstep, X, V)
@@ -440,6 +501,9 @@ function run!(method::FlowMapIntegrator{T}) where {T}
         σ >= sqrt(eps(T)) ||
             error("run!: the field equation is singular in $window: its smallest normalised " *
                   "singular value is $σ, not at least √eps. Take another tstep.")
+        # the labels at the end of the window stay in W.X and W.V
+        push!(window_number, _window_number(W, rule, tstep, X, V, solve.C))
+        charge_singular_values[:, n] .= svdvals(solve.C .* time_scale)
         copyto!(X, W.X)
         copyto!(V, W.V)
         coefficients[:, :, n] .= solve.C
@@ -459,5 +523,6 @@ function run!(method::FlowMapIntegrator{T}) where {T}
     potential = SpaceTimePotential(modes, times, tstep, coefficients)
     return FlowMapSolution(
         method.f0, potential, substeps, initial, final, energy, momentum,
-        residual, iterations, singular_value, converged)
+        residual, iterations, singular_value, converged, charge_singular_values,
+        window_number)
 end

@@ -343,12 +343,14 @@ include("particles/time_marching.jl")
 export IntegratorParameters, ReducedIntegratorCache, integrate_vp, reduced_integrate_vp
 
 # The flow-map method for the 1D1V Vlasov–Poisson equation: the potential of the windows, the
-# method with its run, and the result with its evaluation.
+# method with its run, the result with its evaluation, and the diagnostics.
 include("flowmap/potential.jl")
 include("flowmap/integrator.jl")
 include("flowmap/solution.jl")
+include("flowmap/diagnostics.jl")
 
 export FlowMapIntegrator, FourierModes, SpaceTimePotential, FlowMapSolution, flow_map_labels
+export dual_residual, loop_integral
 
 # The diagnostics of a sweep. Each takes arrays rather than the `Snapshots` a march writes, so a
 # caller whose data is no `Snapshots` uses the same functions.
