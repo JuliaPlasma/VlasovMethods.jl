@@ -26,9 +26,10 @@ maxwell(v) = exp(-v^2 / 2) / sqrt(2 * oftype(v, pi))
 beam(v) = 9 * maxwell(v) / 10 + exp(-(2v - 9)^2 / 2) / (5 * sqrt(2 * oftype(v, pi)))
 bump_on_tail(x, v) = (1 - 3 * cos(3x / 10) / 100) * beam(v)
 
-# `cut` is the velocity span of the labels, `wide` that of the reference and `vmax` that of the error
-# points. The charge errors of a compressed exact history at t = 30, found at the tolerance 1e-2, are
-# `history_charge`, with `history_f` the error of f and `history_numbers` the stored numbers.
+# `cut` is the velocity span of the labels. The reference has the velocities -`wide` to `wide`, and the
+# error points -`vmax` to `vmax`. The charge errors of a compressed exact history at t = 30, found at
+# the tolerance 1e-2, are `history_charge`, with `history_f` the error of f and `history_numbers` the
+# stored numbers.
 const PROBLEMS = (
     landau = (f₀ = landau, k = 1 / 2, cut = (-6.0, 6.0), wide = 8.0, vmax = 6.0,
         history_charge = 7.947444e-3, history_f = 4.575972e-3, history_numbers = 72),
@@ -47,12 +48,12 @@ const SEED = 20261227
 period(p) = 2pi / p.k
 
 # The number of label velocities: the smallest multiple of 256 with k_max T Δv ≤ 0.7.
-function label_velocities(p, K; T = FINAL_TIME)
-    256 * ceil(Int, p.k * K * T * (p.cut[2] - p.cut[1]) / 0.7 / 256)
+function label_velocities(p, K)
+    256 * ceil(Int, p.k * K * FINAL_TIME * (p.cut[2] - p.cut[1]) / 0.7 / 256)
 end
 
 # The rows of the flow-map method. The first three are the ladder in the number of modes. Each other
-# row changes one setting of the row K = 12.
+# row changes one setting of the row K = 12, and the window of the length 1 has 2 substeps.
 function flow_map_rows(p)
     row(name, K; h = 0.25, substeps = 1, nx = 4K,
         nv = label_velocities(p, K), shift = 0) = (;
@@ -179,14 +180,14 @@ function splitting_reference(p, (; nx, nv, dt, K), t; T = Float64)
         r = rfft(vec(sum(f; dims = 2))) .* (T(2p.wide / nv) * 2 / nx)
         return [real.(r[2:(K + 1)]); .-imag.(r[2:(K + 1)])]
     end
-    drift!(i) = (f = irfft(rfft(f, 1) .* factors[i], nx, 1))
+    drift!(i) = (f .= irfft(rfft(f, 1) .* factors[i], nx, 1))
     charge[:, 1] .= coefficients()
     for m in 1:n
         for i in eachindex(kicks)
             drift!(i)
             force[:, i, m] .= F = force_coefficients(coefficients(), k₁)
             s = kicks[i] .* force_at.(Ref(F), k₁, x)
-            f = irfft(rfft(f, 2) .* turn.(.-s .* kv', (1:length(kv))' .== length(kv)), nv, 2)
+            f .= irfft(rfft(f, 2) .* turn.(.-s .* kv', (1:length(kv))' .== length(kv)), nv, 2)
         end
         drift!(length(drifts))
         charge[:, m + 1] .= coefficients()
@@ -262,9 +263,9 @@ function gauss_collocation(x::Vector{T}, v::Vector{T}, w, k₁, K, h, n) where {
             sweeps += 1
             new = [density(X[i], w, k₁, K) for i in 1:2]
             change = maximum(norm(new[i] - ρ[i]) for i in 1:2) / (sum(w) * k₁ / T(pi))
-            ρ = new
-            F = [kick!(zero(x), X[i], force_coefficients(ρ[i], k₁), k₁, one(T))
-                 for i in 1:2]
+            ρ .= new
+            F .= [kick!(zero(x), X[i], force_coefficients(ρ[i], k₁), k₁, one(T))
+                  for i in 1:2]
             rises = change < least ? 0 : rises + 1
             least = min(least, change)
             least <= bound && rises >= 2 && break
@@ -326,8 +327,9 @@ function clamped_splines(s::AbstractVector{T}, m) where {T}
     B = [t[i] <= u < t[i + 1] for u in s, i in 1:(m + 3)] .* one(T)
     ratio(a, b) = iszero(b) ? zero(T) : a / b
     for q in 1:3
-        B = [ratio(s[l] - t[i], t[i + q] - t[i]) * B[l, i] +
-             ratio(t[i + q + 1] - s[l], t[i + q + 1] - t[i + 1]) * B[l, i + 1]
+        A = B
+        B = [ratio(s[l] - t[i], t[i + q] - t[i]) * A[l, i] +
+             ratio(t[i + q + 1] - s[l], t[i + q + 1] - t[i + 1]) * A[l, i + 1]
              for l in eachindex(s), i in 1:(m + 3 - q)]
     end
     return B
@@ -490,7 +492,8 @@ function dual_residual_or_nan(sol, n)
     end
 end
 
-# The rows of one run of the flow-map method: one for each time.
+# The rows of one run of the flow-map method: one for each time. `second_singular_value` is the largest
+# σ₂ / σ₁ of the potential of a window.
 function flow_map_records(p, row, T, times, points, reference, charge)
     start = time()
     modes, d = FourierModes(period(p), row.K), row_labels(p, row)
@@ -612,10 +615,11 @@ function problem_part(
         append!(records, compression_records(p, sol, row.substeps, record, at, f[T]))
         append!(records, baseline_records(p, row, record, T, times, at, f, charge))
     end
+    # the limit is a string, so the table holds all its digits, as the condition reads it
     push!(records,
         (; row = "condition", method = "flow map", t = T,
             status = String(verdict(p, ladder, reference_error)),
-            charge = charge_limit(p)))
+            charge = string(charge_limit(p))))
     return records
 end
 
@@ -669,6 +673,7 @@ function baseline_records(p, row, record, T, times, points, reference, charge)
 end
 
 # The largest error of a label at t = 2 for each length of the window, with 8 modes and nx × nv labels.
+# The particle-in-cell method takes 5 steps in a window, one for each kick of the flow map.
 function order_part(; problems = PROBLEMS, t = 2.0, hs = (0.5, 0.25, 0.125, 0.0625),
         nx = 32, nv = 256, steps = 1024)
     records = NamedTuple[]

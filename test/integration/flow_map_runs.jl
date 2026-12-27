@@ -266,6 +266,10 @@ end
     # a cell holds the value that the condition reads
     cell = lines[1 + findlast(r -> r.row == "K=12", records)][findfirst(==("charge"), lines[1])]
     @test parse(Float64, cell) == R.stored(last_of("K=12").charge) != last_of("K=12").charge
+    # and the limit of the condition, whose fifth digit the condition reads too
+    limit = lines[end][findfirst(==("charge"), lines[1])]
+    @test parse(Float64, limit) == R.charge_limit(problem) !=
+          R.stored(R.charge_limit(problem))
 
     # one window of the length 5 from these labels does not converge, and its row says so
     long = [(; name = "K=8", K = 8, h = 5.0, substeps = 1, nx = 32, nv = 256, shift = 0)]
