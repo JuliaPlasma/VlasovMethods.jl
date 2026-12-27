@@ -374,9 +374,12 @@ end
     sdist1 = SplineDistribution(1, 1, 21, 4, (-6.0, 6.0), 0, Free())
     pdist2 = ParticleDistribution(1, 2, 10)
     sdist2 = SplineDistribution(1, 2, 4, 2, (-3.0, 3.0), 0, Free())
-    @test_throws MethodError Landau(pdist1, CollisionEntropy(sdist1))
-    @test_throws MethodError Landau(pdist1, CollisionEntropy(sdist2)) # ast-grep-ignore: test-throws-bare-type
-    @test_throws MethodError Landau(pdist2, CollisionEntropy(sdist1)) # ast-grep-ignore: test-throws-bare-type
+    @test_throws r"^MethodError: no method matching Landau\(" Landau(
+        pdist1, CollisionEntropy(sdist1))
+    @test_throws r"^MethodError: no method matching Landau\(" Landau(
+        pdist1, CollisionEntropy(sdist2))
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?LandauCache\(" Landau(
+        pdist2, CollisionEntropy(sdist1))
 end
 
 @testset "cross-precision collisional_vectorfield! on a Float64 Landau model" begin

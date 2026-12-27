@@ -688,17 +688,16 @@ end
         "collisional_vectorfield!: `$(arg)` must not alias cache buffer `$(buf)`"))
 end
 
-function _check_vf_local_alias(v̇, v, buf::AbstractVector, name::Symbol)
+function _check_vf_buffer_alias(v̇, v, buf::AbstractArray, name::Symbol)
     Base.mightalias(v̇, buf) && _throw_vf_cache_buffer_alias(:v̇, name)
     Base.mightalias(v, buf) && _throw_vf_cache_buffer_alias(:v, name)
     return nothing
 end
 
-function _check_vf_local_alias(v̇, v, bufs::NTuple{VD, AbstractVector},
+function _check_vf_buffer_alias(v̇, v, bufs::NTuple{VD, AbstractVector},
         name::Symbol) where {VD}
     for k in 1:VD
-        Base.mightalias(v̇, bufs[k]) && _throw_vf_cache_buffer_alias(:v̇, name)
-        Base.mightalias(v, bufs[k]) && _throw_vf_cache_buffer_alias(:v, name)
+        _check_vf_buffer_alias(v̇, v, bufs[k], name)
     end
     return nothing
 end
@@ -706,20 +705,13 @@ end
 function _check_vf_cache_alias(v̇, v, cache::MLBCache)
     Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
     Base.mightalias(v, cache.dS) && _throw_vf_cache_buffer_alias(:v, :dS)
-    Base.mightalias(v̇, cache.rhs) && _throw_vf_cache_buffer_alias(:v̇, :rhs)
-    Base.mightalias(v, cache.rhs) && _throw_vf_cache_buffer_alias(:v, :rhs)
-    Base.mightalias(v̇, cache.J) && _throw_vf_cache_buffer_alias(:v̇, :J)
-    Base.mightalias(v, cache.J) && _throw_vf_cache_buffer_alias(:v, :J)
-    Base.mightalias(v̇, cache.g) && _throw_vf_cache_buffer_alias(:v̇, :g)
-    Base.mightalias(v, cache.g) && _throw_vf_cache_buffer_alias(:v, :g)
-    Base.mightalias(v̇, cache.Jc) && _throw_vf_cache_buffer_alias(:v̇, :Jc)
-    Base.mightalias(v, cache.Jc) && _throw_vf_cache_buffer_alias(:v, :Jc)
-    Base.mightalias(v̇, cache.sdist.coefficients) &&
-        _throw_vf_cache_buffer_alias(:v̇, :coefficients)
-    Base.mightalias(v, cache.sdist.coefficients) &&
-        _throw_vf_cache_buffer_alias(:v, :coefficients)
-    _check_vf_local_alias(v̇, v, cache.values, :values)
-    _check_vf_local_alias(v̇, v, cache.ders, :ders)
+    _check_vf_buffer_alias(v̇, v, cache.rhs, :rhs)
+    _check_vf_buffer_alias(v̇, v, cache.J, :J)
+    _check_vf_buffer_alias(v̇, v, cache.g, :g)
+    _check_vf_buffer_alias(v̇, v, cache.Jc, :Jc)
+    _check_vf_buffer_alias(v̇, v, cache.sdist.coefficients, :coefficients)
+    _check_vf_buffer_alias(v̇, v, cache.values, :values)
+    _check_vf_buffer_alias(v̇, v, cache.ders, :ders)
     return nothing
 end
 

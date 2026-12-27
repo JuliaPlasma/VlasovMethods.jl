@@ -772,15 +772,34 @@ end
     @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `dS`$" VM.collisional_vectorfield!(
         v̇1_ok, c1.dS, mlb1)
     @test c1.dS == v1 && all(==(42.0), v̇1_ok)
-    fill!(c1.rhs, 77.0)
-    @test_throws r"^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
-        view(c1.rhs, 1:N1), v1, mlb1)
-    @test all(==(77.0), c1.rhs)
-    v1_rhs = view(c1.rhs, 1:N1)
-    v1_rhs .= v1
-    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
-        v̇1_ok, v1_rhs, mlb1)
-    @test v1_rhs == v1 && all(==(42.0), v̇1_ok)
+    for (name, buf) in (
+        (:rhs, c1.rhs), (:J, c1.J), (:g, c1.g), (:Jc, c1.Jc),
+        (:coefficients, c1.sdist.coefficients))
+        fill!(buf, 77.0)
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            view(buf, 1:N1), v1, mlb1)
+        @test all(==(77.0), buf)
+        v1_alias = view(buf, 1:N1)
+        v1_alias .= v1
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            v̇1_ok, v1_alias, mlb1)
+        @test v1_alias == v1 && all(==(42.0), v̇1_ok)
+    end
+    mlb1_s = model(Float64, fixture_weights(Float64, 2))
+    c1_s = mlb1_s.cache[Float64]
+    v1_s = [-0.5, 0.5]
+    v̇1_s = fill(42.0, 2)
+    for (name, buf) in ((:values, c1_s.values), (:ders, c1_s.ders))
+        fill!(buf, 77.0)
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            view(buf, 1:2), v1_s, mlb1_s)
+        @test all(==(77.0), buf)
+        v1_alias = view(buf, 1:2)
+        v1_alias .= v1_s
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            v̇1_s, v1_alias, mlb1_s)
+        @test v1_alias == v1_s && all(==(42.0), v̇1_s)
+    end
 
     fill!(c2.dS, 77.0)
     @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache$" VM.collisional_vectorfield!(
@@ -790,15 +809,35 @@ end
     @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `dS`$" VM.collisional_vectorfield!(
         v̇2_ok, c2.dS, mlb2)
     @test c2.dS == v2 && all(==(42.0), v̇2_ok)
-    fill!(c2.rhs, 77.0)
-    @test_throws r"^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
-        reshape(view(vec(c2.rhs), 1:(2 * N2)), 2, N2), v2, mlb2)
-    @test all(==(77.0), c2.rhs)
-    v2_rhs = reshape(view(vec(c2.rhs), 1:(2 * N2)), 2, N2)
-    v2_rhs .= v2
-    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
-        v̇2_ok, v2_rhs, mlb2)
-    @test v2_rhs == v2 && all(==(42.0), v̇2_ok)
+    for (name, buf) in (
+        (:rhs, c2.rhs), (:J, c2.J), (:g, c2.g), (:Jc, c2.Jc),
+        (:coefficients, c2.sdist.coefficients))
+        fill!(buf, 77.0)
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            reshape(view(vec(buf), 1:(2 * N2)), 2, N2), v2, mlb2)
+        @test all(==(77.0), buf)
+        v2_alias = reshape(view(vec(buf), 1:(2 * N2)), 2, N2)
+        v2_alias .= v2
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            v̇2_ok, v2_alias, mlb2)
+        @test v2_alias == v2 && all(==(42.0), v̇2_ok)
+    end
+    mlb2_s = model_2d(Float64, fixture_weights(Float64, 1))
+    c2_s = mlb2_s.cache[Float64]
+    v2_s = reshape([-0.5, 0.5], 2, 1)
+    v̇2_s = fill(42.0, 2, 1)
+    for (name, bufs) in ((:values, c2_s.values), (:ders, c2_s.ders)), buf in bufs
+
+        fill!(buf, 77.0)
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            reshape(view(buf, 1:2), 2, 1), v2_s, mlb2_s)
+        @test all(==(77.0), buf)
+        v2_alias = reshape(view(buf, 1:2), 2, 1)
+        v2_alias .= v2_s
+        @test_throws Regex("^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `$(name)`\$") VM.collisional_vectorfield!(
+            v̇2_s, v2_alias, mlb2_s)
+        @test v2_alias == v2_s && all(==(42.0), v̇2_s)
+    end
 
     # min_allocated refuses non-positive sample counts
     @test_throws r"^ArgumentError: min_allocated requires n ≥ 1, got 0$" min_allocated(
