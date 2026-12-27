@@ -76,8 +76,8 @@ The other methods have the 12 modes of the row `K=12`:
 ## The machine and the times
 
 The tables come from one run of each part on an NVIDIA DGX Spark with 10 Cortex-X925 and 10
-Cortex-A725 cores (aarch64), with 4 threads of Julia. At most two parts ran at a time, beside other
-jobs. The load averages over one minute at the start of the parts were:
+Cortex-A725 cores (aarch64), with 4 threads of Julia 1.13.5. At most two parts ran at a time, beside
+other jobs. The load averages over one minute at the start of the parts were:
 
 | `order` | `structure` | `landau` | `two_stream` | `bump_on_tail` |
 |--:|--:|--:|--:|--:|

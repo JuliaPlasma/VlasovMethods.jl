@@ -117,7 +117,7 @@ reference = R.splitting_reference(problem, settings(0.05), 1.0)
 exact = R.history_values(reference.history, 20, problem, points)
 
 @testset "the splitting reference" begin
-    # order 4: the error of the step 0.2 is 16 times that of 0.1
+    # order 4: the error of the step 0.5 is about 16 times that of 0.25
     error(dt) = R.relative(
         R.history_values(R.splitting_reference(problem, settings(dt), 1.0).history,
             round(Int, 1 / dt), problem, points), exact)
