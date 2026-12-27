@@ -374,9 +374,9 @@ end
     sdist1 = SplineDistribution(1, 1, 21, 4, (-6.0, 6.0), 0, Free())
     pdist2 = ParticleDistribution(1, 2, 10)
     sdist2 = SplineDistribution(1, 2, 4, 2, (-3.0, 3.0), 0, Free())
-    @test_throws r"^MethodError: no method matching Landau\(" Landau(
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?Landau\(" Landau(
         pdist1, CollisionEntropy(sdist1))
-    @test_throws r"^MethodError: no method matching Landau\(" Landau(
+    @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?Landau\(" Landau(
         pdist1, CollisionEntropy(sdist2))
     @test_throws r"^MethodError: no method matching (?:VlasovMethods\.)?LandauCache\(" Landau(
         pdist2, CollisionEntropy(sdist1))
