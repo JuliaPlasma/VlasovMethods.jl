@@ -12,12 +12,20 @@ function _validate_maxwell_scalars(
     return q_T, A1_T, E1_T
 end
 
+function _check_maxwell_basis(basis::AbstractCoadjointBasis)
+    basis isa Union{CoadjointFourierBasis, CoadjointSplineBasis} || throw(ArgumentError(
+        "CoadjointMaxwellState supports CoadjointFourierBasis and CoadjointSplineBasis; " *
+        "got $(typeof(basis))"))
+    return nothing
+end
+
 function _validate_maxwell_state(basis::AbstractCoadjointBasis{T},
         U::AbstractMatrix{<:Number}, Λ::AbstractVector{<:Real},
         p2_nodes::AbstractVector{<:Real}, p2_weights::AbstractVector{<:Real},
         slice_ranges::AbstractVector{<:AbstractUnitRange{<:Integer}},
         A2::AbstractVector{<:Real}, E2::AbstractVector{<:Real},
         q::Real, A1_bar::Real, E1_bar::Real) where {T <: AbstractFloat}
+    _check_maxwell_basis(basis)
     Base.require_one_based_indexing(U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2)
     N = length(basis)
     size(U, 1) == N || throw(DimensionMismatch(
@@ -127,8 +135,9 @@ in place; [`coadjoint_maxwell_fields`](@ref) and [`coadjoint_maxwell_invariants`
 
 Direct constructor converting all mutable inputs to fresh arrays in `T` / `Complex{T}` and
 deriving `p2_col` from `(p2_nodes, slice_ranges)`. Throws `DimensionMismatch` on shape
-mismatches and `ArgumentError` on non-1-based arrays, invalid `slice_ranges`, zero or
-non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry. It does not
+mismatches and `ArgumentError` on an unsupported `basis`, non-1-based arrays, invalid
+`slice_ranges`, zero or non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any
+non-finite entry. It does not
 check or enforce the orthonormality of the slice blocks: supply ``U_\ell^\dagger U_\ell = I`` on a
 Fourier basis or ``U_\ell^\dagger M U_\ell = I`` on a spline basis when `Λ` is to hold the
 spectrum of each slice.
@@ -147,8 +156,8 @@ lattice ``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar
 outside this window is dropped. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
-orbital. Throws `ArgumentError` where `f0` returns a non-finite value on the lattice, or where
-``p - q A`` overflows in `T`.
+orbital. Throws `ArgumentError` for an unsupported `basis`, where `f0` returns a non-finite
+value on the lattice, or where ``p - q A`` overflows in `T`.
 
 In `losses`, `rank` compares the sums over all slices, and `outside` also counts the part of `f0`
 that `p2_domain` cuts: it samples one more period of the ``v_1`` lattice and one more width of
@@ -341,6 +350,7 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
         q::Real = -one(T), A1_bar::Real = zero(T), E1_bar::Real = zero(T),
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: AbstractFloat}
+    _check_maxwell_basis(basis)
     N = length(basis)
     q_T, A1_T, E1_T = _validate_maxwell_scalars(T, q, A1_bar, E1_bar)
     Np2 >= 1 || throw(ArgumentError(

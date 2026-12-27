@@ -237,17 +237,63 @@ function path_problem(T, r)
     return Y, F
 end
 
+# A field that logs the kind, time and factor element types of each call, and forwards it to the
+# wrapped field. Recording `eltype` of the matrices received by the substeps sees a precision
+# promotion inside `lowrank_step!` that assigning back into a typed `LowRankDistribution` would
+# otherwise convert away.
+struct TimeLog{F}
+    field::F
+    calls::Vector{Tuple{Symbol, Any}}
+    eltypes::Vector{DataType}
+end
+TimeLog(field) = TimeLog(field, Tuple{Symbol, Any}[], DataType[])
+
+function VM._lowrank_kfield!(K̇, K, V, F::TimeLog, t)
+    push!(F.calls, (:K, t))
+    push!(F.eltypes, eltype(K̇), eltype(K), eltype(V))
+    VM._lowrank_kfield!(K̇, K, V, F.field, t)
+end
+function VM._lowrank_sfield!(Ṡ, X, S, V, F::TimeLog, t)
+    push!(F.calls, (:S, t))
+    push!(F.eltypes, eltype(Ṡ), eltype(X), eltype(S), eltype(V))
+    VM._lowrank_sfield!(Ṡ, X, S, V, F.field, t)
+end
+function VM._lowrank_lfield!(L̇, X, L, F::TimeLog, t)
+    push!(F.calls, (:L, t))
+    push!(F.eltypes, eltype(L̇), eltype(X), eltype(L))
+    VM._lowrank_lfield!(L̇, X, L, F.field, t)
+end
+function VM._lowrank_lfield!(L̇, X, L, F::TimeLog, t, ϕ)
+    push!(F.calls, (:Lϕ, t))
+    push!(F.eltypes, eltype(L̇), eltype(X), eltype(L))
+    ϕ === nothing || push!(F.eltypes, eltype(ϕ))
+    VM._lowrank_lfield!(L̇, X, L, F.field, t, ϕ)
+end
+function VM._lowrank_potential(X, S, V, F::TimeLog, t)
+    push!(F.calls, (:ϕ, t))
+    push!(F.eltypes, eltype(X), eltype(S), eltype(V))
+    VM._lowrank_potential(X, S, V, F.field, t)
+end
+function VM._lowrank_potential(X, L, F::TimeLog, t)
+    push!(F.calls, (:ϕ, t))
+    push!(F.eltypes, eltype(X), eltype(L))
+    VM._lowrank_potential(X, L, F.field, t)
+end
+
 @testset "Exactness of Lie on a rank-$r path ($T)" for T in (Float64, Float32), r in (3, 1)
 
     Y, F = path_problem(T, r)
+    logged = TimeLog(F)
     @test rel(dense(Y), path(F, zero(T))) ≤ 100 * eps(T)
     method = ProjectorSplitting(:lie)
     t = zero(T)
     for _ in 1:5
-        lowrank_step!(Y, method, F, t, T(0.1))
+        lowrank_step!(Y, method, logged, t, T(0.1))
         t += T(0.1)
         @test rel(dense(Y), path(F, t)) ≤ 100 * eps(T)
     end
+    @test !isempty(logged.eltypes)
+    @test all(t -> t === T, logged.eltypes)
 end
 
 # The time intervals of the Strang substeps. With the potential ignored, the Strang step is the
@@ -260,45 +306,16 @@ end
     r in (3, 1)
 
     Y, F = path_problem(T, r)
+    logged = TimeLog(F)
     method = ProjectorSplitting(:strang)
     t = zero(T)
     for _ in 1:5
-        lowrank_step!(Y, method, F, t, T(0.1))
+        lowrank_step!(Y, method, logged, t, T(0.1))
         t += T(0.1)
         @test rel(dense(Y), path(F, t)) ≤ 100 * eps(T)
     end
-end
-
-# A field that logs the kind and the time of each call, and forwards it to the path field.
-struct TimeLog{F}
-    field::F
-    calls::Vector{Tuple{Symbol, Any}}
-end
-TimeLog(field) = TimeLog(field, Tuple{Symbol, Any}[])
-
-function VM._lowrank_kfield!(K̇, K, V, F::TimeLog, t)
-    push!(F.calls, (:K, t))
-    VM._lowrank_kfield!(K̇, K, V, F.field, t)
-end
-function VM._lowrank_sfield!(Ṡ, X, S, V, F::TimeLog, t)
-    push!(F.calls, (:S, t))
-    VM._lowrank_sfield!(Ṡ, X, S, V, F.field, t)
-end
-function VM._lowrank_lfield!(L̇, X, L, F::TimeLog, t)
-    push!(F.calls, (:L, t))
-    VM._lowrank_lfield!(L̇, X, L, F.field, t)
-end
-function VM._lowrank_lfield!(L̇, X, L, F::TimeLog, t, ϕ)
-    push!(F.calls, (:Lϕ, t))
-    VM._lowrank_lfield!(L̇, X, L, F.field, t, ϕ)
-end
-function VM._lowrank_potential(X, S, V, F::TimeLog, t)
-    push!(F.calls, (:ϕ, t))
-    VM._lowrank_potential(X, S, V, F.field, t)
-end
-function VM._lowrank_potential(X, L, F::TimeLog, t)
-    push!(F.calls, (:ϕ, t))
-    VM._lowrank_potential(X, L, F.field, t)
+    @test !isempty(logged.eltypes)
+    @test all(t -> t === T, logged.eltypes)
 end
 
 # the times of the four stages of one RK4 step over [t, t + h]
@@ -319,6 +336,8 @@ stages(kind, t, h) = [(kind, t), (kind, t + h / 2), (kind, t + h / 2), (kind, t 
         lowrank_step!(Y, ProjectorSplitting(c), logged, 0.3, 0.1)
         @test logged.calls == expected
         @test all(call -> call[2] isa T, logged.calls)
+        @test !isempty(logged.eltypes)
+        @test all(t -> t === T, logged.eltypes)
     end
 end
 
@@ -417,6 +436,8 @@ end
             lowrank_step!(Z, method, logged, zero(T), T(0.01))
             lowrank_step!(Z, method, logged, T(0.01), T(0.01))
             @test !isempty(logged.calls)
+            @test !isempty(logged.eltypes)
+            @test all(t -> t === T, logged.eltypes)
             check_state(Z, Y, P, r)
         end
     end

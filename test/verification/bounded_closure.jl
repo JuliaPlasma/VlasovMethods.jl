@@ -150,6 +150,7 @@ end
     (; nx, nv, vlim, α, τ) = RUN_A
     model = model_of(T, nx, nv, vlim, α)
     p, Fs = bounded_run(model, T(τ), nsteps)
+    @test eltype(Fs[end]) === T
     @test maximum(drifts(p, Fs)) ≤ (T === Float64 ? 1e-12 : 1e-4)
     @test maximum(balances(p, Fs, T(τ))) ≤ 16eps(T)
 end

@@ -132,7 +132,7 @@ and initial fields `Ax_init`, `Ay_init`, `Ex_perp_init`, `Ey_perp_init` (each ei
 Leray projection onto ``\nabla \cdot A = \nabla \cdot E_\perp = 0``, which also removes the
 x-Nyquist mode of `Ax` and `Ex_perp` and the y-Nyquist mode of `Ay` and `Ey_perp` that the
 Nyquist-zeroed first derivative cannot see, before applying the exact
-canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)`` during positive square-root
+kinetic velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)`` during positive square-root
 factorisation. Negative values of `f0` are clipped to zero; an identically zero or non-positive
 `f0` yields rank `1` with `Λ = [zero(T)]` and a canonical unit orbital. Keeps
 `R = min(rmax, r_tol)` modes with ``\Lambda_a \ge \mathrm{rtol} \cdot \Lambda_1`` (at least one
@@ -322,7 +322,7 @@ function _build_maxwell_positive_factor_2d(basis::CoadjointFourierBasis2D{T}, f0
                     vx = pxm - q_T * Ax[i, j]
                     vy = pyn - q_T * Ay[i, j]
                     isfinite(vx) && isfinite(vy) || throw(ArgumentError(
-                        "CoadjointMaxwellState2D: canonical velocity p - q * A overflowed in $T"))
+                        "CoadjointMaxwellState2D: kinetic velocity p - q * A overflowed in $T"))
                     f_raw = f0(x[i], yj, vx, vy)
                     fv = convert(T, f_raw)
                     isfinite(fv) || throw(ArgumentError(

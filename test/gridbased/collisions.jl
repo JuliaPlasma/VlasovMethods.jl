@@ -330,6 +330,16 @@ _relative_drift(a, b) = norm(b .- a) / norm(a)
 
             @test !hasmethod(VlasovMethods.ReducedCollisionTensor,
                 Tuple{VlasovMethods.CollisionTensor{T}, Matrix{T}})
+
+            # negative grid sizes are rejected; zero sizes are valid; size overflows cleanly
+            @test_throws r"^ArgumentError: nx must be non-negative" VlasovMethods.CollisionTensor(
+                T, -1, nv, qc)
+            @test_throws r"^ArgumentError: nv must be non-negative" VlasovMethods.CollisionTensor(
+                T, nx, -1, qc)
+            @test size(VlasovMethods.CollisionTensor(T, 0, nv, qc)) === (0, 0, 0)
+            @test size(VlasovMethods.CollisionTensor(T, nx, 0, qc)) === (0, 0, 0)
+            @test_throws r"^OverflowError: .*overflowed" size(VlasovMethods.CollisionTensor(
+                T, typemax(Int), 2, qc))
         end
     end
 end

@@ -106,6 +106,13 @@ end
     @test saved_indices(5) == (5, 4, 3)   # `div(12, 4) + 1` and `div(4, 2) + 1`
     @test saved_indices(3) == (3, 2, 2)   # below four saved times two of the states coincide
     @test saved_indices(2) == (2, 1, 1)
+    # large `nₛ` where `3 * (nₛ - 1)` overflows `Int`, covering all four remainders mod 4
+    for nₛ in (div(typemax(Int), 2), typemax(Int) - 3, typemax(Int) - 2,
+        typemax(Int) - 1, typemax(Int))
+        bn = BigInt(nₛ)
+        @test saved_indices(nₛ) ==
+              (nₛ, Int(div(3 * (bn - 1), 4) + 1), Int(div(bn - 1, 2) + 1))
+    end
     @test_throws ArgumentError saved_indices(1)
     @test_throws ArgumentError saved_indices(0)
 end

@@ -171,7 +171,7 @@ function _parity_checks(values::AbstractMatrix{T}, v, background, subject,
     all(j -> abs(v[j] + v[nv + 1 - j]) ≤ 10 * eps(T) * vmax, 1:nv) || throw(ArgumentError(
         "$subject needs a velocity grid symmetric about 0; got v from $(v[1]) to $(v[nv])"))
 
-    f0 = _parity_background(values, background)
+    f0 = _parity_background(values, background, subject)
     all(isfinite, values) && all(isfinite, f0) || throw(ArgumentError(
         "$values_noun and the background of $subject must be finite"))
     f0bound = 10 * eps(T) * maximum(abs, f0)
@@ -180,31 +180,33 @@ function _parity_checks(values::AbstractMatrix{T}, v, background, subject,
     return f0 ./ 2 .+ reverse(f0) ./ 2
 end
 
-# The background `f0` of `ParitySplitting` in the element type of `values`: the x-mean of the
-# even part of `values` for `nothing`, the given vector, converted, otherwise. The division by
-# `2nx` before the sum keeps the mean of finite values from overflowing in the sum.
-function _parity_background(values::AbstractMatrix{T}, ::Nothing) where {T}
+# The background `f0` of a parity construction `subject` in the element type of `values`: the
+# x-mean of the even part of `values` for `nothing`, the given vector, converted, otherwise. The
+# division by `2nx` before the sum keeps the mean of finite values from overflowing in the sum.
+function _parity_background(
+        values::AbstractMatrix{T}, ::Nothing, subject = "the parity splitting") where {T}
     nx = size(values, 1)
     return vec(sum(values ./ (2nx) .+ values[:, end:-1:1] ./ (2nx); dims = 1))
 end
 
-function _parity_background(values::AbstractMatrix{T}, f0::AbstractVector) where {T}
+function _parity_background(values::AbstractMatrix{T}, f0::AbstractVector,
+        subject = "the parity splitting") where {T}
     length(f0) == size(values, 2) || throw(DimensionMismatch(
-        "the background of the parity splitting takes nv = $(size(values, 2)) values; got " *
+        "the background of $subject takes nv = $(size(values, 2)) values; got " *
         "$(length(f0))"))
     return collect(T, f0)
 end
 
-function _parity_background(values, f0::AbstractMatrix)
+function _parity_background(values, f0::AbstractMatrix, subject = "the parity splitting")
     throw(ArgumentError(
-        "the background f0 of the parity splitting is a function of v alone, a vector of nv " *
+        "the background f0 of $subject is a function of v alone, a vector of nv " *
         "values; got a $(size(f0, 1)) × $(size(f0, 2)) matrix, and an x-dependent background " *
         "is not stationary"))
 end
 
-function _parity_background(values, f0)
+function _parity_background(values, f0, subject = "the parity splitting")
     throw(ArgumentError(
-        "the background of the parity splitting is nothing or a vector of nv values; got a " *
+        "the background of $subject is nothing or a vector of nv values; got a " *
         "$(typeof(f0))"))
 end
 

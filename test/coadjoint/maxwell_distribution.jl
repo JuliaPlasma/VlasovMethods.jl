@@ -305,6 +305,15 @@ end
             @test_throws Regex("^DimensionMismatch: coadjoint_maxwell_invariants: $phrase") coadjoint_maxwell_invariants(st_bad)
         end
     end
+
+    # Unsupported basis (CoadjointSineBasis) throws ArgumentError in both constructors
+    sb_sine = CoadjointSineBasis((zero(T), one(T)), 4; hbar = T(0.1))
+    U_sine = zeros(Complex{T}, 4, 1)
+    U_sine[1, 1] = one(Complex{T})
+    @test_throws r"^ArgumentError: CoadjointMaxwellState supports CoadjointFourierBasis and CoadjointSplineBasis" CoadjointMaxwellState(
+        sb_sine, U_sine, T[1.0], T[0.0], T[1.0], [1:1], zeros(T, 4), zeros(T, 4))
+    @test_throws r"^ArgumentError: CoadjointMaxwellState supports CoadjointFourierBasis and CoadjointSplineBasis" CoadjointMaxwellState(
+        sb_sine, (x, v1, v2) -> one(T), (-one(T), one(T)), 2, zeros(T, 4), zeros(T, 4))
 end
 
 @testset "Canonical-p2 Weibel initialisation and kinetic constructor edge cases, $T" for T in (

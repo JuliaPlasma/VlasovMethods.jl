@@ -334,7 +334,9 @@ end
         X = orth(draw(rng, T, nx, nx), p.arakawa.hx)
         V = cut_orth(rng, p, nv, nx)
         S = draw(rng, T, nx, nx)
-        @test rel(dlr(X, S, V, w), dense_bounded(X * S * V', p)) ≤ tolerance(T)
+        PF = dlr(X, S, V, w)
+        @test eltype(PF) === T
+        @test rel(PF, dense_bounded(X * S * V', p)) ≤ tolerance(T)
     end
 
     (; p, w) = cached_problem(T, 16, 24, BoundedVelocityClosure())
@@ -349,6 +351,7 @@ end
         f = X * S * V'
         Ph = cut(bounded_potential(f, p) .+ p.kinetic')
         PF = dlr(X, S, V, w)
+        @test eltype(PF) === T
         rate = abs(ip(Ph, PF)) / sqrt(ip(Ph, Ph) * ip(PF, PF))
         if modes
             @test rate ≤ tolerance(T)
@@ -595,7 +598,10 @@ end
     w2 = LowRankFields1D1V(space, G; closure = bounded)
     w3 = LowRankFields1D1V(d, G; closure = bounded)
     @test w1.closure === w2.closure === w3.closure === bounded
-    @test fields(w1) == fields(w2) == fields(w3)
+    @test eltype(w1.kinetic) === T
+    fw1 = fields(w1)
+    @test all(arr -> eltype(arr) === T, fw1)
+    @test fw1 == fields(w2) == fields(w3)
 
     p1 = LowRankFields1D1V(a, G, dist.v)
     p2 = LowRankFields1D1V(space, G)

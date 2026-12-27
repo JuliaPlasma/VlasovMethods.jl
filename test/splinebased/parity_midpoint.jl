@@ -1,3 +1,4 @@
+import HDF5
 using HDF5: h5open
 using LinearAlgebra: dot, norm
 using PoissonSolvers: Potential
@@ -6,6 +7,8 @@ using SimpleSplines: BSplineBasis, Free, PeriodicBSplineBasis, UniformMesh, basi
                      basis_values, quadrature_nodes, quadrature_weights, (..)
 using Test
 using VlasovMethods
+
+open_hdf5_files() = HDF5.API.h5f_get_obj_count(HDF5.API.H5F_OBJ_ALL, HDF5.API.H5F_OBJ_FILE)
 
 function make_spline_model(::Type{T}; nx = 10, nv = 16, vmax = T(6),
         energy_gauge = ShiftedKineticEnergy()) where {T}
@@ -186,8 +189,17 @@ end
     pm_fail = ParityMidpoint(model, (zero(T), τ), τ; tol = zero(T), max_iterations = 0)
     h5fail = tempname() * ".h5"
     try
-        @test_throws r"^the Schur midpoint solve of spline ParityMidpoint returned" run!(
-            pm_fail, h5fail)
+        GC.gc()
+        GC.enable(false)
+        before_handles = open_hdf5_files()
+        after_handles = try
+            @test_throws r"^the Schur midpoint solve of spline ParityMidpoint returned" run!(
+                pm_fail, h5fail)
+            open_hdf5_files()
+        finally
+            GC.enable(true)
+        end
+        @test after_handles == before_handles
         @test model.distribution.coefficients == before
         # the file is closed on failure: it opens again for reading and for writing
         @test h5open(h5 -> haskey(h5, "z"), h5fail, "r")

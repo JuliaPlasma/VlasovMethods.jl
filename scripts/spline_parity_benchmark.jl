@@ -153,37 +153,37 @@ function lowrank_steps!(Y, method, w, τ, nsteps)
     return Y
 end
 
-function measure_galerkin(setup, problem; warmup, samples, steps)
-    gauge = ShiftedKineticEnergy()
-    τ = method_tstep(setup.L, setup.nx, setup.ncv, setup.V, gauge)
-    model = VlasovPoisson(setup.dist, Potential(setup.xb); energy_gauge = gauge)
-    nsteps = warmup + samples * steps
-    gm = GalerkinMidpoint(model, (0.0, nsteps * τ), τ; tol = 64 * eps(Float64))
-
-    A0 = copy(setup.dist.coefficients)
-    A = copy(A0)
+# Shared warm-up, timed sample loop and record assembly across all four method families.
+# `step_fn(state, start_step, nsteps) -> state` advances `state`, and `coeffs_fn(state)` returns
+# the coefficient matrix of `state`.
+function measure_loop(step_fn::F, coeffs_fn::C, state, setup, model, method_name, problem,
+        gauge, τ; warmup, samples, steps, rank = nothing) where {F, C}
+    A0 = copy(coeffs_fn(state))
     start = invariants(model, A0)
     l2_0 = l2_norm_sq(setup.space, A0)
 
-    galerkin_steps!(A, gm, 0, warmup)
+    state = step_fn(state, 0, warmup)
+    A = coeffs_fn(state)
     changes = largest_changes(NO_CHANGES, start, invariants(model, A))
     l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
 
     times = zeros(samples)
     bytes = zeros(samples)
     for k in 1:samples
-        t = @timed galerkin_steps!(A, gm, warmup + (k - 1) * steps, steps)
+        t = @timed step_fn(state, warmup + (k - 1) * steps, steps)
+        state = t.value
         times[k], bytes[k] = t.time, t.bytes
+        A = coeffs_fn(state)
         changes = largest_changes(changes, start, invariants(model, A))
         l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
     end
     stats = per_step(times, bytes, steps)
-    return Dict{String, Any}(
-        "method" => "galerkin_midpoint",
+    entry = Dict{String, Any}(
+        "method" => method_name,
         "problem" => problem,
         "nx" => setup.nx,
         "nv" => setup.nv,
-        "gauge" => gauge_label(model.energy_gauge),
+        "gauge" => gauge_label(gauge),
         "tstep" => τ,
         "warmup_steps" => warmup,
         "samples" => samples,
@@ -193,6 +193,21 @@ function measure_galerkin(setup, problem; warmup, samples, steps)
         conservation_entries(start, changes)...,
         "l2_drift" => l2_drift,
         "state_change" => rel_l2_diff(setup.space, A, A0))
+    rank === nothing || (entry["rank"] = Int(rank))
+    return entry
+end
+
+function measure_galerkin(setup, problem; warmup, samples, steps)
+    gauge = ShiftedKineticEnergy()
+    τ = method_tstep(setup.L, setup.nx, setup.ncv, setup.V, gauge)
+    model = VlasovPoisson(setup.dist, Potential(setup.xb); energy_gauge = gauge)
+    nsteps = warmup + samples * steps
+    gm = GalerkinMidpoint(model, (0.0, nsteps * τ), τ; tol = 64 * eps(Float64))
+
+    return measure_loop(
+        (A, start_step, n) -> galerkin_steps!(A, gm, start_step, n),
+        identity, copy(setup.dist.coefficients), setup, model,
+        "galerkin_midpoint", problem, model.energy_gauge, τ; warmup, samples, steps)
 end
 
 function measure_parity(setup, problem; warmup, samples, steps)
@@ -202,43 +217,13 @@ function measure_parity(setup, problem; warmup, samples, steps)
     nsteps = warmup + samples * steps
     ps = ParitySplitting(model, (0.0, nsteps * τ), τ)
     F0 = repeat(permutedims(ps.background), setup.nx, 1)
+    state0 = parity_split(copy(setup.dist.coefficients), ps.background)
 
-    A0 = copy(setup.dist.coefficients)
-    fp, fm = parity_split(A0, ps.background)
-    start = invariants(model, A0)
-    l2_0 = l2_norm_sq(setup.space, A0)
-
-    fp, fm = parity_steps!(fp, fm, ps, F0, τ, warmup)
-    A = parity_merge(ps.background, fp, fm)
-    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
-    l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
-
-    times = zeros(samples)
-    bytes = zeros(samples)
-    for k in 1:samples
-        t = @timed parity_steps!(fp, fm, ps, F0, τ, steps)
-        fp, fm = t.value
-        times[k], bytes[k] = t.time, t.bytes
-        A = parity_merge(ps.background, fp, fm)
-        changes = largest_changes(changes, start, invariants(model, A))
-        l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
-    end
-    stats = per_step(times, bytes, steps)
-    return Dict{String, Any}(
-        "method" => "parity_splitting",
-        "problem" => problem,
-        "nx" => setup.nx,
-        "nv" => setup.nv,
-        "gauge" => gauge_label(model.energy_gauge),
-        "tstep" => τ,
-        "warmup_steps" => warmup,
-        "samples" => samples,
-        "steps_per_sample" => steps,
-        "seconds_per_step" => stats.seconds,
-        "bytes_per_step" => stats.bytes,
-        conservation_entries(start, changes)...,
-        "l2_drift" => l2_drift,
-        "state_change" => rel_l2_diff(setup.space, A, A0))
+    return measure_loop(
+        (s, _, n) -> parity_steps!(s[1], s[2], ps, F0, τ, n),
+        s -> parity_merge(ps.background, s[1], s[2]),
+        state0, setup, model, "parity_splitting", problem, model.energy_gauge, τ;
+        warmup, samples, steps)
 end
 
 function measure_lowrank_parity(
@@ -249,41 +234,11 @@ function measure_lowrank_parity(
     Y = LowRankParityDistribution(setup.dist, (rank, rank))
     method = LowRankParitySplitting((rank, rank))
 
-    A0 = copy(TensorSplineDistribution(Y).coefficients)
-    start = invariants(model, A0)
-    l2_0 = l2_norm_sq(setup.space, A0)
-
-    lowrank_steps!(Y, method, w, τ, warmup)
-    A = TensorSplineDistribution(Y).coefficients
-    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
-    l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
-
-    times = zeros(samples)
-    bytes = zeros(samples)
-    for k in 1:samples
-        t = @timed lowrank_steps!(Y, method, w, τ, steps)
-        times[k], bytes[k] = t.time, t.bytes
-        A = TensorSplineDistribution(Y).coefficients
-        changes = largest_changes(changes, start, invariants(model, A))
-        l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
-    end
-    stats = per_step(times, bytes, steps)
-    return Dict{String, Any}(
-        "method" => method_name,
-        "problem" => problem,
-        "nx" => setup.nx,
-        "nv" => setup.nv,
-        "rank" => Int(rank),
-        "gauge" => gauge_label(w.energy_gauge),
-        "tstep" => τ,
-        "warmup_steps" => warmup,
-        "samples" => samples,
-        "steps_per_sample" => steps,
-        "seconds_per_step" => stats.seconds,
-        "bytes_per_step" => stats.bytes,
-        conservation_entries(start, changes)...,
-        "l2_drift" => l2_drift,
-        "state_change" => rel_l2_diff(setup.space, A, A0))
+    return measure_loop(
+        (y, _, n) -> lowrank_steps!(y, method, w, τ, n),
+        y -> TensorSplineDistribution(y).coefficients,
+        Y, setup, model, method_name, problem, w.energy_gauge, τ;
+        warmup, samples, steps, rank)
 end
 
 function measure_projector_splitting(
@@ -294,41 +249,11 @@ function measure_projector_splitting(
     w = SplineLowRankFields1D1V(setup.space; energy_gauge = gauge)
     Y = LowRankDistribution(setup.dist, rank)
 
-    A0 = Y.X * Y.S * Y.V'
-    start = invariants(model, A0)
-    l2_0 = l2_norm_sq(setup.space, A0)
-
-    lowrank_steps!(Y, method, w, τ, warmup)
-    A = Y.X * Y.S * Y.V'
-    changes = largest_changes(NO_CHANGES, start, invariants(model, A))
-    l2_drift = abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0
-
-    times = zeros(samples)
-    bytes = zeros(samples)
-    for k in 1:samples
-        t = @timed lowrank_steps!(Y, method, w, τ, steps)
-        times[k], bytes[k] = t.time, t.bytes
-        A = Y.X * Y.S * Y.V'
-        changes = largest_changes(changes, start, invariants(model, A))
-        l2_drift = max(l2_drift, abs(l2_norm_sq(setup.space, A) - l2_0) / l2_0)
-    end
-    stats = per_step(times, bytes, steps)
-    return Dict{String, Any}(
-        "method" => method_name,
-        "problem" => problem,
-        "nx" => setup.nx,
-        "nv" => setup.nv,
-        "rank" => Int(rank),
-        "gauge" => gauge_label(w.energy_gauge),
-        "tstep" => τ,
-        "warmup_steps" => warmup,
-        "samples" => samples,
-        "steps_per_sample" => steps,
-        "seconds_per_step" => stats.seconds,
-        "bytes_per_step" => stats.bytes,
-        conservation_entries(start, changes)...,
-        "l2_drift" => l2_drift,
-        "state_change" => rel_l2_diff(setup.space, A, A0))
+    return measure_loop(
+        (y, _, n) -> lowrank_steps!(y, method, w, τ, n),
+        y -> y.X * y.S * y.V',
+        Y, setup, model, method_name, problem, w.energy_gauge, τ;
+        warmup, samples, steps, rank)
 end
 
 # The version of each package of `PACKAGES`, read from the loaded modules.

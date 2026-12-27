@@ -6,12 +6,14 @@ struct CollisionTensor{DT, FT} <: AbstractArray{DT, 3}
     f::FT
 
     function CollisionTensor(DT, nx, nv, f)
+        nx ≥ 0 || throw(ArgumentError("nx must be non-negative, got nx = $nx"))
+        nv ≥ 0 || throw(ArgumentError("nv must be non-negative, got nv = $nv"))
         new{DT, typeof(f)}(nx, nv, f)
     end
 end
 
 function Base.size(ct::CollisionTensor)
-    n = ct.nx * ct.nv
+    n = Base.Checked.checked_mul(ct.nx, ct.nv)
     return (n, n, n)
 end
 
