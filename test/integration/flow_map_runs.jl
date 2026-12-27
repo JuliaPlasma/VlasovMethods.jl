@@ -63,6 +63,12 @@ end
     # a number that is not finite does not meet the condition
     @test R.verdict(p, fill((NaN, true), 3), 0.0) === :not_met
     @test R.verdict(p, fill((low, true), 3), NaN) === :unresolved
+    # the errors count with the 4 digits of the table: 0.02384 is within the limit 0.023842332 and
+    # 0.0238445 is not, 0.01141 is not within the limit 0.011409711 and 0.011409 is
+    @test R.verdict(p, fill((0.0238445, true), 3), 0.0) === :met
+    @test R.verdict(R.PROBLEMS.two_stream, fill((0.011409, true), 3), 0.0) === :not_met
+    # three times 0.007947 is within the first limit, and three times 0.00794748 is not
+    @test R.verdict(p, fill((0.0, true), 3), 0.00794748) === :met
 end
 
 # The splitting reference on a small grid, and its values at the points of the errors.
@@ -173,7 +179,8 @@ end
     B = reduce(hcat, [E[:, 1, n] .+ s .* E[:, 2, n] ./ sqrt(3) for n in 1:N
                       for s in (-1, 1)])
     @test norm(A - B) ≈ norm(R.svd(A).S[3:end])
-    @test_throws ArgumentError R.clamped_splines([0.5], 3)
+    @test_throws r"^ArgumentError: clamped_splines: .* at least 4 splines, got 3" R.clamped_splines(
+        [0.5], 3)
 end
 
 @testset "labels on a lattice" begin
@@ -256,6 +263,9 @@ end
     lines = split.(text, '\t')
     @test length(lines) == length(records) + 1 && allequal(length.(lines))
     @test lines[1][1:4] == ["row", "method", "t", "status"]
+    # a cell holds the value that the condition reads
+    cell = lines[1 + findlast(r -> r.row == "K=12", records)][findfirst(==("charge"), lines[1])]
+    @test parse(Float64, cell) == R.stored(last_of("K=12").charge) != last_of("K=12").charge
 
     # one window of the length 5 from these labels does not converge, and its row says so
     long = [(; name = "K=8", K = 8, h = 5.0, substeps = 1, nx = 32, nv = 256, shift = 0)]
@@ -303,9 +313,23 @@ end
           ["stopped", "stopped", "not_met"]
     # without the row K = 12 there is neither a compression nor another method
     @test unique(r.method for r in records) == ["splitting", "flow map"]
-    # an error that is no failure of a run is not hidden
-    @test_throws ArgumentError R.flow_map_records(
-        problem, (; rows[1]..., nx = 2), 1.0, (1.0,), points, Dict(), [0.0])
+    # an error that is no failure of a run is not hidden: a window of a negative length
+    @test_throws r"^ArgumentError: FlowMapIntegrator: tstep" R.flow_map_records(
+        problem, (; rows[1]..., h = -0.25), 1.0, (1.0,), points, Dict(), [0.0])
+
+    # labels with velocities up to 1e5 turn the phase of a mode too often for the dual residual. Its
+    # cell is NaN, and the row and the part go on
+    fast = merge(problem, (;
+        f₀ = (x, v) -> (1 + cos(x / 2) / 2) / 1.0e5, cut = (-6.0, 1.0e5)))
+    records = @test_logs (:warn, r"no dual residual") match_mode = :any R.problem_part(
+        fast; T = 0.5, times = (0.25, 0.5), rows = [(; rows[2]..., K = 4, nx = 16)],
+        points = (nx = 8, nv = 64, shifts = 2), fine = (nx = 32, nv = 64, dt = 0.05, K = 8),
+        coarse = (nx = 16, nv = 32, dt = 0.125, K = 6))
+    unknown = filter(r -> r.row == "K=12", records)
+    @test [r.status for r in unknown] == ["converged", "converged"]
+    @test all(r -> isnan(r.dual_residual) && isfinite(r.f) && isfinite(r.charge), unknown)
+    @test "Gauss collocation" in [r.row for r in records] && records[end].row == "condition"
+    @test count(contains("\tNaN\t"), readlines(R.write_table("fast", records))) == 2
 
     # only a compression of the full rank gives the run back, and it keeps more numbers than the run;
     # the status of the run goes to the rows of its compressions
@@ -332,6 +356,29 @@ end
         @test all(c -> charge_of(c...) > limits[r.row], fewer)
         @test charge_of(r.rank, r.K, r.splines) ≈ r.charge
     end
+    # a wrong window number is no failure of the dual residual
+    @test_throws r"^ArgumentError: dual_residual: " R.dual_residual_or_nan(sol, 5)
+
+    # a reference with almost no charge on the quarter of the first look: each candidate is within
+    # both targets on all points and far from them there, so none is taken
+    hollow = copy(own_values)
+    quarter = view(hollow, 1:2:size(hollow, 1), :, 1)
+    quarter .*= 1.0001 ./ (sum(quarter; dims = 2) .* (12 / size(hollow, 2)))
+    found = R.compression_records(merge(problem, (; history_charge = 1.0)), sol, 1,
+        (; charge = 1.0, status = "converged"), points, hollow)
+    @test found[1].charge < 1 &&
+          [r.status for r in found[2:end]] == ["none found", "none found"]
+
+    # a potential of rank 10 in 5 modes: 5 modes have no rank 11, so the first candidate that gives
+    # it back has 6
+    C = zeros(16, 2, 16)
+    C[[1:5; 9:13], :, :] .= randn(StableRNG(3), 10, 2, 16) ./ 10
+    full = SpaceTimePotential(modes, collect(0.0:0.25:4.0), 0.25, C)
+    values_of_full = R.history_values(R.kick_history(full, 1), 16, problem, points)
+    found = R.compression_records(
+        merge(problem, (; history_charge = 1.0e-9)), (; potential = full),
+        1, (; charge = 1.0e-9, status = "converged"), points, values_of_full)[2:end]
+    @test all(r -> (r.rank, r.K, r.numbers) == (11, 6, 11 * (12 + 32)), found)
 
     # one window of the length 20 is too long for the iteration of the Gauss method
     @test_throws r"^gauss_collocation: window 1 does not converge" R.gauss_collocation(

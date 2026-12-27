@@ -423,6 +423,9 @@ end
 
 charge_limit(p) = LIMIT_FACTOR * p.history_charge
 
+# The value of a number in a table.
+stored(x) = round(x; sigdigits = 4)
+
 # A row meets the condition when its solve converged in each window, and the error of its charge at the
 # final time plus that of the reference is at most the limit.
 function row_meets(p, charge_error, reference_error, converged)
@@ -434,11 +437,13 @@ end
 
 `:met` when two neighbouring rows of the ladder in the number of modes meet the condition, `:not_met`
 when they do not, and `:unresolved` when the error of the reference is above a third of the limit.
-`ladder` holds one pair of the charge error and of `converged` for each row.
+`ladder` holds one pair of the charge error and of `converged` for each row. The errors count with the
+4 significant digits of the table, so the table gives the same answer.
 """
 function verdict(p, ladder, reference_error)
+    reference_error = stored(reference_error)
     3 * reference_error <= charge_limit(p) || return :unresolved
-    ok = [row_meets(p, e, reference_error, c) for (e, c) in ladder]
+    ok = [row_meets(p, stored(e), reference_error, c) for (e, c) in ladder]
     return any(ok[1:(end - 1)] .& ok[2:end]) ? :met : :not_met
 end
 
@@ -459,7 +464,7 @@ end
 # The table of a part. Its first line names the commit, the Julia version and the threads.
 function write_table(name, rows)
     columns = unique(Iterators.flatten(keys.(rows)))
-    show_value(x::AbstractFloat) = string(round(x; sigdigits = 4))
+    show_value(x::AbstractFloat) = string(stored(x))
     show_value(x) = string(x)
     path = results_path("flow_map_$name.tsv")
     open(path, "w") do io
@@ -471,6 +476,18 @@ function write_table(name, rows)
         end
     end
     return path
+end
+
+# The dual residual of the window `n`, or NaN where its integral does not converge. It is a report on
+# the run, so the row keeps its other values and its status.
+function dual_residual_or_nan(sol, n)
+    return try
+        dual_residual(sol, n)
+    catch e
+        e isa ErrorException || rethrow()
+        @warn "window $n has no dual residual" exception = e
+        NaN
+    end
 end
 
 # The rows of one run of the flow-map method: one for each time.
@@ -504,7 +521,7 @@ function flow_map_records(p, row, T, times, points, reference, charge)
             window_number = maximum(sol.window_number[1:n]),
             second_singular_value = maximum(sol.charge_singular_values[2, 1:n] ./
                                             sol.charge_singular_values[1, 1:n]),
-            dual_residual = row.name in DUAL_ROWS ? dual_residual(sol, n) : "-")
+            dual_residual = row.name in DUAL_ROWS ? dual_residual_or_nan(sol, n) : "-")
         n == N || return record
         return (; record...,
             label_charge = label_charge_error(
