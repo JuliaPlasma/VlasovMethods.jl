@@ -4,11 +4,11 @@ function _validate_splitting(
         "CoadjointSplitting: order must be 2 or 4, got $order"))
     if tol !== nothing
         (!(tol isa Bool) && isfinite(tol) && tol >= zero(tol)) || throw(ArgumentError(
-            "CoadjointSplitting: tol must be finite and ≥ 0, got $tol"))
+            "CoadjointSplitting: tol must be finite and ≥ 0 (not Bool), got $tol"))
     end
     (!(max_iterations isa Bool) && 1 <= max_iterations <= typemax(Int32)) ||
         throw(ArgumentError(
-            "CoadjointSplitting: max_iterations must lie in 1:$(typemax(Int32)), got $max_iterations"))
+            "CoadjointSplitting: max_iterations must lie in 1:$(typemax(Int32)) (not Bool), got $max_iterations"))
     return Int(order), Int(max_iterations)
 end
 
@@ -35,8 +35,8 @@ The midpoint potential Picard iteration on [`CoadjointSplineBasis`](@ref) uses t
 and iteration budget `max_iterations`. When `tol === nothing` (default), each step resolves
 `tol = 64 * eps(T)` in the element type `T` of the distribution.
 
-Throws an `ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite `tol ≥ 0`, and
-`1 ≤ max_iterations ≤ typemax(Int32)`.
+Throws an `ArgumentError` unless `order ∈ (2, 4)`, `tol === nothing` or finite non-`Bool`
+`tol ≥ 0`, and non-`Bool` `1 ≤ max_iterations ≤ typemax(Int32)`.
 """
 struct CoadjointSplitting{TT <: Union{Nothing, Real}}
     order::Int

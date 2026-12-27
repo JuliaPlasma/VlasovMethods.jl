@@ -88,12 +88,12 @@ end
     end
 
     for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf), true, false)
-        @test_throws r"^ArgumentError: CoadjointSplitting: tol" CoadjointSplitting(
+        @test_throws r"^ArgumentError: CoadjointSplitting: tol must be finite and ≥ 0 \(not Bool\)" CoadjointSplitting(
             2; tol = bad_tol)
     end
 
     for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64), true, false)
-        @test_throws r"^ArgumentError: CoadjointSplitting: max_iterations" CoadjointSplitting(
+        @test_throws r"^ArgumentError: CoadjointSplitting: max_iterations must lie in 1:\d+ \(not Bool\)" CoadjointSplitting(
             2; max_iterations = bad_it)
     end
 

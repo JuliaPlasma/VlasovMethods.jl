@@ -1,14 +1,5 @@
 function _validate_maxwell_splitting(
         order::Integer, tol::Union{Nothing, Real}, max_iterations::Integer)
-    if tol isa Bool
-        throw(ArgumentError(
-            "CoadjointMaxwellSplitting: tol must be finite and ≥ 0, got $tol"))
-    end
-    if max_iterations isa Bool
-        throw(ArgumentError(
-            "CoadjointMaxwellSplitting: max_iterations must lie in " *
-            "1:$(typemax(Int32)), got $max_iterations"))
-    end
     try
         return _validate_splitting(order, tol, max_iterations)
     catch e

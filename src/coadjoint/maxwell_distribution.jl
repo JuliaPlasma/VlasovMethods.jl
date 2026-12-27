@@ -135,8 +135,9 @@ in place; [`coadjoint_maxwell_fields`](@ref) and [`coadjoint_maxwell_invariants`
 
 Direct constructor converting all mutable inputs to fresh arrays in `T` / `Complex{T}` and
 deriving `p2_col` from `(p2_nodes, slice_ranges)`. Throws `DimensionMismatch` on shape
-mismatches and `ArgumentError` on non-1-based arrays, invalid `slice_ranges`, zero or
-non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any non-finite entry. It does not
+mismatches and `ArgumentError` on an unsupported `basis`, non-1-based arrays, invalid
+`slice_ranges`, zero or non-finite `q`, negative `Λ`, non-positive `p2_weights`, or any
+non-finite entry. It does not
 check or enforce the orthonormality of the slice blocks: supply ``U_\ell^\dagger U_\ell = I`` on a
 Fourier basis or ``U_\ell^\dagger M U_\ell = I`` on a spline basis when `Λ` is to hold the
 spectrum of each slice.
@@ -155,8 +156,8 @@ lattice ``[\min(\mathrm{basis.v}) - q \bar{A}_1, \max(\mathrm{basis.v}) - q \bar
 outside this window is dropped. It clips negative `f0` values to zero, and
 truncates to `r_l = min(rmax, r_tol)` modes with optional mass rescaling. An identically zero or
 non-positive slice keeps rank `1` with `Λ_l = [zero(T)]` and a canonical unit orthonormal
-orbital. Throws `ArgumentError` where `f0` returns a non-finite value on the lattice, or where
-``p - q A`` overflows in `T`.
+orbital. Throws `ArgumentError` for an unsupported `basis`, where `f0` returns a non-finite
+value on the lattice, or where ``p - q A`` overflows in `T`.
 
 In `losses`, `rank` compares the sums over all slices, and `outside` also counts the part of `f0`
 that `p2_domain` cuts: it samples one more period of the ``v_1`` lattice and one more width of
