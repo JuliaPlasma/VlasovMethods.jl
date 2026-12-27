@@ -1,0 +1,38 @@
+# commit: cfd6c80e0e6fea93ad5ac0583425008679448001, Julia 1.13.5, 4 threads
+problem	method	h	error	order	reference_change
+landau	flow map	0.5	0.002597	NaN	7.393e-12
+landau	flow map	0.25	0.0001096	4.567	7.393e-12
+landau	flow map	0.125	6.56e-6	4.062	7.393e-12
+landau	flow map	0.0625	4.062e-7	4.013	7.393e-12
+landau	Gauss	0.5	0.002928	NaN	7.393e-12
+landau	Gauss	0.25	0.0001125	4.702	7.393e-12
+landau	Gauss	0.125	6.849e-6	4.038	7.393e-12
+landau	Gauss	0.0625	4.253e-7	4.009	7.393e-12
+landau	particle in cell	0.5	0.003741	NaN	7.393e-12
+landau	particle in cell	0.25	0.0009322	2.005	7.393e-12
+landau	particle in cell	0.125	0.0002329	2.001	7.393e-12
+landau	particle in cell	0.0625	5.82e-5	2.0	7.393e-12
+two_stream	flow map	0.5	0.0001846	NaN	7.851e-13
+two_stream	flow map	0.25	9.648e-6	4.258	7.851e-13
+two_stream	flow map	0.125	5.807e-7	4.055	7.851e-13
+two_stream	flow map	0.0625	3.596e-8	4.013	7.851e-13
+two_stream	Gauss	0.5	0.000202	NaN	7.851e-13
+two_stream	Gauss	0.25	1.111e-5	4.185	7.851e-13
+two_stream	Gauss	0.125	6.797e-7	4.031	7.851e-13
+two_stream	Gauss	0.0625	4.227e-8	4.007	7.851e-13
+two_stream	particle in cell	0.5	0.0003531	NaN	7.851e-13
+two_stream	particle in cell	0.25	8.799e-5	2.005	7.851e-13
+two_stream	particle in cell	0.125	2.198e-5	2.001	7.851e-13
+two_stream	particle in cell	0.0625	5.493e-6	2.0	7.851e-13
+bump_on_tail	flow map	0.5	6.174e-5	NaN	5.684e-13
+bump_on_tail	flow map	0.25	3.49e-6	4.145	5.684e-13
+bump_on_tail	flow map	0.125	2.134e-7	4.031	5.684e-13
+bump_on_tail	flow map	0.0625	1.327e-8	4.007	5.684e-13
+bump_on_tail	Gauss	0.5	8.09e-5	NaN	5.684e-13
+bump_on_tail	Gauss	0.25	4.869e-6	4.055	5.684e-13
+bump_on_tail	Gauss	0.125	3.018e-7	4.012	5.684e-13
+bump_on_tail	Gauss	0.0625	1.882e-8	4.003	5.684e-13
+bump_on_tail	particle in cell	0.5	0.0002789	NaN	5.684e-13
+bump_on_tail	particle in cell	0.25	6.956e-5	2.003	5.684e-13
+bump_on_tail	particle in cell	0.125	1.738e-5	2.001	5.684e-13
+bump_on_tail	particle in cell	0.0625	4.344e-6	2.0	5.684e-13

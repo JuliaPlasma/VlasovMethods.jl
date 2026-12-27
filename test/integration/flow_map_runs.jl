@@ -1,6 +1,6 @@
 # Tests for `scripts/flow_map_runs.jl`: the settings and the condition of its study, and each method
 # of the script against an independent one, at small sizes and short times. The study itself is not
-# run here.
+# run here; the last test set reads its committed tables.
 
 using LinearAlgebra: BLAS, norm
 using StableRNGs: StableRNG
@@ -537,4 +537,52 @@ end
     @test_throws InexactError R.baseline_records(problem, (; row..., h = 0.0),
         (; kicks = 2, kicks_of_labels = 4, numbers = 32), 1.0, (1.0,), points,
         Dict(1.0 => exact), reference.charge[:, end])
+end
+
+@testset "the committed tables" begin
+    tables = joinpath(@__DIR__, "..", "..", "docs", "src", "scripts", "flow_map")
+    read_table(part) = begin
+        head, text... = readlines(joinpath(tables, "flow_map_$part.tsv"))
+        columns, rows... = split.(text, '\t')
+        head, [Dict(zip(columns, row)) for row in rows]
+    end
+    # the parts are runs of one commit without a change, by one Julia version
+    heads = [first(read_table(part)) for part in keys(R.PARTS)]
+    @test allequal(heads) && occursin(r"^# commit: [0-9a-f]{40}, Julia ", heads[1])
+    for (name, p) in pairs(R.PROBLEMS)
+        _, rows = read_table(name)
+        at_end(row) = only(filter(r -> r["row"] == row && r["t"] == "30.0", rows))
+        number(row, column) = parse(Float64, at_end(row)[column])
+        # each row has the settings of the script
+        for row in R.flow_map_rows(p)
+            windows = 30 / row.h
+            @test [number(row.name, c) for c in ("K", "h", "labels", "numbers", "kicks")] ==
+                  [row.K, row.h, row.nx * row.nv,
+                4 * row.K * windows, 5 * row.substeps * windows]
+        end
+        # the answer and the limit follow from the numbers of the table
+        ladder = [(number("K=$K", "charge"), at_end("K=$K")["status"] == "converged")
+                  for K in R.LADDER]
+        @test at_end("condition")["status"] ==
+              String(R.verdict(p, ladder, number("coarse reference", "charge")))
+        @test number("condition", "charge") == R.charge_limit(p)
+        # each compression is within its target
+        @test number("compressed to the limit", "charge") <= R.charge_limit(p)
+        @test number("compressed to the error of the run", "charge") <=
+              1.5 * number("K=12", "charge")
+    end
+    _, order = read_table("order")
+    @test length(order) == 36
+    # the order of each method between the two shortest windows
+    for r in filter(r -> r["h"] == "0.0625", order)
+        expected = r["method"] == "particle in cell" ? 2 : 4
+        @test parse(Float64, r["order"])≈expected atol=0.1
+    end
+    _, structure = read_table("structure")
+    @test count(r -> startswith(r["method"], "control"), structure) == 2 &&
+          length(structure) == 5
+    @test all(structure) do r
+        defect = parse(Float64, r["defect"])
+        startswith(r["method"], "control") ? defect > 1e-3 : defect < 1e-9
+    end
 end

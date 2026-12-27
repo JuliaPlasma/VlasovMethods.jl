@@ -15,7 +15,8 @@ The other scripts are examples of their own: `vlasov_poisson.jl` and the case `n
 `lenard_bernstein.jl` run the models of [Getting started](../manual/getting_started.md) from the
 command line, `landau_damping_1d1v.jl` fits the damping rate of the grid model, and
 `verify_conservation.jl` measures the conservation properties of the conservative Lenard–Bernstein
-operator on the three boundary conditions of the spline basis.
+operator on the three boundary conditions of the spline basis. `flow_map_runs.jl` measures the
+flow-map method to ``t = 30``, and [The flow-map runs](flow_map.md) holds its tables.
 
 ## The scripts environment
 
@@ -57,4 +58,5 @@ julia --startup-file=no --project=scripts scripts/gate.jl
 A run time on these pages is one run of the script in a new Julia process, after
 `Pkg.instantiate()` and `Pkg.precompile()` of the scripts environment, on an Apple silicon Mac with
 other jobs beside it. It includes the load of the packages and the compilation of the script's own
-calls. Each page names the Julia version of its measurements.
+calls. Each page names the Julia version of its measurements. [The flow-map runs](flow_map.md) has
+another machine and other times, and states both.

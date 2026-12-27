@@ -1,0 +1,7 @@
+# commit: cfd6c80e0e6fea93ad5ac0583425008679448001, Julia 1.13.5, 4 threads
+claim	method	K	labels	h	windows	defect
+map of a characteristic	flow map	4	20	0.25	10	1.521e-13
+map of a characteristic	control: force from before the drift	4	20	0.25	10	0.1948
+update of all labels	flow map	4	20	0.25	10	1.885e-11
+update of all labels	control: potential of the start	4	20	0.25	10	2.816
+update of all labels	Gauss	4	20	0.25	10	8.356e-12
