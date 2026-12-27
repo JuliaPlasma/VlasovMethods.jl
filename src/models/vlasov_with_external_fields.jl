@@ -14,6 +14,9 @@ raises its `MethodError` at the first kick inside `integrate`.
 [`UniformField`](@ref) is the one field type in this package. The `ElectromagneticFields`
 extension adds methods for that package's `FieldFunctions` of a Cartesian chart; see
 [`VlasovWithExternalFields`](@ref).
+
+`electric_field` has one more method, for the [`SpaceTimePotential`](@ref) of the flow-map method in
+one dimension. There `x` and the result are numbers, and it is no field of this model.
 """
 function electric_field end
 

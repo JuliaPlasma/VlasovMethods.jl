@@ -36,6 +36,20 @@ For a run of `N` windows:
     normalised with the mass matrix in time, for each window. It is 1 when all label weights are
     zero.
   - `converged`: whether the solve of each window converged.
+  - `charge_singular_values`: a `2 × N` matrix, the two singular values
+    ``\sigma_1 \ge \sigma_2`` of ``C M^{1/2}`` for each window, with the coefficients ``C`` of the
+    potential and ``M = \operatorname{diag}(1, 1/3)``. They are those of the potential as a function
+    of ``t`` and ``x``, in the mean over the window and in ``\int \phi_x^2 \, dx``, so
+    ``\sigma_1^2 + \sigma_2^2`` is the mean of ``\int \phi_x^2 \, dx``. Where ``\sigma_2`` is zero,
+    the potential is one product ``a(t) \, b(x)``.
+  - `window_number`: ``h^2 (c_+ + G^2) / \pi^2`` for each window. ``c_+`` is the largest
+    ``\partial_x^2 \phi`` at a label, or zero where all are negative, and ``G^2`` the largest
+    ``\sum_p w_p \, \psi'(X_p)^2`` over the ``\psi`` in the span of the modes with
+    ``\int \psi'^2 \, dx = 1``. Both are maxima over the start of the window, its kicks and its end,
+    and no bounds for the times between. Labels of weight zero do not count. Where the number is
+    below 1, [`dual_residual`](@ref) bounds the error of the window for fixed end positions of the
+    labels, up to a factor. The number is no condition for the solve of the window; `singular_value`
+    is that of its field equation.
 """
 struct FlowMapSolution{T, F, D <: ParticleDistribution{T, 1, 1}}
     f0::F
@@ -49,17 +63,15 @@ struct FlowMapSolution{T, F, D <: ParticleDistribution{T, 1, 1}}
     iterations::Vector{Int}
     singular_value::Vector{T}
     converged::Vector{Bool}
+    charge_singular_values::Matrix{T}
+    window_number::Vector{T}
 end
 
 # The number of windows before the window end t.
 function _window_end(φ::SpaceTimePotential{T}, t::Real) where {T}
     (; times, tstep) = φ
-    s, N = T(t), length(times) - 1
-    if isfinite(s)
-        n = round(Int, clamp((s - first(times)) / tstep, 0, N))
-        abs(s - times[n + 1]) <= 4 * eps(T) * max(abs(first(times)), abs(last(times))) &&
-            return n
-    end
+    n, N = _nearest_window_end(φ, T(t)), length(times) - 1
+    n === nothing || return n
     throw(ArgumentError(
         "FlowMapSolution: f is known at the window ends only, and t = $t is none of them; they " *
         "are $(first(times)) + n * $tstep for n = 0, …, $N, in potential.times"))

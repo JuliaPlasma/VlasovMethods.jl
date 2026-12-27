@@ -445,6 +445,25 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             (typeof(c3b),); target_modules = (VlasovMethods,))))
     end
 
+    # test/flowmap/: the kick and the sweep of the flow-map method, and a point of its potential
+    for T in (Float64, Float32)
+        modes = FourierModes(T(4π), 3)
+        W = VlasovMethods._FlowMapWork(modes, ones(T, 4))
+        rule = VlasovMethods._particle_rule(T, 1)
+        VT = Vector{T}
+        for (f, types) in (
+            (VlasovMethods._flow_map_kick!, (VT, VT, VT, VT, VT, VT, VT, T)),
+            (VlasovMethods._flow_map_sweep!,
+            (typeof(W), typeof(rule), T, VT, VT, Matrix{T})),
+            (electric_field, (SpaceTimePotential{T}, T, T)))
+            @test isempty(JET.get_reports(JET.report_opt(f, types;
+                target_modules = (VlasovMethods,))))
+        end
+        φ = SpaceTimePotential(modes, T[0, 1], one(T), ones(T, 6, 2, 1))
+        @test isempty(JET.get_reports(JET.report_opt(φ, (T, T);
+            target_modules = (VlasovMethods,))))
+    end
+
     # test/hnn.jl: the epoch of the HNN extension, at the argument types of that file's allocation
     # test. It is the one method a training run reaches a thousand times.
     let extension = Base.get_extension(VlasovMethods, :VlasovMethodsHNNExt)

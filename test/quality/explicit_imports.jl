@@ -8,9 +8,11 @@ using Test
 using VlasovMethods
 
 # Non-public qualified accesses to upstream internals that have no public spelling;
-# `Base.Experimental.register_error_hint` is the documented route for an error hint.
+# `Base.Experimental.register_error_hint` is the documented route for an error hint, and
+# `Base.broadcastable` the documented one for a type that broadcasts as a scalar.
 const NON_PUBLIC_QUALIFIED = (
-    :Callable, :Experimental, :RefValue, :liblapack_name, :mightalias, # Base
+    :broadcastable, :Callable, :Experimental, :RefValue,               # Base
+    :liblapack_name, :mightalias,                                      # Base
     :register_error_hint,                                              # Base.Experimental
     :RODFT00, :plan_r2r!, :r2r!,                                       # FFTW
     :H5DataStore,                                                      # HDF5

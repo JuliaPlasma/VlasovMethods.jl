@@ -1,9 +1,10 @@
 # Labels, densities and references of the flow-map tests. Included by the files of `test/flowmap/`.
 # The references share no code with `src/flowmap/`: `reference_scheme` is the same scheme with the
-# coefficients of the potential eliminated, `field_defect` is the field equation of a window, and
-# `exact_flow` integrates the motion of the labels in their own field.
+# coefficients of the potential eliminated, `field_defect` is the field equation of a window,
+# `reference_dual_residual` and `reference_window_number` are the reports of a window from their
+# definitions, and `exact_flow` integrates the motion of the labels in their own field.
 
-using LinearAlgebra: Diagonal, norm
+using LinearAlgebra: Diagonal, norm, opnorm
 using ParticleMethods: ParticleList
 using Random: MersenneTwister
 using VlasovMethods
@@ -112,6 +113,64 @@ function field_defect(C, x, v, w, L, K, h)
         v = v .- h * b[i] .* (slope(x) * (C[:, 1] .+ l[i] .* C[:, 2]))
     end
     return g
+end
+
+# The modes e_j at the points y, one row for each point, with their first and second derivatives, and
+# the coefficients C[:, 1] + ℓ C[:, 2] of a window.
+wave_numbers(K, L) = 2pi .* (1:K)' ./ L
+function basis(y, K, L)
+    k = wave_numbers(K, L)
+    return sqrt(2 / L) .* [cos.(k .* y) ./ k sin.(k .* y) ./ k]
+end
+function slopes(y, K, L)
+    k = wave_numbers(K, L)
+    return sqrt(2 / L) .* [-sin.(k .* y) cos.(k .* y)]
+end
+function curvatures(y, K, L)
+    k = wave_numbers(K, L)
+    return sqrt(2 / L) .* [-k .* cos.(k .* y) -k .* sin.(k .* y)]
+end
+coefficients_at(C, ℓ) = Float64.(C[:, 1]) .+ ℓ .* Float64.(C[:, 2])
+
+# The dual residual of a window with the coefficients C, from the labels at its start: their path by
+# the classical Runge–Kutta method with m steps, and Simpson's rule on the same points.
+function reference_dual_residual(C, x, v, w, K, L, h; m = 1000)
+    τ = h / m
+    F(y, t) = -(slopes(y, K, L) * coefficients_at(C, 2t / h - 1))
+    gap(y, t) = sum(abs2, coefficients_at(C, 2t / h - 1) .- transpose(basis(y, K, L)) * w)
+    total = gap(x, 0.0)
+    for i in 1:m
+        t = (i - 1) * τ
+        k1 = F(x, t)
+        k2 = F(x .+ τ / 2 .* v, t + τ / 2)
+        k3 = F(x .+ τ / 2 .* v .+ τ^2 / 4 .* k1, t + τ / 2)
+        k4 = F(x .+ τ .* v .+ τ^2 / 2 .* k2, t + τ)
+        x = x .+ τ .* v .+ τ^2 / 6 .* (k1 .+ k2 .+ k3)
+        v = v .+ τ / 6 .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+        total += (i == m ? 1 : isodd(i) ? 4 : 2) * gap(x, i * τ)
+    end
+    return sqrt(total * τ / 3)
+end
+
+# h² (c₊ + G²) / π² of a window with the coefficients C, from the labels at its start: the second
+# derivative of the potential and the singular values of the N × 2K matrix of the slopes, at the
+# start, the kicks and the end of the window.
+function reference_window_number(C, x, v, w, K, L, h; substeps = 1)
+    d, b, l = suzuki(substeps)
+    charged = w .> 0
+    c₊ = G² = 0.0
+    function sample(x, ℓ)
+        c₊ = max(c₊, maximum((curvatures(x, K, L) * coefficients_at(C, ℓ))[charged]))
+        G² = max(G², opnorm(sqrt.(w) .* slopes(x, K, L))^2)
+    end
+    sample(x, -1)
+    for i in eachindex(b)
+        x = x .+ h * d[i] .* v
+        sample(x, l[i])
+        v = v .- h * b[i] .* (slopes(x, K, L) * coefficients_at(C, l[i]))
+    end
+    sample(x .+ h * d[end] .* v, 1)
+    return h^2 * (c₊ + G²) / pi^2
 end
 
 # The motion of the labels in their own exact field up to the time t, by n steps of the classical

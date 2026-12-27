@@ -81,6 +81,7 @@ end
         @test length(none.energy) == length(none.momentum) == 1
         @test isempty(none.residual) && isempty(none.iterations)
         @test isempty(none.singular_value) && isempty(none.converged)
+        @test isempty(none.window_number) && size(none.charge_singular_values) == (2, 0)
         @test size(none.potential.coefficients) == (4, 2, 0)
         @test state(none.labels) == T[x; v]
         @test none(tspan[1], 1.0, 0.0) === one(T)
@@ -108,6 +109,7 @@ end
     @test sol.substeps == 2
     @test length(sol.residual) == length(sol.iterations) == 5
     @test length(sol.singular_value) == length(sol.converged) == 5
+    @test length(sol.window_number) == 5 && size(sol.charge_singular_values) == (2, 5)
     @test length(sol.energy) == length(sol.momentum) == length(sol.potential.times) == 6
     @test size(sol.potential.coefficients) == (2K, 2, 5)
     @test sol.energy[1] ≈ reference_energy(x, v, w, L, K) rtol = 1e-13
