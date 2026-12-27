@@ -46,7 +46,8 @@ of representations, which has its own reference:
 - **Errors.** `f` is the relative ``\ell^2`` error of ``f`` on two grids of 64 × 1024 points with random
   shifts, for ``|v| \le 6``, or 10 for `bump_on_tail`. `charge` is that of ``\int f \, dv - 1`` on the
   same points. `label_charge` is that of the density coefficients 1 to ``K`` of the labels, at the end
-  of the run. A method that keeps labels only has no `f` and no `charge`.
+  of the run. A method that keeps labels only, or returns only final labels as `Gauss collocation`
+  does here, has no `f` and no `charge`.
 - **Condition.** A row meets it when each window converged and its charge error at ``t = 30`` plus the
   error of the reference is at most the limit. A problem is `met` when two neighbouring rows of the
   ladder meet it, `unresolved` when the error of the reference is above a third of the limit, and
@@ -139,11 +140,14 @@ Each problem has three tables.
   status of its run. The splitting, the full history and the particles have no solve.
 - **The costs of the whole run.** `labels` is the number of labels, or of points for `full history`, and
   `K` the number of modes, ``M`` for a compression. `numbers` is what the method stores for its result:
-  ``4K`` for each window of the flow map and of the Gauss method, ``2K`` for each kick of the full
-  history, and 2 for each particle. It leaves out the formula of ``f_0``, and the labels that a
-  flow-map or Gauss run needs to go on. `per_time` is `numbers` divided by the time. `kicks` is the
-  number of evaluations of the force for one value of ``f``, and `kicks_of_labels` that of each label
-  in the run, each sweep of the solver included and the reports left out.
+  ``4K`` for each window of the flow map, ``2K`` for each kick of the full history, and 2 for each
+  particle. For `Gauss collocation`, `numbers` lists the same ``4K`` per window as the hypothetical cost
+  of storing its degree-1 potential history; `gauss_collocation` in the script returns only the final
+  labels and sweep count without retaining a potential history, so `f`, `charge`, `per_time` and `kicks`
+  are left blank. The count omits the formula of ``f_0``, and the labels that a flow-map or Gauss run
+  needs to go on. `per_time` is `numbers` divided by the time. `kicks` is the number of evaluations of
+  the force for one value of ``f``, and `kicks_of_labels` that of each label in the run, each sweep of
+  the solver included and the reports omitted.
 - **The reports of the flow map**, up to the time `t`. `energy` is the largest relative change and
   `momentum` the largest change. `residual`, `iterations`, `window_number` and `second_singular_value`,
   the ratio of the two singular values of the potential of a window, are the largest values, and

@@ -184,8 +184,9 @@ function splitting_reference(p, (; nx, nv, dt, K), t; T = Float64)
     kx, kv = k₁ .* T.(0:(nx ÷ 2)), T(pi / p.wide) .* T.(0:(nv ÷ 2))
     drifts, kicks = suzuki_step(T, dt)
     # the highest mode of an even grid is real, and so is its factor
-    turn(θ, last) = last ? complex(cos(θ)) : cis(θ)
-    factors = [[turn(-kx[i] * u * d, i == length(kx)) for i in eachindex(kx), u in v]
+    turn(θ, nyquist) = nyquist ? complex(cos(θ)) : cis(θ)
+    factors = [[turn(-kx[i] * u * d, iseven(nx) && i == length(kx))
+                for i in eachindex(kx), u in v]
                for d in drifts]
     f = p.f₀.(x, v')
     force, charge = zeros(T, 2K, length(kicks), n), zeros(T, 2K, n + 1)
@@ -200,7 +201,10 @@ function splitting_reference(p, (; nx, nv, dt, K), t; T = Float64)
             drift!(i)
             force[:, i, m] .= F = force_coefficients(coefficients(), k₁)
             s = kicks[i] .* force_at.(Ref(F), k₁, x)
-            f .= irfft(rfft(f, 2) .* turn.(.-s .* kv', (1:length(kv))' .== length(kv)), nv, 2)
+            f .= irfft(
+                rfft(f, 2) .*
+                turn.(.-s .* kv', iseven(nv) .& ((1:length(kv))' .== length(kv))),
+                nv, 2)
         end
         drift!(length(drifts))
         charge[:, m + 1] .= coefficients()
@@ -343,7 +347,8 @@ function clamped_splines(s::AbstractVector{T}, m) where {T}
     m >= 4 ||
         throw(ArgumentError("clamped_splines: a clamped cubic space has at least 4 splines, got $m"))
     t = T[zeros(3); range(0, 1; length = m - 2); ones(3)]
-    B = [t[i] <= u < t[i + 1] for u in s, i in 1:(m + 3)] .* one(T)
+    B = [(t[i] <= u < t[i + 1]) || (i == m && u == one(T))
+         for u in s, i in 1:(m + 3)] .* one(T)
     ratio(a, b) = iszero(b) ? zero(T) : a / b
     for q in 1:3
         A = B
@@ -403,9 +408,16 @@ end
 # The error points: `shifts` grids of nx × nv points, each moved by a random part of a cell.
 function error_points(p, (; nx, nv, shifts))
     r = StableRNG(SEED)
-    grid(s₁, s₂) = [(period(p) * (i - 1 + s₁) / nx, p.vmax * (2 * (j - 1 + s₂) / nv - 1))
-                    for i in 1:nx, j in 1:nv]
-    return stack([grid(rand(r), rand(r)) for _ in 1:shifts])
+    L, vmax = period(p), p.vmax
+    pts = Array{Tuple{Float64, Float64}, 3}(undef, nx, nv, shifts)
+    for k in 1:shifts
+        s₁, s₂ = rand(r), rand(r)
+        for j in 1:nv, i in 1:nx
+
+            pts[i, j, k] = (L * (i - 1 + s₁) / nx, vmax * (2 * (j - 1 + s₂) / nv - 1))
+        end
+    end
+    return pts
 end
 
 # f at the points, for `way(x, v)`, the point from which (x, v) comes.
@@ -722,10 +734,10 @@ function order_part(; settings = ORDER)
             "Gauss" => h -> gauss_collocation(x, v, w, p.k, K, h, step_count(t, h)),
             "particle in cell" =>
                 h -> particle_in_cell(x, v, w, p.k, K, h / 5, step_count(t, h / 5)))
-        for (method, step) in methods
+        for (method, advance) in methods
             last_error = NaN
             for h in hs
-                Y = step(h)
+                Y = advance(h)
                 e = max(largest_difference(Y[1], X[1]), largest_difference(Y[2], X[2]))
                 push!(records,
                     (; problem = name, method, h, error = e, order = log2(last_error / e),

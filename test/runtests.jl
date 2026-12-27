@@ -71,7 +71,6 @@ const TESTS = [
         "Flow-Map Integrator" => "flowmap/integrator.jl",
         "Flow-Map Structure" => "flowmap/structure.jl",
         "Flow-Map Solution" => "flowmap/solution.jl",
-        "Flow-Map Runs" => "integration/flow_map_runs.jl",
         "Diagnostics" => "particles/diagnostics.jl",
         "Collision Diagnostics" => "collisions/diagnostics.jl",
         "Reduced Equations" => "particles/reduced_equations.jl",
@@ -88,6 +87,7 @@ const TESTS = [
     ],
     "slow" => [
         "Bump-on-tail Runs" => "integration/bump_on_tail_runs.jl",
+        "Flow-Map Runs" => "integration/flow_map_runs.jl",
         "HNN" => "hnn.jl",
         "Multi-modal Vlasov Frontends" => "rom/multimodal_vlasov_frontends.jl",
         "GeometricIntegrators Scaling" => "integration/geometric_integrators_scaling.jl"

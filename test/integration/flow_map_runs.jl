@@ -163,6 +163,14 @@ exact = R.history_values(reference.history, 20, problem, points)
     # the flow iteration too
     H = R.numerical_flow_iteration(bump, 8, 32, 512, 0.05, 2.0)
     @test R.errors(R.history_values(H, 40, bump, at), f, bump).charge < 2e-3
+
+    # an odd grid has no Nyquist bin, so its highest mode keeps its phase
+    odd = R.splitting_reference(bump, (nx = 33, nv = 257, dt = 0.1, K = 12), 0.2)
+    even = R.splitting_reference(bump, (nx = 32, nv = 256, dt = 0.1, K = 12), 0.2)
+    @test largest(odd.charge[:, end], even.charge[:, end]) < 1e-4
+    odd3 = R.splitting_reference(bump, (nx = 3, nv = 65, dt = 0.1, K = 1), 0.2)
+    even4 = R.splitting_reference(bump, (nx = 4, nv = 64, dt = 0.1, K = 1), 0.2)
+    @test largest(odd3.charge[:, end], even4.charge[:, end]) < 1e-3
 end
 
 @testset "the flow iteration" begin
@@ -205,9 +213,10 @@ end
           R.compress(φ(C), 12, 8, 12).coefficients
     # fewer modes keep the cosines and the sines of the first ones
     @test largest(R.compress(φ(C), 16, 5, 0).coefficients, C[[1:5; 9:13], :, :]) < 1e-12
-    s = range(0, 1; length = 50)[1:(end - 1)]
-    @test size(R.clamped_splines(s, 7)) == (49, 7) &&
+    s = range(0, 1; length = 50)
+    @test size(R.clamped_splines(s, 7)) == (50, 7) &&
           all(≈(1), sum(R.clamped_splines(s, 7); dims = 2))
+    @test R.clamped_splines([1.0], 7) == [0.0 0.0 0.0 0.0 0.0 0.0 1.0]
     # one product b(x) a(t) with a cubic a: rank 1 and 4 splines keep its values at the Gauss nodes
     b = randn(r, 16)
     a(t) = 1 + t - t^2 + t^3 / 5

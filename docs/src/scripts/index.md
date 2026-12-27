@@ -30,9 +30,11 @@ julia --project=scripts -e 'using Pkg; Pkg.instantiate()'
 ## Options and output
 
 Every script takes `--runs-dir` and `--results-dir`. A script writes its data, the HDF5 files, into
-the first, and its figures and tables into the second. The defaults are `runs/` and `results/` at
-the root of the repository, which git ignores. A directory that does not exist is created. A flag
-that a script does not know stops it with an `ArgumentError`, which names the flags it takes.
+the first, and its figures and tables into the second. `flow_map_runs.jl` is an exception: it writes
+only `flow_map_<part>.tsv` into `--results-dir` and produces no HDF5 file in `--runs-dir`. The defaults
+are `runs/` and `results/` at the root of the repository, which git ignores. A directory that does not
+exist is created. A flag that a script does not know stops it with an `ArgumentError`, which names the
+flags it takes.
 
 ```
 julia --project=scripts scripts/bump_on_tail_training.jl --runs-dir /tmp/runs --results-dir /tmp/results
