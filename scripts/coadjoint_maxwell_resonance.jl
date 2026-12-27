@@ -1,5 +1,5 @@
 # The step limit of the 1D2V `CoadjointMaxwellSplitting(2; diamagnetic = true)` from the resonance
-# of the transverse waves with the plasma substep (K322 of KNOWN_ISSUES.md).
+# of the transverse waves with the plasma substep (issue #445).
 #
 #   julia --startup-file=no --project=scripts scripts/coadjoint_maxwell_resonance.jl
 #

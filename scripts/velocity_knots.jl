@@ -1,4 +1,4 @@
-# Where and whether the runs of the Lenard–Bernstein figure drivers stop (K8, K94), on the uniform
+# Where and whether the runs of the Lenard–Bernstein figure drivers stop (issues #306, #331), on the uniform
 # knots of the manuscript, on knots at the quantiles of the initial sample and on knots that are
 # coarser in the tails; and at which state of the solve the runs on the uniform knots stop.
 #
@@ -69,8 +69,8 @@
 # to `--runs-dir` with these numbers, the versions of Julia, VlasovMethods, SimpleSplines,
 # GeometricIntegrators and GeometricSolvers, and the output of `uptime` at its start.
 #
-# The measured numbers, with the versions, the dates and the load of the runs, are in K8 and K94
-# of `KNOWN_ISSUES.md`.
+# The measured numbers, with the versions, the dates and the load of the runs, are in issues #306
+# and #331.
 
 include(joinpath(@__DIR__, "pd_lb_common.jl"))
 

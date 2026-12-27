@@ -51,8 +51,8 @@ with the model's `DomainError`: the driver writes the HDF5 file of that run with
 steps reached, writes no figure for that run, and exits non-zero. The convergence sweeps are the
 exception: a point of a sweep where the operator stops is left out of its figure, and the driver
 exits 0. A run to the time `t` with the step `h` takes `t / h` steps, rounded up, so the quick
-run of the shifted normal distribution takes 63 steps of `8e-4` and ends at `t = 0.0504`. K94 of
-`KNOWN_ISSUES.md` records each stop at the manuscript's parameters, on both knot vectors.
+run of the shifted normal distribution takes 63 steps of `8e-4` and ends at `t = 0.0504`. Issue #331
+records each stop at the manuscript's parameters, on both knot vectors.
 
 ### Convergence in the basis size and in the particle number
 
@@ -99,7 +99,7 @@ with `--knots tails8`, with Julia 1.13.4 on 2026-12-02, stops figure 1 at `M = 2
 at `N = 316` and `N = 56234`, and fits the exponents `0.071` and `1.11`. Above `M = 33` the norm
 of figure 1 stays between `1.1` and `2.3`: the 8 tail cells of each side widen as the core cells
 narrow, from a widest cell of `1.00` at `M = 25` to `3.00` at `M = 78`, so the error at the
-particles in the tails does not decrease with `M` (K184 of `KNOWN_ISSUES.md`).
+particles in the tails does not decrease with `M` (issue #365).
 
 `--quick` takes 2000 velocities, `M ∈ {24, 41, 78}` and `N` from 100 to 1778. Six values of `N`
 up to 1778 are too few for the exponent of figure 2 to mean anything.
@@ -131,7 +131,7 @@ the seed 2 the run of 1000 particles stops in its first step, where the projecti
 in its second step, at `t = 0.0016`, where the projection is `−2.66e-4` at `v = 4.93`; over the
 seeds 1 to 20 the run of 1000 particles stops at 7 seeds and the run of 200 particles at 4, and
 `--knots uniform --seed 2`, the first seed at which both runs reach `t = 1` on these knots,
-exits 0 (K94 of `KNOWN_ISSUES.md`). As with the convergence sweeps, the numbers of a run are
+exits 0 (issue #331). As with the convergence sweeps, the numbers of a run are
 expected to change within bounds as the package develops.
 
 `--quick` takes 200 particles and `t = 0.05`.
@@ -156,11 +156,11 @@ The run with the manuscript's parameters and `--knots uniform`, 6250 steps, stop
 conservative operator, which requires `f_s > 0`, throws the `DomainError` of
 `compute_coefficients`. As the rule above says for a single run, the driver writes
 `pd_lb_fig7_8.hdf5` with `stopped_at = 1.4144` and the 1767 steps reached, writes no figure and
-exits non-zero; K94 records the stop. One run with the defaults, on the `tails8` knots, with
+exits non-zero; issue #331 records the stop. One run with the defaults, on the `tails8` knots, with
 Julia 1.13.4 on 2026-12-02, reaches `t = 5` and exits 0.
 
 `--quick` takes 200 particles, `t = 0.2`, and `--seed 2`. At `--seed 1`, the quick run stops in
-step 18, where the projection is not positive at a particle (K274 of `KNOWN_ISSUES.md`).
+step 18, where the projection is not positive at a particle (issue #418).
 
 ### Relaxation of a uniform distribution
 
@@ -198,7 +198,7 @@ error and the closed form, both relative to `κ₄(0)`. Files: `pd_lb_fig11.pdf`
 The figure departs from the PD-LB manuscript's, which draws `κ₄` and `κ₅`, each divided by its
 initial value, with their closed forms as dashed lines: this figure draws the error of `κ₄` and
 no `κ₅`. With `--seed 1234` and `--knots uniform`, the implicit midpoint step sends a particle
-out of the velocity domain at `t = 0.035`, and the run stops (K94 of `KNOWN_ISSUES.md`).
+out of the velocity domain at `t = 0.035`, and the run stops (issue #331).
 
 With `--knots uniform` the driver exits 0, and the three relative errors are `8.4e-4`, `1.5e-3`
 and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 2026-12-02, it exits
@@ -206,7 +206,7 @@ and `1.8e-3`. With the defaults, on the `tails8` knots, with Julia 1.13.4 on 202
 
 `--quick` takes 200 particles, `h = 1e-2`, `t = 0.1`, and `--seed 2`, where the three relative
 errors are `1.0e-3`, `1.8e-3` and `2.6e-3`. At `--seed 1`, a particle leaves the velocity domain
-in the first step, and the quick run stops (K274 of `KNOWN_ISSUES.md`).
+in the first step, and the quick run stops (issue #418).
 
 The `GeometricIntegrator` solves each implicit midpoint step with its default solver,
 GeometricSolvers' matrix-free Newton–GMRES. The driver below compares it at the same setup with
@@ -222,8 +222,7 @@ iterations on the dense Jacobian of the midpoint residual with and without a Jac
 preconditioner. With Julia 1.13.4 on 2026-12-09, one thread, a step takes 0.0048 s against
 0.134 s for `LenardBernstein` and 0.0079 s against 0.213 s for `ConservativeLenardBernstein`, the
 integrator holds 0.93 MiB against 31.5 MiB, and the two runs give the same states. `--quick`
-takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_s ≤ 0` (K8 of
-`KNOWN_ISSUES.md`).
+takes 200 particles, where the run of `ConservativeLenardBernstein` stops on `f_s ≤ 0` (issue #306).
 
 ## Metriplectic particle and spline Lenard–Bernstein runs
 
@@ -296,9 +295,9 @@ Against the density of the other bracket's ``\nu_\mathrm{eff}``, the control, th
 errors are `4.0e-2` in both runs.
 
 The quick runs depend on the sample. At `--seed 1`, the quick `shifted-normal` run with
-`--method dougherty` stops in step 15 with `MAXITERS` (K252 of `KNOWN_ISSUES.md`), and at
+`--method dougherty` stops in step 15 with `MAXITERS` (issue #402), and at
 `--seed 2` the quick `normal` run stops in step 3 where the projection is not positive at a
-particle (K274).
+particle (issue #418).
 
 ### The frozen-coefficient rate check and Mehler verification
 
@@ -378,14 +377,14 @@ julia --project=scripts scripts/landau.jl --method all --case ring --gamma -3
 
 With Julia 1.13.5 on 2026-12-16, each of the four commands runs to its final times and exits 0.
 Some runs stop at a physical time that a smaller step does not move, and their default final
-times end below it (K275 of `KNOWN_ISSUES.md`). `pairwise` on `bimaxwellian` ends at `t = 0.5` at
+times end below it (issue #419). `pairwise` on `bimaxwellian` ends at `t = 0.5` at
 `γ = −3` and at `t = 0.02` at `γ = 0`; it stops near `t = 0.866` and near `t = 0.035`, where a
 particle leaves `[−2.25, 2.25]²`. On `ring` at `γ = −3`, `pairwise` ends at `t = 0.002` and
 `particle-spline` at `t = 0.04`. They stop near `t = 0.0032`, where the discrete gradient
 iteration ends `MAXITERS`, and near `t = 0.07`, where the stacked `K` of 100 rows has the
-numerical rank 95 (K176). On `double-maxwellian` at `γ = −3`, `pairwise` and `particle-spline`
+numerical rank 95 (issue #362). On `double-maxwellian` at `γ = −3`, `pairwise` and `particle-spline`
 end at `t = 1`; they stop near `t = 1.362` and `t = 1.386`, where a particle leaves `[−3, 3]²`
-(K276). These runs do not reach the equilibrium. The other runs keep their final times: `t = 5`
+(issue #420). These runs do not reach the equilibrium. The other runs keep their final times: `t = 5`
 on `bimaxwellian` and `t = 10` on `bkw` at `γ = −3`, `t = 10` for `spline` on `double-maxwellian`
 at `γ = −3`, `t = 1` at `γ = 0`, `t = 1` for `spline` on `ring` at `γ = −3`, and `t = 0.5` for
 every method on `ring` at `γ = 0`.

@@ -20,7 +20,8 @@ method of this package changes them during a run; `w[1, n]` is the weight of par
 
 The first form allocates `npart` particles of `Float64` zeros, with zero weights, and passes
 `kwargs` to the `ParticleList` constructor. A caller's `particle_parameters` are stored beside
-`w`; one that names `w` throws an `ArgumentError`. The second form wraps an existing list, whose
+`w`; passing `variables` in `kwargs` or naming `w` in `particle_parameters` throws an
+`ArgumentError`. The second form wraps an existing list, whose
 element type is the element type of the distribution. Its list may hold `w` as a variable, for a
 scheme that changes the weights.
 
@@ -40,6 +41,9 @@ end
 
 function ParticleDistribution(
         xdim, vdim, npart::Int; particle_parameters = NamedTuple(), kwargs...)
+    haskey(kwargs, :variables) && throw(ArgumentError(
+        "ParticleDistribution sets the variables x, v, and z; pass a ParticleList to the " *
+        "second form to choose custom variables"))
     haskey(particle_parameters, :w) && throw(ArgumentError(
         "ParticleDistribution sets the per-particle parameter w; write the weights into " *
         "dist.particles.w, or pass a ParticleList to the second form"))

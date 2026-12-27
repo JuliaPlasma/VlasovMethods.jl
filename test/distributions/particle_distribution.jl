@@ -233,4 +233,9 @@ end
 
     @test_throws r"^ArgumentError: ParticleDistribution sets the per-particle parameter w" ParticleDistribution(
         1, 1, 3; particle_parameters = (w = ones(1, 3),))
+
+    @test_throws r"^ArgumentError: ParticleDistribution sets the variables x, v, and z" ParticleDistribution(
+        1, 1, 3; variables = (x = 1:1,))
+
+    @test ParticleDistribution(1, 1, 3; parameters = (m = 2.0,)).particles.m == 2.0
 end

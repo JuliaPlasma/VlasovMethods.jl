@@ -280,7 +280,6 @@ end
     @test !occursin(r"nothing (here )?is re-exported", flat)
     @test occursin("The dependencies that left or joined `[deps]` in the same interval have no row.", flat)
 
-    # An *Open Issues* heading exists in neither file, so neither file may cite one.
-    known_issues = read(joinpath(pkgdir(VlasovMethods), "KNOWN_ISSUES.md"), String)
-    @test !occursin("Open Issues", changelog) && !occursin("Open Issues", known_issues)
+    # `CHANGELOG.md` carries no *Open Issues* heading.
+    @test !occursin("Open Issues", changelog)
 end

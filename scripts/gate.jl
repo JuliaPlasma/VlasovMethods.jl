@@ -30,14 +30,14 @@
 # must fit the exponent of figure 1 within `FIG1_EXPONENT`; its figure 2, six `N` up to 1778, is
 # too short for its exponent to mean anything. The driver also runs once with its defaults, the
 # manuscript's parameters and uniform knots, in about 20 s alone: each sweep must compute at least
-# a quarter of its points, the run must stop at least once while K94 holds, so that the gate sees
+# a quarter of its points, the run must stop at least once while issue #331 holds, so that the gate sees
 # a point left out, and the fitted exponents must lie in `FIG1_EXPONENT` around the manuscript's
 # `M⁻⁴` and in `FIG2_EXPONENT`, a variance that decreases with `N`, around its `1 / N`. The bounds
 # hold at every seed from 1 to 20, so that a change that only changes the sample does not fail
 # them: over these seeds the default run fits `3.34` to `3.50` and `0.21` to `1.19`, stops at
 # `M = 25` at every seed and computes 5 to 12 of the 13 `N`; at the seed 1 of `--seed`, `3.36`
 # and `0.76`, and 11 of the 13. With `--knots tails8` the exponent of figure 1 at the seed 1 is
-# `0.071` (K184), outside `FIG1_EXPONENT`, so the gate checks no exponent on those knots.
+# `0.071` (issue #365), outside `FIG1_EXPONENT`, so the gate checks no exponent on those knots.
 #
 # Five more runs check the edges of the drivers:
 #
@@ -81,8 +81,8 @@
 # The checks of the quick runs hold at the quick seeds but depend on the sample. At the seed 1,
 # the quick runs of `pd_lb_fig11.jl` and `pd_lb_fig7_8.jl` stop, and so does the quick
 # `shifted-normal` run of `lenard_bernstein.jl` with `--method dougherty`; at the seed 2, the quick
-# `normal` run stops. The gate runs them at the seeds 2, 2, 2 and 3. K274 and K252 of
-# `KNOWN_ISSUES.md` record these stops, and K106 and K107 give the seeds at which the quick run of
+# `normal` run stops. The gate runs them at the seeds 2, 2, 2 and 3. Issues #418 and #402
+# record these stops, and issues #336 and #337 give the seeds at which the quick run of
 # `pd_lb_fig3_6.jl` and the quick rate check of the shifted normal fail.
 #
 # The gate also includes `lenard_bernstein.jl` and `pd_lb_common.jl` directly to unit-check

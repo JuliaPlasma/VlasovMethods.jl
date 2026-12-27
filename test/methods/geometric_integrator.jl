@@ -11,7 +11,7 @@ using Test
 using VlasovMethods
 
 # A uniform particle distribution inside the spline domain, so the projection stays positive and
-# the conservative models do not stop on the positivity check (KNOWN_ISSUES.md, K8).
+# the conservative models do not stop on the positivity check (issue #306).
 function lenard_bernstein(M; npart = 200)
     dist = initialize!(ParticleDistribution(1, 1, npart),
         UniformDistribution((0.0, 1.0), (-2.0, 2.0); seed = 1234))

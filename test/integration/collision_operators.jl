@@ -12,7 +12,7 @@ using VlasovMethods
 # across Julia versions and platforms.
 #
 # The velocity input is uniform on the spline domain, so the L² projection stays positive and
-# neither operator stops on the positivity check (KNOWN_ISSUES.md, K8).
+# neither operator stops on the positivity check (issue #306).
 const SEED = 20261010
 const N = 256
 const N1 = 24

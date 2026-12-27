@@ -741,15 +741,70 @@ end
         dS2_guard, c2.values, (c2.ders[1], c2.ders[1]), c2.J, v2, c2.sdist, mlb2.distribution)
     @test all(==(77.0), dS2_guard)
 
-    # An output that aliases the cache's entropy gradient throws before the gradient is computed
+    # Output or workspace aliasing the particle weights `w` throws before compute_dS! writes
+    w1_before = copy(mlb1.distribution.particles.w)
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `w`$" VM.compute_dS!(
+        view(mlb1.distribution.particles.w, 1, :), c1.values, c1.J, v1, c1.sdist,
+        mlb1.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `buf` must not alias `w`$" VM.compute_dS!(
+        dS1_guard, view(mlb1.distribution.particles.w, 1, 1:lw1), c1.J, v1, c1.sdist,
+        mlb1.distribution)
+    @test mlb1.distribution.particles.w == w1_before && all(==(77.0), dS1_guard)
+
+    w2_before = copy(mlb2.distribution.particles.w)
+    @test_throws r"^ArgumentError: compute_dS!: output `dS` must not alias input `w`$" VM.compute_dS!(
+        view(parent(mlb2.distribution.particles.w), 3:4, :), c2.values, c2.ders, c2.J, v2,
+        c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `vals\[1\]` must not alias `w`$" VM.compute_dS!(
+        dS2_guard, (view(mlb2.distribution.particles.w, 1, 1:lw2), c2.values[2]), c2.ders,
+        c2.J, v2, c2.sdist, mlb2.distribution)
+    @test_throws r"^ArgumentError: compute_dS!: workspace `ders\[2\]` must not alias `w`$" VM.compute_dS!(
+        dS2_guard, c2.values, (c2.ders[1], view(mlb2.distribution.particles.w, 1, 1:lw2)),
+        c2.J, v2, c2.sdist, mlb2.distribution)
+    @test mlb2.distribution.particles.w == w2_before && all(==(77.0), dS2_guard)
+
+    # An output or input that aliases the cache's buffers throws before mutating them
     fill!(c1.dS, 77.0)
     @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache$" VM.collisional_vectorfield!(
         c1.dS, v1, mlb1)
     @test all(==(77.0), c1.dS)
+    c1.dS .= v1
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `dS`$" VM.collisional_vectorfield!(
+        v̇1_ok, c1.dS, mlb1)
+    @test c1.dS == v1 && all(==(42.0), v̇1_ok)
+    fill!(c1.rhs, 77.0)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
+        view(c1.rhs, 1:N1), v1, mlb1)
+    @test all(==(77.0), c1.rhs)
+    v1_rhs = view(c1.rhs, 1:N1)
+    v1_rhs .= v1
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
+        v̇1_ok, v1_rhs, mlb1)
+    @test v1_rhs == v1 && all(==(42.0), v̇1_ok)
+
     fill!(c2.dS, 77.0)
     @test_throws r"^ArgumentError: collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache$" VM.collisional_vectorfield!(
         c2.dS, v2, mlb2)
     @test all(==(77.0), c2.dS)
+    c2.dS .= v2
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `dS`$" VM.collisional_vectorfield!(
+        v̇2_ok, c2.dS, mlb2)
+    @test c2.dS == v2 && all(==(42.0), v̇2_ok)
+    fill!(c2.rhs, 77.0)
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v̇` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
+        reshape(view(vec(c2.rhs), 1:(2 * N2)), 2, N2), v2, mlb2)
+    @test all(==(77.0), c2.rhs)
+    v2_rhs = reshape(view(vec(c2.rhs), 1:(2 * N2)), 2, N2)
+    v2_rhs .= v2
+    @test_throws r"^ArgumentError: collisional_vectorfield!: `v` must not alias cache buffer `rhs`$" VM.collisional_vectorfield!(
+        v̇2_ok, v2_rhs, mlb2)
+    @test v2_rhs == v2 && all(==(42.0), v̇2_ok)
+
+    # min_allocated refuses non-positive sample counts
+    @test_throws r"^ArgumentError: min_allocated requires n ≥ 1, got 0$" min_allocated(
+        0, identity, 1)
+    @test_throws r"^ArgumentError: min_allocated requires n ≥ 1, got -1$" min_allocated(
+        -1, identity, 1)
 
     # ForwardDiff.Dual exact derivatives for metriplectic_rhs! and 2D collisional_vectorfield!
     for bracket in (DoughertyBracket(), JeyakumarBracket())

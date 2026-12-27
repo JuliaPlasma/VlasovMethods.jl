@@ -15,7 +15,7 @@ const VM = VlasovMethods
 include("../helpers/allocation_barriers.jl")
 
 # `n1²` particles of uniform weight at the cell centres of an `n1 × n1` grid on the velocity
-# domain `[-2, 2]²`, so that the L² projection stays positive (KNOWN_ISSUES.md, K8), and a cubic
+# domain `[-2, 2]²`, so that the L² projection stays positive (issue #306), and a cubic
 # clamped basis of 8 × 8 cells: M = 121 basis functions, Q = 1600 quadrature points. Only the
 # centres `(v₁, v₂)` with `keep((v₁, v₂))` hold a particle.
 function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) where {T}
@@ -368,11 +368,29 @@ end
 end
 
 @testset "a Landau on a one-dimensional velocity space does not build" begin
-    # `LandauCache` builds the buffers of a two-dimensional velocity space, and no method of
-    # `compute_L!` takes another, so the constructor raises a `MethodError`
+    # `Landau` and `LandauCache` require two velocity dimensions on both the particle
+    # distribution and the entropy's spline distribution, so any 1V argument raises `MethodError`
     pdist1 = ParticleDistribution(1, 1, 10)
     sdist1 = SplineDistribution(1, 1, 21, 4, (-6.0, 6.0), 0, Free())
+    pdist2 = ParticleDistribution(1, 2, 10)
+    sdist2 = SplineDistribution(1, 2, 4, 2, (-3.0, 3.0), 0, Free())
     @test_throws MethodError Landau(pdist1, CollisionEntropy(sdist1))
+    @test_throws MethodError Landau(pdist1, CollisionEntropy(sdist2)) # ast-grep-ignore: test-throws-bare-type
+    @test_throws MethodError Landau(pdist2, CollisionEntropy(sdist1)) # ast-grep-ignore: test-throws-bare-type
+end
+
+@testset "cross-precision collisional_vectorfield! on a Float64 Landau model" begin
+    l64, _ = landau_setup(Float64, 16; γ = -3, ν = 0.7)
+    l32, pd32 = landau_setup(Float32, 16; γ = -3, ν = 0.7)
+    v32 = copy(pd32.particles.v)
+    y32 = similar(v32)
+    y32_ref = similar(v32)
+
+    @test VM.collisional_vectorfield!(y32, v32, l64) === y32
+    @test eltype(y32) === Float32
+    @test all(isfinite, y32)
+    VM.collisional_vectorfield!(y32_ref, v32, l32)
+    @test norm(y32 .- y32_ref) ≤ 1e-4 * norm(y32_ref)
 end
 
 @testset "compute_L! refuses a spline distribution on another quadrature" begin
