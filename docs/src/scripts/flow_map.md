@@ -203,11 +203,11 @@ Each error is one at ``t = 30``, and each change is one of the row `K=12`. Three
   two lattices with as many labels have 4.63e-2 and 4.05e-2, above the limit. The window of the length 1
   changed the error most, to 6.24e-2.
 - **Two streams do not meet the condition.** The ladder has 1.72e-2, 9.77e-3 and 7.33e-3, the reference
-  2.82e-3, and the limit is 1.14e-2. Only `K=16` meets it. `K=12` is above the limit only with the error
-  of the reference, at 1.26e-2. The step to 8 modes changed the error most, to 1.72e-2.
+  2.82e-3, and the limit is 1.14e-2. Of the ladder, only `K=16` meets it. `labels in x doubled` and
+  `labels in v doubled` are below the limit too, at 9.99e-3 and 1.056e-2 with the error of the reference.
+  `K=12` is above it only with that error, at 1.26e-2. The step to 8 modes changed the error most.
 - **The bump on the tail meets the condition.** The ladder has 4.06e-3, 2.40e-3 and 1.73e-3, the
-  reference 3.4e-4, and the limit is 2.82e-2. The window of the length 1 changed the error most, to
-  9.56e-3.
+  reference 3.4e-4, and the limit is 2.82e-2. The window of length 1 changed the error most, to 9.56e-3.
 - **Stored numbers per unit of time.** `K=12` keeps 192. Its compressions keep 1.9, 8.0 and 7.6 for the
   limit, without the error of the reference, and 2.4, 7.2 and 56 for 1.5 times the error of the run.
   They need the whole run first. The control `rank 1` has the charge errors 0.13, 0.18 and 0.66.
