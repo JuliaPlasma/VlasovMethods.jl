@@ -105,7 +105,7 @@ function _model_discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
     Base.require_one_based_indexing(∇̄S, v0, v1)
-    promote_type(eltype(∇̄S), T) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), T)
+    promote_type(eltype(∇̄S), ST) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), ST)
     Base.mightalias(∇̄S, v0) && _throw_dg_alias(:∇̄S, :v0)
     Base.mightalias(∇̄S, v1) && _throw_dg_alias(:∇̄S, :v1)
     vbuf = _dg_node_buffer(model, ST)
