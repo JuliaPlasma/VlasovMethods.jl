@@ -398,6 +398,7 @@ struct SplineMLBCache{T, PT, VD, ST <: SplineDistribution{<:Any, <:Any, VD}, MT,
     scaled_vn::ARR
     x0::Vector{T}
     last_x::Vector{T}
+    dg_cache::DiscreteGradientCache{T}
     mwork::MWT
 end
 
@@ -417,7 +418,8 @@ function SplineMLBCache{T}(
         ntuple(_ -> Vector{T}(undef, Q), Val(VD)),
         zeros(T, sz), zeros(T, sz),
         zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
-        Vector{T}(undef, M), Vector{T}(undef, M), mwork)
+        Vector{T}(undef, M), Vector{T}(undef, M),
+        DiscreteGradientCache(GonzalezGradient(), T, M), mwork)
 end
 
 function SplineMLBCache{T}(

@@ -1,3 +1,5 @@
+import GeometricBase
+import GeometricIntegrators
 import GeometricSolvers
 using ParticleMethods: ParticleList
 using SimpleSplines: BSplineBasis, UniformMesh, Free, SplineQuadrature, TensorProductBasis,
@@ -259,4 +261,49 @@ end
     @test rn isa T
     @test isfinite(rn)
     @test isapprox(rn, T(2) * big_val; rtol = 8 * eps(T))
+end
+
+@testset "CollisionIntegrator supertype, AbstractDiscreteGradient dispatch, and pure B-spline AVFGradient(5) default" begin
+    @test CollisionIntegrator <: VM.VlasovMethod
+    @test !(CollisionIntegrator <: GeometricIntegrators.AbstractGeometricIntegrator)
+
+    # Pure B-spline 1D and 2D MetriplecticLenardBernstein and 2D Landau default to AVFGradient(5),
+    # not nullary AVFGradient() (2 nodes).
+    axis1 = BSplineBasis(UniformMesh(8, -3.0 .. 3.0), 3, Free())
+    sd1 = SplineDistribution(1, 1, axis1, SplineQuadrature(axis1), ones(nbasis(axis1)))
+    smlb1 = MetriplecticLenardBernstein(sd1, CollisionEntropy(sd1))
+
+    axis2 = BSplineBasis(UniformMesh(6, -3.0 .. 3.0), 2, Free())
+    B2 = TensorProductBasis((axis2, axis2))
+    sd2 = SplineDistribution(1, 2, B2, TensorProductQuadrature(B2), ones(size(B2)...))
+    smlb2 = MetriplecticLenardBernstein(sd2, CollisionEntropy(sd2))
+    slan2 = Landau(sd2, CollisionEntropy(sd2))
+
+    for m in (smlb1, smlb2, slan2)
+        gdef = VM._default_dg_gradient(m)
+        @test gdef == AVFGradient(5)
+        @test gdef != AVFGradient()
+        @test GeometricBase.nnodes(gdef.quadrature) == 5
+
+        sdef = VM._default_scheme(m, nothing)
+        @test sdef == DiscreteGradientScheme(AVFGradient(5))
+        @test GeometricBase.nnodes(sdef.gradient.quadrature) == 5
+
+        int = CollisionIntegrator(m, 1e-3; abstol = 1e-10)
+        @test int isa VM.VlasovMethod
+        @test int.scheme == DiscreteGradientScheme(AVFGradient(5))
+        @test GeometricBase.nnodes(int.scheme.gradient.quadrature) == 5
+    end
+
+    # DiscreteGradientScheme and CollisionIntegrator accept any AbstractDiscreteGradient
+    M = [2.0 0.0; 0.0 3.0]
+    for rule in (GonzalezGradient(), GonzalezGradient(M), MeanValueGradient(3), AVFGradient(5))
+        @test rule isa GeometricIntegrators.AbstractDiscreteGradient
+        sc = DiscreteGradientScheme(rule)
+        @test sc.gradient == rule
+        @test sc == DiscreteGradientScheme(deepcopy(rule))
+        @test hash(sc) == hash(DiscreteGradientScheme(deepcopy(rule)))
+        int = CollisionIntegrator(smlb1, 1e-3; gradient = rule, abstol = 1e-10)
+        @test int.scheme == DiscreteGradientScheme(rule)
+    end
 end

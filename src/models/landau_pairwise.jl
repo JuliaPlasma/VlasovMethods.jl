@@ -10,7 +10,8 @@ end
 # - `g`, `Jc`, `rhs`: quadrature samples, projected coefficients and particle load array;
 # - `values`, `ders`: per-axis evaluation buffers of `evaluate!` and `evaluate_all!`;
 # - `work`, `mwork`: contraction and mass-solve workspaces of SimpleSplines;
-# - `x0`, `last_x`: flattened `2N` iterate buffers of `discrete_gradient_step!`.
+# - `x0`, `last_x`: flattened `2N` iterate buffers of `discrete_gradient_step!`;
+# - `dg_cache`: preallocated `DiscreteGradientCache` for `discrete_gradient!`.
 struct PairwiseLandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T}} <:
        EntropyCache{T}
     pdist::PT
@@ -36,6 +37,7 @@ struct PairwiseLandauCache{T, PT <: ParticleDistribution, ST <: SplineDistributi
 
     x0::Vector{T}
     last_x::Vector{T}
+    dg_cache::DiscreteGradientCache{T}
 
     function PairwiseLandauCache{T}(pdist::ParticleDistribution{<:Any, <:Any, 2},
             sdist::SplineDistribution{T, <:Any, 2}) where {T}
@@ -59,7 +61,7 @@ struct PairwiseLandauCache{T, PT <: ParticleDistribution, ST <: SplineDistributi
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), Vector{T}(undef, 2N),
-            Vector{T}(undef, 2N))
+            Vector{T}(undef, 2N), DiscreteGradientCache(GonzalezGradient(), T, 2N))
     end
 end
 
@@ -220,6 +222,7 @@ _supports_discrete_gradient(::PairwiseLandau) = true
 _check_dg_size(name, a, model::PairwiseLandau) = _check_size(name, a, model)
 _dg_node_buffer(model::PairwiseLandau, ::Type{T}) where {T} = model.cache[T].v
 _dg_grad_buffer(model::PairwiseLandau, ::Type{T}) where {T} = model.cache[T].v̇
+_dg_cache(model::PairwiseLandau, ::Type{T}) where {T} = model.cache[T].dg_cache
 _model_dg_solver(model::PairwiseLandau) = model.solver
 function _check_step_model(model::PairwiseLandau)
     _check_weights(view(model.distribution.particles.w, 1, :))

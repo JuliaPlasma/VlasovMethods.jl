@@ -64,6 +64,7 @@ struct SplineLandauCache{T, PT, ST <: SplineDistribution{<:Any, <:Any, 2}, F, MT
     scaled_vn::Matrix{T}
     x0::Vector{T}
     last_x::Vector{T}
+    dg_cache::DiscreteGradientCache{T}
     mwork::SimpleSplines.KroneckerMassWorkspace{T, 2}
     dense::DENSE
     last_s_exp::Base.RefValue{Int}
@@ -87,7 +88,8 @@ function SplineLandauCache{T}(
         Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q), Vector{T}(undef, Q),
         zeros(T, sz), zeros(T, sz),
         zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz), zeros(T, sz),
-        Vector{T}(undef, M), Vector{T}(undef, M), mwork, dense, Ref(0))
+        Vector{T}(undef, M), Vector{T}(undef, M),
+        DiscreteGradientCache(GonzalezGradient(), T, M), mwork, dense, Ref(0))
 end
 
 function SplineLandauCache{T}(
@@ -635,13 +637,14 @@ _default_dg_method(m::_AbstractSplineMetriplectic) = _spline_default_newton(m.di
 _is_default_dg_method(::_AbstractSplineMetriplectic, method) = false
 _dg_node_buffer(m::_AbstractSplineMetriplectic, ::Type{T}) where {T} = m.cache[T].v
 _dg_grad_buffer(m::_AbstractSplineMetriplectic, ::Type{T}) where {T} = m.cache[T].dS
+_dg_cache(m::_AbstractSplineMetriplectic, ::Type{T}) where {T} = m.cache[T].dg_cache
 _model_dg_solver(m::_AbstractSplineMetriplectic) = m.solver
 _check_step_model(::_AbstractSplineMetriplectic) = nothing
 
 function _default_scheme(::_AbstractSplineMetriplectic, ::Nothing)
     DiscreteGradientScheme(AVFGradient(5))
 end
-function _default_scheme(::_AbstractSplineMetriplectic, gradient::DiscreteGradient)
+function _default_scheme(::_AbstractSplineMetriplectic, gradient::AbstractDiscreteGradient)
     return DiscreteGradientScheme(gradient)
 end
 function _default_method(m::_AbstractSplineMetriplectic, ::CollisionScheme)

@@ -23,6 +23,7 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
 
     x0::Vector{T}
     last_x::Vector{T}
+    dg_cache::DiscreteGradientCache{T}
 
     function MLBCache{T}(
             pdist::ParticleDistribution, sdist::SplineDistribution{T, <:Any, 1}) where {T}
@@ -45,7 +46,8 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         new{T, typeof(pdist), typeof(sdist), Vector{T}, Vector{T}, Vector{T},
             typeof(values), Nothing, Nothing}(
             pdist, sdist, v, J, dS, m, ∇̄S, f, rhs, g, values, ders, Jc, nothing, nothing,
-            Vector{T}(undef, N), Vector{T}(undef, N))
+            Vector{T}(undef, N), Vector{T}(undef, N),
+            DiscreteGradientCache(GonzalezGradient(), T, N))
     end
 
     function MLBCache{T}(
@@ -73,7 +75,8 @@ struct MLBCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         new{T, typeof(pdist), typeof(sdist), Matrix{T}, Array{T, VD}, Array{T, VD},
             typeof(values), typeof(work), typeof(mwork)}(
             pdist, sdist, v, J, dS, m, ∇̄S, f, rhs, g, values, ders, Jc, work, mwork,
-            Vector{T}(undef, VD * N), Vector{T}(undef, VD * N))
+            Vector{T}(undef, VD * N), Vector{T}(undef, VD * N),
+            DiscreteGradientCache(GonzalezGradient(), T, VD * N))
     end
 end
 
@@ -609,6 +612,7 @@ function _check_dg_size(name, a, mlb::_AnyParticleMLB)
 end
 _dg_node_buffer(mlb::_AnyParticleMLB, ::Type{T}) where {T} = mlb.cache[T].v
 _dg_grad_buffer(mlb::_AnyParticleMLB, ::Type{T}) where {T} = mlb.cache[T].dS
+_dg_cache(mlb::_AnyParticleMLB, ::Type{T}) where {T} = mlb.cache[T].dg_cache
 _model_dg_solver(mlb::_AnyParticleMLB) = mlb.solver
 function _check_step_model(mlb::_AnyParticleMLB)
     _check_weights(view(mlb.distribution.particles.w, 1, :))

@@ -4,6 +4,7 @@
 # file loads LinearAlgebra, ParticleMethods, SimpleSplines, StableRNGs, StaticArrays and
 # VlasovMethods.
 
+import GeometricBase
 const VM = VlasovMethods
 
 # A model of the particles `v` (2 × N) with the weights `w`, on quadratic splines of 8 × 8 cells
@@ -110,8 +111,9 @@ function written_step(model, vn, Δt, abstol;
         vm = (vn .+ vk) ./ 2
         Δ = vk .- vn
         g = if gradient isa AVFGradient
-            sum(i -> gradient.weights[i] .* gradS(vn .+ gradient.nodes[i] .* Δ, model),
-                1:gradient.nq)
+            τ = GeometricBase.nodes(gradient.quadrature)
+            ω = GeometricBase.weights(gradient.quadrature)
+            sum(i -> ω[i] .* gradS(vn .+ τ[i] .* Δ, model), eachindex(τ, ω))
         else
             gm = gradS(vm, model)
             n2 = sum(abs2, Δ)

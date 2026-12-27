@@ -59,13 +59,13 @@ GeometricBase = "0.15.7"
 GeometricBrackets = "0.5"
 # GeometricIntegratorsBase 0.8 requires 0.21.9.
 GeometricEquations = "0.21.9"
-# 0.21 is the first GeometricIntegrators on GeometricIntegratorsBase 0.8, whose `solver` of a
-# `GeometricIntegrator` is a GeometricSolvers `NonlinearSolver` and whose step returns its
-# `GeometricSolvers.SolverStatus`, which `run!` reads.
-GeometricIntegrators = "0.21, 0.22"
-# 0.8.2 is the first GeometricIntegratorsBase that declares `solutionstep` public, which the
-# public-access check of `test/quality/explicit_imports.jl` requires.
-GeometricIntegratorsBase = "0.8.2"
+# 0.22.1 is the first GeometricIntegrators with the shared discrete-gradient rules
+# (`GonzalezGradient`, `MeanValueGradient`, `AVFGradient`, `DiscreteGradientCache`), building on
+# GeometricIntegratorsBase 0.8 and GeometricSolvers `NonlinearSolver` / `SolverStatus`.
+GeometricIntegrators = "0.22.1"
+# 0.8.6 is the first GeometricIntegratorsBase that defines `AbstractDiscreteGradient` and
+# `discrete_gradient!` alongside public `solutionstep`.
+GeometricIntegratorsBase = "0.8.6"
 # The multi-modal autoencoder extension builds on `BilinearStiefelLayer` and `LowRankStiefelLayer`
 # of the 0.10 line, against which it is tested. 0.10.2 is the first that admits
 # AbstractNeuralNetworks 0.11.
