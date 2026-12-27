@@ -43,7 +43,7 @@ properties limit every run:
   - The projection of a sparse particle sample can be negative where the sample is thin. The
     operators that divide by ``f_s`` throw a `DomainError` where ``f_s \le 0`` at a particle.
     More particles or fewer basis functions help. A positivity-preserving projection is not
-    implemented; K8 of `KNOWN_ISSUES.md` records it.
+    implemented; issue #306 records it.
 
 ## The three operators of the PD-LB manuscript
 

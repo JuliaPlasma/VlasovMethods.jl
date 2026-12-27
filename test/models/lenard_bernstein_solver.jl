@@ -16,7 +16,7 @@ const LB_MODELS = (LenardBernstein, ConservativeLenardBernstein,
 
 # `N` particles in `T`, drawn uniformly on `[-2, 2]` with weights of their own, drawn on
 # `[0.5, 1.5]` and normalised, on a quadratic basis of `ncells + 2` functions on `[-2.5, 2.5]`,
-# `M = 9` by default. The projection stays positive at every particle (KNOWN_ISSUES.md, K8).
+# `M = 9` by default. The projection stays positive at every particle (issue #306).
 function weighted_lenard_bernstein(M, ::Type{T}, N; ncells = 7) where {T}
     rng = StableRNG(1234)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)

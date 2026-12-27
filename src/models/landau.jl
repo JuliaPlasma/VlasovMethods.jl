@@ -59,7 +59,8 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     Kc::Matrix{T}
     solver::LS
 
-    function LandauCache{T}(pdist, sdist, solver::Ref) where {T}
+    function LandauCache{T}(pdist::ParticleDistribution{<:Any, <:Any, 2},
+            sdist::SplineDistribution{T, <:Any, 2}, solver::Ref) where {T}
         M = length(sdist)
         N = size(pdist.particles.v, 2)
         q = sdist.quadrature
@@ -91,11 +92,13 @@ end
 
 # The solver's type depends on the shape of the stacked matrix, which `init` reads at run time,
 # so the cache takes it as an argument, and a call of a union of its types is split.
-function LandauCache{T}(pdist, sdist) where {T}
+function LandauCache{T}(pdist::ParticleDistribution{<:Any, <:Any, 2},
+        sdist::SplineDistribution{T, <:Any, 2}) where {T}
     LandauCache{T}(pdist, sdist, _stacked_solver(T, length(sdist), size(pdist.particles.v, 2)))
 end
 
-function LandauCache(pdist::ParticleDistribution{T}, sdist::SplineDistribution{T}) where {T}
+function LandauCache(pdist::ParticleDistribution{T, <:Any, 2},
+        sdist::SplineDistribution{T, <:Any, 2}) where {T}
     LandauCache{T}(pdist, sdist)
 end
 
@@ -169,11 +172,11 @@ struct Landau{
     cache::CT
     solver::ST
 
-    function Landau(dist::ParticleDistribution{<:Any, XD, VD}, ent::Entropy; γ::G = -3,
-            ν::D = one(eltype(dist))) where {D, G <: Real, XD, VD}
+    function Landau(dist::ParticleDistribution{<:Any, XD, 2}, ent::Entropy; γ::G = -3,
+            ν::D = one(eltype(dist))) where {D, G <: Real, XD}
         _check_landau_exponent(γ, :Landau)
         cache = CacheDict(LandauCache(dist, ent.distribution))
-        new{D, G, XD, VD, typeof(dist), typeof(ent), typeof(cache), Nothing}(
+        new{D, G, XD, 2, typeof(dist), typeof(ent), typeof(cache), Nothing}(
             dist, ent, ν, γ, cache, nothing)
     end
 
@@ -492,15 +495,16 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 
     # The grid, enumerated with the first axis fastest -- the same order the Kronecker
     # products in `gradient_tabulations` produce for their columns.
+    PT = typeof(eps(zero(T)))
     pts = cache.pts
     s = cache.s
     r = 0
     for a2 in 1:Q2, a1 in 1:Q1
 
         r += 1
-        p = SVector(X[1][a1], X[2][a2])
+        p = SVector(PT(X[1][a1]), PT(X[2][a2]))
         pts[r] = p
-        s[r] = W[1][a1] * W[2][a2] *
+        s[r] = PT(W[1][a1]) * PT(W[2][a2]) *
                abs(evaluate!(cache.values, fs.basis, fs.coefficients, p))
     end
 

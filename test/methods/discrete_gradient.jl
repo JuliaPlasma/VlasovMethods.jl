@@ -183,6 +183,17 @@ end
     # the control: the same Δt is accepted by a Float64 model
     r = discrete_gradient_step!(fixture(), 1e-50; abstol = 1e-12)
     @test r.iterations ≥ 1
+
+    # abstol is checked in the element type of the velocities: a Float64 abstol that is
+    # positive and finite, but zero or Inf in Float32, is refused, and the particles do not move
+    for abstol in (1e-50, 1e300)
+        @test throws_with(() -> discrete_gradient_step!(m32, 2.0f-3; abstol),
+            ArgumentError, "abstol must be finite and positive in Float32, got $abstol")
+    end
+    @test m32.distribution.particles.v == before32
+    # the control: a Float64 model accepts abstol = 1e300
+    r_tol = discrete_gradient_step!(fixture(), 2e-3; abstol = 1e300)
+    @test r_tol.iterations ≥ 1
 end
 
 @testset "no convergence throws" begin

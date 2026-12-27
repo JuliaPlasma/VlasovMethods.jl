@@ -20,7 +20,7 @@
 # diagonal of `J_f`, the low-rank part included, so it gives no such bound.
 #
 # `--quick` takes 200 particles, the step 1e-2 and the final time 0.1; its run of
-# `ConservativeLenardBernstein` stops on `f_s ≤ 0` at a particle (KNOWN_ISSUES.md, K8), which the
+# `ConservativeLenardBernstein` stops on `f_s ≤ 0` at a particle (issue #306), which the
 # script prints. One run with the defaults, Julia 1.13.4 on 2026-12-09, one thread, 185 s:
 # `LenardBernstein` 0.0048 s per step against 0.134 s, `ConservativeLenardBernstein` 0.0079 s
 # against 0.213 s, 0.93 MiB against 31.5 MiB, at most 12 inner iterations, residuals below
@@ -118,7 +118,7 @@ for M in (LenardBernstein, ConservativeLenardBernstein)
         end
     catch e
         # the model's own stop, on `f_s ≤ 0` at a particle or a particle outside the velocity
-        # domain (KNOWN_ISSUES.md, K8), as in `relax`; the quick setup of
+        # domain (issue #306), as in `relax`; the quick setup of
         # `ConservativeLenardBernstein` stops so
         e isa DomainError || rethrow()
         println("  the run stops: ", first(split(sprint(showerror, e), '\n')))

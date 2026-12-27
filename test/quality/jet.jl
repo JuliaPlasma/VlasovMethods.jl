@@ -24,7 +24,7 @@ include("../helpers/external_fields.jl")
 include("../helpers/poisson_field.jl")
 
 # Static optimisation analysis of the hot paths: every function of `src/` that a test file
-# asserts with `@allocated`, at the concrete argument types those tests pass. A runtime
+# asserts with `min_allocated`, at the concrete argument types those tests pass. A runtime
 # dispatch on one of these paths is what the allocation tests measure only indirectly.
 # Each further element type that a test outside `test/quality/` passes directly to the same
 # method is analysed at it too: the external-field tests run in `Float64` and `Float32`, so
@@ -46,7 +46,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
         target_modules = (VlasovMethods,))))
 
     # test/integration/vlasov_poisson.jl: the Vlasov–Poisson right-hand side, on its two
-    # `@allocated` calls, at the `Float64` argument types of that test.
+    # `min_allocated` calls, at the `Float64` argument types of that test.
     pmodel = VlasovPoisson(ParticleDistribution(1, 1, 10),
         Potential(PeriodicBasisSpline((0.0, 1.0), 3, 16)))
     pmethod = SplittingMethod(pmodel, (0.0, 1.0), 0.1)
@@ -62,7 +62,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 
     # test/models/vlasov_with_external_fields.jl and
     # test/integration/electromagnetic_fields_ext.jl: the external-field push, on the
-    # `@allocated` calls of `test_push_does_not_allocate`, at the argument types those files pass
+    # `min_allocated` calls of `test_push_does_not_allocate`, at the argument types those files pass
     # — a copied state matrix, in both precisions, with the constant `UniformField` and the ABC
     # `FieldFunctions` the extension adapts.
     for T in (Float64, Float32)
@@ -79,14 +79,15 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             end
         end
     end
-    # test/integration/sodeensemble.jl: the Hamiltonian invariant, on its `@allocated` call, at
+    # test/integration/sodeensemble.jl: the Hamiltonian invariant, on its `min_allocated` call, at
     # the types of an ensemble member's state and parameters, which the test builds as copies.
     pensemble = (w = copy(pmodel.distribution.particles.w),)
     @test isempty(JET.get_reports(JET.report_opt(VlasovHamiltonian(pmodel),
         (Float64, typeof(copy(pz)), typeof(pensemble));
         target_modules = (VlasovMethods,))))
 
-    # test/gridbased/collisions.jl: the three hot index paths, asserted `@allocated == 0`
+    # test/gridbased/collisions.jl: the three hot index paths, asserted zero allocations through
+    # `min_allocated`
     nx, nv = 3, 5
     vc = collect(range(-3.0, 3.0; length = nv))
     qc = VlasovMethods.QuadraticCollisions(
@@ -103,7 +104,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
         (typeof(rt), Int, Int, Int); target_modules = (VlasovMethods,))))
 
     # test/electric_field.jl and test/particles/electric_field.jl: the full-order field and the
-    # two reduced fields, on their `@allocated` calls, at the `Float64` and `Float32` argument
+    # two reduced fields, on their `min_allocated` calls, at the `Float64` and `Float32` argument
     # types those files pass. Each field is analysed once per precision, because each test file
     # runs both.
     for T in (Float64, Float32)
@@ -130,7 +131,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 
     # test/particles/time_marching.jl and test/particles/reduced_equations.jl: the leapfrog step
     # and the save of the reduced march, and the gradient of the analytic Hamiltonian, on the
-    # `@allocated` calls of those two files, at their `Float64` and `Float32` argument types.
+    # `min_allocated` calls of those two files, at their `Float64` and `Float32` argument types.
     for T in (Float64, Float32)
         field, x, _ = poisson_field(T; n = 200)
         Ψ = Matrix(qr(randn(T, 200, 20)).Q)
@@ -162,7 +163,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             target_modules = (VlasovMethods,))))
     end
 
-    # test/electric_field.jl: the χ-scaled field, on its `@allocated` calls, at the `Float64` and
+    # test/electric_field.jl: the χ-scaled field, on its `min_allocated` calls, at the `Float64` and
     # `Float32` argument types that file passes.
     for T in (Float64, Float32)
         Random.seed!(1234)
@@ -180,7 +181,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
     end
 
     # test/particles/time_marching.jl: the step and the save of the full-order march, on their
-    # `@allocated` calls, at their `Float64` and `Float32` argument types.
+    # `min_allocated` calls, at their `Float64` and `Float32` argument types.
     for T in (Float64, Float32)
         Random.seed!(1234)
         field, q, w = poisson_field(T; n = 200)
@@ -195,7 +196,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
             target_modules = (VlasovMethods,))))
     end
 
-    # test/gridbased/vlasov_poisson_1d1v.jl: the grid right-hand side, on its two `@allocated`
+    # test/gridbased/vlasov_poisson_1d1v.jl: the grid right-hand side, on its two `min_allocated`
     # calls, a `Vector` state and the problem's own state, at the `Float64` and `Float32` argument
     # types of that test.
     for T in (Float64, Float32)
@@ -212,7 +213,7 @@ if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
 
     # test/gridbased/parity.jl and test/gridbased/parity_midpoint.jl: the residual and the JVP of
     # the f⁺ solve of `ParitySplitting` and of the Schur midpoint solve of `ParityMidpoint`, on
-    # their `@allocated` calls with the step buffers, at the `Float64` and `Float32` argument
+    # their `min_allocated` calls with the step buffers, at the `Float64` and `Float32` argument
     # types of those tests.
     for T in (Float64, Float32)
         xd = (zero(T), T(4π))

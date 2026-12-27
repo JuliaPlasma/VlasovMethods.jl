@@ -228,11 +228,12 @@ _dS_slot((name, k)::Tuple{Symbol, Int}) = "$(name)[$(k)]"
         "compute_dS!: workspace `$(_dS_slot(name))` must not alias `$(_dS_slot(other))`"))
 end
 
-# Throws where the workspace `x`, named `name`, shares memory with `dS`, `v` or `J`.
-function _check_dS_workspace(x, name, dS, v, J)
+# Throws where the workspace `x`, named `name`, shares memory with `dS`, `v`, `J` or `w`.
+function _check_dS_workspace(x, name, dS, v, J, w)
     Base.mightalias(x, dS) && _throw_dS_workspace_alias(name, :dS)
     Base.mightalias(x, v) && _throw_dS_workspace_alias(name, :v)
     Base.mightalias(x, J) && _throw_dS_workspace_alias(name, :J)
+    Base.mightalias(x, w) && _throw_dS_workspace_alias(name, :w)
     return nothing
 end
 
@@ -246,8 +247,9 @@ the entropy gradient with respect to particle velocities in one or several veloc
 The weight ``w_\alpha`` is read from row 1 of `pdist.particles.w`. The evaluation buffers have
 the local width of the spline basis along each velocity axis so that a call allocates nothing.
 Throws a `DimensionMismatch` on wrong array or buffer sizes, and an `ArgumentError` on
-non-1-based indexing, when `dS` aliases `v` or `J`, or when an evaluation buffer aliases `dS`,
-`v`, `J` or another evaluation buffer, before writing to `dS`.
+non-1-based indexing, when `dS` aliases `v`, `J`, or the particle weights `w`, or when an
+evaluation buffer aliases `dS`, `v`, `J`, `w`, or another evaluation buffer, before writing to
+`dS`.
 """
 function compute_dS!(
         dS::AbstractVector, buf::AbstractVector, J::AbstractVector,
@@ -265,7 +267,8 @@ function compute_dS!(
     Base.require_one_based_indexing(dS, buf, J, v)
     Base.mightalias(dS, v) && _throw_dS_alias(:v)
     Base.mightalias(dS, J) && _throw_dS_alias(:J)
-    _check_dS_workspace(buf, :buf, dS, v, J)
+    Base.mightalias(dS, w) && _throw_dS_alias(:w)
+    _check_dS_workspace(buf, :buf, dS, v, J, w)
     PT = typeof(eps(zero(eltype(dS))))
 
     fill!(dS, zero(eltype(dS)))
@@ -305,9 +308,10 @@ function compute_dS!(
     Base.require_one_based_indexing(dS, J, v)
     Base.mightalias(dS, v) && _throw_dS_alias(:v)
     Base.mightalias(dS, J) && _throw_dS_alias(:J)
+    Base.mightalias(dS, w) && _throw_dS_alias(:w)
     for k in 1:VD
-        _check_dS_workspace(vals[k], (:vals, k), dS, v, J)
-        _check_dS_workspace(ders[k], (:ders, k), dS, v, J)
+        _check_dS_workspace(vals[k], (:vals, k), dS, v, J, w)
+        _check_dS_workspace(ders[k], (:ders, k), dS, v, J, w)
         for j in 1:VD
             Base.mightalias(vals[k], ders[j]) &&
                 _throw_dS_workspace_alias((:vals, k), (:ders, j))
@@ -679,11 +683,43 @@ end
         "collisional_vectorfield!: output `v̇` must not alias the entropy gradient `dS` of the cache"))
 end
 
+@noinline function _throw_vf_cache_buffer_alias(arg::Symbol, buf::Symbol)
+    throw(ArgumentError(
+        "collisional_vectorfield!: `$(arg)` must not alias cache buffer `$(buf)`"))
+end
+
+function _check_vf_buffer_alias(v̇, v, buf::AbstractArray, name::Symbol)
+    Base.mightalias(v̇, buf) && _throw_vf_cache_buffer_alias(:v̇, name)
+    Base.mightalias(v, buf) && _throw_vf_cache_buffer_alias(:v, name)
+    return nothing
+end
+
+function _check_vf_buffer_alias(v̇, v, bufs::NTuple{VD, AbstractVector},
+        name::Symbol) where {VD}
+    for k in 1:VD
+        _check_vf_buffer_alias(v̇, v, bufs[k], name)
+    end
+    return nothing
+end
+
+function _check_vf_cache_alias(v̇, v, cache::MLBCache)
+    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
+    Base.mightalias(v, cache.dS) && _throw_vf_cache_buffer_alias(:v, :dS)
+    _check_vf_buffer_alias(v̇, v, cache.rhs, :rhs)
+    _check_vf_buffer_alias(v̇, v, cache.J, :J)
+    _check_vf_buffer_alias(v̇, v, cache.g, :g)
+    _check_vf_buffer_alias(v̇, v, cache.Jc, :Jc)
+    _check_vf_buffer_alias(v̇, v, cache.sdist.coefficients, :coefficients)
+    _check_vf_buffer_alias(v̇, v, cache.values, :values)
+    _check_vf_buffer_alias(v̇, v, cache.ders, :ders)
+    return nothing
+end
+
 function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
         mlb::_ParticleMLB{1}) where {ST}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
-    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
+    _check_vf_cache_alias(v̇, v, cache)
     sdist = cache.sdist
 
     _projection!(cache.rhs, cache.values, v, mlb.distribution, sdist)
@@ -697,7 +733,7 @@ function collisional_vectorfield!(v̇::AbstractArray, v::AbstractArray{ST},
         mlb::_ParticleMLB{VD}) where {ST, VD}
     _check_vectorfield_dims(v̇, v, mlb)
     cache = mlb.cache[ST]
-    Base.mightalias(v̇, cache.dS) && _throw_vf_cache_alias()
+    _check_vf_cache_alias(v̇, v, cache)
     sdist = cache.sdist
 
     _projection!(cache.rhs, cache.values, cache.mwork, v, mlb.distribution, sdist)

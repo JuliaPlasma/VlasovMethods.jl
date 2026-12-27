@@ -581,8 +581,8 @@ equilibrium this floor can exceed `abstol`, and the step then throws. The
 
 # Errors
 
-`model` must support discrete gradient stepping, `Δt` (converted to the element type of the
-state) and `abstol` must be finite and positive, and `max_iters` at least 1, or an
+`model` must support discrete gradient stepping, `Δt` and `abstol` (converted to the element
+type of the state) must be finite and positive, and `max_iters` at least 1, or an
 `ArgumentError` that names the argument is thrown before any evaluation. Particle weights must
 be positive and finite. `max_iters` is the step budget: a `Fallback` of `m` members runs each
 member from ``v^n`` with `fld(max_iters - 1, m)` iterations. On non-convergence an
@@ -611,8 +611,9 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     h = T(Δt)
     isfinite(h) && h > 0 ||
         throw(ArgumentError("Δt must be finite and positive in $T, got $Δt"))
-    isfinite(abstol) && abstol > 0 ||
-        throw(ArgumentError("abstol must be finite and positive, got $abstol"))
+    tol = T(abstol)
+    isfinite(tol) && tol > 0 ||
+        throw(ArgumentError("abstol must be finite and positive in $T, got $abstol"))
     max_iters ≥ 1 || throw(ArgumentError("max_iters must be at least 1, got $max_iters"))
     max_iters ≤ typemax(Int) ||
         throw(ArgumentError("max_iters exceeds typemax(Int), got $max_iters"))
@@ -639,18 +640,18 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
         if cached_solver !== nothing && cached_solver.x isa Vector{T}
             solver = cached_solver
             options = _collision_options(
-                T, abstol, zero(T), _member_iterations(cached_solver.method, max_iters),
+                T, tol, zero(T), _member_iterations(cached_solver.method, max_iters),
                 GeometricSolvers.MaxNorm())
         else
             resolved_method = _default_dg_method(model)
             solver = _dg_solver(T, length(vn), resolved_method)
             options = _collision_options(
-                T, abstol, zero(T), _member_iterations(resolved_method, max_iters),
+                T, tol, zero(T), _member_iterations(resolved_method, max_iters),
                 GeometricSolvers.MaxNorm())
         end
     else
         options = _collision_options(
-            T, abstol, zero(T), _member_iterations(method, max_iters),
+            T, tol, zero(T), _member_iterations(method, max_iters),
             GeometricSolvers.MaxNorm())
         solver = if cached_solver !== nothing && cached_solver.x isa Vector{T} &&
                     (method == cached_solver.method || _is_default_dg_method(model, method))
@@ -661,7 +662,7 @@ function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
     end
     res = _dg_solve_step!(
         vn, m, ∇̄S, f, cache.x0, cache.last_x, solver, options,
-        model, gradient, h, abstol)
+        model, gradient, h, tol)
     vn .= m
     return res
 end

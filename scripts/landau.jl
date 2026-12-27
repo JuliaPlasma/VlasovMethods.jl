@@ -202,11 +202,11 @@ end
 
 # The default final times of `pairwise` on `bimaxwellian` and of `pairwise` and
 # `particle-spline` on `ring` lie below the times at which these runs stop, which do not move
-# with the step (K275 of `KNOWN_ISSUES.md`): `pairwise` stops near `t = 0.035` on `bimaxwellian`
+# with the step (issue #419): `pairwise` stops near `t = 0.035` on `bimaxwellian`
 # at `γ = 0` and near `t = 0.866` at `γ = −3`, and on `ring` at `γ = −3` `pairwise` stops near
 # `t = 0.0032` and `particle-spline` near `t = 0.068`. On `double-maxwellian` at `γ = −3`,
 # `pairwise` and `particle-spline` end at `t = 1`, below their stops near `t = 1.362` and
-# `t = 1.386` (K276).
+# `t = 1.386` (issue #420).
 function case_defaults(case::AbstractString, method::AbstractString, gamma::Real)
     is_maxwell = gamma == 0
     if case == "bimaxwellian"

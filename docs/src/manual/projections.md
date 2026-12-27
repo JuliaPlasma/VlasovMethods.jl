@@ -233,9 +233,9 @@ Two meanings are available for it, and neither is chosen yet:
      positions that happen to be there.
 
 Each needs a rule for what to do where ``f_s < 0``, which a projection of an undersampled
-particle measure produces readily and which K8 of `KNOWN_ISSUES.md` records as open. Choosing
+particle measure produces readily and which issue #306 records as open. Choosing
 between the two is a modelling decision rather than an implementation detail, so this page names
-the direction as absent and `KNOWN_ISSUES.md` records it.
+the direction as absent and issue #319 records it.
 
 ## Particles ↔ grid, and spline ↔ grid
 

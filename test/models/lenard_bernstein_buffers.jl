@@ -12,7 +12,7 @@ const VM = VlasovMethods
 include("../helpers/allocations.jl")
 
 # `N` particles of uniform weight, drawn uniformly on the spline domain `[-2, 2]`, so that the L²
-# projection stays positive (KNOWN_ISSUES.md, K8), and a cubic clamped basis on 17 nodes.
+# projection stays positive (issue #306), and a cubic clamped basis on 17 nodes.
 function setup(::Type{T}, N) where {T}
     rng = StableRNG(20261102)
     vars = (x = 1:1, v = 2:2, z = 1:2, w = 3:3)
