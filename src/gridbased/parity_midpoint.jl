@@ -182,7 +182,8 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
     fill!(x_c, T(NaN))
     g .= F0v .+ fpv .+ fmv
     scale = norm(g)
-    p = (kinetic = kinetic, F0 = F0v, fp = fpv, fm = fmv, τ = T(τ))
+    τT = T(τ)
+    p = (kinetic = kinetic, F0 = F0v, fp = fpv, fm = fmv, τ = τT)
     options = GeometricSolvers.Options(T;
         f_abstol = m.tol * scale, f_reltol = 0, x_reltol = 0, rate_test = false,
         max_iterations = m.max_iterations)
@@ -196,7 +197,7 @@ function _grid_parity_midpoint_step(m::ParityMidpoint{T}, kinetic, F0, fp, fm, �
     _parity_field!(h, ρ, ϕ, a, G, g, kinetic)
     _parity_bracket!(q, a, g, h)
     fp_new = 2 .* reshape(y, nx, nv) .- fp
-    fm_new = fm .+ τ .* reshape(q, nx, nv)
+    fm_new = fm .+ τT .* reshape(q, nx, nv)
     fp_new .= (fp_new .+ fp_new[:, end:-1:1]) ./ 2
     fm_new .= (fm_new .- fm_new[:, end:-1:1]) ./ 2
     return fp_new, fm_new

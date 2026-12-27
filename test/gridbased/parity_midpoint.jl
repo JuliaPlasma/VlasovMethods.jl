@@ -1,4 +1,5 @@
 import GeometricSolvers
+import HDF5
 using HDF5: h5open
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential
@@ -7,6 +8,8 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+
+open_hdf5_files() = HDF5.API.h5f_get_obj_count(HDF5.API.H5F_OBJ_ALL, HDF5.API.H5F_OBJ_FILE)
 
 # `make_grid_model` and `grid_midpoint_step_args`, shared with `grid_parity_allocations.jl`
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
@@ -240,8 +243,17 @@ end
     pm_fail = ParityMidpoint(model, (zero(T), τ), τ; tol = zero(T), max_iterations = 0)
     h5fail = tempname() * ".h5"
     try
-        @test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned" run!(
-            pm_fail, h5fail)
+        GC.gc()
+        GC.enable(false)
+        before_handles = open_hdf5_files()
+        after_handles = try
+            @test_throws r"^the Schur midpoint solve of grid ParityMidpoint returned" run!(
+                pm_fail, h5fail)
+            open_hdf5_files()
+        finally
+            GC.enable(true)
+        end
+        @test after_handles == before_handles
         @test model.distribution.values == before
         # the file is closed on failure: it opens again for reading and for writing
         @test h5open(h5 -> haskey(h5, "z"), h5fail, "r")
@@ -350,4 +362,25 @@ end
     end
     @test norm(fp_s .- fp0) > T(1e-3) * norm(fp0)
     @test norm(fm_s .- fm0) > T(1e-3) * norm(fm0)
+end
+
+@testset "Grid ParityMidpoint mixed-precision τ converts to model precision ($T)" for (T, τ_other) in (
+    (Float32, 0.05), (Float64, 0.05f0))
+    _, model = make_grid_model(T)
+    pm, kinetic, F0, fp0, fm0, τ_T = grid_midpoint_step_args(model, T(τ_other))
+    buffers = VlasovMethods._grid_parity_midpoint_buffers(pm)
+
+    fp_ref, fm_ref = VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp0, fm0, τ_T)
+    fp_mp, fm_mp = @inferred VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp0, fm0, τ_other, buffers)
+    @test eltype(fp_mp) === T && eltype(fm_mp) === T
+    @test fp_mp == fp_ref && fm_mp == fm_ref
+    @test norm(fp_mp .- fp0) > T(1e-3) * norm(fp0)
+    @test norm(fm_mp .- fm0) > T(1e-3) * norm(fm0)
+
+    fp_fresh, fm_fresh = @inferred VlasovMethods._grid_parity_midpoint_step(
+        pm, kinetic, F0, fp0, fm0, τ_other)
+    @test eltype(fp_fresh) === T && eltype(fm_fresh) === T
+    @test fp_fresh == fp_ref && fm_fresh == fm_ref
 end

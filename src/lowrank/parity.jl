@@ -60,6 +60,7 @@ background that is a matrix or neither `nothing` nor a vector, that is not even
 (``10 \, \mathrm{eps}(T) \max |f_0|``), or that holds a `NaN` or an `Inf`; for values that hold
 a `NaN` or an `Inf`; and for `r⁺` outside `2:min(nx, cld(nv, 2))` or `r⁻` outside
 `1:min(nx, fld(nv, 2))`. Throws a `DimensionMismatch` for a background of another length than `nv`.
+The velocity-grid, values, and background checks run before the rank checks.
 """
 struct LowRankParityDistribution{T, ST <: AbstractFactorSpace{T}} <:
        DistributionFunction{T, 1, 1}

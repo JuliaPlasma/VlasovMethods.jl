@@ -45,10 +45,10 @@ A distribution on this basis is constructed from factors only, as
 `CoadjointOrbitDistribution(basis, U, Λ)`; the phase-space form
 `CoadjointOrbitDistribution(basis, f0)` throws an `ArgumentError`.
 
-Throws an `ArgumentError` for any other `T`, a `Bool` `K`, `K < 1` or `K ≥ typemax(Int)`,
-non-finite endpoints, a length `L = b - a` that is not finite and positive in `T`, a `hbar` that
-is not finite and positive in `T`, or `(L, K, hbar)` for which `T_kin` or `G_hat` overflows or
-underflows to zero in `T`.
+Throws an `ArgumentError` for any other `T`, a `Bool` `K`, domain endpoint, or `hbar`, `K < 1` or
+`K ≥ typemax(Int)`, non-finite endpoints, a length `L = b - a` that is not finite and positive in
+`T`, a `hbar` that is not finite and positive in `T`, or `(L, K, hbar)` for which `T_kin` or
+`G_hat` overflows or underflows to zero in `T`.
 """
 struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
     domain::Tuple{T, T}
@@ -72,6 +72,9 @@ struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
         K >= 1 || throw(ArgumentError("CoadjointSineBasis requires K ≥ 1, got K = $K"))
         K < typemax(Int) ||
             throw(ArgumentError("CoadjointSineBasis requires K < typemax(Int), got K = $K"))
+        (domain[1] isa Bool || domain[2] isa Bool) &&
+            throw(ArgumentError(
+                "CoadjointSineBasis requires non-Bool domain endpoints, got $domain"))
         a = convert(T, domain[1])
         b = convert(T, domain[2])
         L = b - a
@@ -80,6 +83,9 @@ struct CoadjointSineBasis{T <: AbstractFloat} <: AbstractCoadjointBasis{T}
             throw(ArgumentError(
                 "CoadjointSineBasis requires a finite domain (a, b) with a finite length " *
                 "b - a > 0 in $T, got ($a, $b)"))
+        hbar isa Bool &&
+            throw(ArgumentError(
+                "CoadjointSineBasis requires a non-Bool hbar > 0, got the Bool $hbar"))
         hbar_T = convert(T, hbar)
         isfinite(hbar_T) && hbar_T > zero(T) ||
             throw(ArgumentError(

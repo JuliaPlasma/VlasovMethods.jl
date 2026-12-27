@@ -67,7 +67,7 @@ independent of `tol`, so the relative error of ``\hat u`` is of the order of `16
 ``\|b\| / \|\hat u\|``. While that ratio is of order one, the step keeps the orthonormality to
 rounding. The ratio grows with the step and with the potentials, and the loss of orthonormality
 then exceeds rounding: at ``\omega_p \Delta t = 5.16`` on a perturbed state it reaches ``10^4``
-after 15 steps, with a loss of up to 1747 `eps(T)` in `Float32` (K321 of `KNOWN_ISSUES.md`). The
+after 15 steps, with a loss of up to 1747 `eps(T)` in `Float32` (#444). The
 linearisation of ``P`` about a uniform plasma has unit-modulus eigenvalues for every step, and the
 longitudinal plasma response sets no stability step limit on either 1D basis up to the tested
 ``\omega_p \Delta t = 3.5``. A Picard iteration with Anderson acceleration solves for that
@@ -100,7 +100,7 @@ At `order = 4` a seed on the same plasma grows by 1.04 per step at ``\omega_p \D
 by 1.12 at 2.5 on both bases; no bound was determined for that order. At `order = 2` the energy of
 a perturbed state of that plasma stays within 12 % over 30 steps at ``\omega_p \Delta t = 2.58``
 (in a stable gap between the ``k = 3`` and ``k = 2`` bands) and grows by a factor of
-``7 \cdot 10^4`` in 15 steps at 5.16 (K322 of `KNOWN_ISSUES.md`).
+``7 \cdot 10^4`` in 15 steps at 5.16 (#445).
 
 The implicit plasma substep removes the longitudinal plasma *stability* limit and adds a kinetic
 *accuracy* condition. Its Cayley transform reproduces the exact kinetic phase of an occupied
@@ -576,7 +576,7 @@ function _check_maxwell_workspace(st::CoadjointMaxwellState{TS},
         context::AbstractString = "coadjoint_maxwell_step!") where {TS, TW}
     _check_maxwell_state_shapes(st, context)
     if !(ws.basis isa AbstractCoadjointBasis) ||
-       (st.basis isa CoadjointFourierBasis) != (ws.basis isa CoadjointFourierBasis)
+       nameof(typeof(ws.basis)) !== nameof(typeof(st.basis))
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "state basis kind ($(nameof(typeof(st.basis))))"))

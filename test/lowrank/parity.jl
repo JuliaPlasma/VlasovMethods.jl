@@ -133,10 +133,12 @@ end
         GridDistribution(copy(vals), (zero(T), T(4π)), (T(-5), T(6))), (4, 3))
     @test_throws r"^ArgumentError: the background f0 of the low-rank parity distribution is not even" LowRankParityDistribution(
         dist, (4, 3); background = M .* (1 .+ T(0.1) .* v))
-    @test_throws r"^ArgumentError: the background f0 of the parity splitting is a function of v alone.*matrix" LowRankParityDistribution(
+    @test_throws r"^ArgumentError: the background f0 of the low-rank parity distribution is a function of v alone.*matrix" LowRankParityDistribution(
         dist, (4, 3); background = zeros(T, nx, nv))
-    @test_throws r"^DimensionMismatch: the background of the parity splitting takes nv = \d+ values; got \d+$" LowRankParityDistribution(
+    @test_throws r"^DimensionMismatch: the background of the low-rank parity distribution takes nv = \d+ values; got \d+$" LowRankParityDistribution(
         dist, (4, 3); background = M[1:(nv - 1)])
+    @test_throws r"^ArgumentError: the background of the low-rank parity distribution is nothing or a vector of nv values" LowRankParityDistribution(
+        dist, (4, 3); background = 1)
     finite = r"^ArgumentError: the values and the background of the low-rank parity distribution must be finite$"
     @test_throws finite LowRankParityDistribution(dist, (4, 3);
         background = [T(NaN); M[2:end]])
@@ -150,6 +152,11 @@ end
         @test_throws r"^ArgumentError: the rank -?\d+ of f[⁺⁻] is not in" LowRankParityDistribution(
             dist, rank)
     end
+    # background checks run before rank checks
+    @test_throws r"^DimensionMismatch: the background of the low-rank parity distribution takes nv = \d+ values; got \d+$" LowRankParityDistribution(
+        dist, (1, 3); background = ones(T, nv - 1))
+    @test_throws r"^ArgumentError: the background f0 of the low-rank parity distribution is not even" LowRankParityDistribution(
+        dist, (1, 3); background = M .* (1 .+ T(0.1) .* v))
 
     # where cld(nv, 2) and fld(nv, 2) are below nx, they bound the ranks
     for (nv, bad) in ((24, ((13, 3), (4, 13))), (25, ((14, 3), (4, 13))))

@@ -12,12 +12,20 @@ function _validate_maxwell_scalars(
     return q_T, A1_T, E1_T
 end
 
+function _check_maxwell_basis(basis::AbstractCoadjointBasis)
+    basis isa Union{CoadjointFourierBasis, CoadjointSplineBasis} || throw(ArgumentError(
+        "CoadjointMaxwellState supports CoadjointFourierBasis and CoadjointSplineBasis; " *
+        "got $(typeof(basis))"))
+    return nothing
+end
+
 function _validate_maxwell_state(basis::AbstractCoadjointBasis{T},
         U::AbstractMatrix{<:Number}, Λ::AbstractVector{<:Real},
         p2_nodes::AbstractVector{<:Real}, p2_weights::AbstractVector{<:Real},
         slice_ranges::AbstractVector{<:AbstractUnitRange{<:Integer}},
         A2::AbstractVector{<:Real}, E2::AbstractVector{<:Real},
         q::Real, A1_bar::Real, E1_bar::Real) where {T <: AbstractFloat}
+    _check_maxwell_basis(basis)
     Base.require_one_based_indexing(U, Λ, p2_nodes, p2_weights, slice_ranges, A2, E2)
     N = length(basis)
     size(U, 1) == N || throw(DimensionMismatch(
@@ -341,6 +349,7 @@ function CoadjointMaxwellState(basis::AbstractCoadjointBasis{T}, f0,
         q::Real = -one(T), A1_bar::Real = zero(T), E1_bar::Real = zero(T),
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true) where {T <: AbstractFloat}
+    _check_maxwell_basis(basis)
     N = length(basis)
     q_T, A1_T, E1_T = _validate_maxwell_scalars(T, q, A1_bar, E1_bar)
     Np2 >= 1 || throw(ArgumentError(

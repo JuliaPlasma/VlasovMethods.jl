@@ -371,6 +371,20 @@ end
         H⁺, H⁻ = _spline_energy(model, A .+ ε .* Ȧ), _spline_energy(model, A .- ε .* Ȧ)
         @test abs(H⁺ - H⁻) ≤ 64eps(T) * (abs(H⁺) + abs(H⁻))
     end
+
+    # GalerkinMidpoint conserves energy over 40 steps on the nonuniform x-mesh
+    run_model = nonuniform(landau_state(T))
+    A_init = copy(run_model.distribution.coefficients)
+    H_init = _spline_energy(run_model, A_init)
+    τ = T(0.05)
+    _, z, _ = run_states(GalerkinMidpoint(run_model, (zero(T), 40 * τ), τ))
+    @test size(z) == (length(A_init), 41)
+    @test eltype(z) === T
+    @test norm(z[:, end] .- z[:, 1]) > 1000 * eps(T) * norm(z[:, 1])
+    @test maximum(
+        abs(_spline_energy(run_model, reshape(c, size(A_init))) - H_init)
+    for c in eachcol(z)) ≤
+          128 * eps(T) * abs(H_init)
 end
 
 @testset "residual and its derivative ($T)" for T in (Float64, Float32)
