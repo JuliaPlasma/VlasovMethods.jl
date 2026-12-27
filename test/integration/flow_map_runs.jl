@@ -91,7 +91,8 @@ exact = R.history_values(reference.history, 20, problem, points)
     @test record.status == "converged"
     @test record.f < 2e-5 && record.charge < 2e-5 && record.label_charge < 2e-5
     @test (record.numbers, record.kicks, record.per_time) == (4 * 8 * 8, 40, 256.0)
-    @test record.kicks_of_labels == 5 * sum(sol.iterations)
+    # each of the 8 windows makes one more sweep than it has iterations
+    @test record.kicks_of_labels == 5 * (sum(sol.iterations) + 8)
     # the way back through the kicks of the potential is the inverse map of the package
     H = R.kick_history(sol.potential, 1)
     @test largest(R.history_values(H, 8, problem, points), R.solution_values(sol, 1.0, points)) <
@@ -100,7 +101,7 @@ exact = R.history_values(reference.history, 20, problem, points)
     records, sol = R.flow_map_records(problem, (; row..., substeps = 2), 1.0, (1.0,),
         points, Dict(1.0 => exact), reference.charge[:, end])
     @test (only(records).kicks, only(records).kicks_of_labels) ==
-          (80, 10 * sum(sol.iterations))
+          (80, 10 * (sum(sol.iterations) + 8))
     @test largest(R.history_values(R.kick_history(sol.potential, 2), 8, problem, points),
         R.solution_values(sol, 1.0, points)) < 1e-12
     @test_throws r"^ArgumentError: splitting_reference: 16 modes" R.splitting_reference(
@@ -383,6 +384,29 @@ end
         merge(problem, (; history_charge = 1.0e-9)), (; potential = full),
         1, (; charge = 1.0e-9, status = "converged"), points, values_of_full)[2:end]
     @test all(r -> (r.rank, r.K, r.numbers) == (11, 6, 11 * (12 + 32)), found)
+
+    # a potential of rank 12 in 12 splines: 12 splines have no rank 15, so the first candidate that
+    # gives it back has 48, whose 45 intervals refine the 9 of the 12 splines
+    smooth = R.compress(
+        SpaceTimePotential(modes, collect(0.0:0.125:4.0), 0.125,
+            randn(StableRNG(4), 16, 2, 32) ./ 10), 12, 8, 12)
+    values_of_smooth = R.history_values(R.kick_history(smooth, 1), 32, problem, points)
+    found = R.compression_records(
+        merge(problem, (; history_charge = 1.0e-9)), (; potential = smooth),
+        1, (; charge = 1.0e-9, status = "converged"), points, values_of_smooth)[2:end]
+    @test all(r -> (r.rank, r.K, r.splines, r.numbers) == (15, 8, 48, 15 * (16 + 48)), found)
+
+    # 5 windows have 10 time functions, so none of the listed ranks is the rank 10 of this potential
+    # in 6 modes, and the rank 11 is not named although it gives the potential back
+    C = zeros(32, 2, 5)
+    C[[1:6; 17:22], :, :] .= randn(StableRNG(5), 12, 2, 5) ./ 10
+    short = SpaceTimePotential(FourierModes(4pi, 16), collect(0.0:0.25:1.25), 0.25, C)
+    @test R.compress(short, 11, 6, 0).coefficients ≈ C[[1:6; 17:22], :, :]
+    values_of_short = R.history_values(R.kick_history(short, 1), 5, problem, points)
+    found = R.compression_records(
+        merge(problem, (; history_charge = 1.0e-9)), (; potential = short),
+        1, (; charge = 1.0e-9, status = "converged"), points, values_of_short)[2:end]
+    @test [r.status for r in found] == ["none found", "none found"]
 
     # one window of the length 20 is too long for the iteration of the Gauss method
     @test_throws r"^gauss_collocation: window 1 does not converge" R.gauss_collocation(

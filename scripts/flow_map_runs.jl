@@ -516,7 +516,8 @@ function flow_map_records(p, row, T, times, points, reference, charge)
         record = (;
             setting..., t, status = all(sol.converged[1:n]) ? "converged" : "unconverged",
             e.f, e.charge, numbers, per_time = numbers / t, kicks,
-            kicks_of_labels = 5 * row.substeps * sum(sol.iterations[1:n]),
+            # the solve of a window ends with one more sweep of all labels, from its best iterate
+            kicks_of_labels = 5 * row.substeps * sum(sol.iterations[1:n]) + kicks,
             energy = maximum(abs, sol.energy[1:(n + 1)] ./ sol.energy[1] .- 1),
             momentum = maximum(abs, sol.momentum[1:(n + 1)] .- sol.momentum[1]),
             residual = maximum(sol.residual[1:n]), iterations = maximum(sol.iterations[1:n]),
@@ -536,13 +537,15 @@ end
 
 # The smallest compressions of a run, in the order of their numbers: the first with a charge error of at
 # most the limit, and the first with an error of at most 1.5 times that of the run. `own` is the last
-# record of the run, whose status goes to its compressions.
+# record of the run, whose status goes to its compressions. A potential with M modes has at most the
+# rank 2M, and one with m splines or all 2N time functions at most the rank m or 2N, so a candidate
+# with a higher rank is left out.
 function compression_records(p, sol, substeps, own, points, reference)
     φ = sol.potential
     N, T = size(φ.coefficients, 3), last(φ.times)
     candidates = [(R, M, m)
                   for R in RANKS, M in 1:φ.modes.K, m in (0, TIME_SPLINES...)
-                  if R <= 2M && m <= 2N &&
+                  if R <= 2M && m <= 2N && R <= (m > 0 ? m : 2N) &&
                          compressed_numbers(R, M, m, N) < length(φ.coefficients)]
     sort!(vec(candidates); by = c -> (compressed_numbers(c..., N), c))
     record((R, M, m), name) = begin
