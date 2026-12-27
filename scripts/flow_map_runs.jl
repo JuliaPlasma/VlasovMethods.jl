@@ -27,17 +27,16 @@ beam(v) = 9 * maxwell(v) / 10 + exp(-(2v - 9)^2 / 2) / (5 * sqrt(2 * oftype(v, p
 bump_on_tail(x, v) = (1 - 3 * cos(3x / 10) / 100) * beam(v)
 
 # `cut` is the velocity span of the labels. The reference has the velocities -`wide` to `wide`, and the
-# error points -`vmax` to `vmax`. The charge errors of a compressed exact history at t = 30, found at
-# the tolerance 1e-2, are `history_charge`, with `history_f` the error of f and `history_numbers` the
-# stored numbers.
+# error points -`vmax` to `vmax`. `history_charge` is the charge error at t = 30 of a compressed exact
+# history, found at the tolerance 1e-2.
 const PROBLEMS = (
     landau = (f₀ = landau, k = 1 / 2, cut = (-6.0, 6.0), wide = 8.0, vmax = 6.0,
-        history_charge = 7.947444e-3, history_f = 4.575972e-3, history_numbers = 72),
+        history_charge = 7.947444e-3),
     two_stream = (f₀ = two_stream, k = 1 / 2, cut = (-6.0, 6.0), wide = 8.0, vmax = 6.0,
-        history_charge = 3.803237e-3, history_f = 9.176050e-3, history_numbers = 384),
+        history_charge = 3.803237e-3),
     bump_on_tail = (
         f₀ = bump_on_tail, k = 3 / 10, cut = (-6.0, 7.5), wide = 10.0, vmax = 10.0,
-        history_charge = 9.416069e-3, history_f = 7.205834e-3, history_numbers = 660))
+        history_charge = 9.416069e-3))
 
 const FINAL_TIME = 30.0
 const TIMES = (10.0, 20.0, 30.0)
@@ -76,6 +75,11 @@ const POINTS = (nx = 64, nv = 1024, shifts = 2)
 const RANKS = (1, 2, 3, 4, 6, 8, 11, 15, 20)
 const TIME_SPLINES = (12, 16, 24, 32, 48, 64, 96)
 
+# The part `order`: windows of the lengths `hs` up to `t`, with K modes and nx × nv labels, against the
+# classical Runge–Kutta method with `steps` steps.
+const ORDER = (; problems = PROBLEMS, t = 2.0, hs = (0.5, 0.25, 0.125, 0.0625),
+    K = 8, nx = 32, nv = 256, steps = 1024)
+
 # ---- the sums over labels and over points ----
 
 # The labels are added in this many pieces, so that the result does not depend on the threads.
@@ -83,6 +87,8 @@ const PIECES = 16
 
 # The density coefficients (2 / L) Σ w cos(j k₁ x) and (2 / L) Σ w sin(j k₁ x), j = 1, …, K.
 function density(x::AbstractVector{T}, w, k₁, K) where {T}
+    length(w) == length(x) || throw(DimensionMismatch(
+        "density: $(length(x)) positions have $(length(w)) weights"))
     parts = zeros(T, 2K, PIECES)
     Threads.@threads for q in 1:PIECES
         r = zeros(T, 2K)
@@ -127,6 +133,13 @@ end
 
 # ---- a stored history of kicks and drifts ----
 
+# The number of steps of the length h that end at the time t.
+function step_count(t, h)
+    n = round(Int, t / h)
+    n * h ≈ t || throw(ArgumentError("step_count: no step of the length $h ends at t = $t"))
+    return n
+end
+
 # `force[:, i, n]` belongs to the kick i of the step n, whose length is `kicks[i]`. `drifts[i]` comes
 # before it, and the last drift ends the step.
 struct KickHistory{T}
@@ -165,7 +178,7 @@ is the history of the force in `K` modes and `charge`, the density coefficients 
 function splitting_reference(p, (; nx, nv, dt, K), t; T = Float64)
     2K < nx ||
         throw(ArgumentError("splitting_reference: $K modes need more than $nx points"))
-    n, k₁ = round(Int, t / dt), T(p.k)
+    n, k₁ = step_count(t, dt), T(p.k)
     x = T[period(p) * (i - 1) / nx for i in 1:nx]
     v = T[p.wide * (2 * (j - 1) / nv - 1) for j in 1:nv]
     kx, kv = k₁ .* T.(0:(nx ÷ 2)), T(pi / p.wide) .* T.(0:(nv ÷ 2))
@@ -206,7 +219,7 @@ result is that history. See M. Kirchhart and R. P. Wilhelm, SIAM J. Sci. Comput.
 (2024), doi:10.1137/23M154710X.
 """
 function numerical_flow_iteration(p, K, nx, nv, dt, t; T = Float64)
-    n, L, k₁ = round(Int, t / dt), T(period(p)), T(p.k)
+    n, L, k₁ = step_count(t, dt), T(period(p)), T(p.k)
     (a, b), h = T.(p.cut), T(dt)
     x = vec([L * T(i - 1 // 2) / nx for i in 1:nx, _ in 1:nv])
     v = vec([a + (b - a) * T(j - 1 // 2) / nv for _ in 1:nx, j in 1:nv])
@@ -297,13 +310,19 @@ end
 
 # ---- the labels ----
 
+# The integer next to n (√5 - 1) / 2 that has no common divisor with n.
+function lattice_generator(n)
+    target = n * (sqrt(5) - 1) / 2
+    near = round(Int, target)
+    return argmin(g -> abs(g - target), filter(g -> gcd(g, n) == 1, (near - 50):(near + 50)))
+end
+
 # Labels on a lattice of `n` points with a random shift: the point j is (j / n, j g / n) + shift in the
-# unit square, with g the number next to n (√5 - 1) / 2 that has no common divisor with n.
+# unit square, with g = lattice_generator(n).
 function lattice_labels(p, n, seed; T = Float64)
     r = StableRNG(seed)
     s₁, s₂ = rand(r), rand(r)
-    target = round(Int, n * (sqrt(5) - 1) / 2)
-    g = argmin(g -> abs(g - target), filter(g -> gcd(g, n) == 1, max(1, target - 50):(target + 50)))
+    g = lattice_generator(n)
     (a, b), L = p.cut, period(p)
     x = [L * mod(j / n + s₁, 1) for j in 0:(n - 1)]
     v = [a + (b - a) * mod(mod(j * g, n) / n + s₂, 1) for j in 0:(n - 1)]
@@ -463,14 +482,14 @@ function commit(dir = @__DIR__)
     end
 end
 
-# The table of a part. Its first line names the commit, the Julia version and the threads.
-function write_table(name, rows)
+# The table of a part. Its first line names the commit `revision`, the Julia version and the threads.
+function write_table(name, rows, revision)
     columns = unique(Iterators.flatten(keys.(rows)))
     show_value(x::AbstractFloat) = string(stored(x))
     show_value(x) = string(x)
     path = results_path("flow_map_$name.tsv")
     open(path, "w") do io
-        println(io, "# commit: ", commit(), ", Julia ",
+        println(io, "# commit: ", revision, ", Julia ",
             VERSION, ", ", Threads.nthreads(), " threads")
         println(io, join(columns, '\t'))
         for row in rows
@@ -492,8 +511,25 @@ function dual_residual_or_nan(sol, n)
     end
 end
 
-# The rows of one run of the flow-map method: one for each time. `second_singular_value` is the largest
-# σ₂ / σ₁ of the potential of a window.
+# The reports of a run up to the end of its window `n`. `second_singular_value` is the largest σ₂ / σ₁
+# of the potential of a window.
+function run_reports(sol, row, n)
+    kicks = 5 * row.substeps * n
+    return (;
+        status = all(sol.converged[1:n]) ? "converged" : "unconverged",
+        numbers = 4 * row.K * n, kicks,
+        # the solve of a window ends with one more sweep of all labels, from its best iterate
+        kicks_of_labels = 5 * row.substeps * sum(sol.iterations[1:n]) + kicks,
+        energy = maximum(abs, sol.energy[1:(n + 1)] ./ sol.energy[1] .- 1),
+        momentum = maximum(abs, sol.momentum[1:(n + 1)] .- sol.momentum[1]),
+        residual = maximum(sol.residual[1:n]), iterations = maximum(sol.iterations[1:n]),
+        singular_value = minimum(sol.singular_value[1:n]),
+        window_number = maximum(sol.window_number[1:n]),
+        second_singular_value = maximum(sol.charge_singular_values[2, 1:n] ./
+                                        sol.charge_singular_values[1, 1:n]))
+end
+
+# The rows of one run of the flow-map method: one for each time.
 function flow_map_records(p, row, T, times, points, reference, charge)
     start = time()
     modes, d = FourierModes(period(p), row.K), row_labels(p, row)
@@ -509,22 +545,11 @@ function flow_map_records(p, row, T, times, points, reference, charge)
     end
     N, seconds = length(sol.residual), time() - start
     records = map(times) do t
-        n = round(Int, t / row.h)
+        n = step_count(t, row.h)
         e = errors(solution_values(sol, t, points), reference[t], p)
-        kicks = 5 * row.substeps * n
-        numbers = 4 * row.K * n
+        reports = run_reports(sol, row, n)
         record = (;
-            setting..., t, status = all(sol.converged[1:n]) ? "converged" : "unconverged",
-            e.f, e.charge, numbers, per_time = numbers / t, kicks,
-            # the solve of a window ends with one more sweep of all labels, from its best iterate
-            kicks_of_labels = 5 * row.substeps * sum(sol.iterations[1:n]) + kicks,
-            energy = maximum(abs, sol.energy[1:(n + 1)] ./ sol.energy[1] .- 1),
-            momentum = maximum(abs, sol.momentum[1:(n + 1)] .- sol.momentum[1]),
-            residual = maximum(sol.residual[1:n]), iterations = maximum(sol.iterations[1:n]),
-            singular_value = minimum(sol.singular_value[1:n]),
-            window_number = maximum(sol.window_number[1:n]),
-            second_singular_value = maximum(sol.charge_singular_values[2, 1:n] ./
-                                            sol.charge_singular_values[1, 1:n]),
+            setting..., t, e.f, e.charge, reports..., per_time = reports.numbers / t,
             dual_residual = row.name in DUAL_ROWS ? dual_residual_or_nan(sol, n) : "-")
         n == N || return record
         return (; record...,
@@ -535,19 +560,24 @@ function flow_map_records(p, row, T, times, points, reference, charge)
     return records, sol
 end
 
-# The smallest compressions of a run, in the order of their numbers: the first with a charge error of at
-# most the limit, and the first with an error of at most 1.5 times that of the run. `own` is the last
-# record of the run, whose status goes to its compressions. A potential with M modes has at most the
-# rank 2M, and one with m splines or all 2N time functions at most the rank m or 2N, so a candidate
-# with a higher rank is left out.
-function compression_records(p, sol, substeps, own, points, reference)
-    φ = sol.potential
-    N, T = size(φ.coefficients, 3), last(φ.times)
+# The rank R, the modes M and the splines m of each compression of φ that keeps fewer numbers than φ, in
+# the order of the numbers. A potential with M modes has at most the rank 2M, and one with m splines or
+# all 2N time functions at most the rank m or 2N, so a candidate with a higher rank is left out.
+function compression_candidates(φ)
+    N = size(φ.coefficients, 3)
     candidates = [(R, M, m)
                   for R in RANKS, M in 1:φ.modes.K, m in (0, TIME_SPLINES...)
                   if R <= 2M && m <= 2N && R <= (m > 0 ? m : 2N) &&
                          compressed_numbers(R, M, m, N) < length(φ.coefficients)]
-    sort!(vec(candidates); by = c -> (compressed_numbers(c..., N), c))
+    return sort!(vec(candidates); by = c -> (compressed_numbers(c..., N), c))
+end
+
+# The smallest compressions of a run, in the order of their numbers: the first with a charge error of at
+# most the limit, and the first with an error of at most 1.5 times that of the run. `own` is the last
+# record of the run, whose status goes to its compressions.
+function compression_records(p, sol, substeps, own, points, reference)
+    φ = sol.potential
+    N, T = size(φ.coefficients, 3), last(φ.times)
     record((R, M, m), name) = begin
         H = kick_history(compress(φ, R, M, m), substeps)
         e = errors(history_values(H, N, p, points), reference, p)
@@ -563,7 +593,7 @@ function compression_records(p, sol, substeps, own, points, reference)
     targets = Dict("compressed to the limit" => charge_limit(p),
         "compressed to the error of the run" => 1.5 * own.charge)
     found = NamedTuple[record((1, φ.modes.K, 0), "rank 1")]
-    for c in candidates
+    for c in compression_candidates(φ)
         isempty(targets) && break
         # a candidate that fails on a quarter of the points by more than a factor of 2 is left out
         quick(c) <= 2 * maximum(values(targets)) || continue
@@ -590,7 +620,7 @@ function problem_part(
         fine = REFERENCE, coarse = COARSE_REFERENCE)
     at = error_points(p, points)
     reference = splitting_reference(p, fine, T)
-    values_of(R, dt) = Dict(t => history_values(R.history, round(Int, t / dt), p, at)
+    values_of(R, dt) = Dict(t => history_values(R.history, step_count(t, dt), p, at)
     for t in times)
     f = values_of(reference, fine.dt)
     charge = reference.charge[:, end]
@@ -637,7 +667,7 @@ function baseline_records(p, row, record, T, times, points, reference, charge)
     H = numerical_flow_iteration(p, row.K, 4 * row.K, 512, dt, T)
     seconds = time() - start
     for t in times
-        n = round(Int, t / dt)
+        n = step_count(t, dt)
         numbers = 2 * row.K * n
         e = errors(history_values(H, n, p, points), reference[t], p)
         push!(records,
@@ -661,7 +691,7 @@ function baseline_records(p, row, record, T, times, points, reference, charge)
     setting = (; row = "Gauss collocation", method = "Gauss",
         row.K, labels = length(x), row.h, t = T)
     try
-        y, _, sweeps = gauss_collocation(x, v, w, p.k, row.K, row.h, round(Int, T / row.h))
+        y, _, sweeps = gauss_collocation(x, v, w, p.k, row.K, row.h, step_count(T, row.h))
         seconds = time() - start
         push!(records,
             (; setting..., status = "converged",
@@ -675,13 +705,12 @@ function baseline_records(p, row, record, T, times, points, reference, charge)
     return records
 end
 
-# The largest error of a label at t = 2 for each length of the window, with 8 modes and nx × nv labels.
-# The particle-in-cell method takes 5 steps in a window, one for each kick of the flow map.
-function order_part(; problems = PROBLEMS, t = 2.0, hs = (0.5, 0.25, 0.125, 0.0625),
-        nx = 32, nv = 256, steps = 1024)
+# The largest error of a label at the time t for each length of the window. The particle-in-cell method
+# takes 5 steps in a window, one for each kick of the flow map.
+function order_part(; settings = ORDER)
+    (; problems, t, hs, K, nx, nv, steps) = settings
     records = NamedTuple[]
     for (name, p) in pairs(problems)
-        K = 8
         modes = FourierModes(period(p), K)
         d = flow_map_labels(p.f₀, modes, p.cut, nx, nv)
         x, v, w = positions(d), velocities(d), weights(d)
@@ -690,9 +719,9 @@ function order_part(; problems = PROBLEMS, t = 2.0, hs = (0.5, 0.25, 0.125, 0.06
         run_package(h) = (s = run!(FlowMapIntegrator(p.f₀, d, modes, (0.0, t), h)).labels;
             (positions(s), velocities(s)))
         methods = ("flow map" => run_package,
-            "Gauss" => h -> gauss_collocation(x, v, w, p.k, K, h, round(Int, t / h)),
+            "Gauss" => h -> gauss_collocation(x, v, w, p.k, K, h, step_count(t, h)),
             "particle in cell" =>
-                h -> particle_in_cell(x, v, w, p.k, K, h / 5, round(Int, 5t / h)))
+                h -> particle_in_cell(x, v, w, p.k, K, h / 5, step_count(t, h / 5)))
         for (method, step) in methods
             last_error = NaN
             for h in hs
@@ -713,8 +742,8 @@ function structure_part(; n = 10, h = 0.25, K = 4)
     L = 4pi
     x, v, w = random_labels(20, L)
     records = NamedTuple[]
-    add(claim, method, value) = push!(records, (;
-        claim, method, h, windows = n, defect = value))
+    setting = (; K, labels = length(x), h, windows = n)
+    add(claim, method, defect) = push!(records, (; claim, method, setting..., defect))
     package(x, v, w) = (
         d = run_labels(x, v, w, L, K, h, n).labels; (positions(d), velocities(d)))
     # 1: a label of weight zero is a characteristic of the field of the others
@@ -737,11 +766,13 @@ end
 const PARTS = Dict("order" => order_part, "structure" => structure_part,
     (String(name) => (() -> problem_part(p)) for (name, p) in pairs(PROBLEMS))...)
 
-function main(args)
+function main(args; read_commit = commit)
     o = parse_arguments(args; part = "structure")
     part = choose(PARTS, "part", o.part)
+    # a part can take half an hour, and the checkout can move in this time, so the commit is read first
+    revision = read_commit()
     BLAS.set_num_threads(1)     # the threads of Julia share the sums over the labels
-    println("wrote ", write_table(o.part, part()))
+    println("wrote ", write_table(o.part, part(), revision))
     return nothing
 end
 

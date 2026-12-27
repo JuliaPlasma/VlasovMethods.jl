@@ -43,6 +43,45 @@ x, v, w = R.positions(nodes), R.velocities(nodes), R.weights(nodes)
         changed(row) = count(key -> row[key] != base[key], (:K, :h, :nx, :nv, :shift))
         @test all(row -> changed(row) == 1, rows[4:end])
     end
+
+    # each problem: k, the cuts, and f₀ at x = 1 and v = 3, rounded from its formula in 200 bits;
+    # the beam gives 18 % of the third value
+    @test [(p.k, p.cut, p.wide, p.vmax) for p in R.PROBLEMS] ==
+          [(0.5, (-6, 6), 8, 6), (0.5, (-6, 6), 8, 6), (0.3, (-6, 7.5), 10, 10)]
+    @test R.period.(values(R.PROBLEMS)) == (4pi, 4pi, 2pi / 0.3)
+    values_at_point = [p.f₀(1.0, 3.0) for p in R.PROBLEMS]
+    @test values_at_point≈[
+        0.006376504853567175, 0.04163682650490832, 0.004735314338559282] rtol=1e-14
+    # each row: the modes, the window, the substeps, the places, the velocities and the shift
+    for (p, (nv₈, nv₁₂, nv₁₆)) in zip(
+        R.PROBLEMS, ((2304, 3328, 4352), (2304, 3328, 4352), (1536, 2304, 2816)))
+        listed = [
+            (8, 0.25, 1, 32, nv₈, 0),
+            (12, 0.25, 1, 48, nv₁₂, 0),
+            (16, 0.25, 1, 64, nv₁₆, 0),
+            (12, 0.5, 1, 48, nv₁₂, 0),
+            (12, 1.0, 2, 48, nv₁₂, 0),
+            (12, 0.25, 1, 96, nv₁₂, 0),
+            (12, 0.25, 1, 48, 2nv₁₂, 0),
+            (12, 0.25, 1, 48, nv₁₂, 1),
+            (12, 0.25, 1, 48, nv₁₂, 2)]
+        @test [(row.K, row.h, row.substeps, row.nx, row.nv, row.shift)
+               for row in R.flow_map_rows(p)] == listed
+    end
+    @test R.DUAL_ROWS == ("K=12", "h=0.5", "h=1, 2 substeps")
+    @test R.REFERENCE == (nx = 256, nv = 2048, dt = 0.1, K = 48)
+    @test R.COARSE_REFERENCE == (nx = 128, nv = 1024, dt = 0.2, K = 32)
+    @test R.POINTS == (nx = 64, nv = 1024, shifts = 2)
+    @test R.ORDER ==
+          (problems = R.PROBLEMS, t = 2, hs = (1 / 2, 1 / 4, 1 / 8, 1 / 16), K = 8,
+        nx = 32, nv = 256, steps = 1024)
+    # the compressions of a run with 12 modes and 120 windows
+    run = SpaceTimePotential(
+        FourierModes(4pi, 12), collect(0.0:0.25:30.0), 0.25, zeros(24, 2, 120))
+    ranks, numbers_of_modes, splines = (unique(sort(getindex.(R.compression_candidates(run), i)))
+    for i in 1:3)
+    @test ranks == [1, 2, 3, 4, 6, 8, 11, 15, 20] && numbers_of_modes == 1:12
+    @test splines == [0, 12, 16, 24, 32, 48, 64, 96]
 end
 
 @testset "the condition" begin
@@ -106,6 +145,10 @@ exact = R.history_values(reference.history, 20, problem, points)
         R.solution_values(sol, 1.0, points)) < 1e-12
     @test_throws r"^ArgumentError: splitting_reference: 16 modes" R.splitting_reference(
         problem, (; settings(0.5)..., K = 16), 1.0)
+    # no step of the length 0.3 ends at t = 1
+    @test_throws r"^ArgumentError: step_count: " R.splitting_reference(problem, settings(0.3), 1.0)
+    @test_throws r"^ArgumentError: step_count: " R.numerical_flow_iteration(
+        problem, 4, 16, 64, 0.3, 1.0)
 
     # the bump on the tail is not even in v, so its density has sines after the start
     bump = R.PROBLEMS.bump_on_tail
@@ -140,6 +183,8 @@ end
     y, _, u = R.random_labels(20, 4pi)
     F = R.kick!(zero(y), y, R.force_coefficients(R.density(y, u, k₁, 8), k₁), k₁, 1.0)
     @test largest(F, R.force(y, y, u, 4pi, 8)) < 1e-12
+    @test_throws r"^DimensionMismatch: density: 20 positions have 19 weights" R.density(
+        y, u[1:19], k₁, 8)
     X = R.runge_kutta(x, v, w, k₁, 8, 1.0, 256)
     pic(n) = largest(R.particle_in_cell(x, v, w, k₁, 8, 1 / n, n)[1], X[1])
     @test 3.7 < pic(10) / pic(20) < 4.3
@@ -192,6 +237,10 @@ end
     @test largest(sort(x₁), sort(R.positions(R.lattice_labels(problem, 4000, 2)))) > 1e-5
     # no two labels have the same velocity
     @test minimum(diff(sort(v₁))) ≈ 12 / 4000
+    # the numbers of the rows with a shift: 98727.22 and 68349.61 are the unrounded ones, and 98725 is
+    # as far as 98729 from the rounded one
+    @test R.lattice_generator(48 * 3328) == 98729 && R.lattice_generator(48 * 2304) == 68351
+    @test mod(v₁[2] - v₁[1], 12) ≈ 12 * R.lattice_generator(4000) / 4000
     # a row with a shift has these labels, and a row without one has the mesh
     row = (; K = 8, nx = 18, nv = 64, shift = 0)
     @test R.positions(R.row_labels(problem, row)) == x
@@ -230,6 +279,30 @@ end
     @test eltype(R.lattice_labels(problem, 100, 1; T = Float32)) == Float32
 end
 
+@testset "the reports of a run" begin
+    # a run of 4 windows whose reports are replaced, so that each value up to the window 3 is known and
+    # the window 4 has the largest or smallest one
+    sol = run!(FlowMapIntegrator(problem.f₀, nodes, modes, (0.0, 1.0), 0.25))
+    sol.converged .= [false, true, true, true]
+    sol.energy .= [2.0, 1.0, 2.5, 2.0, 9.0]
+    sol.momentum .= [1.0, 1.25, 0.25, 1.0, 9.0]
+    sol.residual .= [1.0, 3.0, 2.0, 9.0]
+    sol.iterations .= [4, 7, 5, 99]
+    sol.singular_value .= [0.5, 0.25, 0.375, 0.125]
+    sol.window_number .= [0.25, 0.5, 0.375, 0.875]
+    sol.charge_singular_values[1, :] .= [2.0, 4.0, 4.0, 1.0]
+    sol.charge_singular_values[2, :] .= [1.0, 1.0, 3.0, 1.0]
+    row = (; K = 8, substeps = 2)
+    # an early window that did not converge marks each later time
+    @test R.run_reports(sol, row, 3) == (status = "unconverged", numbers = 96, kicks = 30,
+        kicks_of_labels = 190, energy = 0.5, momentum = 0.75, residual = 3.0, iterations = 7,
+        singular_value = 0.25, window_number = 0.5, second_singular_value = 0.75)
+    # and a later one does not mark an earlier time
+    sol.converged .= [true, true, true, false]
+    @test R.run_reports(sol, row, 3).status == "converged"
+    @test R.run_reports(sol, row, 4).status == "unconverged"
+end
+
 @testset "the parts and their tables" begin
     small = [(; name, K, h = 0.25, substeps = 1, nx = 4K, nv = 64, shift = 0)
              for (name, K) in (("K=8", 3), ("K=12", 4))]
@@ -246,6 +319,8 @@ end
     @test last_of("particles, equal evaluations").kicks_of_labels ==
           last_of("K=12").kicks_of_labels
     @test last_of("compressed to the limit").charge <= R.charge_limit(problem)
+    @test last_of("compressed to the limit").kicks == last_of("K=12").kicks == 20
+    @test [r.kicks for r in records if r.row == "K=12"] == [10, 20]
     @test last_of("Gauss collocation").label_charge < 1e-3
     # the stored numbers over 4 windows with 4 modes and 1024 labels
     @test last_of("K=12").numbers == last_of("Gauss collocation").numbers == 4 * 4 * 4
@@ -258,8 +333,9 @@ end
     @test last(records_of_one).status == "not_met"
     @test unique(r.method for r in records_of_one) == ["splitting", "flow map"]
     R.RESULTS_DIR[] = mktempdir()
-    head, text... = readlines(R.write_table("small", records))
-    @test occursin(r"^# commit: ([0-9a-f]{40}(-dirty)?|unknown), Julia 1\.\S+, \d+ threads$", head)
+    head, text... = readlines(R.write_table("small", records, "c"^40))
+    @test occursin(r"^# commit: c{40}, Julia 1\.\S+, \d+ threads$", head)
+    @test occursin(r"^([0-9a-f]{40}(-dirty)?|unknown)$", R.commit())
     @test R.commit(mktempdir()) == "unknown"
     lines = split.(text, '\t')
     @test length(lines) == length(records) + 1 && allequal(length.(lines))
@@ -278,8 +354,10 @@ end
         problem, only(long), 5.0, (5.0,), points, Dict(5.0 => exact), reference.charge[:, end])
     @test only(records).status == "unconverged"
 
-    order = R.order_part(; problems = (; landau = problem), t = 1.0,
-        hs = (0.25, 0.125), nx = 18, nv = 64, steps = 256)
+    order = R.order_part(;
+        settings = merge(R.ORDER,
+        (; problems = (; landau = problem), t = 1.0,
+            hs = (0.25, 0.125), nx = 18, nv = 64, steps = 256)))
     slopes = Dict(r.method => r.order for r in order if r.h == 0.125)
     @test 3.7 < slopes["flow map"] < 4.3 && 3.7 < slopes["Gauss"] < 4.3 &&
           1.9 < slopes["particle in cell"] < 2.1
@@ -299,9 +377,47 @@ end
     finally
         BLAS.set_num_threads(blas_threads)
     end
-    @test length(readlines(joinpath(results, "flow_map_structure.tsv"))) == 2 + 5
+    _, columns, rows... = split.(
+        readlines(joinpath(results, "flow_map_structure.tsv")), '\t')
+    @test length(rows) == 5
+    # 20 labels, 4 modes and 10 windows of 0.25
+    @test all(rows) do row
+        cells = Dict(zip(columns, row))
+        [cells[c] for c in ("labels", "K", "windows", "h")] == ["20", "4", "10", "0.25"]
+    end
+    # the table names the commit from before the part, although the checkout moves while it runs
+    checkout = Ref("a"^40)
+    R.PARTS["moving"] = () -> (checkout[] = "b"^40; [(; row = "x")])
+    try
+        R.main(["--part", "moving", "--results-dir", results, "--runs-dir", mktempdir()];
+            read_commit = () -> checkout[])
+    finally
+        delete!(R.PARTS, "moving")
+    end
+    @test contains(readline(joinpath(results, "flow_map_moving.tsv")), "commit: $("a"^40),")
     @test_throws r"^ArgumentError: unknown part `unknown`" R.main([
         "--part", "unknown", "--results-dir", mktempdir(), "--runs-dir", mktempdir()])
+end
+
+@testset "the methods beside a row" begin
+    # a density with jumps in v, so that the sums depend on the number of velocities
+    rough = merge(problem, (; f₀ = (x, v) -> abs(v) < 1 ? (1 + cos(x / 2) / 2) / 2 : 0.0))
+    row = (; name = "K=12", K = 4, h = 0.25, substeps = 1, nx = 16, nv = 64, shift = 0)
+    records = R.baseline_records(
+        rough, row, (; kicks = 4, kicks_of_labels = 8, numbers = 64),
+        1.0, (1.0,), points, Dict(1.0 => exact), reference.charge[:, end])
+    # the full history has 4K × 512 points
+    charge_of(nv) = R.errors(
+        R.history_values(R.numerical_flow_iteration(rough, 4, 16, nv, 0.25, 1.0), 4, rough, points),
+        exact, rough).charge
+    @test records[1].labels == 16 * 512
+    @test records[1].charge≈charge_of(512) rtol=1e-10
+    @test !isapprox(records[1].charge, charge_of(256); rtol = 1e-6)
+    # each sweep of the Gauss method kicks all labels at 2 nodes
+    d = R.row_labels(rough, row)
+    sweeps = R.gauss_collocation(
+        R.positions(d), R.velocities(d), R.weights(d), rough.k, 4, 0.25, 4)[3]
+    @test records[end].kicks_of_labels == 2 * sweeps
 end
 
 @testset "rows that stop and targets that are not met" begin
@@ -334,7 +450,8 @@ end
     @test [r.status for r in unknown] == ["converged", "converged"]
     @test all(r -> isnan(r.dual_residual) && isfinite(r.f) && isfinite(r.charge), unknown)
     @test "Gauss collocation" in [r.row for r in records] && records[end].row == "condition"
-    @test count(contains("\tNaN\t"), readlines(R.write_table("fast", records))) == 2
+    @test count(contains("\tNaN\t"), readlines(R.write_table("fast", records, "unknown"))) ==
+          2
 
     # only a compression of the full rank gives the run back, and it keeps more numbers than the run;
     # the status of the run goes to the rows of its compressions
