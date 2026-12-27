@@ -1898,7 +1898,7 @@ end
     ci_exp.rhs_history_exp[1] = 5
     ci_exp.rhs_history_exp[2] = -4
     ci_exp.t = T(0.75)
-    gi_exp = CollisionGeometricIntegrator(ci_exp, 1)
+    gi_exp = CollisionGeometricIntegrator(ci_exp, (T(0.2), T(0.3)))
     ci_exp.rhs_history_exp[1] = 0
     ci_exp.rhs_history_exp[2] = 0
     ci_exp.t = zero(T)
@@ -1906,6 +1906,11 @@ end
     @test ci_exp.rhs_history_exp[1] == 5
     @test ci_exp.rhs_history_exp[2] == -4
     @test ci_exp.t == T(0.75)
+    # Verify reset! restores the wrapped model state array directly
+    q_exp_0 = copy(VM.state_array(ci_exp.model))
+    VM.state_array(ci_exp.model) .+= T(0.01)
+    VlasovMethods.reset!(gi_exp)
+    @test VM.state_array(ci_exp.model) == q_exp_0
 
     # 4. Pure B-spline 1D MLB via tspan = (0, 0.3) and (0.2, 0.3) with Δt = 0.1 and init/step!/solve!
     m_ref = spline_mlb_1d(T)
@@ -1996,6 +2001,10 @@ end
     unrep_n = T === Float32 ? 2^24 + 1 : 2^53 + 1
     @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps = .* cannot be represented exactly in " CollisionGeometricIntegrator(
         ci_err, unrep_n)
+    ci_big_t = CollisionIntegrator(m_err, Δt; abstol, max_iters = 1)
+    ci_big_t.t = T === Float32 ? T(1e7) : T(1e14)
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps = 1 produces a non-finite or non-increasing time span " CollisionGeometricIntegrator(
+        ci_big_t, 1)
 
     for bad_bool_span in ((true, T(2)), (zero(T), true))
         @test_throws r"^ArgumentError: CollisionGeometricIntegrator: tspan endpoints must be real numbers, not Bool, got " CollisionGeometricIntegrator(
