@@ -116,7 +116,8 @@ halfway, `div(nₛ - 1, 2) + 1`. The remainders take the floor, so the index nev
 function saved_indices(nₛ::Integer)
     nₛ ≥ 2 || throw(ArgumentError(
         "a sweep saves the initial state and at least one more, got nₛ = $nₛ"))
-    return (nₛ, div(3 * (nₛ - 1), 4) + 1, div(nₛ - 1, 2) + 1)
+    q, r = divrem(nₛ - 1, 4)
+    return (nₛ, 3 * q + div(3 * r, 4) + 1, div(nₛ - 1, 2) + 1)
 end
 
 # Whether the first sample to the right of `w[i]` that differs from it is lower. A history that

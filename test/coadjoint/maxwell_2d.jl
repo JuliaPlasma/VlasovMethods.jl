@@ -583,7 +583,7 @@ end
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 returned non-finite" CoadjointMaxwellState2D(
         basis, (x, y, vx, vy) -> T(Inf), Z, Z, Z, Z)
     if T === Float32
-        @test_throws r"^ArgumentError: CoadjointMaxwellState2D: canonical velocity" CoadjointMaxwellState2D(
+        @test_throws r"^ArgumentError: CoadjointMaxwellState2D: kinetic velocity" CoadjointMaxwellState2D(
             basis, f0, fill(Float32(1e30), Nx, Ny), Z, Z, Z;
             q = Float32(-1e20), project_coulomb = false)
         @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Coulomb-gauge Leray projection produced non-finite" CoadjointMaxwellState2D(

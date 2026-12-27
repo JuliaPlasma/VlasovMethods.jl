@@ -8,6 +8,7 @@
 
 using GeometricBrackets: Arakawa, poisson_apply
 import GeometricSolvers
+import HDF5
 using HDF5: h5open, h5read
 using LinearAlgebra: dot, norm
 using PoissonSolvers: FFTWBasis, Potential, solve
@@ -16,6 +17,8 @@ using Test
 using VlasovMethods
 
 include("../helpers/allocations.jl")
+
+open_hdf5_files() = HDF5.API.h5f_get_obj_count(HDF5.API.H5F_OBJ_ALL, HDF5.API.H5F_OBJ_FILE)
 
 # `make_grid_model` and `grid_splitting_step_args`
 include(joinpath(@__DIR__, "..", "..", "scripts", "grid_parity_common.jl"))
@@ -255,6 +258,10 @@ end
     # a zero background is even, at the edge of the evenness bound
     @test ParitySplitting(model, (0, 1), 0.1; background = zeros(T, 32)).background ==
           zeros(T, 32)
+    # the evenness bound takes the largest absolute value, so a negative even background is accepted
+    f0_neg = ParitySplitting(model, (0, 1), 0.1; background = -M).background
+    @test eltype(f0_neg) === T
+    @test f0_neg == -M
     # a step count that does not fit an `Int` throws at construction, in the time grid of `run!`
     @test_throws r"^InexactError:" ParitySplitting(model, (0, 1), floatmin(T))
     tols_bad = T === Float32 ? (-eps(T), NaN, Inf, -Inf, 1e39, true, false) :
@@ -412,7 +419,16 @@ end
     method = ParitySplitting(model, (0, 1), 0.05; max_iterations = 0)
     mktempdir() do dir
         file = joinpath(dir, "run.h5")
-        e = thrown(() -> run!(method, file))
+        GC.gc()
+        GC.enable(false)
+        before_handles = open_hdf5_files()
+        e, after_handles = try
+            err = thrown(() -> run!(method, file))
+            (err, open_hdf5_files())
+        finally
+            GC.enable(true)
+        end
+        @test after_handles == before_handles
         @test e isa ErrorException
         @test occursin("MAXITERS", e.msg) && occursin("‖F‖", e.msg) &&
               occursin("iterations", e.msg)

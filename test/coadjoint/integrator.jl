@@ -87,13 +87,13 @@ end
             order = bad_order)
     end
 
-    for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf))
-        @test_throws r"^ArgumentError: CoadjointSplitting: tol" CoadjointSplitting(
+    for bad_tol in (-T(1e-6), T(NaN), T(Inf), -T(Inf), true, false)
+        @test_throws r"^ArgumentError: CoadjointSplitting: tol must be finite and ≥ 0 \(not Bool\)" CoadjointSplitting(
             2; tol = bad_tol)
     end
 
-    for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64))
-        @test_throws r"^ArgumentError: CoadjointSplitting: max_iterations" CoadjointSplitting(
+    for bad_it in (-5, 0, Int64(typemax(Int32)) + 1, typemax(Int64), true, false)
+        @test_throws r"^ArgumentError: CoadjointSplitting: max_iterations must lie in 1:\d+ \(not Bool\)" CoadjointSplitting(
             2; max_iterations = bad_it)
     end
 
@@ -1049,12 +1049,15 @@ include("../helpers/allocations.jl")
         ws = CoadjointWorkspace(d)
         U0 = copy(d.U)
         @test min_allocated(collect, d.Λ) > 0
-        for order in (2, 4)
-            @test min_allocated(
-                coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
-                  0
+        if Base.JLOptions().check_bounds != 1
+            # skipped where a run forces --check-bounds=yes
+            for order in (2, 4)
+                @test min_allocated(
+                    coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
+                      0
+            end
+            @test d.U != U0
         end
-        @test d.U != U0
     end
 end
 

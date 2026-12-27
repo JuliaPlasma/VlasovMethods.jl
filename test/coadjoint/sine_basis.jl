@@ -106,6 +106,15 @@ end
         @test_throws bad_K CoadjointSineBasis(dom, -1; hbar = one(T))
         @test_throws bad_bool CoadjointSineBasis(dom, true; hbar = one(T))
         @test_throws bad_bool CoadjointSineBasis(dom, false; hbar = one(T))
+        bad_dom_bool = r"^ArgumentError: CoadjointSineBasis requires non-Bool domain endpoints"
+        bad_hbar_bool = r"^ArgumentError: CoadjointSineBasis requires a non-Bool hbar > 0"
+        @test_throws bad_dom_bool CoadjointSineBasis((false, true), 4; hbar = one(T))
+        @test_throws bad_dom_bool CoadjointSineBasis((false, one(T)), 4; hbar = one(T))
+        @test_throws bad_dom_bool CoadjointSineBasis((zero(T), true), 4; hbar = one(T))
+        @test_throws bad_dom_bool CoadjointSineBasis{T}((false, true), 4; hbar = one(T))
+        @test_throws bad_hbar_bool CoadjointSineBasis(dom, 4; hbar = true)
+        @test_throws bad_hbar_bool CoadjointSineBasis(dom, 4; hbar = false)
+        @test_throws bad_hbar_bool CoadjointSineBasis{T}(dom, 4; hbar = true)
         # A K whose K + 1 nodes and spacing are not representable in Int.
         bad_K_big = r"^ArgumentError: CoadjointSineBasis requires K < typemax\(Int\)"
         @test_throws bad_K_big CoadjointSineBasis(dom, big(10)^30; hbar = one(T))
@@ -533,10 +542,13 @@ end
         d = _sine_state(T, (0.0, 1.0), 32; hbar = 0.1)
         ws = CoadjointWorkspace(d)
         @test min_allocated(collect, d.Λ) > 0
-        for order in (2, 4)
-            @test min_allocated(
-                coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
-                  0
+        if Base.JLOptions().check_bounds != 1
+            # skipped where a run forces --check-bounds=yes
+            for order in (2, 4)
+                @test min_allocated(
+                    coadjoint_step!, d, CoadjointSplitting(order), ws, T(0.01)) ==
+                      0
+            end
         end
     end
 end

@@ -654,9 +654,11 @@ end
         inf[3, 1] = inf[6, nv] = T(Inf)
 
         ḟ = applied(prob, f)
+        @test eltype(ḟ) === T
         @test all(isfinite, ḟ)
         for g in (normal, nan, inf)
             ḟg = applied(prob, g)
+            @test eltype(ḟg) === T
             @test ḟg == ḟ
             @test all(isfinite, ḟg)
         end
@@ -672,6 +674,7 @@ end
         for seed in 1:5
             f = cut(draw(Xoshiro(seed), T, nx, nv))
             ḟ = applied(prob, f)
+            @test eltype(ḟ) === T
             Ph = cut_h(p, f)
             scale(u) = sqrt(ip(p, u, u) * ip(p, ḟ, ḟ))
 
@@ -723,13 +726,17 @@ end
 
         # nv = 3: the one unknown row has no velocity neighbour among the unknowns
         _, prob3 = bounded_problem(T, 5, 3)
-        @test all(==(0), applied(prob3, draw(Xoshiro(7), T, 5, 3)))
+        ḟ3 = applied(prob3, draw(Xoshiro(7), T, 5, 3))
+        @test eltype(ḟ3) === T
+        @test all(==(0), ḟ3)
 
         # a Dual state takes the buffers of its own cache
         qd = dual12(q)
         ḟd = similar(qd)
         @test rhs!(ḟd, zero(T), qd, params) === ḟd
+        @test eltype(ḟd) === eltype(qd)
         ḟq = vec(applied(prob, reshape(q, nx, nv)))
+        @test eltype(ḟq) === T
         @test maximum(abs, ForwardDiff.value.(ḟd) .- ḟq) ≤ 8nv * eps(T) * maximum(abs, ḟq)
 
         # the allocations of the state's own element type, on the seeded 16 × 64 fixture;
@@ -757,12 +764,14 @@ end
         int = GeometricIntegrator(model, (zero(T), 3dt), dt, GeometricIntegrators.RK4();
             closure = BoundedVelocityClosure())
         q₀ = reshape(Vector(int.equation.ics.q), nx, nv)
+        @test eltype(q₀) === T
         @test all(==(0), q₀[:, [1, nv]])
         @test q₀[:, 2:(nv - 1)] == before[:, 2:(nv - 1)]
         @test model.distribution.values == before
 
         h5file = joinpath(mktempdir(), "grid_vlasov_poisson_bounded.hdf5")
         @test run!(int, h5file) === model.distribution
+        @test eltype(model.distribution.values) === T
         @test all(==(0), model.distribution.values[:, [1, nv]])
         @test model.distribution.values[:, 2:(nv - 1)] != before[:, 2:(nv - 1)]
     end

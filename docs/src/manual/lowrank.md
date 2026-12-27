@@ -652,7 +652,7 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     and the purity Casimir to rounding at every `tol`. The ratio grows with the step and with the
     potentials, and the loss of orthonormality then exceeds rounding: at
     ``\omega_p \Delta t = 5.16`` on a perturbed state it reaches ``10^4`` after 15 steps, with a
-    loss of up to 1747 `eps(T)` in `Float32` (K321 of `KNOWN_ISSUES.md`). Each slice's reference
+    loss of up to 1747 `eps(T)` in `Float32` (#444). Each slice's reference
     energy is applied as an exact phase, and the
     kinetic Cayley argument is ``\tan(\theta/2)`` up to ``|\theta| = \pi/2`` and grows linearly
     beyond, which keeps it monotone in ``\theta``. With ``L = 4\pi``, ``\omega_p = 2`` and
@@ -661,14 +661,14 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     both bases and both orders. That plasma has the one slice ``p_2 = 0``, so its waves do not
     couple to the density: the longitudinal plasma response sets no stability step limit up to
     that step. The Picard iteration converges only up to a step that depends on the state;
-    beyond it, the step throws `ErrorException` and rolls back the state (K222 of
-    `KNOWN_ISSUES.md`). Each Picard iterate solves the Cayley system of each orbital column
+    beyond it, the step throws `ErrorException` and rolls back the state (#388). Each Picard
+    iterate solves the Cayley system of each orbital column
     matrix-free, by the GMRES of GeometricSolvers with restart ``\min(N, 64)``, right-preconditioned
     by the kinetic diagonal of the system, on an operator that applies the potential through the
     1D FFT plans, so the workspace grows as ``O(N R)`` and holds no ``N \times N`` matrix. Each
     solve has a budget of 600 Arnoldi products. Above ``N = 64`` the GMRES restarts, can stall
     where a dense solve would succeed, and the step then also throws `ErrorException` and rolls
-    back (K219 of `KNOWN_ISSUES.md`).
+    back (#386).
     `scripts/maxwell_matrix_free_benchmark.jl` measures the memory and the time of a step.
   - The transverse waves keep a stability step limit with `diamagnetic = true`, because
     ``\Phi_{\mathrm{EM}}`` and the plasma substep are split. On [`CoadjointFourierBasis`](@ref),
@@ -707,7 +707,7 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
 
     The energy of a perturbed state of that plasma stays within 12 % over 30 steps at
     ``\omega_p \Delta t = 2.58`` (in a stable gap between the ``k = 3`` and ``k = 2`` bands) and
-    grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16 (K322 of `KNOWN_ISSUES.md`).
+    grows by a factor of ``7 \cdot 10^4`` in 15 steps at 5.16 (#445).
     `scripts/coadjoint_maxwell_resonance.jl` computes the Fourier bands from the closed-form
     linear map of a mode and measures the growth in the step itself on both bases.
   - The implicit plasma substep trades the longitudinal plasma *stability* limit for a kinetic
@@ -722,7 +722,7 @@ splitting ``\mathcal{H} = \mathcal{H}_{T_1}^{\mathrm{dia}} + \mathcal{H}_V^{\mat
     ``\Phi_{\mathrm{EM}}`` before a plasma substep can move ``\bar{A}_1``, so the frequencies at
     the start of the step do not settle the condition. Beyond it an occupied mode gets an
     ``O(1)`` phase error, and the step can err far more than `diamagnetic = false`, also at small
-    ``\omega_p \Delta t`` (K223 of `KNOWN_ISSUES.md`). At ``\omega_p = 0`` the step takes the
+    ``\omega_p \Delta t`` (#389). At ``\omega_p = 0`` the step takes the
     exact explicit split, so the result jumps as ``\omega_p \to 0``. On a smooth perturbed state,
     in the asymptotic range of both, the error of `diamagnetic = true` is about 1.5 times that of
     `diamagnetic = false` at order 2 and 20 times at order 4 on the Fourier basis, and 2.3 and 49
@@ -801,7 +801,7 @@ to the 2D Coulomb-gauge electromagnetic fields ``(A_x, A_y, E_{\perp,x}, E_{\per
 external field `B0`, zero by default) in `Float32` or
 `Float64`. The kinetic constructor applies the orthogonal 2D Leray projection when
 `project_coulomb = true` (default) and performs positive square-root factorisation with the exact
-canonical velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
+kinetic velocity shift ``(v_x, v_y) = (p_x - q A_x, p_y - q A_y)``. The projection also removes
 the x-Nyquist mode of ``A_x`` and ``E_{\perp,x}`` and the y-Nyquist mode of ``A_y`` and
 ``E_{\perp,y}``: the Nyquist-zeroed first derivative cannot see these modes, so they would not
 couple to the orbitals, and the step, which projects its currents in the same way, keeps them
