@@ -657,14 +657,14 @@ function _check_adapter_step_count(
     W = promote_type(T, Float64)
     q = (W(t1) - W(t0)) / W(Δt)
     isfinite(q) && round(q) < W(typemax(Int)) || throw(ArgumentError(
-        "CollisionGeometricIntegrator: step count for timespan ($t0, $t1) and Δt = $Δt exceeds representable Int range"))
+        "CollisionGeometricIntegrator: step count for timespan ($(_short_scalar_str(t0)), $(_short_scalar_str(t1))) and Δt = $(_short_scalar_str(Δt)) exceeds representable Int range"))
     nt = GeometricEquations.ntimesteps((t0, t1), Δt)
     if expected_n === nothing
         nt ≥ 1 || throw(ArgumentError(
-            "CollisionGeometricIntegrator: tspan width $(t1 - t0) produces 0 steps (< 1) for Δt = $Δt"))
+            "CollisionGeometricIntegrator: tspan width $(_short_scalar_str(t1 - t0)) produces 0 steps (< 1) for Δt = $(_short_scalar_str(Δt))"))
     elseif nt != expected_n
         throw(ArgumentError(
-            "CollisionGeometricIntegrator: nsteps = $expected_n cannot be represented exactly in $T with Δt = $Δt (gives $nt steps)"))
+            "CollisionGeometricIntegrator: nsteps = $expected_n cannot be represented exactly in $T with Δt = $(_short_scalar_str(Δt)) (gives $nt steps)"))
     end
     return nt
 end

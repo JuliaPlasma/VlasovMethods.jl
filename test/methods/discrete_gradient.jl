@@ -24,7 +24,7 @@ include("../helpers/pairwise_landau.jl")
     @test VlasovMethods.AVFGradient === VlasovMethods.MeanValueGradient
     @test !isdefined(VlasovMethods, :DiscreteGradient)
     @test !isdefined(VlasovMethods, :_gauss_legendre_rule)
-    @test VM.discrete_gradient! === GeometricIntegrators.discrete_gradient!
+    @test getfield(VM, :discrete_gradient!) === GeometricIntegrators.discrete_gradient!
     @test GonzalezGradient() isa GeometricIntegrators.AbstractDiscreteGradient
     @test MeanValueGradient(5) isa GeometricIntegrators.AbstractDiscreteGradient
     @test AVFGradient(5) isa GeometricIntegrators.AbstractDiscreteGradient
@@ -1546,10 +1546,10 @@ end
     empty_pw = build(zeros(T, 2, 0), zeros(T, 0))
     empty_g = zeros(T, 2, 0)
     for rule in (GonzalezGradient(), AVFGradient(3), MeanValueGradient(2))
-        @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" VM.discrete_gradient!(
+        @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" GeometricIntegrators.discrete_gradient!(
             empty_g, zeros(T, 2, 0), zeros(T, 2, 0), empty_pw, rule)
         if T === Float64
-            @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" VM.discrete_gradient!(
+            @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" GeometricIntegrators.discrete_gradient!(
                 empty_g, zeros(Float64, 2, 0), zeros(Float32, 2, 0), empty_pw, rule)
         end
     end
@@ -1559,9 +1559,9 @@ end
         smlb_int = spline_mlb_1d(Float64)
         f0_int = round.(Int, 100 .* smlb_int.distribution.coefficients)
         f1_int = f0_int .+ 1
-        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Int64 cannot hold Float64 values without narrowing$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Int64 cannot hold Float64 values without narrowing$" GeometricIntegrators.discrete_gradient!(
             similar(f0_int), f0_int, f1_int, smlb_int, GonzalezGradient())
-        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Float32 cannot hold Float64 values without narrowing$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Float32 cannot hold Float64 values without narrowing$" GeometricIntegrators.discrete_gradient!(
             zeros(Float32, size(f0_int)), f0_int, f1_int, smlb_int, AVFGradient(3))
     end
 
@@ -1590,24 +1590,26 @@ end
             u1_bad = copy(u1)
             u1_bad[firstindex(u1_bad) + 2] = bad
             for rule in (GonzalezGradient(), AVFGradient(3))
-                @test_throws err_pat VM.discrete_gradient!(g_out, u0_bad, u1, model, rule)
-                @test_throws err_pat VM.discrete_gradient!(g_out, u0, u1_bad, model, rule)
+                @test_throws err_pat GeometricIntegrators.discrete_gradient!(
+                    g_out, u0_bad, u1, model, rule)
+                @test_throws err_pat GeometricIntegrators.discrete_gradient!(
+                    g_out, u0, u1_bad, model, rule)
             end
         end
 
         vbuf = VM._dg_node_buffer(model, T)
         gbuf = VM._dg_grad_buffer(model, T)
-        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_v`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_v`$" GeometricIntegrators.discrete_gradient!(
             vbuf, u0, u1, model, GonzalezGradient())
-        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_grad`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_grad`$" GeometricIntegrators.discrete_gradient!(
             gbuf, u0, u1, model, AVFGradient(3))
-        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v0`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v0`$" GeometricIntegrators.discrete_gradient!(
             g_out, vbuf, u1, model, GonzalezGradient())
-        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v1`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v1`$" GeometricIntegrators.discrete_gradient!(
             g_out, u0, vbuf, model, GonzalezGradient())
-        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v0`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v0`$" GeometricIntegrators.discrete_gradient!(
             g_out, gbuf, u1, model, AVFGradient(3))
-        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v1`$" VM.discrete_gradient!(
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v1`$" GeometricIntegrators.discrete_gradient!(
             g_out, u0, gbuf, model, AVFGradient(3))
     end
 end
@@ -1630,8 +1632,8 @@ end
     rule_M = GonzalezGradient(M)
     g_euc = similar(f0)
     g_M = similar(f0)
-    VM.discrete_gradient!(g_euc, f0, f1, smlb, GonzalezGradient())
-    VM.discrete_gradient!(g_M, f0, f1, smlb, rule_M)
+    GeometricIntegrators.discrete_gradient!(g_euc, f0, f1, smlb, GonzalezGradient())
+    GeometricIntegrators.discrete_gradient!(g_M, f0, f1, smlb, rule_M)
     ΔS = VM.entropy_value(f1, smlb) - VM.entropy_value(f0, smlb)
     @test eltype(g_M) === T
     @test abs(ΔS - dot(f1 .- f0, g_M)) ≤
@@ -1660,22 +1662,27 @@ end
     if Base.JLOptions().code_coverage == 0
         @test _alloc5(copy_first_5, g_M, f0, f1, smlb, AVFGradient(5)) > 0
         for rule in (GonzalezGradient(), rule_M, AVFGradient(5), MeanValueGradient(3))
-            @test _alloc5(VM.discrete_gradient!, g_M, f0, f1, smlb, rule) == 0
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_M, f0, f1, smlb, rule) == 0
         end
         for rule in (GonzalezGradient(), AVFGradient(5), MeanValueGradient(3))
-            @test _alloc5(VM.discrete_gradient!, g_2, f0_2, f1_2, smlb2, rule) == 0
-            @test _alloc5(VM.discrete_gradient!, g_l, f0_l, f1_l, slan2, rule) == 0
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_2, f0_2, f1_2, smlb2, rule) == 0
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_l, f0_l, f1_l, slan2, rule) == 0
         end
-        @test _alloc5(VM.discrete_gradient!, g_pw, v0_pw, v1_pw, pw_m, rule_M_pw) == 0
+        @test _alloc5(
+            GeometricIntegrators.discrete_gradient!, g_pw, v0_pw, v1_pw, pw_m, rule_M_pw) ==
+              0
     end
     for rule in (GonzalezGradient(), rule_M, AVFGradient(5), MeanValueGradient(3))
-        @inferred VM.discrete_gradient!(g_M, f0, f1, smlb, rule)
+        @inferred GeometricIntegrators.discrete_gradient!(g_M, f0, f1, smlb, rule)
     end
     for rule in (GonzalezGradient(), AVFGradient(5), MeanValueGradient(3))
-        @inferred VM.discrete_gradient!(g_2, f0_2, f1_2, smlb2, rule)
-        @inferred VM.discrete_gradient!(g_l, f0_l, f1_l, slan2, rule)
+        @inferred GeometricIntegrators.discrete_gradient!(g_2, f0_2, f1_2, smlb2, rule)
+        @inferred GeometricIntegrators.discrete_gradient!(g_l, f0_l, f1_l, slan2, rule)
     end
-    @inferred VM.discrete_gradient!(g_pw, v0_pw, v1_pw, pw_m, rule_M_pw)
+    @inferred GeometricIntegrators.discrete_gradient!(g_pw, v0_pw, v1_pw, pw_m, rule_M_pw)
 
     # ForwardDiff.Dual Jacobian accuracy at x != f0 (vs central finite differences) and at
     # x == f0 (vs 0.5 * ∇²S_h(f0)), joint (v0, v1) Jacobian, primal cache immutability,
@@ -1695,17 +1702,18 @@ end
         saved_buf2 = copy(smlb.cache[T].dg_cache.buf2)
         J = ForwardDiff.jacobian(f1_pos) do x
             out = similar(x)
-            VM.discrete_gradient!(out, f0, x, smlb, rule)
+            GeometricIntegrators.discrete_gradient!(out, f0, x, smlb, rule)
             return out
         end
         J_coinc = ForwardDiff.jacobian(f0) do x
             out = similar(x)
-            VM.discrete_gradient!(out, f0, x, smlb, rule)
+            GeometricIntegrators.discrete_gradient!(out, f0, x, smlb, rule)
             return out
         end
         J_joint = ForwardDiff.jacobian(vcat(f0, f0)) do xy
             out = similar(xy, n)
-            VM.discrete_gradient!(out, @view(xy[1:n]), @view(xy[(n + 1):(2n)]), smlb, rule)
+            GeometricIntegrators.discrete_gradient!(
+                out, @view(xy[1:n]), @view(xy[(n + 1):(2n)]), smlb, rule)
             return out
         end
         @test smlb.cache[T].dg_cache.buf1 == saved_buf1
@@ -1720,8 +1728,8 @@ end
             hj = h_rel * abs(f1_pos[j])
             xp[j] = f1_pos[j] + hj
             xm[j] = f1_pos[j] - hj
-            VM.discrete_gradient!(gp, f0, xp, smlb, rule)
-            VM.discrete_gradient!(gm, f0, xm, smlb, rule)
+            GeometricIntegrators.discrete_gradient!(gp, f0, xp, smlb, rule)
+            GeometricIntegrators.discrete_gradient!(gm, f0, xm, smlb, rule)
             J_fd[:, j] .= (gp .- gm) ./ (T(2) * hj)
             xp[j] = f1_pos[j]
             xm[j] = f1_pos[j]
@@ -1902,14 +1910,14 @@ end
     ci_exp.rhs_history_exp[1] = 0
     ci_exp.rhs_history_exp[2] = 0
     ci_exp.t = zero(T)
-    VlasovMethods.reset!(gi_exp)
+    GeometricBase.reset!(gi_exp)
     @test ci_exp.rhs_history_exp[1] == 5
     @test ci_exp.rhs_history_exp[2] == -4
     @test ci_exp.t == T(0.75)
     # Verify reset! restores the wrapped model state array directly
     q_exp_0 = copy(VM.state_array(ci_exp.model))
     VM.state_array(ci_exp.model) .+= T(0.01)
-    VlasovMethods.reset!(gi_exp)
+    GeometricBase.reset!(gi_exp)
     @test VM.state_array(ci_exp.model) == q_exp_0
 
     # 4. Pure B-spline 1D MLB via tspan = (0, 0.3) and (0.2, 0.3) with Δt = 0.1 and init/step!/solve!
@@ -1985,7 +1993,11 @@ end
         () -> CollisionGeometricIntegrator(ci_err, big(10)^400),
         () -> CollisionGeometricIntegrator(ci_err, -big(10)^400),
         () -> CollisionGeometricIntegrator(ci_err, (zero(T), big(10)^400)),
-        () -> CollisionGeometricIntegrator(ci_err, (zero(T), BigFloat("1e4000")))
+        () -> CollisionGeometricIntegrator(ci_err, (zero(T), BigFloat("1e4000"))),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat("1e4000"), BigFloat(1) /
+                                                                            3),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat("1e-10"), BigFloat(1) / 3),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat(1), BigFloat(1) / 3, 2)
     )
         err = try
             huge_call()
