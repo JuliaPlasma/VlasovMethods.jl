@@ -1,3 +1,8 @@
+using ForwardDiff
+import GeometricBase
+import GeometricEquations
+import GeometricIntegrators
+import GeometricSolutions
 import GeometricSolvers
 using LinearAlgebra
 using OffsetArrays: OffsetArray
@@ -11,6 +16,23 @@ using VlasovMethods
 
 include("../helpers/allocation_barriers.jl")
 include("../helpers/pairwise_landau.jl")
+
+@testset "shared discrete-gradient types and retired privates" begin
+    @test VlasovMethods.GonzalezGradient === GeometricIntegrators.GonzalezGradient
+    @test VlasovMethods.MeanValueGradient === GeometricIntegrators.MeanValueGradient
+    @test VlasovMethods.AVFGradient === GeometricIntegrators.AVFGradient
+    @test VlasovMethods.AVFGradient === VlasovMethods.MeanValueGradient
+    @test !isdefined(VlasovMethods, :DiscreteGradient)
+    @test !isdefined(VlasovMethods, :_gauss_legendre_rule)
+    @test getfield(VM, :discrete_gradient!) === GeometricIntegrators.discrete_gradient!
+    @test GonzalezGradient() isa GeometricIntegrators.AbstractDiscreteGradient
+    @test MeanValueGradient(5) isa GeometricIntegrators.AbstractDiscreteGradient
+    @test AVFGradient(5) isa GeometricIntegrators.AbstractDiscreteGradient
+    for sym in (:GonzalezGradient, :MeanValueGradient, :AVFGradient,
+        :CollisionGeometricIntegrator)
+        @test sym in names(VlasovMethods)
+    end
+end
 
 @testset "the Gonzalez gradient" begin
     model = fixture()
@@ -321,8 +343,10 @@ end
 @testset "the quadrature rule" begin
     for nq in (1, 2, 3, 5, 8)
         rule = AVFGradient(nq)
-        τ, ω = rule.nodes, rule.weights
-        @test rule.nq == nq
+        τ = GeometricBase.nodes(rule.quadrature)
+        ω = GeometricBase.weights(rule.quadrature)
+        @test GeometricBase.nnodes(rule.quadrature) == nq
+        @test rule == MeanValueGradient(nq)
         @test length(τ) == nq == length(ω)
         @test eltype(τ) === Float64 === eltype(ω)
         @test all(t -> 0 < t < 1, τ)
@@ -333,14 +357,16 @@ end
         # exact on τ^k for every k ≤ 2nq − 1
         @test maximum(k -> abs(sum(ω .* τ .^ k) - 1 / (k + 1)), 0:(2nq - 1)) ≤ 1e-14
     end
-    @test AVFGradient(1).nodes == [0.5]
-    @test AVFGradient(1).weights == [1.0]
+    @test GeometricBase.nodes(AVFGradient(1).quadrature) == [0.5]
+    @test GeometricBase.weights(AVFGradient(1).quadrature) == [1.0]
 
-    # the default is the five-point rule
-    @test AVFGradient().nq == 5
-    @test AVFGradient().nodes == AVFGradient(5).nodes
+    # the nullary default is the shared two-point Gauß–Legendre rule
+    @test GeometricBase.nnodes(AVFGradient().quadrature) == 2
+    @test AVFGradient() == MeanValueGradient(2)
+    @test GeometricBase.nodes(AVFGradient().quadrature) ==
+          GeometricBase.nodes(AVFGradient(2).quadrature)
 
-    # the rule sums its nodes with the weights, written out from its own fields
+    # the rule sums its nodes with the weights, written out from its quadrature rule
     model = fixture()
     v0 = copy(model.distribution.particles.v)
     d = randn(StableRNG(5), 2, 144)
@@ -351,11 +377,13 @@ end
     ref = similar(v0)
     for nq in (1, 2, 5)
         rule = AVFGradient(nq)
+        τ = GeometricBase.nodes(rule.quadrature)
+        ω = GeometricBase.weights(rule.quadrature)
         VM.discrete_gradient!(g, v0, v1, model, rule)
         fill!(ref, 0)
         for i in 1:nq
-            VM.entropy_gradient!(gt, v0 .+ rule.nodes[i] .* (v1 .- v0), model)
-            ref .+= rule.weights[i] .* gt
+            VM.entropy_gradient!(gt, v0 .+ τ[i] .* (v1 .- v0), model)
+            ref .+= ω[i] .* gt
         end
         @test maximum(abs, g .- ref) ≤ 1e-14 * maximum(abs, ref)
     end
@@ -374,8 +402,8 @@ end
     @test isapprox(g, gm; rtol = 8 * eps(Float64))
 
     # the single node is the midpoint of the segment
-    @test isapprox(v0 .+ AVFGradient(1).nodes[1] .* (v1 .- v0), (v0 .+ v1) ./ 2;
-        rtol = 8 * eps(Float64))
+    @test isapprox(v0 .+ GeometricBase.nodes(AVFGradient(1).quadrature)[1] .* (v1 .- v0),
+        (v0 .+ v1) ./ 2; rtol = 8 * eps(Float64))
 end
 
 @testset "the identity at a step's displacement" begin
@@ -598,13 +626,18 @@ end
         @test eltype(g) == Float32
         @test abs(ΔS - dot(v1 .- v0, g)) ≤ 1e-5
 
-        # the rule stays in Float32: its sum is the one written out in Float32, bit for bit
+        # the rule stays in Float32, using nearer-endpoint interpolation for c_i > 1/2
+        τ = GeometricBase.nodes(rule.quadrature)
+        ω = GeometricBase.weights(rule.quadrature)
         fill!(ref, 0)
         for i in 1:nq
-            VM.entropy_gradient!(gt, v0 .+ Float32(rule.nodes[i]) .* (v1 .- v0), m32)
-            ref .+= Float32(rule.weights[i]) .* gt
+            cᵢ = Float32(τ[i])
+            vnode = cᵢ <= 0.5f0 ? (v0 .+ cᵢ .* (v1 .- v0)) :
+                    (v1 .+ (1.0f0 - cᵢ) .* (v0 .- v1))
+            VM.entropy_gradient!(gt, vnode, m32)
+            ref .+= Float32(ω[i]) .* gt
         end
-        @test g == ref
+        @test isapprox(g, ref; rtol = 8 * eps(Float32))
     end
 
     Δt, abstol = 2.0f-3, 1.0f-4
@@ -617,7 +650,8 @@ end
 
     # an nq below 1 is refused, and an nq that is not an integer has no method
     for bad in (0, -1)
-        @test throws_with(() -> AVFGradient(bad), ArgumentError, "nq")
+        @test throws_with(
+            () -> AVFGradient(bad), ArgumentError, "number of quadrature nodes s")
     end
     @test_throws MethodError AVFGradient(2.5)
 
@@ -653,15 +687,18 @@ end
 end
 
 @testset "the labels, the cost and the pages" begin
-    d = string(@doc AVFGradient)
-    for word in ("eq:disc_grad_props", "quadrature error", "O(N²)", "nq", "midpoint")
-        @test occursin(word, d)
+    d_alias = string(@doc AVFGradient)
+    @test occursin("MeanValueGradient", d_alias)
+    d_mvg = string(@doc MeanValueGradient)
+    for word in ("MeanValueGradient", "AVFGradient", "quadrature", "McLachlan")
+        @test occursin(word, d_mvg)
     end
     ds = string(@doc discrete_gradient_step!)
     for word in ("AVFGradient", "GonzalezGradient", "quadrature error")
         @test occursin(word, ds)
     end
     @test :AVFGradient in names(VlasovMethods)
+    @test :MeanValueGradient in names(VlasovMethods)
 end
 
 @testset "Anderson convergence on the 12 × 12 K91 cell mesh" begin
@@ -1137,9 +1174,9 @@ end
 # The Gonzalez gradient through the public `discrete_gradient!` in every residual of a step: a
 # step with this rule evaluates S_h at vⁿ and at the iterate in each residual, the reference of
 # the step that takes S_h(vⁿ) once.
-struct PublicGonzalez <: VM.DiscreteGradient end
-function VM.discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray, v1::AbstractArray,
-        model::VM.CollisionOperator, ::PublicGonzalez)
+struct PublicGonzalez <: GeometricIntegrators.AbstractDiscreteGradient end
+function GeometricIntegrators.discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray,
+        v1::AbstractArray, model::VM.CollisionOperator, ::PublicGonzalez)
     return VM.discrete_gradient!(∇̄S, v0, v1, model, GonzalezGradient())
 end
 
@@ -1350,6 +1387,8 @@ end
 VM._supports_discrete_gradient(::CountingModel) = true
 VM._check_dg_size(name, a, m::CountingModel) = VM._check_dg_size(name, a, m.inner)
 VM._dg_node_buffer(m::CountingModel, ::Type{T}) where {T} = VM._dg_node_buffer(m.inner, T)
+VM._dg_grad_buffer(m::CountingModel, ::Type{T}) where {T} = VM._dg_grad_buffer(m.inner, T)
+VM._dg_cache(m::CountingModel, ::Type{T}) where {T} = VM._dg_cache(m.inner, T)
 VM._model_dg_solver(m::CountingModel) = VM._model_dg_solver(m.inner)
 VM._check_step_model(m::CountingModel) = VM._check_step_model(m.inner)
 function VM._validate_accepted_state!(v::AbstractArray, m::CountingModel)
@@ -1462,6 +1501,10 @@ VM._check_dg_size(name, a, m::WideEntropyModel) = VM._check_dg_size(name, a, m.i
 function VM._dg_node_buffer(m::WideEntropyModel, ::Type{T}) where {T}
     VM._dg_node_buffer(m.inner, T)
 end
+function VM._dg_grad_buffer(m::WideEntropyModel, ::Type{T}) where {T}
+    VM._dg_grad_buffer(m.inner, T)
+end
+VM._dg_cache(m::WideEntropyModel, ::Type{T}) where {T} = VM._dg_cache(m.inner, T)
 VM._model_dg_solver(m::WideEntropyModel) = VM._model_dg_solver(m.inner)
 VM._check_step_model(m::WideEntropyModel) = VM._check_step_model(m.inner)
 function VM._validate_accepted_state!(v::AbstractArray, m::WideEntropyModel)
@@ -1487,4 +1530,524 @@ end
     pw = fixture(T)
     @test VM._entropy_at_start_ref(GonzalezGradient(), v, pw) isa Ref{Union{Nothing, T}}
     @test VM._entropy_at_start_ref(AVFGradient(5), v, pw) === nothing
+    @test VM._entropy_at_start_ref(MeanValueGradient(5), v, pw) === nothing
+end
+
+function spline_mlb_2d(::Type{T}) where {T}
+    axis = BSplineBasis(UniformMesh(4, T(-3) .. T(3)), 2, Free())
+    B = TensorProductBasis((axis, axis))
+    sd = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+    project_function(
+        v -> T(exp(-((v[1] - 0.2)^2 + (v[2] + 0.15)^2) / 1.4) / (1.4 * π) + 0.02), sd)
+    return MetriplecticLenardBernstein(sd, CollisionEntropy(sd); ν = T(0.8))
+end
+
+function spline_landau_2d(::Type{T}) where {T}
+    axis = BSplineBasis(UniformMesh(4, T(-3) .. T(3)), 2, Free())
+    B = TensorProductBasis((axis, axis))
+    sd = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
+    project_function(
+        v -> T(exp(-((v[1] - 0.2)^2 + (v[2] + 0.15)^2) / 1.4) / (1.4 * π) + 0.02), sd)
+    return Landau(sd, CollisionEntropy(sd); γ = 0, ν = T(0.8))
+end
+
+@testset "pre-delegation empty, non-finite, and cache aliasing guards, $T" for T in (
+    Float32, Float64)
+    # Empty state (same and mixed element types) raises model DomainError instead of returning untouched
+    empty_pw = build(zeros(T, 2, 0), zeros(T, 0))
+    empty_g = zeros(T, 2, 0)
+    for rule in (GonzalezGradient(), AVFGradient(3), MeanValueGradient(2))
+        @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" GeometricIntegrators.discrete_gradient!(
+            empty_g, zeros(T, 2, 0), zeros(T, 2, 0), empty_pw, rule)
+        if T === Float64
+            @test_throws r"^DomainError with .*:\nthe projected distribution is zero or not finite" GeometricIntegrators.discrete_gradient!(
+                empty_g, zeros(Float64, 2, 0), zeros(Float32, 2, 0), empty_pw, rule)
+        end
+    end
+
+    # Narrowing check compares against float(promote_type(T0, T1)) so Int inputs refuse Int/Float32 outputs
+    if T === Float64
+        smlb_int = spline_mlb_1d(Float64)
+        f0_int = round.(Int, 100 .* smlb_int.distribution.coefficients)
+        f1_int = f0_int .+ 1
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Int64 cannot hold Float64 values without narrowing$" GeometricIntegrators.discrete_gradient!(
+            similar(f0_int), f0_int, f1_int, smlb_int, GonzalezGradient())
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` of element type Float32 cannot hold Float64 values without narrowing$" GeometricIntegrators.discrete_gradient!(
+            zeros(Float32, size(f0_int)), f0_int, f1_int, smlb_int, AVFGradient(3))
+    end
+
+    # Non-finite primal entries and cache aliasing across every cache type (PairwiseLandau,
+    # ParticleMLB 1D/2D, SplineMLB 1D/2D, SplineLandau 2D)
+    cache_models = (
+        (fixture(T), r"^DomainError with .*:\n1 of \d+ particles left the velocity domain"),
+        (mlb_dg_fixture_1d(T),
+            r"^DomainError with .*:\n1 of \d+ particles left the velocity domain"),
+        (mlb_dg_fixture_2d(T),
+            r"^DomainError with .*:\n1 of \d+ particles left the velocity domain"),
+        (spline_mlb_1d(T),
+            r"^DomainError with NaN:\nentropy_gradient!: spline coefficient array contains non-finite entries$"),
+        (spline_mlb_2d(T),
+            r"^DomainError with NaN:\nentropy_gradient!: spline coefficient array contains non-finite entries$"),
+        (spline_landau_2d(T),
+            r"^DomainError with NaN:\nentropy_gradient!: spline coefficient array contains non-finite entries$")
+    )
+    for (idx_m, (model, err_pat)) in enumerate(cache_models)
+        u0 = copy(VM.state_array(model))
+        u1 = u0 .+ T(1e-3) .* T.(randn(StableRNG(30 + idx_m), size(u0)...))
+        g_out = similar(u0)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            u0_bad = copy(u0)
+            u0_bad[firstindex(u0_bad) + 1] = bad
+            u1_bad = copy(u1)
+            u1_bad[firstindex(u1_bad) + 2] = bad
+            for rule in (GonzalezGradient(), AVFGradient(3))
+                @test_throws err_pat GeometricIntegrators.discrete_gradient!(
+                    g_out, u0_bad, u1, model, rule)
+                @test_throws err_pat GeometricIntegrators.discrete_gradient!(
+                    g_out, u0, u1_bad, model, rule)
+            end
+        end
+
+        vbuf = VM._dg_node_buffer(model, T)
+        gbuf = VM._dg_grad_buffer(model, T)
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_v`$" GeometricIntegrators.discrete_gradient!(
+            vbuf, u0, u1, model, GonzalezGradient())
+        @test_throws r"^ArgumentError: discrete_gradient!: output `∇̄S` must not alias input `cache_grad`$" GeometricIntegrators.discrete_gradient!(
+            gbuf, u0, u1, model, AVFGradient(3))
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v0`$" GeometricIntegrators.discrete_gradient!(
+            g_out, vbuf, u1, model, GonzalezGradient())
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_v` must not alias input `v1`$" GeometricIntegrators.discrete_gradient!(
+            g_out, u0, vbuf, model, GonzalezGradient())
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v0`$" GeometricIntegrators.discrete_gradient!(
+            g_out, gbuf, u1, model, AVFGradient(3))
+        @test_throws r"^ArgumentError: discrete_gradient!: cache buffer `cache_grad` must not alias input `v1`$" GeometricIntegrators.discrete_gradient!(
+            g_out, u0, gbuf, model, AVFGradient(3))
+    end
+end
+
+@testset "MeanValueGradient zero S_h evaluations, GonzalezGradient(M), spline zero-alloc and ForwardDiff.Dual, $T" for T in (
+    Float32, Float64)
+    # MeanValueGradient / AVFGradient evaluates S_h zero times
+    cm = CountingModel(fixture(T))
+    Δt, abstol = dg_step_parameters(T)
+    r = discrete_gradient_step!(cm, Δt; abstol, gradient = MeanValueGradient(5))
+    @test r.residual ≤ abstol
+    @test cm.evals[] == 0
+
+    # GonzalezGradient(M) with non-identity SPD diagonal metric satisfies chain rule and differs from Euclidean
+    smlb = spline_mlb_1d(T)
+    f0 = copy(smlb.distribution.coefficients)
+    n = length(f0)
+    f1 = f0 .+ T(1e-2) .* T.(randn(StableRNG(37), n))
+    M = Diagonal(T[one(T) + T(0.3) * i for i in 1:n]) |> Matrix
+    rule_M = GonzalezGradient(M)
+    g_euc = similar(f0)
+    g_M = similar(f0)
+    GeometricIntegrators.discrete_gradient!(g_euc, f0, f1, smlb, GonzalezGradient())
+    GeometricIntegrators.discrete_gradient!(g_M, f0, f1, smlb, rule_M)
+    ΔS = VM.entropy_value(f1, smlb) - VM.entropy_value(f0, smlb)
+    @test eltype(g_M) === T
+    @test abs(ΔS - dot(f1 .- f0, g_M)) ≤
+          64 * eps(T) * (abs(ΔS) + dot(abs.(f1 .- f0), abs.(g_M)))
+    @test !isapprox(g_M, g_euc; rtol = T(1e-4))
+
+    # Zero-allocation warm discrete_gradient! and @inferred across SplineMLB 1D/2D,
+    # SplineLandau 2D, and GonzalezGradient(M) on PairwiseLandau, with local positive control
+    smlb2 = spline_mlb_2d(T)
+    f0_2 = copy(smlb2.distribution.coefficients)
+    f1_2 = f0_2 .+ T(1e-3) .* T.(randn(StableRNG(38), size(f0_2)...))
+    g_2 = similar(f0_2)
+
+    slan2 = spline_landau_2d(T)
+    f0_l = copy(slan2.distribution.coefficients)
+    f1_l = f0_l .+ T(1e-3) .* T.(randn(StableRNG(39), size(f0_l)...))
+    g_l = similar(f0_l)
+
+    pw_m = fixture(T)
+    v0_pw = copy(pw_m.distribution.particles.v)
+    v1_pw = v0_pw .+ T(1e-3) .* T.(randn(StableRNG(40), size(v0_pw)...))
+    g_pw = similar(v0_pw)
+    M_pw = Diagonal(T[one(T) + T(0.1) * (i % 7) for i in 1:length(v0_pw)]) |> Matrix
+    rule_M_pw = GonzalezGradient(M_pw)
+
+    if Base.JLOptions().code_coverage == 0
+        @test _alloc5(copy_first_5, g_M, f0, f1, smlb, AVFGradient(5)) > 0
+        for rule in (GonzalezGradient(), rule_M, AVFGradient(5), MeanValueGradient(3))
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_M, f0, f1, smlb, rule) == 0
+        end
+        for rule in (GonzalezGradient(), AVFGradient(5), MeanValueGradient(3))
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_2, f0_2, f1_2, smlb2, rule) == 0
+            @test _alloc5(
+                GeometricIntegrators.discrete_gradient!, g_l, f0_l, f1_l, slan2, rule) == 0
+        end
+        @test _alloc5(
+            GeometricIntegrators.discrete_gradient!, g_pw, v0_pw, v1_pw, pw_m, rule_M_pw) ==
+              0
+    end
+    for rule in (GonzalezGradient(), rule_M, AVFGradient(5), MeanValueGradient(3))
+        @inferred GeometricIntegrators.discrete_gradient!(g_M, f0, f1, smlb, rule)
+    end
+    for rule in (GonzalezGradient(), AVFGradient(5), MeanValueGradient(3))
+        @inferred GeometricIntegrators.discrete_gradient!(g_2, f0_2, f1_2, smlb2, rule)
+        @inferred GeometricIntegrators.discrete_gradient!(g_l, f0_l, f1_l, slan2, rule)
+    end
+    @inferred GeometricIntegrators.discrete_gradient!(g_pw, v0_pw, v1_pw, pw_m, rule_M_pw)
+
+    # ForwardDiff.Dual Jacobian accuracy at x != f0 (vs central finite differences) and at
+    # x == f0 (vs 0.5 * ∇²S_h(f0)), joint (v0, v1) Jacobian, primal cache immutability,
+    # and coincident primal Dual evaluation with lazy S0.
+    H_f0 = ForwardDiff.jacobian(f0) do x
+        out = similar(x)
+        VM.entropy_gradient!(out, x, smlb)
+        return out
+    end
+    g0_ref = similar(f0)
+    VM.entropy_gradient!(g0_ref, f0, smlb)
+    f1_pos = f0 .* (one(T) .+ T(0.05) .* T.(randn(StableRNG(41), n)))
+    h_rel = cbrt(eps(T))
+    fd_rtol = T(4) / minimum(abs, f0) * (h_rel^2 + eps(T) / h_rel)
+    for rule in (GonzalezGradient(), AVFGradient(5))
+        saved_buf1 = copy(smlb.cache[T].dg_cache.buf1)
+        saved_buf2 = copy(smlb.cache[T].dg_cache.buf2)
+        J = ForwardDiff.jacobian(f1_pos) do x
+            out = similar(x)
+            GeometricIntegrators.discrete_gradient!(out, f0, x, smlb, rule)
+            return out
+        end
+        J_coinc = ForwardDiff.jacobian(f0) do x
+            out = similar(x)
+            GeometricIntegrators.discrete_gradient!(out, f0, x, smlb, rule)
+            return out
+        end
+        J_joint = ForwardDiff.jacobian(vcat(f0, f0)) do xy
+            out = similar(xy, n)
+            GeometricIntegrators.discrete_gradient!(
+                out, @view(xy[1:n]), @view(xy[(n + 1):(2n)]), smlb, rule)
+            return out
+        end
+        @test smlb.cache[T].dg_cache.buf1 == saved_buf1
+        @test smlb.cache[T].dg_cache.buf2 == saved_buf2
+
+        J_fd = Matrix{T}(undef, n, n)
+        gp = similar(f0)
+        gm = similar(f0)
+        xp = copy(f1_pos)
+        xm = copy(f1_pos)
+        for j in 1:n
+            hj = h_rel * abs(f1_pos[j])
+            xp[j] = f1_pos[j] + hj
+            xm[j] = f1_pos[j] - hj
+            GeometricIntegrators.discrete_gradient!(gp, f0, xp, smlb, rule)
+            GeometricIntegrators.discrete_gradient!(gm, f0, xm, smlb, rule)
+            J_fd[:, j] .= (gp .- gm) ./ (T(2) * hj)
+            xp[j] = f1_pos[j]
+            xm[j] = f1_pos[j]
+        end
+        @test size(J) == (n, n)
+        @test all(isfinite, J)
+        @test norm(J .- J_fd) ≤ fd_rtol * norm(J)
+        @test isapprox(J_coinc, T(0.5) .* H_f0; rtol = 64 * eps(T))
+        @test isapprox(J_joint[:, 1:n], T(0.5) .* H_f0; rtol = 64 * eps(T))
+        @test isapprox(J_joint[:, (n + 1):(2n)], T(0.5) .* H_f0; rtol = 64 * eps(T))
+    end
+    cm_dual = CountingModel(spline_mlb_1d(T))
+    f0_d = copy(VM.state_array(cm_dual))
+    f1_d = ForwardDiff.Dual.(f0_d, one(T))
+    gd_d = similar(f1_d)
+    S0_ref = Ref{Union{Nothing, T}}(nothing)
+    VM._dg_gradient!(gd_d, f0_d, f1_d, cm_dual, GonzalezGradient(), S0_ref)
+    @test cm_dual.evals[] == 0
+    @test S0_ref[] === nothing
+    @test isapprox(ForwardDiff.value.(gd_d), g0_ref; rtol = 8 * eps(T))
+    @test isapprox(ForwardDiff.partials.(gd_d, 1), T(0.5) .* (H_f0 * ones(T, n));
+        rtol = 64 * eps(T))
+end
+
+@testset "CollisionGeometricIntegrator adapter parity and protocol, $T" for T in (
+    Float32, Float64)
+    Δt = T(1e-3)
+    abstol = T == Float32 ? T(2e-4) : T(1e-12)
+    nsteps = 5
+
+    # 1. PairwiseLandau with GonzalezGradient and MeanValueGradient (including nsteps = 1)
+    for rule in (GonzalezGradient(), MeanValueGradient(5))
+        m_ref = fixture(T)
+        m_ad = fixture(T)
+        ci_ref = CollisionIntegrator(
+            m_ref, Δt; scheme = DiscreteGradientScheme(rule), abstol)
+        ci_ad = CollisionIntegrator(
+            m_ad, Δt; scheme = DiscreteGradientScheme(rule), abstol)
+        gi = CollisionGeometricIntegrator(ci_ad, nsteps)
+        @test gi isa GeometricIntegrators.AbstractGeometricIntegrator
+
+        states_ref = [copy(VM.state_array(m_ref))]
+        for _ in 1:nsteps
+            step!(ci_ref)
+            push!(states_ref, copy(VM.state_array(m_ref)))
+        end
+
+        sol = GeometricIntegrators.integrate(gi)
+        @test sol.retcode === GeometricSolutions.ReturnCode.Success
+        @test sol.stats.naccept == nsteps
+        for k in 0:nsteps
+            @test eltype(sol.q[k]) === T
+            @test sol.q[k] == states_ref[k + 1]
+        end
+        @test VM.state_array(m_ad) == VM.state_array(m_ref)
+        @test VM.state_array(m_ad) != states_ref[1]
+
+        # Reproducible on repeated integrate(gi) via reset!
+        sol2 = GeometricIntegrators.integrate(gi)
+        @test sol2.retcode === GeometricSolutions.ReturnCode.Success
+        for k in 0:nsteps
+            @test sol2.q[k] == sol.q[k]
+        end
+    end
+
+    # Single-step nsteps = 1 and non-Int integer counts (Int32, UInt8)
+    for ns in (1, Int32(2), UInt8(2))
+        m_ref = fixture(T)
+        m_ad = fixture(T)
+        ci_ref = CollisionIntegrator(m_ref, Δt; abstol)
+        gi = CollisionGeometricIntegrator(m_ad, Δt, ns; abstol)
+        for _ in 1:Int(ns)
+            step!(ci_ref)
+        end
+        sol = GeometricIntegrators.integrate(gi)
+        @test sol.retcode === GeometricSolutions.ReturnCode.Success
+        @test sol.stats.naccept == Int(ns)
+        @test sol.q[end] == VM.state_array(m_ref)
+    end
+
+    # 2. 1D particle MetriplecticLenardBernstein with MidpointScheme (past Hermite startup step 4)
+    for extrap in (true, false)
+        m_ref = mlb_dg_fixture_1d(T)
+        m_ad = mlb_dg_fixture_1d(T)
+        ci_ref = CollisionIntegrator(
+            m_ref, Δt; scheme = MidpointScheme(), abstol, extrapolate = extrap)
+        gi = CollisionGeometricIntegrator(
+            m_ad, Δt, nsteps; scheme = MidpointScheme(), abstol, extrapolate = extrap)
+        states_ref = [copy(VM.state_array(m_ref))]
+        for _ in 1:nsteps
+            step!(ci_ref)
+            push!(states_ref, copy(VM.state_array(m_ref)))
+        end
+        # Exercise explicit integrate! and verify reproducibility via reset!
+        sol = GeometricSolutions.GeometricSolution(GeometricEquations.problem(gi))
+        GeometricIntegrators.integrate!(sol, gi)
+        @test sol.retcode === GeometricSolutions.ReturnCode.Success
+        @test sol.stats.naccept == nsteps
+        for k in 0:nsteps
+            @test sol.q[k] == states_ref[k + 1]
+        end
+        @test gi.integrator.step_count == nsteps
+        sol_repeat = GeometricIntegrators.integrate(gi)
+        @test sol_repeat.retcode === GeometricSolutions.ReturnCode.Success
+        @test gi.integrator.step_count == nsteps
+        for k in 0:nsteps
+            @test sol_repeat.q[k] == states_ref[k + 1]
+        end
+    end
+
+    # 3. Already-stepped CollisionIntegrator preserves step_count, t, state_prev, and rhs_history
+    #    (MidpointScheme with Hermite extrapolation and DiscreteGradientScheme)
+    m_pre_ref = mlb_dg_fixture_1d(T)
+    m_pre_ad = mlb_dg_fixture_1d(T)
+    dt_pre = T(5e-3)
+    ci_pre_ref = CollisionIntegrator(
+        m_pre_ref, dt_pre; scheme = MidpointScheme(), abstol, extrapolate = true)
+    ci_pre_ad = CollisionIntegrator(
+        m_pre_ad, dt_pre; scheme = MidpointScheme(), abstol, extrapolate = true)
+    for _ in 1:3
+        step!(ci_pre_ref)
+        step!(ci_pre_ad)
+    end
+    gi_pre = CollisionGeometricIntegrator(ci_pre_ad, 3)
+    pre_states = [copy(VM.state_array(m_pre_ref))]
+    for _ in 1:3
+        step!(ci_pre_ref)
+        push!(pre_states, copy(VM.state_array(m_pre_ref)))
+    end
+    sol_pre = GeometricIntegrators.integrate(gi_pre)
+    @test sol_pre.retcode === GeometricSolutions.ReturnCode.Success
+    @test ci_pre_ad.step_count == ci_pre_ref.step_count == 6
+    @test isapprox(ci_pre_ad.t, ci_pre_ref.t; rtol = 8 * eps(T))
+    for k in 0:3
+        @test isapprox(sol_pre.q[k], pre_states[k + 1]; rtol = 8 * eps(T))
+    end
+    @test isapprox(VM.state_array(m_pre_ad), VM.state_array(m_pre_ref); rtol = 8 * eps(T))
+    # Repeated integrate restores the step-3 snapshot (not zero) and matches sol_pre
+    sol_pre2 = GeometricIntegrators.integrate(gi_pre)
+    @test ci_pre_ad.step_count == 6
+    for k in 0:3
+        @test sol_pre2.q[k] == sol_pre.q[k]
+    end
+
+    m_sdg_ref = spline_mlb_1d(T)
+    m_sdg_ad = spline_mlb_1d(T)
+    dt_s = T(0.1)
+    abstol_s = T == Float32 ? T(1e-5) : T(1e-12)
+    ci_sdg_ref = CollisionIntegrator(m_sdg_ref, dt_s; abstol = abstol_s)
+    ci_sdg_ad = CollisionIntegrator(m_sdg_ad, dt_s; abstol = abstol_s)
+    for _ in 1:2
+        step!(ci_sdg_ref)
+        step!(ci_sdg_ad)
+    end
+    gi_sdg = CollisionGeometricIntegrator(ci_sdg_ad, 2)
+    sdg_states = [copy(VM.state_array(m_sdg_ref))]
+    for _ in 1:2
+        step!(ci_sdg_ref)
+        push!(sdg_states, copy(VM.state_array(m_sdg_ref)))
+    end
+    sol_sdg = GeometricIntegrators.integrate(gi_sdg)
+    @test sol_sdg.retcode === GeometricSolutions.ReturnCode.Success
+    @test ci_sdg_ad.step_count == ci_sdg_ref.step_count == 4
+    for k in 0:2
+        @test sol_sdg.q[k] == sdg_states[k + 1]
+    end
+    sol_sdg2 = GeometricIntegrators.integrate(gi_sdg)
+    @test ci_sdg_ad.step_count == 4
+    for k in 0:2
+        @test sol_sdg2.q[k] == sol_sdg.q[k]
+    end
+    # Verify reset! restores non-default rhs_history_exp entries and t exactly
+    ci_exp = CollisionIntegrator(spline_mlb_1d(T), dt_s; abstol = abstol_s)
+    ci_exp.rhs_history_exp[1] = 5
+    ci_exp.rhs_history_exp[2] = -4
+    ci_exp.t = T(0.75)
+    gi_exp = CollisionGeometricIntegrator(ci_exp, (T(0.2), T(0.3)))
+    ci_exp.rhs_history_exp[1] = 0
+    ci_exp.rhs_history_exp[2] = 0
+    ci_exp.t = zero(T)
+    GeometricBase.reset!(gi_exp)
+    @test ci_exp.rhs_history_exp[1] == 5
+    @test ci_exp.rhs_history_exp[2] == -4
+    @test ci_exp.t == T(0.75)
+    # Verify reset! restores the wrapped model state array directly
+    q_exp_0 = copy(VM.state_array(ci_exp.model))
+    VM.state_array(ci_exp.model) .+= T(0.01)
+    GeometricBase.reset!(gi_exp)
+    @test VM.state_array(ci_exp.model) == q_exp_0
+
+    # 4. Pure B-spline 1D MLB via tspan = (0, 0.3) and (0.2, 0.3) with Δt = 0.1 and init/step!/solve!
+    m_ref = spline_mlb_1d(T)
+    m_ad = spline_mlb_1d(T)
+    ci_ref = CollisionIntegrator(m_ref, dt_s; abstol = abstol_s)
+    gi = CollisionGeometricIntegrator(m_ad, (zero(T), T(0.3)), dt_s; abstol = abstol_s)
+    states_ref = [copy(VM.state_array(m_ref))]
+    for _ in 1:3
+        step!(ci_ref)
+        push!(states_ref, copy(VM.state_array(m_ref)))
+    end
+    run = GeometricIntegrators.GeometricIntegratorsBase.init(gi)
+    GeometricIntegrators.GeometricIntegratorsBase.step!(run)
+    @test run.n == 1
+    @test !run.done
+    sol = GeometricIntegrators.GeometricIntegratorsBase.solve!(run)
+    @test run.done
+    @test sol.retcode === GeometricSolutions.ReturnCode.Success
+    @test sol.stats.naccept == 3
+    for k in 0:3
+        @test sol.q[k] == states_ref[k + 1]
+    end
+
+    # Shifted 1-step span (0.2, 0.3) with Δt = 0.1 where 0.3 - 0.2 rounds 1 ulp below 0.1 in Float64
+    m_shift_ref = spline_mlb_1d(T)
+    m_shift_ad = spline_mlb_1d(T)
+    step!(CollisionIntegrator(m_shift_ref, dt_s; abstol = abstol_s))
+    gi_shift = CollisionGeometricIntegrator(
+        m_shift_ad, (T(0.2), T(0.3)), dt_s; abstol = abstol_s)
+    sol_shift = GeometricIntegrators.integrate(gi_shift)
+    @test sol_shift.stats.naccept == 1
+    @test sol_shift.q[end] == VM.state_array(m_shift_ref)
+
+    # 5. Pure B-spline 2D Landau parity through CollisionGeometricIntegrator
+    m_l2_ref = spline_landau_2d(T)
+    m_l2_ad = spline_landau_2d(T)
+    dt_l2 = T(1e-2)
+    abstol_l2 = T == Float32 ? T(1e-4) : T(1e-11)
+    ci_l2_ref = CollisionIntegrator(m_l2_ref, dt_l2; abstol = abstol_l2)
+    gi_l2 = CollisionGeometricIntegrator(m_l2_ad, dt_l2, 2; abstol = abstol_l2)
+    l2_states = [copy(VM.state_array(m_l2_ref))]
+    for _ in 1:2
+        step!(ci_l2_ref)
+        push!(l2_states, copy(VM.state_array(m_l2_ref)))
+    end
+    sol_l2 = GeometricIntegrators.integrate(gi_l2)
+    @test sol_l2.retcode === GeometricSolutions.ReturnCode.Success
+    @test sol_l2.stats.naccept == 2
+    for k in 0:2
+        @test eltype(sol_l2.q[k]) === T
+        @test sol_l2.q[k] == l2_states[k + 1]
+    end
+    @test VM.state_array(m_l2_ad) != l2_states[1]
+
+    # 6. Constructor argument guards (anchored to each guard's distinguishing phrase) and safeguard propagation
+    m_err = fixture(T)
+    ci_err = CollisionIntegrator(m_err, Δt; abstol, max_iters = 1)
+    for bad_n in (0, -1, -big(10)^400)
+        @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps must be ≥ 1, got " CollisionGeometricIntegrator(
+            ci_err, bad_n)
+    end
+    for bad_bool in (true, false)
+        @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps must be an integer ≥ 1, got " CollisionGeometricIntegrator(
+            ci_err, bad_bool)
+    end
+    for huge_n in (typemax(Int), Int128(typemax(Int)) + 1, big(10)^400)
+        @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps must be < typemax\(Int\), got " CollisionGeometricIntegrator(
+            ci_err, huge_n)
+    end
+    # Error messages for huge BigInt / BigFloat inputs stay compact (< 200 chars)
+    for huge_call in (
+        () -> CollisionGeometricIntegrator(ci_err, big(10)^400),
+        () -> CollisionGeometricIntegrator(ci_err, -big(10)^400),
+        () -> CollisionGeometricIntegrator(ci_err, (zero(T), big(10)^400)),
+        () -> CollisionGeometricIntegrator(ci_err, (zero(T), BigFloat("1e4000"))),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat("1e4000"), BigFloat(1) /
+                                                                            3),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat("1e-10"), BigFloat(1) / 3),
+        () -> VM._check_adapter_step_count(BigFloat(0), BigFloat(1), BigFloat(1) / 3, 2)
+    )
+        err = try
+            huge_call()
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test length(sprint(showerror, err)) < 200
+    end
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: step count for timespan .* exceeds representable Int range$" CollisionGeometricIntegrator(
+        ci_err, typemax(Int) - 1)
+    unrep_n = T === Float32 ? 2^24 + 1 : 2^53 + 1
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps = .* cannot be represented exactly in " CollisionGeometricIntegrator(
+        ci_err, unrep_n)
+    ci_big_t = CollisionIntegrator(m_err, Δt; abstol, max_iters = 1)
+    ci_big_t.t = T === Float32 ? T(1e7) : T(1e14)
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: nsteps = 1 produces a non-finite or non-increasing time span " CollisionGeometricIntegrator(
+        ci_big_t, 1)
+
+    for bad_bool_span in ((true, T(2)), (zero(T), true))
+        @test_throws r"^ArgumentError: CollisionGeometricIntegrator: tspan endpoints must be real numbers, not Bool, got " CollisionGeometricIntegrator(
+            ci_err, bad_bool_span)
+    end
+    for bad_span in ((one(T), zero(T)), (one(T), one(T)), (zero(T), T(Inf)),
+        (-T(Inf), one(T)), (T(NaN), one(T)), (zero(T), T(NaN)))
+        @test_throws r"^ArgumentError: CollisionGeometricIntegrator: tspan must be finite with tspan\[2\] > tspan\[1\] in " CollisionGeometricIntegrator(
+            ci_err, bad_span)
+    end
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: tspan width overflows in " CollisionGeometricIntegrator(
+        ci_err, (-floatmax(T), floatmax(T)))
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: tspan width .* produces 0 steps \(< 1\) for Δt = " CollisionGeometricIntegrator(
+        ci_err, (zero(T), Δt / T(2)))
+    @test_throws r"^ArgumentError: CollisionGeometricIntegrator: step count for timespan .* exceeds representable Int range$" CollisionGeometricIntegrator(
+        ci_err, (zero(T), floatmax(T) / T(10)))
+
+    before_err = copy(VM.state_array(m_err))
+    gi_err = CollisionGeometricIntegrator(ci_err, 2)
+    @test_throws r"^the discrete gradient iteration did not converge in " GeometricIntegrators.integrate(
+        gi_err)
+    @test VM.state_array(m_err) == before_err
 end

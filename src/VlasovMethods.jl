@@ -25,7 +25,7 @@ using GeometricBase.Utils: compensated_summation
 
 # `invariants` of a model and a state adds methods to GeometricBase's function, whose name the
 # GeometricIntegrators packages export too, so that the name is one binding for a user of both.
-import GeometricBase: invariants
+import GeometricBase: invariants, reset!
 
 using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Constraint,
                      CyclicBandedLU, Dirichlet, Free, GeneralMesh, GradedMesh,
@@ -36,7 +36,7 @@ using SimpleSplines: SimpleSplines, (..), AbstractBSplineBasis, BSplineBasis, Co
                      contract_workspace, degree, derivative_matrix, domain, evaluate!,
                      evaluate_all, evaluate_all!, l2_projection, l2_projection!,
                      leftendpoint, local_width, mass_solve!, mass_workspace, meshwidth,
-                     nbasis, ncells, nodes, order, polynomial_reproduction,
+                     nbasis, ncells, order, polynomial_reproduction,
                      quadrature_grid_size, quadrature_nodes, quadrature_order,
                      quadrature_weights, quadratures, rightendpoint, stiffness_matrix, ⊗
 import SimpleSplines: basis, coefficients, derivative, evaluate, mass_matrix, mass_operator
@@ -62,11 +62,16 @@ using GeometricBrackets: Arakawa, poisson_apply
 # sites that qualify names as `GeometricIntegrators.…`.
 import GeometricIntegrators
 import GeometricIntegrators.Integrators
+import GeometricIntegratorsBase
+import GeometricIntegratorsBase: AbstractDiscreteGradient, AbstractGeometricIntegrator,
+                                 discrete_gradient!
 
 # The `Extrapolators` submodule was flattened in GeometricIntegrators 0.18: the names live in
 # GeometricIntegratorsBase and are re-exported at the top level, so they are imported from
 # there rather than through a submodule path.
 import GeometricIntegrators: extrapolate!, HermiteExtrapolation, MidpointExtrapolation
+import GeometricIntegrators: DiscreteGradientCache, GonzalezGradient, MeanValueGradient,
+                             AVFGradient
 
 # utilities
 
@@ -197,8 +202,10 @@ export RescaledConservativeLenardBernstein
 export MetriplecticLenardBernstein
 export DoughertyBracket, JeyakumarBracket, LenardBernsteinBracket
 export Landau
-export PairwiseLandau, GonzalezGradient, AVFGradient, discrete_gradient_step!
-export CollisionIntegrator, DiscreteGradientScheme, MidpointScheme, step!
+export PairwiseLandau, GonzalezGradient, MeanValueGradient, AVFGradient,
+       discrete_gradient_step!
+export CollisionIntegrator, CollisionGeometricIntegrator, DiscreteGradientScheme,
+       MidpointScheme, step!
 
 # Example Problems
 

@@ -1,32 +1,3 @@
-"""
-    DiscreteGradient
-
-The discrete gradients ``\\bar{\\nabla} S(v^0, v^1)`` of the entropy that
-[`discrete_gradient_step!`](@ref) takes, each a method of `discrete_gradient!`. A discrete
-gradient is defined by the two conditions of the Landau manuscript's `eq:disc_grad_props`:
-``S(v^1) - S(v^0) = (v^1 - v^0) \\cdot \\bar{\\nabla} S(v^0, v^1)`` and
-``\\bar{\\nabla} S(v, v) = \\nabla S(v)``. The package implements two of them: the
-[`GonzalezGradient`](@ref), the manuscript's, and the [`AVFGradient`](@ref).
-"""
-abstract type DiscreteGradient end
-
-@doc raw"""
-    GonzalezGradient()
-
-The Gonzalez discrete gradient, the Landau manuscript's choice in `eq:disc_grad_props`:
-
-```math
-\bar{\nabla} S(v^0, v^1) = \nabla S(\bar{v})
-  + \frac{S(v^1) - S(v^0) - \Delta v \cdot \nabla S(\bar{v})}{|\Delta v|^2} \, \Delta v ,
-\qquad \bar{v} = \frac{v^0 + v^1}{2} , \quad \Delta v = v^1 - v^0 ,
-```
-
-with the dot product and the norm over all entries of the state. It satisfies
-``S(v^1) - S(v^0) = \Delta v \cdot \bar{\nabla} S`` to rounding. Where the computed
-``|\Delta v|^2`` is zero it is ``\nabla S(\bar{v})``, without a division.
-"""
-struct GonzalezGradient <: DiscreteGradient end
-
 @noinline function _throw_dg_alias(out::Symbol, inp::Symbol)
     throw(ArgumentError("discrete_gradient!: output `$(out)` must not alias input `$(inp)`"))
 end
@@ -40,22 +11,34 @@ end
         "discrete_gradient!: output `∇̄S` of element type $(outT) cannot hold $(inT) values without narrowing"))
 end
 
-"""
-    discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, ::GonzalezGradient)
+_dg_node_buffer(::CollisionOperator, ::Type) = nothing
+_dg_grad_buffer(::CollisionOperator, ::Type) = nothing
+_dg_cache(::CollisionOperator, ::Type) = nothing
 
-The [`GonzalezGradient`](@ref) of the entropy `S_h` of a metriplectic `CollisionOperator`
-`model` (such as [`PairwiseLandau`](@ref), particle or pure B-spline 1D/2D
-[`MetriplecticLenardBernstein`](@ref), or pure B-spline 2D [`Landau`](@ref)) between the
-states `v0` and `v1`, written into `∇̄S`. At `v1 == v0` it is `entropy_gradient!` at `v0`, bit
-for bit. A call evaluates `∇S_h` at the midpoint and, where `v1 ≠ v0`, `S_h` at `v1` and `v0`
-via `entropy_value`, which evaluates the spline into the buffers of the model's cache. A call
-allocates nothing, for particle and pure B-spline models alike. Throws `DimensionMismatch` on
-wrong shapes and `ArgumentError` on non-1-based indexing, a narrowing output element type, or
-aliasing with inputs or model cache buffers.
-"""
-function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
-        v1::AbstractArray{T1}, model::CollisionOperator, ::GonzalezGradient) where {T0, T1}
-    return _gonzalez_gradient!(∇̄S, v0, v1, model, nothing)
+# Zero-allocation 1D/N-D array views using public `reshape`/`view` without heap-allocating
+# `Array` headers on `Matrix` or `Vector` arguments.
+@inline _dg_as_vec(a::AbstractVector) = a
+@inline function _dg_as_vec(a::AbstractArray{<:Any, N}) where {N}
+    return reshape(view(a, ntuple(_ -> Colon(), Val(N))...), (length(a),))
+end
+@inline _dg_as_shape(a::AbstractVector, sz::Tuple{Int}) = a
+@inline function _dg_as_shape(a::AbstractVector, sz::NTuple{N, Int}) where {N}
+    return reshape(view(a, :), sz)
+end
+
+@inline function _dg_all_primal_finite(a::AbstractArray)
+    @inbounds for i in eachindex(a)
+        isfinite(a[i]) || return false
+    end
+    return true
+end
+
+@inline function _dg_primal_equal(v0::AbstractArray, v1::AbstractArray, ::Type{PT}) where {PT}
+    thresh = nextfloat(zero(PT))
+    @inbounds for i in eachindex(v0, v1)
+        abs(v1[i] - v0[i]) < thresh || return false
+    end
+    return true
 end
 
 # S_h(v0) of the Gonzalez gradient: evaluated where `S0` is `nothing`; else read from the `Ref`
@@ -71,179 +54,100 @@ function _entropy_at_start(S0::Ref{Union{Nothing, T}}, v0::AbstractArray{T}, mod
     return s
 end
 
-# The Gonzalez gradient of `discrete_gradient!`, with S_h(v0) from `_entropy_at_start(S0, …)`.
-function _gonzalez_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
-        v1::AbstractArray{T1}, model::CollisionOperator, S0) where {T0, T1}
+@doc raw"""
+    discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, rule::AbstractDiscreteGradient)
+
+Evaluate the discrete gradient `rule` (such as [`GonzalezGradient`](@ref),
+[`MeanValueGradient`](@ref), or [`AVFGradient`](@ref)) of the entropy `S_h` of a metriplectic
+`CollisionOperator` `model` (such as [`PairwiseLandau`](@ref), particle or pure B-spline 1D/2D
+[`MetriplecticLenardBernstein`](@ref), or pure B-spline 2D [`Landau`](@ref)) between the
+states `v0` and `v1`, written into `∇̄S`.
+
+Delegates to `GeometricIntegrators`'s vector `discrete_gradient!` through zero-allocation
+array views and the model's preallocated `DiscreteGradientCache`, so warm calls allocate
+nothing for both particle and pure B-spline models. Validates inputs before delegating: throws
+`DimensionMismatch` on wrong shapes, `ArgumentError` on non-1-based indexing, a narrowing
+output element type, or aliasing with inputs or model cache buffers (`cache_v`, `cache_grad`),
+and delegates empty states or non-finite primal inputs to `entropy_gradient!` so the model's
+`DomainError` is raised.
+"""
+function GeometricIntegratorsBase.discrete_gradient!(∇̄S::AbstractArray,
+        v0::AbstractArray{T0}, v1::AbstractArray{T1}, model::CollisionOperator,
+        rule::AbstractDiscreteGradient) where {T0, T1}
+    return _model_discrete_gradient!(∇̄S, v0, v1, model, rule, nothing)
+end
+
+# Disambiguate 5-argument vector calls against GeometricIntegrators's
+# `discrete_gradient!(::AbstractVector, ::AbstractVector, ::AbstractVector, H, dg::Rule)`.
+function GeometricIntegratorsBase.discrete_gradient!(
+        ∇̄S::AbstractVector, v0::AbstractVector, v1::AbstractVector,
+        model::CollisionOperator, rule::GonzalezGradient)
+    return _model_discrete_gradient!(∇̄S, v0, v1, model, rule, nothing)
+end
+function GeometricIntegratorsBase.discrete_gradient!(
+        ∇̄S::AbstractVector, v0::AbstractVector, v1::AbstractVector,
+        model::CollisionOperator, rule::MeanValueGradient)
+    return _model_discrete_gradient!(∇̄S, v0, v1, model, rule, nothing)
+end
+function GeometricIntegratorsBase.discrete_gradient!(
+        ∇̄S::AbstractVector, v0::AbstractVector, v1::AbstractVector,
+        model::CollisionOperator, rule::GeometricIntegrators.ItohAbeGradient)
+    return _model_discrete_gradient!(∇̄S, v0, v1, model, rule, nothing)
+end
+
+function _model_discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
+        v1::AbstractArray{T1}, model::CollisionOperator, rule::AbstractDiscreteGradient,
+        S0) where {T0, T1}
     T = promote_type(T0, T1)
-    PT = typeof(eps(zero(T)))
+    ST = float(T)
+    PT = typeof(eps(zero(ST)))
     _check_dg_size(:∇̄S, ∇̄S, model)
     _check_dg_size(:v0, v0, model)
     _check_dg_size(:v1, v1, model)
     Base.require_one_based_indexing(∇̄S, v0, v1)
-    promote_type(eltype(∇̄S), T) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), T)
+    promote_type(eltype(∇̄S), ST) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), ST)
     Base.mightalias(∇̄S, v0) && _throw_dg_alias(:∇̄S, :v0)
     Base.mightalias(∇̄S, v1) && _throw_dg_alias(:∇̄S, :v1)
-    v̄ = _dg_node_buffer(model, T)
-    Base.mightalias(∇̄S, v̄) && _throw_dg_alias(:∇̄S, :cache_v)
-    Base.mightalias(v̄, v0) && _throw_dg_cache_alias(:cache_v, :v0)
-    Base.mightalias(v̄, v1) && _throw_dg_cache_alias(:cache_v, :v1)
-    v̄ .= (v0 .+ v1) ./ 2
-    entropy_gradient!(∇̄S, v̄, model)
-
-    scale = zero(T)
-    for i in eachindex(v0, v1)
-        a = abs(v1[i] - v0[i])
-        if isnan(a) || a > scale
-            scale = a
-        end
+    vbuf = _dg_node_buffer(model, ST)
+    if vbuf !== nothing
+        Base.mightalias(∇̄S, vbuf) && _throw_dg_alias(:∇̄S, :cache_v)
+        Base.mightalias(vbuf, v0) && _throw_dg_cache_alias(:cache_v, :v0)
+        Base.mightalias(vbuf, v1) && _throw_dg_cache_alias(:cache_v, :v1)
     end
-    scale < nextfloat(zero(PT)) && return ∇̄S
-
-    n2_scaled = zero(T)
-    Δv∇S = zero(T)
-    for i in eachindex(v0, v1, ∇̄S)
-        Δ = v1[i] - v0[i]
-        Δs = Δ / scale
-        n2_scaled += Δs * Δs
-        Δv∇S += Δ * ∇̄S[i]
+    gbuf = _dg_grad_buffer(model, ST)
+    if gbuf !== nothing
+        Base.mightalias(∇̄S, gbuf) && _throw_dg_alias(:∇̄S, :cache_grad)
+        Base.mightalias(gbuf, v0) && _throw_dg_cache_alias(:cache_grad, :v0)
+        Base.mightalias(gbuf, v1) && _throw_dg_cache_alias(:cache_grad, :v1)
     end
 
-    S1 = entropy_value(v1, model)
-    c_scaled = ((S1 - _entropy_at_start(S0, v0, model) - Δv∇S) / n2_scaled) / scale
-    for i in eachindex(v0, v1, ∇̄S)
-        ∇̄S[i] += c_scaled * ((v1[i] - v0[i]) / scale)
+    # Empty states and non-finite primal entries delegate directly to `entropy_gradient!` so
+    # the model's `DomainError` is raised instead of returning untouched or `NaN`-filled.
+    if isempty(v0) || !_dg_all_primal_finite(v0)
+        return entropy_gradient!(∇̄S, v0, model)
     end
-    return ∇̄S
-end
-
-# The `n`-point Gauß–Legendre rule on `[0, 1]`: the nodes in increasing order and the weights,
-# in `Float64`, by Newton's method on the Legendre polynomial, which converges in a few
-# iterations from the asymptotic position of each root.
-function _gauss_legendre_rule(n::Int)
-    ξ = zeros(Float64, n)
-    ω = zeros(Float64, n)
-    for i in 1:((n + 1) ÷ 2)
-        z = cos(Float64(π) * (i - 0.25) / (n + 0.5))
-        dP = one(Float64)
-        for _ in 1:100
-            P1, P2 = one(Float64), zero(Float64)
-            for j in 1:n
-                P3 = P2
-                P2 = P1
-                P1 = ((2j - 1) * z * P2 - (j - 1) * P3) / j
-            end
-            dP = n * (z * P1 - P2) / (z * z - 1)
-            z1 = z
-            z = z1 - P1 / dP
-            # The last Newton step is the rounding of the root, so the stop is a few ulp of `z`.
-            abs(z - z1) ≤ 4 * eps(z) && break
-        end
-        ξ[i] = -z
-        ξ[n + 1 - i] = z
-        ω[i] = 2 / ((1 - z * z) * dP * dP)
-        ω[n + 1 - i] = ω[i]
+    if !_dg_all_primal_finite(v1)
+        return entropy_gradient!(∇̄S, v1, model)
     end
-    return (ξ .+ 1) ./ 2, ω ./ 2
-end
-
-@doc raw"""
-    AVFGradient(nq::Integer = 5)
-
-The averaged-vector-field discrete gradient: the mean of the entropy gradient along the segment
-between the two velocities,
-
-```math
-\bar{\nabla} S_h(v^0, v^1) = \int_0^1 \nabla S_h\big( (1 - \tau) \, v^0 + \tau \, v^1 \big) \,
-  d\tau ,
-```
-
-taken by the `nq`-point Gauß–Legendre rule on ``[0, 1]``,
-
-```math
-\bar{\nabla} S_h(v^0, v^1) = \sum_{i = 1}^{nq} \omega_i \,
-  \nabla S_h\big( v^0 + \tau_i \, \Delta v \big) , \qquad \Delta v = v^1 - v^0 ,
-```
-
-with the nodes ``\tau_i`` in increasing order and symmetric about ``1/2`` and the weights
-``\omega_i > 0`` summing to one. The rule integrates ``\tau^k`` exactly for ``k \le 2nq - 1``,
-because Gauß–Legendre of `nq` nodes is exact for polynomials of degree ``2nq - 1``; the
-constructor computes it in `Float64` by Newton's method on the Legendre polynomial, once per
-rule, and converts a node and a weight to the element type of the velocities at each use.
-
-The identity ``S_h(v^1) - S_h(v^0) = \Delta v \cdot \bar{\nabla} S_h`` of the Landau
-manuscript's `eq:disc_grad_props` holds to the quadrature error and not to rounding, because
-``S_h`` is not a polynomial in the velocities, and the rounding of the sum does not bound that
-error. The other condition, ``\bar{\nabla} S_h(v, v) = \nabla S_h(v)``, holds bit for bit: at
-``v^1 = v^0`` a call evaluates ``\nabla S_h`` once, at ``v^0``. At `nq = 1` the single node is
-``1/2``, so the rule is the midpoint gradient ``\nabla S_h \big( (v^0 + v^1)/2 \big)``.
-
-# Cost
-
-A call takes `nq` evaluations of ``\nabla S_h`` (one at ``v^1 = v^0``) and no ``S_h``, where the
-[`GonzalezGradient`](@ref) takes one ``\nabla S_h`` and two ``S_h`` (one ``\nabla S_h`` at
-``v^1 = v^0``); one `apply_bracket!` ([`apply_G!`](@ref) of `O(N²)` for [`PairwiseLandau`](@ref)
-or the `O(N)` metric bracket of [`MetriplecticLenardBernstein`](@ref)) follows either in the step.
-A call allocates nothing after a warm call: the node velocities go into the model's cache node
-buffer, the accumulated gradient into `∇̄S`, and the gradient of each later node into the
-model's cache gradient buffer.
-
-# Errors
-
-An `nq` below 1 throws an `ArgumentError` that names it, before any node is computed; `nq` that is
-not an integer has no method.
-"""
-struct AVFGradient <: DiscreteGradient
-    nq::Int
-    nodes::Vector{Float64}
-    weights::Vector{Float64}
-
-    function AVFGradient(nq::Integer = 5)
-        nq ≥ 1 || throw(ArgumentError("nq must be at least 1, got $nq"))
-        nodes, weights = _gauss_legendre_rule(Int(nq))
-        return new(Int(nq), nodes, weights)
-    end
-end
-
-@doc raw"""
-    discrete_gradient!(∇̄S, v0, v1, model::CollisionOperator, ::AVFGradient)
-
-The [`AVFGradient`](@ref) of the entropy `S_h` of a metriplectic `CollisionOperator` `model`
-between the states `v0` and `v1`, written into `∇̄S`: the `nq`-point Gauß–Legendre rule of
-`∇S_h` along the segment, with each node and weight converted to the primal floating-point type
-of `promote_type(eltype(v0), eltype(v1))`. At `v1 == v0` (with matching element types) it is
-`entropy_gradient!` at `v0`, bit for bit. A call evaluates no `S_h` and allocates nothing after
-a warm call. Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based
-indexing, a narrowing output element type, or aliasing with inputs or model cache buffers.
-"""
-function discrete_gradient!(∇̄S::AbstractArray, v0::AbstractArray{T0},
-        v1::AbstractArray{T1}, model::CollisionOperator, rule::AVFGradient) where {T0, T1}
-    T = promote_type(T0, T1)
-    PT = typeof(eps(zero(T)))
-    _check_dg_size(:∇̄S, ∇̄S, model)
-    _check_dg_size(:v0, v0, model)
-    _check_dg_size(:v1, v1, model)
-    Base.require_one_based_indexing(∇̄S, v0, v1)
-    promote_type(eltype(∇̄S), T) === eltype(∇̄S) || _throw_dg_narrowing(eltype(∇̄S), T)
-    Base.mightalias(∇̄S, v0) && _throw_dg_alias(:∇̄S, :v0)
-    Base.mightalias(∇̄S, v1) && _throw_dg_alias(:∇̄S, :v1)
-    vnode = _dg_node_buffer(model, T)
-    tmp = _dg_grad_buffer(model, T)
-    Base.mightalias(∇̄S, vnode) && _throw_dg_alias(:∇̄S, :cache_v)
-    Base.mightalias(∇̄S, tmp) && _throw_dg_alias(:∇̄S, :cache_grad)
-    Base.mightalias(vnode, v0) && _throw_dg_cache_alias(:cache_v, :v0)
-    Base.mightalias(vnode, v1) && _throw_dg_cache_alias(:cache_v, :v1)
-    Base.mightalias(tmp, v0) && _throw_dg_cache_alias(:cache_grad, :v0)
-    Base.mightalias(tmp, v1) && _throw_dg_cache_alias(:cache_grad, :v1)
     T0 === T1 && v0 == v1 && return entropy_gradient!(∇̄S, v0, model)
-    τ = rule.nodes
-    ω = rule.weights
-    vnode .= v0 .+ PT(τ[1]) .* (v1 .- v0)
-    entropy_gradient!(∇̄S, vnode, model)
-    ∇̄S .*= PT(ω[1])
-    for i in 2:length(τ)
-        vnode .= v0 .+ PT(τ[i]) .* (v1 .- v0)
-        entropy_gradient!(tmp, vnode, model)
-        ∇̄S .+= PT(ω[i]) .* tmp
+
+    sz = size(v0)
+    ∇̄v = _dg_as_vec(∇̄S)
+    v0v = _dg_as_vec(v0)
+    v1v = _dg_as_vec(v1)
+    dg_cache = _dg_cache(model, ST)
+
+    H_cb = z -> entropy_value(_dg_as_shape(z, sz), model)
+    ∇H_cb! = (g, z) -> begin
+        entropy_gradient!(_dg_as_shape(g, sz), _dg_as_shape(z, sz), model)
+        return g
+    end
+
+    if rule isa GonzalezGradient && S0 !== nothing && !_dg_primal_equal(v0, v1, PT)
+        h0 = _entropy_at_start(S0, v0, model)
+        discrete_gradient!(∇̄v, v0v, v1v, H_cb, ∇H_cb!, rule; H0 = h0, cache = dg_cache)
+    else
+        discrete_gradient!(∇̄v, v0v, v1v, H_cb, ∇H_cb!, rule; cache = dg_cache)
     end
     return ∇̄S
 end
@@ -308,7 +212,7 @@ end
 
 # The holder of the step's S_h(vⁿ): a `Ref` of the state's element type for the Gonzalez
 # gradient, and `nothing` for a gradient that evaluates no S_h.
-_entropy_at_start_ref(::DiscreteGradient, vn, model) = nothing
+_entropy_at_start_ref(::AbstractDiscreteGradient, vn, model) = nothing
 function _entropy_at_start_ref(::GonzalezGradient, vn, model)
     return Ref{Union{Nothing, eltype(vn)}}(nothing)
 end
@@ -318,11 +222,11 @@ end
 end
 
 # The discrete gradient of a residual, with the step's S_h(vⁿ) for the Gonzalez gradient.
-function _dg_gradient!(∇̄S, v0, v1, model, gradient::DiscreteGradient, S0)
+function _dg_gradient!(∇̄S, v0, v1, model, gradient::AbstractDiscreteGradient, S0)
     return discrete_gradient!(∇̄S, v0, v1, model, gradient)
 end
-function _dg_gradient!(∇̄S, v0, v1, model, ::GonzalezGradient, S0)
-    return _gonzalez_gradient!(∇̄S, v0, v1, model, S0)
+function _dg_gradient!(∇̄S, v0, v1, model, gradient::GonzalezGradient, S0)
+    return _model_discrete_gradient!(∇̄S, v0, v1, model, gradient, S0)
 end
 
 @inline function _add_entropy_shift!(∇S::AbstractArray, shift, Φw::AbstractVector)
@@ -450,7 +354,7 @@ end
 # the residual's parameters holds S_h of the solve's `vn` for the Gonzalez gradient, from its
 # first evaluation on, for every residual and every member of a fallback.
 function _dg_solve_step!(vn, m, ∇̄S, f, x0, last_x, solver, options,
-        model::CollisionOperator, gradient::DiscreteGradient, h::T, abstol,
+        model::CollisionOperator, gradient::AbstractDiscreteGradient, h::T, abstol,
         reltol = zero(T), domain_error = Ref{Union{Nothing, DomainError}}(nothing)) where {T}
     e, solve_vn, h_g, solve_options, entropy_shift, Φw = _prepare_scaled_step(
         vn, model, h, abstol, reltol, options)
@@ -556,16 +460,16 @@ residual, of at most `abstol`.
 
 # The discrete gradients
 
-The keyword `gradient` takes either rule. [`GonzalezGradient`](@ref), the default for particle
-models, satisfies the identity ``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h``
-to rounding, because it corrects the midpoint gradient by the two entropies and the
-displacement.
-[`AVFGradient`](@ref) averages the entropy gradient along the segment with an `nq`-point
-Gauß–Legendre rule, and takes that identity to the quadrature error and not to rounding, because
-``S_h`` is not a polynomial in the velocities. The conservation holds for both rules, because it
-comes from the midpoint bracket and the weights. The H-theorem holds for
-[`GonzalezGradient`](@ref) to rounding, and for [`AVFGradient`](@ref) to the quadrature error of
-its identity.
+The keyword `gradient` accepts any `GeometricIntegratorsBase.AbstractDiscreteGradient` rule.
+[`GonzalezGradient`](@ref), the default for particle models, satisfies the identity
+``S_h(v^{n+1}) - S_h(v^n) = (v^{n+1} - v^n) \cdot \bar{\nabla} S_h`` to rounding, because it
+corrects the midpoint gradient by the two entropies and the displacement.
+[`MeanValueGradient`](@ref) (and its alias [`AVFGradient`](@ref)) averages the entropy gradient
+along the segment with a quadrature rule on ``[0, 1]``, and takes that identity to the
+quadrature error and not to rounding, because ``S_h`` is not a polynomial in the velocities.
+The conservation holds for both rules, because it comes from the midpoint bracket and the
+weights. The H-theorem holds for [`GonzalezGradient`](@ref) to rounding, and for
+[`MeanValueGradient`](@ref) / [`AVFGradient`](@ref) to the quadrature error of its identity.
 
 # Tolerance
 
@@ -602,7 +506,8 @@ type of the state, and ``S_h`` at the iterate once per evaluation of ``f`` at an
 than ``z^n``.
 """
 function discrete_gradient_step!(model::CollisionOperator, Δt; abstol,
-        max_iters::Integer = 100, gradient::DiscreteGradient = _default_dg_gradient(model),
+        max_iters::Integer = 100,
+        gradient::AbstractDiscreteGradient = _default_dg_gradient(model),
         method = nothing)
     _supports_discrete_gradient(model) || throw(ArgumentError(
         "$(nameof(typeof(model))) does not support discrete gradient stepping"))

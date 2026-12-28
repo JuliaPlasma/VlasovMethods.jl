@@ -15,6 +15,7 @@ const NON_PUBLIC_QUALIFIED = (
     :liblapack_name, :mightalias,                                      # Base
     :register_error_hint,                                              # Base.Experimental
     :RODFT00, :plan_r2r!, :r2r!,                                       # FFTW
+    :initial_guess!, :method, :solver,                                 # GeometricIntegratorsBase
     :H5DataStore,                                                      # HDF5
     :BlasInt,                                                          # LinearAlgebra
     Symbol("@blasfunc"))                                               # LinearAlgebra.BLAS

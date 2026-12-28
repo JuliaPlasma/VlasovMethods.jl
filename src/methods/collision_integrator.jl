@@ -17,28 +17,36 @@ step 4 onward.
 struct MidpointScheme <: CollisionScheme end
 
 """
-    DiscreteGradientScheme(gradient::DiscreteGradient = GonzalezGradient())
+    DiscreteGradientScheme(gradient::AbstractDiscreteGradient = GonzalezGradient())
 
 Discrete-gradient collision stepping scheme for [`CollisionIntegrator`](@ref). Advances a
 metriplectic collision operator via
 ``(v^{n+1} - v^n)/\\Delta t = \\nu \\, \\mathbb{G}((v^n + v^{n+1})/2) \\, \\bar{\\nabla} S_h(v^n, v^{n+1})``
-using the discrete gradient rule `gradient` ([`GonzalezGradient`](@ref) or
-[`AVFGradient`](@ref)).
+using the discrete gradient rule `gradient` ([`GonzalezGradient`](@ref),
+[`MeanValueGradient`](@ref), or [`AVFGradient`](@ref)).
 """
-struct DiscreteGradientScheme{GT <: DiscreteGradient} <: CollisionScheme
+struct DiscreteGradientScheme{GT <: AbstractDiscreteGradient} <: CollisionScheme
     gradient::GT
 end
 DiscreteGradientScheme() = DiscreteGradientScheme(GonzalezGradient())
+
+Base.:(==)(a::DiscreteGradientScheme, b::DiscreteGradientScheme) = a.gradient == b.gradient
+function Base.isequal(a::DiscreteGradientScheme, b::DiscreteGradientScheme)
+    return isequal(a.gradient, b.gradient)
+end
+function Base.hash(a::DiscreteGradientScheme, h::UInt)
+    return hash(a.gradient, hash(:DiscreteGradientScheme, h))
+end
 
 # Model- and scheme-specific dispatch traits for `CollisionIntegrator`.
 function _default_scheme(::PairwiseLandau, gradient::Nothing)
     DiscreteGradientScheme(GonzalezGradient())
 end
-function _default_scheme(::_ParticleLandau, ::DiscreteGradient)
+function _default_scheme(::_ParticleLandau, ::AbstractDiscreteGradient)
     throw(ArgumentError("CollisionIntegrator: Landau uses MidpointScheme and does not accept a discrete gradient"))
 end
 _default_scheme(::CollisionOperator, ::Nothing) = MidpointScheme()
-function _default_scheme(model::CollisionOperator, gradient::DiscreteGradient)
+function _default_scheme(model::CollisionOperator, gradient::AbstractDiscreteGradient)
     _supports_discrete_gradient(model) || throw(ArgumentError(
         "CollisionIntegrator: $(nameof(typeof(model))) does not support DiscreteGradientScheme"))
     return DiscreteGradientScheme(gradient)
@@ -289,7 +297,7 @@ function CollisionIntegrator(model::CollisionOperator, Δt::Real;
         reltol::Real = 0,
         max_iters::Union{Nothing, Integer} = nothing,
         method = nothing,
-        gradient::Union{Nothing, DiscreteGradient} = nothing,
+        gradient::Union{Nothing, AbstractDiscreteGradient} = nothing,
         extrapolate::Union{Nothing, Bool} = nothing)
     resolved_scheme = if scheme === nothing
         _default_scheme(model, gradient)
@@ -606,4 +614,183 @@ end
 
 function run!(integrator::CollisionIntegrator, h5file::AbstractString; nsteps::Integer)
     return run!(integrator, h5file, nsteps)
+end
+
+# Opt-in `GeometricIntegratorsBase.AbstractGeometricIntegrator` adapter for
+# `CollisionIntegrator`, keeping `CollisionIntegrator <: VlasovMethod` separate from the
+# `AbstractGeometricIntegrator` protocol.
+struct _CollisionAdapterMethod{SCT <: CollisionScheme} <:
+       GeometricIntegratorsBase.GeometricMethod
+    scheme::SCT
+end
+
+function GeometricIntegratorsBase.default_extrapolation(::_CollisionAdapterMethod)
+    GeometricIntegratorsBase.NoExtrapolation()
+end
+
+function _collision_adapter_noop!(v̇, t, q, params)
+    fill!(v̇, zero(eltype(v̇)))
+    return v̇
+end
+
+struct _CollisionIntegratorSnapshot{T <: AbstractFloat, AT <: AbstractArray{T}}
+    state_prev::AT
+    rhs_history::Tuple{AT, AT}
+    rhs_history_exp::Tuple{Int, Int}
+    step_count::Int
+    t::T
+end
+
+function _short_scalar_str(x::Integer)
+    return typemin(Int128) ≤ x ≤ typemax(Int128) ? string(x) :
+           "$(typeof(x)) (out of Int128 range)"
+end
+
+function _short_scalar_str(x)
+    s = repr(x)
+    return ncodeunits(s) ≤ 48 ? s : "$(typeof(x)) (truncated)"
+end
+
+function _check_adapter_step_count(
+        t0::T, t1::T, Δt::T, expected_n::Union{Nothing, Int} = nothing) where {
+        T <: AbstractFloat}
+    W = promote_type(T, Float64)
+    q = (W(t1) - W(t0)) / W(Δt)
+    isfinite(q) && round(q) < W(typemax(Int)) || throw(ArgumentError(
+        "CollisionGeometricIntegrator: step count for timespan ($(_short_scalar_str(t0)), $(_short_scalar_str(t1))) and Δt = $(_short_scalar_str(Δt)) exceeds representable Int range"))
+    nt = GeometricEquations.ntimesteps((t0, t1), Δt)
+    if expected_n === nothing
+        nt ≥ 1 || throw(ArgumentError(
+            "CollisionGeometricIntegrator: tspan width $(_short_scalar_str(t1 - t0)) produces 0 steps (< 1) for Δt = $(_short_scalar_str(Δt))"))
+    elseif nt != expected_n
+        throw(ArgumentError(
+            "CollisionGeometricIntegrator: nsteps = $expected_n cannot be represented exactly in $T with Δt = $(_short_scalar_str(Δt)) (gives $nt steps)"))
+    end
+    return nt
+end
+
+"""
+    CollisionGeometricIntegrator(integrator::CollisionIntegrator, nsteps::Integer)
+    CollisionGeometricIntegrator(integrator::CollisionIntegrator, tspan::Tuple{Real, Real})
+    CollisionGeometricIntegrator(model::CollisionOperator, Δt::Real, nsteps::Integer; kwargs...)
+    CollisionGeometricIntegrator(model::CollisionOperator, tspan::Tuple{Real, Real}, Δt::Real; kwargs...)
+
+Opt-in `GeometricIntegratorsBase.AbstractGeometricIntegrator` adapter wrapping a
+[`CollisionIntegrator`](@ref) so it can be driven through `GeometricIntegratorsBase.integrate!`,
+`GeometricIntegrators.integrate`, or `GeometricIntegratorsBase.init` / `step!` / `solve!`.
+
+Each step delegates directly to `step!(integrator)`, preserving all [`CollisionIntegrator`](@ref)
+nonlinear-solve safeguards (`ldexp` scaling, `DomainError` recovery, positivity validation,
+Kronecker-preconditioned GMRES, and rollback on failure) and producing step-for-step identical
+states to calling `step!` directly. Calling `reset!` (triggered automatically by `init` at
+`n₁ == 1`) restores the wrapped `CollisionIntegrator` to the adapter's initial state and step
+history so repeated `integrate` calls are reproducible.
+"""
+struct CollisionGeometricIntegrator{
+    CIT <: CollisionIntegrator,
+    PT <: GeometricEquations.ODEProblem,
+    MT <: _CollisionAdapterMethod,
+    T <: AbstractFloat,
+    SNT <: _CollisionIntegratorSnapshot{T}
+} <: AbstractGeometricIntegrator
+    integrator::CIT
+    problem::PT
+    method::MT
+    cache::GeometricIntegratorsBase.NoCache{T}
+    initial_snapshot::SNT
+end
+
+function _build_collision_adapter(
+        integrator::CollisionIntegrator, t0::T, t1::T) where {T <: AbstractFloat}
+    q0 = copy(state_array(integrator.model))
+    prob = GeometricEquations.ODEProblem(_collision_adapter_noop!, (t0, t1),
+        integrator.Δt, q0)::GeometricEquations.ODEProblem
+    m = _CollisionAdapterMethod(integrator.scheme)
+    c = GeometricIntegratorsBase.NoCache{T}()
+    snap = _CollisionIntegratorSnapshot(
+        copy(integrator.state_prev),
+        (copy(integrator.rhs_history[1]), copy(integrator.rhs_history[2])),
+        (integrator.rhs_history_exp[1], integrator.rhs_history_exp[2]),
+        integrator.step_count,
+        integrator.t)
+    return CollisionGeometricIntegrator{
+        typeof(integrator), typeof(prob), typeof(m), T, typeof(snap)}(
+        integrator, prob, m, c, snap)
+end
+
+function CollisionGeometricIntegrator(integrator::CollisionIntegrator, nsteps::Integer)
+    nsteps isa Bool && throw(ArgumentError(
+        "CollisionGeometricIntegrator: nsteps must be an integer ≥ 1, got $(repr(nsteps))"))
+    nsteps ≥ 1 || throw(ArgumentError(
+        "CollisionGeometricIntegrator: nsteps must be ≥ 1, got $(_short_scalar_str(nsteps))"))
+    nsteps < typemax(Int) || throw(ArgumentError(
+        "CollisionGeometricIntegrator: nsteps must be < typemax(Int), got $(_short_scalar_str(nsteps))"))
+    n = Int(nsteps)
+    T = typeof(integrator.Δt)
+    t0 = integrator.t
+    t1 = t0 + T(n) * integrator.Δt
+    isfinite(t1) && t1 > t0 || throw(ArgumentError(
+        "CollisionGeometricIntegrator: nsteps = $n produces a non-finite or non-increasing time span ($t0, $t1) in $T"))
+    _check_adapter_step_count(t0, t1, integrator.Δt, n)
+    return _build_collision_adapter(integrator, t0, t1)
+end
+
+function CollisionGeometricIntegrator(
+        integrator::CollisionIntegrator, tspan::Tuple{Real, Real})
+    (tspan[1] isa Bool || tspan[2] isa Bool) && throw(ArgumentError(
+        "CollisionGeometricIntegrator: tspan endpoints must be real numbers, not Bool, got $tspan"))
+    T = typeof(integrator.Δt)
+    t0 = T(tspan[1])
+    t1 = T(tspan[2])
+    isfinite(t0) && isfinite(t1) && t1 > t0 || throw(ArgumentError(
+        "CollisionGeometricIntegrator: tspan must be finite with tspan[2] > tspan[1] in $T, got ($(_short_scalar_str(tspan[1])), $(_short_scalar_str(tspan[2])))"))
+    isfinite(t1 - t0) || throw(ArgumentError(
+        "CollisionGeometricIntegrator: tspan width overflows in $T for ($t0, $t1)"))
+    _check_adapter_step_count(t0, t1, integrator.Δt)
+    return _build_collision_adapter(integrator, t0, t1)
+end
+
+function CollisionGeometricIntegrator(
+        model::CollisionOperator, Δt::Real, nsteps::Integer; kwargs...)
+    return CollisionGeometricIntegrator(CollisionIntegrator(model, Δt; kwargs...), nsteps)
+end
+
+function CollisionGeometricIntegrator(
+        model::CollisionOperator, tspan::Tuple{Real, Real}, Δt::Real; kwargs...)
+    return CollisionGeometricIntegrator(CollisionIntegrator(model, Δt; kwargs...), tspan)
+end
+
+GeometricEquations.problem(int::CollisionGeometricIntegrator) = int.problem
+GeometricIntegratorsBase.method(int::CollisionGeometricIntegrator) = int.method
+GeometricIntegratorsBase.cache(int::CollisionGeometricIntegrator) = int.cache
+GeometricIntegratorsBase.solver(::CollisionGeometricIntegrator) = nothing
+function GeometricIntegratorsBase.initial_guess!(
+        sol, history, params, ::CollisionGeometricIntegrator)
+    return nothing
+end
+
+function reset!(int::CollisionGeometricIntegrator)
+    ci = int.integrator
+    snap = int.initial_snapshot
+    q0 = int.problem.ics.q
+    vn = state_array(ci.model)
+    copyto!(vn, q0)
+    copyto!(ci.state_prev, snap.state_prev)
+    copyto!(ci.rhs_history[1], snap.rhs_history[1])
+    copyto!(ci.rhs_history[2], snap.rhs_history[2])
+    ci.rhs_history_exp[1] = snap.rhs_history_exp[1]
+    ci.rhs_history_exp[2] = snap.rhs_history_exp[2]
+    ci.step_count = snap.step_count
+    ci.t = snap.t
+    return nothing
+end
+
+function GeometricIntegratorsBase.integrate_step!(
+        sol, history, params, int::CollisionGeometricIntegrator)
+    ci = int.integrator
+    vn = state_array(ci.model)
+    copyto!(vn, sol.q)
+    step!(ci)
+    copyto!(sol.q, vn)
+    return nothing
 end
