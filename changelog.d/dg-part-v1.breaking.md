@@ -19,5 +19,5 @@
   `GeometricIntegrators.integrate`, and `GeometricIntegratorsBase.init` / `step!` / `solve!` with
   step-for-step parity to `step!(::CollisionIntegrator)` while keeping
   `CollisionIntegrator <: VlasovMethod` and its `step!`/`run!` safeguards unchanged.
-- `[compat]` raises `GeometricIntegratorsBase` to `"0.8.6"` and `GeometricIntegrators` to
-  `"0.22.1"`.
+- `[compat]` raises `GeometricEquations` to `"0.21.11"`, `GeometricIntegratorsBase` to `"0.8.7"`,
+  and `GeometricIntegrators` to `"0.22.1"`.
