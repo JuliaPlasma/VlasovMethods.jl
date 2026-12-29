@@ -42,8 +42,8 @@ const MEASURES = (:f, :charge)
 
 # A change of the energy, relative to its start, or of the momentum, per unit of mass and thermal velocity,
 # of at most this size counts as round-off, which grows slowly by itself. It only helps a run: a larger
-# change is judged by its course in time and never by its size. The momentum of the runs in
-# `flow_map_runs.jl` changes by less than 1e-13.
+# change is judged by its course in time and by the change with a longer window, and never by its size
+# alone. The momentum of the runs in `flow_map_runs.jl` changes by less than 1e-13.
 const ROUND_OFF = 1e-10
 
 # The shortest time that says something on a drift: two periods of the plasma oscillation, 2π each.
@@ -647,7 +647,8 @@ function factor_rows(problem, rows, earlier, times)
     return records
 end
 
-# The path of the flow map with the next longer window.
+# The path of the flow map with the next longer window. A quarter of the labels has no path with a longer
+# window of its own, so it is compared with all labels.
 const LONGER = Dict("h=0.25" => "h=0.5", "h=0.25, a quarter of the labels" => "h=0.5",
     "h=0.5" => "h=1, 2 substeps")
 

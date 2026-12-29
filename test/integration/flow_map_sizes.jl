@@ -660,8 +660,8 @@ end
 @testset "the command line" begin
     @test_throws r"^ArgumentError: unknown part `unknown`" S.sizes_main([
         "--part", "unknown", "--results-dir", mktempdir(), "--runs-dir", mktempdir()])
-    # a row counts the compilation in it, and a second run of the same code has none
-    # behind a barrier, so that the function is compiled in its first call and not before the clock starts
+    # a row counts the compilation in it, and a second run of the same code has none. The call is behind a
+    # barrier, so that the function is compiled in its first call and not before the clock starts
     fresh = @eval x -> [(; y = sum(abs2, x) + 1)]
     first_run, second_run = [only(S.measured(() -> Base.inferencebarrier(fresh)([1.0])))
                              for _ in 1:2]
