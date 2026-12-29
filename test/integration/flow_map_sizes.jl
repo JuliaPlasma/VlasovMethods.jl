@@ -141,14 +141,34 @@ end
     # a run goes on from its values
     first_half = S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5)
     whole = S.evolved_mesh(problem, :splines, 16, 64, 0.25, 1.0)
-    start = copy(first_half.f)
-    @test S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5; first_half.f).f == whole.f
-    @test first_half.f == start
-    # and so do its records from one time to the next
+    kept = deepcopy(first_half)
+    @test S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5; from = first_half) == whole
+    @test first_half == kept
+    # with the totals of f₀ and the largest changes that the earlier run gives it
+    given = (; first_half.f, start = (8.0, 0.0, 4.0), changes = [2.0, 3.0, 10.0])
+    r = S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5; from = given)
+    @test r.mass ≈ (4pi - 8) / 8 && (r.momentum, r.energy) == (3.0, 2.5)
+    # and so do its records from one time to the next: each has the largest changes since f₀
     row = (; name = "16 × 64", path = "nv = 4 nx", nx = 16, nv = 64)
+    times = (0.5, 1.0, 3.0)
     records = S.mesh_records(
-        problem, :splines, row, (0.5, 1.0), points, Dict(0.5 => exact, 1.0 => exact))
+        problem, :splines, row, times, points, Dict(t => exact for t in times))
     @test records[2].f == S.errors(values(whole, :splines), exact, problem).f
+    for (r, t) in zip(records, times)
+        run = S.evolved_mesh(problem, :splines, 16, 64, 0.25, t)
+        @test (r.energy, r.mass, r.momentum) == (run.energy, run.mass, run.momentum)
+    end
+    # the seconds are those of all steps so far: no step is left to a second row at the same time
+    again = S.mesh_records(
+        problem, :splines, row, (1.0, 1.0), points, Dict(1.0 => exact))
+    @test again[2].seconds >= again[1].seconds
+    # the momentum is the change of the total, from sums over the values at both ends of one step. It is
+    # 1e-9 of a total of 9, whose round-off is about 1e-14
+    run = S.evolved_mesh(bump, :splines, 16, 128, 0.25, 0.25)
+    L = 2pi / 0.3
+    x, v = (0:15) .* (L / 16), -6 .+ (0:127) .* (13.5 / 128)
+    moved = sum((run.f[i, j] - bump.f₀(x[i], v[j])) * v[j] for i in 1:16, j in 1:128)
+    @test run.momentum ≈ abs(moved) * (L / 16) * (13.5 / 128) rtol = 1e-3
     @test_throws r"^ArgumentError: step_count: " S.evolved_mesh(
         problem, :splines, 8, 32, 0.3, 1.0)
 end
@@ -206,6 +226,13 @@ end
     H = S.full_history(problem, 4, 16, 64, step, 1.0; T = Float32)
     G = S.full_history(problem, 4, 16, 64, S.suzuki_step(Float64, 0.25), 1.0)
     @test eltype(H.force) == Float32 && largest(H.force, G.force) < 1e-5
+    # also with a step and with values in `Float64`
+    wide = S.suzuki_step(Float64, 0.25)
+    @test S.full_history(problem, 4, 16, 64, wide, 1.0; T = Float32).force == H.force
+    from = S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5)
+    run = S.evolved_mesh(problem, :splines, 16, 64, 0.25, 0.5; T = Float32, from)
+    @test eltype(run.f) == Float32 &&
+          all(x -> x isa Float32, (run.mass, run.momentum, run.energy))
     # the kernels themselves stay in the precision of their input
     @test all(u -> S.cubic_spline(u) isa Float32, (0.3f0, 1.3f0, 2.3f0)) &&
           iszero(S.cubic_spline(2.3f0))
@@ -259,6 +286,14 @@ end
     # equality is within the level, also of 3 times the error of the reference
     @test S.reading([size_of(1, 0.75), size_of(2, 0.75)], :f, 1.0, 0.25).size == "K=2"
     @test S.reading([size_of(1, 0.25), size_of(2, 0.25)], :f, 0.75, 0.25).size == "K=2"
+    # and for decimals whose sum in binary is above the level
+    for (e, reference_error) in ((0.029, 0.001), (0.0297, 0.0003))
+        @test e + reference_error > 0.03
+        @test S.reading([size_of(1, e), size_of(2, e)], :f, 0.03, reference_error).size ==
+              "K=2"
+        @test S.reading([size_of(1, e + 1e-6), size_of(2, e)], :f, 0.03, reference_error).size ==
+              "K=4"
+    end
     # a method without labels has no count of them
     @test S.reading([(; s..., label_numbers = Inf) for s in path], :f, 0.1, δ).label_numbers ==
           "-"
@@ -414,6 +449,10 @@ end
           "K=2"
     equal = [good[1], size_of(2, 0.75), size_of(3, 0.8), good[4]]
     @test S.robustness(equal, S.MEASURES, (; f = 0.25, charge = 0.25)).falling == "K=2"
+    # each measure has its own error of the reference: only the charge rises from K = 4 to K = 8
+    rising = change(3, size_of(3, 0.1, 0.3))
+    @test S.robustness(rising, S.MEASURES, (; f = 1e-4, charge = 0.1)).falling == "K=2"
+    @test S.robustness(rising, S.MEASURES, (; f = 0.1, charge = 1e-4)).falling == "K=8"
     # one size alone has no pair
     @test measured(good[1:1]).falling == "none"
     # an invariant that the window does not control fails: the energy and the momentum
@@ -468,7 +507,7 @@ rows_of(records) = [Dict(String(k) => string(x) for (k, x) in pairs(r)) for r in
             path == "b" ? 4 : 1),
         energy = 1e-12, momentum = 0.0, kwargs...)
     coarse = [(; row = "coarse reference", path = "-",
-                  method = "splitting", t, f = 1e-4, charge = 1e-4)
+                  method = "splitting", t, f = 1e-4, charge = 0.02)
               for t in times]
     # the error at the earlier time is the larger one for K = 4 on the path "a"
     records = [coarse;
@@ -525,6 +564,8 @@ rows_of(records) = [Dict(String(k) => string(x) for (k, x) in pairs(r)) for r in
           "unresolved"
     @test of(:charge, 0.1, "a").numbers == 160 &&
           of(:f, 0.01, "smallest").status == "not reached"
+    # each measure is read with its own error of the reference, 1e-4 for f and 0.02 for the charge
+    @test of(:f, 0.03, "a").numbers == 160 && of(:charge, 0.03, "a").status == "unresolved"
     # particles have no f, and their row with equal evaluations is no path
     labels = rows_of([coarse;
                       [row(K, path, t, 0.05; method = "particles")
@@ -589,15 +630,30 @@ rows_of(records) = [Dict(String(k) => string(x) for (k, x) in pairs(r)) for r in
     # the path with a quarter of the labels is compared with the windows of 0.5
     @test (found[4].path, found[4].energy_window, found[4].momentum_window) ==
           (quarter, "not controlled", "controlled")
+    # the round-off of the momentum grows with the mass 4π in both tables: a steady change of 5e-10 is below
+    # it, and above that of a mass of 1. The change with the longer window is smaller
+    slow = (; drifts..., energy = 0.0, momentum = 5e-10, momentum_step_1 = 2e-10,
+        momentum_step_2 = 2e-10)
+    rows = [rows;
+            rows_of([row(8, "h=0.25", 2.0, 0.05; slow...),
+                row(8, "h=0.5", 2.0, 0.05; energy = 0.0, momentum = 1e-14)])]
+    found = only(filter(r -> (r.path, r.row) == ("h=0.25", "K=8"),
+        S.invariant_rows("x", problem, rows, (2.0,))))
+    @test (found.momentum_drift, found.momentum_window) == ("bounded", "controlled")
+    # the table of the robustness reads the same answers, with the longer windows
+    robust = S.robustness_rows("x", problem, [rows_of(coarse); rows], (2.0,))
+    @test [(r.path, r.invariants, r.drift, r.undecided) for r in robust[1:4]] ==
+          [("h=0.25", "K=4", "K=4", "none"), ("h=0.5", "K=8", "none", "K=4"),
+        ("h=1, 2 substeps", "K=4", "none", "K=4"), (quarter, "none", "none", "K=4")]
 end
 
 @testset "a small part" begin
-    paths = (S.PATHS[1], S.PATHS[4])
+    paths = (S.PATHS[1], S.PATHS[3], S.PATHS[4])
     small = (nx = 32, nv = 128, dt = 0.25, K = 12)
+    sampled = (nx = 8, nv = 64, shifts = 2)
     records = S.size_part(problem; T = 2.0, times = (1.0, 2.0),
         rows = S.mode_rows(problem; sizes = (3, 12), paths, velocities = (_, _) -> 256),
-        meshes = S.mesh_rows(; places = (8,), ratios = (4,)), points = (
-            nx = 8, nv = 64, shifts = 2),
+        meshes = S.mesh_rows(; places = (8,), ratios = (4,)), points = sampled,
         fine = small, coarse = (; small..., nx = 28), projected = (; small..., dt = 1 / 16))
     of(method, path, row = "K=12") = filter(
         r -> (r.method, r.path, r.row) == (method, path, row), records)
@@ -619,6 +675,40 @@ end
         mesh = of("mesh, $interpolation", "nv = 4 nx", "8 × 32")
         @test [r.t for r in mesh] == [1.0, 2.0] && all(r -> r.numbers == 256, mesh)
     end
+    # the path with 2 substeps: 10 kicks in each of 2 windows, 24 numbers for each kick of the full history
+    long = S.PATHS[3].name
+    @test of("flow map", long)[end].kicks == 20
+    history = of("full history", long)
+    @test (history[end].numbers, history[end].kicks) == (2 * 12 * 20, 20)
+    @test of("particles", long)[end].kicks_of_labels == 20
+    # the errors of the two stored histories are those of their methods at the settings of the row, which
+    # has 2 substeps, and 512 velocities for the full history
+    at = S.error_points(problem, sampled)
+    fine = S.splitting_reference(problem, small, 2.0)
+    f = S.history_values(fine.history, 8, problem, at)
+    source = S.splitting_reference(problem, (; small..., dt = 1 / 16), 2.0).charge
+    for (record, H) in (
+        (history[end],
+        S.full_history(problem, 12, 48, 512, S.suzuki_step(Float64, 1.0, 2), 2.0)),
+        (of("projected potential", long)[end],
+        S.projected_history(problem, source, 1 / 16, 12, 1.0, 2)))
+        e = S.errors(S.history_values(H, 2, problem, at), f, problem)
+        @test record.f ≈ e.f && record.charge ≈ e.charge
+    end
+    # the time of a full history is that of the whole run, so its last row alone has it
+    @test [haskey(r, :seconds) for r in history] == [false, true]
+    # the density of particles with 3 modes misses the other modes of the reference, which `charge` counts
+    few = of("particles", "h=0.25", "K=3")[end]
+    @test few.charge > 10 * few.label_charge
+    # the coarse reference is another run than the reference
+    @test all(r -> r.f > 0 && r.charge > 0, of("splitting", "-", "coarse reference"))
+    # the Fourier series is closer than the splines on the same nodes
+    @test of("mesh, fourier", "nv = 4 nx", "8 × 32")[end].f <
+          of("mesh, splines", "nv = 4 nx", "8 × 32")[end].f / 2
+    # the seconds of particles are those of all steps so far, also where a second row adds none
+    row = only(S.mode_rows(problem; sizes = (3,), paths = paths[1:1]))
+    again = S.particle_records(problem, row, (1.0, 1.0), _ -> fine.charge[:, 5])
+    @test again[2].seconds >= again[1].seconds
     # no row of the flow map has a dual residual, which costs more than its run
     @test all(r -> r.dual_residual == "-", filter(r -> r.method == "flow map", records))
     # each method is close to the reference at the end, and the coarse mesh is not
@@ -643,7 +733,7 @@ end
     @test all(r -> haskey(r, :invariants) == (r.method == "flow map"),
         filter(r -> r.path != "all", found.robustness))
     @test all(r -> r.energy_drift == "undecided" && r.momentum_drift == "bounded", found.invariants)
-    @test length(found.factors) == 2 * 2 * 2 * 2 && all(r -> r.factor >= 1, found.factors)
+    @test length(found.factors) == 2 * 2 * 2 * 3 && all(r -> r.factor >= 1, found.factors)
     # labels with velocities of 1e12 stop the run; its row keeps its counts and says so
     far = merge(problem, (; cut = (-6.0, 1.0e12)))
     row = S.mode_rows(far; sizes = (12,), paths = paths[1:1], velocities = (_, _) -> 64)
@@ -667,6 +757,10 @@ end
                              for _ in 1:2]
     @test first_run.y == 2 && first_run.compile_seconds > 0 &&
           second_run.compile_seconds == 0
+    # and the load at its start, which the system can renew once during the test
+    before = Sys.loadavg()[1]
+    load = only(S.measured(() -> [(; y = 1)])).load
+    @test load in (before, Sys.loadavg()[1])
     @test occursin(r"^\d+ threads of \S+$", S.machine())
     # a value that is not finite is no converged one
     @test S.finite_status((; f = 0.1, charge = 0.2)) == "converged" &&

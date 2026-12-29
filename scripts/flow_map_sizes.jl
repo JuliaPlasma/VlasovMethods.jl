@@ -71,6 +71,7 @@ it.
 """
 function full_history(p, K, nx, nv, (drifts, kicks), t; T = Float64)
     n, L, k₁ = step_count(t, sum(kicks)), T(period(p)), T(p.k)
+    drifts, kicks = T.(drifts), T.(kicks)
     a, b = T.(p.cut)
     x = vec([L * T(i - 1 // 2) / nx for i in 1:nx, _ in 1:nv])
     v = vec([a + (b - a) * T(j - 1 // 2) / nv for _ in 1:nx, j in 1:nv])
@@ -136,29 +137,33 @@ function interpolation_matrix(interpolation, n, u)
 end
 
 """
-    evolved_mesh(p, interpolation, nx, nv, dt, t; T = Float64, f = nothing)
+    evolved_mesh(p, interpolation, nx, nv, dt, t; T = Float64, from = nothing)
 
 A semi-Lagrangian method on `nx × nv` values of f, periodic in x and on the velocity span of the labels:
-Suzuki's composition of drifts and kicks with the step `dt` up to `t`, each a shift of an interpolant in
-one direction, with the field of all modes below the highest one of the mesh. The values are its whole
-state. They start from `f`, or from f₀ where it is `nothing`. The result is the values, and the largest
-changes of the energy, relative to its start, and of the mass and the momentum per unit of mass.
+Suzuki's composition of drifts and kicks with the step `dt` over the time `t`, each a shift of an
+interpolant in one direction, with the field of all modes below the highest one of the mesh. The values are
+its whole state. They start from f₀, or from those of the result `from` of an earlier run.
+
+The result has the values `f` and the largest changes since f₀, those of the earlier run included: of the
+`mass` and the `energy` relative to their start, and of the total `momentum`. `start` and `changes` hold the
+three totals of f₀ and their largest absolute changes, for a run that goes on from here.
 """
-function evolved_mesh(p, interpolation, nx, nv, dt, t; T = Float64, f = nothing)
+function evolved_mesh(p, interpolation, nx, nv, dt, t; T = Float64, from = nothing)
     n, k₁, L, K = step_count(t, dt), T(p.k), T(period(p)), (nx - 1) ÷ 2
     (a, b), dt = T.(p.cut), T(dt)
     Δx, Δv = L / nx, (b - a) / nv
     x, v = T[Δx * (i - 1) for i in 1:nx], T[a + Δv * (j - 1) for j in 1:nv]
     drifts, kicks = suzuki_step(T, dt)
     drift = [shift_factors(interpolation, nx, d .* v ./ Δx) for d in drifts]
-    f = f === nothing ? p.f₀.(x, v') : copy(f)
+    f = from === nothing ? p.f₀.(x, v') : T.(from.f)
     function field()
         r = rfft(vec(sum(f; dims = 2))) .* (Δv * 2 / nx)
         return force_coefficients([real.(r[2:(K + 1)]); .-imag.(r[2:(K + 1)])], k₁)
     end
-    totals() = (sum(f) * Δx * Δv / L, sum(f * v) * Δx * Δv / L,
+    totals() = (sum(f) * Δx * Δv, sum(f * v) * Δx * Δv,
         (sum(f * v .^ 2) * Δx * Δv + L / 2 * sum(abs2, field())) / 2)
-    start, changes = totals(), zeros(T, 3)
+    start = from === nothing ? totals() : T.(from.start)
+    changes = from === nothing ? zeros(T, 3) : T.(from.changes)
     for _ in 1:n
         for i in eachindex(kicks)
             f .= irfft(rfft(f, 1) .* drift[i], nx, 1)
@@ -168,7 +173,8 @@ function evolved_mesh(p, interpolation, nx, nv, dt, t; T = Float64, f = nothing)
         f .= irfft(rfft(f, 1) .* drift[end], nx, 1)
         changes .= max.(changes, abs.(totals() .- start))
     end
-    return (; f, mass = changes[1], momentum = changes[2], energy = changes[3] / start[3])
+    return (; f, start, changes, mass = changes[1] / start[1], momentum = changes[2],
+        energy = changes[3] / start[3])
 end
 
 # The interpolant of the values `f` at the error points, which are shifted grids. It is zero outside the
@@ -244,8 +250,10 @@ function history_records(p, row, T, times, at, f)
         n = step_count(t, row.h)
         e = errors(history_values(H, n, p, at), f[t], p)
         kicks = n * length(step[2])
-        (; row = row.name, row.path, method = "full history", row.K, row.h, t,
-            status = finite_status(e), e..., numbers = 2 * row.K * kicks, kicks, seconds)
+        record = (; row = row.name, row.path, method = "full history", row.K, row.h, t,
+            status = finite_status(e), e..., numbers = 2 * row.K * kicks, kicks)
+        # the time is that of the whole run
+        t == T ? (; record..., seconds) : record
     end
 end
 
@@ -269,14 +277,12 @@ function particle_records(p, row, times, charge_at; name = row.path, n = nothing
 end
 
 function mesh_records(p, interpolation, row, times, at, f)
-    state = (; f = nothing, mass = 0.0, momentum = 0.0, energy = 0.0)
-    seconds, last_time = 0.0, 0.0
+    state, seconds, last_time = nothing, 0.0, 0.0
     return map(times) do t
         seconds += @elapsed state = evolved_mesh(
-            p, interpolation, row.nx, row.nv, MESH_STEP, t - last_time; state.f)
+            p, interpolation, row.nx, row.nv, MESH_STEP, t - last_time; from = state)
         last_time = t
         e = errors(mesh_values(p, interpolation, state.f, at), f[t], p)
-        # the changes of the energy, the mass and the momentum are those since the time before
         (; row = row.name, row.path, method = "mesh, $interpolation", h = MESH_STEP, t,
             status = finite_status(e), e..., numbers = row.nx * row.nv,
             state.energy, state.mass, state.momentum, seconds)
@@ -450,14 +456,16 @@ The first size from which on each size converged and has an error that is, with 
 at most `level`. `status` is `reached` for two or more such sizes, `last size only` for one, `not reached`
 for none, and `unresolved` where the error of the reference is above a third of the level. `above` is the
 next smaller size of the path, which does not have this property, so the smallest count of the method on this
-path lies above `above` and is at most `numbers`.
+path lies above `above` and is at most `numbers`. The sum of the two errors is rounded to 12 digits, so that
+decimals whose sum is the level are within it.
 """
 function reading(sizes, measure, level, reference_error)
     largest = last(sizes).numbers
     nothing_found(status) = (;
         status, size = "-", above = largest, numbers = "-", label_numbers = "-")
     3 * reference_error <= level || return (; nothing_found("unresolved")..., above = "-")
-    i = holds_from([s.converged && s[measure] + reference_error <= level for s in sizes])
+    within(s) = round(s[measure] + reference_error; sigdigits = 12) <= level
+    i = holds_from([s.converged && within(s) for s in sizes])
     i === nothing && return nothing_found("not reached")
     s = sizes[i]
     return (; status = i == length(sizes) ? "last size only" : "reached", size = s.name,
