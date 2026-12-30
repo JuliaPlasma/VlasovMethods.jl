@@ -710,6 +710,10 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
         d, method, ws_1d_s, zero(T))
     @test d.U == U_before
+    ws_nothing = CoadjointWorkspace(basis, R, nothing)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_nothing, T(0.1))
+    @test d.U == U_before
 
     # Passing 2D workspace to 1D Fourier and Spline distributions throws ArgumentError
     d1_f = CoadjointOrbitDistribution(
