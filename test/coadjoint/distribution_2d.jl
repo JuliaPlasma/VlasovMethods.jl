@@ -67,6 +67,9 @@ end
     @test isconcretetype(typeof(b))
     @test all(f -> isconcretetype(fieldtype(typeof(b), f)), fieldnames(typeof(b)))
     @test eltype(b) === T
+    @test eltype(typeof(b)) === T
+    @test eltype(CoadjointFourierBasis2D{T}) === T
+    @test eltype(CoadjointOrbitDistribution2D{T}) === T
     @test size(b) == (Nx, Ny)
     @test size(b, 1) == Nx
     @test size(b, 2) == Ny
@@ -769,10 +772,18 @@ end
         d, method, ws_r, T(0.1))
     @test d.U == U_before
 
-    # Non-finite τ
+    # Non-finite or Bool τ
     for bad_τ in (T(NaN), T(Inf), -T(Inf))
         @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
             d, method, ws, bad_τ)
+        @test d.U == U_before
+    end
+    for bad_b in (true, false)
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, ws, bad_b)
+        @test d.U == U_before
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, bad_b)
         @test d.U == U_before
     end
     if T === Float32
@@ -834,6 +845,29 @@ end
 
     tol_cons = T === Float64 ? 1e-12 : 1e-4
     tol_rev = T === Float64 ? 1e-12 : 1e-5
+
+    # Pure x- and y-mode plane-wave free propagation on non-square grid (Nx != Ny, Lx != Ly):
+    # acquires exact phase cis(-τ * Tx[2] / hbar) vs cis(-τ * Ty[2] / hbar), catching axis swaps.
+    @test Nx != Ny && Lx != Ly && basis.Tx[2] != basis.Ty[2]
+    inv_sqrt_N = inv(sqrt(T(Nx * Ny)))
+    U_px = Array{Complex{T}, 3}(undef, Nx, Ny, 1)
+    U_py = Array{Complex{T}, 3}(undef, Nx, Ny, 1)
+    for j in 1:Ny, i in 1:Nx
+
+        U_px[i, j, 1] = inv_sqrt_N * cis(basis.kx[2] * basis.x[i])
+        U_py[i, j, 1] = inv_sqrt_N * cis(basis.ky[2] * basis.y[j])
+    end
+    for ord in (2, 4), (U_pw, T_axis) in ((U_px, basis.Tx[2]), (U_py, basis.Ty[2]))
+
+        d_pw = CoadjointOrbitDistribution2D(basis, U_pw, T[one(T)]; q)
+        ws_pw = CoadjointWorkspace(d_pw)
+        τ_pw = T(0.37)
+        coadjoint_step!(d_pw, CoadjointSplitting(ord), ws_pw, τ_pw)
+        @test eltype(d_pw.U) === Complex{T}
+        expected_phase = cis(-τ_pw * T_axis / hbar)
+        @test maximum(abs, d_pw.U .- (expected_phase .* U_pw)) <
+              (T === Float64 ? 1e-13 : 5e-5)
+    end
 
     for ord in (2, 4)
         method = CoadjointSplitting(ord)

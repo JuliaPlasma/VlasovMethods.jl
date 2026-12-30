@@ -828,9 +828,11 @@ end
             d, method, ws, bad_τ)
         @test d.U == U_before
     end
-    @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
-        d, method, ws, true)
-    @test d.U == U_before
+    for bad_b in (true, false)
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, ws, bad_b)
+        @test d.U == U_before
+    end
     if T === Float32
         @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
             d, method, ws, 1.0e40)
@@ -897,20 +899,31 @@ end
     tol_cons = T === Float64 ? 1e-12 : 5e-4
     tol_rev = T === Float64 ? 1e-11 : 5e-4
 
-    # Pure z-mode plane-wave free propagation acquires exact phase cis(-τ * Tz[2] / hbar)
-    # Verifies the z-axis kinetic phase phz[l] in both precisions
-    inv_sqrt_N = inv(sqrt(T(Nx * Ny * Nz)))
-    U_pz = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
-    for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        U_pz[i, j, l, 1] = inv_sqrt_N * cis(basis.kz[2] * basis.z[l])
+    # Pure x-, y-, and z-mode plane-wave free propagation on non-square grid (Nx != Ny != Nz,
+    # Lx != Ly != Lz): verifies each factored 1D kinetic phase phx, phy, phz in both precisions.
+    b_ns = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 8, 6, 4; hbar)
+    @test b_ns.Nx != b_ns.Ny && b_ns.Ny != b_ns.Nz && b_ns.Nx != b_ns.Nz
+    @test b_ns.Tx[2] != b_ns.Ty[2] && b_ns.Ty[2] != b_ns.Tz[2] && b_ns.Tx[2] != b_ns.Tz[2]
+    inv_sqrt_N_ns = inv(sqrt(T(length(b_ns))))
+    U_px = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    U_py = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    U_pz = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    for l in 1:b_ns.Nz, j in 1:b_ns.Ny, i in 1:b_ns.Nx
+        U_px[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.kx[2] * b_ns.x[i])
+        U_py[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.ky[2] * b_ns.y[j])
+        U_pz[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.kz[2] * b_ns.z[l])
     end
-    for ord in (2, 4)
-        d_pz = CoadjointOrbitDistribution3D(basis, U_pz, T[one(T)]; q)
-        ws_pz = CoadjointWorkspace(d_pz)
+    for ord in (2, 4),
+        (U_pw, T_axis) in ((U_px, b_ns.Tx[2]), (U_py, b_ns.Ty[2]), (U_pz, b_ns.Tz[2]))
+
+        d_pw = CoadjointOrbitDistribution3D(b_ns, U_pw, T[one(T)]; q)
+        ws_pw = CoadjointWorkspace(d_pw)
         τ_pw = T(0.37)
-        coadjoint_step!(d_pz, CoadjointSplitting(ord), ws_pz, τ_pw)
-        expected_phase = cis(-τ_pw * basis.Tz[2] / hbar)
-        @test maximum(abs, d_pz.U .- (expected_phase .* U_pz)) <
+        coadjoint_step!(d_pw, CoadjointSplitting(ord), ws_pw, τ_pw)
+        @test eltype(d_pw.U) === Complex{T}
+        expected_phase = cis(-τ_pw * T_axis / hbar)
+        @test maximum(abs, d_pw.U .- (expected_phase .* U_pw)) <
               (T === Float64 ? 1e-13 : 5e-5)
     end
 
