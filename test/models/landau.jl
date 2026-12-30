@@ -57,7 +57,7 @@ copy_first(a, b, c, d, e, g) = copy(a)
         @test parent(landau.cache) isa VM.LandauCache{T}
         @test parent(landau.cache) isa VM.EntropyCache{T}
     end
-    # GeometricSolvers ≥ 0.1.11 supports host `SVDFactorization` for `Float16` and `BigFloat`.
+    # GeometricSolvers host `SVDFactorization` supports `Float16` and `BigFloat`.
     for T in (Float16, BigFloat)
         ν = T(7) / T(10)
         landau, pdist = landau_setup(T, 8; γ = 0, ν, ncells = 4, degree = 2)
@@ -97,7 +97,9 @@ end
     @test norm(K * x + νw * LJ) ≤ 4 * M * eps(T) * νw * norm(LJ)
     @test norm(K * (-x) + νw * LJ) > νw * norm(LJ)
     KT = Matrix(transpose(K))
-    @test norm(x - KT * (qr(KT) \ x)) ≤ 64 * eps(T) * norm(x)
+    F = qr(KT, ColumnNorm())
+    Q = Matrix(F.Q)[:, 1:(M - 1)]
+    @test norm(x - Q * (transpose(Q) * x)) ≤ 64 * eps(T) * norm(x)
 
     # Compare against the `Float64` vector field on the same mesh and particle lattice.
     l64, pd64 = landau_setup(Float64, 8; γ, ν = 0.7, ncells = 4, degree = 2)
