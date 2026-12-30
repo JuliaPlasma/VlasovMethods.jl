@@ -396,6 +396,47 @@ end
     cubic_ref = real(tr(A_op * A_op * A_op)) / (T(48) * T(π)^4 * hbar^4)
     @test isapprox(invs.cubic_casimir, cubic_ref; rtol = (T === Float64 ? 1e-12 : 1e-5))
 
+    # Non-orthonormal complex orbitals with distinct weights separate Tr(A^3) from Tr(A^2 * A^T)
+    U_no = zeros(Complex{T}, Nx, Ny, 2)
+    U_no[1, 1, 1] = one(Complex{T})
+    U_no[1, 1, 2] = Complex{T}(T(0.3), T(0.4))
+    U_no[2, 1, 2] = Complex{T}(T(0.8), -T(0.2))
+    Λ_no = T[T(2.0), T(0.5)]
+    d_no = CoadjointOrbitDistribution2D(basis, U_no, Λ_no; q = q_custom)
+    invs_no = coadjoint_invariants(d_no)
+    U_no_mat = reshape(U_no, Nx * Ny, 2)
+    G_no = adjoint(U_no_mat) * U_no_mat
+    A_no = G_no * Diagonal(Λ_no)
+    @test typeof(invs_no.purity_casimir) === T
+    @test typeof(invs_no.cubic_casimir) === T
+    @test isapprox(invs_no.purity_casimir,
+        real(tr(A_no * A_no)) / (T(8) * T(π)^2 * hbar^2);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+    @test isapprox(invs_no.cubic_casimir,
+        real(tr(A_no * A_no * A_no)) / (T(48) * T(π)^4 * hbar^4);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
+    # Mean-subtracted potential energy avoids uniform-background cancellation on a tiny dipole
+    b_bg = CoadjointFourierBasis2D(T(4), T(4), 8, 8; hbar = one(T))
+    δ_bg = T === Float64 ? ldexp(one(T), -42) : ldexp(one(T), -16)
+    inv_s_bg = inv(T(8))
+    U_bg = fill(Complex{T}(inv_s_bg), 8, 8, 1)
+    U_bg[1, 1, 1] = Complex{T}((one(T) + δ_bg) * inv_s_bg)
+    U_bg[2, 3, 1] = Complex{T}((one(T) - δ_bg) * inv_s_bg)
+    d_bg = CoadjointOrbitDistribution2D(b_bg, U_bg, T[T(16)]; q = -T(1.5))
+    invs_bg = coadjoint_invariants(d_bg)
+    Δ_bg = Float64(T(2) * δ_bg)
+    ep_bg_ref = zero(Float64)
+    for mj in 1:8, mi in 1:8
+
+        θ_bg = 2π * ((mi - 1) / 8 + 2 * (mj - 1) / 8)
+        ep_bg_ref += Float64(b_bg.G_hat[mi, mj]) * 2.0 * Δ_bg^2 * (1.0 - cos(θ_bg))
+    end
+    ep_bg_ref *= 0.5 * (-1.5)^2 * Float64(b_bg.hx * b_bg.hy) / 64
+    @test typeof(invs_bg.energy_potential) === T
+    @test isapprox(invs_bg.energy_potential, T(ep_bg_ref);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
     # rescale_mass = true vs false when truncated
     d_full = CoadjointOrbitDistribution2D(basis, f0; rtol = zero(T), rescale_mass = false)
     d_tr_rescaled = CoadjointOrbitDistribution2D(
@@ -617,7 +658,7 @@ end
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, f_ok; rmax = bad_rmax)
     end
-    for bad_rtol in (-T(1e-6), T(NaN), T(Inf), -T(Inf))
+    for bad_rtol in (-T(1e-6), T(NaN), T(Inf), -T(Inf), true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, f_ok; rtol = bad_rtol)
     end

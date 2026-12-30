@@ -382,6 +382,46 @@ end
     @test isapprox(invs.purity_casimir, purity_ref; rtol = (T === Float64 ? 1e-12 : 1e-4))
     @test isapprox(invs.cubic_casimir, cubic_ref; rtol = (T === Float64 ? 1e-12 : 1e-4))
 
+    # Non-orthonormal complex orbitals with distinct weights separate Tr(A^3) from Tr(A^2 * A^T)
+    U_no = zeros(Complex{T}, Nx, Ny, Nz, 2)
+    U_no[1, 1, 1, 1] = one(Complex{T})
+    U_no[1, 1, 1, 2] = Complex{T}(T(0.3), T(0.4))
+    U_no[2, 1, 1, 2] = Complex{T}(T(0.8), -T(0.2))
+    Λ_no = T[T(2.0), T(0.5)]
+    d_no = CoadjointOrbitDistribution3D(basis, U_no, Λ_no; q = q_custom)
+    invs_no = coadjoint_invariants(d_no)
+    U_no_mat = reshape(U_no, Nx * Ny * Nz, 2)
+    G_no = adjoint(U_no_mat) * U_no_mat
+    A_no = G_no * Diagonal(Λ_no)
+    @test typeof(invs_no.purity_casimir) === T
+    @test typeof(invs_no.cubic_casimir) === T
+    @test isapprox(invs_no.purity_casimir,
+        real(tr(A_no * A_no)) / (T(16) * T(π)^3 * hbar^3);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+    @test isapprox(invs_no.cubic_casimir,
+        real(tr(A_no * A_no * A_no)) / (T(192) * T(π)^6 * hbar^6);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
+    # Mean-subtracted potential energy avoids uniform-background cancellation on a tiny dipole
+    b_bg = CoadjointFourierBasis3D(T(4), T(4), T(4), 8, 8, 4; hbar = one(T))
+    δ_bg = T === Float64 ? ldexp(one(T), -42) : ldexp(one(T), -16)
+    inv_s_bg = inv(T(16))
+    U_bg = fill(Complex{T}(inv_s_bg), 8, 8, 4, 1)
+    U_bg[1, 1, 1, 1] = Complex{T}((one(T) + δ_bg) * inv_s_bg)
+    U_bg[2, 3, 2, 1] = Complex{T}((one(T) - δ_bg) * inv_s_bg)
+    d_bg = CoadjointOrbitDistribution3D(b_bg, U_bg, T[T(64)]; q = -T(1.5))
+    invs_bg = coadjoint_invariants(d_bg)
+    Δ_bg = Float64(T(2) * δ_bg)
+    ep_bg_ref = zero(Float64)
+    for ml in 1:4, mj in 1:8, mi in 1:8
+        θ_bg = 2π * ((mi - 1) / 8 + 2 * (mj - 1) / 8 + (ml - 1) / 4)
+        ep_bg_ref += Float64(b_bg.G_hat[mi, mj, ml]) * 2.0 * Δ_bg^2 * (1.0 - cos(θ_bg))
+    end
+    ep_bg_ref *= 0.5 * (-1.5)^2 * Float64(b_bg.dV) / 256
+    @test typeof(invs_bg.energy_potential) === T
+    @test isapprox(invs_bg.energy_potential, T(ep_bg_ref);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
     # Analytic 3D single-mode potential energy: E_pot = q^2 * A^2 * V / (4 * k^2)
     V_tot = Lx * Ly * Lz
     n0 = T(1.5)
@@ -831,6 +871,9 @@ end
     for bad_b in (true, false)
         @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
             d, method, ws, bad_b)
+        @test d.U == U_before
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, bad_b)
         @test d.U == U_before
     end
     if T === Float32

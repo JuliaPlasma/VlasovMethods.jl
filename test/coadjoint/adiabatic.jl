@@ -11,6 +11,18 @@ function _alloc_adiabatic_mul!(basis)
         coadjoint_adiabatic_electrons!, basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
 end
 
+function _alloc_adiabatic_mul_cutoffs!(basis::CoadjointFourierBasis2D)
+    return min_allocated(
+        coadjoint_adiabatic_electrons!, basis;
+        C_Te = 1.5, zonal = :zero, mx_max = 2, my_max = 1)
+end
+
+function _alloc_adiabatic_mul_cutoffs!(basis::CoadjointFourierBasis3D)
+    return min_allocated(
+        coadjoint_adiabatic_electrons!, basis;
+        C_Te = 1.5, zonal = :zero, mx_max = 2, my_max = 1, mz_max = 1)
+end
+
 function _alloc_adiabatic_step!(d::D, m::M, ws::W, τ::T) where {D, M, W, T}
     return min_allocated(coadjoint_step!, d, m, ws, τ)
 end
@@ -285,6 +297,12 @@ end
                 @test _alloc_adiabatic_mul!(b3) == 0
                 @test b3.G_hat[2, 2, 1] == T(1.5) && all(iszero, b3.G_hat[:, 1, 1]) &&
                       b3.G_hat[4, 2, 1] == zero(T)
+                @test _alloc_adiabatic_mul_cutoffs!(b2) == 0
+                @test b2.G_hat[2, 2] == T(1.5) && b2.G_hat[2, 3] == zero(T) &&
+                      b2.G_hat[4, 2] == zero(T)
+                @test _alloc_adiabatic_mul_cutoffs!(b3) == 0
+                @test b3.G_hat[2, 2, 2] == T(1.5) && b3.G_hat[2, 3, 2] == zero(T) &&
+                      b3.G_hat[2, 2, 3] == zero(T)
             end
         end
     end
