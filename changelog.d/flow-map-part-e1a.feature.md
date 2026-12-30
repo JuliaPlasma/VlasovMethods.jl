@@ -3,6 +3,7 @@
   stand the numerical flow iteration and particles with a splitting of order 4, and semi-Lagrangian
   meshes with cubic splines and with Fourier series. The page "Errors against stored numbers" of the
   manual gives, for each problem, the stored numbers of each method for errors of 10 %, 3 % and 1 %, with
-  the potentials and the labels as two counts, the error of each run beside an upper bound of the error of
-  its trial space, and the sizes from which on each method behaves regularly. It also says for each run
-  whether the energy and the momentum drift up to `t = 30` and whether the window controls their changes.
+  the potentials and the labels as two counts, and the sizes from which on each method behaves regularly.
+  For each run of the flow map it gives the error beside an upper bound of the error of its trial space,
+  and says, where the run can decide it, whether the energy and the momentum drift up to `t = 30` and
+  whether the window controls their changes.

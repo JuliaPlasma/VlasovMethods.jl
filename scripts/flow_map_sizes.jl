@@ -69,9 +69,10 @@ The numerical flow iteration of `numerical_flow_iteration` for a composition of 
 kicks in a step. Each kick takes the density at its own time, from the way back through the kicks before
 it.
 """
-function full_history(p, K, nx, nv, (drifts, kicks), t; T = Float64)
-    n, L, k₁ = step_count(t, sum(kicks)), T(period(p)), T(p.k)
-    drifts, kicks = T.(drifts), T.(kicks)
+function full_history(p, K, nx, nv, step, t; T = Float64)
+    n, L, k₁ = step_count(t, sum(step[2])), T(period(p)), T(p.k)
+    # assigned once, so that the threaded loop captures them with their types
+    drifts, kicks = T.(step[1]), T.(step[2])
     a, b = T.(p.cut)
     x = vec([L * T(i - 1 // 2) / nx for i in 1:nx, _ in 1:nv])
     v = vec([a + (b - a) * T(j - 1 // 2) / nv for _ in 1:nx, j in 1:nv])

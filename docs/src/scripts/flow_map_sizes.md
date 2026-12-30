@@ -309,12 +309,13 @@ version and the threads. The machine is an NVIDIA DGX Spark with 10 Cortex-X925 
 (aarch64), of which the line names one type, and each part had 4 threads of Julia 1.13.6.
 
 **The times were measured beside other programs**, one run for each row, so a small difference between two rows
-says nothing. `load` is the load average over one minute at the start of the row. Over the timed rows it goes
-from 3.3 to 65.2 for `landau`, from 9.3 to 48.5 for `two_stream` and from 4.7 to 24.3 for `bump_on_tail`. It is
-above 25 in 9, 225 and none of the 448 timed rows of these parts, so the seconds of `two_stream` in particular
-do not compare methods. No statement of this page uses the seconds. `landau` and `two_stream` ran twice from the
-same commit, because the load reached 94 in their first runs. The tables are those of the second runs, and only
-`seconds` and `load` differ between the two.
+says nothing. `load` is the load average over one minute at the start of the row. Over the rows that have it, it
+goes from 3.3 to 65.2 for `landau`, from 9.3 to 48.5 for `two_stream` and from 4.7 to 24.3 for `bump_on_tail`.
+It is above 25 in 9, 225 and none of the 448 rows with a load in these parts, so the seconds of `two_stream` in
+particular do not compare methods. No statement of this page uses the seconds. The script as it is computes the
+`full history` with the same values in less time than at the commit of the tables, so the seconds of these rows
+are too long. `landau` and `two_stream` ran twice from the same commit, because the load reached 94 in their
+first runs. The tables are those of the second runs, and only `seconds` and `load` differ between the two.
 
 The tables show one path of each method, windows of 0.25 and meshes with ``n_v = 16 n_x``, and the particles
 with as many kicks of all labels as the run with 12 modes. The files hold every path.
