@@ -241,7 +241,7 @@ function _validate_guiding_center_args(::Type{T}, Lx::T, Ly::T, hbar::T,
     mf = convert(Float64, mass_fraction)
     isfinite(mf) && 0.0 < mf <= 1.0 || throw(ArgumentError(
         "$caller: mass_fraction must be finite and in (0, 1], got $mass_fraction"))
-    q_T = _validate_charge_2d(T, q, caller)
+    q_T = _validate_charge(T, q, caller)
     B0_T = _validate_magnetic_field_2d(T, Lx, Ly, hbar, q_T, B0, caller)
     !iszero(B0_T) || throw(ArgumentError(
         "$caller: requires nonzero external magnetic field B0, got $B0"))
@@ -383,7 +383,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
 
     if iszero(total_raw)
         return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T,
             losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
@@ -425,7 +425,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
 
     losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution2D(
-        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
+        basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2]))
     R = min(rmax_int, length(selected))
 
@@ -497,7 +497,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 
     if iszero(total_raw)
         return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T,
             losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
@@ -540,7 +540,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 
     losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution3D(
-        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
+        basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2], p[3]))
     R = min(rmax_int, length(selected))
 
@@ -624,7 +624,7 @@ high-frequency cyclotron/Bernstein waves are not artificially excited at ``t = 0
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}
     caller = "coadjoint_seed_density!"
-    _check_distribution_2d_shape(d, caller)
+    _check_distribution_nd_shape(d, caller)
     tol_val = _validate_seed_tol(tol, caller)
     basis = d.basis
     Nx, Ny, R = size(d.U)
@@ -671,7 +671,7 @@ end
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}
     caller = "coadjoint_seed_density!"
-    _check_distribution_3d_shape(d, caller)
+    _check_distribution_nd_shape(d, caller)
     tol_val = _validate_seed_tol(tol, caller)
     basis = d.basis
     Nx, Ny, Nz, R = size(d.U)

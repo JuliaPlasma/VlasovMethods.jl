@@ -285,13 +285,12 @@ include("coadjoint/maxwell_integrator.jl")
 # Wigner and Husimi readouts of the 1D1V distribution and the 1D2V Vlasov–Maxwell state.
 include("coadjoint/readout.jl")
 
-# 2D2V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
+# 2D2V and 3D3V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
 include("coadjoint/magnetic.jl")
 include("coadjoint/distribution_2d.jl")
-include("coadjoint/maxwell_2d.jl")
-
-# 3D3V periodic Fourier coadjoint-orbit Vlasov–Poisson and Vlasov–Maxwell states and integrators.
 include("coadjoint/distribution_3d.jl")
+include("coadjoint/distribution_nd.jl")
+include("coadjoint/maxwell_2d.jl")
 include("coadjoint/maxwell_3d.jl")
 include("coadjoint/adiabatic.jl")
 

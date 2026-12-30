@@ -720,7 +720,7 @@ end
         for (T, L, ħ) in ((Float32, 1.0f20, 1.0f20), (Float64, 1.0e155, 1.0e155))
             @test isinf(((T(2) * T(π)) * ħ)^2)
             b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), L), 2, 2; hbar = ħ)
-            u_vac = VlasovMethods._canonical_unit_orbital_2d(b2)
+            u_vac = VlasovMethods._canonical_unit_orbital_nd(b2)
             for g in ((x, y) -> one(T), (x, y) -> iszero(x) ? one(T) : T(2)),
                 Fp in (E -> zero(T), E -> -one(T))
 

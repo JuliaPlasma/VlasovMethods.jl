@@ -31,7 +31,7 @@ function _validate_maxwell_2d_state(basis::CoadjointFourierBasis2D{T},
     Base.require_one_based_indexing(U, Λ, Ax, Ay, Ex_perp, Ey_perp)
     _check_maxwell_2d_dims(
         basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp, "CoadjointMaxwellState2D")
-    q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState2D")
+    q_T = _validate_charge(T, q, "CoadjointMaxwellState2D")
     !(eltype(U) === Bool || eltype(U) === Complex{Bool}) || throw(ArgumentError(
         "CoadjointMaxwellState2D: U entries must be numeric, not Bool"))
     eltype(Λ) !== Bool || throw(ArgumentError(
@@ -359,7 +359,7 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     rtol_T = convert(T, rtol)
     isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
         "CoadjointMaxwellState2D: rtol must be finite and ≥ 0 in $T, got $rtol"))
-    q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState2D")
+    q_T = _validate_charge(T, q, "CoadjointMaxwellState2D")
 
     Ax = _init_maxwell_2d_field(basis, Ax_init, "Ax_init")
     Ay = _init_maxwell_2d_field(basis, Ay_init, "Ay_init")
@@ -384,7 +384,7 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
 
     if iszero(Λ_all[1])
         return CoadjointMaxwellState2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1),
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1),
             Ax, Ay, Ex_perp, Ey_perp; q = q_T, losses = report(zero(T)))
     end
 
@@ -781,7 +781,7 @@ function coadjoint_maxwell_invariants(
 
     U_mat = reshape(U, Nx * Ny, R)
     G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
-    purity_casimir, cubic_casimir = _casimirs_2d(G_ov, Λ, basis.hbar)
+    purity_casimir, cubic_casimir = _casimirs_nd(Val(2), G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
     div_A_error = _div_2d_max(basis, st.Ax, st.Ay)
     div_E_perp_error = _div_2d_max(basis, st.Ex_perp, st.Ey_perp)

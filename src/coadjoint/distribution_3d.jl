@@ -59,17 +59,6 @@ function _check_coadjoint_axis_3d(::Type{T}, domain::Tuple{Real, Real}, N_int::I
     return a, b, L, h, hv
 end
 
-function _validate_basis_3d_hbar(::Type{T}, hbar::Real) where {T <: Union{Float32, Float64}}
-    !(hbar isa Bool) || throw(ArgumentError(
-        "CoadjointFourierBasis3D: hbar must be a real number, got Bool $hbar"))
-    hbar_T = convert(T, hbar)
-    isfinite(hbar_T) && hbar_T > zero(T) || throw(ArgumentError(
-        "CoadjointFourierBasis3D: hbar must be finite and positive in $T, got $hbar (converted to $hbar_T)"))
-    hbar_T >= floatmin(T) || throw(ArgumentError(
-        "CoadjointFourierBasis3D: hbar must be ≥ floatmin($T) = $(floatmin(T)), got subnormal $hbar_T"))
-    return hbar_T
-end
-
 function _build_fourier_operators_3d(::Type{T}, ax::T, ay::T, az::T,
         Lx::T, Ly::T, Lz::T, Nx_int::Int, Ny_int::Int, Nz_int::Int,
         hx::T, hy::T, hz::T, hbar_T::T) where {T <: Union{Float32, Float64}}
@@ -197,7 +186,7 @@ struct CoadjointFourierBasis3D{T <: Union{Float32, Float64}} <: AbstractCoadjoin
             x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real},
             z_domain::Tuple{Real, Real}, Nx::Integer, Ny::Integer, Nz::Integer;
             hbar::Real) where {T <: Union{Float32, Float64}}
-        hbar_T = _validate_basis_3d_hbar(T, hbar)
+        hbar_T = _validate_basis_nd_hbar(T, hbar, "CoadjointFourierBasis3D")
         Nx_int = _validate_axis_size_3d(Nx, "x")
         Ny_int = _validate_axis_size_3d(Ny, "y")
         Nz_int = _validate_axis_size_3d(Nz, "z")
@@ -259,39 +248,6 @@ Base.eltype(::Type{CoadjointFourierBasis3D{T}}) where {T} = T
 Base.size(b::CoadjointFourierBasis3D) = (b.Nx, b.Ny, b.Nz)
 Base.size(b::CoadjointFourierBasis3D, dim::Integer) = size(b.k2, dim)
 Base.length(b::CoadjointFourierBasis3D) = b.Nx * b.Ny * b.Nz
-
-function _validate_orbit_factors_3d(basis::CoadjointFourierBasis3D{T},
-        U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real},
-        q::Real) where {T <: Union{Float32, Float64}}
-    Base.require_one_based_indexing(U, Λ)
-    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    (size(U, 1) == Nx && size(U, 2) == Ny && size(U, 3) == Nz) ||
-        throw(DimensionMismatch(
-            "CoadjointOrbitDistribution3D: U has spatial size " *
-            "($(size(U, 1)), $(size(U, 2)), $(size(U, 3))), expected ($Nx, $Ny, $Nz)"))
-    R = size(U, 4)
-    length(Λ) == R || throw(DimensionMismatch(
-        "CoadjointOrbitDistribution3D: Λ has length $(length(Λ)), expected $R"))
-    N_tot = length(basis)
-    1 <= R <= N_tot || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: rank R = $R must lie in 1:$N_tot"))
-    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
-    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
-        throw(ArgumentError(
-            "CoadjointOrbitDistribution3D: U entries must be numeric, not Bool"))
-    eltype(Λ) !== Bool ||
-        throw(ArgumentError(
-            "CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool"))
-    U_T = Array{Complex{T}, 4}(U)
-    Λ_T = Vector{T}(Λ)
-    all(isfinite, U_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: U contains non-finite entries in Complex{$T}"))
-    all(isfinite, Λ_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: Λ contains non-finite entries in $T"))
-    all(>=(zero(T)), Λ_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: Λ entries must be non-negative in $T"))
-    return q_T, U_T, Λ_T
-end
 
 @doc raw"""
     CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
@@ -383,7 +339,8 @@ mutable struct CoadjointOrbitDistribution3D{T <: Union{Float32, Float64}}
             U::AbstractArray{<:Number, 4}, Λ::AbstractVector{<:Real};
             q::Real = -one(T), B0::Real = zero(T),
             losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
-        q_T, U_T, Λ_T = _validate_orbit_factors_3d(basis, U, Λ, q)
+        q_T, U_T, Λ_T = _validate_orbit_factors_nd(
+            basis, U, Λ, q, "CoadjointOrbitDistribution3D")
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution3D")
         losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution3D")
@@ -404,23 +361,6 @@ function _separable_losses_3d(basis::CoadjointFourierBasis3D{T}, factors::Tuple,
         _velocity_periods(basis)) do f1d, grid, v, period
         _lattice_losses(T, (i, v) -> f1d(grid[i], v[1]), eachindex(grid), (v,), (period,))
     end
-end
-
-function _canonical_unit_orbital_3d(
-        basis::CoadjointFourierBasis3D{T}) where {T <: Union{Float32, Float64}}
-    U = zeros(Complex{T}, basis.Nx, basis.Ny, basis.Nz, 1)
-    U[1, 1, 1, 1] = one(Complex{T})
-    return U
-end
-
-function _validate_rtol_3d(
-        ::Type{T}, rtol::Real) where {T <: Union{Float32, Float64}}
-    !(rtol isa Bool) || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: rtol must be a real number, got Bool $rtol"))
-    rtol_T = convert(T, rtol)
-    isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution3D: rtol must be finite and ≥ 0 in $T, got $rtol"))
-    return rtol_T
 end
 
 function _build_positive_factor_1d_3d(::Type{T}, grid::Vector{T},
@@ -455,8 +395,8 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution3D: rmax = $rmax must be an integer in 1:$N_tot"))
-    rtol_T = _validate_rtol_3d(T, rtol)
-    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution3D")
+    rtol_T = _validate_rtol_nd(T, rtol, "CoadjointOrbitDistribution3D")
+    q_T = _validate_charge(T, q, "CoadjointOrbitDistribution3D")
 
     Ax = _build_positive_factor_1d_3d(
         T, basis.x, basis.vx, basis.hx, basis.hvx, fx, "x")
@@ -477,7 +417,7 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
         (sum(Λx_all) * sum(Λy_all)) * sum(Λz_all), lattice...)
 
     if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
-        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_nd(basis),
             zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
@@ -500,7 +440,7 @@ function CoadjointOrbitDistribution3D(basis::CoadjointFourierBasis3D{T},
     sort!(triples; by = p -> (-p[1], p[2], p[3], p[4]))
 
     if iszero(triples[1][1])
-        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+        return CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_nd(basis),
             zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
@@ -584,8 +524,8 @@ function _landau_distribution_3d(basis::CoadjointFourierBasis3D{T},
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "coadjoint_landau_distribution: rmax = $rmax must be an integer in 1:$N_tot"))
-    rtol_T = _validate_rtol_3d(T, rtol)
-    q_T = _validate_charge_2d(T, q, "coadjoint_landau_distribution")
+    rtol_T = _validate_rtol_nd(T, rtol, "coadjoint_landau_distribution")
+    q_T = _validate_charge(T, q, "coadjoint_landau_distribution")
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "coadjoint_landau_distribution")
     ux, uy = _validate_drift_2d(T, drift, "coadjoint_landau_distribution")
@@ -638,7 +578,7 @@ function _landau_distribution_3d(basis::CoadjointFourierBasis3D{T},
 
     lattice = _landau_losses_3d(basis, g_xyz, F_perp, F_vz, (ux, uy))
     report(kept, total) = _report_losses(T, caller, kept, total, lattice...)
-    zero_state() = CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_3d(basis),
+    zero_state() = CoadjointOrbitDistribution3D(basis, _canonical_unit_orbital_nd(basis),
         zeros(T, 1); q = q_T, B0 = B0_T, losses = report(zero(T), zero(T)))
 
     if all(iszero, f_xy) || all(iszero, f_z) || all(iszero, g_vals)
@@ -736,57 +676,6 @@ Base.eltype(::Type{CoadjointOrbitDistribution3D{T}}) where {T} = T
 Base.size(d::CoadjointOrbitDistribution3D) = size(d.U)
 Base.size(d::CoadjointOrbitDistribution3D, dim::Integer) = size(d.U, dim)
 
-function _check_distribution_3d_shape(
-        d::CoadjointOrbitDistribution3D, context::AbstractString)
-    R = size(d.U, 4)
-    length(d.Λ) == R || throw(DimensionMismatch(
-        "$context: d.Λ has length $(length(d.Λ)), expected $R"))
-    return nothing
-end
-
-# 3D purity Casimir Tr((G_ov Λ)^2) / (16π^3 ħ^3) and cubic Casimir
-# Re(Tr((G_ov Λ)^3)) / (192π^6 ħ^6) for Hermitian G_ov.
-function _casimirs_3d(
-        G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T <:
-                                                                Union{Float32, Float64}}
-    R = length(Λ)
-
-    # t2 = Tr((G_ov * Diagonal(Λ))^2)
-    t2 = zero(T)
-    @inbounds for b in 1:R
-        lb = Λ[b]
-        iszero(lb) && continue
-        for a in 1:R
-            la = Λ[a]
-            iszero(la) && continue
-            t2 += (la * lb) * abs2(G_ov[a, b])
-        end
-    end
-
-    # t3 = Re(Tr((G_ov * Diagonal(Λ))^3))
-    A = Matrix{Complex{T}}(undef, R, R)
-    @inbounds for b in 1:R
-        lb = Λ[b]
-        for a in 1:R
-            A[a, b] = G_ov[a, b] * lb
-        end
-    end
-    A2 = A * A
-    t3 = zero(T)
-    @inbounds for b in 1:R
-        for a in 1:R
-            t3 += real(A2[a, b] * A[b, a])
-        end
-    end
-
-    pi_T = T(π)
-    pi3 = (pi_T * pi_T) * pi_T
-    h3 = (hbar * hbar) * hbar
-    purity = t2 / ((T(16) * pi3) * h3)
-    cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))
-    return purity, cubic
-end
-
 @doc raw"""
     coadjoint_invariants(d::CoadjointOrbitDistribution3D{T})
 
@@ -808,7 +697,7 @@ FFTs, `Λ^2`, `Λ^3`, `ħ^3`, `ħ^6`), so a state or basis whose values approach
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
-    _check_distribution_3d_shape(d, "coadjoint_invariants")
+    _check_distribution_nd_shape(d, "coadjoint_invariants")
     basis = d.basis
     U = d.U
     Λ = d.Λ
@@ -943,7 +832,7 @@ function coadjoint_invariants(
 
     U_mat = reshape(U, Nx * Ny * Nz, R)
     G_ov = adjoint(U_mat) * U_mat
-    purity_casimir, cubic_casimir = _casimirs_3d(G_ov, Λ, basis.hbar)
+    purity_casimir, cubic_casimir = _casimirs_nd(Val(3), G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
     energy = energy_kinetic + energy_potential
 
@@ -1016,7 +905,7 @@ function CoadjointWorkspace(
     !(rank isa Bool) || throw(ArgumentError(
         "CoadjointWorkspace: rank must be an integer in 1:$(length(basis)), got Bool $rank"))
     r = _validate_workspace_rank(length(basis), rank)
-    q_T = _validate_charge_2d(T, q, "CoadjointWorkspace")
+    q_T = _validate_charge(T, q, "CoadjointWorkspace")
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointWorkspace")
     data = _build_workspace_data_3d(basis, r, q_T, B0_T)
@@ -1025,14 +914,14 @@ end
 
 function CoadjointWorkspace(
         d::CoadjointOrbitDistribution3D{T}) where {T <: Union{Float32, Float64}}
-    _check_distribution_3d_shape(d, "CoadjointWorkspace")
+    _check_distribution_nd_shape(d, "CoadjointWorkspace")
     return CoadjointWorkspace(d.basis, size(d.U, 4); q = d.q, B0 = d.B0)
 end
 
 function _check_coadjoint_workspace_3d(d::CoadjointOrbitDistribution3D{TD},
         ws::CoadjointWorkspace{TW},
         context::AbstractString = "coadjoint_step!") where {TD, TW}
-    _check_distribution_3d_shape(d, context)
+    _check_distribution_nd_shape(d, context)
     if !(ws.basis isa CoadjointFourierBasis3D)
         throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
