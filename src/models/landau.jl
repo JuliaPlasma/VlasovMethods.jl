@@ -156,10 +156,9 @@ sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`, or when `distribution` has no particles. The
 model keeps one cache of work arrays per element type of the velocities, with the solver of the
-SVD, which each evaluation refactorises with `GeometricSolvers.refactorize!!`, so an evaluation
-of the vector field allocates nothing.
-The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports no other, so a
-`Landau` of `Float16` or `BigFloat` velocities throws a `MethodError` at construction.
+SVD, which each evaluation refactorises with `GeometricSolvers.refactorize!!`, so a
+fixed-precision evaluation (`Float16`, `Float32` or `Float64`) of the vector field allocates
+nothing. Host `Float16`, `Float32`, `Float64` and `BigFloat` element types are supported.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,

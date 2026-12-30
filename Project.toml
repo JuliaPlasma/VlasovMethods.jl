@@ -72,10 +72,11 @@ GeometricIntegratorsBase = "0.8.7"
 GeometricMachineLearning = "0.10.2"
 # 0.10.3 is the first GeometricOptimizers whose AbstractNeuralNetworks extension admits 0.11.
 GeometricOptimizers = "0.10.3"
-# 0.1.8 is the first GeometricSolvers that declares `GMRESWorkspace`, `GMRESInfo`,
-# `init_gmres_workspace` and `gmres_solve!` public, which the coadjoint Maxwell integrator uses.
-# GeometricIntegrators 0.21 requires 0.1.5.
-GeometricSolvers = "0.1.8"
+# 0.1.11 is the first GeometricSolvers whose host `SVDFactorization` supports `Float16` and
+# `BigFloat`, which `Landau` uses for its minimum-norm solve (0.1.8 declared `GMRESWorkspace`,
+# `GMRESInfo`, `init_gmres_workspace` and `gmres_solve!` public for the coadjoint Maxwell
+# integrator).
+GeometricSolvers = "0.1.11"
 HDF5 = "0.17"
 LinearAlgebra = "1"
 # 0.1.4 is the first MultiIndexArrays that declares `multiindex` and `linearindex` public, which
