@@ -84,7 +84,8 @@ end
 function table(name, columns; rows = r -> true)
     text(cells) = "| " * join(cells, " | ") * " |\n"
     return Markdown.parse(text("`" .* columns .* "`") * text(fill(":--", length(columns))) *
-                          join(text([r[c] for c in columns]) for r in rows_of(name) if rows(r)))
+                          join(text([replace(r[c], "_" => "\\_") for c in columns])
+                               for r in rows_of(name) if rows(r)))
 end
 levels(problem) = table("numbers",
     ["measure", "level", "method", "path", "status", "size", "above", "numbers", "label_numbers"];
@@ -101,7 +102,7 @@ function beside(keys, chosen)
     end
     lines = map(unique([r[k] for k in keys] for r in rows)) do key
         own = filter(r -> [r[k] for k in keys] == key, rows)
-        "| " * join([key; cell.(own)], " | ") * " |\n"
+        "| " * join([replace.(key, "_" => "\\_"); cell.(own)], " | ") * " |\n"
     end
     return Markdown.parse("| " * join(["`" .* keys .* "`"; "10 %"; "3 %"; "1 %"], " | ") * " |\n|" *
                           ":--|"^(length(keys) + 3) * "\n" * join(lines))
