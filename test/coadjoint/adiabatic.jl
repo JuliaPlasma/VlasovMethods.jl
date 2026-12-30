@@ -1,4 +1,5 @@
 using LinearAlgebra
+using OffsetArrays
 using Test
 using VlasovMethods
 
@@ -8,6 +9,18 @@ include("../helpers/losses.jl")
 function _alloc_adiabatic_mul!(basis)
     return min_allocated(
         coadjoint_adiabatic_electrons!, basis; C_Te = 1.5, zonal = :zero, mx_max = 2)
+end
+
+function _alloc_adiabatic_mul_cutoffs!(basis::CoadjointFourierBasis2D)
+    return min_allocated(
+        coadjoint_adiabatic_electrons!, basis;
+        C_Te = 1.5, zonal = :zero, mx_max = 2, my_max = 1)
+end
+
+function _alloc_adiabatic_mul_cutoffs!(basis::CoadjointFourierBasis3D)
+    return min_allocated(
+        coadjoint_adiabatic_electrons!, basis;
+        C_Te = 1.5, zonal = :zero, mx_max = 2, my_max = 1, mz_max = 1)
 end
 
 function _alloc_adiabatic_step!(d::D, m::M, ws::W, τ::T) where {D, M, W, T}
@@ -182,9 +195,27 @@ end
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
             d2, fill(true, 8, 8))
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
+            d2, trues(8, 8))
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
             d3, fill(true, 8, 8, 4))
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
+            d3, trues(8, 8, 4))
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers" coadjoint_seed_density!(
+            d2, fill(1.0 + 0.0im, 8, 8))
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation callable must return a real number" coadjoint_seed_density!(
+            d2, (_, _) -> 1.0 + 0.0im)
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation callable must return a real number" coadjoint_seed_density!(
+            d3, (_, _, _) -> 1.0 + 0.0im)
+        @test_throws r"^ArgumentError: offset arrays are not supported" coadjoint_seed_density!(
+            d2, OffsetArray(ones(8, 8), 0:7, 0:7))
+        @test_throws r"^ArgumentError: offset arrays are not supported" coadjoint_seed_density!(
+            d3, OffsetArray(ones(8, 8, 4), 0:7, 0:7, 0:3))
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
             d3, (_, _, _) -> -1.0)
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
+            d2, (_, _) -> NaN)
+        @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
+            d3, (_, _, _) -> Inf)
     end
 
     @testset "coadjoint_adiabatic_electrons! 2D and 3D (Float64 & Float32)" begin
@@ -229,6 +260,32 @@ end
             @test b3.G_hat[2, 4, 2] == zero(T)   # |my|=3 > 2
             @test b3.G_hat[2, 2, 3] == zero(T)   # |mz|=2 > 1
 
+            # Non-square 2D (Nx = 8, Ny = 6) and 3D (Nx = 8, Ny = 6, Nz = 4) asymmetric cutoffs,
+            # integer C_Te conversion, and zonal = :zero vs :adiabatic
+            b2_ns = CoadjointFourierBasis2D(T(4π), T(3π), 8, 6; hbar = ħ)
+            coadjoint_adiabatic_electrons!(
+                b2_ns; C_Te = 2, zonal = :zero, mx_max = 1, my_max = 2)
+            @test eltype(b2_ns.G_hat) === T
+            @test all(iszero, b2_ns.G_hat[:, 1])     # zonal ky = 0
+            @test all(iszero, b2_ns.G_hat[5, :])     # x Nyquist (8÷2+1)
+            @test all(iszero, b2_ns.G_hat[:, 4])     # y Nyquist (6÷2+1)
+            @test b2_ns.G_hat[2, 3] === T(2)         # |mx|=1<=1, |my|=2<=2
+            @test b2_ns.G_hat[3, 2] === zero(T)      # |mx|=2>1
+            @test b2_ns.G_hat[1, 3] === T(2)         # mx=0, |my|=2<=2
+
+            b3_ns = CoadjointFourierBasis3D(T(4π), T(3π), T(2.5π), 8, 6, 4; hbar = ħ)
+            coadjoint_adiabatic_electrons!(
+                b3_ns; C_Te = 3, zonal = :zero, mx_max = 2, my_max = 1, mz_max = 1)
+            @test eltype(b3_ns.G_hat) === T
+            @test all(iszero, b3_ns.G_hat[:, 1, 1])  # zonal ky = kz = 0
+            @test all(iszero, b3_ns.G_hat[5, :, :])  # x Nyquist
+            @test all(iszero, b3_ns.G_hat[:, 4, :])  # y Nyquist
+            @test all(iszero, b3_ns.G_hat[:, :, 3])  # z Nyquist
+            @test b3_ns.G_hat[3, 1, 2] === T(3)      # |mx|=2<=2, my=0, |mz|=1<=1 (non-zonal!)
+            @test b3_ns.G_hat[3, 2, 1] === T(3)      # |mx|=2<=2, |my|=1<=1, mz=0 (non-zonal!)
+            @test b3_ns.G_hat[2, 3, 2] === zero(T)   # |my|=2>1
+            @test b3_ns.G_hat[4, 2, 2] === zero(T)   # |mx|=3>2
+
             # Zero allocation on basis update
             @test min_allocated(collect, b2.G_hat) > 0
             @test min_allocated(
@@ -240,6 +297,12 @@ end
                 @test _alloc_adiabatic_mul!(b3) == 0
                 @test b3.G_hat[2, 2, 1] == T(1.5) && all(iszero, b3.G_hat[:, 1, 1]) &&
                       b3.G_hat[4, 2, 1] == zero(T)
+                @test _alloc_adiabatic_mul_cutoffs!(b2) == 0
+                @test b2.G_hat[2, 2] == T(1.5) && b2.G_hat[2, 3] == zero(T) &&
+                      b2.G_hat[4, 2] == zero(T)
+                @test _alloc_adiabatic_mul_cutoffs!(b3) == 0
+                @test b3.G_hat[2, 2, 2] == T(1.5) && b3.G_hat[2, 3, 2] == zero(T) &&
+                      b3.G_hat[2, 2, 3] == zero(T)
             end
         end
     end

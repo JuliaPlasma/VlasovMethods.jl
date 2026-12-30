@@ -159,7 +159,7 @@ function _validate_maxwell_3d_state(basis::CoadjointFourierBasis3D{T},
     Base.require_one_based_indexing(U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp)
     _check_maxwell_3d_dims(basis, U, Λ, Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp,
         "CoadjointMaxwellState3D")
-    q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState3D")
+    q_T = _validate_charge(T, q, "CoadjointMaxwellState3D")
     !(eltype(U) === Bool || eltype(U) === Complex{Bool}) || throw(ArgumentError(
         "CoadjointMaxwellState3D: U entries must be numeric, not Bool"))
     eltype(Λ) !== Bool || throw(ArgumentError(
@@ -537,7 +537,7 @@ function _truncated_orbitals_3d(basis::CoadjointFourierBasis3D{T}, B::Matrix{Com
     F = svd!(B)
     Λ_all = F.S .^ 2
     iszero(Λ_all[1]) &&
-        return _canonical_unit_orbital_3d(basis), zeros(T, 1), zero(T), zero(T)
+        return _canonical_unit_orbital_nd(basis), zeros(T, 1), zero(T), zero(T)
     R = min(rmax, max(1, count(>=(rtol * Λ_all[1]), Λ_all)))
     U = reshape(view(F.U, :, 1:R), basis.Nx, basis.Ny, basis.Nz, R)
     Λ = Λ_all[1:R]
@@ -566,7 +566,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     rtol_T = convert(T, rtol)
     isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
         "CoadjointMaxwellState3D: rtol must be finite and ≥ 0 in $T, got $rtol"))
-    q_T = _validate_charge_2d(T, q, "CoadjointMaxwellState3D")
+    q_T = _validate_charge(T, q, "CoadjointMaxwellState3D")
 
     Ax = _init_maxwell_3d_field(basis, Ax_init, "Ax_init")
     Ay = _init_maxwell_3d_field(basis, Ay_init, "Ay_init")
@@ -627,7 +627,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
 
     if iszero(Λx_all[1]) || iszero(Λy_all[1]) || iszero(Λz_all[1])
         return CoadjointMaxwellState3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1),
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1),
             Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
             q = q_T, project_coulomb = false, losses = report(zero(T)))
     end
@@ -652,7 +652,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
 
     if iszero(triples[1][1])
         return CoadjointMaxwellState3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1),
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1),
             Ax, Ay, Az, Ex_perp, Ey_perp, Ez_perp;
             q = q_T, project_coulomb = false, losses = report(zero(T)))
     end
@@ -735,7 +735,7 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
         rescale_mass::Bool = true,
         project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
     caller = "coadjoint_landau_maxwell_state"
-    q_T = _validate_charge_2d(T, q, caller)
+    q_T = _validate_charge(T, q, caller)
     Ax = _init_maxwell_3d_field(basis, Ax_init, "Ax_init")
     Ay = _init_maxwell_3d_field(basis, Ay_init, "Ay_init")
     Az = _init_maxwell_3d_field(basis, Az_init, "Az_init")
@@ -759,7 +759,7 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "$caller: rmax = $rmax must be an integer in 1:$N_tot"))
-    rtol_T = _validate_rtol_3d(T, rtol)
+    rtol_T = _validate_rtol_nd(T, rtol, caller)
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, caller)
     ux, uy = _validate_drift_2d(T, drift, caller)
@@ -1338,7 +1338,7 @@ function coadjoint_maxwell_invariants(
 
     U_mat = reshape(U, Nx * Ny * Nz, R)
     G_ov = adjoint(U_mat) * U_mat
-    purity_casimir, cubic_casimir = _casimirs_3d(G_ov, Λ, basis.hbar)
+    purity_casimir, cubic_casimir = _casimirs_nd(Val(3), G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
 
     return (; mass, energy_kinetic_x, energy_kinetic_y, energy_kinetic_z, energy_kinetic,
@@ -1451,7 +1451,7 @@ function CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Inte
     !(rank isa Bool) && 1 <= rank <= N_tot || throw(ArgumentError(
         "CoadjointMaxwellWorkspace: rank must lie in 1:$N_tot, got $rank"))
     r = Int(rank)
-    q_T = _validate_charge_2d(T, q, "CoadjointMaxwellWorkspace")
+    q_T = _validate_charge(T, q, "CoadjointMaxwellWorkspace")
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointMaxwellWorkspace")
     data = _build_maxwell_3d_workspace_data(basis, r, q_T, B0_T)

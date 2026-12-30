@@ -720,7 +720,7 @@ end
         for (T, L, ħ) in ((Float32, 1.0f20, 1.0f20), (Float64, 1.0e155, 1.0e155))
             @test isinf(((T(2) * T(π)) * ħ)^2)
             b2 = CoadjointFourierBasis2D((zero(T), L), (zero(T), L), 2, 2; hbar = ħ)
-            u_vac = VlasovMethods._canonical_unit_orbital_2d(b2)
+            u_vac = VlasovMethods._canonical_unit_orbital_nd(b2)
             for g in ((x, y) -> one(T), (x, y) -> iszero(x) ? one(T) : T(2)),
                 Fp in (E -> zero(T), E -> -one(T))
 
@@ -861,17 +861,17 @@ end
                 τ_x = tan(T(0.5) * θ_sub) / qB0
                 τ_y = sin(θ_sub) / qB0
 
-                # 2D VP: compare _fourier_2d_kinetic_step! against unmerged reference loop.
+                # 2D VP: compare _fourier_nd_kinetic_step! against unmerged reference loop.
                 d2_m = CoadjointOrbitDistribution2D(
                     b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
                 d2_ref = CoadjointOrbitDistribution2D(
                     b2, copy(d2_0.U), copy(d2_0.Λ); q = d2_0.q, B0)
                 ws2 = CoadjointWorkspace(d2_m)
-                VlasovMethods._fourier_2d_kinetic_step!(d2_m.U, b2, ws2.data, τ_kin)
+                VlasovMethods._fourier_nd_kinetic_step!(d2_m.U, b2, ws2.data, τ_kin)
                 for _ in 1:nsub
-                    VlasovMethods._fourier_2d_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
-                    VlasovMethods._fourier_2d_magnetic_y_shear!(d2_ref.U, b2, ws2.data, τ_y)
-                    VlasovMethods._fourier_2d_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
+                    VlasovMethods._fourier_nd_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
+                    VlasovMethods._fourier_nd_magnetic_y_shear!(d2_ref.U, b2, ws2.data, τ_y)
+                    VlasovMethods._fourier_nd_magnetic_x_shear!(d2_ref.U, b2, ws2.data, τ_x)
                 end
                 @test eltype(d2_m.U) === Complex{T}
                 @test d2_m.U != d2_0.U
@@ -889,23 +889,23 @@ end
                 coadjoint_step!(d2_rev, CoadjointSplitting(2), ws2, -τ)
                 @test _rel_frob_mag(d2_rev.U, d2_0.U) <= 256 * eps(T)
 
-                # 3D VP: compare _fourier_3d_kinetic_step! against unmerged reference loop + z.
+                # 3D VP: compare _fourier_nd_kinetic_step! against unmerged reference loop + z.
                 d3_m = CoadjointOrbitDistribution3D(
                     b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
                 d3_ref = CoadjointOrbitDistribution3D(
                     b3, copy(d3_0.U), copy(d3_0.Λ); q = d3_0.q, B0)
                 ws3 = CoadjointWorkspace(d3_m)
-                VlasovMethods._fourier_3d_kinetic_step!(d3_m.U, b3, ws3.data, τ_kin)
+                VlasovMethods._fourier_nd_kinetic_step!(d3_m.U, b3, ws3.data, τ_kin)
                 for _ in 1:nsub
-                    VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
-                    VlasovMethods._fourier_3d_magnetic_y_shear!(d3_ref.U, b3, ws3.data, τ_y)
-                    VlasovMethods._fourier_3d_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
+                    VlasovMethods._fourier_nd_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
+                    VlasovMethods._fourier_nd_magnetic_y_shear!(d3_ref.U, b3, ws3.data, τ_y)
+                    VlasovMethods._fourier_nd_magnetic_x_shear!(d3_ref.U, b3, ws3.data, τ_x)
                 end
-                VlasovMethods._fill_kinetic_phases_3d!(
-                    ws3.data.phz, b3.Tz, b3.hbar, τ_kin)
+                VlasovMethods._fill_kinetic_phases!(
+                    ws3.data.ph[3], b3.Tz, b3.hbar, τ_kin)
                 VlasovMethods.mul!(d3_ref.U, ws3.data.plan_fz_U, d3_ref.U)
                 for a in 1:size(d3_ref.U, 4), l in 1:b3.Nz, j in 1:b3.Ny, i in 1:b3.Nx
-                    d3_ref.U[i, j, l, a] *= ws3.data.phz[l]
+                    d3_ref.U[i, j, l, a] *= ws3.data.ph[3][l]
                 end
                 VlasovMethods.mul!(d3_ref.U, ws3.data.plan_bz_U, d3_ref.U)
                 @test eltype(d3_m.U) === Complex{T}
