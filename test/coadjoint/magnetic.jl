@@ -1026,7 +1026,7 @@ end
                     st2_ref = copy_st2(st2_0)
                     ws2_m = CoadjointMaxwellWorkspace(st2_m)
                     ws2_ref = CoadjointMaxwellWorkspace(st2_ref)
-                    ωp2 = dia ? VlasovMethods._maxwell_2d_plasma_freq2(st2_ref) : zero(T)
+                    ωp2 = dia ? VlasovMethods._maxwell_nd_plasma_freq2(st2_ref) : zero(T)
                     coadjoint_maxwell_step!(
                         st2_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws2_m, τ2)
 
@@ -1034,24 +1034,24 @@ end
                     half_τ = T(0.5) * τ2
                     δ = τ2 / T(n_cyc2)
                     half_δ = T(0.5) * δ
-                    VlasovMethods._maxwell_2d_step_EM!(
+                    VlasovMethods._maxwell_step_EM!(
                         st2_ref, ws2_ref.data, half_τ, ωp2, dia)
-                    VlasovMethods._maxwell_2d_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
-                    VlasovMethods._maxwell_2d_prepare_peierls!(st2_ref, ws2_ref.data, Val(1))
-                    VlasovMethods._maxwell_2d_prepare_peierls!(st2_ref, ws2_ref.data, Val(2))
-                    fill!(ws2_ref.data.ΔQx, zero(T))
-                    fill!(ws2_ref.data.ΔQy, zero(T))
+                    VlasovMethods._maxwell_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_prepare_peierls!(st2_ref, ws2_ref.data, Val(1))
+                    VlasovMethods._maxwell_prepare_peierls!(st2_ref, ws2_ref.data, Val(2))
+                    fill!(VlasovMethods._axis_current(ws2_ref.data, Val(1)), zero(T))
+                    fill!(VlasovMethods._axis_current(ws2_ref.data, Val(2)), zero(T))
                     for _ in 1:n_cyc2
-                        VlasovMethods._maxwell_2d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st2_ref, ws2_ref.data, half_δ, ωp2, dia, Val(1))
-                        VlasovMethods._maxwell_2d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st2_ref, ws2_ref.data, δ, ωp2, dia, Val(2))
-                        VlasovMethods._maxwell_2d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st2_ref, ws2_ref.data, half_δ, ωp2, dia, Val(1))
                     end
-                    VlasovMethods._maxwell_2d_apply_leray!(st2_ref, ws2_ref.data)
-                    VlasovMethods._maxwell_2d_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
-                    VlasovMethods._maxwell_2d_step_EM!(
+                    VlasovMethods._maxwell_apply_leray!(st2_ref, ws2_ref.data)
+                    VlasovMethods._maxwell_step_phi!(st2_ref, ws2_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_step_EM!(
                         st2_ref, ws2_ref.data, half_τ, ωp2, dia)
 
                     @test eltype(st2_m.U) === Complex{T}
@@ -1123,7 +1123,7 @@ end
                     st3_ref = copy_st3(st3_0)
                     ws3_m = CoadjointMaxwellWorkspace(st3_m)
                     ws3_ref = CoadjointMaxwellWorkspace(st3_ref)
-                    ωp2 = dia ? VlasovMethods._maxwell_3d_plasma_freq2(st3_ref) : zero(T)
+                    ωp2 = dia ? VlasovMethods._maxwell_nd_plasma_freq2(st3_ref) : zero(T)
                     coadjoint_maxwell_step!(
                         st3_m, CoadjointMaxwellSplitting(2; diamagnetic = dia), ws3_m, τ3)
 
@@ -1131,36 +1131,36 @@ end
                     half_τ = T(0.5) * τ3
                     δ = half_τ / T(n_cyc3)
                     half_δ = T(0.5) * δ
-                    VlasovMethods._maxwell_3d_step_EM!(
+                    VlasovMethods._maxwell_step_EM!(
                         st3_ref, ws3_ref.data, half_τ, ωp2, dia)
-                    VlasovMethods._maxwell_3d_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
-                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(1))
-                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(2))
-                    VlasovMethods._maxwell_3d_prepare_peierls!(st3_ref, ws3_ref.data, Val(3))
-                    fill!(ws3_ref.data.ΔQx, zero(T))
-                    fill!(ws3_ref.data.ΔQy, zero(T))
-                    fill!(ws3_ref.data.ΔQz, zero(T))
+                    VlasovMethods._maxwell_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_prepare_peierls!(st3_ref, ws3_ref.data, Val(1))
+                    VlasovMethods._maxwell_prepare_peierls!(st3_ref, ws3_ref.data, Val(2))
+                    VlasovMethods._maxwell_prepare_peierls!(st3_ref, ws3_ref.data, Val(3))
+                    fill!(VlasovMethods._axis_current(ws3_ref.data, Val(1)), zero(T))
+                    fill!(VlasovMethods._axis_current(ws3_ref.data, Val(2)), zero(T))
+                    fill!(VlasovMethods._axis_current(ws3_ref.data, Val(3)), zero(T))
                     for _ in 1:n_cyc3
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, δ, ωp2, dia, Val(2))
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
                     end
-                    VlasovMethods._maxwell_3d_step_axis!(
+                    VlasovMethods._maxwell_step_axis!(
                         st3_ref, ws3_ref.data, τ3, ωp2, dia, Val(3))
                     for _ in 1:n_cyc3
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, δ, ωp2, dia, Val(2))
-                        VlasovMethods._maxwell_3d_step_axis!(
+                        VlasovMethods._maxwell_step_axis!(
                             st3_ref, ws3_ref.data, half_δ, ωp2, dia, Val(1))
                     end
-                    VlasovMethods._maxwell_3d_apply_leray!(st3_ref, ws3_ref.data)
-                    VlasovMethods._maxwell_3d_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
-                    VlasovMethods._maxwell_3d_step_EM!(
+                    VlasovMethods._maxwell_apply_leray!(st3_ref, ws3_ref.data)
+                    VlasovMethods._maxwell_step_phi!(st3_ref, ws3_ref.data, half_τ, false)
+                    VlasovMethods._maxwell_step_EM!(
                         st3_ref, ws3_ref.data, half_τ, ωp2, dia)
 
                     @test eltype(st3_m.U) === Complex{T}
