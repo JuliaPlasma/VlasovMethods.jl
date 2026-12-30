@@ -2,9 +2,41 @@
 # consumed `_LANDAU_CHUNK` rows at a time.
 const _LANDAU_CHUNK = 256
 
+# Float32 accumulation buffers for `compute_L!` when `T === Float16`, so `O(Q)` reductions
+# stay in `Float32` without allocating and round back to `Float16` on output. Empty for other
+# element types.
+struct _LandauF32Acc
+    A11::Vector{Float32}
+    A12::Vector{Float32}
+    A22::Vector{Float32}
+    sA::Vector{Float32}
+    XU::Matrix{Float32}
+    XUt::NTuple{4, Matrix{Float32}}
+    L::Matrix{Float32}
+end
+
+function _LandauF32Acc(::Type{T}, M::Int, Q::Int) where {T}
+    if T === Float16
+        return _LandauF32Acc(
+            Vector{Float32}(undef, Q),
+            Vector{Float32}(undef, Q),
+            Vector{Float32}(undef, Q),
+            Vector{Float32}(undef, Q),
+            Matrix{Float32}(undef, M, Q),
+            ntuple(_ -> Matrix{Float32}(undef, Q, M), 4),
+            Matrix{Float32}(undef, M, M))
+    end
+    return _LandauF32Acc(
+        Float32[], Float32[], Float32[], Float32[],
+        Matrix{Float32}(undef, 0, 0),
+        ntuple(_ -> Matrix{Float32}(undef, 0, 0), 4),
+        Matrix{Float32}(undef, 0, 0))
+end
+
 # The cache of the Landau operator on a two-dimensional velocity space. Beside the operator's
 # own arrays (`J`, `L`, `LJ`, `K1`, `K2`) it holds every buffer of one vector-field evaluation,
-# so that the projection, `compute_K!`, `compute_J!` and `compute_L!` allocate nothing:
+# so that fixed-precision (`Float16`, `Float32` or `Float64`) calls to the projection,
+# `compute_K!`, `compute_J!` and `compute_L!` allocate nothing:
 #
 # - `D`: the gradient tabulations of `sdist`'s quadrature grid, built once here, sparse;
 # - `pts`, `s`, `A11`, `A12`, `A22`, `sA`: the grid points, the weighted density and the
@@ -12,6 +44,8 @@ const _LANDAU_CHUNK = 256
 # - `X`, `U11`, `U12`, `U22`, `XU`, `XUt`: the sparse factors (`X`, sparsity pattern of `D`,
 #   rescaled in place by `compute_L!`), the kernel blocks (`Q × nblk`), the four `Q × M`
 #   accumulated contractions `XUt`, and the `M × Q` transpose buffer `XU` of the coupled term;
+# - `acc`: `Float32` accumulation buffers for `compute_L!` when `T === Float16` (empty for
+#   other element types);
 # - `g`, `Jc`: the sample of `1 + log|f_s|` on the grid and its projection, of `compute_J!`;
 # - `rhs`: the load array of the particle projection;
 # - `values`, `ders`: the per-axis buffers of `evaluate!` and `evaluate_all!`;
@@ -47,6 +81,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
     U22::Matrix{T}
     XU::Matrix{T}
     XUt::NTuple{4, Matrix{T}}
+    acc::_LandauF32Acc
 
     g::Matrix{T}
     Jc::Matrix{T}
@@ -84,6 +119,7 @@ struct LandauCache{T, PT <: ParticleDistribution, ST <: SplineDistribution{T},
         new{T, typeof(pdist), typeof(sdist), typeof(solver)}(pdist, sdist, v, v̇, J, L, LJ,
             K1, K2, D, Vector{SVector{2, T}}(undef, Q), ntuple(_ -> Vector{T}(undef, Q), 5)...,
             X, U..., Matrix{T}(undef, M, Q), ntuple(_ -> Matrix{T}(undef, Q, M), 4),
+            _LandauF32Acc(T, M, Q),
             Matrix{T}(undef, quadrature_grid_size(q)...), zeros(T, size(sdist)),
             zeros(T, size(sdist)), bufs(), bufs(), contract_workspace(q, T),
             mass_workspace(mass_operator(sdist), T), zeros(T, (M, 2N)), solver)
@@ -156,10 +192,9 @@ sharing the Landau [`kernel`](@ref), exponent check, [`compute_K!`](@ref) and
 `γ = -3` is the Coulomb case and `γ = 0` the Maxwell molecules. The constructor throws an
 `ArgumentError` unless `γ` is finite and `γ > -6`, or when `distribution` has no particles. The
 model keeps one cache of work arrays per element type of the velocities, with the solver of the
-SVD, which each evaluation refactorises with `GeometricSolvers.refactorize!!`, so an evaluation
-of the vector field allocates nothing.
-The element type is `Float32` or `Float64`: the SVD of GeometricSolvers supports no other, so a
-`Landau` of `Float16` or `BigFloat` velocities throws a `MethodError` at construction.
+SVD, which each evaluation refactorises with `GeometricSolvers.refactorize!!`, so a
+fixed-precision evaluation (`Float16`, `Float32` or `Float64`) of the vector field allocates
+nothing. Host `Float16`, `Float32`, `Float64` and `BigFloat` element types are supported.
 """
 struct Landau{
     D, G <: Real, XD, VD, DT <: DistributionFunction{<:Any, XD, VD}, ET <: Entropy,
@@ -260,7 +295,7 @@ function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T}, γ::Real) wher
     # `γ` is converted to `T` so that the kernel stays in `T`
     e = T(γ) + 2
 
-    if e == -1
+    if e == -1 && T !== Float16
         # the Coulomb kernel of γ = -3, without a power
         n2 = u1 * u1 + u2 * u2
         iszero(n2) && return @SMatrix [zero(T) zero(T); zero(T) zero(T)]
@@ -277,12 +312,14 @@ function kernel(v_α::AbstractVector{T}, v_β::AbstractVector{T}, γ::Real) wher
     end
 
     # |u|^{γ+2} (I − û ûᵀ) with the unit vector û, so that neither |u|² nor |u|^{-3} is formed,
-    # either of which leaves the range of `T` at radii where the kernel does not
+    # either of which leaves the range of `T` at radii where the kernel does not. `Float16`
+    # Coulomb (`e == -1`) takes this path too because `|u|⁻³` overflows `Float16` for
+    # `|u| < 0.0248` and `|u|²` overflows for `|u| > 255.9`.
     iszero(u1) && iszero(u2) && return @SMatrix [zero(T) zero(T); zero(T) zero(T)]
     nd = hypot(u1, u2)
     û1 = u1 / nd
     û2 = u2 / nd
-    p = nd^e
+    p = e == -1 ? inv(nd) : nd^e
 
     U11 = p * û2 * û2
     U12 = -p * û1 * û2
@@ -376,7 +413,7 @@ goes through `basis_index`, which is periodic-aware, so the gradient is evaluate
 wrap as the spline it differentiates.
 
 The evaluation buffers are those of `model.cache[T]`, with `T` the element type of
-`v_array`, so a call allocates nothing. They depend only on the order of the basis, and no
+`v_array`, so a fixed-precision (`Float16`, `Float32` or `Float64`) call allocates nothing. They depend only on the order of the basis, and no
 quadrature is read, so the result is exact on any `sdist` of the cache's basis order.
 Throws `DimensionMismatch` on wrong shapes and `ArgumentError` on non-1-based indexing or
 aliasing between `K1`, `K2`, and `v_array` before mutating either output.
@@ -470,7 +507,8 @@ sweep.
 
 Every array of the assembly is a buffer of `landau.cache[T]`, the `LandauCache` of the element
 type of `sdist`, and the gradient tables are the ones that `LandauCache` builds once from its
-own spline distribution, so a call allocates nothing. An `sdist` whose quadrature is not that
+own spline distribution, so a fixed-precision (`Float16`, `Float32` or `Float64`) call allocates
+nothing. An `sdist` whose quadrature is not that
 same object raises an `ArgumentError`; `collisional_vectorfield!` passes the cache's
 distribution itself, and `similar` keeps the quadrature.
 
@@ -512,12 +550,15 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     D = cache.D
 
     # A^{cd}_a = Σ_b s_b U^{cd}(v_a, v_b), symmetric in (c,d), so three components. The sweep
-    # of the second term below forms them for the rows of each block.
-    A11 = cache.A11
-    A12 = cache.A12
-    A22 = cache.A22
+    # of the second term below forms them for the rows of each block. For `Float16`, `O(Q)`
+    # reductions accumulate in `Float32` buffers of `cache.acc` and round back to `Float16`.
+    AccT = T === Float16 ? Float32 : T
+    A11 = T === Float16 ? cache.acc.A11 : cache.A11
+    A12 = T === Float16 ? cache.acc.A12 : cache.A12
+    A22 = T === Float16 ? cache.acc.A22 : cache.A22
+    Lacc = T === Float16 ? cache.acc.L : L
 
-    fill!(L, zero(T))
+    fill!(Lacc, zero(AccT))
 
     # Second term: the coupled one. Xc = D^c diag(s) has the sparsity pattern of D^c, so its
     # stored values are rescaled in place. The Q×Q kernel is built in row blocks so that only
@@ -538,12 +579,12 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     U11 = cache.U11
     U12 = cache.U12
     U22 = cache.U22
-    XU = cache.XU
-    XUt = cache.XUt
+    XU = T === Float16 ? cache.acc.XU : cache.XU
+    XUt = T === Float16 ? cache.acc.XUt : cache.XUt
     chunk = size(U11, 2)
 
     for idx in 1:4
-        fill!(XUt[idx], zero(T))
+        fill!(XUt[idx], zero(AccT))
     end
 
     for lo in 1:chunk:Q
@@ -555,18 +596,18 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         Ub22 = view(U22, :, 1:nb)
         for (ii, a) in enumerate(lo:hi)
             pa = pts[a]
-            t11 = zero(T)
-            t12 = zero(T)
-            t22 = zero(T)
+            t11 = zero(AccT)
+            t12 = zero(AccT)
+            t22 = zero(AccT)
             @inbounds for b in 1:Q
                 U = kernel(pa, pts[b], landau)
                 Ub11[b, ii] = U[1, 1]
                 Ub12[b, ii] = U[1, 2]
                 Ub22[b, ii] = U[2, 2]
-                sb = s[b]
-                t11 += sb * U[1, 1]
-                t12 += sb * U[1, 2]
-                t22 += sb * U[2, 2]
+                sb = convert(AccT, s[b])
+                t11 += sb * convert(AccT, U[1, 1])
+                t12 += sb * convert(AccT, U[1, 2])
+                t22 += sb * convert(AccT, U[2, 2])
             end
             A11[a] = t11
             A12[a] = t12
@@ -586,11 +627,19 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
             @inbounds for ii in 1:nb, k in nzrange(Xc, lo + ii - 1)
 
                 r = rv_c[k]
-                x = nz_c[k]
+                x = convert(AccT, nz_c[k])
                 @simd for b in 1:Q
-                    XUt_cd[b, r] += x * Ub[b, ii]
+                    XUt_cd[b, r] += x * convert(AccT, Ub[b, ii])
                 end
             end
+        end
+    end
+
+    if T === Float16
+        @inbounds for a in 1:Q
+            cache.A11[a] = T(A11[a])
+            cache.A12[a] = T(A12[a])
+            cache.A22[a] = T(A22[a])
         end
     end
 
@@ -602,9 +651,9 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
         @inbounds for b in 1:Q, k in nzrange(Xd, b)
 
             j = rv_d[k]
-            x = nz_d[k]
+            x = convert(AccT, nz_d[k])
             @simd for i in 1:M
-                L[i, j] -= x * XU[i, b]
+                Lacc[i, j] -= x * XU[i, b]
             end
         end
     end
@@ -612,10 +661,12 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
     # First term: a diagonal weighting of the grid, one contraction per component pair. Each
     # grid point a adds the outer product of the stored entries of column a of D^c and D^d.
     Acd = ((A11, A12), (A12, A22))
-    sA = cache.sA
+    sA = T === Float16 ? cache.acc.sA : cache.sA
     for c in 1:2, d in 1:2
 
-        sA .= s .* Acd[c][d]
+        @inbounds for a in 1:Q
+            sA[a] = convert(AccT, s[a]) * Acd[c][d][a]
+        end
         Dc, Dd = D[c], D[d]
         rv_c, nz_c = rowvals(Dc), nonzeros(Dc)
         rv_d, nz_d = rowvals(Dd), nonzeros(Dd)
@@ -624,9 +675,9 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
             rng_c = nzrange(Dc, a)
             for kd in nzrange(Dd, a)
                 j = rv_d[kd]
-                wj = sAa * nz_d[kd]
+                wj = sAa * convert(AccT, nz_d[kd])
                 for kc in rng_c
-                    L[rv_c[kc], j] += nz_c[kc] * wj
+                    Lacc[rv_c[kc], j] += convert(AccT, nz_c[kc]) * wj
                 end
             end
         end
@@ -634,11 +685,22 @@ function compute_L!(L::AbstractArray, sdist::SplineDistribution{T, XD, 2},
 
     # Symmetric by construction; enforce it exactly, as the manuscript's L_ij is symmetric and
     # the positive semi-definiteness of the bracket is stated for the symmetric form.
-    for i in 1:M, j in 1:(i - 1)
+    if T === Float16
+        @inbounds for i in 1:M
+            L[i, i] = T(Lacc[i, i])
+            for j in 1:(i - 1)
+                m = T((Lacc[i, j] + Lacc[j, i]) / 2)
+                L[i, j] = m
+                L[j, i] = m
+            end
+        end
+    else
+        for i in 1:M, j in 1:(i - 1)
 
-        m = (L[i, j] + L[j, i]) / 2
-        L[i, j] = m
-        L[j, i] = m
+            m = (L[i, j] + L[j, i]) / 2
+            L[i, j] = m
+            L[j, i] = m
+        end
     end
 
     return L
@@ -666,7 +728,20 @@ function collisional_vectorfield!(
     compute_L!(cache.L, sdist, landau)
 
     # solve for vector field
-    mul!(cache.LJ, cache.L, cache.J)
+    if ST === Float16
+        # Accumulate the O(M) symmetric product `L * J` in Float32 so Float16 rounding does
+        # not leak `LJ` out of the range of `Kᵀ`.
+        L, J, LJ = cache.L, cache.J, cache.LJ
+        @inbounds for i in axes(L, 1)
+            acc = 0.0f0
+            for j in axes(L, 2)
+                acc += Float32(L[j, i]) * Float32(J[j])
+            end
+            LJ[i] = Float16(acc)
+        end
+    else
+        mul!(cache.LJ, cache.L, cache.J)
+    end
 
     # The minimum-norm solution of the stacked system `[K1 K2] [v̇₁; v̇₂] = LJ`, stacked in the
     # cache's `Kc`: the SVD of `Kcᵀ`, of `Kc` where `2N ≤ M`, truncated at its numerical rank,
