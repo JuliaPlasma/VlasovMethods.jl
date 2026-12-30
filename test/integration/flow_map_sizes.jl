@@ -1,6 +1,6 @@
 # Tests for `scripts/flow_map_sizes.jl`: the settings of its study, each method against an independent one
-# at small sizes and short times, and the readings against tables with known answers. The study itself is
-# not run here.
+# at small sizes and short times, the readings against tables with known answers, and the committed tables
+# against the settings and the readings. The study itself is not run here.
 
 using FFTW: FFTW
 using LinearAlgebra: BLAS, norm
@@ -800,5 +800,39 @@ end
         ("invariants", 3 * 2), ("robustness", 3 * 2))
         path = joinpath(results, "flow_map_sizes_$name.tsv")
         @test readline(path) == head && length(S.read_rows(path)) == count
+    end
+end
+
+@testset "the committed tables of the sizes" begin
+    tables = joinpath(@__DIR__, "..", "..", "docs", "src", "scripts", "flow_map")
+    path(name) = joinpath(tables, "flow_map_sizes_$name.tsv")
+    head = r"^# commit: [0-9a-f]{40}, \d+ threads of \S+, Julia \S+, \d+ threads$"
+    parts = readline.(path.(("landau", "two_stream", "bump_on_tail")))
+    others = readline.(path.(("numbers", "factors", "invariants", "robustness")))
+    @test all(contains(head), (parts..., others...))
+    # the parts are runs of one commit, by one machine
+    @test allequal(parts)
+    for (name, p) in pairs(S.PROBLEMS)
+        rows = S.read_rows(path(name))
+        for row in S.mode_rows(p)
+            own = filter(rows) do r
+                (r["method"], r["row"], r["path"]) == ("flow map", row.name, row.path)
+            end
+            @test [S.number(r, "t") for r in own] == collect(S.TIMES)
+            @test all(own) do r
+                S.whole(r, "numbers") == 4 * row.K * S.number(r, "t") / row.h &&
+                    S.whole(r, "label_numbers") == 2 * row.nx * row.nv
+            end
+        end
+        for method in ("mesh, splines", "mesh, fourier")
+            @test Set((r["row"], r["path"]) for r in rows if r["method"] == method) ==
+                  Set((r.name, r.path) for r in S.mesh_rows())
+        end
+    end
+    # the readings follow from the rows of the tables
+    S.RESULTS_DIR[] = mktempdir()
+    for (name, rows) in pairs(S.readings(tables))
+        @test S.read_rows(S.write_table("sizes_$name", rows, "x")) ==
+              S.read_rows(path(name))
     end
 end
