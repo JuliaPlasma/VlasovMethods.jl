@@ -2201,10 +2201,15 @@ end
                 norm(a.Ez_perp - b.Ez_perp)
     e1 = err(st_1, st_ref)
     e2 = err(st_2, st_ref)
+    e_0 = coadjoint_maxwell_invariants(st0).energy
+    e_ref = coadjoint_maxwell_invariants(st_ref).energy
     @test eltype(st_1.U) === Complex{T} && eltype(st_1.Ax) === T &&
-          eltype(st_1.Ay) === T && eltype(st_1.Az) === T
+          eltype(st_1.Ay) === T && eltype(st_1.Az) === T &&
+          eltype(st_1.Ex_perp) === T && eltype(st_1.Ey_perp) === T &&
+          eltype(st_1.Ez_perp) === T && e_ref isa T
     @test e2 > zero(T)
     @test T(3.5) <= e1 / e2 <= T(4.5)
+    @test abs(e_ref - e_0) / abs(e_0) < T(1e-3)
 end
 
 @testset "Three-argument 3D coadjoint_maxwell_step! infers state type, $T" for T in (

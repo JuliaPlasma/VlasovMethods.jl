@@ -245,17 +245,19 @@ end
     st_cur = CoadjointMaxwellState2D(
         basis, st_proj.U, st_proj.Λ, Z_cur, Z_cur, Z_cur, Z_cur; q)
     ws_cur = CoadjointMaxwellWorkspace(st_cur)
-    for (axis, cur, nyq, fld) in ((1, Ax_n, nyq_x, :Ex_perp), (2, Ay_n, nyq_y, :Ey_perp))
+    for (axis, cur, fld) in ((1, Ax_n, :Ex_perp), (2, Ay_n, :Ey_perp))
+        fill!(st_cur.Ex_perp, zero(T))
+        fill!(st_cur.Ey_perp, zero(T))
         fill!(VlasovMethods._axis_current(ws_cur.data, Val(1)), zero(T))
         fill!(VlasovMethods._axis_current(ws_cur.data, Val(2)), zero(T))
         VlasovMethods._axis_current(ws_cur.data, Val(axis)) .= cur
         VlasovMethods._maxwell_apply_leray!(st_cur, ws_cur.data)
-        @test getfield(st_cur, fld) isa Matrix{T}
-        @test nyq(getfield(st_cur, fld)) < tol_nyq
+        @test st_cur.Ex_perp isa Matrix{T} && st_cur.Ey_perp isa Matrix{T}
+        @test nyq_x(st_cur.Ex_perp) < tol_nyq && nyq_y(st_cur.Ey_perp) < tol_nyq
         @test maximum(abs, getfield(st_cur, fld)) > T(0.03)
     end
 
-    # Extreme aspect ratio and amplitude in 2D on-the-fly Leray projection
+    # Extreme aspect ratio, small-k, and large-k oblique modes in 2D on-the-fly Leray projection
     Lx_ext = T === Float32 ? 1.0f20 : 1.0e154
     amp_ext = T === Float32 ? 1.0f18 : 1.0e156
     b_ext = CoadjointFourierBasis2D(
@@ -274,6 +276,28 @@ end
     @test all(isfinite, st_lext.Ex_perp) && all(isfinite, st_lext.Ey_perp)
     @test maximum(abs, st_lext.Ex_perp) / amp_ext < tol_div
     @test maximum(abs, st_lext.Ey_perp) / amp_ext < tol_div
+
+    for L_scale in (T === Float32 ? (1.0f18, 1.0f-17) : (1.0e152, 1.0e-152))
+        b_ob = CoadjointFourierBasis2D(
+            (zero(T), L_scale), (zero(T), T(1.5) * L_scale), 4, 4; hbar = one(T))
+        kxo, kyo = T(2) * T(π) / L_scale, T(2) * T(π) / (T(1.5) * L_scale)
+        kno = hypot(kxo, kyo)
+        uxo, uyo = kxo / kno, kyo / kno
+        Jx_t = T[amp_ext * uyo * cos(kxo * x + kyo * y) for x in b_ob.x, y in b_ob.y]
+        Jy_t = T[-amp_ext * uxo * cos(kxo * x + kyo * y) for x in b_ob.x, y in b_ob.y]
+        Jx_l = T[amp_ext * uxo * sin(kxo * x + kyo * y) for x in b_ob.x, y in b_ob.y]
+        Jy_l = T[amp_ext * uyo * sin(kxo * x + kyo * y) for x in b_ob.x, y in b_ob.y]
+        st_ob = CoadjointMaxwellState2D(
+            b_ob, U_ext, T[one(T)], Z_ext, Z_ext, Z_ext, Z_ext; q = -one(T))
+        ws_ob = CoadjointMaxwellWorkspace(st_ob)
+        VlasovMethods._axis_current(ws_ob.data, Val(1)) .= Jx_t .+ Jx_l
+        VlasovMethods._axis_current(ws_ob.data, Val(2)) .= Jy_t .+ Jy_l
+        VlasovMethods._maxwell_apply_leray!(st_ob, ws_ob.data)
+        @test eltype(st_ob.Ex_perp) === T && eltype(st_ob.Ey_perp) === T
+        @test all(isfinite, st_ob.Ex_perp) && all(isfinite, st_ob.Ey_perp)
+        @test maximum(abs, st_ob.Ex_perp .+ Jx_t) / amp_ext < tol_div
+        @test maximum(abs, st_ob.Ey_perp .+ Jy_t) / amp_ext < tol_div
+    end
 
     # Matrix vs callable agreement & view/mixed-type acceptance
     Ax_m = T[T(0.05) * cos(ky0 * (y - ay)) for x in basis.x, y in basis.y]
@@ -1346,6 +1370,26 @@ end
     @test isapprox(e_field, invs.energy_E_long; rtol = 64 * eps(T))
 end
 
+@testset "2D electrostatic energy subtracts uniform background, $T" for T in (
+    Float64, Float32)
+    Lx, Ly = T(4π), T(3π)
+    kx0 = T(2π) / Lx
+    basis = CoadjointFourierBasis2D((zero(T), Lx), (zero(T), Ly), 4, 4; hbar = one(T))
+    bg = T === Float32 ? 1.0f4 : 1.0e8
+    dens = T[bg + T(0.1) * cos(kx0 * x) for x in basis.x, _ in basis.y]
+    u = sqrt.(dens)
+    U = reshape(Complex{T}.(u ./ norm(u)), 4, 4, 1)
+    Z = zeros(T, 4, 4)
+    st = CoadjointMaxwellState2D(
+        basis, U, T[basis.hx * basis.hy * sum(dens)], Z, Z, Z, Z; q = T(-1.3))
+    flds = coadjoint_maxwell_fields(st)
+    invs = coadjoint_maxwell_invariants(st)
+    e_field = T(0.5) * basis.hx * basis.hy * (sum(abs2, flds.Ex) + sum(abs2, flds.Ey))
+    @test invs.energy_E_long isa T
+    @test invs.energy_E_long > zero(T)
+    @test isapprox(invs.energy_E_long, e_field; rtol = 64 * eps(T))
+end
+
 # The x and the y kinetic substeps deposit the time-integrated current ΔQ along their axis,
 # solved from the change of the density across the substep, ∂ ΔQ + q (n1 - n0) = 0, with the
 # Nyquist-zeroed first derivative. The relation holds on every mode off the Nyquist plane of the
@@ -1504,9 +1548,13 @@ end
                 norm(a.Ex_perp - b.Ex_perp) + norm(a.Ey_perp - b.Ey_perp)
     e1 = err(st_1, st_ref)
     e2 = err(st_2, st_ref)
-    @test eltype(st_1.U) === Complex{T} && eltype(st_1.Ax) === T && eltype(st_1.Ay) === T
+    e_0 = coadjoint_maxwell_invariants(st0).energy
+    e_ref = coadjoint_maxwell_invariants(st_ref).energy
+    @test eltype(st_1.U) === Complex{T} && eltype(st_1.Ax) === T && eltype(st_1.Ay) === T &&
+          eltype(st_1.Ex_perp) === T && eltype(st_1.Ey_perp) === T && e_ref isa T
     @test e2 > zero(T)
     @test T(3.5) <= e1 / e2 <= T(4.5)
+    @test abs(e_ref - e_0) / abs(e_0) < T(1e-3)
 end
 
 @testset "2D per-axis Peierls buffers stay disjoint from phi phase, $T" for T in (

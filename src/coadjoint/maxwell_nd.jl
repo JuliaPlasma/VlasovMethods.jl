@@ -175,8 +175,7 @@ function _init_maxwell_nd_field(
         basis::Union{CoadjointFourierBasis2D{T}, CoadjointFourierBasis3D{T}},
         @nospecialize(vals::AbstractArray), name::AbstractString;
         caller::AbstractString = basis isa CoadjointFourierBasis2D ?
-                                 "CoadjointMaxwellState2D" : "CoadjointMaxwellState3D",
-        require_real::Bool = basis isa CoadjointFourierBasis3D) where {
+                                 "CoadjointMaxwellState2D" : "CoadjointMaxwellState3D") where {
         T <: Union{Float32, Float64}}
     D = _nd_dim(basis)
     dims = size(basis)
@@ -509,6 +508,24 @@ struct _MaxwellFourierNDWorkspaceData{
     plan_b_axis::PBAX
     plan_f_U::PFU
     plan_b_U::PBU
+
+    # Inner constructor binds `Dm1` explicitly via `::Val{Dm1}` so the default outer constructor
+    # with `A_bar::NTuple{D, Array{T, Dm1}}` (where `Dm1` is unbound for `D == 0`) is not emitted.
+    function _MaxwellFourierNDWorkspaceData(
+            ::Val{Dm1}, B0::T, G_xy::Matrix{Complex{T}}, U_tmp::Array{Complex{T}, N},
+            n0::Array{T, D}, ϕ::Array{T, D},
+            A_bar::NTuple{D, Array{T, Dm1}}, J0::NTuple{D, Array{T, Dm1}},
+            G_phase::Array{Complex{T}, D}, G_axis::NTuple{D, Array{Complex{T}, D}},
+            ΔQ::NTuple{D, Array{T, D}}, buf::NTuple{D, Array{Complex{T}, D}},
+            hat::NTuple{D, Array{Complex{T}, D}},
+            plan_f_nd::PFND, plan_b_nd::PBND, plan_f_axis::PFAX, plan_b_axis::PBAX,
+            plan_f_U::PFU, plan_b_U::PBU) where {
+            D, N, Dm1, T <: Union{Float32, Float64},
+            PFND, PBND, PFAX, PBAX, PFU, PBU}
+        return new{D, N, Dm1, T, PFND, PBND, PFAX, PBAX, PFU, PBU}(
+            B0, G_xy, U_tmp, n0, ϕ, A_bar, J0, G_phase, G_axis, ΔQ, buf, hat,
+            plan_f_nd, plan_b_nd, plan_f_axis, plan_b_axis, plan_f_U, plan_b_U)
+    end
 end
 
 @inline _axis_bar(data::_MaxwellFourierNDWorkspaceData, ::Val{d}) where {d} = (
@@ -544,8 +561,9 @@ function _build_maxwell_nd_workspace_data(
     plan_f_U = ntuple(d -> plan_fft!(U_tmp, d), D_val)
     plan_b_U = ntuple(d -> plan_ifft!(U_tmp, d), D_val)
 
+    Dm1_val = basis isa CoadjointFourierBasis2D{T} ? Val(1) : Val(2)
     return _MaxwellFourierNDWorkspaceData(
-        B0, G_xy, U_tmp, n0, ϕ, A_bar, J0, G_phase, G_axis, ΔQ, buf, hat,
+        Dm1_val, B0, G_xy, U_tmp, n0, ϕ, A_bar, J0, G_phase, G_axis, ΔQ, buf, hat,
         plan_f_nd, plan_b_nd, plan_f_axis, plan_b_axis, plan_f_U, plan_b_U)
 end
 
