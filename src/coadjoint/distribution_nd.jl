@@ -3,8 +3,6 @@
 
 @inline _nd_dim(::CoadjointFourierBasis2D) = 2
 @inline _nd_dim(::CoadjointFourierBasis3D) = 3
-@inline _nd_dim(::CoadjointOrbitDistribution2D) = 2
-@inline _nd_dim(::CoadjointOrbitDistribution3D) = 3
 
 @inline _nd_dim_val(::CoadjointFourierBasis2D) = Val(2)
 @inline _nd_dim_val(::CoadjointFourierBasis3D) = Val(3)
@@ -363,7 +361,7 @@ function _invariants_nd_orbit(
         basis::Union{CoadjointFourierBasis2D{T}, CoadjointFourierBasis3D{T}},
         U::Array{Complex{T}, N}, Λ::Vector{T}) where {T <: Union{Float32, Float64}, N}
     U_mat = reshape(U, length(basis), size(U, N))
-    G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
+    G_ov = adjoint(U_mat) * U_mat
     purity_casimir, cubic_casimir = _casimirs_nd(_nd_dim_val(basis), G_ov, Λ, basis.hbar)
     max_orthonormality_error = _max_gram_error(G_ov)
     return purity_casimir, cubic_casimir, max_orthonormality_error
@@ -464,14 +462,14 @@ function _check_coadjoint_workspace_nd(
         ws.basis isa CoadjointFourierBasis2D || throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind (CoadjointFourierBasis2D)"))
-        ws.data isa _FourierNDWorkspaceData{2} || throw(ArgumentError(
+        ws.data isa _FourierNDWorkspaceData{2, TW} || throw(ArgumentError(
             "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
             "CoadjointFourierBasis2D"))
     else
         ws.basis isa CoadjointFourierBasis3D || throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
             "distribution basis kind (CoadjointFourierBasis3D)"))
-        ws.data isa _FourierNDWorkspaceData{3} || throw(ArgumentError(
+        ws.data isa _FourierNDWorkspaceData{3, TW} || throw(ArgumentError(
             "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
             "CoadjointFourierBasis3D"))
     end

@@ -806,6 +806,10 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: workspace element type" coadjoint_step!(
         d, method, ws_other_T, T(0.1))
     @test d.U == U_before
+    ws_cross_data = CoadjointWorkspace(basis, R, ws_other_T.data)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_cross_data, T(0.1))
+    @test d.U == U_before
 
     # Wrong (Nx, Ny, Nz)
     for (nx2, ny2, nz2) in ((Nx + 2, Ny, Nz), (Nx, Ny + 2, Nz), (Nx, Ny, Nz + 2))
