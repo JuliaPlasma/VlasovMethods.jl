@@ -188,8 +188,10 @@ function _init_maxwell_nd_field(
     Base.require_one_based_indexing(vals)
     size(vals) == dims || throw(DimensionMismatch(
         "$caller: $name has size $(size(vals)), expected $dims"))
-    eltype(vals) !== Bool || throw(ArgumentError(
-        "$caller: $name entries must be real numbers, not Bool"))
+    (eltype(vals) !== Bool &&
+     (isconcretetype(eltype(vals)) || !any(x -> x isa Bool, vals))) ||
+        throw(ArgumentError(
+            "$caller: $name entries must be real numbers, not Bool"))
     out = _typed_array(T, _nd_dim_val(basis), vals)
     all(isfinite, out) || throw(ArgumentError(
         "$caller: $name contains non-finite entries in $T"))
@@ -216,7 +218,7 @@ function _init_maxwell_nd_field(
     for I in CartesianIndices(dims)
         pt = _grid_point(basis, I)
         raw = g(pt...)
-        if require_real && !(raw isa Real)
+        if raw isa Bool || (require_real && !(raw isa Real))
             throw(ArgumentError(
                 "$caller: $name returned non-real value $raw at $pt"))
         end
@@ -418,7 +420,7 @@ end
 @inline function _leray_kn(
         ::CoadjointFourierBasis2D{T}, ::CartesianIndex{2}, k::NTuple{2, T}) where {T}
     kd2 = k[1] * k[1] + k[2] * k[2]
-    return kd2 > zero(T) ? sqrt(kd2) : zero(T)
+    return kd2 >= floatmin(T) ? sqrt(kd2) : hypot(k[1], k[2])
 end
 
 @inline function _leray_kn(
@@ -589,6 +591,12 @@ function CoadjointMaxwellWorkspace(
     return CoadjointMaxwellWorkspace(st.basis, size(st.U, ndims(st.U)); q = st.q, B0 = st.B0)
 end
 
+_workspace_data_type_label(data) = string(nameof(typeof(data)))
+function _workspace_data_type_label(
+        ::_MaxwellFourierNDWorkspaceData{D, N, Dm1, T}) where {D, N, Dm1, T}
+    return "_MaxwellFourierNDWorkspaceData{$D, $T}"
+end
+
 function _check_maxwell_workspace_nd(
         st::Union{CoadjointMaxwellState2D{TS}, CoadjointMaxwellState3D{TS}},
         ws::CoadjointMaxwellWorkspace{TW},
@@ -601,8 +609,8 @@ function _check_maxwell_workspace_nd(
         TS === TW || throw(ArgumentError(
             "$context: workspace element type $TW does not match state element type $TS"))
         ws.data isa _MaxwellFourierNDWorkspaceData{2, 3, 1, TS} || throw(ArgumentError(
-            "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
-            "CoadjointFourierBasis2D{$TS}"))
+            "$context: workspace data type ($(_workspace_data_type_label(ws.data))) is " *
+            "incompatible with CoadjointFourierBasis2D{$TS}"))
     else
         ws.basis isa CoadjointFourierBasis3D || throw(ArgumentError(
             "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
@@ -610,8 +618,8 @@ function _check_maxwell_workspace_nd(
         TS === TW || throw(ArgumentError(
             "$context: workspace element type $TW does not match state element type $TS"))
         ws.data isa _MaxwellFourierNDWorkspaceData{3, 4, 2, TS} || throw(ArgumentError(
-            "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
-            "CoadjointFourierBasis3D{$TS}"))
+            "$context: workspace data type ($(_workspace_data_type_label(ws.data))) is " *
+            "incompatible with CoadjointFourierBasis3D{$TS}"))
     end
     size(ws.basis) == size(st.basis) || throw(ArgumentError(
         "$context: workspace grid size $(size(ws.basis)) does not match " *

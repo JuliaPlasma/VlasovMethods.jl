@@ -180,11 +180,7 @@ function CoadjointMaxwellState2D(basis::CoadjointFourierBasis2D{T}, f0,
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "CoadjointMaxwellState2D: rmax = $rmax must be an integer in 1:$N_tot"))
-    !(rtol isa Bool) || throw(ArgumentError(
-        "CoadjointMaxwellState2D: rtol must be a real number, got Bool $rtol"))
-    rtol_T = convert(T, rtol)
-    isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
-        "CoadjointMaxwellState2D: rtol must be finite and ≥ 0 in $T, got $rtol"))
+    rtol_T = _validate_rtol_nd(T, rtol, "CoadjointMaxwellState2D")
     q_T = _validate_charge(T, q, "CoadjointMaxwellState2D")
 
     Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init")
@@ -257,20 +253,21 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis2D{T},
         rmax::Integer = length(basis), rtol::Real = T(1e-10),
         rescale_mass::Bool = true,
         project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
-    Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init")
-    Ay = _init_maxwell_nd_field(basis, Ay_init, "Ay_init")
-    Ex_perp = _init_maxwell_nd_field(basis, Ex_perp_init, "Ex_perp_init")
-    Ey_perp = _init_maxwell_nd_field(basis, Ey_perp_init, "Ey_perp_init")
+    caller = "coadjoint_landau_maxwell_state"
+    Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init"; caller)
+    Ay = _init_maxwell_nd_field(basis, Ay_init, "Ay_init"; caller)
+    Ex_perp = _init_maxwell_nd_field(basis, Ex_perp_init, "Ex_perp_init"; caller)
+    Ey_perp = _init_maxwell_nd_field(basis, Ey_perp_init, "Ey_perp_init"; caller)
     if project_coulomb
         _leray_project_nd_pair!(basis, (Ax, Ay), (Ex_perp, Ey_perp))
         (all(isfinite, Ax) && all(isfinite, Ay) &&
          all(isfinite, Ex_perp) && all(isfinite, Ey_perp)) ||
             throw(ArgumentError(
-                "coadjoint_landau_maxwell_state: Coulomb-gauge Leray projection produced non-finite entries in $T"))
+                "$caller: Coulomb-gauge Leray projection produced non-finite entries in $T"))
     end
     U, Λ, q_T, B0_T, losses = _landau_orbitals_2d(
         basis, g_xy, F_perp, q, B0, drift, rmax, rtol, rescale_mass,
-        "coadjoint_landau_maxwell_state", (Ax, Ay))
+        caller, (Ax, Ay))
     return CoadjointMaxwellState2D(
         basis, U, Λ, Ax, Ay, Ex_perp, Ey_perp; q = q_T, B0 = B0_T, losses)
 end
@@ -412,7 +409,7 @@ function coadjoint_maxwell_invariants(
     _maxwell_nd_density_poisson!(n, buf1, buf2, plan_f2, plan_b2, st)
 
     mass = hxy * sum(n)
-    n_bar = (mass / basis.Lx) / basis.Ly
+    n_bar = _mean_density(mass, basis)
     s_ep = zero(T)
     @inbounds for j in 1:Ny, i in 1:Nx
 

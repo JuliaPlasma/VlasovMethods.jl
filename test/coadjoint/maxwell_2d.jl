@@ -130,6 +130,8 @@ end
         @test sym in exported
         @test Base.Docs.hasdoc(VlasovMethods, sym)
     end
+    @test occursin("CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis2D{T}",
+        string(@doc CoadjointMaxwellWorkspace))
 end
 
 @testset "CoadjointMaxwellState2D construction, Leray projection, fields, invariants, and isolation, $T" for T in (
@@ -298,6 +300,38 @@ end
         @test maximum(abs, st_ob.Ex_perp .+ Jx_t) / amp_ext < tol_div
         @test maximum(abs, st_ob.Ey_perp .+ Jy_t) / amp_ext < tol_div
     end
+
+    # Subnormal kd2 regime in 2D _leray_kn: valid basis where kx^2 + ky^2 < floatmin(T), plus
+    # deeply subnormal and underflowing k tuples where sqrt(kd2) loses precision vs hypot
+    L_sub = T === Float32 ? 1.15f20 : 8.4e154
+    b_sub = CoadjointFourierBasis2D(
+        (zero(T), L_sub), (zero(T), L_sub), 4, 4; hbar = L_sub)
+    kx_sub, ky_sub = b_sub.kx_d1[2], b_sub.ky_d1[2]
+    @test zero(T) < kx_sub * kx_sub + ky_sub * ky_sub < floatmin(T)
+    kn_sub = hypot(kx_sub, ky_sub)
+    ux_sub, uy_sub = kx_sub / kn_sub, ky_sub / kn_sub
+    Jx_sub_t = T[uy_sub * cos(kx_sub * x + ky_sub * y) for x in b_sub.x, y in b_sub.y]
+    Jy_sub_t = T[-ux_sub * cos(kx_sub * x + ky_sub * y) for x in b_sub.x, y in b_sub.y]
+    Jx_sub_l = T[ux_sub * sin(kx_sub * x + ky_sub * y) for x in b_sub.x, y in b_sub.y]
+    Jy_sub_l = T[uy_sub * sin(kx_sub * x + ky_sub * y) for x in b_sub.x, y in b_sub.y]
+    st_sub = CoadjointMaxwellState2D(
+        b_sub, U_ext, T[one(T)], Z_ext, Z_ext, Z_ext, Z_ext; q = -one(T))
+    ws_sub = CoadjointMaxwellWorkspace(st_sub)
+    VlasovMethods._axis_current(ws_sub.data, Val(1)) .= Jx_sub_t .+ Jx_sub_l
+    VlasovMethods._axis_current(ws_sub.data, Val(2)) .= Jy_sub_t .+ Jy_sub_l
+    VlasovMethods._maxwell_apply_leray!(st_sub, ws_sub.data)
+    @test eltype(st_sub.Ex_perp) === T && eltype(st_sub.Ey_perp) === T
+    @test maximum(abs, st_sub.Ex_perp .+ Jx_sub_t) < 8 * eps(T)
+    @test maximum(abs, st_sub.Ey_perp .+ Jy_sub_t) < 8 * eps(T)
+    for k_sub in (
+        T === Float32 ? (1.0f-22, 2.0f-22) : (1.0e-160, 2.0e-160),
+        T === Float32 ? (1.0f-25, 2.0f-25) : (1.0e-170, 2.0e-170))
+        kn_got = VlasovMethods._leray_kn(b_sub, CartesianIndex(2, 2), k_sub)
+        @test kn_got isa T
+        @test isapprox(kn_got, hypot(k_sub[1], k_sub[2]); rtol = 8 * eps(T))
+    end
+    @test VlasovMethods._leray_kn(b_sub, CartesianIndex(1, 1), (zero(T), zero(T))) ===
+          zero(T)
 
     # Matrix vs callable agreement & view/mixed-type acceptance
     Ax_m = T[T(0.05) * cos(ky0 * (y - ay)) for x in basis.x, y in basis.y]
@@ -639,6 +673,31 @@ end
         basis, f0, Z_inf, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, f0, Z_bool, Z, Z, Z)
+    Z_real_bool = Real[zero(T) for _ in 1:Nx, _ in 1:Ny]
+    Z_real_bool[Nx, Ny] = true
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
+        basis, f0, Z_real_bool, Z, Z, Z)
+    Z_real_ok = Real[zero(T) for _ in 1:Nx, _ in 1:Ny]
+    @test CoadjointMaxwellState2D(basis, f0, Z_real_ok, Z, Z, Z; rmax = 2) isa
+          CoadjointMaxwellState2D{T}
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init returned non-real value" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> true, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init returned non-real value" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> false, Z, Z, Z)
+
+    # coadjoint_landau_maxwell_state reports its own caller name on invalid field inputs
+    g2_ok(x, y) = one(T)
+    F2_ok(E) = exp(-E)
+    for (fields_bad, name) in (
+        (("not_callable", Z, Z, Z), "Ax_init"),
+        ((Z, "not_callable", Z, Z), "Ay_init"),
+        ((Z, Z, "not_callable", Z), "Ex_perp_init"),
+        ((Z, Z, Z, "not_callable"), "Ey_perp_init"),
+        ((Z_real_bool, Z, Z, Z), "Ax_init"),
+        (((x, y) -> true, Z, Z, Z), "Ax_init"))
+        @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name ") coadjoint_landau_maxwell_state(
+            basis, g2_ok, F2_ok, fields_bad...)
+    end
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: f0 returned non-finite" CoadjointMaxwellState2D(
         basis, (x, y, vx, vy) -> T(Inf), Z, Z, Z, Z)
     if T === Float32
@@ -788,11 +847,21 @@ end
 
     # Wrong workspace data type (forged or cross-precision ws.data)
     ws_bad_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 3), nothing)
-    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
-        st, method, ws_bad_data, T(0.1))
     ws_cross_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 3), ws_other_T.data)
-    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
-        st, method, ws_cross_data, T(0.1))
+    for (ws_bad, expected_label) in (
+        (ws_bad_data, "(Nothing)"),
+        (ws_cross_data, "(_MaxwellFourierNDWorkspaceData{2, $other_T})"))
+        err = try
+            coadjoint_maxwell_step!(st, method, ws_bad, T(0.1))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test startswith(err.msg,
+            "coadjoint_maxwell_step!: workspace data type $expected_label is incompatible")
+        @test length(err.msg) < 200
+    end
 
     b_other_N = CoadjointFourierBasis2D(
         (zero(T), T(4π)), (zero(T), T(3π)), Nx + 2, Ny; hbar = T(0.8))

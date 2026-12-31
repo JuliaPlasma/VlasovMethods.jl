@@ -323,11 +323,7 @@ function CoadjointMaxwellState3D(basis::CoadjointFourierBasis3D{T},
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "CoadjointMaxwellState3D: rmax = $rmax must be an integer in 1:$N_tot"))
-    !(rtol isa Bool) || throw(ArgumentError(
-        "CoadjointMaxwellState3D: rtol must be a real number, got Bool $rtol"))
-    rtol_T = convert(T, rtol)
-    isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
-        "CoadjointMaxwellState3D: rtol must be finite and ≥ 0 in $T, got $rtol"))
+    rtol_T = _validate_rtol_nd(T, rtol, "CoadjointMaxwellState3D")
     q_T = _validate_charge(T, q, "CoadjointMaxwellState3D")
 
     Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init")
@@ -498,12 +494,12 @@ function coadjoint_landau_maxwell_state(basis::CoadjointFourierBasis3D{T},
         project_coulomb::Bool = true) where {T <: Union{Float32, Float64}}
     caller = "coadjoint_landau_maxwell_state"
     q_T = _validate_charge(T, q, caller)
-    Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init")
-    Ay = _init_maxwell_nd_field(basis, Ay_init, "Ay_init")
-    Az = _init_maxwell_nd_field(basis, Az_init, "Az_init")
-    Ex_perp = _init_maxwell_nd_field(basis, Ex_perp_init, "Ex_perp_init")
-    Ey_perp = _init_maxwell_nd_field(basis, Ey_perp_init, "Ey_perp_init")
-    Ez_perp = _init_maxwell_nd_field(basis, Ez_perp_init, "Ez_perp_init")
+    Ax = _init_maxwell_nd_field(basis, Ax_init, "Ax_init"; caller)
+    Ay = _init_maxwell_nd_field(basis, Ay_init, "Ay_init"; caller)
+    Az = _init_maxwell_nd_field(basis, Az_init, "Az_init"; caller)
+    Ex_perp = _init_maxwell_nd_field(basis, Ex_perp_init, "Ex_perp_init"; caller)
+    Ey_perp = _init_maxwell_nd_field(basis, Ey_perp_init, "Ey_perp_init"; caller)
+    Ez_perp = _init_maxwell_nd_field(basis, Ez_perp_init, "Ez_perp_init"; caller)
     if project_coulomb
         _leray_project_nd_pair!(basis, (Ax, Ay, Az), (Ex_perp, Ey_perp, Ez_perp))
         (all(isfinite, Ax) && all(isfinite, Ay) && all(isfinite, Az) &&
@@ -871,7 +867,7 @@ function coadjoint_maxwell_invariants(
     k2 = basis.k2
 
     mass = dV * sum(n)
-    n_bar = ((mass / basis.Lx) / basis.Ly) / basis.Lz
+    n_bar = _mean_density(mass, basis)
     s_ep = zero(T)
     @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
         s_ep += (n[i, j, l] - n_bar) * real(buf1[i, j, l])
