@@ -262,6 +262,16 @@ end
                         d3_t, ones(T, 4, 4, 2); tol = bad_tol)
                     @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
                 end
+                for g_neg2 in (fill(-1.0e-50, 4, 4), (_, _) -> -1.0e-50)
+                    @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
+                        d2_t, g_neg2)
+                    @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
+                end
+                for g_neg3 in (fill(-1.0e-50, 4, 4, 2), (_, _, _) -> -1.0e-50)
+                    @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
+                        d3_t, g_neg3)
+                    @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+                end
             end
         end
     end

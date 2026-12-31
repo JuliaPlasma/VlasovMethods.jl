@@ -627,7 +627,7 @@ function _coadjoint_seed_density_nd!(
             raw isa Real && !(raw isa Bool) || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
                 "$caller: modulation must be finite and non-negative, got $raw at $(Tuple(I))"))
             sg[idx] = sqrt(gv)
         end
@@ -640,7 +640,7 @@ function _coadjoint_seed_density_nd!(
             raw isa Real && !(raw isa Bool) || throw(ArgumentError(
                 "$caller: modulation callable must return a real number, got $(typeof(raw))"))
             gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
                 "$caller: modulation must be finite and non-negative, got $raw at $pt"))
             sg[idx] = sqrt(gv)
         end

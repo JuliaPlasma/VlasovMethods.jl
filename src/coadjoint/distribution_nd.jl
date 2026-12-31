@@ -68,7 +68,7 @@ function _validate_orbit_factors_nd(
     q_T = _validate_charge(T, q, caller)
     !(eltype(U) === Bool || eltype(U) === Complex{Bool}) &&
     (isconcretetype(eltype(U)) ||
-     !any(x -> real(x) isa Bool || imag(x) isa Bool, U)) ||
+     !any(x -> x isa Bool || x isa Complex{Bool}, U)) ||
         throw(ArgumentError(
             "$caller: U entries must be numeric, not Bool"))
     eltype(Λ) !== Bool && (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ)) ||
