@@ -418,8 +418,7 @@ end
 @inline function _leray_kn(
         ::CoadjointFourierBasis2D{T}, ::CartesianIndex{2}, k::NTuple{2, T}) where {T}
     kd2 = k[1] * k[1] + k[2] * k[2]
-    kd2 > zero(T) || return zero(T)
-    return isfinite(kd2) ? sqrt(kd2) : hypot(k[1], k[2])
+    return kd2 > zero(T) ? sqrt(kd2) : zero(T)
 end
 
 @inline function _leray_kn(

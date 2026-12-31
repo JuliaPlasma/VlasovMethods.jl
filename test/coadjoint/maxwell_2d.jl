@@ -740,17 +740,19 @@ end
     @test ws_mag.data.B0 === B0_ws && ws_mag.q === st.q && ws_mag.n_cols == 2
 
     for bad_r in (0, -1, Nx * Ny + 1, true, false)
-        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace:" CoadjointMaxwellWorkspace(
+        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace: rank must lie in " CoadjointMaxwellWorkspace(
             basis, bad_r)
     end
     for bad_q in (zero(T), T(NaN), T(Inf), true)
         @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace: q" CoadjointMaxwellWorkspace(
             basis, 2; q = bad_q)
     end
-    for bad_B0 in (T(NaN), T(Inf), true, T(0.123456))
-        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace:" CoadjointMaxwellWorkspace(
+    for bad_B0 in (T(NaN), T(Inf), true)
+        @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace: B0 must be " CoadjointMaxwellWorkspace(
             basis, 2; B0 = bad_B0)
     end
+    @test_throws r"^ArgumentError: CoadjointMaxwellWorkspace: external magnetic field B0 = " CoadjointMaxwellWorkspace(
+        basis, 2; B0 = T(0.123456))
 
     snap = _snapshot_maxwell_2d(st)
 
