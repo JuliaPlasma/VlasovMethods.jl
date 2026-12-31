@@ -1,0 +1,407 @@
+# commit: 1d0285e4d607dd47d0623bee852354ee9abf9a87, 20 threads of cortex-x925, Julia 1.13.6, 4 threads
+problem	measure	level	method	path	status	size	above	numbers	label_numbers
+landau	f	0.1	flow map	h=0.25	reached	K=3	960	1440	24576
+landau	f	0.1	flow map	h=0.5	reached	K=3	480	720	24576
+landau	f	0.1	flow map	h=1, 2 substeps	reached	K=3	240	360	24576
+landau	f	0.1	flow map	h=0.25, a quarter of the labels	reached	K=3	960	1440	6144
+landau	f	0.1	flow map	smallest	reached	K=3	240	360	24576
+landau	f	0.1	flow map	smallest count of the labels	reached	K=3	960	1440	6144
+landau	f	0.1	full history	h=0.25	reached	K=2	0	2400	-
+landau	f	0.1	full history	h=0.5	reached	K=2	0	1200	-
+landau	f	0.1	full history	h=1, 2 substeps	reached	K=2	0	1200	-
+landau	f	0.1	full history	smallest	reached	K=2	0	1200	-
+landau	f	0.1	mesh, splines	nv = 4 nx	reached	48 × 192	4096	9216	-
+landau	f	0.1	mesh, splines	nv = 8 nx	reached	24 × 192	2048	4608	-
+landau	f	0.1	mesh, splines	nv = 16 nx	reached	24 × 384	4096	9216	-
+landau	f	0.1	mesh, splines	nv = 32 nx	reached	24 × 768	8192	18432	-
+landau	f	0.1	mesh, splines	smallest	reached	24 × 192	2048	4608	-
+landau	f	0.1	mesh, fourier	nv = 4 nx	reached	48 × 192	4096	9216	-
+landau	f	0.1	mesh, fourier	nv = 8 nx	reached	24 × 192	2048	4608	-
+landau	f	0.1	mesh, fourier	nv = 16 nx	reached	12 × 192	1024	2304	-
+landau	f	0.1	mesh, fourier	nv = 32 nx	reached	12 × 384	2048	4608	-
+landau	f	0.1	mesh, fourier	smallest	reached	12 × 192	1024	2304	-
+landau	f	0.03	flow map	h=0.25	reached	K=6	1920	2880	86016
+landau	f	0.03	flow map	h=0.5	reached	K=6	960	1440	86016
+landau	f	0.03	flow map	h=1, 2 substeps	reached	K=6	480	720	86016
+landau	f	0.03	flow map	h=0.25, a quarter of the labels	reached	K=8	2880	3840	36864
+landau	f	0.03	flow map	smallest	reached	K=6	480	720	86016
+landau	f	0.03	flow map	smallest count of the labels	reached	K=8	2880	3840	36864
+landau	f	0.03	full history	h=0.25	reached	K=3	2400	3600	-
+landau	f	0.03	full history	h=0.5	reached	K=3	1200	1800	-
+landau	f	0.03	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+landau	f	0.03	full history	smallest	reached	K=3	1200	1800	-
+landau	f	0.03	mesh, splines	nv = 4 nx	reached	192 × 768	65536	147456	-
+landau	f	0.03	mesh, splines	nv = 8 nx	reached	96 × 768	32768	73728	-
+landau	f	0.03	mesh, splines	nv = 16 nx	reached	96 × 1536	65536	147456	-
+landau	f	0.03	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+landau	f	0.03	mesh, splines	smallest	reached	96 × 768	32768	73728	-
+landau	f	0.03	mesh, fourier	nv = 4 nx	reached	128 × 512	36864	65536	-
+landau	f	0.03	mesh, fourier	nv = 8 nx	reached	64 × 512	18432	32768	-
+landau	f	0.03	mesh, fourier	nv = 16 nx	reached	48 × 768	16384	36864	-
+landau	f	0.03	mesh, fourier	nv = 32 nx	reached	48 × 1536	32768	73728	-
+landau	f	0.03	mesh, fourier	smallest	reached	64 × 512	18432	32768	-
+landau	f	0.01	flow map	h=0.25	reached	K=6	1920	2880	86016
+landau	f	0.01	flow map	h=0.5	reached	K=8	1440	1920	147456
+landau	f	0.01	flow map	h=1, 2 substeps	not reached	-	1920	-	-
+landau	f	0.01	flow map	h=0.25, a quarter of the labels	last size only	K=16	5760	7680	139264
+landau	f	0.01	flow map	smallest	reached	K=8	1440	1920	147456
+landau	f	0.01	flow map	smallest count of the labels	reached	K=6	1920	2880	86016
+landau	f	0.01	full history	h=0.25	reached	K=3	2400	3600	-
+landau	f	0.01	full history	h=0.5	reached	K=3	1200	1800	-
+landau	f	0.01	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+landau	f	0.01	full history	smallest	reached	K=3	1200	1800	-
+landau	f	0.01	mesh, splines	nv = 4 nx	not reached	-	262144	-	-
+landau	f	0.01	mesh, splines	nv = 8 nx	not reached	-	131072	-	-
+landau	f	0.01	mesh, splines	nv = 16 nx	not reached	-	262144	-	-
+landau	f	0.01	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+landau	f	0.01	mesh, splines	smallest	not reached	-	262144	-	-
+landau	f	0.01	mesh, fourier	nv = 4 nx	reached	192 × 768	65536	147456	-
+landau	f	0.01	mesh, fourier	nv = 8 nx	reached	96 × 768	32768	73728	-
+landau	f	0.01	mesh, fourier	nv = 16 nx	reached	96 × 1536	65536	147456	-
+landau	f	0.01	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+landau	f	0.01	mesh, fourier	smallest	reached	96 × 768	32768	73728	-
+landau	charge	0.1	flow map	h=0.25	reached	K=2	0	960	12288
+landau	charge	0.1	flow map	h=0.5	reached	K=2	0	480	12288
+landau	charge	0.1	flow map	h=1, 2 substeps	reached	K=2	0	240	12288
+landau	charge	0.1	flow map	h=0.25, a quarter of the labels	reached	K=8	2880	3840	36864
+landau	charge	0.1	flow map	smallest	reached	K=2	0	240	12288
+landau	charge	0.1	flow map	smallest count of the labels	reached	K=2	0	240	12288
+landau	charge	0.1	particles	h=0.25	reached	K=12	147456	319488	319488
+landau	charge	0.1	particles	h=0.5	reached	K=12	147456	319488	319488
+landau	charge	0.1	particles	h=1, 2 substeps	reached	K=12	147456	319488	319488
+landau	charge	0.1	particles	h=0.25, a quarter of the labels	not reached	-	139264	-	-
+landau	charge	0.1	particles	smallest	reached	K=12	147456	319488	319488
+landau	charge	0.1	full history	h=0.25	reached	K=3	2400	3600	-
+landau	charge	0.1	full history	h=0.5	reached	K=3	1200	1800	-
+landau	charge	0.1	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+landau	charge	0.1	full history	smallest	reached	K=3	1200	1800	-
+landau	charge	0.1	mesh, splines	nv = 4 nx	reached	48 × 192	4096	9216	-
+landau	charge	0.1	mesh, splines	nv = 8 nx	reached	12 × 96	512	1152	-
+landau	charge	0.1	mesh, splines	nv = 16 nx	reached	12 × 192	1024	2304	-
+landau	charge	0.1	mesh, splines	nv = 32 nx	reached	12 × 384	2048	4608	-
+landau	charge	0.1	mesh, splines	smallest	reached	12 × 96	512	1152	-
+landau	charge	0.1	mesh, fourier	nv = 4 nx	reached	96 × 384	16384	36864	-
+landau	charge	0.1	mesh, fourier	nv = 8 nx	reached	48 × 384	8192	18432	-
+landau	charge	0.1	mesh, fourier	nv = 16 nx	reached	12 × 192	1024	2304	-
+landau	charge	0.1	mesh, fourier	nv = 32 nx	reached	12 × 384	2048	4608	-
+landau	charge	0.1	mesh, fourier	smallest	reached	12 × 192	1024	2304	-
+landau	charge	0.03	flow map	h=0.25	reached	K=6	1920	2880	86016
+landau	charge	0.03	flow map	h=0.5	reached	K=6	960	1440	86016
+landau	charge	0.03	flow map	h=1, 2 substeps	not reached	-	1920	-	-
+landau	charge	0.03	flow map	h=0.25, a quarter of the labels	not reached	-	7680	-	-
+landau	charge	0.03	flow map	smallest	reached	K=6	960	1440	86016
+landau	charge	0.03	flow map	smallest count of the labels	reached	K=6	960	1440	86016
+landau	charge	0.03	particles	h=0.25	not reached	-	557056	-	-
+landau	charge	0.03	particles	h=0.5	not reached	-	557056	-	-
+landau	charge	0.03	particles	h=1, 2 substeps	not reached	-	557056	-	-
+landau	charge	0.03	particles	h=0.25, a quarter of the labels	not reached	-	139264	-	-
+landau	charge	0.03	particles	smallest	not reached	-	557056	-	-
+landau	charge	0.03	full history	h=0.25	reached	K=3	2400	3600	-
+landau	charge	0.03	full history	h=0.5	reached	K=3	1200	1800	-
+landau	charge	0.03	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+landau	charge	0.03	full history	smallest	reached	K=3	1200	1800	-
+landau	charge	0.03	mesh, splines	nv = 4 nx	reached	64 × 256	9216	16384	-
+landau	charge	0.03	mesh, splines	nv = 8 nx	reached	16 × 128	1152	2048	-
+landau	charge	0.03	mesh, splines	nv = 16 nx	reached	12 × 192	1024	2304	-
+landau	charge	0.03	mesh, splines	nv = 32 nx	reached	12 × 384	2048	4608	-
+landau	charge	0.03	mesh, splines	smallest	reached	16 × 128	1152	2048	-
+landau	charge	0.03	mesh, fourier	nv = 4 nx	reached	128 × 512	36864	65536	-
+landau	charge	0.03	mesh, fourier	nv = 8 nx	reached	64 × 512	18432	32768	-
+landau	charge	0.03	mesh, fourier	nv = 16 nx	reached	16 × 256	2304	4096	-
+landau	charge	0.03	mesh, fourier	nv = 32 nx	reached	16 × 512	4608	8192	-
+landau	charge	0.03	mesh, fourier	smallest	reached	16 × 256	2304	4096	-
+landau	charge	0.01	flow map	h=0.25	reached	K=12	3840	5760	319488
+landau	charge	0.01	flow map	h=0.5	last size only	K=16	2880	3840	557056
+landau	charge	0.01	flow map	h=1, 2 substeps	not reached	-	1920	-	-
+landau	charge	0.01	flow map	h=0.25, a quarter of the labels	not reached	-	7680	-	-
+landau	charge	0.01	flow map	smallest	reached	K=12	3840	5760	319488
+landau	charge	0.01	flow map	smallest count of the labels	reached	K=12	3840	5760	319488
+landau	charge	0.01	particles	h=0.25	not reached	-	557056	-	-
+landau	charge	0.01	particles	h=0.5	not reached	-	557056	-	-
+landau	charge	0.01	particles	h=1, 2 substeps	not reached	-	557056	-	-
+landau	charge	0.01	particles	h=0.25, a quarter of the labels	not reached	-	139264	-	-
+landau	charge	0.01	particles	smallest	not reached	-	557056	-	-
+landau	charge	0.01	full history	h=0.25	reached	K=3	2400	3600	-
+landau	charge	0.01	full history	h=0.5	reached	K=4	1800	2400	-
+landau	charge	0.01	full history	h=1, 2 substeps	reached	K=4	1800	2400	-
+landau	charge	0.01	full history	smallest	reached	K=4	1800	2400	-
+landau	charge	0.01	mesh, splines	nv = 4 nx	reached	64 × 256	9216	16384	-
+landau	charge	0.01	mesh, splines	nv = 8 nx	reached	24 × 192	2048	4608	-
+landau	charge	0.01	mesh, splines	nv = 16 nx	reached	24 × 384	4096	9216	-
+landau	charge	0.01	mesh, splines	nv = 32 nx	reached	24 × 768	8192	18432	-
+landau	charge	0.01	mesh, splines	smallest	reached	24 × 192	2048	4608	-
+landau	charge	0.01	mesh, fourier	nv = 4 nx	reached	192 × 768	65536	147456	-
+landau	charge	0.01	mesh, fourier	nv = 8 nx	reached	96 × 768	32768	73728	-
+landau	charge	0.01	mesh, fourier	nv = 16 nx	reached	24 × 384	4096	9216	-
+landau	charge	0.01	mesh, fourier	nv = 32 nx	reached	24 × 768	8192	18432	-
+landau	charge	0.01	mesh, fourier	smallest	reached	24 × 384	4096	9216	-
+two_stream	f	0.1	flow map	h=0.25	reached	K=4	1440	1920	40960
+two_stream	f	0.1	flow map	h=0.5	reached	K=4	720	960	40960
+two_stream	f	0.1	flow map	h=1, 2 substeps	reached	K=4	360	480	40960
+two_stream	f	0.1	flow map	h=0.25, a quarter of the labels	reached	K=12	3840	5760	79872
+two_stream	f	0.1	flow map	smallest	reached	K=4	360	480	40960
+two_stream	f	0.1	flow map	smallest count of the labels	reached	K=4	360	480	40960
+two_stream	f	0.1	full history	h=0.25	reached	K=4	3600	4800	-
+two_stream	f	0.1	full history	h=0.5	reached	K=4	1800	2400	-
+two_stream	f	0.1	full history	h=1, 2 substeps	reached	K=4	1800	2400	-
+two_stream	f	0.1	full history	smallest	reached	K=4	1800	2400	-
+two_stream	f	0.1	mesh, splines	nv = 4 nx	reached	96 × 384	16384	36864	-
+two_stream	f	0.1	mesh, splines	nv = 8 nx	reached	96 × 768	32768	73728	-
+two_stream	f	0.1	mesh, splines	nv = 16 nx	reached	96 × 1536	65536	147456	-
+two_stream	f	0.1	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+two_stream	f	0.1	mesh, splines	smallest	reached	96 × 384	16384	36864	-
+two_stream	f	0.1	mesh, fourier	nv = 4 nx	reached	64 × 256	9216	16384	-
+two_stream	f	0.1	mesh, fourier	nv = 8 nx	reached	64 × 512	18432	32768	-
+two_stream	f	0.1	mesh, fourier	nv = 16 nx	reached	64 × 1024	36864	65536	-
+two_stream	f	0.1	mesh, fourier	nv = 32 nx	last size only	64 × 2048	73728	131072	-
+two_stream	f	0.1	mesh, fourier	smallest	reached	64 × 256	9216	16384	-
+two_stream	f	0.03	flow map	h=0.25	last size only	K=16	5760	7680	557056
+two_stream	f	0.03	flow map	h=0.5	last size only	K=16	2880	3840	557056
+two_stream	f	0.03	flow map	h=1, 2 substeps	reached	K=12	960	1440	319488
+two_stream	f	0.03	flow map	h=0.25, a quarter of the labels	not reached	-	7680	-	-
+two_stream	f	0.03	flow map	smallest	reached	K=12	960	1440	319488
+two_stream	f	0.03	flow map	smallest count of the labels	reached	K=12	960	1440	319488
+two_stream	f	0.03	full history	h=0.25	reached	K=12	9600	14400	-
+two_stream	f	0.03	full history	h=0.5	reached	K=8	3600	4800	-
+two_stream	f	0.03	full history	h=1, 2 substeps	reached	K=8	3600	4800	-
+two_stream	f	0.03	full history	smallest	reached	K=8	3600	4800	-
+two_stream	f	0.03	mesh, splines	nv = 4 nx	not reached	-	262144	-	-
+two_stream	f	0.03	mesh, splines	nv = 8 nx	not reached	-	131072	-	-
+two_stream	f	0.03	mesh, splines	nv = 16 nx	not reached	-	262144	-	-
+two_stream	f	0.03	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+two_stream	f	0.03	mesh, splines	smallest	not reached	-	262144	-	-
+two_stream	f	0.03	mesh, fourier	nv = 4 nx	not reached	-	262144	-	-
+two_stream	f	0.03	mesh, fourier	nv = 8 nx	not reached	-	131072	-	-
+two_stream	f	0.03	mesh, fourier	nv = 16 nx	not reached	-	262144	-	-
+two_stream	f	0.03	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+two_stream	f	0.03	mesh, fourier	smallest	not reached	-	262144	-	-
+two_stream	f	0.01	flow map	h=0.25	unresolved	-	-	-	-
+two_stream	f	0.01	flow map	h=0.5	unresolved	-	-	-	-
+two_stream	f	0.01	flow map	h=1, 2 substeps	unresolved	-	-	-	-
+two_stream	f	0.01	flow map	h=0.25, a quarter of the labels	unresolved	-	-	-	-
+two_stream	f	0.01	flow map	smallest	unresolved	-	-	-	-
+two_stream	f	0.01	flow map	smallest count of the labels	unresolved	-	-	-	-
+two_stream	f	0.01	full history	h=0.25	unresolved	-	-	-	-
+two_stream	f	0.01	full history	h=0.5	unresolved	-	-	-	-
+two_stream	f	0.01	full history	h=1, 2 substeps	unresolved	-	-	-	-
+two_stream	f	0.01	full history	smallest	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, splines	nv = 4 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, splines	nv = 8 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, splines	nv = 16 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, splines	nv = 32 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, splines	smallest	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, fourier	nv = 4 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, fourier	nv = 8 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, fourier	nv = 16 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, fourier	nv = 32 nx	unresolved	-	-	-	-
+two_stream	f	0.01	mesh, fourier	smallest	unresolved	-	-	-	-
+two_stream	charge	0.1	flow map	h=0.25	reached	K=3	960	1440	24576
+two_stream	charge	0.1	flow map	h=0.5	reached	K=3	480	720	24576
+two_stream	charge	0.1	flow map	h=1, 2 substeps	reached	K=3	240	360	24576
+two_stream	charge	0.1	flow map	h=0.25, a quarter of the labels	reached	K=6	1920	2880	21504
+two_stream	charge	0.1	flow map	smallest	reached	K=3	240	360	24576
+two_stream	charge	0.1	flow map	smallest count of the labels	reached	K=6	1920	2880	21504
+two_stream	charge	0.1	particles	h=0.25	reached	K=12	147456	319488	319488
+two_stream	charge	0.1	particles	h=0.5	reached	K=12	147456	319488	319488
+two_stream	charge	0.1	particles	h=1, 2 substeps	reached	K=12	147456	319488	319488
+two_stream	charge	0.1	particles	h=0.25, a quarter of the labels	last size only	K=16	79872	139264	139264
+two_stream	charge	0.1	particles	smallest	reached	K=12	147456	319488	319488
+two_stream	charge	0.1	full history	h=0.25	reached	K=3	2400	3600	-
+two_stream	charge	0.1	full history	h=0.5	reached	K=3	1200	1800	-
+two_stream	charge	0.1	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+two_stream	charge	0.1	full history	smallest	reached	K=3	1200	1800	-
+two_stream	charge	0.1	mesh, splines	nv = 4 nx	reached	64 × 256	9216	16384	-
+two_stream	charge	0.1	mesh, splines	nv = 8 nx	reached	48 × 384	8192	18432	-
+two_stream	charge	0.1	mesh, splines	nv = 16 nx	reached	48 × 768	16384	36864	-
+two_stream	charge	0.1	mesh, splines	nv = 32 nx	reached	48 × 1536	32768	73728	-
+two_stream	charge	0.1	mesh, splines	smallest	reached	64 × 256	9216	16384	-
+two_stream	charge	0.1	mesh, fourier	nv = 4 nx	reached	48 × 192	4096	9216	-
+two_stream	charge	0.1	mesh, fourier	nv = 8 nx	reached	48 × 384	8192	18432	-
+two_stream	charge	0.1	mesh, fourier	nv = 16 nx	reached	48 × 768	16384	36864	-
+two_stream	charge	0.1	mesh, fourier	nv = 32 nx	reached	48 × 1536	32768	73728	-
+two_stream	charge	0.1	mesh, fourier	smallest	reached	48 × 192	4096	9216	-
+two_stream	charge	0.03	flow map	h=0.25	reached	K=6	1920	2880	86016
+two_stream	charge	0.03	flow map	h=0.5	reached	K=6	960	1440	86016
+two_stream	charge	0.03	flow map	h=1, 2 substeps	reached	K=6	480	720	86016
+two_stream	charge	0.03	flow map	h=0.25, a quarter of the labels	not reached	-	7680	-	-
+two_stream	charge	0.03	flow map	smallest	reached	K=6	480	720	86016
+two_stream	charge	0.03	flow map	smallest count of the labels	reached	K=6	480	720	86016
+two_stream	charge	0.03	particles	h=0.25	not reached	-	557056	-	-
+two_stream	charge	0.03	particles	h=0.5	not reached	-	557056	-	-
+two_stream	charge	0.03	particles	h=1, 2 substeps	not reached	-	557056	-	-
+two_stream	charge	0.03	particles	h=0.25, a quarter of the labels	not reached	-	139264	-	-
+two_stream	charge	0.03	particles	smallest	not reached	-	557056	-	-
+two_stream	charge	0.03	full history	h=0.25	reached	K=6	4800	7200	-
+two_stream	charge	0.03	full history	h=0.5	reached	K=6	2400	3600	-
+two_stream	charge	0.03	full history	h=1, 2 substeps	reached	K=6	2400	3600	-
+two_stream	charge	0.03	full history	smallest	reached	K=6	2400	3600	-
+two_stream	charge	0.03	mesh, splines	nv = 4 nx	reached	128 × 512	36864	65536	-
+two_stream	charge	0.03	mesh, splines	nv = 8 nx	last size only	128 × 1024	73728	131072	-
+two_stream	charge	0.03	mesh, splines	nv = 16 nx	last size only	128 × 2048	147456	262144	-
+two_stream	charge	0.03	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+two_stream	charge	0.03	mesh, splines	smallest	reached	128 × 512	36864	65536	-
+two_stream	charge	0.03	mesh, fourier	nv = 4 nx	reached	128 × 512	36864	65536	-
+two_stream	charge	0.03	mesh, fourier	nv = 8 nx	last size only	128 × 1024	73728	131072	-
+two_stream	charge	0.03	mesh, fourier	nv = 16 nx	last size only	128 × 2048	147456	262144	-
+two_stream	charge	0.03	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+two_stream	charge	0.03	mesh, fourier	smallest	reached	128 × 512	36864	65536	-
+two_stream	charge	0.01	flow map	h=0.25	not reached	-	7680	-	-
+two_stream	charge	0.01	flow map	h=0.5	not reached	-	3840	-	-
+two_stream	charge	0.01	flow map	h=1, 2 substeps	last size only	K=16	1440	1920	557056
+two_stream	charge	0.01	flow map	h=0.25, a quarter of the labels	not reached	-	7680	-	-
+two_stream	charge	0.01	flow map	smallest	last size only	K=16	1440	1920	557056
+two_stream	charge	0.01	flow map	smallest count of the labels	last size only	K=16	1440	1920	557056
+two_stream	charge	0.01	particles	h=0.25	not reached	-	557056	-	-
+two_stream	charge	0.01	particles	h=0.5	not reached	-	557056	-	-
+two_stream	charge	0.01	particles	h=1, 2 substeps	not reached	-	557056	-	-
+two_stream	charge	0.01	particles	h=0.25, a quarter of the labels	not reached	-	139264	-	-
+two_stream	charge	0.01	particles	smallest	not reached	-	557056	-	-
+two_stream	charge	0.01	full history	h=0.25	reached	K=12	9600	14400	-
+two_stream	charge	0.01	full history	h=0.5	reached	K=12	4800	7200	-
+two_stream	charge	0.01	full history	h=1, 2 substeps	reached	K=12	4800	7200	-
+two_stream	charge	0.01	full history	smallest	reached	K=12	4800	7200	-
+two_stream	charge	0.01	mesh, splines	nv = 4 nx	not reached	-	262144	-	-
+two_stream	charge	0.01	mesh, splines	nv = 8 nx	not reached	-	131072	-	-
+two_stream	charge	0.01	mesh, splines	nv = 16 nx	not reached	-	262144	-	-
+two_stream	charge	0.01	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+two_stream	charge	0.01	mesh, splines	smallest	not reached	-	262144	-	-
+two_stream	charge	0.01	mesh, fourier	nv = 4 nx	not reached	-	262144	-	-
+two_stream	charge	0.01	mesh, fourier	nv = 8 nx	not reached	-	131072	-	-
+two_stream	charge	0.01	mesh, fourier	nv = 16 nx	not reached	-	262144	-	-
+two_stream	charge	0.01	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+two_stream	charge	0.01	mesh, fourier	smallest	not reached	-	262144	-	-
+bump_on_tail	f	0.1	flow map	h=0.25	reached	K=2	0	960	8192
+bump_on_tail	f	0.1	flow map	h=0.5	reached	K=2	0	480	8192
+bump_on_tail	f	0.1	flow map	h=1, 2 substeps	reached	K=2	0	240	8192
+bump_on_tail	f	0.1	flow map	h=0.25, a quarter of the labels	reached	K=2	0	960	2048
+bump_on_tail	f	0.1	flow map	smallest	reached	K=2	0	240	8192
+bump_on_tail	f	0.1	flow map	smallest count of the labels	reached	K=2	0	960	2048
+bump_on_tail	f	0.1	full history	h=0.25	reached	K=2	0	2400	-
+bump_on_tail	f	0.1	full history	h=0.5	reached	K=2	0	1200	-
+bump_on_tail	f	0.1	full history	h=1, 2 substeps	reached	K=2	0	1200	-
+bump_on_tail	f	0.1	full history	smallest	reached	K=2	0	1200	-
+bump_on_tail	f	0.1	mesh, splines	nv = 4 nx	reached	16 × 64	576	1024	-
+bump_on_tail	f	0.1	mesh, splines	nv = 8 nx	reached	16 × 128	1152	2048	-
+bump_on_tail	f	0.1	mesh, splines	nv = 16 nx	reached	16 × 256	2304	4096	-
+bump_on_tail	f	0.1	mesh, splines	nv = 32 nx	reached	16 × 512	4608	8192	-
+bump_on_tail	f	0.1	mesh, splines	smallest	reached	16 × 64	576	1024	-
+bump_on_tail	f	0.1	mesh, fourier	nv = 4 nx	reached	12 × 48	256	576	-
+bump_on_tail	f	0.1	mesh, fourier	nv = 8 nx	reached	12 × 96	512	1152	-
+bump_on_tail	f	0.1	mesh, fourier	nv = 16 nx	reached	12 × 192	1024	2304	-
+bump_on_tail	f	0.1	mesh, fourier	nv = 32 nx	reached	12 × 384	2048	4608	-
+bump_on_tail	f	0.1	mesh, fourier	smallest	reached	12 × 48	256	576	-
+bump_on_tail	f	0.03	flow map	h=0.25	reached	K=3	960	1440	18432
+bump_on_tail	f	0.03	flow map	h=0.5	reached	K=3	480	720	18432
+bump_on_tail	f	0.03	flow map	h=1, 2 substeps	reached	K=3	240	360	18432
+bump_on_tail	f	0.03	flow map	h=0.25, a quarter of the labels	reached	K=6	1920	2880	15360
+bump_on_tail	f	0.03	flow map	smallest	reached	K=3	240	360	18432
+bump_on_tail	f	0.03	flow map	smallest count of the labels	reached	K=6	1920	2880	15360
+bump_on_tail	f	0.03	full history	h=0.25	reached	K=3	2400	3600	-
+bump_on_tail	f	0.03	full history	h=0.5	reached	K=3	1200	1800	-
+bump_on_tail	f	0.03	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+bump_on_tail	f	0.03	full history	smallest	reached	K=3	1200	1800	-
+bump_on_tail	f	0.03	mesh, splines	nv = 4 nx	reached	96 × 384	16384	36864	-
+bump_on_tail	f	0.03	mesh, splines	nv = 8 nx	reached	96 × 768	32768	73728	-
+bump_on_tail	f	0.03	mesh, splines	nv = 16 nx	reached	96 × 1536	65536	147456	-
+bump_on_tail	f	0.03	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	f	0.03	mesh, splines	smallest	reached	96 × 384	16384	36864	-
+bump_on_tail	f	0.03	mesh, fourier	nv = 4 nx	reached	48 × 192	4096	9216	-
+bump_on_tail	f	0.03	mesh, fourier	nv = 8 nx	reached	48 × 384	8192	18432	-
+bump_on_tail	f	0.03	mesh, fourier	nv = 16 nx	reached	48 × 768	16384	36864	-
+bump_on_tail	f	0.03	mesh, fourier	nv = 32 nx	reached	48 × 1536	32768	73728	-
+bump_on_tail	f	0.03	mesh, fourier	smallest	reached	48 × 192	4096	9216	-
+bump_on_tail	f	0.01	flow map	h=0.25	reached	K=8	2880	3840	98304
+bump_on_tail	f	0.01	flow map	h=0.5	reached	K=8	1440	1920	98304
+bump_on_tail	f	0.01	flow map	h=1, 2 substeps	not reached	-	1920	-	-
+bump_on_tail	f	0.01	flow map	h=0.25, a quarter of the labels	reached	K=12	3840	5760	55296
+bump_on_tail	f	0.01	flow map	smallest	reached	K=8	1440	1920	98304
+bump_on_tail	f	0.01	flow map	smallest count of the labels	reached	K=12	3840	5760	55296
+bump_on_tail	f	0.01	full history	h=0.25	reached	K=6	4800	7200	-
+bump_on_tail	f	0.01	full history	h=0.5	reached	K=6	2400	3600	-
+bump_on_tail	f	0.01	full history	h=1, 2 substeps	reached	K=6	2400	3600	-
+bump_on_tail	f	0.01	full history	smallest	reached	K=6	2400	3600	-
+bump_on_tail	f	0.01	mesh, splines	nv = 4 nx	not reached	-	262144	-	-
+bump_on_tail	f	0.01	mesh, splines	nv = 8 nx	not reached	-	131072	-	-
+bump_on_tail	f	0.01	mesh, splines	nv = 16 nx	not reached	-	262144	-	-
+bump_on_tail	f	0.01	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	f	0.01	mesh, splines	smallest	not reached	-	262144	-	-
+bump_on_tail	f	0.01	mesh, fourier	nv = 4 nx	not reached	-	262144	-	-
+bump_on_tail	f	0.01	mesh, fourier	nv = 8 nx	not reached	-	131072	-	-
+bump_on_tail	f	0.01	mesh, fourier	nv = 16 nx	not reached	-	262144	-	-
+bump_on_tail	f	0.01	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	f	0.01	mesh, fourier	smallest	not reached	-	262144	-	-
+bump_on_tail	charge	0.1	flow map	h=0.25	reached	K=2	0	960	8192
+bump_on_tail	charge	0.1	flow map	h=0.5	reached	K=2	0	480	8192
+bump_on_tail	charge	0.1	flow map	h=1, 2 substeps	reached	K=2	0	240	8192
+bump_on_tail	charge	0.1	flow map	h=0.25, a quarter of the labels	reached	K=4	1440	1920	6144
+bump_on_tail	charge	0.1	flow map	smallest	reached	K=2	0	240	8192
+bump_on_tail	charge	0.1	flow map	smallest count of the labels	reached	K=4	1440	1920	6144
+bump_on_tail	charge	0.1	particles	h=0.25	reached	K=6	24576	61440	61440
+bump_on_tail	charge	0.1	particles	h=0.5	reached	K=6	24576	61440	61440
+bump_on_tail	charge	0.1	particles	h=1, 2 substeps	reached	K=6	24576	61440	61440
+bump_on_tail	charge	0.1	particles	h=0.25, a quarter of the labels	reached	K=8	15360	24576	24576
+bump_on_tail	charge	0.1	particles	smallest	reached	K=8	15360	24576	24576
+bump_on_tail	charge	0.1	full history	h=0.25	reached	K=2	0	2400	-
+bump_on_tail	charge	0.1	full history	h=0.5	reached	K=2	0	1200	-
+bump_on_tail	charge	0.1	full history	h=1, 2 substeps	reached	K=2	0	1200	-
+bump_on_tail	charge	0.1	full history	smallest	reached	K=2	0	1200	-
+bump_on_tail	charge	0.1	mesh, splines	nv = 4 nx	reached	32 × 128	2304	4096	-
+bump_on_tail	charge	0.1	mesh, splines	nv = 8 nx	reached	32 × 256	4608	8192	-
+bump_on_tail	charge	0.1	mesh, splines	nv = 16 nx	reached	32 × 512	9216	16384	-
+bump_on_tail	charge	0.1	mesh, splines	nv = 32 nx	reached	32 × 1024	18432	32768	-
+bump_on_tail	charge	0.1	mesh, splines	smallest	reached	32 × 128	2304	4096	-
+bump_on_tail	charge	0.1	mesh, fourier	nv = 4 nx	reached	24 × 96	1024	2304	-
+bump_on_tail	charge	0.1	mesh, fourier	nv = 8 nx	reached	24 × 192	2048	4608	-
+bump_on_tail	charge	0.1	mesh, fourier	nv = 16 nx	reached	24 × 384	4096	9216	-
+bump_on_tail	charge	0.1	mesh, fourier	nv = 32 nx	reached	24 × 768	8192	18432	-
+bump_on_tail	charge	0.1	mesh, fourier	smallest	reached	24 × 96	1024	2304	-
+bump_on_tail	charge	0.03	flow map	h=0.25	reached	K=3	960	1440	18432
+bump_on_tail	charge	0.03	flow map	h=0.5	reached	K=3	480	720	18432
+bump_on_tail	charge	0.03	flow map	h=1, 2 substeps	reached	K=3	240	360	18432
+bump_on_tail	charge	0.03	flow map	h=0.25, a quarter of the labels	reached	K=8	2880	3840	24576
+bump_on_tail	charge	0.03	flow map	smallest	reached	K=3	240	360	18432
+bump_on_tail	charge	0.03	flow map	smallest count of the labels	reached	K=3	240	360	18432
+bump_on_tail	charge	0.03	particles	h=0.25	reached	K=12	98304	221184	221184
+bump_on_tail	charge	0.03	particles	h=0.5	reached	K=12	98304	221184	221184
+bump_on_tail	charge	0.03	particles	h=1, 2 substeps	reached	K=12	98304	221184	221184
+bump_on_tail	charge	0.03	particles	h=0.25, a quarter of the labels	not reached	-	90112	-	-
+bump_on_tail	charge	0.03	particles	smallest	reached	K=12	98304	221184	221184
+bump_on_tail	charge	0.03	full history	h=0.25	reached	K=3	2400	3600	-
+bump_on_tail	charge	0.03	full history	h=0.5	reached	K=3	1200	1800	-
+bump_on_tail	charge	0.03	full history	h=1, 2 substeps	reached	K=3	1200	1800	-
+bump_on_tail	charge	0.03	full history	smallest	reached	K=3	1200	1800	-
+bump_on_tail	charge	0.03	mesh, splines	nv = 4 nx	reached	96 × 384	16384	36864	-
+bump_on_tail	charge	0.03	mesh, splines	nv = 8 nx	reached	96 × 768	32768	73728	-
+bump_on_tail	charge	0.03	mesh, splines	nv = 16 nx	reached	96 × 1536	65536	147456	-
+bump_on_tail	charge	0.03	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	charge	0.03	mesh, splines	smallest	reached	96 × 384	16384	36864	-
+bump_on_tail	charge	0.03	mesh, fourier	nv = 4 nx	reached	48 × 192	4096	9216	-
+bump_on_tail	charge	0.03	mesh, fourier	nv = 8 nx	reached	48 × 384	8192	18432	-
+bump_on_tail	charge	0.03	mesh, fourier	nv = 16 nx	reached	48 × 768	16384	36864	-
+bump_on_tail	charge	0.03	mesh, fourier	nv = 32 nx	reached	48 × 1536	32768	73728	-
+bump_on_tail	charge	0.03	mesh, fourier	smallest	reached	48 × 192	4096	9216	-
+bump_on_tail	charge	0.01	flow map	h=0.25	reached	K=6	1920	2880	61440
+bump_on_tail	charge	0.01	flow map	h=0.5	reached	K=6	960	1440	61440
+bump_on_tail	charge	0.01	flow map	h=1, 2 substeps	not reached	-	1920	-	-
+bump_on_tail	charge	0.01	flow map	h=0.25, a quarter of the labels	last size only	K=16	5760	7680	90112
+bump_on_tail	charge	0.01	flow map	smallest	reached	K=6	960	1440	61440
+bump_on_tail	charge	0.01	flow map	smallest count of the labels	reached	K=6	960	1440	61440
+bump_on_tail	charge	0.01	particles	h=0.25	not reached	-	360448	-	-
+bump_on_tail	charge	0.01	particles	h=0.5	not reached	-	360448	-	-
+bump_on_tail	charge	0.01	particles	h=1, 2 substeps	not reached	-	360448	-	-
+bump_on_tail	charge	0.01	particles	h=0.25, a quarter of the labels	not reached	-	90112	-	-
+bump_on_tail	charge	0.01	particles	smallest	not reached	-	360448	-	-
+bump_on_tail	charge	0.01	full history	h=0.25	reached	K=6	4800	7200	-
+bump_on_tail	charge	0.01	full history	h=0.5	reached	K=6	2400	3600	-
+bump_on_tail	charge	0.01	full history	h=1, 2 substeps	reached	K=6	2400	3600	-
+bump_on_tail	charge	0.01	full history	smallest	reached	K=6	2400	3600	-
+bump_on_tail	charge	0.01	mesh, splines	nv = 4 nx	reached	192 × 768	65536	147456	-
+bump_on_tail	charge	0.01	mesh, splines	nv = 8 nx	not reached	-	131072	-	-
+bump_on_tail	charge	0.01	mesh, splines	nv = 16 nx	not reached	-	262144	-	-
+bump_on_tail	charge	0.01	mesh, splines	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	charge	0.01	mesh, splines	smallest	reached	192 × 768	65536	147456	-
+bump_on_tail	charge	0.01	mesh, fourier	nv = 4 nx	reached	192 × 768	65536	147456	-
+bump_on_tail	charge	0.01	mesh, fourier	nv = 8 nx	not reached	-	131072	-	-
+bump_on_tail	charge	0.01	mesh, fourier	nv = 16 nx	not reached	-	262144	-	-
+bump_on_tail	charge	0.01	mesh, fourier	nv = 32 nx	not reached	-	131072	-	-
+bump_on_tail	charge	0.01	mesh, fourier	smallest	reached	192 × 768	65536	147456	-
