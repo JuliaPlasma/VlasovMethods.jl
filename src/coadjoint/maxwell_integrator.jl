@@ -510,6 +510,7 @@ end
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState; implicit = true)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState2D)
     CoadjointMaxwellWorkspace(st::CoadjointMaxwellState3D)
+    CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis2D{T}, rank::Integer; q = -one(T), B0 = zero(T))
     CoadjointMaxwellWorkspace(basis::CoadjointFourierBasis3D{T}, rank::Integer; q = -one(T), B0 = zero(T))
 
 Preallocated workspace for [`coadjoint_maxwell_step!`](@ref) matching the spatial basis, charge

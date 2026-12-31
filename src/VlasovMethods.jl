@@ -292,6 +292,7 @@ include("coadjoint/distribution_3d.jl")
 include("coadjoint/distribution_nd.jl")
 include("coadjoint/maxwell_2d.jl")
 include("coadjoint/maxwell_3d.jl")
+include("coadjoint/maxwell_nd.jl")
 include("coadjoint/adiabatic.jl")
 
 export CoadjointFourierBasis, CoadjointSplineBasis, CoadjointOrbitDistribution,
