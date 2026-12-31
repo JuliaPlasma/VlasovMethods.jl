@@ -590,7 +590,7 @@ function _validate_seed_tol(::Type{T}, tol::Real,
     !(tol isa Bool) || throw(ArgumentError(
         "$caller: tol must be a non-negative real number, got Bool $tol"))
     tol_T = convert(T, tol)
-    isfinite(tol_T) && tol_T >= zero(T) || throw(ArgumentError(
+    tol >= 0 && isfinite(tol_T) && tol_T >= zero(T) || throw(ArgumentError(
         "$caller: tol must be finite and non-negative in $T, got $tol"))
     return tol_T
 end

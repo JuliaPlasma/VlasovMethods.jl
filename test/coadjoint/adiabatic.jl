@@ -254,12 +254,14 @@ end
             @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
 
             if T === Float32
-                @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
-                    d2_t, ones(T, 4, 4); tol = 1.0e40)
-                @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
-                @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
-                    d3_t, ones(T, 4, 4, 2); tol = 1.0e40)
-                @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+                for bad_tol in (1.0e40, -1.0e-50)
+                    @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
+                        d2_t, ones(T, 4, 4); tol = bad_tol)
+                    @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
+                    @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
+                        d3_t, ones(T, 4, 4, 2); tol = bad_tol)
+                    @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+                end
             end
         end
     end
