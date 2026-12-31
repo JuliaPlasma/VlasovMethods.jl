@@ -755,6 +755,12 @@ end
         basis, U, Λ, Z, Z, Z, Z, Z, Z_bool)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
         basis, fx, fy, fz, Z_bool, Z, Z, Z, Z, Z)
+    Z_real_bool = Real[true for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz]
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, Z_real_bool, Z, Z, Z, Z, Z)
+    Z_real_ok = Real[zero(T) for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz]
+    @test CoadjointMaxwellState3D(basis, fx, fy, fz, Z_real_ok, Z, Z, Z, Z, Z; rmax = 2) isa
+          CoadjointMaxwellState3D{T}
 
     # Non-finite entries and negative Λ
     U_nan = copy(U)
@@ -807,6 +813,27 @@ end
         basis, fx, fy, fz, zeros(Complex{T}, Nx, Ny, Nz), Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real value" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> 1.0 + 1.0im, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real value" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, (x, y, z) -> true, Z, Z, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-real value" CoadjointMaxwellState3D(
+        basis, fx, fy, fz, (x, y, z) -> false, Z, Z, Z, Z, Z)
+
+    # coadjoint_landau_maxwell_state reports its own caller name on invalid field inputs
+    g3_ok(x, y, z) = one(T)
+    F3_ok(E) = exp(-E)
+    Fvz_ok(v) = exp(-T(0.5) * v^2)
+    for (fields_bad, name) in (
+        ((123, Z, Z, Z, Z, Z), "Ax_init"),
+        ((Z, 123, Z, Z, Z, Z), "Ay_init"),
+        ((Z, Z, 123, Z, Z, Z), "Az_init"),
+        ((Z, Z, Z, 123, Z, Z), "Ex_perp_init"),
+        ((Z, Z, Z, Z, 123, Z), "Ey_perp_init"),
+        ((Z, Z, Z, Z, Z, 123), "Ez_perp_init"),
+        ((Z_real_bool, Z, Z, Z, Z, Z), "Ax_init"),
+        (((x, y, z) -> true, Z, Z, Z, Z, Z), "Ax_init"))
+        @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name ") coadjoint_landau_maxwell_state(
+            basis, g3_ok, F3_ok, Fvz_ok, fields_bad...)
+    end
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init returned non-finite" CoadjointMaxwellState3D(
         basis, fx, fy, fz, (x, y, z) -> T(Inf), Z, Z, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init contains non-finite" CoadjointMaxwellState3D(
@@ -860,8 +887,6 @@ end
 
     # Wrong workspace data type (forged or cross-precision ws.data)
     ws_bad_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 4), nothing)
-    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
-        st, method, ws_bad_data, T(0.1))
     T_other = T === Float64 ? Float32 : Float64
     b_other = CoadjointFourierBasis3D(
         (zero(T_other), T_other(4π)), (zero(T_other), T_other(3π)),
@@ -870,8 +895,17 @@ end
     @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace element type" coadjoint_maxwell_step!(
         st, method, ws_other_prec, T(0.1))
     ws_cross_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 4), ws_other_prec.data)
-    @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace data type" coadjoint_maxwell_step!(
-        st, method, ws_cross_data, T(0.1))
+    for ws_bad in (ws_bad_data, ws_cross_data)
+        err = try
+            coadjoint_maxwell_step!(st, method, ws_bad, T(0.1))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test startswith(err.msg, "coadjoint_maxwell_step!: workspace data type")
+        @test length(err.msg) < 200
+    end
 
     # Wrong grid size, domains, hbar, charge, rank
     for (nx2, ny2, nz2) in ((Nx + 2, Ny, Nz), (Nx, Ny + 2, Nz), (Nx, Ny, Nz + 2))
