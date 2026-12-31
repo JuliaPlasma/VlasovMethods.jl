@@ -1,0 +1,86 @@
+# commit: 1d0285e4d607dd47d0623bee852354ee9abf9a87, 20 threads of cortex-x925, Julia 1.13.6, 4 threads
+problem	path	row	grown	energy	momentum	energy_drift	energy_window	momentum_drift	momentum_window
+landau	h=0.25	K=2	0.25	8.665e-6	4.441e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=3	0.25	8.664e-6	4.441e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=4	0.25	8.664e-6	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=6	0.25	8.664e-6	2.665e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=8	0.25	8.664e-6	2.665e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=12	0.25	8.664e-6	2.665e-15	bounded	controlled	bounded	controlled
+landau	h=0.25	K=16	0.25	8.664e-6	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=2	0.5	0.0001304	3.553e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=3	0.5	0.0001303	4.441e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=4	0.5	0.0001303	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=6	0.5	0.0001303	3.553e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=8	0.5	0.0001303	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=12	0.5	0.0001303	2.665e-15	bounded	controlled	bounded	controlled
+landau	h=0.5	K=16	0.5	0.0001303	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=1, 2 substeps	K=2	1.0	0.0009089	2.665e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=3	1.0	0.0009097	4.441e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=4	1.0	0.0009097	1.776e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=6	1.0	0.0009097	2.665e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=8	1.0	0.0009097	1.776e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=12	1.0	0.0009097	1.776e-15	bounded	-	bounded	-
+landau	h=1, 2 substeps	K=16	1.0	0.0009097	1.776e-15	bounded	-	bounded	-
+landau	h=0.25, a quarter of the labels	K=2	0.25	8.665e-6	7.994e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=3	0.25	8.664e-6	5.329e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=4	0.25	8.664e-6	3.553e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=6	0.25	8.664e-6	4.441e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=8	0.25	8.664e-6	1.776e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=12	0.25	8.664e-6	2.665e-15	bounded	controlled	bounded	controlled
+landau	h=0.25, a quarter of the labels	K=16	0.25	8.664e-6	2.665e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25	K=2	14.0	8.712e-8	7.105e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25	K=3	14.0	8.712e-8	3.553e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25	K=4	14.0	8.712e-8	5.329e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.25	K=6	14.0	8.712e-8	5.329e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.25	K=8	14.0	8.712e-8	7.105e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.25	K=12	14.0	8.712e-8	3.553e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25	K=16	14.0	1.276e-7	3.553e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.5	K=2	14.5	1.488e-6	5.329e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.5	K=3	14.5	1.488e-6	5.329e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.5	K=4	14.5	1.488e-6	5.329e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.5	K=6	14.5	1.488e-6	5.329e-15	drift	controlled	bounded	controlled
+two_stream	h=0.5	K=8	14.5	2.319e-6	5.329e-15	drift	controlled	bounded	controlled
+two_stream	h=0.5	K=12	14.5	2.747e-6	3.553e-15	drift	controlled	bounded	controlled
+two_stream	h=0.5	K=16	14.5	2.873e-6	3.553e-15	drift	controlled	bounded	controlled
+two_stream	h=1, 2 substeps	K=2	15.0	1.128e-5	5.329e-15	bounded	-	bounded	-
+two_stream	h=1, 2 substeps	K=3	15.0	1.128e-5	3.553e-15	undecided	-	bounded	-
+two_stream	h=1, 2 substeps	K=4	15.0	1.128e-5	5.329e-15	bounded	-	bounded	-
+two_stream	h=1, 2 substeps	K=6	15.0	1.128e-5	3.553e-15	drift	-	bounded	-
+two_stream	h=1, 2 substeps	K=8	15.0	1.128e-5	4.441e-15	drift	-	bounded	-
+two_stream	h=1, 2 substeps	K=12	15.0	1.128e-5	3.553e-15	drift	-	bounded	-
+two_stream	h=1, 2 substeps	K=16	15.0	1.128e-5	1.776e-15	drift	-	bounded	-
+two_stream	h=0.25, a quarter of the labels	K=2	14.0	8.712e-8	1.066e-14	bounded	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=3	14.0	8.712e-8	1.066e-14	bounded	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=4	14.0	8.712e-8	5.329e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=6	14.0	8.712e-8	5.329e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=8	14.0	8.712e-8	7.105e-15	bounded	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=12	14.0	2.116e-7	3.553e-15	undecided	controlled	bounded	controlled
+two_stream	h=0.25, a quarter of the labels	K=16	14.0	1.074e-6	3.553e-15	bounded	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=2	17.5	3.409e-7	1.421e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=3	17.5	3.618e-7	5.329e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=4	17.5	3.707e-7	7.105e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=6	17.5	3.781e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=8	17.5	3.817e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=12	17.5	3.849e-7	1.243e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25	K=16	17.5	3.848e-7	1.421e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=2	18.0	5.542e-6	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=3	17.5	5.868e-6	7.105e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=4	18.0	6.009e-6	1.243e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=6	18.0	6.054e-6	7.105e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=8	18.0	5.839e-6	8.882e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=12	18.0	5.807e-6	7.105e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.5	K=16	18.0	5.795e-6	1.776e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=1, 2 substeps	K=2	18.0	7.204e-5	7.105e-15	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=3	18.0	9.401e-5	5.329e-15	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=4	18.0	9.607e-5	7.105e-15	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=6	18.0	0.0001016	1.066e-14	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=8	18.0	0.0001024	1.243e-14	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=12	18.0	0.0001025	1.599e-14	undecided	-	bounded	-
+bump_on_tail	h=1, 2 substeps	K=16	18.0	0.0001025	3.553e-14	undecided	-	bounded	-
+bump_on_tail	h=0.25, a quarter of the labels	K=2	17.5	3.218e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=3	17.5	3.768e-7	8.882e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=4	17.5	3.756e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=6	17.5	3.902e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=8	17.5	3.911e-7	8.882e-15	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=12	17.5	3.856e-7	1.066e-14	undecided	controlled	bounded	controlled
+bump_on_tail	h=0.25, a quarter of the labels	K=16	17.5	3.869e-7	7.105e-15	undecided	controlled	bounded	controlled
