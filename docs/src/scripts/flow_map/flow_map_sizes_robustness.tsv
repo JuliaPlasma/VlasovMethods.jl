@@ -1,0 +1,74 @@
+# commit: 1d0285e4d607dd47d0623bee852354ee9abf9a87, 20 threads of cortex-x925, Julia 1.13.6, 4 threads
+problem	method	path	converged	falling	bounded	invariants	robust	drift	undecided
+landau	flow map	h=0.25	K=2	K=2	K=2	K=2	K=2	none	none
+landau	particles	h=0.25	K=2	K=2	K=2	-	K=2	-	-
+landau	full history	h=0.25	K=2	K=8	K=2	-	K=8	-	-
+landau	flow map	h=0.5	K=2	K=8	K=2	K=2	K=8	none	none
+landau	particles	h=0.5	K=2	K=2	K=2	-	K=2	-	-
+landau	full history	h=0.5	K=2	none	K=2	-	none	-	-
+landau	flow map	h=1, 2 substeps	K=2	K=3	K=2	K=2	K=3	none	none
+landau	particles	h=1, 2 substeps	K=2	K=2	K=2	-	K=2	-	-
+landau	full history	h=1, 2 substeps	K=2	none	K=2	-	none	-	-
+landau	flow map	h=0.25, a quarter of the labels	K=2	K=2	K=3	K=2	K=3	none	none
+landau	particles	h=0.25, a quarter of the labels	K=2	K=8	K=3	-	K=8	-	-
+landau	mesh, splines	nv = 4 nx	8 × 32	none	24 × 96	-	none	-	-
+landau	mesh, splines	nv = 8 nx	8 × 64	8 × 64	8 × 64	-	8 × 64	-	-
+landau	mesh, splines	nv = 16 nx	8 × 128	8 × 128	8 × 128	-	8 × 128	-	-
+landau	mesh, splines	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+landau	mesh, fourier	nv = 4 nx	8 × 32	8 × 32	48 × 192	-	48 × 192	-	-
+landau	mesh, fourier	nv = 8 nx	8 × 64	8 × 64	24 × 192	-	24 × 192	-	-
+landau	mesh, fourier	nv = 16 nx	8 × 128	none	8 × 128	-	none	-	-
+landau	mesh, fourier	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+landau	flow map	all	-	-	-	-	4 of 4 paths	-	-
+landau	particles	all	-	-	-	-	4 of 4 paths	-	-
+landau	full history	all	-	-	-	-	1 of 3 paths	-	-
+landau	mesh, splines	all	-	-	-	-	3 of 4 paths	-	-
+landau	mesh, fourier	all	-	-	-	-	3 of 4 paths	-	-
+two_stream	flow map	h=0.25	K=2	K=2	K=2	K=2	K=2	none	K=4, K=6, K=8, K=16
+two_stream	particles	h=0.25	K=2	K=2	K=2	-	K=2	-	-
+two_stream	full history	h=0.25	K=2	K=2	K=2	-	K=2	-	-
+two_stream	flow map	h=0.5	K=2	K=2	K=2	K=2	K=2	K=6, K=8, K=12, K=16	K=4
+two_stream	particles	h=0.5	K=2	K=2	K=2	-	K=2	-	-
+two_stream	full history	h=0.5	K=2	K=2	K=2	-	K=2	-	-
+two_stream	flow map	h=1, 2 substeps	K=2	K=2	K=2	K=2	K=2	K=6, K=8, K=12, K=16	K=3
+two_stream	particles	h=1, 2 substeps	K=2	K=2	K=2	-	K=2	-	-
+two_stream	full history	h=1, 2 substeps	K=2	K=2	K=2	-	K=2	-	-
+two_stream	flow map	h=0.25, a quarter of the labels	K=2	K=2	K=2	K=2	K=2	none	K=12
+two_stream	particles	h=0.25, a quarter of the labels	K=2	K=2	K=2	-	K=2	-	-
+two_stream	mesh, splines	nv = 4 nx	8 × 32	8 × 32	8 × 32	-	8 × 32	-	-
+two_stream	mesh, splines	nv = 8 nx	8 × 64	8 × 64	8 × 64	-	8 × 64	-	-
+two_stream	mesh, splines	nv = 16 nx	8 × 128	8 × 128	8 × 128	-	8 × 128	-	-
+two_stream	mesh, splines	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+two_stream	mesh, fourier	nv = 4 nx	8 × 32	8 × 32	8 × 32	-	8 × 32	-	-
+two_stream	mesh, fourier	nv = 8 nx	8 × 64	8 × 64	8 × 64	-	8 × 64	-	-
+two_stream	mesh, fourier	nv = 16 nx	8 × 128	8 × 128	8 × 128	-	8 × 128	-	-
+two_stream	mesh, fourier	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+two_stream	flow map	all	-	-	-	-	4 of 4 paths	-	-
+two_stream	particles	all	-	-	-	-	4 of 4 paths	-	-
+two_stream	full history	all	-	-	-	-	3 of 3 paths	-	-
+two_stream	mesh, splines	all	-	-	-	-	4 of 4 paths	-	-
+two_stream	mesh, fourier	all	-	-	-	-	4 of 4 paths	-	-
+bump_on_tail	flow map	h=0.25	K=2	K=2	K=2	K=2	K=2	none	K=2, K=3, K=4, K=6, K=8, K=12, K=16
+bump_on_tail	particles	h=0.25	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	full history	h=0.25	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	flow map	h=0.5	K=2	K=2	K=2	K=2	K=2	none	K=2, K=3, K=4, K=6, K=8, K=12, K=16
+bump_on_tail	particles	h=0.5	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	full history	h=0.5	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	flow map	h=1, 2 substeps	K=2	K=2	K=2	K=2	K=2	none	K=2, K=3, K=4, K=6, K=8, K=12, K=16
+bump_on_tail	particles	h=1, 2 substeps	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	full history	h=1, 2 substeps	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	flow map	h=0.25, a quarter of the labels	K=2	K=2	K=2	K=2	K=2	none	K=2, K=3, K=4, K=6, K=8, K=12, K=16
+bump_on_tail	particles	h=0.25, a quarter of the labels	K=2	K=2	K=2	-	K=2	-	-
+bump_on_tail	mesh, splines	nv = 4 nx	8 × 32	8 × 32	8 × 32	-	8 × 32	-	-
+bump_on_tail	mesh, splines	nv = 8 nx	8 × 64	8 × 64	8 × 64	-	8 × 64	-	-
+bump_on_tail	mesh, splines	nv = 16 nx	8 × 128	8 × 128	8 × 128	-	8 × 128	-	-
+bump_on_tail	mesh, splines	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+bump_on_tail	mesh, fourier	nv = 4 nx	8 × 32	8 × 32	8 × 32	-	8 × 32	-	-
+bump_on_tail	mesh, fourier	nv = 8 nx	8 × 64	8 × 64	8 × 64	-	8 × 64	-	-
+bump_on_tail	mesh, fourier	nv = 16 nx	8 × 128	8 × 128	8 × 128	-	8 × 128	-	-
+bump_on_tail	mesh, fourier	nv = 32 nx	8 × 256	8 × 256	8 × 256	-	8 × 256	-	-
+bump_on_tail	flow map	all	-	-	-	-	4 of 4 paths	-	-
+bump_on_tail	particles	all	-	-	-	-	4 of 4 paths	-	-
+bump_on_tail	full history	all	-	-	-	-	3 of 3 paths	-	-
+bump_on_tail	mesh, splines	all	-	-	-	-	4 of 4 paths	-	-
+bump_on_tail	mesh, fourier	all	-	-	-	-	4 of 4 paths	-	-

@@ -17,6 +17,8 @@ command line, `landau_damping_1d1v.jl` fits the damping rate of the grid model, 
 `verify_conservation.jl` measures the conservation properties of the conservative Lenard–Bernstein
 operator on the three boundary conditions of the spline basis. `flow_map_runs.jl` measures the
 flow-map method to ``t = 30``, and [The flow-map runs](flow_map.md) holds its tables.
+`flow_map_sizes.jl` measures its errors against its stored numbers from small sizes on, and
+[Errors against stored numbers](flow_map_sizes.md) holds those tables.
 
 ## The scripts environment
 
@@ -31,10 +33,11 @@ julia --project=scripts -e 'using Pkg; Pkg.instantiate()'
 
 Every script takes `--runs-dir` and `--results-dir`. A script writes its data, the HDF5 files, into
 the first, and its figures and tables into the second. `flow_map_runs.jl` is an exception: it writes
-only `flow_map_<part>.tsv` into `--results-dir` and produces no HDF5 file in `--runs-dir`. The defaults
-are `runs/` and `results/` at the root of the repository, which git ignores. A directory that does not
-exist is created. A flag that a script does not know stops it with an `ArgumentError`, which names the
-flags it takes.
+only `flow_map_<part>.tsv` into `--results-dir` and produces no HDF5 file in `--runs-dir`.
+`flow_map_sizes.jl` writes `flow_map_sizes_<part>.tsv` in the same way, and its part `readings` writes
+four tables. The defaults are `runs/` and `results/` at the root of the repository, which git ignores. A
+directory that does not exist is created. A flag that a script does not know stops it with an
+`ArgumentError`, which names the flags it takes.
 
 ```
 julia --project=scripts scripts/bump_on_tail_training.jl --runs-dir /tmp/runs --results-dir /tmp/results
@@ -60,5 +63,5 @@ julia --startup-file=no --project=scripts scripts/gate.jl
 A run time on these pages is one run of the script in a new Julia process, after
 `Pkg.instantiate()` and `Pkg.precompile()` of the scripts environment, on an Apple silicon Mac with
 other jobs beside it. It includes the load of the packages and the compilation of the script's own
-calls. Each page names the Julia version of its measurements. [The flow-map runs](flow_map.md) has
-another machine and other times, and states both.
+calls. Each page names the Julia version of its measurements. [The flow-map runs](flow_map.md) and
+[Errors against stored numbers](flow_map_sizes.md) have another machine and other times, and state both.

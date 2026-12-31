@@ -1,0 +1,506 @@
+# commit: 1d0285e4d607dd47d0623bee852354ee9abf9a87, 20 threads of cortex-x925, Julia 1.13.6, 4 threads
+problem	measure	path	row	t	error	projected	bound	bound_from	factor
+landau	f	h=0.25	K=2	10.0	0.004489	0.002751	0.002751	projected potential, K=2, h=0.25	1.632
+landau	charge	h=0.25	K=2	10.0	0.004744	0.02052	0.004744	flow map, K=2, h=0.25	1.0
+landau	f	h=0.25	K=2	20.0	0.04618	0.002752	0.002752	projected potential, K=2, h=0.25	16.78
+landau	charge	h=0.25	K=2	20.0	0.03923	0.001137	0.001137	projected potential, K=2, h=0.25	34.5
+landau	f	h=0.25	K=2	30.0	0.1754	0.003303	0.003303	projected potential, K=2, h=0.25	53.1
+landau	charge	h=0.25	K=2	30.0	0.0705	0.005047	0.005047	projected potential, K=2, h=0.25	13.97
+landau	f	h=0.25	K=3	10.0	0.0002772	0.000311	0.0002772	flow map, K=3, h=0.25	1.0
+landau	charge	h=0.25	K=3	10.0	0.001659	0.0009456	0.0009456	projected potential, K=3, h=0.25	1.754
+landau	f	h=0.25	K=3	20.0	0.01007	0.000311	0.000311	projected potential, K=3, h=0.25	32.38
+landau	charge	h=0.25	K=3	20.0	0.01109	0.0001771	0.0001771	projected potential, K=3, h=0.25	62.62
+landau	f	h=0.25	K=3	30.0	0.05125	0.000558	0.000558	projected potential, K=3, h=0.25	91.85
+landau	charge	h=0.25	K=3	30.0	0.07152	0.001079	0.001079	projected potential, K=3, h=0.25	66.28
+landau	f	h=0.25	K=4	10.0	3.663e-5	3.726e-5	3.663e-5	flow map, K=4, h=0.25	1.0
+landau	charge	h=0.25	K=4	10.0	6.275e-5	2.176e-5	2.176e-5	projected potential, K=4, h=0.25	2.884
+landau	f	h=0.25	K=4	20.0	0.00345	3.725e-5	3.725e-5	projected potential, K=4, h=0.25	92.62
+landau	charge	h=0.25	K=4	20.0	0.005882	5.878e-6	5.878e-6	projected potential, K=4, h=0.25	1001.0
+landau	f	h=0.25	K=4	30.0	0.031	6.989e-5	6.989e-5	projected potential, K=4, h=0.25	443.6
+landau	charge	h=0.25	K=4	30.0	0.05892	0.0001607	0.0001607	projected potential, K=4, h=0.25	366.6
+landau	f	h=0.25	K=6	10.0	1.005e-5	4.347e-6	4.347e-6	projected potential, K=6, h=0.25	2.312
+landau	charge	h=0.25	K=6	10.0	1.459e-5	2.787e-5	1.459e-5	flow map, K=6, h=0.25	1.0
+landau	f	h=0.25	K=6	20.0	0.0008323	4.387e-6	4.387e-6	projected potential, K=6, h=0.25	189.7
+landau	charge	h=0.25	K=6	20.0	0.002165	8.873e-6	5.878e-6	projected potential, K=4, h=0.25	368.3
+landau	f	h=0.25	K=6	30.0	0.009911	6.661e-6	6.661e-6	projected potential, K=6, h=0.25	1488.0
+landau	charge	h=0.25	K=6	30.0	0.01086	1.103e-5	1.103e-5	projected potential, K=6, h=0.25	984.6
+landau	f	h=0.25	K=8	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25	K=8	10.0	1.458e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.0
+landau	f	h=0.25	K=8	20.0	0.000299	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	68.81
+landau	charge	h=0.25	K=8	20.0	0.001347	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	229.2
+landau	f	h=0.25	K=8	30.0	0.005095	5.999e-6	5.999e-6	projected potential, K=8, h=0.25	849.3
+landau	charge	h=0.25	K=8	30.0	0.01145	7.975e-6	7.975e-6	projected potential, K=8, h=0.25	1436.0
+landau	f	h=0.25	K=12	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25	K=12	10.0	1.459e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.001
+landau	f	h=0.25	K=12	20.0	7.624e-5	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	17.55
+landau	charge	h=0.25	K=12	20.0	0.0004122	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	70.13
+landau	f	h=0.25	K=12	30.0	0.002411	5.996e-6	5.996e-6	projected potential, K=12, h=0.25	402.1
+landau	charge	h=0.25	K=12	30.0	0.007342	7.964e-6	7.964e-6	projected potential, K=12, h=0.25	921.9
+landau	f	h=0.25	K=16	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25	K=16	10.0	1.459e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.001
+landau	f	h=0.25	K=16	20.0	3.577e-5	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	8.232
+landau	charge	h=0.25	K=16	20.0	0.0002028	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	34.5
+landau	f	h=0.25	K=16	30.0	0.001128	5.996e-6	5.996e-6	projected potential, K=12, h=0.25	188.1
+landau	charge	h=0.25	K=16	30.0	0.004604	7.964e-6	7.964e-6	projected potential, K=12, h=0.25	578.1
+landau	f	h=0.5	K=2	10.0	0.004583	0.002758	0.002758	projected potential, K=2, h=0.5	1.662
+landau	charge	h=0.5	K=2	10.0	0.004763	0.02092	0.004763	flow map, K=2, h=0.5	1.0
+landau	f	h=0.5	K=2	20.0	0.04655	0.002759	0.002759	projected potential, K=2, h=0.5	16.87
+landau	charge	h=0.5	K=2	20.0	0.03884	0.0009921	0.0009921	projected potential, K=2, h=0.5	39.15
+landau	f	h=0.5	K=2	30.0	0.1745	0.003307	0.003307	projected potential, K=2, h=0.5	52.77
+landau	charge	h=0.5	K=2	30.0	0.07401	0.005028	0.005028	projected potential, K=2, h=0.5	14.72
+landau	f	h=0.5	K=3	10.0	0.0003061	0.0003111	0.0003061	flow map, K=3, h=0.5	1.0
+landau	charge	h=0.5	K=3	10.0	0.001519	0.0005211	0.0005211	projected potential, K=3, h=0.5	2.915
+landau	f	h=0.5	K=3	20.0	0.01007	0.0003115	0.0003115	projected potential, K=3, h=0.5	32.33
+landau	charge	h=0.5	K=3	20.0	0.01106	0.0003329	0.0003329	projected potential, K=3, h=0.5	33.22
+landau	f	h=0.5	K=3	30.0	0.0523	0.0005603	0.0005603	projected potential, K=3, h=0.5	93.34
+landau	charge	h=0.5	K=3	30.0	0.07334	0.001077	0.001077	projected potential, K=3, h=0.5	68.1
+landau	f	h=0.5	K=4	10.0	0.0001645	7.735e-5	7.735e-5	projected potential, K=4, h=0.5	2.127
+landau	charge	h=0.5	K=4	10.0	0.0001594	0.0004734	0.0001594	flow map, K=4, h=0.5	1.0
+landau	f	h=0.5	K=4	20.0	0.003548	7.865e-5	7.865e-5	projected potential, K=4, h=0.5	45.11
+landau	charge	h=0.5	K=4	20.0	0.006175	0.0001617	0.0001617	projected potential, K=4, h=0.5	38.19
+landau	f	h=0.5	K=4	30.0	0.03102	0.0001232	0.0001232	projected potential, K=4, h=0.5	251.8
+landau	charge	h=0.5	K=4	30.0	0.06186	0.0001638	0.0001638	projected potential, K=4, h=0.5	377.7
+landau	f	h=0.5	K=6	10.0	0.0001598	7.294e-5	7.294e-5	projected potential, K=6, h=0.5	2.191
+landau	charge	h=0.5	K=6	10.0	0.0001016	0.0004796	0.0001016	flow map, K=6, h=0.5	1.0
+landau	f	h=0.5	K=6	20.0	0.001	7.436e-5	7.436e-5	projected potential, K=6, h=0.5	13.45
+landau	charge	h=0.5	K=6	20.0	0.004383	0.0001657	0.0001617	projected potential, K=4, h=0.5	27.11
+landau	f	h=0.5	K=6	30.0	0.01051	0.000107	0.000107	projected potential, K=6, h=0.5	98.22
+landau	charge	h=0.5	K=6	30.0	0.01749	6.419e-5	6.419e-5	projected potential, K=6, h=0.5	272.5
+landau	f	h=0.5	K=8	10.0	0.0001598	7.293e-5	7.293e-5	projected potential, K=8, h=0.5	2.191
+landau	charge	h=0.5	K=8	10.0	0.0001016	0.0004796	0.0001016	flow map, K=6, h=0.5	1.0
+landau	f	h=0.5	K=8	20.0	0.0005697	7.435e-5	7.435e-5	projected potential, K=8, h=0.5	7.662
+landau	charge	h=0.5	K=8	20.0	0.001931	0.0001657	0.0001617	projected potential, K=4, h=0.5	11.94
+landau	f	h=0.5	K=8	30.0	0.005964	0.0001069	0.0001069	projected potential, K=8, h=0.5	55.79
+landau	charge	h=0.5	K=8	30.0	0.01681	6.362e-5	6.362e-5	projected potential, K=8, h=0.5	264.2
+landau	f	h=0.5	K=12	10.0	0.0001598	7.293e-5	7.293e-5	projected potential, K=8, h=0.5	2.191
+landau	charge	h=0.5	K=12	10.0	0.0001016	0.0004796	0.0001016	flow map, K=6, h=0.5	1.0
+landau	f	h=0.5	K=12	20.0	0.0004691	7.435e-5	7.435e-5	projected potential, K=8, h=0.5	6.309
+landau	charge	h=0.5	K=12	20.0	0.001625	0.0001657	0.0001617	projected potential, K=4, h=0.5	10.05
+landau	f	h=0.5	K=12	30.0	0.003305	0.0001069	0.0001069	projected potential, K=8, h=0.5	30.92
+landau	charge	h=0.5	K=12	30.0	0.01833	6.361e-5	6.361e-5	projected potential, K=12, h=0.5	288.2
+landau	f	h=0.5	K=16	10.0	0.0001598	7.293e-5	7.293e-5	projected potential, K=8, h=0.5	2.191
+landau	charge	h=0.5	K=16	10.0	0.0001016	0.0004796	0.0001016	flow map, K=6, h=0.5	1.0
+landau	f	h=0.5	K=16	20.0	0.0004574	7.435e-5	7.435e-5	projected potential, K=8, h=0.5	6.152
+landau	charge	h=0.5	K=16	20.0	0.001135	0.0001657	0.0001617	projected potential, K=4, h=0.5	7.019
+landau	f	h=0.5	K=16	30.0	0.002662	0.0001069	0.0001069	projected potential, K=8, h=0.5	24.9
+landau	charge	h=0.5	K=16	30.0	0.008684	6.361e-5	6.361e-5	projected potential, K=12, h=0.5	136.5
+landau	f	h=1, 2 substeps	K=2	10.0	0.004375	0.003408	0.003408	projected potential, K=2, h=1, 2 substeps	1.284
+landau	charge	h=1, 2 substeps	K=2	10.0	0.007932	0.03464	0.007932	flow map, K=2, h=1, 2 substeps	1.0
+landau	f	h=1, 2 substeps	K=2	20.0	0.04119	0.00348	0.00348	projected potential, K=2, h=1, 2 substeps	11.84
+landau	charge	h=1, 2 substeps	K=2	20.0	0.04415	0.001799	0.001799	projected potential, K=2, h=1, 2 substeps	24.54
+landau	f	h=1, 2 substeps	K=2	30.0	0.1915	0.004759	0.004759	projected potential, K=2, h=1, 2 substeps	40.24
+landau	charge	h=1, 2 substeps	K=2	30.0	0.04016	0.00428	0.00428	projected potential, K=2, h=1, 2 substeps	9.383
+landau	f	h=1, 2 substeps	K=3	10.0	0.002846	0.001661	0.001661	projected potential, K=3, h=1, 2 substeps	1.713
+landau	charge	h=1, 2 substeps	K=3	10.0	0.01407	0.01128	0.007932	flow map, K=2, h=1, 2 substeps	1.774
+landau	f	h=1, 2 substeps	K=3	20.0	0.01163	0.001798	0.001798	projected potential, K=3, h=1, 2 substeps	6.468
+landau	charge	h=1, 2 substeps	K=3	20.0	0.02374	0.003504	0.001799	projected potential, K=2, h=1, 2 substeps	13.2
+landau	f	h=1, 2 substeps	K=3	30.0	0.03725	0.003283	0.003283	projected potential, K=3, h=1, 2 substeps	11.35
+landau	charge	h=1, 2 substeps	K=3	30.0	0.07604	0.002048	0.002048	projected potential, K=3, h=1, 2 substeps	37.13
+landau	f	h=1, 2 substeps	K=4	10.0	0.002823	0.00164	0.00164	projected potential, K=4, h=1, 2 substeps	1.721
+landau	charge	h=1, 2 substeps	K=4	10.0	0.0129	0.01199	0.007932	flow map, K=2, h=1, 2 substeps	1.626
+landau	f	h=1, 2 substeps	K=4	20.0	0.007396	0.001777	0.001777	projected potential, K=4, h=1, 2 substeps	4.162
+landau	charge	h=1, 2 substeps	K=4	20.0	0.01856	0.003386	0.001799	projected potential, K=2, h=1, 2 substeps	10.32
+landau	f	h=1, 2 substeps	K=4	30.0	0.03941	0.003245	0.003245	projected potential, K=4, h=1, 2 substeps	12.14
+landau	charge	h=1, 2 substeps	K=4	30.0	0.06981	0.001877	0.001877	projected potential, K=4, h=1, 2 substeps	37.19
+landau	f	h=1, 2 substeps	K=6	10.0	0.002824	0.001641	0.00164	projected potential, K=4, h=1, 2 substeps	1.722
+landau	charge	h=1, 2 substeps	K=6	10.0	0.01287	0.01204	0.007932	flow map, K=2, h=1, 2 substeps	1.623
+landau	f	h=1, 2 substeps	K=6	20.0	0.007047	0.001779	0.001777	projected potential, K=4, h=1, 2 substeps	3.966
+landau	charge	h=1, 2 substeps	K=6	20.0	0.01828	0.003381	0.001799	projected potential, K=2, h=1, 2 substeps	10.16
+landau	f	h=1, 2 substeps	K=6	30.0	0.02827	0.003245	0.003245	projected potential, K=4, h=1, 2 substeps	8.712
+landau	charge	h=1, 2 substeps	K=6	30.0	0.06361	0.001876	0.001876	projected potential, K=6, h=1, 2 substeps	33.91
+landau	f	h=1, 2 substeps	K=8	10.0	0.002824	0.001641	0.00164	projected potential, K=4, h=1, 2 substeps	1.722
+landau	charge	h=1, 2 substeps	K=8	10.0	0.01287	0.01204	0.007932	flow map, K=2, h=1, 2 substeps	1.623
+landau	f	h=1, 2 substeps	K=8	20.0	0.007035	0.001779	0.001777	projected potential, K=4, h=1, 2 substeps	3.959
+landau	charge	h=1, 2 substeps	K=8	20.0	0.0185	0.003381	0.001799	projected potential, K=2, h=1, 2 substeps	10.28
+landau	f	h=1, 2 substeps	K=8	30.0	0.02823	0.003245	0.003245	projected potential, K=4, h=1, 2 substeps	8.7
+landau	charge	h=1, 2 substeps	K=8	30.0	0.06288	0.001876	0.001876	projected potential, K=6, h=1, 2 substeps	33.52
+landau	f	h=1, 2 substeps	K=12	10.0	0.002824	0.001641	0.00164	projected potential, K=4, h=1, 2 substeps	1.722
+landau	charge	h=1, 2 substeps	K=12	10.0	0.01287	0.01204	0.007932	flow map, K=2, h=1, 2 substeps	1.623
+landau	f	h=1, 2 substeps	K=12	20.0	0.007033	0.001779	0.001777	projected potential, K=4, h=1, 2 substeps	3.958
+landau	charge	h=1, 2 substeps	K=12	20.0	0.01817	0.003381	0.001799	projected potential, K=2, h=1, 2 substeps	10.1
+landau	f	h=1, 2 substeps	K=12	30.0	0.02821	0.003245	0.003245	projected potential, K=4, h=1, 2 substeps	8.693
+landau	charge	h=1, 2 substeps	K=12	30.0	0.06238	0.001876	0.001876	projected potential, K=6, h=1, 2 substeps	33.25
+landau	f	h=1, 2 substeps	K=16	10.0	0.002824	0.001641	0.00164	projected potential, K=4, h=1, 2 substeps	1.722
+landau	charge	h=1, 2 substeps	K=16	10.0	0.01287	0.01204	0.007932	flow map, K=2, h=1, 2 substeps	1.623
+landau	f	h=1, 2 substeps	K=16	20.0	0.007033	0.001779	0.001777	projected potential, K=4, h=1, 2 substeps	3.958
+landau	charge	h=1, 2 substeps	K=16	20.0	0.01816	0.003381	0.001799	projected potential, K=2, h=1, 2 substeps	10.09
+landau	f	h=1, 2 substeps	K=16	30.0	0.02821	0.003245	0.003245	projected potential, K=4, h=1, 2 substeps	8.693
+landau	charge	h=1, 2 substeps	K=16	30.0	0.06246	0.001876	0.001876	projected potential, K=6, h=1, 2 substeps	33.29
+landau	f	h=0.25, a quarter of the labels	K=2	10.0	0.004489	0.002751	0.002751	projected potential, K=2, h=0.25	1.632
+landau	charge	h=0.25, a quarter of the labels	K=2	10.0	0.004744	0.02052	0.004744	flow map, K=2, h=0.25	1.0
+landau	f	h=0.25, a quarter of the labels	K=2	20.0	0.04605	0.002752	0.002752	projected potential, K=2, h=0.25	16.73
+landau	charge	h=0.25, a quarter of the labels	K=2	20.0	0.06767	0.001137	0.001137	projected potential, K=2, h=0.25	59.52
+landau	f	h=0.25, a quarter of the labels	K=2	30.0	0.2802	0.003303	0.003303	projected potential, K=2, h=0.25	84.83
+landau	charge	h=0.25, a quarter of the labels	K=2	30.0	1.244	0.005047	0.005047	projected potential, K=2, h=0.25	246.5
+landau	f	h=0.25, a quarter of the labels	K=3	10.0	0.0002772	0.000311	0.0002772	flow map, K=3, h=0.25	1.0
+landau	charge	h=0.25, a quarter of the labels	K=3	10.0	0.001659	0.0009456	0.0009456	projected potential, K=3, h=0.25	1.754
+landau	f	h=0.25, a quarter of the labels	K=3	20.0	0.01024	0.000311	0.000311	projected potential, K=3, h=0.25	32.93
+landau	charge	h=0.25, a quarter of the labels	K=3	20.0	0.01962	0.0001771	0.0001771	projected potential, K=3, h=0.25	110.8
+landau	f	h=0.25, a quarter of the labels	K=3	30.0	0.09561	0.000558	0.000558	projected potential, K=3, h=0.25	171.3
+landau	charge	h=0.25, a quarter of the labels	K=3	30.0	0.2526	0.001079	0.001079	projected potential, K=3, h=0.25	234.1
+landau	f	h=0.25, a quarter of the labels	K=4	10.0	3.663e-5	3.726e-5	3.663e-5	flow map, K=4, h=0.25	1.0
+landau	charge	h=0.25, a quarter of the labels	K=4	10.0	6.275e-5	2.176e-5	2.176e-5	projected potential, K=4, h=0.25	2.884
+landau	f	h=0.25, a quarter of the labels	K=4	20.0	0.003902	3.725e-5	3.725e-5	projected potential, K=4, h=0.25	104.8
+landau	charge	h=0.25, a quarter of the labels	K=4	20.0	0.01213	5.878e-6	5.878e-6	projected potential, K=4, h=0.25	2064.0
+landau	f	h=0.25, a quarter of the labels	K=4	30.0	0.07944	6.989e-5	6.989e-5	projected potential, K=4, h=0.25	1137.0
+landau	charge	h=0.25, a quarter of the labels	K=4	30.0	0.157	0.0001607	0.0001607	projected potential, K=4, h=0.25	977.0
+landau	f	h=0.25, a quarter of the labels	K=6	10.0	1.005e-5	4.347e-6	4.347e-6	projected potential, K=6, h=0.25	2.312
+landau	charge	h=0.25, a quarter of the labels	K=6	10.0	1.459e-5	2.787e-5	1.459e-5	flow map, K=6, h=0.25	1.0
+landau	f	h=0.25, a quarter of the labels	K=6	20.0	0.00204	4.387e-6	4.387e-6	projected potential, K=6, h=0.25	465.0
+landau	charge	h=0.25, a quarter of the labels	K=6	20.0	0.01026	8.873e-6	5.878e-6	projected potential, K=4, h=0.25	1745.0
+landau	f	h=0.25, a quarter of the labels	K=6	30.0	0.03886	6.661e-6	6.661e-6	projected potential, K=6, h=0.25	5834.0
+landau	charge	h=0.25, a quarter of the labels	K=6	30.0	0.1282	1.103e-5	1.103e-5	projected potential, K=6, h=0.25	11620.0
+landau	f	h=0.25, a quarter of the labels	K=8	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25, a quarter of the labels	K=8	10.0	1.458e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.0
+landau	f	h=0.25, a quarter of the labels	K=8	20.0	0.0006934	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	159.6
+landau	charge	h=0.25, a quarter of the labels	K=8	20.0	0.003162	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	537.9
+landau	f	h=0.25, a quarter of the labels	K=8	30.0	0.02972	5.999e-6	5.999e-6	projected potential, K=8, h=0.25	4954.0
+landau	charge	h=0.25, a quarter of the labels	K=8	30.0	0.05677	7.975e-6	7.975e-6	projected potential, K=8, h=0.25	7118.0
+landau	f	h=0.25, a quarter of the labels	K=12	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25, a quarter of the labels	K=12	10.0	1.459e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.001
+landau	f	h=0.25, a quarter of the labels	K=12	20.0	0.0003766	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	86.67
+landau	charge	h=0.25, a quarter of the labels	K=12	20.0	0.001397	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	237.7
+landau	f	h=0.25, a quarter of the labels	K=12	30.0	0.0121	5.996e-6	5.996e-6	projected potential, K=12, h=0.25	2018.0
+landau	charge	h=0.25, a quarter of the labels	K=12	30.0	0.0563	7.964e-6	7.964e-6	projected potential, K=12, h=0.25	7069.0
+landau	f	h=0.25, a quarter of the labels	K=16	10.0	1.004e-5	4.307e-6	4.307e-6	projected potential, K=8, h=0.25	2.331
+landau	charge	h=0.25, a quarter of the labels	K=16	10.0	1.459e-5	2.787e-5	1.458e-5	flow map, K=8, h=0.25	1.001
+landau	f	h=0.25, a quarter of the labels	K=16	20.0	0.0001686	4.345e-6	4.345e-6	projected potential, K=8, h=0.25	38.8
+landau	charge	h=0.25, a quarter of the labels	K=16	20.0	0.0004988	8.894e-6	5.878e-6	projected potential, K=4, h=0.25	84.86
+landau	f	h=0.25, a quarter of the labels	K=16	30.0	0.009662	5.996e-6	5.996e-6	projected potential, K=12, h=0.25	1611.0
+landau	charge	h=0.25, a quarter of the labels	K=16	30.0	0.04809	7.964e-6	7.964e-6	projected potential, K=12, h=0.25	6038.0
+two_stream	f	h=0.25	K=2	10.0	0.001022	0.001019	0.001019	projected potential, K=2, h=0.25	1.003
+two_stream	charge	h=0.25	K=2	10.0	0.005094	0.005125	0.005094	flow map, K=2, h=0.25	1.0
+two_stream	f	h=0.25	K=2	20.0	0.05649	0.05329	0.05329	projected potential, K=2, h=0.25	1.06
+two_stream	charge	h=0.25	K=2	20.0	0.03554	0.03258	0.03258	projected potential, K=2, h=0.25	1.091
+two_stream	f	h=0.25	K=2	30.0	0.1615	0.1321	0.1321	projected potential, K=2, h=0.25	1.223
+two_stream	charge	h=0.25	K=2	30.0	0.1513	0.09165	0.09165	projected potential, K=2, h=0.25	1.651
+two_stream	f	h=0.25	K=3	10.0	7.163e-5	7.143e-5	7.143e-5	projected potential, K=3, h=0.25	1.003
+two_stream	charge	h=0.25	K=3	10.0	0.0003844	0.0003857	0.0003844	flow map, K=3, h=0.25	1.0
+two_stream	f	h=0.25	K=3	20.0	0.03181	0.02772	0.02772	projected potential, K=3, h=0.25	1.148
+two_stream	charge	h=0.25	K=3	20.0	0.02409	0.02599	0.02409	flow map, K=3, h=0.25	1.0
+two_stream	f	h=0.25	K=3	30.0	0.1144	0.07608	0.07608	projected potential, K=3, h=0.25	1.504
+two_stream	charge	h=0.25	K=3	30.0	0.05904	0.04871	0.04871	projected potential, K=3, h=0.25	1.212
+two_stream	f	h=0.25	K=4	10.0	4.524e-6	4.426e-6	4.426e-6	projected potential, K=4, h=0.25	1.022
+two_stream	charge	h=0.25	K=4	10.0	2.778e-5	2.691e-5	2.691e-5	projected potential, K=4, h=0.25	1.032
+two_stream	f	h=0.25	K=4	20.0	0.01571	0.01452	0.01452	projected potential, K=4, h=0.25	1.082
+two_stream	charge	h=0.25	K=4	20.0	0.006619	0.007689	0.006619	flow map, K=4, h=0.25	1.0
+two_stream	f	h=0.25	K=4	30.0	0.08611	0.05198	0.05198	projected potential, K=4, h=0.25	1.657
+two_stream	charge	h=0.25	K=4	30.0	0.04061	0.02532	0.02532	projected potential, K=4, h=0.25	1.604
+two_stream	f	h=0.25	K=6	10.0	9.755e-7	4.382e-7	4.382e-7	projected potential, K=6, h=0.25	2.226
+two_stream	charge	h=0.25	K=6	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25	K=6	20.0	0.004478	0.004108	0.004108	projected potential, K=6, h=0.25	1.09
+two_stream	charge	h=0.25	K=6	20.0	0.002762	0.002927	0.002762	flow map, K=6, h=0.25	1.0
+two_stream	f	h=0.25	K=6	30.0	0.04258	0.0272	0.0272	projected potential, K=6, h=0.25	1.565
+two_stream	charge	h=0.25	K=6	30.0	0.01582	0.01161	0.01161	projected potential, K=6, h=0.25	1.363
+two_stream	f	h=0.25	K=8	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25	K=8	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25	K=8	20.0	0.001665	0.001558	0.001558	projected potential, K=8, h=0.25	1.069
+two_stream	charge	h=0.25	K=8	20.0	0.001331	0.001348	0.001331	flow map, K=8, h=0.25	1.0
+two_stream	f	h=0.25	K=8	30.0	0.0403	0.01513	0.01513	projected potential, K=8, h=0.25	2.664
+two_stream	charge	h=0.25	K=8	30.0	0.01718	0.00605	0.00605	projected potential, K=8, h=0.25	2.84
+two_stream	f	h=0.25	K=12	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25	K=12	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25	K=12	20.0	0.0004366	0.000425	0.000425	projected potential, K=12, h=0.25	1.027
+two_stream	charge	h=0.25	K=12	20.0	0.0003484	0.0003483	0.0003483	projected potential, K=12, h=0.25	1.0
+two_stream	f	h=0.25	K=12	30.0	0.02609	0.004372	0.004372	projected potential, K=12, h=0.25	5.968
+two_stream	charge	h=0.25	K=12	30.0	0.009774	0.001782	0.001782	projected potential, K=12, h=0.25	5.485
+two_stream	f	h=0.25	K=16	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25	K=16	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25	K=16	20.0	0.0001686	0.0001667	0.0001667	projected potential, K=16, h=0.25	1.011
+two_stream	charge	h=0.25	K=16	20.0	0.0001481	0.0001472	0.0001472	projected potential, K=16, h=0.25	1.006
+two_stream	f	h=0.25	K=16	30.0	0.01763	0.001671	0.001671	projected potential, K=16, h=0.25	10.55
+two_stream	charge	h=0.25	K=16	30.0	0.007333	0.000786	0.000786	projected potential, K=16, h=0.25	9.33
+two_stream	f	h=0.5	K=2	10.0	0.001022	0.00102	0.00102	projected potential, K=2, h=0.5	1.002
+two_stream	charge	h=0.5	K=2	10.0	0.005099	0.005125	0.005099	flow map, K=2, h=0.5	1.0
+two_stream	f	h=0.5	K=2	20.0	0.05649	0.05329	0.05329	projected potential, K=2, h=0.5	1.06
+two_stream	charge	h=0.5	K=2	20.0	0.0355	0.03259	0.03259	projected potential, K=2, h=0.5	1.089
+two_stream	f	h=0.5	K=2	30.0	0.1615	0.1321	0.1321	projected potential, K=2, h=0.5	1.223
+two_stream	charge	h=0.5	K=2	30.0	0.1512	0.09165	0.09165	projected potential, K=2, h=0.5	1.65
+two_stream	f	h=0.5	K=3	10.0	7.355e-5	7.193e-5	7.193e-5	projected potential, K=3, h=0.5	1.023
+two_stream	charge	h=0.5	K=3	10.0	0.0004061	0.0003898	0.0003898	projected potential, K=3, h=0.5	1.042
+two_stream	f	h=0.5	K=3	20.0	0.0318	0.02772	0.02772	projected potential, K=3, h=0.5	1.147
+two_stream	charge	h=0.5	K=3	20.0	0.02414	0.026	0.02414	flow map, K=3, h=0.5	1.0
+two_stream	f	h=0.5	K=3	30.0	0.1143	0.07608	0.07608	projected potential, K=3, h=0.5	1.502
+two_stream	charge	h=0.5	K=3	30.0	0.05908	0.04871	0.04871	projected potential, K=3, h=0.5	1.213
+two_stream	f	h=0.5	K=4	10.0	1.698e-5	8.468e-6	8.468e-6	projected potential, K=4, h=0.5	2.005
+two_stream	charge	h=0.5	K=4	10.0	0.0001312	6.115e-5	6.115e-5	projected potential, K=4, h=0.5	2.146
+two_stream	f	h=0.5	K=4	20.0	0.01571	0.01452	0.01452	projected potential, K=4, h=0.5	1.082
+two_stream	charge	h=0.5	K=4	20.0	0.006657	0.007752	0.006657	flow map, K=4, h=0.5	1.0
+two_stream	f	h=0.5	K=4	30.0	0.08616	0.05197	0.05197	projected potential, K=4, h=0.5	1.658
+two_stream	charge	h=0.5	K=4	30.0	0.04058	0.02531	0.02531	projected potential, K=4, h=0.5	1.603
+two_stream	f	h=0.5	K=6	10.0	1.638e-5	7.214e-6	7.214e-6	projected potential, K=6, h=0.5	2.271
+two_stream	charge	h=0.5	K=6	10.0	0.0001285	5.506e-5	5.506e-5	projected potential, K=6, h=0.5	2.334
+two_stream	f	h=0.5	K=6	20.0	0.004461	0.004095	0.004095	projected potential, K=6, h=0.5	1.089
+two_stream	charge	h=0.5	K=6	20.0	0.002834	0.002981	0.002834	flow map, K=6, h=0.5	1.0
+two_stream	f	h=0.5	K=6	30.0	0.0427	0.02717	0.02717	projected potential, K=6, h=0.5	1.572
+two_stream	charge	h=0.5	K=6	30.0	0.0163	0.01182	0.01182	projected potential, K=6, h=0.5	1.379
+two_stream	f	h=0.5	K=8	10.0	1.638e-5	7.214e-6	7.214e-6	projected potential, K=6, h=0.5	2.271
+two_stream	charge	h=0.5	K=8	10.0	0.0001285	5.506e-5	5.506e-5	projected potential, K=6, h=0.5	2.334
+two_stream	f	h=0.5	K=8	20.0	0.001739	0.001628	0.001628	projected potential, K=8, h=0.5	1.068
+two_stream	charge	h=0.5	K=8	20.0	0.001507	0.001527	0.001507	flow map, K=8, h=0.5	1.0
+two_stream	f	h=0.5	K=8	30.0	0.03995	0.01515	0.01515	projected potential, K=8, h=0.5	2.637
+two_stream	charge	h=0.5	K=8	30.0	0.01712	0.006067	0.006067	projected potential, K=8, h=0.5	2.822
+two_stream	f	h=0.5	K=12	10.0	1.638e-5	7.214e-6	7.214e-6	projected potential, K=6, h=0.5	2.271
+two_stream	charge	h=0.5	K=12	10.0	0.0001285	5.506e-5	5.506e-5	projected potential, K=6, h=0.5	2.334
+two_stream	f	h=0.5	K=12	20.0	0.0008354	0.0008272	0.0008272	projected potential, K=12, h=0.5	1.01
+two_stream	charge	h=0.5	K=12	20.0	0.000994	0.0009659	0.0009659	projected potential, K=12, h=0.5	1.029
+two_stream	f	h=0.5	K=12	30.0	0.02603	0.004654	0.004654	projected potential, K=12, h=0.5	5.593
+two_stream	charge	h=0.5	K=12	30.0	0.009915	0.001996	0.001996	projected potential, K=12, h=0.5	4.967
+two_stream	f	h=0.5	K=16	10.0	1.638e-5	7.214e-6	7.214e-6	projected potential, K=6, h=0.5	2.271
+two_stream	charge	h=0.5	K=16	10.0	0.0001285	5.506e-5	5.506e-5	projected potential, K=6, h=0.5	2.334
+two_stream	f	h=0.5	K=16	20.0	0.000803	0.0007914	0.0007914	projected potential, K=16, h=0.5	1.015
+two_stream	charge	h=0.5	K=16	20.0	0.0009301	0.000903	0.000903	projected potential, K=16, h=0.5	1.03
+two_stream	f	h=0.5	K=16	30.0	0.01802	0.002636	0.002636	projected potential, K=16, h=0.5	6.836
+two_stream	charge	h=0.5	K=16	30.0	0.007739	0.001548	0.001548	projected potential, K=16, h=0.5	4.999
+two_stream	f	h=1, 2 substeps	K=2	10.0	0.001072	0.001039	0.001039	projected potential, K=2, h=1, 2 substeps	1.032
+two_stream	charge	h=1, 2 substeps	K=2	10.0	0.006553	0.005147	0.005147	projected potential, K=2, h=1, 2 substeps	1.273
+two_stream	f	h=1, 2 substeps	K=2	20.0	0.05647	0.05329	0.05329	projected potential, K=2, h=1, 2 substeps	1.06
+two_stream	charge	h=1, 2 substeps	K=2	20.0	0.03566	0.03255	0.03255	projected potential, K=2, h=1, 2 substeps	1.096
+two_stream	f	h=1, 2 substeps	K=2	30.0	0.1615	0.132	0.132	projected potential, K=2, h=1, 2 substeps	1.223
+two_stream	charge	h=1, 2 substeps	K=2	30.0	0.1512	0.09162	0.09162	projected potential, K=2, h=1, 2 substeps	1.65
+two_stream	f	h=1, 2 substeps	K=3	10.0	0.0003358	0.0002136	0.0002136	projected potential, K=3, h=1, 2 substeps	1.572
+two_stream	charge	h=1, 2 substeps	K=3	10.0	0.004122	0.000732	0.000732	projected potential, K=3, h=1, 2 substeps	5.631
+two_stream	f	h=1, 2 substeps	K=3	20.0	0.03169	0.0277	0.0277	projected potential, K=3, h=1, 2 substeps	1.144
+two_stream	charge	h=1, 2 substeps	K=3	20.0	0.02436	0.02612	0.02436	flow map, K=3, h=1, 2 substeps	1.0
+two_stream	f	h=1, 2 substeps	K=3	30.0	0.1144	0.07608	0.07608	projected potential, K=3, h=1, 2 substeps	1.504
+two_stream	charge	h=1, 2 substeps	K=3	30.0	0.05905	0.04859	0.04859	projected potential, K=3, h=1, 2 substeps	1.215
+two_stream	f	h=1, 2 substeps	K=4	10.0	0.0003282	0.0002014	0.0002014	projected potential, K=4, h=1, 2 substeps	1.63
+two_stream	charge	h=1, 2 substeps	K=4	10.0	0.004104	0.0006252	0.0006252	projected potential, K=4, h=1, 2 substeps	6.564
+two_stream	f	h=1, 2 substeps	K=4	20.0	0.01574	0.01448	0.01448	projected potential, K=4, h=1, 2 substeps	1.087
+two_stream	charge	h=1, 2 substeps	K=4	20.0	0.006618	0.007733	0.006618	flow map, K=4, h=1, 2 substeps	1.0
+two_stream	f	h=1, 2 substeps	K=4	30.0	0.08603	0.0519	0.0519	projected potential, K=4, h=1, 2 substeps	1.658
+two_stream	charge	h=1, 2 substeps	K=4	30.0	0.04108	0.02543	0.02543	projected potential, K=4, h=1, 2 substeps	1.615
+two_stream	f	h=1, 2 substeps	K=6	10.0	0.0003281	0.0002013	0.0002013	projected potential, K=6, h=1, 2 substeps	1.63
+two_stream	charge	h=1, 2 substeps	K=6	10.0	0.004104	0.0006247	0.0006247	projected potential, K=6, h=1, 2 substeps	6.57
+two_stream	f	h=1, 2 substeps	K=6	20.0	0.004477	0.004109	0.004109	projected potential, K=6, h=1, 2 substeps	1.09
+two_stream	charge	h=1, 2 substeps	K=6	20.0	0.00271	0.002764	0.00271	flow map, K=6, h=1, 2 substeps	1.0
+two_stream	f	h=1, 2 substeps	K=6	30.0	0.04176	0.02683	0.02683	projected potential, K=6, h=1, 2 substeps	1.556
+two_stream	charge	h=1, 2 substeps	K=6	30.0	0.01506	0.01163	0.01163	projected potential, K=6, h=1, 2 substeps	1.295
+two_stream	f	h=1, 2 substeps	K=8	10.0	0.0003281	0.0002013	0.0002013	projected potential, K=6, h=1, 2 substeps	1.63
+two_stream	charge	h=1, 2 substeps	K=8	10.0	0.004104	0.0006247	0.0006247	projected potential, K=6, h=1, 2 substeps	6.57
+two_stream	f	h=1, 2 substeps	K=8	20.0	0.001908	0.001786	0.001786	projected potential, K=8, h=1, 2 substeps	1.068
+two_stream	charge	h=1, 2 substeps	K=8	20.0	0.001419	0.001346	0.001346	projected potential, K=8, h=1, 2 substeps	1.054
+two_stream	f	h=1, 2 substeps	K=8	30.0	0.03848	0.0154	0.0154	projected potential, K=8, h=1, 2 substeps	2.499
+two_stream	charge	h=1, 2 substeps	K=8	30.0	0.01609	0.006251	0.006251	projected potential, K=8, h=1, 2 substeps	2.574
+two_stream	f	h=1, 2 substeps	K=12	10.0	0.0003281	0.0002013	0.0002013	projected potential, K=6, h=1, 2 substeps	1.63
+two_stream	charge	h=1, 2 substeps	K=12	10.0	0.004104	0.0006247	0.0006247	projected potential, K=6, h=1, 2 substeps	6.57
+two_stream	f	h=1, 2 substeps	K=12	20.0	0.001348	0.001294	0.001294	projected potential, K=12, h=1, 2 substeps	1.042
+two_stream	charge	h=1, 2 substeps	K=12	20.0	0.001232	0.001201	0.001201	projected potential, K=12, h=1, 2 substeps	1.026
+two_stream	f	h=1, 2 substeps	K=12	30.0	0.02285	0.004748	0.004748	projected potential, K=12, h=1, 2 substeps	4.813
+two_stream	charge	h=1, 2 substeps	K=12	30.0	0.009004	0.002267	0.002267	projected potential, K=12, h=1, 2 substeps	3.972
+two_stream	f	h=1, 2 substeps	K=16	10.0	0.0003281	0.0002013	0.0002013	projected potential, K=6, h=1, 2 substeps	1.63
+two_stream	charge	h=1, 2 substeps	K=16	10.0	0.004104	0.0006247	0.0006247	projected potential, K=6, h=1, 2 substeps	6.57
+two_stream	f	h=1, 2 substeps	K=16	20.0	0.001282	0.001233	0.001233	projected potential, K=16, h=1, 2 substeps	1.04
+two_stream	charge	h=1, 2 substeps	K=16	20.0	0.001262	0.001218	0.001201	projected potential, K=12, h=1, 2 substeps	1.051
+two_stream	f	h=1, 2 substeps	K=16	30.0	0.01663	0.003686	0.003686	projected potential, K=16, h=1, 2 substeps	4.512
+two_stream	charge	h=1, 2 substeps	K=16	30.0	0.006777	0.002167	0.002167	projected potential, K=16, h=1, 2 substeps	3.127
+two_stream	f	h=0.25, a quarter of the labels	K=2	10.0	0.001022	0.001019	0.001019	projected potential, K=2, h=0.25	1.003
+two_stream	charge	h=0.25, a quarter of the labels	K=2	10.0	0.005094	0.005125	0.005094	flow map, K=2, h=0.25	1.0
+two_stream	f	h=0.25, a quarter of the labels	K=2	20.0	0.06615	0.05329	0.05329	projected potential, K=2, h=0.25	1.241
+two_stream	charge	h=0.25, a quarter of the labels	K=2	20.0	0.03347	0.03258	0.03258	projected potential, K=2, h=0.25	1.027
+two_stream	f	h=0.25, a quarter of the labels	K=2	30.0	0.1888	0.1321	0.1321	projected potential, K=2, h=0.25	1.429
+two_stream	charge	h=0.25, a quarter of the labels	K=2	30.0	0.2635	0.09165	0.09165	projected potential, K=2, h=0.25	2.875
+two_stream	f	h=0.25, a quarter of the labels	K=3	10.0	7.163e-5	7.143e-5	7.143e-5	projected potential, K=3, h=0.25	1.003
+two_stream	charge	h=0.25, a quarter of the labels	K=3	10.0	0.0003844	0.0003857	0.0003844	flow map, K=3, h=0.25	1.0
+two_stream	f	h=0.25, a quarter of the labels	K=3	20.0	0.03571	0.02772	0.02772	projected potential, K=3, h=0.25	1.288
+two_stream	charge	h=0.25, a quarter of the labels	K=3	20.0	0.02417	0.02599	0.02409	flow map, K=3, h=0.25	1.003
+two_stream	f	h=0.25, a quarter of the labels	K=3	30.0	0.1622	0.07608	0.07608	projected potential, K=3, h=0.25	2.132
+two_stream	charge	h=0.25, a quarter of the labels	K=3	30.0	0.172	0.04871	0.04871	projected potential, K=3, h=0.25	3.531
+two_stream	f	h=0.25, a quarter of the labels	K=4	10.0	4.524e-6	4.426e-6	4.426e-6	projected potential, K=4, h=0.25	1.022
+two_stream	charge	h=0.25, a quarter of the labels	K=4	10.0	2.778e-5	2.691e-5	2.691e-5	projected potential, K=4, h=0.25	1.032
+two_stream	f	h=0.25, a quarter of the labels	K=4	20.0	0.02086	0.01452	0.01452	projected potential, K=4, h=0.25	1.437
+two_stream	charge	h=0.25, a quarter of the labels	K=4	20.0	0.007956	0.007689	0.006619	flow map, K=4, h=0.25	1.202
+two_stream	f	h=0.25, a quarter of the labels	K=4	30.0	0.1272	0.05198	0.05198	projected potential, K=4, h=0.25	2.447
+two_stream	charge	h=0.25, a quarter of the labels	K=4	30.0	0.1173	0.02532	0.02532	projected potential, K=4, h=0.25	4.633
+two_stream	f	h=0.25, a quarter of the labels	K=6	10.0	9.755e-7	4.382e-7	4.382e-7	projected potential, K=6, h=0.25	2.226
+two_stream	charge	h=0.25, a quarter of the labels	K=6	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25, a quarter of the labels	K=6	20.0	0.009801	0.004108	0.004108	projected potential, K=6, h=0.25	2.386
+two_stream	charge	h=0.25, a quarter of the labels	K=6	20.0	0.005437	0.002927	0.002762	flow map, K=6, h=0.25	1.969
+two_stream	f	h=0.25, a quarter of the labels	K=6	30.0	0.1028	0.0272	0.0272	projected potential, K=6, h=0.25	3.779
+two_stream	charge	h=0.25, a quarter of the labels	K=6	30.0	0.06032	0.01161	0.01161	projected potential, K=6, h=0.25	5.196
+two_stream	f	h=0.25, a quarter of the labels	K=8	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25, a quarter of the labels	K=8	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25, a quarter of the labels	K=8	20.0	0.009138	0.001558	0.001558	projected potential, K=8, h=0.25	5.865
+two_stream	charge	h=0.25, a quarter of the labels	K=8	20.0	0.00459	0.001348	0.001331	flow map, K=8, h=0.25	3.449
+two_stream	f	h=0.25, a quarter of the labels	K=8	30.0	0.1048	0.01513	0.01513	projected potential, K=8, h=0.25	6.927
+two_stream	charge	h=0.25, a quarter of the labels	K=8	30.0	0.07283	0.00605	0.00605	projected potential, K=8, h=0.25	12.04
+two_stream	f	h=0.25, a quarter of the labels	K=12	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25, a quarter of the labels	K=12	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25, a quarter of the labels	K=12	20.0	0.003354	0.000425	0.000425	projected potential, K=12, h=0.25	7.892
+two_stream	charge	h=0.25, a quarter of the labels	K=12	20.0	0.001669	0.0003483	0.0003483	projected potential, K=12, h=0.25	4.792
+two_stream	f	h=0.25, a quarter of the labels	K=12	30.0	0.06583	0.004372	0.004372	projected potential, K=12, h=0.25	15.06
+two_stream	charge	h=0.25, a quarter of the labels	K=12	30.0	0.04932	0.001782	0.001782	projected potential, K=12, h=0.25	27.68
+two_stream	f	h=0.25, a quarter of the labels	K=16	10.0	9.754e-7	4.378e-7	4.378e-7	projected potential, K=8, h=0.25	2.228
+two_stream	charge	h=0.25, a quarter of the labels	K=16	10.0	7.876e-6	3.365e-6	3.365e-6	projected potential, K=6, h=0.25	2.341
+two_stream	f	h=0.25, a quarter of the labels	K=16	20.0	0.002986	0.0001667	0.0001667	projected potential, K=16, h=0.25	17.91
+two_stream	charge	h=0.25, a quarter of the labels	K=16	20.0	0.001437	0.0001472	0.0001472	projected potential, K=16, h=0.25	9.762
+two_stream	f	h=0.25, a quarter of the labels	K=16	30.0	0.07372	0.001671	0.001671	projected potential, K=16, h=0.25	44.12
+two_stream	charge	h=0.25, a quarter of the labels	K=16	30.0	0.04594	0.000786	0.000786	projected potential, K=16, h=0.25	58.45
+bump_on_tail	f	h=0.25	K=2	10.0	7.477e-5	7.475e-5	7.475e-5	projected potential, K=2, h=0.25	1.0
+bump_on_tail	charge	h=0.25	K=2	10.0	0.0007729	0.0007707	0.0007707	projected potential, K=2, h=0.25	1.003
+bump_on_tail	f	h=0.25	K=2	20.0	0.00985	0.009946	0.00985	flow map, K=2, h=0.25	1.0
+bump_on_tail	charge	h=0.25	K=2	20.0	0.02005	0.02045	0.02005	flow map, K=2, h=0.25	1.0
+bump_on_tail	f	h=0.25	K=2	30.0	0.04266	0.03924	0.03924	projected potential, K=2, h=0.25	1.087
+bump_on_tail	charge	h=0.25	K=2	30.0	0.0773	0.06347	0.06347	projected potential, K=2, h=0.25	1.218
+bump_on_tail	f	h=0.25	K=3	10.0	6.911e-6	6.845e-6	6.845e-6	projected potential, K=3, h=0.25	1.01
+bump_on_tail	charge	h=0.25	K=3	10.0	7.803e-5	7.685e-5	7.685e-5	projected potential, K=3, h=0.25	1.015
+bump_on_tail	f	h=0.25	K=3	20.0	0.004404	0.004357	0.004357	projected potential, K=3, h=0.25	1.011
+bump_on_tail	charge	h=0.25	K=3	20.0	0.007314	0.007262	0.007262	projected potential, K=3, h=0.25	1.007
+bump_on_tail	f	h=0.25	K=3	30.0	0.02107	0.01905	0.01905	projected potential, K=3, h=0.25	1.106
+bump_on_tail	charge	h=0.25	K=3	30.0	0.02579	0.02147	0.02147	projected potential, K=3, h=0.25	1.201
+bump_on_tail	f	h=0.25	K=4	10.0	1.145e-6	6.76e-7	6.76e-7	projected potential, K=4, h=0.25	1.694
+bump_on_tail	charge	h=0.25	K=4	10.0	1.523e-5	7.266e-6	7.266e-6	projected potential, K=4, h=0.25	2.096
+bump_on_tail	f	h=0.25	K=4	20.0	0.0009291	0.0009193	0.0009193	projected potential, K=4, h=0.25	1.011
+bump_on_tail	charge	h=0.25	K=4	20.0	0.001847	0.001849	0.001847	flow map, K=4, h=0.25	1.0
+bump_on_tail	f	h=0.25	K=4	30.0	0.01762	0.01232	0.01232	projected potential, K=4, h=0.25	1.43
+bump_on_tail	charge	h=0.25	K=4	30.0	0.01332	0.01225	0.01225	projected potential, K=4, h=0.25	1.087
+bump_on_tail	f	h=0.25	K=6	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25	K=6	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25	K=6	20.0	0.0002754	0.0002735	0.0002735	projected potential, K=6, h=0.25	1.007
+bump_on_tail	charge	h=0.25	K=6	20.0	0.0004103	0.0004123	0.0004103	flow map, K=6, h=0.25	1.0
+bump_on_tail	f	h=0.25	K=6	30.0	0.00996	0.005016	0.005016	projected potential, K=6, h=0.25	1.986
+bump_on_tail	charge	h=0.25	K=6	30.0	0.009375	0.004763	0.004763	projected potential, K=6, h=0.25	1.968
+bump_on_tail	f	h=0.25	K=8	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25	K=8	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25	K=8	20.0	8.926e-5	8.794e-5	8.794e-5	projected potential, K=8, h=0.25	1.015
+bump_on_tail	charge	h=0.25	K=8	20.0	0.0001496	0.0001498	0.0001496	flow map, K=8, h=0.25	1.0
+bump_on_tail	f	h=0.25	K=8	30.0	0.0049	0.001852	0.001852	projected potential, K=8, h=0.25	2.646
+bump_on_tail	charge	h=0.25	K=8	30.0	0.004064	0.001848	0.001848	projected potential, K=8, h=0.25	2.199
+bump_on_tail	f	h=0.25	K=12	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25	K=12	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25	K=12	20.0	1.372e-5	9.565e-6	9.565e-6	projected potential, K=12, h=0.25	1.434
+bump_on_tail	charge	h=0.25	K=12	20.0	3.303e-5	1.699e-5	1.699e-5	projected potential, K=12, h=0.25	1.944
+bump_on_tail	f	h=0.25	K=12	30.0	0.002704	0.0005543	0.0005543	projected potential, K=12, h=0.25	4.878
+bump_on_tail	charge	h=0.25	K=12	30.0	0.002396	0.0005275	0.0005275	projected potential, K=12, h=0.25	4.542
+bump_on_tail	f	h=0.25	K=16	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25	K=16	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25	K=16	20.0	1.109e-5	4.87e-6	4.87e-6	projected potential, K=16, h=0.25	2.277
+bump_on_tail	charge	h=0.25	K=16	20.0	3.243e-5	7.878e-6	7.878e-6	projected potential, K=16, h=0.25	4.117
+bump_on_tail	f	h=0.25	K=16	30.0	0.002021	0.0002238	0.0002238	projected potential, K=16, h=0.25	9.03
+bump_on_tail	charge	h=0.25	K=16	30.0	0.001733	0.000241	0.000241	projected potential, K=16, h=0.25	7.191
+bump_on_tail	f	h=0.5	K=2	10.0	7.641e-5	7.497e-5	7.497e-5	projected potential, K=2, h=0.5	1.019
+bump_on_tail	charge	h=0.5	K=2	10.0	0.000806	0.0007707	0.0007707	projected potential, K=2, h=0.5	1.046
+bump_on_tail	f	h=0.5	K=2	20.0	0.009834	0.00995	0.009834	flow map, K=2, h=0.5	1.0
+bump_on_tail	charge	h=0.5	K=2	20.0	0.02	0.02047	0.02	flow map, K=2, h=0.5	1.0
+bump_on_tail	f	h=0.5	K=2	30.0	0.04261	0.03924	0.03924	projected potential, K=2, h=0.5	1.086
+bump_on_tail	charge	h=0.5	K=2	30.0	0.07753	0.06347	0.06347	projected potential, K=2, h=0.5	1.222
+bump_on_tail	f	h=0.5	K=3	10.0	1.701e-5	8.885e-6	8.885e-6	projected potential, K=3, h=0.5	1.914
+bump_on_tail	charge	h=0.5	K=3	10.0	0.0002334	0.0001005	0.0001005	projected potential, K=3, h=0.5	2.322
+bump_on_tail	f	h=0.5	K=3	20.0	0.004429	0.004332	0.004332	projected potential, K=3, h=0.5	1.022
+bump_on_tail	charge	h=0.5	K=3	20.0	0.007292	0.007239	0.007239	projected potential, K=3, h=0.5	1.007
+bump_on_tail	f	h=0.5	K=3	30.0	0.0212	0.01902	0.01902	projected potential, K=3, h=0.5	1.115
+bump_on_tail	charge	h=0.5	K=3	30.0	0.02634	0.02145	0.02145	projected potential, K=3, h=0.5	1.228
+bump_on_tail	f	h=0.5	K=4	10.0	1.558e-5	5.719e-6	5.719e-6	projected potential, K=4, h=0.5	2.724
+bump_on_tail	charge	h=0.5	K=4	10.0	0.0002205	6.57e-5	6.57e-5	projected potential, K=4, h=0.5	3.356
+bump_on_tail	f	h=0.5	K=4	20.0	0.0009323	0.000916	0.000916	projected potential, K=4, h=0.5	1.018
+bump_on_tail	charge	h=0.5	K=4	20.0	0.001869	0.001855	0.001855	projected potential, K=4, h=0.5	1.008
+bump_on_tail	f	h=0.5	K=4	30.0	0.01784	0.0122	0.0122	projected potential, K=4, h=0.5	1.462
+bump_on_tail	charge	h=0.5	K=4	30.0	0.01375	0.01222	0.01222	projected potential, K=4, h=0.5	1.125
+bump_on_tail	f	h=0.5	K=6	10.0	1.557e-5	5.69e-6	5.69e-6	projected potential, K=6, h=0.5	2.736
+bump_on_tail	charge	h=0.5	K=6	10.0	0.0002204	6.542e-5	6.542e-5	projected potential, K=6, h=0.5	3.369
+bump_on_tail	f	h=0.5	K=6	20.0	0.0003272	0.0002703	0.0002703	projected potential, K=6, h=0.5	1.211
+bump_on_tail	charge	h=0.5	K=6	20.0	0.0006442	0.0004578	0.0004578	projected potential, K=6, h=0.5	1.407
+bump_on_tail	f	h=0.5	K=6	30.0	0.009917	0.004811	0.004811	projected potential, K=6, h=0.5	2.061
+bump_on_tail	charge	h=0.5	K=6	30.0	0.009348	0.004712	0.004712	projected potential, K=6, h=0.5	1.984
+bump_on_tail	f	h=0.5	K=8	10.0	1.557e-5	5.69e-6	5.69e-6	projected potential, K=6, h=0.5	2.736
+bump_on_tail	charge	h=0.5	K=8	10.0	0.0002204	6.542e-5	6.542e-5	projected potential, K=6, h=0.5	3.369
+bump_on_tail	f	h=0.5	K=8	20.0	0.0002227	0.0001108	0.0001108	projected potential, K=8, h=0.5	2.01
+bump_on_tail	charge	h=0.5	K=8	20.0	0.0007105	0.0002702	0.0002702	projected potential, K=8, h=0.5	2.63
+bump_on_tail	f	h=0.5	K=8	30.0	0.005307	0.001623	0.001623	projected potential, K=8, h=0.5	3.27
+bump_on_tail	charge	h=0.5	K=8	30.0	0.004159	0.001649	0.001649	projected potential, K=8, h=0.5	2.522
+bump_on_tail	f	h=0.5	K=12	10.0	1.557e-5	5.69e-6	5.69e-6	projected potential, K=6, h=0.5	2.736
+bump_on_tail	charge	h=0.5	K=12	10.0	0.0002204	6.542e-5	6.542e-5	projected potential, K=6, h=0.5	3.369
+bump_on_tail	f	h=0.5	K=12	20.0	0.0002148	7.883e-5	7.883e-5	projected potential, K=12, h=0.5	2.725
+bump_on_tail	charge	h=0.5	K=12	20.0	0.000755	0.0002313	0.0002313	projected potential, K=12, h=0.5	3.264
+bump_on_tail	f	h=0.5	K=12	30.0	0.003291	0.0007832	0.0007832	projected potential, K=12, h=0.5	4.202
+bump_on_tail	charge	h=0.5	K=12	30.0	0.003036	0.0006783	0.0006783	projected potential, K=12, h=0.5	4.476
+bump_on_tail	f	h=0.5	K=16	10.0	1.557e-5	5.69e-6	5.69e-6	projected potential, K=6, h=0.5	2.736
+bump_on_tail	charge	h=0.5	K=16	10.0	0.0002204	6.542e-5	6.542e-5	projected potential, K=6, h=0.5	3.369
+bump_on_tail	f	h=0.5	K=16	20.0	0.0002152	7.86e-5	7.86e-5	projected potential, K=16, h=0.5	2.738
+bump_on_tail	charge	h=0.5	K=16	20.0	0.0007564	0.0002348	0.0002313	projected potential, K=12, h=0.5	3.27
+bump_on_tail	f	h=0.5	K=16	30.0	0.002632	0.0007476	0.0007476	projected potential, K=16, h=0.5	3.521
+bump_on_tail	charge	h=0.5	K=16	30.0	0.002484	0.0006643	0.0006643	projected potential, K=16, h=0.5	3.739
+bump_on_tail	f	h=1, 2 substeps	K=2	10.0	0.0003285	0.0002079	0.0002079	projected potential, K=2, h=1, 2 substeps	1.58
+bump_on_tail	charge	h=1, 2 substeps	K=2	10.0	0.005608	0.002472	0.002472	projected potential, K=2, h=1, 2 substeps	2.269
+bump_on_tail	f	h=1, 2 substeps	K=2	20.0	0.01034	0.01017	0.01017	projected potential, K=2, h=1, 2 substeps	1.017
+bump_on_tail	charge	h=1, 2 substeps	K=2	20.0	0.02155	0.02104	0.02104	projected potential, K=2, h=1, 2 substeps	1.024
+bump_on_tail	f	h=1, 2 substeps	K=2	30.0	0.04291	0.03909	0.03909	projected potential, K=2, h=1, 2 substeps	1.098
+bump_on_tail	charge	h=1, 2 substeps	K=2	30.0	0.07472	0.06304	0.06304	projected potential, K=2, h=1, 2 substeps	1.185
+bump_on_tail	f	h=1, 2 substeps	K=3	10.0	0.0003199	0.0001942	0.0001942	projected potential, K=3, h=1, 2 substeps	1.647
+bump_on_tail	charge	h=1, 2 substeps	K=3	10.0	0.005576	0.002384	0.002384	projected potential, K=3, h=1, 2 substeps	2.339
+bump_on_tail	f	h=1, 2 substeps	K=3	20.0	0.004552	0.004211	0.004211	projected potential, K=3, h=1, 2 substeps	1.081
+bump_on_tail	charge	h=1, 2 substeps	K=3	20.0	0.008992	0.008102	0.008102	projected potential, K=3, h=1, 2 substeps	1.11
+bump_on_tail	f	h=1, 2 substeps	K=3	30.0	0.02052	0.01914	0.01914	projected potential, K=3, h=1, 2 substeps	1.072
+bump_on_tail	charge	h=1, 2 substeps	K=3	30.0	0.02369	0.02104	0.02104	projected potential, K=3, h=1, 2 substeps	1.126
+bump_on_tail	f	h=1, 2 substeps	K=4	10.0	0.0003199	0.0001941	0.0001941	projected potential, K=4, h=1, 2 substeps	1.648
+bump_on_tail	charge	h=1, 2 substeps	K=4	10.0	0.005576	0.002383	0.002383	projected potential, K=4, h=1, 2 substeps	2.34
+bump_on_tail	f	h=1, 2 substeps	K=4	20.0	0.003042	0.002295	0.002295	projected potential, K=4, h=1, 2 substeps	1.325
+bump_on_tail	charge	h=1, 2 substeps	K=4	20.0	0.005398	0.003699	0.003699	projected potential, K=4, h=1, 2 substeps	1.459
+bump_on_tail	f	h=1, 2 substeps	K=4	30.0	0.01561	0.01156	0.01156	projected potential, K=4, h=1, 2 substeps	1.35
+bump_on_tail	charge	h=1, 2 substeps	K=4	30.0	0.01301	0.01282	0.01282	projected potential, K=4, h=1, 2 substeps	1.015
+bump_on_tail	f	h=1, 2 substeps	K=6	10.0	0.0003199	0.0001941	0.0001941	projected potential, K=4, h=1, 2 substeps	1.648
+bump_on_tail	charge	h=1, 2 substeps	K=6	10.0	0.005576	0.002383	0.002383	projected potential, K=4, h=1, 2 substeps	2.34
+bump_on_tail	f	h=1, 2 substeps	K=6	20.0	0.002917	0.002163	0.002163	projected potential, K=6, h=1, 2 substeps	1.349
+bump_on_tail	charge	h=1, 2 substeps	K=6	20.0	0.005297	0.003705	0.003699	projected potential, K=4, h=1, 2 substeps	1.432
+bump_on_tail	f	h=1, 2 substeps	K=6	30.0	0.01285	0.009188	0.009188	projected potential, K=6, h=1, 2 substeps	1.399
+bump_on_tail	charge	h=1, 2 substeps	K=6	30.0	0.01333	0.008526	0.008526	projected potential, K=6, h=1, 2 substeps	1.563
+bump_on_tail	f	h=1, 2 substeps	K=8	10.0	0.0003199	0.0001941	0.0001941	projected potential, K=4, h=1, 2 substeps	1.648
+bump_on_tail	charge	h=1, 2 substeps	K=8	10.0	0.005576	0.002383	0.002383	projected potential, K=4, h=1, 2 substeps	2.34
+bump_on_tail	f	h=1, 2 substeps	K=8	20.0	0.002919	0.002165	0.002163	projected potential, K=6, h=1, 2 substeps	1.35
+bump_on_tail	charge	h=1, 2 substeps	K=8	20.0	0.005358	0.003884	0.003699	projected potential, K=4, h=1, 2 substeps	1.448
+bump_on_tail	f	h=1, 2 substeps	K=8	30.0	0.01096	0.009013	0.009013	projected potential, K=8, h=1, 2 substeps	1.216
+bump_on_tail	charge	h=1, 2 substeps	K=8	30.0	0.009982	0.00808	0.00808	projected potential, K=8, h=1, 2 substeps	1.235
+bump_on_tail	f	h=1, 2 substeps	K=12	10.0	0.0003199	0.0001941	0.0001941	projected potential, K=4, h=1, 2 substeps	1.648
+bump_on_tail	charge	h=1, 2 substeps	K=12	10.0	0.005576	0.002383	0.002383	projected potential, K=4, h=1, 2 substeps	2.34
+bump_on_tail	f	h=1, 2 substeps	K=12	20.0	0.00292	0.002165	0.002163	projected potential, K=6, h=1, 2 substeps	1.35
+bump_on_tail	charge	h=1, 2 substeps	K=12	20.0	0.005391	0.003931	0.003699	projected potential, K=4, h=1, 2 substeps	1.457
+bump_on_tail	f	h=1, 2 substeps	K=12	30.0	0.01067	0.009051	0.009013	projected potential, K=8, h=1, 2 substeps	1.184
+bump_on_tail	charge	h=1, 2 substeps	K=12	30.0	0.009563	0.008261	0.00808	projected potential, K=8, h=1, 2 substeps	1.184
+bump_on_tail	f	h=1, 2 substeps	K=16	10.0	0.0003199	0.0001941	0.0001941	projected potential, K=4, h=1, 2 substeps	1.648
+bump_on_tail	charge	h=1, 2 substeps	K=16	10.0	0.005576	0.002383	0.002383	projected potential, K=4, h=1, 2 substeps	2.34
+bump_on_tail	f	h=1, 2 substeps	K=16	20.0	0.00292	0.002165	0.002163	projected potential, K=6, h=1, 2 substeps	1.35
+bump_on_tail	charge	h=1, 2 substeps	K=16	20.0	0.005397	0.003934	0.003699	projected potential, K=4, h=1, 2 substeps	1.459
+bump_on_tail	f	h=1, 2 substeps	K=16	30.0	0.01079	0.009061	0.009013	projected potential, K=8, h=1, 2 substeps	1.197
+bump_on_tail	charge	h=1, 2 substeps	K=16	30.0	0.00972	0.008294	0.00808	projected potential, K=8, h=1, 2 substeps	1.203
+bump_on_tail	f	h=0.25, a quarter of the labels	K=2	10.0	7.477e-5	7.475e-5	7.475e-5	projected potential, K=2, h=0.25	1.0
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=2	10.0	0.0007729	0.0007707	0.0007707	projected potential, K=2, h=0.25	1.003
+bump_on_tail	f	h=0.25, a quarter of the labels	K=2	20.0	0.01007	0.009946	0.00985	flow map, K=2, h=0.25	1.022
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=2	20.0	0.02049	0.02045	0.02005	flow map, K=2, h=0.25	1.022
+bump_on_tail	f	h=0.25, a quarter of the labels	K=2	30.0	0.07229	0.03924	0.03924	projected potential, K=2, h=0.25	1.842
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=2	30.0	0.1958	0.06347	0.06347	projected potential, K=2, h=0.25	3.085
+bump_on_tail	f	h=0.25, a quarter of the labels	K=3	10.0	6.911e-6	6.845e-6	6.845e-6	projected potential, K=3, h=0.25	1.01
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=3	10.0	7.803e-5	7.685e-5	7.685e-5	projected potential, K=3, h=0.25	1.015
+bump_on_tail	f	h=0.25, a quarter of the labels	K=3	20.0	0.004847	0.004357	0.004357	projected potential, K=3, h=0.25	1.112
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=3	20.0	0.007847	0.007262	0.007262	projected potential, K=3, h=0.25	1.081
+bump_on_tail	f	h=0.25, a quarter of the labels	K=3	30.0	0.04948	0.01905	0.01905	projected potential, K=3, h=0.25	2.597
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=3	30.0	0.1013	0.02147	0.02147	projected potential, K=3, h=0.25	4.718
+bump_on_tail	f	h=0.25, a quarter of the labels	K=4	10.0	1.145e-6	6.76e-7	6.76e-7	projected potential, K=4, h=0.25	1.694
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=4	10.0	1.523e-5	7.266e-6	7.266e-6	projected potential, K=4, h=0.25	2.096
+bump_on_tail	f	h=0.25, a quarter of the labels	K=4	20.0	0.00175	0.0009193	0.0009193	projected potential, K=4, h=0.25	1.904
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=4	20.0	0.003998	0.001849	0.001847	flow map, K=4, h=0.25	2.165
+bump_on_tail	f	h=0.25, a quarter of the labels	K=4	30.0	0.03267	0.01232	0.01232	projected potential, K=4, h=0.25	2.652
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=4	30.0	0.0699	0.01225	0.01225	projected potential, K=4, h=0.25	5.706
+bump_on_tail	f	h=0.25, a quarter of the labels	K=6	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=6	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25, a quarter of the labels	K=6	20.0	0.000463	0.0002735	0.0002735	projected potential, K=6, h=0.25	1.693
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=6	20.0	0.0006907	0.0004123	0.0004103	flow map, K=6, h=0.25	1.683
+bump_on_tail	f	h=0.25, a quarter of the labels	K=6	30.0	0.02448	0.005016	0.005016	projected potential, K=6, h=0.25	4.88
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=6	30.0	0.04078	0.004763	0.004763	projected potential, K=6, h=0.25	8.562
+bump_on_tail	f	h=0.25, a quarter of the labels	K=8	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=8	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25, a quarter of the labels	K=8	20.0	0.0002825	8.794e-5	8.794e-5	projected potential, K=8, h=0.25	3.212
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=8	20.0	0.0003467	0.0001498	0.0001496	flow map, K=8, h=0.25	2.318
+bump_on_tail	f	h=0.25, a quarter of the labels	K=8	30.0	0.01695	0.001852	0.001852	projected potential, K=8, h=0.25	9.152
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=8	30.0	0.01812	0.001848	0.001848	projected potential, K=8, h=0.25	9.805
+bump_on_tail	f	h=0.25, a quarter of the labels	K=12	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=12	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25, a quarter of the labels	K=12	20.0	0.0002124	9.565e-6	9.565e-6	projected potential, K=12, h=0.25	22.21
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=12	20.0	0.0001986	1.699e-5	1.699e-5	projected potential, K=12, h=0.25	11.69
+bump_on_tail	f	h=0.25, a quarter of the labels	K=12	30.0	0.008856	0.0005543	0.0005543	projected potential, K=12, h=0.25	15.98
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=12	30.0	0.0114	0.0005275	0.0005275	projected potential, K=12, h=0.25	21.61
+bump_on_tail	f	h=0.25, a quarter of the labels	K=16	10.0	9.847e-7	3.404e-7	3.404e-7	projected potential, K=6, h=0.25	2.893
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=16	10.0	1.393e-5	3.887e-6	3.887e-6	projected potential, K=6, h=0.25	3.584
+bump_on_tail	f	h=0.25, a quarter of the labels	K=16	20.0	0.0001558	4.87e-6	4.87e-6	projected potential, K=16, h=0.25	31.99
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=16	20.0	0.0001978	7.878e-6	7.878e-6	projected potential, K=16, h=0.25	25.11
+bump_on_tail	f	h=0.25, a quarter of the labels	K=16	30.0	0.006619	0.0002238	0.0002238	projected potential, K=16, h=0.25	29.58
+bump_on_tail	charge	h=0.25, a quarter of the labels	K=16	30.0	0.006491	0.000241	0.000241	projected potential, K=16, h=0.25	26.93

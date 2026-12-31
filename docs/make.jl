@@ -49,7 +49,8 @@ makedocs(;
             "Overview" => "scripts/index.md",
             "Symplectic model reduction" => "scripts/reduced_basis.md",
             "The collision manuscripts" => "scripts/collisions.md",
-            "The flow-map runs" => "scripts/flow_map.md"
+            "The flow-map runs" => "scripts/flow_map.md",
+            "Errors against stored numbers" => "scripts/flow_map_sizes.md"
         ],
         "Library" => [
             "Overview" => "library/index.md",

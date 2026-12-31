@@ -14,6 +14,9 @@ its own and writes `flow_map_<part>.tsv` to `--results-dir`. The tables of this 
 `docs/src/scripts/flow_map/`. The first line of each file names the commit, the Julia version and the
 threads of its run.
 
+[Errors against stored numbers](flow_map_sizes.md) runs the same problems from smaller sizes on. It
+applies no limit to an error, and the answers of the row `condition` on this page stay as they are.
+
 ## The problems
 
 | part | ``f_0(x, v)`` with ``M(v) = e^{-v^2/2} / \sqrt{2\pi}`` | ``L`` | cut of the labels | limit of the charge error |
