@@ -755,7 +755,8 @@ end
         basis, U, Λ, Z, Z, Z, Z, Z, Z_bool)
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
         basis, fx, fy, fz, Z_bool, Z, Z, Z, Z, Z)
-    Z_real_bool = Real[true for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz]
+    Z_real_bool = Real[zero(T) for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz]
+    Z_real_bool[Nx, Ny, Nz] = true
     @test_throws r"^ArgumentError: CoadjointMaxwellState3D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState3D(
         basis, fx, fy, fz, Z_real_bool, Z, Z, Z, Z, Z)
     Z_real_ok = Real[zero(T) for _ in 1:Nx, _ in 1:Ny, _ in 1:Nz]
@@ -895,7 +896,9 @@ end
     @test_throws r"^ArgumentError: coadjoint_maxwell_step!: workspace element type" coadjoint_maxwell_step!(
         st, method, ws_other_prec, T(0.1))
     ws_cross_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 4), ws_other_prec.data)
-    for ws_bad in (ws_bad_data, ws_cross_data)
+    for (ws_bad, expected_label) in (
+        (ws_bad_data, "(Nothing)"),
+        (ws_cross_data, "(_MaxwellFourierNDWorkspaceData{3, $T_other})"))
         err = try
             coadjoint_maxwell_step!(st, method, ws_bad, T(0.1))
             nothing
@@ -903,7 +906,8 @@ end
             e
         end
         @test err isa ArgumentError
-        @test startswith(err.msg, "coadjoint_maxwell_step!: workspace data type")
+        @test startswith(err.msg,
+            "coadjoint_maxwell_step!: workspace data type $expected_label is incompatible")
         @test length(err.msg) < 200
     end
 

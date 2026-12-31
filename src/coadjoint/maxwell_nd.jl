@@ -218,7 +218,7 @@ function _init_maxwell_nd_field(
     for I in CartesianIndices(dims)
         pt = _grid_point(basis, I)
         raw = g(pt...)
-        if require_real && (!(raw isa Real) || raw isa Bool)
+        if raw isa Bool || (require_real && !(raw isa Real))
             throw(ArgumentError(
                 "$caller: $name returned non-real value $raw at $pt"))
         end

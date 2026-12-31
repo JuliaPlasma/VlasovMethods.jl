@@ -673,12 +673,17 @@ end
         basis, f0, Z_inf, Z, Z, Z)
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, f0, Z_bool, Z, Z, Z)
-    Z_real_bool = Real[true for _ in 1:Nx, _ in 1:Ny]
+    Z_real_bool = Real[zero(T) for _ in 1:Nx, _ in 1:Ny]
+    Z_real_bool[Nx, Ny] = true
     @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init entries must be real numbers, not Bool" CoadjointMaxwellState2D(
         basis, f0, Z_real_bool, Z, Z, Z)
     Z_real_ok = Real[zero(T) for _ in 1:Nx, _ in 1:Ny]
     @test CoadjointMaxwellState2D(basis, f0, Z_real_ok, Z, Z, Z; rmax = 2) isa
           CoadjointMaxwellState2D{T}
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init returned non-real value" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> true, Z, Z, Z)
+    @test_throws r"^ArgumentError: CoadjointMaxwellState2D: Ax_init returned non-real value" CoadjointMaxwellState2D(
+        basis, f0, (x, y) -> false, Z, Z, Z)
 
     # coadjoint_landau_maxwell_state reports its own caller name on invalid field inputs
     g2_ok(x, y) = one(T)
@@ -688,7 +693,8 @@ end
         ((Z, "not_callable", Z, Z), "Ay_init"),
         ((Z, Z, "not_callable", Z), "Ex_perp_init"),
         ((Z, Z, Z, "not_callable"), "Ey_perp_init"),
-        ((Z_real_bool, Z, Z, Z), "Ax_init"))
+        ((Z_real_bool, Z, Z, Z), "Ax_init"),
+        (((x, y) -> true, Z, Z, Z), "Ax_init"))
         @test_throws Regex("^ArgumentError: coadjoint_landau_maxwell_state: $name ") coadjoint_landau_maxwell_state(
             basis, g2_ok, F2_ok, fields_bad...)
     end
@@ -842,7 +848,9 @@ end
     # Wrong workspace data type (forged or cross-precision ws.data)
     ws_bad_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 3), nothing)
     ws_cross_data = CoadjointMaxwellWorkspace(basis, st.q, size(st, 3), ws_other_T.data)
-    for ws_bad in (ws_bad_data, ws_cross_data)
+    for (ws_bad, expected_label) in (
+        (ws_bad_data, "(Nothing)"),
+        (ws_cross_data, "(_MaxwellFourierNDWorkspaceData{2, $other_T})"))
         err = try
             coadjoint_maxwell_step!(st, method, ws_bad, T(0.1))
             nothing
@@ -850,7 +858,8 @@ end
             e
         end
         @test err isa ArgumentError
-        @test startswith(err.msg, "coadjoint_maxwell_step!: workspace data type")
+        @test startswith(err.msg,
+            "coadjoint_maxwell_step!: workspace data type $expected_label is incompatible")
         @test length(err.msg) < 200
     end
 
