@@ -20,9 +20,10 @@ file that also has unstaged changes, because the stages read files on disk. It r
 - **Test layout** (stage 0), on a commit that touches `test/` (any file type): **blocks** when the
   tests do not follow the shared test-layout convention (`.githooks/test-layout.jl`).
 - **Tense lint** (stage 0.5), via `.githooks/check.jl` on the staged diff: **advisory** — warns
-  when added lines in comments, docstrings, `README.md`, `KNOWN_ISSUES.md`, `docs/src/`,
-  `CLAUDE.md`, or `AGENTS.md` date their text or narrate history. The `Static checks` CI job runs
-  `.githooks/check.jl range` on pull requests and blocks on `changelog`, `tense`, and `format`.
+  when added lines in comments or docstrings under `src/` or `ext/`, `README.md`,
+  `KNOWN_ISSUES.md`, `docs/src/`, `CLAUDE.md`, or `AGENTS.md` date their text or narrate history.
+  The `Static checks` CI job runs `.githooks/check.jl range` on pull requests and blocks on
+  `changelog`, `tense`, and `format`.
 - **JuliaFormatter** (stage 1), on staged `.jl` files, with this repository's `.JuliaFormatter.toml`:
   **blocks** a file that is not formatted or fails to parse. Requires JuliaFormatter 2.14 or newer,
   loaded from `RESEARCH_HARNESS_JULIA` (default `~/.local/share/research-harness/julia`) or Julia's
