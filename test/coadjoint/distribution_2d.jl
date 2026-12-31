@@ -67,6 +67,9 @@ end
     @test isconcretetype(typeof(b))
     @test all(f -> isconcretetype(fieldtype(typeof(b), f)), fieldnames(typeof(b)))
     @test eltype(b) === T
+    @test eltype(typeof(b)) === T
+    @test eltype(CoadjointFourierBasis2D{T}) === T
+    @test eltype(CoadjointOrbitDistribution2D{T}) === T
     @test size(b) == (Nx, Ny)
     @test size(b, 1) == Nx
     @test size(b, 2) == Ny
@@ -393,6 +396,47 @@ end
     cubic_ref = real(tr(A_op * A_op * A_op)) / (T(48) * T(π)^4 * hbar^4)
     @test isapprox(invs.cubic_casimir, cubic_ref; rtol = (T === Float64 ? 1e-12 : 1e-5))
 
+    # Non-orthonormal complex orbitals with distinct weights separate Tr(A^3) from Tr(A^2 * A^T)
+    U_no = zeros(Complex{T}, Nx, Ny, 2)
+    U_no[1, 1, 1] = one(Complex{T})
+    U_no[1, 1, 2] = Complex{T}(T(0.3), T(0.4))
+    U_no[2, 1, 2] = Complex{T}(T(0.8), -T(0.2))
+    Λ_no = T[T(2.0), T(0.5)]
+    d_no = CoadjointOrbitDistribution2D(basis, U_no, Λ_no; q = q_custom)
+    invs_no = coadjoint_invariants(d_no)
+    U_no_mat = reshape(U_no, Nx * Ny, 2)
+    G_no = adjoint(U_no_mat) * U_no_mat
+    A_no = G_no * Diagonal(Λ_no)
+    @test typeof(invs_no.purity_casimir) === T
+    @test typeof(invs_no.cubic_casimir) === T
+    @test isapprox(invs_no.purity_casimir,
+        real(tr(A_no * A_no)) / (T(8) * T(π)^2 * hbar^2);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+    @test isapprox(invs_no.cubic_casimir,
+        real(tr(A_no * A_no * A_no)) / (T(48) * T(π)^4 * hbar^4);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
+    # Mean-subtracted potential energy avoids uniform-background cancellation on a tiny dipole
+    b_bg = CoadjointFourierBasis2D(T(4), T(4), 8, 8; hbar = one(T))
+    δ_bg = T === Float64 ? ldexp(one(T), -42) : ldexp(one(T), -16)
+    inv_s_bg = inv(T(8))
+    U_bg = fill(Complex{T}(inv_s_bg), 8, 8, 1)
+    U_bg[1, 1, 1] = Complex{T}((one(T) + δ_bg) * inv_s_bg)
+    U_bg[2, 3, 1] = Complex{T}((one(T) - δ_bg) * inv_s_bg)
+    d_bg = CoadjointOrbitDistribution2D(b_bg, U_bg, T[T(16)]; q = -T(1.5))
+    invs_bg = coadjoint_invariants(d_bg)
+    Δ_bg = Float64(T(2) * δ_bg)
+    ep_bg_ref = zero(Float64)
+    for mj in 1:8, mi in 1:8
+
+        θ_bg = 2π * ((mi - 1) / 8 + 2 * (mj - 1) / 8)
+        ep_bg_ref += Float64(b_bg.G_hat[mi, mj]) * 2.0 * Δ_bg^2 * (1.0 - cos(θ_bg))
+    end
+    ep_bg_ref *= 0.5 * (-1.5)^2 * Float64(b_bg.hx * b_bg.hy) / 64
+    @test typeof(invs_bg.energy_potential) === T
+    @test isapprox(invs_bg.energy_potential, T(ep_bg_ref);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
     # rescale_mass = true vs false when truncated
     d_full = CoadjointOrbitDistribution2D(basis, f0; rtol = zero(T), rescale_mass = false)
     d_tr_rescaled = CoadjointOrbitDistribution2D(
@@ -553,16 +597,28 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative or non-finite Λ, non-finite U, and concrete Bool arrays U / Λ
+    # Negative or non-finite Λ, non-finite U, and Bool arrays U / Λ (concrete and abstract eltypes)
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
         T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, bad_Λ)
     end
+    for bad_Λ_abs in (Real[true, one(T)], Real[one(T), false])
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution2D(
+            basis, U_ok, bad_Λ_abs)
+    end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution2D(
+        basis, zeros(Complex{T}, Nx, Ny, 1), Real[true])
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, falses(Nx, Ny, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, fill(Complex(true, false), Nx, Ny, 2), Λ_ok)
+    for bad_u_bool in (true, Complex(true, false))
+        U_abs_bool = Array{Number}(U_ok)
+        U_abs_bool[1, 1, 1] = bad_u_bool
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: U entries must be numeric, not Bool$" CoadjointOrbitDistribution2D(
+            basis, U_abs_bool, Λ_ok)
+    end
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -614,7 +670,7 @@ end
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, f_ok; rmax = bad_rmax)
     end
-    for bad_rtol in (-T(1e-6), T(NaN), T(Inf), -T(Inf))
+    for bad_rtol in (-T(1e-6), T(NaN), T(Inf), -T(Inf), true, false)
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, f_ok; rtol = bad_rtol)
     end
@@ -707,6 +763,10 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: workspace basis kind" coadjoint_step!(
         d, method, ws_1d_s, zero(T))
     @test d.U == U_before
+    ws_nothing = CoadjointWorkspace(basis, R, nothing)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_nothing, T(0.1))
+    @test d.U == U_before
 
     # Passing 2D workspace to 1D Fourier and Spline distributions throws ArgumentError
     d1_f = CoadjointOrbitDistribution(
@@ -725,6 +785,10 @@ end
     ws_other_T = CoadjointWorkspace(b_other_T, R; q = other_T(q))
     @test_throws r"^ArgumentError: coadjoint_step!: workspace element type" coadjoint_step!(
         d, method, ws_other_T, T(0.1))
+    @test d.U == U_before
+    ws_cross_data = CoadjointWorkspace(basis, R, ws_other_T.data)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_cross_data, T(0.1))
     @test d.U == U_before
 
     # Wrong (Nx, Ny)
@@ -769,10 +833,18 @@ end
         d, method, ws_r, T(0.1))
     @test d.U == U_before
 
-    # Non-finite τ
+    # Non-finite or Bool τ
     for bad_τ in (T(NaN), T(Inf), -T(Inf))
         @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
             d, method, ws, bad_τ)
+        @test d.U == U_before
+    end
+    for bad_b in (true, false)
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, ws, bad_b)
+        @test d.U == U_before
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, bad_b)
         @test d.U == U_before
     end
     if T === Float32
@@ -834,6 +906,29 @@ end
 
     tol_cons = T === Float64 ? 1e-12 : 1e-4
     tol_rev = T === Float64 ? 1e-12 : 1e-5
+
+    # Pure x- and y-mode plane-wave free propagation on non-square grid (Nx != Ny, Lx != Ly):
+    # acquires exact phase cis(-τ * Tx[2] / hbar) vs cis(-τ * Ty[2] / hbar), catching axis swaps.
+    @test Nx != Ny && Lx != Ly && basis.Tx[2] != basis.Ty[2]
+    inv_sqrt_N = inv(sqrt(T(Nx * Ny)))
+    U_px = Array{Complex{T}, 3}(undef, Nx, Ny, 1)
+    U_py = Array{Complex{T}, 3}(undef, Nx, Ny, 1)
+    for j in 1:Ny, i in 1:Nx
+
+        U_px[i, j, 1] = inv_sqrt_N * cis(basis.kx[2] * basis.x[i])
+        U_py[i, j, 1] = inv_sqrt_N * cis(basis.ky[2] * basis.y[j])
+    end
+    for ord in (2, 4), (U_pw, T_axis) in ((U_px, basis.Tx[2]), (U_py, basis.Ty[2]))
+
+        d_pw = CoadjointOrbitDistribution2D(basis, U_pw, T[one(T)]; q)
+        ws_pw = CoadjointWorkspace(d_pw)
+        τ_pw = T(0.37)
+        coadjoint_step!(d_pw, CoadjointSplitting(ord), ws_pw, τ_pw)
+        @test eltype(d_pw.U) === Complex{T}
+        expected_phase = cis(-τ_pw * T_axis / hbar)
+        @test maximum(abs, d_pw.U .- (expected_phase .* U_pw)) <
+              (T === Float64 ? 1e-13 : 5e-5)
+    end
 
     for ord in (2, 4)
         method = CoadjointSplitting(ord)

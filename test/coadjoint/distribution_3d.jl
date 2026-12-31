@@ -382,6 +382,46 @@ end
     @test isapprox(invs.purity_casimir, purity_ref; rtol = (T === Float64 ? 1e-12 : 1e-4))
     @test isapprox(invs.cubic_casimir, cubic_ref; rtol = (T === Float64 ? 1e-12 : 1e-4))
 
+    # Non-orthonormal complex orbitals with distinct weights separate Tr(A^3) from Tr(A^2 * A^T)
+    U_no = zeros(Complex{T}, Nx, Ny, Nz, 2)
+    U_no[1, 1, 1, 1] = one(Complex{T})
+    U_no[1, 1, 1, 2] = Complex{T}(T(0.3), T(0.4))
+    U_no[2, 1, 1, 2] = Complex{T}(T(0.8), -T(0.2))
+    Λ_no = T[T(2.0), T(0.5)]
+    d_no = CoadjointOrbitDistribution3D(basis, U_no, Λ_no; q = q_custom)
+    invs_no = coadjoint_invariants(d_no)
+    U_no_mat = reshape(U_no, Nx * Ny * Nz, 2)
+    G_no = adjoint(U_no_mat) * U_no_mat
+    A_no = G_no * Diagonal(Λ_no)
+    @test typeof(invs_no.purity_casimir) === T
+    @test typeof(invs_no.cubic_casimir) === T
+    @test isapprox(invs_no.purity_casimir,
+        real(tr(A_no * A_no)) / (T(16) * T(π)^3 * hbar^3);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+    @test isapprox(invs_no.cubic_casimir,
+        real(tr(A_no * A_no * A_no)) / (T(192) * T(π)^6 * hbar^6);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
+    # Mean-subtracted potential energy avoids uniform-background cancellation on a tiny dipole
+    b_bg = CoadjointFourierBasis3D(T(4), T(4), T(4), 8, 8, 4; hbar = one(T))
+    δ_bg = T === Float64 ? ldexp(one(T), -42) : ldexp(one(T), -16)
+    inv_s_bg = inv(T(16))
+    U_bg = fill(Complex{T}(inv_s_bg), 8, 8, 4, 1)
+    U_bg[1, 1, 1, 1] = Complex{T}((one(T) + δ_bg) * inv_s_bg)
+    U_bg[2, 3, 2, 1] = Complex{T}((one(T) - δ_bg) * inv_s_bg)
+    d_bg = CoadjointOrbitDistribution3D(b_bg, U_bg, T[T(64)]; q = -T(1.5))
+    invs_bg = coadjoint_invariants(d_bg)
+    Δ_bg = Float64(T(2) * δ_bg)
+    ep_bg_ref = zero(Float64)
+    for ml in 1:4, mj in 1:8, mi in 1:8
+        θ_bg = 2π * ((mi - 1) / 8 + 2 * (mj - 1) / 8 + (ml - 1) / 4)
+        ep_bg_ref += Float64(b_bg.G_hat[mi, mj, ml]) * 2.0 * Δ_bg^2 * (1.0 - cos(θ_bg))
+    end
+    ep_bg_ref *= 0.5 * (-1.5)^2 * Float64(b_bg.dV) / 256
+    @test typeof(invs_bg.energy_potential) === T
+    @test isapprox(invs_bg.energy_potential, T(ep_bg_ref);
+        rtol = (T === Float64 ? 1e-12 : 1e-5))
+
     # Analytic 3D single-mode potential energy: E_pot = q^2 * A^2 * V / (4 * k^2)
     V_tot = Lx * Ly * Lz
     n0 = T(1.5)
@@ -593,16 +633,28 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative, non-finite, or concrete Bool arrays Λ and U
+    # Negative, non-finite, or Bool arrays Λ and U (concrete and abstract eltypes)
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
         T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
             basis, U_ok, bad_Λ)
     end
+    for bad_Λ_abs in (Real[true, one(T)], Real[one(T), false])
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution3D(
+            basis, U_ok, bad_Λ_abs)
+    end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution3D(
+        basis, zeros(Complex{T}, Nx, Ny, Nz, 1), Real[true])
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, falses(Nx, Ny, Nz, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, fill(Complex(true, false), Nx, Ny, Nz, 2), Λ_ok)
+    for bad_u_bool in (true, Complex(true, false))
+        U_abs_bool = Array{Number}(U_ok)
+        U_abs_bool[1, 1, 1, 1] = bad_u_bool
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool$" CoadjointOrbitDistribution3D(
+            basis, U_abs_bool, Λ_ok)
+    end
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)
@@ -766,6 +818,10 @@ end
     @test_throws r"^ArgumentError: coadjoint_step!: workspace element type" coadjoint_step!(
         d, method, ws_other_T, T(0.1))
     @test d.U == U_before
+    ws_cross_data = CoadjointWorkspace(basis, R, ws_other_T.data)
+    @test_throws r"^ArgumentError: coadjoint_step!: workspace data type" coadjoint_step!(
+        d, method, ws_cross_data, T(0.1))
+    @test d.U == U_before
 
     # Wrong (Nx, Ny, Nz)
     for (nx2, ny2, nz2) in ((Nx + 2, Ny, Nz), (Nx, Ny + 2, Nz), (Nx, Ny, Nz + 2))
@@ -828,9 +884,14 @@ end
             d, method, ws, bad_τ)
         @test d.U == U_before
     end
-    @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
-        d, method, ws, true)
-    @test d.U == U_before
+    for bad_b in (true, false)
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, ws, bad_b)
+        @test d.U == U_before
+        @test_throws r"^ArgumentError: coadjoint_step!: τ must be a real number, got Bool" coadjoint_step!(
+            d, method, bad_b)
+        @test d.U == U_before
+    end
     if T === Float32
         @test_throws r"^ArgumentError: the step τ is not finite" coadjoint_step!(
             d, method, ws, 1.0e40)
@@ -897,20 +958,31 @@ end
     tol_cons = T === Float64 ? 1e-12 : 5e-4
     tol_rev = T === Float64 ? 1e-11 : 5e-4
 
-    # Pure z-mode plane-wave free propagation acquires exact phase cis(-τ * Tz[2] / hbar)
-    # Verifies the z-axis kinetic phase phz[l] in both precisions
-    inv_sqrt_N = inv(sqrt(T(Nx * Ny * Nz)))
-    U_pz = Array{Complex{T}, 4}(undef, Nx, Ny, Nz, 1)
-    for l in 1:Nz, j in 1:Ny, i in 1:Nx
-        U_pz[i, j, l, 1] = inv_sqrt_N * cis(basis.kz[2] * basis.z[l])
+    # Pure x-, y-, and z-mode plane-wave free propagation on non-square grid (Nx != Ny != Nz,
+    # Lx != Ly != Lz): verifies each factored 1D kinetic phase phx, phy, phz in both precisions.
+    b_ns = CoadjointFourierBasis3D(
+        (zero(T), T(4π)), (zero(T), T(3π)), (zero(T), T(2.5π)), 8, 6, 4; hbar)
+    @test b_ns.Nx != b_ns.Ny && b_ns.Ny != b_ns.Nz && b_ns.Nx != b_ns.Nz
+    @test b_ns.Tx[2] != b_ns.Ty[2] && b_ns.Ty[2] != b_ns.Tz[2] && b_ns.Tx[2] != b_ns.Tz[2]
+    inv_sqrt_N_ns = inv(sqrt(T(length(b_ns))))
+    U_px = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    U_py = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    U_pz = Array{Complex{T}, 4}(undef, b_ns.Nx, b_ns.Ny, b_ns.Nz, 1)
+    for l in 1:b_ns.Nz, j in 1:b_ns.Ny, i in 1:b_ns.Nx
+        U_px[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.kx[2] * b_ns.x[i])
+        U_py[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.ky[2] * b_ns.y[j])
+        U_pz[i, j, l, 1] = inv_sqrt_N_ns * cis(b_ns.kz[2] * b_ns.z[l])
     end
-    for ord in (2, 4)
-        d_pz = CoadjointOrbitDistribution3D(basis, U_pz, T[one(T)]; q)
-        ws_pz = CoadjointWorkspace(d_pz)
+    for ord in (2, 4),
+        (U_pw, T_axis) in ((U_px, b_ns.Tx[2]), (U_py, b_ns.Ty[2]), (U_pz, b_ns.Tz[2]))
+
+        d_pw = CoadjointOrbitDistribution3D(b_ns, U_pw, T[one(T)]; q)
+        ws_pw = CoadjointWorkspace(d_pw)
         τ_pw = T(0.37)
-        coadjoint_step!(d_pz, CoadjointSplitting(ord), ws_pz, τ_pw)
-        expected_phase = cis(-τ_pw * basis.Tz[2] / hbar)
-        @test maximum(abs, d_pz.U .- (expected_phase .* U_pz)) <
+        coadjoint_step!(d_pw, CoadjointSplitting(ord), ws_pw, τ_pw)
+        @test eltype(d_pw.U) === Complex{T}
+        expected_phase = cis(-τ_pw * T_axis / hbar)
+        @test maximum(abs, d_pw.U .- (expected_phase .* U_pw)) <
               (T === Float64 ? 1e-13 : 5e-5)
     end
 

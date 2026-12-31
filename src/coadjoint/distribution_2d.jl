@@ -42,17 +42,6 @@ function _check_coadjoint_axis_2d(::Type{T}, domain::Tuple{Real, Real}, N::Integ
     return a, b, L, N_int, h, hv
 end
 
-function _validate_basis_2d_hbar(::Type{T}, hbar::Real) where {T <: Union{Float32, Float64}}
-    !(hbar isa Bool) || throw(ArgumentError(
-        "CoadjointFourierBasis2D: hbar must be a real number, got Bool $hbar"))
-    hbar_T = convert(T, hbar)
-    isfinite(hbar_T) && hbar_T > zero(T) || throw(ArgumentError(
-        "CoadjointFourierBasis2D: hbar must be finite and positive in $T, got $hbar (converted to $hbar_T)"))
-    hbar_T >= floatmin(T) || throw(ArgumentError(
-        "CoadjointFourierBasis2D: hbar must be ≥ floatmin($T) = $(floatmin(T)), got subnormal $hbar_T"))
-    return hbar_T
-end
-
 function _fourier_wavenumbers(::Type{T}, N::Int, L::T) where {T <: Union{Float32, Float64}}
     half_N = N ÷ 2
     k_scale = (T(2) * T(π)) / L
@@ -178,7 +167,7 @@ struct CoadjointFourierBasis2D{T <: Union{Float32, Float64}} <: AbstractCoadjoin
     function CoadjointFourierBasis2D{T}(
             x_domain::Tuple{Real, Real}, y_domain::Tuple{Real, Real},
             Nx::Integer, Ny::Integer; hbar::Real) where {T <: Union{Float32, Float64}}
-        hbar_T = _validate_basis_2d_hbar(T, hbar)
+        hbar_T = _validate_basis_nd_hbar(T, hbar, "CoadjointFourierBasis2D")
         ax, bx, Lx, Nx_int, hx, hvx = _check_coadjoint_axis_2d(
             T, x_domain, Nx, hbar_T, "x")
         ay, by, Ly, Ny_int, hy, hvy = _check_coadjoint_axis_2d(
@@ -218,51 +207,10 @@ function CoadjointFourierBasis2D(
 end
 
 Base.eltype(::CoadjointFourierBasis2D{T}) where {T} = T
+Base.eltype(::Type{CoadjointFourierBasis2D{T}}) where {T} = T
 Base.size(b::CoadjointFourierBasis2D) = (b.Nx, b.Ny)
 Base.size(b::CoadjointFourierBasis2D, dim::Integer) = size(b.k2, dim)
 Base.length(b::CoadjointFourierBasis2D) = b.Nx * b.Ny
-
-function _validate_charge_2d(
-        ::Type{T}, q::Real, caller::AbstractString) where {T <: Union{Float32, Float64}}
-    !(q isa Bool) || throw(ArgumentError(
-        "$caller: q must be a real number, got Bool $q"))
-    q_T = convert(T, q)
-    isfinite(q_T) && !iszero(q_T) || throw(ArgumentError(
-        "$caller: q must be finite and nonzero in $T, got $q (converted to $q_T)"))
-    return q_T
-end
-
-function _validate_orbit_factors_2d(basis::CoadjointFourierBasis2D{T},
-        U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real},
-        q::Real) where {T <: Union{Float32, Float64}}
-    Base.require_one_based_indexing(U, Λ)
-    Nx, Ny = basis.Nx, basis.Ny
-    (size(U, 1) == Nx && size(U, 2) == Ny) || throw(DimensionMismatch(
-        "CoadjointOrbitDistribution2D: U has spatial size ($(size(U, 1)), $(size(U, 2))), " *
-        "expected ($Nx, $Ny)"))
-    R = size(U, 3)
-    length(Λ) == R || throw(DimensionMismatch(
-        "CoadjointOrbitDistribution2D: Λ has length $(length(Λ)), expected $R"))
-    N_tot = length(basis)
-    1 <= R <= N_tot || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: rank R = $R must lie in 1:$N_tot"))
-    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
-    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
-        throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: U entries must be numeric, not Bool"))
-    eltype(Λ) !== Bool ||
-        throw(ArgumentError(
-            "CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool"))
-    U_T = Array{Complex{T}, 3}(U)
-    Λ_T = Vector{T}(Λ)
-    all(isfinite, U_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: U contains non-finite entries in Complex{$T}"))
-    all(isfinite, Λ_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: Λ contains non-finite entries in $T"))
-    all(>=(zero(T)), Λ_T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: Λ entries must be non-negative in $T"))
-    return q_T, U_T, Λ_T
-end
 
 @doc raw"""
     CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
@@ -337,7 +285,7 @@ gives a warning.
 cubic_casimir, max_orthonormality_error)` with every field of type `T`:
 
   - exact 2D periodic Poisson solve ``-\Delta \phi = q (n - \bar{n})`` on the modes without a
-    Nyquist index, `energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
+    Nyquist index, `energy_potential = T(0.5) * q * hx * hy * sum((n - n_bar) * ϕ)`, exact
     `energy == energy_kinetic + energy_potential`;
   - `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)` and
     `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`;
@@ -359,7 +307,8 @@ mutable struct CoadjointOrbitDistribution2D{T <: Union{Float32, Float64}}
             U::AbstractArray{<:Number, 3}, Λ::AbstractVector{<:Real};
             q::Real = -one(T), B0::Real = zero(T),
             losses::NamedTuple = _no_losses(T)) where {T <: Union{Float32, Float64}}
-        q_T, U_T, Λ_T = _validate_orbit_factors_2d(basis, U, Λ, q)
+        q_T, U_T, Λ_T = _validate_orbit_factors_nd(
+            basis, U, Λ, q, "CoadjointOrbitDistribution2D")
         B0_T = _validate_magnetic_field_2d(
             T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointOrbitDistribution2D")
         losses_T = _validate_losses(T, losses, "CoadjointOrbitDistribution2D")
@@ -370,23 +319,6 @@ end
 # Periods of the velocity lattice of each axis
 function _velocity_periods(basis::CoadjointFourierBasis2D{T}) where {T}
     return T(basis.Nx) * basis.hvx, T(basis.Ny) * basis.hvy
-end
-
-function _canonical_unit_orbital_2d(
-        basis::CoadjointFourierBasis2D{T}) where {T <: Union{Float32, Float64}}
-    U = zeros(Complex{T}, basis.Nx, basis.Ny, 1)
-    U[1, 1, 1] = one(Complex{T})
-    return U
-end
-
-function _validate_rtol_2d(
-        ::Type{T}, rtol::Real) where {T <: Union{Float32, Float64}}
-    !(rtol isa Bool) || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: rtol must be a real number, got Bool $rtol"))
-    rtol_T = convert(T, rtol)
-    isfinite(rtol_T) && rtol_T >= zero(T) || throw(ArgumentError(
-        "CoadjointOrbitDistribution2D: rtol must be finite and ≥ 0 in $T, got $rtol"))
-    return rtol_T
 end
 
 function _build_positive_factor_2d(
@@ -442,8 +374,8 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T}, f0;
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "CoadjointOrbitDistribution2D: rmax = $rmax must be an integer in 1:$N_tot"))
-    rtol_T = _validate_rtol_2d(T, rtol)
-    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
+    rtol_T = _validate_rtol_nd(T, rtol, "CoadjointOrbitDistribution2D")
+    q_T = _validate_charge(T, q, "CoadjointOrbitDistribution2D")
 
     A = _build_positive_factor_2d(basis, f0)
     F = svd!(A)
@@ -456,7 +388,7 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T}, f0;
         T, "CoadjointOrbitDistribution2D", kept, sum(Λ_all), lattice)
 
     if iszero(Λ_all[1])
-        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_nd(basis),
             zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
@@ -515,8 +447,8 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
         "CoadjointOrbitDistribution2D: rx = $rx must be an integer in 1:$(basis.Nx)"))
     !(ry isa Bool) && 1 <= ry <= basis.Ny || throw(ArgumentError(
         "CoadjointOrbitDistribution2D: ry = $ry must be an integer in 1:$(basis.Ny)"))
-    rtol_T = _validate_rtol_2d(T, rtol)
-    q_T = _validate_charge_2d(T, q, "CoadjointOrbitDistribution2D")
+    rtol_T = _validate_rtol_nd(T, rtol, "CoadjointOrbitDistribution2D")
+    q_T = _validate_charge(T, q, "CoadjointOrbitDistribution2D")
 
     Ax = _build_separable_factor_1d(
         T, basis.x, basis.vx, basis.hx, basis.hvx, gx, Fvx, "x")
@@ -537,7 +469,7 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
         sum(Λx_all) * sum(Λy_all), lattice_x, lattice_y)
 
     if iszero(Λx_all[1]) || iszero(Λy_all[1])
-        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_nd(basis),
             zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
@@ -556,7 +488,7 @@ function CoadjointOrbitDistribution2D(basis::CoadjointFourierBasis2D{T},
     sort!(pairs; by = p -> (-p[1], p[2], p[3]))
 
     if iszero(pairs[1][1])
-        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_2d(basis),
+        return CoadjointOrbitDistribution2D(basis, _canonical_unit_orbital_nd(basis),
             zeros(T, 1); q = q_T, losses = report(zero(T)))
     end
 
@@ -661,8 +593,8 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
     N_tot = length(basis)
     !(rmax isa Bool) && 1 <= rmax <= N_tot || throw(ArgumentError(
         "$caller: rmax = $rmax must be an integer in 1:$N_tot"))
-    rtol_T = _validate_rtol_2d(T, rtol)
-    q_T = _validate_charge_2d(T, q, caller)
+    rtol_T = _validate_rtol_nd(T, rtol, caller)
+    q_T = _validate_charge(T, q, caller)
     B0_T = _validate_magnetic_field_2d(
         T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, caller)
     ux, uy = _validate_drift_2d(T, drift, caller)
@@ -703,7 +635,7 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
 
     lattice = _landau_losses_2d(basis, g_xy, F_perp, (ux, uy), q_T, A...)
     report(kept, total) = _report_losses(T, caller, kept, total, lattice...)
-    zero_state() = (_canonical_unit_orbital_2d(basis), zeros(T, 1), q_T, B0_T,
+    zero_state() = (_canonical_unit_orbital_nd(basis), zeros(T, 1), q_T, B0_T,
         report(zero(T), zero(T)))
 
     w_sum = sum(w)
@@ -751,56 +683,9 @@ function _landau_orbitals_2d(basis::CoadjointFourierBasis2D{T}, g_xy, F_perp,
 end
 
 Base.eltype(::CoadjointOrbitDistribution2D{T}) where {T} = T
+Base.eltype(::Type{CoadjointOrbitDistribution2D{T}}) where {T} = T
 Base.size(d::CoadjointOrbitDistribution2D) = size(d.U)
 Base.size(d::CoadjointOrbitDistribution2D, dim::Integer) = size(d.U, dim)
-
-function _check_distribution_2d_shape(
-        d::CoadjointOrbitDistribution2D, context::AbstractString)
-    length(d.Λ) == size(d.U, 3) || throw(DimensionMismatch(
-        "$context: d.Λ has length $(length(d.Λ)), expected $(size(d.U, 3))"))
-    return nothing
-end
-
-# 2D purity Casimir Tr((G_ov Λ)^2) / (8π^2 ħ^2) and cubic Casimir
-# Re(Tr((G_ov Λ)^3)) / (48π^4 ħ^4) for Hermitian G_ov.
-function _casimirs_2d(
-        G_ov::Matrix{Complex{T}}, Λ::Vector{T}, hbar::T) where {T <:
-                                                                Union{Float32, Float64}}
-    R = length(Λ)
-
-    # t2 = Tr((G_ov * Diagonal(Λ))^2)
-    t2 = zero(T)
-    @inbounds for b in 1:R
-        lb = Λ[b]
-        iszero(lb) && continue
-        for a in 1:R
-            la = Λ[a]
-            iszero(la) && continue
-            t2 += (la * lb) * abs2(G_ov[a, b])
-        end
-    end
-
-    # t3 = Re(Tr((G_ov * Diagonal(Λ))^3))
-    A = Matrix{Complex{T}}(undef, R, R)
-    @inbounds for b in 1:R
-        lb = Λ[b]
-        for a in 1:R
-            A[a, b] = G_ov[a, b] * lb
-        end
-    end
-    A2 = A * A
-    t3 = zero(T)
-    @inbounds for b in 1:R
-        for a in 1:R
-            t3 += real(A2[a, b] * A[b, a])
-        end
-    end
-
-    h2 = hbar * hbar
-    purity = t2 / ((T(8) * T(π)^2) * h2)
-    cubic = t3 / ((T(48) * (T(π)^2 * T(π)^2)) * (h2 * h2))
-    return purity, cubic
-end
 
 @doc raw"""
     coadjoint_invariants(d::CoadjointOrbitDistribution2D{T})
@@ -811,7 +696,7 @@ fields `mass`, `energy_kinetic`, `energy_potential`, `energy`, `momentum_x`, `mo
 
 Solves the zero-mean 2D periodic Poisson equation ``-\Delta \phi = q (n - \bar{n})`` spectrally
 using `d.basis.G_hat` on the modes without a Nyquist index, with
-`energy_potential = T(0.5) * q * hx * hy * dot(n, ϕ)`, exact
+`energy_potential = T(0.5) * q * hx * hy * sum((n - n_bar) * ϕ)`, exact
 `energy == energy_kinetic + energy_potential`,
 `max_orthonormality_error = max_{a,b} |(U_mat' * U_mat - I_R)[a, b]|`,
 `purity_casimir = Tr((G_ov Λ)^2) / (8π^2 ħ^2)`, and `cubic_casimir = Tr((G_ov Λ)^3) / (48π^4 ħ^4)`.
@@ -823,451 +708,14 @@ FFTs, `Λ^2`, `Λ^3`, `ħ^2`, `ħ^4`), so a state or basis whose values approach
 """
 function coadjoint_invariants(
         d::CoadjointOrbitDistribution2D{T}) where {T <: Union{Float32, Float64}}
-    _check_distribution_2d_shape(d, "coadjoint_invariants")
-    basis = d.basis
-    U = d.U
-    Λ = d.Λ
-    q = d.q
-    Nx, Ny, R = size(U)
-    inv_hxhy = inv(basis.hx * basis.hy)
-
-    n = Matrix{T}(undef, Nx, Ny)
-    n_c = Matrix{Complex{T}}(undef, Nx, Ny)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        s = zero(T)
-        for a in 1:R
-            s += Λ[a] * abs2(U[i, j, a])
-        end
-        nij = s * inv_hxhy
-        n[i, j] = nij
-        n_c[i, j] = Complex{T}(nij)
-    end
-
-    n_hat = fft(n_c)
-    ϕ_hat = Matrix{Complex{T}}(undef, Nx, Ny)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ϕ_hat[i, j] = (q * basis.G_hat[i, j]) * n_hat[i, j]
-    end
-    ϕ = real.(ifft(ϕ_hat))
-
-    mass = (basis.hx * basis.hy) * sum(n)
-    energy_potential = (T(0.5) * q) * (basis.hx * basis.hy) * dot(n, ϕ)
-
-    energy_kinetic = zero(T)
-    momentum_x = zero(T)
-    momentum_y = zero(T)
-    vx, vy = basis.vx, basis.vy
-    if iszero(d.B0)
-        Uk = fft(U, (1, 2))
-        inv_N = inv(T(Nx) * T(Ny))
-        Tx, Ty = basis.Tx, basis.Ty
-        @inbounds for a in 1:R
-            la = Λ[a] * inv_N
-            iszero(la) && continue
-            for j in 1:Ny
-                tyj = Ty[j]
-                vyj = vy[j]
-                for i in 1:Nx
-                    a2 = abs2(Uk[i, j, a])
-                    w = la * a2
-                    energy_kinetic += w * Tx[i] + w * tyj
-                    momentum_x += w * vx[i]
-                    momentum_y += w * vyj
-                end
-            end
-        end
-    else
-        ax = first(basis.x_domain)
-        ay = first(basis.y_domain)
-        qB0 = q * d.B0
-        Vmax_x = (T(π) * basis.hbar) / basis.hx
-        Vmax_y = (T(π) * basis.hbar) / basis.hy
-        G_xy = _build_landau_gauge_xy(T, basis.x, basis.y, ax, ay, q, d.B0, basis.hbar)
-        Ux_buf = Matrix{Complex{T}}(undef, Nx, Ny)
-        Uy_buf = Matrix{Complex{T}}(undef, Nx, Ny)
-        plan_fx = plan_fft!(Ux_buf, 1)
-        plan_fy = plan_fft!(Uy_buf, 2)
-        invNx = inv(T(Nx))
-        invNy = inv(T(Ny))
-        for a in 1:R
-            la = Λ[a]
-            iszero(la) && continue
-            @inbounds for j in 1:Ny, i in 1:Nx
-
-                u = U[i, j, a]
-                Ux_buf[i, j] = G_xy[i, j] * u
-                Uy_buf[i, j] = u
-            end
-            mul!(Ux_buf, plan_fx, Ux_buf)
-            mul!(Uy_buf, plan_fy, Uy_buf)
-            wx = la * invNx
-            wy = la * invNy
-            @inbounds for j in 1:Ny
-                qB0_dy = qB0 * (basis.y[j] - ay)
-                vyj = vy[j]
-                for i in 1:Nx
-                    v1 = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
-                    v2 = _wrap_brillouin(vyj - qB0 * (basis.x[i] - ax), Vmax_y)
-                    ax2 = wx * abs2(Ux_buf[i, j])
-                    ay2 = wy * abs2(Uy_buf[i, j])
-                    energy_kinetic += T(0.5) * (ax2 * (v1 * v1) + ay2 * (v2 * v2))
-                    momentum_x += ax2 * v1
-                    momentum_y += ay2 * v2
-                end
-            end
-        end
-    end
-
-    U_mat = reshape(U, Nx * Ny, R)
-    G_ov = Matrix{Complex{T}}(adjoint(U_mat) * U_mat)
-    purity_casimir, cubic_casimir = _casimirs_2d(G_ov, Λ, basis.hbar)
-    max_orthonormality_error = _max_gram_error(G_ov)
+    _check_distribution_nd_shape(d, "coadjoint_invariants")
+    mass, energy_potential = _invariants_nd_density_potential(d.basis, d.U, d.Λ, d.q)
+    energy_kinetic, momentum_x, momentum_y = _invariants_nd_kinetic(
+        d.basis, d.U, d.Λ, d.q, d.B0)
+    purity_casimir, cubic_casimir, max_orthonormality_error = _invariants_nd_orbit(
+        d.basis, d.U, d.Λ)
     energy = energy_kinetic + energy_potential
 
     return (; mass, energy_kinetic, energy_potential, energy,
         momentum_x, momentum_y, purity_casimir, cubic_casimir, max_orthonormality_error)
-end
-
-struct _Fourier2DWorkspaceData{
-    T <: Union{Float32, Float64}, PFU, PBU, PF2, PB2, PFXU, PBXU, PFYU, PBYU
-}
-    q::T
-    B0::T
-    G_xy::Matrix{Complex{T}}
-    n::Matrix{T}
-    ϕ::Matrix{T}
-    n_c::Matrix{Complex{T}}
-    n_hat::Matrix{Complex{T}}
-    ϕ_hat::Matrix{Complex{T}}
-    ϕ_c::Matrix{Complex{T}}
-    plan_fft_U::PFU
-    plan_ifft_U::PBU
-    plan_fft_2d::PF2
-    plan_ifft_2d::PB2
-    plan_fx_U::PFXU
-    plan_bx_U::PBXU
-    plan_fy_U::PFYU
-    plan_by_U::PBYU
-end
-
-function _build_workspace_data_2d(
-        basis::CoadjointFourierBasis2D{T}, R::Int, q::T,
-        B0::T) where {T <: Union{Float32, Float64}}
-    Nx, Ny = basis.Nx, basis.Ny
-    G_xy = _build_landau_gauge_xy(
-        T, basis.x, basis.y, first(basis.x_domain), first(basis.y_domain),
-        q, B0, basis.hbar)
-    n = Matrix{T}(undef, Nx, Ny)
-    ϕ = Matrix{T}(undef, Nx, Ny)
-    n_c = zeros(Complex{T}, Nx, Ny)
-    n_hat = zeros(Complex{T}, Nx, Ny)
-    ϕ_hat = zeros(Complex{T}, Nx, Ny)
-    ϕ_c = zeros(Complex{T}, Nx, Ny)
-    U_plan = zeros(Complex{T}, Nx, Ny, R)
-    plan_fft_U = plan_fft!(U_plan, (1, 2))
-    plan_ifft_U = plan_ifft!(U_plan, (1, 2))
-    plan_fft_2d = plan_fft(n_c)
-    plan_ifft_2d = plan_ifft(ϕ_hat)
-    plan_fx_U = plan_fft!(U_plan, 1)
-    plan_bx_U = plan_ifft!(U_plan, 1)
-    plan_fy_U = plan_fft!(U_plan, 2)
-    plan_by_U = plan_ifft!(U_plan, 2)
-    return _Fourier2DWorkspaceData(
-        q, B0, G_xy, n, ϕ, n_c, n_hat, ϕ_hat, ϕ_c,
-        plan_fft_U, plan_ifft_U, plan_fft_2d, plan_ifft_2d,
-        plan_fx_U, plan_bx_U, plan_fy_U, plan_by_U)
-end
-
-function CoadjointWorkspace(
-        basis::CoadjointFourierBasis2D{T}, rank::Integer;
-        q::Real = -one(T), B0::Real = zero(T)) where {T <: Union{Float32, Float64}}
-    !(rank isa Bool) || throw(ArgumentError(
-        "CoadjointWorkspace: rank must be an integer in 1:$(length(basis)), got Bool $rank"))
-    r = _validate_workspace_rank(length(basis), rank)
-    q_T = _validate_charge_2d(T, q, "CoadjointWorkspace")
-    B0_T = _validate_magnetic_field_2d(
-        T, basis.Lx, basis.Ly, basis.hbar, q_T, B0, "CoadjointWorkspace")
-    data = _build_workspace_data_2d(basis, r, q_T, B0_T)
-    return CoadjointWorkspace(basis, r, data)
-end
-
-function CoadjointWorkspace(
-        d::CoadjointOrbitDistribution2D{T}) where {T <: Union{Float32, Float64}}
-    _check_distribution_2d_shape(d, "CoadjointWorkspace")
-    return CoadjointWorkspace(d.basis, size(d.U, 3); q = d.q, B0 = d.B0)
-end
-
-function _check_coadjoint_workspace_2d(d::CoadjointOrbitDistribution2D{TD},
-        ws::CoadjointWorkspace{TW},
-        context::AbstractString = "coadjoint_step!") where {TD, TW}
-    _check_distribution_2d_shape(d, context)
-    if !(ws.basis isa CoadjointFourierBasis2D) || !(ws.data isa _Fourier2DWorkspaceData)
-        throw(ArgumentError(
-            "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
-            "distribution basis kind (CoadjointFourierBasis2D)"))
-    end
-    TD === TW || throw(ArgumentError(
-        "$context: workspace element type $TW does not match distribution element type $TD"))
-    (ws.basis.Nx == d.basis.Nx && ws.basis.Ny == d.basis.Ny) || throw(ArgumentError(
-        "$context: workspace grid size ($(ws.basis.Nx), $(ws.basis.Ny)) does not match " *
-        "distribution grid size ($(d.basis.Nx), $(d.basis.Ny))"))
-    ws.basis.x_domain == d.basis.x_domain || throw(ArgumentError(
-        "$context: workspace x_domain $(ws.basis.x_domain) does not match " *
-        "distribution x_domain $(d.basis.x_domain)"))
-    ws.basis.y_domain == d.basis.y_domain || throw(ArgumentError(
-        "$context: workspace y_domain $(ws.basis.y_domain) does not match " *
-        "distribution y_domain $(d.basis.y_domain)"))
-    ws.basis.hbar == d.basis.hbar || throw(ArgumentError(
-        "$context: workspace hbar $(ws.basis.hbar) does not match " *
-        "distribution hbar $(d.basis.hbar)"))
-    ws.data.q == d.q || throw(ArgumentError(
-        "$context: workspace charge q $(ws.data.q) does not match " *
-        "distribution charge q $(d.q)"))
-    ws.data.B0 == d.B0 || throw(ArgumentError(
-        "$context: workspace magnetic field B0 $(ws.data.B0) does not match " *
-        "distribution magnetic field B0 $(d.B0)"))
-    R = size(d.U, 3)
-    ws.rank == R || throw(ArgumentError(
-        "$context: workspace rank $(ws.rank) does not match distribution rank $R"))
-    return nothing
-end
-
-function _fourier_2d_density_potential!(data::_Fourier2DWorkspaceData{T},
-        basis::CoadjointFourierBasis2D{T}, U::Array{Complex{T}, 3},
-        Λ::Vector{T}) where {T <: Union{Float32, Float64}}
-    Nx, Ny, R = size(U)
-    n = data.n
-    ϕ = data.ϕ
-    n_c = data.n_c
-    n_hat = data.n_hat
-    ϕ_hat = data.ϕ_hat
-    ϕ_c = data.ϕ_c
-    q = data.q
-    inv_hxhy = inv(basis.hx * basis.hy)
-
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        s = zero(T)
-        for a in 1:R
-            s += Λ[a] * abs2(U[i, j, a])
-        end
-        nij = s * inv_hxhy
-        n[i, j] = nij
-        n_c[i, j] = Complex{T}(nij)
-    end
-    mul!(n_hat, data.plan_fft_2d, n_c)
-    G_hat = basis.G_hat
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ϕ_hat[i, j] = (q * G_hat[i, j]) * n_hat[i, j]
-    end
-    mul!(ϕ_c, data.plan_ifft_2d, ϕ_hat)
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ϕ[i, j] = real(ϕ_c[i, j])
-    end
-    return ϕ
-end
-
-function _fourier_2d_magnetic_x_shear!(U::Array{Complex{T}, 3},
-        basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_x::T) where {T <: Union{Float32, Float64}}
-    Nx, Ny, R = size(U)
-    hbar = basis.hbar
-    qB0 = data.q * data.B0
-    ay = first(basis.y_domain)
-    Vmax_x = (T(π) * hbar) / basis.hx
-    vx = basis.vx
-    y = basis.y
-    G_xy = data.G_xy
-
-    @inbounds for a in 1:R, j in 1:Ny, i in 1:Nx
-        U[i, j, a] *= G_xy[i, j]
-    end
-    mul!(U, data.plan_fx_U, U)
-    @inbounds for j in 1:Ny
-        qB0_dy = qB0 * (y[j] - ay)
-        for i in 1:Nx
-            v = _wrap_brillouin(vx[i] + qB0_dy, Vmax_x)
-            iszero(v) && continue
-            θ = -(τ_x * ((v * T(0.5)) * v)) / hbar
-            p = cis(θ)
-            for a in 1:R
-                U[i, j, a] *= p
-            end
-        end
-    end
-    mul!(U, data.plan_bx_U, U)
-    @inbounds for a in 1:R, j in 1:Ny, i in 1:Nx
-        U[i, j, a] *= conj(G_xy[i, j])
-    end
-    return nothing
-end
-
-function _fourier_2d_magnetic_y_shear!(U::Array{Complex{T}, 3},
-        basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_y::T) where {T <: Union{Float32, Float64}}
-    Nx, Ny, R = size(U)
-    hbar = basis.hbar
-    qB0 = data.q * data.B0
-    ax = first(basis.x_domain)
-    Vmax_y = (T(π) * hbar) / basis.hy
-    vy = basis.vy
-    x = basis.x
-
-    mul!(U, data.plan_fy_U, U)
-    @inbounds for j in 1:Ny
-        vyj = vy[j]
-        for i in 1:Nx
-            v = _wrap_brillouin(vyj - qB0 * (x[i] - ax), Vmax_y)
-            iszero(v) && continue
-            θ = -(τ_y * ((v * T(0.5)) * v)) / hbar
-            p = cis(θ)
-            for a in 1:R
-                U[i, j, a] *= p
-            end
-        end
-    end
-    mul!(U, data.plan_by_U, U)
-    return nothing
-end
-
-function _fourier_2d_kinetic_step!(U::Array{Complex{T}, 3},
-        basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_kin::T) where {T <: Union{Float32, Float64}}
-    if iszero(data.B0)
-        Nx, Ny, R = size(U)
-        hbar = basis.hbar
-        Tx = basis.Tx
-        Ty = basis.Ty
-
-        mul!(U, data.plan_fft_U, U)
-        @inbounds for j in 1:Ny, i in 1:Nx
-
-            t = Tx[i] + Ty[j]
-            iszero(t) && continue
-            θ = -(τ_kin * t) / hbar
-            p = cis(θ)
-            for a in 1:R
-                U[i, j, a] *= p
-            end
-        end
-        mul!(U, data.plan_ifft_U, U)
-        return nothing
-    end
-
-    # Symmetric 3-shear Landau propagator Φ_x(τ_x) ∘ Φ_y(τ_y) ∘ Φ_x(τ_x), the mp(2) factorisation
-    # of the continuum cyclotron rotation, with subcycling so |θ_sub| ≤ π/3 keeps tan(θ_sub/2)
-    # bounded and well-conditioned. On the finite grid the wrapped velocities do not commute to a
-    # constant, so it approximates exp(-iτ H_mag / ħ) with a local error O(τ³) (K210).
-    qB0 = data.q * data.B0
-    θ_tot = qB0 * τ_kin
-    isfinite(θ_tot) || throw(ErrorException(
-        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
-    nsub_f = ceil(abs(θ_tot) / (T(π) / T(3)))
-    (isfinite(nsub_f) && nsub_f < T(typemax(Int))) || throw(ErrorException(
-        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
-    nsub = max(1, Int(nsub_f))
-    θ_sub = θ_tot / T(nsub)
-    τ_x = tan(T(0.5) * θ_sub) / qB0
-    τ_y = sin(θ_sub) / qB0
-    (isfinite(τ_x) && isfinite(τ_y)) || throw(ErrorException(
-        "coadjoint_step!: 2D Fourier magnetic cyclotron angle overflowed in $T"))
-    _fourier_2d_magnetic_x_shear!(U, basis, data, τ_x)
-    _fourier_2d_magnetic_y_shear!(U, basis, data, τ_y)
-    if nsub > 1
-        two_τ_x = T(2) * τ_x
-        for _ in 2:nsub
-            _fourier_2d_magnetic_x_shear!(U, basis, data, two_τ_x)
-            _fourier_2d_magnetic_y_shear!(U, basis, data, τ_y)
-        end
-    end
-    _fourier_2d_magnetic_x_shear!(U, basis, data, τ_x)
-    return nothing
-end
-
-function _fourier_2d_potential_kick!(U::Array{Complex{T}, 3}, Λ::Vector{T},
-        basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_kick::T) where {T <: Union{Float32, Float64}}
-    Nx, Ny, R = size(U)
-    hbar = basis.hbar
-    q = data.q
-    ϕ = _fourier_2d_density_potential!(data, basis, U, Λ)
-
-    @inbounds for j in 1:Ny, i in 1:Nx
-
-        ϕij = ϕ[i, j]
-        iszero(ϕij) && continue
-        θ = -(τ_kick * (q * ϕij)) / hbar
-        p = cis(θ)
-        for a in 1:R
-            U[i, j, a] *= p
-        end
-    end
-    return nothing
-end
-
-# Symmetric Strang substep T(τ_sub / 2) ∘ V(τ_sub) ∘ T(τ_sub / 2).
-function _fourier_2d_strang_substep!(U::Array{Complex{T}, 3}, Λ::Vector{T},
-        basis::CoadjointFourierBasis2D{T}, data::_Fourier2DWorkspaceData{T},
-        τ_sub::T) where {T <: Union{Float32, Float64}}
-    half_τ = T(0.5) * τ_sub
-    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
-    _fourier_2d_potential_kick!(U, Λ, basis, data, τ_sub)
-    _fourier_2d_kinetic_step!(U, basis, data, half_τ)
-    return nothing
-end
-
-function _coadjoint_step_2d_impl!(d::CoadjointOrbitDistribution2D{T},
-        method::CoadjointSplitting,
-        workspace::CoadjointWorkspace{T, CoadjointFourierBasis2D{T}},
-        τ_T::T) where {T <: Union{Float32, Float64}}
-    U = d.U
-    Λ = d.Λ
-    basis = d.basis
-    data = workspace.data
-    if method.order == 2
-        _fourier_2d_strang_substep!(U, Λ, basis, data, τ_T)
-    elseif iszero(data.B0)
-        w1, w0 = _yoshida_weights(T)
-        τ1 = w1 * τ_T
-        τ0 = w0 * τ_T
-        half_τ1 = T(0.5) * τ1
-        τ_mid = T(0.5) * ((w1 + w0) * τ_T)
-        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-        _fourier_2d_potential_kick!(U, Λ, basis, data, τ0)
-        _fourier_2d_kinetic_step!(U, basis, data, τ_mid)
-        _fourier_2d_potential_kick!(U, Λ, basis, data, τ1)
-        _fourier_2d_kinetic_step!(U, basis, data, half_τ1)
-    else
-        w1, w0 = _yoshida_weights(T)
-        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-        _fourier_2d_strang_substep!(U, Λ, basis, data, w0 * τ_T)
-        _fourier_2d_strang_substep!(U, Λ, basis, data, w1 * τ_T)
-    end
-    return d
-end
-
-function coadjoint_step!(d::CoadjointOrbitDistribution2D{T}, method::CoadjointSplitting,
-        workspace::CoadjointWorkspace, τ::Real) where {T <: Union{Float32, Float64}}
-    _check_coadjoint_workspace_2d(d, workspace, "coadjoint_step!")
-    τ_T = _finite_step(τ, T)
-    _resolve_coadjoint_tol(method.tol, T)
-    all(isfinite, d.U) || throw(ArgumentError(
-        "coadjoint_step!: d.U contains non-finite entries"))
-    all(isfinite, d.Λ) || throw(ArgumentError(
-        "coadjoint_step!: d.Λ contains non-finite entries"))
-    all(>=(zero(T)), d.Λ) || throw(ArgumentError(
-        "coadjoint_step!: d.Λ entries must be non-negative"))
-    iszero(τ_T) && return d
-    return _coadjoint_step_2d_impl!(d, method, workspace, τ_T)
-end
-
-function coadjoint_step!(
-        d::CoadjointOrbitDistribution2D, method::CoadjointSplitting, τ::Real)
-    return coadjoint_step!(d, method, CoadjointWorkspace(d), τ)
 end

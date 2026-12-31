@@ -15,10 +15,12 @@ const VM = VlasovMethods
 include("../helpers/allocation_barriers.jl")
 
 # `n1²` particles of uniform weight at the cell centres of an `n1 × n1` grid on the velocity
-# domain `[-2, 2]²`, so that the L² projection stays positive (issue #306), and a cubic
-# clamped basis of 8 × 8 cells: M = 121 basis functions, Q = 1600 quadrature points. Only the
-# centres `(v₁, v₂)` with `keep((v₁, v₂))` hold a particle.
-function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) where {T}
+# domain `[-2, 2]²`, so that the L² projection stays positive (issue #306), and a clamped basis
+# of `ncells × ncells` cells of degree `degree` (by default cubic on 8 × 8 cells: M = 121 basis
+# functions, Q = 1600 quadrature points). Only the centres `(v₁, v₂)` with `keep((v₁, v₂))`
+# hold a particle.
+function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true),
+        ncells = 8, degree = 3) where {T}
     g = [T(-2) + (T(i) - T(1) / 2) * T(4) / n1 for i in 1:n1]
     centres = [(a, b) for b in g for a in g if keep((a, b))]
     npart = length(centres)
@@ -27,7 +29,7 @@ function landau_setup(::Type{T}, n1; γ = -3, ν = 1.0, keep = Returns(true)) wh
     pdist.particles.v[1, :] .= first.(centres)
     pdist.particles.v[2, :] .= last.(centres)
     pdist.particles.w[1, :] .= one(T) / npart
-    axis = BSplineBasis(UniformMesh(8, T(-2) .. T(2)), 3, Free())
+    axis = BSplineBasis(UniformMesh(ncells, T(-2) .. T(2)), degree, Free())
     B = TensorProductBasis((axis, axis))
     sdist = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
     return Landau(pdist, CollisionEntropy(sdist); γ, ν), pdist
@@ -55,15 +57,104 @@ copy_first(a, b, c, d, e, g) = copy(a)
         @test parent(landau.cache) isa VM.LandauCache{T}
         @test parent(landau.cache) isa VM.EntropyCache{T}
     end
-    # GeometricSolvers SVD supports Float32 and Float64 only: Float16 and BigFloat are refused.
+    # GeometricSolvers host `SVDFactorization` supports `Float16` and `BigFloat`.
     for T in (Float16, BigFloat)
-        vars = (x = 1:1, v = 2:3, z = 1:3, w = 4:4)
-        pd = ParticleDistribution(1, 2, ParticleList(zeros(T, 4, 4); variables = vars))
-        axis = BSplineBasis(UniformMesh(4, T(-2) .. T(2)), 2, Free())
-        B = TensorProductBasis((axis, axis))
-        sd = SplineDistribution(1, 2, B, TensorProductQuadrature(B), zeros(T, size(B)...))
-        @test_throws r"^MethodError: no method matching " Landau(pd, CollisionEntropy(sd))
+        ν = T(7) / T(10)
+        landau, pdist = landau_setup(T, 8; γ = 0, ν, ncells = 4, degree = 2)
+        @test landau.distribution === pdist
+        @test VM.distribution(landau) === pdist
+        @test VM.entropy(landau) === landau.entropy
+        @test landau.γ == 0
+        @test landau.ν === ν
+        @test parent(landau.cache) isa VM.LandauCache{T}
+        @test parent(landau.cache) isa VM.EntropyCache{T}
     end
+end
+
+@testset "Landau in Float16 and BigFloat, $T, γ = $γ" for T in (Float16, BigFloat),
+    γ in (-3, 0)
+    # 4 × 4 quadratic cells (M = 36, Q = 144) with 8 × 8 particles (2N = 128 ≥ M − 1 = 35).
+    ν = T(7) / T(10)
+    landau, pdist = landau_setup(T, 8; γ, ν, ncells = 4, degree = 2)
+    cache = landau.cache[T]
+    sdist = cache.sdist
+    M = length(sdist)
+    v = copy(pdist.particles.v)
+    v̇ = similar(v)
+
+    @test @inferred(VM.collisional_vectorfield!(v̇, v, landau)) === v̇
+    @test eltype(v̇) === T
+    @test all(isfinite, v̇)
+    @test any(!iszero, v̇)
+
+    # Check the minimum-norm residual `K x = −ν L J` and range-of-Kᵀ orthogonality in `T`
+    # (for `BigFloat`, where `Float64` would lose 60 digits) or in `Float64` (for `Float16`).
+    WT = T === BigFloat ? BigFloat : Float64
+    K = WT.(hcat(cache.K1, cache.K2))
+    LJ = WT.(cache.LJ)
+    x = WT.(vcat(v̇[1, :], v̇[2, :]))
+    νw = WT(ν)
+    @test norm(K * x + νw * LJ) ≤ 4 * M * eps(T) * νw * norm(LJ)
+    @test norm(K * (-x) + νw * LJ) > νw * norm(LJ)
+    KT = Matrix(transpose(K))
+    F = qr(KT, ColumnNorm())
+    Q = Matrix(F.Q)[:, 1:(M - 1)]
+    @test norm(x - Q * (transpose(Q) * x)) ≤ 64 * eps(T) * norm(x)
+
+    # Compare against the `Float64` vector field on the same mesh and particle lattice.
+    l64, pd64 = landau_setup(Float64, 8; γ, ν = 0.7, ncells = 4, degree = 2)
+    v̇64 = VM.collisional_vectorfield!(
+        similar(pd64.particles.v), copy(pd64.particles.v), l64)
+    rel_tol = T === BigFloat ? 1e-12 : 256 * Float64(eps(Float16))
+    @test norm(Float64.(v̇) .- v̇64) ≤ rel_tol * norm(v̇64)
+
+    if T === Float16 && Base.JLOptions().code_coverage == 0
+        @test _alloc_efield(VM.compute_L!, cache.L, sdist, landau) == 0
+        @test _alloc_efield(VM.collisional_vectorfield!, v̇, v, landau) == 0
+        @test _alloc_efield(copy_first, v, v, v) > 0
+    end
+end
+
+@testset "Landau Float16 Coulomb fine mesh and Float32 accumulation" begin
+    # 16 × 16 cubic cells on [-2, 2]² (cell width 0.25 < 0.26; minimum quadrature spacing
+    # 0.0234375 < 0.0248, where |u|⁻³ overflows Float16), Q = 6400, M = 361, 24 × 24 particles
+    # (2N = 1152 ≥ M − 1 = 360).
+    ν = Float16(7) / Float16(10)
+    landau, pdist = landau_setup(Float16, 24; γ = -3, ν, ncells = 16, degree = 3)
+    cache = landau.cache[Float16]
+    sdist = cache.sdist
+    M = length(sdist)
+    v = copy(pdist.particles.v)
+    v̇ = similar(v)
+
+    @test @inferred(VM.collisional_vectorfield!(v̇, v, landau)) === v̇
+    @test eltype(v̇) === Float16
+    @test all(isfinite, v̇)
+    @test any(!iszero, v̇)
+    @test all(isfinite, cache.L)
+    @test cache.L == transpose(cache.L)
+
+    # Float32 accumulation of O(Q) reductions preserves L * 1 ≈ 0, positive semi-definiteness,
+    # and accuracy against Float64.
+    Lf = Float64.(cache.L)
+    scale = maximum(abs, Lf)
+    @test scale > 0
+    @test maximum(abs, Lf * ones(M)) ≤ 5e-3 * scale
+    @test minimum(eigvals(Symmetric(Lf))) ≥ -1e-3 * scale
+
+    l64, pd64 = landau_setup(Float64, 24; γ = -3, ν = 0.7, ncells = 16, degree = 3)
+    c64 = l64.cache[Float64]
+    VM.collisional_vectorfield!(similar(pd64.particles.v), copy(pd64.particles.v), l64)
+    @test norm(Lf - c64.L) ≤ 2e-2 * norm(c64.L)
+
+    K = Float64.(hcat(cache.K1, cache.K2))
+    LJ = Float64.(cache.LJ)
+    x = Float64.(vcat(v̇[1, :], v̇[2, :]))
+    νw = Float64(ν)
+    @test norm(K * x + νw * LJ) ≤ 4 * M * eps(Float16) * νw * norm(LJ)
+    F = qr(Matrix(transpose(K)), ColumnNorm())
+    Qmat = Matrix(F.Q)[:, 1:(M - 1)]
+    @test norm(x - Qmat * (transpose(Qmat) * x)) ≤ 64 * eps(Float16) * norm(x)
 end
 
 @testset "Landau buffers, $T, Np = $(n1^2), γ = $γ" for T in (Float32, Float64),
@@ -552,6 +643,37 @@ end
     end
     # γ = -1.5 and γ = 0, each at both radii in five directions
     @test checked == 20
+end
+
+@testset "the kernel, Float16 Coulomb range" begin
+    vβ = zero(SVector{2, Float16})
+    coulomb = kernel_model(-3)
+    @test VM.kernel(vβ, vβ, coulomb) === zero(SMatrix{2, 2, Float16})
+
+    # |u| = 1/64 < 0.0248 overflows |u|⁻³ in Float16; exact Coulomb kernel is diag(0, 64)
+    u_small = SVector(Float16(1 / 64), Float16(0))
+    U_small = @inferred VM.kernel(u_small, vβ, coulomb)
+    @test eltype(U_small) === Float16
+    @test U_small == SMatrix{2, 2, Float16}(0, 0, 0, 64)
+
+    # |u| = 300 > 255.9 overflows |u|² in Float16; exact Coulomb kernel is diag(0, 1/300)
+    u_large = SVector(Float16(300), Float16(0))
+    U_large = @inferred VM.kernel(u_large, vβ, coulomb)
+    @test eltype(U_large) === Float16
+    @test U_large == SMatrix{2, 2, Float16}(0, 0, 0, inv(Float16(300)))
+
+    for r in (Float16(1 / 64), Float16(1 / 16), Float16(1), Float16(300)), k in 0:4
+
+        u = SVector{2, Float16}(r * cos(2π * k / 5 + 0.1), r * sin(2π * k / 5 + 0.1))
+        U = @inferred VM.kernel(u, vβ, coulomb)
+        @test eltype(U) === Float16
+        @test all(isfinite, U)
+        @test U[1, 2] == U[2, 1]
+        n = sqrt(big(u[1])^2 + big(u[2])^2)
+        @test maximum(abs, big.(U) * big.(u)) ≤ 8 * eps(Float16)
+        λ = maximum(eigvals(Symmetric(Matrix(U))))
+        @test abs(λ - inv(n)) ≤ 8 * eps(Float16) * inv(n)
+    end
 end
 
 @testset "refused exponents" begin

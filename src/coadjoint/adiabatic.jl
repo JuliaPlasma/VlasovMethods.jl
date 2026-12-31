@@ -18,6 +18,46 @@ function _validate_zonal(zonal::Symbol, caller::AbstractString)
     throw(ArgumentError("$caller: zonal must be :adiabatic or :zero, got :$zonal"))
 end
 
+@inline function _axis_mode_ok(idx::Int, N::Int, cutoff::Union{Nothing, Int})
+    idx == (N ÷ 2 + 1) && return false
+    cutoff === nothing && return true
+    return abs(_signed_fourier_mode_index(idx, N)) <= cutoff
+end
+
+@inline function _is_zero_adiabatic_mode(I::CartesianIndex{2}, zero_zonal::Bool)
+    return zero_zonal ? (I[2] == 1) : (I[1] == 1 && I[2] == 1)
+end
+
+@inline function _is_zero_adiabatic_mode(I::CartesianIndex{3}, zero_zonal::Bool)
+    return zero_zonal ? (I[2] == 1 && I[3] == 1) : (I[1] == 1 && I[2] == 1 && I[3] == 1)
+end
+
+@inline function _adiabatic_modes_ok(
+        I::CartesianIndex{N}, dims::NTuple{N, Int},
+        cutoffs::Tuple{Vararg{Union{Nothing, Int}, N}}) where {N}
+    return all(map(_axis_mode_ok, Tuple(I), dims, cutoffs))
+end
+
+function _coadjoint_adiabatic_electrons_nd!(
+        basis::Union{CoadjointFourierBasis2D{T}, CoadjointFourierBasis3D{T}},
+        C_Te::Real, zonal::Symbol,
+        cutoffs::CT) where {T <: Union{Float32, Float64}, CT <: Tuple}
+    zero_zonal = _validate_zonal(zonal, "coadjoint_adiabatic_electrons!")
+    !(C_Te isa Bool) || throw(ArgumentError(
+        "coadjoint_adiabatic_electrons!: C_Te must be a real number, not Bool"))
+    cT = convert(T, C_Te)
+    isfinite(cT) && cT > zero(T) || throw(ArgumentError(
+        "coadjoint_adiabatic_electrons!: C_Te must be finite and positive in $T, got $C_Te"))
+
+    G_hat = basis.G_hat
+    dims = size(basis)
+    @inbounds for I in CartesianIndices(G_hat)
+        G_hat[I] = (!_is_zero_adiabatic_mode(I, zero_zonal) &&
+                    _adiabatic_modes_ok(I, dims, cutoffs)) ? cT : zero(T)
+    end
+    return basis
+end
+
 @doc raw"""
     coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
         C_Te::Real = one(T), zonal::Symbol = :adiabatic,
@@ -59,31 +99,9 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis2D{T};
         C_Te::Real = one(T), zonal::Symbol = :adiabatic,
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing) where {T <: Union{Float32, Float64}}
-    zero_zonal = _validate_zonal(zonal, "coadjoint_adiabatic_electrons!")
-    !(C_Te isa Bool) || throw(ArgumentError(
-        "coadjoint_adiabatic_electrons!: C_Te must be a real number, not Bool"))
-    cT = convert(T, C_Te)
-    isfinite(cT) && cT > zero(T) || throw(ArgumentError(
-        "coadjoint_adiabatic_electrons!: C_Te must be finite and positive in $T, got $C_Te"))
     mxm = _validate_band_cutoff(mx_max, "mx_max", "coadjoint_adiabatic_electrons!")
     mym = _validate_band_cutoff(my_max, "my_max", "coadjoint_adiabatic_electrons!")
-
-    Nx, Ny = basis.Nx, basis.Ny
-    nyq_x, nyq_y = Nx ÷ 2 + 1, Ny ÷ 2 + 1
-    G_hat = basis.G_hat
-    @inbounds for j in 1:Ny
-        is_nyq_y = j == nyq_y
-        my = abs(_signed_fourier_mode_index(j, Ny))
-        ok_y = !is_nyq_y && (mym === nothing || my <= mym)
-        for i in 1:Nx
-            is_nyq_x = i == nyq_x
-            is_zero = zero_zonal ? (j == 1) : (i == 1 && j == 1)
-            mx = abs(_signed_fourier_mode_index(i, Nx))
-            ok_x = !is_nyq_x && (mxm === nothing || mx <= mxm)
-            G_hat[i, j] = (!is_zero && ok_x && ok_y) ? cT : zero(T)
-        end
-    end
-    return basis
+    return _coadjoint_adiabatic_electrons_nd!(basis, C_Te, zonal, (mxm, mym))
 end
 
 function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
@@ -91,37 +109,10 @@ function coadjoint_adiabatic_electrons!(basis::CoadjointFourierBasis3D{T};
         mx_max::Union{Nothing, Integer} = nothing,
         my_max::Union{Nothing, Integer} = nothing,
         mz_max::Union{Nothing, Integer} = nothing) where {T <: Union{Float32, Float64}}
-    zero_zonal = _validate_zonal(zonal, "coadjoint_adiabatic_electrons!")
-    !(C_Te isa Bool) || throw(ArgumentError(
-        "coadjoint_adiabatic_electrons!: C_Te must be a real number, not Bool"))
-    cT = convert(T, C_Te)
-    isfinite(cT) && cT > zero(T) || throw(ArgumentError(
-        "coadjoint_adiabatic_electrons!: C_Te must be finite and positive in $T, got $C_Te"))
     mxm = _validate_band_cutoff(mx_max, "mx_max", "coadjoint_adiabatic_electrons!")
     mym = _validate_band_cutoff(my_max, "my_max", "coadjoint_adiabatic_electrons!")
     mzm = _validate_band_cutoff(mz_max, "mz_max", "coadjoint_adiabatic_electrons!")
-
-    Nx, Ny, Nz = basis.Nx, basis.Ny, basis.Nz
-    nyq_x, nyq_y, nyq_z = Nx ÷ 2 + 1, Ny ÷ 2 + 1, Nz ÷ 2 + 1
-    G_hat = basis.G_hat
-    @inbounds for l in 1:Nz
-        is_nyq_z = l == nyq_z
-        mz = abs(_signed_fourier_mode_index(l, Nz))
-        ok_z = !is_nyq_z && (mzm === nothing || mz <= mzm)
-        for j in 1:Ny
-            is_nyq_y = j == nyq_y
-            my = abs(_signed_fourier_mode_index(j, Ny))
-            ok_yz = ok_z && !is_nyq_y && (mym === nothing || my <= mym)
-            for i in 1:Nx
-                is_nyq_x = i == nyq_x
-                is_zero = zero_zonal ? (j == 1 && l == 1) : (i == 1 && j == 1 && l == 1)
-                mx = abs(_signed_fourier_mode_index(i, Nx))
-                ok_x = !is_nyq_x && (mxm === nothing || mx <= mxm)
-                G_hat[i, j, l] = (!is_zero && ok_x && ok_yz) ? cT : zero(T)
-            end
-        end
-    end
-    return basis
+    return _coadjoint_adiabatic_electrons_nd!(basis, C_Te, zonal, (mxm, mym, mzm))
 end
 
 @inline function _wrap_unit_angle(λ::ComplexF64)
@@ -241,7 +232,7 @@ function _validate_guiding_center_args(::Type{T}, Lx::T, Ly::T, hbar::T,
     mf = convert(Float64, mass_fraction)
     isfinite(mf) && 0.0 < mf <= 1.0 || throw(ArgumentError(
         "$caller: mass_fraction must be finite and in (0, 1], got $mass_fraction"))
-    q_T = _validate_charge_2d(T, q, caller)
+    q_T = _validate_charge(T, q, caller)
     B0_T = _validate_magnetic_field_2d(T, Lx, Ly, hbar, q_T, B0, caller)
     !iszero(B0_T) || throw(ArgumentError(
         "$caller: requires nonzero external magnetic field B0, got $B0"))
@@ -383,7 +374,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
 
     if iszero(total_raw)
         return CoadjointOrbitDistribution2D(
-            basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T,
             losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
@@ -425,7 +416,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis2D{T}
 
     losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution2D(
-        basis, _canonical_unit_orbital_2d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
+        basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2]))
     R = min(rmax_int, length(selected))
 
@@ -497,7 +488,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 
     if iszero(total_raw)
         return CoadjointOrbitDistribution3D(
-            basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T,
+            basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T,
             losses = _report_losses(T, caller, kept_raw, total_raw, lattice))
     end
 
@@ -540,7 +531,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 
     losses = _report_losses(T, caller, kept_raw, total_raw, lattice)
     isempty(selected) && return CoadjointOrbitDistribution3D(
-        basis, _canonical_unit_orbital_3d(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
+        basis, _canonical_unit_orbital_nd(basis), zeros(T, 1); q = q_T, B0 = B0_T, losses)
     sort!(selected; by = p -> (-p[1], p[2], p[3]))
     R = min(rmax_int, length(selected))
 
@@ -570,7 +561,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 end
 
 function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
-        sg::Vector{T}, tol_val::Float64) where {T <: Union{Float32, Float64}}
+        sg::Vector{T}, tol_val::T) where {T <: Union{Float32, Float64}}
     N_tot, R = size(U_mat)
     A = Matrix{Complex{T}}(undef, N_tot, R)
     @inbounds for a in 1:R
@@ -588,19 +579,74 @@ function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
     end
     lmul!(F_qr.Q, U_mat)
     @inbounds for a in 1:R
-        v = F_svd.S[a]^2
-        Λ[a] = v > tol_val ? convert(T, v) : zero(T)
+        v = convert(T, F_svd.S[a]^2)
+        Λ[a] = v > tol_val ? v : zero(T)
     end
     return nothing
 end
 
-function _validate_seed_tol(tol::Real, caller::AbstractString)
+function _validate_seed_tol(::Type{T}, tol::Real,
+        caller::AbstractString) where {T <: Union{Float32, Float64}}
     !(tol isa Bool) || throw(ArgumentError(
         "$caller: tol must be a non-negative real number, got Bool $tol"))
-    t64 = Float64(tol)
-    isfinite(t64) && t64 >= 0.0 || throw(ArgumentError(
-        "$caller: tol must be finite and non-negative, got $tol"))
-    return t64
+    tol_T = convert(T, tol)
+    tol >= 0 && isfinite(tol_T) && tol_T >= zero(T) || throw(ArgumentError(
+        "$caller: tol must be finite and non-negative in $T, got $tol"))
+    return tol_T
+end
+
+@inline function _grid_point(basis::CoadjointFourierBasis2D, I::CartesianIndex{2})
+    return (basis.x[I[1]], basis.y[I[2]])
+end
+
+@inline function _grid_point(basis::CoadjointFourierBasis3D, I::CartesianIndex{3})
+    return (basis.x[I[1]], basis.y[I[2]], basis.z[I[3]])
+end
+
+function _coadjoint_seed_density_nd!(
+        d::Union{CoadjointOrbitDistribution2D{T}, CoadjointOrbitDistribution3D{T}},
+        g, tol::Real) where {T <: Union{Float32, Float64}}
+    caller = "coadjoint_seed_density!"
+    _check_distribution_nd_shape(d, caller)
+    tol_val = _validate_seed_tol(T, tol, caller)
+    basis = d.basis
+    dims = size(basis)
+    R = size(d.U, ndims(d.U))
+    N_tot = length(basis)
+    sg = Vector{T}(undef, N_tot)
+    if g isa AbstractArray
+        Base.require_one_based_indexing(g)
+        size(g) == dims || throw(DimensionMismatch(
+            "$caller: modulation array size $(size(g)) does not match grid size $dims"))
+        eltype(g) !== Bool || throw(ArgumentError(
+            "$caller: modulation entries must be real numbers, got Bool"))
+        idx = 0
+        @inbounds for I in CartesianIndices(dims)
+            idx += 1
+            raw = g[I]
+            raw isa Real && !(raw isa Bool) || throw(ArgumentError(
+                "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
+            gv = convert(T, raw)
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+                "$caller: modulation must be finite and non-negative, got $raw at $(Tuple(I))"))
+            sg[idx] = sqrt(gv)
+        end
+    else
+        idx = 0
+        @inbounds for I in CartesianIndices(dims)
+            idx += 1
+            pt = _grid_point(basis, I)
+            raw = g(pt...)
+            raw isa Real && !(raw isa Bool) || throw(ArgumentError(
+                "$caller: modulation callable must return a real number, got $(typeof(raw))"))
+            gv = convert(T, raw)
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+                "$caller: modulation must be finite and non-negative, got $raw at $pt"))
+            sg[idx] = sqrt(gv)
+        end
+    end
+    _seed_density_qr_svd!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
+    return d
 end
 
 @doc raw"""
@@ -616,103 +662,17 @@ without squaring the condition number. A new weight at or below the non-negative
 to zero.
 
 `g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D) (throwing `ArgumentError`
-if `eltype(g) === Bool`, including `BitArray`, or if any entry is non-real, non-finite, or
-negative), or a callable `g(x, y)` / `g(x, y, z)` returning finite non-negative real values.
+if any entry is `Bool`, non-real, non-finite, or negative), or a callable `g(x, y)` /
+`g(x, y, z)` returning finite non-negative real values (not `Bool`).
 Unlike a unitary phase kick, pure density seeding imparts zero initial velocity kick so
 high-frequency cyclotron/Bernstein waves are not artificially excited at ``t = 0``.
 """
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution2D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}
-    caller = "coadjoint_seed_density!"
-    _check_distribution_2d_shape(d, caller)
-    tol_val = _validate_seed_tol(tol, caller)
-    basis = d.basis
-    Nx, Ny, R = size(d.U)
-    N_tot = Nx * Ny
-    sg = Vector{T}(undef, N_tot)
-    if g isa AbstractArray
-        Base.require_one_based_indexing(g)
-        size(g) == (Nx, Ny) || throw(DimensionMismatch(
-            "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny)"))
-        eltype(g) !== Bool || throw(ArgumentError(
-            "$caller: modulation entries must be real numbers, got Bool"))
-        idx = 0
-        @inbounds for j in 1:Ny, i in 1:Nx
-
-            idx += 1
-            raw = g[i, j]
-            raw isa Real || throw(ArgumentError(
-                "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
-            gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
-                "$caller: modulation must be finite and non-negative, got $raw at ($i, $j)"))
-            sg[idx] = sqrt(gv)
-        end
-    else
-        idx = 0
-        @inbounds for j in 1:Ny
-            yj = basis.y[j]
-            for i in 1:Nx
-                idx += 1
-                raw = g(basis.x[i], yj)
-                raw isa Real || throw(ArgumentError(
-                    "$caller: modulation callable must return a real number, got $(typeof(raw))"))
-                gv = convert(T, raw)
-                isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
-                    "$caller: modulation must be finite and non-negative, got $raw at ($(basis.x[i]), $yj)"))
-                sg[idx] = sqrt(gv)
-            end
-        end
-    end
-    _seed_density_qr_svd!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
-    return d
+    return _coadjoint_seed_density_nd!(d, g, tol)
 end
 
 function coadjoint_seed_density!(d::CoadjointOrbitDistribution3D{T}, g;
         tol::Real = zero(T)) where {T <: Union{Float32, Float64}}
-    caller = "coadjoint_seed_density!"
-    _check_distribution_3d_shape(d, caller)
-    tol_val = _validate_seed_tol(tol, caller)
-    basis = d.basis
-    Nx, Ny, Nz, R = size(d.U)
-    N_tot = Nx * Ny * Nz
-    sg = Vector{T}(undef, N_tot)
-    if g isa AbstractArray
-        Base.require_one_based_indexing(g)
-        size(g) == (Nx, Ny, Nz) || throw(DimensionMismatch(
-            "$caller: modulation array size $(size(g)) does not match grid size ($Nx, $Ny, $Nz)"))
-        eltype(g) !== Bool || throw(ArgumentError(
-            "$caller: modulation entries must be real numbers, got Bool"))
-        idx = 0
-        @inbounds for l in 1:Nz, j in 1:Ny, i in 1:Nx
-            idx += 1
-            raw = g[i, j, l]
-            raw isa Real || throw(ArgumentError(
-                "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
-            gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
-                "$caller: modulation must be finite and non-negative, got $raw at ($i, $j, $l)"))
-            sg[idx] = sqrt(gv)
-        end
-    else
-        idx = 0
-        @inbounds for l in 1:Nz
-            zl = basis.z[l]
-            for j in 1:Ny
-                yj = basis.y[j]
-                for i in 1:Nx
-                    idx += 1
-                    raw = g(basis.x[i], yj, zl)
-                    raw isa Real || throw(ArgumentError(
-                        "$caller: modulation callable must return a real number, got $(typeof(raw))"))
-                    gv = convert(T, raw)
-                    isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
-                        "$caller: modulation must be finite and non-negative, got $raw at ($(basis.x[i]), $yj, $zl)"))
-                    sg[idx] = sqrt(gv)
-                end
-            end
-        end
-    end
-    _seed_density_qr_svd!(reshape(d.U, N_tot, R), d.Λ, sg, tol_val)
-    return d
+    return _coadjoint_seed_density_nd!(d, g, tol)
 end
