@@ -216,6 +216,52 @@ end
             d2, (_, _) -> NaN)
         @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation must be finite and non-negative" coadjoint_seed_density!(
             d3, (_, _, _) -> Inf)
+
+        # Bool elements inside abstract-eltype arrays, Bool callable returns, and precision-overflowing tol
+        for T in (Float64, Float32)
+            b2_t = CoadjointFourierBasis2D(T(4), T(4), 4, 4; hbar = one(T))
+            U2_t = zeros(Complex{T}, 4, 4, 1)
+            U2_t[1, 1, 1] = one(Complex{T})
+            d2_t = CoadjointOrbitDistribution2D(b2_t, U2_t, T[one(T)])
+            U2_snap = copy(d2_t.U)
+            Λ2_snap = copy(d2_t.Λ)
+
+            b3_t = CoadjointFourierBasis3D(T(4), T(4), T(4), 4, 4, 2; hbar = one(T))
+            U3_t = zeros(Complex{T}, 4, 4, 2, 1)
+            U3_t[1, 1, 1, 1] = one(Complex{T})
+            d3_t = CoadjointOrbitDistribution3D(b3_t, U3_t, T[one(T)])
+            U3_snap = copy(d3_t.U)
+            Λ3_snap = copy(d3_t.Λ)
+
+            for g_bad2 in (Any[true for _ in 1:4, _ in 1:4],
+                Real[true for _ in 1:4, _ in 1:4])
+                @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers, got Bool$" coadjoint_seed_density!(
+                    d2_t, g_bad2)
+                @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
+            end
+            @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation callable must return a real number, got Bool$" coadjoint_seed_density!(
+                d2_t, (_, _) -> true)
+            @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
+
+            for g_bad3 in (Any[true for _ in 1:4, _ in 1:4, _ in 1:2],
+                Real[true for _ in 1:4, _ in 1:4, _ in 1:2])
+                @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation entries must be real numbers, got Bool$" coadjoint_seed_density!(
+                    d3_t, g_bad3)
+                @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+            end
+            @test_throws r"^ArgumentError: coadjoint_seed_density!: modulation callable must return a real number, got Bool$" coadjoint_seed_density!(
+                d3_t, (_, _, _) -> true)
+            @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+
+            if T === Float32
+                @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
+                    d2_t, ones(T, 4, 4); tol = 1.0e40)
+                @test d2_t.U == U2_snap && d2_t.Λ == Λ2_snap
+                @test_throws r"^ArgumentError: coadjoint_seed_density!: tol must be finite and non-negative in Float32" coadjoint_seed_density!(
+                    d3_t, ones(T, 4, 4, 2); tol = 1.0e40)
+                @test d3_t.U == U3_snap && d3_t.Λ == Λ3_snap
+            end
+        end
     end
 
     @testset "coadjoint_adiabatic_electrons! 2D and 3D (Float64 & Float32)" begin
@@ -460,7 +506,9 @@ end
             # Explicit tol threshold zeroes sub-threshold weights while preserving U'U = I
             d2_tol = coadjoint_guiding_center_distribution(
                 b2, _ -> one(T), _ -> one(T); q = q, B0 = B0, mass_fraction = T(0.99))
-            coadjoint_seed_density!(d2_tol, g_mask; tol = T(1e-6))
+            coadjoint_seed_density!(d2_tol, g_mask; tol = 1e-6)
+            @test eltype(d2_tol.Λ) === T
+            @test eltype(d2_tol.U) === Complex{T}
             @test any(iszero, d2_tol.Λ)
             U2t = reshape(d2_tol.U, 32, :)
             @test norm(U2t' * U2t - I) < tol

@@ -633,16 +633,22 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative, non-finite, or concrete Bool arrays Λ and U
+    # Negative, non-finite, or Bool arrays Λ and U (concrete and abstract eltypes)
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
-        T[-T(Inf), one(T)], Bool[true, false])
+        T[-T(Inf), one(T)], Bool[true, false], Real[true, one(T)], Real[one(T), false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D" CoadjointOrbitDistribution3D(
             basis, U_ok, bad_Λ)
     end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution3D(
+        basis, zeros(Complex{T}, Nx, Ny, Nz, 1), Real[true])
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, falses(Nx, Ny, Nz, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool" CoadjointOrbitDistribution3D(
         basis, fill(Complex(true, false), Nx, Ny, Nz, 2), Λ_ok)
+    U_abs_bool = Array{Number}(U_ok)
+    U_abs_bool[1, 1, 1, 1] = true
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution3D: U entries must be numeric, not Bool$" CoadjointOrbitDistribution3D(
+        basis, U_abs_bool, Λ_ok)
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)

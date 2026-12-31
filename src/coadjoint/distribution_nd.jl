@@ -54,9 +54,6 @@ function _validate_orbit_factors_nd(
         basis::Union{CoadjointFourierBasis2D{T}, CoadjointFourierBasis3D{T}},
         U::AbstractArray{<:Number, N}, Λ::AbstractVector{<:Real}, q::Real,
         caller::AbstractString) where {T <: Union{Float32, Float64}, N}
-    D = _nd_dim(basis)
-    N == D + 1 || throw(DimensionMismatch(
-        "$caller: U has $N dimensions, expected $(D + 1)"))
     Base.require_one_based_indexing(U, Λ)
     expected = size(basis)
     spatial = ntuple(d -> size(U, d), _nd_dim_val(basis))
@@ -69,10 +66,12 @@ function _validate_orbit_factors_nd(
     1 <= R <= N_tot || throw(ArgumentError(
         "$caller: rank R = $R must lie in 1:$N_tot"))
     q_T = _validate_charge(T, q, caller)
-    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) ||
+    !(eltype(U) === Bool || eltype(U) === Complex{Bool}) &&
+    (isconcretetype(eltype(U)) ||
+     !any(x -> real(x) isa Bool || imag(x) isa Bool, U)) ||
         throw(ArgumentError(
             "$caller: U entries must be numeric, not Bool"))
-    eltype(Λ) !== Bool ||
+    eltype(Λ) !== Bool && (isconcretetype(eltype(Λ)) || !any(x -> x isa Bool, Λ)) ||
         throw(ArgumentError(
             "$caller: Λ entries must be real numbers, not Bool"))
     U_T = Array{Complex{T}, N}(U)
@@ -104,11 +103,24 @@ function _check_distribution_nd_shape(
     return nothing
 end
 
+@inline function _casimir_denominators(::Val{2}, hbar::T) where {T}
+    pi2 = T(π)^2
+    h2 = hbar * hbar
+    return (T(8) * pi2) * h2, (T(48) * (pi2 * pi2)) * (h2 * h2)
+end
+
+@inline function _casimir_denominators(::Val{3}, hbar::T) where {T}
+    pi_T = T(π)
+    pi3 = (pi_T * pi_T) * pi_T
+    h3 = (hbar * hbar) * hbar
+    return (T(16) * pi3) * h3, (T(192) * (pi3 * pi3)) * (h3 * h3)
+end
+
 # D-dimensional purity Casimir Tr((G_ov Λ)^2) / (2^(D+1) π^D ħ^D) and cubic Casimir
 # Re(Tr((G_ov Λ)^3)) / (3 * 2^(2D) π^(2D) ħ^(2D)) for Hermitian G_ov (D ∈ {2, 3}):
 # D = 2 -> (8π²ħ², 48π⁴ħ⁴); D = 3 -> (16π³ħ³, 192π⁶ħ⁶).
-function _casimirs_nd(::Val{D}, G_ov::Matrix{Complex{T}}, Λ::Vector{T},
-        hbar::T) where {D, T <: Union{Float32, Float64}}
+function _casimirs_nd(dim::Union{Val{2}, Val{3}}, G_ov::Matrix{Complex{T}}, Λ::Vector{T},
+        hbar::T) where {T <: Union{Float32, Float64}}
     R = length(Λ)
 
     # t2 = Tr((G_ov * Diagonal(Λ))^2)
@@ -139,22 +151,8 @@ function _casimirs_nd(::Val{D}, G_ov::Matrix{Complex{T}}, Λ::Vector{T},
         end
     end
 
-    if D == 2
-        pi2 = T(π)^2
-        h2 = hbar * hbar
-        purity = t2 / ((T(8) * pi2) * h2)
-        cubic = t3 / ((T(48) * (pi2 * pi2)) * (h2 * h2))
-        return purity, cubic
-    elseif D == 3
-        pi_T = T(π)
-        pi3 = (pi_T * pi_T) * pi_T
-        h3 = (hbar * hbar) * hbar
-        purity = t2 / ((T(16) * pi3) * h3)
-        cubic = t3 / ((T(192) * (pi3 * pi3)) * (h3 * h3))
-        return purity, cubic
-    else
-        throw(ArgumentError("_casimirs_nd: expected Val(2) or Val(3), got Val($D)"))
-    end
+    d2, d3 = _casimir_denominators(dim, hbar)
+    return t2 / d2, t3 / d3
 end
 
 # Shared density, mass, and mean-subtracted Poisson potential energy for 2D and 3D distributions.
@@ -458,21 +456,15 @@ function _check_coadjoint_workspace_nd(
         ws::CoadjointWorkspace{TW},
         context::AbstractString = "coadjoint_step!") where {TD, TW}
     _check_distribution_nd_shape(d, context)
-    if d.basis isa CoadjointFourierBasis2D
-        ws.basis isa CoadjointFourierBasis2D || throw(ArgumentError(
-            "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
-            "distribution basis kind (CoadjointFourierBasis2D)"))
-        ws.data isa _FourierNDWorkspaceData{2, TW} || throw(ArgumentError(
-            "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
-            "CoadjointFourierBasis2D"))
-    else
-        ws.basis isa CoadjointFourierBasis3D || throw(ArgumentError(
-            "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
-            "distribution basis kind (CoadjointFourierBasis3D)"))
-        ws.data isa _FourierNDWorkspaceData{3, TW} || throw(ArgumentError(
-            "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
-            "CoadjointFourierBasis3D"))
-    end
+    B = d.basis isa CoadjointFourierBasis2D ? CoadjointFourierBasis2D :
+        CoadjointFourierBasis3D
+    D = _nd_dim(d.basis)
+    ws.basis isa B || throw(ArgumentError(
+        "$context: workspace basis kind ($(nameof(typeof(ws.basis)))) does not match " *
+        "distribution basis kind ($(nameof(B)))"))
+    ws.data isa _FourierNDWorkspaceData{D, TW} || throw(ArgumentError(
+        "$context: workspace data type ($(typeof(ws.data))) is incompatible with " *
+        "$(nameof(B))"))
     TD === TW || throw(ArgumentError(
         "$context: workspace element type $TW does not match distribution element type $TD"))
     size(ws.basis) == size(d.basis) || throw(ArgumentError(
