@@ -52,6 +52,14 @@ using Pkg
 Pkg.add("VlasovMethods")
 ```
 
+This `README` documents the `main` branch. To install the development version rather than the
+latest registered release:
+
+```julia
+using Pkg
+Pkg.add(url = "https://github.com/JuliaPlasma/VlasovMethods.jl", rev = "main")
+```
+
 ### Optional package extensions
 
 Additional functionality loads automatically when the corresponding optional packages are loaded:
@@ -66,7 +74,9 @@ Additional functionality loads automatically when the corresponding optional pac
 ## Quick Start
 
 The example below advances 10 000 particles in their self-consistent electrostatic field on the
-periodic interval $[0, 1)$ with Strang splitting:
+periodic interval $[0, 1)$ with Strang splitting. Because it imports `PoissonSolvers` directly to
+construct the B-spline potential, add `PoissonSolvers` to the active environment first
+(`Pkg.add("PoissonSolvers")`):
 
 ```julia
 using PoissonSolvers

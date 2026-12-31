@@ -32,22 +32,26 @@ file that also has unstaged changes, because the stages read files on disk. It r
   **advisory**, because some findings are false positives.
 - **Unicode NFC** (stage 2.5), on staged `.jl` files: **blocks** a file that is not NFC-normalised
   (`s == Unicode.normalize(s, :NFC)`). Characters without a precomposed code point (`q̇`, `v̄`, `f̄`)
-  remain two code points in NFC. The script `githooks/nfc.jl` from the shared hook set normalises a
-  file (`julia --startup-file=no nfc.jl --apply <files>`).
+  remain two code points in NFC. The script `githooks/nfc.jl` in a checkout of
+  [michakraus/ResearchHarness](https://github.com/michakraus/ResearchHarness) normalises files
+  (`julia --startup-file=no <path-to-ResearchHarness>/githooks/nfc.jl --apply <files>`).
 - **ast-grep** (stage 2.7), on staged `.jl` files, when `ast-grep` is on `PATH` and a trusted
-  `sgconfig.yml` lies in a parent directory strictly above the checkout (or in
-  `RESEARCH_HARNESS_AST_GREP_CONFIG` outside the checkout; configurations inside the checkout are
-  refused; 60 s limit): **blocks** on `error`-severity hits on lines added by the commit, and is
+  configuration is available — either `RESEARCH_HARNESS_AST_GREP_CONFIG` set to an absolute path
+  to an existing file outside the checkout, or, when unset, the nearest `sgconfig.yml` in a
+  parent directory strictly above the checkout (configurations inside the checkout are refused;
+  60 s limit): **blocks** on `error`-severity hits on lines added by the commit, and is
   **advisory** on existing lines and on `warning` or `hint` hits. Skipped when `ast-grep` or a
   trusted configuration is absent.
 - **Package load** (stage 3), when a `.jl` file is staged or deleted (600 s limit): **blocks** when
   `using VlasovMethods` fails in a fresh Julia process (such as on a syntax error or broken `include`).
 
 **`pre-push`** runs the full test suite (`Pkg.test` with `--check-bounds=auto`) **only when the
-push updates `main` or `master`**. A push to another branch skips the suite and leaves testing to
-CI. The suite can run for 10–30 minutes in large packages and prints little while running; that is
-not a network hang. It runs in its own process group: interrupting the hook forwards `SIGINT` to
-the group (followed by `SIGKILL` after 30 s) and reports the group ID only if processes remain.
+push updates `main` or `master`**. A push to another branch skips the local suite and does not
+trigger CI on its own; CI runs on pushes to `main`, `master`, and tags, and on pull requests
+(open a pull request for CI to test a feature branch). The suite can run for 10–30 minutes in large
+packages and prints little while running; that is not a network hang. It runs in its own process
+group: interrupting the hook forwards `SIGINT` to the group (followed by `SIGKILL` after 30 s) and
+reports the group ID only if processes remain.
 
 Either hook can be bypassed for a single command with `--no-verify`, for a change you know it does
 not apply to:
