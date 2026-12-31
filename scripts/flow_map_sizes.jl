@@ -238,8 +238,8 @@ end
 finite_status(e) = all(isfinite, values(e)) ? "converged" : "not finite"
 
 # The records of `run()`, each with the load at its start and the seconds of compilation in it.
-function measured(run)
-    load = Sys.loadavg()[1]
+function measured(run; read_load = () -> Sys.loadavg()[1])
+    load = read_load()
     done = @timed run()
     return [(; r..., load, compile_seconds = done.compile_time) for r in done.value]
 end
@@ -307,10 +307,14 @@ The course in time of `change`, the change of an invariant at the `times`, after
 instability. `field[n]` is the field energy in the mean over the window from `times[n]` to `times[n + 1]`,
 and the growth ends with the first window that has half of its largest value. The time from there on is
 cut into three equal blocks. `steps` are the two changes of the mean from block to block, and `swings`
-half the span of the values in each block. Both are `NaN` where this time is shorter than `LEAST_SPAN`.
+half the span of the values in each block. Both are `NaN` where this time is shorter than `LEAST_SPAN`;
+all three are `NaN` where `field` is empty or contains `NaN`.
 """
 function course(change, times, field)
-    first_point = findfirst(>=(maximum(field) / 2), field) + 1
+    first_window = isempty(field) ? nothing : findfirst(>=(maximum(field) / 2), field)
+    first_window === nothing &&
+        return (; grown = NaN, steps = (NaN, NaN), swings = (NaN, NaN, NaN))
+    first_point = first_window + 1
     late = change[first_point:end]
     last(times) - times[first_point] >= LEAST_SPAN ||
         return (; grown = times[first_point], steps = (NaN, NaN), swings = (NaN, NaN, NaN))
@@ -634,6 +638,7 @@ function factor_rows(problem, rows, earlier, times)
     for run in filter(r -> r["method"] == "flow map", rows), measure in MEASURES
 
         t = number(run, "t")
+        t in times || continue
         same = filter(
             m -> number(m, "t") == t && number(m, "h") == number(run, "h") &&
                  number(m, "K") <= number(run, "K") &&

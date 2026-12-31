@@ -401,6 +401,13 @@ end
     @test r.energy_swing_3 ≈ 0.475 && r.momentum_swing_1 ≈ 4.75
     sol.charge_singular_values[2, 1:10] .= 0
     @test S.course_columns(sol).grown == 5.5
+    # a field with a `NaN` or no windows leaves the course undecided instead of throwing
+    for bad_field in ([0.5, NaN], Float64[])
+        c = S.course([0.0, 0.1, 0.2], [0.0, 1.0, 2.0], bad_field)
+        @test isnan(c.grown) && all(isnan, c.steps) && all(isnan, c.swings)
+    end
+    sol.charge_singular_values[1, 5] = NaN
+    @test all(isnan, values(S.course_columns(sol)))
 end
 
 @testset "the window and an invariant" begin
@@ -600,6 +607,9 @@ rows_of(records) = [Dict(String(k) => string(x) for (k, x) in pairs(r)) for r in
     # a run without an error has no factor and bounds no other run
     stopped = rows_of([row(4, "b", 2.0, 0.0; f = "-", charge = NaN, status = "stopped")])
     @test S.factor_rows("x", [rows; stopped], earlier, times) == factors
+    # only the requested times enter the factors table
+    @test S.factor_rows("x", rows, earlier, (1.0,)) == filter(r -> r.t == 1.0, factors)
+    @test S.factor_rows("x", rows, earlier, (2.0,)) == filter(r -> r.t == 2.0, factors)
 
     robust = S.robustness_rows("x", problem, rows, times)
     @test [(r.path, r.robust) for r in robust] ==
@@ -757,10 +767,10 @@ end
                              for _ in 1:2]
     @test first_run.y == 2 && first_run.compile_seconds > 0 &&
           second_run.compile_seconds == 0
-    # and the load at its start, which the system can renew once during the test
-    before = Sys.loadavg()[1]
-    load = only(S.measured(() -> [(; y = 1)])).load
-    @test load in (before, Sys.loadavg()[1])
+    # and the load at its start
+    @test only(S.measured(() -> [(; y = 1)]; read_load = () -> 3.25)).load == 3.25
+    default_load = only(S.measured(() -> [(; y = 1)])).load
+    @test isfinite(default_load) && default_load >= 0
     @test occursin(r"^\d+ threads of \S+$", S.machine())
     # a value that is not finite is no converged one
     @test S.finite_status((; f = 0.1, charge = 0.2)) == "converged" &&
