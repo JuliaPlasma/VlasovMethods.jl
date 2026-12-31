@@ -597,16 +597,28 @@ end
             basis, U_ok, Λ_ok; q = bad_q)
     end
 
-    # Negative or non-finite Λ, non-finite U, and concrete Bool arrays U / Λ
+    # Negative or non-finite Λ, non-finite U, and Bool arrays U / Λ (concrete and abstract eltypes)
     for bad_Λ in (T[-one(T), one(T)], T[T(NaN), one(T)], T[T(Inf), one(T)],
         T[-T(Inf), one(T)], Bool[true, false])
         @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
             basis, U_ok, bad_Λ)
     end
+    for bad_Λ_abs in (Real[true, one(T)], Real[one(T), false])
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution2D(
+            basis, U_ok, bad_Λ_abs)
+    end
+    @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: Λ entries must be real numbers, not Bool$" CoadjointOrbitDistribution2D(
+        basis, zeros(Complex{T}, Nx, Ny, 1), Real[true])
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, falses(Nx, Ny, 2), Λ_ok)
     @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D" CoadjointOrbitDistribution2D(
         basis, fill(Complex(true, false), Nx, Ny, 2), Λ_ok)
+    for bad_u_bool in (true, Complex(true, false))
+        U_abs_bool = Array{Number}(U_ok)
+        U_abs_bool[1, 1, 1] = bad_u_bool
+        @test_throws r"^ArgumentError: CoadjointOrbitDistribution2D: U entries must be numeric, not Bool$" CoadjointOrbitDistribution2D(
+            basis, U_abs_bool, Λ_ok)
+    end
     for bad_val in (Complex{T}(T(NaN), zero(T)), Complex{T}(T(Inf), zero(T)),
         Complex{T}(zero(T), -T(Inf)))
         U_bad = copy(U_ok)

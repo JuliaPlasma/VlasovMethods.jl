@@ -33,16 +33,9 @@ end
 end
 
 @inline function _adiabatic_modes_ok(
-        I::CartesianIndex{2}, dims::NTuple{2, Int}, cutoffs::Tuple{Any, Any})
-    return _axis_mode_ok(I[1], dims[1], cutoffs[1]) &&
-           _axis_mode_ok(I[2], dims[2], cutoffs[2])
-end
-
-@inline function _adiabatic_modes_ok(
-        I::CartesianIndex{3}, dims::NTuple{3, Int}, cutoffs::Tuple{Any, Any, Any})
-    return _axis_mode_ok(I[1], dims[1], cutoffs[1]) &&
-           _axis_mode_ok(I[2], dims[2], cutoffs[2]) &&
-           _axis_mode_ok(I[3], dims[3], cutoffs[3])
+        I::CartesianIndex{N}, dims::NTuple{N, Int},
+        cutoffs::Tuple{Vararg{Union{Nothing, Int}, N}}) where {N}
+    return all(map(_axis_mode_ok, Tuple(I), dims, cutoffs))
 end
 
 function _coadjoint_adiabatic_electrons_nd!(
@@ -568,7 +561,7 @@ function coadjoint_guiding_center_distribution(basis::CoadjointFourierBasis3D{T}
 end
 
 function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
-        sg::Vector{T}, tol_val::Float64) where {T <: Union{Float32, Float64}}
+        sg::Vector{T}, tol_val::T) where {T <: Union{Float32, Float64}}
     N_tot, R = size(U_mat)
     A = Matrix{Complex{T}}(undef, N_tot, R)
     @inbounds for a in 1:R
@@ -586,19 +579,20 @@ function _seed_density_qr_svd!(U_mat::AbstractMatrix{Complex{T}}, Λ::Vector{T},
     end
     lmul!(F_qr.Q, U_mat)
     @inbounds for a in 1:R
-        v = F_svd.S[a]^2
-        Λ[a] = v > tol_val ? convert(T, v) : zero(T)
+        v = convert(T, F_svd.S[a]^2)
+        Λ[a] = v > tol_val ? v : zero(T)
     end
     return nothing
 end
 
-function _validate_seed_tol(tol::Real, caller::AbstractString)
+function _validate_seed_tol(::Type{T}, tol::Real,
+        caller::AbstractString) where {T <: Union{Float32, Float64}}
     !(tol isa Bool) || throw(ArgumentError(
         "$caller: tol must be a non-negative real number, got Bool $tol"))
-    t64 = Float64(tol)
-    isfinite(t64) && t64 >= 0.0 || throw(ArgumentError(
-        "$caller: tol must be finite and non-negative, got $tol"))
-    return t64
+    tol_T = convert(T, tol)
+    tol >= 0 && isfinite(tol_T) && tol_T >= zero(T) || throw(ArgumentError(
+        "$caller: tol must be finite and non-negative in $T, got $tol"))
+    return tol_T
 end
 
 @inline function _grid_point(basis::CoadjointFourierBasis2D, I::CartesianIndex{2})
@@ -614,7 +608,7 @@ function _coadjoint_seed_density_nd!(
         g, tol::Real) where {T <: Union{Float32, Float64}}
     caller = "coadjoint_seed_density!"
     _check_distribution_nd_shape(d, caller)
-    tol_val = _validate_seed_tol(tol, caller)
+    tol_val = _validate_seed_tol(T, tol, caller)
     basis = d.basis
     dims = size(basis)
     R = size(d.U, ndims(d.U))
@@ -630,10 +624,10 @@ function _coadjoint_seed_density_nd!(
         @inbounds for I in CartesianIndices(dims)
             idx += 1
             raw = g[I]
-            raw isa Real || throw(ArgumentError(
+            raw isa Real && !(raw isa Bool) || throw(ArgumentError(
                 "$caller: modulation entries must be real numbers, got $(typeof(raw))"))
             gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
                 "$caller: modulation must be finite and non-negative, got $raw at $(Tuple(I))"))
             sg[idx] = sqrt(gv)
         end
@@ -643,10 +637,10 @@ function _coadjoint_seed_density_nd!(
             idx += 1
             pt = _grid_point(basis, I)
             raw = g(pt...)
-            raw isa Real || throw(ArgumentError(
+            raw isa Real && !(raw isa Bool) || throw(ArgumentError(
                 "$caller: modulation callable must return a real number, got $(typeof(raw))"))
             gv = convert(T, raw)
-            isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
+            raw >= 0 && isfinite(gv) && gv >= zero(T) || throw(ArgumentError(
                 "$caller: modulation must be finite and non-negative, got $raw at $pt"))
             sg[idx] = sqrt(gv)
         end
@@ -668,8 +662,8 @@ without squaring the condition number. A new weight at or below the non-negative
 to zero.
 
 `g` may be a real array of size `(Nx, Ny)` (2D) or `(Nx, Ny, Nz)` (3D) (throwing `ArgumentError`
-if `eltype(g) === Bool`, including `BitArray`, or if any entry is non-real, non-finite, or
-negative), or a callable `g(x, y)` / `g(x, y, z)` returning finite non-negative real values.
+if any entry is `Bool`, non-real, non-finite, or negative), or a callable `g(x, y)` /
+`g(x, y, z)` returning finite non-negative real values (not `Bool`).
 Unlike a unitary phase kick, pure density seeding imparts zero initial velocity kick so
 high-frequency cyclotron/Bernstein waves are not artificially excited at ``t = 0``.
 """
